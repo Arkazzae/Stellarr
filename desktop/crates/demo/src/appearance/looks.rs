@@ -502,10 +502,7 @@ impl ChatScene {
     }
     /// Whether Tab stops at a control: of choices beside each other only at
     /// the one in use, or at the first when none is.
-    pub(super) fn look_stop(&self, items: &[Item], target: Target) -> bool {
-        let Target::Looks(knob) = target else {
-            return true;
-        };
+    pub(super) fn look_stop(&self, items: &[Item], knob: Knob) -> bool {
         if !knob.rung() || self.look_on(knob) {
             return true;
         }
@@ -771,7 +768,7 @@ impl ChatScene {
                 self.looks_action(knob);
                 true
             }
-            Event::Key(key @ (Key::Left | Key::Up | Key::Right | Key::Down)) if knob.rung() => {
+            Event::Key(key) if knob.rung() => {
                 let items = self.settings_layout().items;
                 let rungs: Vec<_> = (items.iter())
                     .filter_map(|i| match i.target {
@@ -779,13 +776,12 @@ impl ChatScene {
                         _ => None,
                     })
                     .collect();
-                let n = rungs.len();
-                if let Some(i) = rungs.iter().position(|k| *k == knob) {
-                    let back = matches!(key, Key::Left | Key::Up);
-                    let next = rungs[(i + if back { n - 1 } else { 1 }) % n];
-                    self.appearance.focus = Some(Target::Looks(next));
-                    self.looks_action(next);
-                }
+                let from = rungs.iter().position(|k| *k == knob);
+                let Some(to) = from.and_then(|i| rove(*key, i, rungs.len())) else {
+                    return false;
+                };
+                self.appearance.focus = Some(Target::Looks(rungs[to]));
+                self.looks_action(rungs[to]);
                 true
             }
             _ => false,

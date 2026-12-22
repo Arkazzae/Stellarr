@@ -660,13 +660,12 @@ pub(super) mod tests {
     #[test]
     fn nothing_opened_over_the_call_closes_it() {
         type Open = fn(&mut ChatScene);
-        let opens: [(&str, Open); 3] = [
+        let opens: [(&str, Open); 2] = [
             ("settings", ChatScene::more_settings),
             ("sounds", |s| {
                 s.composer_permissions(vec!["administrator".into()]);
                 s.manage_sounds();
             }),
-            ("shortcuts", ChatScene::open_bindings),
         ];
         for (name, open) in opens {
             let names = vec!["Ognisko".into()];

@@ -86,7 +86,7 @@ impl Page {
             ),
             Self::Language => (
                 web!("settings.language.title"),
-                web!("settings.language.detail"),
+                web!("language.interface.title"),
                 "language",
             ),
             Self::Notifications => (
@@ -115,20 +115,5 @@ impl Page {
                 "code",
             ),
         }
-    }
-}
-impl ChatScene {
-    /// Opens the voice shortcuts' dialog above the sheet. They live in the
-    /// call, so without one the sheet says so instead.
-    pub(super) fn open_shortcuts(&mut self) {
-        if self.voice.is_none() {
-            self.appearance.error = Some(tr!(
-                "Najpierw dołącz do kanału głosowego",
-                "Join a voice channel first",
-                "Zuerst einem Sprachkanal beitreten"
-            ));
-            return;
-        }
-        self.open_bindings()
     }
 }

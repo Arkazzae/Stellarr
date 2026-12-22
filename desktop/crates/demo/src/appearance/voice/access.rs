@@ -3,6 +3,7 @@
 use super::*;
 use crate::accessibility::{Snapshot, Target as Access};
 use accesskit::{Live, Node, Role, Toggled};
+use stellarr_client::voice::keys::Chord;
 
 pub(in crate::appearance) fn role(knob: Knob) -> Role {
     match knob {
@@ -19,29 +20,19 @@ impl ChatScene {
         if self.knob_off(knob) {
             node.set_disabled();
         }
-        let action = web!("keybinds.pushToTalk");
+        let named = |form, i| language::filled(form, &[("action", keys::action(i).0)]);
         match knob {
-            Knob::Record => node.set_label(if self.appearance.voice.recording {
-                tr_fmt!(
-                    "Anuluj nagrywanie skrótu: {}",
-                    "Cancel shortcut recording: {}",
-                    "Abbrechen von Verknüpfungsaufzeichnung: {}",
-                    action
-                )
-            } else {
-                tr_fmt!(
-                    "Zmień skrót: {}",
-                    "Change shortcut: {}",
-                    "Tastenkürzel ändern: {}",
-                    action
-                )
-            }),
-            Knob::Unbind => node.set_label(tr_fmt!(
-                "Wyczyść skrót: {}",
-                "Clear shortcut: {}",
-                "Tastenkürzel löschen: {}",
-                action
-            )),
+            Knob::Record(i) => {
+                let recording = self.appearance.voice.recording == Some(i);
+                let form = if recording {
+                    web_form!("keybinds.cancelRecording")
+                } else {
+                    web_form!("keybinds.change")
+                };
+                node.set_label(named(form, i));
+                node.set_toggled(Toggled::from(recording));
+            }
+            Knob::Unbind(i) => node.set_label(named(web_form!("keybinds.clearOne"), i)),
             _ => {}
         }
         if knob.list() {
@@ -63,8 +54,8 @@ impl ChatScene {
         match knob {
             Knob::Switch(which) => node.set_toggled(Toggled::from(v.switched(which))),
             Knob::Auto => node.set_toggled(Toggled::from(v.choice(3) == 0)),
-            Knob::Record => {
-                let key = v.keys.talk().map(Chord::label);
+            Knob::Record(i) => {
+                let key = v.keys.0[i].as_ref().map(Chord::label);
                 node.set_description(key.unwrap_or_else(|| web!("keybinds.unassigned").into()));
             }
             _ if knob.rung() => {
@@ -87,12 +78,14 @@ impl ChatScene {
     /// What a check says now, or the list of sounds.
     pub(in crate::appearance) fn accessible_voice_status(&self, tree: &mut Snapshot, l: &Layout) {
         let voice = &self.appearance.voice;
+        let trouble = voice.trouble.as_ref().map(|(_, why)| why.as_ref());
         let (text, live) = match self.appearance.page {
+            Page::Voice | Page::Shortcuts if trouble.is_some() => {
+                (trouble.unwrap_or_default(), Live::Assertive)
+            }
             Page::Voice => {
                 let shown = self.voice.as_ref().map(|v| (v.checks(), v.push_to_talk()));
-                if let Some(why) = &voice.refused {
-                    (why.as_ref(), Live::Assertive)
-                } else if let Some(why) = self.check_trouble() {
+                if let Some(why) = self.check_trouble() {
                     (why, Live::Assertive)
                 } else if let Some((shown, talk)) = shown.filter(|(s, _)| s.microphone.running()) {
                     let status = checks::microphone_status(&shown.microphone, talk);

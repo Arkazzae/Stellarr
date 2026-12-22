@@ -12,6 +12,7 @@ use presets::PRESETS;
 mod tones;
 pub(crate) use tones::Tones;
 mod encryption;
+mod languages;
 mod notifications;
 pub use notifications::{PopupAsk, Popups};
 mod pages;
@@ -28,7 +29,18 @@ mod wallpaper;
 use pages::Page;
 use pane::Target;
 pub use switches::describe_app;
-pub(crate) use voice::{modifier_alone, refusal};
+
+/// Where a key leads from one of `n` choices beside each other, after the
+/// web's `useRovingRadio`.
+fn rove(key: Key, from: usize, n: usize) -> Option<usize> {
+    Some(match key {
+        Key::Left | Key::Up => (from + n - 1) % n,
+        Key::Right | Key::Down => (from + 1) % n,
+        Key::Home => 0,
+        Key::End => n - 1,
+        _ => return None,
+    })
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct Type {
@@ -427,7 +439,7 @@ impl ChatScene {
             Format(_) | Target::Picture(_) | Unpicture(_) | Revert | Commit | Reload => {
                 self.profile_action(target)
             }
-            Switch(_) | Giphy | Startup | Unblock(_) | Shortcut(_) => {
+            Switch(_) | Giphy | Startup | Unblock(_) => {
                 a.error = None;
                 self.switch_action(target)
             }
@@ -461,7 +473,16 @@ impl ChatScene {
                 self.close_settings();
                 self.action = Some(Action::Logout)
             }
-            Language(i) => self.pick_locale(language::Locale::ALL[i]),
+            Language(i) => self.pick_locale(languages::ROWS[i]),
+        }
+    }
+    /// Whether Tab stops at a control: of choices beside each other only at
+    /// one of them.
+    fn tab_stop(&self, items: &[pane::Item], target: Target) -> bool {
+        match target {
+            Target::Language(_) => self.setting_active(target),
+            Target::Looks(knob) => self.look_stop(items, knob),
+            _ => true,
         }
     }
     pub(super) fn appearance_event(&mut self, e: Event) {
@@ -480,6 +501,7 @@ impl ChatScene {
             || self.profile_key(&e)
             || self.security_key(&e)
             || self.encryption_key(&e)
+            || self.language_event(&e)
         {
             return;
         }
@@ -545,7 +567,7 @@ impl ChatScene {
                 let focus = self.appearance.focus;
                 let from = items.iter().position(|it| Some(it.target) == focus);
                 let mut i = from.map_or(if prev { n - 1 } else { 0 }, next);
-                while !self.look_stop(items, items[i].target) {
+                while !self.tab_stop(items, items[i].target) {
                     i = next(i)
                 }
                 let a = &mut self.appearance;
@@ -801,7 +823,7 @@ mod tests {
         let row = l
             .items
             .iter()
-            .find(|i| i.target == Target::Language(1))
+            .find(|i| i.target == Target::Language(0))
             .unwrap()
             .rect;
         for e in [Event::Move(row.x + 30, row.y + 20), Event::Down, Event::Up] {
@@ -812,14 +834,18 @@ mod tests {
             c.take_action(),
             Some(Action::Language(language::Locale::En))
         ));
-        c.appearance.focus = Some(Target::Language(1));
+        c.appearance.focus = Some(Target::Language(0));
+        // The arrows choose, and Tab stops at the chosen one alone.
         c.event(Event::Key(Key::Down), 0);
-        c.event(Event::Key(Key::Enter), 0);
-        assert_eq!(language::current(), language::Locale::De);
-        c.event(Event::Key(Key::Up), 0);
-        c.event(Event::Key(Key::Up), 0);
-        c.event(Event::Key(Key::Enter), 0);
         assert_eq!(language::current(), language::Locale::Pl);
+        c.event(Event::Key(Key::Down), 0);
+        assert_eq!(language::current(), language::Locale::De);
+        c.event(Event::Tab { reverse: false }, 0);
+        assert!(!matches!(c.appearance.focus, Some(Target::Language(_))));
+        c.event(Event::Tab { reverse: true }, 0);
+        assert_eq!(c.appearance.focus, Some(Target::Language(2)));
+        c.event(Event::Key(Key::Home), 0);
+        assert_eq!(language::current(), language::Locale::En);
     }
     #[test]
     fn launched_dialogs_sit_above_the_sheet() {

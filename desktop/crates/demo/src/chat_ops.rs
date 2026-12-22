@@ -102,7 +102,6 @@ enum Pick {
     IntegrationLink(String),
     OpenWeb(String),
     Memo(memo::Step),
-    Board(Box<board::Step>),
     Asset(Box<admin::assets::Step>),
     Info,
     Agenda(Box<agenda::Step>),
@@ -165,7 +164,6 @@ pub(super) struct Tools {
     agenda: Option<Box<agenda::Sheet>>,
     ask: Option<Box<ask::Ask>>,
     memo: memo::Memo,
-    board: board::State,
     thread: Option<(usize, String)>,
     thread_row: Option<(usize, Arc<Wire>)>,
     submitted: Option<String>,
@@ -822,10 +820,6 @@ impl ChatScene {
                 self.set_giphy(on);
                 return;
             }
-            Pick::Board(step) => {
-                self.board_pick(*step);
-                return;
-            }
             Pick::Memo(step) => {
                 let Some(op) = self.memo_choose(step) else {
                     return;
@@ -1059,9 +1053,6 @@ impl ChatScene {
             return false;
         }
         if self.ask_event(e) {
-            return true;
-        }
-        if !self.tools.busy && self.board_event(e) {
             return true;
         }
         if !self.tools.busy

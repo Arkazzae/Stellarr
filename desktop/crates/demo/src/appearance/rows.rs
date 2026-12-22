@@ -68,6 +68,9 @@ impl Words {
     pub fn face(self) -> Face {
         self.face
     }
+    pub fn color(self) -> Color {
+        self.color
+    }
     /// One line's height in 64ths, cut to a whole one as in the browser.
     pub const fn line(self) -> i32 {
         (self.face.size() * self.leading * 64 / 100) as i32

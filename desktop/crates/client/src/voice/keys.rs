@@ -14,23 +14,6 @@ const FIELDS: [&str; 5] = [
 ];
 /// The index of the held action, the talk key.
 pub const TALK: usize = 4;
-pub fn labels() -> [&'static str; 5] {
-    [
-        crate::tr!("Mikrofon", "Microphone", "Mikrofon"),
-        crate::tr!("Dźwięk", "Audio", "Ton"),
-        crate::tr!(
-            "Kamera · podgląd / stop",
-            "Camera · preview / stop",
-            "Kamera · Vorschau / Stopp"
-        ),
-        crate::tr!("Rozłącz", "Disconnect", "Auflegen"),
-        crate::tr!(
-            "Przytrzymaj, aby mówić",
-            "Push to talk",
-            "Zum Sprechen drücken"
-        ),
-    ]
-}
 
 /// Keys that only describe a chord and cannot be its main key.
 const MODIFIER_CODES: [&str; 8] = [
@@ -223,11 +206,6 @@ impl Default for Bindings {
     }
 }
 impl Bindings {
-    pub fn label(&self, i: usize) -> String {
-        self.0[i]
-            .as_ref()
-            .map_or_else(|| crate::tr!("Brak", "None", "Keine").into(), Chord::label)
-    }
     pub fn talk(&self) -> Option<&Chord> {
         self.0[TALK].as_ref()
     }

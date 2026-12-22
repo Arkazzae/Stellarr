@@ -389,19 +389,19 @@ impl ChatScene {
     fn talk_key(&self, v: &Controller, c: &mut Column) {
         let state = &self.appearance.voice;
         c.stacked(web!("voice.talkKey"), web!("voice.talkKeyDetail"));
-        let clear = clear_button();
+        let clear = keys::clear_button();
         let least = Place::Sheet.width(&clear).max(70);
-        let bound = v.keys.talk().map(Chord::label);
         let tall = if c.phone() { 44 } else { 38 };
         let wide = if c.phone() {
             c.room.saturating_sub(8 + least)
         } else {
-            (bound.as_deref().map_or(0, paint::caps) + 18).max(176)
+            keys::record_width(v.keys.talk())
         };
         let x = c.end() - (wide + 8 + least) as i32;
         let y = px(c.y);
         let record = Rect::new(x, y, wide, tall);
-        c.item(record, Target::Voice(Knob::Record), web!("voice.talkKey"));
+        let knob = Target::Voice(Knob::Record(TALK));
+        c.item(record, knob, web!("voice.talkKey"));
         let high = Place::Sheet.height(&clear);
         c.item(
             Rect::new(
@@ -410,16 +410,16 @@ impl ChatScene {
                 least,
                 high,
             ),
-            Target::Voice(Knob::Unbind),
+            Target::Voice(Knob::Unbind(TALK)),
             clear.label,
         );
         c.y += 100 * tall as i32;
-        if let Some(why) = &state.refused {
+        if let Some(why) = state.key_trouble(Some(TALK)) {
             c.text(why, Face::regular(13), 1820, RED);
         }
         c.finish();
         // Push to talk without a key sends nothing at all.
-        if bound.is_none() && !state.recording {
+        if v.keys.talk().is_none() && state.recording != Some(TALK) {
             c.rule();
             c.y += 1200;
             let text = web!("voice.talkKeyMissing");

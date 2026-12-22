@@ -1,5 +1,5 @@
 //! The panes' parts painted: the shared controls where there is one, and
-//! what only these panes have beside them.
+//! what only these panes have beside them. The shortcuts' are in `keys.rs`.
 use super::checks::{ACTION, check_button};
 use super::*;
 use crate::controls::{Button, Place, State};
@@ -7,7 +7,7 @@ use crate::shell::video;
 use stellarr_ui::icons::draw as icon;
 use stellarr_ui::motion::{Curve, FAST, Pose, STANDARD, Timing};
 use stellarr_ui::paint::Fit;
-use stellarr_ui::text::{Face, LineBox, centred, centred_in, mono};
+use stellarr_ui::text::{Face, centred, centred_in};
 
 /// What a pane draws that is not a control.
 pub(in crate::appearance) enum Part {
@@ -17,18 +17,11 @@ pub(in crate::appearance) enum Part {
     Preview,
     Notice,
     Tile(&'static str),
+    /// Keys of a keyboard.
+    Keys(keys::Keys),
 }
 
-/// The width of a key's cap, `.kc`.
-fn cap(key: &str) -> u32 {
-    (mono::width(key, 12) + 18).max(28)
-}
-/// The width of a shortcut's keys, 4 px apart.
-pub(super) fn caps(label: &str) -> u32 {
-    let wide: u32 = label.split('+').map(|key| cap(key) + 4).sum();
-    wide.saturating_sub(4)
-}
-fn middle(r: Rect, w: u32, h: u32) -> (i32, i32) {
+pub(super) fn middle(r: Rect, w: u32, h: u32) -> (i32, i32) {
     (
         r.x + (r.width as i32 - w as i32) / 2,
         r.y + (r.height as i32 - h as i32) / 2,
@@ -44,6 +37,7 @@ impl ChatScene {
                 s.border(r, 10, 1, tones.line_subtle);
             }
             Part::Meter => self.paint_meter(s, r),
+            Part::Keys(keys) => self.paint_keys(s, r, keys),
             Part::Preview => self.paint_preview(s, r),
             Part::Notice => {
                 s.rounded(r, 10, tones.danger_soft);
@@ -160,7 +154,7 @@ impl ChatScene {
                 let shown = offer.chosen.map(|i| Choice::new(&offer.rows[i].label));
                 kit.select(s, r, shown.as_ref(), &offer.hint, open, state);
             }
-            Knob::Record => self.paint_record(s, r, state),
+            Knob::Record(i) => self.paint_record(s, r, i, state),
             Knob::Check(kind) => {
                 let shown = v.checks();
                 let button = check_button(kind, &shown);
@@ -176,7 +170,8 @@ impl ChatScene {
                 }
             }
             Knob::Again(_) | Knob::Reload => self.paint_answer(s, r, item.label, state),
-            Knob::Unbind => kit.button(s, r, &clear_button(), state),
+            Knob::Unbind(_) => kit.button(s, r, &keys::clear_button(), state),
+            Knob::Defaults => kit.button(s, r, &keys::defaults_button(), state),
             Knob::Audition => kit.button(s, r, &audition_button(), state),
             Knob::Reset | Knob::Keep | Knob::Restore => {
                 if let Some(button) = foot_button(knob) {
@@ -185,52 +180,6 @@ impl ChatScene {
             }
         }
         true
-    }
-    /// The talk key's box: its keys, drawn by the pane, or what it waits for.
-    fn paint_record(&self, s: &mut Surface, r: Rect, state: State) {
-        let tones = &self.appearance.tones;
-        let recording = self.appearance.voice.recording;
-        let (fill, line, ink) = match (recording, state.hot) {
-            (true, _) => (SOFT, BRAND, LILAC),
-            (_, true) => (OVER, tones.line_strong, INK),
-            _ => (tones.surface_pop, LINE, BODY),
-        };
-        let fill = s.ease("record fill", 0, fill, FAST);
-        let line = s.ease("record line", 0, line, FAST);
-        s.rounded(r, 10, fill);
-        s.border(r, 10, 1, line);
-        let bound = self.voice.as_ref().is_some_and(|v| v.keys.talk().is_some());
-        let words = match (recording, bound) {
-            (true, _) => Some((web!("keybinds.pressShortcut"), ink)),
-            (_, false) => Some((web!("keybinds.unassigned"), DIM)),
-            _ => None,
-        };
-        if let Some((text, ink)) = words {
-            let (x, _) = middle(r, ACTION.width(text), 0);
-            ACTION.draw(s, x, r.y + centred(12, r.height), text, ink);
-        } else {
-            self.paint_talk_key(s, r);
-        }
-        if state.focus {
-            self.kit(Place::Sheet, ROOM).ring(s, r, 10);
-        }
-    }
-    fn paint_talk_key(&self, s: &mut Surface, r: Rect) {
-        let Some(label) = (self.voice.as_ref())
-            .and_then(|v| v.keys.talk())
-            .map(Chord::label)
-        else {
-            return;
-        };
-        let (mut x, y) = middle(r, caps(&label), 24);
-        for key in label.split('+') {
-            let r = Rect::new(x, y, cap(key), 24);
-            s.rounded(r, 6, ROOM);
-            s.border(r, 6, 1, LINE);
-            let (at, _) = middle(r, mono::width(key, 12), 0);
-            mono::draw(s, at, LineBox::centred(12, r.y, r.height), key, 12, BODY);
-            x += r.width as i32 + 4;
-        }
     }
     /// `.test-toggle.on`: while a check runs its button is the only thing
     /// that holds the device open, and looks like a state.

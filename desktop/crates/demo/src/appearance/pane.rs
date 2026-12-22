@@ -32,10 +32,8 @@ pub(super) enum Target {
     Startup,
     /// The n-th person on the blocked list.
     Unblock(u16),
-    /// A control of the voice and the sounds panes.
+    /// A control of the voice, the sounds and the shortcuts panes.
     Voice(super::voice::Knob),
-    /// A voice shortcut by its place in the call's bindings.
-    Shortcut(u8),
     /// A switch in the notifications table, by row and column.
     Cell(u8),
     /// A fixed rule in the notifications table, which says why.
@@ -78,7 +76,7 @@ pub(super) enum Decor {
     Bio(Rect),
     /// The bio on the profile card, with its formatting and emoji.
     Card(Rect),
-    /// What the voice and the sounds panes draw besides their controls.
+    /// What those panes draw besides their controls.
     Voice(Rect, super::voice::Part),
     /// The same of the appearance pane.
     Looks(Rect, super::looks::Part),
@@ -183,12 +181,6 @@ impl Pane {
             icon: "",
         });
     }
-    pub fn row(&mut self, target: Target, label: &'static str, height: u32) -> Rect {
-        let rect = Rect::new(self.x, self.y, self.width, height);
-        self.item(rect, target, label);
-        self.y += height as i32;
-        rect
-    }
     /// Faint text under a section, wrapped to the column.
     pub fn note(&mut self, text: impl Into<Cow<'static, str>>) {
         let text = text.into();
@@ -269,13 +261,6 @@ fn center(s: &mut Surface, r: Rect, text: &str, size: u32, face: Face, c: Color)
         text,
         c,
     )
-}
-fn native_name(i: usize) -> &'static str {
-    [
-        tr!("polski", "Polish", "Polnisch"),
-        tr!("angielski", "English", "Englisch"),
-        tr!("niemiecki", "German", "Deutsch"),
-    ][i]
 }
 impl ChatScene {
     /// A neutral overlay, like the web's `color-mix` of text into the sheet.
@@ -382,19 +367,6 @@ impl ChatScene {
             layout.items.extend(self.bar_items(at));
         }
         layout
-    }
-    fn language_pane(&self, p: &mut Pane) {
-        p.heading(web!("language.interface.title"));
-        p.open();
-        for (i, locale) in language::Locale::ALL.into_iter().enumerate() {
-            if i > 0 {
-                p.rule();
-            }
-            p.row(Target::Language(i), locale.name(), 56);
-        }
-        p.close();
-        p.near(10);
-        p.note(web!("language.interface.description"));
     }
     /// The account's settings over the window, coming in as the web's.
     pub(crate) fn paint_account_settings(&self, s: &mut Surface) {
@@ -514,7 +486,7 @@ impl ChatScene {
     pub(super) fn setting_active(&self, target: Target) -> bool {
         match target {
             Target::Nav(page) => page == self.appearance.page,
-            Target::Language(i) => language::current() == language::Locale::ALL[i],
+            Target::Language(i) => language::current() == languages::ROWS[i],
             _ => false,
         }
     }
@@ -531,7 +503,6 @@ impl ChatScene {
     fn paint_item(&self, s: &mut Surface, l: &Layout, item: &Item) {
         use Target::*;
         let rect = item.rect;
-        let (x, y) = (rect.x, rect.y);
         let state = self.item_state(l, item);
         let hot = state.hot;
         let active = self.setting_active(item.target);
@@ -544,57 +515,29 @@ impl ChatScene {
             return self.kit(Place::Sheet, PANEL).cross(s, rect, state);
         }
         if self.paint_profile_item(s, item, hot)
-            || self.paint_switch_item(s, item, hot)
+            || self.paint_switch_item(s, item, state)
             || self.paint_slot_item(s, item, state)
             || self.paint_voice_item(s, item, state)
             || self.paint_looks_item(s, item, state)
+            || self.paint_language_item(s, l, item, state)
             || self.paint_notification_item(s, item, hot)
         {
             return;
         }
-        match item.target {
-            Nav(_) | Logout => {
-                let danger = if item.target == Logout {
-                    Danger::Pointed
-                } else {
-                    Danger::No
-                };
-                let tab = PaneTab {
-                    label: item.label,
-                    icon: item.icon,
-                    on: active,
-                    danger,
-                    ..PaneTab::default()
-                };
-                return self.paint_settings_tab(s, &l.shell, rect, tab, state);
-            }
-            Language(i) => {
-                if hot {
-                    s.rounded(
-                        Rect::new(x + 1, y + 1, rect.width - 2, rect.height - 2),
-                        13,
-                        self.tint(13),
-                    );
-                }
-                let end = x + rect.width as i32 - 58;
-                let other = native_name(i);
-                let name = Face::new(14, 600);
-                if other.to_lowercase() == item.label.to_lowercase() {
-                    let ny = y + centred(14, rect.height);
-                    view::label_face(s, x + 20, ny, end, item.label, name, INK);
-                } else {
-                    view::label_face(s, x + 20, y + 10, end, item.label, name, INK);
-                    view::label(s, x + 20, y + 31, end, other, 13, DIM);
-                }
-                let mark = Rect::new(x + rect.width as i32 - 42, y + 17, 22, 22);
-                if active {
-                    s.rounded(mark, 11, BRAND);
-                    icon(s, "tick", mark.x + 4, mark.y + 4, 14, ON_BRAND);
-                } else {
-                    s.border(mark, 11, 2, LINE);
-                }
-            }
-            _ => {}
+        if matches!(item.target, Nav(_) | Logout) {
+            let danger = if item.target == Logout {
+                Danger::Pointed
+            } else {
+                Danger::No
+            };
+            let tab = PaneTab {
+                label: item.label,
+                icon: item.icon,
+                on: active,
+                danger,
+                ..PaneTab::default()
+            };
+            return self.paint_settings_tab(s, &l.shell, rect, tab, state);
         }
         if state.focus {
             self.kit(Place::Sheet, ROOM).ring(s, rect, 8);

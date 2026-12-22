@@ -1,13 +1,10 @@
-//! The switch panes: privacy and advanced, and the voice shortcuts drawn from
-//! the call's own. Each row is a setting with a sentence saying what it
-//! changes, like the web's `frm-row`.
+//! The switch panes: privacy and advanced. Each row is a setting with a
+//! sentence saying what it changes, like the web's `frm-row`.
 use super::pane::{Decor, Item, Pane, Target};
 use super::rows::{EMPTY, Rows};
 use super::*;
-use std::borrow::Cow;
 use stellarr_client::chat_ops::admin::{Panel, Request};
 use stellarr_client::chat_ops::{Op, ResultView};
-use stellarr_ui::text::{Face, centred};
 
 /// Starting with the system is offered where the client can set it.
 const STARTUP: bool = cfg!(any(windows, target_os = "linux"));
@@ -19,9 +16,6 @@ static ABOUT: std::sync::OnceLock<(&'static str, Option<String>)> = std::sync::O
 pub fn describe_app(version: &'static str, log: Option<String>) {
     let _ = ABOUT.set((version, log));
 }
-const TRACK: (u32, u32) = crate::controls::SWITCH;
-/// Below this column width a shortcut sits under its sentence.
-pub(super) const STACK: u32 = 480;
 
 /// A change the sheet asked for. One runs at a time, with the profile's;
 /// the switches changed meanwhile follow in their turn.
@@ -89,89 +83,6 @@ pub(super) fn sheet_answer(result: &ResultView, asked: Option<Ask>) -> bool {
         _ => false,
     }
 }
-fn preference(
-    key: &'static str,
-    title: &'static str,
-    detail: &'static str,
-) -> (Target, &'static str, &'static str) {
-    (Target::Switch(key), title, detail)
-}
-impl Pane {
-    /// A setting whose name and sentence sit beside a switch at the row's end.
-    pub(super) fn switch(
-        &mut self,
-        target: Target,
-        title: &'static str,
-        detail: &'static str,
-        failed: Option<&'static str>,
-    ) {
-        let row = self.described(title, detail.into(), failed, TRACK.0 + 16);
-        self.item(switch_hit(row), target, title);
-    }
-    /// A row of the web's form: a name, a sentence under it and `room` pixels
-    /// at the end for its control. Returns the row. The name is the pane's
-    /// `.frm-lab`, 14 px at 500.
-    pub(super) fn described(
-        &mut self,
-        title: &'static str,
-        detail: Cow<'static, str>,
-        failed: Option<&'static str>,
-        room: u32,
-    ) -> Rect {
-        self.described_face(Face::new(14, 500), title, detail, failed, room)
-    }
-    /// `described` with the name in another face, where the web names the
-    /// row with its own element.
-    pub(super) fn described_face(
-        &mut self,
-        face: Face,
-        title: &'static str,
-        detail: Cow<'static, str>,
-        failed: Option<&'static str>,
-        room: u32,
-    ) -> Rect {
-        let text = self.width.saturating_sub(40 + room);
-        let lines = if detail.is_empty() {
-            0
-        } else {
-            wrap(&detail, 13, text).count().max(1) as u32
-        };
-        let errors = failed.map_or(0, |e| wrap(e, 13, text).count() as u32);
-        // A long name wraps like the web's label instead of being cut.
-        let extra = (face.wrap(title, text).count().max(1) as u32 - 1) * 20;
-        let height = extra
-            + if lines + errors == 0 {
-                56
-            } else {
-                54 + (lines + errors) * 19
-            };
-        let (x, y) = (self.x + 20, self.y);
-        let top = y + if lines + errors == 0 { 18 } else { 16 };
-        let head = Rect::new(x, top, text, extra + 20);
-        self.decor
-            .push(Decor::Wrap(head, title.into(), face, 20, INK));
-        let below = Rect::new(x, y + 40 + extra as i32, text, lines * 19);
-        self.decor
-            .push(Decor::Wrap(below, detail, Face::regular(13), 19, DIM));
-        if let Some(e) = failed {
-            let r = Rect::new(x, below.y + below.height as i32, text, errors * 19);
-            self.decor
-                .push(Decor::Wrap(r, e.into(), Face::regular(13), 19, RED));
-        }
-        self.y += height as i32;
-        Rect::new(self.x, y, self.width, height)
-    }
-}
-/// Where a row's switch answers: the track and 9 px above and below it, as
-/// the web's switch takes presses. The name and sentence beside it do not.
-pub(super) fn switch_hit(row: Rect) -> Rect {
-    Rect::new(
-        row.x + row.width as i32 - 20 - TRACK.0 as i32,
-        row.y + (row.height as i32 - TRACK.1 as i32) / 2 - 9,
-        TRACK.0,
-        TRACK.1 + 18,
-    )
-}
 impl ChatScene {
     pub(super) fn failed(&self, target: Target) -> Option<&'static str> {
         self.appearance
@@ -180,15 +91,20 @@ impl ChatScene {
             .filter(|f| f.0 == target)
             .map(|f| f.1)
     }
-    fn switch_rows(&self, p: &mut Pane, rows: &[(Target, &'static str, &'static str)]) {
-        p.open();
-        for (i, &(target, title, detail)) in rows.iter().enumerate() {
-            if i > 0 {
-                p.rule();
-            }
-            p.switch(target, title, detail, self.failed(target));
+    /// One switch in a box, under a heading unless it is all there is.
+    fn switch_group(
+        &self,
+        p: &mut Pane,
+        heading: Option<&'static str>,
+        (target, title, detail): (Target, &'static str, &'static str),
+    ) {
+        let mut r = Rows::new(p, self.geometry.w);
+        let row = |r: &mut Rows| r.switch(target, title, detail, self.failed(target));
+        match heading {
+            Some(heading) => r.group(heading, row),
+            None => r.boxed(row),
         }
-        p.close();
+        r.done();
     }
     /// What a switch shows: the value asked for while it is saved.
     pub(super) fn switch_value(&self, target: Target) -> Option<bool> {
@@ -290,14 +206,14 @@ impl ChatScene {
     }
     pub(super) fn advanced_pane(&self, p: &mut Pane) {
         if STARTUP {
-            p.heading(web!("preference.system"));
-            self.switch_rows(
+            self.switch_group(
                 p,
-                &[(
+                Some(web!("preference.system")),
+                (
                     Target::Startup,
                     web!("preference.startup"),
                     web!("preference.startupDetail"),
-                )],
+                ),
             );
         }
         // Before the account's settings, which a failed sign-in leaves out:
@@ -314,112 +230,16 @@ impl ChatScene {
         if self.account_missing(p) {
             return;
         }
-        p.heading(web!("preference.advanced"));
-        self.switch_rows(
+        let alone = !STARTUP && ABOUT.get().is_none();
+        self.switch_group(
             p,
-            &[preference(
-                "developerMode",
+            (!alone).then_some(web!("preference.advanced")),
+            (
+                Target::Switch("developerMode"),
                 web!("preference.developerMode"),
                 web!("preference.developerModeDetail"),
-            )],
+            ),
         );
-    }
-    pub(super) fn shortcuts_pane(&self, p: &mut Pane) {
-        p.heading(web!("keybinds.voiceControls"));
-        p.open();
-        let rows = [
-            (
-                web!("keybinds.toggleMute"),
-                web!("keybinds.toggleMuteDetail"),
-            ),
-            (
-                web!("keybinds.toggleDeafen"),
-                web!("keybinds.toggleDeafenDetail"),
-            ),
-            (
-                web!("keybinds.toggleCamera"),
-                web!("keybinds.toggleCameraDetail"),
-            ),
-            (
-                web!("keybinds.disconnect"),
-                web!("keybinds.disconnectDetail"),
-            ),
-            (
-                web!("keybinds.pushToTalk"),
-                web!("keybinds.pushToTalkDetail"),
-            ),
-        ];
-        for (i, (title, detail)) in rows.into_iter().enumerate() {
-            if i > 0 {
-                p.rule();
-            }
-            // A narrow column puts the shortcut under its sentence.
-            let stacked = p.width < STACK;
-            let room = if stacked { 0 } else { 150 };
-            let mut row = p.described_face(Face::new(14, 550), title, detail.into(), None, room);
-            if stacked {
-                row.height += 36;
-                p.y += 36;
-            }
-            p.item(row, Target::Shortcut(i as u8), title);
-        }
-        p.close();
-        p.near(10);
-        p.note(if self.voice.is_some() {
-            tr!(
-                "Kliknij skrót, żeby go zmienić. Zmiany zapisują się na Twoim koncie.",
-                "Press a shortcut to change it. Changes are saved to your account.",
-                "Klicke auf ein Tastenkürzel, um es zu ändern. Änderungen werden im Konto gespeichert."
-            )
-        } else {
-            tr!(
-                "Skróty wczytują się z konta po dołączeniu do kanału głosowego.",
-                "Shortcuts load from your account after joining a voice channel.",
-                "Tastenkürzel werden nach dem Beitritt zu einem Sprachkanal aus dem Konto geladen."
-            )
-        });
-        p.y += 30;
-        for (heading, rows) in [
-            (
-                web!("keybinds.everywhere"),
-                &[("Esc", web!("keybinds.closeSurface"))][..],
-            ),
-            (
-                web!("keybinds.typing"),
-                &[
-                    ("Enter", web!("keybinds.sendMessage")),
-                    ("Shift + Enter", web!("keybinds.newLine")),
-                ][..],
-            ),
-        ] {
-            p.heading(heading);
-            p.open();
-            for (i, &(keys, what)) in rows.iter().enumerate() {
-                if i > 0 {
-                    p.rule();
-                }
-                let end = p.end() - 20;
-                let w = width(keys, 12) + 20;
-                p.decor.push(Decor::Text(
-                    p.x + 20,
-                    p.y + centred(13, 54),
-                    end - w as i32 - 12,
-                    what.into(),
-                    Face::regular(13),
-                    BODY,
-                ));
-                p.decor.push(Decor::Text(
-                    end - w as i32 + 10,
-                    p.y + centred(12, 54),
-                    end,
-                    keys.into(),
-                    Face::regular(12),
-                    INK,
-                ));
-                p.y += 54;
-            }
-            p.close();
-        }
     }
     /// Starts what a pane needs when it is opened.
     pub(super) fn entered_page(&mut self) {
@@ -507,7 +327,6 @@ impl ChatScene {
                     self.action = Some(Action::Social(stellarr_client::social::Op::Unblock(id)))
                 }
             }
-            Target::Shortcut(_) => self.open_shortcuts(),
             _ => {}
         }
     }
@@ -552,53 +371,21 @@ impl ChatScene {
             view::avatar(self, s, r.x, r.y, r.width, &u.id, None);
         }
     }
-    pub(super) fn paint_switch_item(&self, s: &mut Surface, item: &Item, hot: bool) -> bool {
-        let a = &self.appearance;
-        let r = item.rect;
-        let focus = a.focus == Some(item.target);
-        let tint = |s: &mut Surface| {
-            if hot {
-                s.rounded(
-                    Rect::new(r.x + 1, r.y + 1, r.width - 2, r.height - 2),
-                    11,
-                    self.tint(13),
-                )
-            }
-        };
-        match item.target {
-            Target::Switch(_) | Target::Giphy | Target::Startup => {
-                let on = self.switch_value(item.target).unwrap_or(false);
-                let at = Rect::new(r.x, r.y + 9, r.width, TRACK.1);
-                let focus = self.keyed(focus);
-                let state = State {
-                    focus,
-                    ..State::default()
-                };
-                self.kit(Place::Sheet, ROOM).switch(s, at, on, state)
-            }
-            Target::Shortcut(i) => {
-                tint(s);
-                let text = match &self.voice {
-                    Some(v) => v.keys.label(i as usize),
-                    None => "—".into(),
-                };
-                let w = width(&text, 12) + 20;
-                let chip = if r.width < STACK {
-                    Rect::new(r.x + 20, r.y + r.height as i32 - 46, w, 28)
-                } else {
-                    Rect::new(
-                        r.x + r.width as i32 - 20 - w as i32,
-                        r.y + (r.height as i32 - 28) / 2,
-                        w,
-                        28,
-                    )
-                };
-                s.rounded(chip, 6, FIELD);
-                s.border(chip, 6, 1, if focus { INK } else { LINE });
-                draw(s, chip.x + 10, chip.y + centred(12, 28), &text, 12, INK);
-            }
-            _ => return false,
+    pub(super) fn paint_switch_item(&self, s: &mut Surface, item: &Item, state: State) -> bool {
+        if !matches!(
+            item.target,
+            Target::Switch(_) | Target::Giphy | Target::Startup
+        ) {
+            return false;
         }
+        let r = item.rect;
+        let on = self.switch_value(item.target).unwrap_or(false);
+        let at = Rect::new(r.x, r.y + 9, r.width, crate::controls::SWITCH.1);
+        let state = State {
+            focus: state.focus,
+            ..State::default()
+        };
+        self.kit(Place::Sheet, ROOM).switch(s, at, on, state);
         true
     }
 }
@@ -804,17 +591,5 @@ mod tests {
         ));
         c.appearance.switches.open();
         assert_eq!(count(&c, |t| matches!(t, Target::Unblock(_))), 1);
-    }
-    #[test]
-    fn shortcuts_open_the_binding_dialog_and_account_panes_have_no_launch_rows() {
-        let mut c = sheet(Page::Shortcuts, &[]);
-        assert_eq!(count(&c, |t| matches!(t, Target::Shortcut(_))), 5);
-        // The bindings live in the call, so outside one a row says so.
-        c.activate_setting(Target::Shortcut(0));
-        assert!(c.appearance.error.is_some());
-        assert!(!c.tools.is_open());
-        c.voice = Some(stellarr_client::voice::fixture());
-        c.activate_setting(Target::Shortcut(0));
-        assert!(c.tools.is_open());
     }
 }

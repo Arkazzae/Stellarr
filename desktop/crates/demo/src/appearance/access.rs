@@ -169,7 +169,6 @@ impl ChatScene {
             | Target::Commit
             | Target::Reload
             | Target::Unblock(_)
-            | Target::Shortcut(_)
             | Target::Sound
             | Target::TestPopup
             | Target::Slot(..) => (Role::Button, label),

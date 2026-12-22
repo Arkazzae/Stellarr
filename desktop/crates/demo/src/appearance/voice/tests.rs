@@ -3,6 +3,7 @@ use crate::controls::select_height;
 use stellarr_client::chat_ops::admin::{Account, Panel, Request as Admin};
 use stellarr_client::voice::board::{Group, Library, Sound};
 use stellarr_client::voice::check::{Reading, Trouble};
+use stellarr_client::voice::keys::Chord;
 use stellarr_client::voice::{Update, fixture};
 
 const MIC: DeviceKind = DeviceKind::Microphone;
@@ -155,11 +156,11 @@ fn the_quality_rests_while_the_connection_decides_and_stays_when_taken_over() {
 #[test]
 fn a_ladder_takes_the_arrows_round_and_shows_what_it_opens() {
     let mut c = sheet(Page::Voice, 1280);
-    assert!(!has(&c, Knob::Record) && has(&c, Knob::Switch(Switch::Gate)));
+    assert!(!has(&c, Knob::Record(TALK)) && has(&c, Knob::Switch(Switch::Gate)));
     click(&mut c, Knob::Talk(true));
     assert!(call(&c).push_to_talk());
     // The key has a row of its own, and the gate is the key's.
-    assert!(has(&c, Knob::Record) && !has(&c, Knob::Switch(Switch::Gate)));
+    assert!(has(&c, Knob::Record(TALK)) && !has(&c, Knob::Switch(Switch::Gate)));
     c.event(Event::Key(Key::Right), 0);
     assert!(!call(&c).push_to_talk());
     let custom = Knob::Dial(Dial::Warmth);
@@ -176,30 +177,97 @@ fn the_talk_key_is_recorded_kept_at_once_and_put_back_when_refused() {
     click(&mut c, Knob::Talk(true));
     let key = chord("KeyV", false);
     assert!(!c.record_key(&key));
-    click(&mut c, Knob::Record);
-    assert!(c.record_key(&chord("ShiftLeft", false)) && c.appearance.voice.recording);
+    click(&mut c, Knob::Record(TALK));
+    assert!(c.record_key(&chord("ShiftLeft", false)));
+    assert_eq!(c.appearance.voice.recording, Some(TALK));
     // Refused, it goes on waiting, and says why.
     assert!(c.record_key(&chord("Enter", false)));
-    assert!(c.appearance.voice.recording && c.appearance.voice.refused.is_some());
+    assert_eq!(c.appearance.voice.recording, Some(TALK));
+    assert!(c.appearance.voice.trouble.is_some());
     assert!(c.record_key(&key));
     c.event(Event::Key(Key::Talk(false)), 0);
-    assert!(!c.appearance.voice.recording);
+    assert_eq!(c.appearance.voice.recording, None);
     assert_eq!(call(&c).keys.talk(), Some(&key));
     let saved = call(&c).keys.clone();
     assert_eq!(asked(&mut c), Some(Request::Bindings(saved.clone())));
     answer(&mut c, View::Keys(saved));
     // Cleared here, and refused by the server.
-    click(&mut c, Knob::Unbind);
+    click(&mut c, Knob::Unbind(TALK));
     assert_eq!(call(&c).keys.talk(), None);
     assert!(asked(&mut c).is_some());
     c.chat_result(0, ResultView::Error("Brak połączenia"));
     assert_eq!(call(&c).keys.talk(), Some(&key));
-    assert!(c.appearance.voice.refused.is_some());
+    assert!(c.appearance.voice.trouble.is_some());
     // Escape only ends the recording.
-    click(&mut c, Knob::Record);
+    click(&mut c, Knob::Record(TALK));
     assert!(c.record_key(&chord("Escape", false)));
-    assert!(!c.appearance.voice.recording && c.appearance.open);
+    assert!(c.appearance.voice.recording.is_none() && c.appearance.open);
     assert_eq!(call(&c).keys.talk(), Some(&key));
+}
+
+#[test]
+fn a_shortcut_is_recorded_in_its_row_and_all_go_back_at_the_foot() {
+    let usual = Bindings::default();
+    let mute = usual.0[0].clone().unwrap();
+    let mut c = sheet(Page::Shortcuts, 1280);
+    // No call is needed, and one at a time waits for its key.
+    click(&mut c, Knob::Record(0));
+    click(&mut c, Knob::Record(2));
+    assert_eq!(c.appearance.voice.recording, Some(2));
+    // Another action has it: the row says which, and goes on waiting.
+    assert!(c.record_key(&mute));
+    let why = c.appearance.voice.key_trouble(Some(2)).unwrap();
+    assert!(why.contains(web!("keybinds.toggleMute")), "{why}");
+    assert_eq!(call(&c).keys, usual);
+    let free = Chord {
+        code: "KeyG".into(),
+        ..mute
+    };
+    assert!(c.record_key(&free));
+    c.event(Event::Key(Key::Talk(false)), 0);
+    assert_eq!(c.appearance.voice.key_trouble(Some(2)), None);
+    assert_eq!(call(&c).keys.0[2], Some(free));
+    let own = call(&c).keys.clone();
+    assert_eq!(asked(&mut c), Some(Request::Bindings(own.clone())));
+    answer(&mut c, View::Keys(own.clone()));
+    // The server did not take the defaults: the keys are as they were.
+    click(&mut c, Knob::Defaults);
+    assert_eq!(asked(&mut c), Some(Request::Bindings(usual)));
+    c.chat_result(0, ResultView::Error("Brak połączenia"));
+    assert_eq!(call(&c).keys, own);
+    assert!(c.appearance.voice.key_trouble(None).is_some());
+}
+
+#[test]
+fn a_shortcuts_words_and_its_controls_never_meet() {
+    for w in [320, 390, 768, 1024, 1280] {
+        let mut c = sheet(Page::Shortcuts, w);
+        // The widest there can be.
+        c.voice.as_mut().unwrap().keys.0[2] = Some(Chord {
+            code: "PageDown".into(),
+            ctrl: true,
+            alt: true,
+            shift: true,
+            meta: true,
+        });
+        let l = c.settings_layout();
+        let ours: Vec<_> = (l.items.iter())
+            .filter(|i| matches!(i.target, Target::Voice(_)))
+            .map(|i| i.rect)
+            .collect();
+        assert_eq!(ours.len(), 11);
+        for (n, r) in ours.iter().enumerate() {
+            let inside = r.x >= l.body.x && r.x + r.width as i32 <= l.body.x + l.body.width as i32;
+            assert!(inside, "{w}: {r:?}");
+            assert!(ours[n + 1..].iter().all(|o| r.intersection(*o).is_none()));
+            for d in &l.decor {
+                if let Decor::Text(x, y, _, text, face, _) = d {
+                    let words = Rect::new(*x, *y, face.width(text), face.size());
+                    assert_eq!(r.intersection(words), None, "{w}: {text}");
+                }
+            }
+        }
+    }
 }
 
 #[test]

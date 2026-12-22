@@ -364,7 +364,7 @@ mod tests {
         scene.focus.focused = Some(Input);
         assert!(scene.typing());
         scene.focus.focused = None;
-        scene.open_bindings();
+        scene.more_settings();
         assert!(scene.typing());
         // No talk key until the person picks one, as on the web.
         let v = scene.voice.as_ref().unwrap();

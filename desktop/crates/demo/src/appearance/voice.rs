@@ -1,20 +1,20 @@
-//! "Głos i wideo" and "Dźwięki": the call's settings, the same in a call as
-//! outside one. What is changed here reaches a running call at once, and the
-//! account a moment later. The microphone and the camera are open only while
-//! the pane checks them.
+//! "Głos i wideo", "Dźwięki" and "Skróty": the call's settings, the same in
+//! a call as outside one. What is changed here reaches a running call at once,
+//! and the account a moment later. The microphone and the camera are open only
+//! while the pane checks them.
 use super::pane::{Decor, Item, Layout, Pane, Target};
 use super::switches::Ask;
 use super::*;
 use crate::controls::{Choice, Pick, Range, SWITCH, Select, Spot};
 use crate::shell::{noise_hint, noise_label, opus_ceiling, opus_hint, opus_label};
-use std::borrow::Cow;
 use stellarr_client::chat_ops::{Op, ResultView};
 use stellarr_client::voice::board::{Request, View};
 use stellarr_client::voice::check::{Check, Reading, Shown};
-use stellarr_client::voice::keys::{Bindings, Chord, Refusal, TALK, labels};
+use stellarr_client::voice::keys::{Bindings, TALK};
 use stellarr_client::voice::{Controller, DeviceKind, Dial, Switch};
 mod access;
 mod checks;
+mod keys;
 mod paint;
 mod rows;
 mod sounds;
@@ -28,15 +28,17 @@ use sounds::{Sounds, audition_button};
 /// What stands in the web's field for a quality left to the connection.
 const PREMIUM: u8 = 4;
 
-/// A control of the two panes.
+/// A control of these panes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Knob {
     Device(DeviceKind),
     /// Push to talk, or voice activity.
     Talk(bool),
-    /// Records the talk key, or stops recording it.
-    Record,
-    Unbind,
+    /// Records the shortcut at that place, or stops recording it.
+    Record(usize),
+    Unbind(usize),
+    /// Brings back the shortcuts everybody starts with.
+    Defaults,
     Dial(Dial),
     Switch(Switch),
     Noise(u8),
@@ -98,7 +100,7 @@ impl Wish {
 
 #[derive(Default)]
 pub(super) struct Voice {
-    /// The pane on screen, of these two. The devices are followed and the
+    /// The pane on screen, of these three. The devices are followed and the
     /// checks run only while it is.
     shown: Option<Page>,
     list: Select,
@@ -108,12 +110,14 @@ pub(super) struct Voice {
     held: Option<Knob>,
     /// The foot asks whether to go back to the defaults.
     asking: bool,
-    recording: bool,
-    /// Why the last key recorded was not taken.
-    refused: Option<Cow<'static, str>>,
+    /// The shortcut that waits for its key.
+    recording: Option<usize>,
+    trouble: Option<keys::Trouble>,
     /// The keys still to be saved, and the ones the account has.
     keys: Option<Bindings>,
     saved: Option<Bindings>,
+    /// Which of them changed last; none when all went back to the defaults.
+    changed: Option<usize>,
     /// A switch pressed while the account was busy with one of these.
     later: Option<Target>,
     sounds: Sounds,
@@ -227,8 +231,9 @@ fn rung_hint(knob: Knob) -> &'static str {
         _ => "",
     }
 }
-fn clear_button() -> Button<'static> {
-    Button::new(Look::Plain, web!("keybinds.clear"))
+/// Whether a page of the settings is one of these.
+fn is_ours(page: Page) -> bool {
+    matches!(page, Page::Sounds | Page::Voice | Page::Shortcuts)
 }
 fn foot_button(knob: Knob) -> Option<Button<'static>> {
     let button = match knob {
@@ -239,28 +244,6 @@ fn foot_button(knob: Knob) -> Option<Button<'static>> {
     };
     Some(button.small())
 }
-/// Whether only a modifier is down, and the chord's own key still to come.
-pub(crate) fn modifier_alone(chord: &Chord) -> bool {
-    ["Shift", "Control", "Alt", "Meta"].iter().any(|m| {
-        let side = chord.code.strip_prefix(m);
-        side.is_some_and(|s| s == "Left" || s == "Right")
-    })
-}
-/// Why a chord was not taken.
-pub(crate) fn refusal(why: Refusal) -> Cow<'static, str> {
-    match why {
-        Refusal::NeedsModifier => web!("keybinds.needsModifier").into(),
-        Refusal::Reserved => web!("keybinds.reserved").into(),
-        Refusal::Conflict(n) => tr_fmt!(
-            "Ta kombinacja jest już przypisana do: {}.",
-            "That shortcut is already assigned to: {}.",
-            "Diese Verknüpfung ist bereits zugeordnet: {}.",
-            labels()[n]
-        )
-        .into(),
-    }
-}
-
 /// What the keyboard, the pointer and a press do.
 impl ChatScene {
     /// An event of the settings sheet: these panes' first, then the sheet's.
@@ -270,7 +253,7 @@ impl ChatScene {
         }
     }
     fn voice_pane_event(&mut self, e: &Event, now_ms: u64) -> bool {
-        if !matches!(self.appearance.page, Page::Sounds | Page::Voice) {
+        if !is_ours(self.appearance.page) {
             return false;
         }
         if let Event::Move(x, y) = e {
@@ -383,8 +366,8 @@ impl ChatScene {
                 .pointer
                 .and_then(|(x, y)| Some((l.under((x, y))?.target, x)));
             let a = &mut self.appearance;
-            if !matches!(hit, Some((Target::Voice(Knob::Record), _))) {
-                a.voice.recording = false;
+            if !matches!(hit, Some((Target::Voice(Knob::Record(_)), _))) {
+                a.voice.stop_recording();
             }
             let Some((target @ Target::Voice(knob), x)) = hit else {
                 return false;
@@ -423,7 +406,7 @@ impl ChatScene {
                 self.voice_action(knob);
                 true
             }
-            Event::Key(key @ (Key::Left | Key::Up | Key::Right | Key::Down)) if knob.rung() => {
+            Event::Key(key) if knob.rung() => {
                 let same = std::mem::discriminant(&knob);
                 let rungs: Vec<_> = (l.items.iter())
                     .filter_map(|i| match i.target {
@@ -431,13 +414,12 @@ impl ChatScene {
                         _ => None,
                     })
                     .collect();
-                let n = rungs.len();
-                if let Some(i) = rungs.iter().position(|k| *k == knob) {
-                    let back = matches!(key, Key::Left | Key::Up);
-                    let next = rungs[(i + if back { n - 1 } else { 1 }) % n];
-                    self.appearance.focus = Some(Target::Voice(next));
-                    self.voice_action(next);
-                }
+                let from = rungs.iter().position(|k| *k == knob);
+                let Some(to) = from.and_then(|i| rove(*key, i, rungs.len())) else {
+                    return false;
+                };
+                self.appearance.focus = Some(Target::Voice(rungs[to]));
+                self.voice_action(rungs[to]);
                 true
             }
             _ => false,
@@ -452,7 +434,8 @@ impl ChatScene {
             Knob::Reload => false,
             _ => self.voice.as_ref().is_none_or(|v| match knob {
                 Knob::Quality => v.choice(3) == 0,
-                Knob::Unbind => v.keys.talk().is_none(),
+                Knob::Unbind(i) => v.keys.0[i].is_none(),
+                Knob::Defaults => v.keys == Bindings::default(),
                 Knob::Check(DeviceKind::Microphone) => v.checks().microphone == Check::Opening,
                 Knob::Check(DeviceKind::Camera) => v.checks().camera == Check::Opening,
                 _ => false,
@@ -464,7 +447,7 @@ impl ChatScene {
             return;
         }
         let state = &mut self.appearance.voice;
-        let recording = std::mem::take(&mut state.recording);
+        let recording = state.stop_recording();
         if knob.list() {
             let chosen = self.offer(knob).chosen;
             let state = &mut self.appearance.voice;
@@ -473,13 +456,17 @@ impl ChatScene {
             return;
         }
         match knob {
-            Knob::Record => {
-                state.recording = !recording;
-                state.refused = None;
+            Knob::Record(i) => {
+                state.recording = (recording != Some(i)).then_some(i);
+                state.trouble = None;
             }
-            Knob::Unbind => {
-                state.refused = None;
-                let _ = self.bind_talk(None);
+            Knob::Unbind(i) => {
+                state.trouble = None;
+                let _ = self.bind_key(i, None);
+            }
+            Knob::Defaults => {
+                state.trouble = None;
+                self.keep_keys(Bindings::default(), None);
             }
             Knob::Reset | Knob::Keep | Knob::Restore => {
                 state.asking = knob == Knob::Reset;
@@ -525,43 +512,6 @@ impl ChatScene {
             }
         }
     }
-    /// Takes the key being recorded. False when none is.
-    pub(crate) fn record_talk_key(&mut self, chord: &Chord) -> bool {
-        let voice = &mut self.appearance.voice;
-        if !voice.recording || voice.shown != Some(Page::Voice) || self.tools.is_open() {
-            return false;
-        }
-        if modifier_alone(chord) {
-            return true;
-        }
-        voice.refused = None;
-        voice.recording = false;
-        if chord.code != "Escape" {
-            let clear = matches!(chord.code.as_str(), "Backspace" | "Delete");
-            if let Err(why) = self.bind_talk((!clear).then(|| chord.clone())) {
-                // As on the web, a refused chord leaves the recording open.
-                let voice = &mut self.appearance.voice;
-                voice.refused = Some(refusal(why));
-                voice.recording = true;
-            }
-        }
-        true
-    }
-    fn bind_talk(&mut self, key: Option<Chord>) -> Result<(), Refusal> {
-        let Some(v) = &mut self.voice else {
-            return Ok(());
-        };
-        let mut keys = v.keys.clone();
-        keys.assign(TALK, key)?;
-        if keys != v.keys {
-            v.stop_talking();
-            let before = std::mem::replace(&mut v.keys, keys.clone());
-            let state = &mut self.appearance.voice;
-            state.saved.get_or_insert(before);
-            state.keys = Some(keys);
-        }
-        Ok(())
-    }
     /// What a field's list offers.
     fn offer(&self, knob: Knob) -> Offer {
         let (Knob::Device(kind), Some(v)) = (knob, &self.voice) else {
@@ -603,7 +553,7 @@ impl ChatScene {
     pub(crate) fn follow_voice_pane(&mut self) {
         let a = &mut self.appearance;
         let seen = a.open && !self.shell.share_warning;
-        let page = Some(a.page).filter(|p| seen && matches!(p, Page::Sounds | Page::Voice));
+        let page = Some(a.page).filter(|p| seen && is_ours(*p));
         let state = &mut a.voice;
         let before = std::mem::replace(&mut state.shown, page);
         if let (Some(Page::Voice), Some(v)) = (page, &mut self.voice) {
@@ -616,8 +566,8 @@ impl ChatScene {
             state.list.close();
             state.held = None;
             state.asking = false;
-            state.recording = false;
-            state.refused = None;
+            state.recording = None;
+            state.trouble = None;
             state.sounds.left();
             if let Some(v) = &mut self.voice {
                 if before == Some(Page::Voice) {
@@ -688,7 +638,8 @@ impl ChatScene {
                             v.stop_talking();
                             v.keys = before;
                         }
-                        state.refused = Some(language::worker_message(e).into());
+                        let why = language::worker_message(e).into();
+                        state.trouble = Some((state.changed, why));
                     }
                     Wish::Choose => state.sounds.sending = None,
                     Wish::Library => state.sounds.refused(),
