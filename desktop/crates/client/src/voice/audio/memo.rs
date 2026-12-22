@@ -248,6 +248,8 @@ impl Controller {
                 )
                 .map_err(|_| Fault::Closed)?;
                 tell.lock().unwrap().open = true;
+                #[cfg(target_os = "macos")]
+                let _exact = crate::voice::timers::Exact::keep();
                 let started = Instant::now();
                 let mut last = Instant::now();
                 while !stop.load(Ordering::Acquire)

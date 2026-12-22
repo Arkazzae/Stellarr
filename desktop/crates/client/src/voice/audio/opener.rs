@@ -739,6 +739,8 @@ mod system {
         assert_eq!(MICROPHONE.leave(), Leave::Given);
         let quiet = running();
         let listing = system().list().unwrap();
+        // A call lists them every two seconds.
+        assert_eq!(running(), quiet, "a listing left one open");
         println!("microphones: {listing:?}");
         let named = listing.names[0].iter().cloned().map(Some);
         for device in std::iter::once(None).chain(named) {

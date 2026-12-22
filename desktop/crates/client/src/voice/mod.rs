@@ -39,6 +39,8 @@ pub(crate) mod sframe;
 #[cfg(test)]
 mod tests;
 mod thread;
+#[cfg(target_os = "macos")]
+mod timers;
 use super::{
     Channel, Event, INVALID, NETWORK, Output, ResultWire,
     http::Api,
@@ -1104,6 +1106,8 @@ async fn run_calls(
             biased;
             _=cancel=> {if rx.has_changed().is_err(){break}},
             result=async{
+                #[cfg(target_os = "macos")]
+                let _exact = timers::Exact::keep();
                 tokio::select!{
                     biased;
                     _=keys.changed(), if target.encrypted=>Err(LOST),
