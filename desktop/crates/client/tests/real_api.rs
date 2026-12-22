@@ -1461,6 +1461,9 @@ mod voice_members;
 #[path = "support/webhooks.rs"]
 mod webhooks;
 
+#[path = "support/calls.rs"]
+mod calls;
+
 #[path = "support/empty.rs"]
 mod empty;
 
