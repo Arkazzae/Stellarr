@@ -247,7 +247,8 @@ fn the_pane_is_left_by_every_way_out() {
         },
         |c| c.shell.media_open = true,
         |c| {
-            c.open_server_settings(crate::chat_ops::sheet::Pane::Sounds);
+            c.composer_permissions(["manageServer".to_owned()].into());
+            assert!(c.open_server_settings(crate::chat_ops::sheet::Pane::Sounds));
         },
     ];
     for (i, leave) in ways.into_iter().enumerate() {

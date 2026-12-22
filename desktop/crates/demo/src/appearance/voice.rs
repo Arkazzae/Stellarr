@@ -293,7 +293,9 @@ impl ChatScene {
         }
         let call = self.voice.as_ref().is_some_and(|v| v.connected);
         let free = !self.shell.media_open && !self.popped() && !self.tools.is_open();
-        if call && free && self.action.is_none() {
+        // The sheet's own reads may still wait to be sent; only signing out
+        // leaves nothing to come back to.
+        if call && free && !matches!(self.action, Some(Action::Logout)) {
             self.media_action(Control::Media);
         }
     }
