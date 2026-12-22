@@ -315,16 +315,14 @@ impl Sheet {
                     }
                     What::Operator(name, url) => {
                         line(self, x, y, name, room, BODY);
-                        let link = safe_link(url);
-                        let shown = link.as_deref().unwrap_or(url);
-                        let ink = if link.is_some() { LILAC } else { BODY };
-                        line(self, x, y + VALUE, shown, room, ink);
-                        if let Some(link) = link {
-                            let wide = value.width(&link).min(room);
+                        // The address as given, in the line's own colour.
+                        line(self, x, y + VALUE, url, room, BODY);
+                        if let Some(link) = safe_link(url) {
+                            let wide = value.width(url).min(room);
                             let r = Rect::new(x, px(y + VALUE), wide, 18);
                             let leads = Leads {
                                 n: self.links.len(),
-                                shown: link.clone(),
+                                shown: url.clone(),
                                 url: link,
                             };
                             self.links.push((r, leads));
