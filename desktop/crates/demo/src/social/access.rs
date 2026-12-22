@@ -2,8 +2,10 @@
 //! order, named as the web client names them, the open step's words and the
 //! conversation's history. A typed PIN or code never enters the tree; a
 //! code shown on a step's card is read, as on web.
+use super::talk::RowPart;
 use super::*;
 use crate::accessibility::live::{Line, Log, Place, TAIL};
+use crate::accessibility::parts::Part as Area;
 use crate::accessibility::typed::Wrap;
 use crate::accessibility::{Snapshot, Target};
 use crate::chat_ops::ActivityLayer;
@@ -11,6 +13,15 @@ use crate::chat_ops::agenda::picker::Part;
 use crate::inline::access::{headed, spoken};
 use crate::transcript::access::{attached, file_words, word};
 use accesskit::{HasPopup, Live, Node, Role, Toggled};
+
+/// What is read next of the messages side.
+enum Step {
+    /// The conversation's row, and what it scrolls in.
+    Message(usize, Rect),
+    /// A control by its place in the hit list, and whether it stands among
+    /// the messages.
+    Control(usize, bool),
+}
 
 /// Icon buttons carry a glyph name where a label would be; it is never read.
 fn glyph(label: &str) -> bool {
@@ -118,8 +129,24 @@ impl ChatScene {
         tree.leave(page);
         let picked = self.accessible_suggestions(tree);
         let controls = self.social_buttons();
-        let buttons: Vec<_> = controls.iter().map(|(b, ..)| b).collect();
-        for i in super::keys::field_order(&buttons, self.dm_composing()) {
+        let front = self.private_front();
+        let mut log = None;
+        for step in self.reading_order(&controls) {
+            let (i, within) = match step {
+                Step::Message(i, clip) => {
+                    tree.leave(page);
+                    if log.is_none() {
+                        log = Some(self.accessible_part(tree, Area::Log, clip));
+                    }
+                    tree.leave(log);
+                    if let Some(front) = &front {
+                        self.accessible_message(tree, front, i);
+                    }
+                    self.accessible_pictures(tree, i, clip);
+                    continue;
+                }
+                Step::Control(i, within) => (i, within),
+            };
             let (b, r, label) = &controls[i];
             // A command stands in the field in place of the draft.
             if *b == Button::Input && self.accessible_arguments(tree, picked) {
@@ -147,11 +174,12 @@ impl ChatScene {
                 Button::SendLater(_) => Role::MenuItem,
                 Button::Find => Role::SearchInput,
                 Button::Saved => Role::CheckBox,
-                Button::Row(id, talk::RowPart::Clip(n, part)) => match p.private_file(id, *n) {
+                Button::Row(id, RowPart::Clip(n, part)) => match p.private_file(id, *n) {
                     Some(f) => self.clip_words(f, *part).1,
                     None => continue,
                 },
-                Button::Row(_, talk::RowPart::Card(_)) => Role::Link,
+                Button::Row(_, RowPart::Card(_)) => Role::Link,
+                Button::Row(_, RowPart::Picture(_)) => Role::Image,
                 _ => Role::Button,
             };
             // Typing goes to the field while nothing else holds the focus.
@@ -172,9 +200,10 @@ impl ChatScene {
             // The answers stand in the call's card, the rest beside it.
             tree.leave(match b {
                 Button::Answer | Button::Run(Op::Decline(_)) => ring,
+                _ if within => log,
                 _ => page,
             });
-            if let Button::Row(id, talk::RowPart::Word(stop)) = b {
+            if let Button::Row(id, RowPart::Word(stop)) = b {
                 if let Some((row, lit)) = self.talk_word(id, *stop) {
                     word(tree, Target::Social(i), r, row, *stop, focused, lit);
                 }
@@ -213,12 +242,12 @@ impl ChatScene {
                     node.add_action(accesskit::Action::Click);
                 }
                 Button::Refused(_) => node.set_description(web!("voiceError.titleEncryption")),
-                Button::Row(id, talk::RowPart::Clip(n, part)) => {
+                Button::Row(id, RowPart::Clip(n, part)) => {
                     if let Some(f) = p.private_file(id, *n) {
                         self.clip_node(node, f, *part)
                     }
                 }
-                Button::Row(id, talk::RowPart::Fetch(n)) => {
+                Button::Row(id, RowPart::Fetch(n)) => {
                     if let Some(f) = p.private_file(id, *n) {
                         self.save_node(node, &f.id)
                     }
@@ -252,6 +281,8 @@ impl ChatScene {
                 node.set_description(about);
             }
             match b {
+                Button::Row(_, RowPart::Author(_)) => node.set_has_popup(HasPopup::Dialog),
+                Button::Row(_, RowPart::Picture(_)) => node.add_action(accesskit::Action::Click),
                 Button::Profile(_) if *label != "channelPanel" => {
                     node.set_has_popup(HasPopup::Dialog)
                 }
@@ -302,7 +333,6 @@ impl ChatScene {
             node.set_label(text);
             tree.push(Target::Read, r, node, false);
         }
-        self.accessible_history(tree);
         // One live line: the step's warning, else the panel's notice. Both
         // are our own words.
         let (notice, live): (std::borrow::Cow<str>, _) = if p.security.is_some() && p.differs() {
@@ -345,18 +375,56 @@ impl ChatScene {
         })
     }
 
-    /// The open conversation as far as it shows: its messages, and the
-    /// notices between them, as a channel's are read. Nothing while a card
-    /// or a menu lies over it.
-    fn accessible_history(&self, tree: &mut Snapshot) {
+    /// The controls in the keyboard's order, and the open conversation's
+    /// messages as far as they show, each with what is pressed in it after
+    /// it: under the header, before the field, as on the web. No messages
+    /// while a card or a menu lies over them.
+    fn reading_order(&self, controls: &[(Button, Rect, &'static str)]) -> Vec<Step> {
+        let buttons: Vec<_> = controls.iter().map(|(b, ..)| b).collect();
+        let mut rest = super::keys::field_order(&buttons, self.dm_composing());
         let covered = self.rail_only() || self.talk_covered() || self.social.security.is_some();
         let Some(front) = self.private_front().filter(|_| !covered) else {
-            return;
+            return rest.into_iter().map(|k| Step::Control(k, false)).collect();
         };
+        let mut rows = vec![];
         for i in front.timeline.visible() {
-            self.accessible_message(tree, &front, i);
-            self.accessible_pictures(tree, i, front.view);
+            rows.push(Step::Message(i, front.view));
+            let id = front.messages[i].private().map(|p| p.id());
+            let notice = self.notice_controls(i);
+            rest.retain(|&k| {
+                let (b, r, _) = &controls[k];
+                let own = match b {
+                    Button::Row(of, _) => Some(of) == id,
+                    // The note in place of the field may offer the same.
+                    b => (notice.iter())
+                        .any(|(own, at, _)| own == b && at.intersection(front.view) == Some(*r)),
+                };
+                if own {
+                    rows.push(Step::Control(k, true));
+                }
+                !own
+            });
         }
+        // The one way to write again stands in place of the field.
+        let off = self.composer_off().and_then(|(_, act)| act);
+        let off = off.as_ref().map(|(b, _)| b);
+        let after = |b: &Button| {
+            use Button::*;
+            let own = matches!(b, Latest | ShowScheduled | Browse | Emoji | Chip(..));
+            own || matches!(b, Write(_)) || Some(b) == off
+        };
+        let at = rest.iter().position(|&k| after(buttons[k]));
+        let at = at.unwrap_or(rest.len());
+        let tail = rest.split_off(at);
+        let control = |k| Step::Control(k, false);
+        let mut order: Vec<_> = rest.into_iter().map(control).collect();
+        order.extend(rows);
+        order.extend(tail.into_iter().map(control));
+        order
+    }
+    /// Whose messages the open conversation has.
+    pub(crate) fn talk_name(&self) -> Option<&str> {
+        Some(self.social.current()?.peer.display_name.as_str())
     }
 
     fn camera_on(&self) -> bool {

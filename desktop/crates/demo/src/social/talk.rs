@@ -53,7 +53,7 @@ impl Private {
 /// What of a message a press is on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum RowPart {
-    /// A link, a hidden word or a block of code in its text.
+    /// A link, a hidden word or a block of code in its text, for the pointer.
     Text,
     /// Where the keyboard stops in the text: a link, a covered spoiler, a
     /// block of code and its buttons.
@@ -67,14 +67,13 @@ pub(super) enum RowPart {
     Clip(usize, ClipPart),
     /// A part of the card of a message that is a GIF.
     Card(usize),
-    /// Whose it is, by the name, or by the face, where the keyboard has no
-    /// second stop.
+    /// Whose it is, by the name, or by the face.
     Author(bool),
 }
 impl RowPart {
     /// The keyboard stops here.
     pub(super) fn stop(self) -> bool {
-        !matches!(self, Self::Text | Self::Author(true))
+        self != Self::Text
     }
     /// A press there may select words instead.
     pub(super) fn words(self) -> bool {
@@ -198,7 +197,7 @@ impl Talk {
     fn id(&self, i: usize) -> Option<&PrivateId> {
         Some(&self.rows.get(i)?.private()?.id)
     }
-    fn place(&self, id: &PrivateId) -> Option<usize> {
+    pub(super) fn place(&self, id: &PrivateId) -> Option<usize> {
         (0..self.rows.len()).find(|&i| self.id(i) == Some(id))
     }
     /// Pixels of history below the view.
@@ -863,9 +862,9 @@ impl ChatScene {
             let place = |n: usize| self.placed_files(i).nth(n).map(|(_, r)| (r, 9));
             let ring = match *part {
                 RowPart::Picture(n) | RowPart::Open(n) => place(n),
-                RowPart::Author(_) => {
-                    let front = self.private_front();
-                    front.and_then(|f| f.author(i)).map(|[_, name]| (name, 4))
+                RowPart::Author(face) => {
+                    let places = self.private_front().and_then(|f| f.author(i));
+                    places.map(|p| if face { (p[0], 20) } else { (p[1], 4) })
                 }
                 // Words are ringed line by line.
                 RowPart::Word(stop) => {
@@ -997,8 +996,8 @@ impl ChatScene {
                 }
             };
             if let Some([face, name]) = front.author(i) {
-                push(RowPart::Author(false), name);
                 push(RowPart::Author(true), face);
+                push(RowPart::Author(false), name);
             }
             for (stop, boxes) in self.talk_words(i) {
                 if let Some(r) = boxes.iter().find_map(|r| r.intersection(front.view)) {
@@ -1106,12 +1105,21 @@ impl ChatScene {
             RowPart::Open(_) => {
                 Some(tr!("Pokaż podgląd", "Show preview", "Vorschau anzeigen").into())
             }
-            RowPart::Author(false) => {
-                Some(self.social.private_message(id)?.author.display_name.clone())
+            RowPart::Author(face) => {
+                let name = &self.social.private_message(id)?.author.display_name;
+                Some(if face {
+                    tr_fmt!("Profil: {}", "Profile: {}", "Profil: {}", name)
+                } else {
+                    name.clone()
+                })
             }
-            // The words and the picture have nodes of their own.
-            RowPart::Text | RowPart::Picture(_) | RowPart::Author(true) => None,
             RowPart::Word(stop) => self.talk_word(id, stop)?.0.word_name(stop),
+            RowPart::Picture(n) => {
+                let i = self.social.talk.place(id)?;
+                let file = self.social.talk.rows[i].files().get(n)?;
+                Some(file.name.clone())
+            }
+            RowPart::Text => None,
         }
     }
 }

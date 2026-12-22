@@ -1,6 +1,6 @@
 //! The list dialog for a screen reader: the questions and the profile form.
 //! The inbox and the events describe themselves; the scheduled messages, the
-//! form of an event, the recorder and the soundboard are not described yet.
+//! form of an event and the recorder are not described yet.
 use super::*;
 use crate::accessibility::live::Line;
 use crate::accessibility::typed::Wrap;

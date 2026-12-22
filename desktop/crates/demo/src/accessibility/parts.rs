@@ -7,7 +7,7 @@ pub(crate) enum Part {
     Servers,
     Rail,
     Room,
-    /// The channel's messages, inside `Room`.
+    /// The channel's messages, inside `Room`, or a conversation's.
     Log,
     Thread,
     Panel,
@@ -93,12 +93,20 @@ impl ChatScene {
         parts
     }
     /// One part by its name on the web; the room has none there.
-    pub(super) fn accessible_part(&self, tree: &mut Snapshot, part: Part, r: Rect) -> usize {
+    pub(crate) fn accessible_part(&self, tree: &mut Snapshot, part: Part, r: Rect) -> usize {
         let mut node = Node::new(part.role());
         match part {
             Part::Servers => node.set_label(web!("shell.serversAndMessages")),
             Part::Rail => node.set_label(web!("shell.serverAndChannels")),
             Part::Room => {}
+            Part::Log if self.social.open => {
+                let name = self.talk_name().unwrap_or_default();
+                node.set_label(tr_fmt!(
+                    "Wiadomości z {name}",
+                    "Messages with {name}",
+                    "Nachrichten mit {name}"
+                ));
+            }
             Part::Log => {
                 let channel = self.channel(self.active);
                 node.set_label(tr_fmt!(

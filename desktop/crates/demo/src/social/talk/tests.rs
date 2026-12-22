@@ -127,6 +127,72 @@ fn a_hidden_word_shows_once_it_is_pressed_and_stays_open() {
 }
 
 #[test]
+fn the_keyboard_and_a_reader_reach_what_a_message_holds() {
+    use accesskit::Role;
+    let words = "[strona](https://example.org/a) i ||tajne||";
+    let mut scene = open(vec![message("1", 0, words)], None);
+    let id = row(&scene, "1").private().unwrap().id().clone();
+    let (link, hidden) = (Stop::Link(0), Stop::Spoiler(0));
+    let mut walk = vec![];
+    for _ in 0..60 {
+        scene.event(Event::Tab { reverse: false }, 0);
+        if let Some(Button::Row(of, part)) = &scene.social.home.focus
+            && !walk.contains(part)
+        {
+            assert_eq!(*of, id);
+            walk.push(*part);
+        }
+    }
+    use RowPart::{Author, Word};
+    assert_eq!(
+        walk,
+        [Author(true), Author(false), Word(link), Word(hidden)]
+    );
+    // Read after the message, in the log and before the field.
+    let on = |scene: &mut ChatScene, stop| {
+        scene.social.home.focus = Some(Button::Row(id.clone(), Word(stop)));
+    };
+    on(&mut scene, link);
+    let tree = Snapshot::new(1., None, Some(&scene)).items;
+    let role = |role| tree.iter().position(|i| i.node.role() == role).unwrap();
+    let log = role(Role::Log);
+    let inside: Vec<_> = tree.iter().filter(|i| i.inside == Some(log)).collect();
+    let last = &inside[inside.len() - 5..];
+    let roles: Vec<_> = last.iter().map(|i| i.node.role()).collect();
+    use Role::{Button as Press, Label, Link};
+    assert_eq!(roles, [Label, Press, Press, Link, Press]);
+    assert_eq!(last[3].node.label(), Some("strona"));
+    assert_eq!(last[4].node.label(), Some(web!("message.spoiler")));
+    assert!(last[3].focused && log < role(Role::MultilineTextInput));
+    // The language of a draft that is code stands with the field too.
+    scene.toggle_code();
+    let tree = Snapshot::new(1., None, Some(&scene)).items;
+    let within =
+        |i: &crate::accessibility::Item| i.inside.is_some_and(|k| tree[k].node.role() == Role::Log);
+    let last = tree.iter().rposition(within).unwrap();
+    let name = crate::composer::writing_name(Control::Language);
+    let language = tree.iter().position(|i| i.node.label() == name);
+    assert!(last < language.unwrap());
+    // Tab stays in the code, so a reader is told the way out.
+    let field = tree
+        .iter()
+        .rfind(|i| i.node.role() == Role::MultilineTextInput);
+    let told = field.and_then(|i| i.node.description()).unwrap();
+    assert!(told.contains("Escape"), "{told}");
+    scene.toggle_code();
+    // The space bar uncovers a word and writes nothing; a link takes Enter.
+    on(&mut scene, hidden);
+    scene.event(Event::Text(" ".into()), 0);
+    assert!(row(&scene, "1").spoken_body().contains("tajne"));
+    on(&mut scene, link);
+    scene.event(Event::Text(" ".into()), 0);
+    assert!(scene.take_action().is_none() && scene.social.field.body.is_empty());
+    scene.event(Event::Key(Key::Enter), 0);
+    let there = Action::OpenWeb("https://example.org/a".into());
+    assert_eq!(scene.take_action(), Some(there));
+}
+
+#[test]
 fn a_link_opens_at_once_and_asks_only_when_its_words_name_another_place() {
     let words = "[strona](https://example.org/a)";
     let mut scene = open(vec![message("1", 0, words)], None);

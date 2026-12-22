@@ -666,6 +666,17 @@ impl ChatScene {
                 }
                 let page = p.conversation.is_none();
                 if !p.home.find && !drawer && !page {
+                    // The space bar presses a button that has the keyboard,
+                    // as in a browser; a link takes Enter alone.
+                    let press = matches!(&event, Event::Text(t) if t == " ");
+                    if press
+                        && let Some(b) = &p.home.focus
+                        && *b != Button::Input
+                    {
+                        use crate::inline::stops::Stop::Link;
+                        let link = matches!(b, Button::Row(_, talk::RowPart::Word(Link(_))));
+                        return (!link).then_some(Event::Key(Key::Enter));
+                    }
                     if !keys {
                         return None;
                     }

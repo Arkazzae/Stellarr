@@ -68,17 +68,21 @@ impl ChatScene {
     }
     /// The pictures of row `i` inside `area`, read by their names as the
     /// web's `alt` is. One that nobody measured takes no room until its file
-    /// is in, and has its name all the same.
+    /// is in, and has its name all the same. A conversation's others are
+    /// stops, read as such.
     pub(crate) fn accessible_pictures(&self, tree: &mut Snapshot, i: usize, area: Rect) {
-        let row = &self.front().messages[i];
+        let front = self.front();
+        let row = &front.messages[i];
         let picture = |f: &Attachment| row.stands(f) == Stands::Picture;
         if !row.files().iter().any(picture) {
             return;
         }
         for (n, r) in self.placed_files(i) {
             let f = &row.files()[n];
+            let bare = r.width == 0 || r.height == 0;
             let r = Rect::new(r.x, r.y, r.width.max(1), r.height.max(1));
-            let Some(r) = r.intersection(area).filter(|_| picture(f)) else {
+            let here = picture(f) && (bare || !front.private());
+            let Some(r) = r.intersection(area).filter(|_| here) else {
                 continue;
             };
             let mut node = Node::new(Role::Image);
