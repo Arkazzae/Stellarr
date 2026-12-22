@@ -176,11 +176,13 @@ impl ChatScene {
         soft: Color,
     ) -> i32 {
         const HEAD: i32 = 24;
-        const FACE: i32 = 40;
+        /// The rows are the transcript's, whose faces are 40 px.
+        const COLUMN: i32 = 40;
+        const FACE: i32 = 32;
         let style = self.appearance.style;
         let (gap, leading) = (style.gap as i32, style.leading as i32);
         let pad = if self.geometry.w < 768 { 16 } else { 20 };
-        let x = feed.x + pad + FACE + 12;
+        let x = feed.x + pad + COLUMN + 12;
         let room = (feed.x + feed.width as i32 - pad - x).max(1) as u32;
         let face = style.face();
         // Nils answers Ada by name.
