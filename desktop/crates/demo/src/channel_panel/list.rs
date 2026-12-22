@@ -182,7 +182,7 @@ impl ChatScene {
             self.panel_button().max(36) as u32,
         )
     }
-    pub(super) fn panel_body(&self) -> Rect {
+    pub(crate) fn panel_body(&self) -> Rect {
         let r = self.panel_rect();
         let top = r.y
             + HEAD
