@@ -261,7 +261,7 @@ fn the_way_back_is_a_control_named_for_what_it_does() {
     c.focus.focused = Some(Control::Latest);
     c.event(Event::Key(Key::Enter), 0);
     assert!(c.at_bottom());
-    assert_eq!(c.focus.focused, Some(Control::Input));
+    assert_eq!(c.focus.focused, None, "it went with the button");
 }
 
 #[test]

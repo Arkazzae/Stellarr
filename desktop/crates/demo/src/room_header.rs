@@ -325,6 +325,14 @@ mod tests {
         assert!(!demo.controls().iter().any(|(c, _)| *c == Search));
         demo.event(Event::Key(Key::Find), 0);
         assert!(demo.shell.search, "Ctrl+F keeps the local find");
+        // It leaves the keyboard where it was, as a browser's own does.
+        demo.event(Event::Key(Key::Escape), 0);
+        assert!(!demo.shell.search && demo.focus.focused.is_none());
+        demo.focus.focused = Some(Input);
+        demo.event(Event::Key(Key::Find), 0);
+        assert_eq!(demo.focus.focused, Some(Query));
+        demo.event(Event::Key(Key::Escape), 0);
+        assert_eq!(demo.focus.focused, Some(Input));
         let mut c = scene(680, 700);
         c.pointer_coarse(true);
         let list = header(&c);

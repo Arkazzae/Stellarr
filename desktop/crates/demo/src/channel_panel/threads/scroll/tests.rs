@@ -89,10 +89,12 @@ fn the_way_down_shows_up_in_a_thread_and_names_what_arrived() {
     assert_eq!(c.thread_front().unwrap().row_y(20), stood);
     let pill = c.thread_jump().unwrap();
     assert!(reader(&c).missed && pill.width > 34);
-    // The press goes to the end and back to the field.
+    // The press goes to the end, and the keyboard leaves with the button.
     press(&mut c, pill);
     assert!(c.thread_jump().is_none() && !reader(&c).missed);
     assert_eq!(c.thread_below(), 0);
+    assert!(!c.typing());
+    c.thread_field_focus();
     c.event(Event::Text("ok".into()), 0);
     assert_eq!(c.thread_caption(), "ok");
     // Nothing new: the round arrow again. The keyboard finds it after the

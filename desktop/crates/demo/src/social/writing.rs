@@ -88,11 +88,7 @@ impl ChatScene {
             Control::CodeMode => self.toggle_code(),
             Control::CodeOff => self.write_code(false),
             Control::Language => self.ask_language(),
-            Control::Format => {
-                let open = !self.social.format;
-                self.enter_talk();
-                self.social.format = open;
-            }
+            Control::Format => self.social.format = !self.social.format,
             Control::Spoiler | Control::Style(_) => {
                 self.enter_talk();
                 let p = &mut self.social;
@@ -119,8 +115,12 @@ impl ChatScene {
                 || at.is_some_and(|(x, y)| self.on_format_bar(x, y));
             match event {
                 Event::Key(Key::Escape) => {
-                    self.enter_talk();
                     self.social.format = false;
+                    // Back to its button; a phone's row has none.
+                    let own = Button::Write(Control::Format);
+                    if self.social_buttons().iter().any(|(b, ..)| *b == own) {
+                        self.focus_on(own)
+                    }
                     return None;
                 }
                 Event::Down if !own => self.social.format = false,

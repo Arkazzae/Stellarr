@@ -156,8 +156,8 @@ impl ChatScene {
             t.selected = None;
             t.edit_keys = false
         }
-        self.panel.stop = None;
-        self.panel.focused = true;
+        // The button leaves at the end, and the keyboard with it.
+        self.panel.keys(Keys::Elsewhere);
         self.glide_to(Goal::Thread)
     }
     pub(super) fn paint_thread_jump(&self, s: &mut Surface, t: &Reader) {

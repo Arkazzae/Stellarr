@@ -1480,6 +1480,13 @@ fn editing_in_place_keeps_the_composer_draft_and_survives_a_refusal() {
     assert!(c.room().messages[0].edit.is_none());
     assert_eq!(c.room().messages[0].body, "Hej");
     assert_eq!(c.room().draft.body, "szkic");
+    assert_eq!(c.focus.focused, None, "the keyboard goes with the editor");
+    c.activate(Edit(0));
+    c.event(Event::Text("!".into()), 0);
+    c.event(Event::Key(Key::Enter), 0);
+    c.take_action();
+    c.finish_send(0, None);
+    assert!(c.room().messages[0].edit.is_none() && c.focus.focused.is_none());
     // Nobody edits somebody else's message or a bot's.
     sync(&mut c, &[wire("b", "emil", "Hej"), bot("c", Some(ME))]);
     c.activate(Edit(0));

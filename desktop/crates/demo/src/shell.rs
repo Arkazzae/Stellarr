@@ -266,6 +266,8 @@ pub(super) struct Shell {
     /// The members list over the room, below 1024 px.
     pub roster_drawer: bool,
     pub search: bool,
+    /// What had the keyboard as the search opened.
+    pub(super) search_from: Option<Control>,
     pub query: Draft,
     pub last_query: String,
     pub found: Option<usize>,
@@ -1219,8 +1221,8 @@ impl ChatScene {
         } else if self.overlay() {
             self.shell.roster_drawer = false
         } else if self.shell.search {
-            self.shell.search = false;
-            self.shell.found = None;
+            self.close_search();
+            return self.relayout();
         } else if self
             .live
             .as_ref()
@@ -1243,6 +1245,10 @@ impl ChatScene {
         if self.shell.format && !self.shell.drawer && !self.overlay() && !self.shell.search {
             self.shell.format = false;
             self.relayout();
+            // Back to its button; a phone's row has none.
+            if self.controls().iter().any(|(c, _)| *c == Format) {
+                self.focus.focused = Some(Format)
+            }
             return;
         }
         if self.shell.drawer || self.overlay() {
@@ -1253,13 +1259,20 @@ impl ChatScene {
             return self.close_tape();
         }
         if self.shell.search {
-            self.shell.search = false;
-            self.shell.found = None;
-            if matches!(self.focus.focused, Some(Query | Prev | Next | Close)) {
-                self.focus.focused = (!self.no_text()).then_some(Input);
-            }
+            self.close_search()
         }
         self.relayout()
+    }
+    /// The find closes, and the page has the keyboard where it was before,
+    /// as after a browser's own.
+    fn close_search(&mut self) {
+        self.shell.search = false;
+        self.shell.found = None;
+        let from = self.shell.search_from.take();
+        if matches!(self.focus.focused, Some(Query | Prev | Next | Close)) {
+            let there = |c: &Control| self.controls().iter().any(|(b, _)| b == c);
+            self.focus.focused = from.filter(there);
+        }
     }
     pub(super) fn find(&mut self, forward: bool, reset: bool) {
         let key = self.shell.query.body.to_lowercase();
@@ -1372,10 +1385,9 @@ impl ChatScene {
             CodeMode => self.toggle_code(),
             CodeOff => self.write_code(false),
             Language => self.ask_language(),
-            Format => {
-                self.shell.format = !self.shell.format;
-                self.focus.focused = Some(Input);
-            }
+            // The keyboard is on the button, as on web, until a style is
+            // chosen.
+            Format => self.shell.format = !self.shell.format,
             Style(key) => {
                 self.shell.format = false;
                 self.focus.focused = Some(Input);
@@ -1414,6 +1426,7 @@ impl ChatScene {
                 self.shell.search = !self.shell.search;
                 self.shell.found = None;
                 if self.shell.search {
+                    self.shell.search_from = self.focus.focused;
                     self.focus.focused = Some(Query);
                     self.find(false, true);
                 }

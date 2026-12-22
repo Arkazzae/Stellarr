@@ -155,6 +155,7 @@ mod tests {
         press(&mut scene, arrow);
         assert!(scene.social.later.when.is_none());
         assert!(scene.social.talk_at_end());
+        assert!(!scene.typing(), "the keyboard leaves with the arrow");
     }
 
     #[test]

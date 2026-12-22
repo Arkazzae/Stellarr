@@ -1,7 +1,7 @@
 //! Where the keyboard is once a room opens. As on the web, that is what was
 //! pressed, or nothing, and never the field: a letter typed then is no text,
 //! so a talk key of a single letter talks.
-use super::composer::dm_press;
+use super::composer::{dm_plain, dm_press};
 use super::tests::{chat, page, state};
 use super::*;
 use crate::shell::Call;
@@ -188,4 +188,26 @@ fn a_private_conversation_opens_without_its_caret() {
     c.take_action();
     c.social_result(View::Conversation(lists(), "b".into(), page(false)));
     assert!(c.social.home.focus == Some(row("b")) && !c.typing());
+}
+
+#[test]
+fn a_press_beside_the_field_takes_its_caret_in_private_too() {
+    let format = || Button::Write(Control::Format);
+    let mut c = dm_plain(1280, 800);
+    assert!(c.typing());
+    dm_press(&mut c, format());
+    assert!(c.social.format && !c.typing());
+    c.event(Event::Key(Key::Escape), 0);
+    assert!(!c.social.format && c.social.home.focus == Some(format()));
+    // A style is for the words, so the caret is among them.
+    dm_press(&mut c, format());
+    dm_press(&mut c, Button::Write(Control::Style(Key::Bold)));
+    assert!(c.typing());
+    // The messages take it as any other place.
+    let area = c.social_area();
+    let place = Event::Move(area.x + 4, area.bottom - 4);
+    for e in [place, Event::Down, Event::Up] {
+        c.event(e, 0);
+    }
+    assert!(!c.typing());
 }

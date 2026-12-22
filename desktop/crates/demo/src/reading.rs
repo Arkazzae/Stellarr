@@ -358,7 +358,10 @@ impl ChatScene {
         if let Some(l) = &mut self.live {
             l.reading.missed = false;
         }
-        self.focus.focused = Some(Control::Input);
+        // The button leaves at the end, and the keyboard with it, as on web.
+        if self.focus.focused == Some(Control::Latest) {
+            self.focus.focused = None
+        }
     }
 
     /// A press on the line above a reply goes to the message it answers.

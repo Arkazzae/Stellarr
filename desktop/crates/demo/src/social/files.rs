@@ -403,6 +403,7 @@ mod tests {
         scene.draw(&mut Surface::new(1280, 800));
         scene.event(Event::Up, 0);
         assert_eq!(scene.social.file_names(), ["b.png", "c.png", "a.png"]);
+        scene.give_field_keys(true);
         scene.event(Event::Key(Key::Enter), 0);
         assert!(matches!(
             scene.take_action(),
@@ -449,6 +450,7 @@ mod tests {
                 assert!(!controls.iter().any(covered), "{w}");
             }
             dm_press(&mut scene, Button::Chip(0, Part::Remove));
+            scene.give_field_keys(true);
             scene.event(Event::Key(Key::Enter), 0);
             let Some(Action::Social(Op::Sealed { files, key, .. })) = scene.take_action() else {
                 panic!()

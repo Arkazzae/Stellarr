@@ -113,6 +113,7 @@ Known differences:
 - A photo's smaller copy is a JPEG and any other picture's a WebP without loss, which saves less often than the web's lossy one.
 - As the box grows with a second line, the newest message stays at its edge. The web's slips under it.
 - A file read back from a kept draft is uploaded again only after **Przygotuj plik**.
+- A press on the send button, and in a thread one beside the message field, leaves the caret in the field.
 
 ## Search, pins, media and threads
 

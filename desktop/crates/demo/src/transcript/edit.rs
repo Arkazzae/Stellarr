@@ -49,6 +49,9 @@ pub(crate) struct Editing {
     across: u32,
     /// Whether a finger works it (`pointer: coarse`).
     touch: bool,
+    /// Opened with Up from the composer's field, which web has no key for:
+    /// the caret is back there after it. Any other leaves no keyboard.
+    pub(crate) from_field: bool,
 }
 /// A part of an editor: its field, Cancel or Save.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -103,6 +106,7 @@ impl Editing {
             error: None,
             across,
             touch,
+            from_field: false,
         }
     }
     /// The block is `across` wide now, and a finger works it or does not.
@@ -375,12 +379,12 @@ impl ChatScene {
         let Some(row) = self.rooms[self.active].messages.get_mut(i) else {
             return;
         };
-        if row.edit.take().is_none() {
+        let Some(edit) = row.edit.take() else {
             return;
-        }
+        };
         self.refit_row(i);
         if entry_of(self.focus.focused.unwrap_or_default()) == Some(i) {
-            self.focus.focused = (!self.no_text()).then_some(Control::Input);
+            self.focus.focused = edit.from_field.then_some(Control::Input);
         }
     }
     /// Saves what the field holds. Emptying a message is deleting it, which
@@ -438,17 +442,19 @@ impl ChatScene {
             return;
         };
         let row = &mut self.rooms[index].messages[i];
+        let mut back = None;
         if error.is_some() {
             if let Some(edit) = &mut row.edit {
                 edit.failed();
             }
         } else {
-            row.edit = None;
+            let edit = row.edit.take();
+            back = (edit.filter(|e| e.from_field)).map(|_| Control::Input);
         }
         if index == self.active {
             self.refit_row(i);
             if error.is_none() && self.focus.focused.and_then(entry_of) == Some(i) {
-                self.focus.focused = Some(Control::Input);
+                self.focus.focused = back;
             }
         }
     }

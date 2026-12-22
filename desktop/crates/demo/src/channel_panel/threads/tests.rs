@@ -1612,6 +1612,7 @@ fn tab_goes_from_a_threads_editor_to_its_buttons_and_back() {
     c.event(Event::Tab { reverse: false }, 0);
     c.event(Event::Key(Key::Enter), 0);
     assert!(edit(&c).is_none() && c.panel.reading());
+    assert!(!c.typing(), "the keyboard goes with the editor");
 }
 
 /// One of the author's messages for later on the first channel: a reply to
@@ -2592,6 +2593,8 @@ fn a_thread_message_is_rewritten_in_place_with_the_channels_editor() {
     c.finish_send(0, None);
     assert_eq!(reader(&c), (false, false, false));
     assert!(c.panel.reader.as_ref().unwrap().dirty);
+    let field = c.thread_box(c.thread_rect()).text;
+    click(&mut c, field.x + 4, field.y + 4);
     c.event(Event::Text("ok".into()), 0);
     assert_eq!(c.thread_caption(), "ok");
     // A press in the field takes the keys back from an open editor, and

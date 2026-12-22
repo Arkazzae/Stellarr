@@ -287,6 +287,7 @@ fn the_dots_are_a_stop_by_name_and_their_sheet_goes_with_the_message() {
     sealed.encrypted = Some(Default::default());
     scene.social_result(plain(vec![sealed], None));
     assert!(listed(&scene).is_empty() && dots(&scene, "1").is_none());
+    scene.give_field_keys(true);
     scene.event(Event::Text("x".into()), 0);
     assert_eq!(scene.social.field.body, "x", "it takes no input either");
 }
@@ -406,14 +407,19 @@ fn a_conversations_words_are_selected_as_a_channels() {
     let middle = (field.x + field.width as i32 / 2, field.y + 20);
     clicks(&mut scene, middle, 1);
     assert_eq!(copied(&mut scene), None);
-    // So does Ctrl+A, which is the field's here, and a dialog keeps the
-    // words under it to itself.
+    // So does Ctrl+A in the field, and a dialog keeps the words under it to
+    // itself.
     wheel(&mut scene, 10_000);
     assert_eq!(picked(&mut scene, ends).as_deref(), Some(text));
     scene.confirm_link("https://example.org/b".into());
     assert_eq!(copied(&mut scene), None);
     scene.event(Event::Key(Key::Escape), 0);
     assert_eq!(copied(&mut scene).as_deref(), Some(text));
+    // Outside it Ctrl+A takes every message, as in a channel.
+    scene.event(Event::Key(Key::SelectAll), 0);
+    let all = copied(&mut scene).unwrap();
+    assert!(all.starts_with("Wiadomość\n") && all.ends_with("\nJesteś?"));
+    scene.give_field_keys(true);
     scene.event(Event::Key(Key::SelectAll), 0);
     assert_eq!(copied(&mut scene), None);
     // So does a press on a link, which opens it.
@@ -712,6 +718,7 @@ fn a_file_is_saved_beside_everything_else_and_its_button_tells_how() {
     assert!(save(&mut scene).is_some());
     // Words and a file are sent while it goes on.
     scene.social.home.focus = None;
+    scene.give_field_keys(true);
     scene.event(Event::Text("Dalej".into()), 0);
     scene.event(Event::Drop("file".into()), 0);
     files::all_up(&mut scene);

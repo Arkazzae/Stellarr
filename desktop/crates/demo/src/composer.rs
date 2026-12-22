@@ -796,6 +796,9 @@ impl ChatScene {
             return false;
         };
         self.activate(Control::Edit(i));
+        if let Some(edit) = &mut self.rooms[self.active].messages[i].edit {
+            edit.from_field = true
+        }
         true
     }
     /// Tab order of the composer, as in the web DOM: the time's strip over

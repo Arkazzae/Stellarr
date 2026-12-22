@@ -510,7 +510,8 @@ fn an_open_drawer_takes_the_keyboard_from_the_field_under_it() {
         assert!(!scene.typing() && !scene.dm_pastes(), "{w}");
         send(&mut scene, Event::Text("a".into()));
         press(&mut scene, Button::HideProfile);
-        assert!(scene.typing(), "{w}");
+        assert!(!scene.typing(), "{w}");
+        press(&mut scene, Button::Input);
         send(&mut scene, Event::Text("b".into()));
         assert_eq!(scene.social.field.body, "b", "{w}");
     }

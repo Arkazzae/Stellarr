@@ -1274,7 +1274,7 @@ impl ChatScene {
                 // Its row keeps the keyboard, unless a drawer took it along.
                 let row = Button::Run(Op::Read(id.clone(), None));
                 p.home.focus = held.filter(|b| *b == row && self.geometry.w >= 768);
-                self.shell.beside.rests |= p.conversation.as_ref().is_none_or(|c| c.0 != id);
+                self.shell.beside.keys &= p.conversation.as_ref().is_some_and(|c| c.0 == id);
                 p.conversation = Some((id.clone(), page));
                 p.resume_dm_draft();
                 p.restore_profile(false);
@@ -1725,7 +1725,7 @@ impl ChatScene {
         if matches!(&action, Button::Run(Op::Read(id, None)) if here == Some(id.as_str())) {
             self.activity_gives_way();
             self.dm_drawer(false);
-            self.rest_field();
+            self.give_field_keys(false);
         }
         let p = &mut self.social;
         if p.busy() {
@@ -1746,6 +1746,7 @@ impl ChatScene {
             p.home.focus = None;
             p.notice = "";
             p.unsent = "";
+            self.give_field_keys(true);
             return;
         }
         if action == Button::Submit && self.schedule_dm_draft() {
@@ -1898,12 +1899,12 @@ impl ChatScene {
                 p.friends.refused = p.current().map(|c| c.peer.id.clone());
                 return;
             }
-            // Down to the end and back to the field, as the web's catch-up.
+            // Down to the end, where the button and its keyboard leave.
             Button::Latest => {
                 p.show_newest();
                 p.hover = None;
                 p.home.focus = None;
-                self.give_field_keys(true);
+                self.give_field_keys(false);
                 return;
             }
             Button::CloseNotice => {
@@ -3139,6 +3140,7 @@ mod tests {
         scene.social_result(View::Conversation(list, "dm".into(), page(false)));
         // What was written before encryption went off is still there.
         assert_eq!(scene.social.field.body, ":wave: ");
+        scene.give_field_keys(true);
         scene.event(Event::Text("test".into()), 0);
         scene.event(Event::Drop("file.png".into()), 0);
         files::all_up(&mut scene);
@@ -3278,7 +3280,10 @@ mod tests {
             .unwrap()
             .1;
         click(&mut scene, remove);
-        // A pasted picture goes in as a file, under the browser's name.
+        // A pasted picture goes into the field as a file, under the browser's
+        // name.
+        assert!(!scene.pastes_files());
+        scene.give_field_keys(true);
         assert!(scene.pastes_files() && scene.paste_picture(1, 1, vec![0; 4]));
         let names = ["second.png", "third.png", "image.png"];
         assert_eq!(scene.social.file_names(), names);

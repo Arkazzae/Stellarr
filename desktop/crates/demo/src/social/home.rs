@@ -573,6 +573,9 @@ impl ChatScene {
                 let p = &mut self.social;
                 p.home.find = p.hover == Some(Button::Find);
                 p.home.typing = p.conversation.is_none() && p.hover == Some(Button::Input);
+                if !matches!(p.hover, Some(Button::Input | Button::Submit)) {
+                    self.give_field_keys(false)
+                }
             }
             Event::Key(Key::Escape) if !p.busy() => {
                 if let Some(id) = p.friends.menu.take() {
@@ -674,6 +677,10 @@ impl ChatScene {
                         return (!link).then_some(Event::Key(Key::Enter));
                     }
                     if !keys {
+                        // Ctrl+A is the messages' then, as in a channel.
+                        if matches!(event, Event::Key(Key::SelectAll)) && self.talk_reachable() {
+                            self.pick_all_of(crate::select::List::Private);
+                        }
                         return None;
                     }
                     p.home.focus = None;

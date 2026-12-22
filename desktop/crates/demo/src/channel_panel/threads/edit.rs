@@ -61,7 +61,7 @@ impl ChatScene {
             t.reveal(n, view.height);
         }
     }
-    /// Closes the thread's editor; the field takes the keys back.
+    /// Closes the thread's editor, whose keyboard goes with it as on web.
     pub(crate) fn close_thread_edit(&mut self) {
         let Some(t) = self.panel.reader.as_mut() else {
             return;
@@ -70,7 +70,9 @@ impl ChatScene {
             return;
         };
         t.rows[n].edit = None;
-        t.edit_keys = false;
+        if std::mem::take(&mut t.edit_keys) {
+            self.panel.keys(Keys::Elsewhere)
+        }
         self.reflow_thread();
     }
     /// Saves what the editor holds; unchanged words just close it.
@@ -137,8 +139,10 @@ impl ChatScene {
             }
         } else {
             t.rows[n].edit = None;
-            t.edit_keys = false;
             t.dirty = true;
+            if std::mem::take(&mut t.edit_keys) {
+                self.panel.keys(Keys::Elsewhere)
+            }
         }
         self.reflow_thread();
         true

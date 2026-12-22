@@ -510,6 +510,7 @@ mod tests {
         // The chip's × drops the time: the draft goes out at once again.
         dm_press(&mut scene, Button::DropTime);
         assert_eq!(scene.social.later.at, None);
+        assert!(scene.typing(), "and the caret is in the field");
         assert!(row(&scene).send.unwrap().width <= 34);
         dm_press(&mut scene, Button::Submit);
         assert!(matches!(

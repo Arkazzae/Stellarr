@@ -390,6 +390,7 @@ fn format_popover_applies_one_style_and_closes_like_web() {
     let field = c.geometry.field;
     tap(&mut c, Format);
     assert!(c.shell.format);
+    assert_eq!(c.focus.focused, Some(Format));
     assert_eq!(c.geometry.field, field, "the popover floats above the box");
     let rects = c.format_rects();
     let keys: Vec<_> = rects.iter().map(|p| p.0).collect();
@@ -410,6 +411,7 @@ fn format_popover_applies_one_style_and_closes_like_web() {
     assert!(pop.intersection(c.geometry.viewport).is_some());
     press(&mut c, rects[0].1);
     assert!(!c.shell.format, "applying a style closes the popover");
+    assert_eq!(c.focus.focused, Some(Input));
     assert_eq!(c.room().draft.body, "**ważne**");
     tap(&mut c, Format);
     let v = c.geometry.viewport;
@@ -668,9 +670,11 @@ fn escape_closes_the_formatting_bar_and_leaves_the_reply() {
     c.activate(Control::Format);
     c.event(Event::Key(Key::Escape), 0);
     assert!(!c.shell.format);
+    assert_eq!(c.focus.focused, Some(Control::Format), "back on its button");
     assert!(matches!(c.room().mode, Some(Mode::Reply(..))));
     // The web's composer keeps a reply and the keyboard on Escape; its own
     // button gives the reply up.
+    c.focus.focused = Some(Control::Input);
     c.event(Event::Key(Key::Escape), 0);
     assert!(matches!(c.room().mode, Some(Mode::Reply(..))));
     assert_eq!(c.focus.focused, Some(Control::Input));

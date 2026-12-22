@@ -489,7 +489,9 @@ impl ChatScene {
     pub(crate) fn pick_all(&mut self) -> bool {
         // A thread that covers the room is all there is to see.
         let covered = self.room_covered();
-        let list = if covered { List::Thread } else { List::Front };
+        self.pick_all_of(if covered { List::Thread } else { List::Front })
+    }
+    pub(crate) fn pick_all_of(&mut self, list: List) -> bool {
         let Some(words) = self.pick_words(list) else {
             return false;
         };
