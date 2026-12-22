@@ -529,7 +529,33 @@ impl Font {
         }
         self.cut.latin.get(c as usize).copied().unwrap_or_default()
     }
+    /// What the letter at `column` stands farther from the one of kerning row
+    /// `row` in text with letter-spacing, where Chrome joins no letters.
+    #[inline]
+    fn apart(self, row: u16, column: u16) -> i64 {
+        if self.track == 0 {
+            return 0;
+        }
+        let same = |(a, b, _): &&(char, char, [u8; 7])| {
+            (self.latin(*a).row, self.latin(*b).column) == (row, column)
+        };
+        JOINED.iter().find(same).map_or(0, |(_, _, by)| {
+            let (half, weight) = FACES[self.source as usize];
+            let by = by[(usize::from(weight).max(400) - 400) / 50];
+            (i64::from(by) * i64::from(half) * 32 + 500) / 1000
+        })
+    }
 }
+/// The pairs that the font draws as one letter, which the kerning has the
+/// width of, and how much wider the two are apart: in thousandths of the size
+/// at every weight from 400 to 700.
+const JOINED: [(char, char, [u8; 7]); 5] = [
+    ('f', 'f', [88, 87, 85, 88, 92, 95, 100]),
+    ('f', 'i', [50, 49, 48, 50, 52, 54, 57]),
+    ('f', 'j', [58, 58, 59, 62, 64, 67, 70]),
+    ('f', 'l', [72, 72, 71, 75, 80, 85, 90]),
+    ('t', 't', [67, 70, 72, 73, 76, 78, 79]),
+];
 
 /// Larger sizes take the 30 px cut.
 const MAX_HALF: u16 = 64;
@@ -998,7 +1024,7 @@ impl Kerning {
             return (0, 0);
         }
         let glyph = font.glyph(c);
-        let kern = font.cut.kern(self.row, glyph);
+        let kern = font.cut.kern(self.row, glyph) + font.apart(self.row, glyph.column.into());
         self.row = glyph.row;
         (kern, i64::from(glyph.advance) + self.space(font))
     }
@@ -1017,7 +1043,7 @@ impl Kerning {
     /// moves the pen.
     #[inline]
     fn latin(&mut self, font: Font, latin: Latin) -> i64 {
-        let kern = font.cut.pair(self.row, latin.column);
+        let kern = font.cut.pair(self.row, latin.column) + font.apart(self.row, latin.column);
         self.row = latin.row;
         kern + i64::from(latin.advance) + self.space(font)
     }
@@ -1104,6 +1130,10 @@ fn fits(line: &str, font: Font, max_width: u32, round: u64) -> Option<usize> {
         }
         if matches!(c, '\n' | '\r') {
             return Some(i);
+        }
+        // An "f" may stand farther from these than the table has it.
+        if font.track != 0 && matches!(c, 'j' | 'l') {
+            return None;
         }
         pen += i64::from(latin.widest) + track;
         if pen >= limit {
@@ -1571,6 +1601,20 @@ mod tests {
         assert_eq!(tight.line_count(text, tight.width(text) - 1), 2);
         assert_eq!(tight.caret_x(text, 7), tight.width("Serwer "));
         assert_eq!(tight.caret_at(text, tight.width("Serwer ")), 7);
+    }
+
+    /// Chrome's widths of the settings' titles on a phone. Letter-spacing takes
+    /// the letters apart that the font joins, "fi" here.
+    #[test]
+    fn letters_with_space_between_them_are_not_joined() {
+        let near = |face: Face, text: &str, wide: f64| {
+            let got = face.run_advance(text) as f64 / 64.;
+            assert!((got - wide).abs() < 0.06, "{text}: {got} for {wide}");
+        };
+        let plain = Face::new(18, 600);
+        near(plain, "Profil", 43.884);
+        near(plain.tracking(-10), "Profil", 43.734);
+        near(plain.tracking(-10), "Wygląd", 60.953);
     }
 
     #[test]
