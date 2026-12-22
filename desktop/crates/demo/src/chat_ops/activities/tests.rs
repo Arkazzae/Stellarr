@@ -1310,6 +1310,25 @@ fn an_enlarged_activity_has_the_calls_room_until_its_row_leads_back() {
     }
 }
 
+/// What is under your window neither lights up nor says what it does.
+#[test]
+fn the_stage_does_not_answer_under_your_window() {
+    let mut c = in_call(1280);
+    let (handle, _rx) = Handle::fixture("room-1", QUIZ, "Orbita");
+    deliver(&mut c, View::Playing(PERSONAL.into(), handle, playing()));
+    assert!(c.stage_shown() && c.activity_mode() == Some(Mode::Window));
+    let frame = c.session_parts().unwrap().frame;
+    let mut counts = [0; 2];
+    for (_, r, _) in c.media_buttons() {
+        let (x, y) = (r.x + r.width as i32 / 2, r.y + r.height as i32 / 2);
+        let under = frame.contains(x, y);
+        c.event(Event::Move(x, y), 0);
+        assert_eq!(c.stage_hit().is_none(), under, "{r:?}");
+        counts[usize::from(under)] += 1;
+    }
+    assert!(counts.iter().all(|n| *n > 0), "{counts:?}");
+}
+
 #[test]
 fn the_window_starts_where_it_was_left_after_a_restart() {
     let dir = std::env::temp_dir().join(format!(

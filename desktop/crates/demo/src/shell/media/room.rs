@@ -82,10 +82,11 @@ impl ChatScene {
     fn over_stage(&self, (x, y): (i32, i32)) -> bool {
         self.stage_alone() || self.stage_rect().contains(x, y) || self.pop_covers(x, y)
     }
-    /// The pointer, while the stage may answer it.
+    /// The pointer, while the stage may answer it: not where your own
+    /// activity's window lies over it.
     pub(super) fn stage_pointer(&self) -> Option<(i32, i32)> {
         self.pointer
-            .filter(|&at| self.over_stage(at) && !self.call_covered())
+            .filter(|&at| self.over_stage(at) && !self.call_covered() && !self.own_over(at))
     }
     /// The stage's control under the pointer.
     pub(crate) fn stage_hit(&self) -> Option<Control> {
