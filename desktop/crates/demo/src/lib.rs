@@ -883,7 +883,7 @@ impl ChatScene {
             // the scheduled list, the inbox.
             if self.tools.is_open() {
                 if let Some(beside) = self.beside_inbox(&event) {
-                    self.social_event(beside);
+                    self.social_event(beside, now_ms);
                 }
                 if self.dialog_event(&event, now_ms) {
                     return true;
@@ -900,7 +900,7 @@ impl ChatScene {
                 && !self.code_turn(&event, now_ms)
                 && !self.code_key(&event, now_ms)
             {
-                self.social_event(event);
+                self.social_event(event, now_ms);
             }
             return true;
         }

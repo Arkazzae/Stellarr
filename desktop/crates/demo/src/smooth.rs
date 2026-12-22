@@ -147,6 +147,8 @@ enum By {
     Finger((i32, i32)),
     /// Keys scroll the open room's messages.
     Keys,
+    /// Keys scroll the open conversation's.
+    Talk,
     /// Keys scroll the code that has the keyboard.
     Code { across: bool },
 }
@@ -322,6 +324,11 @@ impl ChatScene {
         self.key_run(By::Keys, place, delta, now);
     }
 
+    /// The same in the open conversation.
+    pub(crate) fn key_scroll_talk(&mut self, delta: i64, now: u64) {
+        self.key_run(By::Talk, self.talk_way(), delta, now);
+    }
+
     /// The same in the pane of an open window, which stands at `offset` of
     /// `max` and has the point `over` inside it.
     pub(crate) fn key_scroll_over(
@@ -432,6 +439,11 @@ impl ChatScene {
                 let before = self.room().timeline.offset();
                 self.scroll_by(step);
                 before != self.room().timeline.offset()
+            }
+            By::Talk => {
+                let before = self.talk_way();
+                self.scroll_talk(step);
+                before != self.talk_way()
             }
             // The finger is gone, so there is a pointer for the scroll alone.
             By::Finger((x, y)) => {

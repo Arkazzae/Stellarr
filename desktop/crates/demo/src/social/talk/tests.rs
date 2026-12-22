@@ -572,6 +572,49 @@ fn older_pages_come_while_scrolling_and_leave_the_reader_in_place() {
 }
 
 #[test]
+fn the_scrolling_keys_move_a_conversation_as_they_move_a_channel() {
+    use crate::smooth::{LINE_STEP, page_step, smooth_scrolling};
+    let mut scene = open(history("m", 600, 100), Some("c1"));
+    let page = page_step(scene.private_front().unwrap().view.height);
+    let above = |scene: &ChatScene| {
+        let (at, end) = scene.talk_way();
+        (end - at) as i64
+    };
+    // A page is the messages' with the caret in the field too, which has the
+    // other keys to itself.
+    scene.event(Event::Key(Key::PageUp), 0);
+    assert_eq!(above(&scene), page);
+    for key in [Key::Up, Key::Home, Key::Down, Key::End] {
+        scene.event(Event::Key(key), 0);
+        assert_eq!(above(&scene), page, "{key:?}");
+    }
+    scene.give_field_keys(false);
+    scene.event(Event::Key(Key::Up), 0);
+    assert_eq!(above(&scene), page + LINE_STEP);
+    scene.event(Event::Key(Key::PageDown), 0);
+    assert_eq!(above(&scene), LINE_STEP);
+    scene.event(Event::Key(Key::End), 0);
+    assert_eq!(above(&scene), 0);
+    // They ease on a channel's curve, and no further than the end.
+    smooth_scrolling(true);
+    scene.event(Event::Key(Key::PageUp), 1000);
+    assert_eq!(above(&scene), 0);
+    assert!(scene.smooth_tick(1075));
+    assert!((1..page).contains(&above(&scene)));
+    assert!(!scene.smooth_tick(1150));
+    assert_eq!(above(&scene), page);
+    scene.event(Event::Key(Key::End), 2000);
+    assert!(!scene.smooth_tick(2150));
+    assert_eq!(above(&scene), 0);
+    smooth_scrolling(false);
+    // The first message brings the page before it.
+    scene.take_action();
+    scene.event(Event::Key(Key::Home), 3000);
+    assert_eq!(scene.talk_way().0, 0.);
+    assert_eq!(asked(&mut scene).as_deref(), Some("c1"));
+}
+
+#[test]
 fn a_short_history_goes_on_asking_until_the_room_is_full() {
     let mut scene = open(history("m", 600, 3), Some("c1"));
     assert_eq!(asked(&mut scene).as_deref(), Some("c1"));

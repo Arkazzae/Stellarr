@@ -793,6 +793,30 @@ impl ChatScene {
         p.hover = None;
         self.reach_older(true);
     }
+    /// The keys that scroll, by a channel's rule: Page Up and Page Down are
+    /// always the messages', the others while no field has the keyboard.
+    pub(super) fn talk_scroll_key(&mut self, event: &Event, now: u64) -> bool {
+        let &Event::Key(key) = event else {
+            return false;
+        };
+        let p = &self.social;
+        let paging = matches!(key, Key::PageUp | Key::PageDown);
+        let elsewhere = p.home.find || self.field_has_keys() && !paging;
+        if elsewhere || p.conversation.is_none() || !self.talk_shown() || !self.talk_reachable() {
+            return false;
+        }
+        let view = p.talk.laid.as_ref().map(|laid| laid.view.height);
+        let Some(by) = view.and_then(|view| crate::smooth::key_step(key, view)) else {
+            return false;
+        };
+        self.key_scroll_talk(by, now);
+        true
+    }
+    /// How far the messages are scrolled, and how far they can be.
+    pub(crate) fn talk_way(&self) -> (f64, f64) {
+        let t = &self.social.talk.timeline;
+        (t.offset() as f64, t.max_offset() as f64)
+    }
     /// Asks on entering the top margin, and again after a page lands while
     /// the top is still near.
     fn reach_older(&mut self, scrolled: bool) {

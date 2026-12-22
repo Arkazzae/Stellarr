@@ -501,6 +501,27 @@ fn the_field_waits_for_a_press_before_it_takes_the_keyboard() {
 }
 
 #[test]
+fn the_scrolling_keys_move_the_chat_beside_its_call() {
+    for (w, place) in [(1280, Place::Column), (900, Place::Drawer)] {
+        let mut scene = call(w, 800);
+        for n in 0..80 {
+            scene.incoming(arrival(&n.to_string()));
+        }
+        press(&mut scene, Button::Chat);
+        assert!(scene.talk_place() == place && !scene.typing(), "{w}");
+        let (at, end) = scene.talk_way();
+        assert!(at == end && end > 0., "{w}");
+        send(&mut scene, Event::Key(Key::PageUp));
+        assert!(scene.talk_way().0 < end, "{w}");
+        send(&mut scene, Event::Key(Key::End));
+        assert_eq!(scene.talk_way().0, end, "{w}");
+        // Shut, it leaves the keys alone.
+        scene.close_side();
+        assert!(!scene.talk_scroll_key(&Event::Key(Key::PageUp), 0), "{w}");
+    }
+}
+
+#[test]
 fn an_open_drawer_takes_the_keyboard_from_the_field_under_it() {
     for w in [420, 700] {
         let mut scene = dm_plain(w, 720);

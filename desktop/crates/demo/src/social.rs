@@ -1428,7 +1428,7 @@ impl ChatScene {
             controls.push((Button::Input, row.frame, ""));
         }
     }
-    pub(super) fn social_event(&mut self, event: Event) {
+    pub(super) fn social_event(&mut self, event: Event, now_ms: u64) {
         match event {
             Event::Move(x, y) => self.social.home.mouse = Some((x, y)),
             Event::Leave => self.social.home.mouse = None,
@@ -1473,7 +1473,7 @@ impl ChatScene {
             Event::Leave => self.pointer = None,
             _ => {}
         }
-        if self.talk_clip_event(&event) {
+        if self.talk_clip_event(&event) || self.talk_scroll_key(&event, now_ms) {
             return;
         }
         let controls = self.social_pointed();
