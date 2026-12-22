@@ -256,7 +256,14 @@ pub enum View {
     /// something out.
     Back(State),
     Invited(String, Invite, State),
+    /// What protects this conversation changed: the account or the device
+    /// here, the person there or their compared code. What is open in it
+    /// closes, and an encrypted call in it ends.
     Changed(String, Option<Encryption>),
+    /// Only the switch of a conversation that was or now is encrypted moved.
+    /// What is open in it closes the same way, and a call in it goes on as
+    /// it is.
+    Toggled(String, Option<Encryption>),
     /// The switch moved in a conversation that is encrypted neither before
     /// nor after it: asked for, refused or taken back. Nothing closes, and
     /// what may go out there stays as it was.

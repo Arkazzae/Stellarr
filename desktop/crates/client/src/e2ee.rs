@@ -485,6 +485,20 @@ fn state_of(encryption: &Value) -> Option<crate::social::Encryption> {
 fn switch_of(encryption: &Value) -> Option<crate::social::Encryption> {
     serde_json::from_value(encryption.clone()).ok()
 }
+// The view for a conversation that closes. An encrypted call in it goes on
+// when only the switch moved, as the web's does (callCrypto.ts 13–14).
+fn closed(
+    id: &str,
+    state: Option<crate::social::Encryption>,
+    switch_alone: bool,
+) -> crate::social::View {
+    use crate::social::View;
+    if switch_alone {
+        View::Toggled(id.to_owned(), state)
+    } else {
+        View::Changed(id.to_owned(), state)
+    }
+}
 // The switch where the server takes plaintext: off, or only asked for.
 fn plain_switch(encryption: &Value) -> Option<crate::social::Encryption> {
     switch_of(encryption).filter(crate::social::Encryption::takes_plain)
@@ -747,7 +761,7 @@ pub(crate) struct Vault {
     // Ends an encrypted call under way: announced only when this device's
     // keys go. A key change leaves the call on the epoch it has, as the
     // web's (callCrypto.ts 219–232), and the voice task follows new keys
-    // itself; switching encryption off ends it on its own socket.
+    // itself; so does switching encryption off (callCrypto.ts 13–14).
     pub(crate) ends: tokio::sync::watch::Sender<()>,
     older: HashMap<String, Epoch>,
     newest: newest::Newest,
@@ -755,9 +769,9 @@ pub(crate) struct Vault {
     // message id, as a digest: one id stands for one message.
     delivered: HashMap<String, Vec<u8>>,
     pins: HashMap<String, String>,
-    // The conversation the last send or call start locked, and the state
-    // its keys were read in.
-    locked_in: Option<(String, Option<crate::social::Encryption>)>,
+    // The conversation the last send or call start locked, and the view
+    // that says so, in the state its keys were read in.
+    locked_in: Option<(String, crate::social::View)>,
     locker: Locker,
     reading: Option<String>,
     // The keys `reading` was opened under.
@@ -947,7 +961,8 @@ impl Vault {
     /// open here. What changed closes as its own event would have closed it,
     /// with the view that says so. This decides whether an encrypted call
     /// goes on: `ends` is signalled for a changed account or device, and for
-    /// nothing else. A lost answer changes nothing and is asked for again.
+    /// nothing else, and the view tells a switch that moved from the rest. A
+    /// lost answer changes nothing and is asked for again.
     pub(crate) async fn returned(&mut self, api: &Api) -> ResultWire<Option<crate::social::View>> {
         if self.tracked() {
             match self.sync_account(api).await {
@@ -959,7 +974,7 @@ impl Vault {
         let Some((id, me, peer, known)) = self.open_here() else {
             return Ok(None);
         };
-        let state = match directory(api, &id).await {
+        let (state, switch_alone) = match directory(api, &id).await {
             Ok(keys) => {
                 let (now, before) = (&keys["encryption"], &known["encryption"]);
                 let same = ["state", "enabledAt", "requestedById"]
@@ -969,14 +984,16 @@ impl Vault {
                 if same && self.follows(&id, &me, &peer, &known, &keys) {
                     return Ok(None);
                 }
-                state_of(&keys["encryption"])
+                let own = &known["self"]["accountKey"];
+                let switch_alone = !same && self.same_people([&id, &me, &peer], own, &keys);
+                (state_of(&keys["encryption"]), switch_alone)
             }
             Err(error) if error == crate::SESSION || http::lost(error) => return Err(error),
-            Err(_) => None,
+            Err(_) => (None, false),
         };
         self.shut();
         self.protect(&id);
-        Ok(Some(crate::social::View::Changed(id, state)))
+        Ok(Some(closed(&id, state, switch_alone)))
     }
     // The conversation open here, for sending or only for reading, with the
     // person here, the other one and the keys it was opened under.
@@ -1034,18 +1051,32 @@ impl Vault {
     }
     // Keys that no longer belong to this conversation lock it, as a key
     // event would, in the state they were read in.
-    fn revoke(&mut self, id: &str, keys: &Value) {
+    fn revoke(&mut self, id: &str, keys: &Value, switch_alone: bool) {
         self.shut();
         self.protect(id);
-        self.locked_in = Some((id.into(), state_of(&keys["encryption"])));
+        let view = closed(id, state_of(&keys["encryption"]), switch_alone);
+        self.locked_in = Some((id.into(), view));
+    }
+    // Whether `keys` name the people a conversation was opened with, under
+    // the same own key and with a compared code that still holds, so that
+    // nothing but its switch can have moved.
+    fn same_people(&self, [id, me, peer]: [&str; 3], own: &Value, keys: &Value) -> bool {
+        let holds = |pin| {
+            !self.verified(peer)
+                || self.pins.get(peer) == Some(&pin) && !self.code_changed(peer, Some(&pin))
+        };
+        keys["conversationId"] == id
+            && keys["self"]["userId"] == me
+            && keys["peer"]["userId"] == peer
+            && keys["self"]["accountKey"] == *own
+            && setup::safety(keys).is_ok_and(holds)
     }
     /// The view a send or call start that locked `id` leaves: the
     /// conversation changed, in the state its keys were just read in, so
     /// encryption switched off says off.
     pub(crate) fn locked(&mut self, id: &str) -> Option<crate::social::View> {
-        let (locked, state) = self.locked_in.take().filter(|(locked, _)| locked == id)?;
-        self.revoked(&locked)
-            .then(|| crate::social::View::Changed(locked, state))
+        let (locked, view) = self.locked_in.take().filter(|(locked, _)| locked == id)?;
+        self.revoked(&locked).then_some(view)
     }
     /// The epoch an encrypted call starts with, as the web's
     /// sendingCallKeys (client.ts): the one the next message would
@@ -1089,13 +1120,14 @@ impl Vault {
                 return Some(View::Switched(id.to_owned(), state));
             }
         }
+        let switch_alone = name == "DirectEncryptionChanged";
         if self.reading.as_deref() == Some(id) {
             self.shut();
             self.protect(id);
-            return Some(View::Changed(id.to_owned(), None));
+            return Some(closed(id, None, switch_alone));
         }
         let open = self.open_for(id).is_some();
-        let encryption = if name == "DirectEncryptionChanged" {
+        let encryption = if switch_alone {
             data["encryption"].clone()
         } else {
             // Account key notifications can also arrive in plaintext chats.
@@ -1124,7 +1156,7 @@ impl Vault {
         } else {
             self.protect(id);
         }
-        Some(View::Changed(id.to_owned(), state_of(&encryption)))
+        Some(closed(id, state_of(&encryption), switch_alone))
     }
     // Whether the conversation open for sending goes on after a key event:
     // a new epoch, ours or one that opens here under a code that may be
@@ -1764,7 +1796,8 @@ impl Vault {
                 || keys["self"]["accountKey"] != own
                 || keys["encryption"]["state"] != "on"
             {
-                self.revoke(id, &keys);
+                let switch_alone = self.same_people([id, &me, peer], &own, &keys);
+                self.revoke(id, &keys, switch_alone);
                 return Err(LOCKED);
             }
             self.keys_read(id, peer, &keys)?;
@@ -1782,7 +1815,7 @@ impl Vault {
                 return Ok(active.clone());
             }
             let Some(private) = self.locker.account(&own).await? else {
-                self.revoke(id, &keys);
+                self.revoke(id, &keys, false);
                 return Err(LOCKED);
             };
             let current = (!keys["encryption"]["currentEpochId"].is_null())
@@ -1968,17 +2001,19 @@ mod tests {
             }
             assert!(!stops.has_changed().unwrap());
             // Here the keys cannot be read again and the switch moved: each
-            // locks and stops the transfers. A call goes on: it ends on its
-            // own socket when the switch moves.
+            // locks and stops the transfers, and takes no call's keys.
             let event = json!({"conversationId":"dm"});
-            let Some(crate::social::View::Changed(id, state)) =
-                vault.changed(&api, name, &event).await
-            else {
-                panic!()
-            };
-            assert_eq!(id, "dm");
-            if name != "DirectEncryptionChanged" {
-                assert_eq!(state.unwrap().current_epoch_id.as_deref(), Some("now"));
+            use crate::social::View;
+            match vault.changed(&api, name, &event).await {
+                Some(View::Changed(id, state)) if name == "DirectEncryptionKeysChanged" => {
+                    assert_eq!(id, "dm");
+                    assert_eq!(state.unwrap().current_epoch_id.as_deref(), Some("now"));
+                }
+                // Said as the switch alone: a call in it goes on.
+                Some(View::Toggled(id, _)) if name == "DirectEncryptionChanged" => {
+                    assert_eq!(id, "dm")
+                }
+                _ => panic!("{name}"),
             }
             assert!(stops.has_changed().unwrap() && !ends.has_changed().unwrap());
             assert!(vault.active.is_none() && vault.older.is_empty());

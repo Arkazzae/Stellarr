@@ -743,7 +743,7 @@ async fn encryption_switched_off_meanwhile_is_said_as_on_the_web() {
     let id = chat.id.clone();
     let next = chat.send("next").await;
     assert!(
-        matches!(&next, Ok(View::Changed(changed, None)) if *changed == id),
+        matches!(&next, Ok(View::Toggled(changed, None)) if *changed == id),
         "{next:?}"
     );
     assert_eq!(chat.messages().len(), 1);
@@ -755,7 +755,7 @@ async fn encryption_switched_off_meanwhile_is_said_as_on_the_web() {
     let (api, id, peer) = (chat.api.clone(), chat.id.clone(), chat.peer.clone());
     let (result, locked) = chat.vault.call_keys(&api, &id, &peer).await;
     assert!(matches!(result, Err(LOCKED)));
-    assert!(matches!(&locked, Some(View::Changed(changed, None)) if *changed == id));
+    assert!(matches!(&locked, Some(View::Toggled(changed, None)) if *changed == id));
     // Nothing more to say once it was said, nor for a refusal that does
     // not lock.
     assert!(chat.vault.locked(&id).is_none());
@@ -1396,7 +1396,7 @@ async fn the_chat_task_answers_each_thing_a_call_asks() {
     let answered = crate::worker::answer_call(&mut chat.vault, &api, CallKeys::Epoch(i, p, reply));
     let view = answered.await;
     assert!(
-        matches!(&view, Ok(Some(View::Changed(changed, None))) if *changed == id),
+        matches!(&view, Ok(Some(View::Toggled(changed, None))) if *changed == id),
         "{view:?}"
     );
     assert_eq!(refused.await.unwrap().err(), Some(LOCKED));

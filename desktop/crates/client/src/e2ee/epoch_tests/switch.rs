@@ -233,7 +233,7 @@ async fn whatever_the_server_says_after_on_lets_nothing_out() {
             chat.says(state, (state == "requested").then_some(&*peer));
             if hub {
                 let view = chat.told().await;
-                assert!(matches!(view, Some(View::Changed(..))), "{view:?}");
+                assert!(matches!(view, Some(View::Toggled(..))), "{view:?}");
             }
             assert_eq!(chat.lets_out().await, NONE);
             let shown = chat.opened().await;
@@ -313,7 +313,7 @@ async fn a_request_accepted_while_a_message_is_on_its_way_lets_no_more_out() {
     assert!(chat.run(op).await.is_err());
     assert_eq!(chat.refused(), ["encryption-required"]);
     assert!(chat.stand.lock().unwrap().messages.is_empty());
-    assert!(matches!(chat.told().await, Some(View::Changed(..))));
+    assert!(matches!(chat.told().await, Some(View::Toggled(..))));
     assert_eq!(chat.lets_out().await, NONE);
     assert_eq!(chat.messages().len(), 1);
 }
@@ -328,7 +328,7 @@ async fn an_accepted_request_is_kept_before_any_key_is_used() {
             assert!(on.encryption.unwrap().state == "on");
         } else {
             chat.says("on", None);
-            assert!(matches!(chat.told().await, Some(View::Changed(..))));
+            assert!(matches!(chat.told().await, Some(View::Toggled(..))));
         }
         chat.says("off", None);
         device.restart(&mut chat).await;

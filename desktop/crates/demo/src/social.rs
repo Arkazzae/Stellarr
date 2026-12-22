@@ -608,6 +608,15 @@ impl ChatScene {
         if let View::Back(list) = view {
             return self.social_back(list);
         }
+        if let View::Changed(id, _) = &view
+            && let Some(v) = self.voice.as_mut()
+        {
+            v.protection_changed(id);
+        }
+        // A switch that moved closes what is open and leaves the call.
+        if let View::Toggled(id, encryption) = view {
+            view = View::Changed(id, encryption);
+        }
         if let View::Profile(id, _, facts) = view {
             self.profile_facts(&id, facts);
             return None;
@@ -880,12 +889,6 @@ impl ChatScene {
         } else {
             false
         };
-        if let View::Changed(id, encryption) = &view
-            && let Some(v) = self.voice.as_mut()
-        {
-            let on = encryption.as_ref().is_some_and(|e| e.state == "on");
-            v.protection_changed(id, on);
-        }
         if !p.open {
             // An unblock from the settings answers with fresh lists; they wait
             // here for the panel.
@@ -971,6 +974,7 @@ impl ChatScene {
         match view {
             View::AccountChanged
             | View::Changed(..)
+            | View::Toggled(..)
             | View::Switched(..)
             | View::Sync(_)
             | View::Newest(_)
@@ -1723,14 +1727,6 @@ impl ChatScene {
                 let op = switch_off(c);
                 if !mine {
                     if c.plain() {
-                        return;
-                    }
-                    if self.voice.as_ref().is_some_and(|v| v.current.is_some()) {
-                        p.notice = tr!(
-                            "Zakończ połączenie przed zmianą.",
-                            "End the call before switching.",
-                            "Vor dem Wechsel auflegen."
-                        );
                         return;
                     }
                     self.ask_in_private(op);

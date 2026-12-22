@@ -918,9 +918,10 @@ fn says_encrypted(scene: &ChatScene) -> [bool; 2] {
 #[test]
 fn a_call_in_the_clear_says_encrypted_only_once_it_is() {
     use stellarr_client::voice::Update;
+    let state = || with("on", None, Some("2026-01-01T00:00:00Z"));
     let on = || {
-        let list = with("on", None, Some("2026-01-01T00:00:00Z"));
-        View::Changed("dm".into(), list.conversations[0].encryption.clone())
+        let encryption = state().conversations.remove(0).encryption;
+        View::Toggled("dm".into(), encryption)
     };
     let direct = |scene: &ChatScene| scene.voice.as_ref().unwrap().direct().is_some();
     let calling = || {
@@ -948,18 +949,36 @@ fn a_call_in_the_clear_says_encrypted_only_once_it_is() {
     early.social_result(on());
     assert!(direct(&early));
     assert_eq!(says_encrypted(&early), [true; 2]);
-    // Encrypted, it never goes on plain: what changes next ends it.
-    for mut scene in [scene, early] {
-        assert!(scene.voice.as_ref().unwrap().encrypted());
-        let off = with("off", None, None).conversations.remove(0).encryption;
-        scene.social_result(View::Changed("dm".into(), off));
+    // Switched off, it goes on under its keys: the call still says
+    // encrypted, and the conversation no longer does. Learned from the lists
+    // after an outage, that is the same, and so is switching it on again.
+    for (mut scene, outage) in [(scene, false), (early, true)] {
+        let off = || held("off", None);
+        if outage {
+            scene.social_result(View::Back(off()));
+        } else {
+            scene.social_result(View::Toggled("dm".into(), None));
+            scene.social_result(View::Sync(off()));
+        }
+        assert!(direct(&scene) && scene.voice.as_ref().unwrap().encrypted());
+        assert_eq!(says_encrypted(&scene), [true, false]);
+        paint(&scene);
+        // Whether to go on writing here without it is asked meanwhile too.
+        assert!(!scene.social.current().unwrap().plain());
+        press(&mut scene, |b| *b == Button::Chat);
+        press(&mut scene, |b| *b == Button::Disable);
+        assert!(scene.social.friends.ask.is_some());
+        if outage {
+            scene.social_result(View::Back(state()));
+        } else {
+            scene.social_result(on());
+        }
+        assert!(direct(&scene) && says_encrypted(&scene) == [true; 2]);
+        // What protects it changed, and not its switch: that ends it.
+        let encryption = state().conversations.remove(0).encryption;
+        scene.social_result(View::Changed("dm".into(), encryption));
         assert!(!direct(&scene));
     }
-    let mut again = calling();
-    again.social_result(on());
-    again.voice_update(Update::Encrypted(1));
-    again.social_result(on());
-    assert!(!direct(&again));
 }
 
 #[test]

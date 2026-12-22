@@ -195,12 +195,45 @@ async fn protection_switched_during_an_outage_locks_the_conversation() {
         chat.stand.lock().unwrap().keys["encryption"][field] = value;
         let view = returned(&mut chat).await.unwrap();
         assert!(
-            matches!(&view, Some(View::Changed(id, e)) if *id == chat.id && e.is_none() == off),
+            matches!(&view, Some(View::Toggled(id, e)) if *id == chat.id && e.is_none() == off),
             "{view:?}"
         );
         // Plaintext still waits for the person's consent.
         assert!(chat.vault.revoked(&chat.id) && !chat.vault.plain(&chat.id));
         assert!(chat.send("no").await.is_err() && chat.messages().is_empty());
+    }
+}
+
+#[tokio::test]
+async fn a_switch_covers_up_no_changed_code_or_account_key() {
+    // An encrypted call goes on through a switch alone. With a compared code
+    // or the own key changed too, it ends, however the switch is learned of.
+    for change in ["code", "own key"] {
+        for outage in [true, false] {
+            let (mut chat, _, _) = calling(false, true).await;
+            if change == "code" {
+                chat.renew_peer();
+            }
+            {
+                let keys = &mut chat.stand.lock().unwrap().keys;
+                keys["encryption"]["state"] = json!("off");
+                if change == "own key" {
+                    let (public, _) = setup::fresh_identity(None).unwrap();
+                    keys["self"]["accountKey"] = json!({"keyId":crate::new_message_id(),"algorithm":"x25519","publicKey":public});
+                }
+            }
+            let view = if outage {
+                chat.vault.away();
+                returned(&mut chat).await.unwrap()
+            } else {
+                let (api, id, peer) = (chat.api.clone(), chat.id.clone(), chat.peer.clone());
+                chat.vault.call_keys(&api, &id, &peer).await.1
+            };
+            assert!(
+                matches!(&view, Some(View::Changed(id, None)) if *id == chat.id),
+                "{change}: {view:?}"
+            );
+        }
     }
 }
 

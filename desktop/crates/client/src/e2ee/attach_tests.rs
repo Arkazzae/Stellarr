@@ -377,7 +377,7 @@ async fn files_on_their_way_with_a_message_stop_when_encryption_goes_on() {
         );
         let on = json!({"conversationId":place.id,"encryption":{"state":"on","enabledAt":"now"}});
         let view = vault.changed(&api, "DirectEncryptionChanged", &on).await;
-        assert!(matches!(view, Some(View::Changed(..))));
+        assert!(matches!(view, Some(View::Toggled(..))));
         let ended = tokio::time::timeout(Duration::from_secs(2), job)
             .await
             .unwrap();

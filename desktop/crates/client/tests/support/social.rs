@@ -20,6 +20,7 @@ async fn call(client: &Client, notify: &Notify, op: Op) -> View {
                     // News, which come by themselves and answer nothing.
                     Event::Social(
                         View::Changed(..)
+                        | View::Toggled(..)
                         | View::Switched(..)
                         | View::Sync(_)
                         | View::Newest(_)
@@ -611,7 +612,7 @@ async fn exercise(encrypted: bool) {
             loop {
                 wake.notified().await;
                 while let Some(event) = client.try_recv() {
-                    if let Event::Social(View::Changed(changed, None)) = event
+                    if let Event::Social(View::Toggled(changed, None)) = event
                         && changed == id
                     {
                         return;
@@ -1037,7 +1038,10 @@ async fn exercise(encrypted: bool) {
             tokio::time::timeout(Duration::from_secs(10), async {
                 loop {
                     while let Some(event) = client.try_recv() {
-                        if let Event::Social(View::Changed(conversation, _)) = &event {
+                        if let Event::Social(
+                            View::Changed(conversation, _) | View::Toggled(conversation, _),
+                        ) = &event
+                        {
                             assert_ne!(conversation, id, "the conversation locked");
                         }
                         if found(&event) {

@@ -25,7 +25,7 @@ impl ChatScene {
             let now = list.conversations.iter().find(|n| n.id == c.id)?;
             let (id, encryption) = (c.id.clone(), now.encryption.clone());
             if !same(c, now) {
-                return Some(View::Changed(id, encryption));
+                return Some(View::Toggled(id, encryption));
             }
             let moved = now.takes_plain() && c.encryption != encryption;
             moved.then_some(View::Switched(id, encryption?))
@@ -162,7 +162,9 @@ mod tests {
         for list in [off, again] {
             let mut scene = calling();
             scene.social_result(View::Back(list));
-            assert_eq!(direct(&scene), None);
+            // The call goes on with the keys it has.
+            assert_eq!(direct(&scene), Some("dm"));
+            assert!(scene.voice.as_ref().unwrap().encrypted());
             assert!(!scene.social.unlocked && !scene.social.notice.is_empty());
             let (_, page) = scene.social.conversation.as_ref().unwrap();
             assert!(page.messages.iter().all(|m| !m.decrypted));

@@ -81,6 +81,7 @@ impl Side {
                 // News, which answer nothing and may follow an answer at once.
                 Event::Social(
                     View::Changed(..)
+                    | View::Toggled(..)
                     | View::Switched(..)
                     | View::Sync(_)
                     | View::Back(_)
