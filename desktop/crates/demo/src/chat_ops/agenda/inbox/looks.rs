@@ -38,7 +38,31 @@ fn a_notice_stands_as_tall_as_on_the_web() {
     // The pill stands beside the source and the time.
     let chip = &l.rows[0].chip.as_ref().unwrap().rect;
     assert_eq!(chip.height, 24);
-    assert_eq!(chip.x, first.x + 15 + l.rows[0].meta.wide as i32 + 8);
+    assert_eq!(chip.x, snap(l.pen(15 + 8) + l.rows[0].meta.wide));
+    c.draw(&mut Surface::new(1280, 800));
+}
+
+/// Chrome's places beside the bell of the friends' header, which stands a
+/// quarter of a pixel under a whole one.
+#[test]
+fn the_inbox_adds_its_rows_and_words_up_in_parts_of_a_pixel() {
+    let mut c = scene(1280, 800);
+    c.open_social();
+    let rows = (0..10).map(|i| {
+        let mut n = notice("a", 20 - i, false, Some("channel"));
+        let from = n.source.as_mut().unwrap();
+        (from.package_name, from.module_name) = ("Stellarr".into(), "Ola Kowalska".into());
+        n
+    });
+    open(&mut c, rows.collect(), 10, None);
+    let l = c.inbox_layout().unwrap();
+    let near = |at: i32, web: f32| (at as f32 / 64. - web).abs() < 0.1;
+    assert!(near(l.rest, -0.25), "{}", l.rest);
+    // The time of a notice, 134.594 px into the card.
+    let ago = l.rows[0].ago_pen(&l) - l.pen(0);
+    assert!(near(ago, 134.594), "{ago}");
+    // Nine rows of 93.547 px, and the tenth's title: 916.469.
+    assert_eq!(snap(l.rows[9].body_at), 916);
     c.draw(&mut Surface::new(1280, 800));
 }
 

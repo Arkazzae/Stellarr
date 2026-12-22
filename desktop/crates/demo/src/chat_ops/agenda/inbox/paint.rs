@@ -21,13 +21,14 @@ fn brighter(c: Color) -> Color {
     let up = |v: u8| (u32::from(v) * 108 / 100).min(255) as u8;
     Color::rgba(up(c.r), up(c.g), up(c.b), c.a)
 }
-/// A button of words alone: a line 2 px under them while the pointer is on it.
-fn link(s: &mut Surface, x: i32, y: LineBox, words: &str, hot: bool, ink: Color) {
-    let face = Face::new(12, 600);
-    face.draw(s, x, y, words, ink);
+/// A button of words alone, `pen` 64ths of a pixel in: a line 2 px under them
+/// while the pointer is on it.
+fn link(s: &mut Surface, pen: i32, y: LineBox, words: &str, hot: bool, ink: Color) {
+    LINK.draw_run(s, pen.into(), y, words, ink);
     if hot {
         let under = y.top(12, s.scale()) + baseline(12) + 2;
-        s.fill(Rect::new(x, under, face.width(words), 1), ink);
+        let (x, wide) = between(pen, pen + run(LINK, words));
+        s.fill(Rect::new(x, under, wide, 1), ink);
     }
 }
 /// An icon in the middle of its button, half a pixel down and right where
@@ -98,10 +99,9 @@ impl ChatScene {
         let f = l.frame;
         let title = web!("notifications.title");
         let face = Face::new(15, 650);
-        let x = f.x + 15;
         let y = LineBox::in_head(15, 1875, f.y, l.head);
-        face.draw(s, x, y, title, INK);
-        let after = x + face.width(title) as i32 + 7;
+        face.draw_run(s, l.pen(15).into(), y, title, INK);
+        let after = l.pen(15) + run(face, title) + px(7);
         let mut end = f.x + l.wide as i32;
         for &(spot, r) in &l.spots {
             match spot {
@@ -119,7 +119,10 @@ impl ChatScene {
                     } else {
                         let y = LineBox::centred_in(12, 1560, r.y, r.height);
                         let words = web!("notifications.markAllRead");
-                        link(s, r.x, y, words, hot == Some(spot), LILAC);
+                        // It ends 4 px before the cross.
+                        let cross = l.rect(Spot::Close).map_or(0, |r| r.x - f.x);
+                        let pen = l.pen(cross - 4) - run(LINK, words);
+                        link(s, pen, y, words, hot == Some(spot), LILAC);
                     }
                     self.inbox_ring(s, inbox, spot, r, 0);
                 }
@@ -130,22 +133,25 @@ impl ChatScene {
         if inbox.unread == 0 {
             let y = LineBox::in_head(12, 1620, f.y, l.head);
             let words = web!("notifications.allRead");
-            crate::view::label(s, after, y, end - 12, words, 12, DIM);
+            let face = Face::regular(12);
+            crate::view::label_run(s, after.into(), y, end - 12, words, face, DIM);
         } else {
             // `.ch-unread`, as beside a channel's name.
             let count = badge(inbox.unread);
             let face = Face::new(11, 600).tabular();
-            let wide = face.width(&count);
-            let r = Rect::new(after, f.y + (l.head as i32 - 19) / 2, wide.max(8) + 10, 18);
+            let wide = run(face, &count);
+            let whole = wide.max(px(8)) + px(10);
+            let (x, across) = between(after, after + whole);
+            let r = Rect::new(x, f.y + (l.head as i32 - 19) / 2, across, 18);
             s.rounded(r, 9, BRAND);
-            let x = r.x + (r.width - wide) as i32 / 2;
-            face.draw(s, x, LineBox::centred(11, r.y, 18), &count, ON_BRAND);
+            let (pen, y) = (after + (whole - wide) / 2, LineBox::centred(11, r.y, 18));
+            face.draw_run(s, pen.into(), y, &count, ON_BRAND);
         }
         let line = Rect::new(f.x, f.y + l.head as i32 - 1, l.wide, 1);
         s.border_start(line, self.appearance.tones.line_subtle);
     }
     fn paint_inbox_tabs(&self, s: &mut Surface, inbox: &Inbox, l: &Layout, hot: Option<Spot>) {
-        let face = Face::new(13, 550);
+        let pens = tab_pens(l.pen(0));
         for &(spot, r) in &l.spots {
             let Spot::Tab(on) = spot else { continue };
             let chosen = on == inbox.scheduled;
@@ -159,10 +165,12 @@ impl ChatScene {
                 BODY
             };
             let y = LineBox::centred(13, r.y, r.height);
-            face.draw(s, r.x + 10, y, label, ink);
+            let pen = pens[usize::from(on)];
+            TAB.draw_run(s, pen.into(), y, label, ink);
             if let Some(count) = inbox.waiting_messages().filter(|_| on) {
-                let x = r.x + 10 + face.width(label) as i32 + 6;
-                face.tabular().draw(s, x, y, &count.to_string(), DIM);
+                let pen = pen + run(TAB, label) + px(6);
+                let digits = TAB.tabular();
+                digits.draw_run(s, pen.into(), y, &count.to_string(), DIM);
             }
             self.inbox_ring(s, inbox, spot, r, 6);
             if on {
@@ -177,13 +185,15 @@ impl ChatScene {
         let Some(r) = l.refusal else { return };
         s.rounded(r, 6, self.appearance.tones.danger_soft);
         for (i, line) in l.error.iter().enumerate() {
-            let y = LineBox::below(12, 1740, r.y + 9, 1740 * i as i32);
-            Face::regular(12).draw(s, r.x + 10, y, line, RED);
+            let y = below(12, 1740, r.y + 9, cut(1740) * i as i32);
+            Face::regular(12).draw_run(s, l.pen(22).into(), y, line, RED);
         }
         if let Some(b) = l.rect(Spot::Retry) {
             let y = LineBox::centred_in(12, 1560, b.y, b.height);
             let lit = hot == Some(Spot::Retry);
-            link(s, b.x, y, web!("common.retry"), lit, RED);
+            let words = web!("common.retry");
+            let pen = l.pen(l.wide as i32 - 22) - run(LINK, words);
+            link(s, pen, y, words, lit, RED);
             if let Some(inbox) = self.inbox_ref() {
                 self.inbox_ring(s, inbox, Spot::Retry, b, 0);
             }
@@ -225,20 +235,20 @@ impl ChatScene {
             let line = Rect::new(r.x, r.y + r.height as i32 - 1, r.width, 1);
             s.border_start(line, tones.line_subtle);
         }
-        let x = r.x + 15;
+        let pen = i64::from(l.pen(15));
         let (title, ink) = title_face(unread);
         for (i, line) in row.title.iter().enumerate() {
-            let y = LineBox::below(13, 1755, l.origin, row.title_at + 1755 * i as i32);
-            title.draw(s, x, y, line, ink);
+            let y = below(13, 1755, l.origin, row.title_at + cut(1755) * i as i32);
+            title.draw_run(s, pen, y, line, ink);
         }
         let (body, ink) = body_face(unread);
         for (i, line) in row.body.iter().enumerate() {
-            let y = LineBox::below(12, 1800, l.origin, row.body_at + 1800 * i as i32);
-            body.draw(s, x, y, line, ink);
+            let y = below(12, 1800, l.origin, row.body_at + px(18) * i as i32);
+            body.draw_run(s, pen, y, line, ink);
         }
         self.paint_inbox_meta(s, l, row, if unread { BODY } else { DIM });
         if let Some(chip) = &row.chip {
-            self.paint_inbox_chip(s, inbox, row.index, chip, hot);
+            self.paint_inbox_chip(s, inbox, (row.index, l), chip, hot);
             let spot = Spot::Row(row.index);
             self.inbox_ring(s, inbox, spot, chip.rect, chip.rect.height / 2);
         } else if self.keyed(inbox.focus == Some(Spot::Row(row.index))) {
@@ -259,18 +269,29 @@ impl ChatScene {
                 (OVER, INK)
             };
             self.rail_wash(s, b, 6, wash, lit);
-            middle(s, b, name, size, self.rail_lit(DIM, ink, lit));
+            // From where the button begins between the pixels, 3 px over the
+            // title.
+            let inset = (px(b.width as i32) - px(size)) / 2;
+            let x = snap(px(b.x) + l.rest + inset);
+            let y = l.origin + snap(row.title_at - px(3) + inset);
+            icon(s, name, x, y, size as u32, self.rail_lit(DIM, ink, lit));
             self.inbox_ring(s, inbox, spot, b, 6);
         }
     }
     /// Where a notice comes from and how long ago, the source cut first.
     fn paint_inbox_meta(&self, s: &mut Surface, l: &Layout, row: &Row, ink: Color) {
-        let y = LineBox::below(11, 1485, l.origin, row.meta_at);
-        let (x, end) = row.source();
-        crate::room_header::elide_face(s, (x, y, end), &row.meta.source, META, ink);
-        let ago = row.ago(l).x;
-        META.draw(s, ago - 5 - META.width("·") as i32, y, "·", ink);
-        DIGITS.draw(s, ago, y, &row.meta.ago, ink);
+        let y = below(11, 1485, l.origin, row.meta_at);
+        let (source, room) = (&row.meta.source, row.meta.room());
+        if run(META, source) <= room {
+            META.draw_run(s, l.pen(15).into(), y, source, ink);
+        } else if let end @ 1.. = META.cut(source, room.into()) {
+            let source = format!("{}…", &source[..end]);
+            META.draw_run(s, l.pen(15).into(), y, &source, ink);
+        }
+        let ago = row.ago_pen(l);
+        let dot = ago - px(5) - run(META, "·");
+        META.draw_run(s, dot.into(), y, "·", ink);
+        DIGITS.draw_run(s, ago.into(), y, &row.meta.ago, ink);
     }
     /// `.notification-open`: a quiet pill with the channel's name, or the
     /// one in the accent, on its edge, that joins a server.
@@ -278,7 +299,7 @@ impl ChatScene {
         &self,
         s: &mut Surface,
         inbox: &Inbox,
-        i: usize,
+        (i, l): (usize, &Layout),
         chip: &Chip,
         hot: Option<Spot>,
     ) {
@@ -289,18 +310,21 @@ impl ChatScene {
             && !chip.off;
         let lit = if over { 1f32 } else { 0. };
         let lit = (s.ease("inbox.chip", id, lit, FAST) * 255.).round() as u8;
-        let pad = chip.pad;
         let radius = r.height / 2;
+        // Its own left edge and top, in 64ths of a pixel.
+        let (left, top) = (l.pen(0) + chip.corner.0, chip.corner.1);
+        let pad = left + px(chip.pad);
+        let end = r.x + r.width as i32 - chip.pad;
         if !chip.join {
             s.rounded(r, radius, OVER);
             self.rail_wash(s, r, radius, self.appearance.tones.surface_pop, lit);
             let ink = self.rail_lit(BODY, INK, lit);
             let y = r.y + (r.height as i32 - 12) / 2;
-            icon(s, "hash", r.x + pad, y, 12, ink);
-            let y = LineBox::centred_in(12, 1560, r.y, r.height);
-            let end = r.x + r.width as i32 - pad;
+            icon(s, "hash", snap(pad), y, 12, ink);
+            let y = LineBox::centred_in(12, 1560, l.origin + (top >> 6), r.height);
+            let (pen, y) = (pad + px(15), y.lowered(top & 63));
             let face = Face::new(12, 550);
-            crate::view::label_face(s, r.x + pad + 15, y, end, &chip.label, face, ink);
+            crate::view::label_run(s, pen.into(), y, end, &chip.label, face, ink);
             return;
         }
         let down = over && inbox.down == Some(Spot::Row(i));
@@ -314,10 +338,10 @@ impl ChatScene {
         s.group(Pose::faded(faded), whole, |s| {
             s.rounded(edge, radius, self.appearance.tones.accent_edge);
             s.rounded(r, radius, face);
-            let y = LineBox::centred_in(12, 1560, r.y, r.height);
-            let end = r.x + r.width as i32 - pad;
-            let cut = Face::new(12, 600);
-            crate::view::label_face(s, r.x + pad, y, end, &chip.label, cut, ON_BRAND);
+            let sunk = r.y - chip.rect.y;
+            let y = LineBox::centred_in(12, 1560, l.origin + (top >> 6) + sunk, r.height);
+            let y = y.lowered(top & 63);
+            crate::view::label_run(s, pad.into(), y, end, &chip.label, LINK, ON_BRAND);
         });
     }
     /// What stands in for the rows, and the way to the older ones.
@@ -339,19 +363,20 @@ impl ChatScene {
         if let Some(r) = l.empty {
             let centre = r.x + r.width as i32 / 2;
             let lines = empty_lines(r.width);
-            let tall = 2200 + 900 + 2080 + 500 + 1800 * lines.len() as i32;
+            let tall = empty_tall(lines.len() as i32);
             // 26 px over it and 30 under.
-            let top = 2600 + (100 * r.height as i32 - 5600 - tall).max(0) / 2;
-            let bell = Rect::new(centre - 11, r.y + px(top), 22, 22);
+            let top = px(26) + (px(r.height as i32 - 56) - tall).max(0) / 2;
+            let bell = Rect::new(centre - 11, r.y + snap(top), 22, 22);
             s.group(Pose::faded(0.55), bell, |s| {
                 icon(s, "bell", bell.x, bell.y, 22, DIM)
             });
             let title = web!("notifications.emptyTitle");
             let face = Face::new(13, 600);
-            let y = LineBox::below(13, 2080, r.y, top + 3100);
+            let y = below(13, 2080, r.y, top + px(31));
             face.draw(s, centre - face.width(title) as i32 / 2, y, title, BODY);
             for (i, line) in lines.iter().enumerate() {
-                let y = LineBox::below(12, 1800, r.y, top + 5680 + 1800 * i as i32);
+                let under = px(36) + cut(2080) + px(18) * i as i32;
+                let y = below(12, 1800, r.y, top + under);
                 let face = Face::regular(12);
                 face.draw(s, centre - face.width(line) as i32 / 2, y, line, DIM);
             }
@@ -363,11 +388,11 @@ impl ChatScene {
             } else {
                 web!("notifications.loadOlder")
             };
-            let x = r.x + (r.width as i32 - Face::new(12, 600).width(words) as i32) / 2;
+            let pen = l.pen(0) + (px(r.width as i32) - run(LINK, words)) / 2;
             let y = LineBox::centred_in(12, 1560, r.y, r.height);
             let lit = !busy && hot == Some(Spot::Older);
             s.group(Pose::faded(if busy { 0.55 } else { 1. }), r, |s| {
-                link(s, x, y, words, lit, LILAC)
+                link(s, pen, y, words, lit, LILAC)
             });
             self.inbox_ring(s, inbox, Spot::Older, r, 0);
         }

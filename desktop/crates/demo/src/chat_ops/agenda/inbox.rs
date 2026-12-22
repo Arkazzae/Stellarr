@@ -8,6 +8,7 @@ use super::*;
 mod access;
 mod marks;
 mod paint;
+use crate::appearance::rows::{px, snap};
 use crate::language::filled;
 use crate::shell::Bar;
 pub(crate) use access::Stop as NoticeStop;
@@ -17,7 +18,7 @@ pub(crate) use marks::Marks;
 use queue::{Queue, Source};
 use std::collections::VecDeque;
 use stellarr_client::chat_ops::agenda::{Inbox as Page, Notification, clock::Timestamp};
-use stellarr_ui::text::Face;
+use stellarr_ui::text::{Face, LineBox};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::chat_ops) enum Spot {
@@ -70,12 +71,29 @@ pub(super) const HEAD: u32 = 49;
 pub(super) const TABS: u32 = 43;
 /// "Mark all read" where it is a tick alone, which makes the header taller.
 const TICK: u32 = 44;
+const TAB: Face = Face::new(13, 550);
 const META: Face = Face::regular(11);
 const DIGITS: Face = META.tabular();
+/// The words of the links and of the button that joins a server.
+const LINK: Face = Face::new(12, 600);
 
-/// The whole pixel an edge stands on, from hundredths of one.
-fn px(at: i32) -> i32 {
-    (at + 50).div_euclid(100)
+/// A line `tall` hundredths of a pixel high, in the 64ths Chrome cuts it to
+/// and adds the lines under it up in.
+const fn cut(tall: i32) -> i32 {
+    tall * 64 / 100
+}
+/// The line of `size` px text, `tall` hundredths of a pixel high, that
+/// starts `at` 64ths of one under `y`.
+fn below(size: u32, tall: u32, y: i32, at: i32) -> LineBox {
+    LineBox::below(size, tall, y + (at >> 6), 0).lowered(at & 63)
+}
+/// How wide `words` are, in 64ths of a pixel.
+fn run(face: Face, words: &str) -> i32 {
+    face.run_advance(words) as i32
+}
+/// The pixels between two edges given in 64ths of one.
+fn between(from: i32, to: i32) -> (i32, u32) {
+    (snap(from), (snap(to) - snap(from)).max(0) as u32)
 }
 /// Polish counts take one of three forms; English and German take two.
 fn form(n: i64) -> usize {
@@ -157,17 +175,22 @@ fn tab_name(scheduled: bool) -> &'static str {
     }
 }
 /// The two tabs under the header, with how many scheduled messages there
-/// are once that is known.
+/// are once that is known. The card starts `x` 64ths of a pixel in.
 pub(super) fn tabs(inbox: &Inbox, x: i32, y: i32) -> [(Rect, &'static str, Option<usize>); 2] {
-    let face = Face::new(13, 550);
     let count = inbox.waiting_messages();
-    let (first, second) = (tab_name(false), tab_name(true));
-    let digits = |n: usize| face.tabular().width(&n.to_string()) + 6;
-    let w0 = face.width(first) + 20;
-    let w1 = face.width(second) + 20 + count.map_or(0, digits);
-    let a = Rect::new(x + 10, y + 6, w0, 30);
-    let b = Rect::new(a.x + w0 as i32 + 4, y + 6, w1, 30);
-    [(a, first, None), (b, second, count)]
+    let digits = |n: usize| run(TAB.tabular(), &n.to_string()) + px(6);
+    let [a, b] = tab_pens(x);
+    let tab = |pen, on, count: Option<usize>| {
+        let wide = run(TAB, tab_name(on)) + count.map_or(0, digits);
+        let (x, wide) = between(pen - px(10), pen + wide + px(10));
+        (Rect::new(x, y + 6, wide, 30), tab_name(on), count)
+    };
+    [tab(a, false, None), tab(b, true, count)]
+}
+/// Where the words of the two tabs start, in 64ths of a pixel.
+fn tab_pens(x: i32) -> [i32; 2] {
+    let first = x + px(20);
+    [first, first + run(TAB, tab_name(false)) + px(24)]
 }
 /// The header's count, as the web caps it.
 fn badge(count: u64) -> String {
@@ -288,15 +311,19 @@ impl Inbox {
         list
     }
 }
-/// Where a notice comes from and when, on a line `wide` px at most.
+/// Where a notice comes from and when, on a line `wide` 64ths of a pixel at
+/// most.
 struct Meta {
     source: String,
     ago: String,
-    wide: u32,
+    wide: i32,
 }
 /// What a notice's one button says and where it is.
 struct Chip {
     rect: Rect,
+    /// Its corner in 64ths of a pixel: from the card's left edge and from
+    /// the top of what scrolls.
+    corner: (i32, i32),
     label: String,
     /// It joins a server; the others open a channel.
     join: bool,
@@ -305,8 +332,8 @@ struct Chip {
     /// Beside its words.
     pad: i32,
 }
-/// A notice: its box on the screen, and its lines in hundredths of a pixel
-/// from the top of what scrolls, as the web's line heights add up.
+/// A notice: its box on the screen, and its lines in 64ths of a pixel from
+/// the top of what scrolls, as the web's line heights add up.
 struct Row {
     index: usize,
     frame: Rect,
@@ -318,25 +345,28 @@ struct Row {
     meta_at: i32,
     chip: Option<Chip>,
 }
-impl Row {
-    /// Where the line that says where the notice comes from starts, and
-    /// where its source has to end.
-    fn source(&self) -> (i32, i32) {
-        let x = self.frame.x + 15;
-        let tail = DIGITS.width(&self.meta.ago) + META.width("·") + 10;
-        (x, x + self.meta.wide.saturating_sub(tail) as i32)
+impl Meta {
+    /// How much of the line its source takes, before the dot and the time.
+    fn room(&self) -> i32 {
+        let tail = run(DIGITS, &self.ago) + run(META, "·") + px(10);
+        (self.wide - tail).clamp(0, run(META, &self.source))
     }
-    /// Where the line says how long ago that was.
+}
+impl Row {
+    /// Where the line says how long ago the notice came.
     fn ago(&self, l: &Layout) -> Rect {
-        let (x, end) = self.source();
-        let source = META.width(&self.meta.source) as i32;
-        let x = end.min(x + source) + 10 + META.width("·") as i32;
-        let y = l.origin + px(self.meta_at);
-        Rect::new(x, y, DIGITS.width(&self.meta.ago), 15)
+        let y = l.origin + snap(self.meta_at);
+        Rect::new(snap(self.ago_pen(l)), y, DIGITS.width(&self.meta.ago), 15)
+    }
+    /// Its first letter, in 64ths of a pixel.
+    fn ago_pen(&self, l: &Layout) -> i32 {
+        l.pen(15) + self.meta.room() + run(META, "·") + px(10)
     }
 }
 struct Layout {
     frame: Rect,
+    /// How far right of `frame` the card itself begins, in 64ths of a pixel.
+    rest: i32,
     /// The header's height with its line, and how wide what is beside the
     /// scrollbar is.
     head: u32,
@@ -357,6 +387,10 @@ struct Layout {
     reach: i32,
 }
 impl Layout {
+    /// `x` px from the card's own left edge, in 64ths of a pixel.
+    fn pen(&self, x: i32) -> i32 {
+        px(self.frame.x + x) + self.rest
+    }
     /// The header's buttons stay; over the scheduled messages, which scroll
     /// by themselves, so do the tabs.
     fn stays(&self, spot: Spot) -> bool {
@@ -416,6 +450,11 @@ fn body_face(unread: bool) -> (Face, Color) {
         (Face::regular(12), DIM)
     }
 }
+/// How tall what an empty inbox says is, with `lines` of the sentence, in
+/// 64ths of a pixel: the bell, 9 px, the title and 5 px over it.
+const fn empty_tall(lines: i32) -> i32 {
+    px(22 + 9 + 5) + cut(2080) + px(18) * lines
+}
 /// The sentence of an empty inbox, broken for a card `wide` px wide.
 fn empty_lines(wide: u32) -> Vec<&'static str> {
     let room = wide.saturating_sub(52).clamp(1, 270);
@@ -432,6 +471,17 @@ impl ChatScene {
         let bell = self.bell_place().unwrap_or(corner);
         let (x, y) = crate::social::anchored(bell, (w as i32, h as i32), (g.w as i32, g.h as i32));
         Rect::new(x, y, w, h)
+    }
+    /// How far right of its left edge the card begins, in 64ths of a pixel:
+    /// it keeps 8 px from the bell, which may stand between two.
+    pub(super) fn inbox_rest(&self) -> i32 {
+        let (x, w, _) = self.inbox_box();
+        let beside = |bell: &Rect| {
+            let right = bell.x + bell.width as i32 + 8;
+            x == right || x == bell.x - 8 - w as i32
+        };
+        let bell = self.bell_place().filter(beside);
+        bell.map_or(0, |_| self.dm_bell_rest())
     }
     /// The card's left, its width and the tallest it grows.
     pub(super) fn inbox_box(&self) -> (i32, u32, u32) {
@@ -515,6 +565,7 @@ impl ChatScene {
             return None;
         }
         let (x, w, max_h) = self.inbox_box();
+        let rest = self.inbox_rest();
         let coarse = self.shell.coarse;
         let all = inbox.unread > 0 && !inbox.scheduled;
         let tick = all && self.inbox_narrow();
@@ -527,10 +578,10 @@ impl ChatScene {
         let mut flow = None;
         let mut wide = w;
         if !inbox.scheduled {
-            let whole = self.inbox_flow(inbox, w);
+            let whole = self.inbox_flow(inbox, w, rest);
             flow = Some(if head + whole.tall > max_h {
                 wide = w.saturating_sub(8);
-                self.inbox_flow(inbox, wide)
+                self.inbox_flow(inbox, wide, rest)
             } else {
                 whole
             });
@@ -545,8 +596,7 @@ impl ChatScene {
             let (bw, bh) = if tick {
                 (TICK, TICK)
             } else {
-                let words = web!("notifications.markAllRead");
-                (Face::new(12, 600).width(words), side)
+                (LINK.width(web!("notifications.markAllRead")), side)
             };
             let left = close.x - 4 - bw as i32;
             spots.push((Spot::MarkAll, Rect::new(left, middle(bh), bw, bh)));
@@ -555,7 +605,10 @@ impl ChatScene {
         let Some(flow) = flow else {
             // The list below the tabs is the scheduled messages' own.
             let q = self.queue_layout()?;
-            for (i, (r, ..)) in tabs(inbox, x, HEAD as i32).into_iter().enumerate() {
+            for (i, (r, ..)) in tabs(inbox, px(x) + rest, HEAD as i32)
+                .into_iter()
+                .enumerate()
+            {
                 spots.push((Spot::Tab(i == 1), r));
             }
             for (_, r) in &mut spots {
@@ -563,6 +616,7 @@ impl ChatScene {
             }
             return Some(Layout {
                 frame: q.frame,
+                rest,
                 head,
                 wide,
                 list: q.list,
@@ -604,6 +658,7 @@ impl ChatScene {
         });
         Some(Layout {
             frame,
+            rest,
             head,
             wide,
             list,
@@ -620,22 +675,20 @@ impl ChatScene {
         })
     }
     /// The tabs, an error, the notices and the way to older ones, one under
-    /// another for a card with `w` px beside its scrollbar.
-    fn inbox_flow(&self, inbox: &Inbox, w: u32) -> Flow {
+    /// another for a card with `w` px beside its scrollbar, which begins
+    /// `rest` 64ths of a pixel in.
+    fn inbox_flow(&self, inbox: &Inbox, w: u32, rest: i32) -> Flow {
         let large = self.inbox_narrow() || self.shell.coarse;
         let mut spots = vec![];
-        for (i, (r, ..)) in tabs(inbox, 0, 0).into_iter().enumerate() {
+        for (i, (r, ..)) in tabs(inbox, rest, 0).into_iter().enumerate() {
             spots.push((Spot::Tab(i == 1), r));
         }
-        let mut y = 100 * TABS as i32;
+        let mut y = px(TABS as i32);
         let (mut error, mut refusal) = (vec![], None);
         if !self.tools.error.is_empty() {
             let (bw, bh) = if inbox.failed {
                 let words = web!("common.retry");
-                (
-                    Face::new(12, 600).width(words),
-                    if large { 4400 } else { 1560 },
-                )
+                (LINK.width(words), if large { px(44) } else { cut(1560) })
             } else {
                 (0, 0)
             };
@@ -643,20 +696,19 @@ impl ChatScene {
             let room = w.saturating_sub(24 + 20 + gap + bw).max(1);
             let lines = Face::regular(12).wrap(&self.tools.error, room);
             error = lines.map(str::to_owned).collect();
-            let tall = bh.max(1740 * error.len() as i32) + 1800;
-            let top = px(y + 1000);
-            let high = (px(y + 1000 + tall) - top) as u32;
+            let tall = bh.max(cut(1740) * error.len() as i32) + px(18);
+            let (top, high) = between(y + px(10), y + px(10) + tall);
             refusal = Some(Rect::new(12, top, w.saturating_sub(24), high));
             if inbox.failed {
                 let left = w as i32 - 22 - bw as i32;
-                let button = Rect::new(left, top + 9, bw, px(bh) as u32);
+                let button = Rect::new(left, top + 9, bw, snap(bh) as u32);
                 spots.push((Spot::Retry, button));
             }
-            y += 1000 + tall;
+            y += px(10) + tall;
         }
         let mut rows = vec![];
         for i in 0..inbox.items.len() {
-            let row = self.inbox_row(inbox, i, w, &mut y);
+            let row = self.inbox_row(inbox, i, (w, rest), &mut y);
             let f = row.frame;
             if inbox.opens(i) {
                 spots.push((Spot::Row(i), f));
@@ -664,20 +716,19 @@ impl ChatScene {
             let side = self.inbox_tool();
             let right = w as i32 - 12 - side as i32;
             // Lifted by 3 px, to the title's height.
-            let tool = |x| Rect::new(x, px(row.title_at - 300), side, side);
+            let tool = |x| Rect::new(x, snap(row.title_at - px(3)), side, side);
             if inbox.items[i].read_at.is_none() {
                 spots.push((Spot::Tick(i), tool(right - 2 - side as i32)));
             }
             spots.push((Spot::Trash(i), tool(right)));
             rows.push(row);
         }
-        let top = px(y);
+        let top = snap(y);
         let block = |tall: u32| Rect::new(0, top, w, tall);
         let skeleton = inbox.loading.then(|| block(4 + 3 * 70));
         let empty = (inbox.items.is_empty() && !inbox.loading).then(|| {
             let lines = empty_lines(w).len() as i32;
-            let tall = px(5600 + 2200 + 900 + 2080 + 500 + 1800 * lines);
-            block(tall.max(148) as u32)
+            block(snap(px(56) + empty_tall(lines)).max(148) as u32)
         });
         let stand_in = skeleton.or(empty).map_or(0, |r| r.height);
         let mut tall = top as u32 + stand_in;
@@ -701,7 +752,7 @@ impl ChatScene {
         if self.shell.coarse { 34 } else { 26 }
     }
     /// One notice under `y`, which moves on to its foot.
-    fn inbox_row(&self, inbox: &Inbox, i: usize, w: u32, y: &mut i32) -> Row {
+    fn inbox_row(&self, inbox: &Inbox, i: usize, (w, rest): (u32, i32), y: &mut i32) -> Row {
         let n = &inbox.items[i];
         let unread = n.read_at.is_none();
         let tools = self.inbox_tool() * if unread { 2 } else { 1 } + if unread { 2 } else { 0 };
@@ -715,10 +766,10 @@ impl ChatScene {
         };
         let top = *y;
         let title = owned(title_face(unread).0, &title);
-        let title_at = top + 1100;
-        let body_at = title_at + 1755 * title.len() as i32 + 300;
+        let title_at = top + px(11);
+        let body_at = title_at + cut(1755) * title.len() as i32 + px(3);
         let body = owned(body_face(unread).0, &body);
-        let foot = body_at + 1800 * body.len() as i32 + 700;
+        let foot = body_at + px(18) * body.len() as i32 + px(7);
         let source = match &n.source {
             Some(s) if s.module_name.is_empty() || s.module_name == s.package_name => {
                 s.package_name.clone()
@@ -729,12 +780,13 @@ impl ChatScene {
         let at = n.created_at.as_deref();
         let ago = at.map_or(String::new(), |at| ago(at, inbox.now()));
         let mut meta = Meta {
-            wide: META.width(&source) + META.width("·") + DIGITS.width(&ago) + 10,
+            wide: run(META, &source) + run(META, "·") + run(DIGITS, &ago) + px(10),
             source,
             ago,
         };
         let mut meta_at = foot;
-        let mut end = foot + 1485;
+        let mut end = foot + cut(1485);
+        let inner = px(inner as i32);
         let narrow = self.inbox_narrow();
         let (high, pad) = if self.shell.coarse { (32, 11) } else { (24, 8) };
         let chip = self.inbox_chip(inbox, n).map(|(label, join)| {
@@ -742,33 +794,37 @@ impl ChatScene {
             // A channel's name has its mark before it.
             let mark = if join { 0 } else { 15 };
             let most = if narrow { inner } else { inner * 6 / 10 };
-            let wide = (face.width(&label) + mark + 2 * pad).min(most);
-            let gap = if narrow { 10 } else { 8 };
+            let wide = (run(face, &label) + px(mark + 2 * pad)).min(most);
+            let gap = px(if narrow { 10 } else { 8 });
             let below = narrow && meta.wide + gap + wide > inner;
             let (left, at) = if below {
-                end += 700;
+                end += px(7);
                 (0, end)
             } else {
-                meta.wide = meta.wide.min(inner.saturating_sub(gap + wide));
-                meta_at = foot + (100 * high as i32 - 1485) / 2;
+                meta.wide = meta.wide.min((inner - gap - wide).max(0));
+                meta_at = foot + (px(high) - cut(1485)) / 2;
                 (meta.wide + gap, foot)
             };
-            end = at + 100 * high as i32;
+            end = at + px(high);
+            let left = px(15) + left;
+            let (x, wide) = between(rest + left, rest + left + wide);
             Chip {
-                rect: Rect::new(15 + left as i32, px(at), wide, high),
+                rect: Rect::new(x, snap(at), wide, high as u32),
+                corner: (left, at),
                 label,
                 join,
                 off: join && inbox.joining().is_some(),
-                pad: pad as i32,
+                pad,
             }
         });
         meta.wide = meta.wide.min(inner);
         // The last one has no line under it.
-        let line = if i + 1 < inbox.items.len() { 100 } else { 0 };
-        *y = end + 1200 + line;
+        let line = i32::from(i + 1 < inbox.items.len());
+        *y = end + px(12 + line);
+        let (frame, high) = between(top, *y);
         Row {
             index: i,
-            frame: Rect::new(0, px(top), w, (px(*y) - px(top)) as u32),
+            frame: Rect::new(0, frame, w, high),
             title,
             title_at,
             body,

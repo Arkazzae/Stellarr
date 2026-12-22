@@ -698,7 +698,8 @@ impl ChatScene {
             let (x, w, most) = self.inbox_box();
             let close = Rect::new(x + w as i32 - 42, 8, 32, 32);
             spots.push((Spot::Close, close));
-            let tabs = inbox::tabs(inbox, x, inbox::HEAD as i32);
+            let left = 64 * x + self.inbox_rest();
+            let tabs = inbox::tabs(inbox, left, inbox::HEAD as i32);
             for (i, (r, ..)) in tabs.into_iter().enumerate() {
                 spots.push((Spot::Tab(i == 1), r));
             }

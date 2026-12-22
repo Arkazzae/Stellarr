@@ -82,6 +82,8 @@ pub(super) fn custom(u: &User) -> Option<&str> {
         .map(str::trim)
         .filter(|v| !v.is_empty())
 }
+/// The words of the button that adds a friend.
+const ADD: Face = Face::new(13, 600);
 /// `.badge`: 11 px figures at 600.
 fn count_face() -> Face {
     Face::new(11, 600).tabular()
@@ -143,7 +145,7 @@ impl ChatScene {
         if self.phone() {
             return Rect::new(end - 12 - 44, 4, 44, 44);
         }
-        let w = Face::new(13, 600).width(web!("friends.addFriend")) + 14 + 15 + 8 + 14;
+        let w = ADD.width(web!("friends.addFriend")) + 14 + 15 + 8 + 14;
         Rect::new(end - 20 - w as i32, 10, w, 32)
     }
     /// The inbox's bell before it, while there is an inbox to open.
@@ -162,6 +164,15 @@ impl ChatScene {
             return self.head_bell();
         }
         self.bell_rect().filter(|_| !self.rail_only())
+    }
+    /// How far right of its left edge the bell begins, in 1/64 px: the button
+    /// after it is as wide as its words, which end between two pixels.
+    pub(crate) fn dm_bell_rest(&self) -> i32 {
+        if !self.social.open || self.social.conversation.is_some() || self.phone() {
+            return 0;
+        }
+        let words = web!("friends.addFriend");
+        64 * ADD.width(words) as i32 - ADD.run_advance(words) as i32
     }
     /// Where the header's two buttons start.
     fn tools_x(&self) -> i32 {
@@ -301,7 +312,7 @@ impl ChatScene {
             icon(s, "userAdd", r.x + 14, r.y + 8, 15, ON_BRAND);
             let words = web!("friends.addFriend");
             let y = LineBox::in_head(13, 2080, 0, 52);
-            Face::new(13, 600).draw(s, r.x + 37, y, words, ON_BRAND);
+            ADD.draw(s, r.x + 37, y, words, ON_BRAND);
         }
         if on(add) {
             self.rail_ring(s, r, r.height / 2, 2, false)
