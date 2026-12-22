@@ -1,7 +1,8 @@
 //! System monospace for source code. Wide grapheme clusters occupy multiple
 //! cells. One grid, of the face's own advance as on the page, drives the
 //! caret, selection, wrapping and ink.
-use super::{Color, LineBox, Stand, Surface, baseline, fallback, units};
+use super::fallback::{self, Cut};
+use super::{Color, LineBox, Stand, Surface, baseline, units};
 use unicode_width::UnicodeWidthStr;
 
 /// How wide a cell is, in 1/64 px.
@@ -86,8 +87,34 @@ pub fn draw_tracked(
     tracking: u32,
     color: Color,
 ) {
-    let (at, gap) = (stand(surface, y, size), gap(size, tracking));
-    ink(surface, i64::from(x) << 6, at, text, (size, gap), color)
+    let (at, gap) = (stand(surface, y, size), gap(size, tracking) as i64);
+    ink(
+        surface,
+        i64::from(x) << 6,
+        at,
+        text,
+        (size, gap, Cut::Code),
+        color,
+    )
+}
+/// A name that is a code, as the web's `.ss-mono` sets it in bold: in the
+/// heavier cut, a hundredth of its size closer.
+pub fn draw_name(
+    surface: &mut Surface,
+    (x, y): (i32, impl Into<LineBox>),
+    text: &str,
+    size: u32,
+    color: Color,
+) {
+    let (at, gap) = (stand(surface, y, size), -(gap(size, 10) as i64));
+    ink(
+        surface,
+        i64::from(x) << 6,
+        at,
+        text,
+        (size, gap, Cut::Strong),
+        color,
+    )
 }
 /// Where the face stands on the line `y`.
 fn stand(surface: &Surface, y: impl Into<LineBox>, size: u32) -> Stand {
@@ -105,7 +132,7 @@ pub fn draw_run(
     color: Color,
 ) {
     let at = stand(surface, y, size);
-    ink(surface, x, at, text, (size, 0), color)
+    ink(surface, x, at, text, (size, 0, Cut::Code), color)
 }
 /// [draw_run] for code in a sentence: on the baseline of the text whose line
 /// `y` is, as [Face](super::Face) draws `size` px there.
@@ -118,25 +145,25 @@ pub fn draw_beside(
     color: Color,
 ) {
     let at = y.into().stand(size, surface.scale());
-    ink(surface, x, at, text, (size, 0), color)
+    ink(surface, x, at, text, (size, 0, Cut::Code), color)
 }
 fn ink(
     surface: &mut Surface,
     mut x: i64,
     at: Stand,
     text: &str,
-    (size, gap): (u32, u64),
+    (size, gap, cut): (u32, i64, Cut),
     color: Color,
 ) {
     let color = surface.resolve(color);
     let (cell, end) = (cell(size), i64::from(surface.width()) << 6);
     for (_, g) in units(text) {
-        let step = (cells(g) * cell + gap) as i64;
+        let step = (cells(g) * cell) as i64 + gap;
         if x >= end {
             break;
         }
         if x >= -step && g != " " && g != "\t" {
-            fallback::render_family(g, size, Some((&mut *surface, x, at, color)), true);
+            fallback::render_family(g, size, Some((&mut *surface, x, at, color)), cut);
         }
         x = x.saturating_add(step);
     }

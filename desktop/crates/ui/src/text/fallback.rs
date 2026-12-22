@@ -8,12 +8,21 @@ use cosmic_text::{
 };
 use std::{cell::RefCell, collections::HashMap, ffi::OsStr, path::PathBuf};
 
+/// Which of the system's faces a run is set in.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Cut {
+    Prose,
+    Code,
+    /// The heavier cut of the face code has, for a name that is a code.
+    Strong,
+}
+
 struct Run {
     shaped: Shaped,
     last_fit: Option<(u32, usize)>,
     /// What was shaped, kept to shape again off scale 1.
     text: String,
-    mono: bool,
+    cut: Cut,
     /// The run at one display scale other than 1, shaped at the device size
     /// so its ink is sharp there.
     device: Option<(u32, Shaped)>,
@@ -30,9 +39,9 @@ struct Shaped {
     image: Option<((Color, u8), Vec<u8>)>,
 }
 impl Shaped {
-    fn new(system: &mut FontSystem, text: &str, mono: bool, metrics: Metrics) -> Self {
+    fn new(system: &mut FontSystem, text: &str, cut: Cut, metrics: Metrics) -> Self {
         let mut buffer = Buffer::new(system, metrics);
-        let attrs = attrs(system, text, mono);
+        let attrs = attrs(system, text, cut);
         buffer.set_text(system, text, &attrs, Shaping::Advanced);
         let (advance, row) = buffer.layout_runs().next().map_or((0, 0), |r| {
             ((r.line_w * 64.).round() as u64, r.line_y as i32)
@@ -89,7 +98,7 @@ pub(super) fn fixed() -> Fixed {
     FONTS.with_borrow_mut(|slot| {
         let Fonts { system, fixed, .. } = slot.get_or_insert_with(|| Fonts::new(system_fonts()));
         *fixed.get_or_insert_with(|| {
-            let shaped = Shaped::new(system, "0", true, Metrics::new(16., 20.));
+            let shaped = Shaped::new(system, "0", Cut::Code, Metrics::new(16., 20.));
             let glyph = (shaped.buffer.layout_runs().next())
                 .and_then(|run| run.glyphs.first().map(|g| (g.font_id, g.w / g.font_size)));
             let measured = glyph.and_then(|(id, advance)| {
@@ -229,7 +238,7 @@ impl Fonts {
 /// an emoji (U+FE0F, as in ❤️) comes from the colour font where the system
 /// has one, as a browser takes it, and not from the first text font that
 /// has an outline of it. Prose keeps its own font, which has its digits.
-fn attrs(system: &FontSystem, text: &str, mono: bool) -> Attrs<'static> {
+fn attrs(system: &FontSystem, text: &str, cut: Cut) -> Attrs<'static> {
     const COLOUR: [&str; 3] = ["Noto Color Emoji", "Segoe UI Emoji", "Apple Color Emoji"];
     let has = |name: &&str| {
         let mut faces = system.db().faces();
@@ -241,21 +250,32 @@ fn attrs(system: &FontSystem, text: &str, mono: bool) -> Attrs<'static> {
     {
         return Attrs::new().family(Family::Name(name));
     }
-    if mono {
-        Attrs::new().family(Family::Monospace)
-    } else {
-        Attrs::new()
+    let code = Attrs::new().family(Family::Monospace);
+    match cut {
+        Cut::Prose => Attrs::new(),
+        Cut::Code => code,
+        Cut::Strong => code.weight(strong(system.db())),
     }
+}
+/// The weight a browser takes of the fixed-width family for the 550 that
+/// names have: the lightest it has from there up, or else the regular one.
+fn strong(db: &Database) -> Weight {
+    let family = db.family_name(&Family::Monospace);
+    let upright = db.faces().filter(|face| {
+        face.style == Style::Normal && face.families.iter().any(|(name, _)| name == family)
+    });
+    let weights = upright.map(|face| face.weight).filter(|w| w.0 >= 550);
+    weights.min_by_key(|w| w.0).unwrap_or(Weight::NORMAL)
 }
 
 /// Where a run is drawn: its pen, in 1/64 pixels, and its line.
 pub(super) type Target<'a> = (&'a mut Surface, i64, Stand, Color);
 
 pub(super) fn render(value: &str, size: u32, target: Option<Target>) -> u64 {
-    render_family(value, size, target, false)
+    render_family(value, size, target, Cut::Prose)
 }
-pub(super) fn render_family(value: &str, size: u32, target: Option<Target>, mono: bool) -> u64 {
-    with_run(value, size, mono, false, |run, system, cache| {
+pub(super) fn render_family(value: &str, size: u32, target: Option<Target>, cut: Cut) -> u64 {
+    with_run(value, size, cut, false, |run, system, cache| {
         if let Some(target) = target {
             run.paint(target, size, (system, cache));
         }
@@ -269,7 +289,7 @@ pub(super) fn directional(
     target: Option<Target>,
     inspect: impl FnOnce(&Buffer),
 ) -> u64 {
-    with_run(value, size, false, true, |run, system, cache| {
+    with_run(value, size, Cut::Prose, true, |run, system, cache| {
         inspect(&run.shaped.buffer);
         if let Some(target) = target {
             run.paint(target, size, (system, cache));
@@ -287,7 +307,7 @@ pub(super) fn directional_fit(
     measure: impl FnOnce() -> usize,
 ) -> usize {
     debug_assert!(value.len() <= MAX_BYTES);
-    let known = with_run(value, size, false, true, |run, _, _| {
+    let known = with_run(value, size, Cut::Prose, true, |run, _, _| {
         if (run.shaped.advance + 32) / 64 <= u64::from(limit) {
             Some(value.len())
         } else {
@@ -298,7 +318,7 @@ pub(super) fn directional_fit(
     });
     known.unwrap_or_else(|| {
         let end = measure();
-        with_run(value, size, false, true, |run, _, _| {
+        with_run(value, size, Cut::Prose, true, |run, _, _| {
             run.last_fit = Some((limit, end))
         });
         end
@@ -312,7 +332,7 @@ pub(super) const MAX_BYTES: usize = 1024;
 fn with_run<T>(
     value: &str,
     size: u32,
-    mono: bool,
+    cut: Cut,
     directional: bool,
     f: impl FnOnce(&mut Run, &mut FontSystem, &mut SwashCache) -> T,
 ) -> T {
@@ -341,7 +361,7 @@ fn with_run<T>(
             *count = 0;
         }
         let map = runs
-            .entry(size + u32::from(mono) * 256 + u32::from(directional) * 512)
+            .entry(size + cut as u32 * 256 + u32::from(directional) * 1024)
             .or_default();
         if !map.contains_key(value) {
             #[cfg(test)]
@@ -351,7 +371,7 @@ fn with_run<T>(
             } else {
                 value.to_owned()
             };
-            let shaped = Shaped::new(system, &source, mono, Metrics::new(size as f32, h as f32));
+            let shaped = Shaped::new(system, &source, cut, Metrics::new(size as f32, h as f32));
             let advance = shaped.advance;
             map.insert(
                 value.into(),
@@ -359,7 +379,7 @@ fn with_run<T>(
                     shaped,
                     last_fit: None,
                     text: source,
-                    mono,
+                    cut,
                     device: None,
                 },
             );
@@ -388,7 +408,7 @@ impl Run {
             let (_, shaped) = self.device.insert(made.unwrap_or_else(|| {
                 let one = self.shaped.buffer.metrics();
                 let metrics = Metrics::new(one.font_size * scale, one.line_height * scale);
-                let shaped = Shaped::new(system, &self.text, self.mono, metrics);
+                let shaped = Shaped::new(system, &self.text, self.cut, metrics);
                 (scale.to_bits(), shaped)
             }));
             shaped
@@ -396,7 +416,7 @@ impl Run {
         let whole = |v: i64| v.clamp(i32::MIN.into(), i32::MAX.into()) as i32;
         // Code lands on quarters of a pixel, as Outfit does. Other text may
         // hold pictures, which have whole pixels only.
-        let quarter = if self.mono {
+        let quarter = if self.cut != Cut::Prose {
             (pen as f64 * f64::from(scale) / 16.).round() as i64
         } else {
             let pixel = (pen + 32) >> 6;
@@ -500,21 +520,43 @@ mod tests {
     fn a_character_that_asks_to_be_an_emoji_gets_the_colour_font() {
         let mut db = cosmic_text::fontdb::Database::new();
         db.load_font_data(OUTFIT[0].to_vec());
-        fn family(db: &cosmic_text::fontdb::Database, text: &str, mono: bool) -> Family<'static> {
+        fn family(db: &cosmic_text::fontdb::Database, text: &str, cut: Cut) -> Family<'static> {
             let system = FontSystem::new_with_locale_and_db("en".into(), db.clone());
-            attrs(&system, text, mono).family
+            attrs(&system, text, cut).family
         }
-        assert_eq!(family(&db, "❤\u{fe0f}", false), Family::SansSerif);
+        assert_eq!(family(&db, "❤\u{fe0f}", Cut::Prose), Family::SansSerif);
         let mut face = db.faces().next().unwrap().clone();
         face.families[0].0 = "Noto Color Emoji".into();
         db.push_face_info(face);
-        for mono in [false, true] {
+        for cut in [Cut::Prose, Cut::Code] {
             let colour = Family::Name("Noto Color Emoji");
-            assert_eq!(family(&db, "❤\u{fe0f}", mono), colour);
+            assert_eq!(family(&db, "❤\u{fe0f}", cut), colour);
         }
-        assert_eq!(family(&db, "❤", false), Family::SansSerif);
+        assert_eq!(family(&db, "❤", Cut::Prose), Family::SansSerif);
         let prose = format!("{LTR}שלום 5 ❤\u{fe0f}");
-        assert_eq!(family(&db, &prose, false), Family::SansSerif);
+        assert_eq!(family(&db, &prose, Cut::Prose), Family::SansSerif);
+    }
+
+    /// The browser's search from 550: upwards first, and no heavier than it
+    /// has to be.
+    #[test]
+    fn a_name_that_is_a_code_takes_the_lightest_heavy_cut() {
+        let mut db = Database::new();
+        db.load_font_data(OUTFIT[0].to_vec());
+        db.set_monospace_family("Code");
+        let one = db.faces().next().unwrap().clone();
+        let mut add = |name: &str, weight: u16, style| {
+            let mut face = one.clone();
+            face.families[0].0 = name.into();
+            (face.weight, face.style) = (Weight(weight), style);
+            db.push_face_info(face);
+            strong(&db)
+        };
+        assert_eq!(add("Code", 400, Style::Normal), Weight::NORMAL);
+        assert_eq!(add("Other", 700, Style::Normal), Weight::NORMAL);
+        assert_eq!(add("Code", 600, Style::Italic), Weight::NORMAL);
+        assert_eq!(add("Code", 900, Style::Normal), Weight(900));
+        assert_eq!(add("Code", 700, Style::Normal), Weight(700));
     }
 
     #[test]
