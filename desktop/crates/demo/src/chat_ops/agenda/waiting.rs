@@ -153,6 +153,11 @@ impl ChatScene {
         let place = web!("scheduled.bar.place.channel");
         Some(w.words(place, Timestamp::now(), &clock::zone()))
     }
+    /// Whether **Pokaż**, which has the focus or not, wears its ring: after a
+    /// key alone, and not under the list, which takes the focus as it opens.
+    fn waiting_ring(&self, focused: bool) -> bool {
+        self.keyed(focused) && !self.tools.is_open()
+    }
     pub(crate) fn paint_waiting(&self, s: &mut Surface, list: &[(Control, Rect)]) {
         let Some((count, rest)) = self.waiting_words() else {
             return;
@@ -167,7 +172,7 @@ impl ChatScene {
             show,
             (&count, &rest),
             self.focus.hovered == c,
-            self.focus.focused == c,
+            self.waiting_ring(self.focus.focused == c),
             self.role_tint(4, 15),
         );
     }
@@ -205,7 +210,7 @@ impl ChatScene {
             show_button(bar),
             (&count, &rest),
             hover,
-            focus,
+            self.waiting_ring(focus),
             line,
         );
     }
@@ -254,7 +259,7 @@ impl ChatScene {
             show_button(bar),
             (&count, &rest),
             hover,
-            focus,
+            self.waiting_ring(focus),
             line,
         );
     }

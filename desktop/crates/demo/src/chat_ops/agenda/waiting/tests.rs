@@ -215,6 +215,30 @@ fn show_opens_the_channels_list() {
 }
 
 #[test]
+fn show_wears_its_ring_for_the_keyboard_and_not_under_the_list() {
+    let mut c = scene();
+    c.take_scheduled(vec![row("a", TOMORROW, Some(0))]);
+    // The accent is the clock's and the ring's alone.
+    let ringed = |c: &ChatScene| {
+        let mut s = Surface::recorder(1280, 800);
+        c.paint_waiting(&mut s, &c.controls());
+        s.commands().iter().filter(|c| c.color == LILAC).count() > 1
+    };
+    let r = show(&c).unwrap();
+    for e in [Event::Move(r.x + 3, r.y + 3), Event::Down] {
+        c.event(e, 0);
+    }
+    assert_eq!(c.focus.focused, Some(Control::ShowScheduled));
+    assert!(!ringed(&c), "a press");
+    c.event(Event::Up, 0);
+    assert!(c.tools.is_open() && !ringed(&c));
+    c.event(Event::Key(Key::Escape), 0);
+    assert!(!c.tools.is_open() && ringed(&c), "back from the list");
+    c.event(Event::Key(Key::Enter), 0);
+    assert!(c.tools.is_open() && !ringed(&c));
+}
+
+#[test]
 fn a_message_that_did_not_go_out_is_found_in_the_inbox_tab() {
     use stellarr_client::chat_ops::agenda::Inbox;
     sign_in(Locale::Pl);
