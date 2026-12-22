@@ -50,15 +50,15 @@ pub(crate) struct Words {
 }
 /// `b` of `.sec-copy`, and the 12 px sentence under it.
 pub(crate) const TITLE: Words = Words::new(14, 550, 160, INK);
-pub(crate) const SMALL: Words = Words::new(12, 400, 145, DIM);
+pub(crate) const SMALL: Words = Words::new(12, 400, 145, DIM).whole();
 /// `b` of `.acc-security-copy`, and the 13 px sentence under it.
 pub(crate) const NAME: Words = Words::new(14, 600, 160, INK);
 pub(crate) const DETAIL: Words = Words::new(13, 400, 145, DIM).within(62);
 /// `.acc-security-empty`: what stands in a list with nothing in it.
 pub(crate) const EMPTY: Words = Words::new(13, 400, 160, BODY);
 /// `.frm-lab`, and the sentences under its name.
-pub(crate) const LABEL: Words = Words::new(14, 500, 160, INK);
-pub(crate) const SENTENCE: Words = Words::new(13, 400, 145, DIM);
+pub(crate) const LABEL: Words = Words::new(14, 500, 160, INK).whole();
+pub(crate) const SENTENCE: Words = Words::new(13, 400, 145, DIM).whole();
 /// `.sec-note`, `.sec-answer` and what else explains at 13/1.5.
 pub(crate) const NOTE: Words = Words::new(13, 400, 150, DIM);
 
@@ -98,6 +98,13 @@ impl Words {
             ..self
         }
     }
+    /// Cuts such a word where the room ends, as in a `p` or a `li`.
+    pub const fn cut(self) -> Self {
+        Self {
+            whole: false,
+            ..self
+        }
+    }
     pub fn face(self) -> Face {
         self.face
     }
@@ -126,7 +133,7 @@ impl Words {
     }
     /// How wide a box is that keeps `text` on one line.
     pub fn fit(self, text: &str) -> u32 {
-        self.face.run_advance(text).div_ceil(64) as u32
+        self.face.fit(text)
     }
     /// How far into `room` a line of `text` in its middle begins.
     pub fn amid(self, text: &str, room: u32) -> i32 {
@@ -655,5 +662,18 @@ mod tests {
         assert_eq!(DETAIL.tall(text, 90), DETAIL.line());
         assert_eq!(DETAIL.tall(text, 89), 2 * DETAIL.line());
         assert_eq!(DETAIL.lines(text, 0, 89).count(), 2);
+    }
+
+    /// `.frm-lab` and the `small` of `.sec-copy` have no `overflow-wrap`.
+    /// `.sec-copy b` has one, and so has all in a `p`.
+    #[test]
+    fn only_what_the_web_cuts_is_cut_inside_a_word() {
+        let (text, room) = ("Ihrer Betriebssystemeinstellung", 90);
+        for how in [LABEL, super::SENTENCE, SMALL] {
+            let lines: Vec<_> = how.lines(text, 0, room).map(|l| l.1).collect();
+            assert_eq!(lines, ["Ihrer", "Betriebssystemeinstellung"]);
+            assert!(how.cut().lines(text, 0, room).count() > 2);
+        }
+        assert!(TITLE.lines(text, 0, room).count() > 2);
     }
 }

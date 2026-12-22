@@ -145,6 +145,11 @@ impl Face {
     pub fn run_advance(self, value: &str) -> u64 {
         advance_of(value, self.font_for(value))
     }
+    /// The least room that keeps `value` on one line, for a box as wide as
+    /// its words. [Face::width] may be a part of a pixel less.
+    pub fn fit(self, value: &str) -> u32 {
+        self.run_advance(value).div_ceil(64).min(u32::MAX.into()) as u32
+    }
     /// Draws from a pen position in 1/64 pixels, see [run_advance].
     pub fn draw_run(
         self,

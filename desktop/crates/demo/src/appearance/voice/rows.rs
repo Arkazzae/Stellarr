@@ -75,6 +75,17 @@ impl Column {
             self.y += laid(line);
         }
     }
+    /// As [Self::text], but a word wider than the column runs on past its
+    /// end: the web cuts one only in a paragraph.
+    pub fn words(&mut self, text: &str, face: Face, line: u32, color: Color) {
+        let room = self.room;
+        for row in face.wrap_words(text, room) {
+            self.room = room.max(face.fit(row));
+            self.line(self.left, self.y, row, face, line, color);
+            self.y += laid(line);
+        }
+        self.room = room;
+    }
     /// One line whose box begins at `y`, in hundredths, cut at the column's
     /// end.
     pub fn line(&mut self, x: i32, y: i32, text: &str, face: Face, line: u32, color: Color) {
@@ -130,10 +141,10 @@ impl Column {
     }
     /// `.frm-lab`: the row's name and its sentence.
     pub fn label(&mut self, title: &str, detail: &str) {
-        self.text(title, Face::new(14, 500), TITLE, INK);
+        self.words(title, Face::new(14, 500), TITLE, INK);
         if !detail.is_empty() {
             self.y += 400;
-            self.text(detail, Face::regular(13), DETAIL, DIM);
+            self.words(detail, Face::regular(13), DETAIL, DIM);
         }
     }
     /// A row whose control stands under its label.

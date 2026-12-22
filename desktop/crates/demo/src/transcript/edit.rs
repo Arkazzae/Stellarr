@@ -255,7 +255,7 @@ impl Editing {
         let taken = HINT_GAP + cancel + 8 + save;
         let width = self.inside().saturating_sub(taken);
         let hint = web!("message.edit.hint");
-        let shown = (!self.touch).then(|| HINT.wrap(hint, width));
+        let shown = (!self.touch).then(|| HINT.wrap_words(hint, width));
         shown.into_iter().flatten()
     }
     /// The line under the field: the keys and the buttons, each in the

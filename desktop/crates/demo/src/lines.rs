@@ -60,14 +60,12 @@ pub(crate) fn words(text: &str) -> impl Iterator<Item = &str> {
     ends.map(move |end| &text[std::mem::replace(&mut start, end)..end])
 }
 
-fn greedy(face: Face, text: &str, width: u32) -> Vec<&str> {
-    face.wrap_strictly(text, width).collect()
-}
 /// `text-wrap: balance`: as many lines as the text needs anyway, all of them
 /// as evenly full as they can be. Longer texts than six lines stay as they
-/// fill, and so do those with line breaks of their own.
+/// fill, and so do those with line breaks of their own. The web's headings
+/// have it, which cut no word that is wider than they are.
 pub(crate) fn balance(face: Face, text: &str, width: u32) -> Vec<&str> {
-    let lines = greedy(face, text, width);
+    let lines: Vec<&str> = face.wrap_words(text, width).collect();
     if !(2..=6).contains(&lines.len()) || text.contains(['\n', '\r']) {
         return lines;
     }
@@ -78,7 +76,7 @@ pub(crate) fn balance(face: Face, text: &str, width: u32) -> Vec<&str> {
 /// are as evenly full as they can be with two words or more on the last,
 /// which may stay short itself.
 pub(crate) fn pretty(face: Face, text: &str, width: u32) -> Vec<&str> {
-    let mut lines = greedy(face, text, width);
+    let mut lines: Vec<&str> = face.wrap_strictly(text, width).collect();
     let Some(last) = lines.last() else {
         return lines;
     };
@@ -240,6 +238,11 @@ mod tests {
         let text = "Wiederherstellungscode ja";
         let width = FACE.width("Wiederherstellungscode") + 2;
         assert_eq!(balance(FACE, text, width), ["Wiederherstellungscode", "ja"]);
+        // Nor is one that is wider than the heading.
+        assert_eq!(
+            balance(FACE, text, width - 9),
+            ["Wiederherstellungscode", "ja"]
+        );
     }
     /// Chrome breaks what is wider than its room by any part of a pixel.
     #[test]

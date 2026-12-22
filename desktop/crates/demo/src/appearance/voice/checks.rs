@@ -150,13 +150,13 @@ impl Column {
         self.room = room.saturating_sub(32 + tile + if below { 0 } else { 10 + wide });
         let (bold, plain) = (Face::new(12, 600), STATUS);
         let message = pretty(plain, message, self.room);
-        let words = bold.strict_count(title, self.room) as i32 * laid(1680)
+        let words = bold.wrap_words(title, self.room).count() as i32 * laid(1680)
             + 200
             + message.len() as i32 * laid(1800);
         let least = if below { tile } else { tile.max(high) };
         let row = words.max(100 * least as i32);
         self.y = top + 1100 + (row - words) / 2;
-        self.text(title, bold, 1680, RED);
+        self.words(title, bold, 1680, RED);
         self.y += 200;
         for line in message {
             self.text(line, plain, 1800, INK);

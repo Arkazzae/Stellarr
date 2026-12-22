@@ -224,7 +224,7 @@ fn handle(name: &str, pronouns: &str, room: u32) -> Vec<(usize, i32, String)> {
     ];
     let rest = pronouns[cut..].trim_start();
     if !rest.is_empty() {
-        let rest = face.wrap_strictly(rest, room).enumerate();
+        let rest = face.wrap_words(rest, room).enumerate();
         lines.extend(rest.map(|(i, line)| (i + 1, 0, line.to_owned())));
     }
     lines

@@ -54,7 +54,7 @@ impl ChatScene {
         r.skip(if r.phone() { -14 } else { -20 });
         let (x, w) = r.inside();
         let foot = web!("language.interface.description");
-        r.words(x + 3, w.saturating_sub(6), foot, SENTENCE);
+        r.words(x + 3, w.saturating_sub(6), foot, SENTENCE.cut());
         r.done();
     }
     /// The arrows choose, as among the web's radio buttons.

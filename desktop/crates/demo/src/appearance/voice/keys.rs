@@ -11,8 +11,8 @@ use stellarr_client::voice::keys::{Chord, Refusal};
 use stellarr_ui::motion::FAST;
 use stellarr_ui::text::{LineBox, mono};
 
-const DETAIL: Words = SENTENCE.within(58);
-const WHAT: Words = SENTENCE.tint(BODY);
+const DETAIL: Words = SENTENCE.within(58).cut();
+const WHAT: Words = SENTENCE.tint(BODY).cut();
 const HINT: Words = Words::new(12, 400, 140, DIM);
 const TROUBLE: Words = Words::new(13, 400, 140, RED);
 /// The height of a key among the fixed shortcuts, and in a box that records.

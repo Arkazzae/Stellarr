@@ -527,6 +527,7 @@ impl ChatScene {
     }
     /// `.ap-foot`: where the look is kept, and the way back.
     fn looks_foot(&self, r: &mut Rows) {
+        const NOTE: Words = SENTENCE.cut();
         r.skip(-12);
         let (x, all) = r.inside();
         let (x, all) = (x + 3, all.saturating_sub(6));
@@ -535,17 +536,17 @@ impl ChatScene {
         let label = web!("common.resetDefaults");
         let target = Target::Looks(Knob::Reset);
         if r.phone() {
-            r.words(x, all, note, SENTENCE);
+            r.words(x, all, note, NOTE);
             r.skip(8);
             r.control(Seat::new(x, r.fine(), (wide, tall)), target, label);
             r.skip(tall as i32);
             return;
         }
         let room = all.saturating_sub(wide + 16);
-        let words = SENTENCE.tall(note, room);
+        let words = NOTE.tall(note, room);
         let high = words.max(px(tall as i32));
         let y = r.fine();
-        r.set(x, y + (high - words) / 2, room, note, SENTENCE);
+        r.set(x, y + (high - words) / 2, room, note, NOTE);
         let top = y + (high - px(tall as i32)) / 2;
         let at = Seat::new(x + (all - wide) as i32, top, (wide, tall));
         r.control(at, target, label);
