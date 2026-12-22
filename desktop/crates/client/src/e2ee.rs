@@ -1371,6 +1371,15 @@ impl Vault {
                 .insert(message.id.clone(), copy.as_ref().to_vec());
         }
     }
+    /// [Vault::present] for the newest message of every conversation in
+    /// `list`: what is open here is readable in the messages rail too.
+    pub(crate) fn present_last(&mut self, list: &mut crate::social::State) {
+        for c in &mut list.conversations {
+            if let Some(last) = &mut c.last_message {
+                self.present(last)
+            }
+        }
+    }
     // As the web's send path: a kept verification must still match `pin`.
     // Codes said to differ never do.
     fn code_changed(&self, peer: &str, pin: Option<&String>) -> bool {
@@ -1683,6 +1692,34 @@ mod tests {
         bare_message.encrypted = Some(bare);
         vault.present(&mut bare_message);
         assert!(bare_message.decrypted && bare_message.content == "bare");
+    }
+    #[test]
+    fn the_newest_messages_of_the_list_read_with_the_keys_at_hand() {
+        let directory = json!({"encryption":{"state":"on","currentEpochId":"now"},"currentEpoch":{"id":"now","sequence":1}});
+        let epoch = Epoch::sample("dm", "me", "peer", directory);
+        let payload = epoch.encrypt("m", "hi", &[]).unwrap();
+        let user = json!({"id":"me","username":"me","displayName":"Me"});
+        let row = |id: &str| {
+            json!({"id":id,"peer":user,"unread":0,"encryption":null,"lastMessage":
+                {"id":"m","channelId":id,"author":user,"content":"","createdAt":"now",
+                 "encrypted":payload,"system":null,"attachments":[]}})
+        };
+        let mut list: crate::social::State = serde_json::from_value(
+            json!({"friends":[],"requests":[],"blocked":[],"conversations":[row("dm"),row("other")]}),
+        )
+        .unwrap();
+        let mut vault = Vault::default();
+        vault.present_last(&mut list);
+        let read = |list: &crate::social::State, i: usize| {
+            let last = list.conversations[i].last_message.as_ref().unwrap();
+            (last.decrypted, last.content.clone())
+        };
+        assert_eq!(read(&list, 0), (false, String::new()));
+        vault.open_with(epoch);
+        vault.present_last(&mut list);
+        assert_eq!(read(&list, 0), (true, "hi".into()));
+        // The keys of one conversation open no other.
+        assert_eq!(read(&list, 1), (false, String::new()));
     }
     #[test]
     fn web_recovery_epoch_and_message_interoperate() {

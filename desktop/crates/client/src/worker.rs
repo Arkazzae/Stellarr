@@ -928,6 +928,7 @@ impl Chat<'_> {
                 .emit(Event::Social(View::Changed(id, c.encryption.clone())))
                 .await;
         }
+        self.vault.present_last(&mut list);
         let view = View::Sync(list);
         view.queue_images(&self.images);
         self.out.emit(Event::Social(view)).await;
@@ -1198,7 +1199,8 @@ impl Chat<'_> {
                 result=async {snapshot.as_mut().unwrap().await}, if snapshot.is_some()=>{
                     snapshot=None;
                     match result{
-                        Ok(list)=>{
+                        Ok(mut list)=>{
+                            self.vault.present_last(&mut list);
                             let view=View::Sync(list);
                             view.queue_images(&self.images);
                             self.out.emit(Event::Social(view)).await;

@@ -283,6 +283,25 @@ impl Panel {
             }
         }
     }
+    /// Drops what the device decrypted for the rail's rows.
+    fn seal_rail(&mut self) {
+        for c in &mut self.list.conversations {
+            if let Some(last) = c.last_message.as_mut().filter(|m| m.decrypted) {
+                last.decrypted = false;
+                drop(Secret::new(std::mem::take(&mut last.content)));
+                last.attachments.clear();
+            }
+        }
+    }
+    /// A row of the rail whose newest message `read` is reads as it does.
+    fn read_in_rail(&mut self, read: &Message) {
+        let rows = self.list.conversations.iter_mut();
+        for last in rows.filter_map(|c| c.last_message.as_mut()) {
+            if last.id == read.id && read.decrypted {
+                *last = read.clone();
+            }
+        }
+    }
     /// What the side keeps while it is away.
     fn kept(&mut self) -> Self {
         Self {
@@ -350,6 +369,13 @@ impl Panel {
             .position(|c| c.id == message.channel_id)
             .filter(|_| !quiet)
         {
+            let last = &mut self.list.conversations[i].last_message;
+            if last
+                .as_ref()
+                .is_none_or(|m| m.created_at <= message.created_at)
+            {
+                *last = Some(message.clone());
+            }
             self.list.conversations[..=i].rotate_right(1);
         }
         if let Some((id, page)) = &mut self.conversation
@@ -590,7 +616,7 @@ impl ChatScene {
         }
         read
     }
-    fn social_view(&mut self, view: View) -> Option<String> {
+    fn social_view(&mut self, mut view: View) -> Option<String> {
         if let View::Profile(id, _, facts) = view {
             self.profile_facts(&id, facts);
             return None;
@@ -619,6 +645,7 @@ impl ChatScene {
         }
         if matches!(view, View::AccountChanged | View::Changed(..)) {
             self.clear_profile_input();
+            self.social.seal_rail();
         }
         // Shaped runs can contain an entire decrypted line or private draft.
         // Evict before early returns, including stale or background key events.
@@ -638,8 +665,18 @@ impl ChatScene {
         if let View::List(list)
         | View::Conversation(list, ..)
         | View::Sync(list)
-        | View::Invited(_, _, list) = &view
+        | View::Invited(_, _, list) = &mut view
         {
+            // The keys at hand open one conversation at a time. What was read
+            // before stays readable until the keys go.
+            for c in &mut list.conversations {
+                let read = (self.social.list.conversations.iter())
+                    .filter_map(|c| c.last_message.as_ref())
+                    .find(|m| m.decrypted && c.last_message.as_ref().is_some_and(|n| n.id == m.id));
+                if let Some(read) = read {
+                    c.last_message = Some(read.clone());
+                }
+            }
             for user in list
                 .friends
                 .iter()
@@ -1050,6 +1087,9 @@ impl ChatScene {
                         .messages
                         .iter()
                         .all(|m| m.encrypted.is_none() || m.decrypted);
+                    if let Some(newest) = page.messages.last() {
+                        p.read_in_rail(newest);
+                    }
                     p.conversation = Some((id.clone(), page));
                     p.resume_dm_draft();
                     p.restore_profile(true);

@@ -219,6 +219,56 @@ fn second_lines_say_what_the_web_says() {
 }
 
 #[test]
+fn a_row_says_the_newest_message_as_it_comes() {
+    let mut s = scene(1280, 800);
+    let row = |s: &ChatScene| {
+        let mut all = s.social.list.conversations.iter();
+        let i = all.position(|c| c.id == "dm3").unwrap();
+        let c = &s.social.list.conversations[i];
+        (i, c.unread, s.preview(c, false))
+    };
+    let arrival = |id: &str, by: &User, text: &str| Message {
+        id: id.into(),
+        channel_id: "dm3".into(),
+        ..said(by, text, 0)
+    };
+    let ola = person("ola", "Ola Duda", "offline");
+    s.incoming(arrival("n1", &ola, "Jednak dziś"));
+    assert_eq!(row(&s), (0, 1, "Jednak dziś".into()));
+    // Your own words from another device move the row and count for nobody.
+    s.incoming(arrival("n2", &person("ja", "Ja", "online"), "Dobrze"));
+    assert_eq!(row(&s), (0, 1, "Ty: Dobrze".into()));
+}
+
+#[test]
+fn an_encrypted_row_reads_from_its_unlock_until_the_keys_go() {
+    let mut s = scene(1280, 800);
+    let line = |s: &ChatScene| {
+        let mut all = s.social.list.conversations.iter();
+        s.preview(all.find(|c| c.id == "dm2").unwrap(), false)
+    };
+    let page = |read: bool| {
+        let mut last = list().conversations.remove(1).last_message.unwrap();
+        if read {
+            (last.decrypted, last.content) = (true, "Klucz pod doniczką".into());
+        }
+        stellarr_client::social::Page {
+            messages: vec![last],
+            next_cursor: None,
+        }
+    };
+    s.social_result(View::Conversation(list(), "dm2".into(), page(false)));
+    assert_eq!(line(&s), web!("e2ee.preview.sealed"));
+    s.social_result(View::Unlocked("dm2".into(), page(true)));
+    assert_eq!(line(&s), "Klucz pod doniczką");
+    // The server sends every list sealed.
+    s.social_result(View::Sync(list()));
+    assert_eq!(line(&s), "Klucz pod doniczką");
+    s.social_result(View::Changed("dm2".into(), None));
+    assert_eq!(line(&s), web!("e2ee.preview.sealed"));
+}
+
+#[test]
 fn new_conversation_opens_everyone_with_the_search_ready() {
     let mut s = scene(1280, 800);
     s.social.home.tab = Tab::Pending;

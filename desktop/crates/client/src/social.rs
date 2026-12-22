@@ -94,7 +94,7 @@ pub struct State {
     pub blocked: Vec<User>,
     pub conversations: Vec<Conversation>,
 }
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct Message {
     #[serde(skip)]
@@ -570,6 +570,7 @@ pub(crate) async fn run(
                     c.encryption = None
                 }
             }
+            vault.present_last(list);
         }
         View::Older(_, data) | View::Unlocked(_, data) | View::History(_, data) => {
             for m in &mut data.messages {
