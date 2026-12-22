@@ -2480,10 +2480,23 @@ fn main() -> std::process::ExitCode {
             let _ = writeln!(std::io::stdout(), "{}", version());
             return std::process::ExitCode::SUCCESS;
         }
+        [arg] if arg == "--engine-test" => {
+            answer();
+            return match stellarr_demo::ChatScene::check_engine() {
+                Ok(said) => {
+                    println!("engine-test OK: {said}");
+                    std::process::ExitCode::SUCCESS
+                }
+                Err(why) => {
+                    println!("engine-test failed: {why}");
+                    std::process::ExitCode::FAILURE
+                }
+            };
+        }
         _ => {
             answer();
             eprintln!(
-                "Usage: stellarr-desktop [--smoke-test | --benchmark | --idle | --pacing | --version]"
+                "Usage: stellarr-desktop [--smoke-test | --engine-test | --benchmark | --idle | --pacing | --version]"
             );
             return std::process::ExitCode::from(2);
         }

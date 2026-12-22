@@ -345,6 +345,7 @@ unsafe fn publish(source: *const u8, width: u32, height: u32, dirty: Rect) {
             height,
             dirty,
         }),
+        Ok(None) if host::tested() => note(0, wire::HELD.into()),
         Ok(None) => {}
         Err(e) => note(4, format!("picture not shared: {e}")),
     }

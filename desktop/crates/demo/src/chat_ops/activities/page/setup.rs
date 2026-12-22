@@ -10,6 +10,8 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use stellarr_engine::{Config, Engine, FromHelper, Open, Sandbox};
 
+mod check;
+
 /// The largest picture a helper paints, per side.
 pub(super) const MOST: u32 = 2048;
 /// How long a started helper may take to say hello.

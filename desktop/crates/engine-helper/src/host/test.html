@@ -1,0 +1,36 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Test</title>
+<style>
+html, body { margin: 0; height: 100%; overflow: hidden; background: #000; }
+canvas { display: block; width: 100%; height: 100%; }
+</style>
+</head>
+<body>
+<canvas></canvas>
+<script>
+  // The page of `stellarr-desktop --engine-test`: new all over in every frame,
+  // as a game is. Sixteen squares along the top carry the frame's number to
+  // whoever gets the picture: one white, one black, then a white one for each
+  // bit that is set.
+  const canvas = document.querySelector("canvas");
+  const g = canvas.getContext("2d");
+  let frame = 0;
+  function draw() {
+    const width = Math.round(innerWidth * devicePixelRatio), height = Math.round(innerHeight * devicePixelRatio);
+    if (canvas.width !== width || canvas.height !== height) Object.assign(canvas, { width, height });
+    g.fillStyle = `hsl(${frame * 3 % 360} 60% 40%)`;
+    g.fillRect(0, 0, width, height);
+    for (let i = 0; i < 16; i++) {
+      g.fillStyle = i === 0 || (i > 1 && frame >> (i - 2) & 1) ? "#fff" : "#000";
+      g.fillRect(i * width / 16, 0, width / 16, width / 16);
+    }
+    frame = (frame + 1) % (1 << 14);
+    requestAnimationFrame(draw);
+  }
+  requestAnimationFrame(draw);
+</script>
+</body>
+</html>

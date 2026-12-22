@@ -19,6 +19,9 @@ use std::sync::{LazyLock, Mutex};
 use stellarr_engine::wire::{self, FromHelper, Open};
 
 const PREFIX: &str = "/_stellarr/host/";
+/// The page the app frames in place of an activity to test the engine, with
+/// no instance to serve one (`--engine-test`).
+const TEST: &str = "test.html";
 
 /// The largest bridge request the page may send: a 16 MiB shared file in
 /// base64 (about 21.4 MiB) with room for the rest of its JSON. Larger ones
@@ -44,6 +47,7 @@ fn file(path: &str) -> Option<(&'static str, &'static str)> {
         "host.js" => (JS, include_str!("host/host.js")),
         "bridge.js" => (JS, include_str!("host/bridge.js")),
         "tiles.js" => (JS, include_str!("host/tiles.js")),
+        TEST => ("text/html", include_str!("host/test.html")),
         "sdk/host/frame.js" => (JS, include_str!("../../../../sdk/host/frame.js")),
         "sdk/host/media-host.js" => (JS, include_str!("../../../../sdk/host/media-host.js")),
         "sdk/host/devices.js" => (JS, include_str!("host/devices.js")),
@@ -91,6 +95,15 @@ fn headers(open: &Open) -> Vec<(&'static str, String)> {
         ("Cache-Control", "no-store".into()),
         ("X-Content-Type-Options", "nosniff".into()),
         ("Referrer-Policy", "strict-origin-when-cross-origin".into()),
+    ]
+}
+
+/// The test page's own limits, which are no wider than an activity's.
+fn test_headers() -> Vec<(&'static str, String)> {
+    let policy = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'";
+    vec![
+        ("Content-Security-Policy", policy.into()),
+        ("Cache-Control", "no-store".into()),
     ]
 }
 
@@ -193,7 +206,11 @@ unsafe extern "C" fn open(
             .unwrap_or_default()
             .to_owned();
         let mut served = Handler::data(this).lock().unwrap();
-        served.headers = headers(&shown);
+        served.headers = if path == TEST {
+            test_headers()
+        } else {
+            headers(&shown)
+        };
         *handle_request = 1;
         if shown.player && path == "index.html" && method == "GET" {
             served.status = 200;
@@ -363,29 +380,46 @@ fn resource_handler() -> Ref<cef::cef_resource_handler_t> {
 
 // --- Which requests the helper answers, and what the app hears of the rest. ---
 
-/// The host page's own request: from the main frame, below the prefix. The
-/// main frame shows nothing but the host page (`before_browse`), so its
-/// address is not read: the page's request for its script can arrive before
-/// the browser has noted that the page committed, and then went to the
-/// instance instead, so the page never got its script.
+/// Whether the helper answers this request itself.
 unsafe fn ours(frame: *mut cef::cef_frame_t, request: *mut cef::cef_request_t) -> bool {
-    let Some(origin) = state()
-        .open
-        .lock()
-        .unwrap()
-        .as_ref()
-        .map(|o| o.origin.clone())
-    else {
-        return false;
-    };
     if frame.is_null() || request.is_null() {
         return false;
     }
     // SAFETY: live objects lent by the caller.
-    unsafe {
-        call!(frame.is_main()) != 0
-            && cef::take(call!(request.get_url())).starts_with(&prefix(&origin))
+    let (main, url) = unsafe {
+        let main = call!(frame.is_main()) != 0;
+        (main, cef::take(call!(request.get_url())))
+    };
+    let shown = state().open.lock().unwrap();
+    shown.as_ref().is_some_and(|open| answers(open, main, &url))
+}
+
+/// The host page's own request: from the main frame, below the prefix. The
+/// main frame shows nothing but the host page (`before_browse`), so its
+/// address is not read: the page's request for its script can arrive before
+/// the browser has noted that the page committed, and then went to the
+/// instance instead, so the page never got its script. A frame gets the test
+/// page alone, and only when the app shows that in an activity's place.
+fn answers(open: &Open, main: bool, url: &str) -> bool {
+    let prefix = prefix(&open.origin);
+    if main {
+        return url.starts_with(&prefix);
     }
+    shows_test(open) && url.split('#').next() == Some(open.src.as_str())
+}
+
+fn shows_test(open: &Open) -> bool {
+    open.src.strip_prefix(&prefix(&open.origin)) == Some(TEST)
+}
+
+/// Whether the app tests the engine, and wants to hear why a picture is late.
+pub(crate) fn tested() -> bool {
+    state()
+        .open
+        .lock()
+        .unwrap()
+        .as_ref()
+        .is_some_and(shows_test)
 }
 
 unsafe extern "C" fn resource_handler_for(
@@ -697,4 +731,27 @@ pub(crate) fn request_handler() -> Ref<cef::cef_request_handler_t> {
     cef.on_certificate_error = Some(certificate_error);
     cef.on_render_process_terminated = Some(render_terminated);
     Object::create(cef, Requests { resources })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_frame_gets_nothing_of_the_host_but_the_test_page_the_app_shows() {
+        let shows = |src: &str| Open {
+            origin: "https://chat.test".into(),
+            src: src.into(),
+            ..Default::default()
+        };
+        let test = "https://chat.test/_stellarr/host/test.html";
+        let host = "https://chat.test/_stellarr/host/host.js";
+        let activity = shows("https://chat.test/_activity/key/index.html");
+        assert!(answers(&activity, true, host));
+        for url in [host, test, &activity.src] {
+            assert!(!answers(&activity, false, url), "{url}");
+        }
+        assert!(answers(&shows(test), false, &format!("{test}#stellarr=1")));
+        assert!(!answers(&shows(test), false, host));
+    }
 }

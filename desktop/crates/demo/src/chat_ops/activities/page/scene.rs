@@ -158,6 +158,14 @@ impl ChatScene {
             let _ = end.recv_timeout(until.saturating_duration_since(Instant::now()));
         }
     }
+    /// Starts the engine beside the app, has it draw a page of no instance
+    /// and closes it: what it is, or why it does not run here. In plain
+    /// English, for a terminal.
+    pub fn check_engine() -> Result<String, String> {
+        Setup::find()
+            .ok_or("no activity engine came with this app")?
+            .check()
+    }
     /// Waits up to `patience` for the helper of every activity page in the
     /// app to be gone: after a panic, the pages whose scene went with it
     /// are closing. Gives how many ran and how many still run.

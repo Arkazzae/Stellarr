@@ -11,6 +11,10 @@ pub const PROTOCOL: u32 = 5;
 /// base64 inside one bridge request or reply.
 pub const MAX_MESSAGE: usize = 32 << 20;
 
+/// What the helper says on the page's console, while the app tests the
+/// engine, of a picture that waits because the app holds every slot.
+pub const HELD: &str = "every slot is held";
+
 /// A rectangle in physical pixels of the frame.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Rect {
