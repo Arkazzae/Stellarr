@@ -2,6 +2,7 @@
 //! the tree, also one scrolled out of view: moving to it scrolls it in, as
 //! Tab does.
 use super::super::access::{At, Lines, holder, status, stop};
+use super::layout::{Pill, full_face};
 use super::*;
 use crate::accessibility::Snapshot;
 use crate::accessibility::typed::Wrap;
@@ -115,12 +116,7 @@ impl ChatScene {
             }
             Target::Solo(i) => {
                 let Some(e) = entry(i) else { return };
-                tr_fmt!(
-                    "Uruchom {} solo, w oknie",
-                    "Play {} on your own, in a window",
-                    "{} allein spielen, im Fenster",
-                    e.name
-                )
+                solo_start(&e.name)
             }
         };
         let role = match t {
@@ -146,6 +142,47 @@ impl ChatScene {
         }
         if t == Target::Search {
             tree.typed(&p.query, Wrap::One);
+        }
+    }
+    /// The web's `title` under the pointer: a card says what a press does or
+    /// why it cannot, its Solo pill and "Full" say more than they show.
+    pub(in crate::chat_ops::activities) fn picker_hint(
+        &self,
+        (x, y): (i32, i32),
+    ) -> Option<(Rect, String)> {
+        let p = self.activity.picker.as_deref()?;
+        if p.swap.is_some() || p.grip.is_some() {
+            return None;
+        }
+        let l = self.picker_layout();
+        let card = |i: usize| l.content.cards.iter().find(|c| c.index == i);
+        match l.hit((x, y)) {
+            Some(Target::Card(i)) => {
+                let words = self.card_action(p, p.entries().get(i)?);
+                Some((card(i)?.head, words))
+            }
+            Some(Target::Solo(i)) => {
+                let pills = &card(i)?.pills;
+                let (_, r, _) = pills.iter().find(|(pill, ..)| *pill == Pill::Solo)?;
+                Some((*r, solo_start(&p.entries().get(i)?.name)))
+            }
+            None => {
+                let (words, left, top) = l.content.top.as_ref()?.note.as_ref()?;
+                let r = Rect::new(*left, *top, full_face().width(words), 20);
+                let live = p.library.as_ref()?.live.as_ref()?;
+                let full = words == web!("activities.full");
+                (full && r.contains(x, y) && l.body.contains(x, y)).then(|| {
+                    let words = tr_fmt!(
+                        "Komplet, {} z {}. Spróbuj, gdy ktoś wyjdzie.",
+                        "Full, {} of {}. Try again when someone leaves.",
+                        "Voll, {} von {}. Versuchen Sie es erneut, wenn jemand geht.",
+                        live.participants.len(),
+                        live.seats.unwrap_or(0)
+                    );
+                    (r, words)
+                })
+            }
+            _ => None,
         }
     }
     /// What a press on a card does, in the web client's words.
@@ -204,4 +241,13 @@ impl ChatScene {
         reveal(p, &layout);
         true
     }
+}
+/// The Solo pill's name, which its label says for short.
+fn solo_start(name: &str) -> String {
+    tr_fmt!(
+        "Uruchom {} solo, w oknie",
+        "Play {} on your own, in a window",
+        "{} allein spielen, im Fenster",
+        name
+    )
 }

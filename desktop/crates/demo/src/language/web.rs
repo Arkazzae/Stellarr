@@ -112,6 +112,7 @@ macro_rules! web {
     ("activities.gameAudio") => { tr!("Dźwięk gry", "Game audio", "Spielton") };
     ("activities.gameMute") => { tr!("Wycisz dźwięk gry", "Mute game audio", "Spielton stummschalten") };
     ("activities.gameMuted") => { tr!("Wyciszony", "Muted", "Stumm") };
+    ("activities.gameUnmute") => { tr!("Włącz dźwięk gry", "Unmute game audio", "Spielton einschalten") };
     ("activities.hintSolo") => { tr!("Kliknij kartę, żeby otworzyć ją w oknie.", "Click a card to open it in a window.", "Klicke auf eine Karte, um sie in einem Fenster zu öffnen.") };
     ("activities.hintVoice") => { tr!("Kliknij kartę, żeby uruchomić ją na kanale. Solo otwiera ją w oknie, tylko u Ciebie.", "Click a card to start it on the channel. Solo opens it in a window, for you alone.", "Klicke auf eine Karte, um sie im Kanal zu starten. Solo öffnet sie in einem Fenster, nur für dich.") };
     ("activities.insideOnlyYou") => { tr!("W środku tylko Ty", "Only you inside", "Nur Sie sind dabei") };

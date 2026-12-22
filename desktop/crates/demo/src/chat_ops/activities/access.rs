@@ -405,7 +405,12 @@ impl ChatScene {
 
 /// What a control of the frame, the bar, the dock, the menu or the
 /// settings is, with the web client's words for it.
-fn bar_label(s: &Session, t: Bar, title: &str, messages: bool) -> Option<(Role, String)> {
+pub(super) fn bar_label(
+    s: &Session,
+    t: Bar,
+    title: &str,
+    messages: bool,
+) -> Option<(Role, String)> {
     let button = |label: &str| Some((Role::Button, label.to_owned()));
     match t {
         Bar::Body | Bar::Size | Bar::Cancel | Bar::Confirm => None,

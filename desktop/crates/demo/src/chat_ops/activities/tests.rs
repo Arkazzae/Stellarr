@@ -162,7 +162,7 @@ pub(super) fn picker_target(c: &ChatScene, t: picker::Target) -> Option<Rect> {
         .find(|(k, _)| *k == t)
         .map(|(_, r)| r)
 }
-fn session_target(c: &ChatScene, t: window::Target) -> Option<Rect> {
+pub(super) fn session_target(c: &ChatScene, t: window::Target) -> Option<Rect> {
     let parts = c.session_parts()?;
     parts.targets.iter().find(|(k, _)| *k == t).map(|(_, r)| *r)
 }

@@ -613,7 +613,11 @@ impl ChatScene {
             Event::Leave => {
                 s.near = false;
                 s.body.input(content, event, None, &s.handle);
-                return mode == Mode::Full;
+                if mode == Mode::Full {
+                    self.pointer = None;
+                    return true;
+                }
+                return false;
             }
             Event::Down => {
                 if !within(pointer) {

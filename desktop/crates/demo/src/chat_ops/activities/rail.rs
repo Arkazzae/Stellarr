@@ -34,7 +34,7 @@ impl ChatScene {
     }
     /// The row's button and the cross beside it, between the rail's list
     /// and the call's dock, as the web's `.rail-activity` lays them out.
-    fn rail_activity_parts(&self) -> Option<(Rect, Rect)> {
+    pub(super) fn rail_activity_parts(&self) -> Option<(Rect, Rect)> {
         self.own_activity()?;
         let h = self.rail_activity_height_at(self.geometry.w, self.social.open);
         let (x, span) = self.rail_activity_span();

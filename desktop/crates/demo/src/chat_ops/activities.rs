@@ -16,6 +16,7 @@ mod call;
 mod consent;
 mod foot;
 mod full;
+mod hint;
 mod page;
 mod picker;
 mod question;
@@ -78,6 +79,8 @@ pub(crate) struct Activities {
     rail_row: bool,
     /// The engine package pages run in, and how they wake the app.
     pages: page::Pages,
+    /// What the pointer rests on.
+    hinted: hint::Hinted,
 }
 /// A line that stays for [NOTICE_MS] from the first tick that sees it.
 struct Notice {
@@ -1175,6 +1178,7 @@ impl ChatScene {
         self.paint_picker(s);
         self.paint_swap(s);
         self.paint_confirm(s);
+        self.paint_activity_hint(s);
     }
     /// An enlarged activity has the room, and the column beside it.
     pub(crate) fn activity_enlarged(&self) -> bool {
