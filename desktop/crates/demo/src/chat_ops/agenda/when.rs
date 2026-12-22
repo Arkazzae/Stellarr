@@ -117,6 +117,10 @@ fn cancels() -> controls::Button<'static> {
 }
 
 impl Card {
+    /// Whether the pointer is in the window and not over it.
+    pub(crate) fn beside(&self, pointer: Option<(i32, i32)>) -> bool {
+        pointer.is_some_and(|(x, y)| !self.frame.contains(x, y))
+    }
     /// The card for `picker` from `x`, `width` wide; `top` puts a card as
     /// tall as it is told.
     pub(crate) fn new(picker: &Picker, x: i32, width: u32, top: impl FnOnce(u32) -> i32) -> Self {

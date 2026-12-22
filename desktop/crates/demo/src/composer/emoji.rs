@@ -39,9 +39,16 @@ impl ChatScene {
     pub(crate) fn grid_has_keys(&self) -> bool {
         self.emoji.field().is_some() && !self.emoji.away()
     }
-    /// Whether the open grid lies over `(x, y)`, and not what is under it.
-    pub(crate) fn emoji_covers(&self, x: i32, y: i32) -> bool {
+    /// Whether the open grid or the month lies over `(x, y)`, and not what is
+    /// under them.
+    pub(crate) fn field_pop_covers(&self, x: i32, y: i32) -> bool {
+        let month = if self.social.open {
+            self.dm_when_card()
+        } else {
+            self.later_when_card()
+        };
         self.emoji.field().is_some() && self.field_emoji_place().rect.contains(x, y)
+            || month.is_some_and(|card| card.frame.contains(x, y))
     }
     /// The smiley: opens the grid over its field, or closes it.
     pub(crate) fn toggle_emoji(&mut self) {

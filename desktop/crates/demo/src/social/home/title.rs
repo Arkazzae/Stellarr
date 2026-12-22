@@ -12,7 +12,10 @@ impl ChatScene {
         if held || self.dm_rail_covered() || self.shell.card.is_some() {
             return None;
         }
-        let (x, y) = p.home.mouse.filter(|&(x, y)| !self.emoji_covers(x, y))?;
+        let (x, y) = p
+            .home
+            .mouse
+            .filter(|&(x, y)| !self.field_pop_covers(x, y))?;
         if let Some(note) = self.field_titled() {
             return Some(note);
         }

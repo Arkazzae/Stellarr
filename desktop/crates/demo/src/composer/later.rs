@@ -295,8 +295,10 @@ impl ChatScene {
         self.set_later_at(Some(at));
         self.close_later();
     }
-    /// The popover and the menu take every event while open. Closed, a
-    /// right click on the send button or the menu key on it opens the menu.
+    /// The popover and the menu take every event while open, but for the
+    /// pointer's moves and the wheel beside the popover, which the web's
+    /// `SchedulePicker` leaves alone. Closed, a right click on the send
+    /// button or the menu key on it opens the menu.
     pub(crate) fn channel_timing_event(&mut self, e: &Event) -> bool {
         if self.timing.when.is_some() {
             let Some(card) = self.later_when_card() else {
@@ -308,7 +310,19 @@ impl ChatScene {
                 Event::Leave => self.pointer = None,
                 _ => {}
             }
-            let pointer = self.pointer;
+            // Beside it, only the thread knows where the pointer is.
+            let pointer = self.pointer.or(self.panel.pointed());
+            match e {
+                Event::Move(..) | Event::Scroll(_) | Event::Aside(_) if card.beside(pointer) => {
+                    return false;
+                }
+                // What lies under it is no longer pointed at.
+                Event::Move(..) => {
+                    self.panel.unpoint();
+                    self.refresh()
+                }
+                _ => {}
+            }
             let Some(when) = self.timing.when.as_deref_mut() else {
                 return false;
             };
@@ -317,7 +331,7 @@ impl ChatScene {
                 Outcome::Cancelled => self.close_later(),
                 Outcome::Chosen(at) => self.choose_later_time(at),
             }
-            return true;
+            return !matches!(e, Event::Leave);
         }
         if self.timing.menu.is_some() {
             let Some(layout) = self.later_menu_layout() else {
@@ -950,6 +964,44 @@ mod tests {
             scene.event(Event::Secondary, 0);
             assert!(!scene.timing_open());
         }
+    }
+
+    /// The web's `SchedulePicker` hears no scrolling: the page turns under it
+    /// and it stays. The menu of times goes with the first turn.
+    #[test]
+    fn the_wheel_beside_the_month_turns_the_messages_and_leaves_it_open() {
+        let mut scene = scene(1280);
+        let ids: Vec<String> = (0..80).map(|n| n.to_string()).collect();
+        let rows = ids.iter().map(|id| crate::Message {
+            raw: None,
+            id: id.as_str(),
+            name: "Ola",
+            author_id: "ola",
+            created_at: "2026-12-19 17:40",
+            own: false,
+            edited: false,
+            likes: 0,
+            liked: false,
+            reply: None,
+            content: "Kto idzie?",
+        });
+        scene.snapshot(0, rows, false);
+        let offset = |s: &ChatScene| s.room().timeline.offset();
+        scene.open_later_when();
+        let card = scene.later_when_card().unwrap().frame;
+        let first = scene.entry_rect(scene.room().timeline.visible().start + 2);
+        let before = offset(&scene);
+        // What is beside it is pointed at, what is under it is not.
+        scene.event(Event::Move(first.x + 40, first.y + 4), 0);
+        assert!(scene.pointed_entry().is_some());
+        scene.event(Event::Scroll(-120), 0);
+        assert_eq!(before - offset(&scene), 120);
+        assert!(scene.later_when().is_some());
+        scene.event(Event::Move(card.x + 40, card.y + 40), 0);
+        assert!(scene.pointed_entry().is_none() && scene.hit().is_none());
+        scene.event(Event::Scroll(-120), 0);
+        assert_eq!(before - offset(&scene), 120);
+        assert!(scene.later_when().is_some());
     }
 
     #[test]

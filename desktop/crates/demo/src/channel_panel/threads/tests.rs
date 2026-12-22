@@ -2051,7 +2051,7 @@ fn the_thread_send_button_offers_the_send_later_menu() {
 fn a_press_beside_what_the_threads_field_opened_lands() {
     crate::language::sign_in(crate::language::Locale::Pl);
     let mut c = scene(1440, 900);
-    load(&mut c, false, 3);
+    load(&mut c, false, 30);
     c.event(Event::Text("Lunch".into()), 0);
     let laid = c.thread_box(c.thread_rect());
     let send = laid.send.unwrap();
@@ -2077,6 +2077,14 @@ fn a_press_beside_what_the_threads_field_opened_lands() {
         click(&mut c, x, y);
         assert!(!bar(&c));
     }
+    // The wheel beside the month turns the replies, and it stays.
+    c.open_later_when();
+    let turned = |c: &ChatScene| c.panel.reader.as_ref().unwrap().timeline.offset();
+    let (body, before) = (c.thread_body(), turned(&c));
+    c.event(Event::Move(body.x + 4, body.y + 4), 0);
+    c.event(Event::Scroll(-60), 0);
+    assert!(before - turned(&c) == 60 && c.later_when().is_some());
+    c.event(Event::Key(Key::Escape), 0);
     // The menu closes under a pointer that has not moved since.
     c.event(Event::Move(send.x + 4, send.y + 4), 0);
     c.event(Event::Secondary, 0);

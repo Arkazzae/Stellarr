@@ -982,7 +982,7 @@ impl ChatScene {
             return None;
         }
         let (x, y) = self.pointer?;
-        if self.emoji_covers(x, y) {
+        if self.field_pop_covers(x, y) {
             return None;
         }
         let g = &self.geometry;

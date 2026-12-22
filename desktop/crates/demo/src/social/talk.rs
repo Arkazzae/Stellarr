@@ -879,14 +879,11 @@ impl ChatScene {
             }
         }
     }
-    /// Nothing lies over the conversation's messages.
+    /// Nothing takes the conversation's messages out of reach. What only
+    /// lies over some of them is `under_writing`'s.
     pub(crate) fn talk_reachable(&self) -> bool {
         let p = &self.social;
-        !self.rail_only()
-            && !self.talk_covered()
-            && p.security.is_none()
-            && p.later.when.is_none()
-            && p.later.menu.is_none()
+        !self.rail_only() && !self.talk_covered() && p.security.is_none() && p.later.menu.is_none()
     }
     /// The message the notice in row `i` stands for, its strip and its top.
     pub(super) fn notice_place(&self, i: usize) -> Option<(&str, Strip, i32)> {

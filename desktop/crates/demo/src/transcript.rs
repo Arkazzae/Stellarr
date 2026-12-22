@@ -317,7 +317,7 @@ impl ChatScene {
     pub(crate) fn under_panel(&self, x: i32, y: i32) -> bool {
         self.panel.open && self.panel_rect().contains(x, y)
             || self.under_list(x, y)
-            || self.emoji_covers(x, y)
+            || self.field_pop_covers(x, y)
     }
     /// Whether the pointer at `(x, y)` is on the transcript, its scrollbar
     /// included, with nothing over it.

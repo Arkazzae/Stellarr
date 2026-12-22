@@ -53,7 +53,7 @@ impl ChatScene {
     }
     /// Right-aligned with the box, 320 px wide, standing 12 px over the bar,
     /// the chip's strip or the box; under 768 px the width of the field.
-    pub(super) fn dm_when_card(&self) -> Option<Card> {
+    pub(crate) fn dm_when_card(&self) -> Option<Card> {
         let when = self.dm_when()?;
         let a = self.social_area();
         let row = self.dm_row(a.x, a.width);
@@ -92,8 +92,9 @@ impl ChatScene {
         }
         true
     }
-    /// Takes every event while the popover is open. Escape cancels, as a
-    /// press beside it does; the field keeps the time it had.
+    /// Takes every event while the popover is open, but for the wheel beside
+    /// it. Escape cancels, as a press beside it does; the field keeps the
+    /// time it had.
     pub(super) fn dm_when_event(&mut self, e: &Event) -> bool {
         let Some(card) = self.dm_when_card() else {
             self.social.later.when = None;
@@ -105,6 +106,9 @@ impl ChatScene {
             _ => {}
         }
         let pointer = self.pointer;
+        if matches!(e, Event::Scroll(_) | Event::Aside(_)) && card.beside(pointer) {
+            return false;
+        }
         let Some(when) = self.social.later.when.as_deref_mut() else {
             return false;
         };

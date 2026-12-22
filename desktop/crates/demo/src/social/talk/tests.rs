@@ -983,4 +983,18 @@ fn what_the_field_has_open_takes_the_pointer_from_the_messages() {
     scene.event(Event::Scroll(-60), 0);
     assert_eq!(scene.social.talk.below(), 120);
     assert!(scene.emoji.is_open());
+    // And beside the month, which stays as well.
+    scene.event(Event::Key(Key::Escape), 0);
+    scene.open_dm_when();
+    let card = scene.dm_when_card().unwrap().frame;
+    for (at, turned) in [
+        ((card.x + 40, card.y + 40), 120),
+        ((view.x + 4, view.y + 40), 180),
+    ] {
+        scene.event(Event::Move(at.0, at.1), 0);
+        assert_eq!(scene.private_row_at(at.0, at.1).is_some(), turned == 180);
+        scene.event(Event::Scroll(-60), 0);
+        assert_eq!(scene.social.talk.below(), turned);
+    }
+    assert!(scene.dm_when().is_some());
 }

@@ -68,7 +68,7 @@ impl ChatScene {
     pub(crate) fn talk_pointer(&self) -> Option<(i32, i32)> {
         let (x, y) = self.social.home.mouse.filter(|_| self.talk_clear())?;
         let on = |(_, r, _): &(Button, Rect, &str)| r.contains(x, y);
-        let over = self.emoji_covers(x, y)
+        let over = self.field_pop_covers(x, y)
             || !self.sheet_open()
                 && (self.banner_controls().iter().any(on) || self.dm_pop_controls().iter().any(on));
         (!over).then_some((x, y))

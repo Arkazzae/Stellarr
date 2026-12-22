@@ -11,8 +11,8 @@ impl ChatScene {
         self.social.talk_missed()
     }
     /// The way down, 10 px over the transcript's bottom and in its middle,
-    /// while the end is off screen. A picker, the send menu or the time
-    /// popover over the field takes every press, so it waits under them.
+    /// while the end is off screen. The send menu takes what is beside it,
+    /// so it waits under that. The month over the field leaves it there.
     pub(super) fn dm_latest_rect(&self) -> Option<Rect> {
         if self.social.talk_at_end() || !self.talk_reachable() {
             return None;
@@ -127,22 +127,23 @@ mod tests {
     }
 
     #[test]
-    fn the_way_down_waits_under_a_popover_that_takes_the_presses() {
+    fn the_way_down_stays_beside_the_month_and_is_pressed_there() {
         let mut scene = open();
+        scene.resize(1280, 640);
         wheel(&mut scene, -200);
-        assert!(scene.dm_latest_rect().is_some());
+        let arrow = scene.dm_latest_rect().unwrap();
         scene.open_dm_when();
         assert!(scene.social.later.when.is_some(), "the time popover");
-        assert_eq!(scene.dm_latest_rect(), None);
-        assert!(
-            scene
-                .social_buttons()
-                .iter()
-                .all(|(b, ..)| *b != Button::Latest)
-        );
-        scene.event(Event::Key(Key::Escape), 0);
+        assert_eq!(scene.dm_latest_rect(), Some(arrow));
+        // The keyboard is in the month, and a reader is given only that.
+        let mut list = scene.social_buttons().into_iter();
+        assert!(list.all(|(b, ..)| b != Button::Latest));
+        // One press puts the month away and goes down.
+        let card = scene.dm_when_card().unwrap().frame;
+        assert!(card.intersection(arrow).is_none());
+        press(&mut scene, arrow);
         assert!(scene.social.later.when.is_none());
-        assert!(scene.dm_latest_rect().is_some());
+        assert!(scene.social.talk_at_end());
     }
 
     #[test]
