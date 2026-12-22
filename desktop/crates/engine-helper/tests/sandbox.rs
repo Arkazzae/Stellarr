@@ -33,6 +33,9 @@ const LOW: u32 = 0x1000;
 #[test]
 #[ignore = "needs the engine pack in STELLARR_ENGINE_DIR and the bootstrap in STELLARR_ENGINE_HELPER"]
 fn the_engine_s_renderers_run_in_the_sandbox() {
+    // An engine a test before this one closed can still be going.
+    let image = image_name();
+    let before = running(&image);
     let mut run = Run::start(
         "sandbox",
         Sandbox::On,
@@ -59,16 +62,25 @@ fn the_engine_s_renderers_run_in_the_sandbox() {
         run.helper_log(),
         run.engine_log()
     );
-    // Long enough for the page's renderer to start beside the GPU process.
-    run.idle(Duration::from_secs(2));
+    // The page's renderer, which starts beside the GPU process, loaded it.
+    let loaded = run.hears(Duration::from_secs(30), |e| {
+        matches!(e, FromHelper::Loaded { main: true, .. })
+    });
+    assert!(loaded, "{:?}", run.said);
 
     let helper = run.engine.pid().unwrap();
+    // The engine starts and ends processes as it goes, and listing takes a
+    // while. The list comes before the job, so one that started since is in
+    // the job; one that ended since is in no later list.
+    let mut listed = &running(&image) - &before;
     let job: BTreeSet<u32> = stellarr_engine::job_members()
         .unwrap()
         .into_iter()
         .collect();
-    let image = image_name();
-    let listed = listed(&image);
+    if !listed.is_subset(&job) {
+        let still = running(&image);
+        listed.retain(|pid| job.contains(pid) || still.contains(pid));
+    }
     let rows: Vec<Process> = job
         .union(&listed)
         .map(|&pid| Process::read(pid, job.contains(&pid)))
@@ -122,7 +134,7 @@ fn image_name() -> String {
 }
 
 /// Every process running from an image of that name.
-fn listed(image: &str) -> BTreeSet<u32> {
+fn running(image: &str) -> BTreeSet<u32> {
     let out = Command::new("tasklist")
         .args(["/FO", "CSV", "/NH", "/FI", &format!("IMAGENAME eq {image}")])
         .output()
