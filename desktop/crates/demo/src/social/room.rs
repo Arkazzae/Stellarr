@@ -82,15 +82,16 @@ impl ChatScene {
             // the profile instead.
             pills.retain(|(b, _)| !matches!(b, Button::Profile(_)));
         }
-        // `.room-header .pill-btn`: 34 px, 44 px for touch, 4 px apart.
+        // `.room-header .pill-btn`: 34 px, 44 px for touch, 4 px apart, in
+        // a bar whose own edge is a clear pixel round them.
         let side: u32 = if self.shell.coarse { 44 } else { 34 };
         let pitch = side as i32 + 4;
-        let bar = right - pitch * pills.len() as i32 + 4;
+        let bar = right - 2 - pitch * pills.len() as i32 + 4;
         // A topic keeps its rule and the space round it from the name.
         let room = bar - gap - left - if self.phone() { 0 } else { gap + 13 };
         let who = self.who_width(c).min(room).max(0);
         out.push((Button::Who, Rect::new(left, 13, who as u32, 26), ""));
-        let mut x = bar;
+        let mut x = bar + 1;
         for (b, glyph) in pills {
             out.push((b, Rect::new(x, mid(side), side, side), glyph));
             x += pitch;
@@ -410,11 +411,11 @@ impl ChatScene {
                     icon(s, "list", r.x + at, r.y + at, 18, ink);
                 }
                 b if *b == BELL => {
-                    topic_right = topic_right.min(r.x - 12);
+                    topic_right = topic_right.min(r.x - 13);
                     self.paint_bell(s, *r)
                 }
                 _ => {
-                    topic_right = topic_right.min(r.x - 12);
+                    topic_right = topic_right.min(r.x - 13);
                     let pressed = match b {
                         Button::Profile(_) => self.profile_open(),
                         Button::Chat => self.chat_open(),

@@ -540,6 +540,10 @@ fn the_bell_opens_the_inbox_over_a_conversation_and_keeps_it() {
         assert!(at(&scene, |b| *b == Button::Camera).unwrap().x < r.x);
         let last = at(&scene, |b| matches!(b, Button::Profile(_)));
         assert!(last.is_none_or(|last| r.x < last.x));
+        // The bar's own edge is a clear pixel past its last button.
+        let last = last.unwrap_or(r);
+        let pad = if w < 768 { 12 } else { 20 };
+        assert_eq!(last.x + last.width as i32 + 1 + pad, scene.room_span().1);
         // The keyboard reaches it too.
         assert!(scene.stops(&scene.social_buttons()).iter().any(bell));
         press(&mut scene, bell);
