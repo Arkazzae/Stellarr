@@ -1413,6 +1413,28 @@ fn an_editor_makes_room_for_a_finger_and_for_a_refusal() {
     assert!(tall(&c) >= finger + 8 + 39);
 }
 
+/// `.msg-edit-foot`: what the keys do breaks over two lines of 19.2 px where
+/// the buttons leave no room for one, and those stand in the middle of them.
+#[test]
+fn an_editor_says_what_its_keys_do_on_two_lines_in_a_narrow_window() {
+    crate::language::sign_in(crate::language::Locale::Pl);
+    let mut c = scene(1280, 800);
+    sync(&mut c, &[wire("a", ME, "Hej")]);
+    c.activate(Edit(0));
+    let foot = |c: &ChatScene| {
+        let parts = c.inline_edit_controls(0);
+        let (field, save) = (parts[0].1, parts[2].1);
+        let over = save.y - field.y - field.height as i32;
+        (over, c.room().timeline.height(0))
+    };
+    let (over, wide) = foot(&c);
+    assert_eq!(over, 8);
+    c.resize(400, 720);
+    assert_eq!(foot(&c), (8 + 5, wide + 10));
+    c.resize(1280, 800);
+    assert_eq!(foot(&c), (8, wide));
+}
+
 #[test]
 fn a_drag_in_the_editor_marks_words_and_the_input_method_follows_its_caret() {
     let mut c = scene(1280, 800);

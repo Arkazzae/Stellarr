@@ -18,6 +18,11 @@ const INSIDE_X: i32 = 11;
 const FOOT: i32 = 8;
 const BUTTON: u32 = 28;
 const TOUCH_BUTTON: u32 = 44;
+/// `.msg-edit-hint`: the keys, 8 px before the buttons, on as many lines as
+/// that leaves them, each in hundredths of a pixel.
+const HINT: Face = Face::new(12, 400);
+const HINT_LINE: u32 = 1920;
+const HINT_GAP: u32 = 8;
 /// The 8 px at the foot of the box and its border.
 const END: u32 = 9;
 /// The box's margins.
@@ -101,12 +106,12 @@ impl Editing {
     /// start at `(x, y)`.
     pub(crate) fn rects(&self, x: i32, y: i32) -> [(EditPart, Rect); 3] {
         let field = self.field(x, y);
-        let foot = field.y + field.height as i32 + FOOT;
-        let end = x + self.across as i32 - INSIDE_X;
-        let save = button_width(web!("common.save"));
-        let cancel = button_width(web!("common.cancel"));
-        let s = Rect::new(end - save as i32, foot, save, self.button());
-        let c = Rect::new(s.x - 8 - cancel as i32, foot, cancel, self.button());
+        let foot = self.foot(x, y);
+        let end = foot.x + foot.width as i32;
+        let (cancel, save) = buttons();
+        let top = foot.y + (foot.height - self.button()) as i32 / 2;
+        let s = Rect::new(end - save as i32, top, save, self.button());
+        let c = Rect::new(s.x - 8 - cancel as i32, top, cancel, self.button());
         [
             (EditPart::Field, field),
             (EditPart::Cancel, c),
@@ -230,6 +235,24 @@ impl Editing {
         let high = self.hand().tall(lines).min(MOST);
         Rect::new(x + INSIDE_X, y + TOP + INSIDE_Y, w, high)
     }
+    /// The keys' names as they break beside the buttons. They are nothing to
+    /// a finger.
+    fn hint(&self) -> impl Iterator<Item = &'static str> {
+        let (cancel, save) = buttons();
+        let taken = HINT_GAP + cancel + 8 + save;
+        let width = self.inside().saturating_sub(taken);
+        let hint = web!("message.edit.hint");
+        let shown = (!self.touch).then(|| HINT.wrap(hint, width));
+        shown.into_iter().flatten()
+    }
+    /// The line under the field: the keys and the buttons, each in the
+    /// middle of the taller.
+    fn foot(&self, x: i32, y: i32) -> Rect {
+        let field = self.field(x, y);
+        let hint = (self.hint().count() as u32 * HINT_LINE + 50) / 100;
+        let top = field.y + field.height as i32 + FOOT;
+        Rect::new(field.x, top, field.width, self.button().max(hint))
+    }
     /// The box with what is around it, from the body's top.
     pub(crate) fn height(&self) -> u32 {
         let frame = self.frame(0, 0);
@@ -238,25 +261,22 @@ impl Editing {
     /// The box, over words that would start at `(x, y)`.
     fn frame(&self, x: i32, y: i32) -> Rect {
         let top = y + ABOVE;
-        let field = self.field(x, y);
-        let foot = field.y + field.height as i32 + FOOT - top;
+        let foot = self.foot(x, y);
+        let foot = (foot.y - top) as u32 + foot.height;
         let said = self.error.map_or(0, |error| {
             let lines = SAID.line_count(error, self.inside());
             SAID_GAP + (lines * SAID_LINE).div_ceil(100)
         });
-        Rect::new(
-            x,
-            top,
-            self.across,
-            foot as u32 + self.button() + said + END,
-        )
+        Rect::new(x, top, self.across, foot + said + END)
     }
     fn empty(&self) -> bool {
         self.draft.body.trim().is_empty()
     }
 }
-fn button_width(label: &str) -> u32 {
-    Face::new(13, 600).width(label) + 24
+/// How wide Cancel and Save are.
+fn buttons() -> (u32, u32) {
+    let width = |label| Face::new(13, 600).width(label) + 24;
+    (width(web!("common.cancel")), width(web!("common.save")))
 }
 
 impl ChatScene {
@@ -507,11 +527,13 @@ impl ChatScene {
         s.group(still, field, |s| {
             self.paint_draft(s, field, &edit.draft, edit.hand(), "", typing)
         });
-        // The keys are nothing to a finger.
-        if !edit.touch {
-            let hint = web!("message.edit.hint");
-            let line = LineBox::centred(12, save.y, save.height);
-            view::label(s, field.x, line, cancel.x - 8, hint, 12, DIM);
+        let foot = edit.foot(x, y);
+        let lines = edit.hint().count() as u32;
+        let over = (100 * foot.height).saturating_sub(lines * HINT_LINE) / 2;
+        for (i, line) in edit.hint().enumerate() {
+            let below = over + i as u32 * HINT_LINE;
+            let at = LineBox::below(12, HINT_LINE, foot.y, below as i32);
+            HINT.draw(s, foot.x, at, line, DIM);
         }
         let kit = self.kit(Place::Room, FIELD);
         let state = |part| {
@@ -533,7 +555,7 @@ impl ChatScene {
             kit.button(s, save, &saves, at)
         });
         if let Some(error) = edit.error {
-            let top = save.y + (save.height + SAID_GAP) as i32;
+            let top = foot.y + (foot.height + SAID_GAP) as i32;
             for (i, line) in SAID.wrap(error, edit.inside()).enumerate() {
                 let at = LineBox::below(13, SAID_LINE, top, (i as u32 * SAID_LINE) as i32);
                 SAID.draw(s, field.x, at, line, RED);
