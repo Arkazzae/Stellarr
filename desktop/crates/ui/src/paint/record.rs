@@ -37,7 +37,7 @@ fn atlas_rows(scale: f32, largest: u32) -> u32 {
 pub(crate) type MaskKey = (u64, u64);
 /// Every baked mask has its own hot slot, numbered by its source and its
 /// place there: the four phases of each font cut come first, cut by cut,
-/// and the eight icon sizes after them. Hits then follow from what is
+/// and the icon sizes after them. Hits then follow from what is
 /// drawn, not from where the binary keeps the bytes. A source has room
 /// for every character of a cut, tabular figures included, and for
 /// every icon, rounded up to 16.
@@ -52,8 +52,8 @@ pub(crate) const PER_SOURCE: u32 = {
 };
 pub(crate) const ICON_SOURCE: u32 = crate::text::BAKED * crate::text::PHASES as u32;
 /// The next power of two that holds every source's slots.
-const HOT: usize = (((ICON_SOURCE + 8) * PER_SOURCE) as usize).next_power_of_two();
-const _: () = assert!(((ICON_SOURCE + 8) * PER_SOURCE) as usize <= HOT);
+const HOT: usize = (SOURCES * PER_SOURCE as usize).next_power_of_two();
+const SOURCES: usize = ICON_SOURCE as usize + crate::icons::SIZES.len();
 
 #[derive(Default, Clone, Copy)]
 struct CachedGlyph {

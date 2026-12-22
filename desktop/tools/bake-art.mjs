@@ -22,7 +22,7 @@ const [brand, scene, welcome] = await Promise.all([
 const folder = "web/public/identity/avatars/";
 const files = await readdir(new URL("../../"+folder, import.meta.url));
 const avatars = await Promise.all(files.filter(f=>f.endsWith(".webp")).sort().slice(0,20).map(f=>source(folder+f)));
-const sizes = [12, 14, 16, 18, 20, 22, 24, 32];
+const sizes = [10, 12, 13, 14, 15, 16, 18, 20, 22, 24, 32];
 async function bake(paths, sizes, brand, scene, welcome, avatars) {
   const canvas = document.createElement("canvas");
   canvas.width = 504;

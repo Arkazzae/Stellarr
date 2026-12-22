@@ -1,7 +1,7 @@
 //! Native coverage masks and artwork baked by desktop/tools/bake-art.mjs.
 use crate::paint::{Color, ICON_SOURCE, PER_SOURCE, Rect, Surface};
 use std::sync::OnceLock;
-const SIZES: [u32; 8] = [12, 14, 16, 18, 20, 22, 24, 32];
+pub(crate) const SIZES: [u32; 11] = [10, 12, 13, 14, 15, 16, 18, 20, 22, 24, 32];
 const MASKS: &[u8] = include_bytes!("art/icons.bin");
 /// Each icon's strokes, one icon a line in names.txt order, paths split by
 /// `|`; the brand's pictures have none. From tools/bake-art.mjs.
@@ -27,18 +27,11 @@ pub(crate) const COUNT: usize = {
 /// @stellarr/icons names in the web client's default broken style. The brand
 /// mark from website/src/images/logo/small.svg keeps its original two colours.
 pub fn draw(s: &mut Surface, name: &str, x: i32, y: i32, size: u32, color: Color) {
-    static NAMES: OnceLock<std::collections::HashMap<&str, usize>> = OnceLock::new();
-    let names = NAMES.get_or_init(|| {
-        include_str!("art/names.txt")
-            .lines()
-            .enumerate()
-            .map(|(i, k)| (k, i))
-            .collect()
-    });
-    let Some(&id) = names.get(name) else { return };
-    // Off scale 1 an icon is stroked at the device size, as the browser
-    // draws an SVG; the brand's pictures stretch their nearest bake.
-    if s.scale() != 1.
+    let Some(id) = find(name) else { return };
+    // Off scale 1, and at a size nothing was baked at, an icon is stroked at
+    // the size it takes, as the browser draws an SVG; the brand's pictures
+    // stretch their nearest bake.
+    if (s.scale() != 1. || !SIZES.contains(&size))
         && let Some(outline) = outline(id)
     {
         let rect = s.device(Rect::new(x, y, size, size));
@@ -56,19 +49,11 @@ pub fn draw(s: &mut Surface, name: &str, x: i32, y: i32, size: u32, color: Color
         .enumerate()
         .min_by_key(|(_, v)| v.abs_diff(size))
         .unwrap();
-    let count = (side * side) as usize;
-    let base = SIZES
-        .iter()
-        .take_while(|&&v| v < side)
-        .map(|v| (v * v) as usize)
-        .sum::<usize>()
-        * names.len();
     let offset = (size as i32 - side as i32) / 2;
     let r = Rect::new(x + offset, y + offset, side, side);
     let mut stamp = |id: usize, c| {
-        let start = base + id * count;
         let slot = (ICON_SOURCE + rank as u32) * PER_SOURCE + id as u32;
-        s.glyph(r, slot, &MASKS[start..start + count], s.resolve(c));
+        s.glyph(r, slot, baked(rank, id), s.resolve(c));
     };
     if name == "brand" {
         stamp(id, Color::rgb(243, 244, 246));
@@ -76,6 +61,58 @@ pub fn draw(s: &mut Surface, name: &str, x: i32, y: i32, size: u32, color: Color
     } else {
         stamp(id, color)
     }
+}
+
+/// The icon a quarter back, as `rotate(-90deg)` leaves it once at rest: a
+/// caret that points down points right.
+pub fn draw_turned(s: &mut Surface, name: &str, x: i32, y: i32, size: u32, color: Color) {
+    let Some(id) = find(name) else { return };
+    let Some(outline) = outline(id) else { return };
+    let rect = s.device(Rect::new(x, y, size, size));
+    let side = rect.width.min(rect.height);
+    if side == 0 {
+        return;
+    }
+    let rank = SIZES.iter().position(|&v| v == side);
+    let rank = rank.filter(|_| s.scale() == 1.);
+    let rect = Rect::new(rect.x, rect.y, side, side);
+    let key = (TAG, id as u64 | u64::from(side) << 16 | TURNED);
+    let color = s.resolve(color);
+    s.device_mask(rect, key, color, || match rank {
+        Some(rank) => quarter_back(baked(rank, id), side as usize),
+        None => quarter_back(&stroke(outline, side), side as usize),
+    })
+}
+/// Tells a turned icon's mask from the upright one's.
+const TURNED: u64 = 1 << 48;
+
+/// A square mask turned a quarter against the clock.
+fn quarter_back(mask: &[u8], side: usize) -> Vec<u8> {
+    (0..side * side)
+        .map(|i| mask[(i % side) * side + side - 1 - i / side])
+        .collect()
+}
+
+/// An icon's place in names.txt.
+fn find(name: &str) -> Option<usize> {
+    static NAMES: OnceLock<std::collections::HashMap<&str, usize>> = OnceLock::new();
+    let names = NAMES.get_or_init(|| {
+        include_str!("art/names.txt")
+            .lines()
+            .enumerate()
+            .map(|(i, k)| (k, i))
+            .collect()
+    });
+    names.get(name).copied()
+}
+
+/// An icon's mask as Chrome painted it at `SIZES[rank]`.
+fn baked(rank: usize, id: usize) -> &'static [u8] {
+    let area = |side: u32| (side * side) as usize;
+    let before: usize = SIZES[..rank].iter().map(|&v| area(v)).sum();
+    let count = area(SIZES[rank]);
+    let start = before * COUNT + id * count;
+    &MASKS[start..start + count]
 }
 
 /// An icon's strokes, None for the brand's pictures.
@@ -180,6 +217,35 @@ mod tests {
         assert_eq!(first.1 as usize, names.clone().count() * SIZES.len());
         assert_eq!(first.0 as u64, first.1);
         assert_eq!(pass(), first);
+    }
+    #[test]
+    fn an_icon_takes_the_size_it_is_given_and_turns_a_quarter_back() {
+        assert_eq!(
+            quarter_back(&[1, 2, 3, 4], 2),
+            [2, 4, 1, 3],
+            "the right side goes up"
+        );
+        // The box of what is drawn: left, top, right and bottom.
+        let extent = |size: u32, turned: bool| {
+            let mut s = Surface::new(40, 40);
+            let white = Color::rgb(255, 255, 255);
+            let draw = if turned { draw_turned } else { draw };
+            draw(&mut s, "caret", 4, 4, size, white);
+            let lit = |i: &usize| s.pixels()[i * 4] > 60;
+            let on: Vec<_> = (0..1600).filter(lit).map(|i| (i % 40, i / 40)).collect();
+            let x = on.iter().map(|p| p.0);
+            let y = on.iter().map(|p| p.1);
+            let wide = x.clone().max().unwrap() + 1 - x.min().unwrap();
+            let tall = y.clone().max().unwrap() + 1 - y.min().unwrap();
+            (wide, tall)
+        };
+        for size in [10, 13, 15, 17, 26] {
+            let (wide, tall) = extent(size, false);
+            assert!(wide > tall && wide < size as usize, "{size}: {wide} {tall}");
+            assert_eq!(extent(size, true), (tall, wide), "{size}");
+        }
+        let wide = [10, 14, 17, 26].map(|size| extent(size, false).0);
+        assert!(wide.is_sorted_by(|a, b| a < b), "{wide:?}");
     }
     #[test]
     fn strokes_at_baked_sizes_match_the_bakes() {
