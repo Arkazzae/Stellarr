@@ -164,7 +164,7 @@ impl ChatScene {
                     };
                     (role, own.name, true)
                 }
-                (Hit::Act(_) | Hit::Now, _) => {
+                (Hit::Act(_) | Hit::Now | Hit::Out, _) => {
                     (Role::Button, title.clone().unwrap_or_default(), true)
                 }
             };

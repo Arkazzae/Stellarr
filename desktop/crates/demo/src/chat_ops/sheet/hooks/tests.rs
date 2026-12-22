@@ -191,3 +191,23 @@ fn webhooks_channel_is_picked_from_text_channels() {
     assert!(shown(&s).contains(web!("srv.webhooks.off")));
     assert!(locked(&s));
 }
+
+#[test]
+fn a_button_that_cannot_be_used_is_passed_by() {
+    let mut s = opened(1280, 800, ADMIN, "owner", Pane::Webhooks);
+    let create = Hit::Act(Act::CreateHook);
+    let after_room = |s: &mut ChatScene| {
+        s.sheet.focus = Some(Hit::Act(Act::Pick(HOOK_ROOM)));
+        s.event(Event::Tab { reverse: false }, 0);
+        s.sheet.focus.clone()
+    };
+    // Without a name nothing can be created yet, and Tab begins again.
+    click(&mut s, create.clone());
+    assert_eq!(s.server_sheet_cursor(), Cursor::Default);
+    assert_eq!(after_room(&mut s), Some(Hit::Close));
+    typed(&mut s, Hit::Field(LOOSE), "Deploy");
+    assert_eq!(after_room(&mut s), Some(create.clone()));
+    let (r, _) = s.sheet_frame().rect(&create).unwrap();
+    s.event(Event::Move(r.x + 9, r.y + 9), 0);
+    assert_eq!(s.server_sheet_cursor(), Cursor::Pointer);
+}

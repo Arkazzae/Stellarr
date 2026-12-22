@@ -366,6 +366,66 @@ fn unsaved_draft_holds_navigation_and_closing() {
     assert!(!s.sheet.open);
 }
 
+/// The pointer goes down at one place and up at another.
+fn press_over(s: &mut ChatScene, down: (i32, i32), up: (i32, i32)) {
+    s.event(Event::Move(down.0, down.1), 0);
+    s.event(Event::Down, 0);
+    s.event(Event::Move(up.0, up.1), 0);
+    s.event(Event::Up, 0);
+}
+
+#[test]
+fn escape_and_a_press_beside_close_all_of_the_settings() {
+    let editing = || {
+        let mut s = opened(1280, 800, ADMIN, "owner", Pane::Roles);
+        press(&mut s, |a| matches!(a, Act::Role(id) if id == "r-mod"));
+        assert!(s.sheet.role.is_some());
+        s
+    };
+    // Only the page's own way back stays in the settings.
+    let mut s = editing();
+    click(&mut s, Hit::Back);
+    assert!(s.sheet.open && s.sheet.role.is_none());
+    let mut s = editing();
+    s.event(Event::Key(Key::Escape), 0);
+    assert!(!s.sheet.open);
+
+    let mut s = editing();
+    let at = s.sheet_frame().dialog;
+    let (inside, beside) = ((at.x + 8, at.y + 8), (at.x / 2, at.y + 8));
+    // What is let go on the other side of the edge closes nothing.
+    press_over(&mut s, inside, beside);
+    press_over(&mut s, beside, inside);
+    assert!(s.sheet.open);
+    // Nor does a press that finds a change which is not saved.
+    typed(&mut s, Hit::Field(0), "Pomocnik");
+    press_over(&mut s, beside, beside);
+    assert!(s.sheet.open && s.sheet.blocked);
+    click(&mut s, Hit::Reset);
+    press_over(&mut s, beside, beside);
+    assert!(!s.sheet.open);
+}
+
+#[test]
+fn the_keyboard_begins_at_the_cross_and_goes_on_where_it_was() {
+    let mut s = opened(1280, 800, ADMIN, "owner", Pane::Overview);
+    assert_eq!(s.sheet.focus, Some(Hit::Close));
+    for _ in 0..2 {
+        s.event(Event::Tab { reverse: false }, 0);
+    }
+    let second = s.sheet.focus.clone();
+    s.event(Event::Tab { reverse: false }, 0);
+    let third = s.sheet.focus.clone();
+    s.event(Event::Tab { reverse: true }, 0);
+    assert_eq!(s.sheet.focus, second);
+    // A press on nothing takes the focus, not the place.
+    let at = s.sheet_frame().dialog;
+    press_over(&mut s, (at.x + 8, at.y + 8), (at.x + 8, at.y + 8));
+    assert_eq!(s.sheet.focus, None);
+    s.event(Event::Tab { reverse: false }, 0);
+    assert_eq!(s.sheet.focus, third);
+}
+
 #[test]
 fn saving_the_profile_renames_the_server() {
     let mut s = opened(1280, 800, ADMIN, "me", Pane::Overview);
@@ -647,7 +707,7 @@ fn layouts_fit_narrow_and_wide_windows() {
         }
         if w < 768 {
             // The strip scrolls the chosen tab into view.
-            click(&mut s, Hit::Nav(Pane::Overview));
+            s.sheet_activate(Hit::Nav(Pane::Overview));
             s.sheet_activate(Hit::Nav(Pane::Bots));
             let f = s.sheet_frame();
             let tab = f.tabs.iter().find(|t| t.1 == Pane::Bots).unwrap().0;
@@ -822,6 +882,15 @@ fn an_open_list_takes_the_keys_and_a_press_outside_goes_through() {
     assert_eq!(s.open_pick().map(|p| p.0), Some(0));
     click(&mut s, Hit::Nav(Pane::Access));
     assert_eq!((s.sheet.pane, s.open_pick()), (Pane::Access, None));
+    // Beside the settings, the press is only for the list.
+    click(&mut s, Hit::Nav(Pane::Room));
+    click(&mut s, field);
+    let at = s.sheet_frame().dialog;
+    let beside = (at.x / 2, at.y + 8);
+    press_over(&mut s, beside, beside);
+    assert!(s.sheet.open && s.open_pick().is_none());
+    press_over(&mut s, beside, beside);
+    assert!(!s.sheet.open);
 }
 
 #[test]

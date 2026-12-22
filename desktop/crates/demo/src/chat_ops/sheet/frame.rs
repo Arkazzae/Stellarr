@@ -4,7 +4,7 @@
 use super::typing::words_in;
 use super::*;
 use crate::appearance::rows::{Words, px, snap};
-use crate::chat_ops::card::{Area, Entry};
+use crate::chat_ops::card::{Area, Entry, tabbed, turned};
 use crate::controls::{Choice, Place, State, Well};
 use crate::dialog::VIEW_IN;
 use crate::settings_frame::{Danger, Dragged, PaneList, PaneTab, SaveBar, Scroller, SettingsShell};
@@ -33,6 +33,8 @@ pub(super) enum Hit {
     Trim(sounds::Edge),
     /// The create dialog's "create now".
     Now,
+    /// The window beside the settings or a dialog, which closes them.
+    Out,
 }
 pub(super) enum Paint {
     Card(Rect),
@@ -153,7 +155,54 @@ impl Frame {
                 _ => !scrolls || open,
             })
             .find(|(r, h, _)| r.contains(x, y) && self.reaches(h))
+            .filter(|(r, ..)| !self.off(*r))
             .map(|(_, h, _)| h.clone())
+    }
+    /// What a press at the pointer means: a control, or the way out beside the
+    /// settings.
+    fn under(&self, pointer: Option<(i32, i32)>) -> Option<Hit> {
+        let (x, y) = pointer?;
+        if self.dialog.contains(x, y) {
+            self.hit(x, y)
+        } else {
+            Some(Hit::Out)
+        }
+    }
+    /// Whether the control at `r` cannot be used now. The pointer and Tab pass
+    /// it by, as a browser's do; a reader still finds it.
+    fn off(&self, r: Rect) -> bool {
+        self.paint.iter().any(|p| match p {
+            Paint::Button(at, b) => *at == r && b.off,
+            Paint::Own(at, own) => *at == r && own.said().off,
+            _ => false,
+        })
+    }
+    /// Where Tab goes from `from`: of a permission's three answers only to the
+    /// one given.
+    fn next(&self, from: Option<&Hit>, reverse: bool) -> Option<&(Rect, Hit, bool)> {
+        let given = |r: Rect| {
+            let is = |p: &Paint| matches!(p, Paint::Segment(at, _, _, true) if *at == r);
+            self.paint.iter().any(is)
+        };
+        let open = |i: usize| {
+            let (r, h, _) = &self.targets[i];
+            let stops = !matches!(h, Hit::Act(Act::Grant(..))) || given(*r);
+            stops && self.reaches(h) && !self.off(*r)
+        };
+        let at = from.and_then(|from| self.targets.iter().position(|(_, h, _)| h == from));
+        let next = tabbed(self.targets.len(), at, reverse, open)?;
+        self.targets.get(next)
+    }
+    /// The answer an arrow, Home or End gives instead of `from`, one of a
+    /// permission's three.
+    fn turn(&self, from: &Hit, key: Key) -> Option<&(Rect, Hit, bool)> {
+        let Hit::Act(Act::Grant(of, _)) = from else {
+            return None;
+        };
+        let its = |h: &Hit| matches!(h, Hit::Act(Act::Grant(key, _)) if key == of);
+        let all: Vec<_> = self.targets.iter().filter(|(_, h, _)| its(h)).collect();
+        let at = all.iter().position(|(_, h, _)| h == from)?;
+        all.get(turned(at, all.len(), key)?).copied()
     }
     /// The scrollbars of the list and the pane, `at` how far down that is.
     pub(super) fn scroll_bar(&self, what: Scroller, at: i32) -> Option<Bar> {
@@ -743,11 +792,16 @@ impl ChatScene {
         if self.sheet.open && !self.sheet_dialog_event(e) && !self.sound_picker_event(e) {
             self.sheet_input(e, now_ms);
         }
+        if self.sheet.focus.is_some() {
+            self.sheet.past.clone_from(&self.sheet.focus);
+        }
         self.flush_sheet();
         true
     }
     fn sheet_input(&mut self, e: &Event, now_ms: u64) {
         let f = self.sheet_frame();
+        // A press beside the settings is for what lies open over them.
+        let over = self.open_pick().is_some() || self.sheet.colour.is_some();
         if self.sheet_menu_event(e, &f, now_ms)
             || self.pick_event(e, &f, now_ms)
             || self.role_colour_event(e, &f)
@@ -769,18 +823,20 @@ impl ChatScene {
                 self.sheet.pressed = None;
             }
             Event::Down => {
-                let hit = self.pointer.and_then(|(x, y)| f.hit(x, y));
+                let hit = f.under(self.pointer);
                 self.point_in_sheet(hit.as_ref());
-                self.sheet.pressed = hit;
+                self.sheet.pressed = hit.filter(|h| !over || *h != Hit::Out);
             }
             Event::Up => {
-                let hit = self.pointer.and_then(|(x, y)| f.hit(x, y));
                 let pressed = self.sheet.pressed.take();
-                if let Some(h) = hit
-                    && pressed.as_ref() == Some(&h)
-                {
-                    self.sheet.focus = Some(h.clone());
-                    self.sheet_activate(h);
+                match f.under(self.pointer) {
+                    hit if hit != pressed => {}
+                    Some(Hit::Out) => self.sheet_close_requested(),
+                    Some(h) => {
+                        self.sheet.focus = Some(h.clone());
+                        self.sheet_activate(h);
+                    }
+                    None => {}
                 }
             }
             Event::Scroll(d) => {
@@ -797,29 +853,9 @@ impl ChatScene {
                 }
             }
             Event::Tab { reverse } => {
-                let order: Vec<_> = f
-                    .targets
-                    .iter()
-                    .filter(|(_, h, _)| f.reaches(h))
-                    .map(|(r, h, s)| (*r, h.clone(), *s))
-                    .collect();
-                if order.is_empty() {
-                    return;
+                if let Some((r, h, scrolls)) = f.next(self.sheet.keyed_from(), *reverse) {
+                    self.reach_sheet_stop(&f, *r, h.clone(), *scrolls)
                 }
-                let at = self
-                    .sheet
-                    .focus
-                    .as_ref()
-                    .and_then(|h| order.iter().position(|(_, o, _)| o == h));
-                let n = order.len();
-                let next = match (at, reverse) {
-                    (None, false) => 0,
-                    (None, true) => n - 1,
-                    (Some(i), false) => (i + 1) % n,
-                    (Some(i), true) => (i + n - 1) % n,
-                };
-                let (r, h, scrolls) = order[next].clone();
-                self.reach_sheet_stop(&f, r, h, scrolls);
             }
             Event::Key(Key::Escape) => self.sheet_close_requested(),
             Event::Key(k @ (Key::Enter | Key::Submit)) => match self.sheet.focus.clone() {
@@ -839,11 +875,11 @@ impl ChatScene {
                 }
                 // A pane's fields stand in no form: the bar saves them.
                 Some(Hit::Field(_) | Hit::Query) | None => {}
-                Some(h) => self.sheet_activate(h),
+                Some(h) => self.sheet_press(&f, h),
             },
             Event::Text(t) => match self.sheet.focus.clone() {
                 Some(Hit::Field(_) | Hit::Query) => self.type_in_sheet(t),
-                Some(h) if t == " " => self.sheet_activate(h),
+                Some(h) if t == " " => self.sheet_press(&f, h),
                 _ => {}
             },
             Event::Key(Key::SelectAll) => self.pick_all_in_sheet(),
@@ -851,6 +887,7 @@ impl ChatScene {
             Event::Extend(k) => {
                 self.edit_in_sheet(*k, true);
             }
+            Event::Key(k) if self.turn_sheet_answer(&f, *k) => {}
             Event::Key(k) if self.edit_in_sheet(*k, false) => {}
             Event::Key(Key::Home) => self.sheet.scroll = 0,
             Event::Key(Key::End) => self.sheet.scroll = f.max,
@@ -918,6 +955,22 @@ impl ChatScene {
             self.sheet.scroll = (self.sheet.scroll + end - bottom).min(f.max);
         }
     }
+    /// Enter or Space on a control, unless it cannot be used now.
+    fn sheet_press(&mut self, f: &Frame, hit: Hit) {
+        if f.rect(&hit).is_none_or(|(r, _)| !f.off(r)) {
+            self.sheet_activate(hit)
+        }
+    }
+    /// An arrow, Home or End among a permission's answers gives another one.
+    fn turn_sheet_answer(&mut self, f: &Frame, key: Key) -> bool {
+        let on = self.sheet.focus.as_ref();
+        let Some((r, hit, scrolls)) = on.and_then(|h| f.turn(h, key)).cloned() else {
+            return false;
+        };
+        self.reach_sheet_stop(f, r, hit.clone(), scrolls);
+        self.sheet_activate(hit);
+        true
+    }
     pub(super) fn sheet_activate(&mut self, hit: Hit) {
         match hit {
             Hit::Nav(p) => {
@@ -926,7 +979,7 @@ impl ChatScene {
                 // The open one is a little wider.
                 self.show_sheet_tab(p)
             }
-            Hit::Close => self.sheet_close_requested(),
+            Hit::Close | Hit::Out => self.sheet_close_requested(),
             Hit::Save => self.save_sheet(),
             Hit::Reset => {
                 self.sheet.form.reset();
@@ -939,7 +992,7 @@ impl ChatScene {
                     self.sheet_act(act)
                 }
             }
-            Hit::Back => self.sheet_close_requested(),
+            Hit::Back => self.leave_sheet_page(),
             // A dialog's own, and what is held rather than pressed.
             Hit::Now | Hit::Field(_) | Hit::Query | Hit::Grip(_) | Hit::Trim(_) => {}
             Hit::Act(act) => self.sheet_act(act),

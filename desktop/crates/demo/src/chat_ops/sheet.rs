@@ -367,6 +367,9 @@ pub(crate) struct Sheet {
     /// The question over the sheet. Nothing is sent until it is answered.
     confirm: Option<Confirm<Act>>,
     focus: Option<Hit>,
+    /// What had the focus last. Tab goes on from there once nothing has it, as
+    /// in a browser.
+    past: Option<Hit>,
     pressed: Option<Hit>,
     scroll: i32,
     /// How far the textarea in the pane is scrolled: there is one at most.
@@ -447,6 +450,10 @@ impl Sheet {
     }
     fn dirty(&self) -> bool {
         self.form.dirty()
+    }
+    /// Where Tab goes on from.
+    fn keyed_from(&self) -> Option<&Hit> {
+        self.focus.as_ref().or(self.past.as_ref())
     }
     /// Why the last change was refused, among the pane's rows.
     fn refused(&self, b: &mut Vec<panes::Block>) {
@@ -559,6 +566,8 @@ impl ChatScene {
             moved_from,
             queue,
             kind: "text",
+            // The first control, as in the web's dialogs.
+            focus: Some(Hit::Close),
             ..Sheet::default()
         };
         if keep {
@@ -1182,6 +1191,9 @@ impl ChatScene {
         }
         self.server_icon(self.shell.server, Some(url));
     }
+    /// Escape, the cross or a press beside them: closes the question or the menu
+    /// over the settings, or else all of the settings, from a page inside a
+    /// pane too, as the web does.
     pub(crate) fn sheet_close_requested(&mut self) {
         if let Some(asked) = &self.sheet.confirm {
             // Its answer is on the way.
@@ -1210,26 +1222,23 @@ impl ChatScene {
             }
             return;
         }
+        self.guarded(Self::close_server_settings)
+    }
+    /// The way back at the top of a page inside a pane: a bot's, a sound's or
+    /// a role's.
+    fn leave_sheet_page(&mut self) {
         if self.sheet.bots.open.is_some() {
             self.sheet.bots.open = None;
             self.sheet.bots.done = None;
-            return;
-        }
-        if self.sheet.sound.is_some() {
-            if !self.sheet.waiting(Wait::Save) {
-                self.leave_sound();
-            }
-            return;
-        }
-        if self.sheet.role.is_some() && self.sheet.pane == Pane::Roles {
+        } else if self.sheet.sound.is_some() {
+            self.leave_sound();
+        } else {
             self.guarded(|c| {
                 c.sheet.role = None;
                 c.sheet.form = Form::default();
                 c.sheet.error.clear();
             });
-            return;
         }
-        self.guarded(Self::close_server_settings)
     }
     /// Cancels a create dialog, unless what it makes is on its way: the
     /// dialog then waits for the answer, as the web's does.

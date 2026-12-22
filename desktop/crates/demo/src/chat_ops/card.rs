@@ -19,6 +19,36 @@ pub(crate) use hold::{Heard, Hold};
 /// What a phone's fields are typed in, as light as the text around them.
 pub(crate) const BIG: Face = Face::new(16, 400);
 
+/// The stop Tab goes to from the one at `from` of `n`, round the ends and past
+/// what is not `open`.
+pub(crate) fn tabbed(
+    n: usize,
+    from: Option<usize>,
+    reverse: bool,
+    open: impl Fn(usize) -> bool,
+) -> Option<usize> {
+    let next = |i: usize| (if reverse { i + n - 1 } else { i + 1 }) % n;
+    let first = match from {
+        Some(i) => next(i),
+        None if reverse => n.checked_sub(1)?,
+        None => 0,
+    };
+    std::iter::successors(Some(first), |i| Some(next(*i)))
+        .take(n)
+        .find(|i| open(*i))
+}
+/// The choice of `n` an arrow, Home or End goes to from the one at `at`, round
+/// the ends.
+pub(crate) fn turned(at: usize, n: usize, key: Key) -> Option<usize> {
+    Some(match key {
+        Key::Left | Key::Up => (at + n - 1) % n,
+        Key::Right | Key::Down => (at + 1) % n,
+        Key::Home => 0,
+        Key::End => n - 1,
+        _ => return None,
+    })
+}
+
 /// A button with its words, as [`controls::Button`] paints it.
 #[derive(Clone)]
 pub(crate) struct Deed {
@@ -718,17 +748,9 @@ impl<H: Clone + PartialEq> Card<H> {
                     .or_else(|| of(t.group).next())
                     .is_some_and(|first| first.hit == t.hit)
         };
-        let open: Vec<_> = self.stops.iter().filter(|t| !t.off && picked(t)).collect();
-        let n = open.len();
-        let at = from.and_then(|h| open.iter().position(|t| t.hit == *h));
-        let next = match (at, reverse) {
-            _ if n == 0 => return None,
-            (None, false) => 0,
-            (None, true) => n - 1,
-            (Some(i), false) => (i + 1) % n,
-            (Some(i), true) => (i + n - 1) % n,
-        };
-        open.get(next).copied()
+        let at = from.and_then(|h| self.stops.iter().position(|t| t.hit == *h));
+        let open = |i: usize| self.stops.get(i).is_some_and(|t| !t.off && picked(&t));
+        self.stops.get(tabbed(self.stops.len(), at, reverse, open)?)
     }
     /// The choice an arrow, Home or End picks from `from`, round the ends.
     pub fn turn(&self, from: &H, key: Key) -> Option<&Stop<H>> {
@@ -739,14 +761,7 @@ impl<H: Clone + PartialEq> Card<H> {
         let open = |t: &&Stop<H>| t.group == name && !t.off;
         let all: Vec<_> = self.stops.iter().filter(open).collect();
         let at = all.iter().position(|t| t.hit == *from)?;
-        let to = match key {
-            Key::Left | Key::Up => (at + all.len() - 1) % all.len(),
-            Key::Right | Key::Down => (at + 1) % all.len(),
-            Key::Home => 0,
-            Key::End => all.len() - 1,
-            _ => return None,
-        };
-        all.get(to).copied()
+        all.get(turned(at, all.len(), key)?).copied()
     }
     /// The scroll that shows `stop`, from `scroll` now.
     pub fn reveal(&self, stop: &Stop<H>, scroll: i32) -> i32 {

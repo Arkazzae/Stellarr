@@ -252,12 +252,10 @@ fn losing_management_or_leaving_closes_the_sound_page() {
     click(&mut s, Hit::Act(Act::EditSound("b1".into())));
     assert!(next(&mut s).is_some());
     s.chat_result(0, wave(2.));
-    // Escape and the back button return to the list; so does another pane.
-    s.event(Event::Key(Key::Escape), 0);
-    assert!(s.sheet.open && s.sheet.sound.is_none());
-    click(&mut s, Hit::Act(Act::EditSound("b1".into())));
-    assert!(next(&mut s).is_some());
-    s.chat_result(0, wave(2.));
+    // The page reads from its title: the symbol is the next stop. The back
+    // button returns to the list, and so does another pane.
+    s.event(Event::Tab { reverse: false }, 0);
+    assert_eq!(s.sheet.focus, Some(Hit::Act(Act::SoundGlyph)));
     click(&mut s, Hit::Back);
     assert!(s.sheet.sound.is_none());
     click(&mut s, Hit::Act(Act::EditSound("b1".into())));
@@ -273,7 +271,7 @@ fn a_late_recording_never_lands_on_another_sound() {
     reread_sounds(&mut s, &["b1", "b2"], true);
     s.sheet_act(Act::EditSound("b1".into()));
     assert!(next(&mut s).is_some());
-    s.event(Event::Key(Key::Escape), 0);
+    s.sheet_act(Act::CloseSound);
     assert!(s.sheet.sound.is_none());
     // The next sound waits for the first read to finish.
     s.sheet_act(Act::EditSound("b2".into()));

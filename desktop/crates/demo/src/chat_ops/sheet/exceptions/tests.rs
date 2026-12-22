@@ -150,3 +150,30 @@ fn exceptions_are_only_read_without_a_say_over_roles() {
     click(&mut s, Hit::Act(Act::Role("r-mod".into())));
     assert!(s.sheet.role.is_none());
 }
+
+#[test]
+fn a_permissions_answers_are_one_stop_and_arrows_give_another() {
+    let mut s = listed(ADMIN);
+    press(&mut s, |a| matches!(a, Act::Role(id) if id == "r-mod"));
+    let given = |s: &ChatScene| match &s.sheet.focus {
+        Some(Hit::Act(Act::Grant(key, n))) => Some((*key, *n)),
+        _ => None,
+    };
+    // Nothing is said of seeing the channel yet.
+    s.sheet.focus = Some(Hit::Act(Act::Grant("viewChannel", 0)));
+    s.event(Event::Tab { reverse: false }, 0);
+    assert!(given(&s).is_some_and(|(key, _)| key != "viewChannel"));
+    s.event(Event::Tab { reverse: true }, 0);
+    assert_eq!(given(&s), Some(("viewChannel", 0)));
+    let holds = |of: &[String]| of.iter().any(|p| p == "viewChannel");
+    s.event(Event::Key(Key::Right), 0);
+    assert_eq!(given(&s), Some(("viewChannel", 1)));
+    assert!(holds(&s.sheet.form.perms));
+    s.event(Event::Key(Key::End), 0);
+    assert_eq!(given(&s), Some(("viewChannel", 2)));
+    assert!(holds(&s.sheet.form.deny) && !holds(&s.sheet.form.perms));
+    // Round the end to the first.
+    s.event(Event::Key(Key::Down), 0);
+    assert_eq!(given(&s), Some(("viewChannel", 0)));
+    assert!(!s.sheet.dirty());
+}

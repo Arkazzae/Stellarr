@@ -208,7 +208,7 @@ impl ChatScene {
     fn dialog_under(&self, card: &Card<Hit>) -> Option<Hit> {
         let (x, y) = self.pointer?;
         if !card.at.contains(x, y) {
-            return Some(Hit::Back);
+            return Some(Hit::Out);
         }
         card.stop(x, y).filter(|t| !t.off).map(|t| t.hit.clone())
     }
@@ -249,7 +249,7 @@ impl ChatScene {
                 let hit = self.dialog_under(&card);
                 if pressed.is_some() && pressed == hit {
                     match hit {
-                        Some(Hit::Back) => self.sheet_close_requested(),
+                        Some(Hit::Out) => self.sheet_close_requested(),
                         Some(hit) => {
                             self.sheet.focus = Some(hit.clone());
                             self.dialog_activate(hit)
@@ -268,7 +268,7 @@ impl ChatScene {
                 }
             }
             Event::Tab { reverse } => {
-                if let Some(stop) = card.next(self.sheet.focus.as_ref(), *reverse) {
+                if let Some(stop) = card.next(self.sheet.keyed_from(), *reverse) {
                     self.dialog_reach(&card, &stop.clone())
                 }
             }

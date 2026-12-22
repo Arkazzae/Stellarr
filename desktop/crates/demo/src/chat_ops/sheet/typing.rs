@@ -204,7 +204,7 @@ impl ChatScene {
     pub(super) fn point_in_sheet(&mut self, hit: Option<&Hit>) {
         let field = hit.and_then(|h| self.sheet_entry(h));
         let Some(((r, entry), (x, y))) = field.zip(self.pointer) else {
-            if hit.is_none() {
+            if hit.is_none_or(|h| *h == Hit::Out) {
                 self.sheet.focus = None;
             }
             return;

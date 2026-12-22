@@ -127,8 +127,11 @@ fn bots_install_after_review_and_manage_what_waits() {
     s.chat_result(0, catalogue(true, false));
     assert!(s.sheet.bots.open.is_none() && shown(&s).contains("odinstalowany"));
 
-    // Escape leaves a bot's view, not the sheet.
+    // Its own button leaves a bot's view, Escape all of the settings.
+    press(&mut s, |a| *a == Act::BotOpen("kostka".into()));
+    press(&mut s, |a| *a == Act::BotBack);
+    assert!(s.sheet.open && s.sheet.bots.open.is_none());
     press(&mut s, |a| *a == Act::BotOpen("kostka".into()));
     s.event(Event::Key(Key::Escape), 0);
-    assert!(s.sheet.open && s.sheet.bots.open.is_none());
+    assert!(!s.sheet.open);
 }

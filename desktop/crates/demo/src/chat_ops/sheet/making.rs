@@ -87,6 +87,8 @@ impl ChatScene {
     pub fn open_created_server(&mut self, name: String, description: String) {
         if self.open_dialog(Scope::NewServer) {
             self.sheet.making.made = Some((name, description));
+            // The button that led here is gone, and the focus with it.
+            self.sheet.focus = None;
             self.sheet_send(Wait::Mint, Op::Moderate(Task::CreateInvite));
             self.flush_sheet();
         }
