@@ -2088,6 +2088,20 @@ fn screen_readers_read_the_picker_and_the_swap_question() {
     let tree = read(&c);
     assert_eq!(tree.items[0].node.role(), Role::Dialog);
     assert_eq!(tree.around(), Some("Aktywności"));
+    // The search and the kinds beside it, then the open kind's own part.
+    let part = |role: Role, name: &str| {
+        let own =
+            |i: &crate::accessibility::Item| i.node.role() == role && i.node.label() == Some(name);
+        let at = tree.items.iter().position(own).expect(name);
+        let held = tree.items.iter().filter(|i| i.inside == Some(at));
+        (at, held.map(|i| i.node.role()).collect::<Vec<_>>())
+    };
+    let (beside, column) = part(Role::Navigation, web!("activities.title"));
+    assert_eq!(column[1..], [Role::Group]);
+    let (kinds, _) = part(Role::Group, web!("activities.categories"));
+    let (open, body) = part(Role::Region, web!("activities.category.all"));
+    assert!(beside < kinds && kinds < open);
+    assert_eq!(body[0], Role::Heading);
     assert!(
         tree.items
             .iter()
@@ -2269,6 +2283,10 @@ fn screen_readers_read_a_window_the_rail_row_and_full_screen() {
             .iter()
             .all(|i| i.node.role() != Role::MultilineTextInput)
     );
+    let label = Some("Wyjdź z pełnego ekranu (Esc)");
+    let leave = tree.items.iter().find(|i| i.node.label() == label);
+    let dock = &tree.items[leave.unwrap().inside.unwrap()].node;
+    assert_eq!(dock.label(), Some(web!("activities.dock")));
     press(&mut c, "Wyjdź z pełnego ekranu (Esc)");
     assert_eq!(c.activity_mode(), Some(Mode::Window));
     press(&mut c, "Zamknij Orbita");

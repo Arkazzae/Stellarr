@@ -4,9 +4,10 @@
 use super::super::access::{At, Lines, holder, status, stop};
 use super::layout::{Pill, full_face};
 use super::*;
-use crate::accessibility::Snapshot;
+use crate::accessibility::groups::Groups;
 use crate::accessibility::typed::Wrap;
-use accesskit::{Live, Role, Toggled};
+use crate::accessibility::{Snapshot, Target as Access};
+use accesskit::{Live, Node, Role, Toggled};
 
 impl ChatScene {
     pub(in crate::chat_ops::activities) fn accessible_picker(&self, tree: &mut Snapshot) {
@@ -31,12 +32,42 @@ impl ChatScene {
         sheet.set_modal();
         tree.enter();
         let targets = l.targets();
-        // The column of categories first, then the body, as the web reads it.
-        let head = |t: &Target| matches!(t, Target::Search | Target::Group(_) | Target::Close);
-        for (t, r) in targets.iter().filter(|(t, _)| head(t)) {
+        // The column with the search and the categories first, then what the
+        // open one has, as the web reads it.
+        let column = |t: &Target| matches!(t, Target::Search | Target::Group(_));
+        let (mut beside, mut kinds) = (Groups::default(), Groups::default());
+        for (t, r) in targets.iter().filter(|(t, _)| column(t)) {
+            let kind = matches!(t, Target::Group(_));
+            let kind = kind.then(|| (Role::Group, web!("activities.categories")));
+            beside.turn(tree, Some((Role::Navigation, web!("activities.title"))));
+            beside.hold(tree, *r);
+            kinds.turn(tree, kind);
+            kinds.hold(tree, *r);
             self.picker_stop(tree, p, &l, *t, *r);
         }
+        kinds.turn(tree, None);
+        beside.turn(tree, None);
+        let tabs = p.tabs();
+        let open = tabs.get(p.group).map_or("all", |key| *key);
+        let name = if tabs.is_empty() {
+            web!("activities.title")
+        } else {
+            group_name(open)
+        };
+        let mut main = Node::new(Role::Region);
+        main.set_label(name);
+        tree.plain(Access::Read, l.body, main);
+        tree.enter();
+        let (x, y) = l.heading;
+        let mut heading = Node::new(Role::Heading);
+        heading.set_level(3);
+        heading.set_label(group_name(open));
+        tree.plain(Access::Read, Rect::new(x, y, l.body.width, 25), heading);
         let mut lines = Lines::default();
+        let (y, hint) = &l.hint;
+        let tall = 19 * hint.len() as u32;
+        lines.say(tree, Rect::new(x, *y, l.body.width, tall), &hint.join(" "));
+        self.picker_stop(tree, p, &l, Target::Close, l.close);
         if let Some(b) = &l.content.banner {
             // The seconds would be read out one by one.
             let words = match &p.failure {
@@ -78,7 +109,8 @@ impl ChatScene {
             );
             status(tree, At::Notice, m.rect, &words, Live::Polite);
         }
-        for (t, r) in targets.iter().filter(|(t, _)| !head(t)) {
+        let rest = |t: &Target| !column(t) && *t != Target::Close;
+        for (t, r) in targets.iter().filter(|(t, _)| rest(t)) {
             self.picker_stop(tree, p, &l, *t, *r);
         }
         if let (Some((r, _)), Some(library)) = (&l.content.note, &p.library) {

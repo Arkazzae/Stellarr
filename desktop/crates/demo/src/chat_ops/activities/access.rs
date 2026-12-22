@@ -6,6 +6,7 @@
 use super::consent::{device_name, device_stop};
 use super::window::{Parts, Target as Bar};
 use super::*;
+use crate::accessibility::groups::Groups;
 use crate::accessibility::{Snapshot, Target as Access};
 use accesskit::{Action as Press, Live, Node, Role, Toggled};
 use stellarr_client::voice::Controller;
@@ -360,12 +361,16 @@ impl ChatScene {
         let row =
             |t: Bar| matches!(t, Bar::Change | Bar::End) || parts.rows.iter().any(|(k, _)| *k == t);
         let mut card = None;
+        // Full screen has them all on its dock, but the grip that raises it.
+        let mut groups = Groups::default();
         for (t, r) in targets {
             if !row(t)
                 && let Some(frame) = card.take()
             {
                 tree.leave(frame);
             }
+            let docked = mode == Mode::Full && t != Bar::Raise;
+            groups.turn(tree, docked.then(|| (Role::Group, web!("activities.dock"))));
             if t == Bar::Change
                 && let Some(m) = parts.menu
             {
@@ -394,6 +399,9 @@ impl ChatScene {
             let Some((role, label)) = bar_label(s, t, title, self.social.open) else {
                 continue;
             };
+            if card.is_none() {
+                groups.hold(tree, r);
+            }
             let node = stop(tree, (side, At::Bar(t)), r, role, &label, focus == Some(t));
             match t {
                 Bar::More => node.set_expanded(s.menu),
@@ -433,6 +441,7 @@ impl ChatScene {
         if let Some(frame) = card {
             tree.leave(frame);
         }
+        groups.turn(tree, None);
         if mode != Mode::Stage {
             tree.leave(outer);
         }
