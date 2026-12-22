@@ -271,6 +271,7 @@ Known differences:
 - A soft hyphen lets a line end but is not drawn there. The web shows it as a hyphen.
 - A line that is within a few 64ths of a pixel of its room may end a word earlier or later than on the web, as each letter's width is rounded to 1/64 px.
 - At 125 % and above small text in some rows sits 1, seldom 2 to 4, device pixels above or below the web's.
+- On macOS code is drawn in Menlo unless SF Mono is installed as a font.
 
 ## Motion
 
