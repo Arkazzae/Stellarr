@@ -310,7 +310,9 @@ fn an_encrypted_conversation_asks_nobody_for_what_it_holds() {
     for now in [16, 32, 48] {
         scene.tick(now);
     }
-    assert!(wants.list().is_empty() && !scene.gifs.asking());
+    // The one picture is asked for by what opens it here, and no address.
+    assert_eq!(wants.list(), ["sealed:photo"]);
+    assert!(!scene.gifs.asking());
     assert!(scene.take_action().is_none());
     let front = scene.private_front().unwrap();
     for row in front.messages {
@@ -326,6 +328,74 @@ fn an_encrypted_conversation_asks_nobody_for_what_it_holds() {
         row(&scene, "4").stands(&row(&scene, "4").files()[0]),
         crate::chat_ops::parts::Stands::Card
     );
+}
+
+#[test]
+fn an_encrypted_picture_shows_once_it_is_opened_here_and_goes_with_the_keys() {
+    use crate::chat_ops::parts::Stands;
+    let picture = || {
+        let frame = stellarr_client::images::Frame {
+            width: 160,
+            height: 100,
+            rgba: vec![200; 160 * 100 * 4],
+            delay_ms: 0,
+        };
+        let frames = vec![frame];
+        stellarr_client::images::Picture {
+            frames,
+            ..Default::default()
+        }
+    };
+    let sealed = "sealed:photo".to_owned();
+    let mut scene = chat();
+    let (wants, _kept) = Wants::new();
+    scene.picture_wants(wants.clone());
+    scene.open_social();
+    let opened = || {
+        let mut opened = page(true);
+        opened.messages[5].attachments = vec![file("photo", "image/png")];
+        View::Unlocked("dm".into(), opened)
+    };
+    let stands = |scene: &ChatScene| {
+        let row = row(scene, "5");
+        row.stands(&row.files()[0])
+    };
+    scene.social_result(View::Conversation(state(), "dm".into(), page(false)));
+    scene.social_result(opened());
+    while scene.take_action().is_some() {}
+    scene.tick(16);
+    assert_eq!(stands(&scene), Stands::Card);
+    let end = |scene: &ChatScene| {
+        let front = scene.private_front().unwrap();
+        front.row_end(front.messages.len() - 1)
+    };
+    let stood = end(&scene);
+    scene.still(sealed.clone(), Some(picture()));
+    scene.tick(32);
+    assert!(wants.list().is_empty() && stands(&scene) == Stands::Picture);
+    // As large as its sender measured it, and the end stays on screen.
+    let (_, place) = scene.placed_files(row_of(&scene, "5")).next().unwrap();
+    assert_eq!((place.width, place.height), (322, 202));
+    assert_eq!(end(&scene), stood);
+    // A press opens the file itself, which this device fetches and decrypts.
+    press_at(&mut scene, (place.x + 20, place.y + 20));
+    let Some(Action::Social(Op::Preview(.., id))) = scene.take_action() else {
+        panic!("no picture asked for")
+    };
+    assert_eq!(id, "photo");
+    // Without the keys it is gone, and one still on its way stays away.
+    scene.social_result(View::AccountChanged);
+    scene.tick(48);
+    scene.still(sealed.clone(), Some(picture()));
+    assert!(!scene.images.stills.keeps(&sealed));
+    while scene.take_action().is_some() {}
+    scene.social_result(opened());
+    scene.tick(64);
+    assert_eq!(wants.list(), [sealed.as_str()]);
+    // One that does not open stays the card that saves it.
+    scene.still(sealed.clone(), None);
+    scene.tick(80);
+    assert!(wants.list().is_empty() && stands(&scene) == Stands::Card);
 }
 
 #[test]

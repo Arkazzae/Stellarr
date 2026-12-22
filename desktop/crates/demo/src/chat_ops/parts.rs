@@ -121,16 +121,10 @@ fn card(column: u32, style: Type) -> (u32, u32) {
 }
 
 impl Row {
-    /// What a picture turned out to be, by its file or a card's address.
-    pub(crate) fn found(&self, id: &str) -> Option<Shape> {
-        let (_, shape) = self.measured.iter().find(|(had, _)| had == id)?;
-        Some(*shape)
-    }
-    /// How a file under this message stands there.
     pub(crate) fn stands(&self, f: &Attachment) -> Stands {
         // An encrypted picture is a card until it is opened here, and stays
         // one when it cannot be.
-        let shut = sealed(f) && !matches!(self.found(&f.id), Some(Shape::Known(..)));
+        let shut = sealed(f) && !matches!(self.known(f), Shape::Known(..));
         if is_picture(f) && !shut {
             Stands::Picture
         } else if self.private().is_none() && clips::plays(f).is_some() {
@@ -138,6 +132,19 @@ impl Row {
         } else {
             Stands::Card
         }
+    }
+    /// The shape a picture is drawn in now. One of an encrypted message has
+    /// none before it was opened here, whatever its sender measured.
+    pub(crate) fn known(&self, f: &Attachment) -> Shape {
+        if sealed(f) && !self.measured.iter().any(|(id, _)| *id == f.id) {
+            return Shape::Unknown;
+        }
+        self.shape(f)
+    }
+    /// What a picture turned out to be, by its file or a card's address.
+    pub(crate) fn found(&self, id: &str) -> Option<Shape> {
+        let (_, shape) = self.measured.iter().find(|(had, _)| had == id)?;
+        Some(*shape)
     }
     pub(crate) fn shape(&self, f: &Attachment) -> Shape {
         if let Some(shape) = self.found(&f.id) {
@@ -181,8 +188,8 @@ impl Row {
                 }
             } else {
                 let player = self.stands(f) == Stands::Player;
-                let player = player.then(|| clips::card_size(f, column, style)).flatten();
-                player.unwrap_or_else(|| card(column, style))
+                let player = player.then(|| clips::card_size(f, column, style));
+                player.flatten().unwrap_or_else(|| card(column, style))
             };
             let part = Part {
                 first,

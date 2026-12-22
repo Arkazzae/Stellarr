@@ -8,6 +8,7 @@ use std::borrow::Cow;
 use stellarr_client::{
     chat_ops::Attachment,
     images::{Wants, placeholder},
+    social::SEALED,
 };
 use stellarr_ui::motion::FAST;
 
@@ -49,22 +50,23 @@ fn path(f: &Attachment) -> Cow<'_, str> {
         .as_deref()
         .map_or_else(|| format!("/assets/{}", f.id).into(), Cow::from)
 }
-/// A picture of a message that the server has to be asked for: a file, or
-/// what a card of its links shows.
+/// A picture of a message: a file, or what a card of its links shows.
 struct Shown<'a> {
     path: Cow<'a, str>,
     /// What its shape is kept by.
     id: &'a str,
     known: parts::Shape,
+    /// The shape its sender measured, of a file out of an encrypted message.
+    sent: Option<parts::Shape>,
     blur: Option<&'a str>,
 }
 fn pictures(row: &Row) -> impl Iterator<Item = Shown<'_>> {
-    let files = row.files().iter();
-    let files = files.filter(|f| parts::is_picture(f) && !parts::sealed(f));
+    let files = row.files().iter().filter(|f| parts::is_picture(f));
     let files = files.map(move |f| Shown {
         path: path(f),
         id: &f.id,
-        known: row.shape(f),
+        known: row.known(f),
+        sent: parts::sealed(f).then(|| row.shape(f)),
         blur: f.placeholder.as_deref(),
     });
     files.chain(row.cards().iter().filter_map(move |card| {
@@ -73,12 +75,17 @@ fn pictures(row: &Row) -> impl Iterator<Item = Shown<'_>> {
             path: path.into(),
             id: path,
             known: row.found(path).unwrap_or(parts::Shape::Unknown),
+            sent: None,
             blur: None,
         })
     }))
 }
 
 impl Stills {
+    #[cfg(test)]
+    pub(crate) fn keeps(&self, path: &str) -> bool {
+        self.kept.contains_key(path)
+    }
     pub(super) fn deadline(&self) -> Option<u64> {
         self.next
     }
@@ -167,6 +174,10 @@ impl ChatScene {
         let still = self.images.still();
         let picture = picture.filter(|p| !p.frames.is_empty());
         let stills = &mut self.images.stills;
+        // It was on its way when its conversation closed.
+        if path.starts_with(SEALED) && !stills.asked.contains(&path) {
+            return;
+        }
         stills.blurs.remove(&path);
         let clip = picture.map(|p| {
             let mut clip = Clip::new(Some(p));
@@ -178,6 +189,20 @@ impl ChatScene {
         let seen = stills.turn;
         stills.kept.insert(path, Kept { clip, seen, ran: 0 });
         stills.trim();
+    }
+    /// Lets go of every picture out of an encrypted message.
+    pub(crate) fn forget_sealed(&mut self) {
+        let stills = &mut self.images.stills;
+        let stays = |path: &String| !path.starts_with(SEALED);
+        stills.kept.retain(|path, _| stays(path));
+        stills.blurs.retain(|path, _| stays(path));
+        let asked = stills.asked.len();
+        stills.asked.retain(stays);
+        if stills.asked.len() < asked
+            && let Some(wants) = &stills.wants
+        {
+            wants.set(stills.asked.clone());
+        }
     }
     /// Asks for the pictures near the view, runs the animated ones on it
     /// and gives a picture nobody measured its room.
@@ -228,6 +253,7 @@ impl ChatScene {
                     path,
                     id,
                     known,
+                    sent,
                     blur,
                 } in pictures(row)
                 {
@@ -248,6 +274,12 @@ impl ChatScene {
                         || known == parts::Shape::Unknown
                     {
                         let shape = stills.shape(&path).unwrap_or(parts::Shape::Broken);
+                        // An opened one takes the room its sender measured.
+                        let sent = sent.filter(|s| matches!(s, parts::Shape::Known(..)));
+                        let shape = match shape {
+                            parts::Shape::Known(..) => sent.unwrap_or(shape),
+                            other => other,
+                        };
                         match i {
                             Some(i) => found.push((i, id.to_owned(), shape)),
                             None => thread.push((id.to_owned(), shape)),

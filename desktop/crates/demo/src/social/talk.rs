@@ -115,6 +115,13 @@ struct Facts {
     locale: language::Locale,
 }
 
+impl Facts {
+    /// Encrypted messages are open here.
+    fn readable(&self) -> bool {
+        self.state[0] || self.state[1]
+    }
+}
+
 /// The page before the oldest message, as `useOlderHistory` asks for it.
 #[derive(Default)]
 struct Older {
@@ -417,6 +424,7 @@ impl ChatScene {
             // again at the end.
             if self.social.talk.laid.is_some() {
                 self.social.talk = Talk::default();
+                self.forget_sealed();
             }
             return;
         };
@@ -446,6 +454,10 @@ impl ChatScene {
         if !same {
             talk.older = Older::default();
             talk.left_at = None;
+        }
+        // What was opened goes with the conversation and with its keys.
+        if !same || !facts.readable() {
+            self.forget_sealed();
         }
         let follows = !same || talk.at_end();
         let (marks, below) = (talk.marks(), talk.below());
@@ -835,6 +847,11 @@ impl ChatScene {
             RowPart::Fetch(n) => return self.social.file_op(id, n, false),
             RowPart::Open(n) => return self.social.file_op(id, n, true),
             RowPart::Picture(n) => {
+                // The row has a smaller copy, and the file itself is opened
+                // only now, as on the web.
+                if self.social.private_message(id)?.encrypted.is_some() {
+                    return self.social.file_op(id, n, true);
+                }
                 let source = |f: &Attachment| format!("/assets/{}", f.id);
                 let pressed = self.social.private_message(id)?.plain_files().nth(n)?;
                 let (_, page) = self.social.conversation.as_ref()?;
