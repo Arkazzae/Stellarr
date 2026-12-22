@@ -170,7 +170,12 @@ Known differences:
 - The web's sentence for a connection to the media server that carries no sound at all is not shown.
 - While the microphone is open and quiet, the app sends a frame of silence every 400 ms, as the web does not tell a quiet seat from one whose sound is lost.
 - Nothing is sent to a private call without the other person in it, where the web sends to a media server that passes it to nobody.
-- **Połącz ponownie** on a plain private call that still has its seat calls again under the protection its conversation has by then. The web repairs such a call as it is.
+- Muting closes the microphone, where the web keeps it open and silent. A call muted while it connects does not open it.
+- When the call moves to the system's microphone, its notice says so. A microphone the system refuses during a call is tried again.
+- Changing the camera closes the old one before the new one opens, so the picture stops for a moment, and a new one that fails turns the camera off.
+- A moderator's move ends the call with a notice, where the web follows it into the other channel.
+- The talk key does nothing while a card, the search or a private field is open.
+- The share of a screen starts from a question with the source and the sound, where the browser shows its own.
 - A call does not appear in the system's media controls.
 - **Obraz w obrazie** is a window of the app's own, without playback controls. On Wayland it neither stays on top nor opens in the corner, and on macOS its edges do not resize it. Only on Windows does it open without taking the focus.
 - **Otwórz w osobnym oknie** moves the stage into a second window of the same app, where the web opens a second client that takes the call over. The button hides while you are in an activity of the call. On Wayland the app cannot bring that window to the front, only ask for attention.
