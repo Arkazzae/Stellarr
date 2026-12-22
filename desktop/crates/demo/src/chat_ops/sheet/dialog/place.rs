@@ -2,7 +2,7 @@
 //! with the new row or caption among the ones already there. After the web's
 //! `ChannelCreate` and `SectionCreate` on `CreateDialog`.
 use super::*;
-use crate::chat_ops::card::{Deed, Entry, Mark, Stir, end};
+use crate::chat_ops::card::{Deed, Entry, Mark, Stir, end, shares};
 use crate::settings_frame::Scroller;
 use crate::shell::ellipsize_face;
 use stellarr_client::chat_ops::admin::{Room as Channel, access::Section};
@@ -229,20 +229,20 @@ impl ChatScene {
         let mut under = notes(start - start.round());
         under.shift(start.round() as i32);
         p.pieces.append(&mut under.pieces);
-        let half = (w - 10) / 2;
         let y = (start + foot_at).round() as i32;
         let buttons = [
-            (x, half, Hit::Reset, Look::Plain, web!("common.cancel")),
-            (x + (w - half) as i32, half, Hit::Save, Look::Primary, deed),
+            (Hit::Reset, Look::Plain, web!("common.cancel")),
+            (Hit::Save, Look::Primary, deed),
         ];
-        for (x, w, hit, look, label) in buttons {
+        let halves = shares(w, 10, &buttons.each_ref().map(|b| b.1));
+        for ((hit, look, label), (from, w)) in buttons.into_iter().zip(halves) {
             let deeds = hit == Hit::Save;
             let label = if deeds && locked { busy } else { label };
             let off = if deeds { !self.can_place() } else { locked };
             let deed = Deed::new(Place::Dialog, look, label)
                 .busy(deeds && locked)
                 .off(off);
-            p.button(Rect::new(x, y, w, high), hit, deed);
+            p.button(Rect::new(x + from, y, w, high), hit, deed);
         }
         let mut card = fit.finish(at, p, title, detail);
         (card.view, card.wheel, card.max) = (under_name, view, max);

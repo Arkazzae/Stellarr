@@ -346,7 +346,10 @@ fn create_dialogs_are_a_card_or_the_whole_phone() {
             s.chat_result(0, ResultView::Admin(Panel::Sheet(full(ADMIN))));
             let c = card(&s);
             let (cancel, make) = (c.find(&Hit::Reset).unwrap(), c.find(&Hit::Save).unwrap());
-            assert_eq!(cancel.at.width, make.at.width, "{w}");
+            // The border of the plain one makes it wider, and the pixel an odd
+            // room has over is its own.
+            let odd = c.at.width % 2;
+            assert_eq!(cancel.at.width, make.at.width + 2 + odd, "{w}");
             assert_eq!(cancel.at.y, make.at.y);
             let phone = w < 768;
             assert_eq!(c.full, phone);

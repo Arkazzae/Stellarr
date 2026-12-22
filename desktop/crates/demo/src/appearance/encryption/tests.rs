@@ -692,7 +692,9 @@ fn the_dialogs_have_the_webs_measures() {
     // link of 20.8 and the answers' 90.
     assert_eq!((shown.at.width, shown.at.height), (448, 317));
     assert_eq!(shown.find(&Hit::Input).unwrap().at.width, 398);
-    assert_eq!(shown.find(&Hit::Submit).unwrap().at.width, 193);
+    // The answers are alike but for the border "Anuluj" has.
+    let wide = |hit| shown.find(&hit).unwrap().at.width;
+    assert_eq!((wide(Hit::Cancel), wide(Hit::Submit)), (194, 192));
     // For a finger its letters are 16 px, which is 3.2 px more.
     let high = shown.find(&Hit::Input).unwrap().at.height;
     c.pointer_coarse(true);

@@ -97,6 +97,13 @@ pub(crate) enum Look {
     /// The main button for a moment after its deed, such as "Copied".
     Done,
 }
+impl Look {
+    /// How wide its borders are, both sides together. Every variant but the
+    /// main and the quiet one has them, drawn or not, and they take up room.
+    pub fn border(self) -> u32 {
+        2 * u32::from(!matches!(self, Look::Primary | Look::Quiet | Look::Done))
+    }
+}
 
 #[derive(Clone, Copy)]
 pub(crate) struct Button<'a> {
@@ -222,11 +229,10 @@ impl Place {
             (_, true) => 14,
             (_, false) => 16,
         };
-        // Every variant but the main and the quiet one has a border, drawn
-        // or not, that takes up room.
-        let bare =
-            self == Place::Auth || matches!(b.look, Look::Primary | Look::Quiet | Look::Done);
-        let line = 2 * u32::from(!bare);
+        let line = match self {
+            Place::Auth => 0,
+            _ => b.look.border(),
+        };
         self.content(b) + 2 * pad + line
     }
     fn content(self, b: &Button) -> u32 {

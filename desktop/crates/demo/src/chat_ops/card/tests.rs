@@ -254,6 +254,18 @@ fn a_short_dialog_is_as_tall_as_what_it_holds_and_scrolls_in_a_short_window() {
     assert_eq!(foot(at(&card, 3)) + 8, foot(card.view));
     assert!(foot(card.view) < at(&card, 1).y);
 }
+/// As Chrome shares 430 and 388 px between "Anuluj" and "Utwórz".
+#[test]
+fn the_buttons_of_a_foot_share_what_their_borders_leave() {
+    let two = [Look::Plain, Look::Primary];
+    assert_eq!(shares(430, 10, &two), [(0, 211), (221, 209)]);
+    assert_eq!(shares(388, 12, &two), [(0, 189), (201, 187)]);
+    // Parts of a pixel go where the edges between them round to.
+    let three = [Look::Plain; 3];
+    assert_eq!(shares(100, 0, &three), [(0, 33), (33, 34), (67, 33)]);
+    assert_eq!(shares(300, 12, &[Look::Destroy]), [(0, 300)]);
+}
+
 #[test]
 fn what_is_composed_stands_at_the_caret_until_it_is_typed() {
     let r = Rect::new(100, 20, 300, 40);

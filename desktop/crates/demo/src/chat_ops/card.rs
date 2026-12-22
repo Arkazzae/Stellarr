@@ -5,6 +5,7 @@
 use super::*;
 use crate::accessibility::{Snapshot, Target};
 use crate::accessibility::{groups::Groups, states::refuse, typed::Wrap, words::Word};
+use crate::appearance::rows::{px, snap};
 use crate::controls::{Button, Look, Place, Screen, State, Well};
 use crate::editor::Under;
 use crate::settings_frame::{Dragged, Scroller};
@@ -55,6 +56,24 @@ pub(crate) fn turned(at: usize, n: usize, key: Key) -> Option<usize> {
 /// 64ths of a pixel, which the lines under it add up.
 pub(crate) fn laid(line: u32) -> f32 {
     (line * 64 / 100) as f32 / 64.
+}
+/// Where each button of a `.dlg-foot` begins in its `room`, and how wide it
+/// is. They share what is left beside their borders, so one with a border is
+/// wider by it than one without.
+pub(crate) fn shares(room: u32, gap: u32, looks: &[Look]) -> Vec<(i32, u32)> {
+    let count = looks.len() as u32;
+    let borders: u32 = looks.iter().map(|l| l.border()).sum();
+    let taken = gap * count.saturating_sub(1) + borders;
+    let each = px(room.saturating_sub(taken) as i32) / count.max(1) as i32;
+    let mut at = 0;
+    let place = |look: &Look| {
+        let from = snap(at);
+        at += each + px(look.border() as i32);
+        let wide = snap(at) - from;
+        at += px(gap as i32);
+        (from, wide as u32)
+    };
+    looks.iter().map(place).collect()
 }
 /// How far under the whole pixel nearest to it a place is, in 64ths.
 fn under(y: f32) -> i32 {
@@ -1322,18 +1341,10 @@ impl Fit {
         for stop in &mut p.stops[first..] {
             stop.scrolls = true;
         }
-        let count = d.foot.len() as u32;
-        let each = (room + 12) / count.max(1);
-        for (i, (hit, deed)) in d.foot.into_iter().enumerate() {
-            let i = i as u32;
-            // The last one takes what the division left.
-            let wide = if i + 1 == count {
-                room - i * each
-            } else {
-                each - 12
-            };
-            let x = p.x + (i * each) as i32;
-            let r = Rect::new(x, foot(at) - edge - side - tall, wide, tall as u32);
+        let looks: Vec<_> = d.foot.iter().map(|(_, deed)| deed.look).collect();
+        for ((hit, deed), (x, wide)) in d.foot.into_iter().zip(shares(room, 12, &looks)) {
+            let y = foot(at) - edge - side - tall;
+            let r = Rect::new(p.x + x, y, wide, tall as u32);
             p.button(r, hit, deed);
         }
         let mut card = self.finish(at, p, d.title, d.detail);
