@@ -531,11 +531,11 @@ impl<'a> Kit<'a> {
         }
     }
     /// `.sv-save`: the bar that floats at a sheet's foot while something in
-    /// it is unsaved, its line red once it holds the sheet open.
+    /// it is unsaved, its line warning once it holds the sheet open.
     pub fn bar(&self, s: &mut Surface, r: Rect, blocked: bool) {
         s.shadow(r, 14, 4, 14, self.tones.elev_pop);
         s.rounded(r, 14, self.tones.surface_pop);
-        s.border(r, 14, 1, if blocked { RED } else { LINE });
+        s.border(r, 14, 1, if blocked { self.tones.warn_line } else { LINE });
     }
     /// The track of a joined pill, `variant="pill"`; its cells come from
     /// [`cells`].

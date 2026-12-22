@@ -16,6 +16,9 @@ use stellarr_ui::icons::draw as icon;
 use stellarr_ui::motion::{FAST, Pose};
 use stellarr_ui::text::{Face, centred};
 
+mod save_bar;
+pub(crate) use save_bar::{SaveBar, SavePlace, flashed};
+
 /// The web's three layouts. A window's width alone chooses between them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Size {
@@ -238,17 +241,6 @@ impl SettingsShell {
             (true, _) => 104,
         };
         (snap(end + px(tail)) - self.view.y - self.view.height as i32).max(0)
-    }
-    /// Where a save bar `tall` high floats.
-    pub fn save_bar(&self, tall: u32) -> Rect {
-        let v = self.view;
-        let (aside, under) = if self.phone() { (12, 12) } else { (40, 16) };
-        Rect::new(
-            v.x + aside,
-            v.y + v.height as i32 - under - tall as i32,
-            v.width.saturating_sub(2 * aside as u32),
-            tall,
-        )
     }
     /// The face or the mark of whose settings these are.
     pub fn owner(&self) -> Option<Rect> {

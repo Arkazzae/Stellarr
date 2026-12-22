@@ -358,7 +358,8 @@ impl ChatScene {
             items.push(still(foot, Logout, label, "signout"));
         }
         let view = shell.view;
-        let bar = self.save_bar(&shell);
+        let saving = self.save_place(&shell);
+        let bar = saving.map(|at| at.bar);
         let free = bar.map_or(view.height, |b| (b.y - 8 - view.y).max(0) as u32);
         let (x, content) = (shell.x, shell.width);
         let mut layout = Layout {
@@ -413,8 +414,8 @@ impl ChatScene {
         }
         layout.items.append(&mut pane.items);
         layout.decor = pane.decor;
-        if let Some(bar) = bar {
-            layout.items.extend(self.bar_items(bar, narrow));
+        if let Some(at) = &saving {
+            layout.items.extend(self.bar_items(at));
         }
         layout
     }
@@ -717,15 +718,7 @@ impl ChatScene {
         for what in [Scroller::List, Scroller::Pane] {
             self.paint_settings_bar(s, l.scroll_bar(what), what, &a.grip);
         }
-        if let Some(bar) = l.bar {
-            let pose = crate::dialog::save_bar(s, "account", a.profile.nudges);
-            s.group(pose, bar, |s| {
-                self.paint_save_bar(s, &l);
-                for item in l.items.iter().filter(saves) {
-                    s.with_clip(l.clip(item), |s| self.paint_item(s, &l, item));
-                }
-            });
-        }
+        self.paint_unsaved(s, &l);
         if let Some(error) = if a.board.loading() {
             Some(tr!("Plik…", "File…", "Datei…"))
         } else if self.wallpaper_busy() {
@@ -856,18 +849,8 @@ impl ChatScene {
     fn setting_button(&self, item: &Item) -> Option<(Button<'static>, bool)> {
         use Target::*;
         use stellarr_client::chat_ops::admin::assets::Picture as Kind;
-        let p = &self.appearance.profile;
         let button = |look| Button::new(look, item.label);
         let sheet = match item.target {
-            Commit => {
-                let label = if p.saving {
-                    web!("common.saving")
-                } else {
-                    item.label
-                };
-                return Some((Button::new(Look::Primary, label), p.saving));
-            }
-            Revert => return Some((button(Look::Quiet), p.saving)),
             Slot(Page::Encryption, id) => return self.encryption_button(id, item.label),
             Slot(Page::Notifications, _) => button(Look::Plain),
             TestPopup => return Some((self.popup_button(item.label), false)),
@@ -908,6 +891,16 @@ impl ChatScene {
             _ => false,
         }
     }
+    pub(super) fn item_state(&self, l: &Layout, item: &Item) -> State {
+        let a = &self.appearance;
+        let hot = self.pointer.is_some_and(|(x, y)| l.hits(item, x, y));
+        State {
+            hot,
+            down: hot && a.pressed == Some(item.target),
+            focus: self.keyed(a.focus == Some(item.target)),
+            off: false,
+        }
+    }
     fn paint_item(&self, s: &mut Surface, l: &Layout, item: &Item) {
         use Target::*;
         let a = &self.appearance;
@@ -915,7 +908,8 @@ impl ChatScene {
         let rect = item.rect;
         let (x, y) = (rect.x, rect.y);
         let focus = a.focus == Some(item.target);
-        let hot = self.pointer.is_some_and(|(x, y)| l.hits(item, x, y));
+        let state = self.item_state(l, item);
+        let hot = state.hot;
         let active = self.setting_active(item.target);
         let fill = if active {
             SOFT
@@ -924,18 +918,8 @@ impl ChatScene {
         } else {
             FIELD
         };
-        let state = State {
-            hot,
-            down: hot && a.pressed == Some(item.target),
-            focus: self.keyed(focus),
-            off: false,
-        };
         if let Some((button, off)) = self.setting_button(item) {
-            let ground = match item.target {
-                Commit | Revert => a.tones.surface_pop,
-                _ => ROOM,
-            };
-            let kit = self.kit(Place::Sheet, ground);
+            let kit = self.kit(Place::Sheet, ROOM);
             kit.button(s, rect, &button, State { off, ..state });
             return;
         }

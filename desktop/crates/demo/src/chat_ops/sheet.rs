@@ -31,7 +31,7 @@ mod sounds;
 #[cfg(test)]
 mod tests;
 mod unread;
-use crate::settings_frame::Grip;
+use crate::settings_frame::{Grip, flashed};
 use frame::Hit;
 use panes::Act;
 use stellarr_client::chat_ops::admin::{
@@ -378,6 +378,8 @@ pub(crate) struct Sheet {
     blocked: bool,
     nudges: u32,
     saved: bool,
+    /// When it stops saying so.
+    saved_until: Option<u64>,
     error: String,
     /// What the pane says when the write on its way is refused, where the
     /// web has words for it.
@@ -432,6 +434,13 @@ pub(crate) struct Sheet {
     created: Option<(usize, String, String)>,
 }
 impl Sheet {
+    /// Lets the save bar's "Saved" go in time.
+    pub(crate) fn saved_tick(&mut self, now: u64) -> bool {
+        flashed(&mut self.saved, &mut self.saved_until, now)
+    }
+    pub(crate) fn saved_deadline(&self) -> Option<u64> {
+        self.saved.then(|| self.saved_until.unwrap_or(0))
+    }
     /// The draft behind an input: the pane's own fields from `LOOSE` up,
     /// the form below.
     fn field(&self, i: usize) -> Option<&Draft> {

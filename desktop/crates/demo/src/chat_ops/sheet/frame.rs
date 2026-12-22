@@ -5,7 +5,7 @@ use super::*;
 use crate::appearance::rows::{Words, px, snap};
 use crate::controls::{self, Choice, Look, Place, State, Well, select_height};
 use crate::dialog::VIEW_IN;
-use crate::settings_frame::{Danger, Dragged, PaneList, PaneTab, Scroller, SettingsShell};
+use crate::settings_frame::{Danger, Dragged, PaneList, PaneTab, SaveBar, Scroller, SettingsShell};
 use crate::shell::Bar;
 use panes::{Block, Control, Mark, Tone};
 use sorting::Sort;
@@ -386,7 +386,7 @@ impl ChatScene {
         }
         self.place_body(&mut f);
         if !making {
-            self.place_save_buttons(&mut f);
+            self.place_create_buttons(&mut f);
         }
         self.place_card(&mut f);
         self.place_sheet_menu(&mut f);
@@ -431,7 +431,7 @@ impl ChatScene {
         targets.extend(shell.foot.map(|r| (r, Hit::Delete, false)));
         // Exceptions have their own buttons under them.
         let save = ((s.form.dirty() || s.saved) && s.pane != Pane::Access)
-            .then(|| shell.save_bar(if shell.phone() { 112 } else { 58 }));
+            .then(|| shell.save_bar(self.unsaved_sheet()));
         let sheet = shell.sheet;
         let view = shell.view;
         let mut f = Frame {
@@ -442,7 +442,7 @@ impl ChatScene {
             main: view,
             body: view,
             pad: shell.x - view.x,
-            save,
+            save: save.map(|at| at.bar),
             card: None,
             targets,
             tabs,
@@ -456,17 +456,34 @@ impl ChatScene {
             shell: Some((shell, list)),
         };
         self.place_body(&mut f);
-        self.place_save_buttons(&mut f);
+        if let Some([reset, save]) = save.and_then(|at| at.buttons) {
+            let off = self.unsaved_sheet().off();
+            for (r, hit, off) in [(reset, Hit::Reset, off[0]), (save, Hit::Save, off[1])] {
+                if !off {
+                    f.targets.push((r, hit, false))
+                }
+            }
+        }
         self.place_card(&mut f);
         self.place_sheet_menu(&mut f);
         f
     }
-    /// The two buttons of the save bar, side by side under its words on a
-    /// phone. None once it only says that all is saved.
-    fn place_save_buttons(&self, f: &mut Frame) {
-        let Some(r) = f.save.filter(|_| !self.sheet.saved) else {
-            return;
-        };
+    /// What the save bar says of the open form.
+    fn unsaved_sheet(&self) -> SaveBar {
+        let s = &self.sheet;
+        // A channel's name is what its server makes of it.
+        let named = matches!(s.scope, Scope::Channel(_)) || !s.form.value(0).trim().is_empty();
+        SaveBar {
+            saved: s.saved,
+            blocked: s.blocked,
+            saving: s.waiting(Wait::Save),
+            unready: !named,
+        }
+    }
+    /// The two buttons at a create dialog's foot, side by side under its
+    /// words on a phone.
+    fn place_create_buttons(&self, f: &mut Frame) {
+        let Some(r) = f.save else { return };
         let (reset, save) = if f.full {
             let half = r.width.saturating_sub(32) / 2;
             (
@@ -1547,79 +1564,21 @@ impl ChatScene {
                 kit.button(s, r, &b, State { off, ..bar_at(r) });
             }
         }
-        // The save bar holds the dialog while a typed draft is unsaved.
-        if let Some(r) = f.save
+        if let Some((shell, _)) = &f.shell
+            && f.save.is_some()
+        {
+            let bar = self.unsaved_sheet();
+            let state = |hit: Hit| State {
+                focus: self.keyed(focus == Some(&hit)),
+                ..target(&hit).map_or(State::default(), &bar_at)
+            };
+            let states = [Hit::Reset, Hit::Save].map(state);
+            let tries = sheet.nudges;
+            self.paint_save_bar(s, ("sheet", tries), &shell.save_bar(bar), bar, states);
+        } else if let Some(r) = f.save
             && sheet.scope != Scope::NewServer
         {
-            // Making something, it is the sheet's foot and comes with it.
-            let pose = if sheet.scope.creates() {
-                Pose::REST
-            } else {
-                crate::dialog::save_bar(s, "sheet", sheet.nudges)
-            };
-            s.group(pose, r, |s| {
-                let kit = self.kit(self.bar_place(), self.appearance.tones.surface_pop);
-                kit.bar(s, r, sheet.blocked);
-                let hint = sheet.scope.creates().then(|| self.create_footer().0);
-                let (title, detail, color) = if let Some(hint) = &hint {
-                    (hint.as_str(), "", BODY)
-                } else if sheet.saved {
-                    (web!("common.saved"), "", MINT)
-                } else if sheet.blocked {
-                    (
-                        web!("settings.unsaved.blocked"),
-                        web!("settings.unsaved.blockedDetail"),
-                        RED,
-                    )
-                } else {
-                    (
-                        web!("settings.unsaved.title"),
-                        web!("settings.unsaved.detail"),
-                        INK,
-                    )
-                };
-                let text_w = if f.full {
-                    r.width - 24
-                } else {
-                    r.width.saturating_sub(320)
-                };
-                // `.sv-save-txt b` is 14/600; a create dialog's hint 13/400.
-                let face = if hint.is_some() {
-                    Face::regular(13)
-                } else {
-                    Face::new(14, 600)
-                };
-                s.with_clip(Rect::new(r.x + 18, r.y, text_w, r.height), |s| {
-                    // Centred beside the buttons, or in the band over them.
-                    let band = if f.full { 56 } else { r.height };
-                    let y = if detail.is_empty() {
-                        r.y + centred(face.size(), band)
-                    } else {
-                        r.y + band as i32 / 2 - 21
-                    };
-                    face.draw(s, r.x + 18, y, title, color);
-                    draw(s, r.x + 18, y + 25, detail, 13, DIM);
-                });
-                let saving = sheet.waiting(Wait::Save);
-                let [reset, mut save] = self.bar_buttons();
-                if saving {
-                    save.label = if hint.is_some() {
-                        web!("channel.creating")
-                    } else {
-                        web!("common.saving")
-                    };
-                }
-                // `canSubmit`: what is made has a name.
-                let unnamed = hint.is_some() && sheet.form.value(0).trim().is_empty();
-                for (hit, b, off) in [
-                    (Hit::Reset, reset, saving),
-                    (Hit::Save, save, saving || unnamed),
-                ] {
-                    if let Some(r) = target(&hit) {
-                        kit.button(s, r, &b, State { off, ..bar_at(r) });
-                    }
-                }
-            });
+            self.paint_create_foot(s, r, f.full, |hit| target(hit).map(|r| (r, bar_at(r))));
         }
         if !f.full && f.shell.is_none() {
             s.border(d, radius, 1, LINE);
@@ -1633,6 +1592,7 @@ impl ChatScene {
             && !matches!(h, Hit::Field(_) | Hit::Query | Hit::Typed)
             && !matches!(h, Hit::Yes | Hit::No | Hit::Choice(_) | Hit::Item(_))
             && !matches!(h, Hit::Nav(_) | Hit::Delete | Hit::Close)
+            && !(f.shell.is_some() && matches!(h, Hit::Save | Hit::Reset))
             && self.keyed(true)
             && let Some((r, scrolls)) = f.rect(h)
             && !f
@@ -1654,6 +1614,45 @@ impl ChatScene {
         self.draw_picks(s, &f);
         self.draw_role_colour(s, &f);
         self.draw_sheet_menu(s, &f);
+    }
+    /// The foot of a dialog that makes something: what will come of it, the
+    /// way back and the deed.
+    fn paint_create_foot(
+        &self,
+        s: &mut Surface,
+        r: Rect,
+        full: bool,
+        button: impl Fn(&Hit) -> Option<(Rect, State)>,
+    ) {
+        let sheet = &self.sheet;
+        let kit = self.kit(self.bar_place(), self.appearance.tones.surface_pop);
+        kit.bar(s, r, false);
+        let (hint, _) = self.create_footer();
+        let text_w = if full {
+            r.width - 24
+        } else {
+            r.width.saturating_sub(320)
+        };
+        // Centred beside the buttons, or in the band over them.
+        let band = if full { 56 } else { r.height };
+        s.with_clip(Rect::new(r.x + 18, r.y, text_w, r.height), |s| {
+            draw(s, r.x + 18, r.y + centred(13, band), &hint, 13, BODY)
+        });
+        let saving = sheet.waiting(Wait::Save);
+        let [reset, mut save] = self.bar_buttons();
+        if saving {
+            save.label = web!("channel.creating")
+        }
+        // `canSubmit`: what is made has a name.
+        let unnamed = sheet.form.value(0).trim().is_empty();
+        for (hit, b, off) in [
+            (Hit::Reset, reset, saving),
+            (Hit::Save, save, saving || unnamed),
+        ] {
+            if let Some((r, at)) = button(&hit) {
+                kit.button(s, r, &b, State { off, ..at });
+            }
+        }
     }
     /// The head of a dialog: its title and sentence, or the step the
     /// create-server dialog is at.

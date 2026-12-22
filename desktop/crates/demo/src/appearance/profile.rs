@@ -2,6 +2,7 @@
 //! and bio, which save together from a bar at the foot of the pane.
 use super::pane::{Decor, Item, Layout, Pane, Target};
 use super::*;
+use crate::settings_frame::{SaveBar, SavePlace, flashed};
 use std::path::PathBuf;
 use stellarr_client::chat_ops::admin::{
     Account, Panel, Request,
@@ -17,8 +18,6 @@ const LIMITS: [usize; 3] = [64, 32, 2000];
 const TOOLS: u32 = 40;
 const AREA: u32 = 150;
 const FOOT: u32 = 26;
-/// How long the bar keeps saying "Saved", as on the web.
-const FLASH_MS: u64 = 1500;
 
 #[derive(Default)]
 pub(super) struct Profile {
@@ -299,25 +298,12 @@ impl ChatScene {
     }
     pub(crate) fn settings_tick(&mut self, now: u64) -> bool {
         let p = &mut self.appearance.profile;
-        if !p.saved {
-            return false;
-        }
-        match p.saved_until {
-            None => {
-                p.saved_until = Some(now + FLASH_MS);
-                false
-            }
-            Some(until) if now >= until => {
-                p.saved = false;
-                p.saved_until = None;
-                true
-            }
-            _ => false,
-        }
+        flashed(&mut p.saved, &mut p.saved_until, now) | self.sheet.saved_tick(now)
     }
     pub(crate) fn settings_deadline(&self) -> Option<u64> {
         let p = &self.appearance.profile;
-        p.saved.then(|| p.saved_until.unwrap_or(0))
+        let own = p.saved.then(|| p.saved_until.unwrap_or(0));
+        own.into_iter().chain(self.sheet.saved_deadline()).min()
     }
     pub(super) fn profile_action(&mut self, target: Target) {
         let p = &mut self.appearance.profile;
@@ -648,54 +634,37 @@ impl ChatScene {
     }
     /// The bar floating over the foot of the pane, while it has something
     /// to say.
-    pub(super) fn save_bar(&self, shell: &SettingsShell) -> Option<Rect> {
+    /// What the save bar says, while there is one.
+    fn unsaved(&self) -> Option<SaveBar> {
         let p = &self.appearance.profile;
-        if self.appearance.page != Page::Account || !(p.saved || p.dirty()) {
-            return None;
-        }
-        let h = if p.saved {
-            48
-        } else if shell.phone() {
-            112
-        } else {
-            60
-        };
-        Some(shell.save_bar(h))
-    }
-    pub(super) fn bar_items(&self, bar: Rect, narrow: bool) -> Vec<Item> {
-        if self.appearance.profile.saved {
-            return vec![];
-        }
-        let save = web!("common.saveChanges");
-        let reset = web!("common.reset");
-        let (revert, commit) = if narrow {
-            let half = bar.width.saturating_sub(32) / 2;
-            (
-                Rect::new(bar.x + 12, bar.y + 60, half, 40),
-                Rect::new(bar.x + 20 + half as i32, bar.y + 60, half, 40),
-            )
-        } else {
-            // As wide as either thing it says, so that it does not move.
-            let width = |look, label| Place::Sheet.width(&Button::new(look, label));
-            let cw = width(Look::Primary, save).max(width(Look::Primary, web!("common.saving")));
-            let rw = width(Look::Quiet, reset);
-            let y = bar.y + (bar.height as i32 - 36) / 2;
-            let commit = Rect::new(bar.x + bar.width as i32 - 10 - cw as i32, y, cw, 36);
-            (Rect::new(commit.x - 8 - rw as i32, y, rw, 36), commit)
-        };
-        [
-            (revert, Target::Revert, reset),
-            (commit, Target::Commit, save),
-        ]
-        .into_iter()
-        .map(|(rect, target, label)| Item {
-            rect,
-            target,
-            scrolling: false,
-            label,
-            icon: "",
+        let shown = self.appearance.page == Page::Account && (p.saved || p.dirty());
+        shown.then_some(SaveBar {
+            saved: p.saved,
+            blocked: p.blocked,
+            saving: p.saving,
+            unready: false,
         })
-        .collect()
+    }
+    pub(super) fn save_place(&self, shell: &SettingsShell) -> Option<SavePlace> {
+        self.unsaved().map(|bar| shell.save_bar(bar))
+    }
+    pub(super) fn bar_items(&self, at: &SavePlace) -> Vec<Item> {
+        let named = [
+            (Target::Revert, web!("common.reset")),
+            (Target::Commit, web!("common.saveChanges")),
+        ];
+        at.buttons
+            .into_iter()
+            .flatten()
+            .zip(named)
+            .map(|(rect, (target, label))| Item {
+                rect,
+                target,
+                scrolling: false,
+                label,
+                icon: "",
+            })
+            .collect()
     }
     /// The loading or failed state of a pane drawn from the account. False
     /// once the account is here.
@@ -965,43 +934,18 @@ impl ChatScene {
         p.decor
             .push(Decor::Text(cx, foot, cx + 80, count.into(), digits, DIM));
     }
-    pub(super) fn paint_save_bar(&self, s: &mut Surface, l: &Layout) {
-        let Some(bar) = l.bar else { return };
-        let p = &self.appearance.profile;
-        self.kit(Place::Sheet, PANEL).bar(s, bar, p.blocked);
-        if p.saved {
-            icon(s, "tick", bar.x + 18, bar.y + 15, 16, MINT);
-            let saved = web!("common.saved");
-            Face::new(14, 600).draw(s, bar.x + 41, bar.y + 15, saved, MINT);
+    /// The save bar with its buttons, over the pane.
+    pub(super) fn paint_unsaved(&self, s: &mut Surface, l: &Layout) {
+        let Some((bar, at)) = self.unsaved().zip(self.save_place(&l.shell)) else {
             return;
-        }
-        let end = l
-            .items
-            .iter()
-            .find(|i| i.target == Target::Revert)
-            .filter(|_| !l.shell.phone())
-            .map_or(bar.x + bar.width as i32 - 12, |i| i.rect.x - 8);
-        let (title, detail) = if p.blocked {
-            (
-                web!("settings.unsaved.blocked"),
-                web!("settings.unsaved.blockedDetail"),
-            )
-        } else {
-            (
-                web!("settings.unsaved.title"),
-                web!("settings.unsaved.detail"),
-            )
         };
-        view::label_face(
-            s,
-            bar.x + 18,
-            bar.y + 12,
-            end,
-            title,
-            Face::new(14, 600),
-            if p.blocked { RED } else { INK },
-        );
-        view::label(s, bar.x + 18, bar.y + 32, end, detail, 13, DIM);
+        let state = |target| {
+            let item = l.items.iter().find(|i| i.target == target);
+            item.map_or(State::default(), |i| self.item_state(l, i))
+        };
+        let states = [state(Target::Revert), state(Target::Commit)];
+        let tries = self.appearance.profile.nudges;
+        self.paint_save_bar(s, ("account", tries), &at, bar, states);
     }
     /// Paints the pane's own controls; false leaves the item to the shared look.
     pub(super) fn paint_profile_item(&self, s: &mut Surface, item: &Item, hot: bool) -> bool {

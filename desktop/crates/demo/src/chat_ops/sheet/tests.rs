@@ -364,9 +364,14 @@ fn saving_the_profile_renames_the_server() {
     s.chat_result(0, ResultView::Admin(Panel::UpdatedServer(server)));
     assert!(s.sheet.saved && !s.sheet.dirty());
     assert_eq!(s.live.as_ref().unwrap().server, "Nowa nazwa");
+    // "Saved" says so for a moment, and then the bar goes.
+    assert!(!s.settings_tick(10) && s.sheet_frame().save.is_some());
+    assert_eq!(s.settings_deadline(), Some(1510));
+    assert!(s.settings_tick(1510) && s.sheet_frame().save.is_none());
     // An empty name never leaves the dialog.
     typed(&mut s, Hit::Field(0), " ");
-    click(&mut s, Hit::Save);
+    assert!(s.sheet_frame().rect(&Hit::Save).is_none());
+    s.event(Event::Key(Key::Enter), 0);
     assert!(s.take_action().is_none());
     assert!(!s.sheet.error.is_empty());
 }
@@ -1069,7 +1074,7 @@ fn a_create_dialog_waits_for_what_it_makes() {
 
 #[test]
 fn an_earlier_dialogs_answer_leaves_a_new_one_alone() {
-    // A channel's settings are saved, put back and closed before the answer.
+    // A channel's settings are saved, typed back and closed before the answer.
     let mut s = scoped(ADMIN, |s| s.open_channel_settings("c1"));
     typed(&mut s, Hit::Field(1), "Wieczorne rozmowy");
     click(&mut s, Hit::Save);
@@ -1077,7 +1082,7 @@ fn an_earlier_dialogs_answer_leaves_a_new_one_alone() {
         s.take_action(),
         Some(Action::Chat(0, Op::Admin(Request::Channel(_))))
     ));
-    click(&mut s, Hit::Reset);
+    typed(&mut s, Hit::Field(1), "Rozmowy");
     s.event(Event::Key(Key::Escape), 0);
     assert!(!s.sheet.open);
     assert!(s.open_channel_create("text", None));

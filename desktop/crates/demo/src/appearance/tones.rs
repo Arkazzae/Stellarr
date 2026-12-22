@@ -53,6 +53,9 @@ pub(crate) struct Tones {
     /// `--danger-line`: the danger colour as chosen, under what destroys and
     /// round what refuses.
     pub danger_line: Color,
+    /// `--warn-line`: the warning colour as chosen, round what waits for an
+    /// answer.
+    pub warn_line: Color,
     /// `--warn-text`: a sentence that asks for attention, not an error.
     pub warn_text: Color,
     /// `--accent-edge`, `--neutral-edge` and `--danger-edge`: the solid edge
@@ -179,6 +182,7 @@ impl Tones {
             elev_pop: cast(115, 36),
             elev_modal: cast(158, 61),
             danger_line: color(danger),
+            warn_line: color(warning),
             // High contrast leaves this one as it is.
             warn_text: color(match (light, ramp) {
                 (true, _) => mixed(warning, 62, 0),
