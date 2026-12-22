@@ -168,15 +168,15 @@ The call has the room's place beside the rail and the members. The dock, the cal
 
 Known differences:
 
-- While the call's room is out of view the dock also shows what its line does not say: a private call that failed, a seat the server ended, somebody's sound that does not arrive, and a microphone, camera or screen that failed in a call that goes on. The web says these in the call's room alone. Copied diagnostics have fewer fields.
+- While the call's room is out of view the dock also shows what its line does not say: a private call that failed, a seat the server ended, somebody's sound that does not arrive, and a microphone, camera or screen that failed in a call that goes on. The web says these in the call's room alone. The dock's notices have no cross either: one that lasts stays until it is over, and one of something that has happened goes after 12 seconds. Copied diagnostics have fewer fields.
 - The web's sentence for a connection to the media server that carries no sound at all is not shown.
 - While the microphone is open and quiet, the app sends a frame of silence every 400 ms, as the web does not tell a quiet seat from one whose sound is lost.
 - Nothing is sent to a private call without the other person in it, where the web sends to a media server that passes it to nobody.
 - Muting closes the microphone, where the web keeps it open and silent. A call muted while it connects does not open it.
-- When the call moves to the system's microphone, its notice says so. A microphone the system refuses during a call is tried again.
-- Changing the camera closes the old one before the new one opens, so the picture stops for a moment, and a new one that fails turns the camera off.
-- A moderator's move ends the call with a notice, where the web follows it into the other channel.
-- The talk key does nothing while a card, the search or a private field is open.
+- When the call moves to the system's microphone, its notice says so, where the web changes it without a word. While no microphone opens during a call, the app tries again by itself, and the notice of it comes back after any other. The web tries when a device is plugged in or out, and another notice takes the place of this one for good.
+- Changing the microphone closes the old one before the new one opens. If the new one fails, the call goes on with the system's, where the web keeps the old one.
+- A camera that is already on is never opened a second time. Choosing it by its name, or the system's when that is the one in use, changes nothing in the picture, and another preset closes and opens the same camera, so the picture stops for a moment.
+- After a moderator moves the call into a channel this device has not heard of yet, the dock stays without a name, so that you can hang up. The web hides it until the channel is known.
 - The share of a screen starts from a question with the source and the sound, where the browser shows its own.
 - A call does not appear in the system's media controls.
 - **Obraz w obrazie** is a window of the app's own, without playback controls. On Wayland it neither stays on top nor opens in the corner, and on macOS its edges do not resize it. Only on Windows does it open without taking the focus.

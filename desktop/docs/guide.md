@@ -303,7 +303,11 @@ The words mean:
 - **Ponowne łączenie…**: the connection to the server is lost. The call goes on for as long as the media server keeps it and takes its seat again by itself. A call that loses its media session opens a new one by itself too, and the microphone, camera and screen go on through it.
 - **Brak połączenia audio**: the call failed. Select the voice channel again to join it anew; if that fails too, its room says why and offers to reconnect or to copy the diagnostics. Hanging up leaves the call.
 
-While the room shows something else, the dock also carries the notice of a private call that failed, of a seat the server ended, of somebody's sound that does not arrive and of a microphone, camera or screen that failed in a call that goes on.
+While the room shows something else, the dock also carries the notice of a private call that failed, of a seat the server ended, of somebody's sound that does not arrive and of a microphone, camera or screen that failed in a call that goes on. What lasts stays there until it is over. What has already happened, such as a camera that did not open, goes after 12 seconds, or once the pointer and the keyboard have left it; the call's room still says it.
+
+While no microphone opens, nobody hears you, and the notice says so until one does. In a narrow window the channel on screen says it once. Allow the microphone in the system's settings or plug one in: the app tries again every few seconds.
+
+When a moderator moves you to another channel, the call goes with you. Your mute, camera, shared screen and volumes stay, and the call's time starts again. If the other channel does not take you, the call ends and says so.
 
 A private call also stays when the other person leaves it, and calls them until they come back or you hang up. Opening private messages from a server room leaves the call as it is; only a screen you share stops, before the messages side shows a recovery code or a safety code. Message sounds and another person's ring play during a call; see [notifications](notifications.md).
 
@@ -311,7 +315,7 @@ A private call also stays when the other person leaves it, and calls them until 
 
 Joining a voice channel opens the call's room, beside the rail and the members, and a private call has its conversation's room until it ends. Choose another channel to leave the room; the call goes on in the dock, with the sound of a screen you watch. The joined room in the list and Ctrl+Shift+U bring it back. Escape never closes it.
 
-- **The bar** has the microphone, sound and camera in one group, the screen and activities in the next, then the soundboard and hang up. The microphone's, sound's and camera's buttons answer from the moment you join, and turning off what you hear leaves your microphone as it is. While an activity runs on the channel without you, the activities button is **Dołącz**. Inside the activity the button gives way to its own controls.
+- **The bar** has the microphone, sound and camera in one group, the screen and activities in the next, then the soundboard and hang up. The buttons answer from the moment you join: a screen you share before the call is up is shown once it is. Turning off what you hear leaves your microphone as it is. While an activity runs on the channel without you, the activities button is **Dołącz**. Inside the activity the button gives way to its own controls.
 - **The arrows** beside the microphone, camera and screen open menus for audio quality and noise reduction, and for the camera and screen presets. A video preset applies at once, also while the camera or share runs. **Więcej ustawień dźwięku** opens **Głos i wideo** in the user settings, which takes the room's place until you close it.
 - **The right end** has **Tryb kinowy**, which hides the room's header and the members and gives what has the stage all of the room, **Pełny ekran** and, in a channel, **Otwórz w osobnym oknie**. Someone who may manage the server also finds **Zaproś na kanał** there. When the room is 920 px wide or less, these and the soundboard move into **Więcej opcji rozmowy**, except the window of its own, which is not offered there. In place of the arrows, that menu's **Mikrofon** and **Kamera** open **Głos i wideo**.
 - **The soundboard button** opens the server's sounds in a small panel at the button itself. Click a sound to play it to the room; rest the pointer on it to read a name its pad cuts. A board of 13 sounds or more has a search. The speaker button in the panel's head shows the volume you hear the sounds at. If you manage the server, **Zarządzaj dźwiękami** opens its **Soundboard** pane.
@@ -332,7 +336,7 @@ In a direct call the other person fills the stage with the call time, and you si
 
 ### Camera, screen and sound
 
-- **Włącz kamerę** turns the camera on for everybody in the call as soon as it opens; there is no preview first. To see yourself before that, use the camera's check in **Głos i wideo**. While it opens, the button says **Włączam kamerę**. A camera that does not open, or gives no picture, says why, and the others see nothing of it.
+- **Włącz kamerę** turns the camera on for everybody in the call as soon as it opens; there is no preview first. To see yourself before that, use the camera's check in **Głos i wideo**. While it opens, the button says **Włączam kamerę**. A camera that does not open, or gives no picture, says why, and the others see nothing of it. When you choose another camera while one is on, the first goes on until the other gives a picture; if it does not within 12 seconds, a notice says so and the first stays.
 - **Udostępnij ekran** opens the share confirmation. Check the source before sharing: a full desktop can expose private messages, credentials and notifications.
 - **Dodaj dźwięk** optionally includes the default output of the entire system, including other applications and potentially this call. Microphone mute does not stop that audio.
 - The camera and a shared screen can run together and stay active until stopped, also after you leave the call's room. Use the lit camera or screen button in the dock or the call bar, or Ctrl+Shift+X, to end capture.
@@ -365,7 +369,7 @@ Unlock the conversation before calling or answering. A call starts with the conv
 | Ctrl+Shift+U | Open the call's room |
 | Ctrl+Shift+X | Stop outbound video and shared system audio |
 
-Change them under **Skróty klawiszowe**, and the talk key also in **Głos i wideo**. The talk key may be a single key; while a text field has the keyboard, a single key types as usual instead. The microphone, sound, camera and leaving shortcuts work from the moment you join, whatever the window shows. Ctrl+Shift+X and Ctrl+Shift+U are fixed.
+Change them under **Skróty klawiszowe**, and the talk key also in **Głos i wideo**. The talk key may be a single key; while a text field has the keyboard, a single key types as usual instead. It works whatever is open, except in a field for a password, a code or another secret. The microphone, sound, camera and leaving shortcuts work from the moment you join, whatever the window shows. Ctrl+Shift+X and Ctrl+Shift+U are fixed.
 
 ### What video needs
 
