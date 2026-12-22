@@ -173,6 +173,12 @@ impl ChatScene {
                 self.focus_ring(s, area, area.width / 2);
             }
         }
+        for (area, words) in [(answer, web!("dm.answer")), (decline, web!("dm.decline"))] {
+            let over = pointer.is_some_and(|(x, y)| area.contains(x, y));
+            if over && !self.shell.coarse && self.social.call_press.is_none() {
+                self.title_note(s, words, area, words);
+            }
+        }
     }
 
     pub(crate) fn banner_hover(&self) -> bool {

@@ -948,6 +948,14 @@ impl ChatScene {
                 crate::social::draw_thumb(s, r, l.at, l.limit);
             }
         });
+        let title = l.hit(self.pointer).and_then(|b| self.card_title(b));
+        if let Some(words) = title.filter(|_| !self.shell.coarse && c.pressed.is_none()) {
+            let on =
+                |(at, _): &&(Rect, Button)| self.pointer.is_some_and(|(x, y)| at.contains(x, y));
+            if let Some((at, _)) = l.buttons.iter().find(on) {
+                self.title_note(s, words, *at, words);
+            }
+        }
     }
     fn paint_banner(&self, s: &mut Surface, l: &Layout, c: &Card, m: &Member) {
         let r = l.put(Rect::new(0, 0, l.rect.width, BANNER as u32));
@@ -1004,6 +1012,27 @@ impl ChatScene {
         icon(s, "send", send.x + inset, send.y + inset, 15, ink);
     }
 
+    /// What the web's `title` says of a button that is only a picture.
+    fn card_title(&self, b: &Button) -> Option<&'static str> {
+        Some(match b {
+            Button::Edit => web!("profile.editTitle"),
+            Button::Relation(Op::Invite(_)) => web!("profile.inviteTitle"),
+            Button::Relation(Op::Accept(_)) => web!("profile.acceptTitle"),
+            Button::Relation(Op::Dismiss(id)) if self.asked_by(id) => {
+                web!("profile.declineTitle")
+            }
+            Button::Relation(Op::Dismiss(_)) => web!("profile.cancelTitle"),
+            Button::Relation(_) => web!("profile.unblockTitle"),
+            Button::Send => web!("profile.sendTitle"),
+            Button::Link(..) | Button::Input => return None,
+        })
+    }
+    /// The invite `id` came from the other person.
+    fn asked_by(&self, id: &str) -> bool {
+        let mut requests = self.social.list.requests.iter();
+        requests.any(|r| r.id == *id && r.direction == "incoming")
+    }
+
     /// The card as a dialog named after whom it is about, and its controls.
     pub(crate) fn accessible_card(&self, tree: &mut Snapshot) {
         let (Some(c), Some(l)) = (&self.shell.card, self.card_layout()) else {
@@ -1055,8 +1084,7 @@ impl ChatScene {
                     "Akzeptieren Sie die Einladung von {name}"
                 ),
                 Button::Relation(Op::Dismiss(id)) => {
-                    let mut requests = self.social.list.requests.iter();
-                    if requests.any(|r| r.id == *id && r.direction == "incoming") {
+                    if self.asked_by(id) {
                         tr_fmt!(
                             "Odrzuć zaproszenie od {name}",
                             "Decline invite from {name}",

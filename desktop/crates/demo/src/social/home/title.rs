@@ -8,7 +8,8 @@ impl ChatScene {
     /// What the pointer rests on that has a `title`, and its words.
     fn titled(&self) -> Option<(Rect, String)> {
         let p = &self.social;
-        if p.pressed.is_some() || self.dm_rail_covered() || self.shell.card.is_some() {
+        let held = self.shell.coarse || p.pressed.is_some();
+        if held || self.dm_rail_covered() || self.shell.card.is_some() {
             return None;
         }
         let (x, y) = p.home.mouse?;
@@ -51,7 +52,7 @@ impl ChatScene {
             (Button::Run(Op::Dismiss(_)), "x") => web!("friends.decline").into(),
             (Button::Run(Op::Open(_)) | Button::WriteNear(_), "thread")
             | (Button::CallPerson(_), "phone") => self.social_name(b, label)?,
-            _ => return None,
+            _ => self.dm_title(b)?.into(),
         };
         Some((r, words))
     }
@@ -172,6 +173,30 @@ mod tests {
         dm_press(&mut scene, Button::Emoji);
         scene.social_result(View::Emoji(vec![]));
         assert!(told(&mut scene, r).is_none());
+    }
+
+    #[test]
+    fn the_header_and_the_profile_say_what_their_pictures_do() {
+        let mut scene = dm_plain(1280, 800);
+        scene.voice = Some(stellarr_client::voice::fixture());
+        let mut said = |b: Button| {
+            let list = scene.social_buttons();
+            let r = list.iter().find(|(c, ..)| *c == b).unwrap().1;
+            told(&mut scene, r)
+        };
+        for (b, words) in [
+            (Button::Call, web!("dm.startCall")),
+            (Button::Camera, web!("voiceBar.cameraStart")),
+            (Button::Profile("maja".into()), web!("common.profile")),
+        ] {
+            assert_eq!(said(b).as_deref(), Some(words));
+        }
+        assert!(said(Button::Who).is_none(), "the name says itself");
+        scene.social.calls.insert("dm".into(), vec!["maja".into()]);
+        let r = scene.social_buttons();
+        let r = r.iter().find(|(c, ..)| *c == Button::Call).unwrap().1;
+        let join = web!("dm.joinCall");
+        assert_eq!(told(&mut scene, r).as_deref(), Some(join));
     }
 
     #[test]

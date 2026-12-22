@@ -12,7 +12,6 @@ use stellarr_ui::text::{Face, centred, centred_in};
 type Controls = Vec<(Button, Rect, &'static str)>;
 
 const FACE: i32 = 64;
-/// `Switch` from `@stellarr/ui`.
 /// A line of 13 px text at the page's 1.6.
 const LINE_13: i32 = 21;
 /// `.pp-facts` with its one fact: the rule, the padding and the two lines.

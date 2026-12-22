@@ -445,6 +445,31 @@ impl ChatScene {
         let topic = crate::shell::ellipsize(&topic, 13, (topic_right - left).max(0) as u32);
         label(s, left, 17, topic_right, &topic, 13, DIM);
     }
+    /// What the web's `title` says of a button of the header or the profile
+    /// that is only a picture.
+    pub(super) fn dm_title(&self, b: &Button) -> Option<&'static str> {
+        let c = self.social.current();
+        Some(match b {
+            Button::Refused(_) => self.call_blocked()?,
+            Button::Call if self.in_this_call() => web!("dm.inCall"),
+            Button::Call => {
+                let there = c.and_then(|c| self.social.calls.get(&c.id));
+                if there.is_some_and(|people| !people.is_empty()) {
+                    web!("dm.joinCall")
+                } else {
+                    web!("dm.startCall")
+                }
+            }
+            Button::Camera if self.voice.as_ref().is_some_and(|v| v.camera()) => {
+                web!("voiceBar.cameraStop")
+            }
+            Button::Camera => web!("voiceBar.cameraStart"),
+            Button::Chat => web!("dm.chat"),
+            Button::Profile(_) if c.is_some() => web!("common.profile"),
+            Button::HideProfile => web!("dm.closeProfile"),
+            _ => return None,
+        })
+    }
     pub(super) fn rings_here(&self) -> bool {
         self.social
             .current()
