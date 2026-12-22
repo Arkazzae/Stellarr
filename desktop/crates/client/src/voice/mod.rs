@@ -144,6 +144,8 @@ pub(super) struct Target {
     generation: u64,
     id: String,
     muted: bool,
+    /// The talk key is down.
+    held: bool,
     /// Push to talk opened the microphone in this seat: it stays open
     /// between presses, behind the held gate.
     talk_open: bool,
@@ -185,6 +187,11 @@ pub struct Controller {
     link: link::Link,
     unsteady: bool,
     opened_mic: bool,
+    /// The person muted themselves; a call and voice activity start muted
+    /// without them.
+    chose_mute: bool,
+    /// The talk key is down.
+    pub held: bool,
     talk_open: bool,
     cut: bool,
     board: board::Controls,
@@ -266,6 +273,8 @@ fn fresh_controller(
             link: Default::default(),
             unsteady: false,
             opened_mic: false,
+            chose_mute: false,
+            held: false,
             talk_open: false,
             cut: false,
             activity: None,
@@ -520,11 +529,13 @@ impl Controller {
         self.activity = None;
         self.playing.clear();
         self.fx.clear();
-        self.opened_mic = false;
-        (self.talk_open, self.cut) = (false, false);
+        (self.opened_mic, self.chose_mute) = (false, false);
+        self.release_key();
         self.board = board::Controls::fresh(self.board.volume, self.board.arrivals);
         self.current = room.filter(|i| *i < self.rooms.len());
-        self.muted = true;
+        // A call begins with nothing heard: muted, or in push to talk with
+        // the microphone shut until its key is pressed.
+        self.muted = !self.routes.ptt;
         self.deaf = false;
         self.connected = false;
         self.send();
@@ -532,20 +543,27 @@ impl Controller {
     pub fn push_to_talk(&self) -> bool {
         self.routes.ptt
     }
+    /// Neither mode sends anything until the person acts in it: voice
+    /// activity starts muted, and push to talk waits for its key. A mute
+    /// they chose themselves stays through the change to push to talk.
     pub fn toggle_talk_mode(&mut self) {
         self.routes.ptt = !self.routes.ptt;
         self.routes.input_epoch += 1;
-        self.muted = true;
-        (self.talk_open, self.cut) = (false, false);
+        self.muted = !self.routes.ptt || self.chose_mute;
+        self.release_key();
         self.send();
     }
-    /// The talk key went down or came up. The first press opens the
-    /// microphone; from then on a press only opens the gate, as on the web,
-    /// and a release keeps it open for the tail.
+    /// The talk key as a seat or a mode starts with it.
+    fn release_key(&mut self) {
+        (self.held, self.talk_open, self.cut) = (false, false, false);
+    }
+    /// The talk key went down or came up. Unless a mute keeps it shut, the
+    /// first press opens the microphone; from then on a press only opens the
+    /// gate, as on the web, and a release keeps it open for the tail.
     pub fn talk(&mut self, down: bool) {
-        if self.connected && self.routes.ptt && !self.deaf && self.muted == down {
-            self.muted = !down;
-            self.talk_open |= down;
+        if self.connected && self.routes.ptt && !self.deaf && self.held != down {
+            self.held = down;
+            self.talk_open |= down && !self.muted;
             self.cut = false;
             self.send();
         }
@@ -553,21 +571,25 @@ impl Controller {
     /// Lets go of the talk key at once, without the tail: the window lost
     /// the keyboard, or a menu took it.
     pub fn stop_talking(&mut self) {
-        if self.connected && self.routes.ptt && !(self.muted && self.cut) {
-            (self.muted, self.cut) = (true, true);
+        if self.connected && self.routes.ptt && (self.held || !self.cut) {
+            (self.held, self.cut) = (false, true);
             self.send();
         }
     }
-    /// The first unmute for each seat/input requires the visible microphone button.
+    /// The first unmute for each seat/input requires the visible microphone
+    /// button. In push to talk an unmute sends nothing by itself.
     pub fn can_toggle_by_key(&self) -> bool {
-        !self.muted || self.opened_mic
+        self.routes.ptt || !self.muted || self.opened_mic
     }
+    /// The microphone's button. In push to talk it is the mute as well, and
+    /// the key opens nothing while it is on.
     pub fn mute(&mut self) {
-        if self.connected && !self.deaf && !(self.routes.ptt && self.muted) {
+        if self.connected && (self.routes.ptt || !self.deaf) {
             self.routes.input_epoch += 1;
             self.muted = !self.muted;
-            self.cut = self.muted;
-            self.opened_mic |= !self.muted;
+            self.chose_mute = self.muted;
+            self.talk_open |= self.held && !self.muted;
+            self.opened_mic |= !self.muted && !self.routes.ptt;
             self.sound(if self.muted { Fx::Mute } else { Fx::Unmute });
             self.send();
         }
@@ -576,7 +598,9 @@ impl Controller {
         if self.connected {
             self.deaf = !self.deaf;
             self.playing.clear();
-            (self.muted, self.cut) = (true, true);
+            // The talk key's mode has its own mute, which is the person's.
+            self.muted |= !self.routes.ptt;
+            (self.held, self.cut) = (false, true);
             self.sound(if self.deaf { Fx::Mute } else { Fx::Unmute });
             self.send();
         }
@@ -694,6 +718,7 @@ impl Controller {
             generation: self.generation,
             id: self.rooms[i].id.clone(),
             muted: self.muted,
+            held: self.held,
             talk_open: self.talk_open,
             cut: self.cut,
             deaf: self.deaf,

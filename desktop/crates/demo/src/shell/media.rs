@@ -347,12 +347,12 @@ mod tests {
         let mut scene = call(320, 300);
         scene.voice.as_mut().unwrap().toggle_talk_mode();
         scene.event(Event::Key(Key::Talk(true)), 0);
-        assert!(!scene.voice.as_ref().unwrap().muted);
+        assert!(scene.voice.as_ref().unwrap().held);
         scene.event(Event::Blur, 1);
         let v = scene.voice.as_mut().unwrap();
+        assert!(!v.held && !v.muted);
+        // The button mutes in push to talk too, and the key leaves it be.
         v.mute();
-        assert!(v.muted);
-        v.deafen();
         v.talk(true);
         assert!(v.muted);
     }

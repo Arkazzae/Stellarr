@@ -465,9 +465,8 @@ impl ChatScene {
     }
     fn call_button(&self, s: &mut Surface, v: &Controller, c: Call, b: Rect, size: u32) {
         let control = Control::Call(c);
-        let talking = v.push_to_talk() && !v.muted;
         let (glyph, pressed, muted) = match c {
-            Call::Mic => (if v.muted { "micSlash" } else { "mic" }, talking, v.muted),
+            Call::Mic => (if v.muted { "micSlash" } else { "mic" }, false, v.muted),
             Call::Sound => (
                 if v.deaf {
                     "headphonesSlash"

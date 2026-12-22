@@ -92,11 +92,11 @@ fn push_to_talk_keeps_the_microphone_open_behind_the_held_gate() {
     assert!(!Talk::microphone(&target(&rx)) && Talk::signalled(&target(&rx)));
     ui.talk(true);
     let down = target(&rx);
-    talk.follow(true, &down, at);
+    talk.follow(false, &down, at);
     assert!(Talk::microphone(&down) && talk.hold(&down, at) == Some(true));
     ui.talk(false);
     let up = target(&rx);
-    talk.follow(false, &up, at);
+    talk.follow(true, &up, at);
     // The microphone stays open; the gate stays open for the tail, then
     // holds. The others are told of no mute between presses.
     assert!(Talk::microphone(&up) && !Talk::signalled(&up));
@@ -107,11 +107,11 @@ fn push_to_talk_keeps_the_microphone_open_behind_the_held_gate() {
     assert_eq!(up.routes.input_epoch, epoch);
     // Leaving the window lets go at once, tail and all.
     ui.talk(true);
-    talk.follow(true, &target(&rx), at);
+    talk.follow(false, &target(&rx), at);
     ui.stop_talking();
     let cut = target(&rx);
-    talk.follow(false, &cut, at);
-    assert!(cut.muted && talk.hold(&cut, at) == Some(false));
+    talk.follow(true, &cut, at);
+    assert!(!cut.held && talk.hold(&cut, at) == Some(false));
     // Voice activity holds nothing, and its mute closes the microphone.
     ui.toggle_talk_mode();
     let open = target(&rx);
@@ -122,6 +122,62 @@ fn push_to_talk_keeps_the_microphone_open_behind_the_held_gate() {
     ui.talk(true);
     ui.select(Some(1));
     assert!(!Talk::microphone(&target(&rx)));
+}
+
+#[test]
+fn in_push_to_talk_the_button_is_the_mute_and_the_key_only_the_gate() {
+    use std::time::Instant;
+    use talk::Talk;
+    let (mut ui, rx) = controls();
+    let target = |rx: &Receiver| rx.borrow().clone().unwrap();
+    let at = Instant::now();
+    let sends = |t: &Target| {
+        let mut talk = Talk::default();
+        talk.follow(false, t, at);
+        Talk::microphone(t) && talk.transmits(t, at)
+    };
+    ui.toggle_talk_mode();
+    ui.select(Some(0));
+    ui.update(Update::Connected(1));
+    // The seat starts without a mute, and still sends nothing by itself.
+    assert!(!ui.muted && !sends(&target(&rx)));
+    ui.talk(true);
+    assert!(!ui.muted && sends(&target(&rx)));
+    // The mute shuts it under the held key, and the others are told.
+    ui.mute();
+    assert!(ui.muted && !sends(&target(&rx)) && Talk::signalled(&target(&rx)));
+    // Coming up while muted leaves no tail for the unmute to find.
+    let mut talk = Talk::default();
+    ui.talk(false);
+    talk.follow(true, &target(&rx), at);
+    ui.mute();
+    talk.follow(false, &target(&rx), at);
+    assert!(!ui.muted && !talk.transmits(&target(&rx), at));
+    // A press while muted opens nothing, nor does it lift the mute.
+    ui.mute();
+    ui.talk(true);
+    assert!(ui.muted && !sends(&target(&rx)));
+    // Unmuting under the held key lets the voice through at once.
+    ui.mute();
+    assert!(sends(&target(&rx)));
+    // Deafened and back, the key works as before.
+    ui.deafen();
+    assert!(target(&rx).deaf && !sends(&target(&rx)));
+    ui.deafen();
+    assert!(!ui.muted && !sends(&target(&rx)));
+    ui.talk(true);
+    assert!(sends(&target(&rx)));
+    // Voice activity would send at once, so it starts muted, and a mute the
+    // person chose there stays in push to talk.
+    ui.toggle_talk_mode();
+    assert!(ui.muted && !ui.can_toggle_by_key());
+    ui.toggle_talk_mode();
+    assert!(!ui.muted);
+    ui.toggle_talk_mode();
+    ui.mute();
+    ui.mute();
+    ui.toggle_talk_mode();
+    assert!(ui.muted);
 }
 
 #[test]

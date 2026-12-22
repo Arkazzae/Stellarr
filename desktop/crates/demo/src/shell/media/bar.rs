@@ -12,7 +12,6 @@ use stellarr_ui::icons::draw as icon;
 
 type Button = (Control, Rect, &'static str);
 const HANG: Color = rgb(171, 48, 62);
-const DANGER_SOFT: Color = Color::rgba(255, 131, 136, 40);
 const COMPACT: u32 = 920;
 
 impl ChatScene {
@@ -298,7 +297,6 @@ impl ChatScene {
         let pointer = self
             .stage_pointer()
             .filter(|&(x, y)| !self.pop_covers(x, y));
-        let talking = v.push_to_talk() && !v.muted;
         for (c, b, _) in bar {
             let hot = pointer.is_some_and(|(x, y)| b.contains(x, y));
             let size = if narrow { 16 } else { 20 };
@@ -317,7 +315,7 @@ impl ChatScene {
                     matches!(c, Control::Call(Call::Menu(m)) if self.shell.pop.menu == Some(m));
                 let (glyph, state) = match c {
                     MicToggle if v.muted => ("micSlash", 2),
-                    MicToggle => ("mic", u8::from(talking) * 3),
+                    MicToggle => ("mic", 0),
                     SoundToggle if v.deaf => ("headphonesSlash", 2),
                     SoundToggle => ("headphones", 0),
                     PublishCamera => ("broadcast", 3),
@@ -333,7 +331,7 @@ impl ChatScene {
                     _ => ("caret", 0),
                 };
                 let (bg, fg) = match state {
-                    2 => (Some(DANGER_SOFT), RED),
+                    2 => (Some(self.appearance.tones.danger_soft), RED),
                     3 => (Some(BRAND), ON_BRAND),
                     1 => (Some(OVER), INK),
                     4 => (Some(OVER), LILAC),

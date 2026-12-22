@@ -16,31 +16,31 @@ pub(super) struct Talk {
 }
 
 impl Talk {
-    /// Follows the key from a target that was `was_muted` to `now`.
-    pub fn follow(&mut self, was_muted: bool, now: &Target, at: Instant) {
-        if !now.routes.ptt || !now.muted || now.cut {
+    /// Follows the key from a target in which it was held, or not, to `now`.
+    pub fn follow(&mut self, was_held: bool, now: &Target, at: Instant) {
+        if !now.routes.ptt || now.held || now.cut || now.muted {
             self.tail = None;
-        } else if !was_muted {
+        } else if was_held {
             self.tail = Some(at + TAIL);
         }
     }
-    /// Whether the microphone is open: unmuted, or in push to talk once the
-    /// key has opened it in this seat.
+    /// Whether the microphone is open: unmuted, and in push to talk only
+    /// once the key has opened it in this seat.
     pub fn microphone(t: &Target) -> bool {
-        !t.muted || (t.routes.ptt && t.talk_open)
+        !t.muted && (!t.routes.ptt || t.talk_open)
     }
     /// Push to talk's hold on the gate; none in voice activity mode.
     pub fn hold(&self, t: &Target, at: Instant) -> Option<bool> {
         t.routes
             .ptt
-            .then(|| !t.muted || self.tail.is_some_and(|end| at < end))
+            .then(|| !t.muted && (t.held || self.tail.is_some_and(|end| at < end)))
     }
     /// The mute the others are told of. In push to talk the web signals
     /// nothing per press: once the key has opened the microphone the seat
     /// shows unmuted between presses, and the others' rings show the voice
     /// when it arrives.
     pub fn signalled(t: &Target) -> bool {
-        t.deaf || (t.muted && !(t.routes.ptt && t.talk_open))
+        t.deaf || !Self::microphone(t)
     }
     /// Whether what the microphone hears goes out: unmuted, and in push to
     /// talk the key down or its tail running.

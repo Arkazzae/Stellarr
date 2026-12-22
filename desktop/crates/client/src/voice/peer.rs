@@ -952,7 +952,7 @@ pub(super) async fn run(
             result=settings.changed()=>{
                 result.map_err(|_|LOST)?;
                 let old=[current.capture.clone(),current.sharing.clone()];
-                let was_muted=current.muted;
+                let was_held=current.held;
                 current=settings.borrow_and_update().clone().ok_or(LOST)?;
                 if target.generation!=current.generation{return Ok(())}
                 shown.order(current.cameras.as_ref());
@@ -980,7 +980,7 @@ pub(super) async fn run(
                     link.signal("subscriptions",peer.subscriptions()).await?;
                     changed=true;
                 }
-                talk.follow(was_muted,&current,Instant::now());
+                talk.follow(was_held,&current,Instant::now());
                 muted=talk::Talk::signalled(&current);
                 deaf=current.deaf;
                 link.deaf=deaf;
