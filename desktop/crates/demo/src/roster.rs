@@ -1,4 +1,5 @@
 use super::*;
+use crate::suggestions::people::scroll_mark;
 use stellarr_client::Member;
 use stellarr_ui::icons::draw as icon;
 use stellarr_ui::motion::{Calm, FAST, Keyframes, Pose, STANDARD};
@@ -135,6 +136,18 @@ impl ChatScene {
         };
         self.roster_limit() + strip as i32
     }
+    /// The part of the list that scrolls, under its header.
+    fn roster_view(&self) -> Rect {
+        let (r, top) = (self.geometry.roster, self.roster_top());
+        Rect::new(r.x, top, r.width, r.height.saturating_sub(top as u32))
+    }
+    /// The pointer is over the open list.
+    pub(super) fn over_people(&self) -> bool {
+        self.pointer.is_some_and(|(x, y)| {
+            let view = self.roster_view();
+            view.width > 60 && view.contains(x, y)
+        })
+    }
     fn roster_layout(&self, mut visit: impl FnMut(Option<usize>, Rect, &str, usize)) {
         let r = self.geometry.roster;
         if r.width == 0 {
@@ -252,12 +265,11 @@ impl ChatScene {
     }
     fn paint_people(&self, s: &mut Surface) {
         let r = self.geometry.roster;
-        let top = self.roster_top();
-        let list = Rect::new(r.x, top, r.width, r.height.saturating_sub(top as u32));
+        let list = self.roster_view();
         s.with_clip(list, |s| {
             if r.width != 60 && self.shell.members.is_empty() {
                 let x = self.roster_left() + 20;
-                draw(s, x, top + 18, web!("roster.empty"), 13, DIM);
+                draw(s, x, list.y + 18, web!("roster.empty"), 13, DIM);
             }
             let mut away = vec![];
             self.roster_layout(|i, row, title, count| {
@@ -288,6 +300,16 @@ impl ChatScene {
                         self.paint_member(s, i, row);
                     }
                 });
+            }
+            // `.roster-list:hover` or `:focus-within`: nowhere else does the
+            // bar show, and the column of faces has none.
+            let within = matches!(
+                self.focus.focused,
+                Some(Control::Person(_) | Control::PersonMore(_))
+            );
+            if r.width != 60 && (within || self.over_people()) {
+                let high = list.height as i32 + self.roster_most();
+                scroll_mark(s, list, high, self.shell.roster_y);
             }
         });
     }

@@ -222,6 +222,24 @@ fn the_list_stands_where_the_web_has_it() {
 }
 
 #[test]
+fn the_list_shows_how_far_it_is_scrolled_under_the_pointer() {
+    let mut s = people(1440, 200);
+    // The middle of the bar at its top, where the list stands unscrolled.
+    let ink = |s: &ChatScene| {
+        let mut window = Surface::new(1440, 200);
+        s.draw(&mut window);
+        let at = (70 * 1440 + 1436) * 4;
+        window.pixels()[at..at + 3].to_vec()
+    };
+    let bare = ink(&s);
+    // Over the caption, which is no control of its own.
+    assert!(s.event(Event::Move(1200, 70), 0));
+    assert_ne!(ink(&s), bare);
+    assert!(s.event(Event::Leave, 0));
+    assert_eq!(ink(&s), bare);
+}
+
+#[test]
 fn menu_offers_one_friendship_item_in_web_order() {
     let mut s = people(1440, 900);
     let emil = "Emil Polak";

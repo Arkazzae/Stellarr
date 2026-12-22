@@ -479,7 +479,9 @@ impl ChatScene {
         if matches!(event, Event::Down) {
             self.leave_field();
         }
-        let redraw = self.handle_event(event, now_ms) || landed;
+        // The members list shows how far it is scrolled under the pointer.
+        let listed = self.over_people();
+        let redraw = self.handle_event(event, now_ms) || landed || listed != self.over_people();
         self.follow_field();
         self.settle_side();
         self.place_activity();
