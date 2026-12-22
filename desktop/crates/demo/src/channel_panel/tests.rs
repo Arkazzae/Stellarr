@@ -225,15 +225,15 @@ fn toolbar_reopens_the_last_tab_and_keeps_the_query() {
         ))
     ));
     // A thread reader gives way to the panel instead of closing everything.
-    c.panel_activate(Target::Tab(4));
+    c.panel_activate(Target::Tab(3));
     let t = token(&mut c);
     c.open_read_thread(0, "root", false);
     assert!(!c.panel_pressed());
     c.activate(Control::History);
     assert!(c.panel.open && !c.panel.reading());
-    assert_eq!(c.panel.tab, 4);
-    c.lookup_result(0, t, ResultView::Threads(vec![]));
-    assert!(c.panel.rows.is_empty());
+    assert_eq!(c.panel.tab, 3);
+    c.lookup_result(0, t, ResultView::Rows(vec![], None));
+    assert!(c.panel.busy, "an answer from before the thread is late");
 }
 
 #[test]
@@ -547,8 +547,16 @@ fn keyboard_walks_tabs_controls_and_results() {
     c.event(Event::Key(Key::Home), 0);
     assert_eq!((c.panel.tab, c.panel.focus), (0, Some(Target::Tab(0))));
     c.event(Event::Key(Key::Left), 0);
-    assert_eq!(c.panel.tab, 4);
+    assert_eq!(c.panel.tab, 3);
     token(&mut c);
+    c.event(Event::Key(Key::Home), 0);
+    c.event(Event::Key(Key::End), 0);
+    assert_eq!((c.panel.tab, c.panel.focus), (3, Some(Target::Tab(3))));
+    token(&mut c);
+    // Nothing answers where the strip has no tab.
+    let last = c.tab_rects().0[TABS - 1];
+    let past = last.x + last.width as i32 + 16;
+    assert_eq!(c.panel_target_at(past, last.y + 8), None);
     c.event(Event::Key(Key::Right), 0);
     c.event(Event::Key(Key::Right), 0);
     let t = token(&mut c);
@@ -630,7 +638,7 @@ fn screen_reader_reads_the_panel_and_moves_its_focus() {
         .iter()
         .filter(|i| i.node.role() == Role::Tab)
         .collect();
-    assert_eq!(tabs.len(), 5);
+    assert_eq!(tabs.len(), 4);
     assert!(tabs[1].node.is_selected() == Some(true) && tabs[1].focused);
     assert_eq!(tree.items.iter().filter(|i| i.focused).count(), 1);
     // The docked panel leaves the room readable beside it.
@@ -701,7 +709,7 @@ fn screen_reader_reads_the_panel_and_moves_its_focus() {
             .iter()
             .filter(|i| i.node.role() == Role::Tab)
             .count(),
-        5
+        TABS
     );
 }
 
@@ -793,12 +801,12 @@ fn tab_strip_fits_narrow_and_touch_layouts() {
     ] {
         let mut c = scene(w, 720);
         c.pointer_coarse(coarse);
-        for tab in 0..5 {
+        for tab in 0..TABS {
             c.open_channel_panel(tab);
             c.take_action();
             let (rects, labelled) = c.tab_rects();
             let close = c.close_rect();
-            let last = rects[4];
+            let last = rects[TABS - 1];
             assert!(last.x + last.width as i32 <= close.x, "{w} {coarse} {tab}");
             let size = if coarse { 44 } else { 32 };
             assert_eq!((close.width, close.height), (size, size));

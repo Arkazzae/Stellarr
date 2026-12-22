@@ -17,14 +17,14 @@ use stellarr_ui::text::{Face, LineBox, centred, in_input};
 pub(super) use threads::{RowTarget, Threads};
 use view::label;
 
-/// The web tabs in their order, then the native thread catalogue.
-pub(crate) fn tabs() -> [(&'static str, &'static str); 5] {
+/// The web's tabs in their order.
+pub(crate) const TABS: usize = 4;
+pub(crate) fn tabs() -> [(&'static str, &'static str); TABS] {
     [
         (web!("room.tabSearch"), "search"),
         (web!("room.tabPinned"), "pin"),
         (web!("room.tabMedia"), "image"),
         (web!("room.tabLinks"), "link"),
-        (tr!("Wątki", "Threads", "Threads"), "thread"),
     ]
 }
 const PANEL_WIDTH: u32 = 320;
@@ -169,7 +169,7 @@ pub(super) struct ChannelPanel {
     busy: bool,
     /// The pending request is a next page.
     more: bool,
-    /// Read the current list again: pins, threads or a switched channel.
+    /// Read the current list again: pins or a switched channel.
     catalogue_dirty: bool,
     /// The pending request replaces the list in place.
     refresh: bool,
@@ -463,10 +463,6 @@ impl ChatScene {
         }
         match result {
             ResultView::Rows(rows, next) => self.panel_rows(rows, next),
-            ResultView::Threads(threads) => {
-                let rows = self.threads.cards(i, threads);
-                self.panel_cards(rows)
-            }
             ResultView::Error(message) => {
                 p.more = false;
                 p.error = Some(language::worker_message(message));

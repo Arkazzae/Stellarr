@@ -76,7 +76,6 @@ pub(super) fn searchable(query: &str) -> bool {
 pub(super) fn first_page(tab: usize, query: &str) -> Option<Op> {
     Some(match tab {
         1 => Op::Pins,
-        4 => Op::Threads,
         0 if !searchable(query) => return None,
         _ => Op::Index {
             kind: match tab {
@@ -209,7 +208,7 @@ impl ChatScene {
     }
     /// Tab rectangles and whether the selected one shows its label. On touch
     /// the label goes when the strip would reach the close button.
-    pub(crate) fn tab_rects(&self) -> ([Rect; 5], bool) {
+    pub(crate) fn tab_rects(&self) -> ([Rect; TABS], bool) {
         let r = self.panel_rect();
         let (h, narrow) = if self.shell.coarse {
             (44, 44)
@@ -219,9 +218,9 @@ impl ChatScene {
         let label = tabs()[self.panel.tab].0;
         let wide = (7 + 14 + 4 + width(label, 13) as i32 + 7).max(narrow);
         let room = self.close_rect().x - 6 - (r.x + 10);
-        let labelled = 4 * (narrow + 2) + wide <= room;
+        let labelled = (TABS as i32 - 1) * (narrow + 2) + wide <= room;
         let mut x = r.x + 10;
-        let mut out = [Rect::default(); 5];
+        let mut out = [Rect::default(); TABS];
         for (n, rect) in out.iter_mut().enumerate() {
             let w = if n == self.panel.tab && labelled {
                 wide
@@ -291,24 +290,16 @@ impl ChatScene {
                     y += h;
                 }
             }
-            1 | 4 => {
+            1 => {
                 if let Some(e) = p.pin_error.or(p.error) {
-                    error(&mut slots, &mut y, x0, w0, e, tab == 4, button);
+                    error(&mut slots, &mut y, x0, w0, e, false, button);
                     y += 10;
                 }
                 if p.rows.is_empty() && p.busy {
-                    let text = if tab == 1 {
-                        web!("room.loadingPins")
-                    } else {
-                        web!("common.loading")
-                    };
+                    let text = web!("room.loadingPins");
                     notice(&mut slots, &mut y, x0, w0, text, false)
                 } else if p.rows.is_empty() && p.error.is_none() {
-                    let text = if tab == 1 {
-                        web!("room.noPins")
-                    } else {
-                        tr!("Brak wątków", "No threads", "Keine Threads")
-                    };
+                    let text = web!("room.noPins");
                     notice(&mut slots, &mut y, x0, w0, text, false)
                 }
                 for (i, card) in p.rows.iter().enumerate() {
@@ -571,11 +562,6 @@ impl ChatScene {
         self.rebuild_materials();
         self.reflow_panel();
     }
-    pub(super) fn panel_cards(&mut self, rows: Vec<Card>) {
-        self.panel.refresh = false;
-        self.panel.rows = rows;
-        self.reflow_panel();
-    }
     pub(super) fn rebuild_materials(&mut self) {
         let p = &self.panel;
         if !p.open || p.reading() || !matches!(p.tab, 2 | 3) {
@@ -604,18 +590,18 @@ impl ChatScene {
             self.reflow_panel();
         }
     }
-    /// A message in the active channel changed or went away. Pins and
-    /// threads are read again; every tab drops a removed message at once.
+    /// A message in the active channel changed or went away. Pins are read
+    /// again; every tab drops a removed message at once.
     pub(super) fn invalidate_panel(&mut self, removed: Option<&str>) {
         let p = &mut self.panel;
         if !p.open || p.reading() {
             return;
         }
-        if matches!(p.tab, 1 | 4) {
+        if p.tab == 1 {
             p.catalogue_dirty = true;
         }
         let Some(id) = removed else { return };
-        if matches!(p.tab, 1 | 4) {
+        if p.tab == 1 {
             p.busy = false;
         }
         if p.unpin.as_deref() == Some(id) {
@@ -848,11 +834,7 @@ impl ChatScene {
             Target::Row(i) => {
                 let Some(row) = p.rows.get(i) else { return };
                 let id = row.id.clone();
-                if row.raw.is_none() {
-                    self.open_thread(active, id, true)
-                } else {
-                    self.jump_to(active, id)
-                }
+                self.jump_to(active, id)
             }
             Target::Unpin(i) => {
                 if p.unpin.is_some() || !self.suggestions.allowed("manageMessages") {
@@ -1003,10 +985,10 @@ impl ChatScene {
                 Some(Target::Tab(n)),
             ) => {
                 let to = match k {
-                    Key::Left => (n + 4) % 5,
-                    Key::Right => (n + 1) % 5,
+                    Key::Left => (n + TABS - 1) % TABS,
+                    Key::Right => (n + 1) % TABS,
                     Key::Home => 0,
-                    _ => 4,
+                    _ => TABS - 1,
                 };
                 self.panel_activate(Target::Tab(to));
                 moved = Some(Target::Tab(to));

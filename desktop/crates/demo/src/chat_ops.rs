@@ -726,36 +726,6 @@ impl ChatScene {
                     items,
                 )
             }
-            ResultView::Threads(rows) => {
-                let items = rows
-                    .into_iter()
-                    .map(|t| {
-                        run(
-                            format!(
-                                "{}   ·   {}   ·   {}",
-                                language::counted(
-                                    t.reply_count,
-                                    ["odpowiedź", "odpowiedzi", "odpowiedzi"],
-                                    ["reply", "replies"],
-                                    ["Antwort", "Antworten"]
-                                ),
-                                t.root.author_name,
-                                t.root.preview
-                            ),
-                            Op::Thread(t.root.id),
-                        )
-                    })
-                    .collect::<Vec<_>>();
-                self.tools.show(
-                    if items.is_empty() {
-                        tr!("Brak wątków", "No threads", "Keine Threads")
-                    } else {
-                        tr!("Wątki", "Threads", "Threads")
-                    },
-                    "",
-                    items,
-                )
-            }
             ResultView::Thread(id, rows) => {
                 let mut items = vec![(
                     tr!("Wyślij odpowiedź", "Send reply", "Antwort senden").into(),

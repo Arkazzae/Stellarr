@@ -89,46 +89,11 @@ pub(crate) fn replies(count: u32) -> String {
         ["Antwort", "Antworten"],
     )
 }
-impl Card {
-    fn summary(root: stellarr_client::Quote, count: u32) -> Self {
-        Self {
-            id: root.id,
-            author: format!("{} · {}", root.author_name, replies(count)),
-            preview: snippet(&root.preview),
-            ..Card::default()
-        }
-    }
-}
 impl Threads {
     /// The draft of the thread under `root`, an empty one if it has none.
     pub(crate) fn draft_mut(&mut self, room: usize, root: &str) -> &mut Draft {
         self.drafts.entry((room, root.to_owned())).or_default()
     }
-    // A draft may precede the first reply or outlive the root. The panel's
-    // list keeps it reachable without quoting its private contents.
-    pub(super) fn cards(&self, i: usize, threads: Vec<Thread>) -> Vec<Card> {
-        let mut rows: Vec<_> = threads
-            .into_iter()
-            .map(|t| Card::summary(t.root, t.reply_count))
-            .collect();
-        for ((channel, id), d) in &self.drafts {
-            if *channel == i && !d.body.is_empty() && !rows.iter().any(|r| r.id == *id) {
-                rows.push(Card {
-                    id: id.clone(),
-                    author: tr!("Szkic", "Draft", "Entwurf").into(),
-                    preview: tr!(
-                        "Niewysłana odpowiedź",
-                        "Unsent reply",
-                        "Ungesendete Antwort"
-                    )
-                    .into(),
-                    ..Card::default()
-                })
-            }
-        }
-        rows
-    }
-
     pub(crate) fn sending_gif(&mut self, i: usize, id: String) {
         self.pending.insert(i, id);
     }
