@@ -132,7 +132,7 @@ impl ChatScene {
         let reduce = self.images.reduce;
         let picture = picture.filter(|p| !p.frames.is_empty()).map(|mut p| {
             if reduce {
-                p.frames.truncate(1);
+                p.stand();
             }
             p
         });
@@ -218,6 +218,10 @@ impl ChatScene {
         ahead.retain(|path| !missing.contains(path));
         missing.append(&mut ahead);
         stills.blurs.retain(|path, _| missing.contains(path));
+        // A long one off the view starts over when it is back on it.
+        let turn = stills.turn;
+        let away = stills.kept.values_mut().filter(|k| k.seen < turn);
+        away.filter_map(|k| k.clip.as_mut()).for_each(Clip::rest);
         if stills.asked != missing
             && let Some(wants) = &stills.wants
         {

@@ -277,7 +277,7 @@ impl ChatScene {
                 if !picture.frames.is_empty() && g.clip.is_none() =>
             {
                 if still {
-                    picture.frames.truncate(1);
+                    picture.stand();
                 }
                 g.clip = Some(Clip::new(Some(picture)));
                 g.hash = Some(hash);

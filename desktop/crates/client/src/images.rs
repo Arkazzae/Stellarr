@@ -2,12 +2,14 @@
 mod banner;
 pub mod emoji;
 pub use banner::{Scene, default_banner, default_scene};
+pub(crate) mod film;
 pub(crate) mod gallery;
 pub(crate) mod measured;
 pub mod placeholder;
 pub(crate) mod stills;
 pub(crate) mod wallpaper;
 use super::{Event, Output, http::Api};
+pub use film::{Film, Reel};
 pub use gallery::{Frame, Photo, PhotoResult, Picture, Want};
 use image::{ImageReader, Limits};
 use std::{collections::VecDeque, io::Cursor};

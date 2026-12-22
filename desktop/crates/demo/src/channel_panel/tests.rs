@@ -509,7 +509,7 @@ fn a_tiles_picture_is_asked_for_near_the_view_and_drawn() {
             rgba: vec![200; 256],
             delay_ms: 0,
         }],
-        poster_only: false,
+        ..Default::default()
     };
     c.still("/assets/p0".into(), Some(picture));
     c.tick(2);

@@ -4,11 +4,11 @@ use super::*;
 use crate::chat_ops::parts::Shape;
 use std::{
     collections::{HashMap, HashSet},
-    sync::Arc,
+    sync::{Arc, mpsc::TryRecvError},
 };
 use stellarr_client::{
     gifs::{Handle, Item, Provider, Request, Update},
-    images::Picture,
+    images::{Frame, Picture, Reel},
 };
 mod picker;
 
@@ -44,27 +44,52 @@ struct Shown {
     item: Option<Item>,
 }
 /// A picture on show, an animated one at its present frame.
-#[derive(Clone, Default)]
+#[derive(Default)]
 pub(crate) struct Clip {
     picture: Option<Arc<Picture>>,
     index: usize,
+    /// A film as it runs, the frame of it on show and how many there were.
+    reel: Option<Reel>,
+    taken: Option<Arc<Frame>>,
+    count: u64,
     next: Option<u64>,
     /// Stays on its first frame.
     stands: bool,
     /// Unique to this clip's pictures, so the GPU keeps each frame once.
     serial: u64,
 }
-static CLIPS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+fn serial() -> u64 {
+    static CLIPS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    CLIPS.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+impl Clone for Clip {
+    /// The same picture on the same frame. A film starts over, with frames
+    /// of its own.
+    fn clone(&self) -> Self {
+        Self {
+            picture: self.picture.clone(),
+            reel: None,
+            taken: self.taken.clone(),
+            serial: if self.taken.is_some() {
+                serial()
+            } else {
+                self.serial
+            },
+            ..*self
+        }
+    }
+}
 impl Clip {
     pub(crate) fn new(picture: Option<Picture>) -> Self {
         Self {
             picture: picture.map(Arc::new),
-            serial: CLIPS.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            serial: serial(),
             ..Default::default()
         }
     }
-    fn frame(&self) -> Option<&stellarr_client::images::Frame> {
-        self.picture.as_ref()?.frames.get(self.index)
+    fn frame(&self) -> Option<&Frame> {
+        let taken = self.taken.as_deref();
+        taken.or_else(|| self.picture.as_ref()?.frames.get(self.index))
     }
     pub(crate) fn shape(&self) -> Option<(u32, u32)> {
         self.frame().map(|f| (f.width, f.height))
@@ -82,7 +107,7 @@ impl Clip {
         Some((self.picture(f), whole))
     }
     /// The first frame, which is what copying takes.
-    pub(crate) fn first(&self) -> Option<&stellarr_client::images::Frame> {
+    pub(crate) fn first(&self) -> Option<&Frame> {
         self.picture.as_ref()?.frames.first()
     }
     /// Stops where it is until the next tick.
@@ -93,15 +118,18 @@ impl Clip {
     pub(crate) fn stand(&mut self) {
         self.stands = true;
         self.index = 0;
+        self.taken = None;
+        self.rest()
+    }
+    /// Lets go of what it holds only to go on playing.
+    pub(crate) fn rest(&mut self) {
+        self.reel = None;
         self.next = None
     }
-    fn picture<'a>(
-        &self,
-        f: &'a stellarr_client::images::Frame,
-    ) -> stellarr_ui::paint::Picture<'a> {
+    fn picture<'a>(&self, f: &'a Frame) -> stellarr_ui::paint::Picture<'a> {
         stellarr_ui::paint::Picture {
             id: self.serial.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ self.index as u64,
-            version: self.serial,
+            version: self.serial.wrapping_add(self.count),
             width: f.width,
             height: f.height,
             rgba: &f.rgba,
@@ -114,23 +142,41 @@ impl Clip {
         }
     }
     pub(crate) fn size(&self) -> usize {
-        self.picture
-            .iter()
-            .flat_map(|p| &p.frames)
-            .map(|f| f.rgba.len())
-            .sum()
+        let taken = self.taken.as_ref().map_or(0, |f| f.rgba.len());
+        self.picture.as_ref().map_or(0, |p| p.size()) + taken
     }
     pub(crate) fn tick(&mut self, now: u64) {
-        if let Some(p) = &self.picture
-            && p.frames.len() > 1
-            && !self.stands
-            && self.next.is_none_or(|t| t <= now)
-        {
+        let Some(p) = &self.picture else { return };
+        if self.stands || !p.moves() || self.next.is_some_and(|t| t > now) {
+            return;
+        }
+        // In time with the frame before, unless that was long ago.
+        let due = self.next.filter(|t| now - t < 100).unwrap_or(now);
+        let delay = if let Some(film) = &p.film {
+            match self.reel.get_or_insert_with(|| film.play()).take() {
+                Ok(frame) => {
+                    let delay = frame.delay_ms;
+                    self.taken = Some(Arc::new(frame));
+                    self.count += 1;
+                    delay
+                }
+                Err(TryRecvError::Empty) => {
+                    self.next = Some(now + 10);
+                    return;
+                }
+                Err(TryRecvError::Disconnected) => {
+                    self.stands = true;
+                    self.next = None;
+                    return;
+                }
+            }
+        } else {
             if self.next.is_some() {
                 self.index = (self.index + 1) % p.frames.len()
             }
-            self.next = Some(now + u64::from(p.frames[self.index].delay_ms.max(67)));
-        }
+            p.frames[self.index].delay_ms
+        };
+        self.next = Some(due + u64::from(delay));
     }
 }
 impl Browser {
@@ -339,11 +385,10 @@ impl ChatScene {
                 if let Some(p) = &mut picture
                     && !p.frames.is_empty()
                 {
-                    let bytes: usize = p.frames.iter().map(|f| f.rgba.len()).sum();
-                    if used + bytes > 32 * 1024 * 1024 {
-                        p.frames.truncate(1)
+                    if used + p.size() > 32 * 1024 * 1024 {
+                        p.stand()
                     }
-                    if used + p.frames[0].rgba.len() > 36 * 1024 * 1024 {
+                    if used + p.size() > 36 * 1024 * 1024 {
                         picture = None
                     }
                 }
@@ -572,7 +617,7 @@ impl ChatScene {
         self.fixture_open();
         for item in &self.gifs.picker.as_ref().unwrap().items {
             let picture = Picture {
-                frames: vec![stellarr_client::images::Frame {
+                frames: vec![Frame {
                     width: 280,
                     height: 168,
                     rgba: rgba.clone(),
@@ -842,7 +887,7 @@ fn a_gif_takes_its_own_room_and_opens_with_its_address() {
     let item = stellarr_client::gifs::fixture().1.items.remove(1);
     let file = item.full.clone();
     let picture = Picture {
-        frames: vec![stellarr_client::images::Frame {
+        frames: vec![Frame {
             width: 280,
             height: 168,
             rgba: vec![255; 280 * 168 * 4],

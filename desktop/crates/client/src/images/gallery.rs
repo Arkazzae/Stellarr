@@ -3,7 +3,7 @@
 use super::*;
 use crate::http::{read, valid_id};
 use image::{
-    AnimationDecoder, DynamicImage, ImageDecoder, ImageFormat,
+    AnimationDecoder, DynamicImage, Frames, ImageDecoder, ImageFormat,
     codecs::{gif::GifDecoder, webp::WebPDecoder},
     imageops::FilterType,
     metadata::Orientation,
@@ -49,10 +49,28 @@ impl std::fmt::Debug for Frame {
 }
 #[derive(Default)]
 pub struct Picture {
+    /// All of them, or the first alone of a picture too long to keep.
     pub frames: Vec<Frame>,
-    pub poster_only: bool,
+    /// Plays such a picture.
+    pub film: Option<Film>,
     /// The file's own size, upright: its frames may be smaller copies.
     pub whole: (u32, u32),
+}
+impl Picture {
+    /// Whether there is more to it than one frame.
+    pub fn moves(&self) -> bool {
+        self.frames.len() > 1 || self.film.is_some()
+    }
+    /// Leaves the first frame alone.
+    pub fn stand(&mut self) {
+        self.frames.truncate(1);
+        self.film = None;
+    }
+    /// The bytes it takes.
+    pub fn size(&self) -> usize {
+        let frames: usize = self.frames.iter().map(|f| f.rgba.len()).sum();
+        frames + self.film.as_ref().map_or(0, Film::size)
+    }
 }
 impl std::fmt::Debug for Picture {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -116,64 +134,86 @@ fn upright(image: &DynamicImage, held: Orientation) -> (u32, u32) {
     let (w, h) = (image.width(), image.height());
     if on_its_side(held) { (h, w) } else { (w, h) }
 }
-fn animation<'a>(
-    mut decoder: impl AnimationDecoder<'a> + ImageDecoder,
+/// The frames of a moving picture, each on the whole canvas, and its size.
+/// None for a still one, and for a canvas too large to put frames together
+/// on: that takes one more, and the last one kept for the frames that undo
+/// it.
+pub(super) fn composed(data: &[u8], format: ImageFormat) -> Option<(Frames<'_>, (u32, u32))> {
+    fn of<'a>(
+        mut decoder: impl AnimationDecoder<'a> + ImageDecoder,
+    ) -> Option<(Frames<'a>, (u32, u32))> {
+        decoder.set_limits(bounds()).ok()?;
+        let (w, h) = decoder.dimensions();
+        (u64::from(w) * u64::from(h) <= 4_194_304).then(|| (decoder.into_frames(), (w, h)))
+    }
+    match format {
+        ImageFormat::Gif => of(GifDecoder::new(Cursor::new(data)).ok()?),
+        ImageFormat::WebP => {
+            let decoder = WebPDecoder::new(Cursor::new(data)).ok()?;
+            decoder.has_animation().then(|| of(decoder))?
+        }
+        _ => None,
+    }
+}
+/// A frame of a picture of `whole` size, at most `side` px along either
+/// edge, with the time a browser gives it.
+pub(super) fn shown(
+    frame: image::ImageResult<image::Frame>,
+    whole: (u32, u32),
     side: u32,
-    budget: usize,
-) -> Option<Picture> {
-    decoder.set_limits(bounds()).ok()?;
-    let (w, h) = decoder.dimensions();
-    let pixels = u64::from(w) * u64::from(h);
-    // Animated codecs need a compositing canvas and can retain the previous
-    // disposal frame in addition to the current frame and the scaled copies.
-    if pixels > 4_194_304 {
+) -> Option<Frame> {
+    let frame = frame.ok()?;
+    let (num, den) = frame.delay().numer_denom_ms();
+    // Files that ask for no time at all, or next to none, mean the usual.
+    let delay_ms = match num.checked_div(den)? {
+        0..=10 => 100,
+        ms => ms.min(60_000),
+    };
+    let bitmap = frame.into_buffer();
+    if bitmap.dimensions() != whole {
         return None;
     }
-    let mut frames = Vec::new();
+    let bitmap = if whole.0.max(whole.1) > side {
+        DynamicImage::ImageRgba8(bitmap)
+            .thumbnail(side, side)
+            .into_rgba8()
+    } else {
+        bitmap
+    };
+    Some(Frame {
+        width: bitmap.width(),
+        height: bitmap.height(),
+        rgba: bitmap.into_raw(),
+        delay_ms,
+    })
+}
+/// A moving picture: every frame of a short one, the first of one that would
+/// not fit, with the film that plays it.
+fn animation(data: &[u8], format: ImageFormat, side: u32, budget: usize) -> Option<Picture> {
+    let (decoder, whole) = composed(data, format)?;
+    let pixels = u64::from(whole.0) * u64::from(whole.1);
+    let mut frames: Vec<Frame> = Vec::new();
     let mut bytes = 0;
-    for frame in decoder.into_frames() {
-        let frame = frame.ok()?;
-        if frames.len() >= MAX_FRAMES || pixels * (frames.len() as u64 + 1) > MAX_PIXELS {
+    for frame in decoder {
+        let frame = shown(frame, whole, side)?;
+        bytes += frame.rgba.len();
+        let count = frames.len();
+        if count > 0
+            && (count >= MAX_FRAMES || bytes > budget || pixels * (count as u64 + 1) > MAX_PIXELS)
+        {
             frames.truncate(1);
             return Some(Picture {
                 frames,
-                poster_only: true,
-                whole: (w, h),
+                film: Some(Film::new(data, format, side)),
+                whole,
             });
         }
-        let (num, den) = frame.delay().numer_denom_ms();
-        let delay_ms = num.checked_div(den)?.clamp(67, 60_000);
-        let bitmap = frame.into_buffer();
-        if bitmap.dimensions() != (w, h) {
-            return None;
-        }
-        let bitmap = if w.max(h) > side {
-            DynamicImage::ImageRgba8(bitmap)
-                .thumbnail(side, side)
-                .into_rgba8()
-        } else {
-            bitmap
-        };
-        bytes += bitmap.len();
-        if bytes > budget {
-            frames.truncate(1);
-            return Some(Picture {
-                frames,
-                poster_only: true,
-                whole: (w, h),
-            });
-        }
-        frames.push(Frame {
-            width: bitmap.width(),
-            height: bitmap.height(),
-            rgba: bitmap.into_raw(),
-            delay_ms,
-        });
+        frames.push(frame);
     }
     (!frames.is_empty()).then_some(Picture {
         frames,
-        poster_only: false,
-        whole: (w, h),
+        film: None,
+        whole,
     })
 }
 pub(crate) fn private_picture(data: &[u8]) -> Option<Picture> {
@@ -194,7 +234,7 @@ pub(crate) fn message_picture(data: &[u8]) -> Option<Picture> {
     };
     if moves
         && let Some(picture) = sized(data, format, 480, MAX_RGBA, false)
-        && picture.frames.len() > 1
+        && picture.moves()
     {
         return Some(picture);
     }
@@ -229,7 +269,7 @@ fn fitted(data: &[u8], format: ImageFormat) -> Option<Picture> {
 fn alone(image: DynamicImage, whole: (u32, u32)) -> Picture {
     Picture {
         frames: vec![frame(image)],
-        poster_only: false,
+        film: None,
         whole,
     }
 }
@@ -279,11 +319,11 @@ fn sized(
         return still(data, format, side);
     }
     match format {
-        ImageFormat::Gif => animation(GifDecoder::new(Cursor::new(data)).ok()?, side, budget),
+        ImageFormat::Gif => animation(data, format, side, budget),
         ImageFormat::WebP => {
             let decoder = WebPDecoder::new(Cursor::new(data)).ok()?;
             if decoder.has_animation() {
-                animation(decoder, side, budget)
+                animation(data, format, side, budget)
             } else {
                 still(data, format, side)
             }
@@ -407,7 +447,7 @@ mod tests {
         for i in 0..n {
             encoder
                 .encode_frame(image::Frame::from_parts(
-                    image::RgbaImage::from_pixel(40, 24, image::Rgba([i as u8, 4, 50, 255])),
+                    image::RgbaImage::from_pixel(40, 24, image::Rgba([(37 * i) as u8, 4, 50, 255])),
                     0,
                     0,
                     image::Delay::from_numer_denom_ms(if i == 0 { 10 } else { 160 }, 1),
@@ -418,15 +458,32 @@ mod tests {
         bytes
     }
     #[test]
-    fn gif_respects_delay_and_memory_ceiling() {
+    fn a_gif_keeps_its_times_and_a_long_one_plays_as_a_film() {
         let p = picture(&gif(2), ImageFormat::Gif).unwrap();
         assert_eq!(p.frames.len(), 2);
-        assert_eq!(p.frames[0].delay_ms, 67);
+        // No time to speak of is a tenth of a second, as in a browser.
+        assert_eq!(p.frames[0].delay_ms, 100);
         assert_eq!(p.frames[1].delay_ms, 160);
         assert_ne!(p.frames[0].rgba, p.frames[1].rgba);
-        let poster = picture(&gif(MAX_FRAMES as u32 + 1), ImageFormat::Gif).unwrap();
-        assert!(poster.poster_only);
-        assert_eq!(poster.frames.len(), 1);
+        assert!(p.film.is_none());
+        let count = MAX_FRAMES + 1;
+        let long = picture(&gif(count as u32), ImageFormat::Gif).unwrap();
+        assert_eq!(long.frames.len(), 1);
+        // Every frame comes, and after the last the first again.
+        let reel = long.film.unwrap().play();
+        let take = || {
+            loop {
+                match reel.take() {
+                    Ok(frame) => return frame,
+                    Err(std::sync::mpsc::TryRecvError::Empty) => std::thread::yield_now(),
+                    Err(error) => panic!("{error}"),
+                }
+            }
+        };
+        let round: Vec<_> = (0..count).map(|_| take()).collect();
+        assert!(round.windows(2).all(|pair| pair[0] != pair[1]));
+        assert_eq!(round[0], long.frames[0]);
+        assert_eq!(take(), round[0]);
         assert!(picture(&gif(1)[..10], ImageFormat::Gif).is_none());
     }
     #[test]
