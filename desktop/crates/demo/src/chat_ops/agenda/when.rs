@@ -337,7 +337,8 @@ impl When {
                 | Key::End
                 | Key::Backspace
                 | Key::Delete
-                | Key::SelectAll),
+                | Key::SelectAll
+                | Key::Far(_)),
             ) if focus == Spot::Pick(Part::Time) => self.picker.edit(*k),
             Event::Key(k) => {
                 if let Spot::Pick(part) = focus {

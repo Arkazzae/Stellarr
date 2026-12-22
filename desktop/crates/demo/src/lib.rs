@@ -79,13 +79,13 @@ mod typing;
 mod view;
 pub use live::{Action, Message};
 mod login;
-use editor::Hand;
+use editor::{Hand, band, line_on};
 use fixture::PEOPLE;
 pub use login::{Login, LoginAction};
 pub use shell::{Edge, PIP_SIZE, POPOUT_SIZE, PipInput, Windows};
 pub use social::follow::Follow;
 use stellarr_ui::input::Focus;
-pub use stellarr_ui::input::{Cursor, Event, Key, RawKey};
+pub use stellarr_ui::input::{Cursor, Event, Far, Key, RawKey};
 
 const CHANNELS: [&str; 4] = ["ogólny", "nocne-wypady", "fotografia", "giełda-sprzętu"];
 
@@ -689,6 +689,7 @@ impl ChatScene {
 
     /// Apply one input. True requests a redraw even for the final stationary frame.
     pub fn event(&mut self, event: Event, now_ms: u64) -> bool {
+        let event = self.far_in_words(event);
         if let Some(redraw) = self.field_menu_event(&event, now_ms) {
             return redraw;
         }
@@ -927,21 +928,20 @@ impl ChatScene {
         if self.inline_edit_event(&event) {
             return true;
         }
-        let body_changed = matches!(
-            event,
-            Event::Text(_)
-                | Event::Key(
-                    Key::Cut
-                        | Key::Undo
-                        | Key::Redo
-                        | Key::Backspace
-                        | Key::Delete
-                        | Key::Bold
-                        | Key::Italic
-                        | Key::Strike
-                        | Key::Code
-                )
-        );
+        let body_changed = match event {
+            Event::Text(_) => true,
+            Event::Key(
+                Key::Cut
+                | Key::Undo
+                | Key::Redo
+                | Key::Bold
+                | Key::Italic
+                | Key::Strike
+                | Key::Code,
+            ) => true,
+            Event::Key(key) => key.erases(),
+            _ => false,
+        };
         let focused = self.focus.focused;
         let editing = matches!(focused, Some(Input | Query));
         match event {

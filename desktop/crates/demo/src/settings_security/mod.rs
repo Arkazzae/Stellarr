@@ -269,6 +269,11 @@ impl Pane {
         };
         Some((words, entry))
     }
+    /// What `key` is in a box, which has one line, and may show only dots.
+    fn own_key(&self, t: Target, key: Key) -> Key {
+        let key = in_line(key);
+        if self.masked(t) { key.veiled() } else { key }
+    }
     fn draft_mut(&mut self, t: Target) -> Option<&mut Draft> {
         let Target::Input(i) = t else { return None };
         let d = self.fields.get_mut(i)?;
@@ -585,18 +590,21 @@ impl ChatScene {
                 | Key::Down
                 | Key::Undo
                 | Key::Redo
-                | Key::SelectAll),
+                | Key::SelectAll
+                | Key::Far(_)),
             ) => {
+                let own = self.account.own_key(t, *key);
                 if let Some(d) = self.account.draft_mut(t) {
-                    d.key_at(Rect::default(), Hand::ONE, in_line(*key), false);
+                    d.key_at(Rect::default(), Hand::ONE, own, false);
                 }
-                if matches!(key, Key::Backspace | Key::Delete | Key::Undo | Key::Redo) {
+                if key.erases() || matches!(key, Key::Undo | Key::Redo) {
                     self.unsay();
                 }
             }
             Event::Extend(key) => {
+                let own = self.account.own_key(t, *key);
                 if let Some(d) = self.account.draft_mut(t) {
-                    d.move_key(in_line(*key), true)
+                    d.move_key(own, true)
                 }
             }
             Event::Key(key @ (Key::Copy | Key::Cut)) => self.security_copy(t, *key == Key::Cut),

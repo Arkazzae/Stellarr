@@ -743,7 +743,7 @@ impl ChatScene {
         if let Some(text) = p.search.key_at(input(r), Hand::ONE, key, extend) {
             self.action = Some(Action::Copy(text));
         }
-        if matches!(key, Key::Backspace | Key::Delete | Key::Cut) {
+        if key.erases() || key == Key::Cut {
             self.shell.board.panel.scroll = 0;
         }
         true

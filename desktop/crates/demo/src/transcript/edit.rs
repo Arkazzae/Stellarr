@@ -199,13 +199,11 @@ impl Editing {
                 | Key::Cut
                 | Key::Undo
                 | Key::Redo
-                | Key::Copy),
+                | Key::Copy
+                | Key::Far(_)),
             ) if !saving || matches!(key, Key::Copy) => {
                 copy = self.draft.key_at(field, hand, *key, false);
-                if matches!(
-                    key,
-                    Key::Backspace | Key::Delete | Key::Cut | Key::Undo | Key::Redo
-                ) {
+                if key.erases() || matches!(key, Key::Cut | Key::Undo | Key::Redo) {
                     EditInput::Changed
                 } else {
                     EditInput::Kept

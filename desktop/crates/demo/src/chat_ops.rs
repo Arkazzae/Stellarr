@@ -1105,7 +1105,7 @@ impl ChatScene {
             }
             Event::Key(k) if !t.hint.is_empty() => {
                 t.edit.edit(*k);
-                if matches!(k, Key::Delete | Key::Backspace) {
+                if k.erases() {
                     t.nonce = new_message_id()
                 }
             }

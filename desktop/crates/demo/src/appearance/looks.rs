@@ -238,9 +238,10 @@ fn write(d: &mut Draft, e: &Event, takes: impl Fn(&str) -> bool) -> Option<Optio
             | Key::Home
             | Key::End
             | Key::Backspace
-            | Key::Delete),
+            | Key::Delete
+            | Key::Far(_)),
         ) => return Some(d.key_at(Rect::default(), Hand::ONE, *key, false)),
-        Event::Extend(key @ (Key::Left | Key::Right | Key::Home | Key::End)) => {
+        Event::Extend(key @ (Key::Left | Key::Right | Key::Home | Key::End | Key::Far(_))) => {
             d.move_key(*key, true)
         }
         Event::Text(text) => put(d, text),

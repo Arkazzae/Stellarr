@@ -320,6 +320,7 @@ impl ChatScene {
         let b = &mut self.gifs;
         let p = b.picker.as_mut().unwrap();
         let old = p.query.body.clone();
+        let mut copied = None;
         let mut fire = None;
         match event {
             Event::Move(x, y) => self.pointer = Some((*x, *y)),
@@ -398,7 +399,12 @@ impl ChatScene {
                 p.query.caret = p.query.body.len();
                 p.focus = Target::Search
             }
-            Event::Key(k) if p.focus == Target::Search && *k != Key::Down => p.query.edit(*k),
+            Event::Key(k) | Event::Extend(k)
+                if p.focus == Target::Search && k.near() != Key::Down =>
+            {
+                let extend = matches!(event, Event::Extend(_));
+                copied = p.query.key_at(Rect::default(), Hand::ONE, *k, extend);
+            }
             Event::Key(k @ (Key::Left | Key::Right | Key::Down | Key::Up))
                 if !p.items.is_empty() =>
             {
@@ -425,6 +431,7 @@ impl ChatScene {
             }
             _ => {}
         }
+        self.action = copied.map(Action::Copy).or(self.action.take());
         if p.query.body != old {
             // What was found stays until the search for the new words begins.
             p.send_error = false;

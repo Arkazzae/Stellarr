@@ -377,6 +377,11 @@ fn it_opens_in_the_window_its_button_is_in() {
     key(&mut s, Key::Escape);
     s.tick(10);
     assert!(s.with_popout(|c| c.board_open()).unwrap());
+    // Its pads take an arrow with Ctrl as one without.
+    s.with_popout(|c| c.shell.board.panel.focus = Some(Part::Pad(0)));
+    s.popout_event(Event::Key(Key::Far(Far::WordRight)), 0);
+    let on = s.with_popout(|c| c.shell.board.panel.focus).unwrap();
+    assert!(on == Some(Part::Pad(1)));
     let at = s.with_popout(|c| middle(part(c, Part::Pad(0)))).unwrap();
     for e in [Event::Move(at.0, at.1), Event::Down, Event::Up] {
         s.popout_event(e, 0);

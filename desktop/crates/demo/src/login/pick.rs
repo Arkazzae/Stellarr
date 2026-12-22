@@ -157,6 +157,7 @@ impl Login {
             return None;
         }
         let cells = self.in_cells(f);
+        let key = if self.dotted(f) { key.veiled() } else { key };
         let d = self.draft_mut(f);
         let before = d.body.len();
         let copied = d.key_at(Rect::default(), Hand::ONE, key, extend);

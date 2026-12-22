@@ -404,6 +404,7 @@ pub(super) fn edit(d: &mut Draft, e: &Event) -> Option<Option<String>> {
             | Key::SelectAll
             | Key::Copy
             | Key::Cut
+            | Key::Far(_)
     ) {
         return None;
     }
@@ -487,16 +488,14 @@ impl Area {
         let last = self.lines.len() - 1;
         self.along((self.first() + row as usize).min(last), x)
     }
-    /// The caret's place a line up or down.
-    pub fn step(&self, up: bool) -> usize {
+    /// Where a key that goes by lines leads from the caret.
+    pub fn step(&self, key: Key) -> usize {
         let i = self.current();
-        let to = if up {
-            i.checked_sub(1)
-        } else {
-            Some(i + 1).filter(|i| *i < self.lines.len())
-        };
-        let ends = if up { 0 } else { self.text.len() };
-        to.map_or(ends, |to| self.along(to, self.x(i, self.caret)))
+        let along = |to| self.along(to, self.x(i, self.caret));
+        let to = line_on(&self.text, &self.lines, i, key, along);
+        // Not past the break a line ends in.
+        let end = self.lines[i].start + self.words(i).len();
+        if key == Key::End { to.min(end) } else { to }
     }
     /// Where an input method puts its window.
     pub fn place(&self) -> (i32, i32) {
@@ -564,8 +563,8 @@ mod tests {
         let area = Area::new(&d, "", r, AREA_LINE);
         assert_eq!(area.lines, [0..4, 4..11, 11..11]);
         assert_eq!((area.current(), area.first()), (2, 0));
-        assert_eq!(area.step(true), 4);
-        assert_eq!(area.step(false), 11);
+        assert_eq!(area.step(Key::Up), 4);
+        assert_eq!(area.step(Key::Down), 11);
         assert_eq!(area.at(10, 12), 0);
         assert_eq!(area.at(300, 35), 10);
         // A fourth line moves the first one out.

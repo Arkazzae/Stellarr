@@ -276,6 +276,11 @@ impl ChatScene {
             None => Cursor::Default,
         }
     }
+    /// Whether what is typed goes to the search.
+    pub(crate) fn activity_search_keys(&self) -> bool {
+        let picker = self.activity.picker.as_deref();
+        picker.is_some_and(|p| p.focus == Some(Target::Search))
+    }
     fn card_inert(&self, i: usize) -> bool {
         let entry = self
             .activity
@@ -370,16 +375,16 @@ impl ChatScene {
                 p.preedit.clear();
             }
             Event::Preedit(s) if layout.search.is_some() => p.preedit = s.clone(),
-            Event::Key(Key::SelectAll) if p.focus == Some(Target::Search) => {
-                p.query.anchor = Some(0);
-                p.query.caret = p.query.body.len();
-            }
             Event::Key(Key::Down) if p.focus == Some(Target::Search) => {
                 let first = layout.content.cards.first();
                 p.focus = first.map(|c| Target::Card(c.index));
                 reveal(p, &layout);
             }
-            Event::Key(k) if p.focus == Some(Target::Search) => p.query.edit(*k),
+            Event::Key(k) | Event::Extend(k) if p.focus == Some(Target::Search) => {
+                let extend = matches!(event, Event::Extend(_));
+                let copied = p.query.key_at(Rect::default(), Hand::ONE, *k, extend);
+                self.action = copied.map(Action::Copy).or(self.action.take());
+            }
             Event::Key(k @ (Key::Left | Key::Right | Key::Up | Key::Down)) => {
                 let cards = layout.content.cards.iter();
                 let cards: Vec<_> = cards.map(|c| (c.index, c.rect)).collect();

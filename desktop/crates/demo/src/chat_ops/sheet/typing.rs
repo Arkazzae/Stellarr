@@ -143,10 +143,10 @@ impl ChatScene {
     /// A key in the focused field, picking on from the caret to `extend`.
     /// False where no field has the keyboard or the key is not one it takes.
     pub(super) fn edit_in_sheet(&mut self, key: Key, extend: bool) -> bool {
-        use Key::{Backspace, Delete, Down, End, Home, Left, Redo, Right, Undo, Up};
+        use Key::{Backspace, Delete, Down, End, Far, Home, Left, Redo, Right, Undo, Up};
         if !matches!(
             key,
-            Backspace | Delete | Down | End | Home | Left | Redo | Right | Undo | Up
+            Backspace | Delete | Down | End | Far(_) | Home | Left | Redo | Right | Undo | Up
         ) {
             return false;
         }
@@ -154,18 +154,17 @@ impl ChatScene {
             return false;
         };
         // In several lines the arrows, Home and End go by them.
-        let lines = entry.area.is_some() && matches!(key, Down | End | Home | Up);
+        let lines = entry.area.is_some() && key.by_line();
         let to = lines.then(|| entry.along(r, key));
         let Some(d) = self.sheet_draft() else {
             return true;
         };
         if let Some(to) = to {
-            d.anchor = extend.then_some(d.anchor.unwrap_or(d.caret));
-            d.caret = to;
+            d.go(key, to, extend);
         } else {
             d.key_at(r, Hand::ONE, key, extend);
         }
-        if matches!(key, Backspace | Delete | Redo | Undo) {
+        if key.erases() || matches!(key, Redo | Undo) {
             self.sheet_typed();
         } else {
             self.follow_sheet_caret();

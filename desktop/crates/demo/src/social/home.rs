@@ -273,6 +273,9 @@ impl ChatScene {
             if d.body.is_empty() {
                 face.draw(s, x, y, look.hint, DIM)
             } else {
+                if look.keys {
+                    band(s, face, &d.body, d.selection(), (start, y));
+                }
                 face.draw(s, start, y, &d.body, INK)
             }
             if look.keys {
@@ -718,15 +721,18 @@ impl ChatScene {
                     &mut p.home.query
                 };
                 let before = f.body.clone();
+                let mut copied = None;
                 match event {
                     Event::Text(t) if f.body.len() + t.len() <= 128 => {
                         f.insert(&t.replace(['\n', '\r'], " "))
                     }
-                    Event::Key(key) => f.edit(key),
+                    Event::Key(key) => copied = f.key_at(Rect::default(), Hand::ONE, key, false),
+                    Event::Extend(key) => f.move_key(key, true),
                     _ => {}
                 }
                 let changed = f.body != before;
                 p.home.focus = None;
+                self.action = copied.map(Action::Copy).or(self.action.take());
                 if changed && adding {
                     p.friends.answer = None
                 } else if changed {

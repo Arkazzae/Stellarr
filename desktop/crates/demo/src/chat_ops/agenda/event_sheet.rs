@@ -1018,10 +1018,10 @@ impl ChatScene {
         let caret = marked
             .zip(at)
             .and_then(|(f, at)| self.event_caret(&l, f, at));
-        let line_up = |c: &Self, up| {
+        let by_line = |c: &Self, key| {
             let r = about_words(l.paper.rect(Field::About)?);
             let draft = &c.event_sheet()?.about;
-            Some(Area::new(draft, "", r, AREA_LINE).step(up))
+            Some(Area::new(draft, "", r, AREA_LINE).step(key))
         };
         let composing = !self.preedit.is_empty();
         match e {
@@ -1099,14 +1099,12 @@ impl ChatScene {
                 }
             }
             Event::Key(_) | Event::Extend(_) | Event::Tab { .. } if composing => {}
-            Event::Key(k @ (Key::Up | Key::Down)) | Event::Extend(k @ (Key::Up | Key::Down))
-                if focus == Field::About =>
-            {
-                let to = line_up(self, *k == Key::Up);
+            Event::Key(k) | Event::Extend(k) if focus == Field::About && k.by_line() => {
+                let to = by_line(self, *k);
                 let extend = matches!(e, Event::Extend(_));
                 let sheet = self.event_sheet_mut().unwrap();
                 if let Some(to) = to {
-                    sheet.about.jump(to, extend);
+                    sheet.about.go(*k, to, extend);
                 }
             }
             Event::Key(k @ (Key::PageUp | Key::PageDown)) if focus != CALENDAR => {

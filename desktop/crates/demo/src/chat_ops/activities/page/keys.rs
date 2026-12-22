@@ -112,9 +112,16 @@ fn command() -> u32 {
 /// keys that are the app's own: Esc, and the call's.
 pub(super) fn key(key: Key, extend: bool) -> Option<Vec<ToHelper>> {
     let shift = if extend { modifiers::SHIFT } else { 0 };
-    let plain = |vk, x11, scan, extended| Some(press(code(vk, x11, scan, extended), shift, None));
+    // The page has fields of its own, with the system's keys in them.
+    let held = shift
+        | if matches!(key, Key::Far(_)) {
+            command()
+        } else {
+            0
+        };
+    let plain = |vk, x11, scan, extended| Some(press(code(vk, x11, scan, extended), held, None));
     let chord = |c: char, more: u32| Some(press(of(c)?, command() | more, None));
-    match key {
+    match key.near() {
         Key::Enter => Some(press(ENTER, shift, Some(13))),
         Key::Submit => Some(press(ENTER, command(), None)),
         Key::Backspace => plain(0x08, 22, 0x0e, false),
@@ -145,7 +152,8 @@ pub(super) fn key(key: Key, extend: bool) -> Option<Vec<ToHelper>> {
         | Key::VoiceLeave
         | Key::VoiceStopVideo
         | Key::VoicePanel
-        | Key::VoiceCommand(_) => None,
+        | Key::VoiceCommand(_)
+        | Key::Far(_) => None,
     }
 }
 

@@ -851,8 +851,11 @@ impl ChatScene {
             // While something is composed, the keys belong to it.
             Event::Key(_) | Event::Extend(_) if !self.preedit.is_empty() => {}
             Event::Key(Key::Enter | Key::Submit) => self.account_save(now),
-            Event::Key(Key::Backspace)
-                if p.words.caret == 0 && p.words.selection().is_empty() && p.emoji.is_some() =>
+            Event::Key(key)
+                if key.near() == Key::Backspace
+                    && p.words.caret == 0
+                    && p.words.selection().is_empty()
+                    && p.emoji.is_some() =>
             {
                 p.emoji = None
             }
@@ -887,9 +890,14 @@ impl ChatScene {
             Key::Down if row + 1 == w.lines.len() => w.text.len(),
             Key::Up => w.on(row as i32 - 1, w.x(row, w.caret) as u32),
             Key::Down => w.on(row as i32 + 1, w.x(row, w.caret) as u32),
-            Key::Left | Key::Right | Key::Backspace | Key::Delete => {
+            Key::Far(Far::EraseLine) => {
+                p.words.go(key, w.lines[row].start, false);
+                self.account_edited();
+                return;
+            }
+            Key::Left | Key::Right | Key::Backspace | Key::Delete | Key::Far(_) => {
                 p.words.move_key(key, extend);
-                if matches!(key, Key::Backspace | Key::Delete) {
+                if key.erases() {
                     self.account_edited();
                 }
                 return;

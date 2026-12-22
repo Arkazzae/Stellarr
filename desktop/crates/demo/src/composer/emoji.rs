@@ -173,8 +173,11 @@ impl ChatScene {
             Event::Scroll(_) => {}
             // Written on in the field, with the grid still open.
             _ if self.emoji.away() => return false,
-            Event::Key(_) | Event::Text(_) | Event::Tab { .. } | Event::Preedit(_) => {}
-            Event::Extend(_) => return true,
+            Event::Key(_)
+            | Event::Extend(_)
+            | Event::Text(_)
+            | Event::Tab { .. }
+            | Event::Preedit(_) => {}
             _ => return false,
         }
         if let Some(value) = self.emoji.event(e, place) {

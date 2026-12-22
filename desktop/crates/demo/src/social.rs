@@ -1573,7 +1573,8 @@ impl ChatScene {
             }
             Event::Text(text) if p.takes_words() => {
                 let text = if p.pin() {
-                    let room = 6usize.saturating_sub(p.field.body.len());
+                    let kept = p.field.body.len() - p.field.selection().len();
+                    let room = 6usize.saturating_sub(kept);
                     text.chars()
                         .filter(char::is_ascii_digit)
                         .take(room)
@@ -1607,14 +1608,13 @@ impl ChatScene {
                     if let Some(data) = p.field.key_at(r, hand, key, extend) {
                         self.action = Some(Action::Copy(data))
                     }
-                } else if !extend {
+                } else if !matches!(key, Key::Copy | Key::Cut) {
+                    // Dots, and nobody takes a code out of them.
                     p.field.forget();
-                    p.field.edit(key);
+                    let one = Rect::default();
+                    p.field.key_at(one, Hand::ONE, key.veiled(), extend);
                 }
-                if matches!(
-                    key,
-                    Key::Delete | Key::Backspace | Key::Cut | Key::Undo | Key::Redo
-                ) {
+                if key.erases() || matches!(key, Key::Cut | Key::Undo | Key::Redo) {
                     p.retry = None;
                 }
                 return;

@@ -350,9 +350,12 @@ impl ChatScene {
     /// An input in the stage's window: its member menu, the call's keys and
     /// its question, then the stage, as the main window's reach them.
     pub fn popout_event(&mut self, event: Event, now: u64) -> bool {
-        self.with_popout(|c| match c.field_menu_event(&event, now) {
-            Some(redraw) => redraw,
-            None => c.popout_input(event, now),
+        self.with_popout(|c| {
+            let event = c.far_in_words(event);
+            match c.field_menu_event(&event, now) {
+                Some(redraw) => redraw,
+                None => c.popout_input(event, now),
+            }
         })
         .unwrap_or(false)
     }

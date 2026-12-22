@@ -132,7 +132,7 @@ pub(crate) enum SlotKey {
 
 impl SlotKey {
     fn of(key: Key) -> Option<Self> {
-        Some(match key {
+        Some(match key.near() {
             Key::Enter | Key::Submit => Self::Enter,
             Key::Backspace => Self::Backspace,
             Key::Delete => Self::Delete,

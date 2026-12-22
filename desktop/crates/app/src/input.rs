@@ -1,8 +1,8 @@
 use crate::zoom::{Turned, Zoom};
 use std::time::{Duration, Instant};
 use stellarr_client::voice::keys::{Bindings, Chord, TALK};
-use stellarr_demo::{ChatScene, Event, Key};
-use stellarr_ui::input::{RawKey, modifiers};
+use stellarr_demo::{ChatScene, Event, Far, Key};
+use stellarr_ui::input::{RawKey, System, modifiers};
 use winit::{
     event::{Ime, MouseButton, MouseScrollDelta, WindowEvent},
     keyboard::{Key as WKey, ModifiersState, NamedKey, PhysicalKey},
@@ -123,6 +123,71 @@ fn still_held(talk: &Chord, m: ModifiersState) -> bool {
         || talk.alt && !m.alt_key()
         || talk.shift && !m.shift_key()
         || talk.meta && !m.super_key())
+}
+/// Whether the key of the system's shortcuts is held.
+fn command(m: ModifiersState) -> bool {
+    if cfg!(target_os = "macos") {
+        m.super_key()
+    } else {
+        m.control_key()
+    }
+}
+/// Whether a press pastes: Shift with Insert does too, as in Chrome.
+fn pastes(key: &WKey, m: ModifiersState) -> bool {
+    match key {
+        WKey::Character(c) => c.eq_ignore_ascii_case("v") && command(m) && !m.alt_key(),
+        WKey::Named(NamedKey::Insert) => m == ModifiersState::SHIFT,
+        _ => false,
+    }
+}
+/// What an arrow, Home, End, Backspace, Delete or Insert is with `m` held, and
+/// whether it selects: Chrome's table for each system (`editing_behavior.cc`),
+/// and on macOS the system's own keys. What a field makes of it is in the
+/// demo's `editor`; without one its `near` counts. None: it does nothing.
+fn field_key(system: System, key: NamedKey, m: ModifiersState) -> Option<(Key, bool)> {
+    use NamedKey::*;
+    let (mac, shift) = (system == System::Mac, m.shift_key());
+    let held = m - ModifiersState::SHIFT;
+    let ctrl = held == ModifiersState::CONTROL;
+    let alt = held == ModifiersState::ALT;
+    let word = if mac { alt } else { ctrl };
+    let line = mac && held == ModifiersState::SUPER;
+    let far = |far| Some((Key::Far(far), false));
+    let goes = |key| Some((key, shift));
+    match key {
+        ArrowLeft if word => goes(Key::Far(Far::WordLeft)),
+        ArrowRight if word => goes(Key::Far(Far::WordRight)),
+        ArrowUp if word => goes(Key::Far(Far::ParagraphUp)),
+        ArrowDown if word => goes(Key::Far(Far::ParagraphDown)),
+        ArrowLeft if line => goes(Key::Home),
+        ArrowRight if line => goes(Key::End),
+        ArrowUp if line => goes(Key::Far(Far::Top)),
+        ArrowDown if line => goes(Key::Far(Far::Bottom)),
+        Home if ctrl && !mac => goes(Key::Far(Far::Top)),
+        End if ctrl && !mac => goes(Key::Far(Far::Bottom)),
+        ArrowLeft => goes(Key::Left),
+        ArrowRight => goes(Key::Right),
+        ArrowUp => goes(Key::Up),
+        ArrowDown => goes(Key::Down),
+        Home => goes(Key::Home),
+        End => goes(Key::End),
+        Backspace if line => far(Far::EraseLine),
+        Backspace if word && shift && !mac => match system {
+            System::Linux => far(Far::EraseLine),
+            _ => None,
+        },
+        Backspace if word => far(Far::EraseWord),
+        Backspace if alt && system == System::Windows => {
+            Some((if shift { Key::Redo } else { Key::Undo }, false))
+        }
+        Backspace => Some((Key::Backspace, false)),
+        Delete if word && shift && !mac => None,
+        Delete if word => far(Far::DeleteWord),
+        Delete if m == ModifiersState::SHIFT => Some((Key::Cut, false)),
+        Delete => Some((Key::Delete, false)),
+        Insert if m == ModifiersState::CONTROL => Some((Key::Copy, false)),
+        _ => None,
+    }
 }
 fn shortcut(keys: &Bindings, c: &Chord) -> Option<Key> {
     // The bound actions first: a chord the person chose wins over a fixed one.
@@ -282,14 +347,7 @@ impl Input {
             self.held.remove(at);
             return Some(self.raw_event(code, &press.key, false, false));
         }
-        let command = if cfg!(target_os = "macos") {
-            self.modifiers.super_key()
-        } else {
-            self.modifiers.control_key()
-        };
-        let paste = matches!(&press.key, WKey::Character(k) if k.eq_ignore_ascii_case("v"))
-            && command
-            && !self.modifiers.alt_key();
+        let paste = pastes(&press.key, self.modifiers);
         let app = matches!(press.key, WKey::Named(NamedKey::Escape | NamedKey::Tab));
         if !wants || press.synthetic || self.claimed || paste || app {
             return None;
@@ -441,17 +499,7 @@ impl Input {
                 // Files copied in a file manager and copied pictures paste
                 // as files, as the web's field takes `clipboardData.files`;
                 // anything else pastes as text.
-                let command = if cfg!(target_os = "macos") {
-                    m.super_key()
-                } else {
-                    m.control_key()
-                };
-                if command
-                    && !m.alt_key()
-                    && !key.repeat
-                    && matches!(&key.logical_key, WKey::Character(c) if c.eq_ignore_ascii_case("v"))
-                    && self.takes_clip(chat)
-                {
+                if pastes(&key.logical_key, m) && !key.repeat && self.takes_clip(chat) {
                     return None;
                 }
             }
@@ -535,24 +583,12 @@ impl Input {
                     return None;
                 }
                 use NamedKey::*;
-                let movement = |key| {
-                    if self.modifiers.shift_key() {
-                        Event::Extend(key)
-                    } else {
-                        Event::Key(key)
-                    }
-                };
-                let command = if cfg!(target_os = "macos") {
-                    self.modifiers.super_key()
-                } else {
-                    self.modifiers.control_key()
-                };
+                let command = command(self.modifiers);
                 match event.logical_key {
-                    WKey::Character(ref key)
-                        if command
-                            && !self.modifiers.alt_key()
-                            && !key.eq_ignore_ascii_case("v") =>
-                    {
+                    ref key if pastes(key, self.modifiers) => {
+                        return (!event.repeat).then(clipboard_words).flatten();
+                    }
+                    WKey::Character(ref key) if command && !self.modifiers.alt_key() => {
                         Event::Key(match key.to_ascii_lowercase().as_str() {
                             "a" => Key::SelectAll,
                             "f" => Key::Find,
@@ -572,34 +608,19 @@ impl Input {
                         Event::Key(Key::Submit)
                     }
                     WKey::Named(Enter) if self.modifiers.shift_key() => Event::Text("\n".into()),
-                    WKey::Named(ArrowLeft) if command => movement(Key::Home),
-                    WKey::Named(ArrowRight) if command => movement(Key::End),
-                    WKey::Character(ref key)
-                        if key.eq_ignore_ascii_case("v")
-                            && !event.repeat
-                            && !self.modifiers.alt_key()
-                            && (if cfg!(target_os = "macos") {
-                                self.modifiers.super_key()
-                            } else {
-                                self.modifiers.control_key()
-                            }) =>
-                    {
-                        return clipboard_words();
-                    }
                     WKey::Named(ContextMenu) => Event::Key(Key::Menu),
                     WKey::Named(F10) if self.modifiers.shift_key() => Event::Key(Key::Menu),
                     WKey::Named(Tab) => Event::Tab {
                         reverse: self.modifiers.shift_key(),
                     },
                     WKey::Named(Enter) => Event::Key(Key::Enter),
-                    WKey::Named(Backspace) => Event::Key(Key::Backspace),
-                    WKey::Named(Delete) => Event::Key(Key::Delete),
-                    WKey::Named(ArrowLeft) => movement(Key::Left),
-                    WKey::Named(ArrowRight) => movement(Key::Right),
-                    WKey::Named(ArrowUp) => movement(Key::Up),
-                    WKey::Named(ArrowDown) => movement(Key::Down),
-                    WKey::Named(Home) => movement(Key::Home),
-                    WKey::Named(End) => movement(Key::End),
+                    WKey::Named(
+                        key @ (Backspace | Delete | Insert | ArrowLeft | ArrowRight | ArrowUp
+                        | ArrowDown | Home | End),
+                    ) => match field_key(System::HERE, key, self.modifiers)? {
+                        (key, true) => Event::Extend(key),
+                        (key, false) => Event::Key(key),
+                    },
                     WKey::Named(PageUp) => Event::Key(Key::PageUp),
                     WKey::Named(PageDown) => Event::Key(Key::PageDown),
                     WKey::Named(Escape) => Event::Key(Key::Escape),
@@ -648,6 +669,68 @@ mod tests {
         input.claimed = false;
         input.modifiers = ModifiersState::SHIFT;
         assert!(!input.window_key(&press(true, false)) && !input.full);
+    }
+
+    /// What a key is on Linux, on Windows and on macOS, `+` where it selects.
+    #[test]
+    fn each_system_has_its_own_keys_in_a_field() {
+        use NamedKey::*;
+        const NONE: ModifiersState = ModifiersState::empty();
+        const SHIFT: ModifiersState = ModifiersState::SHIFT;
+        const CTRL: ModifiersState = ModifiersState::CONTROL;
+        const ALT: ModifiersState = ModifiersState::ALT;
+        const META: ModifiersState = ModifiersState::SUPER;
+        let table = [
+            (NONE, ArrowLeft, ["Left"; 3]),
+            (SHIFT, ArrowRight, ["+Right"; 3]),
+            (SHIFT, Home, ["+Home"; 3]),
+            (NONE, End, ["End"; 3]),
+            (CTRL, ArrowLeft, ["WordLeft", "WordLeft", "Left"]),
+            (CTRL, ArrowRight, ["WordRight", "WordRight", "Right"]),
+            (
+                CTRL | SHIFT,
+                ArrowRight,
+                ["+WordRight", "+WordRight", "+Right"],
+            ),
+            (CTRL, ArrowUp, ["ParagraphUp", "ParagraphUp", "Up"]),
+            (
+                CTRL | SHIFT,
+                ArrowDown,
+                ["+ParagraphDown", "+ParagraphDown", "+Down"],
+            ),
+            (CTRL, Home, ["Top", "Top", "Home"]),
+            (CTRL | SHIFT, End, ["+Bottom", "+Bottom", "+End"]),
+            (NONE, Backspace, ["Backspace"; 3]),
+            (SHIFT, Backspace, ["Backspace"; 3]),
+            (CTRL, Backspace, ["EraseWord", "EraseWord", "Backspace"]),
+            (CTRL | SHIFT, Backspace, ["EraseLine", "", "Backspace"]),
+            (CTRL, Delete, ["DeleteWord", "DeleteWord", "Delete"]),
+            (CTRL | SHIFT, Delete, ["", "", "Delete"]),
+            (SHIFT, Delete, ["Cut"; 3]),
+            (CTRL, Insert, ["Copy"; 3]),
+            (NONE, Insert, [""; 3]),
+            (ALT, Backspace, ["Backspace", "Undo", "EraseWord"]),
+            (ALT | SHIFT, Backspace, ["Backspace", "Redo", "EraseWord"]),
+            (ALT, ArrowLeft, ["Left", "Left", "WordLeft"]),
+            (ALT, Delete, ["Delete", "Delete", "DeleteWord"]),
+            (META, ArrowLeft, ["Left", "Left", "Home"]),
+            (META | SHIFT, ArrowUp, ["+Up", "+Up", "+Top"]),
+            (META, Backspace, ["Backspace", "Backspace", "EraseLine"]),
+            // AltGr is both on Windows, and types.
+            (CTRL | ALT, ArrowLeft, ["Left"; 3]),
+        ];
+        let systems = [System::Linux, System::Windows, System::Mac];
+        for (held, key, wants) in table {
+            for (system, want) in systems.into_iter().zip(wants) {
+                let got = match field_key(system, key, held) {
+                    Some((Key::Far(far), extends)) => (format!("{far:?}"), extends),
+                    Some((key, extends)) => (format!("{key:?}"), extends),
+                    None => Default::default(),
+                };
+                let got = if got.1 { "+" } else { "" }.to_owned() + &got.0;
+                assert_eq!(got, want, "{key:?} with {held:?} on {system:?}");
+            }
+        }
     }
 
     #[test]

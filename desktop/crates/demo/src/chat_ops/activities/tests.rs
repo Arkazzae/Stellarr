@@ -383,6 +383,7 @@ fn solo_pill_search_and_categories() {
     shot(&c, "picker-categories-320");
     // Tab to the first category moves the row back.
     c.activity.picker.as_deref_mut().unwrap().focus = Some(picker::Target::Search);
+    assert!(c.typing(), "its letters are no talk key");
     c.event(Event::Tab { reverse: false }, 0);
     assert_eq!(
         c.activity.picker.as_deref().unwrap().focus,

@@ -197,7 +197,7 @@ impl Colour {
         match (self.on, key) {
             (_, Key::Enter | Key::Submit | Key::Escape) => return Tint::Closed,
             (Part::Code, _) => {
-                self.code.edit(key);
+                self.code.key_at(Rect::default(), Hand::ONE, key, false);
                 return self.typed(before);
             }
             (Part::Square, Key::Left) => step(&mut self.sat, -0.01),

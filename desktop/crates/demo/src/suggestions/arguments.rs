@@ -594,7 +594,8 @@ impl ChatScene {
                 | Key::Left
                 | Key::Right
                 | Key::Home
-                | Key::End),
+                | Key::End
+                | Key::Far(_)),
             ) => {
                 self.edit_argument(|words, _| words.key_at(Rect::default(), Hand::ONE, *key, false))
             }

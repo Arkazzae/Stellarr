@@ -42,6 +42,17 @@ pub enum Event {
     Raw(RawKey),
 }
 
+impl Event {
+    /// The event with its key alone, see [`Key::near`].
+    pub fn near(self) -> Self {
+        match self {
+            Event::Key(key) => Event::Key(key.near()),
+            Event::Extend(key) => Event::Extend(key.near()),
+            event => event,
+        }
+    }
+}
+
 /// A key as the keyboard has it: where it is, what it types with the
 /// layout, and whether it went down or came up.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -100,6 +111,86 @@ pub enum Key {
     Escape,
     /// The context menu key or Shift+F10, for the focused control.
     Menu,
+    /// An arrow, Home, End, Backspace or Delete that goes further than by a
+    /// letter or a line, as Ctrl makes it.
+    Far(Far),
+}
+/// How far a key goes in what is written.
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Hash)]
+pub enum Far {
+    WordLeft,
+    WordRight,
+    /// To the paragraph above, and to the one below.
+    ParagraphUp,
+    ParagraphDown,
+    /// To where the text begins, and to where it ends.
+    Top,
+    Bottom,
+    /// Takes away back to a word's start, or on to its end.
+    EraseWord,
+    DeleteWord,
+    /// Takes away back to the line's start, or on to its end.
+    EraseLine,
+    DeleteLine,
+}
+impl Key {
+    /// The key alone, for what has no words: a list, a slider, a page.
+    pub fn near(self) -> Self {
+        let Key::Far(far) = self else { return self };
+        match far {
+            Far::WordLeft => Key::Left,
+            Far::WordRight => Key::Right,
+            Far::ParagraphUp => Key::Up,
+            Far::ParagraphDown => Key::Down,
+            Far::Top => Key::Home,
+            Far::Bottom => Key::End,
+            Far::EraseWord | Far::EraseLine => Key::Backspace,
+            Far::DeleteWord | Far::DeleteLine => Key::Delete,
+        }
+    }
+    /// The key in a field that shows dots. They are one word, so that it
+    /// never tells where the words behind them are.
+    pub fn veiled(self) -> Self {
+        match self {
+            Key::Far(Far::WordLeft) => Key::Far(Far::Top),
+            Key::Far(Far::WordRight) => Key::Far(Far::Bottom),
+            Key::Far(Far::EraseWord) => Key::Far(Far::EraseLine),
+            Key::Far(Far::DeleteWord) => Key::Far(Far::DeleteLine),
+            key => key,
+        }
+    }
+    /// It goes by the lines a field shows.
+    pub fn by_line(self) -> bool {
+        let far = [
+            Far::ParagraphUp,
+            Far::ParagraphDown,
+            Far::EraseLine,
+            Far::DeleteLine,
+        ];
+        matches!(self, Key::Up | Key::Down | Key::Home | Key::End)
+            || matches!(self, Key::Far(f) if far.contains(&f))
+    }
+    /// It takes away what is written.
+    pub fn erases(self) -> bool {
+        matches!(self.near(), Key::Backspace | Key::Delete)
+    }
+}
+/// Whose rules the keys of a field follow.
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub enum System {
+    Linux,
+    Windows,
+    Mac,
+}
+impl System {
+    /// The one the app runs on.
+    pub const HERE: Self = if cfg!(target_os = "windows") {
+        Self::Windows
+    } else if cfg!(target_os = "macos") {
+        Self::Mac
+    } else {
+        Self::Linux
+    };
 }
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Hash)]
 pub enum Cursor {

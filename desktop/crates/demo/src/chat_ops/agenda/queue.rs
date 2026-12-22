@@ -1127,9 +1127,9 @@ impl ChatScene {
             Event::Text(v) => put(d, &v.replace("\r\n", "\n").replace('\r', "\n"), MAX_TEXT),
             Event::Key(Key::Enter) => put(d, "\n", MAX_TEXT),
             Event::Key(Key::Submit) => self.press_queue(Spot::Save),
-            Event::Key(k @ (Key::Up | Key::Down)) | Event::Extend(k @ (Key::Up | Key::Down)) => {
-                let to = Area::new(d, "", r, EDIT_LINE).step(*k == Key::Up);
-                d.jump(to, matches!(e, Event::Extend(_)));
+            Event::Key(k) | Event::Extend(k) if k.by_line() => {
+                let to = Area::new(d, "", r, EDIT_LINE).step(*k);
+                d.go(*k, to, matches!(e, Event::Extend(_)));
             }
             e => match edit(d, e) {
                 None => return false,

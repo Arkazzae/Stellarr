@@ -743,7 +743,8 @@ impl ChatScene {
                 | Key::Left
                 | Key::Right
                 | Key::Up
-                | Key::Down),
+                | Key::Down
+                | Key::Far(_)),
             )
             | Event::Extend(k) => {
                 let k = if bio { *k } else { in_line(*k) };

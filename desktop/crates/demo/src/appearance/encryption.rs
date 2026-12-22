@@ -204,8 +204,10 @@ impl Encryption {
                 d.anchor = Some(0);
                 d.caret = d.body.len();
             }
-            // Nothing typed here is copied out.
-            Event::Key(k) | Event::Extend(k) => d.move_key(*k, matches!(e, Event::Extend(_))),
+            // Nothing typed here is copied out, nor told by its dots.
+            Event::Key(k) | Event::Extend(k) => {
+                d.move_key(k.veiled(), matches!(e, Event::Extend(_)))
+            }
             _ => {}
         }
     }

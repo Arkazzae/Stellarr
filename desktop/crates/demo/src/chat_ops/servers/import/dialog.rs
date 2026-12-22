@@ -1058,6 +1058,11 @@ impl ChatScene {
         }
     }
 
+    /// Whether what is typed goes to the token, which has no input method.
+    pub(crate) fn import_token_keys(&self) -> bool {
+        let import = self.tools.import.as_ref();
+        import.is_some_and(|w| w.focus == Some(Hit::Token))
+    }
     /// Where an input method puts its window, while a name or a search of the
     /// import has the keyboard. A browser keeps them out of a password.
     pub(crate) fn import_ime(&self) -> Option<(i32, i32)> {
@@ -1400,14 +1405,15 @@ impl ChatScene {
         }
     }
     fn import_edit(&mut self, key: Key, extend: bool) {
-        use Key::{Backspace, Delete, End, Home, Left, Redo, Right, Undo};
+        use Key::{Backspace, End, Far, Home, Left, Redo, Right, Undo};
         let Some(w) = &mut self.tools.import else {
             return;
         };
-        let cuts = matches!(key, Backspace | Delete);
+        let cuts = key.erases();
         match w.focus {
             Some(Hit::Token) if cuts => {
-                if std::mem::take(&mut w.picked) || key == Delete {
+                // Its dots are one word.
+                if std::mem::take(&mut w.picked) || key != Backspace {
                     w.secret = Token::default();
                 } else {
                     w.secret.pop();
@@ -1418,9 +1424,9 @@ impl ChatScene {
             Some(Hit::Day) if key == Backspace => {
                 w.day.pop();
             }
-            Some(Hit::Day) if key == Delete => w.day.clear(),
+            Some(Hit::Day) if cuts => w.day.clear(),
             Some(Hit::Name | Hit::Search)
-                if cuts || matches!(key, End | Home | Left | Redo | Right | Undo) =>
+                if cuts || matches!(key, End | Far(_) | Home | Left | Redo | Right | Undo) =>
             {
                 if let Some(d) = w.draft() {
                     d.key_at(Rect::default(), Hand::ONE, key, extend);

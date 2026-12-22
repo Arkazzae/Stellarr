@@ -844,12 +844,17 @@ impl ChatScene {
         };
         self.kit(FOOT, ROOM).field(s, r, Well::Set, at, false);
         let dots = "•".repeat(p.field.body.chars().count());
-        let caret = p.field.body[..p.field.caret].chars().count() * '•'.len_utf8();
-        let offset = caret_x(&dots, size, caret) as i32;
+        let dot = |at: usize| p.field.body[..at].chars().count() * '•'.len_utf8();
+        let offset = caret_x(&dots, size, dot(p.field.caret)) as i32;
         let start = r.x + 15 - (offset + 30 - r.width as i32).max(0);
         let y = r.y + in_input(size, r.height);
         let inside = Rect::new(r.x + 14, r.y, r.width.saturating_sub(28), r.height);
         s.with_clip(inside, |s| {
+            if typing {
+                let picked = p.field.selection();
+                let picked = dot(picked.start)..dot(picked.end);
+                band(s, Face::regular(size), &dots, picked, (start, y));
+            }
             draw(s, start, y, &dots, size, INK);
             if typing {
                 s.fill(Rect::new(start + offset, y, 1, size + 4), INK);

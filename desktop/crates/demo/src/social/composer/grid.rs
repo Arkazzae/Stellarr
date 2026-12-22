@@ -564,11 +564,14 @@ impl Grid {
                 let b = p.home.focus.clone()?;
                 return self.press(p, b);
             }
-            Event::Key(key) => {
+            Event::Key(key) | Event::Extend(key) => {
                 p.extra.keys = true;
-                if !self.arrow(p, *key) && p.home.focus.is_none() {
+                let extend = matches!(e, Event::Extend(_));
+                let used = !extend && self.arrow(p, key.near());
+                if !used && p.home.focus.is_none() {
                     let before = p.extra.text.body.len();
-                    p.extra.text.edit(*key);
+                    let one = Rect::default();
+                    p.extra.text.key_at(one, Hand::ONE, *key, extend);
                     if p.extra.text.body.len() != before {
                         self.top(p);
                     }
@@ -680,6 +683,9 @@ impl Grid {
         s.with_clip(Rect::new(x, f.y, room, f.height), |s| {
             if t.body.is_empty() {
                 face.draw(s, x, y, web!("emoji.search"), DIM)
+            }
+            if keys && own.is_empty() {
+                band(s, face, &t.body, t.selection(), (x - start, y));
             }
             face.draw(s, x - start, y, &t.body, INK);
             if !own.is_empty() {

@@ -370,18 +370,15 @@ impl<H> Entry<H> {
         };
         let (lines, _) = self.laid(r, area);
         let i = self.caret_line(&lines);
-        let line = lines[i].clone();
-        let to = match key {
-            Key::Home => return line.start,
-            Key::End => return self.last(&lines, i),
-            Key::Up if i == 0 => return 0,
-            Key::Up => i - 1,
-            _ if i + 1 == lines.len() => return self.body.len(),
-            _ => i + 1,
-        };
-        let at = self.caret.min(line.end) - line.start;
-        let x = self.along_to(&self.body[line], at);
-        self.on_line(&lines, to, x)
+        if key == Key::End {
+            return self.last(&lines, i);
+        }
+        line_on(&self.body, &lines, i, key, |to| {
+            let line = lines[i].clone();
+            let at = self.caret.min(line.end) - line.start;
+            let x = self.along_to(&self.body[line], at);
+            self.on_line(&lines, to, x)
+        })
     }
     fn paint(&self, s: &mut Surface, r: Rect, on: bool) {
         s.with_clip(r, |s| {

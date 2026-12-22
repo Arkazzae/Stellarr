@@ -57,6 +57,9 @@ fn tabs_select_with_arrows_and_stay_in_view_at_every_width() {
             (Key::Left, Tab::Blocked),
             (Key::Home, Tab::Online),
             (Key::Left, Tab::Blocked),
+            // Ctrl held with a key changes nothing outside a field.
+            (Key::Far(Far::Top), Tab::Online),
+            (Key::Far(Far::WordLeft), Tab::Blocked),
         ] {
             scene.event(Event::Key(key), 0);
             assert!(scene.social.home.tab == tab);
@@ -97,6 +100,20 @@ fn rows_show_the_actions_web_offers_for_each_list() {
     press(&mut phone, |b| *b == Button::Menu("adam".into()));
     assert!(has(&phone, Button::CallPerson("adam".into())));
     paint(&phone);
+}
+
+#[test]
+fn the_search_of_friends_selects_and_erases_as_any_field() {
+    let mut scene = home(960, 640);
+    press(&mut scene, |b| *b == Button::Input);
+    scene.event(Event::Text("leon nowy".into()), 0);
+    scene.event(Event::Extend(Key::Far(Far::WordLeft)), 0);
+    paint(&scene);
+    scene.event(Event::Key(Key::Copy), 0);
+    assert_eq!(scene.take_action(), Some(Action::Copy("nowy".into())));
+    scene.event(Event::Key(Key::Backspace), 0);
+    scene.event(Event::Key(Key::Far(Far::EraseWord)), 0);
+    assert_eq!(scene.social.home.query.body, "");
 }
 
 #[test]

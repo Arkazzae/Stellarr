@@ -2,7 +2,8 @@ use super::*;
 use crate::code::Read;
 use std::sync::atomic::{AtomicI32, AtomicUsize, Ordering::Relaxed};
 use std::{borrow::Cow, ops::Range};
-use stellarr_ui::text::{bidi, mono};
+use stellarr_ui::input::System;
+use stellarr_ui::text::{Face, bidi, mono};
 use unicode_segmentation::UnicodeSegmentation;
 
 mod bars;
@@ -11,29 +12,55 @@ mod hand;
 mod history;
 mod markers;
 mod source;
+mod words;
 pub(crate) use bars::FieldBar;
 pub(crate) use clicks::{Clicks, Under};
 pub(crate) use hand::Hand;
 pub(crate) use history::Past;
+pub(crate) use words::word_at;
 
-/// The bytes of `text` a double click on the letter at byte `at` takes:
-/// Unicode's words, but a colon parts them, and so does a point unless it
-/// stands between digits. Past the last letter it takes the last word.
-pub(crate) fn word_at(text: &str, at: usize) -> Range<usize> {
-    let digit = |c: Option<char>| c.is_some_and(char::is_numeric);
-    let mut ends: Vec<usize> = text.split_word_bound_indices().map(|(i, _)| i).collect();
-    for (i, mark) in text.match_indices([':', '.']) {
-        let after = i + mark.len();
-        let number = digit(text[..i].chars().next_back()) && digit(text[after..].chars().next());
-        if mark == ":" || !number {
-            ends.extend([i, after]);
-        }
+/// Where `key` leads from the `i`th of the `lines` that show `body`: to the
+/// line beside it, with Ctrl to the nearest of another paragraph, `along` which
+/// the caret has a place, or to an end of its own. Past the last line a browser
+/// goes on to the text's end.
+pub(crate) fn line_on(
+    body: &str,
+    lines: &[Range<usize>],
+    i: usize,
+    key: Key,
+    along: impl FnOnce(usize) -> usize,
+) -> usize {
+    let begins = |n: &usize| body[..lines[*n].start].ends_with('\n');
+    let (next, end) = match key {
+        Key::Home | Key::Far(Far::EraseLine) => return lines[i].start,
+        Key::End | Key::Far(Far::DeleteLine) => return lines[i].end,
+        Key::Up => (i.checked_sub(1), 0),
+        Key::Far(Far::ParagraphUp) => ((1..=i).rev().find(begins).map(|n| n - 1), 0),
+        Key::Far(_) => ((i + 1..lines.len()).find(begins), body.len()),
+        _ => (Some(i + 1).filter(|n| *n < lines.len()), body.len()),
+    };
+    next.map_or(end, along)
+}
+
+/// Paints the band under the letters `picked` of the line `text`, drawn in
+/// `face` from `(x, y)`.
+pub(crate) fn band(
+    s: &mut Surface,
+    face: Face,
+    text: &str,
+    picked: Range<usize>,
+    (x, y): (i32, i32),
+) {
+    if !picked.is_empty() {
+        let [from, to] = [picked.start, picked.end].map(|at| face.caret_x(text, at));
+        let r = Rect::new(
+            x + from.min(to) as i32,
+            y,
+            from.abs_diff(to),
+            face.size() + 4,
+        );
+        s.fill(r, BRAND)
     }
-    ends.push(text.len());
-    let end = ends.iter().copied().filter(|&i| i > at).min();
-    let end = end.unwrap_or(text.len());
-    let start = ends.into_iter().filter(|&i| i <= at && i < end).max();
-    start.unwrap_or(0)..end
 }
 
 /// Keeps in `words` what an input method composes in a field. True for what is
@@ -135,6 +162,10 @@ impl Draft {
                 };
                 self.change(gone, "")
             }
+            Key::Far(far) => {
+                let to = self.reach(far, System::HERE);
+                self.go(key, to, extend)
+            }
             Key::Left | Key::Right | Key::Home | Key::End => {
                 let pos = match key {
                     Key::Left if !extend && !sel.is_empty() => sel.start,
@@ -148,6 +179,34 @@ impl Draft {
             }
             _ => {}
         }
+    }
+    /// Where a key that goes further leads from the caret, in a field of one
+    /// line.
+    fn reach(&self, far: Far, system: System) -> usize {
+        match far {
+            Far::WordLeft | Far::EraseWord => words::before(&self.body, self.caret),
+            Far::WordRight | Far::DeleteWord => words::after(&self.body, self.caret, system),
+            Far::Top | Far::ParagraphUp | Far::EraseLine => 0,
+            Far::Bottom | Far::ParagraphDown | Far::DeleteLine => self.body.len(),
+        }
+    }
+    /// Goes to byte `to`, or takes away all on the way there, as `key` does.
+    /// What is selected goes alone, and each time can be taken back by itself.
+    pub(crate) fn go(&mut self, key: Key, to: usize, extend: bool) {
+        if !key.erases() {
+            return self.jump(to, extend);
+        }
+        let mut gone = self.selection();
+        if gone.is_empty() {
+            gone = to.min(self.caret)..to.max(self.caret);
+        }
+        if gone.is_empty() {
+            // From a line's own start its break goes, as in Chrome.
+            return self.move_key(key.near(), false);
+        }
+        self.part();
+        self.change(gone, "");
+        self.part()
     }
     pub(super) fn jump(&mut self, pos: usize, extend: bool) {
         self.part();
@@ -450,7 +509,32 @@ impl ChatScene {
             || self.grid_has_keys()
             || self.tools.is_open()
             || self.role_colour_typing()
+            || self.activity_search_keys()
             || self.social_typing()
+    }
+    /// The event as what has the keyboard takes it: a list, a slider or a page
+    /// has the key that Ctrl is held with.
+    pub(crate) fn far_in_words(&self, event: Event) -> Event {
+        let far = matches!(event, Event::Key(Key::Far(_)) | Event::Extend(Key::Far(_)));
+        if far && !self.words_have_keys() {
+            event.near()
+        } else {
+            event
+        }
+    }
+    /// Whether the keys go to words in a field: a dialog in the way is
+    /// `typing` with any of its controls.
+    fn words_have_keys(&self) -> bool {
+        if self.in_popout() {
+            return self.board_ime().is_some();
+        }
+        if self.crop_typing().is_some() {
+            return false;
+        }
+        if self.tools.is_open() && !self.account_sheet_in_front() {
+            return self.ime_position().is_some() || self.import_token_keys();
+        }
+        self.typing()
     }
     pub fn ime_position(&self) -> Option<(i32, i32)> {
         if self.in_popout() {
@@ -573,26 +657,13 @@ impl Draft {
                 return Some(data);
             }
             Undo | Redo => self.turn(key == Undo),
-            Home | End | Up | Down if !hand.one => {
+            key if key.by_line() && !hand.one => {
                 let l = self.layout(r, hand);
-                let line = &l.lines[l.current];
-                let pos = match key {
-                    Home => line.start,
-                    End => line.end,
-                    // The browser goes on to the text's own ends.
-                    Up if l.current == 0 => 0,
-                    Down if l.current + 1 == l.lines.len() => self.body.len(),
-                    _ => {
-                        let next = if key == Up {
-                            l.current - 1
-                        } else {
-                            l.current + 1
-                        };
-                        let range = l.lines[next].clone();
-                        range.start + hand.index(&self.body[range], l.x as u32)
-                    }
-                };
-                self.jump(pos, extend)
+                let to = line_on(&self.body, &l.lines, l.current, key, |next| {
+                    let range = l.lines[next].clone();
+                    range.start + hand.index(&self.body[range], l.x as u32)
+                });
+                self.go(key, to, extend)
             }
             Bold | Italic | Strike | Code if !hand.one => self.mark(match key {
                 Bold => "**",

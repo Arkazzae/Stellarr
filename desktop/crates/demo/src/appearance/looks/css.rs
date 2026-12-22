@@ -142,41 +142,26 @@ impl Editor {
         let holds = |l: &Span<usize>| l.start <= self.words.caret && self.words.caret <= l.end;
         lines.iter().position(holds).unwrap_or_default()
     }
-    fn put(&mut self, caret: usize, extend: bool) {
-        let from = self.words.anchor.unwrap_or(self.words.caret);
-        self.words.anchor = extend.then_some(from);
-        self.words.caret = caret;
-    }
     /// Up, down, and to either end of the line.
     fn step(&mut self, key: Key, extend: bool, (room, tall): (u32, i32)) -> bool {
         let lines = self.lines(room);
         let row = self.row(&lines);
         let line = lines[row].clone();
         let page = (100 * tall / LINE).max(1) as usize;
-        let next = match key {
-            Key::Home => return self.jump(line.start, extend),
-            Key::End => return self.jump(line.end, extend),
-            Key::Up => row.checked_sub(1),
-            Key::Down => Some(row + 1).filter(|i| *i < lines.len()),
-            Key::PageUp => Some(row.saturating_sub(page)),
-            Key::PageDown => Some((row + page).min(lines.len() - 1)),
+        let body = &self.words.body;
+        let along = |next: usize| {
+            let x = mono::width(&body[line.start..self.words.caret], 14);
+            let to = &lines[next];
+            to.start + mono::caret_at(&body[to.clone()], 14, x)
+        };
+        let to = match key {
+            Key::PageUp => along(row.saturating_sub(page)),
+            Key::PageDown => along((row + page).min(lines.len() - 1)),
+            key if key.by_line() => line_on(body, &lines, row, key, along),
             _ => return false,
         };
-        let Some(next) = next else {
-            let end = if key == Key::Up {
-                0
-            } else {
-                self.words.body.len()
-            };
-            return self.jump(end, extend);
-        };
-        let x = mono::width(&self.words.body[line.start..self.words.caret], 14);
-        let to = &lines[next];
-        let at = to.start + mono::caret_at(&self.words.body[to.clone()], 14, x);
-        self.jump(at, extend)
-    }
-    fn jump(&mut self, to: usize, extend: bool) -> bool {
-        self.put(to, extend);
+        self.words.remember();
+        self.words.go(key, to, extend);
         true
     }
     /// What of the text is under the pointer.

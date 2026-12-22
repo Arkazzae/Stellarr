@@ -187,6 +187,9 @@ impl ChatScene {
                 let words = format!("{before}{}{after}", p.preedit);
                 let caret = face.caret_x(&words, p.query.caret + p.preedit.len());
                 let x = inner.x - (caret + 2).saturating_sub(inner.width) as i32;
+                if typing && p.preedit.is_empty() {
+                    band(s, face, &words, p.query.selection(), (x, y));
+                }
                 face.draw(s, x, y, &words, INK);
                 if typing {
                     let caret = Rect::new(x + caret as i32, y, 1, face.size() + 4);

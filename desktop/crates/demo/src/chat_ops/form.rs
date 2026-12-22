@@ -22,11 +22,17 @@ impl Tools {
                 f.caret = f.body.len();
             }
             Event::Key(
-                k @ (Key::Left | Key::Right | Key::Delete | Key::Backspace | Key::Home | Key::End),
-            ) => f.edit(*k),
+                k @ (Key::Left
+                | Key::Right
+                | Key::Delete
+                | Key::Backspace
+                | Key::Home
+                | Key::End
+                | Key::Far(_)),
+            ) => f.edit(if self.form.private { k.veiled() } else { *k }),
             _ => return false,
         }
-        if matches!(e, Event::Text(_) | Event::Key(Key::Delete | Key::Backspace)) {
+        if matches!(e, Event::Text(_)) || matches!(e, Event::Key(k) if k.erases()) {
             self.nonce = new_message_id();
         }
         self.error.clear();

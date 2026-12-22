@@ -440,6 +440,7 @@ impl<D> Confirm<D> {
                         | Key::Delete
                         | Key::Undo
                         | Key::Redo
+                        | Key::Far(_)
                 ) =>
             {
                 d.key_at(field, Hand::ONE, *k, matches!(e, Event::Extend(_)));
