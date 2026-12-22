@@ -26,7 +26,6 @@ pub(crate) fn download_button(r: Rect, coarse: bool) -> Rect {
 }
 #[derive(PartialEq)]
 pub(crate) enum Hit {
-    Listen(usize),
     Download(usize),
     Image(usize),
     /// A part of a player in a thread row, and where along it the press

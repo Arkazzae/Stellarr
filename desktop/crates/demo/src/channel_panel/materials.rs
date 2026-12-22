@@ -1,8 +1,14 @@
 //! Media and link entries of the channel panel. Indexed pages and the loaded
 //! transcript are merged by message and listed newest first, as on the web.
 use super::*;
+use crate::chat_ops::{Carried, plays};
 use std::collections::HashMap;
-use stellarr_client::{gifs::Provider, images::valid, media::clock};
+use stellarr_client::{
+    chat_ops::Attachment,
+    gifs::Provider,
+    images::valid,
+    media::{Kind, clock},
+};
 
 pub(super) enum Item {
     Tile {
@@ -14,6 +20,9 @@ pub(super) enum Item {
         /// What stands in for a picture until it is in.
         blur: Option<String>,
         video: bool,
+        /// Whether a press plays the video; one that does not play here is
+        /// saved.
+        plays: bool,
         /// How long a video lasts, when that is known.
         length: Option<String>,
         when: String,
@@ -25,9 +34,10 @@ pub(super) enum Item {
         name: String,
         ext: String,
         size: String,
-        voice: bool,
         when: String,
     },
+    /// A sound that plays in the list.
+    Sound { of: Box<Carried>, when: String },
     Link {
         href: String,
         title: String,
@@ -39,6 +49,12 @@ pub(super) enum Item {
 impl Item {
     pub(super) fn tile(&self) -> bool {
         matches!(self, Item::Tile { .. })
+    }
+    pub(super) fn sound(&self) -> Option<&Attachment> {
+        match self {
+            Item::Sound { of, .. } => Some(of.file()),
+            _ => None,
+        }
     }
 }
 
@@ -137,7 +153,13 @@ pub(super) fn media<'a>(
                         preview: path.filter(|p| valid(p)),
                         blur: f.placeholder.clone().filter(|_| image),
                         video: !image,
+                        plays: !image && plays(f).is_some(),
                         length: f.duration().filter(|_| !image).map(clock),
+                        when: when.clone(),
+                    }
+                } else if plays(f) == Some(Kind::Sound) {
+                    Item::Sound {
+                        of: Box::new(Carried::of(&message, n, f)),
                         when: when.clone(),
                     }
                 } else {
@@ -146,13 +168,12 @@ pub(super) fn media<'a>(
                         file: n,
                         asset: f.id.clone(),
                         name: if f.is_voice_message {
-                            tr!("Wiadomość głosowa", "Voice message", "Sprachnachricht").into()
+                            web!("attachment.voiceMessageLabel").into()
                         } else {
                             f.name.clone()
                         },
                         ext: extension(&f.name),
                         size: bytes(f.size),
-                        voice: f.is_voice_message,
                         when: when.clone(),
                     }
                 })
@@ -275,7 +296,10 @@ mod tests {
         old.attachments[0].placeholder = Some("x".into());
         old.attachments[3].duration_seconds = Some(Seconds(75.9));
         let mut new = (*message("b", "2026-01-02T10:00:00.500Z", "")).clone();
-        new.attachments = vec![file("f2", "README", "text/plain")];
+        new.attachments = vec![
+            file("f2", "README", "text/plain"),
+            file("s1", "dzwonek.ogg", "audio/ogg"),
+        ];
         let mut system = (*message("c", "2026-01-03T10:00:00Z", "")).clone();
         system.author.id = "system".into();
         system.attachments = vec![file("s", "x.png", "image/png")];
@@ -287,10 +311,14 @@ mod tests {
             .map(|i| match i {
                 Item::Tile { name, .. } => name.clone(),
                 Item::File { ext, .. } => ext.clone(),
+                Item::Sound { of, .. } => of.file().id.clone(),
                 Item::Link { .. } => unreachable!(),
             })
             .collect();
-        assert_eq!(names, ["PLIK", "clip.mp4", "GZ", "one.png", "two.png"]);
+        assert_eq!(
+            names,
+            ["s1", "PLIK", "clip.mp4", "GZ", "one.png", "two.png"]
+        );
         let tile = |i: usize| match &items[i] {
             Item::Tile {
                 preview,
@@ -306,8 +334,8 @@ mod tests {
             ),
             _ => panic!("no tile"),
         };
-        assert_eq!(tile(3), (Some("/assets/i1"), Some("x"), false, None));
-        assert_eq!(tile(1), (None, None, true, Some("1:15")));
+        assert_eq!(tile(4), (Some("/assets/i1"), Some("x"), false, None));
+        assert_eq!(tile(2), (None, None, true, Some("1:15")));
         assert_eq!(bytes(2048), "2 KB");
         assert_eq!(bytes(1536 * 1024), "1.5 MB");
         assert_eq!(bytes(12), "12 B");

@@ -18,7 +18,7 @@ pub(crate) use agenda::Marks;
 pub(crate) use board::{Part as BoardPart, Soundboard};
 #[cfg(test)]
 pub(crate) use clips::tests as clip_tests;
-pub(crate) use clips::{Clips, Part as ClipPart, plays};
+pub(crate) use clips::{Carried, Clips, Part as ClipPart, Screen, beside_tall, plays};
 mod event;
 #[cfg(test)]
 pub(crate) use event::tests::meeting;
@@ -416,22 +416,15 @@ impl ChatScene {
         self.choose(0);
         self.tools.agenda = Some(Box::new(agenda::Sheet::loading_inbox()));
     }
-    pub(crate) fn row_detail(
-        &mut self,
-        m: Arc<Wire>,
-        target: channel_panel::RowTarget,
-        thread: bool,
-    ) {
-        use channel_panel::RowTarget::*;
+    /// The list of everything a message of the open thread holds.
+    pub(crate) fn row_detail(&mut self, m: Arc<Wire>) {
         if outgoing::is_outgoing(&m.id) {
             return;
         }
         self.tools.detail(m.clone(), &self.shell);
-        if thread {
-            self.tools.thread_row = Some((self.active, m.clone()));
-        }
+        self.tools.thread_row = Some((self.active, m));
         self.tools.choices.retain(|(_, pick)| match pick {
-            Pick::Run(Op::Thread(_)) => !thread,
+            Pick::Run(Op::Thread(_)) => false,
             Pick::Run(Op::Pin(..)) => self.suggestions.allowed("manageMessages"),
             Pick::Palette(_) | Pick::Run(Op::React(_, _, true)) => {
                 self.suggestions.allowed("addReactions")
@@ -439,20 +432,6 @@ impl ChatScene {
             Pick::Run(Op::Listen(..)) => self.voice.as_ref().is_some_and(|v| v.current.is_none()),
             _ => true,
         });
-        let index = self.tools.choices.iter().position(|(_, pick)| {
-            let Pick::Run(op) = pick else { return false };
-            match (&target, op) {
-                (CardAction(cards::Hit::Listen(n)), Op::Listen(_, file))
-                | (CardAction(cards::Hit::Download(n)), Op::Download(_, file)) => {
-                    file == &m.attachments[*n].id
-                }
-                _ => false,
-            }
-        });
-        if let Some(i) = index {
-            self.tools.selected = i;
-            self.choose(i);
-        }
     }
     // Keep an explicit destination through each dialog transition, including
     // file selection and scheduling. RetryUpload already owns an immutable

@@ -14,7 +14,7 @@ use stellarr_client::{
 };
 use stellarr_ui::icons::draw as icon;
 use stellarr_ui::text::{Face, LineBox, centred, in_input};
-pub(super) use threads::{RowTarget, Threads};
+pub(super) use threads::Threads;
 use view::label;
 
 /// The web's tabs in their order.

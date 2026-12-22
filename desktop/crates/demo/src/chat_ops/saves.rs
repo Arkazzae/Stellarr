@@ -143,6 +143,11 @@ impl ChatScene {
             let button = self.save_button(file, r)?;
             return button.contains(x, y).then_some((button, &file.id));
         }
+        if !self.social.open
+            && let Some(spot) = self.sound_save_spot()
+        {
+            return Some(spot);
+        }
         let at = if self.social.open {
             self.private_control()
         } else {

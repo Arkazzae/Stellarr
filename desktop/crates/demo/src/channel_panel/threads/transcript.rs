@@ -269,7 +269,7 @@ impl ChatScene {
                 }
             }
             Target::CardAction(cards::Hit::Download(i)) => self.save_file(&m, i),
-            target => self.row_detail(m, target, true),
+            Target::Menu => self.row_detail(m),
         }
     }
 }

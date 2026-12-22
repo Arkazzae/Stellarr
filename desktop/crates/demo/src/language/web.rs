@@ -1054,14 +1054,17 @@ macro_rules! web {
     ("keybinds.voiceControls") => { tr!("Sterowanie rozmową", "Voice controls", "Sprachsteuerung") };
     ("language.interface.description") => { tr!("Daty, elementy sterujące i komunikaty systemowe używają wybranego języka. Treść wiadomości innych osób pozostaje bez zmian.", "Dates, controls and system messages use the selected language. Messages written by people are never changed.", "Datumsangaben, Bedienelemente und Systemmeldungen erscheinen in der gewählten Sprache. Geschriebene Nachrichten bleiben im Original erhalten.") };
     ("language.interface.title") => { tr!("Język interfejsu", "Interface language", "Sprache der Benutzeroberfläche") };
+    ("media.clipMenu") => { tr!("Nagranie", "Clip", "Clip") };
     ("media.copyImage") => { tr!("Kopiuj obraz", "Copy image", "Bild kopieren") };
     ("media.copyImageLink") => { tr!("Kopiuj adres obrazu", "Copy image address", "Bildadresse kopieren") };
+    ("media.copyLink") => { tr!("Kopiuj adres", "Copy address", "Adresse kopieren") };
     ("media.download") => { tr!("Pobierz", "Download", "Herunterladen") };
     ("media.image") => { tr!("Obraz", "Image", "Bild") };
     ("media.imageMenu") => { tr!("Obraz", "Image", "Bild") };
     ("media.next") => { tr!("Następne", "Next", "Weiter") };
     ("media.openInNewTab") => { tr!("Otwórz w nowej karcie", "Open in new tab", "In einem neuen Tab öffnen") };
     ("media.previous") => { tr!("Poprzedni", "Previous", "Zurück") };
+    ("media.saveFile") => { tr!("Zapisz plik", "Save file", "Datei speichern") };
     ("media.saveImage") => { tr!("Zapisz obraz", "Save image", "Bild speichern") };
     ("media.video") => { tr!("Wideo", "Video", "Video") };
     ("message.action.chooseReaction") => { tr!("Wybierz reakcję", "Choose a reaction", "Reaktion auswählen") };
@@ -1245,6 +1248,7 @@ macro_rules! web {
     ("room.people") => { tr!("Osoby", "People", "Personen") };
     ("room.qualitySettings") => { tr!("Ustawienia jakości", "Quality settings", "Qualitätseinstellungen") };
     ("room.reconnect") => { tr!("Połącz ponownie", "Reconnect", "Erneut verbinden") };
+    ("room.recording") => { tr!("nagranie", "recording", "Aufzeichnung") };
     ("room.restoreThread") => { tr!("Przywróć panel wątku", "Restore thread panel", "Thread wieder in der Seitenleiste anzeigen") };
     ("room.retry") => { tr!("Spróbuj ponownie", "Try again", "Erneut versuchen") };
     ("room.searchAttachment") => { tr!("Wiadomość z załącznikiem", "Message with an attachment", "Nachricht mit einem Anhang") };
@@ -2274,6 +2278,7 @@ macro_rules! web_form {
     ("keybinds.clearOne") => { tr!("Wyczyść skrót: {action}", "Clear shortcut: {action}", "Tastenkürzel löschen: {action}") };
     ("keybinds.conflict") => { tr!("Ta kombinacja jest już przypisana do: {action}.", "That shortcut is already assigned to: {action}.", "Diese Verknüpfung ist bereits zugeordnet: {action}.") };
     ("notifications.openChannel") => { tr!("Otwórz #{channel}", "Open #{channel}", "#{channel} öffnen") };
+    ("room.playRecording") => { tr!("Odtwórz: {name} ({when})", "Play: {name} ({when})", "{name} abspielen ({when})") };
     ("settings.copyInvite") => { tr!("Kopiuj zaproszenie {url}", "Copy invite {url}", "Einladungslink {url} kopieren") };
     ("settings.deleteEmoji") => { tr!("Usuń emoji {name}", "Delete emoji {name}", "Emoji {name} löschen") };
     ("settings.deleteSound") => { tr!("Usuń dźwięk {name}", "Delete sound {name}", "Sound {name} löschen") };

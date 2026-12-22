@@ -3,7 +3,7 @@
 //! play is pressed, as the web's `DeferredMediaAttachment` does, and then
 //! plays at once. Several may play together, as on the web. A player
 //! lives as long as its message is in the open channel, thread or private
-//! conversation.
+//! conversation, in the panel's media or on the viewer's page.
 use super::*;
 use crate::social::PrivateId;
 use stellarr_client::chat_ops::Attachment;
@@ -59,6 +59,17 @@ impl Row {
     }
 }
 impl Carried {
+    /// File `n` of the channel message `message`.
+    pub(crate) fn of(message: &str, n: usize, file: &Attachment) -> Self {
+        Self {
+            file: file.clone(),
+            n,
+            by: Owner::Channel(message.into()),
+        }
+    }
+    pub(crate) fn file(&self) -> &Attachment {
+        &self.file
+    }
     /// Whether its message is one the server does not have yet.
     fn unsent(&self) -> bool {
         matches!(&self.by, Owner::Channel(id) if crate::outgoing::is_outgoing(id))
@@ -71,6 +82,8 @@ struct Player {
     room: Option<usize>,
     /// Whether the last look at it found anything new to show.
     moved: bool,
+    /// Started on the viewer's page, and stops with it.
+    paged: bool,
 }
 
 /// A slider the pointer holds: where it was pressed and the point chosen
@@ -83,12 +96,27 @@ struct Drag {
     ratio: f64,
 }
 
-/// A video over the whole window: its file, the part the keyboard is on and
-/// the part the pointer pressed.
-struct Full {
+/// A video that has the viewer's page or the whole window to itself: its
+/// file, the part the keyboard is on and the part the pointer pressed.
+pub(crate) struct Screen {
     of: Carried,
-    focus: Option<Part>,
+    pub(crate) focus: Option<Part>,
     pressed: Option<Part>,
+}
+impl Screen {
+    pub(crate) fn new(of: Carried) -> Self {
+        Self {
+            of,
+            focus: None,
+            pressed: None,
+        }
+    }
+    pub(crate) fn carried(&self) -> &Carried {
+        &self.of
+    }
+    pub(crate) fn file(&self) -> &Attachment {
+        &self.of.file
+    }
 }
 
 #[derive(Default)]
@@ -96,7 +124,7 @@ pub(crate) struct Clips {
     players: std::collections::HashMap<String, Player>,
     drag: Option<Drag>,
     /// The video over the whole window.
-    full: Option<Full>,
+    full: Option<Screen>,
     /// When the players were last followed, for the next frame's time.
     at: u64,
     /// The file asked for last, until the worker says it is on its way.
@@ -124,6 +152,20 @@ pub(crate) fn plays(f: &Attachment) -> Option<Kind> {
 /// The web's `videoAspectRatio`, or its 16:9 default.
 fn ratio(f: &Attachment) -> f64 {
     f.ratio().unwrap_or(16. / 9.)
+}
+
+/// How the panel sets a sound's card: `.cp-list` draws it together in any
+/// window, in the page's own lines.
+fn beside(style: Type) -> Type {
+    Type {
+        slim: true,
+        touch: style.touch,
+        ..Type::default()
+    }
+}
+/// How tall a sound's card is in the panel's media.
+pub(crate) fn beside_tall(f: &Attachment, style: Type) -> u32 {
+    Rows::of(f, beside(style)).tall()
 }
 
 /// A player's card in a column `w` wide.
@@ -360,7 +402,7 @@ impl ChatScene {
     }
     /// Whether a point can be chosen: a length is known, from the player
     /// or, before the first play, from the uploader.
-    fn clip_seekable(&self, f: &Attachment) -> bool {
+    pub(crate) fn clip_seekable(&self, f: &Attachment) -> bool {
         self.clip(&f.id)
             .map_or(f.duration().is_some(), |c| c.state.seekable())
     }
@@ -409,8 +451,14 @@ impl ChatScene {
     /// The parts of a player drawn at `card`, the picture first. A file that
     /// failed keeps only its download.
     pub(super) fn clip_parts(&self, f: &Attachment, card: Rect) -> Vec<(Part, Rect)> {
+        self.clip_parts_in(f, card, self.clip_style())
+    }
+    /// The parts of a sound's card in the panel's media.
+    pub(crate) fn clip_parts_beside(&self, f: &Attachment, card: Rect) -> Vec<(Part, Rect)> {
+        self.clip_parts_in(f, card, beside(self.appearance.style))
+    }
+    fn clip_parts_in(&self, f: &Attachment, card: Rect, style: Type) -> Vec<(Part, Rect)> {
         let clip = self.clip(&f.id);
-        let style = self.clip_style();
         let failed = clip.is_some_and(|c| c.state.failed);
         match plays(f) {
             Some(Kind::Video) if failed => {
@@ -508,6 +556,7 @@ impl ChatScene {
                 clip: Clip::new(kind, f.duration()),
                 room,
                 moved: false,
+                paged: false,
             })
     }
     /// Play or pause. The first press asks for the file, which plays when
@@ -516,7 +565,10 @@ impl ChatScene {
         use stellarr_client::social;
         let f = &of.file;
         let route = self.clip_route();
-        if !self.clip_player(f).clip.toggle(route) {
+        let paged = self.viewed_clip().is_some_and(|v| v.id == f.id);
+        let p = self.clip_player(f);
+        p.paged = paged;
+        if !p.clip.toggle(route) {
             return;
         }
         self.action = Some(match &of.by {
@@ -565,7 +617,35 @@ impl ChatScene {
             let talk = self.social.talk_rows();
             return talk.is_some_and(|(rows, _)| rows.iter().any(has));
         }
-        self.room().messages.iter().any(has) || self.panel.visible_thread_rows().any(has)
+        self.room().messages.iter().any(has)
+            || self.panel.visible_thread_rows().any(has)
+            || self.panel.sounds().any(|f| f.id == id)
+            || self.viewed_clip().is_some_and(|f| f.id == id)
+    }
+    /// Plays the video on the viewer's page from its start.
+    pub(crate) fn clip_onto_page(&mut self, of: &Carried) {
+        let route = self.clip_route();
+        let p = self.clip_player(&of.file);
+        p.paged = true;
+        p.clip.seek(0., route);
+        if !p.clip.state.playing {
+            self.clip_toggle(of);
+        }
+    }
+    /// Stops the video whose page was closed: one on its way does not start.
+    fn leave_clip_page(&mut self) -> bool {
+        let shown = self.viewed_clip().map(|f| f.id.clone());
+        let mut left = false;
+        self.clips.players.retain(|id, p| {
+            if !p.paged || shown.as_ref() == Some(id) {
+                return true;
+            }
+            left = true;
+            p.paged = false;
+            p.clip.stop();
+            !p.clip.state.loading
+        });
+        left
     }
     /// Follows every player; true when anything shown changed. A player
     /// whose message left the screen stops and goes, as the web's unmount.
@@ -575,6 +655,7 @@ impl ChatScene {
         if self.clips.players.is_empty() {
             return false;
         }
+        let left = self.leave_clip_page();
         let gone: Vec<String> = self
             .clips
             .players
@@ -582,7 +663,7 @@ impl ChatScene {
             .filter(|(id, p)| !self.clip_shown(id, p.room))
             .map(|(id, _)| id.clone())
             .collect();
-        let mut changed = measured || !gone.is_empty();
+        let mut changed = measured || left || !gone.is_empty();
         for id in gone {
             self.clips.players.remove(&id);
             if self.clips.drag.as_ref().is_some_and(|d| d.id == id) {
@@ -602,13 +683,11 @@ impl ChatScene {
     /// Whether a row on the view, or the whole window, shows a player that
     /// the last look moved on.
     pub(crate) fn clips_in_sight(&self) -> bool {
-        if self.clip_viewer_open() {
+        if self.clip_viewer_open() || self.viewed_clip().is_some() {
             return true;
         }
-        let moved = |row: &Row| {
-            let mut files = row.files().iter();
-            files.any(|f| self.clips.players.get(&f.id).is_some_and(|p| p.moved))
-        };
+        let new = |f: &Attachment| self.clips.players.get(&f.id).is_some_and(|p| p.moved);
+        let moved = |row: &Row| row.files().iter().any(new);
         if self.social.open {
             let talk = self.social.talk_rows();
             return talk.is_some_and(|(rows, t)| rows[t.visible()].iter().any(moved));
@@ -618,6 +697,7 @@ impl ChatScene {
             .flat_map(|r| &r.messages[r.timeline.visible()])
             .chain(self.panel.visible_thread_rows())
             .any(moved)
+            || self.sounds_beside(0).any(new)
     }
     /// Stops what plays out of an encrypted message and lets go of its
     /// bytes.
@@ -663,11 +743,12 @@ impl ChatScene {
     /// keyboard back to the card's button.
     fn clip_full(&mut self, of: &Carried) {
         if self.clips.full.take().is_none() {
-            self.clips.full = Some(Full {
-                of: of.clone(),
-                focus: None,
-                pressed: None,
-            });
+            self.clips.full = Some(Screen::new(of.clone()));
+            return;
+        }
+        // The page it filled the window from has the keyboard back there.
+        if let Some(page) = self.clip_page_mut() {
+            page.focus = Some(Part::Full);
             return;
         }
         match &of.by {
@@ -686,7 +767,11 @@ impl ChatScene {
     pub(crate) fn clip_event(&mut self, event: &Event) -> bool {
         match event {
             Event::Move(x, y) if self.clips.drag.is_some() => {
-                self.pointer = Some((*x, *y));
+                // One held in the panel leaves the pointer with the panel.
+                match &mut self.pointer {
+                    Some(at) => *at = (*x, *y),
+                    None => self.panel.point(*x, *y),
+                }
                 if let Some(d) = &mut self.clips.drag {
                     d.ratio = along(d.track, *x);
                 }
@@ -747,7 +832,9 @@ impl ChatScene {
             part => part == Part::Volume,
         };
         if slides {
-            let x = self.pointer.map_or(track.x, |p| p.0);
+            // Over the panel it is the panel that has the pointer.
+            let at = self.pointer.or(self.panel.pointed());
+            let x = at.map_or(track.x, |p| p.0);
             self.clips.drag = Some(Drag {
                 id: of.file.id.clone(),
                 part,
@@ -787,6 +874,8 @@ impl ChatScene {
             .iter()
             .chain(self.panel.visible_thread_rows())
             .flat_map(Row::files)
+            .chain(self.panel.sounds())
+            .chain(self.viewed_clip())
             .find(|f| f.id == id)
             .cloned()
     }
@@ -860,80 +949,136 @@ impl ChatScene {
 }
 
 impl ChatScene {
-    /// The video's place over the whole window: as large as the window
-    /// allows at the picture's shape.
-    fn clip_viewer_stage(&self) -> Option<(Carried, Rect)> {
-        let full = self.clips.full.as_ref()?;
-        let f = &full.of.file;
+    /// The video that has the window to itself, or else the viewer's page.
+    fn clip_screen(&self) -> Option<&Screen> {
+        self.clips.full.as_ref().or(self.clip_page())
+    }
+    fn clip_screen_mut(&mut self) -> Option<&mut Screen> {
+        if self.clips.full.is_some() {
+            return self.clips.full.as_mut();
+        }
+        self.clip_page_mut()
+    }
+    /// The file of the video on the viewer's page.
+    fn viewed_clip(&self) -> Option<&Attachment> {
+        Some(self.clip_page()?.file())
+    }
+    /// Its stage: as large as the window, or the page's `room`, allows at the
+    /// picture's shape.
+    fn clip_screen_stage(&self) -> Option<Rect> {
+        let f = self.clip_screen()?.file();
         let r = self
             .clip(&f.id)
             .and_then(|c| c.picture.as_ref())
             .map_or_else(|| ratio(f), |p| p.width as f64 / p.height.max(1) as f64);
-        let (w, h) = (self.geometry.w as f64, self.geometry.h as f64);
+        let room = if self.clip_viewer_open() {
+            Rect::new(0, 0, self.geometry.w, self.geometry.h)
+        } else {
+            self.gallery_room()
+        };
+        let (w, h) = (room.width as f64, room.height as f64);
         let (sw, sh) = if w / h > r { (h * r, h) } else { (w, w / r) };
-        let stage = Rect::new(
-            ((w - sw) / 2.).round() as i32,
-            ((h - sh) / 2.).round() as i32,
+        Some(Rect::new(
+            room.x + ((w - sw) / 2.).round() as i32,
+            room.y + ((h - sh) / 2.).round() as i32,
             sw.round().max(1.) as u32,
             sh.round().max(1.) as u32,
-        );
-        Some((full.of.clone(), stage))
+        ))
+    }
+    /// Its controls; one that cannot be played has none.
+    pub(crate) fn clip_screen_parts(&self) -> Vec<(Part, Rect)> {
+        let Some((screen, stage)) = self.clip_screen().zip(self.clip_screen_stage()) else {
+            return vec![];
+        };
+        let failed = self.clip(&screen.file().id).is_some_and(|c| c.state.failed);
+        if failed {
+            vec![]
+        } else {
+            video_parts(stage, self.appearance.style.touch)
+        }
+    }
+    /// What the video on the screen takes of the input: a press or a drag on
+    /// one of its controls, and the keys of the one that has the keyboard.
+    pub(crate) fn clip_screen_event(&mut self, event: &Event) -> bool {
+        let Some(of) = self.clip_screen().map(|screen| screen.of.clone()) else {
+            return false;
+        };
+        let parts = self.clip_screen_parts();
+        let band = self
+            .clip_screen_stage()
+            .map(|stage| video_band(stage, self.appearance.style.touch));
+        let hit = self.pointer.and_then(|(x, y)| {
+            let hit = parts.iter().rev().find(|(_, r)| r.contains(x, y))?;
+            let bare = hit.0 == Part::Surface && band.is_some_and(|band| band.contains(x, y));
+            (!bare).then_some(*hit)
+        });
+        let Some(screen) = self.clip_screen_mut() else {
+            return false;
+        };
+        let focus = screen.focus;
+        match event {
+            Event::Move(x, y) => {
+                self.pointer = Some((*x, *y));
+                let Some(d) = &mut self.clips.drag else {
+                    return false;
+                };
+                d.ratio = along(d.track, *x);
+            }
+            Event::Down => {
+                screen.pressed = hit.map(|(part, _)| part);
+                screen.focus = screen.pressed;
+                self.clips.drag = None;
+                let Some((part, track)) = hit else {
+                    return false;
+                };
+                self.clip_grab(&of, part, track);
+            }
+            Event::Up => {
+                let pressed = screen.pressed.take();
+                if let Some(d) = self.clips.drag.take() {
+                    self.clip_drop(d);
+                } else if pressed.is_some() && hit.map(|(part, _)| part) == pressed {
+                    self.clip_press(&of, pressed.unwrap_or(Part::Surface));
+                } else {
+                    return pressed.is_some();
+                }
+            }
+            Event::Leave | Event::Blur => {
+                self.pointer = None;
+                if matches!(event, Event::Blur) {
+                    self.clips.drag = None;
+                }
+                return false;
+            }
+            Event::Key(Key::Enter) if focus.is_some() => {
+                self.clip_press(&of, focus.unwrap_or(Part::Surface));
+            }
+            Event::Text(text) if text == " " && focus.is_some() => {
+                self.clip_press(&of, focus.unwrap_or(Part::Surface));
+            }
+            Event::Key(key) => {
+                return focus.is_some_and(|part| self.clip_key(&of, part, *key));
+            }
+            _ => return false,
+        }
+        true
     }
     /// Every input while a video fills the window. Escape or the button
     /// leaves; Tab walks its controls.
     pub(crate) fn clip_viewer_event(&mut self, event: &Event) -> bool {
-        let Some((of, stage)) = self.clip_viewer_stage() else {
+        let Some(of) = self.clips.full.as_ref().map(|full| full.of.clone()) else {
             return false;
         };
-        let touch = self.appearance.style.touch;
-        let parts = video_parts(stage, touch);
-        let band = video_band(stage, touch);
-        let at = |pos: Option<(i32, i32)>| {
-            let (x, y) = pos?;
-            let hit = parts.iter().rev().find(|(_, r)| r.contains(x, y))?;
-            (hit.0 != Part::Surface || !band.contains(x, y)).then_some(*hit)
-        };
-        let id = of.file.id.clone();
+        if self.clip_screen_event(event) {
+            return true;
+        }
         match event {
-            Event::Move(x, y) => {
-                self.pointer = Some((*x, *y));
-                if let Some(d) = &mut self.clips.drag {
-                    d.ratio = along(d.track, *x);
-                }
-            }
-            Event::Leave => self.pointer = None,
-            Event::Down => {
-                self.clips.drag = None;
-                let hit = at(self.pointer);
-                if let Some(full) = &mut self.clips.full {
-                    full.pressed = hit.map(|(p, _)| p);
-                }
-                if let Some((part @ (Part::Seek | Part::Volume), track)) = hit
-                    && (part == Part::Volume || self.clip(&id).is_some_and(|c| c.state.seekable()))
-                {
-                    let x = self.pointer.map_or(track.x, |p| p.0);
-                    self.clips.drag = Some(Drag {
-                        id,
-                        part,
-                        track,
-                        ratio: along(track, x),
-                    });
-                }
-            }
-            Event::Up => {
-                let pressed = self.clips.full.as_mut().and_then(|f| f.pressed.take());
-                if let Some(d) = self.clips.drag.take() {
-                    self.clip_drop(d);
-                } else if let Some((part, _)) = at(self.pointer)
-                    && pressed == Some(part)
-                {
-                    self.clip_use(&of, part, None);
-                }
-            }
             Event::Key(Key::Escape) => self.clip_full(&of),
             Event::Tab { reverse } => {
-                let order: Vec<Part> = parts.iter().map(|(p, _)| *p).collect();
-                if let Some(full) = &mut self.clips.full {
+                let order: Vec<Part> = self.clip_screen_parts().iter().map(|p| p.0).collect();
+                if let Some(full) = &mut self.clips.full
+                    && !order.is_empty()
+                {
                     let k = full.focus.and_then(|p| order.iter().position(|q| *q == p));
                     let next = match (k, reverse) {
                         (None, false) => 0,
@@ -943,22 +1088,6 @@ impl ChatScene {
                     };
                     full.focus = Some(order[next]);
                 }
-            }
-            Event::Key(Key::Enter) => {
-                if let Some(part) = self.clips.full.as_ref().and_then(|f| f.focus)
-                    && !matches!(part, Part::Seek | Part::Volume)
-                {
-                    self.clip_use(&of, part, None);
-                }
-            }
-            Event::Key(key) => {
-                if let Some(part) = self.clips.full.as_ref().and_then(|f| f.focus) {
-                    self.clip_key(&of, part, *key);
-                }
-            }
-            Event::Blur => {
-                self.pointer = None;
-                self.clips.drag = None;
             }
             _ => {}
         }
@@ -1087,21 +1216,27 @@ mod access {
         /// The video over the whole window: a dialog named for it and its
         /// controls, the one the keyboard is on marked.
         pub(crate) fn accessible_clip_viewer(&self, tree: &mut Snapshot) {
-            let Some((of, stage)) = self.clip_viewer_stage() else {
+            let Some((screen, stage)) = self.clip_screen().zip(self.clip_screen_stage()) else {
                 return;
             };
-            let f = &of.file;
-            let clip = self.clip(&f.id);
             let mut dialog = Node::new(Role::Dialog);
-            dialog.set_label(spoken_name(f));
+            dialog.set_label(spoken_name(screen.file()));
             tree.plain(Target::Read, stage, dialog);
-            let focus = self.clips.full.as_ref().and_then(|v| v.focus);
-            for (part, r) in video_parts(stage, self.appearance.style.touch) {
-                let (name, role) = self.clip_name(f, clip, part, true);
+            self.accessible_clip_screen(tree);
+        }
+        /// The controls of the video that has the window or the page.
+        pub(crate) fn accessible_clip_screen(&self, tree: &mut Snapshot) {
+            let Some(screen) = self.clip_screen() else {
+                return;
+            };
+            let (f, full) = (screen.file(), self.clip_viewer_open());
+            let clip = self.clip(&f.id);
+            for (part, r) in self.clip_screen_parts() {
+                let (name, role) = self.clip_name(f, clip, part, full);
                 let mut node = Node::new(role);
                 node.set_label(name);
                 values(&mut node, f, clip, part);
-                tree.push(Target::Read, r, node, focus == Some(part));
+                tree.push(Target::Read, r, node, screen.focus == Some(part));
             }
         }
     }

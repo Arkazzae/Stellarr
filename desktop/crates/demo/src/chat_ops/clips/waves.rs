@@ -69,6 +69,7 @@ impl ChatScene {
             .chain(thread.into_iter().flatten())
             .filter(|row| !row.outgoing())
             .flat_map(Row::files)
+            .chain(self.sounds_beside(100 * AHEAD as i32))
             .filter(|f| f.size <= MAX_WAVE && plays(f) == Some(Kind::Sound))
             .filter(|f| self.clip(&f.id).is_none_or(|c| c.peaks.is_none()))
             .collect()
@@ -81,6 +82,8 @@ impl ChatScene {
             match self.clips.waves.kept.get(&f.id) {
                 Some(Some(wave)) => came.push((f.clone(), wave.clone())),
                 Some(None) => {}
+                // The panel lists what the channel shows as well.
+                None if missing.contains(&f.id) => {}
                 None => missing.push(f.id.clone()),
             }
         }

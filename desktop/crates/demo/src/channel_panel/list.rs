@@ -2,11 +2,13 @@
 //! a 52 px strip of tabs, one scrolling body per tab and the index notices.
 //! Rows are wrapped once per change in `reflow_panel`, never while painting.
 use super::*;
+use crate::chat_ops::{Carried, ClipPart, beside_tall, plays};
 use crate::controls::{Button, Look, Place, State};
 use crate::shell::{BAR, Bar, pull};
 use materials::Item;
 use std::hash::Hash;
 use std::ops::Range;
+use stellarr_client::chat_ops::Attachment;
 use stellarr_ui::motion::{BASE, FAST, Pose};
 
 pub(super) const HEAD: i32 = 52;
@@ -19,6 +21,11 @@ const MATERIAL_PAGE: u8 = 60;
 /// two of 12 px at 1.4.
 const FILE_ROW: i32 = 1600 + META[0] + 2 * META[1];
 const META: [i32; 2] = [1755, 1680];
+/// Over and under a sound's card: its own margin, then `.cp-audio-origin`
+/// with one line, in hundredths of a pixel.
+const SOUND_TOP: i32 = 6;
+const ORIGIN: [i32; 3] = [400, 1760, 800];
+const ORIGIN_FACE: Face = Face::new(11, 400);
 /// A line of `.cp-empty`, of a line beside the search and of a refusal.
 const EMPTY_LINE: i32 = 2015;
 const HINT_LINE: i32 = 1950;
@@ -69,6 +76,9 @@ pub(crate) enum Target {
     Row(usize),
     Unpin(usize),
     Item(usize),
+    /// A part of the player of a sound among the items. A voice note's
+    /// download is the link under its card.
+    Sound(usize, ClipPart),
     Retry,
     More,
 }
@@ -232,6 +242,16 @@ fn paint_length(s: &mut Surface, tile: Rect, length: &str) {
 }
 
 impl ChannelPanel {
+    /// Whether `t` shows that it has the keyboard.
+    pub(crate) fn keyed(&self, t: Target) -> bool {
+        self.keyboard && self.focused && self.focus == Some(t)
+    }
+    /// The sounds the media tab lists while it is open.
+    pub(crate) fn sounds(&self) -> impl Iterator<Item = &Attachment> {
+        let tab = self.open && !self.reading() && self.tab == 2;
+        let items = tab.then_some(&self.items).into_iter().flatten();
+        items.filter_map(Item::sound)
+    }
     /// The pictures of the media's tiles near a view `tall` high, by path,
     /// what stands in for each and whether it is on the view. A video's
     /// poster comes with its message.
@@ -450,7 +470,11 @@ impl ChatScene {
                         flow.gap(2)
                     }
                     first = false;
-                    flow.put(Kind::Item(i), x, w, FILE_ROW, vec![]);
+                    let tall = p.items[i].sound().map_or(FILE_ROW, |f| {
+                        let card = beside_tall(f, self.appearance.style) as i32;
+                        100 * (SOUND_TOP + card) + ORIGIN.iter().sum::<i32>()
+                    });
+                    flow.put(Kind::Item(i), x, w, tall, vec![]);
                 }
                 flow.index_error(x, w, p.error);
             }
@@ -505,7 +529,16 @@ impl ChatScene {
                         out.push(Target::Unpin(i))
                     }
                 }
-                Kind::Item(i) => out.push(Target::Item(i)),
+                Kind::Item(i) => match p.items.get(i).and_then(Item::sound) {
+                    Some(f) => {
+                        let parts = self.sound_places(i, self.slot_rect(slot));
+                        let still = !self.clip_seekable(f);
+                        let parts = parts.into_iter().map(|(part, _)| part);
+                        let parts = parts.filter(|part| !(still && *part == ClipPart::Seek));
+                        out.extend(parts.map(|part| Target::Sound(i, part)))
+                    }
+                    None => out.push(Target::Item(i)),
+                },
                 Kind::Error(_, true) => out.push(Target::Retry),
                 Kind::More => out.push(Target::More),
                 _ => {}
@@ -521,6 +554,67 @@ impl ChatScene {
             y: body.y + slot.rect.y - self.panel.scroll as i32,
             ..slot.rect
         }
+    }
+    /// The card of a sound in the slot at `at`.
+    fn sound_card(&self, f: &Attachment, at: Rect) -> Rect {
+        let tall = beside_tall(f, self.appearance.style);
+        Rect::new(at.x, at.y + SOUND_TOP, at.width.min(420), tall)
+    }
+    /// The words under it, and where a voice note's **Pobierz** follows them.
+    fn sound_origin(&self, i: usize, at: Rect) -> Option<(Rect, Option<Rect>)> {
+        let Some(Item::Sound { of, when }) = self.panel.items.get(i) else {
+            return None;
+        };
+        let card = self.sound_card(of.file(), at);
+        let (x, y) = (at.x + 8, bottom(card) + px(ORIGIN[0]));
+        let link = ORIGIN_FACE.width(web!("common.download")) as i32;
+        let link = of.file().is_voice_message.then_some(link);
+        let room = at.width as i32 - 16 - link.map_or(0, |w| w + 8);
+        let words = (ORIGIN_FACE.width(when) as i32).min(room.max(0));
+        let line = |x: i32, w: i32| Rect::new(x, y, w as u32, px(ORIGIN[1]) as u32);
+        Some((line(x, words), link.map(|w| line(x + words + 8, w))))
+    }
+    /// What of sound `i`, whose slot is at `at`, takes the pointer.
+    fn sound_places(&self, i: usize, at: Rect) -> Vec<(ClipPart, Rect)> {
+        let Some(f) = self.panel.items.get(i).and_then(Item::sound) else {
+            return vec![];
+        };
+        let mut places = self.clip_parts_beside(f, self.sound_card(f, at));
+        let link = self.sound_origin(i, at).and_then(|(_, link)| link);
+        places.extend(link.map(|r| (ClipPart::Download, r)));
+        places
+    }
+    fn sound_beside(&self, i: usize) -> Option<&Carried> {
+        match self.panel.items.get(i)? {
+            Item::Sound { of, .. } => Some(of),
+            _ => None,
+        }
+    }
+    /// The download of a sound in the media under the pointer or the
+    /// keyboard, with its file.
+    pub(crate) fn sound_save_spot(&self) -> Option<(Rect, &str)> {
+        let keyed = self.panel.focus.filter(|t| self.panel.keyed(*t));
+        let t = keyed.or(self.panel_hover())?;
+        let Target::Sound(i, ClipPart::Download) = t else {
+            return None;
+        };
+        let r = self.panel_target_rect(t)?;
+        Some((r, &self.sound_beside(i)?.file().id))
+    }
+    /// The media tab's sounds on the view, or within `ahead` pixels of it.
+    pub(crate) fn sounds_beside(&self, ahead: i32) -> impl Iterator<Item = &Attachment> {
+        let p = &self.panel;
+        let tab = p.open && !p.reading() && p.tab == 2 && !self.social.open;
+        let body = self.panel_body();
+        let slots = tab.then_some(&p.layout.slots).into_iter().flatten();
+        slots.filter_map(move |slot| {
+            let Kind::Item(i) = slot.kind else {
+                return None;
+            };
+            let r = self.slot_rect(slot);
+            let near = bottom(r) > body.y - ahead && r.y < bottom(body) + ahead;
+            p.items.get(i).filter(|_| near)?.sound()
+        })
     }
     fn unpin_rect(row: Rect) -> Rect {
         Rect::new(
@@ -553,6 +647,10 @@ impl ChatScene {
                         Some(r)
                     }
                     (Kind::Row(i), Target::Unpin(j)) if i == j => Some(Self::unpin_rect(r)),
+                    (Kind::Item(i), Target::Sound(j, part)) if i == j => {
+                        let mut places = self.sound_places(i, r).into_iter();
+                        places.find(|(p, _)| *p == part).map(|(_, r)| r)
+                    }
                     (Kind::Error(_, true), Target::Retry) => Some(self.retry_rect(r)),
                     (Kind::More, Target::More) => Some(r),
                     _ => None,
@@ -640,6 +738,11 @@ impl ChatScene {
                     Some(Target::Unpin(i))
                 }
                 Kind::Row(i) => Some(Target::Row(i)),
+                Kind::Item(i) if self.sound_beside(i).is_some() => {
+                    let mut places = self.sound_places(i, s).into_iter();
+                    let hit = places.find(|(_, r)| r.contains(x, y));
+                    hit.map(|(part, _)| Target::Sound(i, part))
+                }
                 Kind::Item(i) => Some(Target::Item(i)),
                 Kind::Error(_, true) if self.retry_rect(s).contains(x, y) => Some(Target::Retry),
                 Kind::More => Some(Target::More),
@@ -745,12 +848,9 @@ impl ChatScene {
             .items
             .iter()
             .filter_map(|i| match i {
-                Item::Tile {
-                    message,
-                    asset,
-                    video: false,
-                    ..
-                } if message == id => Some(format!("/assets/{asset}")),
+                Item::Tile { message, asset, .. } if message == id => {
+                    Some(format!("/assets/{asset}"))
+                }
                 _ => None,
             })
             .collect();
@@ -866,12 +966,8 @@ impl ChatScene {
             .cloned()
     }
     fn open_material(&mut self, i: usize) {
-        use chat_ops::cards::Hit as CardHit;
-        let (message, hit) = match self.panel.items.get(i) {
-            Some(Item::Link { href, .. }) => {
-                self.action = Some(Action::OpenWeb(href.clone()));
-                return;
-            }
+        match self.panel.items.get(i) {
+            Some(Item::Link { href, .. }) => self.action = Some(Action::OpenWeb(href.clone())),
             Some(Item::Tile {
                 video: false,
                 asset,
@@ -893,26 +989,30 @@ impl ChatScene {
                     })
                     .collect();
                 self.gallery(items, &source);
-                return;
             }
-            Some(Item::Tile { message, file, .. }) => (message.clone(), CardHit::Download(*file)),
-            Some(Item::File {
-                message,
-                file,
-                voice,
-                ..
-            }) => (
-                message.clone(),
-                if *voice {
-                    CardHit::Listen(*file)
-                } else {
-                    CardHit::Download(*file)
+            Some(
+                Item::Tile {
+                    message,
+                    file,
+                    asset,
+                    ..
+                }
+                | Item::File {
+                    message,
+                    file,
+                    asset,
+                    ..
                 },
-            ),
-            None => return,
-        };
-        if let Some(m) = self.find_wire(&message) {
-            self.row_detail(m, RowTarget::CardAction(hit), false)
+            ) => {
+                let (message, file, asset) = (message.clone(), *file, asset.clone());
+                let m = self.find_wire(&message);
+                let f = m.as_ref().and_then(|m| m.attachments.get(file));
+                match f.filter(|f| plays(f).is_some()) {
+                    Some(f) => self.video_gallery(Carried::of(&message, file, f)),
+                    None => self.start_save(&message, &asset),
+                }
+            }
+            Some(Item::Sound { .. }) | None => {}
         }
     }
 
@@ -952,6 +1052,11 @@ impl ChatScene {
                     self.action = Some(a)
                 }
                 self.reflow_panel()
+            }
+            Target::Sound(i, part) => {
+                if let Some(of) = self.sound_beside(i).cloned() {
+                    self.clip_press(&of, part)
+                }
             }
             _ if p.busy => {}
             Target::More => {
@@ -1041,6 +1146,14 @@ impl ChatScene {
                 } else if let Some(t) = at {
                     self.panel.focus = Some(t)
                 }
+                // A slider goes with the pointer until it is let go.
+                if let Some(Target::Sound(i, part)) = at
+                    && let Some(track) = self.panel_target_rect(Target::Sound(i, part))
+                    && let Some(of) = self.sound_beside(i).cloned()
+                    && self.clip_grab(&of, part, track)
+                {
+                    self.panel.down = None;
+                }
                 return true;
             }
             Event::Up => {
@@ -1088,6 +1201,12 @@ impl ChatScene {
         }
         self.panel.keyboard = true;
         let focus = self.panel.focus;
+        if let (Event::Key(key), Some(Target::Sound(i, part))) = (e, focus)
+            && let Some(of) = self.sound_beside(i).cloned()
+            && self.clip_key(&of, part, *key)
+        {
+            return true;
+        }
         let before = self.panel.query.body.clone();
         let targets = self.panel_targets();
         let list = targets
@@ -1169,6 +1288,7 @@ impl ChatScene {
                 });
             }
             (Event::Key(Key::Enter), Some(t)) => self.panel_activate(t),
+            (Event::Text(text), Some(t)) if text == " " => self.panel_activate(t),
             _ => {}
         }
         if let Some(t) = moved
@@ -1549,8 +1669,8 @@ impl ChatScene {
                 if let Some(length) = length {
                     paint_length(s, at, length)
                 }
-                // A video is saved by a press; the picture has no line for
-                // how that goes.
+                // A video that does not play here is saved by a press; the
+                // picture has no line for how that goes.
                 if let Some((words, ink)) = self.save_words(asset) {
                     let foot = at.y + at.height as i32 - 22;
                     let band = Rect::new(at.x, foot, at.width, 22);
@@ -1577,27 +1697,36 @@ impl ChatScene {
                 name,
                 ext,
                 size,
-                voice,
                 when,
                 asset,
-                ..
             } => {
                 wash(s, "panel.file", (message.as_str(), *file), at, 10, hot);
                 let b = Rect::new(at.x + 8, at.y + (at.height as i32 - 38) / 2, 38, 38);
                 s.rounded(b, 6, OVER);
                 s.border(b, 6, 1, self.appearance.tones.line_subtle);
-                if *voice {
-                    icon(s, "play", b.x + 11, b.y + 11, 16, BODY)
-                } else {
-                    // The letter's own space follows the last one too.
-                    let face = Face::new(10, 700).tracking(40);
-                    let x = b.x + (38 - face.width(ext) as i32) / 2;
-                    face.draw(s, x, face.line_in(1600, b.y, b.height), ext, BODY);
-                }
+                // The letter's own space follows the last one too.
+                let face = Face::new(10, 700).tracking(40);
+                let x = b.x + (38 - face.width(ext) as i32) / 2;
+                face.draw(s, x, face.line_in(1600, b.y, b.height), ext, BODY);
                 let (last, ink) = self.save_words(asset).unwrap_or((when.clone(), DIM));
                 self.paint_meta(s, at, name, size, (last.as_str(), ink));
                 if focused {
                     s.border(at, 10, 2, LILAC)
+                }
+            }
+            Item::Sound { of, when } => {
+                let card = self.sound_card(of.file(), at);
+                self.draw_clip_beside(s, of.file(), i, card);
+                let Some((words, link)) = self.sound_origin(i, at) else {
+                    return;
+                };
+                let y = ORIGIN_FACE.line_below(ORIGIN[1] as u32, bottom(card), ORIGIN[0]);
+                room_header::elide_face(s, (words.x, y, right(words)), when, ORIGIN_FACE, DIM);
+                if let Some(r) = link {
+                    ORIGIN_FACE.draw(s, r.x, y, web!("common.download"), LILAC);
+                    if p.keyed(Target::Sound(i, ClipPart::Download)) {
+                        self.rail_ring(s, r, 0, 2, false)
+                    }
                 }
             }
             Item::Link {

@@ -105,7 +105,9 @@ impl ChatScene {
             (INK, BODY, DIM)
         };
         // The picture first: larger than its place it runs under the arrows.
-        if let Some((picture, whole)) = self.viewed() {
+        if g.video.is_some() {
+            self.paint_clip_screen(s);
+        } else if let Some((picture, whole)) = self.viewed() {
             let mut r = g.place(at.room, whole);
             r.x += self.gallery_swipe(s, g);
             s.with_clip(at.stage, |s| {
@@ -135,8 +137,11 @@ impl ChatScene {
             COUNT.draw(s, end, at.bar.y + centred(12, 56), &count, dim);
             end -= 12;
         }
-        // A private picture is saved as its message's file is.
-        let saved = g.sealed.as_ref().and_then(|op| op.saves());
+        // A private picture and a video are saved as their message's file is.
+        let saved = match &g.video {
+            Some(video) => Some(video.file().id.clone()),
+            None => g.sealed.as_ref().and_then(|op| op.saves()),
+        };
         let note = match saved.and_then(|file| self.save_words(&file)) {
             Some((words, _)) => words,
             None => g.note.into(),
@@ -222,6 +227,9 @@ impl ChatScene {
             let mut node = Node::new(Role::Button);
             node.set_label(tool.label());
             tree.push(Target::Read, r, node, g.focus == Some(tool));
+        }
+        if g.video.is_some() {
+            self.accessible_clip_screen(tree);
         }
     }
 }

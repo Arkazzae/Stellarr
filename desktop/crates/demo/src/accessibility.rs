@@ -647,11 +647,11 @@ impl ChatScene {
             return;
         }
         // A picture or a message's video over the whole window is all there is.
+        if self.clip_viewer_open() {
+            return self.accessible_clip_viewer(tree);
+        }
         if self.gallery_open() && !self.shell.media_open && self.banner().is_none() {
             return self.accessible_gallery(tree);
-        }
-        if self.clip_viewer_open() && !self.gallery_open() {
-            return self.accessible_clip_viewer(tree);
         }
         // The sheet is in front when its events reach it and nothing drawn
         // over it, the call's panels included, takes them first.

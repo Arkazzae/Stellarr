@@ -1,8 +1,10 @@
 //! A picture over the whole window, after the web's `MediaViewer`: a black
 //! page with the picture at its own size at most, its name and place in the
 //! gallery in a bar, round arrows at the sides and the picture's menu. The
-//! desktop adds zoom, drag and pause, on the wheel and the keys alone.
+//! desktop adds zoom, drag and pause, on the wheel and the keys alone. A
+//! video has the same page with its player on the stage.
 use super::*;
+use crate::chat_ops::{Carried, ClipPart, Screen};
 use crate::gifs::Clip;
 use stellarr_client::{
     images::{Photo, PhotoResult, Picture, Want},
@@ -83,6 +85,8 @@ pub(crate) struct Gallery {
     gif: Option<String>,
     /// Saves a private picture through its conversation.
     sealed: Option<Op>,
+    /// The video on the page, in place of a picture.
+    video: Option<Screen>,
 }
 impl Gallery {
     fn open(items: Vec<(String, String)>, index: usize) -> Self {
@@ -107,6 +111,7 @@ impl Gallery {
     }
     fn name(&self) -> &str {
         match self.items[self.index].1.trim() {
+            "" if self.video.is_some() => web!("media.video"),
             "" => web!("media.image"),
             name => name,
         }
@@ -247,6 +252,34 @@ impl ChatScene {
         self.focus = Focus::default();
         self.action = Some(g.load());
         self.images.gallery = Some(g);
+    }
+    /// A message's video on a page of its own, where it plays at once.
+    pub(crate) fn video_gallery(&mut self, of: Carried) {
+        let item = (format!("/assets/{}", of.file().id), of.file().name.clone());
+        self.focus = Focus::default();
+        self.images.gallery = Some(Gallery {
+            video: Some(Screen::new(of.clone())),
+            ..Gallery::open(vec![item], 0)
+        });
+        self.clip_onto_page(&of);
+    }
+    /// The video on the viewer's page.
+    pub(crate) fn clip_page(&self) -> Option<&Screen> {
+        self.images.gallery.as_ref()?.video.as_ref()
+    }
+    pub(crate) fn clip_page_mut(&mut self) -> Option<&mut Screen> {
+        self.images.gallery.as_mut()?.video.as_mut()
+    }
+    /// The page without its bar and margins, which holds a video whole.
+    pub(crate) fn gallery_room(&self) -> Rect {
+        places(self.gallery_page(), false).room
+    }
+    /// Whether the menu over the page has the pointer.
+    pub(crate) fn gallery_menu_open(&self) -> bool {
+        self.images
+            .gallery
+            .as_ref()
+            .is_some_and(|g| g.menu.is_some())
     }
     /// A deciphered picture. Its pixels never enter the asset queue, and
     /// `save` is the conversation's own download of it.
@@ -411,6 +444,7 @@ impl ChatScene {
     fn viewed(&self) -> Option<(stellarr_ui::paint::Picture<'_>, (u32, u32))> {
         let g = self.images.gallery.as_ref()?;
         match &g.clip {
+            _ if g.video.is_some() => None,
             Some(clip) => clip.still(),
             None => {
                 let smaller = format!("{}/preview", g.source());
@@ -435,7 +469,8 @@ impl ChatScene {
             self.on_gallery_menu(g, x, y).unwrap_or_else(|| {
                 let places = places(self.gallery_page(), g.many());
                 let mut tools = places.tools(g.saves()).into_iter();
-                tools.any(|(_, r)| r.contains(x, y))
+                let mut parts = self.clip_screen_parts().into_iter();
+                tools.any(|(_, r)| r.contains(x, y)) || parts.any(|(_, r)| r.contains(x, y))
             })
         });
         if hot {
@@ -445,11 +480,22 @@ impl ChatScene {
         }
     }
     pub(crate) fn gallery_event(&mut self, event: &Event) -> bool {
-        if self.images.gallery.is_none() {
+        // A video that fills the window from its page is over it.
+        if self.images.gallery.is_none() || self.clip_viewer_open() {
             return false;
         }
         if self.gallery_menu_event(event) {
             return true;
+        }
+        let parts = self.clip_screen_parts();
+        if self.clip_page().is_some() {
+            // `.att-video.expanded` takes the whole room, so only a press on
+            // the margins round it closes the page.
+            let room = self.gallery_room();
+            let on_room = self.pointer.is_some_and(|(x, y)| room.contains(x, y));
+            if self.clip_screen_event(event) || on_room && matches!(event, Event::Down) {
+                return true;
+            }
         }
         let page = self.gallery_page();
         let whole = self.viewed().map(|(_, whole)| whole);
@@ -544,15 +590,27 @@ impl ChatScene {
                 self.pointer = None;
             }
             Event::Tab { reverse } => {
-                let n = tools.len();
-                let now = tools.iter().position(|(t, _)| Some(*t) == g.focus);
+                // A video's controls come after the bar's buttons.
+                let n = tools.len() + parts.len();
+                let on = g.video.as_ref().and_then(|v| v.focus);
+                let now = match g.focus {
+                    Some(tool) => tools.iter().position(|(t, _)| *t == tool),
+                    None => parts
+                        .iter()
+                        .position(|(part, _)| Some(*part) == on)
+                        .map(|k| k + tools.len()),
+                };
                 let to = match (now, reverse) {
                     (Some(i), false) => (i + 1) % n,
                     (Some(i), true) => (i + n - 1) % n,
                     (None, false) => 0,
                     (None, true) => n - 1,
                 };
-                g.focus = Some(tools[to].0);
+                g.focus = tools.get(to).map(|(tool, _)| *tool);
+                if let Some(video) = &mut g.video {
+                    let part = to.checked_sub(tools.len()).and_then(|k| parts.get(k));
+                    video.focus = part.map(|(part, _)| *part);
+                }
             }
             Event::Key(Key::Enter) if g.focus.is_some() => chosen = g.focus,
             Event::Key(Key::Enter) => g.paused = !g.paused,
@@ -584,6 +642,9 @@ impl ChatScene {
     }
     /// Saves the picture on show with the downloads.
     fn save_viewed(&mut self) {
+        if let Some(of) = self.clip_page().map(Screen::carried).cloned() {
+            return self.clip_use(&of, ClipPart::Download, None);
+        }
         let Some(g) = self.images.gallery.as_mut().filter(|g| !g.saving) else {
             return;
         };

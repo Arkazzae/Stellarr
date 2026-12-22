@@ -6,6 +6,7 @@ use super::materials::Item;
 use super::*;
 use crate::accessibility::typed::Wrap;
 use crate::accessibility::{Snapshot, Target as Node};
+use crate::language::filled;
 use accesskit::{Live, Role};
 
 impl ChatScene {
@@ -106,6 +107,13 @@ impl ChatScene {
                     let Some(item) = p.items.get(i) else { continue };
                     (Role::Button, item_label(item))
                 }
+                Target::Sound(i, part) => {
+                    let Some(f) = p.items.get(i).and_then(Item::sound) else {
+                        continue;
+                    };
+                    let (name, role) = self.clip_words(f, part);
+                    (role, name)
+                }
                 Target::Retry => (Role::Button, web!("room.retry").to_owned()),
                 Target::More => (Role::Button, web!("room.loadOlderIndex").to_owned()),
             };
@@ -113,9 +121,17 @@ impl ChatScene {
             let Some(r) = self.panel_target_rect(t).and_then(|r| r.intersection(clip)) else {
                 continue;
             };
-            tree.control(Node::Panel(t), r, role, &name, focus == Some(t));
-            if t == Target::Query {
-                tree.typed(&p.query, Wrap::One);
+            let node = tree.control(Node::Panel(t), r, role, &name, focus == Some(t));
+            match t {
+                Target::Sound(i, part) => {
+                    if let Some(f) = p.items.get(i).and_then(Item::sound) {
+                        self.clip_node(node, f, part)
+                    }
+                }
+                Target::Query => {
+                    tree.typed(&p.query, Wrap::One);
+                }
+                _ => {}
             }
         }
         // One live region: the web marks errors as alerts and the result
@@ -145,26 +161,26 @@ fn item_label(item: &Item) -> String {
             name,
             when
         ),
-        Item::File {
+        Item::Tile {
             name,
-            voice: true,
+            plays: true,
             when,
             ..
-        } => tr_fmt!(
-            "Odtwórz: {} ({})",
-            "Play: {} ({})",
-            "{} abspielen ({})",
-            name,
-            when
-        ),
+        } => {
+            let name = match name.as_str() {
+                "" => web!("room.recording"),
+                name => name,
+            };
+            let values = [("name", name), ("when", when.as_str())];
+            filled(web_form!("room.playRecording"), &values)
+        }
         Item::Tile { name, when, .. } => {
             format!("{}: {} ({})", web!("common.download"), name, when)
         }
         Item::File {
             name, size, when, ..
         } => format!("{}: {}, {size} ({})", web!("common.download"), name, when),
-        Item::Link { title, when, .. } => {
-            format!("{title} ({when})")
-        }
+        Item::Sound { of, when } => format!("{} ({when})", of.file().name),
+        Item::Link { title, when, .. } => format!("{title} ({when})"),
     }
 }

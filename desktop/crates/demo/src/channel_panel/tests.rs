@@ -961,3 +961,174 @@ fn preview_panel() {
         }
     }
 }
+
+/// The media tab over a message the room has not loaded, with `files`.
+fn media_of(w: u32, h: u32, files: Vec<stellarr_client::chat_ops::Attachment>) -> ChatScene {
+    let mut c = scene(w, h);
+    c.open_channel_panel(2);
+    let t = token(&mut c);
+    let mut m = hit("old", "");
+    m.attachments = files;
+    c.lookup_result(0, t, ResultView::Rows(vec![m], None));
+    c
+}
+fn media_file(id: &str, kind: &str, voice: bool) -> stellarr_client::chat_ops::Attachment {
+    stellarr_client::chat_ops::Attachment {
+        id: id.into(),
+        name: format!("{id}.bin"),
+        size: 48_000,
+        content_type: kind.into(),
+        is_voice_message: voice,
+        duration_seconds: Some(stellarr_client::chat_ops::Seconds(20.)),
+        ..Default::default()
+    }
+}
+fn arrived(c: &mut ChatScene, id: &str, source: stellarr_client::media::Source) {
+    let fetched = stellarr_client::media::Fetched {
+        attachment: id.into(),
+        result: Some(Ok(source)),
+    };
+    c.chat_result(0, ResultView::Media(fetched));
+}
+
+#[test]
+fn a_recording_plays_in_the_media_tab() {
+    use crate::chat_ops::{
+        ClipPart,
+        clip_tests::{held, player, wave},
+    };
+    use stellarr_client::{images::Wants, media::Source};
+    let song = media_file("s", "audio/wav", false);
+    let note = media_file("n", "audio/wav", true);
+    let mut c = media_of(1280, 720, vec![note, song]);
+    held(&mut c);
+    // The web's cards of 102 and 95 px, 6 px over them and 29.6 under.
+    let tall: Vec<_> = (c.panel.layout.slots.iter())
+        .filter(|s| matches!(s.kind, Kind::Item(_)))
+        .map(|s| s.rect.height)
+        .collect();
+    assert_eq!(tall, [137, 131]);
+    let sound = |part| Target::Sound(0, part);
+    // Its shape is asked for as it comes into view.
+    let (wants, _kept) = Wants::new();
+    c.sound_wants(wants.clone());
+    c.tick(1);
+    assert_eq!(wants.list(), ["s", "n"]);
+    click(&mut c, sound(ClipPart::Play));
+    let asked = c.take_action();
+    assert!(
+        matches!(&asked, Some(Action::Chat(0, Op::Play(m, f))) if m == "old" && f == "s"),
+        "{asked:?}"
+    );
+    arrived(&mut c, "s", Source::Sound(wave(20.)));
+    assert!(player(&c, "s").unwrap().playing);
+    c.tick(300);
+    assert!(player(&c, "s").is_some_and(|p| p.playing), "still listed");
+    // The place follows the pointer, and the file goes there once let go.
+    let track = c.panel_target_rect(sound(ClipPart::Seek)).unwrap();
+    let y = track.y + 5;
+    c.event(Event::Move(track.x + 1, y), 0);
+    c.event(Event::Down, 0);
+    c.event(Event::Move(track.x + track.width as i32 / 2, y), 0);
+    c.event(Event::Up, 0);
+    let at = player(&c, "s").unwrap().position;
+    assert!((9. ..11.).contains(&at), "{at}");
+    // The keys of the web's sliders, then the player's own order.
+    c.panel.focus = Some(sound(ClipPart::Seek));
+    c.event(Event::Key(Key::Home), 0);
+    assert!(player(&c, "s").unwrap().position < 0.5);
+    let mut order = vec![];
+    for _ in 0..5 {
+        c.event(Event::Tab { reverse: false }, 0);
+        order.push(c.panel.focus.unwrap());
+    }
+    let parts = [ClipPart::Mute, ClipPart::Volume, ClipPart::Download];
+    assert_eq!(order[..3], parts.map(sound));
+    assert_eq!(order[3], Target::Sound(1, ClipPart::Play));
+    c.panel.focus = Some(sound(ClipPart::Mute));
+    c.event(Event::Text(" ".into()), 0);
+    assert_eq!(player(&c, "s").unwrap().volume(), 0.);
+    // A note's download is the link under its card.
+    click(&mut c, Target::Sound(1, ClipPart::Download));
+    assert!(matches!(c.take_action(), Some(Action::Chat(0, Op::Download(_, f))) if f == "n"));
+    let tree = crate::accessibility::Snapshot::new(1., None, Some(&c));
+    let labels: Vec<_> = tree.items.iter().filter_map(|i| i.node.label()).collect();
+    assert!(labels.contains(&"Odtwórz wiadomość głosową"), "{labels:?}");
+    // What plays there stops with the list.
+    c.panel_activate(Target::Tab(3));
+    c.tick(600);
+    assert!(player(&c, "s").is_none());
+}
+
+#[test]
+fn a_video_of_the_media_tab_plays_on_a_page_of_its_own() {
+    use crate::chat_ops::{ClipPart, clip_tests::player};
+    let film = stellarr_client::chat_ops::Attachment {
+        name: "wycieczka.mp4".into(),
+        width: Some(1280),
+        height: Some(720),
+        ..media_file("v", "video/mp4", false)
+    };
+    let mut c = media_of(1280, 720, vec![film]);
+    let mut s = Surface::new(1280, 720);
+    click(&mut c, Target::Item(0));
+    assert!(c.gallery_open() && !c.clip_fullscreen());
+    // It plays at once.
+    assert!(matches!(c.take_action(), Some(Action::Chat(0, Op::Play(_, f))) if f == "v"));
+    c.draw(&mut s);
+    let parts = c.clip_screen_parts();
+    let place = |which: ClipPart| parts.iter().find(|(p, _)| *p == which).unwrap().1;
+    let stage = place(ClipPart::Surface);
+    // The bar, and 24 px under it: 640 px left for a picture at 16:9.
+    assert_eq!((stage.y, stage.height, stage.width), (56, 640, 1138));
+    let labels = |c: &ChatScene| -> Vec<String> {
+        let tree = crate::accessibility::Snapshot::new(1., None, Some(c));
+        let labels = tree.items.iter().filter_map(|i| i.node.label());
+        labels.map(str::to_owned).collect()
+    };
+    let read = labels(&c);
+    for word in ["wycieczka.mp4", "Odtwórz wycieczka.mp4"] {
+        assert!(read.iter().any(|l| l == word), "{word} in {read:?}");
+    }
+    // The bar's buttons, then the player's, round and round.
+    let mut order = vec![];
+    for _ in 0..9 {
+        c.event(Event::Tab { reverse: false }, 0);
+        order.push(c.clip_page().unwrap().focus);
+    }
+    assert_eq!(order[..3], [None, None, Some(ClipPart::Surface)]);
+    assert_eq!(order[7..], [Some(ClipPart::Full), None]);
+    // Its button fills the window, and Escape comes back to the page.
+    let press = |c: &mut ChatScene, r: Rect| {
+        c.event(Event::Move(r.x + 5, r.y + 5), 0);
+        c.event(Event::Down, 0);
+        c.event(Event::Up, 0);
+    };
+    press(&mut c, place(ClipPart::Full));
+    assert!(c.clip_fullscreen() && c.gallery_open());
+    c.draw(&mut s);
+    assert_eq!(c.clip_screen_parts()[0].1, Rect::new(0, 0, 1280, 720));
+    c.event(Event::Key(Key::Escape), 0);
+    assert!(!c.clip_fullscreen() && c.gallery_open());
+    assert_eq!(c.clip_page().unwrap().focus, Some(ClipPart::Full));
+    // Beside the picture a press does nothing; the margin closes the page,
+    // and a video still on its way goes with it.
+    press(&mut c, Rect::new(30, 300, 10, 10));
+    assert!(c.gallery_open());
+    c.tick(100);
+    assert!(player(&c, "v").is_some_and(|p| p.loading));
+    press(&mut c, Rect::new(2, 300, 10, 10));
+    assert!(!c.gallery_open() && c.panel.open);
+    c.tick(200);
+    assert!(player(&c, "v").is_none());
+}
+
+#[test]
+fn a_deleted_message_takes_its_video_off_the_page() {
+    let mut c = media_of(1280, 720, vec![media_file("v", "video/mp4", false)]);
+    click(&mut c, Target::Item(0));
+    assert!(c.gallery_open());
+    let removed = stellarr_client::chat_ops::ThreadChange::Removed("old".into());
+    c.thread_changed(0, removed);
+    assert!(!c.gallery_open() && c.panel.items.is_empty());
+}

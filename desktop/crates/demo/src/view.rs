@@ -710,6 +710,11 @@ impl ChatScene {
             return;
         }
         if let Some(pose) = self.gallery_pose(s) {
+            // A video fills the window from its page.
+            if self.paint_clip_viewer(s) {
+                self.paint_share_question(s);
+                return;
+            }
             // What it opened over shows until the viewer has come in.
             if pose != Pose::REST {
                 self.paint_page(s, entrance)

@@ -3,6 +3,7 @@
 //! of controls along its foot, shown while the pointer or the keyboard is
 //! on it.
 use super::*;
+use crate::channel_panel::Target as PanelTarget;
 use crate::chat_ops::saves::Save;
 use stellarr_ui::icons::draw as icon;
 use stellarr_ui::motion::{Calm, FAST, Pose, STANDARD, Timing};
@@ -159,20 +160,46 @@ fn shade(s: &mut Surface, band: Rect, radius: u32) {
     }
 }
 
-/// A player as it is drawn: which file, the row that takes the keyboard for
-/// it, and whether it fills the window.
+/// Where a player shows, which says whose pointer and keyboard it answers.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Home {
+    /// A row on the view and the file in it, whose parts take the keyboard.
+    Row(usize, usize),
+    /// A message of the open thread.
+    Thread,
+    /// An item of the panel's media.
+    Panel(usize),
+    /// The viewer's page.
+    Page,
+    /// The whole window.
+    Window,
+}
+impl Home {
+    /// Over the page or the window, with nothing of the room beside it.
+    fn alone(self) -> bool {
+        matches!(self, Home::Page | Home::Window)
+    }
+}
+/// A player as it is drawn.
 #[derive(Clone, Copy)]
 struct Shown<'a> {
     f: &'a Attachment,
     clip: Option<&'a Clip>,
-    key: Option<(usize, usize)>,
-    full: bool,
+    home: Home,
+    style: Type,
 }
 impl<'a> Shown<'a> {
     /// A part's own name among the moving things: a file may show in its
-    /// channel and in a thread at once.
-    fn id(self, part: Part) -> (&'a str, bool, bool, Part) {
-        (&self.f.id, self.key.is_some(), self.full, part)
+    /// channel, in a thread and in the panel at once.
+    fn id(self, part: Part) -> (&'a str, u8, Part) {
+        let home = match self.home {
+            Home::Row(..) => 0,
+            Home::Thread => 1,
+            Home::Panel(_) => 2,
+            Home::Page => 3,
+            Home::Window => 4,
+        };
+        (&self.f.id, home, part)
     }
     fn state(self) -> Option<&'a media::Playback> {
         self.clip.map(|c| &c.state)
@@ -217,8 +244,8 @@ impl ChatScene {
         let shown = Shown {
             f,
             clip: self.clip(&f.id),
-            key,
-            full: false,
+            home: key.map_or(Home::Thread, |(i, n)| Home::Row(i, n)),
+            style: self.clip_style(),
         };
         match kind {
             Kind::Video => self.paint_clip_video(s, shown, card),
@@ -226,28 +253,41 @@ impl ChatScene {
         }
         true
     }
+    /// Draws the sound of item `i` of the panel's media at `card`.
+    pub(crate) fn draw_clip_beside(&self, s: &mut Surface, f: &Attachment, i: usize, card: Rect) {
+        let shown = Shown {
+            f,
+            clip: self.clip(&f.id),
+            home: Home::Panel(i),
+            style: beside(self.appearance.style),
+        };
+        self.paint_clip_sound(s, shown, card);
+    }
     /// Whether `part` shows that it has the keyboard.
     fn clip_focused(&self, c: Shown, part: Part) -> bool {
-        self.keyboard_led()
-            && match c.key {
-                _ if c.full => self
-                    .clips
-                    .full
-                    .as_ref()
-                    .is_some_and(|v| v.focus == Some(part)),
-                Some((i, n)) => self.on_row(Control::Clip(i, n, part)).1,
-                None => false,
-            }
+        match c.home {
+            Home::Panel(i) => self.panel.keyed(PanelTarget::Sound(i, part)),
+            _ if !self.keyboard_led() => false,
+            Home::Row(i, n) => self.on_row(Control::Clip(i, n, part)).1,
+            Home::Thread => false,
+            Home::Page | Home::Window => self.clip_screen().is_some_and(|v| v.focus == Some(part)),
+        }
     }
     /// The pointer where this player shows.
     fn clip_pointer(&self, c: Shown) -> Option<(i32, i32)> {
-        self.pointed(c.full || c.key.is_some())
+        if c.home == Home::Page && self.gallery_menu_open() {
+            return None;
+        }
+        self.pointed(!matches!(c.home, Home::Thread | Home::Panel(_)))
     }
     /// Whether the pointer is on `part`, drawn at `r`.
     fn clip_hot(&self, c: Shown, part: Part, r: Rect) -> bool {
         self.clip_pointer(c).is_some_and(|(x, y)| r.contains(x, y))
-            && c.key
-                .is_none_or(|(i, n)| c.full || self.on_row(Control::Clip(i, n, part)).0)
+            && match c.home {
+                Home::Row(i, n) => self.on_row(Control::Clip(i, n, part)).0,
+                Home::Panel(i) => self.panel_hover() == Some(PanelTarget::Sound(i, part)),
+                Home::Thread | Home::Page | Home::Window => true,
+            }
     }
     /// Where a slider the pointer holds would go.
     fn clip_held(&self, c: Shown, part: Part) -> Option<f64> {
@@ -257,11 +297,10 @@ impl ChatScene {
 
     fn paint_clip_sound(&self, s: &mut Surface, c: Shown, card: Rect) {
         let tones = self.appearance.tones;
-        let style = self.clip_style();
         let (f, state) = (c.f, c.state());
         s.rounded(card, 10, PANEL);
         s.border(card, 10, 1, tones.line_subtle);
-        let at = sound_parts(f, card, &sound_time(f, c.clip, None), style);
+        let at = sound_parts(f, card, &sound_time(f, c.clip, None), c.style);
         let failed = state.is_some_and(|s| s.failed);
         let playing = state.is_some_and(|s| s.playing);
         for &(part, r) in &at.parts {
@@ -378,7 +417,7 @@ impl ChatScene {
     /// The waveform: what has played, what a click would add, what is
     /// ahead, a line where the pointer is, and the time.
     fn paint_clip_wave(&self, s: &mut Surface, c: Shown, wave: Rect, time: Rect) {
-        let (f, state, style) = (c.f, c.state(), self.clip_style());
+        let (f, state, style) = (c.f, c.state(), c.style);
         let tones = self.appearance.tones;
         let seekable = self.clip_seekable(f);
         let hover = self.clip_held(c, Part::Seek).or_else(|| {
@@ -476,7 +515,7 @@ impl ChatScene {
     fn paint_clip_stage(&self, s: &mut Surface, c: Shown, stage: Rect) {
         let state = c.state();
         // The corners inside the card's edge.
-        let radius = if c.full { 0 } else { 9 };
+        let radius = if c.home.alone() { 0 } else { 9 };
         let round = |r: Rect| if r == stage { radius } else { 0 };
         // The newest picture, else the uploader's poster.
         if let Some(p) = c.clip.and_then(|c| c.picture.as_ref()) {
@@ -489,7 +528,7 @@ impl ChatScene {
         if state.is_some_and(|s| s.failed) {
             s.rounded(stage, radius, VEIL);
             let fallback = self.clip_fallback(c.f, c.clip, stage);
-            fallback.draw(s, stage, !c.full);
+            fallback.draw(s, stage, !c.home.alone());
             if self.clip_focused(c, Part::Download) {
                 self.rail_ring(s, fallback.link, 0, 2, false);
             }
@@ -558,12 +597,14 @@ impl ChatScene {
         // The controls come with the pointer, and at once with the keyboard.
         let near = self.clip_pointer(c).is_some_and(|(x, y)| {
             stage.contains(x, y)
-                && c.key.is_none_or(|(i, n)| match self.focus.hovered {
-                    _ if c.full => true,
-                    _ if self.social.open => self.private_row_at(x, y) == Some(i),
-                    Some(Control::Clip(a, b, _)) => (a, b) == (i, n),
-                    _ => false,
-                })
+                && match (c.home, self.focus.hovered) {
+                    (Home::Row(i, _), _) if self.social.open => {
+                        self.private_row_at(x, y) == Some(i)
+                    }
+                    (Home::Row(i, n), Some(Control::Clip(a, b, _))) => (a, b) == (i, n),
+                    (Home::Row(..), _) => false,
+                    _ => true,
+                }
         });
         let held = self.clips.drag.as_ref().is_some_and(|d| d.id == c.f.id);
         let reached = parts.iter().any(|(p, _)| self.clip_focused(c, *p));
@@ -621,7 +662,11 @@ impl ChatScene {
                 }
                 Part::Volume => self.paint_clip_volume(s, c, part, r, true),
                 Part::Full => {
-                    let name = if c.full { "collapse" } else { "expand" };
+                    let name = if c.home == Home::Window {
+                        "collapse"
+                    } else {
+                        "expand"
+                    };
                     self.paint_clip_button(s, c, part, r, name, 16);
                 }
                 Part::Surface | Part::Download => {}
@@ -653,19 +698,30 @@ impl ChatScene {
 
     /// The video over the whole window, while it is open.
     pub(crate) fn paint_clip_viewer(&self, s: &mut Surface) -> bool {
-        let Some((of, stage)) = self.clip_viewer_stage() else {
+        if !self.clip_viewer_open() {
             return false;
-        };
+        }
         s.clear(self.appearance.tones.surface_stage);
-        let f = &of.file;
+        self.paint_clip_screen(s);
+        true
+    }
+    /// The video that has the window, or the viewer's page, on its stage.
+    pub(crate) fn paint_clip_screen(&self, s: &mut Surface) {
+        let Some((screen, stage)) = self.clip_screen().zip(self.clip_screen_stage()) else {
+            return;
+        };
+        let f = screen.file();
         let shown = Shown {
             f,
             clip: self.clip(&f.id),
-            key: None,
-            full: true,
+            home: if self.clip_viewer_open() {
+                Home::Window
+            } else {
+                Home::Page
+            },
+            style: self.appearance.style,
         };
         s.with_clip(stage, |s| self.paint_clip_stage(s, shown, stage));
-        true
     }
 }
 

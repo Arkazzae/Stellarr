@@ -22,18 +22,20 @@ impl Item {
             Item::Open => "popout",
         }
     }
-    fn label(self) -> &'static str {
+    fn label(self, video: bool) -> &'static str {
         match self {
             Item::Copy => web!("media.copyImage"),
+            Item::Link if video => web!("media.copyLink"),
             Item::Link => web!("media.copyImageLink"),
+            Item::Save if video => web!("media.saveFile"),
             Item::Save => web!("media.saveImage"),
             Item::Open => web!("media.openInNewTab"),
         }
     }
-    fn entry(self) -> Entry<'static> {
+    fn entry(self, video: bool) -> Entry<'static> {
         Entry {
             icon: Some(self.icon()),
-            label: self.label(),
+            label: self.label(video),
             ..Entry::default()
         }
     }
@@ -46,9 +48,12 @@ pub(super) struct Menu {
 }
 impl Gallery {
     /// What can be done with the picture on show: one that came from memory
-    /// has no address to give away.
+    /// has no address to give away, and a video is not copied.
     pub(super) fn entries(&self) -> Vec<Item> {
-        let mut entries = vec![Item::Copy];
+        let mut entries = vec![];
+        if self.video.is_none() {
+            entries.push(Item::Copy)
+        }
         if self.address().is_some() {
             entries.push(Item::Link)
         }
@@ -65,7 +70,10 @@ impl ChatScene {
     /// Where the open menu of `g` and its entries lie, the lit one in view.
     fn gallery_menu_place(&self, menu: &Menu, g: &Gallery) -> (Place, Vec<Item>) {
         let entries = g.entries();
-        let wide = entries.iter().map(|e| e.entry().width()).max();
+        let wide = entries
+            .iter()
+            .map(|e| e.entry(g.video.is_some()).width())
+            .max();
         let window = (self.geometry.w, self.geometry.h);
         let parts = entries.iter().map(|_| Part::Item);
         let coarse = self.shell.coarse;
@@ -175,7 +183,8 @@ impl ChatScene {
         self.paint_context_menu(s, "picture menu", id, place.card, |s| {
             for (k, (item, r)) in entries.into_iter().zip(place.rows).enumerate() {
                 let id = ("picture menu", id, k);
-                self.paint_context_entry(s, id, r, &item.entry(), menu.cursor == k);
+                let entry = item.entry(g.video.is_some());
+                self.paint_context_entry(s, id, r, &entry, menu.cursor == k);
             }
         });
     }
@@ -186,11 +195,16 @@ impl ChatScene {
         };
         let (place, entries) = self.gallery_menu_place(menu, g);
         let mut node = Node::new(Role::Menu);
-        node.set_label(web!("media.imageMenu"));
+        let video = g.video.is_some();
+        node.set_label(if video {
+            web!("media.clipMenu")
+        } else {
+            web!("media.imageMenu")
+        });
         tree.plain(Target::Read, place.card, node);
         for (k, (item, r)) in entries.into_iter().zip(place.rows).enumerate() {
             let mut node = Node::new(Role::MenuItem);
-            node.set_label(item.label());
+            node.set_label(item.label(video));
             tree.push(Target::Read, r, node, menu.cursor == k);
         }
         true
