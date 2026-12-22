@@ -142,6 +142,9 @@ pub struct Streams {
     pub sounding: Vec<String>,
     /// People whose sound or picture does not open.
     pub sealed: std::collections::BTreeMap<String, Sealed>,
+    /// Who watches a shared screen, by its owner; your own choice is not
+    /// among them.
+    pub watchers: std::collections::BTreeMap<String, Vec<String>>,
 }
 #[derive(Clone, Debug)]
 pub(super) struct Target {

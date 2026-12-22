@@ -361,7 +361,18 @@ impl ChatScene {
             }
         }
         let owner = v.watching().map(|w| w.user.clone());
-        for (c, rect, title) in self.media_buttons() {
+        let buttons = self.media_buttons();
+        for w in self.stage_viewers(v, &layout, &buttons) {
+            out.push(StageNode {
+                control: None,
+                rect: w.chip,
+                label: Self::viewers_words(&w.people),
+                description: None,
+                identity: Some("viewers".into()),
+                value: None,
+            });
+        }
+        for (c, rect, title) in buttons {
             let (label, identity) = match c {
                 Tile(i) => match tiles.get(i) {
                     None => {

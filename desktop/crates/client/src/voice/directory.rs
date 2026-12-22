@@ -22,6 +22,15 @@ struct State {
     screen_stream_id: Option<String>,
     #[serde(default)]
     encrypted: Option<bool>,
+    #[serde(default)]
+    watching: Option<Watching>,
+}
+/// The screen somebody watches, by its owner and its stream.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Watching {
+    user_id: String,
+    stream_id: String,
 }
 impl Directory {
     pub fn new(peer_id: String, encrypted: bool) -> Self {
@@ -168,7 +177,31 @@ impl Directory {
                 .map(|t| t.user.clone())
                 .collect(),
             sealed: BTreeMap::new(),
+            watchers: BTreeMap::new(),
         }
+    }
+    /// Who watches whose screen, as each of them says; `own` is your screen
+    /// while it is shared, by your id. One that names a stream its owner no
+    /// longer shares watches nothing.
+    pub fn watchers(&self, own: Option<&str>) -> BTreeMap<String, Vec<String>> {
+        let mut out = BTreeMap::<String, Vec<String>>::new();
+        for (user, role) in &self.roles {
+            let Some(w) = role.watching.as_ref().filter(|w| &w.user_id != user) else {
+                continue;
+            };
+            let shared = if own == Some(&w.user_id) {
+                Some(Source::Screen.stream())
+            } else {
+                (self.roles.get(&w.user_id)).and_then(|r| r.screen_stream_id.as_deref())
+            };
+            if self.seated.contains_key(user) && shared == Some(&w.stream_id) {
+                out.entry(w.user_id.clone()).or_default().push(user.clone());
+            }
+        }
+        for users in out.values_mut() {
+            users.sort_unstable()
+        }
+        out
     }
     /// Whose sound or picture this side cannot open now: a section of theirs
     /// whose frames stopped opening, or everything of somebody who encrypts
@@ -301,6 +334,42 @@ fn camera_mic_screen_audio_and_revocation() {
         .receive(&snapshot(4, joined["data"]["participants"].clone()))
         .unwrap();
     assert!(directory.playback(&tracks, None).is_empty());
+}
+/// Watchers count for the stream its owner shares now, yours included.
+#[test]
+fn says_who_watches_whose_screen() {
+    let mut directory = Directory::default();
+    let people =
+        ["me", "a", "b", "c"].map(|id| json!({"userId":id,"displayName":id,"muted":false}));
+    directory
+        .receive(&json!({"name":"VoiceParticipantChanged","data":{"channelId":"r","sequence":1,"participants":people}}))
+        .unwrap();
+    let mut says = |user: &str, screen: Option<&str>, watching: Value| {
+        let state = json!({"screenStreamId":screen,"watching":watching}).to_string();
+        let data = json!({"fromUserId":user,"protocolVersion":1,"kind":"state","payload":state});
+        directory
+            .receive(&json!({"name":"VoiceSignal","data":data}))
+            .unwrap();
+        (directory.watchers(None), directory.watchers(Some("me")))
+    };
+    let mine = json!({"userId":"me","streamId":Source::Screen.stream()});
+    says("a", Some("s1"), Value::Null);
+    says("c", None, json!({"userId":"a","streamId":"s1"}));
+    says("d", None, json!({"userId":"a","streamId":"s1"}));
+    let (others, all) = says("b", None, mine);
+    let of = |owner: &str, who: &[&str]| {
+        let who = who.iter().map(|w| w.to_string()).collect::<Vec<_>>();
+        (owner.to_string(), who)
+    };
+    // Whoever is not seated watches nothing, and nobody watches your screen
+    // while you share none.
+    assert_eq!(others, [of("a", &["c"])].into());
+    assert_eq!(all, [of("a", &["c"]), of("me", &["b"])].into());
+    let (both, _) = says("b", None, json!({"userId":"a","streamId":"s1"}));
+    assert_eq!(both, [of("a", &["b", "c"])].into());
+    // A new share is watched by nobody until they say so.
+    let (fresh, _) = says("a", Some("s2"), Value::Null);
+    assert!(fresh.is_empty());
 }
 /// Whose media does not open: by section, and everything of somebody who
 /// takes part another way than this side does.

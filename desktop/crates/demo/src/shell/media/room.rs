@@ -896,5 +896,32 @@ pub(super) mod tests {
         let mut scene = call(1600, 900, 5);
         scene.fixture_pictures(0);
         shot(&scene, "room-1600-5");
+        // Two watch a screen and somebody plays a sound, in both looks.
+        use stellarr_client::voice::{Streams, board::Play};
+        for (light, look) in [(false, "dark"), (true, "light")] {
+            for w in [1280, 420] {
+                let mut scene = call(w, 800, 5);
+                scene.receive_theme(Some(stellarr_client::chat_ops::appearance::Theme {
+                    light,
+                    ..Default::default()
+                }));
+                let who = vec!["Osoba 2".to_owned(), "Osoba 4".to_owned()];
+                let streams = Streams {
+                    watchers: [("Osoba 0".to_owned(), who)].into(),
+                    ..Default::default()
+                };
+                scene.voice_update(Update::Streams(1, streams));
+                let end = std::time::Instant::now() + std::time::Duration::from_secs(600);
+                let play = Play::new("Osoba 1", "👏", "Oklaski", end);
+                scene.voice_update(Update::RoomPlay(1, play));
+                scene.fixture_pictures(0);
+                shot(&scene, &format!("room-{look}-{w}"));
+                let v = scene.voice.as_ref().unwrap();
+                let screen = v.tiles().iter().position(|t| t.screen).unwrap();
+                scene.media_action(Tile(screen));
+                scene.fixture_pictures(0);
+                shot(&scene, &format!("room-{look}-{w}-screen"));
+            }
+        }
     }
 }

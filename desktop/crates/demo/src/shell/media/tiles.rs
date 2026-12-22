@@ -297,6 +297,22 @@ fn chip(text: &str) -> u32 {
     10 + 15 + 7 + chip_face().width(text) + 10
 }
 
+/// `.st-viewers`: an eye, at most three faces of 20 px lapping by 6, and how
+/// many watch.
+fn viewers_width(people: usize) -> u32 {
+    let faces = 6 + 14 * people.min(3) as u32;
+    10 + 14 + 7 + faces + 7 + chip_face().width(&people.to_string()) + 10
+}
+
+/// Who watches a screen on the stage, and where the stage says it.
+pub(super) struct Viewers<'a> {
+    pub chip: Rect,
+    pub people: Vec<&'a Member>,
+    /// With the stage, or as a tile among others.
+    focus: bool,
+    tile: Rect,
+}
+
 /// Who the hidden strip's handle shows: who speaks, else who is there.
 fn faces(v: &Controller) -> Vec<&Member> {
     let people = v.participants();
@@ -684,6 +700,80 @@ impl ChatScene {
             )
     }
 
+    /// The chip that names the picture with the stage, and its name as it
+    /// fits beside `after` more pixels and the controls at the other end.
+    fn screen_chip(&self, v: &Controller, t: &Seat, r: Rect, after: u32) -> (Rect, String) {
+        let live = live_face().width(web!("share.live")) + 10;
+        let space = r.width.saturating_sub(140 + live + after);
+        let text = fit_face(self.tile_name(v, t), chip_face(), space);
+        let wide = 38 + chip_face().width(&text) + live + 10;
+        (Rect::new(r.x + 12, r.y + 12, wide, 32), text)
+    }
+
+    /// Who watches the screens on the stage: beside the name of the one that
+    /// has it, and in the top corner of a tile. A strip's tiles do not say.
+    pub(super) fn stage_viewers<'a>(
+        &self,
+        v: &'a Controller,
+        layout: &StageLayout,
+        controls: &[Button],
+    ) -> Vec<Viewers<'a>> {
+        let strip = layout.focused.is_some() || layout.activity.is_some() || layout.direct;
+        let shown = layout.tiles.iter().filter_map(|&(i, tile)| {
+            let t = layout.seats.get(i).filter(|t| t.screen)?;
+            let focus = Some(i) == layout.focused;
+            let people = v.watchers(t);
+            if people.is_empty() || strip && !focus {
+                return None;
+            }
+            let w = viewers_width(people.len());
+            let chip = if focus {
+                let name = self.screen_chip(v, t, tile, w + 6).0;
+                Rect::new(name.x + name.width as i32 + 6, name.y, w, 32)
+            } else {
+                Rect::new(tile.x + 8, tile.y + 8, w, 32)
+            };
+            // The actions at the other end come first.
+            let edge = tile.x + tile.width as i32 - if focus { 12 } else { 8 };
+            let taken = controls.iter().filter(|(c, b, _)| {
+                !matches!(c, Tile(_) | Slot) && tile.contains(b.x, b.y) && b.y < chip.y + 32
+            });
+            let end = taken.map(|b| b.1.x - 8).min().unwrap_or(edge);
+            (chip.x + w as i32 <= end && chip.intersection(layout.port) == Some(chip)).then_some(
+                Viewers {
+                    chip,
+                    people,
+                    focus,
+                    tile,
+                },
+            )
+        });
+        shown.collect()
+    }
+
+    /// "Oglądają: Ola, Iga".
+    pub(super) fn viewers_words(people: &[&Member]) -> String {
+        let names: Vec<_> = people.iter().map(|m| m.display_name.as_str()).collect();
+        language::filled(
+            web_form!("share.watchedBy"),
+            &[("names", &names.join(", "))],
+        )
+    }
+
+    fn paint_viewers(&self, s: &mut Surface, chip: Rect, people: &[&Member]) {
+        s.rounded(chip, 8, VEIL);
+        icon(s, "eye", chip.x + 10, chip.y + 9, 14, ON_VEIL_DIM);
+        let mut x = chip.x + 31;
+        for m in people.iter().take(3) {
+            s.rounded(Rect::new(x - 2, chip.y + 4, 24, 24), 12, VEIL_HOT);
+            crate::view::avatar(self, s, x, chip.y + 6, 20, &m.user_id, None);
+            x += 14;
+        }
+        let end = chip.x + chip.width as i32;
+        let count = people.len().to_string();
+        label_face(s, x + 13, chip.y + 8, end, &count, chip_face(), ON_VEIL);
+    }
+
     pub(super) fn paint_tiles(
         &self,
         s: &mut Surface,
@@ -755,6 +845,16 @@ impl ChatScene {
                 }
             }
         });
+        for w in self.stage_viewers(v, layout, controls) {
+            let shown = if w.focus {
+                screen_awake
+            } else {
+                inside(w.tile)
+            };
+            if shown {
+                self.paint_viewers(s, w.chip, &w.people);
+            }
+        }
         for &(c, b, title) in controls {
             if matches!(c, Tile(_) | Slot) {
                 continue;
@@ -1327,8 +1427,11 @@ impl ChatScene {
         } else if focus && chrome && !ended {
             // With the stage, the chip that names the picture joins its controls.
             let face = chip_face();
-            let text = fit_face(name, face, r.width.saturating_sub(140 + live));
-            let c = Rect::new(r.x + 12, r.y + 12, 38 + face.width(&text) + live + 10, 32);
+            let after = match v.watchers(t).len() {
+                0 => 0,
+                people => viewers_width(people) + 6,
+            };
+            let (c, text) = self.screen_chip(v, t, r, after);
             s.rounded(c, 8, VEIL);
             icon(s, "screencast", c.x + 10, c.y + 9, 14, ON_VEIL_DIM);
             let bx = c.x + 38 + face.width(&text) as i32;
@@ -1771,6 +1874,66 @@ mod tests {
             scene.media_action(Unwatch);
             let v = scene.voice.as_ref().unwrap();
             assert!(v.focused().is_none() && v.watching().is_none() && !v.listening());
+        }
+    }
+
+    /// Who watches a screen stands beside its name while it has the stage and
+    /// in its corner as a tile; a strip's tile does not say.
+    #[test]
+    fn voice_screens_say_who_watches_them() {
+        for (w, h) in [(1700, 900), (1280, 800), (420, 800)] {
+            let mut scene = crowd(w, h, 5, 0);
+            scene.me_id("Osoba 3".into());
+            scene.leave_call_view();
+            scene.media_action(Media);
+            let screen = index(&scene, "Osoba 0", true);
+            let said = |scene: &ChatScene| -> Vec<(Rect, String)> {
+                let v = scene.voice.as_ref().unwrap();
+                let viewers = scene.stage_viewers(v, &layout(scene), &scene.media_buttons());
+                let words = viewers.iter();
+                words
+                    .map(|w| (w.chip, ChatScene::viewers_words(&w.people)))
+                    .collect()
+            };
+            assert!(said(&scene).is_empty(), "{w}: nobody watches");
+            let who = vec!["Osoba 2".to_owned(), "Osoba 4".to_owned()];
+            let streams = Streams {
+                watchers: [("Osoba 0".to_owned(), who)].into(),
+                ..Default::default()
+            };
+            scene.voice_update(Update::Streams(1, streams));
+            let tile = layout(&scene)
+                .tiles
+                .iter()
+                .find(|t| t.0 == screen)
+                .unwrap()
+                .1;
+            let seen = said(&scene);
+            let [(chip, words)] = &seen[..] else {
+                panic!("{w}: one screen")
+            };
+            assert_eq!((chip.x, chip.y), (tile.x + 8, tile.y + 8), "{w}");
+            assert_eq!(words, "Oglądają: Osoba 3, Osoba 5", "{w}");
+            // You come first, and nothing over the picture lies on the chip.
+            scene.media_action(Tile(screen));
+            feed(&mut scene);
+            let seen = said(&scene);
+            let [(chip, words)] = &seen[..] else {
+                panic!("{w}: with the stage")
+            };
+            assert_eq!(words, "Oglądają: Osoba 4, Osoba 3, Osoba 5", "{w}");
+            for (c, b, _) in scene.media_buttons() {
+                assert!(b.intersection(*chip).is_none(), "{w} {c:?}");
+            }
+            let nodes = scene.stage_nodes();
+            let read = nodes.iter().find(|n| &n.label == words).unwrap();
+            assert!(read.rect == *chip && read.control.is_none());
+            scene.event(Event::Move(chip.x + 4, chip.y + 4), 0);
+            scene.draw(&mut Surface::recorder(w, h));
+            // Somebody else has the stage: the screen waits in the strip.
+            let person = index(&scene, "Osoba 1", false);
+            scene.media_action(Tile(person));
+            assert!(said(&scene).is_empty(), "{w}: in the strip");
         }
     }
 

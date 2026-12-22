@@ -1876,6 +1876,7 @@ macro_rules! web_form {
     ("settings.soundMoved") => { tr!("{name}: miejsce {position} z {count}", "{name}: place {position} of {count}", "{name}: Platz {position} von {count}") };
     ("settings.soundSource") => { tr!("Źródło: {seconds}", "Source: {seconds}", "Quelle: {seconds}") };
     ("settings.stopSound") => { tr!("Zatrzymaj: {name}", "Stop: {name}", "Stopp: {name}") };
+    ("share.watchedBy") => { tr!("Oglądają: {names}", "Watching: {names}", "Sehen zu: {names}") };
     ("srv.audit.a.bot.accept") => { tr!("{actor} przyjął(-ęła) nową wersję bota {target}", "{actor} accepted a new revision of the bot {target}", "{actor} hat eine neue Version des Bots {target} angenommen") };
     ("srv.audit.a.bot.channels") => { tr!("{actor} zmienił(a) kanały bota {target}", "{actor} changed the channels of the bot {target}", "{actor} hat die Kanäle des Bots {target} geändert") };
     ("srv.audit.a.bot.install") => { tr!("{actor} zainstalował(a) bota {target}", "{actor} installed the bot {target}", "{actor} hat den Bot {target} installiert") };

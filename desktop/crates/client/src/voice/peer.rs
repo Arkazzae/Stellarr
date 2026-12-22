@@ -922,6 +922,9 @@ pub(super) async fn run(
         now_streams.sealed = (link.directory).sealed(&peer.entries, |mid| {
             peer.crypto.as_ref().is_some_and(|c| c.failing(mid))
         });
+        now_streams.watchers = link
+            .directory
+            .watchers(published[1].then_some(target.me.as_str()));
         if now_streams != streams {
             streams = now_streams;
             out.emit(Event::Voice(Update::Streams(

@@ -130,6 +130,21 @@ impl Controller {
     pub fn sealed(&self, user: &str) -> Sealed {
         self.streams.sealed.get(user).copied().unwrap_or_default()
     }
+    /// Who watches this screen: you first when you do, then the others in the
+    /// room's order. Your own screen never counts you.
+    pub fn watchers(&self, tile: &Tile) -> Vec<&Member> {
+        if !tile.screen || self.ended(tile) {
+            return vec![];
+        }
+        let me = &self.stage.me;
+        let watched = self.watching.as_ref().is_some_and(|w| w.user == tile.user);
+        let others = self.streams.watchers.get(&tile.user);
+        let people = self.participants().iter();
+        let mine = people.clone().filter(|m| watched && &m.user_id == me);
+        let theirs = people
+            .filter(|m| &m.user_id != me && others.is_some_and(|who| who.contains(&m.user_id)));
+        mine.chain(theirs).collect()
+    }
     /// A picture that does not decrypt is no picture: none of theirs is
     /// kept, nor a screen of theirs in a window of its own.
     pub(super) fn drop_sealed(&mut self) {

@@ -194,16 +194,25 @@ impl ChatScene {
             self.paint_problem(s, p, &n, hover, self.shell.media_focus);
         }
         self.paint_stage_ended(s, v);
-        if let Some((at, title)) = self.stage_title(v, &buttons) {
+        if let Some((at, title)) = self.stage_title(v, &layout, &buttons) {
             self.title_note(s, ("stage", &title), at, &title)
         }
     }
     /// What the control under the pointer says, as the web's `title`. A
     /// chip that has the words on it needs none.
-    fn stage_title(&self, v: &Controller, buttons: &[Button]) -> Option<(Rect, Cow<'static, str>)> {
+    fn stage_title(
+        &self,
+        v: &Controller,
+        layout: &StageLayout,
+        buttons: &[Button],
+    ) -> Option<(Rect, Cow<'static, str>)> {
         let (x, y) = self.stage_pointer()?;
         if self.pop_covers(x, y) {
             return None;
+        }
+        let viewers = self.stage_viewers(v, layout, buttons);
+        if let Some(w) = viewers.iter().find(|w| w.chip.contains(x, y)) {
+            return Some((w.chip, Self::viewers_words(&w.people).into()));
         }
         let &(c, b, title) = buttons.iter().find(|b| b.1.contains(x, y))?;
         if c == Tune(26, true)
@@ -254,7 +263,8 @@ mod tests {
             let b = all.iter().find(|b| b.0 == c).unwrap().1;
             scene.event(Event::Move(b.x + 2, b.y + b.height as i32 / 2), 0);
             let v = scene.voice.as_ref().unwrap();
-            let title = scene.stage_title(v, &scene.media_buttons());
+            let layout = scene.stage_layout(v, scene.stage_area(v));
+            let title = scene.stage_title(v, &layout, &scene.media_buttons());
             title.map(|t| t.1.into_owned())
         };
         assert_eq!(says(MicToggle).as_deref(), Some(web!("voiceBar.unmute")));
