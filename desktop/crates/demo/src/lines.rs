@@ -2,7 +2,7 @@
 //! are fractions of one, and a page's parts add up before any is rounded.
 //! Heights and places down the page are in hundredths of a pixel here.
 use stellarr_ui::paint::Rect;
-use stellarr_ui::text::{Face, LineBox};
+use stellarr_ui::text::{Face, LineBox, breaks};
 
 /// The pixel a browser snaps a place to.
 pub(crate) const fn px(at: i32) -> i32 {
@@ -56,92 +56,88 @@ impl Exact {
 fn greedy(face: Face, text: &str, width: u32) -> Vec<&str> {
     face.wrap_strictly(text, width).collect()
 }
-/// The least whole width that takes `text` on one line.
-fn wide(face: Face, text: &str) -> u32 {
-    face.run_advance(text).div_ceil(64) as u32
-}
-/// `text-wrap: balance`: the narrowest lines that are no more than the text
-/// needs anyway.
+/// `text-wrap: balance`: as many lines as the text needs anyway, all of them
+/// as evenly full as they can be. Longer texts than six lines stay as they
+/// fill, and so do those with line breaks of their own.
 pub(crate) fn balance(face: Face, text: &str, width: u32) -> Vec<&str> {
     let lines = greedy(face, text, width);
-    if lines.len() < 2 || lines.len() > 6 {
+    if !(2..=6).contains(&lines.len()) || text.contains(['\n', '\r']) {
         return lines;
     }
-    let (mut low, mut high) = (width / lines.len() as u32 / 2, width);
-    while low + 1 < high {
-        let middle = (low + high) / 2;
-        // A word wider than the line would be cut in two, which never helps.
-        if fits(face, text, middle) && greedy(face, text, middle).len() <= lines.len() {
-            high = middle
-        } else {
-            low = middle
-        }
-    }
-    greedy(face, text, high)
-}
-fn fits(face: Face, text: &str, width: u32) -> bool {
-    text.split([' ', '\n', '\r'])
-        .all(|word| wide(face, word) <= width)
+    evenly(face, text, width, lines.len(), true).unwrap_or(lines)
 }
 /// `text-wrap: pretty`: as the lines fill, unless that leaves one word alone
-/// on the last. Then the lines before it are as evenly full as they can be
-/// with at least two words there.
+/// on the last and less than a third of it full. Then the last four lines
+/// are as evenly full as they can be with two words or more on the last,
+/// which may stay short itself.
 pub(crate) fn pretty(face: Face, text: &str, width: u32) -> Vec<&str> {
     let mut lines = greedy(face, text, width);
-    let Some(last) = lines.last().filter(|last| !last.trim().contains(' ')) else {
+    let Some(last) = lines.last() else {
         return lines;
     };
+    if breaks(last).next().is_some() || face.run_advance(last) * 3 >= u64::from(width) * 64 {
+        return lines;
+    }
     let at = |part: &str| part.as_ptr() as usize - text.as_ptr() as usize;
     // The paragraph that ends there. The ones before it stay as they are.
     let start = text[..at(last)].rfind(['\n', '\r']).map_or(0, |i| i + 1);
     let first = lines.partition_point(|line| at(line) < start);
+    let first = first.max(lines.len().saturating_sub(4));
     let count = lines.len() - first;
-    if let Some(mut even) = evenly(face, &text[start..], width, count) {
+    if let Some(mut even) = evenly(face, &text[at(lines[first])..], width, count, false) {
         lines.truncate(first);
         lines.append(&mut even);
     }
     lines
 }
-/// `text` on `count` lines with two words or more on the last, and the sum of
-/// the squares of what the other lines leave free as small as it can be.
-fn evenly(face: Face, text: &str, width: u32, count: usize) -> Option<Vec<&str>> {
-    let at = |part: &str| part.as_ptr() as usize - text.as_ptr() as usize;
-    // A space that does not break keeps its words together.
-    let words: Vec<&str> = text.split(' ').filter(|word| !word.is_empty()).collect();
-    let line = |from: usize, to: usize| {
-        let end = words[to - 1];
-        &text[at(words[from])..at(end) + end.len()]
+/// `text` on `count` lines with the sum of the squares of what they leave
+/// free as small as it can be. Without `all`, the last line leaves what it
+/// likes but takes two words or more.
+fn evenly(face: Face, text: &str, width: u32, count: usize, all: bool) -> Option<Vec<&str>> {
+    // Where a line may start, and the end.
+    let mut stops: Vec<usize> = std::iter::once(0).chain(breaks(text)).collect();
+    stops.push(text.len());
+    let words = stops.len() - 1;
+    let line = |from: usize, to: usize| text[stops[from]..stops[to]].trim_matches(' ');
+    // In 1/64 px. As in [Face::wrap_strictly], a line takes no part of one
+    // more than there is.
+    let free = |from: usize, to: usize| {
+        let free = i64::from(width) * 64 - face.run_advance(line(from, to)) as i64;
+        (free >= 0).then_some(free)
     };
     // The cheapest way to have each number of words on the lines so far, with
     // where its last line starts.
-    let mut ways = vec![vec![None; words.len() + 1]];
-    ways[0][0] = Some((0_u64, 0));
-    for _ in 1..count {
-        let mut next = vec![None; words.len() + 1];
-        for (from, way) in ways[ways.len() - 1].iter().enumerate() {
+    let mut ways = vec![vec![None; words + 1]];
+    ways[0][0] = Some((0, 0));
+    for row in 1..=count {
+        let last = row == count;
+        let mut next = vec![None; words + 1];
+        for (from, way) in ways[row - 1].iter().enumerate().take(words) {
             let Some((cost, _)) = *way else { continue };
-            for (to, best) in next.iter_mut().enumerate().skip(from + 1) {
-                let Some(free) = width.checked_sub(wide(face, line(from, to))) else {
-                    break;
+            // Only a line that ends the text can be the last one.
+            let least = if last { words } else { from + 1 };
+            for (to, way) in next.iter_mut().enumerate().skip(least) {
+                let Some(free) = free(from, to) else { break };
+                let cost = if !last || all {
+                    cost + free.pow(2)
+                } else if to > from + 1 {
+                    cost
+                } else {
+                    continue;
                 };
-                let cost = cost + u64::from(free).pow(2);
-                if best.is_none_or(|(least, _)| cost < least) {
-                    *best = Some((cost, from));
+                if way.is_none_or(|(best, _)| cost < best) {
+                    *way = Some((cost, from));
                 }
             }
         }
         ways.push(next);
     }
-    let ends = (0..words.len().saturating_sub(1)).filter_map(|from| {
-        let (cost, _) = ways[count - 1][from]?;
-        (wide(face, line(from, words.len())) <= width).then_some((cost, from))
-    });
-    let mut from = ends.min()?.1;
-    let mut lines = vec![line(from, words.len())];
-    for row in (1..count).rev() {
-        let to = from;
-        from = ways[row][to]?.1;
+    let mut to = words;
+    let mut lines = Vec::with_capacity(count);
+    for row in (1..=count).rev() {
+        let (_, from) = ways[row][to]?;
         lines.push(line(from, to));
+        to = from;
     }
     lines.reverse();
     Some(lines)
@@ -185,6 +181,30 @@ mod tests {
         // A paragraph's own short last line is left alone.
         let two = "Serwer nie wykonał tej operacji.\nTak.";
         assert_eq!(pretty(FACE, two, width).last(), Some(&"Tak."));
+        // A third of the line is enough for one word.
+        let kinds = "E-mail, hasło, logowanie dwuetapowe i dostawcy logowania";
+        assert_eq!(
+            pretty(FACE, kinds, 180),
+            [
+                "E-mail, hasło, logowanie",
+                "dwuetapowe i dostawcy",
+                "logowania"
+            ]
+        );
+        // Only the last four lines move.
+        let gifs = "Wyszukiwanie i pokazywanie GIF-ów od dostawcy GIF-ów instancji, gdy \
+                    GIF-y są włączone w Integracjach, a przy GIPHY uczestnik go nie wyłączył";
+        assert_eq!(
+            pretty(FACE, gifs, 194),
+            [
+                "Wyszukiwanie i pokazywanie",
+                "GIF-ów od dostawcy GIF-ów",
+                "instancji, gdy GIF-y są",
+                "włączone w Integracjach,",
+                "a przy GIPHY uczestnik go",
+                "nie wyłączył"
+            ]
+        );
         // One word to a line has none to give.
         let width = FACE.width("Serwer") + 2;
         assert_eq!(pretty(FACE, "Serwer a", width), ["Serwer", "a"]);
@@ -197,6 +217,17 @@ mod tests {
         assert_eq!(
             balance(FACE, text, width),
             ["Zabezpiecz konto", "drugim krokiem"]
+        );
+        // Of the ways to three lines it is the one that evens them all out.
+        let text = "Podaj e-mail przypisany do konta. Jeśli go rozpoznamy, wyślemy \
+                    jednorazowy link ważny przez 60 minut.";
+        assert_eq!(
+            balance(FACE, text, 290),
+            [
+                "Podaj e-mail przypisany do konta.",
+                "Jeśli go rozpoznamy, wyślemy",
+                "jednorazowy link ważny przez 60 minut."
+            ]
         );
         // A long word is not cut to even the lines out.
         let text = "Wiederherstellungscode ja";
