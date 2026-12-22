@@ -321,15 +321,7 @@ fn book() -> &'static Arc<Book> {
 
 /// Beside the other settings kept on this computer.
 fn location() -> Option<PathBuf> {
-    let base = if cfg!(windows) {
-        std::env::var_os("APPDATA").map(PathBuf::from)
-    } else {
-        std::env::var_os("XDG_CONFIG_HOME")
-            .map(PathBuf::from)
-            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
-    }?;
-    base.is_absolute()
-        .then(|| base.join("stellarr/certificates-v1.json"))
+    Some(crate::system::config_dir()?.join("certificates-v1.json"))
 }
 
 /// Pinned fingerprints by address, read from their file when first needed,

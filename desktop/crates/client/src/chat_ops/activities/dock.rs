@@ -6,15 +6,7 @@ use std::path::{Path, PathBuf};
 
 /// Where the answer is kept, beside the voice settings.
 pub fn location() -> Option<PathBuf> {
-    let base = if cfg!(windows) {
-        std::env::var_os("APPDATA").map(PathBuf::from)
-    } else {
-        std::env::var_os("XDG_CONFIG_HOME")
-            .map(PathBuf::from)
-            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
-    }?;
-    base.is_absolute()
-        .then(|| base.join("stellarr/activity-dock-v1.json"))
+    Some(crate::system::config_dir()?.join("activity-dock-v1.json"))
 }
 
 /// The kept answer; anything unreadable counts as no answer.

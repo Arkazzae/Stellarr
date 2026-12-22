@@ -76,8 +76,13 @@ pub fn choose(forced: Option<&str>, kept: Option<Locale>, system: Option<Locale>
 pub fn system() -> Option<Locale> {
     from_langid(crate::system::ui_language())
 }
+/// The first of the person's languages the app has, as macOS picks it.
+#[cfg(target_os = "macos")]
+pub fn system() -> Option<Locale> {
+    (crate::system::languages().iter()).find_map(|tag| Locale::parse(tag))
+}
 /// The system's interface language, when the app has it.
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn system() -> Option<Locale> {
     from_posix(|name| std::env::var(name).ok())
 }
@@ -97,7 +102,7 @@ fn from_langid(id: u16) -> Option<Locale> {
 /// The language of messages in a POSIX locale, as gettext picks it: the
 /// first of LC_ALL, LC_MESSAGES and LANG that is set is the locale, and
 /// LANGUAGE's list goes before it unless that locale is C.
-#[cfg(any(not(windows), test))]
+#[cfg(any(not(any(windows, target_os = "macos")), test))]
 fn from_posix(var: impl Fn(&str) -> Option<String>) -> Option<Locale> {
     let set = |name| var(name).filter(|v| !v.is_empty());
     let locale = ["LC_ALL", "LC_MESSAGES", "LANG"]

@@ -313,16 +313,7 @@ struct Config {
 }
 
 fn config() -> Option<PathBuf> {
-    let base = if cfg!(windows) {
-        std::env::var_os("APPDATA").map(PathBuf::from)
-    } else {
-        std::env::var_os("XDG_CONFIG_HOME")
-            .map(PathBuf::from)
-            .filter(|p| p.is_absolute())
-            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
-    }?;
-    base.is_absolute()
-        .then(|| base.join("stellarr").join("instance.json"))
+    Some(crate::system::config_dir()?.join("instance.json"))
 }
 
 static LAST: Mutex<Option<String>> = Mutex::new(None);

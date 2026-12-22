@@ -6,17 +6,30 @@ use std::path::PathBuf;
 use std::{ffi::OsString, path::Path};
 
 /// This app's folder among the person's settings: the roaming app data on
-/// Windows, the XDG config directory elsewhere.
+/// Windows, Application Support on macOS, the XDG config directory elsewhere.
 pub fn config_dir() -> Option<PathBuf> {
+    folder("APPDATA", "XDG_CONFIG_HOME", ".config")
+}
+
+/// This app's folder for what belongs to this computer alone: the local app
+/// data on Windows, Application Support on macOS, the XDG data directory
+/// elsewhere.
+pub fn data_dir() -> Option<PathBuf> {
+    folder("LOCALAPPDATA", "XDG_DATA_HOME", ".local/share")
+}
+
+fn folder(windows: &str, xdg: &str, home: &str) -> Option<PathBuf> {
     let absolute = |name| {
         std::env::var_os(name)
             .map(PathBuf::from)
             .filter(|p| p.is_absolute())
     };
     let base = if cfg!(windows) {
-        absolute("APPDATA")
+        absolute(windows)
+    } else if cfg!(target_os = "macos") {
+        absolute("HOME").map(|h| h.join("Library/Application Support"))
     } else {
-        absolute("XDG_CONFIG_HOME").or_else(|| absolute("HOME").map(|h| h.join(".config")))
+        absolute(xdg).or_else(|| absolute("HOME").map(|h| h.join(home)))
     }?;
     Some(base.join("stellarr"))
 }
@@ -113,6 +126,37 @@ fn known_downloads() -> Option<PathBuf> {
     // asks whether or not it succeeded; null is allowed.
     unsafe { CoTaskMemFree(path.cast_const().cast()) };
     found.filter(|p| p.is_absolute())
+}
+
+/// The languages the person prefers, best first, each as a language tag.
+#[cfg(target_os = "macos")]
+pub fn languages() -> Vec<String> {
+    objc2_foundation::NSLocale::preferredLanguages()
+        .iter()
+        .map(|tag| tag.to_string())
+        .collect()
+}
+
+/// "Reduce motion" in the accessibility settings of macOS.
+#[cfg(target_os = "macos")]
+pub fn reduced_motion() -> bool {
+    objc2_app_kit::NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion()
+}
+
+/// Says what that setting is after each change, for as long as the app runs.
+#[cfg(target_os = "macos")]
+pub fn watch_motion(told: impl Fn(bool) + 'static) {
+    use objc2_app_kit::{NSWorkspace, NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification};
+    let changed = block2::RcBlock::new(
+        move |_: std::ptr::NonNull<objc2_foundation::NSNotification>| told(reduced_motion()),
+    );
+    let center = NSWorkspace::sharedWorkspace().notificationCenter();
+    // SAFETY: a constant of the framework. The system says this on the main
+    // thread, where the app calls from, and the centre keeps the block.
+    unsafe {
+        let name = NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification;
+        center.addObserverForName_object_queue_usingBlock(Some(name), None, None, &changed);
+    }
 }
 
 /// Whether a finger is the computer's main pointer, which browsers tell

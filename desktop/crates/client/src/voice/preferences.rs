@@ -144,15 +144,7 @@ struct File {
 }
 /// Where the voice keeps its files.
 pub(super) fn location() -> Option<PathBuf> {
-    let base = if cfg!(windows) {
-        std::env::var_os("APPDATA").map(PathBuf::from)
-    } else {
-        std::env::var_os("XDG_CONFIG_HOME")
-            .map(PathBuf::from)
-            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
-    }?;
-    base.is_absolute()
-        .then(|| base.join("stellarr/voice-v1.json"))
+    Some(crate::system::config_dir()?.join("voice-v1.json"))
 }
 fn load(path: &Path) -> Option<(Settings, bool)> {
     if !path.is_file() || path.is_symlink() {

@@ -38,11 +38,16 @@ const PATIENCE: Duration = Duration::from_secs(10);
 #[cfg(unix)]
 pub fn claim() -> Start {
     // The runtime directory is private to the person and cleared at logout;
-    // without one, the app's own state directory.
-    let dir = std::env::var_os("XDG_RUNTIME_DIR")
-        .map(std::path::PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .or_else(|| crate::journal::directory(false, |name| std::env::var_os(name)));
+    // without one, the app's own state directory. On macOS that one holds
+    // logs, which people clear away, and the settings' folder serves.
+    let dir = if cfg!(target_os = "macos") {
+        stellarr_client::system::config_dir()
+    } else {
+        std::env::var_os("XDG_RUNTIME_DIR")
+            .map(std::path::PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .or_else(|| crate::journal::directory("linux", |name| std::env::var_os(name)))
+    };
     match dir {
         Some(dir) => claim_in(&dir),
         None => Start::First(None),

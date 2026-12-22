@@ -21,16 +21,19 @@ const OLD: &str = "stellarr.old.log";
 
 static JOURNAL: Mutex<Option<Journal>> = Mutex::new(None);
 
-/// Where the log lives: the local app data on Windows, the XDG state
-/// directory elsewhere. `var` reads the environment.
-pub fn directory(windows: bool, var: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
+/// Where the log lives on `os`: the local app data on Windows, the person's
+/// logs on macOS, which its Console shows, the XDG state directory
+/// elsewhere. `var` reads the environment.
+pub fn directory(os: &str, var: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
     let absolute = |name| var(name).map(PathBuf::from).filter(|p| p.is_absolute());
-    if windows {
-        return absolute("LOCALAPPDATA").map(|p| p.join("stellarr").join("logs"));
+    let home = |path| absolute("HOME").map(|home| home.join(path));
+    match os {
+        "windows" => absolute("LOCALAPPDATA").map(|p| p.join("stellarr").join("logs")),
+        "macos" => home("Library/Logs").map(|p| p.join("stellarr")),
+        _ => absolute("XDG_STATE_HOME")
+            .or_else(|| home(".local/state"))
+            .map(|p| p.join("stellarr")),
     }
-    absolute("XDG_STATE_HOME")
-        .or_else(|| absolute("HOME").map(|home| home.join(".local").join("state")))
-        .map(|p| p.join("stellarr"))
 }
 
 pub struct Journal {
@@ -87,7 +90,9 @@ fn append(path: &Path) -> io::Result<fs::File> {
 /// Opens this user's log and notes the start. Without a place for it the
 /// app runs on and writes to the standard error alone.
 pub fn start() -> Option<PathBuf> {
-    open_at(&directory(cfg!(windows), |name| std::env::var_os(name))?)
+    open_at(&directory(std::env::consts::OS, |name| {
+        std::env::var_os(name)
+    })?)
 }
 
 /// Makes the log in `dir` the one every line goes to.
@@ -199,7 +204,7 @@ mod tests {
     }
 
     #[test]
-    fn the_log_lives_in_local_app_data_or_the_state_directory() {
+    fn the_log_lives_where_each_system_keeps_logs() {
         let env = |pairs: &'static [(&str, &str)]| {
             move |name: &str| {
                 pairs
@@ -225,17 +230,20 @@ mod tests {
             "/home/ola/.state"
         };
         assert_eq!(
-            directory(true, env(&[("LOCALAPPDATA", LOCAL)])),
+            directory("windows", env(&[("LOCALAPPDATA", LOCAL)])),
             Some(PathBuf::from(LOCAL).join("stellarr").join("logs"))
         );
-        assert_eq!(directory(true, env(&[("LOCALAPPDATA", "Local")])), None);
         assert_eq!(
-            directory(false, env(&[("XDG_STATE_HOME", STATE), ("HOME", HOME)])),
+            directory("windows", env(&[("LOCALAPPDATA", "Local")])),
+            None
+        );
+        assert_eq!(
+            directory("linux", env(&[("XDG_STATE_HOME", STATE), ("HOME", HOME)])),
             Some(PathBuf::from(STATE).join("stellarr"))
         );
         // A relative XDG value is ignored, as the specification asks.
         assert_eq!(
-            directory(false, env(&[("XDG_STATE_HOME", "state"), ("HOME", HOME)])),
+            directory("linux", env(&[("XDG_STATE_HOME", "state"), ("HOME", HOME)])),
             Some(
                 PathBuf::from(HOME)
                     .join(".local")
@@ -243,7 +251,11 @@ mod tests {
                     .join("stellarr")
             )
         );
-        assert_eq!(directory(false, env(&[])), None);
+        assert_eq!(directory("linux", env(&[])), None);
+        assert_eq!(
+            directory("macos", env(&[("XDG_STATE_HOME", STATE), ("HOME", HOME)])),
+            Some(PathBuf::from(HOME).join("Library/Logs").join("stellarr"))
+        );
     }
 
     #[test]
