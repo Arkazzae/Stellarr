@@ -151,13 +151,16 @@ fn a_player_hears_whether_its_window_shows() {
     c.window_seen(true);
     pages.until(&mut c, "the window back", |_| told(1).len() > 1);
     assert_eq!(told(1), ["seen false", "seen true"]);
-    // One that loads out of sight hears of it once it has.
-    let rows = [said(0, vec![]), said(1, vec![film(FILM)])];
-    sync(&mut c, &rows);
+    // One that loads out of sight hears of it once it has: a player of its
+    // own, as the first one's message is gone.
+    sync(&mut c, &[said(0, vec![]), said(2, vec![film(FILM)])]);
+    assert!(c.players.list.is_empty());
     let (_, r) = card(&c);
     press(&mut c, r);
+    assert_eq!(c.players.list.len(), 1);
     c.window_seen(false);
     pages.until(&mut c, "the player", |c| ready(c));
+    assert_eq!(pages.started(), 2);
     pages.until(&mut c, "its cover", |_| !told(2).is_empty());
     assert_eq!(told(2), ["seen false"]);
 }
