@@ -292,10 +292,12 @@ impl Panel {
         // Lines about someone's keys stay in the history but are not news:
         // they neither lift a conversation nor count. Of the other lines only
         // a request to switch encryption on counts, since it waits for an
-        // answer.
+        // answer. Your own from another device move it, uncounted.
         let line = notices::kind(&message);
         let quiet = matches!(line, Some("device_added" | "keys_reset"));
-        let counts = line.is_none_or(|kind| kind == "encryption_requested");
+        let counts = line.is_none_or(|kind| kind == "encryption_requested")
+            && (self.list.conversations.iter())
+                .any(|c| c.id == message.channel_id && c.peer.id == message.author.id);
         if let Some(i) = self
             .list
             .conversations
@@ -491,9 +493,6 @@ impl ChatScene {
         let width = self.social_area().width;
         let shown = self.talk_shown();
         let p = &mut self.social;
-        if message.author.id == self.shell.me_id {
-            return None;
-        }
         // What arrives in the open conversation is read at once, as the web
         // reads the open conversation whenever its newest message changes:
         // wherever the reader is in its history, and under the gallery, a

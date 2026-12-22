@@ -218,6 +218,39 @@ mod tests {
     }
 
     #[test]
+    fn your_own_messages_show_once_from_any_device() {
+        let mut scene = open();
+        scene.me_id("leon".into());
+        let own = |id: &str| Message {
+            author: person("leon"),
+            ..arrival(id)
+        };
+        let shown = |scene: &ChatScene, id: &str| {
+            let page = &scene.social.conversation.as_ref().unwrap().1;
+            page.messages.iter().filter(|m| m.id == id).count()
+        };
+        let unread = |scene: &ChatScene| scene.social.list.conversations[0].unread;
+        let before = unread(&scene);
+        // Written on another device: there at once, with nothing to mark as
+        // read, and once however often it is told.
+        for _ in 0..2 {
+            assert_eq!(scene.incoming(own("phone")), None);
+            assert_eq!(shown(&scene, "phone"), 1);
+        }
+        // Sent from here, its echo comes before or after the answer.
+        scene.social_result(View::Sent(own("late")));
+        scene.incoming(own("late"));
+        scene.incoming(own("early"));
+        scene.social_result(View::Sent(own("early")));
+        assert_eq!((shown(&scene, "late"), shown(&scene, "early")), (1, 1));
+        assert_eq!(unread(&scene), before);
+        // With the side shut it is still yours, so it counts for nobody.
+        scene.social.open = false;
+        scene.incoming(own("away"));
+        assert_eq!((shown(&scene, "away"), unread(&scene)), (1, before));
+    }
+
+    #[test]
     fn a_list_older_than_the_receipt_leaves_the_open_conversation_read() {
         let mut scene = open();
         assert_eq!(scene.incoming(arrival("m30")), Some("dm".into()));
