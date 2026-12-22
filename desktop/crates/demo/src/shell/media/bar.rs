@@ -368,7 +368,7 @@ impl ChatScene {
                 Tune(24, _) | Control::Call(Call::Menu(Menu::More)) if self.board_open() => true,
                 // More's own panel leaves it as it is, unlike a caret's.
                 Control::Call(Call::Menu(Menu::More)) => false,
-                Control::Call(Call::Menu(m)) => self.shell.pop.menu == Some(m),
+                Control::Call(Call::Menu(m)) => self.pop_here() == Some(m),
                 _ => false,
             };
             let (glyph, size, state) = match c {

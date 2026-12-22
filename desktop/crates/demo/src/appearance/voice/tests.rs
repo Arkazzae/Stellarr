@@ -225,6 +225,30 @@ fn the_talk_key_is_recorded_kept_at_once_and_put_back_when_refused() {
     assert_eq!(call(&c).keys.talk(), Some(&key));
 }
 
+/// The stage's own window does not show the row that waits: a key pressed
+/// there is its own, and the row goes on waiting.
+#[test]
+fn a_shortcut_is_recorded_in_the_window_that_asks_for_it() {
+    let mut c = sheet(Page::Shortcuts, 1280);
+    c.appearance.open = false;
+    let v = c.voice.as_mut().unwrap();
+    v.select(Some(0));
+    v.update(Update::Connected(1));
+    c.media_action(crate::shell::Control::Media);
+    c.media_action(crate::shell::Control::PopOut);
+    assert!(c.windows().popout);
+    c.open_settings(Some(Page::Shortcuts));
+    click(&mut c, Knob::Record(0));
+    let free = Chord {
+        code: "KeyG".into(),
+        ..Bindings::default().0[0].clone().unwrap()
+    };
+    assert_eq!(c.with_popout(|c| c.record_key(&free)), Some(false));
+    assert_eq!(c.appearance.voice.recording, Some(0));
+    assert!(c.record_key(&free));
+    assert_eq!(call(&c).keys.0[0], Some(free));
+}
+
 #[test]
 fn a_shortcut_is_recorded_in_its_row_and_all_go_back_at_the_foot() {
     let usual = Bindings::default();

@@ -214,7 +214,7 @@ impl ChatScene {
     /// What of the activity is under the pointer among its own controls,
     /// unless an open call panel or your own activity covers it there.
     fn stage_hover(&self, parts: &Parts) -> Option<Target> {
-        let covered = self.shell.pop.menu.is_some() && self.pop_covers_pointer();
+        let covered = self.pop_here().is_some() && self.pop_covers_pointer();
         self.pointer
             .filter(|_| !covered && !self.call_covered())
             .filter(|xy| !self.own_over(*xy))
@@ -309,7 +309,7 @@ impl ChatScene {
             _ => self.pointer,
         };
         // An open call panel keeps the pointer over it.
-        let covered = |(x, y): (i32, i32)| self.shell.pop.menu.is_some() && self.pop_covers(x, y);
+        let covered = |(x, y): (i32, i32)| self.pop_here().is_some() && self.pop_covers(x, y);
         let at = at.filter(|xy| !covered(*xy));
         let hit = at
             .and_then(|xy| self.session_hit(&parts, xy))

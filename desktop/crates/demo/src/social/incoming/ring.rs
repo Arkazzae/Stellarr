@@ -272,6 +272,42 @@ mod tests {
         }
     }
 
+    /// Your own call's stage has a window of its own, and the call that rings
+    /// is not in it: a key pressed there neither answers nor declines.
+    #[test]
+    fn a_held_answer_takes_no_key_of_the_stages_window() {
+        use stellarr_client::voice::{Update, fixture};
+        for decline in [false, true] {
+            let mut scene = called();
+            let mut v = fixture();
+            v.select(Some(0));
+            v.update(Update::Connected(1));
+            scene.voice = Some(v);
+            scene.media_action(Control::Media);
+            scene.media_action(Control::PopOut);
+            assert!(scene.windows().popout && scene.take_ring(decline));
+            scene.take_action();
+            let (enter, space) = (Event::Key(Key::Enter), Event::Text(" ".into()));
+            for pressed in [enter, space, Event::Key(Key::Escape)] {
+                scene.popout_event(pressed, 0);
+                assert_eq!(scene.take_action(), None);
+                assert_eq!(scene.ring_held(), Some(decline));
+            }
+            scene.popout_event(Event::Tab { reverse: decline }, 0);
+            assert_eq!(scene.ring_held(), Some(decline));
+            // In its own window the same key is its answer.
+            scene.event(Event::Key(Key::Enter), 0);
+            assert_eq!(scene.ring_held(), None);
+            let direct = scene.voice.as_ref().unwrap().direct().is_some();
+            let action = scene.take_action();
+            if decline {
+                assert_eq!(action, Some(Action::Social(Op::Decline("dm".into()))));
+            } else {
+                assert!(direct || action.is_some());
+            }
+        }
+    }
+
     /// Over the settings the page is not there to be walked past, yet a
     /// reader can press either button.
     #[test]

@@ -1599,19 +1599,19 @@ impl ChatScene {
     /// before a share, which lies over the window. The stage in its room has
     /// `call_view_event`.
     pub(super) fn voice_event(&mut self, event: &Event) -> bool {
-        // An open panel goes first. One in the stage's own window is none of
-        // this one's.
-        if self.shell.pop.menu.is_some()
-            && self.shell.pop.popout == self.in_popout()
-            && self.pop_event(event)
-        {
+        // An open panel goes first.
+        if self.pop_here().is_some() && self.pop_event(event) {
             return true;
         }
         let shown = self.stage_shown();
+        // The search and the conversations hold some of the keys back in the
+        // main window alone.
+        let own = self.in_popout();
+        let searching = self.tools.is_open() && !own;
+        let free = !searching && (own || !self.social.open);
         if let Some(v) = &mut self.voice {
             match event {
                 Event::Key(Key::VoiceCommand(n)) => {
-                    let free = !self.tools.is_open() && !self.social.open;
                     if v.current.is_some() {
                         match n {
                             0 if !v.muted || free && v.can_toggle_by_key() => v.mute(),
@@ -1671,7 +1671,7 @@ impl ChatScene {
             Event::Key(Key::VoiceMute) => Mute,
             Event::Key(Key::VoiceLeave) => Hangup,
             Event::Key(Key::VoiceStopVideo) => StopVideo,
-            Event::Key(Key::VoicePanel) if !self.tools.is_open() => Media,
+            Event::Key(Key::VoicePanel) if !searching => Media,
             Event::Key(Key::VoiceDeafen) => Deafen,
             Event::Blur | Event::Leave => {
                 self.voice_press = None;

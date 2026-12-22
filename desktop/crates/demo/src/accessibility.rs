@@ -721,17 +721,17 @@ impl ChatScene {
         if self.accessible_share(tree) {
             return;
         }
-        // The question before a deletion and the message menu lie over
-        // everything and take every key, so they are all there is.
-        if self.accessible_entry_layers(tree) || self.accessible_reaction_emoji(tree) {
-            return;
-        }
         // The stage's own window holds the stage alone. Of the call's panels
         // over it only the soundboard is described, as in the main window.
         if self.in_popout() {
             if self.stage_panel() {
                 self.accessible_stage(tree);
             }
+            return;
+        }
+        // The question before a deletion and the message menu lie over
+        // everything and take every key, so they are all there is.
+        if self.accessible_entry_layers(tree) || self.accessible_reaction_emoji(tree) {
             return;
         }
         // The picker, a question or full screen is all there is; a window, the

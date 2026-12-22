@@ -463,13 +463,21 @@ impl ChatScene {
             _ => Control::Call(Call::Menu(menu)),
         }
     }
+    /// The panel open in the window in use. It is drawn and pointed at there
+    /// and has the keyboard there; to the other window it is not open.
+    pub(crate) fn pop_here(&self) -> Option<Menu> {
+        let pop = &self.shell.pop;
+        pop.menu.filter(|_| pop.popout == self.in_popout())
+    }
+    /// Puts it away and says which it was. The other window keeps its own.
+    pub(crate) fn shut_pop(&mut self) -> Option<Menu> {
+        let open = self.pop_here()?;
+        self.shell.pop.menu = None;
+        Some(open)
+    }
     /// Where the open panel hangs, in the window it opened in.
     pub(crate) fn pop_hung(&self) -> Option<Hung> {
-        let menu = self.shell.pop.menu?;
-        // A panel is drawn and pointed at in the window it opened in.
-        if self.shell.pop.popout != self.in_popout() {
-            return None;
-        }
+        let menu = self.pop_here()?;
         let v = self.kept_call()?;
         let trigger = self.pop_trigger(menu);
         let window = self.geometry.h as i32;

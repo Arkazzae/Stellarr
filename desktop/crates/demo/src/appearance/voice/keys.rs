@@ -161,8 +161,12 @@ impl Voice {
     }
 }
 impl ChatScene {
-    /// Takes the key a shortcut waits for. False when none does.
+    /// Takes the key a shortcut waits for. False when none does, and in the
+    /// stage's own window, which does not show the settings that ask.
     pub fn record_key(&mut self, chord: &Chord) -> bool {
+        if self.in_popout() {
+            return false;
+        }
         let voice = &mut self.appearance.voice;
         let Some(i) = voice.recording else {
             return false;

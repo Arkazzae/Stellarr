@@ -51,7 +51,10 @@ impl ChatScene {
     pub fn leave_fullscreen(&mut self) {
         self.shell.stage_full = false;
         self.shell.stage.screen_full = false;
-        self.clip_viewer_event(&Event::Key(Key::Escape));
+        // The stage's own window shows no messages.
+        if !self.in_popout() {
+            self.clip_viewer_event(&Event::Key(Key::Escape));
+        }
     }
     /// The stage and its own panels are all there is in this window.
     fn stage_alone(&self) -> bool {
@@ -72,7 +75,7 @@ impl ChatScene {
     /// Something of the app's lies over the stage and takes the input first.
     pub(crate) fn call_covered(&self) -> bool {
         self.shell.share_warning
-            || self.shell.menu.is_some()
+            || self.menu_here()
             || !self.stage_alone()
                 && (self.appearance.open
                     || self.tools.is_open()
@@ -282,7 +285,7 @@ impl ChatScene {
         let held = self.slot_held() || self.shell.stage.sliding;
         let over = alone || held || at.is_some_and(|at| self.over_stage(at));
         let keyed = self.shell.media_focus.is_some() || self.shell.stage.slot.keys;
-        let pop = self.shell.pop.menu.is_some();
+        let pop = self.pop_here().is_some();
         // Another part of the window has the keyboard.
         let elsewhere = !alone
             && !keyed

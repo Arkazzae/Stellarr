@@ -235,6 +235,22 @@ fn a_pad_waits_out_the_cooldown_and_a_locked_board_plays_nothing() {
     assert!(!waits(&s));
 }
 
+/// The search is the one field of the stage's own window: the talk key types
+/// there, and goes on talking in the main one.
+#[test]
+fn the_stages_window_types_in_the_boards_search() {
+    let mut s = stage(1280, 800, board(13));
+    s.media_action(Control::PopOut);
+    let typing = |s: &mut ChatScene| s.with_popout(|s| s.typing()).unwrap();
+    s.with_popout(|s| s.open_board());
+    assert!(!typing(&mut s));
+    s.popout_event(Event::Text("12".into()), 0);
+    assert!(typing(&mut s) && !s.typing());
+    assert!(s.with_popout(|s| s.ime_position()).unwrap().is_some());
+    s.popout_event(Event::Key(Key::Escape), 0);
+    assert!(!typing(&mut s) && s.windows().popout);
+}
+
 #[test]
 fn a_long_board_is_searched_and_played_by_keyboard() {
     let mut s = call(1280, 800, board(12));

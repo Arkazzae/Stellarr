@@ -184,8 +184,7 @@ impl ChatScene {
 
     /// The soundboard is open in the window in use.
     pub(crate) fn board_open(&self) -> bool {
-        let pop = &self.shell.pop;
-        pop.menu == Some(CallMenu::Board) && pop.popout == self.in_popout()
+        self.pop_here() == Some(CallMenu::Board)
     }
     /// Where it hangs, while its call and its button are there and nothing
     /// lies over them.

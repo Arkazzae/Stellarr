@@ -645,6 +645,29 @@ fn a_video_opens_over_the_window_and_gives_the_keyboard_back() {
     assert!(!c.clip_fullscreen());
 }
 
+/// F11 in the stage's own window is that window's: the message's video goes
+/// on over the whole of the main one.
+#[test]
+fn a_video_stays_open_as_the_stages_window_leaves_full_screen() {
+    use stellarr_client::voice::{Update, fixture};
+    let mut c = scene(1280, 800);
+    post(&mut c, vec![vec![video("v", 1280, 720, 9.)]]);
+    let mut v = fixture();
+    v.select(Some(0));
+    v.update(Update::Connected(1));
+    c.voice = Some(v);
+    c.media_action(Control::Media);
+    c.media_action(Control::PopOut);
+    c.focus.focused = Some(Control::Clip(0, 0, Part::Full));
+    c.event(Event::Key(Key::Enter), 0);
+    assert!(c.windows().popout && c.clip_fullscreen());
+    c.with_popout(|c| c.media_action(Control::FullStage));
+    c.with_popout(ChatScene::leave_fullscreen);
+    assert!(!c.popout_fullscreen() && c.clip_fullscreen());
+    c.leave_fullscreen();
+    assert!(!c.clip_fullscreen());
+}
+
 #[test]
 fn readers_hear_the_web_names_and_slider_values() {
     let mut c = scene(1280, 800);

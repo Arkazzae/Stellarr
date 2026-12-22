@@ -42,7 +42,7 @@ impl ChatScene {
         let open = self.keys_over_field()
             || self.plus_open()
             || self.entry_layer_open()
-            || self.shell.pop.menu.is_some();
+            || self.pop_here().is_some();
         if open || self.shell.coarse || self.no_text() {
             return None;
         }

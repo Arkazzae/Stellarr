@@ -426,8 +426,12 @@ impl ChatScene {
     }
     /// Whether a key without Ctrl, Alt or Meta belongs to what is being typed,
     /// as the web's `isEditableTarget`: a field has the keyboard, or a sheet
-    /// with fields of its own is open over the chat.
+    /// with fields of its own is open over the chat. The stage's own window
+    /// has one field, the soundboard's search.
     pub fn typing(&self) -> bool {
+        if self.in_popout() {
+            return self.board_ime().is_some();
+        }
         if let Some(typing) = self.crop_typing() {
             return typing;
         }
@@ -441,6 +445,9 @@ impl ChatScene {
             || self.social_typing()
     }
     pub fn ime_position(&self) -> Option<(i32, i32)> {
+        if self.in_popout() {
+            return self.board_ime();
+        }
         if self.account_sheet_in_front() {
             return self.account_sheet_ime();
         }

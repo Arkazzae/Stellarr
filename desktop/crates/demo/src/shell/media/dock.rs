@@ -489,7 +489,7 @@ impl ChatScene {
         }
         if !matches!(c, Call::Pick(_) | Call::Pop) {
             let board = self.board_open();
-            let open = self.shell.pop.menu.take();
+            let open = self.shut_pop();
             match c {
                 // Its own button puts the soundboard away, and so does
                 // More's while it stands in More.
@@ -599,7 +599,7 @@ impl ChatScene {
         let size = if matches!(c, Call::Menu(_)) { 12 } else { 16 };
         // An open panel keeps the button it hangs from lit.
         let open = match c {
-            Call::Menu(m) => self.shell.pop.menu == Some(m),
+            Call::Menu(m) => self.pop_here() == Some(m),
             Call::Board => self.board_open(),
             _ => false,
         };
@@ -734,7 +734,7 @@ impl ChatScene {
     /// status line leads once it is a way back. Nothing while a button is
     /// held or an open panel stands where the words would.
     pub(crate) fn dock_note(&self) -> Option<(Rect, String)> {
-        if self.shell.pop.menu.is_some() || self.focus.pressed.is_some() {
+        if self.pop_here().is_some() || self.focus.pressed.is_some() {
             return None;
         }
         let (Control::Call(c), v) = (self.shell_hover()?, self.kept_call()?) else {

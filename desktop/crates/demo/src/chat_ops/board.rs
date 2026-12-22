@@ -17,8 +17,11 @@ impl ChatScene {
             _ => {}
         }
     }
+    /// Whether a card, the search or a private field keeps the talk key. They
+    /// are the main window's, so it always works over the stage in its own.
     pub fn block_talk(&self) -> bool {
-        self.shell.card.is_some() || self.tools.is_open() || self.social.private_fields()
+        !self.in_popout()
+            && (self.shell.card.is_some() || self.tools.is_open() || self.social.private_fields())
     }
 }
 #[cfg(test)]

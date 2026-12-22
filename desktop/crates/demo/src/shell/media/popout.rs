@@ -768,6 +768,116 @@ mod tests {
         assert_eq!(scene.geometry.rail.width, rail.width);
     }
 
+    fn key(k: Key) -> Event {
+        Event::Key(k)
+    }
+    /// What the main window has open holds back the keys pressed in it, and
+    /// none of those pressed over the stage. The web's second page knows
+    /// nothing of the first one's.
+    #[test]
+    fn voice_popout_has_its_keys_whatever_the_main_window_has_open() {
+        let mut scene = call(3);
+        scene.media_action(PopOut);
+        let muted = |s: &ChatScene| s.voice.as_ref().unwrap().muted;
+        scene.voice.as_mut().unwrap().mute();
+        assert!(!muted(&scene), "opened with its button");
+        // Over the conversations the shortcut mutes, and opens nothing.
+        scene.social.open = true;
+        for _ in 0..2 {
+            scene.event(key(Key::VoiceCommand(0)), 0);
+            assert!(muted(&scene));
+        }
+        scene.popout_event(key(Key::VoiceCommand(0)), 0);
+        assert!(!muted(&scene));
+        scene.popout_event(key(Key::VoiceCommand(2)), 0);
+        assert!(scene.voice.as_ref().unwrap().camera());
+        scene.social.open = false;
+        // Nor does the search of an emoji there take what is typed here.
+        scene.activate(Emoji);
+        assert!(scene.typing() && scene.ime_position().is_some());
+        let there = scene.with_popout(|c| (c.typing(), c.ime_position()));
+        assert_eq!(there, Some((false, None)));
+        scene.show_card(1);
+        assert!(scene.block_talk());
+        assert_eq!(scene.with_popout(|c| c.block_talk()), Some(false));
+    }
+
+    /// A panel open in one window leaves the other its keys and its own
+    /// button of the same panel.
+    #[test]
+    fn voice_popout_keeps_its_keys_beside_a_panel_of_the_main_window() {
+        use super::Call as Part;
+        let mic = Part::Menu(super::Menu::Mic);
+        let mut scene = call(3);
+        scene.media_action(PopOut);
+        scene.with_popout(|c| c.media_action(FullStage));
+        scene.call_action(mic);
+        assert!(scene.pop_layout().is_some());
+        // Tab walks the stage, and Escape leaves its full screen.
+        scene.popout_event(Event::Tab { reverse: false }, 0);
+        assert!(
+            scene
+                .with_popout(|c| c.shell.media_focus)
+                .unwrap()
+                .is_some()
+        );
+        scene.popout_event(key(Key::Escape), 0);
+        assert!(!scene.popout_fullscreen());
+        assert!(scene.pop_layout().is_some(), "the dock's panel stays");
+        // The first press on the bar's arrow opens it there.
+        scene.with_popout(|c| c.call_action(mic));
+        assert!(scene.with_popout(|c| c.pop_layout().is_some()).unwrap());
+        assert!(scene.pop_layout().is_none());
+        // And one on the dock's arrow brings it back.
+        scene.call_action(mic);
+        assert!(scene.pop_layout().is_some());
+        scene.event(key(Key::Escape), 0);
+        assert!(scene.pop_here().is_none() && scene.windows().popout);
+    }
+
+    /// A reader finds the stage in its window, and may press what stands
+    /// there, under a question or a sheet the main window has open.
+    #[test]
+    fn voice_popout_reads_its_stage_whatever_the_main_window_has_open() {
+        use crate::accessibility::Target;
+        type Open = fn(&mut ChatScene);
+        let opens: [(&str, Open); 2] = [
+            ("question", |s| {
+                s.media_action(PopOut);
+                let own = s.room().messages.iter().position(|m| m.own());
+                s.ask_delete(own.unwrap());
+                assert!(s.entries.deleting.is_some());
+            }),
+            ("sheet", |s| {
+                let names = vec!["Ognisko".into()];
+                let voice = s.voice.take();
+                *s = ChatScene::connected(1600, 900, "S".into(), "QA".into(), names);
+                s.voice = voice;
+                s.media_action(Media);
+                s.media_action(PopOut);
+                s.composer_permissions(vec!["administrator".into()]);
+                s.manage_sounds();
+                assert!(s.server_sheet_in_front());
+            }),
+        ];
+        for (name, open) in opens {
+            let mut scene = call(3);
+            open(&mut scene);
+            let main = Snapshot::new(1., None, Some(&scene));
+            let there = scene.popout_snapshot(1.);
+            let find = |tree: &Snapshot, c: Control| {
+                let stops = tree.items.iter().map(Item::target);
+                let at = Target::Shell(c);
+                stops.enumerate().find(|(_, t)| **t == at).map(|s| s.0)
+            };
+            assert_eq!(find(&main, FullStage), None, "{name}");
+            let at = find(&there, FullStage).expect(name);
+            assert!(scene.popout_focus_item(&there.items[at]), "{name}");
+            let on = scene.with_popout(|c| c.shell.media_focus);
+            assert_eq!(on, Some(Some(FullStage)), "{name}");
+        }
+    }
+
     #[test]
     fn voice_pip_pins_the_focused_screen_and_goes_with_it() {
         let mut scene = call(3);

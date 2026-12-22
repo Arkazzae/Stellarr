@@ -62,7 +62,7 @@ impl ChatScene {
             return self.pop_out();
         }
         let board = self.board_open();
-        self.shell.pop.menu = None;
+        self.shut_pop();
         if let Act(part) = c {
             self.press_activity_part(part);
             return;

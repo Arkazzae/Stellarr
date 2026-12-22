@@ -17,8 +17,7 @@ impl Call {
 impl ChatScene {
     /// Whether the panel that hangs from `c` is open in this window.
     pub(crate) fn pop_open_at(&self, c: Control) -> bool {
-        let pop = &self.shell.pop;
-        pop.popout == self.in_popout() && pop.menu.is_some_and(|m| self.pop_trigger(m) == c)
+        self.pop_here().is_some_and(|m| self.pop_trigger(m) == c)
     }
     pub(crate) fn accessible_pop(&self, tree: &mut Snapshot) {
         let Some(l) = self.pop_layout() else { return };

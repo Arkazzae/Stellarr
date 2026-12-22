@@ -1819,7 +1819,7 @@ impl ChatScene {
             return false;
         }
         // An open call panel keeps the keyboard, and the pointer over it.
-        if self.shell.pop.menu.is_some() {
+        if self.pop_here().is_some() {
             let at = match event {
                 Event::Move(x, y) => Some((*x, *y)),
                 _ => self.pointer,

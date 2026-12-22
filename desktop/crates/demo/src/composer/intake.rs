@@ -135,9 +135,10 @@ impl ChatScene {
     }
     /// Whether a paste now goes to a field that takes files: the channel's,
     /// the thread's or the conversation's, with the keyboard in it. Files
-    /// pasted anywhere else are left on the clipboard, and its text pastes.
+    /// pasted anywhere else, the stage's own window included, are left on the
+    /// clipboard, and its text pastes.
     pub fn pastes_files(&self) -> bool {
-        if self.appearance.open {
+        if self.appearance.open || self.in_popout() {
             return false;
         }
         if self.social.open {
