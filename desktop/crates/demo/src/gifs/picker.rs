@@ -80,23 +80,34 @@ pub(super) struct Grid {
     area: Rect,
     credit: Rect,
     cols: usize,
-    step: u32,
-    tile: u32,
+    /// A tile's width and height, in 64ths of a pixel: three rarely fill the
+    /// panel with whole ones, and the web rounds each edge by itself.
+    tile: (i32, i32),
     /// The height of what is pressed besides the tiles.
     button: u32,
 }
+/// Between two tiles, in 64ths of a pixel.
+const APART: i32 = 6 * 64;
+const fn px(v: i32) -> i32 {
+    (v + 32).div_euclid(64)
+}
 impl Grid {
     fn tile(&self, i: usize, p: &Picker) -> Rect {
+        let (wide, high) = self.tile;
+        let left = (i % self.cols) as i32 * (wide + APART);
+        let top = (i / self.cols) as i32 * (high + APART);
+        let (x, y) = (px(left), px(top));
         Rect::new(
-            self.area.x + (i % self.cols) as i32 * (self.tile + 6) as i32,
-            self.area.y + (i / self.cols) as i32 * self.step as i32 - p.scroll as i32,
-            self.tile,
-            self.step - 6,
+            self.area.x + x,
+            self.area.y + y - p.scroll as i32,
+            (px(left + wide) - x) as u32,
+            (px(top + high) - y) as u32,
         )
     }
     /// The bottom of the last row of tiles.
     fn end(&self, p: &Picker) -> u32 {
-        (p.tiles().div_ceil(self.cols) as u32 * self.step).saturating_sub(6)
+        let rows = p.tiles().div_ceil(self.cols) as i32;
+        px(rows * (self.tile.1 + APART) - APART).max(0) as u32
     }
     pub(super) fn max_scroll(&self, p: &Picker) -> u32 {
         let high = if p.tiles() == 0 {
@@ -140,8 +151,9 @@ impl Grid {
             .collect()
     }
     pub(super) fn visible(&self, p: &Picker) -> std::ops::Range<usize> {
-        let start = p.scroll / self.step;
-        let end = (p.scroll + self.area.height).div_ceil(self.step);
+        let step = (self.tile.1 + APART) as u32;
+        let start = 64 * p.scroll / step;
+        let end = (64 * (p.scroll + self.area.height)).div_ceil(step);
         (start as usize * self.cols).min(p.items.len())
             ..(end as usize * self.cols).min(p.items.len())
     }
@@ -246,7 +258,7 @@ impl ChatScene {
                 .saturating_sub(side + 51 + footer + errors * ERROR),
         );
         let cols = if g.w < 480 { 2 } else { 3 };
-        let tile = ((area.width + 6) / cols).saturating_sub(6);
+        let tile = (64 * (area.width as i32 + 6) / cols - APART).max(0);
         Grid {
             panel,
             input,
@@ -254,14 +266,13 @@ impl ChatScene {
             credit,
             area,
             cols: cols as usize,
-            step: (tile * 3 + 2) / 4 + 6,
-            tile,
+            tile: (tile, tile * 3 / 4),
             button: if touch { 44 } else { 34 },
         }
     }
     pub(crate) fn gif_ime(&self) -> (i32, i32) {
         let r = self.gif_grid().input;
-        (r.x + 35, r.y + r.height as i32)
+        (r.x + 34, r.y + r.height as i32)
     }
     pub(crate) fn open_gifs(&mut self) {
         if std::mem::take(&mut self.gifs.shut)
@@ -458,9 +469,9 @@ impl ChatScene {
             Some(Target::Search) => {
                 p.focus = Target::Search;
                 if let Some((x, _)) = self.pointer {
-                    let (left, face) = (g.input.x + 35, words(&g));
+                    let (left, face) = (g.input.x + 34, words(&g));
                     let shift = (face.caret_x(&p.query.body, p.query.caret) + 2)
-                        .saturating_sub(g.input.width.saturating_sub(46));
+                        .saturating_sub(g.input.width.saturating_sub(45));
                     p.query.caret = face.caret_at(&p.query.body, (x - left).max(0) as u32 + shift);
                     p.query.anchor = None;
                 }
@@ -557,9 +568,9 @@ impl ChatScene {
         let mut end = panel.x + panel.width as i32 - 12;
         if self.geometry.w >= 480 {
             let (hint, face) = (web!("gif.sendImmediately"), Face::new(11, 400));
-            end -= face.width(hint) as i32;
-            face.draw(s, end, top + centred(11, 19), hint, DIM);
-            end -= 12;
+            let left = 64 * i64::from(end) - face.run_advance(hint) as i64;
+            face.draw_run(s, left, top + centred(11, 19), hint, DIM);
+            end -= face.width(hint) as i32 + 12;
         }
         let face = Face::new(12, 550);
         let title = ellipsize_face(&p.title(), face, (end - left).max(0) as u32);
@@ -658,9 +669,11 @@ impl ChatScene {
         let edge = s.ease("gifs.search.edge", (), edge, FAST);
         s.rounded(r, 6, ground);
         s.border(r, 6, 1, edge);
-        let middle = r.y + r.height as i32 / 2 - 8;
-        icon(s, "search", r.x + 11, middle, 16, DIM);
-        let input = Rect::new(r.x + 35, r.y, r.width.saturating_sub(46), r.height);
+        // The field asks for the whole width, so the web's row squeezes the
+        // icon by a pixel.
+        let middle = r.y + (r.height as i32 - 15) / 2;
+        icon(s, "search", r.x + 11, middle, 15, DIM);
+        let input = Rect::new(r.x + 34, r.y, r.width.saturating_sub(45), r.height);
         let face = words(g);
         let high = face.size() + 4;
         s.with_clip(input, |s| {
@@ -791,7 +804,8 @@ impl ChatScene {
         let (w, y) = (face.width(&credit), top + centred(11, room));
         let link = hover && provider.attribution.is_some();
         let color = if link { INK } else { DIM };
-        face.draw(s, end - w as i32, y, &credit, color);
+        let left = 64 * i64::from(end) - face.run_advance(&credit) as i64;
+        face.draw_run(s, left, y, &credit, color);
         if link {
             let under = y + stellarr_ui::text::baseline(11) + 2;
             s.fill(Rect::new(end - w as i32, under, w, 1), INK)
