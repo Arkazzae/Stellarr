@@ -499,10 +499,11 @@ fn an_audition_carries_on_into_a_call_joined_meanwhile() {
     let mut call: Option<fx::Player> = None;
     let (mut before, mut during) = (Vec::new(), Vec::new());
     let started = Instant::now();
-    let mut look = 0;
     let done = loop {
         assert!(started.elapsed() < Duration::from_secs(10), "no end");
-        if look == 20 {
+        // The call is joined once some of the clip was heard outside it. Its
+        // queue holds a tenth of the clip, so the most is still to come.
+        if call.is_none() && before.iter().any(|pair| *pair != [0.; 2]) {
             let mut sounds = fx::Player::on(taps);
             sounds.take_taps();
             call = Some(sounds);
@@ -517,7 +518,6 @@ fn an_audition_carries_on_into_a_call_joined_meanwhile() {
         if let Some(done) = audition.poll() {
             break done;
         }
-        look += 1;
         thread::sleep(Duration::from_millis(2));
     };
     assert_eq!(done, Ok(()));
