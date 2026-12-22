@@ -1,6 +1,5 @@
 //! An app that dies without closing its helper, as after a crash or a kill,
 //! leaves no process of the engine behind. Needs the engine pack.
-#![cfg(any(target_os = "linux", windows))]
 
 mod support;
 
@@ -83,7 +82,7 @@ fn a_killed_app_leaves_no_engine_process() {
 /// output, then nothing until the test kills this process.
 fn stand_in_app() -> ! {
     // As the app starts it: in the engine's sandbox on Windows, whose own
-    // jobs sit inside the app's.
+    // jobs sit inside the app's, and on macOS.
     let mut run = Run::start(
         "killed-app",
         APP_SANDBOX,
@@ -120,7 +119,7 @@ fn stand_in_app() -> ! {
 }
 
 /// The helper and the processes below it.
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 fn family(helper: u32) -> BTreeSet<u32> {
     support::family(helper).into_iter().map(|p| p.pid).collect()
 }
@@ -158,6 +157,13 @@ fn running(pids: &BTreeSet<u32>) -> BTreeSet<u32> {
     pids.iter().copied().filter(alive).collect()
 }
 
+/// Those of `pids` that still run: each is the root of a family with it in.
+#[cfg(target_os = "macos")]
+fn running(pids: &BTreeSet<u32>) -> BTreeSet<u32> {
+    let runs = |pid: &u32| !support::family(*pid).is_empty();
+    pids.iter().copied().filter(runs).collect()
+}
+
 /// Those of `pids` that still run, from one listing of the system's.
 #[cfg(windows)]
 fn running(pids: &BTreeSet<u32>) -> BTreeSet<u32> {
@@ -166,7 +172,7 @@ fn running(pids: &BTreeSet<u32>) -> BTreeSet<u32> {
 
 /// Stops a process the test found still running, so none outlives it.
 fn stop(pid: u32) {
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     let _ = Command::new("kill")
         .args(["-KILL", &pid.to_string()])
         .status();

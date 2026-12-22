@@ -16,8 +16,8 @@ use stellarr_engine::wire::{Button, Pointer};
 use stellarr_engine::{Config, Engine, FromHelper, Open, Picture, Sandbox, ToHelper};
 
 /// The sandbox the app asks for where no package says otherwise: always on
-/// Windows, where CEF's bootstrap brings it, and none elsewhere.
-pub const APP_SANDBOX: Sandbox = if cfg!(windows) {
+/// Windows, where CEF's bootstrap brings it, and on macOS; none on Linux.
+pub const APP_SANDBOX: Sandbox = if cfg!(any(windows, target_os = "macos")) {
     Sandbox::On
 } else {
     Sandbox::Off
@@ -254,59 +254,97 @@ impl<'a> Run<'a> {
     }
 }
 
-/// Where a key sits on the keyboard: its X11 keycode and its scan code.
+/// Where a key sits on the keyboard: its X11 keycode, its scan code and its
+/// USB code.
 #[derive(Clone, Copy)]
 pub struct Place {
     pub x11: i32,
     pub scan: u32,
     pub extended: bool,
+    pub usb: i32,
 }
 
 pub mod place {
     use super::Place;
 
-    const fn at(x11: i32, scan: u32) -> Place {
+    const fn at(x11: i32, scan: u32, usb: i32) -> Place {
         Place {
             x11,
             scan,
             extended: false,
+            usb: 0x07_0000 | usb,
         }
     }
 
-    pub const A: Place = at(38, 0x1e);
-    pub const C: Place = at(54, 0x2e);
-    pub const H: Place = at(43, 0x23);
-    pub const M: Place = at(58, 0x32);
-    pub const Q: Place = at(24, 0x10);
-    pub const U: Place = at(30, 0x16);
-    pub const W: Place = at(25, 0x11);
-    pub const Z: Place = at(52, 0x2c);
-    pub const TAB: Place = at(23, 0x0f);
-    pub const ENTER: Place = at(36, 0x1c);
+    pub const A: Place = at(38, 0x1e, 0x04);
+    pub const C: Place = at(54, 0x2e, 0x06);
+    pub const H: Place = at(43, 0x23, 0x0b);
+    pub const M: Place = at(58, 0x32, 0x10);
+    pub const Q: Place = at(24, 0x10, 0x14);
+    pub const U: Place = at(30, 0x16, 0x18);
+    pub const W: Place = at(25, 0x11, 0x1a);
+    pub const Z: Place = at(52, 0x2c, 0x1d);
+    pub const TAB: Place = at(23, 0x0f, 0x2b);
+    pub const ENTER: Place = at(36, 0x1c, 0x28);
     pub const DOWN: Place = Place {
-        x11: 116,
-        scan: 0x50,
         extended: true,
+        ..at(116, 0x50, 0x51)
     };
 }
 
 /// A key's own code as the app sends it on this system, the same going down,
 /// repeating and coming up: the X11 keycode, or on Windows the scan code with
-/// 0xe000 for an extended key, as Chromium reads it there.
+/// 0xe000 for an extended key, as Chromium reads it there, or on macOS the
+/// USB code.
 pub fn native(place: Place) -> i32 {
     if cfg!(windows) {
         (place.scan | if place.extended { 0xe000 } else { 0 }) as i32
+    } else if cfg!(target_os = "macos") {
+        place.usb
     } else {
         place.x11
     }
 }
 
 /// A process of the helper's family: its id and CEF's `--type` (empty for
-/// the browser process itself).
-#[cfg(target_os = "linux")]
+/// the browser process itself), on macOS with a utility's service.
+#[cfg(unix)]
+#[derive(Debug)]
 pub struct Process {
     pub pid: u32,
     pub kind: String,
+}
+
+/// The helper and every process below it that runs.
+#[cfg(target_os = "macos")]
+pub fn family(root: u32) -> Vec<Process> {
+    let out = std::process::Command::new("ps")
+        .args(["-axwwo", "pid=,ppid=,stat=,command="])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    let rows: Vec<(u32, u32, Vec<&str>)> = text
+        .lines()
+        .filter_map(|line| {
+            let mut words = line.split_whitespace();
+            let (pid, parent) = (words.next()?.parse().ok()?, words.next()?.parse().ok()?);
+            // One that ended and waits to be collected counts as gone.
+            (!words.next()?.starts_with('Z')).then(|| (pid, parent, words.collect()))
+        })
+        .collect();
+    let mut members: Vec<Process> = Vec::new();
+    let mut next: Vec<u32> = vec![root];
+    while let Some(pid) = next.pop() {
+        if let Some((_, _, words)) = rows.iter().find(|r| r.0 == pid) {
+            let switch = |name: &str| words.iter().find_map(|w| w.strip_prefix(name));
+            let kind = [switch("--type="), switch("--utility-sub-type=")];
+            let kind: Vec<&str> = kind.into_iter().flatten().collect();
+            let kind = kind.join(" ");
+            members.push(Process { pid, kind });
+            next.extend(rows.iter().filter(|r| r.1 == pid).map(|r| r.0));
+        }
+    }
+    members
 }
 
 #[cfg(target_os = "linux")]

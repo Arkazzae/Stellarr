@@ -81,7 +81,7 @@ fn send_as(id: i64, session: Option<&str>, method: &str, params: Value) {
     unsafe { call!(host.send_dev_tools_message(bytes.as_ptr().cast(), bytes.len())) };
 }
 
-fn send(session: Option<&str>, method: &str, params: Value) -> i64 {
+pub(super) fn send(session: Option<&str>, method: &str, params: Value) -> i64 {
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
     send_as(id, session, method, params);
     id

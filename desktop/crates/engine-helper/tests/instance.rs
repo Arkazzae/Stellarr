@@ -3,7 +3,6 @@
 //! the instance's own origin under the instance's unchanged headers, its
 //! calls performed by the owner's client, its state read by a second
 //! participant. Needs the engine pack and `STELLARR_API_BIN`.
-#![cfg(any(target_os = "linux", windows))]
 
 #[path = "../../engine/tests/common/scene.rs"]
 mod scene;

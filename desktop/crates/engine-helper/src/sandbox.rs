@@ -5,16 +5,18 @@
 //! engine at start with "No usable sandbox": Ubuntu 24.04 does, for a
 //! program without an AppArmor profile. So the helper first makes those
 //! namespaces in a short process of its own, as the sandbox makes them.
-//! Elsewhere CEF's bootstrap decides, and the answer is yes.
+//! On macOS such a process enters a sandbox and asks the kernel about it, and
+//! each process of the engine asks for itself again (`macos::Sandbox`).
+//! On Windows CEF's bootstrap decides, and the answer is yes.
 
 /// The argument that makes the helper that short process.
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 pub const PROBE: &str = "--stellarr-sandbox-probe";
 
-/// Whether the sandbox can run here. On Linux, the probe ran and went
-/// through every step.
+/// Whether the sandbox can run here: on Linux and macOS, whether the probe
+/// ran and went through every step.
 pub fn allowed() -> Result<(), String> {
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     {
         use std::process::{Command, Stdio};
         let exe = std::env::current_exe().map_err(|e| format!("no own path: {e}"))?;
@@ -31,8 +33,33 @@ pub fn allowed() -> Result<(), String> {
             None => Err(format!("probe ended by {status}")),
         }
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(unix))]
     Ok(())
+}
+
+/// The probe's process on a Mac: a sandbox that forbids everything (step 1),
+/// which the kernel confirms (2) and which keeps a file from it that every
+/// program may read (3). A process already in someone else's sandbox gets no
+/// other one. Returns the step that failed, or 0.
+#[cfg(target_os = "macos")]
+pub fn probe() -> i32 {
+    use std::ffi::{c_char, c_int};
+    unsafe extern "C" {
+        fn sandbox_init(profile: *const c_char, flags: u64, error: *mut *mut c_char) -> c_int;
+    }
+    let mut error = std::ptr::null_mut();
+    // SAFETY: a constant profile; the process ends right after, and the
+    // message with it.
+    if unsafe { sandbox_init(c"(version 1)(deny default)".as_ptr(), 0, &mut error) } != 0 {
+        return 1;
+    }
+    if !crate::macos::sandboxed() {
+        return 2;
+    }
+    if std::fs::File::open("/etc/hosts").is_ok() {
+        return 3;
+    }
+    0
 }
 
 /// The probe's process: a new user namespace and its maps (step 1 and 2),

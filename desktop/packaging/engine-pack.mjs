@@ -2,7 +2,7 @@
 // Unpacks the activity engine that packaging/engine/cef.json pins into the
 // folder the packages take it from:
 //
-//   node packaging/engine-pack.mjs <linux64|windows64> [out] [--archive FILE] [--cache DIR]
+//   node packaging/engine-pack.mjs <linux64|macosarm64|windows64> [out] [--archive FILE] [--cache DIR]
 //
 // Run from desktop/. `out` defaults to target/ship. It gets engine/, CEF's
 // runtime files and nothing else (never chrome-sandbox, the bootstrap
@@ -13,6 +13,8 @@
 // replaces the built stellarr-engine-helper.exe, the built
 // stellarr_engine_helper.dll becomes stellarr-engine-helper.dll, and
 // chrome_elf.dll, which the bootstrap loads from its own folder, joins them.
+// On macOS `out` gets "Stellarr Engine.app" instead of engine/, with the
+// helper built there before; see engine/macos.mjs.
 // The archive comes from --archive, else from the cache
 // folder (default target/cef), else from CEF's build server into that cache;
 // its size and SHA-256 must match the pin either way. Linux's libraries come
@@ -26,6 +28,7 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import * as macos from "./engine/macos.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const pin = JSON.parse(fs.readFileSync(path.join(here, "engine", "cef.json"), "utf8"));
@@ -72,7 +75,6 @@ async function sha256(file) {
 /// The pinned archive, checked: the one given, the cached one or a download.
 async function archive(platform, given, cache) {
   const want = pin.archives[platform];
-  if (!want) fail(`no ${platform} archive in cef.json`);
   const matches = async (file) =>
     fs.existsSync(file) && fs.statSync(file).size === want.bytes && (await sha256(file)) === want.sha256;
   if (given) {
@@ -134,20 +136,10 @@ function copy(from, to) {
   fs.chmodSync(to, 0o644);
 }
 
-async function main() {
-  const { positional, named } = options(process.argv.slice(2));
-  const [platform, out = "target/ship"] = positional;
-  if (!REQUIRED[platform]) fail("usage: engine-pack.mjs <linux64|windows64> [out] [--archive FILE] [--cache DIR]");
-  const file = await archive(platform, named.archive, named.cache ?? "target/cef");
-
-  const scratch = path.join(out, ".engine-unpack");
-  unpack(file, scratch);
-  const root = path.join(scratch, pin.archives[platform].name.replace(/\.tar\.bz2$/, ""));
-  if (!fs.existsSync(path.join(root, "Release"))) fail(`${file} holds no ${path.basename(root)}/Release`);
-
+/// Fills `out`/engine for Linux or Windows from the unpacked archive.
+function folder(platform, root, release, out) {
   const engine = path.join(out, "engine");
   fs.rmSync(engine, { recursive: true, force: true });
-  const release = path.join(root, "Release");
   for (const name of fs.readdirSync(release)) {
     const from = path.join(release, name);
     if (LEFT_OUT.test(name) || !fs.statSync(from).isFile()) continue;
@@ -178,6 +170,22 @@ async function main() {
     copy(built, path.join(out, "stellarr-engine-helper.dll"));
     copy(path.join(release, "chrome_elf.dll"), path.join(out, "chrome_elf.dll"));
   }
+  return engine;
+}
+
+async function main() {
+  const { positional, named } = options(process.argv.slice(2));
+  const [platform, out = "target/ship"] = positional;
+  if (!pin.archives[platform]) fail("usage: engine-pack.mjs <linux64|macosarm64|windows64> [out] [--archive FILE] [--cache DIR]");
+  const file = await archive(platform, named.archive, named.cache ?? "target/cef");
+
+  const scratch = path.join(out, ".engine-unpack");
+  unpack(file, scratch);
+  const root = path.join(scratch, pin.archives[platform].name.replace(/\.tar\.bz2$/, ""));
+  if (!fs.existsSync(path.join(root, "Release"))) fail(`${file} holds no ${path.basename(root)}/Release`);
+
+  const release = path.join(root, "Release");
+  const engine = platform === "macosarm64" ? macos.application(release, out, copy) : folder(platform, root, release, out);
 
   const licences = path.join(out, "licences");
   copy(path.join(root, "LICENSE.txt"), path.join(licences, "CEF-LICENSE.txt"));

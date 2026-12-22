@@ -14,21 +14,35 @@ use stellarr_engine::{Config, Engine, FromHelper, Open, Sandbox};
 pub(super) const MOST: u32 = 2048;
 /// How long a started helper may take to say hello.
 const PATIENCE: Duration = Duration::from_secs(10);
+/// The helper, the engine pack and the engine's library in the pack, from
+/// the app's folder; on macOS from the bundle's `Contents`, where the engine
+/// is an application of its own.
 const HELPER: &str = if cfg!(windows) {
     "stellarr-engine-helper.exe"
+} else if cfg!(target_os = "macos") {
+    "Frameworks/Stellarr Engine.app/Contents/MacOS/stellarr-engine-helper"
 } else {
     "stellarr-engine-helper"
 };
+const PACK: &str = if cfg!(target_os = "macos") {
+    "Frameworks/Stellarr Engine.app/Contents/Frameworks/Chromium Embedded Framework.framework"
+} else {
+    "engine"
+};
 const LIBRARY: &str = if cfg!(windows) {
     "libcef.dll"
+} else if cfg!(target_os = "macos") {
+    "Chromium Embedded Framework"
 } else {
     "libcef.so"
 };
 
-/// Whether the engine's own sandbox runs on Windows: always. The helper
-/// there is CEF's bootstrap, which sets the sandbox up before it loads the
-/// helper's library; a helper started any other way runs without one.
-#[cfg(windows)]
+/// Whether the engine's own sandbox runs on Windows and macOS: always,
+/// whatever lies beside the app. The helper on Windows is CEF's bootstrap,
+/// which sets the sandbox up before it loads the helper's library; a helper
+/// started any other way runs without one. On macOS every process of the
+/// engine puts itself into its sandbox, or does not start.
+#[cfg(any(windows, target_os = "macos"))]
 pub(super) fn sandbox() -> bool {
     true
 }
@@ -37,7 +51,7 @@ pub(super) fn sandbox() -> bool {
 /// a build run from its folder. The deb and rpm packages ship an AppArmor
 /// profile for the helper and require the sandbox in their `packaged` file;
 /// the AppImage's tries it.
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 pub(super) fn sandbox() -> bool {
     false
 }
@@ -152,7 +166,8 @@ impl Setup {
     /// The engine beside the app, if it is installed: the helper from
     /// `STELLARR_ENGINE_HELPER`, else next to the app's executable, and the
     /// engine pack from `STELLARR_ENGINE_DIR`, else `engine` next to it,
-    /// holding libcef. An installed package takes only its own.
+    /// holding libcef; on macOS both in the app's bundle. An installed
+    /// package takes only its own.
     pub(crate) fn find() -> Option<Setup> {
         let var = |name: &str| {
             std::env::var_os(name)
@@ -179,8 +194,12 @@ impl Setup {
             Some(_) => (None, None),
             None => (lookup.helper, lookup.engine),
         };
-        let helper = helper.or_else(|| lookup.exe.as_ref().map(|d| d.join(HELPER)))?;
-        let engine = engine.or_else(|| lookup.exe.as_ref().map(|d| d.join("engine")))?;
+        let home = match lookup.exe.as_deref() {
+            Some(exe) if cfg!(target_os = "macos") => exe.parent(),
+            exe => exe,
+        };
+        let helper = helper.or_else(|| home.map(|d| d.join(HELPER)))?;
+        let engine = engine.or_else(|| home.map(|d| d.join(PACK)))?;
         if !helper.is_file() || !engine.join(LIBRARY).is_file() {
             return None;
         }
@@ -191,8 +210,8 @@ impl Setup {
             runtime: OnceLock::new(),
             downloads: lookup.downloads,
             sandbox: match lookup.packaged {
+                _ if sandbox() => Sandbox::On,
                 Some(packaged) => packaged.sandbox,
-                None if sandbox() => Sandbox::On,
                 None => Sandbox::Off,
             },
             switches: engine_switches(),
@@ -446,8 +465,8 @@ impl Setup {
         })
         .expect("a package with the engine")
     }
-    /// Only the real engine's tests, on Linux, pass switches.
-    #[cfg(target_os = "linux")]
+    /// Only the real engine's tests, on Linux and macOS, pass switches.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     pub(super) fn switches(&mut self, switches: Vec<String>) {
         self.switches = switches;
     }

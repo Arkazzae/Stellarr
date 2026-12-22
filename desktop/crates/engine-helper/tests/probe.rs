@@ -6,7 +6,6 @@
 //! (`tests/probe`) logs each finding to the console as `probe <what> <json>`;
 //! the test drives it and prints a report. Needs the engine pack and
 //! `STELLARR_API_BIN`.
-#![cfg(any(target_os = "linux", windows))]
 
 mod support;
 

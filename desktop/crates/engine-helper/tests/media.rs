@@ -5,7 +5,6 @@
 //! the page scrolls, scales and fills the screen. The test speaks for the app;
 //! the page (`tests/media`) logs each finding to the console as
 //! `media <what> <json>`. Needs the engine pack and `STELLARR_API_BIN`.
-#![cfg(any(target_os = "linux", windows))]
 
 mod support;
 

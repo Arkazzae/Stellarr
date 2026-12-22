@@ -1,6 +1,7 @@
 //! Pictures the helper paints and the app reads, in one file both processes
-//! map. The file holds a header page and `SLOTS` slots, each big enough for
-//! the largest picture the app allows, as tightly packed BGRA rows.
+//! map (on macOS a shared memory object, see `macos`). The file holds a header
+//! page and `SLOTS` slots, each big enough for the largest picture the app
+//! allows, as tightly packed BGRA rows.
 //!
 //! Ownership moves with messages, never with flags in the file: the helper
 //! writes a slot nobody reads, then sends `Frame`; the app reads it and sends
@@ -8,12 +9,25 @@
 
 use crate::wire::Rect;
 use memmap2::{MmapOptions, MmapRaw};
-use std::fs::{File, OpenOptions};
 use std::io;
 use std::path::{Path, PathBuf};
 
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(target_os = "macos")]
+use macos::{open, place, remove};
+#[cfg(not(target_os = "macos"))]
+use std::fs::{File, remove_file as remove};
+
 pub const SLOTS: u32 = 3;
-const HEADER: usize = 4096;
+/// A page of memory. macOS rounds a shared object's size up to whole pages,
+/// and Apple silicon's are four times as large.
+const PAGE: usize = if cfg!(target_os = "macos") {
+    16384
+} else {
+    4096
+};
+const HEADER: usize = PAGE;
 const MAGIC: &[u8; 8] = b"STLRFRM1";
 
 pub struct Frames {
@@ -26,9 +40,19 @@ fn invalid(what: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, format!("engine frames: {what}"))
 }
 
-fn options() -> OpenOptions {
-    let mut options = OpenOptions::new();
-    options.read(true).write(true);
+#[cfg(not(target_os = "macos"))]
+fn place(dir: &Path) -> PathBuf {
+    dir.join(format!(
+        "stellarr-frames-{}-{:016x}",
+        std::process::id(),
+        crate::random()
+    ))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn open(path: &Path, new: bool) -> io::Result<File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true).write(true).create_new(new);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
@@ -40,7 +64,7 @@ fn options() -> OpenOptions {
         // Shared for reading, writing and deleting, kept in memory where it can be.
         options.share_mode(1 | 2 | 4).attributes(0x100);
     }
-    options
+    options.open(path)
 }
 
 impl Frames {
@@ -52,14 +76,9 @@ impl Frames {
             .and_then(|n| n.checked_mul(4))
             .filter(|n| *n > 0 && *n <= 64 << 20)
             .ok_or_else(|| invalid("size"))?;
-        let slot_bytes = pixels.div_ceil(4096) * 4096;
-        let name = format!(
-            "stellarr-frames-{}-{:016x}",
-            std::process::id(),
-            crate::random()
-        );
-        let path = dir.join(name);
-        let file = options().create_new(true).open(&path)?;
+        let slot_bytes = pixels.next_multiple_of(PAGE);
+        let path = place(dir);
+        let file = open(&path, true)?;
         let total = HEADER + slot_bytes * SLOTS as usize;
         file.set_len(total as u64)?;
         let map = MmapOptions::new().map_raw(&file)?;
@@ -80,7 +99,7 @@ impl Frames {
 
     /// Opens a file the app created.
     pub fn open(path: &Path) -> io::Result<Self> {
-        let file: File = options().open(path)?;
+        let file = open(path, false)?;
         let map = MmapOptions::new().map_raw(&file)?;
         if map.len() < HEADER {
             return Err(invalid("short file"));
@@ -203,7 +222,7 @@ impl Frames {
     /// memory stays until both unmap it.
     pub fn unlink(&mut self) -> io::Result<()> {
         match self.path.take() {
-            Some(path) => std::fs::remove_file(path),
+            Some(path) => remove(&path),
             None => Ok(()),
         }
     }

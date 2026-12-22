@@ -12,12 +12,18 @@ crate-type = ["rlib", "cdylib"]
 name = "stellarr-engine-helper"
 path = "src/main.rs"
 
-# The bindings exist for Linux and Windows; elsewhere the crate is empty.
-[target.'cfg(any(target_os = "linux", windows))'.dependencies]
+[dependencies]
 stellarr-downloads = { path = "../downloads" }
 stellarr-engine = { path = "../engine" }
 libloading = "0.8.9"
 serde_json = "1"
+
+# On a Mac the engine runs in an application of its own.
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSEvent", "NSResponder"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSObject", "NSProcessInfo", "NSString"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_System_LibraryLoader", "Win32_System_Threading"] }
@@ -26,8 +32,7 @@ windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Syste
 [target.'cfg(windows)'.dev-dependencies]
 windows-sys = { version = "0.61.2", features = ["Wdk_System_Threading", "Win32_Foundation", "Win32_Security", "Win32_System_Threading"] }
 
-# The real-engine tests run where the engine does.
-[target.'cfg(any(target_os = "linux", windows))'.dev-dependencies]
+[dev-dependencies]
 stellarr-ui = { path = "../ui" }
 tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "time"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }

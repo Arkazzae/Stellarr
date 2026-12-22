@@ -2,7 +2,7 @@
 //! key code on every system, and the key's place on the keyboard as the
 //! system's own code, from which the page gets `code`: an X11 key code on
 //! Linux, the scan code on Windows with 0xe000 for an extended key, as
-//! Chromium reads it there.
+//! Chromium reads it there, and on macOS the key's USB code (`usb`).
 //!
 //! A page that has the keyboard gets every key as it is (`raw`): down when
 //! it goes down, up when it comes up, with its place from the physical key,
@@ -14,6 +14,8 @@
 //! Those places are a US keyboard's.
 use stellarr_engine::wire::{Key as Press, KeyKind, ToHelper, modifiers};
 use stellarr_ui::input::{Cursor, Key, RawKey, modifiers as raw_modifiers};
+
+mod usb;
 
 #[derive(Clone, Copy)]
 pub(super) struct Code {
@@ -72,6 +74,8 @@ fn of(c: char) -> Option<Code> {
 fn native(code: Code) -> i32 {
     if cfg!(windows) {
         i32::from(code.scan) | if code.extended { 0xe000 } else { 0 }
+    } else if cfg!(target_os = "macos") {
+        usb::code(code.x11 - 8)
     } else {
         i32::from(code.x11)
     }
@@ -512,6 +516,9 @@ mod tests {
         if cfg!(windows) {
             assert_eq!((w.native, again.native, up.native), (0x11, 0x11, 0x11));
         }
+        if cfg!(target_os = "macos") {
+            assert_eq!((w.native, up.native), (0x07_001a, 0x07_001a));
+        }
         // AZERTY: `a` on Q's place is the A key there, at Q's place.
         let a = key_of("KeyQ", Some("a"), true, false, 0);
         assert_eq!(a.code, 0x41);
@@ -522,25 +529,32 @@ mod tests {
             assert_eq!(a.native, 0x10);
         }
         // Keys the same scan code names twice, told apart as extended, and
-        // the right-hand modifiers, as Chromium reads them on Windows.
-        for (place, x11, scan) in [
-            ("ArrowDown", 116, 0xe050),
-            ("Numpad2", 88, 0x50),
-            ("ShiftRight", 62, 0x36),
-            ("ControlRight", 105, 0xe01d),
-            ("AltRight", 108, 0xe038),
-            ("NumpadEnter", 104, 0xe01c),
-            ("NumLock", 77, 0xe045),
-            ("Pause", 127, 0x45),
-            ("PrintScreen", 107, 0xe037),
+        // the right-hand modifiers, as Chromium reads them on Windows; and
+        // each by its USB code.
+        for (place, x11, scan, usb) in [
+            ("ArrowDown", 116, 0xe050, 0x51),
+            ("Numpad2", 88, 0x50, 0x5a),
+            ("ShiftRight", 62, 0x36, 0xe5),
+            ("ControlRight", 105, 0xe01d, 0xe4),
+            ("AltRight", 108, 0xe038, 0xe6),
+            ("NumpadEnter", 104, 0xe01c, 0x58),
+            ("NumLock", 77, 0xe045, 0x53),
+            ("Pause", 127, 0x45, 0x48),
+            ("PrintScreen", 107, 0xe037, 0x46),
         ] {
             let key = key_of(place, None, true, false, 0);
-            assert_eq!(
-                key.native,
-                if cfg!(windows) { scan } else { x11 },
-                "{place}"
-            );
+            let usb = 0x07_0000 | usb;
+            let own = if cfg!(windows) {
+                scan
+            } else if cfg!(target_os = "macos") {
+                usb
+            } else {
+                x11
+            };
+            assert_eq!(key.native, own, "{place}");
+            assert_eq!(usb::code((x11 - 8) as u8), usb, "{place}");
         }
+        assert!(PLACES.iter().all(|p| usb::code(p.2 as u8) != 0));
         // A letter of another alphabet keeps the place's key code; a Polish
         // letter from AltGr carries its character.
         assert_eq!(key_of("KeyA", Some("ф"), true, false, 0).code, 0x41);

@@ -8,9 +8,6 @@
 //! may frame the activity under the instance's own headers. Everything else
 //! the page and the activity load comes from the network unchanged. A video
 //! provider's player is shown the same way, in a stricter page (`player`).
-//!
-//! The bindings exist for Linux and Windows; elsewhere the crate is empty.
-#![cfg(any(target_os = "linux", windows))]
 
 pub mod cef;
 
@@ -19,6 +16,8 @@ pub mod cef;
 mod browser;
 #[allow(clippy::too_many_arguments)]
 mod host;
+#[cfg(target_os = "macos")]
+mod macos;
 mod player;
 mod sandbox;
 mod watchdog;
@@ -69,6 +68,9 @@ pub(crate) struct State {
     pub switches: Vec<String>,
     /// The engine folder, which every child process is told.
     pub engine: PathBuf,
+    /// Whether the engine runs in its sandbox, which every child process on
+    /// macOS checks for itself.
+    pub sandbox: bool,
     pub next_request: AtomicU64,
 }
 
@@ -152,6 +154,10 @@ impl MainArgs {
     }
 }
 
+/// The app wants an engine without a sandbox, as a build run from its folder
+/// may.
+const WITHOUT_SANDBOX: &str = "--stellarr-no-sandbox";
+
 fn engine_dir(args: &[String]) -> Option<PathBuf> {
     value(args, "--stellarr-engine")
         .map(PathBuf::from)
@@ -164,7 +170,7 @@ fn engine_dir(args: &[String]) -> Option<PathBuf> {
 /// `instance` is null or the module handle of this process (Windows), and
 /// `sandbox_info` null or what CEF's bootstrap passed in.
 pub unsafe fn run(args: Vec<String>, instance: *mut c_void, sandbox_info: *mut c_void) -> i32 {
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     if args.get(1).is_some_and(|a| a == sandbox::PROBE) {
         return sandbox::probe();
     }
@@ -182,11 +188,27 @@ pub unsafe fn run(args: Vec<String>, instance: *mut c_void, sandbox_info: *mut c
         );
         return exit::NO_ENGINE;
     };
+    let main_args = MainArgs::new(&args, instance);
+    // One of the engine's own processes: its sandbox comes before the engine.
+    #[cfg(target_os = "macos")]
+    let _sandbox = if value(&args, "--type").is_some() {
+        // From the browser process (`browser::before_child_launch`). Chromium's
+        // own `--no-sandbox` says no more than that it gave this process none.
+        let wanted = !args.iter().any(|a| a == WITHOUT_SANDBOX);
+        match macos::Sandbox::enter(&dir, &main_args.raw, wanted) {
+            Ok(sandbox) => Some(sandbox),
+            Err(message) => {
+                eprintln!("stellarr-engine-helper: {message}");
+                return exit::NO_SANDBOX;
+            }
+        }
+    } else {
+        None
+    };
     if let Err(message) = cef::load(&dir) {
         eprintln!("stellarr-engine-helper: {message}");
         return exit::NO_ENGINE;
     }
-    let main_args = MainArgs::new(&args, instance);
     let app = browser::app();
     // SAFETY: the library is loaded and its API version set; the app object
     // is ours and CEF takes the reference we hand it.
@@ -206,6 +228,10 @@ fn browser_process(
     app: Ref<cef::cef_app_t>,
     sandbox_info: *mut c_void,
 ) -> i32 {
+    #[cfg(target_os = "macos")]
+    if !macos::follow_app() {
+        return exit::NO_APP;
+    }
     // CEF's child processes find the engine on their command line (see
     // `browser::before_child_launch`), and through the environment those
     // outside a sandbox inherit.
@@ -230,6 +256,9 @@ fn browser_process(
     };
     let profile = value(args, "--stellarr-profile").map(PathBuf::from);
     let given = |name: &str| args.iter().any(|a| a == name);
+    // What the check above gave, not only what the app asked for. The hello
+    // comes before the first of the engine's processes; on macOS one of those
+    // that finds itself without a sandbox ends (`macos::Sandbox`).
     // On Windows only CEF's bootstrap brings the sandbox: started any other
     // way, the engine runs without one whatever the app asked for.
     let sandbox = (given("--stellarr-sandbox")
@@ -256,6 +285,7 @@ fn browser_process(
         open: Mutex::new(None),
         switches,
         engine: dir.to_path_buf(),
+        sandbox,
         next_request: AtomicU64::new(1),
     });
     tell(FromHelper::Hello {
@@ -278,6 +308,12 @@ fn browser_process(
             .as_ref()
             .map(|p| p.join("engine.log").display().to_string())
             .unwrap_or_default(),
+        // On macOS the application the executable is in:
+        // `<application>/Contents/MacOS/<executable>`.
+        exe.ancestors()
+            .nth(3)
+            .map(|p| p.display().to_string())
+            .unwrap_or_default(),
     ]
     .iter()
     .map(|p| Text::new(p))
@@ -294,14 +330,22 @@ fn browser_process(
     // memory. The profile holds only the engine's own files, and the app
     // removes it with the helper.
     settings.root_cache_path = paths[1].cef();
-    settings.resources_dir_path = paths[2].cef();
-    settings.locales_dir_path = paths[3].cef();
+    if cfg!(target_os = "macos") {
+        // The framework, which holds the resources and the languages.
+        settings.framework_dir_path = paths[2].cef();
+        settings.main_bundle_path = paths[5].cef();
+    } else {
+        settings.resources_dir_path = paths[2].cef();
+        settings.locales_dir_path = paths[3].cef();
+    }
     settings.log_file = paths[4].cef();
     settings.remote_debugging_port = 0;
     settings.log_severity = cef::LOGSEVERITY_WARNING;
     settings.windowless_rendering_enabled = 1;
     settings.persist_session_cookies = 0;
     settings.background_color = 0xff15_1327;
+    #[cfg(target_os = "macos")]
+    macos::application();
     // SAFETY: settings point at strings that outlive the call, which copies them.
     let started =
         unsafe { (lib().cef_initialize)(&main_args.raw, &settings, app.into_raw(), sandbox_info) };
@@ -338,6 +382,23 @@ const REFUSED: [&str; 10] = [
     "disable-extensions-except",
 ];
 
+/// What the engine starts with on macOS besides.
+const MACOS: [&str; 4] = [
+    // It would ask for the person's keychain, to keep a key there for cookies
+    // on a disk; the helper's stay in memory.
+    "use-mock-keychain",
+    // It would ask the person to allow it notices as it starts, and again and
+    // again start a process for them that Chromium gives no sandbox. No page
+    // may show one.
+    "disable-features=SystemNotifications",
+    // Nor does a page get a camera or a microphone (`browser::media_access`),
+    // but the engine lists them before it says no: made-up ones, so that it
+    // never looks at the person's, and not in the process Chromium has for
+    // cameras, which has no sandbox either.
+    "use-fake-device-for-media-stream",
+    "enable-features=RunVideoCaptureServiceInBrowserProcess",
+];
+
 /// The engine switches a helper starts with: the app's, less the refused
 /// ones, and never with extensions.
 fn switches<'a>(given: impl Iterator<Item = &'a str>) -> Vec<String> {
@@ -345,10 +406,16 @@ fn switches<'a>(given: impl Iterator<Item = &'a str>) -> Vec<String> {
         let name = s.split('=').next().unwrap_or_default();
         REFUSED.iter().any(|r| name.starts_with(r))
     };
+    let macos: &[&str] = if cfg!(target_os = "macos") {
+        &MACOS
+    } else {
+        &[]
+    };
     given
         .filter(|s| !refused(s))
+        .chain(["disable-extensions"])
+        .chain(macos.iter().copied())
         .map(String::from)
-        .chain(["disable-extensions".to_owned()])
         .collect()
 }
 
@@ -361,7 +428,7 @@ const LEAVING: std::time::Duration = std::time::Duration::from_secs(1);
 /// threads may hold what an orderly exit waits for. The engine's processes
 /// notice their browser process went and end too.
 fn leave_now() -> ! {
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     {
         unsafe extern "C" {
             safe fn _exit(status: c_int) -> !;
@@ -529,13 +596,14 @@ mod tests {
             "load-extension=/tmp/x",
             "disable-gpu-compositing",
         ];
-        assert_eq!(
-            super::switches(given.into_iter()),
-            [
-                "ozone-platform=headless",
-                "disable-gpu-compositing",
-                "disable-extensions"
-            ]
-        );
+        let mut left = vec![
+            "ozone-platform=headless",
+            "disable-gpu-compositing",
+            "disable-extensions",
+        ];
+        if cfg!(target_os = "macos") {
+            left.extend(super::MACOS);
+        }
+        assert_eq!(super::switches(given.into_iter()), left);
     }
 }

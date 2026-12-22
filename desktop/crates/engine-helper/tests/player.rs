@@ -1,7 +1,6 @@
 //! A video provider's player in the real engine: what the provider learns,
 //! what the player can reach, and what comes of a press in it. The provider
 //! is a server of the test's own. Needs the engine pack.
-#![cfg(any(target_os = "linux", windows))]
 
 mod support;
 

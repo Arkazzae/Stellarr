@@ -13,9 +13,13 @@ use std::ffi::{c_int, c_void};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{LazyLock, Mutex};
-use stellarr_engine::wire::{self, FromHelper, KeyKind, Pointer, Rect, ToHelper};
+#[cfg(not(target_os = "macos"))]
+use stellarr_engine::wire::KeyKind;
+use stellarr_engine::wire::{self, FromHelper, Pointer, Rect, ToHelper};
 
 mod inject;
+#[cfg(target_os = "macos")]
+mod macos;
 mod popup;
 
 type Job = Box<dyn FnOnce() + Send>;
@@ -61,7 +65,18 @@ unsafe extern "C" fn before_command_line(
         for switch in &state.switches {
             match switch.split_once('=') {
                 Some((name, value)) => {
-                    let (name, value) = (Text::new(name), Text::new(value));
+                    let list = matches!(name, "enable-features" | "disable-features");
+                    let name = Text::new(name);
+                    let mut value = value.to_owned();
+                    // One list each, which the last would replace; CEF has put
+                    // features of its own on them.
+                    if list {
+                        let has = cef::take(call!(line.get_switch_value(&name.cef())));
+                        if !has.is_empty() {
+                            value = format!("{has},{value}");
+                        }
+                    }
+                    let value = Text::new(&value);
                     call!(line.append_switch_with_value(&name.cef(), &value.cef()));
                 }
                 None => {
@@ -79,7 +94,9 @@ unsafe extern "C" fn context_initialized(_this: *mut cef::cef_browser_process_ha
 
 /// Tells every child process where the engine is: a sandboxed renderer on
 /// Windows starts with only a few of this process's environment variables,
-/// so `STELLARR_ENGINE_DIR` does not reach it.
+/// so `STELLARR_ENGINE_DIR` does not reach it. On macOS also that it needs no
+/// sandbox, when the app wants none; without that word a process that has none
+/// ends.
 unsafe extern "C" fn before_child_launch(
     _this: *mut cef::cef_browser_process_handler_t,
     command_line: *mut cef::cef_command_line_t,
@@ -96,6 +113,10 @@ unsafe extern "C" fn before_child_launch(
         let value = Text::new(&state.engine.display().to_string());
         let line = line.ptr();
         call!(line.append_switch_with_value(&name.cef(), &value.cef()));
+        if cfg!(target_os = "macos") && !state.sandbox {
+            let name = Text::new(crate::WITHOUT_SANDBOX.trim_start_matches('-'));
+            call!(line.append_switch(&name.cef()));
+        }
     }
 }
 
@@ -1226,6 +1247,9 @@ pub(crate) fn handle(message: ToHelper) {
                 let at = mouse(x, y, modifiers);
                 call!(host.send_mouse_wheel_event(&at, dx, dy));
             }
+            #[cfg(target_os = "macos")]
+            ToHelper::Key(key) => macos::press(host, &key),
+            #[cfg(not(target_os = "macos"))]
             ToHelper::Key(key) => {
                 let mut event: cef::cef_key_event_t = zeroed();
                 event.size = std::mem::size_of::<cef::cef_key_event_t>();

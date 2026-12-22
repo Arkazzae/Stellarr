@@ -304,27 +304,30 @@ fn a_cameras_place_follows_the_box_the_page_fills() {
 #[test]
 fn the_engine_is_found_beside_the_app_with_its_pack() {
     let dir = folder("find");
-    let exe = dir.join("app");
-    std::fs::create_dir_all(exe.join("engine")).unwrap();
+    let exe = dir.join("app").join("MacOS");
+    let (helper, pack, library) = if cfg!(windows) {
+        let helper = exe.join("stellarr-engine-helper.exe");
+        (helper, exe.join("engine"), "libcef.dll")
+    } else if cfg!(target_os = "macos") {
+        let engine = dir.join("app/Frameworks/Stellarr Engine.app/Contents");
+        let library = "Chromium Embedded Framework";
+        let pack = engine.join(format!("Frameworks/{library}.framework"));
+        (engine.join("MacOS/stellarr-engine-helper"), pack, library)
+    } else {
+        let helper = exe.join("stellarr-engine-helper");
+        (helper, exe.join("engine"), "libcef.so")
+    };
+    std::fs::create_dir_all(helper.parent().unwrap()).unwrap();
+    std::fs::create_dir_all(&pack).unwrap();
     let lookup = || setup::Lookup {
         exe: Some(exe.clone()),
         downloads: Some(dir.join("home").join("Downloads")),
         ..Default::default()
     };
     assert!(Setup::at(lookup()).is_none());
-    let helper = if cfg!(windows) {
-        "stellarr-engine-helper.exe"
-    } else {
-        "stellarr-engine-helper"
-    };
-    std::fs::write(exe.join(helper), b"").unwrap();
+    std::fs::write(helper, b"").unwrap();
     assert!(Setup::at(lookup()).is_none(), "a pack without its library");
-    let library = if cfg!(windows) {
-        "libcef.dll"
-    } else {
-        "libcef.so"
-    };
-    std::fs::write(exe.join("engine").join(library), b"").unwrap();
+    std::fs::write(pack.join(library), b"").unwrap();
     let found = Setup::at(lookup()).unwrap();
     // Finding it made nothing; the downloads folder comes with its first use.
     let downloads = dir.join("home").join("Downloads");
@@ -338,23 +341,30 @@ fn the_engine_is_found_beside_the_app_with_its_pack() {
     };
     assert!(Setup::at(named).is_none());
     // An installed package takes only its own helper and pack, and its word
-    // on the sandbox; without one the sandbox stays off, except on Windows,
-    // where it is always on.
+    // on the sandbox; without one the sandbox stays off. On Windows and macOS
+    // it is on whatever the package says.
     let packaged = setup::Lookup {
-        helper: Some(dir.join("other").join(helper)),
+        helper: Some(dir.join("other").join("stellarr-engine-helper")),
         engine: Some(dir.join("other")),
         packaged: Some(setup::Packaged::read("format=deb\nsandbox=required\n")),
         ..lookup()
     };
     let found = Setup::at(packaged).unwrap();
     assert_eq!(found.sandboxed(), Sandbox::On);
-    assert_eq!(found.engine(), exe.join("engine"));
-    let unpackaged = if cfg!(windows) {
-        Sandbox::On
-    } else {
-        Sandbox::Off
-    };
-    assert_eq!(Setup::at(lookup()).unwrap().sandboxed(), unpackaged);
+    assert_eq!(found.engine(), pack);
+    let always = cfg!(any(windows, target_os = "macos"));
+    for (word, elsewhere) in [
+        (None, Sandbox::Off),
+        (Some(""), Sandbox::Off),
+        (Some("sandbox=try"), Sandbox::Try),
+    ] {
+        let found = Setup::at(setup::Lookup {
+            packaged: word.map(setup::Packaged::read),
+            ..lookup()
+        });
+        let expected = if always { Sandbox::On } else { elsewhere };
+        assert_eq!(found.unwrap().sandboxed(), expected, "{word:?}");
+    }
     // The AppImage tries it, and runs without it where the system refuses.
     assert_eq!(
         setup::Packaged::read("format=appimage\nsandbox=try\n").sandbox,

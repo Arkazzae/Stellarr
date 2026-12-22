@@ -14,6 +14,18 @@
     clippy::pedantic
 )]
 mod sys;
+#[cfg(target_os = "macos")]
+#[path = "macos.rs"]
+#[allow(
+    non_camel_case_types,
+    non_snake_case,
+    non_upper_case_globals,
+    dead_code,
+    unsafe_op_in_unsafe_fn,
+    clippy::all,
+    clippy::pedantic
+)]
+mod sys;
 #[cfg(windows)]
 #[path = "windows.rs"]
 #[allow(
@@ -36,6 +48,8 @@ pub use sys::*;
 
 #[cfg(target_os = "linux")]
 const LIBRARY: &str = "libcef.so";
+#[cfg(target_os = "macos")]
+const LIBRARY: &str = "Chromium Embedded Framework";
 #[cfg(windows)]
 const LIBRARY: &str = "libcef.dll";
 

@@ -4,7 +4,6 @@
 //! keyboard, and `<select>` lists drawn into the picture. The `input`
 //! package (`tests/input`) logs each finding to the console as
 //! `input <what> <json>`. Needs the engine pack and `STELLARR_API_BIN`.
-#![cfg(any(target_os = "linux", windows))]
 
 mod support;
 

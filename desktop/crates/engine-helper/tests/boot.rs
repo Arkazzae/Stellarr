@@ -1,5 +1,4 @@
 //! The real engine: start, first picture, sandbox. Needs the engine pack.
-#![cfg(any(target_os = "linux", windows))]
 
 mod support;
 
@@ -11,7 +10,7 @@ use support::{APP_SANDBOX, CLOSE, Run, open, shots};
 #[ignore = "needs the engine pack in STELLARR_ENGINE_DIR"]
 fn the_engine_starts_and_paints_the_host_page() {
     let started = Instant::now();
-    // As the app starts it: in the engine's sandbox on Windows.
+    // As the app starts it: in the engine's sandbox on Windows and macOS.
     let mut run = Run::start(
         "boot",
         APP_SANDBOX,
@@ -82,7 +81,8 @@ fn the_engine_starts_and_paints_the_host_page() {
 /// machine gives: the CI runner allows the namespaces, Ubuntu 24.04 refuses
 /// them to a program without an AppArmor profile. `required` asks for the
 /// sandbox as the deb and rpm do, for the installed helper under its
-/// profile. Windows has its own test of the sandbox, in `sandbox.rs`.
+/// profile. Windows and macOS have their own tests of the sandbox, in
+/// `sandbox.rs` and `macos.rs`.
 #[cfg(target_os = "linux")]
 #[test]
 #[ignore = "needs the engine pack in STELLARR_ENGINE_DIR"]

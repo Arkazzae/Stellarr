@@ -212,7 +212,8 @@ impl Engine {
 /// the process), so every helper is started by one thread of this crate that
 /// lives as long as the app, whichever thread calls `Engine::spawn`. On
 /// Windows the helper joins the app's job, which ends it and every process of
-/// the engine when the app ends, also when it crashes or is killed.
+/// the engine when the app ends, also when it crashes or is killed. On macOS
+/// the helper itself watches for the app's end.
 fn launch(command: Command) -> io::Result<Child> {
     #[cfg(target_os = "linux")]
     {
