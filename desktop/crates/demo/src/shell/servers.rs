@@ -54,7 +54,7 @@ impl ChatScene {
     pub(crate) fn launcher_open(&self) -> bool {
         self.live.is_some()
             && !self.shell.launcher.shut
-            && (launcher_control(self.focus.hovered) || launcher_control(self.focus.focused))
+            && (launcher_control(self.shell_hover()) || launcher_control(self.shell_focus()))
     }
     /// Unread private messages summed across conversations, the web's badge.
     pub(crate) fn direct_unread(&self) -> u64 {
@@ -68,11 +68,7 @@ impl ChatScene {
     /// Launcher items stack upwards from the tile, eight pixels apart. Each
     /// hit area also covers the gap below it so the card stays open while
     /// the pointer crosses from the tile.
-    pub(in crate::shell) fn launcher_controls(
-        &self,
-        tile: Rect,
-        mut visit: impl FnMut(Control, Rect),
-    ) {
+    pub(crate) fn launcher_controls(&self, tile: Rect, mut visit: impl FnMut(Control, Rect)) {
         if !self.launcher_open() {
             return;
         }
@@ -111,30 +107,42 @@ impl ChatScene {
         self.shell.launcher.shut = true;
         self.shell.launcher.pinned = false;
         self.shell.drawer = false;
-        self.focus.focused = Some(Directory);
+        self.focus_launcher();
         match k {
             0 => self.open_server_create(),
             1 => self.open_server_discovery(),
-            _ => self.open_personal_activities(),
+            _ => {
+                self.dm_drawer(false);
+                self.open_personal_activities()
+            }
+        }
+    }
+    /// The keyboard back on the launcher's tile. The messages side shows the
+    /// focus it keeps, so there only the keyboard's own moves.
+    fn focus_launcher(&mut self) {
+        if !self.social.open {
+            self.focus.focused = Some(Directory);
+        } else if launcher_control(self.shell_focus()) {
+            self.dm_footer_focus(Some(Directory));
         }
     }
     /// Escape closes an open launcher and returns focus to its tile.
-    pub(in crate::shell) fn launcher_event(&mut self, e: &Event) -> bool {
+    pub(crate) fn launcher_event(&mut self, e: &Event) -> bool {
         if !matches!(e, Event::Key(Key::Escape)) || !self.launcher_open() {
             return false;
         }
         self.shell.launcher.shut = true;
         self.shell.launcher.pinned = false;
-        if launcher_control(self.focus.focused) {
-            self.focus.focused = Some(Directory);
+        if launcher_control(self.shell_focus()) {
+            self.focus_launcher();
         }
         true
     }
     /// Follows the pointer and focus in and out of the launcher; true while
     /// its tiles are still rising.
     pub(in crate::shell) fn launcher_tick(&mut self, now: u64) -> bool {
-        let hover = launcher_control(self.focus.hovered);
-        let focus = launcher_control(self.focus.focused);
+        let hover = launcher_control(self.shell_hover());
+        let focus = launcher_control(self.shell_focus());
         let l = &mut self.shell.launcher;
         if hover && !l.hover || focus && !l.focus {
             l.shut = false;
@@ -298,7 +306,7 @@ impl ChatScene {
                     19,
                     ink,
                 );
-                if self.focus.focused == Some(c) {
+                if self.shell_focus() == Some(c) {
                     self.rail_focus_ring(s, t, 14, 2, true);
                 }
             }
@@ -307,7 +315,8 @@ impl ChatScene {
     }
     /// The hovered column tile's name, to its right like the web's title.
     pub(crate) fn paint_column_tip(&self, s: &mut Surface, list: &[(Control, Rect)]) {
-        let Some(c) = self.focus.hovered else { return };
+        let (hovered, held) = self.column_hot();
+        let Some(c) = hovered else { return };
         let Some(&(_, r)) = list.iter().find(|(row, _)| *row == c) else {
             return;
         };
@@ -322,7 +331,7 @@ impl ChatScene {
             }
             _ => return,
         };
-        if self.focus.pressed.is_some() || s.play("column.tip", id, &NAMED) < 1. {
+        if held || s.play("column.tip", id, &NAMED) < 1. {
             return;
         }
         let w = width(name, 13).max(hint.map_or(0, |h| width(h, 12))) + 20;

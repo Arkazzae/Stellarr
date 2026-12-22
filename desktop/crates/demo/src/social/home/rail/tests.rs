@@ -901,3 +901,57 @@ fn the_drawer_slides_both_ways_and_then_rests() {
     assert_eq!(frame(&s, 2070), (2, true));
     assert_eq!(frame(&s, 2140), (0, false));
 }
+
+#[test]
+fn the_launcher_opens_its_dialogs_over_this_side() {
+    use crate::chat_ops::sheet::Scope;
+    let mut s = scene(1280, 800);
+    s.servers((0..14).map(|i| format!("S{i}")).collect(), 0);
+    let tile = footer(&s, Control::Directory).unwrap();
+    assert_eq!(tile, Rect::new(11, 738, 46, 46), "the server side's place");
+    for (k, scope) in [
+        (0, Some(Scope::NewServer)),
+        (1, Some(Scope::Discover)),
+        (2, None),
+    ] {
+        s.event(Event::Move(tile.x + 20, tile.y + 20), 0);
+        s.tick(0);
+        // The open items lie over the servers' tiles.
+        let item = footer(&s, Control::Launch(k)).unwrap();
+        let (x, y) = (item.x + 20, item.y + 20);
+        assert_eq!(item.y, 738 - 52 * (i32::from(k) + 1));
+        s.event(Event::Move(x, y), 0);
+        shot(&s, &format!("dm-launcher-{k}"));
+        s.event(Event::Down, 0);
+        s.event(Event::Up, 0);
+        assert!(s.social.open && !s.launcher_open());
+        assert_eq!(s.sheet_target().map(|t| t.0), scope);
+        // Each is all there is until Escape puts it away.
+        shot(&s, &format!("dm-launcher-{k}-open"));
+        let alone = matches!(s.activity_layer(), ActivityLayer::Alone);
+        assert!(s.server_sheet_in_front() || alone);
+        s.take_action();
+        s.event(Event::Key(Key::Escape), 0);
+        assert!(!s.server_sheet_in_front() && s.social.open);
+        assert!(!matches!(s.activity_layer(), ActivityLayer::Alone));
+        s.event(Event::Move(700, 400), 0);
+        s.tick(0);
+    }
+}
+
+#[test]
+fn the_keyboard_opens_the_launcher_and_escape_returns_to_its_tile() {
+    let mut s = scene(1280, 800);
+    s.focus_on(Button::Footer(Control::Directory));
+    s.tick(0);
+    assert!(s.launcher_open());
+    // Its items come before it, as on the web.
+    s.event(Event::Tab { reverse: true }, 0);
+    s.tick(0);
+    let last = Some(Button::Footer(Control::Launch(2)));
+    assert!(s.social.home.focus == last);
+    s.event(Event::Key(Key::Escape), 0);
+    s.tick(0);
+    assert!(!s.launcher_open() && s.social.open);
+    assert!(s.social.home.focus == Some(Button::Footer(Control::Directory)));
+}

@@ -318,6 +318,11 @@ impl ChatScene {
             }
             Control::Admin => Some((web!("common.openSettings").to_owned(), None)),
             Control::Notifications => Some((self.bell_words(), None)),
+            Control::Directory => Some((web!("shell.addServerMore").to_owned(), None)),
+            Control::Launch(k) => {
+                let (_, name, hint) = Self::launch_item(k);
+                Some((name.to_owned(), hint.map(str::to_owned)))
+            }
             Control::AccountMenu => {
                 let (name, state) = self.account_words();
                 let state = (!state.is_empty()).then(|| state.to_owned());

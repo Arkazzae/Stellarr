@@ -178,7 +178,9 @@ impl ChatScene {
             (Wait::Join, Ok(Directory::Joined(_))) => {
                 let at = self.sheet.joined_at.take();
                 self.close_server_settings();
-                if let Some(i) = at {
+                if let Some(i) = at
+                    && self.show_server_side()
+                {
                     self.action = Some(Action::Server(i));
                 }
             }

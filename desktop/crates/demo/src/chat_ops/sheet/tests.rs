@@ -2127,6 +2127,8 @@ fn joining_from_the_directory_switches_to_the_server() {
     assert_eq!(s.sheet.error, web!("shell.serverJoinFailed"));
     click(&mut s, Hit::Act(Act::JoinServer("p2".into())));
     assert!(next(&mut s).is_some());
+    // Asked from the messages side, which gives way to the server.
+    s.social.open = true;
     s.import_destination(Some(1));
     s.chat_result(
         0,
@@ -2135,7 +2137,7 @@ fn joining_from_the_directory_switches_to_the_server() {
             name: "Kino Nocne".into(),
         })),
     );
-    assert!(!s.sheet.open);
+    assert!(!s.sheet.open && !s.social.open);
     assert_eq!(s.take_action(), Some(Action::Server(1)));
 }
 

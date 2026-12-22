@@ -437,7 +437,7 @@ impl ChatScene {
     /// Open the picker for a place, [PERSONAL] or a voice channel's ID with
     /// the channel's name, and ask for its list.
     pub(crate) fn open_activities(&mut self, place: String, channel: String) {
-        if self.live.is_none() || self.social.open || self.appearance.open {
+        if self.live.is_none() || self.appearance.open {
             return;
         }
         self.focus.focused = None;
@@ -815,9 +815,9 @@ impl ChatScene {
     fn under_banner(&self, at: Option<(i32, i32)>) -> bool {
         at.is_some_and(|(x, y)| self.banner().is_some_and(|(r, ..)| r.contains(x, y)))
     }
-    /// The gallery and the social screen replace the scene the picker sits on.
+    /// The gallery replaces the scene the picker sits on.
     fn picker_shown(&self) -> bool {
-        self.activity.picker.is_some() && !self.social.open && !self.gallery_open()
+        self.activity.picker.is_some() && !self.gallery_open()
     }
     /// A surface the app draws over the activity takes the input first.
     /// The call's stage keeps its own account of that.

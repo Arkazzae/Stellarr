@@ -516,6 +516,7 @@ impl ChatScene {
             Open => {
                 let i = w.destination?;
                 *t = Tools::default();
+                self.show_server_side();
                 self.action = Some(Action::Server(i));
                 return None;
             }

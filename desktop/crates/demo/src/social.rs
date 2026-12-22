@@ -220,7 +220,7 @@ enum Button {
     Saved,
     /// A control of the server side's that stands here too: the rail's
     /// footer, with your own activity's row, the call's dock and the panel
-    /// it opens, and the header's bell.
+    /// it opens, the launcher under the servers, and the header's bell.
     Footer(Control),
     /// The way back to the newest message (`.tr-jump`).
     Latest,

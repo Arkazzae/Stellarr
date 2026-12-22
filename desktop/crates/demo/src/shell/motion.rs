@@ -84,7 +84,11 @@ impl ChatScene {
     /// moving.
     pub(in crate::shell) fn rail_motion_tick(&mut self, now: u64) -> bool {
         let hovered = self.shell_hover();
-        let held = self.focus.pressed.filter(|&c| hovered == Some(c));
+        let held = match self.social.open {
+            true => self.dm_footer_held(),
+            false => self.focus.pressed,
+        };
+        let held = held.filter(|&c| hovered == Some(c));
         let (side, side_held) = self.dm_rail_hot();
         let reduce = self.images.reduce;
         let m = &mut self.shell.motion;
@@ -128,6 +132,15 @@ impl ChatScene {
             self.dm_footer_hot().0
         } else {
             self.focus.hovered
+        }
+    }
+    /// The server column's tile under the pointer, on either side, and
+    /// whether anything is held down.
+    pub(in crate::shell) fn column_hot(&self) -> (Option<Control>, bool) {
+        if self.social.open {
+            self.dm_column_hot()
+        } else {
+            (self.focus.hovered, self.focus.pressed.is_some())
         }
     }
     /// The shell control the keyboard is on, the same way.

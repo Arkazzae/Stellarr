@@ -194,6 +194,8 @@ impl ChatScene {
                     if let Some(open) = opens {
                         node.set_has_popup(HasPopup::Dialog);
                         node.set_expanded(open);
+                    } else if *c == Control::Directory {
+                        node.set_expanded(self.launcher_open());
                     }
                 }
                 _ => {}

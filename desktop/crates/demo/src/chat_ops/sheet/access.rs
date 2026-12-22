@@ -14,7 +14,6 @@ impl ChatScene {
     pub(crate) fn server_sheet_in_front(&self) -> bool {
         self.sheet.open
             && !self.tools.is_open()
-            && !self.social.open
             && !self.appearance.open
             && !self.shell.share_warning
             && !self.menu_here()

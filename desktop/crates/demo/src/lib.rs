@@ -524,14 +524,14 @@ impl ChatScene {
         if self.appearance.open && !self.tools.is_open() {
             return self.security_cursor().unwrap_or(self.appearance.cursor());
         }
+        if self.sheet.open && !self.tools.is_open() {
+            return self.server_sheet_cursor();
+        }
         if self.direct_in_front() {
             if self.shell.card.is_some() {
                 return Cursor::Default;
             }
             return self.social.cursor();
-        }
-        if self.sheet.open && !self.tools.is_open() {
-            return self.server_sheet_cursor();
         }
         if let Some(cursor) = self.command_cursor() {
             return cursor;
@@ -627,6 +627,10 @@ impl ChatScene {
             self.settings_event(event, now_ms);
             return true;
         }
+        if !self.tools.is_open() && !self.appearance.open && self.server_sheet_event(&event, now_ms)
+        {
+            return true;
+        }
         if self.direct_in_front() {
             // A dialog this side opened lies over it and takes its input:
             // the scheduled list, the inbox, the soundboard of the dock.
@@ -638,14 +642,14 @@ impl ChatScene {
                     return true;
                 }
             }
+            if self.launcher_event(&event) {
+                return true;
+            }
             // A profile card opened from the friends lists takes the input
             // until it closes.
             if !self.card_event(&event) && !self.call_view_event(&event, now_ms) {
                 self.social_event(event);
             }
-            return true;
-        }
-        if !self.tools.is_open() && self.server_sheet_event(&event, now_ms) {
             return true;
         }
         if self.card_event(&event) {

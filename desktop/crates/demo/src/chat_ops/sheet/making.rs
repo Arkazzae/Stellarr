@@ -478,7 +478,9 @@ impl ChatScene {
                 let at = self.sheet.joined_at.take();
                 let about = self.field_text(ABOUT).trim().to_owned();
                 self.close_server_settings();
-                if let Some(i) = at {
+                if let Some(i) = at
+                    && self.show_server_side()
+                {
                     self.sheet.created = Some((i, server.name, about));
                     self.action = Some(Action::Server(i));
                 }

@@ -17,6 +17,16 @@ const ROW_STEP: i32 = ROW + 2;
 /// The room under the last row.
 const FOOT: i32 = 12;
 
+/// A button of the server column as the server side has it.
+fn column_tile(b: &Button) -> Option<Control> {
+    match b {
+        Button::Exit => Some(Control::Social),
+        Button::Server(i) => Some(Control::Server(*i)),
+        Button::Footer(c @ (Control::Directory | Control::Launch(_))) => Some(*c),
+        _ => None,
+    }
+}
+
 impl ChatScene {
     /// The width inside its edge line, which it has beside the room only.
     fn rail_inside(&self) -> i32 {
@@ -43,6 +53,7 @@ impl ChatScene {
         let p = &self.social;
         (p.security.is_some() || p.extra.open()) && !self.call_has_room()
             || self.tools.is_open() && !self.inbox_open() && !self.dock_board_open()
+            || self.sheet.open
             || self.gallery_open()
             || self.appearance.open
     }
@@ -55,6 +66,34 @@ impl ChatScene {
             _ => None,
         };
         (footer(p.hover.as_ref()), footer(p.home.focus.as_ref()))
+    }
+    /// The footer's control held down.
+    pub(crate) fn dm_footer_held(&self) -> Option<Control> {
+        match self.social.pressed {
+            Some(Button::Footer(c)) => Some(c),
+            _ => None,
+        }
+    }
+    /// The server column's tile under the pointer, as the server side names
+    /// it, and whether anything is held down.
+    pub(crate) fn dm_column_hot(&self) -> (Option<Control>, bool) {
+        let p = &self.social;
+        (p.hover.as_ref().and_then(column_tile), p.pressed.is_some())
+    }
+    /// The name of the column's tile under the pointer, over all of this
+    /// side.
+    pub(crate) fn paint_dm_tip(&self, s: &mut Surface) {
+        if self.dm_column_hot().0.is_none() || !self.dm_rail_shown() {
+            return;
+        }
+        let mut rail = Controls::new();
+        self.rail_controls(&mut rail);
+        let tiles = rail.iter().filter_map(|(b, r, _)| match b {
+            Button::Server(i) => Some((Control::Server(*i), self.server_place(*i))),
+            _ => Some((column_tile(b)?, *r)),
+        });
+        let tiles: Vec<_> = tiles.collect();
+        self.paint_column_tip(s, &tiles);
     }
     /// The keyboard on one of the footer's controls, or on nothing.
     pub(crate) fn dm_footer_focus(&mut self, c: Option<Control>) {
@@ -165,6 +204,13 @@ impl ChatScene {
         let x = (self.dm_rail_span().0 - 46) / 2 - self.servers_shift();
         Rect::new(x, 79 + 56 * i as i32 - self.shell.server_y, 46, 46)
     }
+    /// The launcher's tile where the server side has it, in the band the
+    /// servers leave free at the foot of their column.
+    fn launcher_place(&self) -> Option<Rect> {
+        self.live.as_ref()?;
+        let x = (self.dm_rail_span().0 - 46) / 2;
+        Some(Rect::new(x, bottom(self.server_clip()) + 10, 46, 46))
+    }
     fn side_key(&self, b: &Button) -> Option<SideKey> {
         Some(match b {
             Button::Exit => SideKey::Exit,
@@ -204,12 +250,23 @@ impl ChatScene {
         // leaves every tile where it was.
         let tile = (x - 46) / 2;
         out.push((Button::Exit, Rect::new(tile, 12, 46, 46), "home"));
+        // The open launcher's items stand over the servers' tiles.
+        let mut launcher = Controls::new();
+        let mut free = self.server_clip();
+        if let Some(tile) = self.launcher_place() {
+            self.launcher_controls(tile, |c, r| {
+                free.height = free.height.min((r.y - free.y).max(0) as u32);
+                launcher.push((Button::Footer(c), r, ""))
+            });
+            launcher.push((Button::Footer(Control::Directory), tile, ""));
+        }
         for i in 0..self.shell.servers.len() {
             let r = self.server_place(i);
-            if let Some(r) = r.intersection(self.server_clip()).or(whole.then_some(r)) {
+            if let Some(r) = r.intersection(free).or(whole.then_some(r)) {
                 out.push((Button::Server(i), r, ""))
             }
         }
+        out.extend(launcher);
         out.push((
             Button::NewChat,
             Rect::new(x + self.rail_inside() - 44, 10, 32, 32),
@@ -272,16 +329,42 @@ impl ChatScene {
             }
         });
         self.paint_side_bar(s, List::Rail);
+        self.paint_servers_here(s);
         self.paint_side_bar(s, List::Servers);
         self.paint_rail_activity(s);
         self.paint_dock(s);
         self.paint_account(s);
     }
+    /// The servers' tiles, those under the open launcher's items too.
+    fn paint_servers_here(&self, s: &mut Surface) {
+        s.with_clip(self.server_clip(), |s| {
+            for i in 0..self.shell.servers.len() {
+                let r = self.server_place(i);
+                if r.intersection(self.server_clip()).is_none() {
+                    continue;
+                }
+                let key = SideKey::Server(i);
+                let (hot, pressed) = (self.side_hover(key), self.side_press(key));
+                self.column_tile(s, r, false, hot, pressed);
+                self.server_face(s, r, i, hot, pressed);
+                if self.social.home.focus == Some(Button::Server(i)) {
+                    self.tile_ring(s, r, pressed)
+                }
+            }
+        });
+    }
     /// Paints a button of the two columns, and says whether it is theirs.
     pub(super) fn rail_button(&self, s: &mut Surface, b: &Button, r: Rect) -> bool {
-        // The footer paints with the rail (`paint_dm_rail`), the dock's
-        // panel over everything.
-        if let Button::Footer(_) = b {
+        // The servers and the footer paint with the rail (`paint_dm_rail`),
+        // the dock's panel over everything.
+        if let Button::Footer(c) = b {
+            if matches!(c, Control::Directory | Control::Launch(_)) {
+                self.paint_column_tile(s, *c, r);
+                self.rail_focus(s, *c, r);
+            }
+            return true;
+        }
+        if let Button::Server(_) = b {
             return true;
         }
         let p = &self.social;
@@ -311,17 +394,6 @@ impl ChatScene {
                 if count > 0 {
                     Self::column_badge(s, r, &count.to_string());
                 }
-            }
-            Button::Server(i) => {
-                let r = self.server_place(*i);
-                s.with_clip(self.server_clip(), |s| {
-                    self.column_tile(s, r, false, hot, pressed);
-                    self.server_face(s, r, *i, hot, pressed);
-                    if focused {
-                        self.tile_ring(s, r, pressed)
-                    }
-                });
-                return true;
             }
             Button::NewChat => {
                 self.rail_wash(s, r, 16, OVER, hot);
