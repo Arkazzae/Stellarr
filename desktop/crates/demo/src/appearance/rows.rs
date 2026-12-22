@@ -4,7 +4,7 @@
 //! would drift a pixel further from the web with every few rows.
 use super::pane::{Decor, Pane, Target};
 use super::*;
-use stellarr_ui::text::{Face, centred_in};
+use stellarr_ui::text::{Face, breaks, centred_in};
 
 /// Whole pixels in the 64ths the browser lays out in.
 pub(crate) const fn px(n: i32) -> i32 {
@@ -46,6 +46,7 @@ pub(crate) struct Words {
     color: Color,
     ch: u32,
     indent: u32,
+    whole: bool,
 }
 /// `b` of `.sec-copy`, and the 12 px sentence under it.
 pub(crate) const TITLE: Words = Words::new(14, 550, 160, INK);
@@ -69,6 +70,7 @@ impl Words {
             color,
             ch: 0,
             indent: 0,
+            whole: false,
         }
     }
     pub const fn tint(self, color: Color) -> Self {
@@ -87,6 +89,14 @@ impl Words {
     /// Leaves room for a mark that stands before the words.
     pub const fn after(self, indent: u32) -> Self {
         Self { indent, ..self }
+    }
+    /// Leaves whole a word wider than the room, which then runs over it: on
+    /// the web only text with an `overflow-wrap` is cut inside one.
+    pub const fn whole(self) -> Self {
+        Self {
+            whole: true,
+            ..self
+        }
     }
     pub fn face(self) -> Face {
         self.face
@@ -123,15 +133,33 @@ impl Words {
         snap((px(room as i32) - self.face.run_advance(text) as i32).max(0) / 2)
     }
     pub fn tall(self, text: &str, room: u32) -> i32 {
-        self.line() * self.face.strict_count(text, self.width(room)).max(1) as i32
+        self.line() * self.broken(text, room).count().max(1) as i32
     }
     /// The words line by line from `y`, a place in 64ths, down.
     pub fn lines(self, text: &str, y: i32, room: u32) -> impl Iterator<Item = (i32, &str)> {
         let line = self.line();
-        self.face
-            .wrap_strictly(text, self.width(room))
+        self.broken(text, room)
             .enumerate()
             .map(move |(i, words)| (self.at(y + line * i as i32), words))
+    }
+    fn broken(self, text: &str, room: u32) -> impl Iterator<Item = &str> {
+        let room = self.width(room);
+        let whole = self.whole.then(|| self.words(text, room));
+        let cut = (!self.whole).then(|| self.face.wrap_strictly(text, room));
+        whole.into_iter().flatten().chain(cut.into_iter().flatten())
+    }
+    /// The lines of [`Words::whole`].
+    fn words(self, text: &str, room: u32) -> Vec<&str> {
+        let (mut lines, mut from, mut to) = (vec![], 0, 0);
+        for end in breaks(text).chain([text.len()]) {
+            if to > from && self.fit(text[from..end].trim_end()) > room {
+                lines.push(text[from..to].trim_end());
+                from = to;
+            }
+            to = end;
+        }
+        lines.push(text[from..].trim_end());
+        lines
     }
 }
 
@@ -266,10 +294,11 @@ impl<'a> Rows<'a> {
         let end = x + room as i32 + 1;
         let x = x + how.indent as i32;
         for (at, line) in how.lines(text, y, room) {
+            let over = if how.whole { how.fit(line) as i32 } else { 0 };
             self.p.decor.push(Decor::Text(
                 x,
                 at,
-                end,
+                end.max(x + over),
                 line.to_owned().into(),
                 how.face,
                 how.color,

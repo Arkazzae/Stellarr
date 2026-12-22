@@ -245,7 +245,7 @@ impl ChatScene {
         rows.line_across();
 
         let who = Words::new(14, 550, 160, INK);
-        let whence = Words::new(12, 400, 160, DIM);
+        let whence = Words::new(12, 400, 160, DIM).whole();
         // The faces are decoration; a phone's names need their room.
         let face = if phone { 0 } else { 32 };
         let aside = if phone { 0 } else { face + 12 };
@@ -833,6 +833,29 @@ mod tests {
             });
             assert_eq!(boxes.collect::<Vec<_>>()[1], next, "{size:?}");
         }
+    }
+
+    /// Chrome cuts the names inside a word but not what stands under them,
+    /// which runs over its narrow column. The marks are where it has them,
+    /// 22.39 px lower: there the table's own name runs into the next column.
+    #[test]
+    fn a_long_word_under_a_name_is_left_whole() {
+        language::sign_in(language::Locale::Pl);
+        let mut c = pane(&["callRingtone", "messageSound"]);
+        c.resize(768, 1024);
+        let l = c.settings_layout();
+        let marks = l.decor.iter().filter_map(|d| match d {
+            Decor::Glyph(r, _) | Decor::Face(r, _) => Some(r.y),
+            _ => None,
+        });
+        assert_eq!(marks.collect::<Vec<_>>(), [239, 360, 522, 705]);
+        let word = l.decor.iter().find_map(|d| match d {
+            Decor::Text(x, _, end, text, face, _) if text == "bezpośrednie" => {
+                Some(end - x - face.width(text) as i32)
+            }
+            _ => None,
+        });
+        assert!(word.is_some_and(|left| left >= 0), "it is cut: {word:?}");
     }
 
     #[test]
