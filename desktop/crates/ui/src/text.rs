@@ -268,9 +268,16 @@ pub const fn centred_in(size: u32, line: u32, height: u32) -> i32 {
     let over = (line - 100 * (size as i32 + descent(size))).div_euclid(200);
     top + over - (4 - descent(size)).div_euclid(2)
 }
-/// [centred] in an input, which centres text by the height of its font
-/// whatever its line-height is.
+/// [centred] for the text typed into an input, which stands on the body's
+/// line as well: Chrome centres the line in the box even where a phone's
+/// 16 px make it taller than the field's padding leaves room for.
 pub const fn in_input(size: u32, height: u32) -> i32 {
+    centred(size, height)
+}
+/// [in_input] where a `min-height` makes the input taller than its `height`,
+/// as a phone does with the searches of friends and conversations: there
+/// Chrome centres text by the height of its font alone.
+pub const fn in_grown_input(size: u32, height: u32) -> i32 {
     centred_in(size, 100 * (size + descent(size) as u32), height)
 }
 
@@ -1573,6 +1580,10 @@ mod tests {
         }
         assert_eq!(centred(13, 32), 8);
         assert_eq!(centred(11, 18), 1);
+        // A phone's searches: of a server's members and of an invitation, and
+        // the friends', which a `min-height` makes taller.
+        assert_eq!((in_input(16, 50), in_input(16, 44)), (14, 11));
+        assert_eq!(in_grown_input(16, 44), 12);
     }
 
     /// The device rows Chrome puts the baseline on at 100, 125, 150, 175

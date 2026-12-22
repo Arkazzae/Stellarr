@@ -3,6 +3,7 @@
 use super::*;
 use crate::editor::Under;
 use std::borrow::Cow;
+use stellarr_ui::text::in_grown_input;
 
 /// How a field of one line shows its words, and where its caret stands.
 pub(in crate::social) struct SideLine<'a> {
@@ -51,13 +52,18 @@ impl<'a> SideLine<'a> {
             r.width.saturating_sub((left + right) as u32),
             r.height,
         );
+        // A phone's `min-height` makes these inputs taller, but not a code's.
+        let top = match shown {
+            Cow::Owned(_) => in_input(size, r.height),
+            Cow::Borrowed(_) => in_grown_input(size, r.height),
+        };
         let mut line = Self {
             draft,
             shown,
             face: Face::regular(size),
             clip,
             start: x,
-            y: r.y + in_input(size, r.height),
+            y: r.y + top,
             caret: Rect::default(),
         };
         let stop = |at| line.face.caret_x(&line.shown, at) as i32;
