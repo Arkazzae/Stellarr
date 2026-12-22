@@ -135,6 +135,23 @@ fn keyframes_run_once_loop_and_go_back() {
 }
 
 #[test]
+fn nothing_is_drawn_again_while_keyframes_hold_a_value() {
+    // The web's `jumpFlash`: held for most of its time, then gone.
+    const HELD: Keyframes<f32> =
+        Keyframes::new(1200, Curve::Linear, 0., &[(0., 1.), (0.75, 1.), (1., 0.)]);
+    let at = |frames: &Keyframes<f32>, ms| frames.at(ms, Reduce::Off);
+    assert_eq!(at(&HELD, 0), (1., Next::In(900)));
+    assert_eq!(at(&HELD, 500), (1., Next::In(400)));
+    assert_eq!(at(&HELD, 900), (1., Next::Frame));
+    assert_eq!(at(&HELD, 1050), (0.5, Next::Frame));
+    // The way back holds at its end.
+    let swing = HELD.forever().alternate();
+    assert_eq!(at(&swing, 1350), (0.5, Next::Frame));
+    assert_eq!(at(&swing, 1600), (1., Next::In(800)));
+    assert_eq!(at(&HELD.every(33), 890), (1., Next::In(33)));
+}
+
+#[test]
 fn a_loop_keeps_its_time_while_drawn() {
     const SPIN: Keyframes<f32> =
         Keyframes::new(1000, Curve::Linear, 0., &[(0., 0.), (1., 360.)]).forever();

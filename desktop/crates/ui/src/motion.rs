@@ -234,20 +234,36 @@ impl<T: Animate> Keyframes<T> {
             return (end, Next::Never);
         }
         let (turn, into) = (run / u64::from(ms), run % u64::from(ms));
-        let next = match self.every {
-            0 => Next::Frame,
-            every => Next::In(every.into()),
+        let (turn, x) = (turn as u32, into as f32 / ms as f32);
+        let every = u64::from(self.every);
+        let next = match self.still(turn, x) {
+            Some(rest) => Next::In(((rest * ms as f32).ceil() as u64).max(every).max(1)),
+            None if every == 0 => Next::Frame,
+            None => Next::In(every),
         };
-        (self.stop(turn as u32, into as f32 / ms as f32), next)
+        (self.stop(turn, x), next)
+    }
+
+    /// How much of a run passes, `x` through run number `turn`, before
+    /// anything moves; None where it does.
+    fn still(&self, turn: u32, x: f32) -> Option<f32> {
+        let (x, back) = self.along(turn, x);
+        let next = self.stops.partition_point(|(at, _)| *at <= x);
+        let (from_at, from) = self.stops.get(next.checked_sub(1)?)?;
+        let (to_at, to) = self.stops.get(next)?;
+        (from.raw() == to.raw()).then(|| if back { x - from_at } else { to_at - x })
+    }
+
+    /// Where in the stops `x` through run number `turn` is, and whether
+    /// that run goes back.
+    fn along(&self, turn: u32, x: f32) -> (f32, bool) {
+        let back = self.alternate && turn % 2 == 1;
+        (if back { 1. - x } else { x }, back)
     }
 
     /// The value at `x` through run number `turn`.
     fn stop(&self, turn: u32, x: f32) -> T {
-        let x = if self.alternate && turn % 2 == 1 {
-            1. - x
-        } else {
-            x
-        };
+        let (x, _) = self.along(turn, x);
         let next = self.stops.partition_point(|(at, _)| *at <= x);
         let Some(&(to_at, to)) = self.stops.get(next) else {
             return self.stops.last().map_or(self.base, |(_, v)| *v);
