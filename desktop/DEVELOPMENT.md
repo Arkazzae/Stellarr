@@ -8,7 +8,7 @@ rustup installs the Rust release that [`rust-toolchain.toml`](rust-toolchain.tom
 
 - **Linux:** a C/C++ toolchain, CMake, pkg-config and the ALSA and Opus development packages, `libasound2-dev` and `libopus-dev` on Ubuntu. `libpulse-dev` builds `stellarr-monitor`, the helper that records the system's sound.
 - **Windows:** the x64 MSVC toolchain, the Windows SDK and CMake.
-- **macOS:** the packages do not target it, but the app builds and runs for development. With Homebrew's Opus, set `OPUS_LIB_DIR` to its prefix, for example `OPUS_LIB_DIR=/opt/homebrew/opt/opus` on Apple silicon.
+- **macOS:** a Mac with Apple silicon, Xcode's command line tools (`xcode-select --install`) and CMake. Set `OPUS_NO_PKG=1`, as CI does, so that the bundled Opus is built in and not a copy from Homebrew.
 
 If CMake 4 rejects the policy version of the bundled Opus sources, set `CMAKE_POLICY_VERSION_MINIMUM=3.5`.
 
@@ -67,6 +67,8 @@ cargo test --locked -p stellarr-client --lib -- --ignored --test-threads=1 video
 [Activities](docs/activities.md), [threads](docs/threads.md), [profiles](docs/profiles.md), [passkeys](docs/passkeys.md), [encrypted messages](docs/direct-security.md#reproducing-the-checks) and [calls](docs/media.md) name the tests of their own areas.
 
 CI runs these checks when a change touches `desktop/` or the web and API files they depend on: the workspace checks and the video tests on Ubuntu and Windows, the API and encryption tests on Ubuntu. It also builds the [packages](packaging/README.md) and installs, starts and removes them on each system they are tested on.
+
+macOS goes through the same checks, but for the video tests, in a run of its own, [`desktop-macos.yml`](../.github/workflows/desktop-macos.yml). GitHub does not always have a Mac free and drops a job it found none for within a quarter of an hour. [`desktop-macos-again.yml`](../.github/workflows/desktop-macos-again.yml) then asks for it again, six times in all. If that one is red, there was no Mac and nothing was checked; if `desktop-macos.yml` is red and it is not, the checks failed. To ask by hand, run `gh run rerun RUN_ID --failed`.
 
 ## What to try on real hardware
 

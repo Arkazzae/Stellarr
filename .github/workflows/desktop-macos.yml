@@ -1,0 +1,40 @@
+name: Desktop on macOS
+
+# Checks the desktop client on macOS, on the same pushes ci.yml checks it on
+# Linux and Windows, and by hand. A run of its own, because GitHub does not
+# always have a Mac: it drops a job it found none for within a quarter of an
+# hour, and that must not turn ci.yml red. desktop-macos-again.yml asks for
+# such a job again.
+on:
+  push:
+    branches: [main, dev]
+    # What ci.yml calls a change of the desktop client.
+    paths:
+      - desktop/**
+      - media/**
+      - sdk/host/**
+      - sdk/media.js
+      - web/public/fonts/**
+      - web/public/mascot/**
+      - web/public/identity/**
+      - packages/stellarr-icons/**
+      - website/src/images/logo/**
+      - web/public/pwa/icon-512.png
+      - LICENSE
+      - .github/workflows/desktop-check.yml
+      - .github/workflows/desktop-macos*.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push takes the place of one still waiting for a Mac.
+concurrency:
+  group: desktop-macos-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    uses: ./.github/workflows/desktop-check.yml
+    with:
+      os: macos-26
