@@ -674,21 +674,34 @@ impl ChatScene {
     /// The call's stage: its tiles and controls.
     fn accessible_stage(&self, tree: &mut Snapshot) {
         let window = Rect::new(0, 0, self.geometry.w, self.geometry.h);
-        for item in self.stage_nodes() {
+        if let Some((r, words)) = self.stage_trouble() {
+            tree.plain(Target::Stage, r, words);
+        }
+        for mut item in self.stage_nodes() {
             if matches!(item.control, Some(Control::Call(c)) if c.in_panel()) {
                 continue;
             }
             let Some(r) = item.rect.intersection(window) else {
                 continue;
             };
+            let outer = tree.inside;
             let node = match item.control {
                 Some(c) => {
                     let focused = self.shell.media_focus == Some(c);
                     let role = if item.value.is_some() {
+                        // The web has a share's volume in a group of its name.
+                        let mut node = Node::new(Role::Group);
+                        node.set_label(item.label.as_str());
+                        tree.plain(Target::Stage, r, node);
+                        tree.enter();
                         Role::Slider
                     } else {
                         Role::Button
                     };
+                    if let Some((name, about)) = self.stage_words(c) {
+                        item.label = name.to_owned();
+                        item.description = about;
+                    }
                     let node = tree.control(Target::Shell(c), r, role, &item.label, focused);
                     if matches!(c, Control::TileMore(_)) {
                         node.set_has_popup(HasPopup::Menu);
@@ -713,6 +726,7 @@ impl ChatScene {
                 node.set_description(about.as_str());
             }
             tree.items.last_mut().unwrap().identity = item.identity;
+            tree.leave(outer);
         }
         self.accessible_pop(tree);
         self.accessible_board(tree);

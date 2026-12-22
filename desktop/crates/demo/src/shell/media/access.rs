@@ -268,9 +268,15 @@ impl ChatScene {
             .unwrap_or_else(|| tr!("Połączono", "Connected", "Verbunden"));
         Some(format!("{}, {state}", super::dock::call_name(v)))
     }
-    /// The dock's line while it is no button, before the one beside it that
-    /// hangs up: plain words, with how the link is.
+    /// The words before a control of the dock: the call's problem before the
+    /// first button of its card, and the line while it is no button before
+    /// the one beside it that hangs up, with how the link is.
     pub(crate) fn dock_words(&self, c: Control, r: Rect) -> Option<(Rect, Node)> {
+        if let Control::Call(Call::Fix(fix)) = c {
+            let card = self.dock_problem(self.dock_rect().y)?;
+            let first = card.buttons.first()?.0 == fix;
+            return first.then(|| self.trouble_on(card.card)).flatten();
+        }
         let hang = Call::Hang;
         if c != Control::Call(hang) || self.line_leads() {
             return None;
@@ -290,6 +296,18 @@ impl ChatScene {
         let p = self.voice.as_ref()?.problem.as_ref()?;
         let (title, words) = (super::problem::title(p.kind), super::problem::message(p));
         Some(format!("{title}. {words}"))
+    }
+
+    /// The same where the card is.
+    fn trouble_on(&self, card: Rect) -> Option<(Rect, Node)> {
+        let mut node = Node::new(Role::Label);
+        node.set_value(self.call_trouble()?);
+        Some((card, node))
+    }
+    /// The same over the call's stage, before all that is on it.
+    pub(crate) fn stage_trouble(&self) -> Option<(Rect, Node)> {
+        let card = self.room_problem(self.voice.as_ref()?)?;
+        self.trouble_on(card.card)
     }
 
     /// Whose picture or sound is missing and why, read as it changes: the
@@ -360,11 +378,11 @@ impl ChatScene {
             if self.takes_click(v, &layout, &tiles, i) {
                 continue;
             }
-            let name = self.tile_name(v, t).to_owned();
-            let label = if t.screen && &t.user != me {
-                tr_fmt!("{} (ekran)", "{} (screen)", "{} (Bildschirm)", name)
+            let name = self.tile_name(v, t);
+            let label = if t.screen {
+                language::filled(web_form!("share.screenLabel"), &[("name", name)])
             } else {
-                name
+                name.to_owned()
             };
             out.push(StageNode {
                 control: None,
@@ -657,7 +675,8 @@ mod tests {
         assert_eq!(scene.shell.media_focus, Some(Tile(screen)));
         scene.event(Event::Key(Key::Enter), 0);
         let all = labels(&scene);
-        assert!(all.iter().any(|l| l == "Osoba 1 (ekran)"), "{all:?}");
+        let shown = "Udostępniany ekran: Osoba 1";
+        assert!(all.iter().any(|l| l == shown), "{all:?}");
         assert!(all.iter().any(|l| l == web!("stage.grid")));
         assert!(!all.iter().any(|l| l.starts_with("Oglądaj:")));
         let tree = Snapshot::new(1., None, Some(&scene));
@@ -670,10 +689,7 @@ mod tests {
                 .find(|i| i.node.label().is_some_and(|l| labels.contains(&l)));
             item.unwrap().node.supports_action(accesskit::Action::Click)
         };
-        assert!(
-            !click(&[web!("voiceBar.unmute"), web!("voiceBar.mute")])
-                && !click(&["Podgląd kamery"])
-        );
+        assert!(!click(&[web!("voice.microphone")]) && !click(&["Podgląd kamery"]));
         assert!(click(&["Rozłącz"]) && click(&[web!("stage.grid")]));
         // A name is read as it is, whatever it looks like.
         let mut people = scene.voice.as_ref().unwrap().participants().to_vec();
@@ -703,7 +719,7 @@ mod tests {
         scene.media_action(Tile(screen));
         let name = "Głośność: Osoba 1";
         let slider = |tree: &Snapshot| {
-            let item = tree.items.iter().find(|i| i.node.label() == Some(name));
+            let item = tree.items.iter().rfind(|i| i.node.label() == Some(name));
             let item = item.unwrap();
             assert_eq!(item.node.role(), accesskit::Role::Slider);
             assert_eq!(item.node.max_numeric_value(), Some(200.));
@@ -712,7 +728,7 @@ mod tests {
         };
         let tree = Snapshot::new(1., None, Some(&scene));
         assert_eq!(slider(&tree), (Some(100.), false));
-        let item = tree.items.iter().find(|i| i.node.label() == Some(name));
+        let item = tree.items.iter().rfind(|i| i.node.label() == Some(name));
         assert!(item.unwrap().focus(None, Some(&mut scene)));
         assert_eq!(scene.shell.media_focus, Some(ShareVolume));
         scene.event(Event::Key(Key::Right), 0);

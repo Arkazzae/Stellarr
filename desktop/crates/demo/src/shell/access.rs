@@ -82,13 +82,31 @@ impl ChatScene {
         }
         (!words.is_empty()).then(|| words.join(", "))
     }
-    /// A control of the call as the web has it: pressed or not.
+    /// A control of the call as the web has it: pressed or not, and whether
+    /// what it folds is open.
     pub(crate) fn call_state(&self, c: Control, node: &mut Node) {
-        if let (Control::Call(call), Some(v)) = (c, &self.voice)
-            && let Some(on) = call.pressed(v)
-        {
+        let Some(v) = &self.voice else { return };
+        let on = match c {
+            Control::Cinema => Some(self.cinema()),
+            Control::FullStage => Some(self.shell.stage_full),
+            Control::ScreenFull => Some(self.screen_full()),
+            Control::Camera | Control::StopCamera => Some(v.camera()),
+            Control::Strip => {
+                node.set_expanded(!v.strip_hidden());
+                None
+            }
+            _ => dock_twin(c).and_then(|call| call.pressed(v)),
+        };
+        if let Some(on) = on {
             node.set_toggled(Toggled::from(on));
         }
+    }
+    /// The name of a control of the stage that the dock has too, which keeps
+    /// it whether pressed or not, and what a press does now.
+    pub(crate) fn stage_words(&self, c: Control) -> Option<(&'static str, Option<String>)> {
+        let call = dock_twin(c).filter(|_| !matches!(c, Control::Call(_)))?;
+        let v = self.voice.as_ref()?;
+        Some((call.label(v), call.about(v)))
     }
     /// The question before a share for a reader, alone as it lies over
     /// everything: what is picked and whether sound goes with it is told
@@ -136,6 +154,16 @@ impl ChatScene {
         });
         node.set_expanded(open);
         true
+    }
+}
+/// The control of the dock that this one of the call's is as well.
+fn dock_twin(c: Control) -> Option<Call> {
+    match c {
+        Control::Call(call) => Some(call),
+        Control::MicToggle => Some(Call::Mic),
+        Control::SoundToggle => Some(Call::Sound),
+        Control::Share | Control::StopScreen => Some(Call::Screen),
+        _ => None,
     }
 }
 fn heard(speaking: bool) -> &'static str {
@@ -249,4 +277,68 @@ fn the_question_before_a_share_is_read_and_answered() {
     assert!(find(&c, Media).focus(None, Some(&mut c)));
     c.event(Event::Text(" ".into()), 0);
     assert!(!c.shell.share_warning && find(&c, Share).focused);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::accessibility::Item;
+    use stellarr_client::voice::{Update, fixture};
+
+    /// A call of four in its room.
+    fn stage() -> ChatScene {
+        let mut c = ChatScene::new(1600, 900, 12);
+        c.voice = Some(fixture());
+        c.activate(Voice(0));
+        c.voice_update(Update::Connected(1));
+        c.voice.as_mut().unwrap().fixture_crowd(3, 0);
+        c.media_action(Media);
+        c
+    }
+    fn read(c: &ChatScene) -> Vec<Item> {
+        Snapshot::new(1., None, Some(c)).items
+    }
+    fn node(c: &ChatScene, control: Control) -> Node {
+        let mut all = read(c).into_iter();
+        let item = all.find(|i| *i.target() == Target::Shell(control));
+        item.unwrap_or_else(|| panic!("no {control:?}")).node
+    }
+
+    #[test]
+    fn the_stages_buttons_say_what_is_on() {
+        for control in [SoundToggle, Cinema, FullStage] {
+            let mut c = stage();
+            assert_eq!(node(&c, control).toggled(), Some(Toggled::False));
+            c.media_action(control);
+            let on = node(&c, control);
+            assert_eq!(on.toggled(), Some(Toggled::True), "{control:?}");
+        }
+        // As on the dock, the name stays and what a press does follows it.
+        let mut c = stage();
+        c.media_action(SoundToggle);
+        let sound = node(&c, SoundToggle);
+        assert_eq!(sound.label(), Some(web!("shell.muteSound")));
+        assert_eq!(sound.description(), Some(web!("shell.unmuteSound")));
+        // The strip of people under a tile folds.
+        c.media_action(Tile(0));
+        assert_eq!(node(&c, Strip).is_expanded(), Some(true));
+        c.media_action(Strip);
+        assert_eq!(node(&c, Strip).is_expanded(), Some(false));
+    }
+
+    #[test]
+    fn a_calls_trouble_is_read_before_what_mends_it() {
+        let mut c = stage();
+        c.voice_update(Update::Unheard(1, true));
+        let why = c.call_trouble().expect("a problem");
+        let mends = |i: &Item| matches!(i.target(), Target::Shell(Control::Call(Call::Fix(_))));
+        // On the stage, then in the dock.
+        for _ in 0..2 {
+            let all = read(&c);
+            let said = |i: &Item| i.node.role() == Role::Label && i.node.value() == Some(&why);
+            let (said, mend) = (all.iter().position(said), all.iter().position(mends));
+            assert!(said.is_some() && said < mend, "{said:?} {mend:?}");
+            c.leave_call_view();
+        }
+    }
 }
