@@ -276,7 +276,9 @@ fn a_new_code_is_drawn_from_the_secret_and_never_laid_out() {
         match ticket {
             None => {
                 assert!(card(&c).find(&Hit::Input).is_none());
-                tap(&mut c, Hit::Submit);
+                // Enter in the box sends the form and leaves its mark.
+                c.appearance_event(Event::Key(Key::Enter));
+                assert!(matches!(step(&c), Step::Code { saved: true, .. }));
                 assert_eq!(sent(&mut c), Some(Task::Setup(Secret::new(PHRASE.into()))));
                 assert!(card(&c).says(web!("e2ee.setup.working")));
                 answer(&mut c, Report::Status(Box::new(status(true, true))));
@@ -652,6 +654,11 @@ fn the_dialogs_have_the_webs_measures() {
     assert_eq!((shown.at.width, shown.at.height), (448, 317));
     assert_eq!(shown.find(&Hit::Input).unwrap().at.width, 398);
     assert_eq!(shown.find(&Hit::Submit).unwrap().at.width, 193);
+    // For a finger its letters are 16 px, which is 3.2 px more.
+    let high = shown.find(&Hit::Input).unwrap().at.height;
+    c.pointer_coarse(true);
+    let large = card(&c).find(&Hit::Input).unwrap().at.height;
+    assert!((3..=4).contains(&(large - high)), "{high} {large}");
     let mut old = status(true, false);
     old.migration = true;
     let mut c = pane(old);

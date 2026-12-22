@@ -10,6 +10,7 @@ use crate::accessibility::{Snapshot, Target as Access};
 use crate::chat_ops::card::{
     BIG, Card, Deed, Entry, Fit, Heard, Mark, Pen, Piece, Row, Said, Short, Stir, foot, unmasked,
 };
+use crate::controls::Screen;
 use crate::dialog::{SHORT, show};
 use crate::settings_frame::Dragged;
 use accesskit::Role;
@@ -37,6 +38,14 @@ const SMALL_LINE: u32 = 1885;
 /// The lines a textarea of three rows holds.
 const ROWS: usize = 3;
 
+/// `.set-input`'s letters.
+pub(super) fn letters(screen: Screen) -> Face {
+    if screen.large() {
+        BIG
+    } else {
+        Face::regular(14)
+    }
+}
 /// `.fld-lab` over a field.
 fn label(p: &mut Pen<Hit>, text: &str) {
     let face = Face::new(11, 700).tracking(90);
@@ -241,7 +250,7 @@ impl ChatScene {
         let e = &self.appearance.encryption;
         let off = e.waiting();
         let fit = Fit::of(self, 448);
-        let face = if fit.full { BIG } else { Face::regular(14) };
+        let face = letters(fit.screen);
         let (title, detail, deed, look) = match &e.step {
             Step::Status => return None,
             Step::Unlock { pin } => (
@@ -400,7 +409,7 @@ impl ChatScene {
             self.paint_on_card(s, &card, &now);
             s.with_clip(card.view, |s| {
                 if let Some(stop) = card.find(&Hit::Code) {
-                    self.paint_code(s, stop.at, card.full);
+                    self.paint_code(s, stop.at);
                 }
                 let on = |x, y| {
                     card.stop(x, y)
@@ -418,8 +427,8 @@ impl ChatScene {
     }
     /// The new code, drawn from the secret; hidden while the screen is
     /// shared. With the keyboard on it all of it is picked.
-    fn paint_code(&self, s: &mut Surface, r: Rect, full: bool) {
-        let face = if full { BIG } else { Face::regular(14) };
+    fn paint_code(&self, s: &mut Surface, r: Rect) {
+        let face = letters(self.screen());
         let (x, line) = (r.x + 15, 160 * face.size());
         let row = |i: usize| Row::at(r.y as f32 + 12. + (line * i as u32) as f32 / 100., line);
         let Some(code) = self.visible_code() else {
@@ -485,6 +494,11 @@ impl ChatScene {
         }
         let dragged = self.card_bar_event(e, &card);
         let st = &mut self.appearance.encryption;
+        // Space turns the box, and Enter in it sends the form.
+        if matches!(e, Event::Key(Key::Enter | Key::Submit)) && st.hold.focus == Some(Hit::Saved) {
+            self.encryption_submit();
+            return true;
+        }
         match dragged {
             Dragged::No => {}
             Dragged::Used => return true,

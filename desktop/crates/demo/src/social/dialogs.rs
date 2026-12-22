@@ -19,9 +19,12 @@ const PIN: usize = 6;
 const GAP: i32 = 16;
 /// The least of a body that is worth scrolling under a header that stays.
 const LEAST: i32 = 96;
-/// `.fld-lab` with the space under it, and a `.set-input` of one line.
+/// `.fld-lab` with the space under it.
 const LABEL: i32 = 27;
-const INPUT: i32 = 46;
+/// `.set-input` with `n` lines of `size` px.
+fn input_height(size: u32, n: i32) -> i32 {
+    24 + (16 * size as i32 * n + 5) / 10
+}
 /// `.fld-lab`: 11/700, 0.09 em apart.
 fn field_label() -> Face {
     Face::new(11, 700).tracking(90)
@@ -309,11 +312,11 @@ fn owned<'a>(lines: impl Iterator<Item = &'a str>) -> Vec<String> {
     lines.map(str::to_owned).collect()
 }
 /// A recovery code over as many lines as it needs: a line ends at a hyphen.
-fn code_lines(code: &str, room: u32) -> Vec<String> {
+fn code_lines(code: &str, size: u32, room: u32) -> Vec<String> {
     let mut lines = vec![String::new()];
     for group in code.split_inclusive('-') {
         let last = lines.last_mut().expect("starts with one");
-        if !last.is_empty() && width(last, 14) + width(group, 14) > room {
+        if !last.is_empty() && width(last, size) + width(group, size) > room {
             lines.push(group.into());
         } else {
             last.push_str(group);
@@ -323,6 +326,10 @@ fn code_lines(code: &str, room: u32) -> Vec<String> {
 }
 
 impl ChatScene {
+    /// How large the letters of a step's fields are.
+    fn dm_step_letters(&self) -> u32 {
+        if self.screen().large() { 16 } else { 14 }
+    }
     /// The open step's controls, its close button first, with the card and
     /// the backdrop last so nothing under them is reached.
     pub(super) fn dialog_controls(&self) -> Vec<(Button, Rect, &'static str)> {
@@ -370,7 +377,7 @@ impl ChatScene {
         let (x, w) = (f.body.x, f.body.width);
         Some(match piece {
             Piece::Field(name) => {
-                let r = Rect::new(x, y + LABEL, w, INPUT as u32);
+                let r = Rect::new(x, y + LABEL, w, (h - LABEL) as u32);
                 (Button::Input, r, *name)
             }
             Piece::Pin(name) => {
@@ -485,7 +492,7 @@ impl ChatScene {
         let lead_h = (145 * lead.size() as i32 * lead_lines.len() as i32 + 50) / 100;
         let head = border + over + art + title_h + 6 + lead_h + if phone { 16 } else { 20 };
         let (mut pieces, mut height) = self.dialog_pieces(card, inner);
-        let button_h = if phone { 44 } else { 42 };
+        let button_h = if self.screen().large() { 44 } else { 42 };
         let foot = side + button_h + under + border;
         let (y, total) = if phone {
             (0, h)
@@ -554,13 +561,15 @@ impl ChatScene {
     fn dialog_pieces(&self, card: &Card, inner: i32) -> (Vec<(i32, i32, Piece)>, i32) {
         let p = &self.social;
         let room = inner as u32;
+        let size = self.dm_step_letters();
+        let input = LABEL + input_height(size, 1);
         let notes = |t: &str| owned(wrap(t, 13, room));
         let mut parts: Vec<(i32, Piece)> = vec![];
         match &card.body {
             Body::Field { label, pin: true } => {
                 parts.push((pin_row(self.phone()).2, Piece::Pin(label)))
             }
-            Body::Field { label, .. } => parts.push((LABEL + INPUT, Piece::Field(label))),
+            Body::Field { label, .. } => parts.push((input, Piece::Field(label))),
             Body::Code(code) => {
                 parts.push((24, Piece::Pair));
                 if code.is_empty() && p.refusal().is_empty() {
@@ -574,15 +583,15 @@ impl ChatScene {
                 }
             }
             Body::Recovery { code, password } => {
-                let lines = code_lines(code, room.saturating_sub(30));
+                let lines = code_lines(code, size, room.saturating_sub(30));
                 let rows = lines.len().max(3) as i32;
-                let h = LABEL + 24 + (rows * 224 + 5) / 10;
+                let h = LABEL + input_height(size, rows);
                 parts.push((h, Piece::Recovery(lines)));
                 // The box stands in the first line, like a word of it.
                 let words = owned(wrap(web!("e2ee.recovery.saved"), 15, room - 17));
                 parts.push((24 * words.len() as i32, Piece::Tick(words)));
                 if *password {
-                    parts.push((LABEL + INPUT, Piece::Field(web!("e2ee.password.label"))));
+                    parts.push((input, Piece::Field(web!("e2ee.password.label"))));
                 }
             }
             Body::Note(text) => {
@@ -723,7 +732,7 @@ impl ChatScene {
         match piece {
             Piece::Field(t) => {
                 name(s, t);
-                self.draw_masked(s, Rect::new(x, y + LABEL, w, INPUT as u32), typing);
+                self.draw_masked(s, Rect::new(x, y + LABEL, w, (h - LABEL) as u32), typing);
             }
             Piece::Pin(_) => {
                 let (row, wide, tall) = pin_row(self.phone());
@@ -789,9 +798,11 @@ impl ChatScene {
                 let r = Rect::new(x, y + LABEL, w, (h - LABEL) as u32);
                 s.rounded(r, 10, FIELD);
                 s.border(r, 10, 1, tones.line_subtle);
+                let size = self.dm_step_letters();
+                let line = 16 * size;
                 for (i, t) in lines.iter().enumerate() {
-                    let top = r.y + 12 + (224 * i as i32 + 5) / 10;
-                    draw(s, x + 15, top + centred(14, 22), t, 14, INK);
+                    let top = r.y + 12 + (line as i32 * i as i32 + 5) / 10;
+                    draw(s, x + 15, top + centred(size, line / 10), t, size, INK);
                 }
             }
             Piece::Tick(lines) => {
@@ -823,6 +834,7 @@ impl ChatScene {
     /// whatever it holds.
     fn draw_masked(&self, s: &mut Surface, r: Rect, typing: bool) {
         let p = &self.social;
+        let size = self.dm_step_letters();
         let at = State {
             focus: typing,
             ..State::default()
@@ -830,14 +842,14 @@ impl ChatScene {
         self.kit(FOOT, ROOM).field(s, r, Well::Set, at, false);
         let dots = "•".repeat(p.field.body.chars().count());
         let caret = p.field.body[..p.field.caret].chars().count() * '•'.len_utf8();
-        let offset = caret_x(&dots, 14, caret) as i32;
+        let offset = caret_x(&dots, size, caret) as i32;
         let start = r.x + 15 - (offset + 30 - r.width as i32).max(0);
-        let y = r.y + in_input(14, r.height);
+        let y = r.y + in_input(size, r.height);
         let inside = Rect::new(r.x + 14, r.y, r.width.saturating_sub(28), r.height);
         s.with_clip(inside, |s| {
-            draw(s, start, y, &dots, 14, INK);
+            draw(s, start, y, &dots, size, INK);
             if typing {
-                s.fill(Rect::new(start + offset, y, 1, 18), INK);
+                s.fill(Rect::new(start + offset, y, 1, size + 4), INK);
             }
         });
     }
@@ -1553,6 +1565,19 @@ mod tests {
         assert!(scene.social.security.is_some());
         click(&mut scene, Rect::new(card.x - 20, card.y, 4, 4));
         assert!(scene.social.security.is_none());
+        // For a finger the code's letters and the answers are larger.
+        let tall = |scene: &ChatScene, b| at(scene, &b).unwrap().height;
+        let mut scene = locked(1280, 720);
+        press(&mut scene, Button::Unlock);
+        assert_eq!(
+            [Button::Input, Button::Back].map(|b| tall(&scene, b)),
+            [46, 42]
+        );
+        scene.pointer_coarse(true);
+        assert_eq!(
+            [Button::Input, Button::Back].map(|b| tall(&scene, b)),
+            [50, 44]
+        );
         // Over a phone it is the window.
         let mut scene = locked(360, 720);
         press(&mut scene, Button::Unlock);
