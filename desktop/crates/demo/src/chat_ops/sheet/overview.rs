@@ -197,8 +197,12 @@ impl Drawn for Meet {
             ABOUT.face().draw(s, x, at, line, ink);
         }
         // It joins nothing here, and is a picture of the one that does.
-        let join = Rect::new(x, snap(top + met.join), met.inner, 38);
-        let deed = controls::Button::new(Look::Primary, web!("shell.joinServer"));
+        let from = top + met.join;
+        let join = Rect::new(x, snap(from), met.inner, 38);
+        let deed = controls::Button {
+            rest: from - px(join.y),
+            ..controls::Button::new(Look::Primary, web!("shell.joinServer"))
+        };
         let at = State {
             hot: c.sheet_points_at(join),
             ..State::default()

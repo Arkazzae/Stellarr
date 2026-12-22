@@ -37,6 +37,8 @@ pub(super) struct Preview {
     pub room: Option<(bool, String, String)>,
     /// What a section holds, said beside its slice.
     pub side: Option<(String, String)>,
+    /// How far under the whole pixel of its box it begins, in 64ths.
+    pub rest: i32,
 }
 /// The rail's groups in its order: channels outside sections by kind, then
 /// each section with its text channels before its voice ones.
@@ -104,6 +106,7 @@ impl ChatScene {
             rail,
             room: Some((voice(room), name, topic)),
             side: None,
+            rest: 0,
         })
     }
     /// The section's caption among its neighbours, with its channels.
@@ -144,6 +147,7 @@ impl ChatScene {
             rail,
             room: None,
             side: Some((count, web!("section.previewDetail").into())),
+            rest: 0,
         })
     }
 }
@@ -176,28 +180,26 @@ impl Preview {
     fn side_tall(detail: &str, w: u32) -> i32 {
         HOLDS.line() + px(6) + SENTENCE.tall(detail, w)
     }
-    /// How tall it is in `w`: the slice beside the room, or over it on a
-    /// phone.
-    pub(super) fn tall(&self, w: u32, phone: bool) -> u32 {
-        let rail = self.lines() + 2 * PAD;
+    /// How tall it is in `w`, in 64ths of a pixel: the slice beside the
+    /// room, or over it on a phone.
+    pub(super) fn tall(&self, w: u32, phone: bool) -> i32 {
+        let rail = px(self.lines() + 2 * PAD);
         let room = match &self.side {
-            Some((_, detail)) if phone => {
-                snap(px(32) + Self::side_tall(detail, w.saturating_sub(34)))
-            }
+            Some((_, detail)) if phone => px(32) + Self::side_tall(detail, w.saturating_sub(34)),
             Some((_, detail)) => {
                 let w = w.saturating_sub(self.rail_wide() + 2 + 56);
-                snap(Self::side_tall(detail, w))
+                Self::side_tall(detail, w)
             }
-            None => ROOM_TALL,
+            None => px(ROOM_TALL),
         };
         let inside = if phone {
-            rail + 1 + room
+            rail + px(1) + room
         } else {
             rail.max(room)
         };
-        inside as u32 + 2
+        inside + px(2)
     }
-    fn draw_line(s: &mut Surface, r: Rect, line: &Line) {
+    fn draw_line(&self, s: &mut Surface, r: Rect, line: &Line) {
         match line {
             // The rail's `.group-caption`: 11/600, 0.08 em apart.
             Line::Caption(text, shade) => {
@@ -205,7 +207,7 @@ impl Preview {
                 let room = r.width.saturating_sub(12);
                 let text = ellipsize_face(&text.to_uppercase(), face, room);
                 let ink = if *shade == Shade::On { INK } else { DIM };
-                let y = LineBox::centred(11, r.y, r.height);
+                let y = face.line_from(r.y, self.rest, r.height);
                 face.draw(s, r.x + 8, y, &text, ink);
             }
             Line::Row(voice, name, shade) => {
@@ -215,7 +217,7 @@ impl Preview {
                 }
                 // `.ch-place-mark`: 16 px, 8 before and after it.
                 let face = Face::regular(13);
-                let y = LineBox::centred(13, r.y, r.height);
+                let y = face.line_from(r.y, self.rest, r.height);
                 if *voice {
                     icon(s, "speaker", r.x + 9, r.y + 9, 14, DIM);
                 } else {
@@ -228,20 +230,22 @@ impl Preview {
             Line::Empty(text) => {
                 let face = Face::regular(13);
                 let text = ellipsize_face(text, face, r.width.saturating_sub(16));
-                let y = LineBox::centred(13, r.y, r.height);
+                let y = face.line_from(r.y, self.rest, r.height);
                 face.draw(s, r.x + 8, y, &text, DIM);
             }
         }
     }
     /// The room's header with the name and the topic, and what is said there.
-    fn draw_room(s: &mut Surface, r: Rect, room: &(bool, String, String), c: &ChatScene) {
+    fn draw_room(&self, s: &mut Surface, r: Rect, room: &(bool, String, String), c: &ChatScene) {
         let (voice, name, topic) = room;
         s.fill(Rect::new(r.x, r.y + HEAD - 1, r.width, 1), LINE);
         let glyph = if *voice { "speaker" } else { "hash2" };
-        icon(s, glyph, r.x + 20, r.y + 16, 18, DIM);
+        // 18 px in the 51 over the line.
+        let mark = snap(px(r.y) + self.rest + px(33) / 2);
+        icon(s, glyph, r.x + 20, mark, 18, DIM);
         let (x, end) = (r.x + 50, r.x + r.width as i32 - 20);
         let face = Face::new(16, 550);
-        let y = LineBox::in_head(16, 16 * 160, r.y, HEAD as u32);
+        let y = LineBox::in_head(16, 16 * 160, r.y, HEAD as u32).lowered(self.rest);
         s.with_clip(
             Rect::new(x, r.y, (end - x).max(0) as u32, HEAD as u32),
             |s| face.draw(s, x, y, name, INK),
@@ -254,7 +258,7 @@ impl Preview {
             );
             let face = Face::regular(13);
             let topic = ellipsize_face(topic, face, (end - x - 13) as u32);
-            let y = LineBox::in_head(13, 13 * 160, r.y, HEAD as u32);
+            let y = LineBox::in_head(13, 13 * 160, r.y, HEAD as u32).lowered(self.rest);
             face.draw(s, x + 13, y, &topic, DIM);
         }
         let tones = &c.appearance.colors;
@@ -300,7 +304,7 @@ impl Drawn for Preview {
             }
             let at = Rect::new(inner.x + 8, y, w, tall as u32);
             let pose = Pose::faded(if dim { 0.55 } else { 1. });
-            s.group(pose, at, |s| Self::draw_line(s, at, line));
+            s.group(pose, at, |s| self.draw_line(s, at, line));
             y += tall;
         }
         let end = r.y + r.height as i32 - 1;
@@ -311,13 +315,13 @@ impl Drawn for Preview {
             Rect::new(right, inner.y, w, inner.height)
         };
         if let Some(shown) = &self.room {
-            Self::draw_room(s, room, shown, c);
+            self.draw_room(s, room, shown, c);
         }
         if let Some((count, detail)) = &self.side {
             let pad = if phone { 16 } else { 28 };
             let (x, w) = (room.x + pad, room.width.saturating_sub(2 * pad as u32));
             let tall = Self::side_tall(detail, w);
-            let y = px(room.y) + (px(room.height as i32) - tall) / 2;
+            let y = px(room.y) + self.rest + (px(room.height as i32) - tall) / 2;
             HOLDS.face().draw(s, x, HOLDS.at(y), count, INK);
             let y = y + HOLDS.line() + px(6);
             for (y, line) in SENTENCE.lines(detail, y, w) {
@@ -331,12 +335,41 @@ impl Drawn for Preview {
 #[cfg(test)]
 mod tests {
     use super::super::tests::{ADMIN, full, scoped};
+    use super::*;
 
     /// Chrome's heights, with the room under the slice on a phone.
     #[test]
     fn a_channels_preview_is_as_tall_as_in_the_browser() {
         let s = scoped(ADMIN, |s| s.open_channel_settings("c1"));
         let p = s.channel_preview(&full(ADMIN), "c1").unwrap();
-        assert_eq!((p.tall(778, false), p.tall(380, true)), (154, 294));
+        assert_eq!(
+            [p.tall(778, false), p.tall(380, true)].map(snap),
+            [154, 294]
+        );
+    }
+
+    /// One that begins 0.45 px higher moves the room's name and mark up a row
+    /// and leaves the caption beside them where it was.
+    #[test]
+    fn a_preview_between_two_pixels_puts_each_part_on_its_own() {
+        let s = scoped(ADMIN, |s| s.open_channel_settings("c1"));
+        let first = |rest: i32| {
+            let mut p = s.channel_preview(&full(ADMIN), "c1").unwrap();
+            p.rest = rest;
+            let mut surface = Surface::new(1280, 800);
+            let at = Rect::new(20, 20, 778, 154);
+            p.draw(&s, &mut surface, at, State::default());
+            let pixel = |x: i32, y: i32| {
+                let at = (y * 1280 + x) as usize * 4;
+                &surface.pixels()[at..at + 3]
+            };
+            let ink = |from: i32, to: i32| {
+                (24..70).find(|y| (from..to).any(|x| pixel(x, *y) != pixel(from - 2, 24)))
+            };
+            // The caption, the mark and the name.
+            [(38, 90), (277, 295), (307, 340)].map(|(from, to)| ink(from, to).unwrap())
+        };
+        let [caption, mark, name] = first(0);
+        assert_eq!(first(-29), [caption, mark - 1, name - 1]);
     }
 }

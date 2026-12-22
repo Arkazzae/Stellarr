@@ -498,11 +498,13 @@ impl ChatScene {
                     f.targets.push((r, Hit::Back, true));
                     y += 47;
                 }
-                Block::Preview(p) => {
+                Block::Preview(mut p) => {
                     close(&mut f.paint, &mut card, &mut y);
                     let h = p.tall(w, f.full);
-                    f.paint.push(Paint::Own(Rect::new(x0, y, w, h), p));
-                    y += h as i32 + 24;
+                    let at = form::boxed(x0, px(y) + rest, w, h);
+                    p.rest = px(y) + rest - px(at.y);
+                    f.paint.push(Paint::Own(at, p));
+                    rest += h + px(24);
                 }
                 Block::Lock(text) => {
                     close(&mut f.paint, &mut card, &mut y);

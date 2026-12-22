@@ -83,9 +83,7 @@ impl Face {
     }
     /// [Face::line] in a box that begins `rest` 64ths of a pixel under `y`.
     pub const fn line_from(self, y: i32, rest: i32, height: u32) -> LineBox {
-        let line = 80 * self.half as u32;
-        let below = 100 * height as i32 - line as i32 + rest * 25 / 8;
-        LineBox::laid(self.half as u32, line, y, below)
+        self.line(y, height).lowered(rest)
     }
     /// [LineBox::centred_in] for text in this face, half pixels included.
     pub const fn line_in(self, line: u32, y: i32, height: u32) -> LineBox {
@@ -332,6 +330,27 @@ impl LineBox {
             y,
             below: 100 * height as i32 - line as i32 - 100,
             ruled: true,
+        })
+    }
+    /// The same line in a box that begins `rest` 64ths of a pixel lower.
+    pub const fn lowered(self, rest: i32) -> Self {
+        let Laid::Web {
+            half,
+            line,
+            y,
+            below,
+            ruled,
+        } = self.0
+        else {
+            return self;
+        };
+        let below = below + rest * 25 / 8;
+        Self(Laid::Web {
+            half,
+            line,
+            y,
+            below,
+            ruled,
         })
     }
     /// A line whose top is `below` hundredths of a pixel under `y`: one of
