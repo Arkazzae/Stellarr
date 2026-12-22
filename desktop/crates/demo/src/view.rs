@@ -334,14 +334,7 @@ impl ChatScene {
                 self.draw_extra(s, i);
                 self.paint_reaction_chips(s, i);
                 if let Some(r) = self.more_rect(i) {
-                    let dots = Rect::new(r.x + 6, r.y + 6, 32, 32);
-                    if self.focus.hovered == Some(More(i)) {
-                        s.rounded(dots, 16, OVER);
-                    }
-                    if self.focus.focused == Some(More(i)) {
-                        self.rail_focus_ring(s, dots, 16, 0, false);
-                    }
-                    stellarr_ui::icons::draw(s, "dots", dots.x + 7, dots.y + 7, 18, DIM);
+                    self.paint_dots(s, i, r);
                 }
             }
             self.paint_older(s);

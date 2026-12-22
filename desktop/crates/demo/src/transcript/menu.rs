@@ -4,7 +4,6 @@
 //! entries follow the message on every frame, and the chosen one is checked
 //! again before it runs. Under 768 px it is a sheet at the window's foot.
 use super::*;
-use stellarr_ui::icons::draw as icon;
 use stellarr_ui::motion::{Calm, FAST, Keyframes, Pose, STANDARD};
 use stellarr_ui::text::centred;
 

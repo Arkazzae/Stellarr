@@ -342,6 +342,8 @@ fn nothing_can_be_asked_about_a_message_the_server_does_not_have() {
         assert!(c.toolbar_rect(20).is_none() && c.more_rect(20).is_none());
         let words = [Some(Item::CopyText)];
         assert!(c.message_entries(20) == words);
+        c.open_more(20);
+        assert!(c.action_sheet_nodes().is_none());
         // Once it is real it has what every message of yours has.
         rows.push(Arc::new(has("m20", "ada", 20, "Idę!")));
         read(&mut c, 0, &rows);

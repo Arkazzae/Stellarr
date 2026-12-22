@@ -7,8 +7,10 @@
 use super::*;
 use std::collections::VecDeque;
 use stellarr_client::chat_ops::{Op, ResultView};
+use stellarr_ui::{icons::draw as icon, motion::FAST};
 
 pub(crate) mod access;
+mod action_sheet;
 mod chips;
 mod confirm;
 mod edit;
@@ -20,6 +22,7 @@ mod older;
 mod tests;
 mod toolbar;
 
+use action_sheet::ActionSheet;
 pub(crate) use chips::{Pop, popped};
 pub(crate) use confirm::Deleting;
 pub(crate) use edit::{EditInput, EditPart, EditSave, Editing};
@@ -85,6 +88,8 @@ pub(crate) struct Entries {
     pub(crate) saving: bool,
     pub(crate) menu: Option<MessageMenu>,
     pub(crate) deleting: Option<Deleting>,
+    /// The phone's sheet of one message's actions.
+    sheet: Option<ActionSheet>,
 }
 
 /// Who may do what to one message (`Viewer` in `MessageToolbar.tsx`).
@@ -292,12 +297,22 @@ impl ChatScene {
             .visible()
             .find(|&i| self.entry_rect(i).contains(x, y))
     }
+    /// Whether the picker, the menu, the phone's sheet or the question
+    /// before a deletion is open.
+    pub(crate) fn entry_layer_open(&self) -> bool {
+        let entries = &self.entries;
+        entries.picking.is_some()
+            || entries.menu.is_some()
+            || entries.sheet.is_some()
+            || entries.deleting.is_some()
+    }
     /// Whether something raised from a message lies over `(x, y)`: the
     /// picker, the menu, which counts from the press that raised it, or the
     /// phone's sheet and the question before a deletion, which cover the
     /// window.
     pub(crate) fn under_layer(&self, x: i32, y: i32) -> bool {
         self.entries.deleting.is_some()
+            || self.entries.sheet.is_some()
             || self.tools.is_open()
             || self
                 .reaction_picker_rect()
@@ -333,12 +348,7 @@ impl ChatScene {
     /// The message holding focus, which the picker, the menu, the sheet and
     /// the question take away while they are open.
     fn focused_entry(&self) -> Option<usize> {
-        let entries = &self.entries;
-        if entries.picking.is_some()
-            || entries.menu.is_some()
-            || entries.deleting.is_some()
-            || self.tools.is_open()
-        {
+        if self.entry_layer_open() || self.tools.is_open() {
             return None;
         }
         let i = self.focus.focused.and_then(entry_of)?;
@@ -550,7 +560,9 @@ impl ChatScene {
                 if self.entries.picking.is_some() {
                     self.close_reaction_picker(false);
                 } else {
-                    self.open_reaction_picker(i, Some(c));
+                    // A phone's picker comes from the dots.
+                    let dots = self.more_rect(i).map(|_| Control::More(i));
+                    self.open_reaction_picker(i, dots.or(Some(c)));
                 }
             }
             Control::Thread(i) => self.open_entry_thread(i),
@@ -656,15 +668,38 @@ impl ChatScene {
         self.paint_poll_tips(s);
         self.paint_toolbar(s);
     }
-    /// Everything that lies over the whole scene: the picker, the menu and
-    /// the question before a deletion.
+    /// The phone's dots over row `i` at `r`, which takes presses around
+    /// them: lit under the pointer and while their sheet is open.
+    pub(crate) fn paint_dots(&self, s: &mut Surface, i: usize, r: Rect) {
+        let dots = Rect::new(r.x + 6, r.y + 6, 32, 32);
+        let key = self.room().messages[i].key(Source::Channel, self.active, i);
+        let c = Control::More(i);
+        let (ground, ink) = if self.focus.hovered == Some(c) || self.sheet_from(i) {
+            (OVER, INK)
+        } else {
+            (Color::default(), DIM)
+        };
+        let ground = s.ease("dots-ground", key, ground, FAST);
+        let ink = s.ease("dots-ink", key, ink, FAST);
+        s.rounded(dots, 16, ground);
+        if self.focus.focused == Some(c) {
+            self.rail_focus_ring(s, dots, 16, 2, false);
+        }
+        icon(s, "dots", dots.x + 7, dots.y + 7, 18, ink);
+    }
+    /// Everything that lies over the whole scene: the picker, the menu, the
+    /// phone's sheet and the question before a deletion.
     pub(crate) fn paint_entry_layers(&self, s: &mut Surface) {
         self.paint_reaction_picker(s);
         self.paint_message_menu(s);
+        self.paint_action_sheet(s);
         self.paint_delete_question(s);
     }
     /// The layers that take every input while they are open.
     pub(crate) fn entry_layer_event(&mut self, e: &Event) -> bool {
-        self.delete_question_event(e) || self.reaction_picker_event(e) || self.message_menu_event(e)
+        self.delete_question_event(e)
+            || self.action_sheet_event(e)
+            || self.reaction_picker_event(e)
+            || self.message_menu_event(e)
     }
 }

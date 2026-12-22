@@ -3,10 +3,7 @@
 //! It fades in and rises 4 px over `--dur-fast`, and the one the pointer
 //! left fades out the same way without taking the pointer.
 use super::*;
-use stellarr_ui::{
-    icons::draw as icon,
-    motion::{FAST, Pose},
-};
+use stellarr_ui::motion::{FAST, Pose};
 
 /// `.tb`: a round 28 px button.
 const BUTTON: u32 = 28;
@@ -44,7 +41,7 @@ pub(crate) enum Button {
 }
 impl Button {
     /// The channel's control for this button on row `i`.
-    fn on_row(self, i: usize) -> Control {
+    pub(super) fn on_row(self, i: usize) -> Control {
         match self {
             Button::Quick(k) => Control::Quick(i, k),
             Button::Pick => Control::Pick(i),

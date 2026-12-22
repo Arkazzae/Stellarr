@@ -311,7 +311,7 @@ fn toolbar_hangs_from_the_pointer_and_a_phone_has_dots_instead() {
     c.event(Event::Secondary, 0);
     assert!(c.entries.menu.is_some());
     assert_eq!(c.toolbar_rows(), [None; 2]);
-    // A phone shows the dots and the web's sheet.
+    // A phone shows the dots instead.
     let mut c = scene(400, 800);
     sync(&mut c, &[wire("a", ME, "Hej")]);
     let e = c.entry_rect(0);
@@ -320,10 +320,24 @@ fn toolbar_hangs_from_the_pointer_and_a_phone_has_dots_instead() {
     assert!(c.toolbar_buttons(0).is_empty());
     let more = c.more_rect(0).unwrap();
     assert_eq!((more.width, more.height), (44, 44));
+}
+
+#[test]
+fn a_phones_sheet_takes_the_keyboard_and_gives_it_back_to_the_dots() {
+    let mut c = scene(400, 300);
+    sync(&mut c, &[wire("a", ME, "Hej"), wire("b", "mira", "Hej")]);
     c.activate(More(0));
+    let stops = |c: &ChatScene| {
+        let (card, stops) = c.action_sheet_nodes().unwrap();
+        let at = stops.iter().position(|s| s.3).unwrap();
+        let names: Vec<_> = stops.iter().map(|s| s.1).collect();
+        (card, names, at, stops[at].0)
+    };
+    let (card, names, at, _) = stops(&c);
     assert_eq!(
-        c.choice_labels()[..5],
+        names,
         [
+            web!("common.close"),
             web!("message.action.chooseReaction"),
             web!("message.action.reply"),
             web!("message.action.thread"),
@@ -331,6 +345,38 @@ fn toolbar_hangs_from_the_pointer_and_a_phone_has_dots_instead() {
             web!("message.action.delete"),
         ]
     );
+    assert_eq!(at, 0);
+    // As tall as a low window lets it be, 12 px from its edges.
+    assert_eq!(
+        (card.x, card.y, card.width, card.height),
+        (12, 12, 376, 276)
+    );
+    // Tab stays within it and scrolls to what does not fit.
+    c.event(Event::Tab { reverse: true }, 0);
+    let (_, _, at, r) = stops(&c);
+    assert_eq!((at, r.y + r.height as i32), (5, 288 - 7));
+    c.event(Event::Tab { reverse: false }, 0);
+    assert_eq!(stops(&c).2, 0);
+    // Escape and a press beside it close it, back to the dots.
+    c.event(Event::Key(Key::Escape), 0);
+    assert!(c.action_sheet_nodes().is_none());
+    assert_eq!(c.focus.focused, Some(More(0)));
+    c.activate(More(0));
+    c.event(Event::Move(3, 3), 0);
+    c.event(Event::Down, 0);
+    assert!(c.action_sheet_nodes().is_none());
+    // An action closes it first; the picker gives focus back to the dots.
+    c.activate(More(1));
+    c.press_sheet_action(web!("message.action.chooseReaction"));
+    assert_eq!(c.engaged(), Some((Source::Channel, "b")));
+    c.event(Event::Key(Key::Escape), 0);
+    assert_eq!(c.focus.focused, Some(More(1)));
+    // It goes with its message.
+    c.activate(More(1));
+    sync(&mut c, &[wire("a", ME, "Hej")]);
+    assert!(c.action_sheet_nodes().is_none());
+    c.event(Event::Move(3, 3), 0);
+    assert!(!c.entry_layer_open());
 }
 
 /// The alpha the toolbars leave at `(x, y)` in the frame at `now`.

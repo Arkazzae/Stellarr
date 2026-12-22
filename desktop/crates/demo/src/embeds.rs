@@ -507,18 +507,9 @@ mod tests {
                 assert!(c.channel_touch(r.x + 22, r.y + 22, true));
                 c.event(Event::Down, 0);
                 c.event(Event::Up, 0);
-                assert!(c.tools.is_open());
                 rows.insert(0, row(0));
                 sync(&mut c, &rows);
-                let reply = c
-                    .choice_labels()
-                    .iter()
-                    .position(|l| *l == web!("message.action.reply"))
-                    .unwrap();
-                for _ in 0..reply {
-                    c.event(Event::Key(Key::Down), 0);
-                }
-                c.event(Event::Key(Key::Enter), 0);
+                c.press_sheet_action(web!("message.action.reply"));
                 assert!(matches!(c.room().mode,Some(Mode::Reply(ref id,_)) if id=="m1"));
             }
             c.pointer_coarse(true);

@@ -606,6 +606,7 @@ impl ChatScene {
         self.pointer = Some((x, y));
         !begin
             || in_panel
+            || self.entry_layer_open()
             || self.tools.is_open()
             || self.geometry.field.contains(x, y)
             || matches!(self.hit(), Some(Control::More(_) | Control::Preview(..)))

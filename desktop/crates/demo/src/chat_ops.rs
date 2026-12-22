@@ -87,9 +87,6 @@ enum Pick {
     Relationship(String, Box<stellarr_client::social::Op>),
     Deed(Box<person::Deed>),
     ThreadCode(usize),
-    MessageAction(String, fn(usize) -> Control),
-    /// An action of the phone's sheet for a message of the open thread.
-    ThreadAction(String, crate::transcript::Button),
     IntegrationLink(String),
     OpenWeb(String),
     Memo(memo::Step),
@@ -377,77 +374,6 @@ impl ChatScene {
             "",
             rows,
         );
-    }
-    /// The phone's action sheet (`MessageActionSheet`): choose a reaction,
-    /// then the toolbar's actions under the same rules.
-    pub(super) fn open_more(&mut self, i: usize) {
-        let Some(m) = self.room().messages.get(i).and_then(Row::wire).cloned() else {
-            return;
-        };
-        let v = self.viewer(i);
-        let action = |f: fn(usize) -> Control| Pick::MessageAction(m.id.clone(), f);
-        let mut items: Vec<Choice> = vec![
-            (
-                web!("message.action.chooseReaction").into(),
-                action(Control::Pick),
-            ),
-            (web!("message.action.reply").into(), action(Control::Reply)),
-            (
-                web!("message.action.thread").into(),
-                action(Control::Thread),
-            ),
-        ];
-        if v.edit() {
-            items.push((web!("message.action.edit").into(), action(Control::Edit)));
-        }
-        if v.pin() {
-            let label = if m.pinned_at.is_some() {
-                web!("message.action.unpin")
-            } else {
-                web!("message.action.pin")
-            };
-            items.push((label.into(), action(Control::Pin)));
-        }
-        if v.delete() {
-            items.push((
-                web!("message.action.delete").into(),
-                action(Control::Delete),
-            ));
-        }
-        self.tools.show(web!("message.actions"), "", items);
-    }
-    /// The phone's action sheet for message `id` of the open thread: its
-    /// toolbar's actions with their names. It is already in its thread.
-    pub(crate) fn open_thread_more(&mut self, id: &str) {
-        use crate::transcript::Button;
-        let Some(row) = (self.thread_message(id)).filter(|row| !row.outgoing()) else {
-            return;
-        };
-        let v = self.viewer_of(row);
-        let pinned = row.pinned();
-        let action = |b: Button| Pick::ThreadAction(id.to_owned(), b);
-        let mut items: Vec<Choice> = vec![
-            (
-                web!("message.action.chooseReaction").into(),
-                action(Button::Pick),
-            ),
-            (web!("message.action.reply").into(), action(Button::Reply)),
-        ];
-        if v.edit() {
-            items.push((web!("message.action.edit").into(), action(Button::Edit)));
-        }
-        if v.pin() {
-            let label = if pinned {
-                web!("message.action.unpin")
-            } else {
-                web!("message.action.pin")
-            };
-            items.push((label.into(), action(Button::Pin)));
-        }
-        if v.delete() {
-            items.push((web!("message.action.delete").into(), action(Button::Delete)));
-        }
-        self.tools.show(web!("message.actions"), "", items);
     }
     /// The one way into the inbox: the card opens at once and fills when
     /// the first page arrives.
@@ -1078,23 +1004,6 @@ impl ChatScene {
             }
             Pick::Apply(Task::Ban(user, _)) => Op::Moderate(Task::Ban(user, text.into())),
             Pick::Apply(task) => Op::Moderate(task),
-            Pick::MessageAction(id, control) => {
-                self.tools = Tools::default();
-                if let Some(i) = self
-                    .room()
-                    .messages
-                    .iter()
-                    .position(|row| row.wire().is_some_and(|m| m.id == id))
-                {
-                    self.activate(control(i));
-                }
-                return;
-            }
-            Pick::ThreadAction(id, button) => {
-                self.tools = Tools::default();
-                self.press_thread_message(&id, button);
-                return;
-            }
             Pick::Field(_) => {
                 self.tools.selected = (i + 1).min(self.tools.choices.len() - 1);
                 return;

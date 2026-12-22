@@ -995,8 +995,9 @@ fn changes_cancel_row_clicks_and_stale_dialogs() {
     // The phone's dots raise the message's actions.
     let dots = c.panel.reader.as_ref().unwrap().more(b, 1);
     click(&mut c, dots.x + 20, dots.y + 16);
-    assert!(c.tools.is_open());
+    assert!(c.action_sheet_nodes().is_some());
     c.thread_changed(0, ThreadChange::Removed("1".into()));
+    assert!(c.action_sheet_nodes().is_none());
     select(&mut c, 0);
     assert!(c.take_action().is_none() && !c.tools.is_open());
     c.thread_changed(0, ThreadChange::Removed("0".into()));
@@ -2078,27 +2079,26 @@ fn a_phones_dots_open_the_channels_action_sheet_on_a_thread_message() {
     // Your own reply: a reaction, an answer, rewriting or deleting it.
     let (x, y) = dots(&c, 3);
     click(&mut c, x, y);
-    assert!(c.tools.is_open());
-    select(&mut c, 2);
-    assert!(!c.tools.is_open());
+    c.press_sheet_action(web!("message.action.edit"));
+    assert!(c.action_sheet_nodes().is_none());
     assert!(c.panel.reader.as_ref().unwrap().rows[3].edit.is_some());
     c.event(Event::Key(Key::Escape), 0);
     assert!(c.panel.reader.as_ref().unwrap().rows[3].edit.is_none());
     click(&mut c, x, y);
-    select(&mut c, 3);
-    assert!(!c.tools.is_open() && c.delete_question_open());
+    c.press_sheet_action(web!("message.action.delete"));
+    assert!(c.action_sheet_nodes().is_none() && c.delete_question_open());
     c.event(Event::Key(Key::Escape), 0);
     assert!(!c.delete_question_open());
     // The first raises the picker for that message.
     click(&mut c, x, y);
-    select(&mut c, 0);
+    c.press_sheet_action(web!("message.action.chooseReaction"));
     assert_eq!(c.engaged(), Some((Source::Thread, "3")));
     c.event(Event::Key(Key::Escape), 0);
     // Answering hands the keyboard to the thread's field.
     click(&mut c, x, y);
     c.panel.focused = false;
-    select(&mut c, 1);
-    assert!(c.panel.focused && !c.tools.is_open());
+    c.press_sheet_action(web!("message.action.reply"));
+    assert!(c.panel.focused && c.action_sheet_nodes().is_none());
 }
 
 #[test]

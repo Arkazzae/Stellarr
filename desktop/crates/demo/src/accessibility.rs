@@ -67,6 +67,9 @@ pub(super) enum Target {
     DeleteStop(u8),
     /// The question over the room, and its answers.
     Question(Option<crate::controls::Stop>),
+    /// The phone's sheet of a message's actions, and its stops.
+    ActionSheet,
+    ActionStop(usize),
 }
 
 #[derive(PartialEq)]
@@ -225,6 +228,7 @@ impl Item {
             (Target::DeleteStop(k), None, Some(chat)) => return chat.delete_question_focus(*k),
             (Target::Question(Some(stop)), None, Some(chat)) => return chat.ask_focus(*stop),
             (Target::Account(part), None, Some(chat)) => return chat.account_focus(*part),
+            (Target::ActionStop(k), None, Some(chat)) => return chat.action_sheet_focus(*k),
             (Target::Shell(Control::EntryMenu(k)), None, Some(chat))
                 if chat.entries.menu.is_some() =>
             {
@@ -369,7 +373,8 @@ impl ChatScene {
         });
     }
 
-    /// The delete question or the message menu, when one is open.
+    /// The delete question, the phone's action sheet or the message menu,
+    /// when one is open.
     fn accessible_entry_layers(&self, tree: &mut Snapshot) -> bool {
         if let Some((frame, buttons)) = self.delete_question_nodes() {
             let mut node = Node::new(Role::AlertDialog);
@@ -385,6 +390,23 @@ impl ChatScene {
             }
             if let Some(notice) = self.entry_layer_notice() {
                 tree.notice(frame, notice, Live::Assertive);
+            }
+            return true;
+        }
+        if let Some((card, stops)) = self.action_sheet_nodes() {
+            let mut node = Node::new(Role::Dialog);
+            node.set_label(web!("message.actions"));
+            node.set_modal();
+            tree.push(Target::ActionSheet, card, node, false);
+            for (k, (r, name, pressed, focused)) in stops.into_iter().enumerate() {
+                let mut node = Node::new(Role::Button);
+                node.set_label(name);
+                if let Some(pressed) = pressed {
+                    node.set_toggled(Toggled::from(pressed));
+                }
+                node.add_action(Request::Focus);
+                node.add_action(Request::Click);
+                tree.push(Target::ActionStop(k), r, node, focused);
             }
             return true;
         }
