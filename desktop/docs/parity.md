@@ -269,6 +269,7 @@ Known differences:
 Known differences:
 
 - What lies behind a dialog is darkened and blurred, as the web's styles ask for. The web's build loses the blur in Chrome. Where the graphics driver refuses it, the app only darkens.
+- Jumps to a message, to the newest one and to a group of emoji land at once with **Ogranicz animacje**. The web still glides there.
 
 ## Window and display
 
