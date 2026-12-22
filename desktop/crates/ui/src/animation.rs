@@ -87,62 +87,6 @@ pub fn standard(progress: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
-/// One value easing between closed and open over a set time, as a CSS
-/// transition on a single property: a reversal starts from where it is.
-#[derive(Clone, Copy, Debug)]
-pub struct Eased {
-    from: f32,
-    target: f32,
-    value: f32,
-    since: u64,
-    ms: u64,
-}
-
-impl Eased {
-    /// Resting at `open` until the first change.
-    pub const fn settled(open: bool, ms: u64) -> Self {
-        let value = if open { 1.0 } else { 0.0 };
-        Self {
-            from: value,
-            target: value,
-            value,
-            since: 0,
-            ms,
-        }
-    }
-    pub fn value(&self) -> f32 {
-        self.value
-    }
-    pub fn open(&self) -> bool {
-        self.target == 1.0
-    }
-    pub fn set(&mut self, open: bool, now_ms: u64) {
-        let target = if open { 1.0 } else { 0.0 };
-        if target != self.target {
-            self.tick(now_ms);
-            (self.from, self.target, self.since) = (self.value, target, now_ms);
-        }
-    }
-    /// Jumps to the target, for reduced motion.
-    pub fn finish(&mut self) {
-        (self.from, self.value) = (self.target, self.target);
-    }
-    /// Returns true only while a future frame is needed.
-    pub fn tick(&mut self, now_ms: u64) -> bool {
-        if self.value == self.target {
-            return false;
-        }
-        let elapsed = now_ms.saturating_sub(self.since);
-        if elapsed >= self.ms {
-            self.value = self.target;
-            return false;
-        }
-        let eased = standard(elapsed as f32 / self.ms as f32);
-        self.value = self.from + (self.target - self.from) * eased;
-        true
-    }
-}
-
 /// A highlight handed from one key to the next: the new key eases in while
 /// the one it left eases out over the same time, as `:hover` transitions do
 /// on two neighbouring elements.
@@ -224,26 +168,6 @@ fn standard_easing_matches_the_web_curve() {
         assert!(v >= last);
         last = v;
     }
-}
-
-#[test]
-fn eased_reverses_from_where_it_is() {
-    let mut e = Eased::settled(false, 200);
-    assert!(!e.tick(0));
-    e.set(true, 1000);
-    assert!(e.tick(1100));
-    let half = e.value();
-    assert!(half > 0.5 && half < 1.0);
-    e.set(false, 1100);
-    assert_eq!(e.value(), half);
-    assert!(e.tick(1150));
-    assert!(e.value() < half);
-    assert!(!e.tick(1300));
-    assert_eq!(e.value(), 0.0);
-    e.set(true, 2000);
-    e.finish();
-    assert!(!e.tick(2000));
-    assert_eq!(e.value(), 1.0);
 }
 
 #[test]
