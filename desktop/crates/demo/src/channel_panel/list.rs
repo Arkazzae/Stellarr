@@ -3,6 +3,7 @@
 //! Rows are wrapped once per change in `reflow_panel`, never while painting.
 use super::*;
 use crate::controls::{Button, Look, Place, State};
+use crate::shell::{BAR, Bar, pull};
 use materials::Item;
 use std::hash::Hash;
 use std::ops::Range;
@@ -218,10 +219,26 @@ impl Card {
     }
 }
 
+/// `.cp-dur`: a video's length in the corner of its tile, a dark chip in
+/// both themes.
+fn paint_length(s: &mut Surface, tile: Rect, length: &str) {
+    const FACE: Face = Face::new(11, 500).tabular();
+    // The line is 17.6 px, and the tile's own border is over the corner.
+    let (w, h) = (FACE.width(length) + 10, 20);
+    let (x, y) = (right(tile) - 5 - w as i32, bottom(tile) - 5 - h as i32);
+    s.rounded(Rect::new(x, y, w, h), 6, Color::rgba(10, 10, 10, 204));
+    let ink = Color::rgba(250, 250, 250, 255);
+    FACE.draw(s, x + 5, FACE.line_in(1760, y, h), length, ink);
+}
+
 impl ChannelPanel {
     /// The pictures of the media's tiles near a view `tall` high, by path,
-    /// and whether each is on it. A video's poster comes with its message.
-    pub(crate) fn tile_pictures(&self, tall: u32) -> impl Iterator<Item = (&str, bool)> {
+    /// what stands in for each and whether it is on the view. A video's
+    /// poster comes with its message.
+    pub(crate) fn tile_pictures(
+        &self,
+        tall: u32,
+    ) -> impl Iterator<Item = (&str, Option<&str>, bool)> {
         let tab = self.open && !self.reading() && self.tab == 2;
         let slots = tab.then_some(&self.layout.slots).into_iter().flatten();
         let (top, end) = (self.scroll as i32, (self.scroll + tall) as i32);
@@ -229,13 +246,13 @@ impl ChannelPanel {
             let Kind::Item(i) = slot.kind else {
                 return None;
             };
-            let Some(Item::Tile { preview, .. }) = self.items.get(i) else {
+            let Some(Item::Tile { preview, blur, .. }) = self.items.get(i) else {
                 return None;
             };
             let path = preview.as_deref().filter(|p| !p.ends_with("/poster"))?;
             let r = slot.rect;
             let within = |by: i32| bottom(r) > top - by && r.y < end + by;
-            within(TILES_AHEAD * r.height as i32).then(|| (path, within(0)))
+            within(TILES_AHEAD * r.height as i32).then(|| (path, blur.as_deref(), within(0)))
         })
     }
 }
@@ -312,15 +329,35 @@ impl ChatScene {
         (out, labelled)
     }
 
+    /// The scrollbar takes its 8 px from the rows once they overflow.
     pub(crate) fn reflow_panel(&mut self) {
         if !self.panel.open || self.panel.reading() {
             return;
         }
-        let w = self.panel_rect().width as i32;
+        let body = self.panel_body().height;
+        let mut layout = self.lay_panel(0);
+        if layout.height > body {
+            layout = self.lay_panel(BAR as i32)
+        }
+        let p = &mut self.panel;
+        p.scroll = p.scroll.min(layout.height.saturating_sub(body));
+        p.layout = layout;
+        let targets = self.panel_targets();
+        let p = &mut self.panel;
+        if p.focus.is_some_and(|t| !targets.contains(&t)) {
+            p.focus = Some(if p.tab == 0 {
+                Target::Query
+            } else {
+                Target::Tab(p.tab)
+            })
+        }
+    }
+    /// The open tab's rows, with `bar` pixels at their right left free.
+    fn lay_panel(&self, bar: i32) -> Layout {
+        let w = self.panel_rect().width as i32 - bar;
         let button = self.panel_button();
         let unpin = self.panel.tab == 1 && self.suggestions.allowed("manageMessages");
-        let body = self.panel_body().height;
-        let p = &mut self.panel;
+        let p = &self.panel;
         let tab = p.tab;
         let (x, top) = if tab == 0 { (8, 0) } else { (12, 1200) };
         let w = w - 2 * x;
@@ -423,20 +460,32 @@ impl ChatScene {
             flow.put(Kind::More, x, w, 100 * button, vec![]);
         }
         flow.gap(12);
-        p.layout = Layout {
+        Layout {
             slots: flow.slots,
             height: px(flow.y) as u32,
-        };
-        p.scroll = p.scroll.min(p.layout.height.saturating_sub(body));
-        let targets = self.panel_targets();
-        let p = &mut self.panel;
-        if p.focus.is_some_and(|t| !targets.contains(&t)) {
-            p.focus = Some(if p.tab == 0 {
-                Target::Query
-            } else {
-                Target::Tab(p.tab)
-            })
         }
+    }
+    /// None while everything fits.
+    fn panel_scroll_bar(&self) -> Option<Bar> {
+        Bar {
+            view: self.panel_body(),
+            tall: self.panel.layout.height as i32,
+            at: self.panel.scroll as i32,
+        }
+        .over()
+    }
+    fn paint_panel_scroll_bar(&self, s: &mut Surface) {
+        let Some(bar) = self.panel_scroll_bar() else {
+            return;
+        };
+        let (x, y) = self.panel.pointer.unwrap_or((-1, -1));
+        let over = bar.thumb().contains(x, y) && !self.under_layer(x, y);
+        let ink = if self.panel.grab.is_some() || over {
+            self.appearance.tones.line_strong
+        } else {
+            LINE
+        };
+        s.fill(bar.mark(), ink)
     }
 
     /// Keyboard order: the selected tab, the close button, the search field
@@ -514,7 +563,7 @@ impl ChatScene {
     /// What the pointer is on in the panel's lists, which lights it.
     pub(crate) fn panel_hover(&self) -> Option<Target> {
         let p = &self.panel;
-        let (x, y) = p.pointer.filter(|_| p.open && !p.reading())?;
+        let (x, y) = (p.pointer).filter(|_| p.open && !p.reading() && p.grab.is_none())?;
         self.panel_target_at(x, y)
     }
     /// Over the panel or its thread, which have a pointer of their own.
@@ -552,7 +601,15 @@ impl ChatScene {
             },
             _ => return None,
         };
-        Some((self.panel_target_rect(t)?, words))
+        let r = self.panel_target_rect(t)?;
+        let head = matches!(t, Target::Tab(_) | Target::Close);
+        // Of what is scrolled half out of the list, the half that shows.
+        let r = if head {
+            r
+        } else {
+            r.intersection(self.panel_body())?
+        };
+        Some((r, words))
     }
     pub(crate) fn panel_target_at(&self, x: i32, y: i32) -> Option<Target> {
         let r = self.panel_rect();
@@ -812,8 +869,7 @@ impl ChatScene {
         use chat_ops::cards::Hit as CardHit;
         let (message, hit) = match self.panel.items.get(i) {
             Some(Item::Link { href, .. }) => {
-                let href = href.clone();
-                self.confirm_link(href);
+                self.action = Some(Action::OpenWeb(href.clone()));
                 return;
             }
             Some(Item::Tile {
@@ -941,6 +997,13 @@ impl ChatScene {
             self.panel.pointer = Some((*x, *y));
         }
         let pointer = self.panel.pointer;
+        let bar = self.panel_scroll_bar();
+        if let Some(to) = pull(bar, &mut self.panel.grab, e, pointer) {
+            if let Some(y) = to {
+                self.panel.scroll = y as u32
+            }
+            return true;
+        }
         let inside = pointer.is_some_and(|(x, y)| r.contains(x, y));
         let at = pointer.and_then(|(x, y)| self.panel_target_at(x, y));
         match e {
@@ -1221,6 +1284,7 @@ impl ChatScene {
                     self.paint_slot(s, slot, at, hover);
                 }
             });
+            self.paint_panel_scroll_bar(s);
         });
     }
     fn paint_query(&self, s: &mut Surface) {
@@ -1447,6 +1511,7 @@ impl ChatScene {
                 file,
                 preview,
                 video,
+                length,
                 asset,
                 ..
             } => {
@@ -1480,6 +1545,9 @@ impl ChatScene {
                     s.rounded(c, 14, disc);
                     let ink = if hot { ON_BRAND } else { INK };
                     icon(s, "play", c.x + 7, c.y + 7, 14, ink);
+                }
+                if let Some(length) = length {
+                    paint_length(s, at, length)
                 }
                 // A video is saved by a press; the picture has no line for
                 // how that goes.

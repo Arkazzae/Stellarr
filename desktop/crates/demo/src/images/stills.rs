@@ -145,6 +145,29 @@ impl Stills {
         let clips = self.kept.values().filter_map(|kept| kept.clip.as_ref());
         clips.filter(|clip| clip.runs()).count()
     }
+    /// Keeps what stands in for the picture at `path`, on the view and not
+    /// in yet.
+    fn stand_in(&mut self, path: &str, blur: Option<&str>) {
+        use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+        static SHOWN: AtomicU64 = AtomicU64::new(1);
+        if !self.blurs.contains_key(path) {
+            let blur = blur.and_then(placeholder::decode);
+            let blur = blur.map(|b| (SHOWN.fetch_add(1, Relaxed), b));
+            self.blurs.insert(path.into(), blur);
+        }
+    }
+    fn paint_stand_in(&self, s: &mut Surface, path: &str, r: Rect, radius: u32) {
+        if let Some(Some((id, blur))) = self.blurs.get(path) {
+            let picture = Picture {
+                id: picture_id("blur", id),
+                version: 0,
+                width: blur.width,
+                height: blur.height,
+                rgba: &blur.rgba,
+            };
+            s.kept_cover(r, picture, radius);
+        }
+    }
     fn trim(&mut self) {
         let mut total: usize = self
             .kept
@@ -276,12 +299,8 @@ impl ChatScene {
                     let runs = seen && if i.is_some() { rows_run } else { running };
                     let runs = runs.then_some(now);
                     let Some(kept) = stills.look(&path, runs) else {
-                        if seen && !stills.blurs.contains_key(&*path) {
-                            static SHOWN: std::sync::atomic::AtomicU64 =
-                                std::sync::atomic::AtomicU64::new(1);
-                            let blur = blur.and_then(placeholder::decode);
-                            let id = SHOWN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                            stills.blurs.insert(path.to_string(), blur.map(|b| (id, b)));
+                        if seen {
+                            stills.stand_in(&path, blur)
                         }
                         miss(&path, seen);
                         continue;
@@ -305,9 +324,12 @@ impl ChatScene {
             }
         }
         if !self.social.open {
-            for (path, seen) in self.panel.tile_pictures(panel) {
+            for (path, blur, seen) in self.panel.tile_pictures(panel) {
                 let runs = (seen && running).then_some(now);
                 if stills.look(path, runs).is_none() {
+                    if seen {
+                        stills.stand_in(path, blur)
+                    }
                     miss(path, seen);
                 }
             }
@@ -342,13 +364,15 @@ impl ChatScene {
             self.measure_thread_pictures(&thread);
         }
     }
-    /// The file kept at `path` over the whole of the tile `r`; false while
-    /// it is not in.
+    /// The file kept at `path` over the whole of the tile `r`, or what
+    /// stands in for it; false while it is not in.
     pub(crate) fn paint_kept(&self, s: &mut Surface, path: &str, r: Rect, radius: u32) -> bool {
-        let kept = self.images.stills.kept.get(path);
+        let stills = &self.images.stills;
+        let kept = stills.kept.get(path);
         let clip = kept.and_then(|k| k.clip.as_ref());
-        if let Some(clip) = clip {
-            clip.cover(s, r, radius);
+        match clip {
+            Some(clip) => clip.cover(s, r, radius),
+            None => stills.paint_stand_in(s, path, r, radius),
         }
         clip.is_some()
     }
@@ -379,18 +403,7 @@ impl ChatScene {
                 let y = inner.y + stellarr_ui::text::centred(15, inner.height);
                 draw(s, inner.x + 22, y, &f.name, 15, BODY);
             }),
-            None => {
-                if let Some(Some((id, blur))) = stills.blurs.get(&*path) {
-                    let picture = Picture {
-                        id: picture_id("blur", id),
-                        version: 0,
-                        width: blur.width,
-                        height: blur.height,
-                        rgba: &blur.rgba,
-                    };
-                    s.kept_cover(inner, picture, 9);
-                }
-            }
+            None => stills.paint_stand_in(s, &path, inner, 9),
         }
         let tones = &self.appearance.tones;
         let edge = if hot {

@@ -514,6 +514,9 @@ fn media_and_links_include_the_loaded_transcript() {
     assert!(
         matches!(&c.panel.items[..], [materials::Item::Link { href, .. }] if href == "https://example.org/a")
     );
+    click(&mut c, Target::Item(0));
+    let opened = Some(Action::OpenWeb("https://example.org/a".into()));
+    assert_eq!(c.take_action(), opened);
 }
 
 #[test]
@@ -539,6 +542,8 @@ fn a_tiles_picture_is_asked_for_near_the_view_and_drawn() {
     old.attachments = (0..60)
         .map(|n| file(&format!("p{n}"), "image/png"))
         .collect();
+    let blur = "KaVyTs7u4u7u7u7u7O7u8t48S7u81i7S7u4=";
+    old.attachments[0].placeholder = Some(blur.into());
     let mut films = hit("films", "");
     films.created_at = "2026-01-04T10:00:00Z".into();
     films.attachments = vec![
@@ -559,13 +564,16 @@ fn a_tiles_picture_is_asked_for_near_the_view_and_drawn() {
     assert!(!has(&asked, "/assets/v/poster") && !has(&asked, "/assets/p59"));
 
     let tile = c.panel_target_rect(Target::Item(2)).unwrap();
-    let middle = |c: &ChatScene| {
+    let under = c.panel_target_rect(Target::Item(5)).unwrap();
+    let middle = |c: &ChatScene, tile: Rect| {
         let mut s = Surface::new(1280, 720);
         c.draw(&mut s);
         let at = 4 * ((tile.y as usize + 40) * 1280 + tile.x as usize + 40);
         s.pixels()[at..at + 4].to_vec()
     };
-    let grey = middle(&c);
+    // Its blurred stand-in, and the ground of one that has none.
+    let blurred = middle(&c, tile);
+    assert_ne!(blurred, middle(&c, under));
     let picture = Picture {
         frames: vec![Frame {
             width: 8,
@@ -577,10 +585,21 @@ fn a_tiles_picture_is_asked_for_near_the_view_and_drawn() {
     };
     c.still("/assets/p0".into(), Some(picture));
     c.tick(2);
-    assert!(middle(&c) != grey && !has(&wants.list(), "/assets/p0"));
+    assert!(middle(&c, tile) != blurred && !has(&wants.list(), "/assets/p0"));
 
-    c.panel.scroll = c.panel.layout.height;
-    c.reflow_panel();
+    // The scrollbar takes 8 px from the tiles, and its thumb drags them.
+    let over = tile.x + tile.width as i32 - (c.panel_body().x + c.panel_body().width as i32);
+    assert_eq!(over, -12 - 8);
+    let track = c.panel_body();
+    let (x, y) = (track.x + track.width as i32 - 4, track.y + 4);
+    c.event(Event::Move(x, y), 2);
+    assert_eq!(c.panel_hover(), None);
+    c.event(Event::Down, 2);
+    c.event(Event::Move(x - 200, y + 9999), 2);
+    assert_eq!(c.panel.scroll, c.panel.layout.height - track.height);
+    c.event(Event::Up, 2);
+    c.event(Event::Move(x, y), 2);
+    assert_eq!(c.panel.scroll, c.panel.layout.height - track.height);
     c.tick(3);
     let asked = wants.list();
     assert!(has(&asked, "/assets/p59") && !has(&asked, "/assets/p1"));

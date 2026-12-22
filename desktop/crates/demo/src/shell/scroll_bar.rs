@@ -33,7 +33,46 @@ pub(crate) struct Bar {
     pub tall: i32,
     pub at: i32,
 }
+/// The bar of a layer that follows the pointer by itself, now at `at`.
+/// `held` is how far below its top the thumb is held. None for an event
+/// that is not the bar's, else where the content goes, if it does.
+pub(crate) fn pull(
+    bar: Option<Bar>,
+    held: &mut Option<i32>,
+    e: &Event,
+    at: Option<(i32, i32)>,
+) -> Option<Option<i32>> {
+    if let Some(grab) = *held {
+        return match e {
+            Event::Move(_, y) => Some(bar.map(|bar| bar.under(y - grab))),
+            // Out of the window it still holds.
+            Event::Leave => Some(None),
+            Event::Up | Event::Down | Event::Blur => {
+                *held = None;
+                matches!(e, Event::Up).then_some(None)
+            }
+            _ => None,
+        };
+    }
+    let (Event::Down, Some(bar), Some((x, y))) = (e, bar, at) else {
+        return None;
+    };
+    if !bar.track().contains(x, y) {
+        return None;
+    }
+    if !bar.thumb().contains(x, y) {
+        return Some(Some(bar.paged(y)));
+    }
+    *held = Some(y - bar.thumb().y);
+    Some(None)
+}
+
 impl Bar {
+    /// The bar once the content overflows its box.
+    pub fn over(self) -> Option<Self> {
+        let v = self.view;
+        (self.most() > 0 && v.width > WIDTH && v.height > 0).then_some(self)
+    }
     fn most(&self) -> i32 {
         self.tall - self.view.height as i32
     }
@@ -113,8 +152,7 @@ impl ChatScene {
             }
             Scrolled::Stage => self.stage_scrolled()?,
         };
-        let bar = Bar { view, tall, at };
-        (bar.most() > 0 && view.width > WIDTH && view.height > 0).then_some(bar)
+        Bar { view, tall, at }.over()
     }
     fn scroll_to(&mut self, what: Scrolled, at: i32) {
         match what {

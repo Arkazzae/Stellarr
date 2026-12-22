@@ -1678,4 +1678,4 @@ pub(crate) use media::{
 };
 pub use media::{Edge, PIP_SIZE, POPOUT_SIZE, PipInput, Windows};
 pub(crate) use motion::{SideKey, fade, mix};
-pub(crate) use scroll_bar::{Bar, Scrolled, WIDTH as BAR};
+pub(crate) use scroll_bar::{Bar, Scrolled, WIDTH as BAR, pull};

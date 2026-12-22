@@ -192,6 +192,8 @@ pub(super) struct ChannelPanel {
     keyboard: bool,
     layout: list::Layout,
     scroll: u32,
+    /// The scrollbar's thumb held, and how far below its top.
+    grab: Option<i32>,
     down: Option<Target>,
     pressed: Option<Hit>,
     /// The button went down in the field's words and is still held.
@@ -270,6 +272,7 @@ impl ChannelPanel {
         self.tab = tab;
         self.last = Some(tab);
         self.scroll = 0;
+        self.grab = None;
         self.rows.clear();
         self.items.clear();
         self.next = None;

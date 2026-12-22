@@ -2,7 +2,7 @@
 //! transcript are merged by message and listed newest first, as on the web.
 use super::*;
 use std::collections::HashMap;
-use stellarr_client::{gifs::Provider, images::valid};
+use stellarr_client::{gifs::Provider, images::valid, media::clock};
 
 pub(super) enum Item {
     Tile {
@@ -11,7 +11,11 @@ pub(super) enum Item {
         asset: String,
         name: String,
         preview: Option<String>,
+        /// What stands in for a picture until it is in.
+        blur: Option<String>,
         video: bool,
+        /// How long a video lasts, when that is known.
+        length: Option<String>,
         when: String,
     },
     File {
@@ -131,7 +135,9 @@ pub(super) fn media<'a>(
                         asset: f.id.clone(),
                         name: f.name.clone(),
                         preview: path.filter(|p| valid(p)),
+                        blur: f.placeholder.clone().filter(|_| image),
                         video: !image,
+                        length: f.duration().filter(|_| !image).map(clock),
                         when: when.clone(),
                     }
                 } else {
@@ -232,7 +238,7 @@ fn reqwest_host(href: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use stellarr_client::chat_ops::{Attachment, Embed};
+    use stellarr_client::chat_ops::{Attachment, Embed, Seconds};
 
     fn message(id: &str, at: &str, content: &str) -> Arc<Wire> {
         let mut m = Wire {
@@ -266,6 +272,8 @@ mod tests {
             file("f1", "notes.tar.gz", "application/gzip"),
             file("v1", "clip.mp4", "video/mp4"),
         ];
+        old.attachments[0].placeholder = Some("x".into());
+        old.attachments[3].duration_seconds = Some(Seconds(75.9));
         let mut new = (*message("b", "2026-01-02T10:00:00.500Z", "")).clone();
         new.attachments = vec![file("f2", "README", "text/plain")];
         let mut system = (*message("c", "2026-01-03T10:00:00Z", "")).clone();
@@ -283,18 +291,23 @@ mod tests {
             })
             .collect();
         assert_eq!(names, ["PLIK", "clip.mp4", "GZ", "one.png", "two.png"]);
-        let Item::Tile { preview, .. } = &items[3] else {
-            panic!()
-        };
-        assert_eq!(preview.as_deref(), Some("/assets/i1"));
-        assert!(matches!(
-            &items[1],
+        let tile = |i: usize| match &items[i] {
             Item::Tile {
-                video: true,
-                preview: None,
+                preview,
+                blur,
+                video,
+                length,
                 ..
-            }
-        ));
+            } => (
+                preview.as_deref(),
+                blur.as_deref(),
+                *video,
+                length.as_deref(),
+            ),
+            _ => panic!("no tile"),
+        };
+        assert_eq!(tile(3), (Some("/assets/i1"), Some("x"), false, None));
+        assert_eq!(tile(1), (None, None, true, Some("1:15")));
         assert_eq!(bytes(2048), "2 KB");
         assert_eq!(bytes(1536 * 1024), "1.5 MB");
         assert_eq!(bytes(12), "12 B");
