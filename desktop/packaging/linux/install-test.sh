@@ -53,10 +53,10 @@ rpm)
     rpm -K "$rpm" | tee /dev/stderr | grep -q ': digests signatures OK$' ||
         fail 'the rpm does not carry a good signature by the test key'
     if command -v dnf >/dev/null; then
-        as_root dnf -y install "$rpm" xorg-x11-server-Xvfb mesa-dri-drivers mesa-vulkan-drivers \
+        bash tools/rpm-install.sh "$rpm" xorg-x11-server-Xvfb mesa-dri-drivers mesa-vulkan-drivers \
             mesa-libEGL shadow-utils util-linux findutils
     else
-        as_root zypper --non-interactive install "$rpm" xorg-x11-server-Xvfb Mesa-dri Mesa-libEGL1 \
+        bash tools/rpm-install.sh "$rpm" xorg-x11-server-Xvfb Mesa-dri Mesa-libEGL1 \
             libvulkan_lvp shadow util-linux findutils
     fi
     ;;
@@ -153,7 +153,7 @@ rpm)
     if command -v dnf >/dev/null; then
         as_root dnf -y remove stellarr-desktop
     else
-        as_root zypper --non-interactive remove stellarr-desktop
+        as_root zypper --non-interactive --no-refresh remove stellarr-desktop
     fi
     ;;
 esac
