@@ -1514,8 +1514,15 @@ mod tests {
         press(&mut scene, Button::Fresh);
         assert_eq!(scene.take_action(), prepare);
         scene.social_result(code("two"));
-        press(&mut scene, Button::Saved);
         scene.event(Event::Text("password".into()), 0);
+        // Space turns the box and writes nothing. Enter in it sends the form
+        // once that is ready, and leaves the box as it is.
+        scene.social.home.focus = Some(Button::Saved);
+        scene.event(Event::Key(Key::Enter), 0);
+        assert!(scene.take_action().is_none() && !scene.social.saved);
+        scene.event(Event::Text(" ".into()), 0);
+        assert!(scene.social.saved);
+        assert_eq!(scene.social.field.body, "password");
         scene.event(Event::Key(Key::Enter), 0);
         assert!(matches!(
             scene.take_action(),

@@ -1926,10 +1926,10 @@ impl State {
                     }
                 {
                     if request.action == accesskit::Action::Click {
-                        let enter = Event::Key(stellarr_demo::Key::Enter);
+                        let press = item.press();
                         match role {
-                            Role::Main => scene.event(enter, now),
-                            _ => scene.popout_event(enter, now),
+                            Role::Main => scene.event(press, now),
+                            _ => scene.popout_event(press, now),
                         };
                     }
                     acted = true;

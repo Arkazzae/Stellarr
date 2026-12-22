@@ -312,6 +312,15 @@ impl Item {
                     | Target::Month
             ) || self.node.label() == other.node.label())
     }
+    /// The key a reader's press stands for once the item has the keyboard:
+    /// Space for a box to tick, in which Enter may send the form it is in.
+    pub fn press(&self) -> Event {
+        if self.node.role() == Role::CheckBox {
+            Event::Text(" ".into())
+        } else {
+            Event::Key(Key::Enter)
+        }
+    }
     // The host validates this item against a fresh snapshot before dispatch.
     pub fn focus(&self, login: Option<&mut Login>, chat: Option<&mut ChatScene>) -> bool {
         match (&self.target, login, chat) {

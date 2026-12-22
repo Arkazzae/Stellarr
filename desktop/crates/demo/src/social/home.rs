@@ -567,6 +567,26 @@ impl ChatScene {
                 }
                 return None;
             }
+            // In an open step Space presses what has the keyboard and turns
+            // the box, in which Enter sends the form, as on the web.
+            Event::Key(Key::Enter) if focused && p.home.focus == Some(Button::Saved) => {
+                if !p.code_ready() {
+                    return None;
+                }
+                p.home.focus = None
+            }
+            Event::Text(ref t)
+                if p.security.is_some()
+                    && t == " "
+                    && focused
+                    && p.home.focus != Some(Button::Input) =>
+            {
+                if p.home.focus != Some(Button::Saved) {
+                    return Some(Event::Key(Key::Enter));
+                }
+                p.saved ^= !p.busy();
+                return None;
+            }
             _ if p.security.is_some() => {}
             Event::Down => {
                 if p.friends.menu.is_some() && !self.menu_pressed() {

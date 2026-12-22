@@ -714,8 +714,9 @@ mod tests {
     /// Focus from the tree, then Enter, as the window does for a click.
     fn press(scene: &mut ChatScene, name: &str) {
         let t = tree(scene);
-        assert!(named(&t, name).focus(None, Some(&mut *scene)), "{name}");
-        scene.event(Event::Key(Key::Enter), 0);
+        let item = named(&t, name);
+        assert!(item.focus(None, Some(&mut *scene)), "{name}");
+        scene.event(item.press(), 0);
     }
 
     #[test]
