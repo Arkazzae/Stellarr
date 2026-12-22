@@ -32,4 +32,4 @@ STELLARR_PREVIEW_DIR="$(mktemp -d)" cargo test --locked -p stellarr-demo preview
 cargo test --locked -p stellarr-demo measure_appearance -- --ignored --nocapture
 ```
 
-Test `native_settings` wymaga lokalnej kompilacji API według [README](../README.md). Używa jednorazowego konta. Test pomiarowy zapisuje polecenia rysowania 100 klatek przy 1280 × 800 i 1000 wiadomościach. Zmienia kolejność wariantów w 11 parach. Porównuje Midnight z własną kopią Harbor w tej samej kompilacji. Nie mierzy pracy GPU ani startu aplikacji.
+Test `native_settings` wymaga lokalnej kompilacji API według [DEVELOPMENT.md](../DEVELOPMENT.md#test-against-the-repositorys-api). Używa jednorazowego konta. Test pomiarowy zapisuje polecenia rysowania 100 klatek przy 1280 × 800 i 1000 wiadomościach. Zmienia kolejność wariantów w 11 parach. Porównuje Midnight z własną kopią Harbor w tej samej kompilacji. Nie mierzy pracy GPU ani startu aplikacji.

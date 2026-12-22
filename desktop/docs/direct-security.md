@@ -89,7 +89,7 @@ The server checks upload IDs when matching a repeated client message ID. If the 
 
 ## Reproducing the checks
 
-Run from the desktop directory with the local disposable API test setup described in the [README](../README.md#checks-and-snapshots).
+Run from the desktop directory with the local disposable API test setup described in the [development guide](../DEVELOPMENT.md#test-against-the-repositorys-api).
 
 ```sh
 cargo test --locked -p stellarr-client --lib

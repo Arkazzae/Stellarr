@@ -1,76 +1,144 @@
-# Stellarr Desktop na gałęzi dev
+# Working on Stellarr Desktop
 
-**Stan z 20 grudnia 2026 r.** Opis obejmuje zmiany do [ae0f51886](https://github.com/Arkazzae/Stellarr/commit/ae0f518864568b1f86826c27a51e50abde99463c). Przed wydaniem `desktop-v0.1.0`, pierwszym wydaniem klienta, poprawiono w nim zdania, które późniejsze zmiany uczyniły nieprawdziwymi; samych późniejszych zmian opis nie obejmuje. Klient dla Windows i Linuksa korzysta z Rust, winit i wgpu, bez WebView; tylko aktywności HTML działają w osobnym silniku Chromium. SSO może otworzyć przeglądarkę systemową. [Porównanie z WWW](docs/parity.md) zawiera starszą macierz ekranów i późniejsze porównania na wspólnych danych. Nadal brakuje pełnej zgodności obsługi i wyglądu.
+This document is for someone who changes the client: how to build it, what to run before a commit, how to test it against the repository's API and where to look in the code. The [client guide](docs/guide.md) describes the app from the outside. The commands run from `desktop/`.
 
-## Nawigacja i czat
+## Set up
 
-- W [panelu kanałów](crates/demo/src/shell/navigation/drag.rs) można przeciągać sekcje, kanały i uczestników rozmów głosowych. Po ustawieniu fokusu naciśnij spację, wybierz miejsce strzałkami ↑ i ↓, a następnie potwierdź spacją, Enterem lub Tab. Escape anuluje ruch. Do zmiany układu potrzeba uprawnienia do zarządzania kanałami, a do przeniesienia innej osoby uprawnienia do moderacji. Podgląd przesuwa sąsiednie wiersze. Przy krawędzi lista przewija się pod wskaźnikiem. Komunikaty są widoczne na ekranie, a czytniki ekranu dostają je w aktywnym regionie; NVDA i Orca nie zostały jeszcze sprawdzone. Pozostają płynne animacje przesunięć i próby dotykowe.
-- Ikony serwerów korzystają z kolejki obrazów wybranej instancji. Klient aktualizuje je po `ServerUpdated`. W trakcie pobierania lub przy braku ikony wyświetla inicjały.
-- [Obsługa nawigacji](crates/client/src/worker/navigation.rs) stosuje zmiany nazwy serwera i kolejności znanych kanałów oraz sekcji bez ponownego pobierania historii. Po zmianie dostępu lub wznowieniu połączenia klient sprawdza aktualny układ. Utrata kanału tekstowego powoduje przebudowę subskrypcji i usunięcie niedostępnej historii z pamięci podręcznej. Szkice kanałowe wracają tylko dla zachowanych identyfikatorów w obrębie tego samego konta i serwera.
-- Karty linków reagują na `MessageEmbedsUpdated`. Klient sprawdza kanał, wiadomość i adres po edycji, zachowuje pozycję czytania i po rozłączeniu odświeża widoczną historię. Miniatury pochodzą z zasobów serwera. Karty są statyczne, ukryte przy spoilerach, a otwarcie adresu wymaga potwierdzenia. Zwarty edytor dostosowuje przyciski do szerokości okna i sterowania dotykowego. Menu wiadomości pozostaje dostępne obok wąskiej karty.
-- Historia ma okno do 1000 wpisów. [Wątek](docs/threads.md) można otworzyć z wiadomości lub z listy przy kanale. Od 1280 px mieści się obok rozmowy w panelu o szerokości 480 px. Można go także rozwinąć na szerokość rozmowy. Odpowiedzi mają osobne szkice, pliki, ankiety, terminy, GIF-y, kod i nagrania głosowe. Po utracie dostępu do kanału klient usuwa jego szkice. Do sprawdzenia pozostają starsze nieprzeczytane wpisy i skoki do wyników wyszukiwania.
-- [Karta osoby](docs/profiles.md) otwiera się przy nazwie lub awatarze autora i na liście osób. Można w niej wpisać wiadomość prywatną. Nieudane otwarcie rozmowy usuwa szkic karty. Po błędzie wysyłki tekst zostaje w edytorze DM. W szyfrowanej rozmowie po odblokowaniu trzeba sprawdzić szkic i osobno potwierdzić wysłanie. Klient sprawdza rozmówcę i stan ochrony.
-- [Tekst dwukierunkowy](docs/bidirectional-text.md) w wiadomościach i edytorze kanału korzysta z pozycji glifów do zaznaczania, ustawiania kursora i obsługi odnośników. Klawiatura przechodzi po grafemach w kolejności logicznej. Podział na fragmenty do 1024 bajtów UTF-8 i granice stylów mogą zmienić łączenie znaków lub kolejność wizualną. Pozostają różnice kroju i położenia tekstu zależne od systemu.
-- [Wyszukiwarka GIF-ów](docs/gifs.md) działa w kanałach. Wybranie kafelka od razu wysyła link i zachowuje szkic. Własnego dostawcę obsługuje instancja. Przy włączonym GIPHY urządzenie kontaktuje się bezpośrednio z dostawcą, który widzi adres IP i zapytanie. Klient używa osobnego połączenia bez danych sesji Stellarr. Po wyłączeniu GIPHY można świadomie załadować pojedynczy link. Automatyczne pobieranie omija rozmowy prywatne, kod i wiadomości ze znacznikami spoilera.
+rustup installs the Rust release that [`rust-toolchain.toml`](rust-toolchain.toml) names on first use. The window needs a graphical session and a driver for Vulkan, DirectX 12, Metal or OpenGL.
 
-## Język, wygląd i administracja
+- **Linux:** a C/C++ toolchain, CMake, pkg-config and the ALSA and Opus development packages, `libasound2-dev` and `libopus-dev` on Ubuntu. `libpulse-dev` builds `stellarr-monitor`, the helper that records the system's sound.
+- **Windows:** the x64 MSVC toolchain, the Windows SDK and CMake.
+- **macOS:** the packages do not target it, but the app builds and runs for development. With Homebrew's Opus, set `OPUS_LIB_DIR` to its prefix, for example `OPUS_LIB_DIR=/opt/homebrew/opt/opus` on Apple silicon.
 
-- Polski, angielski i niemiecki można wybrać na ekranie logowania i w panelu **Język** ustawień użytkownika. Po wylogowaniu wraca język ekranu logowania. Tłumaczenia obejmują m.in. rozmowy, kalendarz, moderację, administrację, ustawienia dźwięku i okna plików. [Tabela komunikatów](crates/demo/src/language/errors.rs) obejmuje znane teksty klienta. Nadal mogą pojawić się komunikaty po polsku. Sprawdzić długie podpisy w wąskich oknach oraz daty przy zmianie czasu.
-- [Edytor własnej palety](docs/custom-themes.md) pozwala podejrzeć kolory, zapisać je na koncie i wymienić plik motywu. Z CSS odczytuje tylko znane deklaracje kolorów. Obraz tła z pliku pozostaje w pamięci na czas sesji. Eksport pomija tapetę, CSS i ustawienia czytelności. Interfejs wykorzystuje 16 z 18 ról kolorów. Brakuje konwersji BetterDiscord.
-- [Import z Discorda](docs/discord-import.md) jest dostępny przy tworzeniu serwera. Serwer Stellarr otrzymuje token bota i sprawdza uprawnienia. Klient maskuje token i nie zapisuje go w ustawieniach. Można wybrać kanały i sekcje, zakres historii oraz wątki. Dopiero potwierdzenie podsumowania rozpoczyna import na nowy prywatny serwer. Po zamknięciu okna zadanie może trwać dalej. Ponowne otwarcie sprawdza ostatnie zadanie konta. Wznowienie i uzupełnienie załączników wymagają ponownego podania tokenu. Odrzucenie nieopublikowanego, nieudanego importu wymaga potwierdzenia.
+If CMake 4 rejects the policy version of the bundled Opus sources, set `CMAKE_POLICY_VERSION_MINIMUM=3.5`.
 
-## Konto i prywatność
+```sh
+cargo run --release --locked -p stellarr-desktop
+```
 
-- Ustawienie autostartu dotyczy konkretnej instalacji i użytkownika systemu. Windows korzysta z wpisu Run w HKCU, Linux z XDG Autostart. Sprawdzić ponowne logowanie, zmianę położenia AppImage i dwie instalacje. Pozostają testy [kluczy dostępu](docs/passkeys.md) na urządzeniach, powrotu z SSO, łączenia kont oraz zmian dostępu przy otwartym formularzu administracyjnym.
-- Po `EncryptionAccountChanged` klient porównuje tożsamość, urządzenie i kopię odzyskiwania. Błąd albo przekroczenie 500 ms od rozpoczęcia sprawdzania blokuje rozmowę. Osobne połączenie głosowe natychmiast zatrzymuje szyfrowane media. Rozłączenie usuwa z pamięci klucze rozmowy, odszyfrowane dane i prywatne szkice. Po powrocie trzeba ponownie odblokować rozmowę i świadomie wznowić połączenie.
-- DM obsługuje do dziesięciu plików. Podgląd zaszyfrowanego obrazu działa w pamięci, poza wspólną pamięcią podręczną. Po utracie potwierdzenia ostatniej wysyłki ręczne ponowienie sprawdza stan ochrony i wykorzystuje te same przesłane pliki oraz zaszyfrowaną kopertę. Zmiana pliku na dysku wymaga ponownego wyboru. Najpierw sprawdzić, czy wiadomość dotarła. [Zasady ochrony DM i testy](docs/direct-security.md) opisują też zachowanie po zmianie urządzenia.
-- Pobrane pliki pozostają po wylogowaniu. Ustawienie `STELLARR_CACHE_DIR` włącza zapis jawnej historii kanałów na dysku. [Instrukcja klienta](docs/guide.md#history-synchronization-and-privacy) opisuje zakres zapisu.
+`stellarr-desktop --version`, or `-V`, prints the version and exits before any window opens. `--smoke-test`, `--benchmark` and `--idle` run beside a copy that is already open. [FFmpeg](packaging/README.md#build-packages) for video and the activity engine for [HTML activities](docs/activities.md#strony-pakietów) are built separately; without them the app runs and leaves those parts out.
 
-## Powiadomienia, terminy i polecenia
-
-Dzwonek pokazuje do 99 nieprzeczytanych wpisów. Zaproszenia są widoczne na każdym serwerze. Karta **Zaplanowane** w skrzynce pokazuje kolejkę Twojego konta ze wszystkich serwerów i rozmów. Lista kanału i zegar w DM zachowują własny zakres. Nie można planować wysyłki do szyfrowanej rozmowy.
-
-[Obsługa zdarzeń](crates/client/src/live.rs) grupuje zmiany przez 120 ms. Odświeża licznik i otwarte widoki skrzynki, kolejek, wydarzeń i zapisów, poleceń botów, podpowiedzi oraz emoji. Po wznowieniu połączenia klient ponownie pobiera dane. Edytor i potwierdzenie pozostają otwarte. Wynik polecenia jest śledzony do zamknięcia okna. Sprawdzenie wersji przed zapisem wydarzenia lub zmianą pozycji kolejki konta nie wyklucza równoczesnej zmiany na serwerze. Zobacz [instrukcję i testy kolejki](docs/live-agenda.md).
-
-[Powiadomienia systemowe](docs/notifications.md) obejmują wzmianki w nowych wiadomościach kanału oraz przychodzące połączenia prywatne. Windows korzysta z WinRT, Linux z usługi powiadomień sesji. Powiadomienia mają stałą treść. Otwarcie nie odbiera połączenia. Dostęp do rozmowy nadal wymaga zwykłej kontroli szyfrowania. Klient nie wybudza się po zamknięciu. Na obu systemach sprawdzić dostarczanie, dźwięk, wyciszenia i reakcję na kliknięcie po utracie dostępu do kanału.
-
-Klient odświeża otwartą tablicę dźwięków po `SoundboardChanged` oraz informacje o aktywnościach głosowych po `VoiceActivityChanged`. Obsługa `ActivityRoomUpdate` w quizie sprawdza identyfikator aktywnej ramki. Klient obsługuje zgodne [aktywności natywne](docs/activities.md). Pobrany HTML i JavaScript uruchamia tylko w silniku aktywności opartym na Chromium, który pakiety mają obok aplikacji. Przejęcie miejsca z innego urządzenia i odrzucenie pakietu bez deklaracji sprawdza test `real_activity` na prawdziwym API. Wznowienie po rozłączeniu, zmianę prowadzącego w trakcie rundy, zakończenie aktywności przez kogoś innego i utratę miejsca po długiej przerwie sprawdzają testy na podstawionym serwerze. Te testy uruchamiają zastępczy rodzaj treści bez pliku quizu i bez zapisu wyniku, więc sprawdzają sam pokój: miejsce, prowadzącego i obecność. Po stronie aplikacji to samo robi zastępcza treść w testach aktywności: sprawdza, że rozmiar, widoczność, głośność, prowadzący, Tab i Esc trafiają do treści przez jeden interfejs, a wczytywanie i błąd rysuje aplikacja. Sprawdzić cofnięcie instalacji [bota](docs/bots.md).
-
-## Głos i obraz
-
-Kamerę i ekran można nadawać równocześnie i zatrzymywać osobno. Widok rozmowy pokazuje wszystkie osoby i ekrany naraz. Kafelki maleją do 150 px, potem widok się przewija. Wybrana osoba lub oglądany ekran zajmuje scenę, a pozostali przechodzą do paska pod nią. Ekran trzeba najpierw wybrać przyciskiem **Oglądaj**. Oglądany ekran można pokazać na pełnym ekranie. Jego dźwięk gra razem z obrazem, a suwak nad obrazem ustawia głośność udostępniającego. Ekran bez dźwięku ma napis **Bez dźwięku**. W rozmowie prywatnej nie ma siatki: środek zajmuje twarz lub kamera rozmówcy z czasem rozmowy, a ty jesteś małym kafelkiem w rogu. Udostępniony ekran zajmuje środek. Zamknięcie panelu lub wyciszenie mikrofonu nie zatrzymuje nadawania. Użyj **STOP**.
-
-Klient preferuje UDP. Jeżeli po 350 ms od zaakceptowania odpowiedzi SFU nadal nie ma połączenia, klient może spróbować bezpośredniego ICE-TCP przez IPv4. SFU musi ogłosić ten sam adres i port dla UDP i pasywnego TCP. Mechanizm działa podczas nawiązywania połączenia. Po utracie trasy w trakcie rozmowy klient sam otwiera nową sesję mediów na tym samym miejscu, jak klient WWW. Klient nie obsługuje tunelu przez proxy HTTP.
-
-[Zmiana 81ec8db1](https://github.com/Arkazzae/Stellarr/commit/81ec8db1c0ee23d0cbba6fff88112be263a32acc) dodaje [TURN](docs/media.md#instance-turn-relay). Jeśli po 1,2 s nadal nie ma połączenia, klient pobiera przez HTTPS świeże dane przekaźnika dla zalogowanego konta. Przekaźnik musi używać nazwy hosta SFU i jego uzgodnionego adresu IPv4. Klient preferuje TLS. Jeżeli instancja oferuje wyłącznie zwykły TURN, najpierw wybiera TCP. Po błędzie TLS nie przechodzi na połączenie bez TLS. Po wygaśnięciu danych dostępowych przekaźnika (zwykle po godzinie) rozmowa korzystająca z TURN traci trasę i otwiera nową sesję mediów ze świeżymi danymi przekaźnika.
-
-W pięciu seriach lokalnych prób z zablokowanymi trasami bezpośrednimi obie strony odebrały szyfrowane pakiety Opus z ciszą po 1,36–1,42 s przez TURN z UDP, TCP i TLS. Sprawdzono zamykanie połączeń, odrzucanie niezaufanych certyfikatów i błędnej nazwy hosta oraz transmisję syntetycznego obrazu z SFrame przez TURN z TCP. Testy korzystały z lokalnego SFU i tymczasowych przekaźników. Nie obejmowały publicznych sieci ani urządzeń przechwytywania.
-
-Pakiety zawierają własne FFmpeg z `packaging/ffmpeg.sh`, a testy wideo w CI korzystają z tej samej kompilacji. Według [instrukcji multimediów](docs/media.md) sprawdzić na sprzęcie Windows i Linuksa jednoczesne przechwytywanie, zmianę urządzeń, echo, WASAPI, portal Wayland i PipeWire. Porównać rozmowę z WWW, zatrzymanie po utracie klucza oraz przewijanie widoku rozmowy przy kilku nadawcach. Dźwięk systemowy może ujawnić głosy rozmówców i powiadomienia innych aplikacji.
-
-## Wyniki i dalsze sprawdzanie
-
-- [CI dla 424ec58ba](https://github.com/Arkazzae/Stellarr/actions/runs/50643751614) zakończyło się pomyślnie. Ten przebieg poprzedza późniejsze zmiany wątków, kart osób i panelu kanałów.
-- Na macOS porównano lokalne widoki WWW i Rust przy szerokościach 320, 680 i 1440 px. Przy przenoszeniu kanału między sekcjami wskaźnikiem i klawiaturą kolejność sąsiednich wierszy była zgodna. Różnice dotyczą m.in. cienia, obrysu fokusu i podpisów. Test lokalnego HTTP i WebSocket sprawdził aktualizację i usunięcie ikony oraz pomijanie nieznanego serwera i nieprawidłowej ścieżki. Nadal potrzebne są próby fizycznej klawiatury, zmiany skali i przenoszenia uczestników w Windows i Linuksie.
-- Siedem lokalnych prób importu objęło m.in. trasy HTTP na 127.0.0.1, odrzucenie przekierowania, ukrywanie tokenu, zmianę uprawnień, spóźnioną odpowiedź, potwierdzenia i przewijanie. Testy klikania działały w trzech językach przy szerokościach 320, 680 i 1280 px. Porównano natywne widoki z WWW przy 320 × 700 i 1280 × 800 na danych przykładowych. Klient używa listy serwerów i osobnego kroku wznowienia. Próby nie korzystały z prawdziwego tokenu ani z Discorda. W kompilacji debug po 10 rozgrzewkach w 100 próbach zaznaczenia lub odznaczenia 500 kanałów wraz z przebudową listy uzyskano p50 628 µs, p95 1276 µs i maksimum 3955 µs. Pomiar pomija sieć i rysowanie.
-- [Testy multimediów](docs/media.md) obejmują lokalny SFU, syntetyczne ścieżki, preferencję UDP i połączenie przy zablokowanym UDP z szyfrowaniem SFrame. Osobna próba z Chromium sprawdza wymianę obrazu z klientem Rust, zmianę subskrypcji i zatrzymanie ekranu przy działającej kamerze. Pozostają próby na urządzeniach i w sieciach z rzeczywistymi ograniczeniami.
-
-## Wydajność
-
-- W [teście panelu](crates/demo/src/shell/navigation/tests.rs) dla `1cb60b0d8` przygotowanie kontrolek i podglądu przenoszenia przy 503 sekcjach zajęło 131 µs dla p50 i 251 µs dla p95, maksymalnie 278 µs. Pomiar na Apple M5, macOS 27 arm64, w profilu testowym bez optymalizacji objął 10 rozgrzewek i 100 prób bez rysowania i sieci.
-- W ośmiu parach [pomiarów po rozgrzaniu pamięci podręcznej](docs/bidirectional-text.md#warm-cpu-results-on-apple-m5) względem `7de0f6df` mediana zmian p50 dla zawijania przy 225 px wyniosła −90,1% dla arabskiego, −72,7% dla tekstu mieszanego i +3,0% dla łacińskiego. Pominięto pierwsze wyszukanie fontów, nowe unikatowe wiersze i prezentację na GPU.
-- [Pierwsze dopisanie po migawce](docs/engine-performance.md#first-append-after-a-snapshot) z rezerwą pamięci z `985c318e9` przy 10 000 wpisów skróciło czas p50 o 6,2% względem `eb9a0c555`. Względem `420703382` czas pozostał dłuższy o 6,7%, a przy 1000 wpisów o 6,8%. Każde porównanie objęło sześć par prób na Apple M5 bez sieci i bez obsługi zdarzeń serwera.
-
-- Na Apple M5 w trybie release porównano 0.3.0 (`707782ea`), wcześniejszy dev (`d55b8c62`) i kod `d16defdad` ze zmianami `3e0ff7db`, `13020382`, `f10c307b` i `d7c73455`. W sześciu parach ze zmianą kolejności mediana zmian względem 0.3.0 wyniosła −37,5% dla przewijania z obsługą czasu i zapisem poleceń rysowania na CPU. Przy 10 000 wierszy przygotowanie sceny demonstracyjnej zajęło o 44,9% mniej czasu, a ponowny skład o 27,9% mniej. Część oszczędności przy przygotowaniu dotyczy tylko generowania przykładowych wiadomości.
-- Przy pełnym i przyrostowym rysowaniu na CPU wyniki zmieniały się w obu kierunkach. Dla 1280 × 720 mediany zmian wyniosły odpowiednio +4,0% i +4,2%, dla 1920 × 1080 odpowiednio +3,8% i −4,7%. W osobnym teście osiem klatek z Metal zgadzało się piksel po pikselu z obrazem z CPU. Pomiary CPU nie obejmują prezentacji klatek.
-- W [kolejnym pomiarze migawek](docs/engine-performance.md#connected-workload-after-caption-and-snapshot-changes) sprawdzono zmiany `a6eacbce` i `770f4af3` nałożone na `d8c8bc62`. Dla każdej z dwóch wersji odniesienia wykonano osiem par prób. Pierwsze przygotowanie 1000 wiadomości zajęło o 38,2% mniej czasu niż w `d8c8bc62` dla zwykłego tekstu i o 39,0% mniej dla 100 linków. Względem 0.3.0 było to odpowiednio −25,7% i −10,5%. Dla linków scalenie niezmienionej migawki zajęło o 9,0% mniej czasu niż w 0.3.0, a po jednej edycji o 6,2% mniej. Próby z dostawcą GIF działały bez sieci i dekodowania obrazów.
-- Rozrzut wyników pozostał duży. Dla zwykłego tekstu p95 scalenia niezmienionej migawki wzrosło z 13,6 do 20,7 µs względem 0.3.0. Samo wywołanie `tick` bez dostawcy zajmowało około 4 ns zamiast poniżej 1 ns. Zapis przewijanej rozmowy na CPU był szybszy niż w 0.3.0, lecz względem `d8c8bc62` mediana zmian dla zwykłego tekstu wyniosła +3,6%.
-
-Z katalogu `desktop/` uruchomić poniższe kontrole, a następnie [testy z lokalnym API i test okna](README.md#checks-and-snapshots) oraz [pomiary](README.md#measuring-performance). Zestawy oznaczone `ignored` wymagają osobnego uruchomienia. Używać jednorazowych danych. Przy wynikach zapisać rewizję, system, sprzęt i parametry próby.
+## Checks and snapshots
 
 ```sh
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
-cargo test --locked -p stellarr-client --test wire
+node tools/bake-labels.mjs --check
+cargo run --release --locked -p stellarr-desktop -- --smoke-test
 ```
+
+The smoke test presents eight frames, starting at sign-in and going into the demo, and compares each with the CPU's picture of the same frame. Without a display, the `chat` example draws the demo on the CPU into a binary PPM. Its arguments are the output path, the scroll distance from the end, the width and the height. The default size is 1280 × 800, and a negative distance shows older messages.
+
+```sh
+cargo run --release --locked --example chat -- target/chat.ppm
+cargo run --release --locked --example chat -- target/older.ppm -240 420 580
+```
+
+Many tests marked `ignored` draw a screen to a PPM instead of checking one. They write to the folder `STELLARR_PREVIEW_DIR` names. To drive the running app from a script, build it with `--features shots`: it takes one command a line on its standard input, clicks and keys among them, and saves the GPU's picture. [`shots.rs`](crates/app/src/shots.rs) lists the commands. No package turns the feature on.
+
+## Test against the repository's API
+
+These tests start a fresh API in its Testing environment for each run, with disposable accounts and temporary data on the loopback address. They need no mail server. Install the `sqlite3` command line tool, which sets up a few accounts in the disposable databases, and Node.js 24 or later, which runs the web client's own TypeScript for the encryption tests.
+
+```sh
+cargo build --manifest-path ../api/Cargo.toml --locked -p stellarr-api --bin stellarr-api
+export STELLARR_API_BIN="$PWD/../api/target/debug/stellarr-api"
+cargo test --release --locked -p stellarr-client --features fixtures --test real_api -- --ignored --nocapture
+cargo test --release --locked -p stellarr-client --lib passkey_loopback -- --ignored
+cargo test --release --locked -p stellarr-client --lib chat_ops::activities::tests::real_activity -- --ignored --exact
+```
+
+The encryption is held to the web's code in both directions, messages as well as SFrame for Opus, VP8 and VP9. This needs Node.js and no API:
+
+```sh
+cargo test --release --locked -p stellarr-client --lib -- --ignored web_message_interop web_sframe_interop
+```
+
+The video tests use generated pictures and open no camera, microphone or screen. Give them the FFmpeg the packages carry, because FFmpeg's options change between versions. They run it in real time, so run the second line one test at a time:
+
+```sh
+bash packaging/ffmpeg.sh build linux
+export STELLARR_FFMPEG="$PWD/target/ffmpeg/linux/ffmpeg"
+cargo test --locked -p stellarr-client --lib synthetic_video -- --ignored --nocapture
+cargo test --locked -p stellarr-client --lib -- --ignored --test-threads=1 video::capture:: video::clip::
+```
+
+[Activities](docs/activities.md), [threads](docs/threads.md), [profiles](docs/profiles.md), [passkeys](docs/passkeys.md), [encrypted messages](docs/direct-security.md#reproducing-the-checks) and [calls](docs/media.md) name the tests of their own areas.
+
+CI runs these checks when a change touches `desktop/` or the web and API files they depend on: the workspace checks and the video tests on Ubuntu and Windows, the API and encryption tests on Ubuntu. It also builds the [packages](packaging/README.md) and installs, starts and removes them on each system they are tested on.
+
+## What to try on real hardware
+
+The tests use generated media and simulated authenticators. Before a release, try by hand on Linux and Windows what they cannot reach:
+
+- a microphone, speakers and a camera, changing each during a call, echo, and unplugging one in use;
+- screen sharing with the system's sound: WASAPI on Windows, the portal with PipeWire on Wayland, and X11;
+- a call with a web client, with several cameras and an encrypted conversation;
+- notifications, their sound, and a click on one whose channel is gone;
+- signing in with a real identity provider and with a real security key;
+- starting with the system, and an AppImage that has moved since that was turned on;
+- NVDA and Orca on the main screens;
+- a finger, an input method and a change of the display's scale.
+
+Use disposable accounts.
+
+## Where the code is
+
+| Crate | What it holds |
+| --- | --- |
+| [`ui`](crates/ui/src/lib.rs) | Drawing, text, icons, layout, input and motion. Knows nothing of Stellarr. |
+| [`demo`](crates/demo/src/lib.rs) | Every screen of the app as one scene, `ChatScene`, shared by the window, the snapshots and the benchmarks. The demo account is the same scene on made-up data. |
+| [`app`](crates/app/src/main.rs) | The `stellarr-desktop` program: windows, the GPU, system input, notifications, the log. |
+| [`client`](crates/client/src/lib.rs) | The account's session, requests, live updates, encryption, files, calls. |
+| [`cache`](crates/cache/src/lib.rs) | The bounded history of one text channel. |
+| [`denoise`](crates/denoise/src/lib.rs) | The web client's noise suppressors, speech detector, gate and leveller. |
+| [`downloads`](crates/downloads/src/lib.rs) | How a file somebody else sent is saved. |
+| [`engine`](crates/engine/src/lib.rs), [`engine-helper`](crates/engine-helper/src/lib.rs) | The app's side of the activity engine, and the helper program that runs Chromium. |
+| [`monitor`](crates/monitor/src/main.rs) | The Linux helper that records the system's sound for a shared screen. |
+
+One [worker](crates/client/src/worker.rs) owns the session, the connection to the server and the history. The [session controller](crates/app/src/session.rs) passes the scene's commands to it and its events back to the scene, and the scene never waits for a request or the disk.
+
+- **Drawing:** the [paint](crates/ui/src/paint.rs) module is both the CPU reference renderer and, through its [recorder](crates/ui/src/paint/record.rs), the source of the GPU's draw list, so the two draw from the same calls. The recorder keeps glyph and icon masks in a texture 2048 pixels wide, 4096 rows at scale 1 and more on denser displays, and the frame sends only the rows it wrote. The [GPU presenter](crates/app/src/gpu.rs) and its [shader](crates/app/src/ui.wgsl) draw the list, and [blur](crates/app/src/blur.rs) makes what lies behind a dialog. The [performance notes](docs/engine-performance.md) say which pictures stay on the GPU and when a window draws.
+- **Motion:** [`motion`](crates/ui/src/motion.rs) holds the web's transitions, keyframes and leaving overlays. What moves is said where it is drawn, and a window draws again only while something in it moves.
+- **Account screens:** [pages](crates/demo/src/login/pages.rs) puts each page together from the controls in [pen](crates/demo/src/login/pen.rs), and [check](crates/demo/src/login/check.rs) ports the web's rules for passwords, usernames and invites.
+- **Channels:** [transcript](crates/demo/src/transcript.rs) draws a message, [composer](crates/demo/src/composer.rs) the message box, [reading](crates/demo/src/reading.rs) keeps the unread line and the jumps, and [outgoing](crates/demo/src/outgoing.rs) your own messages on their way. The rail is in [navigation](crates/demo/src/shell/navigation.rs).
+- **Direct messages:** [social](crates/demo/src/social.rs) in the scene, [social](crates/client/src/social.rs) and [e2ee](crates/client/src/e2ee.rs) in the client.
+- **Settings and administration:** [settings_frame](crates/demo/src/settings_frame.rs) is the frame all settings share, [appearance](crates/demo/src/appearance.rs) holds the user's panes and [sheet](crates/demo/src/chat_ops/sheet.rs) the server's and the channels'. Requests go through [chat_ops](crates/client/src/chat_ops.rs).
+- **Calls:** [voice](crates/client/src/voice/mod.rs) holds the call, [peer](crates/client/src/voice/peer.rs) its connection, [sframe](crates/client/src/voice/sframe.rs) its encryption, and [media](crates/demo/src/shell/media.rs) draws the room and the dock.
+- **Faces and server icons:** [faces](crates/demo/src/images/faces.rs) scales them to the display's pixels, once for each size. Lists hold 64 px files. A face drawn larger than that is fetched at 128 or 256 px when it is first drawn so, and the small one stands in until it comes.
+
+## Generated files
+
+The app carries its labels, fonts, icons and art as generated files, so neither a build nor the running app needs Node.js, Chrome or the web client. Run the tool after changing its source and commit the result.
+
+| Tool | Makes | Needs |
+| --- | --- | --- |
+| `node tools/bake-labels.mjs` | The labels taken from `locales/`; CI compares them with `--check` | Node.js |
+| `node tools/bake-font.mjs` | The Outfit masks and their widths; name masks such as `11-600` to make only those | Node.js, Chrome |
+| `node tools/bake-outfit.mjs` | Outfit as TrueType, for displays above 100 % and systems without fonts | Node.js |
+| `node tools/bake-art.mjs` | The icons, the mark and the mascot; `--paths` makes only the icons' outlines | Node.js, Chrome |
+| `node tools/bake-icons.mjs` | The app's icon for Windows and the Linux packages | Node.js |
+| `node tools/bake-emoji.mjs` | The emoji of direct messages and their search terms, from the web's table | Node.js |
+| `node tools/bake-denoise.mjs` | The sources of the noise suppressors, from the commits and models the web's recipes pin | git, a C compiler, the network, and for GTCRN uv, CMake and protobuf |
+| `node tools/bake-cef.mjs` | The activity helper's bindings to CEF | Headers of the pinned CEF, bindgen, libclang |
+
+- **Labels:** a text the web client has comes from its catalog: `web!("room.tabLinks")`, or `web_form!("key")` for one with `{parameters}`, which `language::filled` puts the values into. Write `tr!` and `tr_fmt!`, with Polish, English and German side by side, only for what the web client does not say. Keep names and identifiers in the arguments. Errors from the worker are translated by a [table](crates/demo/src/language/errors.rs), and one that is missing there appears in Polish.
+- **Text:** the masks come from Chrome's page text, so at 100 % the letters are the web's. A face is an element's CSS size and weight, and one that is not baked resolves to the nearest baked cut as CSS matches fonts. Pairs kern by Chrome's own measurements. Each letter lands on the nearest quarter pixel, as in the browser. Other scripts come from the [system's fonts](crates/ui/src/text/fallback.rs). [bake.txt](crates/ui/src/text/bake.txt) records the Chrome build and the fonts behind the masks. See the [characters](crates/ui/src/text/characters.txt) and the [licence](crates/ui/src/text/OFL.txt).
+- **Pictures built in:** the mascot of the sign-in page and the default avatars are baked. The other mascot pictures are the web client's WebP files, decoded on first use.
+- **Noise suppressors:** the [oracle test](crates/denoise/tests/oracle.rs) holds them to the web's records, Speex and RNNoise sample for sample and GTCRN to within 0.25 dB for each 10 ms block. The [capture test](crates/denoise/tests/capture.rs) does the same for the speech detector.
+
+## Measuring performance
+
+```sh
+cargo bench --locked --bench engine
+STELLARR_JSON=1 cargo bench --locked --bench engine > target/bench.jsonl
+cargo bench --locked --bench cache
+cargo run --release --locked -p stellarr-desktop -- --benchmark
+```
+
+The first two time the scene and its CPU drawing, the third the history of a channel and the last the window on the GPU. Compare p50, p95 and p99 on the same machine and toolchain with nothing else running. None of them counts the frames a display shows. The [performance notes](docs/engine-performance.md) describe the workloads, how to compare two revisions, and the switches for call windows, resizing and an idle window.
+
+## Documents
+
+[releases/](releases/0.1.0.md) and the [client guide](docs/guide.md) are for people who use the app. The rest of [docs](docs/parity.md) is for people who change it. When a change alters what a person sees, correct the guide and, where the web client behaves differently, the [parity table](docs/parity.md) in the same change. Buttons are named in the documents by their Polish labels, in bold. Most subject documents are in English and a few in Polish; keep each in its language.
