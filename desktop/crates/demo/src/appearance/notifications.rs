@@ -373,9 +373,9 @@ impl ChatScene {
         // The web enrols each browser for Web Push; this app has nothing to
         // enrol, so its row says what it does instead.
         let own = tr!(
-            "Ta aplikacja nie zapisuje urządzenia do Web Push. Dźwięki i okienka pokazuje sama, gdy jest uruchomiona.",
-            "This app does not enrol the device in Web Push. It plays sounds and shows pop-ups itself while it is running.",
-            "Diese App meldet das Gerät nicht für Web Push an. Töne und Pop-ups zeigt sie selbst, solange sie läuft."
+            "Ta aplikacja nie zapisuje urządzenia do Web Push. Dźwięki i okienka pokazuje sama, gdy jest uruchomiona. Przy włączonych powiadomieniach push pokazuje też wiadomości prywatne, wydarzenia i wzmianki z innych serwerów, gdy jej okno jest w tle.",
+            "This app does not enrol the device in Web Push. It plays sounds and shows pop-ups itself while it is running. With push notifications on, it also shows private messages, events and mentions from your other servers while its window is in the background.",
+            "Diese App meldet das Gerät nicht für Web Push an. Töne und Pop-ups zeigt sie selbst, solange sie läuft. Bei aktiven Push-Benachrichtigungen zeigt sie auch Direktnachrichten, Veranstaltungen und Erwähnungen auf anderen Servern, solange ihr Fenster im Hintergrund ist."
         );
         let device = [(web!("preference.pushDevice"), LABEL), (own, SENTENCE)];
         rows.form(&device, None, false);
