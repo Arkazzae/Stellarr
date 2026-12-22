@@ -100,7 +100,10 @@ impl Sink {
             everywhere,
         )?;
         stream.play().map_err(|_| DEVICE)?;
-        let sink = Self {
+        Ok((stream, Self::new(held, ring, shared, rate, channels)))
+    }
+    fn new(held: Held, ring: Writer, shared: Arc<Shared>, rate: u32, channels: usize) -> Self {
+        Self {
             _held: held,
             ring,
             resamplers: Box::new([(); 2].map(|()| Resampler::new(48_000, rate))),
@@ -112,8 +115,16 @@ impl Sink {
             slack_ms: SLACK_MS,
             starved: 0,
             calm_since: Instant::now(),
-        };
-        Ok((stream, sink))
+        }
+    }
+    /// One without a device, which takes 10 ms of left and right at once,
+    /// and what it is given to play.
+    #[cfg(test)]
+    pub fn testing() -> (Self, Reader) {
+        let (ring, from) = ring(2 * 48 * RING_MS);
+        let shared = Arc::new(Shared::default());
+        shared.request.store(480, Ordering::Relaxed);
+        (Self::new(Held::none(), ring, shared, 48_000, 2), from)
     }
     /// Samples waiting to play on each channel, at the device's rate.
     pub fn queued(&self) -> usize {

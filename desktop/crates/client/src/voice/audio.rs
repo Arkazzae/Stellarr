@@ -1249,6 +1249,59 @@ fn the_output_level_leaves_the_soundboard_at_its_own() {
 }
 
 #[test]
+fn a_film_beside_the_call_is_taken_out_of_the_microphone() {
+    // What an open microphone sends of a film, in dB of what it picked up.
+    let sent = |cancels: bool| {
+        let taps = tap::Taps::testing();
+        let film = taps.open(tap::Kind::Game);
+        let mut sounds = super::fx::Player::on(taps);
+        sounds.take_taps();
+        let mut mix = Mixer::new().unwrap();
+        let mut r = super::devices::Routes::default();
+        (r.tuning.input_gate, r.tuning.auto_gain_control) = (false, false);
+        (r.tuning.noise, r.tuning.echo_cancellation) = (Noise::Off, cancels);
+        mix.configure(&r).unwrap();
+        let (mut speaker, mut room) = sink::Sink::testing();
+        let (start, mut seed) = (Instant::now(), 7u32);
+        let (mut heard, mut left) = (0., 0.);
+        for k in 0..400u32 {
+            let sound: Vec<f32> = (0..2 * N)
+                .map(|_| {
+                    seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                    ((seed >> 8) as f32 / (1 << 24) as f32 - 0.5) * 0.4
+                })
+                .collect();
+            film.push(48_000, 2, &sound);
+            mix.play(
+                Some(&mut speaker),
+                false,
+                &mut Default::default(),
+                &mut sounds,
+                start + k * FRAME_TIME,
+                |_| {},
+            );
+            let (mut mic, mut at) = ([0f32; N], 0);
+            room.read(2 * N, |x| {
+                mic[at / 2] += x * 0.3;
+                at += 1;
+            });
+            let energy = |frame: &[f32; N]| frame.iter().map(|x| x * x).sum::<f32>();
+            let picked = energy(&mic);
+            mix.capture.process(&mut mic, None).unwrap();
+            if k >= 350 {
+                heard += picked;
+                left += energy(&mic);
+            }
+        }
+        assert!(heard > 1., "the room plays the film, {heard}");
+        10. * (left / heard).max(1e-9).log10()
+    };
+    let (with, without) = (sent(true), sent(false));
+    assert!(without > -1., "{without} dB with nothing to take it out");
+    assert!(with < -20., "{with} dB left");
+}
+
+#[test]
 fn the_microphone_is_read_whole_and_timed_by_its_samples() {
     let mut mix = Mixer::ungated();
     let (mut mic, mut frames) = ring::ring(48_000);
