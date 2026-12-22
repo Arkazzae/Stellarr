@@ -1014,7 +1014,7 @@ fn a_page_out_of_sight_leaves_the_other_the_whole_frame() {
     c.rescale(2.);
     c.stage_visibility(false, 2.);
     // The pixels of both pictures, none before a page has started, and how
-    // many your own has without the other.
+    // many a side's comes to where it may have at most so many.
     let both = |c: &ChatScene| {
         let runs = setup(c).watch.runs.lock().unwrap().clone();
         let pixels = |run: &Arc<Shared>| {
@@ -1023,11 +1023,14 @@ fn a_page_out_of_sight_leaves_the_other_the_whole_frame() {
         };
         [0, 1].map(|i| runs.get(i).map_or(0., pixels))
     };
-    let alone = |c: &ChatScene| {
-        let area = c.parts_on(Side::Own).unwrap().page();
-        let (w, h, _) = placed_size(area, 2., AREA);
+    let within = |c: &ChatScene, side, most| {
+        let area = c.parts_on(side).unwrap().page();
+        let (w, h, _) = placed_size(area, 2., most);
         f64::from(w) * f64::from(h)
     };
+    let alone = |c: &ChatScene| within(c, Side::Own, AREA);
+    // Just these: a smaller picture may be one from before.
+    let halves = |c: &ChatScene| both(c) == Side::BOTH.map(|side| within(c, side, AREA / 2.));
     let drawn = |c: &ChatScene| {
         let call = c.activity.sessions.on(Side::Call).unwrap();
         call.placed.unwrap().2
@@ -1040,20 +1043,15 @@ fn a_page_out_of_sight_leaves_the_other_the_whole_frame() {
     // asks for all of one.
     let half = Rect::new(900, 120, 900, 640);
     place(&mut c, half);
-    until(&mut c, "a part for each", |c| {
-        let [own, call] = both(c);
-        call > AREA / 4. && own + call <= AREA && own < alone(c)
-    });
-    assert!(drawn(&c));
+    until(&mut c, "a part for each", |c| halves(c));
+    assert!(drawn(&c) && both(&c)[0] < alone(&c));
     // Over all of the stage's page, and in full screen.
     let whole = c.window_area();
     place(&mut c, whole);
     assert!(!drawn(&c));
     until(&mut c, "all of it", |c| both(c)[0] == alone(c));
     place(&mut c, half);
-    until(&mut c, "a part again", |c| {
-        both(c).iter().sum::<f64>() <= AREA
-    });
+    until(&mut c, "a part again", |c| halves(c));
     assert!(drawn(&c));
     c.fire_on(Side::Own, window::Target::Full);
     c.sync_body();
