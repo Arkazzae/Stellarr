@@ -453,6 +453,79 @@ fn media_and_links_include_the_loaded_transcript() {
 }
 
 #[test]
+fn a_tiles_picture_is_asked_for_near_the_view_and_drawn() {
+    use stellarr_client::{
+        chat_ops::Attachment,
+        images::{Frame, Picture, Wants},
+    };
+    let mut c = scene(1280, 720);
+    let (wants, _kept) = Wants::new();
+    c.picture_wants(wants.clone());
+    c.open_channel_panel(2);
+    let t = token(&mut c);
+    let file = |id: &str, kind: &str| Attachment {
+        id: id.into(),
+        name: id.into(),
+        content_type: kind.into(),
+        ..Default::default()
+    };
+    // Messages the room has not loaded: sixty pictures, and before them two
+    // videos, one with a poster, which comes with its message.
+    let mut old = hit("old", "");
+    old.attachments = (0..60)
+        .map(|n| file(&format!("p{n}"), "image/png"))
+        .collect();
+    let mut films = hit("films", "");
+    films.created_at = "2026-01-04T10:00:00Z".into();
+    films.attachments = vec![
+        Attachment {
+            poster_url: Some("/assets/v/poster".into()),
+            ..file("v", "video/mp4")
+        },
+        Attachment {
+            preview_url: Some("/assets/w/preview".into()),
+            ..file("w", "video/mp4")
+        },
+    ];
+    c.lookup_result(0, t, ResultView::Rows(vec![old, films], None));
+    c.tick(1);
+    let asked = wants.list();
+    assert_eq!(asked[..2], ["/assets/w/preview", "/assets/p0"]);
+    let has = |list: &[String], path: &str| list.iter().any(|p| p == path);
+    assert!(!has(&asked, "/assets/v/poster") && !has(&asked, "/assets/p59"));
+
+    let tile = c.panel_target_rect(Target::Item(2)).unwrap();
+    let middle = |c: &ChatScene| {
+        let mut s = Surface::new(1280, 720);
+        c.draw(&mut s);
+        let at = 4 * ((tile.y as usize + 40) * 1280 + tile.x as usize + 40);
+        s.pixels()[at..at + 4].to_vec()
+    };
+    let grey = middle(&c);
+    let picture = Picture {
+        frames: vec![Frame {
+            width: 8,
+            height: 8,
+            rgba: vec![200; 256],
+            delay_ms: 0,
+        }],
+        poster_only: false,
+    };
+    c.still("/assets/p0".into(), Some(picture));
+    c.tick(2);
+    assert!(middle(&c) != grey && !has(&wants.list(), "/assets/p0"));
+
+    c.panel.scroll = c.panel.layout.height;
+    c.reflow_panel();
+    c.tick(3);
+    let asked = wants.list();
+    assert!(has(&asked, "/assets/p59") && !has(&asked, "/assets/p1"));
+    c.close_channel_panel();
+    c.tick(4);
+    assert!(wants.list().is_empty());
+}
+
+#[test]
 fn keyboard_walks_tabs_controls_and_results() {
     let mut c = scene(1280, 720);
     c.open_channel_panel(1);

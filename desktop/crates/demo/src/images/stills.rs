@@ -1,4 +1,5 @@
-//! The pictures of messages. Those on the view and a few rows around it
+//! The pictures of messages, in the room, in an open thread and on the
+//! tiles of the panel's media. Those on the view and a few rows around it
 //! are asked for as they come near, as the web's `loading="lazy"`, and are
 //! let go the longest unseen first once they take too much.
 use super::*;
@@ -60,6 +61,17 @@ impl Stills {
             None => parts::Shape::Broken,
         })
     }
+    /// The file kept at `path`, which is near the view now. An animated one
+    /// that `runs` goes on to that moment.
+    fn look(&mut self, path: &str, runs: Option<u64>) -> Option<&Kept> {
+        let kept = self.kept.get_mut(path)?;
+        kept.seen = self.turn;
+        if let (Some(now), Some(clip)) = (runs, &mut kept.clip) {
+            clip.tick(now);
+            self.next = [self.next, clip.next()].into_iter().flatten().min();
+        }
+        Some(kept)
+    }
     fn trim(&mut self) {
         let mut total: usize = self
             .kept
@@ -111,10 +123,19 @@ impl ChatScene {
     /// and gives a picture nobody measured its room.
     pub(crate) fn tick_stills(&mut self, now: u64) {
         let running = !self.gifs.hidden() && !self.gallery_open();
+        let panel = self.panel_body().height;
         let stills = &mut self.images.stills;
         stills.turn += 1;
         stills.next = None;
+        // Those on the view, and those only near it.
         let mut missing: Vec<String> = vec![];
+        let mut ahead: Vec<String> = vec![];
+        let mut miss = |path: &str, seen: bool| {
+            let list = if seen { &mut missing } else { &mut ahead };
+            if !list.iter().any(|had| had == path) {
+                list.push(path.to_owned());
+            }
+        };
         let mut found: Vec<(usize, String, parts::Shape)> = vec![];
         let mut thread = vec![];
         if !self.social.open && !self.rooms.is_empty() {
@@ -133,7 +154,8 @@ impl ChatScene {
             for (i, row, seen) in rows {
                 for f in pictures(row) {
                     let path = path(f);
-                    let Some(kept) = stills.kept.get_mut(&*path) else {
+                    let runs = (seen && running).then_some(now);
+                    let Some(kept) = stills.look(&path, runs) else {
                         if seen && !stills.blurs.contains_key(&*path) {
                             static SHOWN: std::sync::atomic::AtomicU64 =
                                 std::sync::atomic::AtomicU64::new(1);
@@ -141,19 +163,9 @@ impl ChatScene {
                             let id = SHOWN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                             stills.blurs.insert(path.to_string(), blur.map(|b| (id, b)));
                         }
-                        if !missing.iter().any(|had| *had == *path) {
-                            missing.push(path.into_owned());
-                        }
+                        miss(&path, seen);
                         continue;
                     };
-                    kept.seen = stills.turn;
-                    if seen
-                        && running
-                        && let Some(clip) = &mut kept.clip
-                    {
-                        clip.tick(now);
-                        stills.next = [stills.next, clip.next()].into_iter().flatten().min();
-                    }
                     let had = row.shape(f);
                     if kept.clip.is_none() && had != parts::Shape::Broken
                         || had == parts::Shape::Unknown
@@ -167,6 +179,16 @@ impl ChatScene {
                 }
             }
         }
+        if !self.social.open {
+            for (path, seen) in self.panel.tile_pictures(panel) {
+                let runs = (seen && running).then_some(now);
+                if stills.look(path, runs).is_none() {
+                    miss(path, seen);
+                }
+            }
+        }
+        ahead.retain(|path| !missing.contains(path));
+        missing.append(&mut ahead);
         stills.blurs.retain(|path, _| missing.contains(path));
         if stills.asked != missing
             && let Some(wants) = &stills.wants
@@ -185,6 +207,16 @@ impl ChatScene {
         if !thread.is_empty() {
             self.measure_thread_pictures(&thread);
         }
+    }
+    /// The file kept at `path` over the whole of the tile `r`; false while
+    /// it is not in.
+    pub(crate) fn paint_kept(&self, s: &mut Surface, path: &str, r: Rect, radius: u32) -> bool {
+        let kept = self.images.stills.kept.get(path);
+        let clip = kept.and_then(|k| k.clip.as_ref());
+        if let Some(clip) = clip {
+            clip.cover(s, r, radius);
+        }
+        clip.is_some()
     }
     /// A message's picture in its place `r`: the file, its blurred stand-in
     /// while that is on its way, or its name when it cannot be shown.

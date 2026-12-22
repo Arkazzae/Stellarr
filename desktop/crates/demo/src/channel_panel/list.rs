@@ -11,6 +11,8 @@ const SEARCH_DELAY: u64 = 250;
 const SEARCH_PAGE: u8 = 50;
 const MATERIAL_PAGE: u8 = 60;
 const FILE_ROW: i32 = 67;
+/// Rows of tiles over and under the view whose pictures are fetched ahead.
+const TILES_AHEAD: i32 = 3;
 
 fn right(r: Rect) -> i32 {
     r.x + r.width as i32
@@ -140,6 +142,28 @@ fn error(
         lines,
     });
     *y += h;
+}
+
+impl ChannelPanel {
+    /// The pictures of the media's tiles near a view `tall` high, by path,
+    /// and whether each is on it. A video's poster comes with its message.
+    pub(crate) fn tile_pictures(&self, tall: u32) -> impl Iterator<Item = (&str, bool)> {
+        let tab = self.open && !self.reading() && self.tab == 2;
+        let slots = tab.then_some(&self.layout.slots).into_iter().flatten();
+        let (top, end) = (self.scroll as i32, (self.scroll + tall) as i32);
+        slots.filter_map(move |slot| {
+            let Kind::Item(i) = slot.kind else {
+                return None;
+            };
+            let Some(Item::Tile { preview, .. }) = self.items.get(i) else {
+                return None;
+            };
+            let path = preview.as_deref().filter(|p| !p.ends_with("/poster"))?;
+            let r = slot.rect;
+            let within = |by: i32| bottom(r) > top - by && r.y < end + by;
+            within(TILES_AHEAD * r.height as i32).then(|| (path, within(0)))
+        })
+    }
 }
 
 impl ChatScene {
@@ -1356,7 +1380,9 @@ impl ChatScene {
         match item {
             Item::Tile { preview, video, .. } => {
                 s.rounded(at, 6, OVER);
-                if let Some(path) = preview {
+                if let Some(path) = preview
+                    && !self.paint_kept(s, path, at, 6)
+                {
                     self.draw_preview_image(s, path, at, false)
                 }
                 if *video {
