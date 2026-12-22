@@ -598,7 +598,11 @@ impl ChatScene {
         if self.dragging_rail() {
             return Cursor::Grabbing;
         }
-        if let Some(cursor) = self.activity_cursor().or_else(|| self.pop_cursor()) {
+        if let Some(cursor) = self
+            .person_menu_cursor()
+            .or_else(|| self.activity_cursor())
+            .or_else(|| self.pop_cursor())
+        {
             return cursor;
         }
         if self.banner_hover() || self.call_hit().is_some() {
@@ -630,20 +634,20 @@ impl ChatScene {
         if self.sheet.open && !self.tools.is_open() {
             return self.server_sheet_cursor();
         }
-        if let Some(cursor) = self.ask_cursor() {
+        let over = self.ask_cursor().or_else(|| self.inbox_cursor());
+        if let Some(cursor) = over.or_else(|| self.card_cursor()) {
             return cursor;
         }
         if self.direct_in_front() {
-            if self.shell.card.is_some() {
-                return Cursor::Default;
-            }
             return self.command_cursor().unwrap_or(self.social.cursor());
         }
-        if let Some(cursor) = self.command_cursor().or_else(|| self.chip_cursor()) {
+        let over = self.command_cursor().or_else(|| self.chip_cursor());
+        if let Some(cursor) = over.or_else(|| self.panel_cursor()) {
             return cursor;
         }
         match self.focus.hovered {
-            Some(Control::Input | Control::Query) => Cursor::Text,
+            Some(Control::Input | Control::Query | Control::EditField(_)) => Cursor::Text,
+            Some(Control::Picture(..)) => Cursor::ZoomIn,
             Some(Control::RowAt(_)) if !self.head_opens() => Cursor::Default,
             Some(c) if self.carriable(c) => match self.focus.pressed {
                 Some(pressed) if pressed == c => Cursor::Grabbing,

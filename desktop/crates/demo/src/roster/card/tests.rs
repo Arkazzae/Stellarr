@@ -137,12 +137,20 @@ fn profile_actions_and_bounds() {
             for (r, _, _) in &l.buttons {
                 assert_eq!(r.intersection(l.rect), Some(*r));
             }
+            if let Some(field) = l.input() {
+                scene.event(Event::Move(field.x + 5, field.y + 5), 0);
+                assert_eq!(scene.cursor(), Cursor::Text);
+            }
+            scene.event(Event::Move(l.rect.x + 1, l.rect.y + 1), 0);
+            assert_eq!(scene.cursor(), Cursor::Default);
             let (r, _, _) = l
                 .buttons
                 .iter()
                 .find(|(_, b, _)| matches!(b, Button::Relation(_)))
                 .unwrap();
-            for e in [Event::Move(r.x + 5, r.y + 5), Event::Down, Event::Up] {
+            scene.event(Event::Move(r.x + 5, r.y + 5), 0);
+            assert_eq!(scene.cursor(), Cursor::Pointer);
+            for e in [Event::Down, Event::Up] {
                 scene.event(e, 0);
             }
             let Some(Action::Social(op)) = scene.take_action() else {

@@ -378,6 +378,32 @@ pub(super) fn click(c: &mut ChatScene, x: i32, y: i32) {
     }
 }
 #[test]
+fn the_cursor_says_what_a_press_in_the_reader_does() {
+    let mut c = scene(1440, 700);
+    load(&mut c, false, 3);
+    let r = c.panel_rect();
+    let laid = c.thread_box(r);
+    let at = |c: &mut ChatScene, x, y| {
+        c.event(Event::Move(x, y), 0);
+        c.cursor()
+    };
+    let (text, send) = (laid.text, laid.send);
+    assert_eq!(at(&mut c, text.x + 4, text.y + 4), Cursor::Text);
+    c.event(Event::Secondary, 0);
+    assert!(c.field_menu.is_open());
+    c.event(Event::Key(Key::Escape), 0);
+    if let Some(send) = send {
+        assert_eq!(at(&mut c, send.x + 4, send.y + 4), Cursor::Pointer);
+    }
+    let end = r.x + r.width as i32;
+    assert_eq!(at(&mut c, end - 20, r.y + 25), Cursor::Pointer);
+    // The title in the header leads nowhere, an author's name to the card.
+    assert_eq!(at(&mut c, r.x + 20, r.y + 25), Cursor::Default);
+    let body = c.thread_body_in(r);
+    let top = c.panel.reader.as_ref().unwrap().at(body, 1);
+    assert_eq!(at(&mut c, body.x + 72, top + 20), Cursor::Pointer);
+}
+#[test]
 fn picker_and_formatting_route_only_to_the_reader() {
     for w in [320, 680, 1440] {
         let mut c = scene(w, 700);

@@ -704,7 +704,9 @@ fn pointer_picks_items_and_a_press_outside_closes() {
         .iter()
         .find(|(_, slot)| *slot == Some(Slot::Item(I::AddFriend)))
         .unwrap();
-    for e in [Event::Move(r.x + 4, r.y + 4), Event::Down, Event::Up] {
+    s.event(Event::Move(r.x + 4, r.y + 4), 0);
+    assert_eq!(s.cursor(), Cursor::Pointer);
+    for e in [Event::Down, Event::Up] {
         s.event(e, 0);
     }
     assert_eq!(
@@ -713,6 +715,7 @@ fn pointer_picks_items_and_a_press_outside_closes() {
     );
     right_click(&mut s, Control::Person(1));
     s.event(Event::Move(400, 400), 0);
+    assert_eq!(s.cursor(), Cursor::Default);
     s.event(Event::Down, 0);
     assert!(s.shell.menu.is_none());
     s.event(Event::Up, 0);

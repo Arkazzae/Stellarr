@@ -476,6 +476,26 @@ impl ChatScene {
         let (x, y) = p.pointer.filter(|_| p.open && !p.reading())?;
         self.panel_target_at(x, y)
     }
+    /// Over the panel or its thread, which have a pointer of their own.
+    pub(crate) fn panel_cursor(&self) -> Option<Cursor> {
+        let p = &self.panel;
+        let behind = self.shell.drawer || self.overlay() || self.room_in_call();
+        let (x, y) = p.pointer.filter(|_| p.open && !behind)?;
+        let covered = self.emoji.is_open() || self.under_layer(x, y);
+        if covered || !self.panel_rect().contains(x, y) {
+            return None;
+        }
+        if p.reader.is_some() {
+            return Some(self.thread_cursor(x, y));
+        }
+        let picture = |i| matches!(p.items.get(i), Some(Item::Tile { video: false, .. }));
+        Some(match self.panel_target_at(x, y) {
+            Some(Target::Query) => Cursor::Text,
+            Some(Target::Item(i)) if picture(i) => Cursor::ZoomIn,
+            Some(_) => Cursor::Pointer,
+            None => Cursor::Default,
+        })
+    }
     /// The panel's `title` under the pointer: what a tab or an icon is, where
     /// a pinned message leads and whose a picture is.
     pub(crate) fn panel_title(&self) -> Option<(Rect, &str)> {

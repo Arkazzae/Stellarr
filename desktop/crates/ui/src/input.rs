@@ -109,6 +109,8 @@ pub enum Cursor {
     ResizeCorner,
     /// Over what makes a box taller or lower.
     ResizeHeight,
+    /// Over a picture that opens large.
+    ZoomIn,
 }
 
 #[derive(Default, Debug)]

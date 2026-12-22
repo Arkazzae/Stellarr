@@ -578,6 +578,23 @@ impl ChatScene {
             tile == self.in_popout() || tile && !self.popped()
         })
     }
+    /// While the menu is open, which keeps the pointer.
+    pub(crate) fn person_menu_cursor(&self) -> Option<Cursor> {
+        let menu = self.shell.menu.as_ref().filter(|_| self.menu_here())?;
+        let l = self.menu_layout(menu)?;
+        let ((x, y), coarse) = (self.pointer?, self.shell.coarse);
+        let pressed = |&(r, slot): &(Rect, Option<Slot>)| match slot {
+            Some(Slot::Item(_)) => r.contains(x, y),
+            Some(Slot::Gate | Slot::Suppression) => menu_switch_hit(r, coarse).contains(x, y),
+            Some(Slot::Volume) | None => false,
+        };
+        let on = l.rows.iter().any(pressed) || l.track.is_some_and(|t| t.contains(x, y));
+        Some(if on && l.rect.contains(x, y) {
+            Cursor::Pointer
+        } else {
+            Cursor::Default
+        })
+    }
     pub(crate) fn menu_event(&mut self, e: &Event) -> bool {
         if !self.menu_here() {
             return false;

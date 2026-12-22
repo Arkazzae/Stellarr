@@ -379,6 +379,20 @@ fn pinned_message_deleted_while_open_leaves_at_once_and_reloads() {
 }
 
 #[test]
+fn the_search_field_is_one_for_the_cursor_and_the_menu() {
+    let mut c = scene(1280, 720);
+    c.open_channel_panel(0);
+    let r = c.panel_target_rect(Target::Query).unwrap();
+    c.event(Event::Move(r.x + 40, r.y + 10), 0);
+    assert_eq!(c.cursor(), Cursor::Text);
+    c.event(Event::Move(r.x + 40, c.panel_body().y + 200), 0);
+    assert_eq!(c.cursor(), Cursor::Default);
+    c.event(Event::Move(r.x + 40, r.y + 10), 0);
+    c.event(Event::Secondary, 0);
+    assert!(c.field_menu.is_open());
+}
+
+#[test]
 fn media_and_links_include_the_loaded_transcript() {
     let mut c = scene(1280, 720);
     let mut picture = hit("loaded", "zdjęcie https://example.org/a");
@@ -424,6 +438,15 @@ fn media_and_links_include_the_loaded_transcript() {
     assert!(c.panel.items[0].tile());
     let kinds: Vec<_> = c.panel.layout.slots.iter().map(|s| s.kind).collect();
     assert_eq!(kinds, [Kind::Item(0), Kind::Caption, Kind::Item(1)]);
+    for (t, cursor) in [
+        (Target::Item(0), Cursor::ZoomIn),
+        (Target::Item(1), Cursor::Pointer),
+        (Target::Tab(0), Cursor::Pointer),
+    ] {
+        let r = c.panel_target_rect(t).unwrap();
+        c.event(Event::Move(r.x + 5, r.y + 5), 0);
+        assert_eq!(c.cursor(), cursor, "{t:?}");
+    }
     // Opening a picture starts the gallery on it; a deleted message takes
     // its pictures away from the panel and the gallery.
     click(&mut c, Target::Item(0));

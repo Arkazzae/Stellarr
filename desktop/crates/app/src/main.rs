@@ -239,6 +239,7 @@ fn cursor_icon(cursor: Cursor) -> CursorIcon {
         Cursor::Grabbing => CursorIcon::Grabbing,
         Cursor::ResizeCorner => CursorIcon::NwseResize,
         Cursor::ResizeHeight => CursorIcon::NsResize,
+        Cursor::ZoomIn => CursorIcon::ZoomIn,
     }
 }
 

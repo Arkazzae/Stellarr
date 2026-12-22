@@ -7,7 +7,9 @@ use super::*;
 use crate::accessibility::live::Line;
 use crate::accessibility::typed::Wrap;
 use crate::accessibility::{Snapshot, Target as Access};
-use crate::composer::voice::Knob;
+use crate::chat_ops::cards;
+use crate::composer::{self, voice::Knob};
+use crate::transcript::EditPart;
 use accesskit::{Node, Role};
 
 impl ChatScene {
@@ -62,6 +64,33 @@ impl ChatScene {
             Some(Hit::Chip(n, part)) => laid.chips.at(n, part),
             Some(Hit::DropTime) => laid.time.map(|(_, remove)| remove),
             Some(Hit::Discard | Hit::Style(_)) => None,
+        }
+    }
+    /// The cursor over the reader, at a place inside it.
+    pub(in crate::channel_panel) fn thread_cursor(&self, x: i32, y: i32) -> Cursor {
+        let r = self.panel_rect();
+        let laid = self.thread_box(r);
+        let formats = self.panel.reader.as_ref().is_some_and(|t| t.format);
+        if formats {
+            let bar = self.thread_format(&laid);
+            if composer::bar_area(&bar).contains(x, y) {
+                let on = bar.iter().any(|(_, b)| b.contains(x, y));
+                return if on { Cursor::Pointer } else { Cursor::Default };
+            }
+        }
+        let body = self.thread_body_in(r);
+        match self.transcript_hit(body, x, y).map(|(_, hit)| hit) {
+            None | Some(RowTarget::Entry(Part::Bar)) => {}
+            Some(RowTarget::Entry(Part::Edit(EditPart::Field))) => return Cursor::Text,
+            Some(RowTarget::CardAction(cards::Hit::Image(_))) => return Cursor::ZoomIn,
+            Some(_) => return Cursor::Pointer,
+        }
+        let mut stops = self.thread_stops(&laid).into_iter();
+        let at = |stop| self.thread_stop_rect(r, &laid, stop);
+        match stops.find(|&stop| at(stop).is_some_and(|r| r.contains(x, y))) {
+            Some(Some(_)) => Cursor::Pointer,
+            Some(None) => Cursor::Text,
+            None => Cursor::Default,
         }
     }
     /// The keys the reader's buttons take before the field does. `Some`

@@ -248,6 +248,31 @@ impl ChatScene {
             r.y + 22,
         ))
     }
+    /// What of the open card is under the pointer.
+    fn card_hit(&self, c: &Card, l: &Layout) -> Option<Button> {
+        let (x, y) = self.pointer?;
+        let button = l.buttons.iter().find(|(r, ..)| r.contains(x, y));
+        if let Some((_, b, _)) = button {
+            return Some(b.clone());
+        }
+        let r = l.rect;
+        if !r.contains(x, y) || l.input().is_some_and(|input| y >= input.y - 14) {
+            return None;
+        }
+        let top = r.y - c.scroll.min(l.max_scroll) + 184;
+        let link = l.lines.layout(r.x + 16, top, None, Some((x, y)));
+        link.map(Button::Link)
+    }
+    /// While a card is open, which keeps the pointer.
+    pub(crate) fn card_cursor(&self) -> Option<Cursor> {
+        let c = self.shell.card.as_ref()?;
+        let l = self.profile_layout(c, self.card_person(c)?);
+        Some(match self.card_hit(c, &l) {
+            Some(Button::Input) => Cursor::Text,
+            Some(_) => Cursor::Pointer,
+            None => Cursor::Default,
+        })
+    }
     pub(crate) fn card_event(&mut self, event: &Event) -> bool {
         let Some(c) = self.shell.card.as_ref() else {
             return false;
@@ -257,26 +282,7 @@ impl ChatScene {
             return true;
         };
         let l = self.profile_layout(c, m);
-        let hit = self.pointer.and_then(|(x, y)| {
-            l.buttons
-                .iter()
-                .find(|(r, ..)| r.contains(x, y))
-                .map(|(_, b, _)| b.clone())
-                .or_else(|| {
-                    let r = l.rect;
-                    if !r.contains(x, y) || l.input().is_some_and(|input| y >= input.y - 14) {
-                        return None;
-                    }
-                    l.lines
-                        .layout(
-                            r.x + 16,
-                            r.y - c.scroll.min(l.max_scroll) + 184,
-                            None,
-                            Some((x, y)),
-                        )
-                        .map(Button::Link)
-                })
-        });
+        let hit = self.card_hit(c, &l);
         let c = self.shell.card.as_mut().unwrap();
         let editing = c.active == Button::Input && l.input().is_some();
         let click = match event {

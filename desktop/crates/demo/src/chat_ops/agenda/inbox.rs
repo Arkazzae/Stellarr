@@ -495,6 +495,12 @@ impl ChatScene {
         };
         Some((l.rect(spot?)?, words.into()))
     }
+    /// Over the inbox, wherever it lies.
+    pub(crate) fn inbox_cursor(&self) -> Option<Cursor> {
+        let ((x, y), l) = self.pointer.zip(self.inbox_layout())?;
+        let on = l.hit(x, y).map(|_| Cursor::Pointer);
+        on.or_else(|| l.frame.contains(x, y).then_some(Cursor::Default))
+    }
     /// A window as narrow as the web's phone layout.
     fn inbox_narrow(&self) -> bool {
         self.geometry.w < 768
@@ -1317,10 +1323,13 @@ mod tests {
             let (x, y) = (r.x + r.width as i32 / 2, r.y + r.height as i32 / 2);
             c.event(Event::Move(x, y), 0);
             assert_eq!(c.inbox_title(), Some((r, words.to_owned())));
+            assert_eq!(c.cursor(), Cursor::Pointer);
         }
         // The notice's own words are there to be read already.
         c.event(Event::Move(row.frame.x + 20, row.frame.y + 15), 0);
         assert_eq!(c.inbox_title(), None);
+        c.event(Event::Move(l.frame.x + 20, l.frame.y + 10), 0);
+        assert_eq!(c.cursor(), Cursor::Default);
     }
     #[test]
     fn a_channel_row_opens_at_once_and_mark_all_clears() {
