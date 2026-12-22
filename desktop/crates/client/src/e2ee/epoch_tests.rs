@@ -27,6 +27,8 @@ enum Before {
     Taken,
     /// Encryption is switched off.
     Off,
+    /// The other person accepts the request: encryption is on.
+    On,
     /// The connection closes before the message is stored.
     HangUp,
     /// The server fails with a 500 before the message is stored.
@@ -320,6 +322,17 @@ impl Stand {
                 }
                 self.create(&body, &me)
             }
+            // A message for later, as the author's list names it.
+            ("POST", p) if p.ends_with("/scheduled") => {
+                let encryption = self.keys["encryption"].clone();
+                if encryption["state"] == "on" {
+                    return self.refuse("encryption-required", json!({"encryption":encryption}));
+                }
+                let target =
+                    json!({"kind":"conversation","conversationId":self.keys["conversationId"]});
+                let saved = json!({"id":crate::new_message_id(),"content":body["content"],"sendAt":body["sendAt"],"state":"pending","target":target,"attachments":[]});
+                (200, saved)
+            }
             ("POST", p) if p.ends_with("/encryption/request") => {
                 self.switch("requested", Some(&me));
                 (200, self.keys["encryption"].clone())
@@ -352,6 +365,7 @@ impl Stand {
                     }
                     Some(Before::Device) => self.add_device(),
                     Some(Before::Off) => self.keys["encryption"]["state"] = json!("off"),
+                    Some(Before::On) => self.switch("on", None),
                     Some(other @ Before::Taken) => panic!("{other:?} before a message"),
                     None => {}
                 }

@@ -67,7 +67,8 @@ impl ChatScene {
             c.plain()
         }
     }
-    /// Neither plain nor encrypted yet: nothing pressed here answers it.
+    /// Not encrypted, and the person has not agreed here to go on that way:
+    /// nothing pressed here answers it.
     fn unanswerable(&self, c: &Conversation) -> bool {
         !encrypted(c) && !c.plain()
     }
@@ -198,7 +199,7 @@ impl ChatScene {
             return;
         }
         if self.answerable(c) {
-            let (id, encrypted) = (c.id.clone(), !c.plain());
+            let (id, encrypted) = (c.id.clone(), encrypted(c));
             let (name, peer) = (c.peer.display_name.clone(), c.peer.id.clone());
             if let Some(v) = self.voice.as_mut() {
                 v.call(&id, &name, &peer, encrypted);
@@ -502,8 +503,20 @@ mod tests {
     }
 
     #[test]
+    fn a_call_in_the_clear_is_answered_while_encryption_is_only_asked_for() {
+        let mut scene = ringing_over(set("requested"), set("off"));
+        assert!(scene.ring_words(scene.ringing_conversation().unwrap()) == web!("dm.callingYou"));
+        let (_, answer, _) = scene.banner().unwrap();
+        press(&mut scene, answer);
+        let voice = scene.voice.as_ref().unwrap();
+        assert!(voice.direct() == Some("dm") && !voice.encrypted());
+    }
+
+    #[test]
     fn a_call_that_cannot_be_answered_says_why_in_the_card() {
         let mut scene = ringing_over(set("requested"), set("off"));
+        // Encrypted before, and not agreed to go on without it.
+        scene.social.list.conversations[0].held = true;
         let (card, answer, decline) = scene.banner().unwrap();
         assert!(card.height > 68, "the reason wraps");
         assert!(scene.ring_words(scene.ringing_conversation().unwrap()) == room::unsettled());

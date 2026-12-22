@@ -28,12 +28,13 @@ fn name_face() -> Face {
 fn action_face() -> Face {
     Face::new(12, 550)
 }
-/// A conversation that is neither plain nor encrypted takes no call here.
+/// A conversation that is not encrypted takes no call before the person here
+/// agrees to go on that way, where that is still to be asked.
 pub(super) fn unsettled() -> &'static str {
     tr!(
-        "Nie zadzwonisz ani nie odbierzesz tutaj, dopóki oboje nie ustalicie szyfrowania tej rozmowy.",
-        "You cannot call or answer here until you have both settled this conversation's encryption.",
-        "Sie können hier weder anrufen noch antworten, bis die Verschlüsselung dieses Gesprächs geklärt ist."
+        "Nie zadzwonisz ani nie odbierzesz tutaj, dopóki nie zdecydujesz, czy kontynuować tę rozmowę bez szyfrowania.",
+        "You cannot call or answer here until you decide whether to go on without encryption.",
+        "Sie können hier weder anrufen noch antworten, bis Sie entscheiden, ob es ohne Verschlüsselung weitergeht."
     )
 }
 
@@ -140,8 +141,8 @@ impl ChatScene {
         list.find(|(b, ..)| *b == BELL).map(|(_, r, _)| r)
     }
     /// Why no call can be made in the open conversation, whatever the person
-    /// does here first: neither plain nor encrypted, it is waiting for the
-    /// two sides to settle that.
+    /// does here first: it is not encrypted, and going on that way waits for
+    /// their word.
     fn call_blocked(&self) -> Option<&'static str> {
         let p = &self.social;
         let c = p.current()?;
@@ -175,7 +176,7 @@ impl ChatScene {
         let Some(c) = p.current() else { return };
         if p.callable(c) {
             if let Some(v) = &mut self.voice {
-                v.call(&c.id, &c.peer.display_name, &c.peer.id, !c.plain());
+                v.call(&c.id, &c.peer.display_name, &c.peer.id, encrypted(c));
                 p.friends.camera = (wanted == Some(Wanted::Camera)).then(|| c.id.clone());
                 p.friends.refused = None;
             }
@@ -538,36 +539,16 @@ impl ChatScene {
             row(button, title, detail, tone, Some(on))
         };
         match state {
-            "requested" if asked => {
-                switch(
-                    Button::Run(Op::Prepare),
-                    tr_fmt!(
-                        "{name} prosi o szyfrowanie. Włącz, żeby potwierdzić.",
-                        "{name} asks to encrypt. Switch it on to confirm.",
-                        "{name} möchte die Verschlüsselung aktivieren. Schalten Sie sie ein, um zuzustimmen."
-                    ),
-                    notices::WARN,
-                    false,
-                );
-                // Web has no such row, but writes on while a request waits.
-                // Here writing waits with it, so there has to be a way out.
-                row(
-                    Button::Disable,
-                    tr!(
-                        "Odmów szyfrowania",
-                        "Decline encryption",
-                        "Verschlüsselung ablehnen"
-                    ),
-                    tr!(
-                        "Rozmowa zostanie bez szyfrowania.",
-                        "The conversation stays unencrypted.",
-                        "Der Chat bleibt unverschlüsselt."
-                    )
-                    .into(),
-                    DIM,
-                    None,
-                );
-            }
+            "requested" if asked => switch(
+                Button::Run(Op::Prepare),
+                tr_fmt!(
+                    "{name} prosi o szyfrowanie. Włącz, żeby potwierdzić.",
+                    "{name} asks to encrypt. Switch it on to confirm.",
+                    "{name} möchte die Verschlüsselung aktivieren. Schalten Sie sie ein, um zuzustimmen."
+                ),
+                notices::WARN,
+                false,
+            ),
             "requested" => switch(
                 Button::Disable,
                 tr_fmt!(
@@ -641,21 +622,14 @@ impl ChatScene {
                 && !p.extra.open()
                 && p.writable()
     }
-    /// Why the composer is not there, and the one action that helps, when
-    /// the profile with its rows is not on screen.
+    /// Why the composer is not there: a word about what is under way, or the
+    /// one button that helps.
     pub(super) fn composer_off(&self) -> Option<(String, Option<(Button, &'static str)>)> {
         let p = &self.social;
         let c = p.current()?;
         if p.writable() || p.history && !encrypted(c) || !self.talk_shown() {
             return None;
         }
-        let name = c.peer.display_name.as_str();
-        let state = c.encryption.as_ref().map_or("", |e| e.state.as_str());
-        let asked = c
-            .encryption
-            .as_ref()
-            .is_some_and(|e| e.requested_by_id.as_ref() == Some(&c.peer.id));
-        let action = |b, t| (!self.profile_open()).then_some((b, t));
         if p.kept.is_some() && p.code() {
             // The key kept on this device is being tried.
             return Some((web!("e2ee.unlock.working").into(), None));
@@ -676,36 +650,19 @@ impl ChatScene {
                 Some((Button::Unlock, web!("e2ee.composer.unlock"))),
             ));
         }
-        Some(match state {
-            "requested" if asked => (
-                tr_fmt!(
-                    "{name} prosi o szyfrowanie.",
-                    "{name} asks to encrypt.",
-                    "{name} möchte verschlüsseln."
-                ),
-                action(Button::Run(Op::Prepare), web!("e2ee.card.confirm")),
-            ),
-            "requested" => (
-                tr_fmt!(
-                    "Czeka, aż {name} potwierdzi.",
-                    "Waiting for {name} to confirm.",
-                    "Warten auf die Bestätigung von {name}."
-                ),
-                None,
-            ),
-            // As web, one button again: encryption was on here before.
-            _ => (
-                String::new(),
-                Some((Button::Disable, web!("e2ee.composer.allowPlaintext"))),
-            ),
-        })
+        // As web, one button again: encryption was on here before, and a
+        // request that waits changes nothing about that.
+        Some((
+            String::new(),
+            Some((Button::Disable, web!("e2ee.composer.allowPlaintext"))),
+        ))
     }
     /// The lines of a note that is only a button, `width` wide: its label
     /// wraps when the window is narrow, as the web's button does, instead of
     /// losing its last words.
     pub(super) fn composer_off_lines(&self, width: u32) -> Vec<&'static str> {
         match self.composer_off() {
-            Some((text, Some((_, t)))) if text.is_empty() => {
+            Some((_, Some((_, t)))) => {
                 let room = width as i32 - NOTE_TEXT - NOTE_PAD;
                 if width_of(t) <= room {
                     vec![t]
@@ -726,22 +683,21 @@ impl ChatScene {
     /// How much more room the note takes than the row of the composer, which
     /// is `width` wide.
     pub(super) fn composer_off_lift(&self, width: u32) -> i32 {
-        let Some((text, action)) = self.composer_off() else {
+        let Some((text, _)) = self.composer_off() else {
             return 0;
         };
         let width = width.saturating_sub(2 * self.note_inset() as u32);
         let inside = if text.is_empty() {
             32 + (self.composer_off_lines(width).len() as i32 - 1).max(0) * NOTE_LINE
         } else {
-            let lines = note_lines(&text, action.as_ref().map(|a| a.1), width).len() as i32;
-            (21 * lines).max(if action.is_some() { 32 } else { 0 })
+            21 * note_lines(&text, width).len() as i32
         };
         let under = if self.phone() { 12 } else { 20 };
         inside + 26 + under - 42 - field::FOOT
     }
     /// The note in place of the composer and its button's rectangle.
     pub(super) fn composer_off_layout(&self) -> Option<(Rect, Option<Rect>)> {
-        let (text, action) = self.composer_off()?;
+        let (_, action) = self.composer_off()?;
         let BoxArea {
             x, width, bottom, ..
         } = self.social_area();
@@ -751,16 +707,10 @@ impl ChatScene {
         let (x, width) = (x + inset, width.saturating_sub(2 * inset as u32));
         let note = Rect::new(x, bottom + 15, width, height as u32);
         let button = action.map(|(_, t)| {
-            let w = width_of(t);
-            if text.is_empty() {
-                // A note that is only a button puts it beside the lock.
-                let room = width as i32 - NOTE_TEXT - NOTE_PAD;
-                let w = w.min(room).max(0) as u32;
-                Rect::new(x + NOTE_TEXT, note.y + 13, w, note.height - 26)
-            } else {
-                let left = x + width as i32 - NOTE_PAD - w;
-                Rect::new(left, note.y + (height - 32) / 2, w as u32, 32)
-            }
+            // Beside the lock.
+            let room = width as i32 - NOTE_TEXT - NOTE_PAD;
+            let w = width_of(t).min(room).max(0) as u32;
+            Rect::new(x + NOTE_TEXT, note.y + 13, w, note.height - 26)
         });
         Some((note, button))
     }
@@ -776,7 +726,7 @@ impl ChatScene {
         // Centred beside a wrapped button, as the web's note centres it.
         let lock = note.y + (note.height as i32 - 16) / 2;
         icon(s, "lock", note.x + NOTE_PAD, lock, 16, DIM);
-        let lines = note_lines(&text, action.as_ref().map(|a| a.1), note.width);
+        let lines = note_lines(&text, note.width);
         let top = note.y + (note.height as i32 - 21 * lines.len() as i32) / 2;
         for (i, line) in lines.iter().enumerate() {
             let y = top + 21 * i as i32 + centred(13, 21);
@@ -803,13 +753,12 @@ impl ChatScene {
 /// The note's border and padding, and where its words start past the lock.
 const NOTE_PAD: i32 = 17;
 const NOTE_TEXT: i32 = 41;
-/// The note's words beside its button, if it has both.
-fn note_lines(text: &str, action: Option<&str>, width: u32) -> Vec<String> {
+/// The note's words, if it is not a button.
+fn note_lines(text: &str, width: u32) -> Vec<String> {
     if text.is_empty() {
         return vec![];
     }
-    let taken = action.map_or(0, |t| width_of(t) + 8);
-    let room = (width as i32 - NOTE_TEXT - NOTE_PAD - taken).max(40);
+    let room = (width as i32 - NOTE_TEXT - NOTE_PAD).max(40);
     wrap(text, 13, room as u32).map(str::to_owned).collect()
 }
 /// The height of a line in a wrapped button label.

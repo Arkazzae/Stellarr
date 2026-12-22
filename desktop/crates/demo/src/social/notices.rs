@@ -757,15 +757,13 @@ mod tests {
             matches!(note(&scene, 1), Some(Note::Card { title }) if title.contains("Maja Nowak"))
         );
         // The card paints its own confirm button in the brand colour; the
-        // room's generic buttons leave it alone. The note under the
-        // transcript has the same button lower down.
+        // room's generic buttons leave it alone.
         let yes = scene
             .social_buttons()
             .into_iter()
-            .filter(|(b, ..)| *b == Button::Run(Op::Prepare))
-            .map(|(_, r, _)| r)
-            .min_by_key(|r| r.y)
-            .unwrap();
+            .find(|(b, ..)| *b == Button::Run(Op::Prepare))
+            .unwrap()
+            .1;
         let mut s = Surface::new(1280, 720);
         scene.draw(&mut s);
         let at = ((yes.y + yes.height as i32 / 2) as usize * 1280 + yes.x as usize + 3) * 4;
@@ -922,7 +920,7 @@ mod tests {
         press(&mut late, Button::Run(Op::Prepare));
         late.take_action();
         let on = scene_encryption("requested", Some("maja"));
-        late.social_result(View::Changed("dm".into(), Some(on)));
+        late.social_result(View::Switched("dm".into(), on));
         late.take_action();
         late.social_result(View::Prepared(None));
         assert!(late.take_action().is_none());

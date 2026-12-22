@@ -6,8 +6,12 @@
 use super::*;
 
 /// Whether the conversation is protected the same way. Another epoch alone
-/// is no change: the next message or call reads the keys again.
+/// is no change: the next message or call reads the keys again. Nor is a
+/// request, its refusal or its end where nothing was encrypted.
 fn same(a: &Conversation, b: &Conversation) -> bool {
+    if a.takes_plain() && b.takes_plain() {
+        return a.held == b.held;
+    }
     let state = |c: &Conversation| {
         let e = c.encryption.clone()?;
         Some((e.state, e.requested_by_id, e.enabled_at))
@@ -19,7 +23,12 @@ impl ChatScene {
     pub(super) fn social_back(&mut self, list: State) -> Option<String> {
         let changed = self.social.current().and_then(|c| {
             let now = list.conversations.iter().find(|n| n.id == c.id)?;
-            (!same(c, now)).then(|| View::Changed(c.id.clone(), now.encryption.clone()))
+            let (id, encryption) = (c.id.clone(), now.encryption.clone());
+            if !same(c, now) {
+                return Some(View::Changed(id, encryption));
+            }
+            let moved = now.takes_plain() && c.encryption != encryption;
+            moved.then_some(View::Switched(id, encryption?))
         });
         if let Some(changed) = changed {
             self.social_view(changed);
@@ -48,7 +57,7 @@ impl ChatScene {
 mod tests {
     use super::*;
     use crate::social::tests::{chat, page, state};
-    use stellarr_client::voice;
+    use stellarr_client::{social::Encryption, voice};
 
     /// An unlocked encrypted conversation with a draft and a call in it.
     fn calling() -> ChatScene {
@@ -112,6 +121,33 @@ mod tests {
         scene.social_result(View::Unlocked("dm".into(), page(true)));
         assert_eq!(direct(&scene), Some("dm"));
         assert_eq!(scene.social.field.body, "szkic");
+    }
+
+    #[test]
+    fn a_request_made_during_an_outage_closes_nothing() {
+        let list = |switch: &str| {
+            let mut list = state();
+            list.conversations[0].encryption = Some(Encryption {
+                state: switch.into(),
+                requested_by_id: (switch == "requested").then(|| "maja".into()),
+                enabled_at: None,
+                current_epoch_id: None,
+            });
+            list
+        };
+        let mut scene = chat();
+        scene.voice = Some(voice::fixture());
+        scene.open_social();
+        scene.take_action();
+        scene.social_result(View::Conversation(list("off"), "dm".into(), page(false)));
+        scene.event(Event::Text("szkic".into()), 0);
+        let call = scene.voice.as_mut().unwrap();
+        call.call("dm", "Maja", "maja", false);
+        scene.social_result(View::Back(list("requested")));
+        assert_eq!(direct(&scene), Some("dm"));
+        assert!(scene.social.field.body == "szkic" && scene.social.notice.is_empty());
+        let now = scene.social.current().unwrap();
+        assert!(now.plain() && now.encryption == list("requested").conversations[0].encryption);
     }
 
     #[test]

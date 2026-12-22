@@ -340,3 +340,48 @@ async fn a_file_that_arrives_after_a_lock_is_not_kept() {
     );
     assert!(vault.uploaded.is_empty());
 }
+
+/// Files that go up with their message, or for one to go later, stop the
+/// moment the other person accepts a request, and the message stays here.
+#[tokio::test]
+async fn files_on_their_way_with_a_message_stop_when_encryption_goes_on() {
+    for later in [true, false] {
+        let (place, _) = Place::new();
+        let (api, asked) = place.serve(true);
+        let mut vault = Vault::default();
+        let [conversation, peer] = place.both();
+        let op = if later {
+            let plan = social::Plan {
+                content: "jawne".into(),
+                at: crate::chat_ops::agenda::utc_after(120),
+                files: vec![file()],
+            };
+            Op::Plan(conversation, peer, plan)
+        } else {
+            Op::SendFile {
+                conversation,
+                peer,
+                text: "jawne".into(),
+                key: crate::new_message_id(),
+                files: vec![file()],
+            }
+        };
+        let mut job = social::transfer(api.clone(), op, &vault).unwrap();
+        // The server has the bytes and says nothing.
+        let wait = tokio::time::timeout(Duration::from_millis(500), &mut job).await;
+        assert!(wait.is_err());
+        assert!(
+            asked
+                .try_iter()
+                .any(|(path, _)| path == "/api/uploads/images")
+        );
+        let on = json!({"conversationId":place.id,"encryption":{"state":"on","enabledAt":"now"}});
+        let view = vault.changed(&api, "DirectEncryptionChanged", &on).await;
+        assert!(matches!(view, Some(View::Changed(..))));
+        let ended = tokio::time::timeout(Duration::from_secs(2), job)
+            .await
+            .unwrap();
+        assert!(matches!(ended, Err(crate::encryption::SEND_FAILED)));
+        assert!(asked.try_recv().is_err());
+    }
+}

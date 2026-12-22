@@ -410,11 +410,13 @@ mod tests {
     #[test]
     fn a_card_says_nothing_into_a_conversation_that_takes_no_words() {
         // Encrypted and locked: the words wait for the code, then in the
-        // composer. A request to encrypt: they stay on this side.
+        // composer. Encrypted before, and not agreed to go on without it:
+        // they stay on this side.
         for state in ["on", "requested"] {
             let mut c = scene(true);
             let mut l = list(true);
             l.conversations[0].encryption.as_mut().unwrap().state = state.into();
+            l.conversations[0].held = state != "on";
             c.social_result(View::Conversation(l, "dm".into(), page()));
             c.take_profile_send();
             c.take_action();

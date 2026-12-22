@@ -19,7 +19,11 @@ async fn call(client: &Client, notify: &Notify, op: Op) -> View {
                 match event {
                     // News, which come by themselves and answer nothing.
                     Event::Social(
-                        View::Changed(..) | View::Sync(_) | View::Newest(_) | View::AccountChanged,
+                        View::Changed(..)
+                        | View::Switched(..)
+                        | View::Sync(_)
+                        | View::Newest(_)
+                        | View::AccountChanged,
                     ) => continue,
                     Event::Social(view) => return view,
                     Event::Ended(e) => panic!("{e}"),
@@ -844,11 +848,13 @@ async fn exercise(encrypted: bool) {
             submit(Op::Enable(id.clone(), false)).await,
             View::Conversation(..)
         ));
+        // The request waits for the owner. Files, words and what is written
+        // for later still go out as they are, as on the web.
         assert!(matches!(
             submit(send_photo(request.user.id.clone())).await,
-            View::Error(_)
+            View::Sent(_)
         ));
-        assert!(matches!(submit(create()).await, View::Error(_)));
+        assert!(matches!(submit(create()).await, View::Queued(_)));
         let signal = Arc::new(Notify::new());
         let notify = signal.clone();
         let other = Client::start(

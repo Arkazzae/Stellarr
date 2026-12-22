@@ -491,7 +491,7 @@ async fn consent_to_plaintext_with_a_compared_person_survives_a_restart() {
     // Asking for encryption again takes it back.
     vault.accept_plain(id, peer).unwrap();
     assert!(vault.plain_for(id, peer));
-    vault.refuse_plain(id).unwrap();
+    vault.withdraw_plain(id).unwrap();
     assert!(!vault.plain_for(id, peer));
     assert!(!Vault::new(locker(&store, &dir).await).plain_for(id, peer));
 }

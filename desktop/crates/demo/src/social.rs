@@ -841,6 +841,20 @@ impl ChatScene {
             }
             return None;
         }
+        if let View::Switched(id, encryption) = view {
+            // Encrypted neither before nor now: only the switch moves. What
+            // is open, written, on its way or said in a call stays.
+            if let Some(c) = p.list.conversations.iter_mut().find(|c| c.id == id) {
+                c.encryption = Some(encryption);
+            }
+            if p.current().is_some_and(|c| c.id == id) {
+                // A press that waits for the account's keys was for the
+                // switch as it stood.
+                p.switching = None;
+            }
+            self.friends_synced();
+            return None;
+        }
         match &view {
             // What went out leaves its draft, wherever the reader is now.
             View::Sent(message) => p.draft_arrived(&message.channel_id),
@@ -941,6 +955,7 @@ impl ChatScene {
         match view {
             View::AccountChanged
             | View::Changed(..)
+            | View::Switched(..)
             | View::Sync(_)
             | View::Newest(_)
             | View::Back(_)
@@ -1701,26 +1716,28 @@ impl ChatScene {
         let p = &mut self.social;
         let op = match action {
             Button::Disable => {
-                let Some(c) = p.current().filter(|c| !c.plain()) else {
-                    return;
-                };
-                if self.voice.as_ref().is_some_and(|v| v.current.is_some()) {
-                    p.notice = tr!(
-                        "Zakończ połączenie przed zmianą.",
-                        "End the call before switching.",
-                        "Vor dem Wechsel auflegen."
-                    );
-                    return;
-                }
+                let Some(c) = p.current() else { return };
                 let mine = c.encryption.as_ref().is_some_and(|e| {
                     e.state == "requested" && e.requested_by_id.as_ref() != Some(&c.peer.id)
                 });
                 let op = switch_off(c);
                 if !mine {
+                    if c.plain() {
+                        return;
+                    }
+                    if self.voice.as_ref().is_some_and(|v| v.current.is_some()) {
+                        p.notice = tr!(
+                            "Zakończ połączenie przed zmianą.",
+                            "End the call before switching.",
+                            "Vor dem Wechsel auflegen."
+                        );
+                        return;
+                    }
                     self.ask_in_private(op);
                     return;
                 }
-                // Our own request goes back without a question, as on web.
+                // Our own request goes back without a question and whatever
+                // call goes on, as on web.
                 op
             }
             Button::History => {

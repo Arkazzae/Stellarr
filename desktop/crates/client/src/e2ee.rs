@@ -480,9 +480,14 @@ async fn directory(api: &Api, id: &str) -> ResultWire<Value> {
 
 // A conversation's encryption as views carry it: none once it is off.
 fn state_of(encryption: &Value) -> Option<crate::social::Encryption> {
-    serde_json::from_value::<crate::social::Encryption>(encryption.clone())
-        .ok()
-        .filter(|e| e.state != "off")
+    switch_of(encryption).filter(|e| e.state != "off")
+}
+fn switch_of(encryption: &Value) -> Option<crate::social::Encryption> {
+    serde_json::from_value(encryption.clone()).ok()
+}
+// The switch where the server takes plaintext: off, or only asked for.
+fn plain_switch(encryption: &Value) -> Option<crate::social::Encryption> {
+    switch_of(encryption).filter(crate::social::Encryption::takes_plain)
 }
 
 // How a request the server may refuse with a code came back.
@@ -741,10 +746,29 @@ pub(crate) struct Vault {
     away: bool,
     // The conversations that take no plaintext. A plain file on its way to
     // one of them stops as soon as it is here.
-    protected: tokio::sync::watch::Sender<HashSet<String>>,
-    confirmed_plain: HashSet<String>,
+    protected: Interlock,
+    // The conversations last known to be encrypted, for which a switch that
+    // says otherwise is news. Its other moves, from off to asked for and
+    // back, change nothing that protects a conversation.
+    on: HashSet<String>,
     /// What opens the files of the messages read here, while they are open.
     pub(crate) shelf: shelf::Shelf,
+}
+/// The conversations that take no plaintext in this session, shared with
+/// the jobs that run beside the chat task: whoever sees one encrypted
+/// first, it stops everything plain that is on its way there.
+#[derive(Clone, Default)]
+pub(crate) struct Interlock(tokio::sync::watch::Sender<HashSet<String>>);
+impl Interlock {
+    pub(crate) fn protect(&self, id: &str) {
+        self.0.send_if_modified(|all| all.insert(id.into()));
+    }
+    pub(crate) fn protects(&self, id: &str) -> bool {
+        self.0.borrow().contains(id)
+    }
+    fn release(&self, id: &str) {
+        self.0.send_if_modified(|all| all.remove(id));
+    }
 }
 impl Vault {
     pub(crate) fn new(locker: Locker) -> Self {
@@ -916,9 +940,11 @@ impl Vault {
         };
         let state = match directory(api, &id).await {
             Ok(keys) => {
+                let (now, before) = (&keys["encryption"], &known["encryption"]);
                 let same = ["state", "enabledAt", "requestedById"]
                     .iter()
-                    .all(|k| keys["encryption"][k] == known["encryption"][k]);
+                    .all(|k| now[k] == before[k])
+                    || plain_switch(now).and(plain_switch(before)).is_some();
                 if same && self.follows(&id, &me, &peer, &known, &keys) {
                     return Ok(None);
                 }
@@ -1032,6 +1058,16 @@ impl Vault {
     ) -> Option<crate::social::View> {
         use crate::social::View;
         let id = data["conversationId"].as_str()?;
+        if name == "DirectEncryptionChanged"
+            && let Some(state) = plain_switch(&data["encryption"])
+        {
+            // As on the web, a request, its refusal and its end close
+            // nothing where encryption was not on: only the switch moves.
+            let was_on = self.on.remove(id);
+            if !was_on && self.open_for(id).is_none() {
+                return Some(View::Switched(id.to_owned(), state));
+            }
+        }
         if self.reading.as_deref() == Some(id) {
             self.shut();
             self.protect(id);
@@ -1059,15 +1095,6 @@ impl Vault {
             }
             state
         };
-        // An explicit switch to plaintext is echoed to the requesting
-        // client. Any subsequent non-off state revokes that consent.
-        if self.confirmed_plain.contains(id)
-            && encryption["state"] == "off"
-            && encryption["enabledAt"].is_null()
-            && encryption["currentEpochId"].is_null()
-        {
-            return None;
-        }
         if open {
             self.shut();
         }
@@ -1186,7 +1213,7 @@ impl Vault {
         self.locker.trust.verification(peer).is_some()
     }
     pub fn plain(&self, id: &str) -> bool {
-        self.reading.as_deref() != Some(id) && !self.protected.borrow().contains(id)
+        self.reading.as_deref() != Some(id) && !self.protected.protects(id)
     }
     /// Whether plaintext may go to `peer` in `id`: allowed in this session,
     /// not encrypted here before without the switch-off being accepted, and,
@@ -1205,14 +1232,15 @@ impl Vault {
         }
         self.locker.trust.accept_plain(id, peer)?;
         self.shut();
-        self.protected.send_if_modified(|all| all.remove(id));
-        self.confirmed_plain.insert(id.into());
+        self.protected.release(id);
+        self.on.remove(id);
         Ok(())
     }
-    /// Encryption asked for or confirmed in `id`: the consent kept for the
-    /// person it is bound to goes, as on the web.
-    pub(crate) fn refuse_plain(&mut self, id: &str) -> ResultWire<()> {
-        self.protect(id);
+    /// Encryption asked for in `id`, or our own request taken back: the
+    /// consent kept for the person it is bound to goes, as on the web
+    /// (switchConversation in client.ts). That a request waits holds back
+    /// nothing by itself, and taking it back lets nothing out.
+    pub(crate) fn withdraw_plain(&mut self, id: &str) -> ResultWire<()> {
         self.locker.trust.withdraw_plain(id)
     }
     /// The conversation `id` was seen encrypted, before any key of it was
@@ -1221,6 +1249,7 @@ impl Vault {
     /// session, and no key is used then: `keys_read` writes it first.
     pub(crate) fn seen_on(&mut self, id: &str) {
         self.protect(id);
+        self.on.insert(id.into());
         let _ = self.locker.trust.seal(id, None);
     }
     // As the web's keysOf (client.ts): keys read with encryption on take
@@ -1230,6 +1259,7 @@ impl Vault {
     fn keys_read(&mut self, id: &str, peer: &str, keys: &Value) -> ResultWire<()> {
         if keys["encryption"]["state"] == "on" {
             self.protect(id);
+            self.on.insert(id.into());
             self.locker.trust.seal(id, Some(peer))?;
         }
         Ok(())
@@ -1253,12 +1283,15 @@ impl Vault {
             self.retry = None;
         }
         self.uploaded.retain(|_, file| !file.plain_in(id));
-        self.confirmed_plain.remove(id);
-        self.protected.send_if_modified(|all| all.insert(id.into()));
+        self.protected.protect(id);
+    }
+    /// For a job beside the chat task that sends plaintext.
+    pub(crate) fn interlock(&self) -> Interlock {
+        self.protected.clone()
     }
     /// Ends once `id` takes no plaintext any more.
     pub(crate) fn protection(&self, id: String) -> impl Future<Output = ()> + Send + use<> {
-        let mut all = self.protected.subscribe();
+        let mut all = self.protected.0.subscribe();
         async move {
             let _ = all.wait_for(|all| all.contains(&id)).await;
         }
@@ -1283,8 +1316,8 @@ impl Vault {
         file: Uploaded,
         keys: &tokio::sync::watch::Receiver<()>,
     ) -> Option<u64> {
-        let protected = |id: &str| self.protected.borrow().contains(id);
-        let late = matches!(&file, Uploaded::Plain { conversation, .. } if protected(conversation));
+        let late = matches!(&file, Uploaded::Plain { conversation, .. }
+            if self.protected.protects(conversation));
         if late || keys.has_changed().unwrap_or(true) {
             return None;
         }

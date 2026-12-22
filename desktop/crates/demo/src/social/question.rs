@@ -19,25 +19,6 @@ fn words(op: &Op) -> Option<(Words, &str)> {
     Some(match op {
         Op::Block(id) => (Words::block(), id),
         Op::Remove(id) => (Words::remove_friend(), id),
-        // Theirs still waits: web only puts such a request off.
-        Op::Disable(_, id, Some(e)) if e.state == "requested" => {
-            let title = tr!(
-                "Odmówić szyfrowania?",
-                "Decline encryption?",
-                "Verschlüsselung ablehnen?"
-            );
-            let detail = tr!(
-                "Rozmowa zostanie bez szyfrowania.",
-                "The conversation stays unencrypted.",
-                "Der Chat bleibt unverschlüsselt."
-            );
-            let yes = tr!(
-                "Odmów szyfrowania",
-                "Decline encryption",
-                "Verschlüsselung ablehnen"
-            );
-            (encryption(title, detail, yes), id)
-        }
         Op::Disable(_, id, _) => {
             let words = encryption(
                 web!("e2ee.disable.title"),

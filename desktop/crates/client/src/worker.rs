@@ -342,7 +342,7 @@ pub(crate) async fn answer_call(
         }
         CallKeys::Plain(id, peer, reply) => {
             let result = if vault.plain_for(&id, &peer) {
-                crate::social::plain_call(api, &id, &peer).await
+                crate::social::plain_call(api, &vault.interlock(), &id, &peer).await
             } else {
                 Err(crate::e2ee::PLAIN_REFUSED)
             };

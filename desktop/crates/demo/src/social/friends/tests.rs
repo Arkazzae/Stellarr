@@ -849,28 +849,81 @@ fn dm_header_carries_face_call_and_profile_and_the_profile_carries_encryption() 
     paint(&phone);
 }
 
+/// `state` in a conversation this device knew encrypted, where the person
+/// has not agreed to go on without it.
+fn held(state: &str, by: Option<&str>) -> State {
+    let mut list = with(state, by, None);
+    list.conversations[0].held = true;
+    list
+}
+
 #[test]
-fn composer_note_offers_the_unblocking_action_only_without_the_profile() {
-    let mut asked = dm(960, 640, with("requested", Some("maja"), None));
-    let (text, action) = asked.composer_off().unwrap();
-    assert!(text.contains("Maja"));
-    assert!(matches!(action, Some((Button::Run(Op::Prepare), _))));
-    paint(&asked);
-    press(&mut asked, |b| *b == Button::Run(Op::Prepare));
-    assert_eq!(asked.take_action(), Some(Action::Social(Op::Prepare)));
-    asked.social_result(View::Error("x"));
-    press(&mut asked, |b| *b == Button::Who);
-    assert!(asked.composer_off().unwrap().1.is_none());
-    assert!(
-        has(&asked, |b| *b == Button::Disable),
-        "decline stays in the profile"
-    );
-    let waiting = dm(960, 640, with("requested", Some("leon"), None));
-    assert!(waiting.composer_off().unwrap().1.is_none());
-    let mut protected = dm(960, 640, with("off", None, Some("2026-01-01T00:00:00Z")));
-    press(&mut protected, |b| *b == Button::Disable);
-    let asked = protected.social.friends.ask.as_ref();
-    assert!(matches!(asked.unwrap().deed, Op::Disable(..)));
+fn a_request_that_waits_leaves_the_composer_and_the_call() {
+    for by in ["maja", "leon"] {
+        let mut scene = dm(960, 640, with("requested", Some(by), None));
+        assert!(scene.composer_off().is_none() && scene.dm_composing());
+        // The profile has the switch alone, on once it was asked for here.
+        let rows = scene.encryption_rows();
+        assert!(rows.len() == 1 && rows[0].switch == Some(by == "leon"));
+        scene.focus_on(Button::Input);
+        scene.event(Event::Text("Cześć".into()), 0);
+        scene.event(Event::Key(Key::Enter), 0);
+        assert!(matches!(
+            scene.take_action(),
+            Some(Action::Social(Op::Send { text, .. })) if text == "Cześć"
+        ));
+        // Nothing here has keys, so the call says nothing of any.
+        let mut scene = dm(1280, 720, with("requested", Some(by), None));
+        press(&mut scene, |b| *b == Button::Call);
+        let voice = scene.voice.as_ref().unwrap();
+        assert!(voice.direct() == Some("dm") && !voice.encrypted(), "{by}");
+    }
+}
+
+#[test]
+fn a_moved_switch_closes_nothing_where_nothing_was_encrypted() {
+    let mut scene = dm(1280, 720, with("off", None, None));
+    scene.focus_on(Button::Input);
+    scene.event(Event::Text("szkic".into()), 0);
+    press(&mut scene, |b| *b == Button::Call);
+    let shown = |scene: &ChatScene| scene.social.current().unwrap().encryption.clone();
+    for (state, by) in [("requested", Some("maja")), ("off", None)] {
+        let now = with(state, by, None).conversations.remove(0).encryption;
+        scene.social_result(View::Switched("dm".into(), now.clone().unwrap()));
+        assert_eq!(shown(&scene), now);
+        assert_eq!(scene.voice.as_ref().unwrap().direct(), Some("dm"));
+        assert!(scene.social.field.body == "szkic" && scene.social.notice.is_empty());
+        assert!(scene.social.current().unwrap().plain());
+    }
+    // It is no word of the person here where one is still waited for.
+    let mut scene = dm(1280, 720, held("off", None));
+    let asked = with("requested", Some("maja"), None);
+    let asked = asked.conversations[0].encryption.clone().unwrap();
+    scene.social_result(View::Switched("dm".into(), asked));
+    assert!(!scene.social.current().unwrap().plain() && scene.composer_off().is_some());
+}
+
+#[test]
+fn composer_note_asks_once_before_a_once_encrypted_chat_goes_on_in_the_clear() {
+    for (state, by) in [("off", None), ("requested", Some("maja"))] {
+        let mut scene = dm(960, 640, held(state, by));
+        let (text, action) = scene.composer_off().unwrap();
+        assert!(text.is_empty());
+        assert!(matches!(action, Some((_, t)) if t == web!("e2ee.composer.allowPlaintext")));
+        paint(&scene);
+        press(&mut scene, |b| *b == Button::Disable);
+        let asked = scene.social.friends.ask.as_ref();
+        assert!(matches!(asked.unwrap().deed, Op::Disable(..)));
+        assert!(scene.take_action().is_none());
+    }
+    // An own request goes back first, without a question.
+    let mut mine = dm(960, 640, held("requested", Some("leon")));
+    press(&mut mine, |b| *b == Button::Disable);
+    assert!(mine.social.friends.ask.is_none());
+    assert!(matches!(
+        mine.take_action(),
+        Some(Action::Social(Op::Disable(..)))
+    ));
     assert!(
         dm(960, 640, with("off", None, None))
             .composer_off()
@@ -942,8 +995,8 @@ fn a_call_from_a_locked_chat_unlocks_it_first() {
 #[test]
 fn a_call_that_cannot_be_made_says_why_under_the_header() {
     for (w, h) in [(320, 640), (621, 640), (1280, 720)] {
-        // Asked for and not settled: neither a plain nor an encrypted call.
-        let mut scene = dm(w, h, with("requested", Some("leon"), None));
+        // Encrypted before, and not agreed to go on without it.
+        let mut scene = dm(w, h, held("requested", Some("leon")));
         assert!(!has(&scene, |b| matches!(b, Button::Call | Button::Camera)));
         press(&mut scene, |b| *b == Button::Refused("camera"));
         assert!(scene.take_action().is_none());

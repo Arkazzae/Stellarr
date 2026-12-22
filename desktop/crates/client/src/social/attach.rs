@@ -4,7 +4,7 @@
 //! only sealed, under a key that stays here until its message carries it.
 use super::*;
 use crate::chat_ops::uploads::{Jobs, Refusal, send_file};
-use crate::e2ee::{Uploaded, Vault};
+use crate::e2ee::{Interlock, Uploaded, Vault};
 use std::sync::Arc;
 use tokio::sync::watch;
 
@@ -55,14 +55,14 @@ impl Uploads {
             return None;
         }
         let (place, size) = (conversation.clone(), source.size());
-        let switched = vault.protection(conversation.clone());
+        let (lock, switched) = (vault.interlock(), vault.protection(conversation.clone()));
         let keys = vault.stops.subscribe();
         self.0.run(place, id, size, |sent, total| {
             let job = vault.guarded(async move {
                 let file = if sealed {
                     Uploaded::seal(&api, conversation, source, sent, total).await?
                 } else {
-                    plain_call(&api, &conversation, &peer).await?;
+                    plain_call(&api, &lock, &conversation, &peer).await?;
                     let file = tokio::select! {
                         biased;
                         _ = switched => return Err(crate::e2ee::PLAIN_REFUSED),
@@ -120,6 +120,7 @@ impl Finished {
 /// goes now, each once the conversation is still seen to be plain.
 pub(super) async fn plain_files(
     api: &Api,
+    lock: &Interlock,
     [conversation, peer]: [&str; 2],
     files: Vec<Result<String, Waiting>>,
 ) -> ResultWire<Vec<String>> {
@@ -128,7 +129,7 @@ pub(super) async fn plain_files(
         ids.push(match file {
             Ok(id) => id,
             Err(file) => {
-                plain_call(api, conversation, peer).await?;
+                plain_call(api, lock, conversation, peer).await?;
                 crate::chat_ops::upload(api, file.source).await?.id
             }
         });

@@ -88,9 +88,12 @@ pub struct Encryption {
     pub current_epoch_id: Option<String>,
 }
 impl Encryption {
-    /// The server takes plaintext in this state.
+    /// The server takes plaintext in this state: encryption is off, or only
+    /// asked for, as the web asks (`state === "on"` in adapters/friends.ts).
     pub fn takes_plain(&self) -> bool {
-        self.state == "off" && self.enabled_at.is_none() && self.current_epoch_id.is_none()
+        matches!(&*self.state, "off" | "requested")
+            && self.enabled_at.is_none()
+            && self.current_epoch_id.is_none()
     }
 }
 impl Conversation {
@@ -252,6 +255,10 @@ pub enum View {
     Back(State),
     Invited(String, Invite, State),
     Changed(String, Option<Encryption>),
+    /// The switch moved in a conversation that is encrypted neither before
+    /// nor after it: asked for, refused or taken back. Nothing closes, and
+    /// what may go out there stays as it was.
+    Switched(String, Encryption),
     AccountChanged,
     /// The saving of this file did not start.
     Unsaved(String, &'static str),
@@ -447,7 +454,9 @@ impl Submission {
             if !vault.plain_for(&conversation, &peer) {
                 return Err(INVALID);
             }
-            plain_call(api, &conversation, &peer).await?;
+            let lock = vault.interlock();
+            let plain = plain_call(api, &lock, &conversation, &peer).await;
+            plain.map_err(unsent)?;
             let request =
                 request.json(&json!({"content":text,"clientMessageId":key,"attachmentIds":ids}));
             read(api.session(request)).await
@@ -501,9 +510,10 @@ pub(crate) fn transfer(
             }
             let at = crate::chat_ops::agenda::utc(&at)?;
             let waiting = vault.plain_load(&conversation, waiting);
-            Ok(Box::pin(vault.guarded(async move {
+            let (lock, on) = (vault.interlock(), vault.protection(conversation.clone()));
+            Ok(Box::pin(vault.guarded(until(on, async move {
                 let place = [&*conversation, &*peer];
-                let files = attach::plain_files(&api, place, waiting).await?;
+                let files = attach::plain_files(&api, &lock, place, waiting).await?;
                 Ok(Submission::Planned {
                     conversation,
                     peer,
@@ -511,7 +521,7 @@ pub(crate) fn transfer(
                     at,
                     files,
                 })
-            })))
+            }))))
         }
         Op::SendFile {
             conversation,
@@ -530,11 +540,12 @@ pub(crate) fn transfer(
                 .filter(|r| r.binding.as_ref() == binding.as_ref() && r.plain_for(&conversation))
                 .cloned();
             let files = vault.plain_load(&conversation, files);
-            Ok(Box::pin(vault.guarded(async move {
+            let (lock, on) = (vault.interlock(), vault.protection(conversation.clone()));
+            Ok(Box::pin(vault.guarded(until(on, async move {
                 let ids = if let Some(retry) = retry {
                     retry.ids
                 } else {
-                    attach::plain_files(&api, [&conversation, &peer], files).await?
+                    attach::plain_files(&api, &lock, [&conversation, &peer], files).await?
                 };
                 Ok(Submission::Message {
                     conversation,
@@ -545,7 +556,7 @@ pub(crate) fn transfer(
                     encrypted: None,
                     ids,
                 })
-            })))
+            }))))
         }
         Op::Preview(id, author, message, data, file) => {
             let found = vault.find([&id, &author, &message], &data, &file)?;
@@ -589,6 +600,28 @@ pub(crate) fn transfer(
             })))
         }
         _ => Err(INVALID),
+    }
+}
+
+// Files on their way up in the clear, until `on` says that their
+// conversation is encrypted now: none of them goes on then.
+async fn until<T>(
+    on: impl Future<Output = ()>,
+    job: impl Future<Output = ResultWire<T>>,
+) -> ResultWire<T> {
+    tokio::select! {
+        biased;
+        _ = on => Err(crate::encryption::SEND_FAILED),
+        done = job => done.map_err(unsent),
+    }
+}
+// A message or a file that found its conversation encrypted did not go out,
+// and the composer says what it says of any other failure, as on the web.
+fn unsent(error: &'static str) -> &'static str {
+    if error == crate::e2ee::PLAIN_REFUSED {
+        crate::encryption::SEND_FAILED
+    } else {
+        error
     }
 }
 
@@ -814,7 +847,7 @@ async fn execute(api: &Api, op: Op, vault: &mut crate::e2ee::Vault, me: &str) ->
             if accepted {
                 vault.accept_plain(&id, &peer)?;
             } else {
-                vault.refuse_plain(&id)?;
+                vault.withdraw_plain(&id)?;
             }
             return Ok(View::Conversation(after, id, messages));
         }
@@ -825,7 +858,11 @@ async fn execute(api: &Api, op: Op, vault: &mut crate::e2ee::Vault, me: &str) ->
                 identifier(&id)?
             ))))
             .await?;
-            vault.refuse_plain(&id)?;
+            if confirm {
+                vault.seen_on(&id)
+            } else {
+                vault.withdraw_plain(&id)?
+            }
             return Ok(View::Conversation(
                 state(api).await?,
                 id.clone(),
@@ -949,13 +986,23 @@ async fn execute(api: &Api, op: Op, vault: &mut crate::e2ee::Vault, me: &str) ->
     Ok(View::List(state(api).await?))
 }
 
-pub(crate) async fn plain_call(api: &Api, id: &str, peer: &str) -> ResultWire<()> {
+/// The last question before plaintext goes out to `peer` in `id`: what the
+/// server says of it now. A conversation it finds encrypted takes none from
+/// here on, also before the hub says so and whatever is read after it.
+pub(crate) async fn plain_call(
+    api: &Api,
+    lock: &crate::e2ee::Interlock,
+    id: &str,
+    peer: &str,
+) -> ResultWire<()> {
     let list = state(api).await?;
-    if !list.blocked.iter().any(|u| u.id == peer)
-        && list
-            .conversations
-            .iter()
-            .any(|c| c.id == id && c.peer.id == peer && c.takes_plain())
+    let found = list.conversations.iter().find(|c| c.id == id);
+    if found.is_some_and(|c| !c.takes_plain()) {
+        lock.protect(id);
+    }
+    if !lock.protects(id)
+        && found.is_some_and(|c| c.peer.id == peer)
+        && !list.blocked.iter().any(|u| u.id == peer)
     {
         Ok(())
     } else {

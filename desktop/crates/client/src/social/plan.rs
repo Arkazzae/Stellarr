@@ -33,7 +33,8 @@ pub(super) async fn create(
     if !vault.plain_for(&id, &peer) {
         return Err(INVALID);
     }
-    plain_call(api, &id, &peer).await?;
+    let plain = plain_call(api, &vault.interlock(), &id, &peer).await;
+    plain.map_err(unsent)?;
     let url = format!("{}/api/social/conversations/{id}/scheduled", api.origin);
     let response = api
         .session(api.client.post(url))

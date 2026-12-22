@@ -78,7 +78,11 @@ impl Side {
                 } => self.voice.seat_lists(context.voice),
                 // News, which answer nothing.
                 Event::Social(
-                    View::Sync(_) | View::Newest(_) | View::AccountChanged | View::Verification(..),
+                    View::Switched(..)
+                    | View::Sync(_)
+                    | View::Newest(_)
+                    | View::AccountChanged
+                    | View::Verification(..),
                 ) => {}
                 Event::Social(view) => self.answer = Some(view),
                 Event::Ended(why) => panic!("the session ended: {why}"),
