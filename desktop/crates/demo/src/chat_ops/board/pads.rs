@@ -987,17 +987,16 @@ impl ChatScene {
         let mut back = vec![];
         let glyph = |s: &mut Surface, glyph: &str, r: Rect, ink: Color| {
             // Letters have no cut of the web's 17 px; half a pixel off does.
-            // An emoji stands a pixel lower there in a line this tight.
-            let (face, lower) = if glyph.chars().any(char::is_alphanumeric) {
-                (Face::new(16, 400).and_a_half(), 0)
+            let face = if glyph.chars().any(char::is_alphanumeric) {
+                Face::new(16, 400).and_a_half()
             } else {
-                (Face::new(17, 650), 1)
+                Face::new(17, 650)
             };
             let x = r.x + 18 - face.width(glyph) as i32 / 2;
             face.draw(
                 s,
                 x,
-                LineBox::centred_in(17, 1700, r.y + lower, r.height),
+                LineBox::centred_in(17, 1700, r.y, r.height),
                 glyph,
                 ink,
             );
