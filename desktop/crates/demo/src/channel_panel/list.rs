@@ -499,10 +499,10 @@ impl ChatScene {
             height: px(flow.y) as u32,
         }
     }
-    /// None while everything fits.
     pub(crate) fn scroll_side_panel(&mut self, at: i32) {
         self.panel.scroll = at as u32
     }
+    /// None while everything fits.
     fn panel_scroll_bar(&self) -> Option<Bar> {
         Bar {
             view: self.panel_body(),
