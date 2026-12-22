@@ -1067,8 +1067,12 @@ pub(crate) async fn download(
     got: &AtomicU64,
 ) -> ResultWire<PathBuf> {
     let bytes = read_counted(api, file, got).await?;
-    stellarr_downloads::save(dir, &file.name, &file.content_type, &bytes)
-        .map_err(|_| "Nie udało się zapisać pliku w folderze Pobrane.")
+    let (dir, file) = (dir.to_owned(), file.clone());
+    // The disk may be slow, and everything else here runs on one thread.
+    let save = move || stellarr_downloads::save(&dir, &file.name, &file.content_type, &bytes);
+    let saved = tokio::task::spawn_blocking(save).await;
+    let path = saved.ok().and_then(Result::ok);
+    path.ok_or("Nie udało się zapisać pliku w folderze Pobrane.")
 }
 async fn read_asset(api: &Api, file: &Attachment) -> ResultWire<Vec<u8>> {
     read_counted(api, file, &AtomicU64::new(0)).await
@@ -1083,7 +1087,8 @@ async fn read_counted(api: &Api, file: &Attachment, got: &AtomicU64) -> ResultWi
         .get(format!("{}/assets/{}", api.origin, file.id))
         .timeout(TRANSFER_TIMEOUT);
     let mut res = checked(api.session(req)).await?;
-    let mut bytes = Vec::new();
+    // Its whole room at once: one that grows takes up to twice as much.
+    let mut bytes = Vec::with_capacity(file.size as usize);
     while let Some(chunk) = res.chunk().await.map_err(|_| NETWORK)? {
         if (bytes.len() + chunk.len()) as u64 > file.size {
             return Err(INVALID);

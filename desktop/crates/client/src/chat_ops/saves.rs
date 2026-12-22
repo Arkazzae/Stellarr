@@ -1,9 +1,16 @@
 //! Files on their way into the downloads folder. Each is saved on its own,
-//! as a browser does it: a slow one holds up no other, and neither a change
-//! of channel nor of server stops any. Ending the session does.
+//! as a browser does it, and neither a change of channel nor of server stops
+//! any. Ending the session does.
 use super::*;
 use std::{collections::HashMap, sync::Arc};
-use tokio::task::{Id, JoinSet};
+use tokio::{
+    sync::Semaphore,
+    task::{Id, JoinSet},
+};
+
+/// How many files are read at a time. Each is in memory whole until it is
+/// written, so the rest wait for one of these to be done.
+const READ: usize = 3;
 
 /// How the saving of one file goes on.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,11 +37,21 @@ struct Job {
     told: u64,
 }
 
-/// The saves under way, by the file's id. Dropping the set ends them.
-#[derive(Default)]
+/// The saves under way and those waiting, by the file's id. Dropping the
+/// set ends them.
 pub(crate) struct Jobs {
     set: JoinSet<(String, ResultWire<PathBuf>)>,
     running: HashMap<String, Job>,
+    places: Arc<Semaphore>,
+}
+impl Default for Jobs {
+    fn default() -> Self {
+        Self {
+            set: JoinSet::new(),
+            running: HashMap::new(),
+            places: Arc::new(Semaphore::new(READ)),
+        }
+    }
 }
 
 impl Jobs {
@@ -67,8 +84,12 @@ impl Jobs {
     {
         let count = Arc::<Count>::default();
         let work = work(count.clone());
-        let name = id.clone();
-        let task = self.set.spawn(async move { (name, work.await) }).id();
+        let (name, places) = (id.clone(), self.places.clone());
+        let job = async move {
+            let _place = places.acquire().await;
+            (name, work.await)
+        };
+        let task = self.set.spawn(job).id();
         let told = 0;
         self.running.insert(id, Job { task, count, told });
     }
@@ -136,6 +157,34 @@ mod tests {
         jobs.run("broken".into(), |_| async { panic!("no room") });
         let broken = Some(("broken".into(), Err(FILE_ERROR)));
         assert_eq!(jobs.finished().await, broken);
+        assert!(!jobs.busy());
+    }
+
+    #[tokio::test]
+    async fn the_fourth_file_waits_until_one_of_three_is_in() {
+        let mut jobs = Jobs::default();
+        let begun = Arc::new(AtomicU64::new(0));
+        let mut gates = vec![];
+        for n in 0..5 {
+            let (go, wait) = oneshot::channel::<()>();
+            gates.push(go);
+            let begun = begun.clone();
+            jobs.run(format!("f{n}"), |_| async move {
+                begun.fetch_add(1, Ordering::Relaxed);
+                let _ = wait.await;
+                Err(NETWORK)
+            });
+        }
+        for (done, go) in gates.into_iter().enumerate() {
+            // Every task gets its turn before the count.
+            for _ in 0..20 {
+                tokio::task::yield_now().await;
+            }
+            let most = (done + READ).min(5) as u64;
+            assert_eq!(begun.load(Ordering::Relaxed), most);
+            let _ = go.send(());
+            assert_eq!(jobs.finished().await.unwrap().0, format!("f{done}"));
+        }
         assert!(!jobs.busy());
     }
 }
