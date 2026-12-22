@@ -332,7 +332,7 @@ impl ChatScene {
             let name = v.current.map_or("", |i| v.rooms[i].name.as_str());
             let state = if !v.connected {
                 Some(web!("shell.voiceConnecting"))
-            } else if !self.peer_joined(v) {
+            } else if !super::call::peer_joined(v) {
                 Some(web!("dm.calling"))
             } else {
                 None

@@ -155,20 +155,38 @@ pub(crate) fn headline(v: &Controller) -> Option<(&'static str, Tone)> {
         Some((web!("shell.voiceConnecting"), Tone::Busy))
     } else if v.unsteady() || v.unheard() {
         Some((web!("shell.voiceDegraded"), Tone::Warn))
-    } else if v.direct().is_some() && v.participants().len() < 2 {
+    } else if v.direct().is_some() && !super::call::peer_joined(v) {
         Some((web!("dm.calling"), Tone::Busy))
     } else {
         None
     }
 }
 
-/// The call's channel, or who a private one is with.
-pub(super) fn call_name(v: &Controller) -> &str {
-    match (v.place(), v.lost()) {
+/// The call's channel, or the words for a private one: who it is with.
+pub(super) fn call_name(v: &Controller) -> String {
+    let name: &str = match (v.place(), v.lost()) {
+        (Some(i), _) if v.direct().is_none() => return v.rooms[i].name.clone(),
         (Some(i), _) => &v.rooms[i].name,
         (None, Some(Seat::Direct { name, .. })) => name,
-        _ => "",
+        _ => return String::new(),
+    };
+    language::filled(web_form!("dm.callWith"), &[("name", name)])
+}
+/// The others in the call and whether each is heard now. The other side of a
+/// private one is among them from the start: while it connects and rings,
+/// and after it failed.
+fn others<'a>(v: &'a Controller, me: &str) -> Vec<(&'a str, bool)> {
+    let here = v.participants().iter().filter(|m| m.user_id != me);
+    let here = here.map(|m| (m.user_id.as_str(), !m.muted && v.speaking(&m.user_id)));
+    let mut others: Vec<_> = here.collect();
+    let peer = v.peer().or(match v.lost() {
+        Some(Seat::Direct { peer, .. }) => Some(peer.as_str()),
+        _ => None,
+    });
+    if let Some(peer) = peer.filter(|p| others.iter().all(|o| o.0 != *p)) {
+        others.insert(0, (peer, false));
     }
+    others
 }
 
 /// The link's quality and round trip, for a pointer on the clock and for a
@@ -599,21 +617,16 @@ impl ChatScene {
     }
     /// The faces of the others in the call, three at most, speakers first.
     fn paint_faces(&self, s: &mut Surface, v: &Controller, x: i32, y: i32) -> i32 {
-        let others: Vec<_> = v
-            .participants()
-            .iter()
-            .filter(|m| m.user_id != self.shell.me_id)
-            .collect();
+        let mut others = others(v, &self.shell.me_id);
         if others.is_empty() {
             return x;
         }
-        let mut ordered: Vec<_> = others.iter().filter(|m| v.speaking(&m.user_id)).collect();
-        ordered.extend(others.iter().filter(|m| !v.speaking(&m.user_id)));
+        others.sort_by_key(|(_, heard)| !heard);
         // The web's faces are positioned, so they lie over every ring and
         // over the end of "+N".
         let mut cx = x;
-        for m in ordered.iter().take(3) {
-            if v.speaking(&m.user_id) && !m.muted {
+        for (_, heard) in others.iter().take(3) {
+            if *heard {
                 // `0 0 0 3.5px var(--accent)`, under the ground's 2 px: a
                 // ring of a pixel and a half.
                 let ring = Rect::new(cx - 4, y - 4, 30, 30);
@@ -638,8 +651,8 @@ impl ChatScene {
             crate::view::label_face(s, from, line, cx + w as i32, &more, face, INK);
             cx += w as i32 - 6;
         }
-        for (i, m) in ordered.iter().take(3).enumerate() {
-            crate::view::avatar(self, s, x + 16 * i as i32, y, 22, &m.user_id, None);
+        for (i, (id, _)) in others.iter().take(3).enumerate() {
+            crate::view::avatar(self, s, x + 16 * i as i32, y, 22, id, None);
         }
         cx + 14
     }
@@ -760,7 +773,7 @@ impl ChatScene {
         };
         let title = Face::new(13, 600).and_a_half();
         let tw = time.width(&words) as i32;
-        let name = ellipsize_face(call_name(v), title, (end - tw - 8 - x).max(0) as u32);
+        let name = ellipsize_face(&call_name(v), title, (end - tw - 8 - x).max(0) as u32);
         let y = title.line(r.y, r.height);
         crate::view::label_face(s, x, y, end - tw - 8, &name, title, INK);
         let y = LineBox::centred(12, r.y, r.height);
@@ -1014,7 +1027,7 @@ pub(super) mod tests {
         use super::super::problem::Fix;
         let mut scene = call(1280, 800);
         let (before, rail) = (scene.dock_layout(), scene.geometry.rail.height);
-        let name = call_name(scene.live_call().unwrap()).to_owned();
+        let name = call_name(scene.live_call().unwrap());
         scene.voice_update(Update::Failed(1, LOST));
         assert!(scene.live_call().is_none());
         assert_eq!(scene.dock_layout(), before, "nothing moves");
@@ -1085,7 +1098,10 @@ pub(super) mod tests {
         let g = 2;
         scene.voice_update(Update::Connected(g));
         scene.voice_update(Update::Failed(g, LOST));
-        assert_eq!(call_name(scene.kept_call().unwrap()), "Maja Nowak");
+        assert_eq!(
+            call_name(scene.kept_call().unwrap()),
+            "Rozmowa z Maja Nowak"
+        );
         assert!(scene.dock_height() > DOCK && scene.dock_problem(0).is_some());
         assert!(!scene.dock_layout().0.iter().any(|b| b.0 == Call::Board));
         assert!(!listed(&scene, Call::Status));
@@ -1094,6 +1110,46 @@ pub(super) mod tests {
         assert!(scene.stage_shown());
         let v = scene.voice.as_ref().unwrap();
         assert!(v.direct() == Some("dm1") && v.problem.is_none());
+    }
+    /// The web's line for a private call, from the first second to a failed
+    /// one: the words for it and the other side's face, which steps back
+    /// while they are not there.
+    #[test]
+    fn a_private_calls_line_has_its_words_and_their_face_in_every_state() {
+        use stellarr_client::voice::{Member, Roster};
+        let mut scene = call(1280, 800);
+        let v = scene.voice.as_mut().unwrap();
+        v.call("dm1", "Maja Nowak", "maja", false);
+        let line = |scene: &ChatScene| {
+            let v = scene.kept_call().unwrap();
+            assert_eq!(others(v, &scene.shell.me_id), [("maja", false)]);
+            let (list, _) = scene.dock_layout();
+            let r = list.iter().find(|b| b.0 == Call::Status).unwrap().1;
+            let face = Rect::new(r.x + 6, r.y + r.height as i32 / 2 - 11, 22, 22);
+            let mut s = Surface::recorder(1280, 800);
+            scene.paint_dock(&mut s);
+            assert!(s.commands().iter().any(|k| k.rect == face));
+            scene.call_words().unwrap()
+        };
+        let named = |state: &str| format!("Rozmowa z Maja Nowak, {state}");
+        assert_eq!(line(&scene), named(web!("shell.voiceConnecting")));
+        scene.voice_update(Update::Connected(2));
+        assert_eq!(line(&scene), named(web!("dm.calling")));
+        // They are there, though your own seat is not listed yet.
+        scene.voice_update(Update::Roster(Roster {
+            channel_id: "dm1".into(),
+            sequence: 1,
+            participants: vec![Member {
+                user_id: "maja".into(),
+                display_name: "Maja Nowak".into(),
+                ..Default::default()
+            }],
+        }));
+        assert_eq!(line(&scene), named(language::connection("Połączono")));
+        scene.voice_update(Update::Speakers(2, vec!["maja".into()]));
+        assert_eq!(others(scene.kept_call().unwrap(), ""), [("maja", true)]);
+        scene.voice_update(Update::Failed(2, LOST));
+        assert_eq!(line(&scene), named(web!("shell.voiceFailed")));
     }
     #[test]
     fn voice_status_words_follow_connection_quality_and_sharing() {

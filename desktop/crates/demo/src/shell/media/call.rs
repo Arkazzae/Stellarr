@@ -22,6 +22,12 @@ const RING_GAP: i32 = 6;
 const UNDER: i32 = 24;
 const NAME_ROW: i32 = 36;
 
+/// Whether the other person has joined: until then you are calling them.
+pub(super) fn peer_joined(v: &Controller) -> bool {
+    v.peer()
+        .is_some_and(|p| v.participants().iter().any(|m| m.user_id == p))
+}
+
 /// The face in the middle: where it stands and what stands under it.
 pub(super) struct WhoFace {
     side: i32,
@@ -159,19 +165,13 @@ impl ChatScene {
         }
     }
 
-    /// Whether the other person has joined: until then you are calling them.
-    pub(super) fn peer_joined(&self, v: &Controller) -> bool {
-        v.peer()
-            .is_some_and(|p| v.participants().iter().any(|m| m.user_id == p))
-    }
-
     /// How long the call has lasted, or what stands in for it, and how it is
     /// protected, behind a dot.
     pub(super) fn dm_meta(&self, v: &Controller) -> String {
         let st = &self.shell.stage;
         let time = if !v.connected {
             web!("shell.voiceConnecting").to_string()
-        } else if !self.peer_joined(v) {
+        } else if !peer_joined(v) {
             web!("dm.calling").to_string()
         } else {
             st.since
@@ -189,7 +189,7 @@ impl ChatScene {
         let v = self.voice.as_ref()?;
         let st = &self.shell.stage;
         let since = st.since?;
-        (self.stage_shown() && v.direct().is_some() && self.peer_joined(v))
+        (self.stage_shown() && v.direct().is_some() && peer_joined(v))
             .then(|| st.now.saturating_sub(since) / 1000)
     }
 
@@ -287,7 +287,7 @@ impl ChatScene {
         } = self.who_face(v, r, call);
         let peer = v.peer().unwrap_or_default();
         let muted = self.peer_muted(v);
-        let joined = self.peer_joined(v);
+        let joined = peer_joined(v);
         let speaking = joined && !muted && v.speaking(peer);
         let ringing = v.connected && !joined;
         let ring = if speaking {

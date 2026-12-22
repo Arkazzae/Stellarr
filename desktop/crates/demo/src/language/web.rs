@@ -2109,6 +2109,7 @@ macro_rules! web_form {
     ("common.moreActions") => { tr!("Więcej działań: {name}", "More actions: {name}", "Weitere Aktionen: {name}") };
     ("confirm.textChannelIn") => { tr!("Kanał tekstowy w sekcji {section}", "Text channel in {section}", "Textkanal in {section}") };
     ("confirm.voiceChannelIn") => { tr!("Kanał głosowy w sekcji {section}", "Voice channel in {section}", "Sprachkanal in {section}") };
+    ("dm.callWith") => { tr!("Rozmowa z {name}", "Call with {name}", "Anruf mit {name}") };
     ("notifications.openChannel") => { tr!("Otwórz #{channel}", "Open #{channel}", "#{channel} öffnen") };
     ("settings.copyInvite") => { tr!("Kopiuj zaproszenie {url}", "Copy invite {url}", "Einladungslink {url} kopieren") };
     ("settings.deleteEmoji") => { tr!("Usuń emoji {name}", "Delete emoji {name}", "Emoji {name} löschen") };
