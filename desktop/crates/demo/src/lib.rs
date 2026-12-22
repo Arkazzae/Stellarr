@@ -598,11 +598,13 @@ impl ChatScene {
         // What the pointer leaves in the channel panel goes out.
         let lit = self.panel_hover();
         let pressed = matches!(event, Event::Down);
+        let used = pressed || matches!(event, Event::Secondary);
         let redraw = self.handle_event(event, now_ms)
             || landed
             || listed != self.over_people()
             || lit != self.panel_hover();
         let redraw = self.activity_pointed(pressed) || redraw;
+        let redraw = self.title_pointed(used) || redraw;
         self.follow_field();
         self.settle_side();
         self.follow_talk();

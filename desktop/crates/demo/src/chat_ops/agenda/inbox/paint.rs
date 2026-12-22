@@ -44,6 +44,7 @@ impl ChatScene {
         };
         let pose = s.play("inbox.in", (), &crate::dialog::VIEW_IN);
         s.group(pose, l.frame, |s| self.paint_inbox(s, inbox, &l));
+        self.paint_frame_title(s, self.inbox_title());
         true
     }
     fn paint_inbox(&self, s: &mut Surface, inbox: &Inbox, l: &Layout) {
@@ -235,7 +236,7 @@ impl ChatScene {
             let y = LineBox::below(12, 1800, l.origin, row.body_at + 1800 * i as i32);
             body.draw(s, x, y, line, ink);
         }
-        self.paint_inbox_meta(s, l, row, x, if unread { BODY } else { DIM });
+        self.paint_inbox_meta(s, l, row, if unread { BODY } else { DIM });
         if let Some(chip) = &row.chip {
             self.paint_inbox_chip(s, inbox, row.index, chip, hot);
             let spot = Spot::Row(row.index);
@@ -263,16 +264,13 @@ impl ChatScene {
         }
     }
     /// Where a notice comes from and how long ago, the source cut first.
-    fn paint_inbox_meta(&self, s: &mut Surface, l: &Layout, row: &Row, x: i32, ink: Color) {
+    fn paint_inbox_meta(&self, s: &mut Surface, l: &Layout, row: &Row, ink: Color) {
         let y = LineBox::below(11, 1485, l.origin, row.meta_at);
-        let Meta { source, ago, wide } = &row.meta;
-        let dot = META.width("·");
-        let tail = (DIGITS.width(ago) + dot) as i32 + 10;
-        let end = (x + *wide as i32 - tail).max(x);
-        crate::room_header::elide_face(s, (x, y, end), source, META, ink);
-        let after = end.min(x + META.width(source) as i32) + 5;
-        META.draw(s, after, y, "·", ink);
-        DIGITS.draw(s, after + dot as i32 + 5, y, ago, ink);
+        let (x, end) = row.source();
+        crate::room_header::elide_face(s, (x, y, end), &row.meta.source, META, ink);
+        let ago = row.ago(l).x;
+        META.draw(s, ago - 5 - META.width("·") as i32, y, "·", ink);
+        DIGITS.draw(s, ago, y, &row.meta.ago, ink);
     }
     /// `.notification-open`: a quiet pill with the channel's name, or the
     /// one in the accent, on its edge, that joins a server.

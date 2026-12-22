@@ -386,6 +386,7 @@ macro_rules! web {
     ("channel.noRoles") => { tr!("Ten serwer nie ma jeszcze ról.", "This server does not have any roles yet.", "Dieser Server hat noch keine Rollen.") };
     ("channel.notifications") => { tr!("Powiadomienia", "Notifications", "Benachrichtigungen") };
     ("channel.notificationsDetail") => { tr!("Powiadomienia o nowych wiadomościach na tym kanale", "New-message notifications for this channel", "New-Message-Benachrichtigungen für diesen Kanal") };
+    ("channel.notificationsMuted") => { tr!("Powiadomienia wyciszone", "Notifications muted", "Benachrichtigungen stummgeschaltet") };
     ("channel.openServerRoles") => { tr!("Otwórz role serwera", "Open server roles", "Serverrollen öffnen") };
     ("channel.permissions") => { tr!("Uprawnienia", "Permissions", "Berechtigungen") };
     ("channel.permissionsDetail") => { tr!("Role, które mają dostęp do tego kanału", "Roles that have access to this channel", "Rollen, die Zugriff auf diesen Kanal haben") };
@@ -900,6 +901,7 @@ macro_rules! web {
     ("message.spoiler") => { tr!("Spoiler (kliknij, aby odsłonić)", "Spoiler (click to reveal)", "Spoiler (zum Enthüllen klicken)") };
     ("message.unread") => { tr!("Nowe wiadomości", "New messages", "Neue Nachrichten") };
     ("notifications.allRead") => { tr!("Wszystko przeczytane", "All read", "Alle gelesen") };
+    ("notifications.deleteShort") => { tr!("Usuń powiadomienie", "Delete notification", "Benachrichtigung löschen") };
     ("notifications.emptyBody") => { tr!("Tutaj znajdziesz trwałą historię zaproszeń i zdarzeń przekazanych przez rozszerzenia.", "Invitations and durable extension events will remain available here.", "Einladungen und dauerhafte Erweiterungsveranstaltungen bleiben hier verfügbar.") };
     ("notifications.emptyTitle") => { tr!("Nie masz powiadomień", "You have no notifications", "Sie haben keine Benachrichtigungen") };
     ("notifications.event.cancelledBody") => { tr!("Wydarzenie zostało odwołane.", "The event was cancelled.", "Die Veranstaltung wurde abgesagt.") };
@@ -912,6 +914,7 @@ macro_rules! web {
     ("notifications.loadOlder") => { tr!("Pokaż starsze", "Show older", "Ältere anzeigen") };
     ("notifications.loadingOlder") => { tr!("Wczytywanie starszych…", "Loading older…", "Ältere Einträge werden geladen…") };
     ("notifications.markAllRead") => { tr!("Przeczytaj wszystkie", "Mark all as read", "Alle als gelesen markieren") };
+    ("notifications.markRead") => { tr!("Oznacz jako przeczytane", "Mark as read", "Als gelesen markieren") };
     ("notifications.open") => { tr!("Otwórz powiadomienia", "Open notifications", "Benachrichtigungen öffnen") };
     ("notifications.stage.callWhere") => { tr!("Połączenie bezpośrednie", "A direct call", "Ein direkter Anruf") };
     ("notifications.stage.hint") => { tr!("Kółko to przełącznik: kliknij, żeby to zmienić. Sam znak to stała zasada.", "A circle is a switch: click it to change that. A bare mark is a fixed rule.", "Ein Kreis ist ein Schalter: Klicken Sie darauf, um das zu ändern. Eine bloße Markierung ist eine feste Regel.") };
@@ -1017,6 +1020,7 @@ macro_rules! web {
     ("room.emptyMessage") => { tr!("Wiadomość bez tekstu", "Message without text", "Nachricht ohne Text") };
     ("room.expandThread") => { tr!("Rozszerz wątek na cały środek", "Expand thread across the room", "Thread in voller Breite öffnen") };
     ("room.files") => { tr!("Pliki", "Files", "Dateien") };
+    ("room.goToMessage") => { tr!("Przejdź do wiadomości", "Go to message", "Zur Nachricht gehen") };
     ("room.joinAgain") => { tr!("Spróbuj dołączyć", "Try joining", "Beitritt versuchen") };
     ("room.loadOlderIndex") => { tr!("Pokaż starsze wyniki", "Show older results", "Ältere Ergebnisse anzeigen") };
     ("room.loadingPins") => { tr!("Wczytywanie przypiętych wiadomości…", "Loading pinned messages…", "Angeheftete Nachrichten werden geladen…") };
@@ -1024,6 +1028,7 @@ macro_rules! web {
     ("room.noLinksInChannel") => { tr!("Nikt jeszcze nie wrzucił tu linku.", "Nobody has posted a link here yet.", "Hier hat noch niemand einen Link gepostet.") };
     ("room.noMediaInChannel") => { tr!("Na tym kanale nie ma jeszcze zdjęć ani nagrań.", "There are no photos or recordings in this channel yet.", "Es gibt noch keine Fotos oder Aufnahmen in diesem Kanal.") };
     ("room.noPins") => { tr!("Nikt jeszcze nic tu nie przypiął. Przypnij wiadomość z jej menu, a wyląduje w tym miejscu.", "Nobody has pinned anything here yet. Pin a message from its menu and it will appear here.", "Hier hat noch niemand etwas angeheftet. Pinnen Sie eine Nachricht aus ihrem Menü und sie wird hier angezeigt.") };
+    ("room.people") => { tr!("Osoby", "People", "Personen") };
     ("room.qualitySettings") => { tr!("Ustawienia jakości", "Quality settings", "Qualitätseinstellungen") };
     ("room.reconnect") => { tr!("Połącz ponownie", "Reconnect", "Erneut verbinden") };
     ("room.restoreThread") => { tr!("Przywróć panel wątku", "Restore thread panel", "Thread wieder in der Seitenleiste anzeigen") };
@@ -1041,8 +1046,12 @@ macro_rules! web {
     ("room.thread") => { tr!("Wątek", "Thread", "Thread") };
     ("room.threadPlaceholder") => { tr!("Napisz we wątku", "Message thread", "Nachrichten-Thread") };
     ("room.unpin") => { tr!("Odepnij", "Unpin", "Anheftung lösen") };
+    ("roster.collapse") => { tr!("Zwiń panel osób", "Collapse people panel", "Personenliste einklappen") };
     ("roster.empty") => { tr!("Nikogo tu nie ma.", "Nobody is here.", "Niemand ist hier.") };
+    ("roster.expand") => { tr!("Rozwiń panel osób", "Expand people panel", "Personenliste ausklappen") };
     ("roster.people") => { tr!("Osoby", "People", "Personen") };
+    ("roster.silent") => { tr!("Cisza", "Silent", "Spricht nicht") };
+    ("roster.speaking") => { tr!("Mówi", "Speaking", "Spricht") };
     ("scheduled.bar.place.channel") => { tr!("na tym kanale", "in this channel", "in diesem Kanal") };
     ("scheduled.bar.place.conversation") => { tr!("w tej rozmowie", "in this conversation", "in dieser Unterhaltung") };
     ("scheduled.bar.place.thread") => { tr!("w tym wątku", "in this thread", "in diesem Thread") };
@@ -1244,6 +1253,7 @@ macro_rules! web {
     ("settings.roleActionFailed") => { tr!("Nie udało się zapisać zmiany roli.", "The role change could not be saved.", "Der Rollenwechsel konnte nicht gespeichert werden.") };
     ("settings.roleName") => { tr!("Nazwa", "Name", "Name") };
     ("settings.save") => { tr!("Zapisz", "Save", "Speichern") };
+    ("settings.sectionSettings") => { tr!("Ustawienia sekcji", "Section settings", "Bereichseinstellungen") };
     ("settings.security.detail") => { tr!("E-mail, hasło, logowanie dwuetapowe i dostawcy logowania", "Email, password, two-step login and sign-in providers", "E-Mail, Passwort, Zwei-Faktor-Anmeldung und Anmeldedienste") };
     ("settings.security.title") => { tr!("Logowanie i bezpieczeństwo", "Login and security", "Anmeldung und Sicherheit") };
     ("settings.serverDescriptionPlaceholder") => { tr!("O czym jest ten serwer?", "What is this server about?", "Worum geht es bei diesem Server?") };
@@ -1292,6 +1302,8 @@ macro_rules! web {
     ("shell.activeCall") => { tr!("Trwa rozmowa", "Call in progress", "Anruf läuft") };
     ("shell.addServerMore") => { tr!("Dodaj serwer i więcej", "Add a server and more", "Einen Server und mehr hinzufügen") };
     ("shell.browsePublic") => { tr!("Przeglądaj publiczne serwery", "Browse public servers", "Durchsuchen Sie öffentliche Server") };
+    ("shell.cameraOn") => { tr!("Kamera włączona", "Camera on", "Kamera an") };
+    ("shell.createChannel") => { tr!("Utworzenie kanału", "Create channel", "Kanal erstellen") };
     ("shell.createServer") => { tr!("Utwórz serwer", "Create a server", "Server erstellen") };
     ("shell.createServerAccessLead") => { tr!("To też zmienisz później w ustawieniach serwera.", "You can change this later in the server settings too.", "Sie können dies später auch in den Servereinstellungen ändern.") };
     ("shell.createServerAccessTitle") => { tr!("Kto może dołączyć", "Who can join", "Wer kann beitreten?") };
@@ -1321,8 +1333,10 @@ macro_rules! web {
     ("shell.creatingServer") => { tr!("Tworzenie serwera…", "Creating server…", "Server wird erstellt…") };
     ("shell.defaultNotificationsDetail") => { tr!("Ustawienie startowe; każdy zmieni je u siebie.", "The starting value; everyone can change it for themselves.", "Der Startwert; jeder kann ihn für sich selbst ändern.") };
     ("shell.dragCancelled") => { tr!("Anulowano przenoszenie.", "Move cancelled.", "Verschieben abgebrochen.") };
+    ("shell.dragChannel") => { tr!("Przeciągnij kanał, aby zmienić kolejność", "Drag a channel to reorder it", "Ziehen Sie einen Kanal, um ihn neu zu ordnen") };
     ("shell.dragInstructions") => { tr!("Naciśnij spację, aby rozpocząć. Strzałkami wybierz kanał, spacją zatwierdź, Escape anuluje.", "Press Space to start. Use the arrows to choose a channel, Space to confirm, Escape to cancel.", "Drücken Sie Space, um zu starten. Verwenden Sie die Pfeile, um einen Kanal auszuwählen, Space zu bestätigen, Escape zum Abbrechen.") };
     ("shell.dragSelfLifted") => { tr!("Podniesiono Cię.", "Picked you up.", "Eigene Position zum Verschieben ausgewählt.") };
+    ("shell.dragVoiceMember") => { tr!("Przeciągnij do innego kanału głosowego", "Drag to another voice channel", "Ziehen Sie zu einem anderen Sprachkanal") };
     ("shell.editServer") => { tr!("Edytuj serwer", "Edit server", "Server bearbeiten") };
     ("shell.findConversation") => { tr!("Znajdź rozmowę", "Find a conversation", "Gespräch suchen") };
     ("shell.findServers") => { tr!("Znajdź serwery", "Find servers", "Server finden") };
@@ -1961,6 +1975,7 @@ macro_rules! web_form {
     ("activities.inActivity") => { tr!("W {name}", "In {name}", "In {name}") };
     ("activities.joinNamed") => { tr!("Dołącz do {name}", "Join {name}", "An {name} teilnehmen") };
     ("common.moreActions") => { tr!("Więcej działań: {name}", "More actions: {name}", "Weitere Aktionen: {name}") };
+    ("notifications.openChannel") => { tr!("Otwórz #{channel}", "Open #{channel}", "#{channel} öffnen") };
     ("settings.copyInvite") => { tr!("Kopiuj zaproszenie {url}", "Copy invite {url}", "Einladungslink {url} kopieren") };
     ("settings.deleteEmoji") => { tr!("Usuń emoji {name}", "Delete emoji {name}", "Emoji {name} löschen") };
     ("settings.deleteSound") => { tr!("Usuń dźwięk {name}", "Delete sound {name}", "Sound {name} löschen") };
@@ -1978,6 +1993,8 @@ macro_rules! web_form {
     ("settings.soundSource") => { tr!("Źródło: {seconds}", "Source: {seconds}", "Quelle: {seconds}") };
     ("settings.stopSound") => { tr!("Zatrzymaj: {name}", "Stop: {name}", "Stopp: {name}") };
     ("share.watchedBy") => { tr!("Oglądają: {names}", "Watching: {names}", "Sehen zu: {names}") };
+    ("shell.hideChannelThreads") => { tr!("Ukryj wątki kanału {name}", "Hide threads in {name}", "Threads in {name} ausblenden") };
+    ("shell.showChannelThreads") => { tr!("Pokaż wątki kanału {name}", "Show threads in {name}", "Threads in {name} anzeigen") };
     ("srv.audit.a.bot.accept") => { tr!("{actor} przyjął(-ęła) nową wersję bota {target}", "{actor} accepted a new revision of the bot {target}", "{actor} hat eine neue Version des Bots {target} angenommen") };
     ("srv.audit.a.bot.channels") => { tr!("{actor} zmienił(a) kanały bota {target}", "{actor} changed the channels of the bot {target}", "{actor} hat die Kanäle des Bots {target} geändert") };
     ("srv.audit.a.bot.install") => { tr!("{actor} zainstalował(a) bota {target}", "{actor} installed the bot {target}", "{actor} hat den Bot {target} installiert") };

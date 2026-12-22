@@ -476,6 +476,23 @@ impl ChatScene {
         let (x, y) = p.pointer.filter(|_| p.open && !p.reading())?;
         self.panel_target_at(x, y)
     }
+    /// The panel's `title` under the pointer: what a tab or an icon is, where
+    /// a pinned message leads and whose a picture is.
+    pub(crate) fn panel_title(&self) -> Option<(Rect, &str)> {
+        let t = self.panel_hover()?;
+        let words = match t {
+            Target::Tab(i) => tabs()[i].0,
+            Target::Close => web!("room.closePanel"),
+            Target::Row(_) if self.panel.tab == 1 => web!("room.goToMessage"),
+            Target::Unpin(_) => web!("room.unpin"),
+            Target::Item(i) => match self.panel.items.get(i)? {
+                Item::Tile { when, .. } => when,
+                _ => return None,
+            },
+            _ => return None,
+        };
+        Some((self.panel_target_rect(t)?, words))
+    }
     pub(crate) fn panel_target_at(&self, x: i32, y: i32) -> Option<Target> {
         let r = self.panel_rect();
         if !r.contains(x, y) {

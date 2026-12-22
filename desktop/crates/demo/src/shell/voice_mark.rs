@@ -1,10 +1,8 @@
 //! `.ch-act`: what runs on a voice channel, as one icon at the end of its
 //! row. A press joins it, or goes back to it from inside.
 use super::motion::fade;
-use super::servers::NAMED;
 use super::*;
 use stellarr_client::chat_ops::activities::Live;
-use stellarr_ui::text::LineBox;
 
 impl ChatScene {
     fn runs_on(&self, i: usize) -> Option<&Live> {
@@ -73,31 +71,6 @@ impl ChatScene {
         }
         let inset = (r.width as i32 - 18) / 2;
         self.activity_mark(s, &live.install, &live.name, r.x + inset, r.y + inset, 18);
-    }
-    /// The mark's name once the pointer has rested on it, as the browser
-    /// shows a title: under the mark, on the tiles' card.
-    pub(super) fn paint_voice_mark_tip(&self, s: &mut Surface, i: usize) {
-        let mut mark = None;
-        self.nav(|row, r| {
-            if row == Voice(i) {
-                mark = self.voice_mark(row, r)
-            }
-        });
-        let Some(((_, r), words)) = mark.zip(self.voice_mark_words(i)) else {
-            return;
-        };
-        if self.focus.pressed.is_some() || s.play("voice.tip", i, &NAMED) < 1. {
-            return;
-        }
-        let window = self.geometry.w as i32;
-        let w = (width(&words, 13) + 20).min(window as u32 - 12);
-        let x = r.x.min(window - 6 - w as i32);
-        let card = Rect::new(x, r.y + r.height as i32 + 6, w, 30);
-        self.rail_pop_shadow(s, card, 8, 255);
-        s.rounded(card, 8, CANVAS);
-        s.border(card, 8, 1, LINE);
-        let y = LineBox::centred(13, card.y, card.height);
-        view::label(s, x + 10, y, x + w as i32 - 8, &words, 13, INK);
     }
 }
 

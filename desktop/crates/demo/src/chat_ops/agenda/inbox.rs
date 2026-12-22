@@ -6,6 +6,7 @@
 //! the inbox opens.
 use super::*;
 mod paint;
+use crate::language::filled;
 use crate::shell::Bar;
 use queue::{Queue, Source};
 use std::collections::VecDeque;
@@ -316,6 +317,23 @@ struct Row {
     meta_at: i32,
     chip: Option<Chip>,
 }
+impl Row {
+    /// Where the line that says where the notice comes from starts, and
+    /// where its source has to end.
+    fn source(&self) -> (i32, i32) {
+        let x = self.frame.x + 15;
+        let tail = DIGITS.width(&self.meta.ago) + META.width("·") + 10;
+        (x, x + self.meta.wide.saturating_sub(tail) as i32)
+    }
+    /// Where the line says how long ago that was.
+    fn ago(&self, l: &Layout) -> Rect {
+        let (x, end) = self.source();
+        let source = META.width(&self.meta.source) as i32;
+        let x = end.min(x + source) + 10 + META.width("·") as i32;
+        let y = l.origin + px(self.meta_at);
+        Rect::new(x, y, DIGITS.width(&self.meta.ago), 15)
+    }
+}
 struct Layout {
     frame: Rect,
     /// The header's height with its line, and how wide what is beside the
@@ -451,6 +469,33 @@ impl ChatScene {
     }
     fn inbox_ref(&self) -> Option<&Inbox> {
         self.tools.agenda.as_deref()?.inbox.as_deref()
+    }
+    /// The `title` under the pointer: what an icon does, which channel a
+    /// notice's button opens, and the minute the notice came.
+    pub(crate) fn inbox_title(&self) -> Option<(Rect, String)> {
+        let (x, y) = self.pointer?;
+        let (inbox, l) = (self.inbox_ref()?, self.inbox_layout()?);
+        let spot = l.hit(x, y);
+        let words = match spot {
+            Some(Spot::MarkAll) => web!("notifications.markAllRead"),
+            Some(Spot::Close) => web!("common.close"),
+            Some(Spot::Tick(_)) => web!("notifications.markRead"),
+            Some(Spot::Trash(_)) => web!("notifications.deleteShort"),
+            Some(Spot::Row(_)) | None if l.list.contains(x, y) => {
+                let row = l.rows.iter().find(|row| row.frame.contains(x, y))?;
+                let ago = row.ago(&l);
+                if ago.contains(x, y) {
+                    let at = inbox.items[row.index].created_at.as_deref()?;
+                    return Some((ago, crate::live::full_stamp(at)));
+                }
+                let chip = row.chip.as_ref().filter(|c| !c.join)?;
+                let name = [("channel", chip.label.as_str())];
+                let words = filled(web_form!("notifications.openChannel"), &name);
+                return chip.rect.contains(x, y).then_some((chip.rect, words));
+            }
+            _ => return None,
+        };
+        Some((l.rect(spot?)?, words.into()))
     }
     /// A window as narrow as the web's phone layout.
     fn inbox_narrow(&self) -> bool {
@@ -1313,6 +1358,38 @@ mod tests {
         assert_eq!(c.inbox().unwrap().items.len(), 3);
         assert!(c.tools.is_open());
         c.draw(&mut Surface::new(1280, 800));
+    }
+    #[test]
+    fn what_the_pointer_rests_on_in_the_inbox_says_more() {
+        let mut c =
+            ChatScene::connected(1280, 800, "S".into(), "Me".into(), vec!["general".into()]);
+        open(
+            &mut c,
+            vec![notice("a", 2, false, Some("channel"))],
+            1,
+            None,
+        );
+        let l = c.inbox_layout().unwrap();
+        let (row, spot) = (&l.rows[0], |s| l.rect(s).unwrap());
+        let at = c.inbox().unwrap().items[0].created_at.clone().unwrap();
+        for (r, words) in [
+            (spot(Spot::MarkAll), web!("notifications.markAllRead")),
+            (spot(Spot::Close), web!("common.close")),
+            (spot(Spot::Tick(0)), web!("notifications.markRead")),
+            (spot(Spot::Trash(0)), web!("notifications.deleteShort")),
+            (
+                row.chip.as_ref().unwrap().rect,
+                tr!("Otwórz #general", "Open #general", "#general öffnen"),
+            ),
+            (row.ago(&l), &crate::live::full_stamp(&at)),
+        ] {
+            let (x, y) = (r.x + r.width as i32 / 2, r.y + r.height as i32 / 2);
+            c.event(Event::Move(x, y), 0);
+            assert_eq!(c.inbox_title(), Some((r, words.to_owned())));
+        }
+        // The notice's own words are there to be read already.
+        c.event(Event::Move(row.frame.x + 20, row.frame.y + 15), 0);
+        assert_eq!(c.inbox_title(), None);
     }
     #[test]
     fn a_channel_row_is_read_then_opened_and_mark_all_clears() {

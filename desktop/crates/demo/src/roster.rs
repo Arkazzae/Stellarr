@@ -371,6 +371,17 @@ impl ChatScene {
         });
         self.rail_focus_in(s, more, b, 6);
     }
+    /// What a face says without its name beside it: the name, and the
+    /// presence or, in a call, whether they speak.
+    pub(super) fn face_words(&self, i: usize) -> Option<String> {
+        let m = self.shell.members.get(i)?;
+        let state = match self.call_name(&m.id) {
+            Some(_) if self.speaking(&m.id) => web!("roster.speaking"),
+            Some(_) => web!("roster.silent"),
+            None => state(m),
+        };
+        Some(format!("{}, {state}", m.display_name))
+    }
     pub(super) fn speaking(&self, id: &str) -> bool {
         self.voice.as_ref().is_some_and(|v| {
             v.participants().iter().any(|p| p.user_id == id && !p.muted) && v.speaking(id)

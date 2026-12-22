@@ -87,25 +87,19 @@ impl ChatScene {
         }
     }
     /// The server column's tile under the pointer, as the server side names
-    /// it, and whether anything is held down.
-    pub(crate) fn dm_column_hot(&self) -> (Option<Control>, bool) {
-        let p = &self.social;
-        (p.hover.as_ref().and_then(column_tile), p.pressed.is_some())
+    /// it.
+    pub(crate) fn dm_column_hot(&self) -> Option<Control> {
+        self.social.hover.as_ref().and_then(column_tile)
     }
-    /// The name of the column's tile under the pointer, over all of this
-    /// side.
-    pub(crate) fn paint_dm_tip(&self, s: &mut Surface) {
-        if self.dm_column_hot().0.is_none() || !self.dm_rail_shown() {
-            return;
+    /// Where the server column's tile `c` is on this side.
+    pub(crate) fn dm_tile_place(&self, c: Control) -> Option<Rect> {
+        if let Control::Server(i) = c {
+            return Some(self.server_place(i));
         }
         let mut rail = Controls::new();
         self.rail_controls(&mut rail);
-        let tiles = rail.iter().filter_map(|(b, r, _)| match b {
-            Button::Server(i) => Some((Control::Server(*i), self.server_place(*i))),
-            _ => Some((column_tile(b)?, *r)),
-        });
-        let tiles: Vec<_> = tiles.collect();
-        self.paint_column_tip(s, &tiles);
+        let tile = rail.iter().find(|(b, ..)| column_tile(b) == Some(c))?;
+        Some(tile.1)
     }
     /// The keyboard on one of the footer's controls, or on nothing.
     pub(crate) fn dm_footer_focus(&mut self, c: Option<Control>) {

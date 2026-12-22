@@ -130,13 +130,12 @@ impl ChatScene {
             self.focus.hovered
         }
     }
-    /// The server column's tile under the pointer, on either side, and
-    /// whether anything is held down.
-    pub(in crate::shell) fn column_hot(&self) -> (Option<Control>, bool) {
+    /// The server column's tile under the pointer, on either side.
+    pub(in crate::shell) fn column_hot(&self) -> Option<Control> {
         if self.social.open {
             self.dm_column_hot()
         } else {
-            (self.focus.hovered, self.focus.pressed.is_some())
+            self.focus.hovered
         }
     }
     /// The shell control held down with the pointer still on it, the same way.

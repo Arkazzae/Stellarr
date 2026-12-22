@@ -52,6 +52,50 @@ fn midway(r: Rect, size: u32) -> i32 {
     r.y + r.height.saturating_sub(size).div_ceil(2) as i32
 }
 
+/// `.ch-unread`.
+const UNREAD: Face = Face::new(11, 600).tabular();
+/// `.live-badge`: 10 px at 650, spaced 0.02 em.
+const LIVE: Face = Face::new(10, 650).tracking(20);
+
+/// The end of a channel's row, see `row_end`.
+pub(super) struct RowEnd {
+    count: Option<(Rect, String)>,
+    pub bell: Option<Rect>,
+    end: i32,
+}
+/// The end of a seat's row: its marks, and where the name has to end.
+pub(super) struct SeatEnd {
+    mic: Option<Rect>,
+    live: Option<Rect>,
+    pub camera: Option<Rect>,
+    end: i32,
+}
+impl SeatEnd {
+    fn new(r: Rect, muted: bool, marks: OccupantMarks) -> Self {
+        let mut end = r.x + r.width as i32 - 4;
+        let mut take = |size: u32, tall: u32, y: i32| {
+            end -= size as i32;
+            let at = Rect::new(end, y, size, tall);
+            end -= 8;
+            at
+        };
+        // The marks of 13 px stand half a pixel above the middle.
+        let mark = r.y + (r.height as i32 - 13) / 2;
+        let mic = muted.then(|| take(13, 13, mark));
+        let words = web!("share.live");
+        let live = marks
+            .live
+            .then(|| take(LIVE.width(words) + 10, 16, midway(r, 16)));
+        let camera = marks.camera.then(|| take(13, 13, mark));
+        SeatEnd {
+            mic,
+            live,
+            camera,
+            end,
+        }
+    }
+}
+
 /// The marks on a seat in the rail.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct OccupantMarks {
@@ -330,15 +374,43 @@ impl ChatScene {
         let inset = midway(r, 13) - r.y;
         icon(s, "gear", r.x + inset, r.y + inset, 13, ink);
     }
+    fn row_unread(&self, i: usize) -> u32 {
+        let unread = self.shell.unread.get(i).filter(|_| i != self.active);
+        unread.copied().unwrap_or(0)
+    }
+    /// What stands at the end of a channel's row, from its right: how much is
+    /// unread there, the crossed bell of a muted one, and where its name has
+    /// to end.
+    pub(super) fn row_end(&self, i: usize, r: Rect) -> RowEnd {
+        let c = Channel(i);
+        let main = self.row_main(c, r);
+        let mut end = main.x + main.width as i32 - 8;
+        let mut take = |size: u32, tall: u32| {
+            end -= size as i32;
+            let at = Rect::new(end, midway(r, tall), size, tall);
+            end -= 8;
+            at
+        };
+        let unread = self.row_unread(i);
+        let count = (unread > 0 && self.count_shown(c, r)).then(|| {
+            let n = if unread > 99 {
+                "99+".to_string()
+            } else {
+                unread.to_string()
+            };
+            (take(UNREAD.width(&n).max(8) + 10, 18), n)
+        });
+        let muted = self
+            .rail_room_id(c)
+            .is_some_and(|id| self.shell.muted.contains(id));
+        let bell = muted.then(|| take(13, 13));
+        RowEnd { count, bell, end }
+    }
     pub(super) fn paint_channel(&self, s: &mut Surface, c: Control, r: Rect, i: usize, look: Look) {
         let on = self.channel_shown(i);
         let hover = self.rail_row(c);
         self.paint_row_ground(s, r, on, hover, look);
-        let unread = if i == self.active {
-            0
-        } else {
-            self.shell.unread.get(i).copied().unwrap_or(0)
-        };
+        let unread = self.row_unread(i);
         let glyph = if on {
             INK
         } else if unread > 0 {
@@ -354,31 +426,15 @@ impl ChatScene {
             13,
             glyph,
         );
-        let main = self.row_main(c, r);
-        let mut end = main.x + main.width as i32 - 8;
-        if unread > 0 && self.count_shown(c, r) {
-            let n = if unread > 99 {
-                "99+".to_string()
-            } else {
-                unread.to_string()
-            };
-            let face = Face::new(11, 600).tabular();
-            let wide = face.width(&n);
-            let w = wide.max(8) + 10;
-            end -= w as i32;
-            let top = midway(r, 18);
-            s.rounded(Rect::new(end, top, w, 18), 9, BRAND);
-            let y = LineBox::centred(11, top, 18);
-            face.draw(s, end + (w - wide) as i32 / 2, y, &n, ON_BRAND);
-            end -= 8;
+        let RowEnd { count, bell, end } = self.row_end(i, r);
+        if let Some((b, n)) = count {
+            s.rounded(b, 9, BRAND);
+            let y = LineBox::centred(11, b.y, b.height);
+            let x = b.x + (b.width - UNREAD.width(&n)) as i32 / 2;
+            UNREAD.draw(s, x, y, &n, ON_BRAND);
         }
-        let muted = self
-            .rail_room_id(c)
-            .is_some_and(|id| self.shell.muted.contains(id));
-        if muted {
-            end -= 13;
-            icon(s, "bellSlash", end, midway(r, 13), 13, DIM);
-            end -= 8;
+        if let Some(b) = bell {
+            icon(s, "bellSlash", b.x, b.y, 13, DIM);
         }
         let ink = self.rail_lit(BODY, INK, if on || unread > 0 { 255 } else { hover });
         let face = Face::new(13, if unread > 0 { 600 } else { 400 });
@@ -496,6 +552,12 @@ impl ChatScene {
         let y = LineBox::centred(13, r.y, r.height);
         view::label(s, r.x + 32, y, end, name, 13, ink);
     }
+    /// The mark of a camera that is on, in the seat's row at `r`.
+    pub(super) fn seat_camera(&self, i: usize, n: usize, r: Rect) -> Option<Rect> {
+        let v = self.voice.as_ref()?;
+        let m = v.members.get(&v.rooms.get(i)?.id)?.get(n)?;
+        SeatEnd::new(r, m.muted, self.occupant_marks(i, n)).camera
+    }
     /// `VoiceOccupantRow`: someone's face, name and marks.
     fn paint_occupant(&self, s: &mut Surface, r: Rect, (i, n): (usize, usize), m: &Member) {
         let me = m.user_id == self.shell.me_id;
@@ -507,36 +569,23 @@ impl ChatScene {
         };
         self.rail_wash(s, r, 6, OVER, wash);
         let face = Rect::new(r.x + 4, midway(r, 24), 24, 24);
-        // The marks of 13 px stand half a pixel above the middle.
-        let mark = r.y + (r.height as i32 - 13) / 2;
         let marks = self.occupant_marks(i, n);
         self.speaking_ring(s, "rail", face, &m.user_id, marks.speaking);
         self.person_face(s, face, &m.user_id, None, PANEL);
         if m.muted {
             s.fill(face, self.role_tint(1, 89));
         }
-        let mut end = r.x + r.width as i32 - 4;
-        if m.muted {
-            end -= 13;
-            icon(s, "micSlash", end, mark, 13, RED);
-            end -= 8;
+        let at = SeatEnd::new(r, m.muted, marks);
+        if let Some(b) = at.mic {
+            icon(s, "micSlash", b.x, b.y, 13, RED);
         }
-        if marks.live {
-            // `.live-badge`: 10 px at 650, spaced 0.02 em.
-            let face = Face::new(10, 650).tracking(20);
-            let words = web!("share.live");
-            let w = face.width(words) + 10;
-            end -= w as i32;
-            let badge = Rect::new(end, midway(r, 16), w, 16);
-            s.rounded(badge, 4, self.appearance.tones.live_line);
-            let y = LineBox::centred(10, badge.y, badge.height);
-            face.draw(s, end + 5, y, words, ON_LIVE);
-            end -= 8;
+        if let Some(b) = at.live {
+            s.rounded(b, 4, self.appearance.tones.live_line);
+            let y = LineBox::centred(10, b.y, b.height);
+            LIVE.draw(s, b.x + 5, y, web!("share.live"), ON_LIVE);
         }
-        if marks.camera {
-            end -= 13;
-            icon(s, "camera", end, mark, 13, DIM);
-            end -= 8;
+        if let Some(b) = at.camera {
+            icon(s, "camera", b.x, b.y, 13, DIM);
         }
         let ink = if m.muted {
             self.rail_tone(DIM)
@@ -544,7 +593,7 @@ impl ChatScene {
             self.rail_lit(BODY, INK, if me { 255 } else { lit })
         };
         let y = LineBox::centred(13, r.y, r.height);
-        view::label(s, r.x + 36, y, end, &m.display_name, 13, ink);
+        view::label(s, r.x + 36, y, at.end, &m.display_name, 13, ink);
     }
 }
 

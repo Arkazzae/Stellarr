@@ -6,7 +6,6 @@ use super::*;
 use crate::appearance::blend;
 use stellarr_ui::animation::standard;
 use stellarr_ui::icons::draw as icon;
-use stellarr_ui::motion::{Curve, Keyframes};
 use stellarr_ui::text::{Face, LineBox};
 
 /// The launcher opens while the pointer or focus is on its tile or items. A
@@ -21,12 +20,6 @@ pub(in crate::shell) struct Launcher {
     opened: Option<u64>,
     now: u64,
 }
-/// A name shows once the pointer has rested this long, as the browser's own
-/// tooltips do.
-pub(super) const NAMED: Keyframes<f32> =
-    Keyframes::new(1, Curve::Linear, 1., &[(0., 0.), (1., 1.)])
-        .after(500)
-        .both();
 const RISE_MS: u64 = 180;
 const STAGGER_MS: u64 = 40;
 const ITEMS: u8 = 3;
@@ -312,52 +305,6 @@ impl ChatScene {
                 }
             }
             _ => {}
-        }
-    }
-    /// The hovered column tile's name, to its right like the web's title.
-    pub(crate) fn paint_column_tip(&self, s: &mut Surface, list: &[(Control, Rect)]) {
-        let (hovered, held) = self.column_hot();
-        let Some(c) = hovered else { return };
-        if let VoiceMark(i) = c {
-            return self.paint_voice_mark_tip(s, i);
-        }
-        let Some(&(_, r)) = list.iter().find(|(row, _)| *row == c) else {
-            return;
-        };
-        let (name, hint, id) = match c {
-            Server(i) => (self.shell.servers[i].as_str(), None, i),
-            Social => (web!("shell.friendsAndMessages"), None, usize::MAX),
-            Directory if self.launcher_open() => return,
-            Directory => (web!("shell.addServerMore"), None, usize::MAX - 1),
-            Launch(k) => {
-                let (_, name, hint) = Self::launch_item(k);
-                (name, hint, usize::MAX - 2 - usize::from(k))
-            }
-            _ => return,
-        };
-        if held || s.play("column.tip", id, &NAMED) < 1. {
-            return;
-        }
-        let w = width(name, 13).max(hint.map_or(0, |h| width(h, 12))) + 20;
-        let h = if hint.is_some() { 46 } else { 30 };
-        let top = r.y + 23 - h / 2;
-        let x = self.geometry.servers.width as i32 + 6;
-        let room = (self.geometry.w as i32 - x - 6).max(0) as u32;
-        let card = Rect::new(x, top, w.min(320).min(room), h as u32);
-        self.rail_pop_shadow(s, card, 8, 255);
-        s.rounded(card, 8, CANVAS);
-        s.border(card, 8, 1, LINE);
-        view::label(s, x + 10, top + 7, x + card.width as i32 - 8, name, 13, INK);
-        if let Some(hint) = hint {
-            view::label(
-                s,
-                x + 10,
-                top + 25,
-                x + card.width as i32 - 8,
-                hint,
-                12,
-                DIM,
-            );
         }
     }
 }

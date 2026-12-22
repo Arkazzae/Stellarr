@@ -510,7 +510,6 @@ impl ChatScene {
                 self.paint_dock(s);
             });
         }
-        self.paint_column_tip(s, &list);
         self.paint_rail_drag(s);
         self.paint_channel_menu(s);
     }
@@ -723,7 +722,7 @@ impl ChatScene {
                 self.paint_pop(s);
             }
             self.paint_account_panel(s);
-            self.paint_dm_tip(s);
+            self.paint_frame_title(s, self.frame_title());
             self.paint_dm_title(s);
             self.paint_server_sheet(s);
             if self.tools.is_open() && !self.appearance.open {
@@ -804,6 +803,7 @@ impl ChatScene {
         self.paint_channel_timing(s);
         self.paint_account_panel(s);
         self.paint_activity_overlay(s);
+        self.paint_frame_title(s, self.frame_title());
         self.paint_server_sheet(s);
         self.paint_dock_note(s);
         if !self.stage_shown() {

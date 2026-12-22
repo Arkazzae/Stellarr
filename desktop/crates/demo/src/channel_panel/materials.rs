@@ -59,8 +59,7 @@ pub(crate) fn bytes(n: u64) -> String {
 }
 
 fn when(m: &Wire) -> String {
-    let local = stellarr_client::chat_ops::agenda::clock::stamp(&m.created_at);
-    let stamp = live::localized_stamp(&local).unwrap_or(local);
+    let stamp = live::full_stamp(&m.created_at);
     format!("{} · {stamp}", m.author.display_name)
 }
 

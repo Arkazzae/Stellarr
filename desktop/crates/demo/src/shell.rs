@@ -5,6 +5,7 @@ mod navigation;
 mod rows;
 mod scroll_bar;
 mod servers;
+mod title;
 mod voice_mark;
 use super::*;
 use Control::*;
@@ -209,6 +210,7 @@ pub(super) struct Shell {
     pub rail_quiet: Option<(usize, String, bool)>,
     pub media_open: bool,
     pub clock: media::Clock,
+    pub titled: title::Titled,
     pub pop: media::Pop,
     pub board: crate::chat_ops::Soundboard,
     pub stage_full: bool,

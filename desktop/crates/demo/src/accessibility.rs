@@ -343,7 +343,7 @@ impl ChatScene {
         }
     }
     /// The bell's name, with what waits in the inbox.
-    fn bell_words(&self) -> String {
+    pub(super) fn bell_words(&self) -> String {
         match self.inbox_unread {
             0 => web!("notifications.open").to_owned(),
             n => tr_fmt!(

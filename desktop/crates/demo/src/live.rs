@@ -747,6 +747,11 @@ impl ChatScene {
     }
 }
 
+/// `formatFull`: the day, the year and the minute `at` came, here.
+pub(super) fn full_stamp(at: &str) -> String {
+    let local = stellarr_client::chat_ops::agenda::clock::stamp(at);
+    localized_stamp(&local).unwrap_or(local)
+}
 pub(super) fn localized_stamp(local: &str) -> Option<String> {
     let year = local.get(..4)?.parse::<i32>().ok()?;
     let month = local.get(5..7)?.parse::<usize>().ok()?;

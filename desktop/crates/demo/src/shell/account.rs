@@ -331,6 +331,36 @@ impl ChatScene {
         let own = me.custom_status.as_deref().filter(|t| !t.trim().is_empty());
         (own.unwrap_or_else(|| roster::own_state(me)), false)
     }
+    /// Where the row's second line stands, and all of what it says.
+    pub(super) fn account_status_line(&self) -> Option<(Rect, &str)> {
+        let mut list = vec![];
+        self.account_controls(&mut list);
+        let (_, row) = list.first()?;
+        let x = row.x + 38;
+        let wide = (row.x + row.width as i32 - x).max(0) as u32;
+        let r = Rect::new(x, self.account_band().y + 40, wide, 16);
+        Some((r, self.account_state().0))
+    }
+    /// The panel's icon under the pointer, and what it does.
+    pub(super) fn account_title(&self) -> Option<(Rect, &'static str)> {
+        let p = &self.shell.account;
+        let (x, y) = p.pointer?;
+        let l = self.account_layout()?;
+        if p.hover == Some(Part::Emoji) {
+            let words = match p.emoji {
+                None => web!("account.addEmoji"),
+                Some(_) => web!("account.chooseEmoji"),
+            };
+            return Some((l.emoji, words));
+        }
+        let (act, r) = l.act.filter(|(_, r)| r.contains(x, y))?;
+        let words = match act {
+            Act::Save => web!("common.save"),
+            Act::Saved => web!("common.saved"),
+            Act::Clear => web!("account.clearStatus"),
+        };
+        Some((r, words))
+    }
     /// The row as a screen reader has it: who, and what is said of them.
     pub(crate) fn account_words(&self) -> (&str, &str) {
         let me = self.live.as_ref().map_or(PEOPLE[4].0, |l| l.me.as_str());
