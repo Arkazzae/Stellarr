@@ -39,11 +39,10 @@ impl Panel {
     /// Adds a file to the open conversation's message and sends it up.
     pub(crate) fn add_file(&mut self, source: Source) {
         if self.files.len() >= MAX_ATTACHMENTS {
-            self.notice = web!("composer.attachmentLimit");
+            self.unsent = web!("composer.attachmentLimit");
             return;
         }
-        self.notice = "";
-        self.retry = None;
+        self.draft_changed();
         self.files.push(source.into());
         self.send_up(self.files.len() - 1);
     }
@@ -87,8 +86,7 @@ impl Panel {
             let id = self.files.remove(n).id;
             self.uploads.how.remove(&id);
             self.uploads.outbox.push(Op::Detach(id));
-            self.notice = "";
-            self.retry = None;
+            self.draft_changed();
         }
     }
     /// Moves the file at `from` to `to`, as the web's `moveChip` does.
@@ -113,8 +111,8 @@ impl Panel {
         if let Some(how) = self.uploads.how.get_mut(id) {
             *how = told;
         }
-        if self.notice == web!("composer.waitForAttachments") && self.files_up() {
-            self.notice = "";
+        if self.unsent == web!("composer.waitForAttachments") && self.files_up() {
+            self.unsent = "";
         }
     }
 }
@@ -278,7 +276,7 @@ mod tests {
         assert_eq!(scene.social.chips()[1].progress(), Some(3. / 9.));
         scene.event(Event::Key(Key::Enter), 0);
         assert!(scene.take_action().is_none() && !scene.social.pending);
-        assert_eq!(scene.social.notice, web!("composer.waitForAttachments"));
+        assert_eq!(scene.social.unsent, web!("composer.waitForAttachments"));
         told(&mut scene, &files[1], Upload::Ready(9));
         assert_eq!(scene.social.notice, "");
         scene.event(Event::Key(Key::Enter), 0);
@@ -424,8 +422,10 @@ mod tests {
                 drop_in(&mut scene, &format!("photo-{i}.png"));
             }
             assert_eq!(scene.social.files.len(), MAX_ATTACHMENTS);
-            assert_eq!(scene.social.notice, web!("composer.attachmentLimit"));
+            assert_eq!(scene.social.unsent, web!("composer.attachmentLimit"));
             all_up(&mut scene);
+            // Until the next change the refusal has a line under the field.
+            scene.social.unsent = "";
             let area = scene.social_area();
             let row = scene.dm_row(area.x, area.width);
             let strip = scene.dm_strip(&row);

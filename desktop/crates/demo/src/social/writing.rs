@@ -24,16 +24,14 @@ impl Panel {
     /// Writes in the field, up to what a message holds.
     pub(super) fn write(&mut self, text: &str) {
         self.field.write(text);
-        self.retry = None;
-        self.notice = "";
+        self.draft_changed();
     }
 }
 
 impl ChatScene {
     /// The same words are another message now.
     pub(crate) fn talk_rewritten(&mut self) {
-        self.social.retry = None;
-        self.social.notice = "";
+        self.social.draft_changed();
     }
     /// The keyboard is on the language over the code.
     pub(crate) fn language_focused(&self) -> bool {

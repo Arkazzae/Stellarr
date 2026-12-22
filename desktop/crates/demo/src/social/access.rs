@@ -382,6 +382,10 @@ impl ChatScene {
             // No place of its own, so it lies over nothing that is pointed at.
             tree.notice(Rect::new(0, 0, 0, 0), &notice, live);
         }
+        let unsent = self.dm_told();
+        if !unsent.is_empty() && self.dm_composing() {
+            tree.live(Line::Refusal, unsent, Live::Assertive);
+        }
         if let Some(why) = self.call_refused().filter(|_| p.security.is_none()) {
             let words = format!("{}\n{why}", web!("voiceError.titleEncryption"));
             tree.live(Line::Uncalled, words, Live::Assertive);

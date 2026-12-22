@@ -783,7 +783,7 @@ fn words_not_kept_here_say_so_while_there_are_any() {
     let mut c = channel(1280, 800);
     let field = c.geometry.field;
     c.event(Event::Text("Hej".into()), 0);
-    c.draft_unsaved(Spot::Room(0));
+    c.draft_saved(Spot::Room(0), false);
     assert_eq!(c.field_told(), web!("pwa.draftFailed"));
     let lifted = c.geometry.field;
     assert!(lifted.y < field.y);
@@ -797,19 +797,24 @@ fn words_not_kept_here_say_so_while_there_are_any() {
     assert_eq!((c.field_told(), c.geometry.field), ("", field));
     // Files alone are a draft too.
     c.event(Event::Drop("a.png".into()), 0);
-    c.draft_unsaved(Spot::Room(0));
+    c.draft_saved(Spot::Room(0), false);
     assert_eq!(c.field_told(), web!("pwa.draftFailed"));
+    // Kept after all, it goes.
+    c.draft_saved(Spot::Room(0), true);
+    assert_eq!(c.field_told(), "");
 
     let mut c = thread(1280, 800);
     let frame = |c: &ChatScene| c.thread_box(c.thread_rect()).frame;
     let before = frame(&c);
     c.event(Event::Text("Hej".into()), 0);
     let root = c.panel.thread_place().unwrap().1.to_owned();
-    c.draft_unsaved(Spot::Thread(0, &root));
+    c.draft_saved(Spot::Thread(0, &root), false);
     let lifted = frame(&c);
     assert!(lifted.y < before.y);
     c.event(Event::Text("!".into()), 0);
     assert_eq!(frame(&c), lifted);
+    c.draft_saved(Spot::Thread(0, &root), true);
+    assert_eq!(frame(&c), before);
 }
 
 #[test]

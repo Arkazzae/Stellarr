@@ -74,14 +74,19 @@ fn draft(text: &str) -> Draft {
 }
 /// Writes what waits and returns the places that could not be written.
 async fn write(keeper: &mut Keeper) -> Vec<Place> {
-    let failed = RefCell::new(vec![]);
+    told(keeper).await.0
+}
+/// The same, and those that could be again.
+async fn told(keeper: &mut Keeper) -> (Vec<Place>, Vec<Place>) {
+    let (failed, saved) = (RefCell::new(vec![]), RefCell::new(vec![]));
     keeper
         .write(&|news| match news {
             News::Unsaved(place) => failed.borrow_mut().push(place),
+            News::Saved(place) => saved.borrow_mut().push(place),
             other => panic!("{other:?}"),
         })
         .await;
-    failed.into_inner()
+    (failed.into_inner(), saved.into_inner())
 }
 
 #[tokio::test]
@@ -244,7 +249,8 @@ async fn a_disk_that_refuses_keeps_the_old_words_and_says_so() {
     assert_eq!(device.files(ORIGIN).len(), 2);
     std::fs::remove_dir_all(&blocked).unwrap();
     run.take(1, direct("a"), Some(draft("najnowsze")));
-    assert!(write(&mut run).await.is_empty());
+    // Which takes back what was said, and only that.
+    assert_eq!(told(&mut run).await, (vec![], vec![direct("b")]));
     assert_eq!(
         device.kept(ORIGIN, "ja").await,
         [
@@ -361,14 +367,18 @@ async fn without_a_keystore_drafts_stay_in_memory() {
     let back = none.begin(2, ORIGIN.into(), "ja".into(), true).await;
     assert_eq!(words(back), [(direct("dm"), "słowa".into())]);
 
-    // One that refuses the key is told of once.
+    // One that refuses the key is told of once at each place, until its
+    // field is empty.
     device.store.fail(Some(Fault::Missing));
     let mut run = device.start();
     run.begin(1, ORIGIN.into(), "ja".into(), true).await;
     run.take(1, direct("dm"), Some(draft("a")));
     assert_eq!(write(&mut run).await, [direct("dm")]);
     run.take(1, direct("dm"), Some(draft("ab")));
-    assert!(write(&mut run).await.is_empty());
+    run.take(1, direct("b"), Some(draft("c")));
+    assert_eq!(told(&mut run).await, (vec![direct("b")], vec![]));
+    run.take(1, direct("dm"), None);
+    assert_eq!(told(&mut run).await, (vec![], vec![direct("dm")]));
     assert!(!device.dir.exists());
 
     // One locked now leaves what lies there for the next run, and a message
@@ -616,9 +626,11 @@ async fn words_are_kept_when_their_files_cannot_be() {
     assert_eq!(write(&mut run).await, std::slice::from_ref(&place));
     let kept = device.one().await;
     assert_eq!((kept.text.as_str(), kept.files.len()), ("raz", 1));
-    // One that cannot be read is not told of again with every edit.
+    // One that cannot be read is not told of again with every edit: the
+    // next one is safe, and so says the field.
     run.take(1, place.clone(), Some(with_files("dwa", &[&gone, &good])));
-    assert!(write(&mut run).await.is_empty());
+    let safe = vec![place.clone()];
+    assert_eq!(told(&mut run).await, (vec![], safe));
     // No room for a file: the words are safe and the file is tried again.
     let late = waiting("c", b"za duzy");
     let folder = device.dir.join(hash(&["origin", ORIGIN]));

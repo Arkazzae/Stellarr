@@ -298,6 +298,7 @@ impl ChatScene {
         // A language that was picked stays for the next code.
         if let Some(was) = self.desk_draft() {
             draft.code = was.code.again(draft.code.on);
+            draft.unsaved = was.unsaved;
         }
         if self.social.open {
             self.talk_write(draft)

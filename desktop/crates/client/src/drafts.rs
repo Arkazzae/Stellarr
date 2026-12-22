@@ -162,6 +162,8 @@ pub enum News {
     },
     /// This device could not save what waits here.
     Unsaved(Place),
+    /// It could now, or nothing waits here any more.
+    Saved(Place),
     /// The person lost their place on this server: its drafts are gone.
     Lost(String),
 }
@@ -381,6 +383,10 @@ struct Open {
     /// Files that could not be read when they were to be kept, or are too
     /// large: told once, and not tried again with every edit.
     skipped: HashSet<String>,
+    /// The places told of as unsaved, until they are saved.
+    told: HashSet<Place>,
+    /// The keystore would not have a key, so nothing here can be saved.
+    refused: bool,
 }
 
 struct Keeper {
@@ -467,9 +473,9 @@ impl Keeper {
         user: String,
         keep: bool,
     ) -> Vec<(Place, Draft)> {
-        let waiting = match self.open.take() {
-            Some(open) if open.origin == origin && open.user == user => open.waiting,
-            _ => HashMap::new(),
+        let (waiting, told) = match self.open.take() {
+            Some(open) if open.origin == origin && open.user == user => (open.waiting, open.told),
+            _ => Default::default(),
         };
         let (lock, mut found) = if keep {
             self.read(&origin, &user).await
@@ -502,6 +508,8 @@ impl Keeper {
             lost: HashSet::new(),
             sealed,
             skipped: HashSet::new(),
+            told,
+            refused: false,
         });
         found.into_iter().collect()
     }
@@ -597,7 +605,7 @@ impl Keeper {
     }
 
     /// Writes and deletes what waits. What could not be written goes on
-    /// waiting for the next time and is told.
+    /// waiting for the next time and is told, and told again once it is.
     async fn write(&mut self, tell: &impl Fn(News)) {
         let Some(open) = &mut self.open else { return };
         open.due = None;
@@ -609,10 +617,13 @@ impl Keeper {
             let gone = draft.is_none() && erase_place(&folder, &open.user, place);
             if gone {
                 open.sealed.remove(place);
+                if open.told.remove(place) {
+                    tell(News::Saved(place.clone()))
+                }
             }
             !gone
         });
-        if open.waiting.values().all(Option::is_none) || matches!(open.lock, Lock::Memory) {
+        if open.waiting.values().all(Option::is_none) {
             return;
         }
         let item = item(&open.origin);
@@ -620,16 +631,20 @@ impl Keeper {
             open.lock = match new_key(self.store.as_deref(), &item).await {
                 Some(key) => Lock::Key(key),
                 None => {
-                    for (place, draft) in &open.waiting {
-                        if draft.is_some() {
-                            tell(News::Unsaved(place.clone()))
-                        }
-                    }
+                    open.refused = true;
                     Lock::Memory
                 }
             };
         }
-        let Lock::Key(key) = &open.lock else { return };
+        let Lock::Key(key) = &open.lock else {
+            let drafts = open.waiting.iter().filter(|(_, draft)| draft.is_some());
+            for (place, _) in drafts.filter(|_| open.refused) {
+                if open.told.insert(place.clone()) {
+                    tell(News::Unsaved(place.clone()))
+                }
+            }
+            return;
+        };
         // Every record first, with the files that are there already.
         let record = |place: &Place, draft: &Draft, sealed: &[Listed]| {
             let name = file_name(&open.user, place);
@@ -648,6 +663,8 @@ impl Keeper {
                 failed.insert(place.clone());
             }
         }
+        // Those whose words are safe without all of their files.
+        let mut short = HashSet::new();
         for (place, draft) in &open.waiting {
             let Some(draft) = draft.as_ref().filter(|_| !failed.contains(place)) else {
                 continue;
@@ -661,7 +678,7 @@ impl Keeper {
                 let name = kept_name(&open.user, place, &file.id);
                 let Some((bytes, size)) = seal_file(key, &aad(&item, &name), &file.source) else {
                     open.skipped.insert(file.id.clone());
-                    tell(News::Unsaved(place.clone()));
+                    short.insert(place.clone());
                     continue;
                 };
                 if locker::store_file(&folder.join(&name), &bytes).is_ok() {
@@ -684,9 +701,16 @@ impl Keeper {
                     || !erase(&folder.join(kept_name(&open.user, place, &s.id)))
             });
         }
-        open.waiting
-            .retain(|place, draft| draft.is_none() || failed.contains(place));
+        open.waiting.retain(|place, draft| {
+            let left = draft.is_none() || failed.contains(place);
+            if !left && !short.contains(place) && open.told.remove(place) {
+                tell(News::Saved(place.clone()))
+            }
+            left
+        });
+        failed.extend(short);
         for place in failed {
+            open.told.insert(place.clone());
             tell(News::Unsaved(place))
         }
     }

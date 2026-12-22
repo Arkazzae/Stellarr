@@ -690,6 +690,7 @@ macro_rules! web {
     ("composer.schedule.pick") => { tr!("Wybierz termin…", "Choose a time…", "Zeitpunkt wählen…") };
     ("composer.schedule.previousMonth") => { tr!("Poprzedni miesiąc", "Previous month", "Vorheriger Monat") };
     ("composer.schedule.refused.changed") => { tr!("Ta wiadomość właśnie się zmieniła. Lista jest już aktualna.", "This message changed just now. The list is up to date.", "Diese Nachricht hat sich gerade geändert. Die Liste ist aktuell.") };
+    ("composer.schedule.refused.other") => { tr!("Nie udało się zaplanować wiadomości. Spróbuj ponownie.", "The message could not be scheduled. Try again.", "Die Nachricht konnte nicht geplant werden. Versuchen Sie es erneut.") };
     ("composer.schedule.remove") => { tr!("Usuń termin", "Remove send time", "Sendezeit entfernen") };
     ("composer.schedule.send") => { tr!("Zaplanuj", "Schedule", "Planen") };
     ("composer.schedule.time") => { tr!("Godzina", "Time", "Uhrzeit") };

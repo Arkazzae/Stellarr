@@ -101,6 +101,9 @@ pub(super) struct Panel {
     pub(super) format: bool,
     /// The message that waits for the server's answer.
     out: Option<Outgoing>,
+    /// Why the open conversation's last message did not go, until the next
+    /// one is written: under its field. See [Draft::told].
+    unsent: &'static str,
     notice: &'static str,
     /// The open conversation's messages as they are drawn.
     talk: talk::Talk,
@@ -868,9 +871,15 @@ impl ChatScene {
             // What went out leaves its draft, wherever the reader is now.
             View::Sent(message) => p.draft_arrived(&message.channel_id),
             View::Queued(id) => p.draft_arrived(id),
-            View::Error(_) => p.card_refused(),
             _ => {}
         }
+        // What did not is told under its field.
+        let unsent = if let View::Error(why) = &view {
+            p.card_refused();
+            p.draft_refused(why)
+        } else {
+            false
+        };
         if let View::Changed(id, encryption) = &view
             && let Some(v) = self.voice.as_mut()
         {
@@ -907,6 +916,7 @@ impl ChatScene {
                 if matches!(self.action, Some(Action::Social(_))) {
                     // It never left.
                     p.card_refused();
+                    p.draft_stopped();
                 }
                 p.park_dm_draft();
                 drop(Secret::new(std::mem::take(&mut p.field).body));
@@ -990,13 +1000,9 @@ impl ChatScene {
                 self.friends_synced();
             }
             View::Queued(id) => {
+                // The bar over the field counts it: no words, as on the web.
                 if p.current().is_some_and(|c| c.id == id && c.plain()) {
                     p.later = Default::default();
-                    p.notice = tr!(
-                        "Wiadomość zaplanowana.",
-                        "Message scheduled.",
-                        "Nachricht geplant."
-                    );
                 }
             }
             View::Preview(room, file, picture) => {
@@ -1109,6 +1115,8 @@ impl ChatScene {
                     Some(Security::Compare(code)) if code.is_empty() => {
                         web!("e2ee.safety.failed")
                     }
+                    // Its field says so.
+                    _ if unsent => "",
                     _ => language::worker_message(msg),
                 };
                 if matches!(p.security, Some(Security::Replacement(..))) {
@@ -1274,7 +1282,7 @@ impl ChatScene {
         let lift = if self.row_shown() {
             let row = self.dm_row(x, w);
             let over = row.strip + self.dm_waiting_reserve() + self.dm_strip(&row).height as i32;
-            row.frame.height as i32 - 42 + over
+            self.geometry.h as i32 - field::FOOT - row.frame.y - 42 + over
         } else {
             // A note whose button label wraps.
             self.composer_off_lift(w)
@@ -1683,6 +1691,7 @@ impl ChatScene {
         if p.busy() {
             if action == Button::Back && p.transferring {
                 p.transferring = false;
+                p.draft_stopped();
                 self.action = Some(Action::Social(Op::CancelTransfer));
             }
             return;
@@ -1696,6 +1705,7 @@ impl ChatScene {
             p.later.at = None;
             p.home.focus = None;
             p.notice = "";
+            p.unsent = "";
             return;
         }
         if action == Button::Submit && self.schedule_dm_draft() {
@@ -1973,7 +1983,7 @@ impl ChatScene {
                 let text = match p.content() {
                     Ok(text) => text,
                     Err(why) => {
-                        p.notice = why;
+                        p.unsent = why;
                         return;
                     }
                 };
@@ -1981,7 +1991,7 @@ impl ChatScene {
                     return;
                 }
                 if !p.files_up() {
-                    p.notice = web!("composer.waitForAttachments");
+                    p.unsent = web!("composer.waitForAttachments");
                     return;
                 }
                 if let Some(c) = p.current() {
@@ -2051,7 +2061,7 @@ impl ChatScene {
             op,
             Op::Send { .. } | Op::SendFile { .. } | Op::Sealed { .. }
         ) {
-            p.draft_leaves();
+            p.draft_leaves(false);
         }
         p.pending = true;
         p.transferring =
@@ -2130,6 +2140,7 @@ impl ChatScene {
             let row = self.dm_row(x, w);
             self.paint_dm_strip(s, &row);
             self.paint_dm_row(s, &row);
+            self.paint_refusal(s, row.frame, self.dm_told());
         }
         self.draw_layer(s, controls);
         self.paint_commands(s);
@@ -2772,6 +2783,8 @@ mod tests {
         scene.social_result(View::Error("Transfer przerwany."));
         assert!(!scene.social.files.is_empty() && !scene.social.pending);
         assert_eq!(scene.social.field.body, "draft");
+        // Stopped by hand, it was not refused.
+        assert_eq!(scene.dm_told(), "");
     }
     #[test]
     fn backup_replacement_requires_acknowledgement_and_takes_the_password() {

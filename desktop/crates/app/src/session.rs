@@ -1583,7 +1583,7 @@ impl Session {
         let mut heard = false;
         while let Some(news) = stellarr_client::drafts::news() {
             heard = true;
-            if let Some(place) = self.drafts.hear(news)
+            if let Some((place, saved)) = self.drafts.hear(news)
                 && let Some(chat) = &mut self.chat
                 && let Some(server) = self.servers.get(chat.active_server())
                 && let Some(spot) = (Rooms {
@@ -1592,7 +1592,7 @@ impl Session {
                 })
                 .spot(&place)
             {
-                chat.draft_unsaved(spot)
+                chat.draft_saved(spot, saved)
             }
         }
         if heard {

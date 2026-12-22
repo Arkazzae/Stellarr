@@ -82,8 +82,8 @@ impl Mirror {
     }
 
     /// Takes the keeper's word, and returns the place whose draft it could
-    /// not save, if that is what it says.
-    pub fn hear(&mut self, news: News) -> Option<Place> {
+    /// not save, or could again, if that is what it says.
+    pub fn hear(&mut self, news: News) -> Option<(Place, bool)> {
         match news {
             News::Kept {
                 ticket,
@@ -95,7 +95,8 @@ impl Mirror {
                 }
                 None
             }
-            News::Unsaved(place) => Some(place),
+            News::Unsaved(place) => Some((place, false)),
+            News::Saved(place) => Some((place, true)),
             News::Lost(server) => {
                 let lost = |place: &Place| matches!(place, Place::Channel { server: s, .. } if *s == server);
                 self.known.retain(|place, _| !lost(place));
@@ -453,6 +454,7 @@ mod tests {
         mirror.fill(&mut next, again);
         assert!(held(&next).is_empty());
         let place = channel("s", "a");
-        assert_eq!(mirror.hear(News::Unsaved(place.clone())), Some(place));
+        let told = mirror.hear(News::Unsaved(place.clone()));
+        assert_eq!(told, Some((place, false)));
     }
 }

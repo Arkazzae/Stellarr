@@ -66,8 +66,13 @@ impl ChatScene {
             self.open_conversation_scheduled(id)
         }
     }
+    /// What stands under the open conversation's field.
+    pub(super) fn dm_told(&self) -> &str {
+        let p = &self.social;
+        p.field.told(p.unsent, !p.files.is_empty())
+    }
     /// The row for an area starting at `x`, `width` wide, resting on the
-    /// window's lower edge.
+    /// window's lower edge, or on what stands under it.
     pub(super) fn dm_row(&self, x: i32, width: u32) -> Row {
         let p = &self.social;
         let command = self.argument_height(width, self.geometry.w);
@@ -123,7 +128,8 @@ impl ChatScene {
                 t.height,
             )
         };
-        let bottom = self.geometry.h as i32 - FOOT;
+        let told = composer::refusal_height(self.dm_told(), width);
+        let bottom = self.geometry.h as i32 - FOOT - told as i32;
         let room = (bottom - 54 - 95 - 120).max(0) as u32;
         let hand = self.dm_hand();
         let (frame, row) = if code {

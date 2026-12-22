@@ -124,6 +124,14 @@ impl Threads {
     pub(crate) fn draft_mut(&mut self, room: usize, root: &str) -> &mut Draft {
         self.drafts.entry((room, root.to_owned())).or_default()
     }
+    /// Notes whether this device could keep the words of the thread `key`.
+    pub(crate) fn draft_saved(&mut self, key: Target, saved: bool) {
+        if !saved {
+            self.drafts.entry(key).or_default().unsaved = true
+        } else if let Some(draft) = self.drafts.get_mut(&key) {
+            draft.unsaved = false
+        }
+    }
     pub(crate) fn sending_gif(&mut self, i: usize, id: String) {
         self.pending.insert(i, id);
     }

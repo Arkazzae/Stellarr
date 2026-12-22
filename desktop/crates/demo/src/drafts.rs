@@ -115,22 +115,23 @@ impl ChatScene {
     pub fn adopt_direct_drafts(&mut self, old: &mut Self) {
         self.social.adopt_drafts(&mut old.social)
     }
-    /// Says under the field that this device could not keep its words.
-    pub fn draft_unsaved(&mut self, spot: Spot) {
+    /// Says under the field that this device could not keep its words, or
+    /// takes that back once they are `saved`.
+    pub fn draft_saved(&mut self, spot: Spot, saved: bool) {
         match spot {
             Spot::Room(room) => {
                 if let Some(at) = self.rooms.get_mut(room) {
-                    at.draft.unsaved = true
+                    at.draft.unsaved = !saved
                 }
                 if room == self.active {
                     self.relayout()
                 }
             }
             Spot::Thread(room, root) => {
-                self.threads.draft_mut(room, root).unsaved = true;
+                self.threads.draft_saved((room, root.to_owned()), saved);
                 self.fit_thread()
             }
-            Spot::Direct(id) => self.social.draft_notice(id, web!("pwa.draftFailed")),
+            Spot::Direct(id) => self.social.draft_saved(id, saved),
         }
     }
     /// Whether a message waits for the server's answer.

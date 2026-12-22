@@ -20,8 +20,7 @@ impl ChatScene {
     pub(crate) fn talk_write(&mut self, draft: Draft) {
         let p = &mut self.social;
         if p.field.body != draft.body {
-            p.retry = None;
-            p.notice = "";
+            p.draft_changed();
         }
         p.field = draft;
     }

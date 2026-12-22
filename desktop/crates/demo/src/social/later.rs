@@ -235,7 +235,7 @@ impl ChatScene {
         let content = match p.content() {
             Ok(content) => content,
             Err(why) => {
-                p.notice = why;
+                p.unsent = why;
                 return true;
             }
         };
@@ -243,11 +243,11 @@ impl ChatScene {
             return true;
         }
         if !p.files_up() {
-            p.notice = web!("composer.waitForAttachments");
+            p.unsent = web!("composer.waitForAttachments");
             return true;
         }
         if let Some(problem) = clock::problem(at, Timestamp::now()) {
-            p.notice = if matches!(problem, clock::Problem::TooFar) {
+            p.unsent = if matches!(problem, clock::Problem::TooFar) {
                 web!("composer.schedule.tooFar")
             } else {
                 web!("composer.schedule.passed")
@@ -264,7 +264,7 @@ impl ChatScene {
             },
         );
         p.notice = "";
-        p.draft_leaves();
+        p.draft_leaves(true);
         p.pending = true;
         p.transferring = op.is_transfer();
         p.hover = None;
@@ -526,7 +526,7 @@ mod tests {
             scene.social.later.at = Some(at);
             dm_press(&mut scene, Button::Submit);
             assert!(scene.take_action().is_none());
-            assert_eq!(scene.social.notice, problem);
+            assert_eq!(scene.social.unsent, problem);
             assert_eq!(scene.social.field.body, "Później");
             assert_eq!(scene.social.later.at, Some(at));
         }

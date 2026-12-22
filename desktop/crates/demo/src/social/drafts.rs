@@ -26,6 +26,10 @@ pub(super) struct Outgoing {
     files: Vec<String>,
     /// The key of one written on a person's card, which came from no draft.
     card: Option<String>,
+    /// It was to go out at a time.
+    timed: bool,
+    /// It was refused, or stopped: a later refusal is not about it.
+    settled: bool,
 }
 
 /// Puts the files of `kept` that are not among `files` before them.
@@ -43,6 +47,7 @@ impl Panel {
         let Some(id) = self.conversation.as_ref().map(|(id, _)| id.clone()) else {
             return;
         };
+        self.unsent = "";
         let files = std::mem::take(&mut self.files);
         if self.backup_input() {
             if !files.is_empty() {
@@ -87,15 +92,53 @@ impl Panel {
             self.files_return();
         }
     }
-    /// The open conversation's draft goes out as it stands. It stays in the
-    /// field until the answer, and may be written on meanwhile.
-    pub(super) fn draft_leaves(&mut self) {
+    /// The open conversation's draft goes out as it stands, or is to at a
+    /// time. It stays in the field until the answer, and may be written on
+    /// meanwhile.
+    pub(super) fn draft_leaves(&mut self, timed: bool) {
+        self.unsent = "";
         self.out = self.conversation.as_ref().map(|(id, _)| Outgoing {
             conversation: id.clone(),
             text: Secret::new(self.field.body.clone()),
             files: self.files.iter().map(|f| f.id.clone()).collect(),
             card: None,
+            timed,
+            settled: false,
         });
+    }
+    /// The message on its way is stopped here: no refusal is about it.
+    pub(super) fn draft_stopped(&mut self) {
+        if let Some(out) = &mut self.out {
+            out.settled = true
+        }
+    }
+    /// The message on its way did not go, and the open field says so. False
+    /// when it says nothing: `why` was not about its message, or has a card
+    /// of its own.
+    pub(super) fn draft_refused(&mut self, why: &str) -> bool {
+        let Some(out) = self.out.as_mut().filter(|out| !out.settled) else {
+            return false;
+        };
+        out.settled = true;
+        let here = |c: &(String, Page)| c.0 == out.conversation;
+        if why == stellarr_client::encryption::CODE_CHANGED
+            || self.security.is_some()
+            || !self.conversation.as_ref().is_some_and(here)
+        {
+            return false;
+        }
+        self.unsent = if out.timed {
+            web!("composer.schedule.refused.other")
+        } else {
+            crate::live::unsent(false)
+        };
+        true
+    }
+    /// The same words, or files, are another message now.
+    pub(super) fn draft_changed(&mut self) {
+        self.retry = None;
+        self.notice = "";
+        self.unsent = "";
     }
     /// A message from a person's card goes out past the draft, under `key`.
     pub(super) fn card_leaves(&mut self, conversation: &str, text: &str, key: &str) {
@@ -104,6 +147,8 @@ impl Panel {
             text: Secret::new(text.into()),
             files: vec![],
             card: Some(key.into()),
+            timed: false,
+            settled: false,
         });
     }
     /// The message from a card did not go.
@@ -150,6 +195,7 @@ impl Panel {
             // A security card's code is in the field, not the draft.
             if !self.backup_input() {
                 self.field.consume(out.text.reveal());
+                self.unsent = "";
                 self.retry = None;
                 self.later.at = None;
             }
@@ -236,15 +282,15 @@ impl Panel {
         self.uploads = std::mem::take(&mut old.uploads);
         self.out = old.out.take();
     }
-    /// Says `msg` in the open conversation, if it is `id`.
-    pub(crate) fn draft_notice(&mut self, id: &str, msg: &'static str) {
-        if self
-            .conversation
-            .as_ref()
-            .is_some_and(|(open, _)| open == id)
-            && self.security.is_none()
-        {
-            self.notice = msg;
+    /// Notes whether this device could keep the words of the conversation
+    /// `id`, in its field or put aside.
+    pub(crate) fn draft_saved(&mut self, id: &str, saved: bool) {
+        let open = self.conversation.as_ref().is_some_and(|c| c.0 == id);
+        if open && !self.backup_input() {
+            self.field.unsaved = !saved
+        }
+        if let Some(parked) = self.parked.get_mut(id) {
+            parked.field.unsaved = !saved
         }
     }
     /// Whether a message of the open conversation waits for its answer.
@@ -476,6 +522,44 @@ mod tests {
                 assert!(!scene.sending());
             }
         }
+    }
+
+    #[test]
+    fn what_did_not_go_or_is_not_kept_stands_under_its_field() {
+        let mut scene = chat();
+        social(&mut scene);
+        open(&mut scene, "a");
+        scene.event(Event::Text("Hej".into()), 0);
+        let (before, .., end) = scene.dm_probe();
+        // How far a note lifts the row, and the messages with it.
+        let lifted = |scene: &ChatScene| {
+            let (row, .., bottom) = scene.dm_probe();
+            assert_eq!(end - bottom, before.y - row.y);
+            before.y - row.y
+        };
+        scene.event(Event::Key(Key::Enter), 0);
+        assert!(scene.sending());
+        scene.social_result(View::Error("offline"));
+        assert_eq!(scene.dm_told(), web!("composer.sendFailed"));
+        assert_eq!(scene.social.notice, "");
+        assert_eq!(lifted(&scene) % 18, 6);
+        // It goes with the next change, and what else is refused then is not
+        // about the message.
+        scene.event(Event::Text("!".into()), 0);
+        assert_eq!((scene.dm_told(), lifted(&scene)), ("", 0));
+        scene.social_result(View::Error("offline"));
+        assert_eq!(scene.dm_told(), "");
+        assert!(!scene.social.notice.is_empty());
+        // Words this device cannot keep, also those put aside, until it can.
+        scene.draft_saved(Spot::Direct("a"), false);
+        assert_eq!(scene.dm_told(), web!("pwa.draftFailed"));
+        assert!(lifted(&scene) > 0);
+        open(&mut scene, "b");
+        assert_eq!(scene.dm_told(), "");
+        open(&mut scene, "a");
+        assert_eq!(scene.dm_told(), web!("pwa.draftFailed"));
+        scene.draft_saved(Spot::Direct("a"), true);
+        assert_eq!((scene.dm_told(), lifted(&scene)), ("", 0));
     }
 
     #[test]
