@@ -1,0 +1,172 @@
+//! What the app says outside its window, in the web's words. The system draws
+//! these beside other apps, so a line is plain, short text: the web's own
+//! limits, one paragraph, and nothing that could pass for something else.
+use super::*;
+
+/// The two lines of a system notification.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Words {
+    pub title: String,
+    pub body: String,
+}
+
+/// The web's `notificationPreview` limit, in UTF-16 units.
+const BODY: usize = 140;
+/// What the web's worker keeps of a title.
+const TITLE: usize = 200;
+
+/// What a person could hide in a text to change how the rest of the line, or
+/// the system's own text beside it, reads.
+fn hidden(c: char) -> bool {
+    c.is_control()
+        || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{fffe}' | '\u{ffff}')
+}
+
+/// The first words of a text on one line.
+fn line(text: &str, limit: usize) -> String {
+    let mut out = String::new();
+    for word in text.split(|c: char| c.is_whitespace() || c == '\u{feff}') {
+        // Four bytes a unit at most: past that the rest is cut anyway.
+        if out.len() > limit * 4 {
+            break;
+        }
+        let gap = out.len();
+        out.extend(word.chars().filter(|c| !hidden(*c)));
+        if gap > 0 && out.len() > gap {
+            out.insert(gap, ' ');
+        }
+    }
+    if out.encode_utf16().count() <= limit {
+        return out;
+    }
+    let mut units = 0;
+    let end = out.char_indices().find(|(_, c)| {
+        units += c.len_utf16();
+        units >= limit
+    });
+    out.truncate(end.map_or(out.len(), |(at, _)| at));
+    out.truncate(out.trim_end().len());
+    out.push('…');
+    out
+}
+
+/// Somebody called on the reader in a channel, named when it is known.
+pub fn mention(author: &str, channel: Option<&str>, message: &str) -> Words {
+    let title = match channel {
+        Some(channel) => tr_fmt!(
+            "{} oznacza Cię na #{}",
+            "{} mentioned you in #{}",
+            "{} erwähnte Sie in #{}",
+            author,
+            channel
+        ),
+        None => tr_fmt!(
+            "{} oznacza Cię w wiadomości",
+            "{} mentioned you in a message",
+            "{} hat Sie in einer Nachricht erwähnt",
+            author
+        ),
+    };
+    Words {
+        title: line(&title, TITLE),
+        body: line(message, BODY),
+    }
+}
+
+/// A private call rings.
+pub fn calling(caller: &str) -> Words {
+    Words {
+        title: line(caller, TITLE),
+        body: web!("dm.systemIncomingCall").into(),
+    }
+}
+
+impl ChatScene {
+    /// The name of a text channel of this server.
+    pub fn alert_channel_name(&self, index: usize) -> Option<&str> {
+        Some(self.live.as_ref()?.names.get(index)?)
+    }
+    /// Who is calling in the conversation that rings.
+    pub fn alert_caller(&self) -> Option<&str> {
+        let id = self.ringing_channel()?;
+        let list = &self.social.list.conversations;
+        Some(&list.iter().find(|c| c.id == id)?.peer.display_name)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use language::Locale;
+
+    /// The words come from the web's own catalogs, so a change there shows
+    /// here.
+    fn catalog(locale: Locale) -> serde_json::Value {
+        let path = format!(
+            "{}/../../../locales/{}.json",
+            env!("CARGO_MANIFEST_DIR"),
+            locale.code()
+        );
+        serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
+    }
+    fn in_every_language(check: impl Fn(&serde_json::Value)) {
+        for locale in Locale::ALL {
+            let before = stellarr_client::language::activate(locale);
+            check(&catalog(locale));
+            stellarr_client::language::activate(before);
+        }
+    }
+
+    #[test]
+    fn a_mention_and_a_call_are_told_in_the_webs_words() {
+        in_every_language(|words| {
+            let say = |key: &str| {
+                words["web"][key]
+                    .as_str()
+                    .unwrap()
+                    .replace("{author}", "Nils")
+                    .replace("{channel}", "projekt")
+            };
+            let told = mention("Nils", Some("projekt"), "@ada spójrz\n na  to");
+            assert_eq!(told.title, say("notifications.systemMention"));
+            assert_eq!(told.body, "@ada spójrz na to");
+            let told = mention("Nils", None, "@ada");
+            assert_eq!(told.title, say("notifications.mentionTitle"));
+            let told = calling("Maja Nowak");
+            assert_eq!(told.title, "Maja Nowak");
+            assert_eq!(told.body, say("dm.systemIncomingCall"));
+        });
+    }
+
+    #[test]
+    fn a_line_from_somebody_else_is_short_and_plain() {
+        // As the web cuts it: 139 units and the dots, never half an emoji.
+        let long = line(&"a".repeat(500), 140);
+        assert_eq!(long, format!("{}…", "a".repeat(139)));
+        assert_eq!(line(&"a".repeat(140), 140), "a".repeat(140));
+        let emoji = line(&format!("{}🎉🎉", "a".repeat(138)), 140);
+        assert_eq!(emoji, format!("{}…", "a".repeat(138)));
+        assert_eq!(
+            line(&format!("{} {}", "a".repeat(138), "b".repeat(9)), 140)
+                .chars()
+                .last(),
+            Some('…')
+        );
+        // Control characters would break the notification, and a direction
+        // override would turn the words around it.
+        assert_eq!(
+            line("a\u{0}b\u{1b}[31m \u{7}\t\r\n c\u{202e}d\u{2066}", 140),
+            "ab[31m cd"
+        );
+        assert_eq!(line(" \n\u{200b}\u{feff} ", 140), "\u{200b}");
+        // Markup stays as typed: each system escapes it for itself.
+        assert_eq!(line("<b>&amp;</b>", 140), "<b>&amp;</b>");
+        assert!(
+            mention(&"n".repeat(9000), Some("c"), "x")
+                .title
+                .encode_utf16()
+                .count()
+                <= TITLE
+        );
+    }
+}

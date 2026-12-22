@@ -12,6 +12,8 @@ pub struct Settings {
 }
 pub struct Post {
     pub id: String,
+    /// The name the author is shown under.
+    pub author: String,
     pub channel: String,
     pub content: String,
     pub everyone: bool,
@@ -30,6 +32,7 @@ impl Post {
         }
         Some(Self {
             id: data["id"].as_str()?.into(),
+            author: data["author"]["displayName"].as_str()?.into(),
             channel: data["channelId"].as_str()?.into(),
             content: data["content"].as_str()?.into(),
             everyone: data["mentionsEveryone"] == true,
@@ -40,10 +43,11 @@ impl Post {
 }
 #[test]
 fn own_posts_and_unstamped_text() {
-    let v = serde_json::json!({"id":"p","channelId":"c","author":{"id":"a"},"content":"@everyone","mentionsHere":"true","integration":{}});
+    let v = serde_json::json!({"id":"p","channelId":"c","author":{"id":"a","displayName":"Nils"},"content":"@everyone","mentionsHere":"true","integration":{}});
     assert!(Post::live(&v, "a").is_none());
     let p = Post::live(&v, "b").unwrap();
     assert!(p.marked && !p.here && !p.everyone);
+    assert_eq!(p.author, "Nils");
     assert!(!format!("{p:?}").contains("@everyone"));
 }
 

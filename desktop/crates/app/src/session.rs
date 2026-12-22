@@ -1,4 +1,5 @@
 use crate::drafts::{Mirror, Rooms};
+use crate::notices::Place;
 use crate::{Cause, both};
 use std::env;
 use stellarr_client::tr;
@@ -1220,19 +1221,13 @@ impl Session {
         if chat.set_popups(self.notices.popups()) {
             window.request_redraw();
         }
-        let Some((call, id)) = self.notices.take_click(chat) else {
-            return;
-        };
-        let index = if call {
-            if chat.ringing_channel() != Some(&id) {
-                return;
-            }
-            None
-        } else {
-            let Some(i) = self.ids.iter().position(|c| c == &id) else {
-                return;
-            };
-            Some(i)
+        let index = match self.notices.take_click() {
+            Some(Place::Call(id)) if chat.ringing_channel() == Some(&id) => None,
+            Some(Place::Channel(id)) => match self.ids.iter().position(|c| c == &id) {
+                Some(i) => Some(i),
+                None => return,
+            },
+            _ => return,
         };
         window.set_minimized(false);
         window.focus_window();
@@ -1361,6 +1356,8 @@ impl Session {
             }
         }
         self.keep_drafts();
+        self.notices = Default::default();
+        crate::notices::settle(patience / 5);
         stellarr_client::drafts::finish(
             end.saturating_duration_since(std::time::Instant::now())
                 .max(patience / 3),
@@ -1442,8 +1439,7 @@ impl Session {
                     && let Some(me) = self.members.iter().find(|m| m.id == self.me)
                     && let Some(index) = self.ids.iter().position(|id| id == &post.channel)
                 {
-                    let open = chat.alert_channel_open(index);
-                    self.notices.post(post, me, chat, open, &self.wake)
+                    self.notices.post(post, me, chat, index, &self.wake)
                 }
             }
             Update::Ended(msg) => self.end(msg),

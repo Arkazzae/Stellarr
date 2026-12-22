@@ -1,133 +1,385 @@
+//! One thread and one connection talk to the notification service, started
+//! with the first notice: many desktops take a program's notifications down
+//! with the connection that raised them, and a service that stalls holds up
+//! this queue instead of a thread for each.
 use super::*;
-use std::sync::atomic::{AtomicUsize, Ordering};
-static WORKERS: AtomicUsize = AtomicUsize::new(0);
-struct Permit;
-impl Drop for Permit {
-    fn drop(&mut self) {
-        WORKERS.fetch_sub(1, Ordering::Relaxed);
-    }
-}
+use async_channel::{Receiver, Sender};
 use futures_lite::{StreamExt, future};
-use std::collections::HashMap;
-use zbus::{Proxy, connection::Builder, zvariant::Value};
+use std::{
+    collections::HashMap,
+    sync::{
+        OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
+use stellarr_client::tr;
+use zbus::{Message, Proxy, connection::Builder, proxy::SignalStream, zvariant::Value};
 
-// The notification daemon chooses whether to display and whether default
-// actions are supported. Never execute action labels or accept arbitrary IDs.
-pub(super) struct Handle(async_channel::Sender<()>);
-impl Drop for Handle {
-    fn drop(&mut self) {
-        self.0.close();
-    }
+const SERVICE: &str = "org.freedesktop.Notifications";
+
+enum Order {
+    Show {
+        notice: Notice,
+        /// The click's name, for the desktops that draw it as a button.
+        open: &'static str,
+        withdrawn: Arc<AtomicBool>,
+        reply: Reply,
+    },
+    /// Something was withdrawn.
+    Close,
+    Probe(Answer),
+    Settle(mpsc::SyncSender<()>),
 }
-pub(super) fn show(label: &'static str, reply: Reply) -> Option<Handle> {
-    // A stalled daemon must not grow the number of threads/connections.
-    WORKERS
-        .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
-            (n < 4).then_some(n + 1)
-        })
-        .ok()?;
-    let permit = Permit;
-    let (tx, rx) = async_channel::bounded(1);
+static QUEUE: OnceLock<Option<Sender<Order>>> = OnceLock::new();
+fn start() -> Option<Sender<Order>> {
+    let (tx, rx) = async_channel::unbounded();
     std::thread::Builder::new()
         .name("desktop-notice".into())
-        .spawn(move || {
-            let _permit = permit;
-            if pollster::block_on(deliver(label, &reply, rx)).is_err() {
-                reply.send(false)
-            }
-        })
+        .spawn(move || pollster::block_on(serve(rx)))
         .ok()?;
-    Some(Handle(tx))
+    Some(tx)
+}
+fn order(order: Order) -> bool {
+    let queue = QUEUE.get_or_init(start);
+    queue.as_ref().is_some_and(|q| q.try_send(order).is_ok())
+}
+
+/// Letting go of it withdraws the notification, also one still waiting.
+pub(super) struct Handle(Arc<AtomicBool>);
+impl Drop for Handle {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+        order(Order::Close);
+    }
+}
+pub(super) fn show(notice: Notice, reply: Reply) -> Option<Handle> {
+    let withdrawn = Arc::new(AtomicBool::new(false));
+    order(Order::Show {
+        notice,
+        open: tr!("Otwórz", "Open", "Öffnen"),
+        withdrawn: withdrawn.clone(),
+        reply,
+    })
+    .then_some(Handle(withdrawn))
 }
 /// Asks the session bus whether a notification service answers.
 pub(super) fn probe(answer: Answer) {
-    if WORKERS
-        .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
-            (n < 4).then_some(n + 1)
-        })
-        .is_err()
+    order(Order::Probe(answer));
+}
+pub(super) fn settle(patience: Duration) {
+    let (done, wait) = mpsc::sync_channel(1);
+    if let Some(Some(queue)) = QUEUE.get()
+        && queue.try_send(Order::Settle(done)).is_ok()
     {
-        return;
+        let _ = wait.recv_timeout(patience);
     }
-    let permit = Permit;
-    let _ = std::thread::Builder::new()
-        .name("desktop-notice".into())
-        .spawn(move || {
-            let _permit = permit;
-            answer.send(if pollster::block_on(capabilities()).is_ok() {
+}
+
+async fn serve(orders: Receiver<Order>) {
+    enum Step {
+        Order(Order),
+        Signal(Option<Message>),
+        Over,
+    }
+    let mut desk: Option<Desk> = None;
+    loop {
+        let next = async { orders.recv().await.map_or(Step::Over, Step::Order) };
+        let step = match &mut desk {
+            // Signals first: they end with the connection, and an order must
+            // not go out on a dead one.
+            Some(desk) => future::or(async { Step::Signal(desk.signals.next().await) }, next).await,
+            None => next.await,
+        };
+        match step {
+            Step::Over => return,
+            Step::Signal(None) => desk = None,
+            Step::Signal(Some(message)) => {
+                if let Some(desk) = &mut desk {
+                    desk.hear(&message)
+                }
+            }
+            Step::Order(order) => take(&mut desk, order).await,
+        }
+    }
+}
+async fn take(desk: &mut Option<Desk>, order: Order) {
+    match order {
+        Order::Close => {
+            if let Some(desk) = desk {
+                desk.sweep().await
+            }
+        }
+        Order::Settle(done) => {
+            let _ = done.try_send(());
+        }
+        Order::Probe(answer) => {
+            let there = match open(desk).await {
+                Some(desk) => desk.capabilities().await.is_some(),
+                None => false,
+            };
+            answer.send(if there {
                 Popups::Ready
             } else {
                 Popups::Missing
             })
-        });
-}
-async fn capabilities() -> zbus::Result<Vec<String>> {
-    let bus = Builder::session()?
-        .method_timeout(std::time::Duration::from_secs(3))
-        .build()
-        .await?;
-    let name = "org.freedesktop.Notifications";
-    let p = Proxy::new(&bus, name, "/org/freedesktop/Notifications", name).await?;
-    p.call("GetCapabilities", &()).await
-}
-async fn deliver(label: &str, reply: &Reply, rx: async_channel::Receiver<()>) -> zbus::Result<()> {
-    let bus = Builder::session()?
-        .method_timeout(std::time::Duration::from_secs(3))
-        .build()
-        .await?;
-    let name = "org.freedesktop.Notifications";
-    let p = Proxy::new(&bus, name, "/org/freedesktop/Notifications", name).await?;
-    let mut signals = p.receive_all_signals().await?;
-    let hints = HashMap::from([
-        ("suppress-sound", Value::Bool(true)),
-        ("transient", Value::Bool(true)),
-    ]);
-    if rx.is_closed() {
-        return Ok(());
-    }
-    let id: u32 = p
-        .call(
-            "Notify",
-            &(
-                "Stellarr",
-                0u32,
-                "",
-                "Stellarr",
-                label,
-                vec!["default", "Open"],
-                hints,
-                15_000i32,
-            ),
-        )
-        .await?;
-    let watch = async {
-        while let Some(signal) = signals.next().await {
-            let body = signal.body();
-            match signal.header().member().map(|m| m.as_str()) {
-                Some("ActionInvoked") if matches!(body.deserialize::<(u32,String)>(),Ok((n,key)) if n==id && key=="default") =>
-                {
-                    reply.send(true);
-                    return true;
-                }
-                Some("NotificationClosed") if matches!(body.deserialize::<(u32,u32)>(),Ok((n,_)) if n==id) =>
-                {
-                    return false;
-                }
-                _ => {}
+        }
+        Order::Show {
+            notice,
+            open: label,
+            withdrawn,
+            reply,
+        } => {
+            if withdrawn.load(Ordering::Relaxed) {
+                return;
+            }
+            let id = match open(desk).await {
+                Some(desk) => desk.show(&notice, label).await.ok().map(|id| (desk, id)),
+                None => None,
+            };
+            match id {
+                Some((desk, id)) => desk.shown.push(Shown {
+                    id,
+                    withdrawn,
+                    reply,
+                }),
+                None => reply.send(Fate::Failed),
             }
         }
-        false
-    };
-    if future::or(
-        async {
-            let _ = rx.recv().await;
-            true
-        },
-        watch,
-    )
-    .await
-    {
-        let _: zbus::Result<()> = p.call("CloseNotification", &(id,)).await;
     }
-    Ok(())
+}
+/// The connection, made when it is first needed and again after it was lost.
+async fn open(desk: &mut Option<Desk>) -> Option<&mut Desk> {
+    if desk.is_none() {
+        *desk = Desk::open().await.ok();
+    }
+    desk.as_mut()
+}
+
+struct Shown {
+    id: u32,
+    withdrawn: Arc<AtomicBool>,
+    reply: Reply,
+}
+struct Desk {
+    service: Proxy<'static>,
+    signals: SignalStream<'static>,
+    shown: Vec<Shown>,
+}
+impl Desk {
+    async fn open() -> zbus::Result<Self> {
+        let bus = Builder::session()?
+            .method_timeout(Duration::from_secs(3))
+            .build()
+            .await?;
+        let service = Proxy::new(&bus, SERVICE, "/org/freedesktop/Notifications", SERVICE).await?;
+        Ok(Self {
+            signals: service.receive_all_signals().await?,
+            service,
+            shown: Vec::new(),
+        })
+    }
+    async fn capabilities(&self) -> Option<Vec<String>> {
+        self.service.call("GetCapabilities", &()).await.ok()
+    }
+    async fn show(&self, notice: &Notice, open: &str) -> zbus::Result<u32> {
+        // Asked each time: another service may have taken over since.
+        let can = self.capabilities().await;
+        let can = |what: &str| can.as_ref().is_none_or(|c| c.iter().any(|c| c == what));
+        let body = if can("body-markup") {
+            escaped(&notice.words.body)
+        } else {
+            notice.words.body.clone()
+        };
+        let actions = if can("actions") {
+            vec!["default", open]
+        } else {
+            vec![]
+        };
+        let hints = HashMap::from([
+            // The app plays its own sounds, by its own preferences.
+            ("suppress-sound", Value::Bool(true)),
+            ("desktop-entry", Value::from(crate::instance::NAME)),
+        ]);
+        // How long a message stays is the desktop's to say.
+        let expires = if notice.stays { 0i32 } else { -1 };
+        self.service
+            .call(
+                "Notify",
+                &(
+                    "Stellarr",
+                    0u32,
+                    "",
+                    notice.words.title.as_str(),
+                    body,
+                    actions,
+                    hints,
+                    expires,
+                ),
+            )
+            .await
+    }
+    /// A click or a closed notification. Never another action's name, and
+    /// never the number of a notification that is not ours.
+    fn hear(&mut self, message: &Message) {
+        let header = message.header();
+        let body = message.body();
+        let (id, fate) = match header.member().map(|m| m.as_str()) {
+            Some("ActionInvoked") => match body.deserialize::<(u32, String)>() {
+                Ok((id, key)) if key == "default" => (id, Fate::Opened),
+                _ => return,
+            },
+            Some("NotificationClosed") => match body.deserialize::<(u32, u32)>() {
+                Ok((id, _)) => (id, Fate::Gone),
+                _ => return,
+            },
+            _ => return,
+        };
+        self.shown.retain(|shown| {
+            if shown.id == id {
+                shown.reply.send(fate);
+            }
+            shown.id != id || fate == Fate::Opened
+        });
+    }
+    /// Takes down what was withdrawn.
+    async fn sweep(&mut self) {
+        let mut up = Vec::with_capacity(self.shown.len());
+        for shown in std::mem::take(&mut self.shown) {
+            if shown.withdrawn.load(Ordering::Relaxed) {
+                let _: zbus::Result<()> =
+                    self.service.call("CloseNotification", &(shown.id,)).await;
+            } else {
+                up.push(shown)
+            }
+        }
+        self.shown = up;
+    }
+}
+/// A service with body markup reads the body as a small XML, where a
+/// person's `<b>` would be drawn and an open tag could empty the whole text.
+fn escaped(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zbus::zvariant::OwnedValue;
+
+    #[derive(Debug, PartialEq)]
+    enum Heard {
+        /// Title, body, actions, how long it stays.
+        Notify(String, String, Vec<String>, i32),
+        Close(u32),
+    }
+    /// A desktop's notification service.
+    struct Service(mpsc::Sender<Heard>, &'static [&'static str]);
+    #[zbus::interface(name = "org.freedesktop.Notifications")]
+    impl Service {
+        fn get_capabilities(&self) -> Vec<String> {
+            self.1.iter().map(|c| c.to_string()).collect()
+        }
+        #[allow(clippy::too_many_arguments)]
+        fn notify(
+            &self,
+            _app: String,
+            replaces: u32,
+            _icon: String,
+            title: String,
+            body: String,
+            actions: Vec<String>,
+            hints: HashMap<String, OwnedValue>,
+            expires: i32,
+        ) -> u32 {
+            assert_eq!(replaces, 0);
+            assert_eq!(
+                hints["desktop-entry"].downcast_ref::<&str>().unwrap(),
+                crate::instance::NAME
+            );
+            let id = 40 + title.len() as u32;
+            let _ = self.0.send(Heard::Notify(title, body, actions, expires));
+            id
+        }
+        fn close_notification(&self, id: u32) {
+            let _ = self.0.send(Heard::Close(id));
+        }
+    }
+    fn service(can: &'static [&'static str]) -> (zbus::Connection, mpsc::Receiver<Heard>) {
+        let (tx, rx) = mpsc::channel();
+        let bus = pollster::block_on(async {
+            Builder::session()?
+                .serve_at("/org/freedesktop/Notifications", Service(tx, can))?
+                .name(SERVICE)?
+                .build()
+                .await
+        });
+        (bus.unwrap(), rx)
+    }
+    fn post(title: &str, body: &str, stays: bool) -> (Handle, mpsc::Receiver<Fate>) {
+        let (sender, fate) = mpsc::sync_channel(1);
+        let words = Words {
+            title: title.into(),
+            body: body.into(),
+        };
+        let wake: Wake = Arc::new(|| {});
+        let handle = show(Notice { words, stays }, Reply { wake, sender });
+        (handle.unwrap(), fate)
+    }
+
+    /// Against a real bus with a service of the test's own on it, so never
+    /// on the bus of the person running the tests.
+    #[test]
+    #[ignore = "dbus-run-session -- cargo test -p stellarr-desktop a_desktop -- --ignored"]
+    fn a_desktop_hears_the_words_and_answers() {
+        let wait = Duration::from_secs(5);
+        let (bus, heard) = service(&["body", "body-markup", "actions"]);
+        let signal = |name: &str, body: (u32, String)| {
+            pollster::block_on(bus.emit_signal(
+                None::<&str>,
+                "/org/freedesktop/Notifications",
+                SERVICE,
+                name,
+                &body,
+            ))
+            .unwrap()
+        };
+        let open: Vec<String> = ["default", "Otwórz"].map(String::from).into();
+        let typed = "<b>1 & 2</b>";
+        // A person's markup is text; the title is never read as markup.
+        let (first, fate) = post(typed, typed, false);
+        let told = Heard::Notify(
+            typed.into(),
+            "&lt;b&gt;1 &amp; 2&lt;/b&gt;".into(),
+            open.clone(),
+            -1,
+        );
+        assert_eq!(heard.recv_timeout(wait).unwrap(), told);
+        // Another notification's click and another action are not ours.
+        signal("ActionInvoked", (7, "default".into()));
+        signal("ActionInvoked", (52, "other".into()));
+        assert!(fate.recv_timeout(Duration::from_millis(300)).is_err());
+        signal("ActionInvoked", (52, "default".into()));
+        assert_eq!(fate.recv_timeout(wait).unwrap(), Fate::Opened);
+        drop(first);
+        assert_eq!(heard.recv_timeout(wait).unwrap(), Heard::Close(52));
+        // A call stays until it is taken back.
+        let (call, _fate) = post("Maja", "", true);
+        let told = Heard::Notify("Maja".into(), String::new(), open, 0);
+        assert_eq!(heard.recv_timeout(wait).unwrap(), told);
+        drop(call);
+        settle(wait);
+        assert_eq!(heard.try_recv().unwrap(), Heard::Close(44));
+        // Nothing to show it: that is an answer too.
+        drop(bus);
+        let (_lost, fate) = post("Maja", "", false);
+        assert_eq!(fate.recv_timeout(wait).unwrap(), Fate::Failed);
+        // A plain service comes up in its place.
+        let (_bus, heard) = service(&["body"]);
+        let (_plain, _fate) = post("Maja", typed, false);
+        let told = Heard::Notify("Maja".into(), typed.into(), vec![], -1);
+        assert_eq!(heard.recv_timeout(wait).unwrap(), told);
+    }
 }
