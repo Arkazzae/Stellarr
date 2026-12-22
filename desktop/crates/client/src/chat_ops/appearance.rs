@@ -1,6 +1,7 @@
 //! Shared with web's ThemePreference. Merge only changed keys onto a fresh
 //! read because the settings API replaces an entire section on PUT.
 use super::*;
+pub mod better_discord;
 pub mod color;
 mod custom;
 mod file;

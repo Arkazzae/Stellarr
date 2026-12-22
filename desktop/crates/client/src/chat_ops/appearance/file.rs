@@ -18,7 +18,7 @@ pub enum Refusal {
     Colours,
 }
 /// A raster picture as a base64 data address, and nothing else.
-fn picture(address: &str) -> Option<Arc<[u8]>> {
+pub(super) fn picture(address: &str) -> Option<Arc<[u8]>> {
     let (kind, data) = address.split_once(";base64,")?;
     if !matches!(
         kind,

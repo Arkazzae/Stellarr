@@ -1,28 +1,58 @@
 //! sRGB, matching design/colour.ts. Keep channels unrounded until encoding.
 use super::custom::Custom;
-type Pixel = [f64; 3];
-fn linear(x: f64) -> f64 {
-    if x <= 0.04045 {
+pub(super) type Pixel = [f64; 3];
+/// Both ways mirrored below zero, where colours outside sRGB lie.
+pub(super) fn linear(x: f64) -> f64 {
+    if x.abs() <= 0.04045 {
         x / 12.92
     } else {
-        ((x + 0.055) / 1.055).powf(2.4)
+        ((x.abs() + 0.055) / 1.055).powf(2.4).copysign(x)
     }
 }
-fn lum(c: Pixel) -> f64 {
+pub(super) fn encoded(x: f64) -> f64 {
+    if x.abs() <= 0.0031308 {
+        x * 12.92
+    } else {
+        (1.055 * x.abs().powf(1. / 2.4) - 0.055).copysign(x)
+    }
+}
+pub(super) fn lum(c: Pixel) -> f64 {
     let [r, g, b] = c.map(linear);
     0.2126 * r + 0.7152 * g + 0.0722 * b
 }
-fn pack(c: Pixel) -> u32 {
+pub(super) fn pack(c: Pixel) -> u32 {
     c.into_iter()
         .fold(0, |v, x| v << 8 | (x.clamp(0., 1.) * 255.).round() as u32)
 }
-fn blend(top: u32, bottom: Pixel) -> Pixel {
+pub(super) fn blend(top: u32, bottom: Pixel) -> Pixel {
     let a = (top & 255) as f64 / 255.;
     std::array::from_fn(|i| ((top >> (24 - 8 * i)) & 255) as f64 / 255. * a + bottom[i] * (1. - a))
 }
+pub(super) fn solid(c: u32) -> Pixel {
+    blend(c << 8 | 255, [0.; 3])
+}
+/// `start` moved toward `end` until small text in it reads on `near`, as
+/// `deriveFaint` does.
+pub(super) fn legible(start: Pixel, end: Pixel, near: Pixel) -> u32 {
+    let n = lum(near);
+    (0..=255)
+        .map(|i| {
+            pack(std::array::from_fn(|j| {
+                start[j] + (end[j] - start[j]) * (f64::from(i) / 255.)
+            }))
+        })
+        .find(|&x| {
+            let y = lum(solid(x));
+            (y.max(n) + 0.05) / (y.min(n) + 0.05) >= 4.5
+        })
+        .unwrap_or_else(|| pack(end))
+}
 /// sRGB to OKLab's lightness and two axes.
 fn lab(c: Pixel) -> Pixel {
-    let [r, g, b] = c.map(linear);
+    oklab(c.map(linear))
+}
+/// The same from linear light.
+pub(super) fn oklab([r, g, b]: Pixel) -> Pixel {
     let l = (0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b).cbrt();
     let m = (0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b).cbrt();
     let s = (0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b).cbrt();
@@ -48,7 +78,11 @@ fn light(h: f64, c: f64, l: f64) -> u32 {
     let (b, a) = h.to_radians().sin_cos();
     pack(from_lab([l, a * c, b * c]))
 }
-fn from_lab([l, a, b]: Pixel) -> Pixel {
+fn from_lab(c: Pixel) -> Pixel {
+    from_oklab(c).map(encoded)
+}
+/// OKLab to linear light.
+pub(super) fn from_oklab([l, a, b]: Pixel) -> Pixel {
     let s = (l - 0.0894841775 * a - 1.291485548 * b).powi(3);
     let m = (l - 0.1055613458 * a - 0.0638541728 * b).powi(3);
     let l = (l + 0.3963377774 * a + 0.2158037573 * b).powi(3);
@@ -57,13 +91,6 @@ fn from_lab([l, a, b]: Pixel) -> Pixel {
         -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
         -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s,
     ]
-    .map(|x| {
-        if x <= 0.0031308 {
-            x * 12.92
-        } else {
-            1.055 * x.powf(1. / 2.4) - 0.055
-        }
-    })
 }
 /// The recipe's `oklch(l calc(ch * var(--c-neutral)) var(--h-neutral))`,
 /// `l` and `ch` in thousandths and `tint`, the `--c-neutral`, in tenths.
@@ -76,7 +103,7 @@ pub fn neutral((hue, tint): (u16, u16), l: u16, ch: u16) -> u32 {
 }
 /// `color-mix(in oklab, a share%, b)`.
 pub fn mixed(a: u32, share: u8, b: u32) -> u32 {
-    let of = |c: u32| lab(blend(c << 8 | 255, [0.; 3]));
+    let of = |c: u32| lab(solid(c));
     let (a, b, k) = (of(a), of(b), f64::from(share) / 100.);
     pack(from_lab(std::array::from_fn(|i| {
         a[i] * k + b[i] * (1. - k)
@@ -111,20 +138,7 @@ impl Custom {
             .map(|&x| blend(x, canvas))
             .reduce(|a, b| if (lum(b) > lum(a)) == rising { b } else { a })
             .unwrap();
-        let n = lum(near);
-        let start = blend(c[10], near);
-        let end = blend(c[8], near);
-        let mut faint = pack(end);
-        for i in 0..=255 {
-            let x = pack(std::array::from_fn(|j| {
-                start[j] + (end[j] - start[j]) * (i as f64 / 255.)
-            }));
-            let y = lum(blend(x << 8 | 255, canvas));
-            if (y.max(n) + 0.05) / (y.min(n) + 0.05) >= 4.5 {
-                faint = x;
-                break;
-            }
-        }
+        let faint = legible(blend(c[10], near), blend(c[8], near), near);
         let (h, k) = tint(blend(c[2], canvas));
         (faint, h, k)
     }
