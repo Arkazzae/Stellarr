@@ -1,4 +1,5 @@
 use super::*;
+use crate::chat_ops::ActivityLayer;
 use stellarr_client::chat_ops::{Op, activities, servers::Request};
 use stellarr_client::social::{Conversation, User};
 use stellarr_ui::motion::Reduce;
@@ -129,6 +130,8 @@ fn launcher_items_open_create_discover_and_activities() {
         s.take_action(),
         Some(Action::Chat(0, Op::Activity(activities::Request::List(place)))) if place == "personal"
     ));
+    let layer = s.activity_layer();
+    assert!(matches!(layer, ActivityLayer::Alone), "its picker is open");
     s.tools = Default::default();
     s.activate(Launch(0));
     assert_eq!(
