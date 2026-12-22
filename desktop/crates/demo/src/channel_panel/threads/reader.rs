@@ -254,6 +254,18 @@ impl ChatScene {
         let r = self.thread_rect();
         self.thread_body_over(r, &self.thread_box(r))
     }
+    /// The way out of a thread that cannot be read while words wait in its
+    /// field.
+    pub(super) fn thread_discard(&self) -> Option<Rect> {
+        let written = self.thread_draft().is_some_and(|d| !d.body.is_empty());
+        let r = self.thread_rect();
+        (self.panel.error.is_some() && written)
+            .then(|| Rect::new(r.x + 16, r.y + 92, r.width.saturating_sub(32), 40))
+    }
+    /// What stands in place of messages still on their way.
+    pub(crate) fn thread_loads(&self) -> Option<&'static str> {
+        self.panel.error.is_none().then_some(web!("common.loading"))
+    }
     pub(crate) fn thread_format(&self, b: &ThreadBox) -> Vec<(Control, Rect)> {
         let r = self.thread_rect();
         let corner = (r.x + r.width as i32 - 20, self.thread_field_top(b) - 4);
@@ -377,6 +389,7 @@ impl ChatScene {
             Vec::new()
         };
         let taping = self.taping_thread();
+        let discard = self.thread_discard();
         let turned = matches!(e, Event::Scroll(d) if self.roll_thread_edit(*d));
         let code = self.code_buttons();
         let empty = Draft::new();
@@ -407,22 +420,12 @@ impl ChatScene {
             None
         } else if y < r.y + 52 {
             head.iter().find(|(_, b)| b.contains(x, y)).map(|b| b.0)
-        } else if p.error.is_some()
-            && self
-                .threads
-                .drafts
-                .get(key)
-                .is_some_and(|d| !d.body.is_empty())
-            && (r.y + 92..r.y + 132).contains(&y)
-        {
+        } else if discard.is_some_and(|r| r.contains(x, y)) {
             Some(Hit::Discard)
         } else if on_bar {
             bar.iter()
                 .find(|(_, b)| b.contains(x, y))
-                .map(|&(c, _)| match c {
-                    Control::Style(k) => Hit::Style(k),
-                    other => Hit::Tool(other),
-                })
+                .map(|&(c, _)| Hit::format(c))
         } else if jump.is_some_and(|j| j.contains(x, y)) {
             Some(Hit::Latest)
         } else if let Some((n, part)) = laid.chips.hit(x, y) {
@@ -548,12 +551,14 @@ impl ChatScene {
                             let draft = self.threads.drafts.entry(key.clone()).or_default();
                             draft.remember();
                             draft.key_at(laid.text, hand, k, false);
+                            self.panel.stop = None;
                         }
                         Some(Hit::Tool(Control::Spoiler)) => {
                             current.format = false;
                             let draft = self.threads.drafts.entry(key.clone()).or_default();
                             draft.remember();
                             draft.mark("||");
+                            self.panel.stop = None;
                         }
                         Some(Hit::Tool(Control::Gif)) => {
                             current.format = false;
@@ -607,7 +612,13 @@ impl ChatScene {
                 }
             }
             Event::Key(Key::Escape) if current.selected.take().is_some() => {}
-            Event::Key(Key::Escape) if current.format => current.format = false,
+            Event::Key(Key::Escape) if current.format => {
+                current.format = false;
+                // The keyboard goes back to the button that opened the bar.
+                if let Some(Hit::Style(_) | Hit::Tool(Control::Spoiler)) = p.stop {
+                    p.stop = Some(Hit::Format)
+                }
+            }
             Event::Key(Key::Escape) if taping => self.close_tape(),
             Event::Key(Key::Escape) => self.close_channel_panel(),
             Event::Move(..) => {
@@ -735,46 +746,17 @@ impl ChatScene {
                 s.fill(panel, PANEL);
             }
             self.paint_thread_head(s, r, t);
-            if self.panel.error.is_some()
-                && self
-                    .threads
-                    .drafts
-                    .get(&t.target)
-                    .is_some_and(|d| !d.body.is_empty())
-            {
-                s.rounded(
-                    Rect::new(x + 16, y + 92, r.width.saturating_sub(32), 40),
-                    10,
-                    OVER,
-                );
-                label(
-                    s,
-                    x + 26,
-                    y + 92 + centred(14, 40),
-                    end - 20,
-                    if t.confirming {
-                        tr!(
-                            "Potwierdź usunięcie szkicu",
-                            "Confirm discard",
-                            "Löschen bestätigen"
-                        )
-                    } else {
-                        tr!("Usuń szkic", "Discard draft", "Entwurf löschen")
-                    },
-                    14,
-                    RED,
-                )
+            if let Some(b) = self.thread_discard() {
+                s.rounded(b, 10, OVER);
+                let top = b.y + centred(14, 40);
+                label(s, x + 26, top, end - 20, t.discard_words(), 14, RED);
+                if self.keyed(self.panel.focused && self.panel.stop == Some(Hit::Discard)) {
+                    self.rail_ring(s, b, 10, 1, true)
+                }
             }
             if t.rows.is_empty() {
-                label(
-                    s,
-                    x + 16,
-                    y + 65,
-                    end - 16,
-                    self.panel.error.unwrap_or(web!("common.loading")),
-                    14,
-                    BODY,
-                )
+                let words = self.panel.error.or(self.thread_loads());
+                label(s, x + 16, y + 65, end - 16, words.unwrap_or(""), 14, BODY)
             }
             let front = t.front(b, &self.geometry, self.appearance.style);
             let marks = self.marks(List::Thread);
@@ -953,7 +935,8 @@ impl ChatScene {
                     .find(|p| p.0 == c)
                     .map(|p| p.1)
                     .unwrap_or_default();
-                (look(r).hover, false)
+                let keys = self.panel.focused && self.panel.stop == Some(Hit::format(c));
+                (look(r).hover, self.keyed(keys))
             });
         }
     }

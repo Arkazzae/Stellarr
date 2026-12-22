@@ -70,6 +70,18 @@ impl Reader {
     pub(super) fn unpoint(&mut self) {
         self.hover = None;
     }
+    /// What the way out of a thread that cannot be read is called.
+    fn discard_words(&self) -> &'static str {
+        if self.confirming {
+            tr!(
+                "Potwierdź usunięcie szkicu",
+                "Confirm discard",
+                "Löschen bestätigen"
+            )
+        } else {
+            tr!("Usuń szkic", "Discard draft", "Entwurf löschen")
+        }
+    }
 }
 impl ChannelPanel {
     /// The channel of the open thread and its messages, for their words to

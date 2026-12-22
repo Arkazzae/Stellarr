@@ -492,9 +492,18 @@ fn closed_root_deletion_invalidates_old_request_and_leaves_draft_recoverable() {
     // Files waiting in the thread's field go with its draft.
     let file = stellarr_client::chat_ops::uploads::Source::Path("a.png".into());
     assert!(c.chips.add(thread_place(), file));
-    click(&mut c, 100, 110);
+    let read = |c: &ChatScene, role: accesskit::Role| {
+        let tree = crate::accessibility::Snapshot::new(1., None, Some(c));
+        let mut items = tree.items.into_iter();
+        items.find(|i| i.node.role() == role).unwrap().node
+    };
+    let why = read(&c, accesskit::Role::Alert);
+    assert_eq!(why.label(), Some("Brak dostępu do kanału."));
+    // The keyboard throws the draft away as a click does, once it is asked.
+    tab_to(&mut c, false, Hit::Discard);
+    c.event(Event::Key(Key::Enter), 0);
     assert!(c.has_drafts());
-    click(&mut c, 100, 110);
+    c.event(Event::Key(Key::Enter), 0);
     assert!(!c.has_drafts() && !c.panel.open);
     assert!(c.chips.list(thread_place()).is_empty());
 }
@@ -1356,6 +1365,38 @@ fn links_and_covered_spoilers_in_a_thread_take_the_keyboard() {
     assert!(at(&c, spoiler).is_none());
     assert!(at(&c, link).unwrap().focus(None, Some(&mut c)));
     assert_eq!(c.panel.stop, on(1, link));
+}
+
+#[test]
+fn a_threads_formatting_bar_takes_the_keyboard_and_is_read() {
+    use crate::accessibility::Snapshot;
+    let mut c = scene(1440, 900);
+    load(&mut c, false, 1);
+    let open = |c: &mut ChatScene| {
+        tab_to(c, false, Hit::Format);
+        c.event(Event::Key(Key::Enter), 0);
+    };
+    let focused = |c: &ChatScene| {
+        let tree = Snapshot::new(1., None, Some(c));
+        let mut lit = tree.items.into_iter().filter(|i| i.focused);
+        lit.next().and_then(|i| i.node.label().map(str::to_owned))
+    };
+    c.event(Event::Text("noc".into()), 0);
+    c.event(Event::Key(Key::SelectAll), 0);
+    open(&mut c);
+    tab_to(&mut c, false, Hit::Style(Key::Bold));
+    assert_eq!(focused(&c).as_deref(), Some(web!("composer.formatBold")));
+    // Escape closes the bar and leaves the keyboard on its button.
+    c.event(Event::Key(Key::Escape), 0);
+    assert_eq!(c.panel.stop, Some(Hit::Format));
+    c.event(Event::Key(Key::Enter), 0);
+    tab_to(&mut c, false, Hit::Style(Key::Bold));
+    c.event(Event::Key(Key::Enter), 0);
+    // The words are marked and the field has the keyboard again.
+    assert_eq!(c.threads.drafts[&(0, "0".into())].body, "**noc**");
+    assert_eq!(c.panel.stop, None);
+    let field = web!("room.threadPlaceholder");
+    assert_eq!(focused(&c).as_deref(), Some(field));
 }
 
 /// The thread's first three messages with everything a message can carry: a

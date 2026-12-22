@@ -390,10 +390,18 @@ impl ChatScene {
 
     /// The thread's messages between its header and its field.
     pub(crate) fn accessible_thread_messages(&self, tree: &mut Snapshot) {
-        let front = self.thread_front();
-        let Some(front) = front.filter(|front| !front.messages.is_empty()) else {
+        let Some(front) = self.thread_front() else {
             return;
         };
+        if front.messages.is_empty() {
+            // A failure is said with the thread's other refusals.
+            if let Some(words) = self.thread_loads() {
+                let mut node = Node::new(Role::Label);
+                node.set_value(words);
+                tree.plain(Target::Read, front.view, node);
+            }
+            return;
+        }
         self.accessible_part(tree, Part::Replies, front.view);
         let outer = tree.enter();
         self.accessible_rows(tree, &front, &self.thread_row_stops());

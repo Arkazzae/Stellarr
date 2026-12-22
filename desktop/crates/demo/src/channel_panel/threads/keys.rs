@@ -41,6 +41,7 @@ impl ChatScene {
     /// The stops round the messages: the header's, then those under them.
     fn thread_frame(&self, laid: &ThreadBox) -> Vec<Option<Hit>> {
         let mut stops = vec![Some(Hit::Expand), Some(Hit::Close)];
+        stops.extend(self.thread_discard().map(|_| Some(Hit::Discard)));
         // The way back down stands under the messages.
         stops.extend(self.thread_jump().map(|_| Some(Hit::Latest)));
         // The chips stand over the bar, and the bar over the field, before
@@ -74,6 +75,12 @@ impl ChatScene {
                 other => Hit::Tool(other),
             })
         }));
+        // The open formatting bar comes after the box's buttons, as the
+        // channel's does.
+        if self.panel.reader.as_ref().is_some_and(|t| t.format) {
+            let bar = self.thread_format(laid).into_iter();
+            stops.extend(bar.map(|(c, _)| Some(Hit::format(c))));
+        }
         if laid.send.is_some() {
             stops.push(Some(Hit::Send));
         }
@@ -93,12 +100,17 @@ impl ChatScene {
             Some(Hit::Emoji) => slot(Control::Emoji),
             Some(Hit::Tool(Control::Language)) => self.code_buttons().map(|(picker, _)| picker),
             Some(Hit::Tool(Control::CodeOff)) => self.code_buttons()?.1,
+            Some(hit @ (Hit::Style(_) | Hit::Tool(Control::Spoiler))) => {
+                let mut bar = self.thread_format(laid).into_iter();
+                bar.find(|(c, _)| Hit::format(*c) == hit).map(|(_, r)| r)
+            }
             Some(Hit::Tool(c)) => slot(c),
+            Some(Hit::Discard) => self.thread_discard(),
             Some(Hit::ShowScheduled) => self.thread_waiting_show(laid.base()),
             Some(Hit::Chip(n, part)) => laid.chips.at(n, part),
             Some(Hit::DropTime) => laid.time.map(|(_, remove)| remove),
             // What a message has to press has rings of its own.
-            Some(Hit::Discard | Hit::Style(_) | Hit::Entry(_)) => None,
+            Some(Hit::Entry(_)) => None,
         }
     }
     /// The cursor over the reader, at a place inside it.
@@ -242,8 +254,8 @@ impl ChatScene {
     /// The ring on the button the keyboard is on.
     pub(super) fn paint_thread_stop(&self, s: &mut Surface, r: Rect, laid: &ThreadBox) {
         // The way back down, the bar's button, the chips', the time's ×, the
-        // wide Zaplanuj and the buttons round code draw their rings as the
-        // channel's do.
+        // wide Zaplanuj, the formatting bar's and the buttons round code draw
+        // their rings as the channel's do.
         let code = matches!(self.panel.stop, Some(Hit::Tool(_))) && self.code_box().is_some();
         if !self.panel.focused
             || code
@@ -251,11 +263,13 @@ impl ChatScene {
                 self.panel.stop,
                 None | Some(
                     Hit::Entry(_)
+                        | Hit::Discard
+                        | Hit::Style(_)
                         | Hit::Latest
                         | Hit::ShowScheduled
                         | Hit::Chip(..)
                         | Hit::DropTime
-                        | Hit::Tool(Control::Tape(_))
+                        | Hit::Tool(Control::Tape(_) | Control::Spoiler)
                 )
             )
             || self.panel.stop == Some(Hit::Send) && laid.at.is_some()
@@ -418,15 +432,22 @@ impl ChatScene {
                 Some(Hit::Expand) if reader.expanded => web!("room.restoreThread"),
                 Some(Hit::Expand) => web!("room.expandThread"),
                 Some(Hit::Close) => web!("room.closeThread"),
+                Some(Hit::Discard) => reader.discard_words(),
                 Some(Hit::Latest) if reader.missed => web!("message.unread"),
                 Some(Hit::Latest) => web!("message.goLatest"),
                 Some(Hit::Extras) => web!("composer.commands.open"),
                 Some(Hit::Format) => web!("composer.format"),
                 Some(Hit::Emoji) => web!("emoji.open"),
                 Some(Hit::Tool(Control::Attach)) => web!("composer.addAttachment"),
-                Some(Hit::Tool(c @ (Control::CodeMode | Control::CodeOff | Control::Language))) => {
-                    crate::composer::writing_name(c).unwrap_or_default()
+                Some(Hit::Style(key)) => {
+                    composer::writing_name(Control::Style(key)).unwrap_or_default()
                 }
+                Some(Hit::Tool(
+                    c @ (Control::CodeMode
+                    | Control::CodeOff
+                    | Control::Language
+                    | Control::Spoiler),
+                )) => composer::writing_name(c).unwrap_or_default(),
                 Some(Hit::Tool(Control::Gif)) => web!("gif.browse"),
                 Some(Hit::Tool(Control::Record)) => web!("composer.recordVoice"),
                 Some(Hit::Tool(Control::Tape(knob))) => self.tape_name(knob),
@@ -499,7 +520,11 @@ impl ChatScene {
             }
         }
         self.accessible_field_emoji(tree, true);
-        let told = self.thread_told();
+        let mut told = self.thread_told();
+        // A thread that did not load says so in place of its messages.
+        if told.is_empty() && reader.rows.is_empty() {
+            told = self.panel.error.unwrap_or_default();
+        }
         if !told.is_empty() {
             tree.live(Line::Thread, told, accesskit::Live::Assertive);
         }

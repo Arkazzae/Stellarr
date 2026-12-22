@@ -159,6 +159,15 @@ enum Hit {
     /// A control of one of the messages, by its row there.
     Entry(Control),
 }
+impl Hit {
+    /// A button of the formatting bar, by the channel's name for it.
+    fn format(c: Control) -> Self {
+        match c {
+            Control::Style(key) => Self::Style(key),
+            other => Self::Tool(other),
+        }
+    }
+}
 
 #[derive(Default)]
 pub(super) struct ChannelPanel {
