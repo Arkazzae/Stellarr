@@ -127,6 +127,54 @@ pub(in crate::voice) fn now_ms() -> i64 {
         .unwrap_or_default()
         .as_millis() as i64
 }
+/// A clip somebody plays for the room, known from the word of it until its
+/// end, heard here or not.
+#[derive(Clone, Debug)]
+pub struct Play {
+    pub user: String,
+    pub glyph: String,
+    pub name: String,
+    end: Instant,
+    /// The same end on the clock of whoever shows it, once that saw it.
+    until: Option<u64>,
+}
+impl Play {
+    pub fn new(user: &str, glyph: &str, name: &str, end: Instant) -> Self {
+        Self {
+            user: user.into(),
+            glyph: glyph.into(),
+            name: name.into(),
+            end,
+            until: None,
+        }
+    }
+}
+impl Controller {
+    /// The clip this person plays, the latest of those under way.
+    pub fn playing_by(&self, user: &str) -> Option<&Play> {
+        self.plays.iter().rev().find(|p| p.user == user)
+    }
+    pub(in crate::voice) fn play_told(&mut self, play: Play) {
+        let now = Instant::now();
+        self.plays.retain(|p| p.end > now);
+        if self.plays.len() < 64 && play.end > now {
+            self.plays.push(play)
+        }
+    }
+    /// Takes away the plays that are over. True when one went.
+    pub fn expire_plays(&mut self, now: u64) -> bool {
+        let clock = Instant::now();
+        let before = self.plays.len();
+        self.plays.retain_mut(|p| {
+            let left = p.end.saturating_duration_since(clock).as_millis() as u64;
+            *p.until.get_or_insert(now + left) > now
+        });
+        self.plays.len() != before
+    }
+    pub fn plays_deadline(&self) -> Option<u64> {
+        self.plays.iter().filter_map(|p| p.until).min()
+    }
+}
 struct Playing {
     id: Option<String>,
     pcm: Pcm,
@@ -139,6 +187,8 @@ struct Playing {
 #[derive(Default)]
 pub(in crate::voice) struct Stage {
     pub started: Vec<(String, Instant, Duration)>,
+    /// Who plays what, told since this was last taken.
+    pub told: Vec<Play>,
     voices: Vec<Playing>,
     jobs: JoinSet<ResultWire<Playing>>,
     seen: VecDeque<String>,
@@ -197,42 +247,52 @@ impl Stage {
     pub fn request(&mut self, id: u64) {
         self.pending.push_back(id)
     }
-    pub fn event(&mut self, api: &Api, data: &Value, arrival: bool) {
-        if self.controls.volume == 0
+    /// A clip that starts in the room, once, and when it does on this clock.
+    /// Who plays it is told, whether it is heard here or not; someone's join
+    /// sound is no play of theirs.
+    fn starting(&mut self, data: &Value, arrival: bool) -> Option<(Sound, Instant)> {
+        let id = data["playbackId"].as_str().filter(|id| valid_id(id))?;
+        if self.seen.iter().any(|p| p == id) {
+            return None;
+        }
+        let start = data["startsAtUnixMs"].as_i64()?;
+        let sound: Sound = serde_json::from_value(data["sound"].clone()).ok()?;
+        let len = sound.trim_end_seconds - sound.trim_start_seconds;
+        if !sound.valid() || arrival && len > 5.01 {
+            return None;
+        }
+        let delay = start.saturating_sub(now_ms()).saturating_sub(self.clock);
+        if !(-15000..=3000).contains(&delay) {
+            return None;
+        }
+        let start = Instant::now()
+            .checked_add(Duration::from_millis(delay.max(0) as u64))
+            .and_then(|i| i.checked_sub(Duration::from_millis((-delay).max(0) as u64)))?;
+        if self.seen.len() >= 64 {
+            self.seen.pop_front();
+        }
+        self.seen.push_back(id.into());
+        if !arrival
+            && self.told.len() < 64
+            && let Some(user) = data["triggeredByUserId"].as_str()
+        {
+            let end = start + Duration::from_secs_f64(len);
+            self.told
+                .push(Play::new(user, &sound.glyph, &sound.name, end))
+        }
+        Some((sound, start))
+    }
+    pub fn event(&mut self, api: &Api, data: &Value, arrival: bool, deaf: bool) {
+        let Some((sound, start)) = self.starting(data, arrival) else {
+            return;
+        };
+        if deaf
+            || self.controls.volume == 0
             || arrival && !self.controls.arrivals
             || self.jobs.len() + self.voices.len() >= 4
         {
             return;
         }
-        let Some(id) = data["playbackId"].as_str().filter(|id| valid_id(id)) else {
-            return;
-        };
-        if self.seen.iter().any(|p| p == id) {
-            return;
-        }
-        let Some(start) = data["startsAtUnixMs"].as_i64() else {
-            return;
-        };
-        let Ok(sound) = serde_json::from_value::<Sound>(data["sound"].clone()) else {
-            return;
-        };
-        if !sound.valid() || arrival && sound.trim_end_seconds - sound.trim_start_seconds > 5.01 {
-            return;
-        }
-        let delay = start.saturating_sub(now_ms()).saturating_sub(self.clock);
-        if !(-15000..=3000).contains(&delay) {
-            return;
-        }
-        let Some(start) = Instant::now()
-            .checked_add(Duration::from_millis(delay.max(0) as u64))
-            .and_then(|i| i.checked_sub(Duration::from_millis((-delay).max(0) as u64)))
-        else {
-            return;
-        };
-        if self.seen.len() >= 64 {
-            self.seen.pop_front();
-        }
-        self.seen.push_back(id.into());
         let api = api.clone();
         self.jobs.spawn(async move {
             Ok(Playing {
@@ -316,6 +376,29 @@ fn scheduled_local_mix_tracks_volume_and_stops() {
     board.request(85);
     assert!(!board.response(&json!({"type":"error","id":13})));
     assert!(board.response(&json!({"type":"error","id":85})));
+}
+
+/// Who plays what is told once for each clip of the room, and not for a join
+/// sound or a clip that is long over.
+#[test]
+fn tells_who_plays_a_clip_for_the_room() {
+    let mut board = Stage::default();
+    let clip = |id: &str, ago: i64| {
+        json!({"playbackId":id,"triggeredByUserId":"ola","startsAtUnixMs":now_ms() - ago,"sound":{
+            "id":"clip","name":"Oklaski","glyph":"👏","url":"/assets/abc",
+            "durationSeconds":4.0,"trimStartSeconds":1.0,"trimEndSeconds":3.0,
+        }})
+    };
+    assert!(board.starting(&clip("a", 0), false).is_some());
+    assert!(board.starting(&clip("a", 0), false).is_none());
+    assert!(board.starting(&clip("b", 0), true).is_some());
+    assert!(board.starting(&clip("c", 60_000), false).is_none());
+    let [play] = &board.told[..] else {
+        panic!("one play")
+    };
+    assert_eq!((play.user.as_str(), play.glyph.as_str()), ("ola", "👏"));
+    let left = play.end.saturating_duration_since(Instant::now());
+    assert!(left <= Duration::from_secs(2) && left > Duration::from_secs(1));
 }
 
 #[test]

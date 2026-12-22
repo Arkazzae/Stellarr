@@ -95,6 +95,8 @@ pub struct Activity {
 pub enum Update {
     Activity(u64, Option<Activity>),
     RoomClip(u64, String, Instant, Duration),
+    /// Somebody plays a clip for the room.
+    RoomPlay(u64, board::Play),
     Account(Box<board::Account>),
     /// The account did not take the sensitivity, and holds this one.
     Sensitivity(u8),
@@ -216,6 +218,7 @@ pub struct Controller {
     board_level: u8,
     board_next: Option<Instant>,
     playing: Vec<(String, Instant, Duration)>,
+    plays: Vec<board::Play>,
     choices: Option<devices::Choices>,
     /// The microphone's level for an activity, and the microphone open for
     /// it while there is no call.
@@ -299,6 +302,7 @@ fn fresh_controller(
             board_level: 100,
             board_next: None,
             playing: Vec::new(),
+            plays: Vec::new(),
             tx,
             rooms,
             members,
@@ -545,6 +549,7 @@ impl Controller {
         self.media_lost = false;
         self.activity = None;
         self.playing.clear();
+        self.plays.clear();
         self.fx.clear();
         (self.opened_mic, self.chose_mute) = (false, false);
         self.release_key();
@@ -791,6 +796,7 @@ impl Controller {
                 }
                 self.playing.push((id, start, len));
             }
+            Update::RoomPlay(g, play) if g == self.generation => self.play_told(play),
             Update::Account(account) => {
                 self.stop_talking();
                 self.me.clone_from(&account.me);
@@ -1140,7 +1146,6 @@ impl Link {
                         self.announced.push(user.to_owned());
                     }
                     if !self.direct
-                        && !self.deaf
                         && v["type"] == "event"
                         && v["data"]["channelId"] == self.channel
                         && matches!(
@@ -1148,8 +1153,8 @@ impl Link {
                             Some("SoundboardPlayed" | "JoinSoundPlayed")
                         )
                     {
-                        self.board
-                            .event(&self.api, &v["data"], v["name"] == "JoinSoundPlayed");
+                        let arrival = v["name"] == "JoinSoundPlayed";
+                        self.board.event(&self.api, &v["data"], arrival, self.deaf);
                     }
                     if matches!(v["type"].as_str(), Some("result" | "error"))
                         && let Some(i) = self.asides.iter().position(|id| v["id"] == *id)

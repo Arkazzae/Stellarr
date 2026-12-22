@@ -918,6 +918,10 @@ pub(super) async fn run(
                 sounds.play(sound)
             }
         }
+        for play in std::mem::take(&mut link.board.told) {
+            out.emit(Event::Voice(Update::RoomPlay(target.generation, play)))
+                .await;
+        }
         let mut now_streams = link.directory.streams(&peer.entries, &peer.sources);
         now_streams.sealed = (link.directory).sealed(&peer.entries, |mid| {
             peer.crypto.as_ref().is_some_and(|c| c.failing(mid))

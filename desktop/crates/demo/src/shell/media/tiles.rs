@@ -293,6 +293,9 @@ pub(super) fn on_tiles(c: Control) -> bool {
     )
 }
 
+/// The emoji of a sound somebody plays, after their name.
+const SOUND: Face = Face::new(14, 500);
+
 fn chip(text: &str) -> u32 {
     10 + 15 + 7 + chip_face().width(text) + 10
 }
@@ -1174,8 +1177,21 @@ impl ChatScene {
             .activity
             .as_ref()
             .filter(|a| a.participants.contains(&t.user));
-        let playing = act.is_some();
-        let marks: u32 = if muted { 20 } else { 0 } + if playing { 20 } else { 0 };
+        // And before it the sound they play for the room, `.t-sound`.
+        let sound = v.playing_by(&t.user).map(|p| p.glyph.as_str());
+        let after = sound.map_or(0, |g| 6 + SOUND.width(g)) + if act.is_some() { 20 } else { 0 };
+        let marks: u32 = if muted { 20 } else { 0 } + after;
+        let after_name = |s: &mut Surface, mut x: i32, y: i32| {
+            if let Some(glyph) = sound {
+                SOUND.draw(s, x + 6, SOUND.line(y - 2, 18), glyph, INK);
+                x += 6 + SOUND.width(glyph) as i32;
+            }
+            if let Some(a) = act {
+                self.activity_mark(s, &a.install, &a.name, x + 6, y, 14);
+                x += 20;
+            }
+            x
+        };
         let narrow = look == Look::Corner && r.width < 150;
         if let Some(p) = picture {
             if frame {
@@ -1230,15 +1246,11 @@ impl ChatScene {
                 let lx = r.x + (r.width as i32 - line as i32) / 2;
                 let ly = top + side as i32 + gap;
                 let color = if muted { BODY } else { INK };
-                let mut mx = lx + face.width(&text) as i32;
-                label_face(s, lx, ly + 1, mx, &text, face, color);
-                mx += 6;
+                let end = lx + face.width(&text) as i32;
+                label_face(s, lx, ly + 1, end, &text, face, color);
+                let end = after_name(s, end, ly + 2);
                 if muted {
-                    icon(s, "micSlash", mx, ly + 2, 14, RED);
-                    mx += 20;
-                }
-                if let Some(a) = act {
-                    self.activity_mark(s, &a.install, &a.name, mx, ly + 2, 14);
+                    icon(s, "micSlash", end + 6, ly + 2, 14, RED);
                 }
                 paint_note(s, r.x + r.width as i32 / 2, ly + 20, &lines, DIM);
             }
@@ -1252,7 +1264,7 @@ impl ChatScene {
                 _ => 10,
             };
             let face = chip_face();
-            let marks = if muted { MARK as u32 } else { 0 } + if playing { 20 } else { 0 };
+            let marks = if muted { MARK as u32 } else { 0 } + after;
             let space = r.width.saturating_sub(2 * inset as u32 + 16 + marks);
             let text = fit_face(name, face, space);
             let by = r.y + r.height as i32 - inset - 22;
@@ -1263,11 +1275,9 @@ impl ChatScene {
                 icon(s, "micSlash", x, by + 4, 14, RED);
                 x += MARK;
             }
-            let after = x + face.width(&text) as i32;
-            label_face(s, x, by + 3, after, &text, face, ON_VEIL);
-            if let Some(a) = act {
-                self.activity_mark(s, &a.install, &a.name, after + 6, by + 4, 14);
-            }
+            let end = x + face.width(&text) as i32;
+            label_face(s, x, by + 3, end, &text, face, ON_VEIL);
+            after_name(s, end, by + 4);
         }
         if speaking {
             // The edge itself, and a line as wide outside it.
@@ -1585,7 +1595,7 @@ impl ChatScene {
         let Some(v) = self.voice.as_mut() else {
             return false;
         };
-        let mut changed = v.expire_ended(now);
+        let mut changed = v.expire_ended(now) | v.expire_plays(now);
         // A new watch is fresh for a while; its end may turn "connecting"
         // into the held-back note.
         let watching = v.watching().cloned();
@@ -1633,6 +1643,7 @@ impl ChatScene {
             .then_some(st.wake + IDLE_MS)
             .into_iter()
             .chain(v.ended_deadline())
+            .chain(v.plays_deadline())
             .chain(self.fresh_deadline(v))
             .chain(self.clock_deadline())
             .min()
@@ -1875,6 +1886,48 @@ mod tests {
             let v = scene.voice.as_ref().unwrap();
             assert!(v.focused().is_none() && v.watching().is_none() && !v.listening());
         }
+    }
+
+    /// The sound somebody plays stands after their name until it ends, the
+    /// latest of theirs, and the stage wakes to take it away.
+    #[test]
+    fn voice_tiles_show_the_sound_somebody_plays() {
+        use std::time::{Duration, Instant};
+        use stellarr_client::voice::board::Play;
+        let mut scene = crowd(1280, 800, 3, 1);
+        let told = |scene: &mut ChatScene, user: &str, glyph: &str, name: &str, ms: u64| {
+            let end = Instant::now() + Duration::from_millis(ms);
+            let play = Play::new(user, glyph, name, end);
+            scene.voice_update(Update::RoomPlay(1, play));
+        };
+        let read = |scene: &ChatScene, words: &str| {
+            let nodes = scene.stage_nodes();
+            let said = nodes.iter().filter_map(|n| n.description.as_deref());
+            said.filter(|d| *d == words).count()
+        };
+        let draw = |scene: &ChatScene| {
+            let mut s = Surface::new(1280, 800);
+            scene.draw(&mut s);
+            s.pixels().to_vec()
+        };
+        scene.tick(1_000);
+        let before = draw(&scene);
+        told(&mut scene, "Osoba 1", "👏", "Oklaski", 60_000);
+        told(&mut scene, "Osoba 1", "🔔", "Dzwonek", 40_000);
+        // One that is over by now says nothing.
+        let play = Play::new("Osoba 0", "👋", "Cześć", Instant::now());
+        scene.voice_update(Update::RoomPlay(1, play));
+        scene.tick(1_000);
+        assert_eq!(read(&scene, "Osoba 2 puszcza „Dzwonek”"), 1);
+        assert!(draw(&scene) != before);
+        let end = scene.voice.as_ref().unwrap().plays_deadline().unwrap();
+        assert!((40_000..=41_000).contains(&end));
+        assert!(scene.stage_deadline().is_some_and(|d| d <= end));
+        assert!(scene.tick(end));
+        assert_eq!(read(&scene, "Osoba 2 puszcza „Oklaski”"), 1);
+        assert!(scene.tick(61_000));
+        assert_eq!(read(&scene, "Osoba 2 puszcza „Oklaski”"), 0);
+        assert!(scene.voice.as_ref().unwrap().plays_deadline().is_none());
     }
 
     /// Who watches a screen stands beside its name while it has the stage and

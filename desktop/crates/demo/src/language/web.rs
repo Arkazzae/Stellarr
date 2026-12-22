@@ -1977,4 +1977,5 @@ macro_rules! web_form {
     ("srv.webhooks.renameField") => { tr!("Nowa nazwa dla: {name}", "New name for {name}", "Neuer Name für {name}") };
     ("srv.webhooks.renameLabel") => { tr!("Zmień nazwę: {name}", "Rename {name}", "{name} umbenennen") };
     ("srv.webhooks.rotateLabel") => { tr!("Wymień adres webhooka {name}", "Replace the URL of {name}", "URL von {name} erneuern") };
+    ("voice.soundPlaying") => { tr!("{name} puszcza „{sound}”", "{name} is playing “{sound}”", "{name} spielt {sound} “") };
 }

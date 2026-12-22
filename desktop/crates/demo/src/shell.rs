@@ -1433,6 +1433,7 @@ impl ChatScene {
                 | stellarr_client::voice::Update::Preview(..)
                 | stellarr_client::voice::Update::SharePreview(..)
                 | stellarr_client::voice::Update::Speakers(..)
+                | stellarr_client::voice::Update::RoomPlay(..)
                 | stellarr_client::voice::Update::Link(..)
         );
         // A link is measured every two seconds, for the most part unseen.

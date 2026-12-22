@@ -280,8 +280,8 @@ impl ChatScene {
         let layout = self.stage_layout(v, self.stage_area(v));
         let tiles = v.tiles();
         let me = &self.shell.me_id;
-        // Why a tile shows no picture, where the web's note says so, and the
-        // activity someone is inside, whose mark follows their name.
+        // Why a tile shows no picture, where the web's note says so, and what
+        // follows a name: the sound they play and the activity they are in.
         let held = |t: &Seat| {
             let hidden = t.screen && &t.user == me && v.sharing() && v.share_preview_hidden();
             let note = if hidden {
@@ -293,7 +293,14 @@ impl ChatScene {
             let act = act.filter(|a| a.participants.contains(&t.user)).map(|a| {
                 language::filled(web_form!("activities.inActivity"), &[("name", &a.name)])
             });
-            let about: Vec<_> = act.into_iter().chain(note).collect();
+            let play = v.playing_by(&t.user).filter(|_| !t.screen).map(|p| {
+                let name = self.tile_name(v, t);
+                language::filled(
+                    web_form!("voice.soundPlaying"),
+                    &[("name", name), ("sound", &p.name)],
+                )
+            });
+            let about: Vec<_> = play.into_iter().chain(act).chain(note).collect();
             (!about.is_empty()).then(|| about.join(". "))
         };
         let mut out = vec![];
