@@ -257,8 +257,6 @@ pub(crate) fn event<F: Fields>(on: &mut F, e: &Event, now: u64) -> Took {
         // The call's own keys work whatever is open.
         Event::Key(
             Key::Talk(_)
-            | Key::VoiceMute
-            | Key::VoiceDeafen
             | Key::VoiceLeave
             | Key::VoiceStopVideo
             | Key::VoicePanel

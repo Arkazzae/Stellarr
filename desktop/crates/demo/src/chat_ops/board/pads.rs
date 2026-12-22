@@ -505,8 +505,6 @@ impl ChatScene {
             }
             Event::Key(
                 Key::Talk(_)
-                | Key::VoiceMute
-                | Key::VoiceDeafen
                 | Key::VoiceLeave
                 | Key::VoiceStopVideo
                 | Key::VoicePanel

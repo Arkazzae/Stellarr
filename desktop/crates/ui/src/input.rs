@@ -82,8 +82,6 @@ pub enum Key {
     Submit,
     Enter,
     Talk(bool),
-    VoiceMute,
-    VoiceDeafen,
     VoiceLeave,
     VoiceStopVideo,
     VoicePanel,

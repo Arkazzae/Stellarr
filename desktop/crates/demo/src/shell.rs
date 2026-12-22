@@ -40,8 +40,6 @@ pub(super) enum Control {
     Welcome(bool),
     Voice(usize),
     Occupant(usize, usize),
-    Mute,
-    Deafen,
     Hangup,
     Media,
     Tune(u8, bool),
@@ -1338,15 +1336,8 @@ impl ChatScene {
                 self.close_drawers();
                 return self.relayout();
             }
-            Mute | Deafen | Hangup => {
-                if c == Hangup {
-                    self.leave_voice()
-                } else if let Some(voice) = &mut self.voice {
-                    match c {
-                        Mute => voice.mute(),
-                        _ => voice.deafen(),
-                    }
-                }
+            Hangup => {
+                self.leave_voice();
                 self.focus.focused = Some(Input);
             }
             Menu => {
@@ -1702,10 +1693,8 @@ impl ChatScene {
                 };
                 c
             }
-            Event::Key(Key::VoiceMute) => Mute,
             Event::Key(Key::VoiceStopVideo) => StopVideo,
             Event::Key(Key::VoicePanel) if !searching => Media,
-            Event::Key(Key::VoiceDeafen) => Deafen,
             Event::Blur | Event::Leave => {
                 self.voice_press = None;
                 self.pointer = None;
@@ -1741,10 +1730,7 @@ impl ChatScene {
         {
             return self.media_action(action);
         }
-        // Safety shortcuts are one-way.
-        if let Some(v) = &mut self.voice
-            && v.current.is_some()
-        {
+        if self.voice.as_ref().is_some_and(|v| v.current.is_some()) {
             match action {
                 Hangup => self.leave_voice(),
                 Media | Tune(..) | StopVideo | Camera | Share | ShareTarget | ShareAudio
@@ -1753,8 +1739,6 @@ impl ChatScene {
                 | SharePreview | ShareStop | MicToggle | SoundToggle | PopOut | Pip | Call(_) => {
                     self.media_action(action)
                 }
-                Mute if !v.muted => v.mute(),
-                Deafen if !v.deaf => v.deafen(),
                 _ => {}
             }
             self.focus.pressed = None;

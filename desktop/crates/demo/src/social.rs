@@ -2917,11 +2917,9 @@ mod tests {
         scene.event(Event::Text("tekst".into()), 0);
         scene.event(Event::Key(Key::Enter), 0);
         assert!(matches!(scene.take_action(), Some(Action::Chat(..))));
-        scene.event(Event::Key(Key::VoiceMute), 0);
+        scene.event(Event::Key(Key::VoiceCommand(0)), 0);
         assert!(scene.voice.as_ref().unwrap().muted);
-        for key in [Key::VoiceDeafen, Key::VoiceDeafen, Key::VoiceDeafen] {
-            scene.event(Event::Key(key), 0);
-        }
+        scene.event(Event::Key(Key::VoiceCommand(1)), 0);
         assert!(scene.voice.as_ref().is_some_and(|v| v.muted && v.deaf));
         scene.event(Event::Key(Key::VoiceLeave), 0);
         assert!(scene.voice.as_ref().unwrap().current.is_none());

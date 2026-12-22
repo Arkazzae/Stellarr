@@ -147,8 +147,6 @@ pub(super) fn key(key: Key, extend: bool) -> Option<Vec<ToHelper>> {
         Key::Code => chord('e', 0),
         Key::Escape
         | Key::Talk(_)
-        | Key::VoiceMute
-        | Key::VoiceDeafen
         | Key::VoiceLeave
         | Key::VoiceStopVideo
         | Key::VoicePanel
