@@ -310,11 +310,12 @@ pub fn tidy(dir: &Path) {
     }
 }
 
-/// Marks a file as one from the internet, as browsers do on Windows, so the
-/// system warns before it runs or opens in full. It says nothing of where the
-/// file is from. A mark already there stays, and a disk that keeps none, such
-/// as a FAT one, has the file without it. Other systems have no such mark.
-#[cfg_attr(not(windows), expect(unused_variables))]
+/// Marks a file as one from the internet, as browsers do on Windows and
+/// macOS, so the system warns before it runs or opens in full. It says nothing
+/// of where the file is from. A mark already there stays, and a disk that
+/// keeps none, such as a FAT one, has the file without it. Other systems have
+/// no such mark.
+#[cfg_attr(not(any(windows, target_os = "macos")), expect(unused_variables))]
 pub fn mark(path: &Path) {
     #[cfg(windows)]
     {
@@ -324,7 +325,18 @@ pub fn mark(path: &Path) {
             let _ = mark.write_all(b"[ZoneTransfer]\r\nZoneId=3\r\n");
         }
     }
+    #[cfg(target_os = "macos")]
+    {
+        use std::time::{SystemTime, UNIX_EPOCH};
+        // The flags browsers give a download, when it came and through what.
+        let now = SystemTime::now().duration_since(UNIX_EPOCH);
+        let mark = format!("0081;{:08x};Stellarr;", now.map_or(0, |t| t.as_secs()));
+        let create = rustix::fs::XattrFlags::CREATE;
+        let _ = rustix::fs::setxattr(path, QUARANTINE, mark.as_bytes(), create);
+    }
 }
+#[cfg(target_os = "macos")]
+const QUARANTINE: &str = "com.apple.quarantine";
 
 #[cfg(test)]
 mod tests {
@@ -518,6 +530,25 @@ mod tests {
         assert_eq!(second, dir.join("probe (1).txt"));
         let third = free_path(&dir, "probe.txt", |p| p == second).unwrap();
         assert_eq!(third, dir.join("probe (2).txt"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_saved_file_is_marked_as_one_from_the_internet() {
+        let dir = folder("mark");
+        let read = |path: &Path| {
+            let mut mark = [0; 64];
+            let size = rustix::fs::getxattr(path, QUARANTINE, &mut mark).unwrap();
+            String::from_utf8(mark[..size].to_vec()).unwrap()
+        };
+        let path = save(&dir, "a.txt", "", b"data").unwrap();
+        let mark = read(&path);
+        assert!(mark.starts_with("0081;") && mark.ends_with(";Stellarr;"));
+        assert_eq!(std::fs::read(&path).unwrap(), b"data");
+        // A mark already there stays.
+        super::mark(&path);
+        assert_eq!(read(&path), mark);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
