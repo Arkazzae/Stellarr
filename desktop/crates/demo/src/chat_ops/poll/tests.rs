@@ -60,9 +60,15 @@ fn post(c: &mut ChatScene, p: Poll, own: bool) {
         }],
         false,
     );
-    let card = c.rooms[0].messages[0].poll_card.as_mut().unwrap();
-    card.now = at("2026-12-21T11:00:00Z");
-    c.polls_at(0, at("2026-12-21T11:00:00Z"));
+    let read = at("2026-12-21T11:00:00Z");
+    let (column, style) = (c.geometry.column(), c.appearance.style);
+    let room = &mut c.rooms[0];
+    room.messages[0].poll_card.as_mut().unwrap().now = read;
+    // The machine's clock laid the row out, and may be past the poll's end.
+    let height = room.messages[0].height(column, style);
+    room.timeline.set_height(0, height);
+    c.refresh();
+    c.polls_at(0, read);
 }
 fn parts(c: &ChatScene) -> Vec<Part> {
     let part = |(c, _)| match c {
