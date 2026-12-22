@@ -9,6 +9,7 @@
 //! `Panel::field` and every rule about clearing it stay where they were.
 use super::*;
 use crate::controls::{Look, Place, State, Well};
+use crate::dialog::{Entrance, SHORT};
 use stellarr_client::social::Moment;
 use stellarr_ui::text::{Face, baseline, centred, centred_in};
 
@@ -424,7 +425,9 @@ impl ChatScene {
             Some(Security::History) => "step history",
             Some(Security::Forgot) => "step forgot",
             Some(Security::Compare(_) | Security::Review(_)) => "step safety",
-            _ => "step code",
+            Some(Security::Replacement(..)) => "step change",
+            Some(Security::Reset(..)) => "step reset",
+            Some(Security::Backup(_)) | None => "step setup",
         }
     }
     fn step_slide(&self, f: &Frame) -> i32 {
@@ -636,29 +639,47 @@ impl ChatScene {
     fn code_columns(&self) -> usize {
         if self.phone() { 3 } else { 4 }
     }
+    /// The open step's card. Each step is a dialog of its own, so the next
+    /// one comes in anew, as on the web. Ask every frame, open or not: the
+    /// words before new keys stay to leave. The others are gone with their
+    /// step, and no picture is kept of the codes on them.
     pub(super) fn draw_dialog(&self, s: &mut Surface) {
+        let card = self.social.card();
+        if card.is_some() {
+            // A call that comes in shows through what is behind the card.
+            self.paint_ring(s);
+        }
+        let words = matches!(self.social.security, Some(Security::Forgot));
+        let (words, step) = if words { (card, None) } else { (None, card) };
+        self.show_step(s, "step forgot", &SHORT, words);
+        if step.is_some() {
+            self.show_step(s, self.step_key(), &SHORT.gone_at_once(), step);
+        }
+    }
+    fn show_step(&self, s: &mut Surface, name: &str, how: &Entrance, card: Option<Card>) {
+        let open = card.map(|card| {
+            let f = self.dialog_frame(&card);
+            (f.card, (card, f))
+        });
+        let scrim = self.appearance.tones.scrim_strong;
+        crate::dialog::show(s, name, how, scrim, open, |s, (card, f)| {
+            self.paint_step(s, &card, &f)
+        });
+    }
+    fn paint_step(&self, s: &mut Surface, card: &Card, f: &Frame) {
         let p = &self.social;
-        let Some(card) = p.card() else { return };
-        let tones = &self.appearance.tones;
-        let f = self.dialog_frame(&card);
-        let h = self.geometry.h;
         if self.phone() {
             s.fill(f.card, ROOM);
         } else {
-            // A call that comes in shows through what is behind the card.
-            self.paint_ring(s);
-            let window = Rect::new(0, 0, self.geometry.w, h);
-            s.backdrop(window, 0, crate::dialog::FAR);
-            s.fill(window, tones.scrim_strong);
             self.modal_shadow(s, f.card, 16);
             s.rounded(f.card, 16, ROOM);
-            s.border(f.card, 16, 1, tones.line_subtle);
+            s.border(f.card, 16, 1, self.appearance.tones.line_subtle);
         }
-        let slid = self.step_slide(&f);
+        let slid = self.step_slide(f);
         if f.rolls {
-            s.with_clip(self.body_clip(&f), |s| self.draw_dialog_head(s, &f, slid));
+            s.with_clip(self.body_clip(f), |s| self.draw_dialog_head(s, f, slid));
         } else {
-            self.draw_dialog_head(s, &f, 0);
+            self.draw_dialog_head(s, f, 0);
         }
         let kit = self.kit(FOOT, ROOM);
         let state = |b: &Button, off| State {
@@ -668,9 +689,9 @@ impl ChatScene {
         kit.cross(s, f.close, state(&Button::Dismiss, p.pending));
 
         let limit = f.height - f.body.height as i32;
-        s.with_clip(self.body_clip(&f), |s| {
+        s.with_clip(self.body_clip(f), |s| {
             for (y, h, piece) in &f.pieces {
-                self.draw_piece(s, &f, piece, f.body.y + y - slid, *h, card.sticker);
+                self.draw_piece(s, f, piece, f.body.y + y - slid, *h, card.sticker);
             }
         });
         if limit > 0 {
@@ -916,6 +937,61 @@ mod tests {
     fn paint(scene: &ChatScene) {
         let mut s = Surface::new(scene.geometry.w, scene.geometry.h);
         scene.draw(&mut s);
+    }
+
+    #[test]
+    fn only_the_words_before_new_keys_stay_to_leave() {
+        use stellarr_ui::motion::Reduce;
+        // How many groups are on their way, the scrim with everything on it
+        // and the card, and whether anything is drawn.
+        let draw = |scene: &ChatScene, s: &mut Surface, now, reduce| {
+            s.frame(now, reduce);
+            s.reset();
+            scene.draw_dialog(s);
+            (s.layers().len(), !s.commands().is_empty())
+        };
+        let (gone, comes, rests) = ((0, false), (2, true), (0, true));
+        let mut scene = locked(1280, 800);
+        let s = &mut Surface::recorder(1280, 800);
+        assert_eq!(draw(&scene, s, 0, Reduce::Off), gone);
+        press(&mut scene, Button::Unlock);
+        scene.take_action();
+        assert_eq!(draw(&scene, s, 1000, Reduce::Off), gone);
+        assert_eq!(draw(&scene, s, 1070, Reduce::Off), comes);
+        assert_eq!(draw(&scene, s, 1200, Reduce::Off), rests);
+        // A refused code changes the same card.
+        scene.social.notice = language::worker_message(stellarr_client::encryption::WRONG_CODE);
+        assert_eq!(draw(&scene, s, 1300, Reduce::Off), rests);
+        // The next step is a card of its own, over nothing of the last.
+        press(&mut scene, Button::Forgot);
+        assert_eq!(draw(&scene, s, 2000, Reduce::Off), gone);
+        assert_eq!(draw(&scene, s, 2070, Reduce::Off), comes);
+        assert_eq!(draw(&scene, s, 2200, Reduce::Off), rests);
+        press(&mut scene, Button::Back);
+        assert!(at(&scene, &Button::Back).is_none(), "it takes nothing more");
+        assert_eq!(draw(&scene, s, 3000, Reduce::Off), rests);
+        assert_eq!(draw(&scene, s, 3070, Reduce::Off), comes);
+        assert_eq!(draw(&scene, s, 3200, Reduce::Off), gone);
+        // With less motion it is there and gone at once.
+        scene.social.security = Some(Security::Forgot);
+        assert_eq!(draw(&scene, s, 4000, Reduce::Setting), rests);
+        scene.social.security = None;
+        assert_eq!(draw(&scene, s, 4010, Reduce::Setting), gone);
+        // Whatever shows or takes a code leaves nothing behind.
+        for step in [
+            Security::Unlock,
+            Security::Reset(Secret::new(typed()), "t".into(), true),
+            Security::Backup(Secret::new(typed())),
+            Security::Replacement(Secret::new(typed()), "t".into(), true),
+            Security::Compare(CODE.into()),
+        ] {
+            let s = &mut Surface::recorder(1280, 800);
+            scene.social.security = Some(step);
+            draw(&scene, s, 0, Reduce::Off);
+            assert_eq!(draw(&scene, s, 200, Reduce::Off), rests);
+            scene.social.security = None;
+            assert_eq!(draw(&scene, s, 201, Reduce::Off), gone);
+        }
     }
 
     #[test]
