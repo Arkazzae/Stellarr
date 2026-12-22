@@ -828,6 +828,17 @@ impl Drawn for Body {
     fn strays(&self) -> i32 {
         self.of.strays()
     }
+    fn said(&self) -> Said {
+        let (name, detail) = match &self.inside {
+            Inside::Line(_, text, _) => ("", *text),
+            Inside::Row(_, _, name, small) => (name.as_str(), small.as_str()),
+        };
+        Said {
+            name: name.into(),
+            detail: detail.into(),
+            ..Said::default()
+        }
+    }
 }
 /// `.ss-grip`: what a line is carried by.
 struct Grip {

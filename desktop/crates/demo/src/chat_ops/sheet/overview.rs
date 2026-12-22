@@ -229,6 +229,16 @@ impl Drawn for Meet {
             face.draw(s, r.x + 10, CHIP.at(top + down + px(3)), &chip, ink);
         }
     }
+    /// The card is a picture of what the words beside it say.
+    fn said(&self) -> Said {
+        let chips: Vec<_> = self.chips.iter().map(|c| c.0.as_str()).collect();
+        let detail = web!("srv.invitePreview.detail");
+        Said {
+            name: web!("srv.invitePreview.title").into(),
+            detail: format!("{detail} {}", chips.join(", ")),
+            ..Said::default()
+        }
+    }
 }
 /// A server's letters in the middle of its tile.
 pub(super) fn letters(s: &mut Surface, r: Rect, name: &str, face: Face, ink: Color) {

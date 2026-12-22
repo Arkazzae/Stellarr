@@ -4,6 +4,7 @@
 //! named from the same layout that is drawn.
 use super::*;
 use crate::accessibility::typed::Wrap;
+use crate::accessibility::words::{Word, Words};
 use crate::accessibility::{Snapshot, Target as Access};
 use accesskit::{Action as Request, HasPopup, Live, Node, Role, Toggled};
 use frame::{Frame, Paint};
@@ -96,7 +97,20 @@ impl ChatScene {
         }
         tree.plain(Access::ServerSheet, f.dialog, dialog);
         tree.enter();
-        for (k, (r, hit, _)) in Self::sheet_stops(&f).into_iter().enumerate() {
+        let inside = tree.enter();
+        // An open menu is all there is to read.
+        let beside = f.menu.is_none().then(|| Self::frame_words(&f));
+        let mut words = Words::on(inside, beside.unwrap_or_default());
+        let mut head = f.menu.is_none().then(|| self.bar_words());
+        for (k, (r, hit, scrolls)) in Self::sheet_stops(&f).into_iter().enumerate() {
+            if scrolls {
+                if let Some((title, about)) = head.take() {
+                    Words::head(tree, f.bar, title, about);
+                }
+                words.over(tree, r.y + r.height as i32);
+            } else if matches!(hit, Hit::Save | Hit::Reset) {
+                words.rest(tree);
+            }
             let focused = s.focus.as_ref() == Some(&hit);
             let painted = f.paint.iter().find(|p| p.stop() == Some(r));
             let title = Self::sheet_row_title(&f, r);
@@ -260,6 +274,7 @@ impl ChatScene {
                 tree.typed(draft, if area { Wrap::Paragraphs } else { Wrap::One });
             }
         }
+        words.rest(tree);
         // A refusal is read at once, a save as it lands.
         let status = if !s.error.is_empty() {
             Some((s.error.clone(), Live::Assertive))
@@ -275,6 +290,42 @@ impl ChatScene {
         if let Some((text, live)) = status {
             tree.notice(f.save.unwrap_or(f.bar), &text, live);
         }
+    }
+
+    /// What the open pane writes beside its controls, from the top down.
+    fn frame_words(f: &Frame) -> Vec<Word> {
+        let mut all: Vec<Word> = vec![];
+        let mut push = |r: Rect, text: &str, title: bool| {
+            if !text.trim().is_empty() {
+                let words = text.to_owned();
+                all.push(Word { r, words, title });
+            }
+        };
+        for p in &f.paint {
+            match p {
+                Paint::Heading(x, y, title) => {
+                    push(Rect::new(*x, *y, f.body.width, 20), title, true)
+                }
+                Paint::Copy(r, title, detail, _) => {
+                    push(*r, title, false);
+                    push(*r, detail, false);
+                }
+                Paint::Label(r, label) => {
+                    push(*r, label.title(), false);
+                    push(*r, label.detail(), false);
+                }
+                Paint::Text(r, text, ..) | Paint::Faced(r, text, ..) => push(*r, text, false),
+                // A control says it itself.
+                Paint::Own(r, own) if !f.targets.iter().any(|(at, ..)| at == r) => {
+                    let own = own.said();
+                    push(*r, &own.name, false);
+                    push(*r, &own.detail, false);
+                }
+                _ => {}
+            }
+        }
+        all.sort_by_key(|word| word.r.y);
+        all
     }
 
     /// The title of the row a control sits in, from the copy drawn beside or

@@ -222,6 +222,13 @@ impl Drawn for Body {
             y += 174;
         }
     }
+    fn said(&self) -> Said {
+        Said {
+            name: self.title.clone(),
+            detail: self.detail.0.clone(),
+            ..Said::default()
+        }
+    }
 }
 /// A field with what is typed in it, in a row.
 struct Typed {
@@ -261,6 +268,12 @@ impl Drawn for Tag {
         s.rounded(r, r.height / 2, OVER);
         let y = r.y + centred_in(11, 11 * 160, r.height);
         TAG.draw(s, r.x + 8, y, &self.0, DIM);
+    }
+    fn said(&self) -> Said {
+        Said {
+            name: self.0.clone(),
+            ..Said::default()
+        }
     }
 }
 
@@ -312,7 +325,7 @@ impl Drawn for Role {
     }
     fn said(&self) -> Said {
         Said {
-            name: self.menu.as_ref().map_or_else(String::new, |m| m.1.clone()),
+            name: self.menu.as_ref().map_or(&self.name, |m| &m.1).clone(),
             off: self.off,
             ..Said::default()
         }

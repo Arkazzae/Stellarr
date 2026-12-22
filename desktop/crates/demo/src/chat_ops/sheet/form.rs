@@ -55,6 +55,9 @@ impl Label {
     pub fn title(&self) -> &str {
         &self.title
     }
+    pub fn detail(&self) -> &str {
+        &self.detail
+    }
     pub fn paint(&self, s: &mut Surface, r: Rect) {
         for (y, line) in LABEL.lines(&self.title, self.y, r.width) {
             LABEL.face().draw(s, r.x, y, line, INK)
@@ -84,6 +87,12 @@ impl piece::Drawn for Lines {
         let Self(set, top, text) = self;
         for (y, line) in set.lines(text, *top, r.width) {
             set.face().draw(s, r.x, y, line, set.color())
+        }
+    }
+    fn said(&self) -> piece::Said {
+        piece::Said {
+            detail: self.2.clone(),
+            ..piece::Said::default()
         }
     }
 }

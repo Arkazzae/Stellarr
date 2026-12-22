@@ -354,6 +354,13 @@ impl Drawn for Body {
         let y = r.y + centred(12, r.height);
         LENGTH.draw(s, end - long, y, &self.line.length, DIM);
     }
+    fn said(&self) -> Said {
+        Said {
+            name: self.line.name.clone(),
+            detail: self.line.length.clone(),
+            ..Said::default()
+        }
+    }
 }
 /// `.sound-grip`: there while its row is pointed at or it has the keyboard,
 /// and always under a finger.

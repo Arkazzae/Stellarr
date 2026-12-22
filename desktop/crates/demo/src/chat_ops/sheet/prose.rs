@@ -1,7 +1,7 @@
 //! Sentences set in two weights: the lines of the audit log, and the notes and
 //! lists that settings explain things with.
 use super::frame::{Frame, Paint};
-use super::piece::{Drawn, Piece};
+use super::piece::{Drawn, Piece, Said};
 use super::*;
 use crate::controls::State;
 use stellarr_ui::text::{Face, centred_in};
@@ -166,6 +166,14 @@ impl Drawn for Set {
                 let face = NOTE.of(run.bold);
                 face.draw_run(s, x, (y + 5) / 10 + lead, &run.text, DIM);
             }
+        }
+    }
+    fn said(&self) -> Said {
+        let runs = self.0.iter().flat_map(|(_, _, runs)| runs);
+        let words: Vec<_> = runs.map(|run| run.text.as_str()).collect();
+        Said {
+            detail: words.join(" "),
+            ..Said::default()
         }
     }
 }

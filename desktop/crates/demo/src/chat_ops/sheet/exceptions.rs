@@ -4,7 +4,7 @@
 use super::form::boxed;
 use super::frame::{Frame, Paint, mix};
 use super::panes::{Block, Button, Tone, button, tint};
-use super::piece::{Drawn, Piece};
+use super::piece::{Drawn, Piece, Said};
 use super::prose::Prose;
 use super::roles::permission;
 use super::rows::NAME;
@@ -306,6 +306,18 @@ impl Drawn for Placed {
             s.rounded(pill, 10, ground);
             TAG.draw(s, x + 7, TAGS.at(y + px(1)), &text, ink);
             x += pill.width as i32 + 6;
+        }
+    }
+    fn said(&self) -> Said {
+        let tags: Vec<_> = self.line.tags().into_iter().map(|t| t.0).collect();
+        Said {
+            name: self.line.name.clone(),
+            detail: if tags.is_empty() {
+                web!("settings.permission.inheritsAll").into()
+            } else {
+                tags.join(", ")
+            },
+            ..Said::default()
         }
     }
 }

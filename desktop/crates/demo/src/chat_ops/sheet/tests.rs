@@ -1596,6 +1596,29 @@ fn a_reader_has_the_sheet_alone_and_acts_only_inside_it() {
 }
 
 #[test]
+fn a_reader_hears_what_a_pane_writes_beside_its_controls() {
+    use accesskit::Role;
+    let read = |s: &ChatScene| crate::accessibility::Snapshot::new(1., None, Some(s)).items;
+    let s = opened(1280, 800, ADMIN, "me", Pane::Overview);
+    let tree = read(&s);
+    let head = tree.iter().find(|i| i.node.role() == Role::Heading);
+    assert_eq!(head.unwrap().node.label(), Some(s.bar_words().0));
+    let field = tree.iter().find(|i| i.node.role() == Role::TextInput);
+    let section = &tree[field.unwrap().inside.unwrap()].node;
+    assert_eq!(section.role(), Role::Region);
+    assert_eq!(section.label(), Some(web!("srv.profile")));
+    // Whose row it is comes before what can be done with it.
+    let tree = read(&opened(1280, 800, ADMIN, "me", Pane::Members));
+    let more = language::filled(web_form!("srv.members.more"), &[("name", "Kuba")]);
+    let more = tree
+        .iter()
+        .position(|i| i.node.label() == Some(more.as_str()));
+    let said = tree[..more.unwrap()].iter().rev();
+    let mut said = said.filter_map(|i| i.node.value()).take(2);
+    assert!(said.any(|words| words == "Kuba"));
+}
+
+#[test]
 fn a_reader_in_a_delete_question_cannot_confirm_it_from_behind() {
     use crate::accessibility::{Snapshot, Target as Access};
     use crate::controls::Stop;

@@ -43,7 +43,8 @@ pub(super) trait Drawn {
     fn entry(&self, _: &ChatScene, _: Rect) -> Option<(Rect, Entry<Hit>)> {
         None
     }
-    /// How a reader meets it, for one that can be pressed.
+    /// How a reader meets it. One that cannot be pressed is read by its name
+    /// and its detail, where the pane has it.
     fn said(&self) -> Said {
         Said::default()
     }
