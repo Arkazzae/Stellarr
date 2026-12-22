@@ -50,8 +50,9 @@ impl Sheet {
 impl Login {
     /// The steps in a dialog, before the first of them, for the account
     /// `name`. `pointer` is where the settings had it last.
-    pub(crate) fn dialog(w: u32, h: u32, name: &str, pointer: Option<(i32, i32)>) -> Self {
-        let mut login = Self::new(w, h, String::new());
+    pub(crate) fn dialog(screen: Screen, name: &str, pointer: Option<(i32, i32)>) -> Self {
+        let mut login = Self::new(screen.w, screen.h, String::new());
+        login.touch = screen.touch;
         login.dialog = Some(Dialog::default());
         login.account = name.to_owned();
         login.pointer = pointer.unwrap_or((-1, -1));
@@ -126,7 +127,7 @@ impl Login {
     /// Lays the page out in its card. A window too short for the card
     /// scrolls the page under the head, `.dlg-body`.
     pub(crate) fn sheet(&self) -> Sheet {
-        let fit = Fit::on(Screen::of(self.w, self.h), 480, 64);
+        let fit = Fit::on(self.screen(), 480, 64);
         let (side, below) = if fit.full { (16, 16.) } else { (24, 20.) };
         let edge = fit.edge();
         let room = fit.wide.saturating_sub(2 * (edge + side) as u32);

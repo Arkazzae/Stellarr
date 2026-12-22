@@ -85,7 +85,7 @@ impl ChatScene {
     /// The change that runs says how far it is. What comes back answers it
     /// at once.
     pub fn security_told(&mut self, told: Told) -> Option<Ceremony> {
-        let (w, h, pointer) = (self.geometry.w, self.geometry.h, self.pointer);
+        let (screen, pointer) = (self.screen(), self.pointer);
         let keyed = self.keyboard_led();
         let a = &mut self.account;
         if a.leaving {
@@ -110,7 +110,8 @@ impl ChatScene {
         }
         let name = a.username();
         let first = a.steps.is_none();
-        let steps = (a.steps).get_or_insert_with(|| Box::new(Login::dialog(w, h, &name, pointer)));
+        let steps =
+            (a.steps).get_or_insert_with(|| Box::new(Login::dialog(screen, &name, pointer)));
         let next = match told {
             Told::Browser => {
                 steps.wait_for_browser(None);
@@ -187,8 +188,8 @@ impl ChatScene {
     }
     /// Waits for the browser to link the provider `name`.
     pub(super) fn wait_to_link(&mut self, name: String) {
-        let (w, h, me) = (self.geometry.w, self.geometry.h, self.account.username());
-        let mut steps = Login::dialog(w, h, &me, self.pointer);
+        let me = self.account.username();
+        let mut steps = Login::dialog(self.screen(), &me, self.pointer);
         steps.wait_for_browser(Some(name));
         steps.opened(self.keyboard_led());
         self.account.steps = Some(Box::new(steps));
@@ -196,6 +197,7 @@ impl ChatScene {
     /// The window has another size.
     pub(crate) fn resize_security(&mut self) {
         if let Some(steps) = &mut self.account.steps {
+            steps.pointer_coarse(self.shell.coarse);
             steps.resize(self.geometry.w, self.geometry.h)
         }
     }

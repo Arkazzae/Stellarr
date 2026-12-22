@@ -5,6 +5,7 @@
 use super::*;
 use crate::{
     appearance::Tones,
+    controls::Screen,
     lines::{pretty, px, tall, text_y},
 };
 use stellarr_client::chat_ops::appearance::color::mixed;
@@ -59,10 +60,10 @@ pub(crate) struct Hands {
 }
 
 impl<'a> ErrorNotice<'a> {
-    /// The card with its top left at `x` px and `y` hundredths of one.
-    /// `narrow` is a window of 620 px or less, where the actions go under
-    /// the words.
-    pub fn laid(&self, x: i32, y: i32, w: u32, narrow: bool) -> Laid<'a> {
+    /// The card with its top left at `x` px and `y` hundredths of one. In a
+    /// window of 620 px or less the actions go under the words.
+    pub fn laid(&self, x: i32, y: i32, w: u32, screen: Screen) -> Laid<'a> {
+        let high = screen.button(TALL as u32) as i32;
         let inner = w as i32 - 2 * PAD;
         let widths: Vec<i32> = self
             .actions
@@ -70,41 +71,42 @@ impl<'a> ErrorNotice<'a> {
             .map(|label| ACTION.width(label) as i32 + 22)
             .collect();
         let row: i32 = widths.iter().sum::<i32>() + 6 * (widths.len() as i32 - 1).max(0);
-        let beside = !narrow && row > 0;
+        let beside = screen.w > 620 && row > 0;
         let room = inner - GLYPH - GAP - if beside { row + GAP } else { 0 };
         let room = room.max(1) as u32;
         let title: Vec<&str> = TITLE.wrap(self.title, room).collect();
         let words = pretty(WORDS, self.message, room);
         let copy = TITLE_LINE * title.len() as i32 + BELOW + WORDS_LINE * words.len() as i32;
-        let first = copy.max(100 * GLYPH);
+        let least = if beside { high.max(GLYPH) } else { GLYPH };
+        let first = copy.max(100 * least);
         let inside = y + 100 * PAD;
         let middle = |tall: i32| inside + (first - tall) / 2;
         let left = x + PAD + GLYPH + GAP;
         let mut actions = Vec::new();
         let end = x + w as i32 - PAD;
         let (mut at, mut top) = if beside {
-            (end - row, middle(100 * TALL))
+            (end - row, middle(100 * high))
         } else {
             (left, inside + first + 100 * GAP)
         };
         for w in widths {
             if !beside && at > left && at + w > end {
-                (at, top) = (left, top + 100 * (TALL + 6));
+                (at, top) = (left, top + 100 * (high + 6));
             }
             let w = w.min(end - left);
-            actions.push(Rect::new(at, px(top), w as u32, TALL as u32));
+            actions.push(Rect::new(at, px(top), w as u32, high as u32));
             at += w + 6;
         }
         let bottom = if beside || actions.is_empty() {
             inside + first
         } else {
-            top + 100 * TALL
+            top + 100 * high
         };
-        let high = bottom + 100 * PAD - y;
+        let whole = bottom + 100 * PAD - y;
         let top = middle(copy);
         Laid {
-            card: Rect::new(x, px(y), w, tall(y, high)),
-            tall: high,
+            card: Rect::new(x, px(y), w, tall(y, whole)),
+            tall: whole,
             actions,
             glyph: Rect::new(x + PAD, px(middle(100 * GLYPH)), GLYPH as u32, GLYPH as u32),
             copy: Rect::new(left, px(top), room, tall(top, copy)),
@@ -187,7 +189,8 @@ mod tests {
             icon: "wifi",
             actions: &[web!("common.tryAgain")],
         };
-        let wide = notice.laid(100, 20_000, 420, false);
+        let window = |w| Screen::of(w, 800);
+        let wide = notice.laid(100, 20_000, 420, window(1280));
         let act = wide.actions[0];
         assert_eq!(act.x + act.width as i32, 100 + 420 - PAD);
         assert!(act.x >= wide.copy.x + wide.copy.width as i32 + GAP);
@@ -195,7 +198,7 @@ mod tests {
         let middle = wide.card.y + wide.card.height as i32 / 2;
         assert!((act.y + TALL / 2 - middle).abs() <= 1);
 
-        let narrow = notice.laid(100, 20_000, 420, true);
+        let narrow = notice.laid(100, 20_000, 420, window(620));
         let act = narrow.actions[0];
         assert_eq!(act.x, narrow.copy.x);
         assert_eq!(act.y, narrow.copy.y + narrow.copy.height as i32 + GAP);
@@ -203,6 +206,23 @@ mod tests {
         assert!((foot - act.y - TALL - PAD).abs() <= 1);
         // Room taken from no action is given to the words.
         assert!(narrow.words.len() < wide.words.len());
+
+        // A finger's button stands clear of the edge even beside one line.
+        let short = ErrorNotice {
+            message: "",
+            ..notice
+        };
+        for w in [1280, 620] {
+            let screen = Screen {
+                touch: true,
+                ..window(w)
+            };
+            let laid = short.laid(0, 0, 420, screen);
+            let act = laid.actions[0];
+            assert_eq!(act.height, 44);
+            let foot = laid.card.height as i32 - act.y - 44;
+            assert!(act.y >= PAD && foot >= PAD, "{w}: {act:?}");
+        }
     }
 
     #[test]
@@ -215,7 +235,7 @@ mod tests {
                 icon: "wifi",
                 actions: &[web!("common.logout"), web!("common.tryAgain")],
             };
-            let laid = notice.laid(24, 2400, 320 - 48, true);
+            let laid = notice.laid(24, 2400, 320 - 48, Screen::of(320, 640));
             let end = 24 + (320 - 48) - PAD;
             for r in &laid.actions {
                 assert!(r.x + r.width as i32 <= end, "{locale:?}");

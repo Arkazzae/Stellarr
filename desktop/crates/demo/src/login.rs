@@ -213,6 +213,8 @@ pub struct Login {
     pub(super) access_scope: u64,
     w: u32,
     h: u32,
+    /// A finger is the main pointer.
+    touch: bool,
     page: Page,
     origin: String,
     drafts: [Draft; FIELDS],
@@ -348,6 +350,7 @@ impl Login {
             access_scope: accessibility::fresh_scope(),
             w,
             h,
+            touch: false,
             page: Page::Instance,
             origin: String::new(),
             drafts: Default::default(),
@@ -447,6 +450,20 @@ impl Login {
             Page::Register | Page::Setup | Page::Server => true,
             _ => false,
         }
+    }
+    fn screen(&self) -> controls::Screen {
+        controls::Screen {
+            touch: self.touch,
+            ..controls::Screen::of(self.w, self.h)
+        }
+    }
+    /// See [`ChatScene::pointer_coarse`].
+    pub fn pointer_coarse(&mut self, coarse: bool) -> bool {
+        let changed = std::mem::replace(&mut self.touch, coarse) != coarse;
+        if changed {
+            self.resize(self.w, self.h)
+        }
+        changed
     }
     pub fn resize(&mut self, w: u32, h: u32) {
         self.w = w;
@@ -847,14 +864,15 @@ impl Login {
             (_, field) => *field == Some(f),
         }
     }
-    /// The letters a field is typed in, larger in a small window.
+    /// The letters a field is typed in, larger in a small window and for a
+    /// finger.
     fn script(&self, f: Field) -> Script {
-        let small = self.w <= 767;
+        let large = self.screen().large();
         match f {
             Field::Username | Field::Setup | Field::Invite | Field::Recovery | Field::Code => {
-                Script::Mono(if small { 16 } else { 14 })
+                Script::Mono(if large { 16 } else { 14 })
             }
-            _ => Script::Sans(Face::new(if small { 16 } else { 15 }, 400)),
+            _ => Script::Sans(Face::new(if large { 16 } else { 15 }, 400)),
         }
     }
     fn input<'a>(&self, f: Field, shown: &'a (String, usize), placeholder: &'a str) -> Input<'a> {

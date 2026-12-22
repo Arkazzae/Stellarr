@@ -611,9 +611,11 @@ impl Session {
     }
     /// How much motion the windows go without: all of it by the account's
     /// own setting, or, where the system asks for less, what the web's
-    /// rules say.
+    /// rules say. An entry screen may be a new one, so it hears of the
+    /// pointer here too.
     pub fn reduced_motion(&mut self, system: bool) -> Reduce {
         if let Some(login) = &mut self.login {
+            login.pointer_coarse(self.coarse);
             login.set_calm(system);
         }
         if let Some(chat) = &mut self.chat {
@@ -759,7 +761,8 @@ impl Session {
     /// changes what is shown.
     pub fn coarse(&mut self, coarse: bool) -> bool {
         self.coarse = coarse;
-        (self.chat.as_mut()).is_some_and(|chat| chat.pointer_coarse(coarse))
+        let login = (self.login.as_mut()).is_some_and(|login| login.pointer_coarse(coarse));
+        (self.chat.as_mut()).is_some_and(|chat| chat.pointer_coarse(coarse)) || login
     }
     /// The display scale, for what renders in physical pixels.
     pub fn rescale(&mut self, scale: f64) {

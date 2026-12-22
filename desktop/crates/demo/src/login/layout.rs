@@ -232,8 +232,10 @@ impl Login {
             let name = self.scene();
             pen::rise(s, name, r, |s| pen::art(s, name, r));
         }
-        let screen = controls::Screen::of(self.w, self.h);
-        let kit = || theme.kit(controls::Place::Auth, CANVAS).on(screen);
+        let kit = || {
+            let kit = theme.kit(controls::Place::Auth, CANVAS);
+            kit.on(self.screen())
+        };
         let paper = Paper {
             s: &mut *s,
             kit: kit(),

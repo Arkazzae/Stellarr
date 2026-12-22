@@ -4,6 +4,7 @@
 //! a browser's bar lets one on the web.
 use super::*;
 use crate::{
+    controls::Screen,
     error_notice::{ErrorNotice, Hands, Laid},
     lines::px,
     outline,
@@ -71,10 +72,11 @@ impl Card {
     /// The card in the middle of the window, moved up only where the link
     /// under it would not fit, and that link. An account shut out of the
     /// server is offered nothing but signing out.
-    fn placed(&self, w: u32, h: u32) -> (Laid<'_>, Option<Rect>) {
+    fn placed(&self, screen: Screen) -> (Laid<'_>, Option<Rect>) {
+        let Screen { w, h, .. } = screen;
         let wide = w.saturating_sub(2 * MARGIN as u32).min(WIDE);
         let x = (w as i32 - wide as i32) / 2;
-        let laid = |y| self.notice().laid(x, y, wide, w <= 620);
+        let laid = |y| self.notice().laid(x, y, wide, screen);
         let tall = laid(0).tall;
         let under = if self.does == Id::Leave {
             0
@@ -154,7 +156,7 @@ impl Login {
             return Vec::new();
         };
         let card = Card::of(stop);
-        let (laid, link) = card.placed(self.w, self.h);
+        let (laid, link) = card.placed(self.screen());
         let action = Hit {
             id: card.does,
             rect: laid.actions[0],
@@ -176,7 +178,7 @@ impl Login {
         };
         s.clear(CANVAS);
         let card = Card::of(stop);
-        let (laid, link) = card.placed(self.w, self.h);
+        let (laid, link) = card.placed(self.screen());
         let on = |id: Option<Id>| (id == Some(card.does)).then_some(0);
         let hovered = self.hovered();
         let hands = Hands {
@@ -211,7 +213,7 @@ impl Login {
             Page::Stopped(stop) => {
                 let card = Card::of(stop);
                 let words = format!("{}. {}", card.title, card.message);
-                tree.notice(card.placed(self.w, self.h).0.card, &words, Live::Assertive);
+                tree.notice(card.placed(self.screen()).0.card, &words, Live::Assertive);
             }
             _ => {}
         }

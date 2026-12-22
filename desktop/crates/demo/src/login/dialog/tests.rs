@@ -3,7 +3,7 @@ use super::*;
 use stellarr_client::{Enrollment, WayKind};
 
 fn dialog(w: u32, h: u32) -> Login {
-    Login::dialog(w, h, "maja", None)
+    Login::dialog(Screen::of(w, h), "maja", None)
 }
 /// Every step the settings can come to, each as full as it gets.
 fn steps(w: u32, h: u32) -> Vec<(&'static str, Login)> {

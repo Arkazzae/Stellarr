@@ -1329,6 +1329,20 @@ fn an_app_that_stopped_is_opened_again_or_left_by_its_own_buttons() {
 }
 
 #[test]
+fn a_finger_gets_a_taller_button_and_larger_letters() {
+    let mut login = Login::waiting(1280, 800, "https://example.test".into());
+    login.stopped(Stop::Broken);
+    let has = |l: &Login, button, letters| {
+        assert_eq!(l.rect(Id::Again).unwrap().height, button);
+        let letters = Script::Sans(Face::new(letters, 400));
+        assert!(l.script(Field::Identifier) == letters);
+    };
+    has(&login, 32, 15);
+    assert!(login.pointer_coarse(true) && !login.pointer_coarse(true));
+    has(&login, 44, 16);
+}
+
+#[test]
 fn someone_shut_out_is_told_why_and_can_only_sign_out() {
     let mut login = Login::waiting(1280, 800, "https://example.test".into());
     login.stopped(Stop::Shut(stellarr_client::Shut::Kicked));
