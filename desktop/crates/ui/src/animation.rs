@@ -87,67 +87,90 @@ pub fn standard(progress: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
-/// A highlight handed from one key to the next: the new key eases in while
-/// the one it left eases out over the same time, as `:hover` transitions do
-/// on two neighbouring elements.
+/// A highlight handed from one key to the next, as `:hover` transitions do
+/// on neighbouring elements: the new key eases in while every key left
+/// behind eases out in its own time, so a quick sweep leaves a trail.
 #[derive(Clone, Debug)]
 pub struct Handoff<K> {
     on: Option<K>,
-    off: Option<K>,
-    on_from: f32,
-    off_from: f32,
-    since: u64,
+    /// The lit key and those still on their way out.
+    keys: Vec<Lit<K>>,
     now: u64,
     ms: u64,
+}
+
+#[derive(Clone, Debug)]
+struct Lit<K> {
+    key: K,
+    from: f32,
+    to: f32,
+    since: u64,
+}
+
+impl<K> Lit<K> {
+    /// How far the change has come at `now`; None once it has ended. Going
+    /// back takes as long as was spent coming, as in CSS, so a change over
+    /// part of the way takes that part of `ms`.
+    fn progress(&self, now: u64, ms: u64) -> Option<f32> {
+        let span = ms as f32 * (self.to - self.from).abs();
+        let gone = now.saturating_sub(self.since) as f32;
+        (gone < span).then(|| gone / span)
+    }
+    fn level(&self, now: u64, ms: u64) -> f32 {
+        self.progress(now, ms)
+            .map_or(self.to, |p| self.from + (self.to - self.from) * standard(p))
+    }
 }
 
 impl<K: Clone + PartialEq> Handoff<K> {
     pub const fn new(ms: u64) -> Self {
         Self {
             on: None,
-            off: None,
-            on_from: 0.0,
-            off_from: 0.0,
-            since: 0,
+            keys: Vec::new(),
             now: 0,
             ms,
         }
     }
-    fn progress(&self) -> f32 {
-        if self.ms == 0 {
-            return 1.0;
-        }
-        standard(self.now.saturating_sub(self.since) as f32 / self.ms as f32)
-    }
     /// How lit `key` is, from 0 to 1.
     pub fn level(&self, key: &K) -> f32 {
-        let p = self.progress();
-        if self.on.as_ref() == Some(key) {
-            self.on_from + (1.0 - self.on_from) * p
-        } else if self.off.as_ref() == Some(key) {
-            self.off_from * (1.0 - p)
-        } else {
-            0.0
-        }
+        self.keys
+            .iter()
+            .find(|lit| lit.key == *key)
+            .map_or(0.0, |lit| lit.level(self.now, self.ms))
+    }
+    fn turn(&mut self, key: K, to: f32) {
+        let from = self.level(&key);
+        self.keys.retain(|lit| lit.key != key);
+        self.keys.push(Lit {
+            key,
+            from,
+            to,
+            since: self.now,
+        });
     }
     /// Follows the lit key at `now_ms`; true while a future frame is needed.
-    /// A third key still fading when another change comes goes out at once.
     pub fn follow(&mut self, key: Option<&K>, now_ms: u64) -> bool {
         self.now = self.now.max(now_ms);
         if key != self.on.as_ref() {
-            let on_from = key.map_or(0.0, |k| self.level(k));
-            let off_from = self.on.as_ref().map_or(0.0, |k| self.level(k));
-            self.off = self.on.take();
+            if let Some(left) = self.on.take() {
+                self.turn(left, 0.0);
+            }
+            if let Some(key) = key {
+                self.turn(key.clone(), 1.0);
+            }
             self.on = key.cloned();
-            (self.on_from, self.off_from, self.since) = (on_from, off_from, self.now);
         }
-        self.now < self.since + self.ms
-            && (self.on.is_some() && self.on_from < 1.0
-                || self.off.is_some() && self.off_from > 0.0)
+        let (now, ms) = (self.now, self.ms);
+        self.keys
+            .retain(|lit| lit.to > 0.0 || lit.progress(now, ms).is_some());
+        self.keys.iter().any(|lit| lit.progress(now, ms).is_some())
     }
-    /// Jumps to the end of the current change, for reduced motion.
+    /// Jumps to the end of every change, for reduced motion.
     pub fn finish(&mut self) {
-        (self.on_from, self.off_from) = (1.0, 0.0);
+        self.keys.retain(|lit| lit.to > 0.0);
+        for lit in &mut self.keys {
+            lit.from = lit.to;
+        }
     }
 }
 
@@ -202,4 +225,33 @@ fn handoff_fades_the_old_key_out_while_the_new_one_comes_in() {
     h.finish();
     assert_eq!(h.level(&1), 1.0);
     assert!(!h.follow(Some(&1), 10));
+}
+
+#[test]
+fn a_quick_sweep_leaves_a_trail() {
+    let mut h = Handoff::new(90);
+    h.follow(Some(&1), 1000);
+    h.follow(Some(&2), 1030);
+    h.follow(Some(&3), 1050);
+    assert!(h.follow(Some(&3), 1060));
+    let trail = [h.level(&1), h.level(&2), h.level(&3)];
+    assert!(trail.iter().all(|&l| l > 0.0 && l < 1.0), "{trail:?}");
+    // Every key left goes out in its own time and the last one stays.
+    assert!(!h.follow(Some(&3), 1140));
+    assert_eq!([1, 2, 3].map(|k| h.level(&k)), [0.0, 0.0, 1.0]);
+    assert_eq!(h.keys.len(), 1);
+}
+
+#[test]
+fn a_key_left_half_way_goes_out_in_the_time_it_came() {
+    let mut h = Handoff::new(100);
+    h.follow(Some(&1), 1000);
+    h.follow(None, 1020);
+    let reached = h.level(&1);
+    assert!(reached > 0.0 && reached < 1.0);
+    let back = 1020 + (reached * 100.0).ceil() as u64;
+    assert!(h.follow(None, back - 2));
+    assert!(h.level(&1) > 0.0);
+    assert!(!h.follow(None, back));
+    assert_eq!(h.level(&1), 0.0);
 }
