@@ -23,6 +23,28 @@ impl ChatScene {
         self.run_command(&what.expect("a command"), &[], base);
     }
 }
+/// Measured in Chrome from where the words start. An argument's field is as
+/// wide as its words, and its caret keeps to the last whole pixel of them.
+#[test]
+fn carets_stand_on_the_browsers_pixels() {
+    let command = Face::new(15, 550);
+    for (face, text, x) in [
+        (command, "/", 5),
+        (command, "/pogoda", 57),
+        (Face::new(15, 400), "@ma", 32),
+    ] {
+        assert_eq!(crate::editor::caret_left(face, text, text.len()), x);
+    }
+    let mut draft = Draft::new();
+    draft.insert("Łódź");
+    let typed = Typed {
+        draft: &draft,
+        ime: "",
+        face: Face::new(13, 400),
+    };
+    assert_eq!(typed.stands(Rect::new(0, 0, 29, 26)), 27);
+    assert_eq!(typed.stands(Rect::new(0, 0, 60, 26)), 28);
+}
 fn scene(w: u32) -> ChatScene {
     let mut scene =
         ChatScene::connected(w, 620, "Serwer".into(), "Ja".into(), vec!["ogólny".into()]);

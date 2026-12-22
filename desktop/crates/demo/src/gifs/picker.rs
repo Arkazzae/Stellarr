@@ -2,6 +2,7 @@
 //! under "GIPHY BROWSER" in `composer.css`.
 use super::*;
 use crate::composer::POP_IN;
+use crate::editor::caret_left;
 use crate::shell::ellipsize_face;
 use crate::suggestions::people::{pen_amid, scroll_mark};
 use stellarr_ui::icons::draw as icon;
@@ -689,6 +690,7 @@ impl ChatScene {
             let before = &p.query.body[..p.query.caret];
             let after = &p.query.body[p.query.caret..];
             let caret = face.caret_x(&p.query.body, p.query.caret);
+            let stands = caret_left(face, &p.query.body, p.query.caret);
             let x = input.x - (caret + 2).saturating_sub(input.width) as i32;
             if p.query.anchor.is_some() {
                 let sel = p.query.selection();
@@ -698,7 +700,7 @@ impl ChatScene {
             }
             face.draw(s, x, y, &format!("{before}{}{after}", p.preedit), INK);
             if typing {
-                s.fill(Rect::new(x + caret as i32, y, 1, high), INK)
+                s.fill(Rect::new(x + stands, y, 1, high), INK)
             }
         });
     }

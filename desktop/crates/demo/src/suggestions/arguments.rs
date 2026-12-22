@@ -8,6 +8,7 @@ use super::registry::{Entry, What};
 use super::*;
 use crate::accessibility::typed::Wrap;
 use crate::composer::{self, Go, Look, Site};
+use crate::editor::caret_left;
 use std::borrow::Cow;
 use stellarr_ui::icons::draw as icon;
 use stellarr_ui::text::{centred, in_input};
@@ -140,6 +141,19 @@ impl Typed<'_> {
             caret + 2 - width
         }
     }
+    /// The caret's own pixel, from the left of `r`. In a field as wide as its
+    /// words it takes the last whole one of them.
+    pub(super) fn stands(&self, r: Rect) -> i32 {
+        let (text, room) = (self.text(), r.width as i32);
+        let at = self.draft.caret + self.ime.len();
+        let words = (self.face.run_advance(&text) / 64) as i32;
+        let end = if room <= words + 1 {
+            room.min(words)
+        } else {
+            room
+        };
+        (caret_left(self.face, &text, at) - self.shift(r)).min(end - 1)
+    }
     /// The place in the words under `x`.
     pub fn at(&self, r: Rect, x: i32) -> usize {
         let x = (x - r.x + self.shift(r)).max(0) as u32;
@@ -177,8 +191,9 @@ impl Typed<'_> {
                 s.fill(line, LILAC);
             }
             if lit && marked.is_empty() {
-                let at = (x + caret).min(r.x + r.width as i32 - 1);
-                s.fill(Rect::new(at, y, 1, high), INK);
+                // As tall as the letters reach up and down, 1.26 em.
+                let tall = (126 * face.size() + 50) / 100;
+                s.fill(Rect::new(r.x + self.stands(r), y, 1, tall), INK);
             }
         });
     }
@@ -882,7 +897,8 @@ impl ChatScene {
                     let ring = Rect::new(r.x - 3, r.y - 3, r.width + 6, r.height + 6);
                     s.border(ring, 9, 3, self.appearance.tones.accent_soft);
                 }
-                // `--text` at 8 %, and at 6 % more under the label.
+                // `--text` at 8 %, and at 6 % more under the label, inside
+                // the edge, which shows on the current one only.
                 s.rounded(r, 6, self.role_tint(4, 20));
                 let label = Rect::new(r.x, r.y, (words.x - 7 - r.x) as u32, r.height);
                 s.with_clip(label, |s| s.rounded(r, 6, self.role_tint(4, 15)));

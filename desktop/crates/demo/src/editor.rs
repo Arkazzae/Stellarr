@@ -15,7 +15,7 @@ mod source;
 mod words;
 pub(crate) use bars::FieldBar;
 pub(crate) use clicks::{Clicks, Under};
-pub(crate) use hand::Hand;
+pub(crate) use hand::{Hand, caret_left};
 pub(crate) use history::Past;
 pub(crate) use words::word_at;
 
@@ -803,9 +803,15 @@ impl ChatScene {
             }
             if lit {
                 let (top, tall) = hand.caret(first, l.current, s.scale());
-                let x = l.left(r, l.current, caret) + caret;
+                let stands = if ime.is_empty() {
+                    let line = l.lines[l.current].clone();
+                    hand.stands(&draft.body[line.clone()], draft.caret - line.start)
+                } else {
+                    caret
+                };
+                let x = l.left(r, l.current, caret) + stands;
                 let x = x.min(r.x + r.width as i32 - 1);
-                s.fill(Rect::new(x, top, 1, tall), INK)
+                s.fill(Rect::new(x, top, 1, tall), ink)
             }
             self.paint_field_bars(s, r, &l)
         });

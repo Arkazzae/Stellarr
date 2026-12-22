@@ -2,6 +2,7 @@ mod access;
 use super::*;
 use crate::appearance::Tones;
 use crate::composer::POP_IN;
+use crate::editor::caret_left;
 pub(crate) use access::EmojiStop;
 use stellarr_client::images::emoji::Catalog;
 use stellarr_ui::icons::draw as icon;
@@ -735,7 +736,7 @@ impl Grid {
                 s.fill(Rect::new(left, under, from.abs_diff(to), 1), LILAC);
             }
             if keys && lit {
-                let caret = face.caret_x(&t.body, t.caret) as i32;
+                let caret = caret_left(face, &t.body, t.caret);
                 s.fill(Rect::new(x - start + caret, y, 1, face.size() + 4), INK)
             }
         });
