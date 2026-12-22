@@ -38,7 +38,7 @@ impl ChatScene {
             return None;
         }
         let s = &mut self.sheet;
-        match s.focus {
+        let draft = match s.focus {
             Some(Hit::Field(i)) if i >= LOOSE => {
                 let count = s.loose.len().max(i - LOOSE + 1);
                 s.loose.resize_with(count, Draft::default);
@@ -47,7 +47,9 @@ impl ChatScene {
             Some(Hit::Field(i)) => s.form.fields.get_mut(i),
             Some(Hit::Query) => Some(&mut s.query),
             _ => None,
-        }
+        }?;
+        draft.remember();
+        Some(draft)
     }
     /// Whether nothing can be typed in the focused field now.
     fn sheet_draft_fixed(&self) -> bool {
@@ -141,10 +143,10 @@ impl ChatScene {
     /// A key in the focused field, picking on from the caret to `extend`.
     /// False where no field has the keyboard or the key is not one it takes.
     pub(super) fn edit_in_sheet(&mut self, key: Key, extend: bool) -> bool {
-        use Key::{Backspace, Delete, Down, End, Home, Left, Right, Up};
+        use Key::{Backspace, Delete, Down, End, Home, Left, Redo, Right, Undo, Up};
         if !matches!(
             key,
-            Backspace | Delete | Down | End | Home | Left | Right | Up
+            Backspace | Delete | Down | End | Home | Left | Redo | Right | Undo | Up
         ) {
             return false;
         }
@@ -161,9 +163,9 @@ impl ChatScene {
             d.anchor = extend.then_some(d.anchor.unwrap_or(d.caret));
             d.caret = to;
         } else {
-            d.move_key(key, extend);
+            d.key_at(r, Hand::ONE, key, extend);
         }
-        if matches!(key, Backspace | Delete) {
+        if matches!(key, Backspace | Delete | Redo | Undo) {
             self.sheet_typed();
         } else {
             self.follow_sheet_caret();

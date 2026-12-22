@@ -100,6 +100,26 @@ fn tab_picks_a_line_and_leaves_a_textareas_caret() {
 }
 
 #[test]
+fn what_is_typed_is_taken_back_and_put_there_again() {
+    let mut s = opened(1280, 800, ADMIN, "owner", Pane::Overview);
+    // Nothing has the keyboard.
+    s.event(Event::Key(Key::Undo), 0);
+    click(&mut s, NAME);
+    s.event(Event::Key(Key::SelectAll), 0);
+    s.event(Event::Text("Ż".into()), 0);
+    s.event(Event::Text("ar".into()), 0);
+    s.event(Event::Key(Key::Cut), 0);
+    assert_eq!(draft(&s, 0).0, "Żar");
+    s.event(Event::Key(Key::Undo), 0);
+    s.event(Event::Key(Key::Undo), 0);
+    assert_eq!(draft(&s, 0), ("Ognisko", 7, "Ognisko"));
+    assert!(!s.sheet.dirty());
+    s.event(Event::Key(Key::Redo), 0);
+    assert_eq!(draft(&s, 0).0, "Ż");
+    assert!(s.sheet.dirty());
+}
+
+#[test]
 fn space_presses_the_focused_control() {
     let mut s = opened(1280, 800, ADMIN, "owner", Pane::Bans);
     let unban = act(&s, |a| matches!(a, Act::Unban(..)));

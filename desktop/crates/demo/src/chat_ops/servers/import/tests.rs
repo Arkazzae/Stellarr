@@ -340,6 +340,9 @@ fn reading_the_history_again_keeps_the_rest() {
     click(&mut c, Hit::Name);
     key(&mut c, Key::End);
     write(&mut c, " 2");
+    key(&mut c, Key::Undo);
+    assert_eq!(wizard(&c).name.body, "Klub Nocny");
+    key(&mut c, Key::Redo);
     assert!(!works(&c, Hit::Kept(Kept::All)));
     click(&mut c, Hit::Kept(Kept::Structure));
     click(&mut c, Hit::Access);

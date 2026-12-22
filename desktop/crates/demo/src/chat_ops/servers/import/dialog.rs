@@ -11,7 +11,7 @@ use crate::controls::{Choice, Look, Pick, Place, Spot, Well, select_height};
 use crate::dialog::{CREATE, show};
 use crate::settings_frame::{Dragged, Scroller};
 use crate::shell::ellipsize_face;
-use crate::{BODY, Cursor, INK, LINE, OVER, PANEL, RED, Rect, Surface};
+use crate::{BODY, Cursor, Hand, INK, LINE, OVER, PANEL, RED, Rect, Surface};
 use accesskit::{Live, Role};
 use stellarr_client::chat_ops::agenda::clock;
 use stellarr_ui::text::Face;
@@ -802,11 +802,13 @@ impl Wizard {
         });
     }
     fn draft(&mut self) -> Option<&mut Draft> {
-        match self.focus {
-            Some(Hit::Name) => Some(&mut self.name),
-            Some(Hit::Search) => Some(&mut self.search),
-            _ => None,
-        }
+        let draft = match self.focus {
+            Some(Hit::Name) => &mut self.name,
+            Some(Hit::Search) => &mut self.search,
+            _ => return None,
+        };
+        draft.remember();
+        Some(draft)
     }
 }
 impl Form {
@@ -1372,7 +1374,7 @@ impl ChatScene {
         }
     }
     fn import_edit(&mut self, key: Key, extend: bool) {
-        use Key::{Backspace, Delete, End, Home, Left, Right};
+        use Key::{Backspace, Delete, End, Home, Left, Redo, Right, Undo};
         let Some(w) = &mut self.tools.import else {
             return;
         };
@@ -1391,9 +1393,11 @@ impl ChatScene {
                 w.day.pop();
             }
             Some(Hit::Day) if key == Delete => w.day.clear(),
-            Some(Hit::Name | Hit::Search) if cuts || matches!(key, End | Home | Left | Right) => {
+            Some(Hit::Name | Hit::Search)
+                if cuts || matches!(key, End | Home | Left | Redo | Right | Undo) =>
+            {
                 if let Some(d) = w.draft() {
-                    d.move_key(key, extend);
+                    d.key_at(Rect::default(), Hand::ONE, key, extend);
                 }
             }
             _ => {}

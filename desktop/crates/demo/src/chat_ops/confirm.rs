@@ -397,6 +397,7 @@ impl<D> Confirm<D> {
     }
     /// An input for the line in `field`. Returns words to copy.
     fn write(&mut self, e: &Event, field: Rect, at: Option<(i32, i32)>, w: u32) -> Option<String> {
+        self.text.remember();
         if let Event::Text(text) = e {
             self.fill(text);
         }
@@ -417,10 +418,17 @@ impl<D> Confirm<D> {
             Event::Key(k) | Event::Extend(k)
                 if matches!(
                     k,
-                    Key::Left | Key::Right | Key::Home | Key::End | Key::Backspace | Key::Delete
+                    Key::Left
+                        | Key::Right
+                        | Key::Home
+                        | Key::End
+                        | Key::Backspace
+                        | Key::Delete
+                        | Key::Undo
+                        | Key::Redo
                 ) =>
             {
-                d.move_key(*k, matches!(e, Event::Extend(_)))
+                d.key_at(field, Hand::ONE, *k, matches!(e, Event::Extend(_)));
             }
             Event::Down => (d.anchor, d.caret) = (None, pointed.unwrap_or(d.caret)),
             Event::Move(..) => {
@@ -599,6 +607,11 @@ mod tests {
         hear(&mut asked, Event::Text("ą\nb".into()));
         assert_eq!(asked.typed(), "ą b");
         hear(&mut asked, Event::Text("x".repeat(300)));
+        assert_eq!(asked.typed().chars().count(), 200);
+        // It is taken back, and put there again.
+        hear(&mut asked, Event::Key(Key::Undo));
+        assert_eq!(asked.typed(), "ą b");
+        hear(&mut asked, Event::Key(Key::Redo));
         assert_eq!(asked.typed().chars().count(), 200);
         // Dragged over from past its end to before its first letter.
         let field = asked.laid((1280, 800)).field.unwrap();
