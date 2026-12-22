@@ -367,7 +367,7 @@ impl ChatScene {
                 y += line;
                 (y - line, row)
             };
-            face.wrap_strictly(text, inner).map(row).collect()
+            face.wrap(text, inner).map(row).collect()
         };
         let title = lines(title_face(), web!("avatar.crop"), 25);
         let mut detail = lines(Face::new(14, 400), web!("avatar.cropDetail"), 21);
@@ -382,11 +382,7 @@ impl ChatScene {
         let mut y = adjust + button as i32;
         let few = |text: &'static str, room: u32, y: i32| -> (Vec<_>, i32) {
             let row = |(i, row)| (y + down(i), row);
-            let rows: Vec<_> = small()
-                .wrap_strictly(text, room)
-                .enumerate()
-                .map(row)
-                .collect();
+            let rows: Vec<_> = small().wrap(text, room).enumerate().map(row).collect();
             let high = down(rows.len());
             (rows, high)
         };

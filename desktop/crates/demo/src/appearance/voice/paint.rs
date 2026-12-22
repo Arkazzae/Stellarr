@@ -30,7 +30,7 @@ const IDLE: Face = Face::regular(12);
 /// frame from its edge, and the icon gives up what they need.
 pub(super) fn idle(r: Rect, text: &str) -> (Rect, Vec<(i32, LineBox, &str)>) {
     let room = r.width.saturating_sub(2);
-    let lines: Vec<_> = IDLE.wrap_strictly(text, room).collect();
+    let lines: Vec<_> = IDLE.wrap(text, room).collect();
     // In hundredths of a pixel.
     let inside = 100 * (r.height as i32 - 2);
     let words = 600 + lines.len() as i32 * laid(COUNT);

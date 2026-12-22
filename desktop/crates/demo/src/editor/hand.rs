@@ -276,7 +276,7 @@ impl Hand {
             }
             return;
         }
-        let limit = i64::from(width) * 64 + 32;
+        let limit = i64::from(width) * 64;
         let mut pen = 0;
         let mut places = breaks(text).peekable();
         let mut last = None;
@@ -286,13 +286,13 @@ impl Hand {
                 last = Some((i, pen));
             }
             let blank = letter.chars().all(char::is_whitespace);
-            if i > start && !blank && pen + step >= limit {
+            if i > start && !blank && pen + step > limit {
                 if let Some((at, before)) = last.take() {
                     out.push(offset + start..offset + at);
                     start = at;
                     pen -= before;
                 }
-                if i > start && pen + step >= limit {
+                if i > start && pen + step > limit {
                     out.push(offset + start..offset + i);
                     start = i;
                     pen = 0;
@@ -372,16 +372,17 @@ mod tests {
     fn words_break_where_they_no_longer_fit() {
         let h = hand(0, false, false);
         let text = "Zażółć gęślą jaźń i jeszcze trochę dalej";
+        let fits = |words: &str, width| h.face.fit(words) <= width;
         for width in [60, 100, 180] {
             let mut lines = vec![];
             h.wrap(text, 0, width, &mut lines);
             assert_eq!(lines.last().unwrap().end, text.len());
             for (i, line) in lines.iter().enumerate() {
                 let words = &text[line.clone()];
-                assert!(h.measure(words.trim_end()) <= width, "{words}");
+                assert!(fits(words.trim_end(), width), "{words}");
                 if let Some(next) = lines.get(i + 1) {
                     let word = text[next.clone()].split(' ').next().unwrap();
-                    assert!(h.measure(&format!("{words}{word}")) > width);
+                    assert!(!fits(&format!("{words}{word}"), width));
                 }
             }
         }

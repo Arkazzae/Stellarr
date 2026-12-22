@@ -348,7 +348,7 @@ impl Token {
         let lines = |indent: u32, t: &str| {
             let room = room.saturating_sub(indent).max(1);
             let n = VALUE.line_count(t, room);
-            let w = if n > 1 { room } else { VALUE.width(t) };
+            let w = if n > 1 { room } else { VALUE.fit(t) };
             (indent + w, (208 * n + 5) / 10)
         };
         match self {

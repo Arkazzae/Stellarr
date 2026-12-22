@@ -670,7 +670,7 @@ impl ChatScene {
     }
     /// Why a fact is what it is, in a small card above its mark.
     fn tip(&self, s: &mut Surface, r: Rect, reason: &str) {
-        let w = width(reason, 12).min(240);
+        let w = stellarr_ui::text::Face::regular(12).fit(reason).min(240);
         let lines: Vec<_> = wrap(reason, 12, w).collect();
         let (bw, bh) = (w + 20, lines.len() as u32 * 17 + 14);
         let x = (r.x + r.width as i32 - bw as i32).max(0);

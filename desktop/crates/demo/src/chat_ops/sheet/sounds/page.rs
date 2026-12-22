@@ -115,9 +115,11 @@ impl Piece for Page {
             y += LINE_HIGH as i32 + 4;
         }
         for text in &lines {
-            let long = SMALL.width(text);
-            let from = if narrow { x } else { right - long as i32 };
-            let r = Rect::new(from, y, long, LINE_HIGH);
+            let from = match narrow {
+                true => x,
+                false => right - SMALL.width(text) as i32,
+            };
+            let r = Rect::new(from, y, SMALL.fit(text), LINE_HIGH);
             line(f, r, text.clone(), SMALL, DIM);
             y += LINE_HIGH as i32;
         }
@@ -140,7 +142,7 @@ impl Piece for Page {
             .iter()
             .map(|(label, value)| {
                 let value = seconds(*value);
-                (SMALL.width(label) + space, VALUE.width(&value), value)
+                (SMALL.width(label) + space, VALUE.fit(&value), value)
             })
             .collect();
         // The button is last, at the end of its line.

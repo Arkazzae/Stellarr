@@ -76,7 +76,7 @@ pub(crate) fn balance(face: Face, text: &str, width: u32) -> Vec<&str> {
 /// are as evenly full as they can be with two words or more on the last,
 /// which may stay short itself.
 pub(crate) fn pretty(face: Face, text: &str, width: u32) -> Vec<&str> {
-    let mut lines: Vec<&str> = face.wrap_strictly(text, width).collect();
+    let mut lines: Vec<&str> = face.wrap(text, width).collect();
     let Some(last) = lines.last() else {
         return lines;
     };
@@ -104,7 +104,7 @@ fn evenly(face: Face, text: &str, width: u32, count: usize, all: bool) -> Option
     stops.push(text.len());
     let words = stops.len() - 1;
     let line = |from: usize, to: usize| text[stops[from]..stops[to]].trim_matches(' ');
-    // In 1/64 px. As in [Face::wrap_strictly], a line takes no part of one
+    // In 1/64 px. As in [Face::wrap], a line takes no part of one
     // more than there is.
     let free = |from: usize, to: usize| {
         let free = i64::from(width) * 64 - face.run_advance(line(from, to)) as i64;

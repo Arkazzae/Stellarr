@@ -312,7 +312,7 @@ impl ChatScene {
         } else {
             inner.saturating_sub(wide + 12)
         };
-        let tall = (SMALL.strict_count(text, words.max(1)) * 1885).div_ceil(100);
+        let tall = (SMALL.line_count(text, words.max(1)) * 1885).div_ceil(100);
         let (top, button) = (p.top(), self.screen().button(32));
         let (high, button, first) = if full {
             let y = top + 9 + tall as i32 + 12;

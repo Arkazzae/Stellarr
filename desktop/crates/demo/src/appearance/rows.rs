@@ -152,7 +152,7 @@ impl Words {
     fn broken(self, text: &str, room: u32) -> impl Iterator<Item = &str> {
         let room = self.width(room);
         let whole = self.whole.then(|| self.face.wrap_words(text, room));
-        let cut = (!self.whole).then(|| self.face.wrap_strictly(text, room));
+        let cut = (!self.whole).then(|| self.face.wrap(text, room));
         whole.into_iter().flatten().chain(cut.into_iter().flatten())
     }
 }

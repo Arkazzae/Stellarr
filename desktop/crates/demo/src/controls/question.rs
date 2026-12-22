@@ -147,7 +147,7 @@ impl Subject<'_> {
             Subject::Row { detail: "", .. } => NAME_LINE,
             Subject::Row { .. } => NAME_LINE + 200 + UNDER_LINE,
             Subject::Quote { text, .. } => {
-                NAME_LINE + 200 + QUOTE_LINE * SMALL.strict_count(text, room).clamp(1, 2)
+                NAME_LINE + 200 + QUOTE_LINE * SMALL.line_count(text, room).clamp(1, 2)
             }
             Subject::Section {
                 channels: [],
@@ -209,10 +209,10 @@ impl Question<'_> {
         let width = w.saturating_sub(2 * edge).min(most);
         let room = width.saturating_sub(2 * side).max(1);
         // Down from the body's top.
-        let mut y = TITLE.strict_count(self.title, room) * TITLE_LINE;
+        let mut y = TITLE.line_count(self.title, room) * TITLE_LINE;
         let detail = y + 600;
         if !self.detail.is_empty() {
-            y = detail + DETAIL.strict_count(self.detail, room) * DETAIL_LINE;
+            y = detail + DETAIL.line_count(self.detail, room) * DETAIL_LINE;
         }
         let about = self.about.map(|about| {
             let from = y + 1600;
@@ -229,7 +229,7 @@ impl Question<'_> {
             y = from + line.tall(screen);
             hint = y + 700;
             if !line.hint.is_empty() {
-                y = hint + SMALL.strict_count(line.hint, room) * SMALL_LINE;
+                y = hint + SMALL.line_count(line.hint, room) * SMALL_LINE;
             }
             // A list is no wider than in the settings.
             let wide = match line.needs {
@@ -241,7 +241,7 @@ impl Question<'_> {
         // The card's middle is the window's to a fraction of a pixel, and
         // everything on it takes the pixel nearest to its own place.
         let told = self.failed.map_or(0, |why| {
-            let lines = SMALL.strict_count(why, room.saturating_sub(24));
+            let lines = SMALL.line_count(why, room.saturating_sub(24));
             1600 + lines * SMALL_LINE
         });
         let (alone, stacked) = (self.yes.is_empty(), w <= 560);
@@ -595,7 +595,7 @@ impl Kit<'_> {
         if let Some(why) = q.failed {
             icon(s, "warning", x, l.failed + 1, 16, RED);
             let room = l.body.width.saturating_sub(24);
-            for (i, words) in SMALL.wrap_strictly(why, room).enumerate() {
+            for (i, words) in SMALL.wrap(why, room).enumerate() {
                 let line = SMALL.line_below(SMALL_LINE, l.failed, i as i32 * SMALL_LINE as i32);
                 SMALL.draw(s, x + 24, line, words, RED);
             }
@@ -636,7 +636,7 @@ impl Kit<'_> {
         let (x, room) = (l.body.x, l.body.width);
         let top = l.body.y - l.scroll;
         let words = |s: &mut Surface, face: Face, line: u32, from: i32, text: &str, ink| {
-            for (i, words) in face.wrap_strictly(text, room).enumerate() {
+            for (i, words) in face.wrap(text, room).enumerate() {
                 let below = from + (i as u32 * line) as i32;
                 face.draw(s, x, face.line_below(line, top, below), words, ink);
             }
@@ -689,7 +689,7 @@ impl Kit<'_> {
             }
             Subject::Quote { name, text } => {
                 cut(s, x, (NAME_LINE, 0), name, NAME, INK);
-                let lines: Vec<_> = SMALL.wrap_strictly(text, room).collect();
+                let lines: Vec<_> = SMALL.wrap(text, room).collect();
                 for (i, line) in lines.iter().take(2).enumerate() {
                     let at = (QUOTE_LINE, second + i as u32 * QUOTE_LINE);
                     if i == 1 && lines.len() > 2 {

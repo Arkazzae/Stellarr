@@ -216,7 +216,7 @@ impl ChatScene {
         let side = !actions.is_empty() && end - left - beside >= 180;
         let span = ((if side { end - beside } else { end }) - left).max(40) as u32;
         let title: Vec<String> = title_face()
-            .wrap_strictly(title(p.kind), span)
+            .wrap(title(p.kind), span)
             .map(str::to_owned)
             .collect();
         let lines: Vec<String> = pretty(Face::regular(13), message(p), span)

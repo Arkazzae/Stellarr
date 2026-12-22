@@ -1070,7 +1070,7 @@ impl<H: Clone + PartialEq> Pen<H> {
         self.lines(text, face, line, ink, most.min(self.w), true)
     }
     fn lines(&mut self, text: &str, face: Face, line: u32, ink: Color, w: u32, middle: bool) {
-        for part in face.wrap_strictly(text, w.max(1)) {
+        for part in face.wrap(text, w.max(1)) {
             let x = if middle {
                 self.x + (self.w as i32 - face.width(part) as i32) / 2
             } else {

@@ -403,9 +403,9 @@ impl Card {
             // line, where the column lets it.
             let shown = known.map(|(w, h)| w.min(f64::from(FULL_TALL) * w / h));
             let words = HOST
-                .width(&self.host.to_uppercase())
-                .max(TITLE.width(&self.title))
-                .max(WORDS.width(&self.description))
+                .fit(&self.host.to_uppercase())
+                .max(TITLE.fit(&self.title))
+                .max(WORDS.fit(&self.description))
                 + 2 * pad_x;
             let natural = words.max(shown.map_or(0, |w| w.ceil() as u32)) + 2;
             width = width.min(natural);

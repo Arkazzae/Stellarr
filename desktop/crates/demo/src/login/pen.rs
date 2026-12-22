@@ -384,7 +384,7 @@ impl<'a> Pen<'a> {
     }
     fn paragraph(&mut self, text: &str, face: Face, (color, line): (Color, i32), kind: Kind) {
         let top = self.y;
-        let lines: Vec<&str> = face.wrap_strictly(text, self.w).collect();
+        let lines: Vec<&str> = face.wrap(text, self.w).collect();
         self.lines(&lines, face, color, line);
         self.say(top, kind, text);
     }
@@ -1088,7 +1088,7 @@ impl<'a> Pen<'a> {
         p.s.rounded(r, 10, FIELD);
         p.s.border(r, 10, 1, LINE);
         let (face, room) = (Face::new(13, 400), r.width.saturating_sub(26));
-        let lines: Vec<&str> = face.wrap_strictly(code_hidden(), room).collect();
+        let lines: Vec<&str> = face.wrap(code_hidden(), room).collect();
         let spare = 100 * r.height as i32 - LINE_HEIGHT * lines.len() as i32;
         let mut y = 100 * r.y + spare / 2;
         for text in lines {

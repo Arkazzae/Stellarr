@@ -169,37 +169,18 @@ impl Face {
         }
     }
     /// See [wrap].
-    pub fn wrap(self, value: &str, max_width: u32) -> impl Iterator<Item = &str> {
+    pub fn wrap(self, value: &str, room: u32) -> impl Iterator<Item = &str> {
         let parts = None::<fn(usize) -> Self>;
-        wrap_inner(
-            value,
-            self.font_for(value),
-            max_width,
-            parts,
-            true,
-            NEAREST,
-            false,
-        )
+        wrap_inner(value, self.font_for(value), room, parts, true, false)
     }
-    /// [Face::wrap] in a room the window leaves, not one as wide as [width]
-    /// makes a box for its words: as in the browser, a line does not fit when
-    /// it is wider by any part of a pixel.
-    pub fn wrap_strictly(self, value: &str, room: u32) -> impl Iterator<Item = &str> {
-        let parts = None::<fn(usize) -> Self>;
-        wrap_inner(value, self.font_for(value), room, parts, true, UP, false)
-    }
-    /// [Face::wrap_strictly] where the web's element has no `overflow-wrap`:
-    /// a word wider than the room runs on past its end, and is not cut
-    /// between two letters.
+    /// [Face::wrap] where the web's element has no `overflow-wrap`: a word
+    /// wider than the room runs on past its end, and is not cut between two
+    /// letters.
     pub fn wrap_words(self, value: &str, room: u32) -> impl Iterator<Item = &str> {
         let parts = None::<fn(usize) -> Self>;
-        wrap_inner(value, self.font_for(value), room, parts, true, UP, true)
+        wrap_inner(value, self.font_for(value), room, parts, true, true)
     }
-    /// How many lines [Face::wrap_strictly] makes.
-    pub fn strict_count(self, value: &str, room: u32) -> u32 {
-        self.wrap_strictly(value, room).count() as u32
-    }
-    /// [Face::wrap_strictly] of text with parts in other faces, a bold word say:
+    /// [Face::wrap] of text with parts in other faces, a bold word say:
     /// `parts` names the face at a byte of `value`.
     pub fn wrap_parts(
         self,
@@ -208,7 +189,7 @@ impl Face {
         parts: Option<impl Fn(usize) -> Self>,
     ) -> impl Iterator<Item = &str> {
         let simple = parts.is_none();
-        wrap_inner(value, self.font_for(value), room, parts, simple, UP, false)
+        wrap_inner(value, self.font_for(value), room, parts, simple, false)
     }
     /// See [line_count].
     pub fn line_count(self, value: &str, max_width: u32) -> u32 {
@@ -1129,20 +1110,20 @@ pub fn line_count(value: &str, size: u32, max_width: u32) -> u32 {
     Face::regular(size).line_count(value, max_width)
 }
 fn count_lines(value: &str, font: Font, max_width: u32) -> u32 {
-    if fits(value, font, max_width, NEAREST) == Some(value.len()) {
+    if fits(value, font, max_width) == Some(value.len()) {
         return 1;
     }
     let parts = None::<fn(usize) -> Face>;
-    wrap_inner(value, font, max_width, parts, true, NEAREST, false).count() as u32
+    wrap_inner(value, font, max_width, parts, true, false).count() as u32
 }
 /// Where the first line of `line` ends, at a line break or the end, when
 /// it fits however its pairs kern. None when it may not, or when it holds a
 /// character the cut's Latin table lacks. Stops at the width, so a long
 /// paragraph is read only as far as its first line.
-fn fits(line: &str, font: Font, max_width: u32, round: u64) -> Option<usize> {
-    let limit = (i64::from(max_width) + 1) * 64;
+fn fits(line: &str, font: Font, max_width: u32) -> Option<usize> {
+    let limit = i64::from(max_width) * 64;
     let track = (font.track + 1023) >> 10;
-    let mut pen = round as i64;
+    let mut pen = 0;
     for (i, c) in line.char_indices() {
         let latin = font.latin(c);
         if latin.advance == 0 {
@@ -1156,15 +1137,16 @@ fn fits(line: &str, font: Font, max_width: u32, round: u64) -> Option<usize> {
             return None;
         }
         pen += i64::from(latin.widest) + track;
-        if pen >= limit {
+        if pen > limit {
             return None;
         }
     }
     Some(line.len())
 }
 
-/// Greedily wraps by rounded pixel advance, returning borrowed lines. A line
-/// ends where the browser lets it, see [breaks()].
+/// Greedily wraps, returning borrowed lines. A line ends where the browser
+/// lets it, see [breaks()], and as in the browser it does not fit when it is
+/// wider than `max_width` by any part of a pixel.
 ///
 /// LF, CR and CRLF force breaks. Empty input yields one empty line, and a
 /// trailing break yields a final empty line. ASCII spaces are trimmed at
@@ -1176,11 +1158,6 @@ pub fn wrap(value: &str, size: u32, max_width: u32) -> impl Iterator<Item = &str
     Face::regular(size).wrap(value, max_width)
 }
 
-/// What brings an advance in 1/64 pixels to a whole one: to the nearest, as
-/// [width] does, or up.
-const NEAREST: u64 = 32;
-const UP: u64 = 63;
-
 /// With `whole` a word wider than the room is not cut.
 fn wrap_inner(
     value: &str,
@@ -1188,13 +1165,12 @@ fn wrap_inner(
     max_width: u32,
     parts: Option<impl Fn(usize) -> Face>,
     mut simple: bool,
-    round: u64,
     whole: bool,
 ) -> impl Iterator<Item = &str> {
     let mut remaining = Some(value);
     std::iter::from_fn(move || {
         let line = remaining.take()?.trim_start_matches(' ');
-        let mut pen = round;
+        let mut pen = 0u64;
         let mut last_space = None;
         let mut kern = Kerning::default();
         let scan = |i: usize, ch: char, n: i64, pen: &mut u64, last_space: &mut Option<usize>| {
@@ -1214,7 +1190,7 @@ fn wrap_inner(
                 // Defer the width check until the next non-space character.
                 // Spaces at the end of a paragraph never need a line.
                 *last_space = Some(i);
-            } else if i > 0 && *pen / 64 > u64::from(max_width) {
+            } else if i > 0 && *pen > 64 * u64::from(max_width) {
                 // Only the last partial word can be revisited on the next line.
                 let place = breaks::last(line, *last_space, i);
                 let split = place.or((!whole).then_some(i))?;
@@ -1222,7 +1198,7 @@ fn wrap_inner(
             }
             None
         };
-        if simple && let Some(end) = fits(line, font, max_width, round) {
+        if simple && let Some(end) = fits(line, font, max_width) {
             // Most lines fit however their pairs kern, and need none read.
             let next = line[end..].chars().next();
             return match next.and_then(|c| scan(end, c, 0, &mut pen, &mut last_space)) {
@@ -1267,7 +1243,7 @@ fn wrap_inner(
                 return Some(head);
             }
             // Restart from the base of any extended grapheme cluster.
-            pen = round;
+            pen = 0;
             last_space = None;
             kern = Kerning::default();
             let from = line.as_ptr() as usize - value.as_ptr() as usize;
@@ -1552,7 +1528,7 @@ mod tests {
         );
         // Wrapping and line counts measure the kerned line.
         assert!(face.width("AVAVAV") < ((alone("AVAVAV") + 32) / 64) as u32);
-        let limit = face.width("AVAVAV");
+        let limit = face.fit("AVAVAV");
         assert!(face.wrap("AVAVAV AV", limit).eq(["AVAVAV", "AV"]));
         assert_eq!(face.line_count("AVAVAV AV", limit), 2);
         // Each glyph is drawn and hit where the kerned advance before it
@@ -1590,14 +1566,11 @@ mod tests {
         let parts = |start: usize| move |i: usize| if i < start { face } else { bold };
         for width in 0..500 {
             let wrap = |start| face.wrap_parts(text, width, Some(parts(start)));
-            assert!(
-                wrap(text.len()).eq(face.wrap_strictly(text, width)),
-                "{width}"
-            );
-            assert!(wrap(0).eq(bold.wrap_strictly(text, width)), "{width}");
+            assert!(wrap(text.len()).eq(face.wrap(text, width)), "{width}");
+            assert!(wrap(0).eq(bold.wrap(text, width)), "{width}");
             assert!(
                 face.wrap_parts(text, width, None::<fn(usize) -> Face>)
-                    .eq(face.wrap_strictly(text, width))
+                    .eq(face.wrap(text, width))
             );
             for line in wrap(from).filter(|l| l.contains(' ')) {
                 let at = line.as_ptr() as usize - text.as_ptr() as usize;
@@ -1621,8 +1594,8 @@ mod tests {
         let (plain, tight) = (Face::new(28, 600), Face::new(28, 600).tracking(-15));
         let text = "Serwer nie odpowiada";
         assert_eq!(tight.run_advance(text) + 538, plain.run_advance(text));
-        assert!(tight.wrap(text, tight.width(text)).eq([text]));
-        assert_eq!(tight.line_count(text, tight.width(text) - 1), 2);
+        assert!(tight.wrap(text, tight.fit(text)).eq([text]));
+        assert_eq!(tight.line_count(text, tight.fit(text) - 1), 2);
         assert_eq!(tight.caret_x(text, 7), tight.width("Serwer "));
         assert_eq!(tight.caret_at(text, tight.width("Serwer ")), 7);
     }
@@ -1824,7 +1797,6 @@ mod tests {
                         limit,
                         None::<fn(usize) -> Face>,
                         false,
-                        NEAREST,
                         false
                     )),
                     "{text} at {limit}"
@@ -1862,7 +1834,7 @@ mod tests {
 
     #[test]
     fn wraps_at_spaces_and_preserves_hard_breaks() {
-        let limit = width("A  B", 15);
+        let limit = Face::regular(15).fit("A  B");
         assert!(wrap("   A  B  C    \r\n\n  D\r", 15, limit).eq(["A  B", "C", "", "D", ""]));
         assert!(wrap("", 15, limit).eq([""]));
         assert!(wrap("  \n  ", 15, 0).eq(["", ""]));
@@ -1871,14 +1843,15 @@ mod tests {
 
     #[test]
     fn lines_end_inside_a_word_where_the_browser_ends_them() {
-        let limit = width("dziś, 19:00–", 15);
+        let fit = |text| Face::regular(15).fit(text);
+        let limit = fit("dziś, 19:00–");
         assert!(wrap("dziś, 19:00–22:00", 15, limit).eq(["dziś, 19:00–", "22:00"]));
         assert!(wrap("dziś, 19:00–22:00", 15, limit - 1).eq(["dziś,", "19:00–", "22:00"]));
         // Only as much of the word as fits stays, and a word that has no such
         // place still goes down whole.
-        let limit = width("Szyfrowane end-to-e", 15);
+        let limit = fit("Szyfrowane end-to-e");
         assert!(wrap("Szyfrowane end-to-end", 15, limit).eq(["Szyfrowane end-to-", "end"]));
-        let limit = width("albo https://a.b/", 15);
+        let limit = fit("albo https://a.b/");
         assert!(wrap("albo https://a.b/c", 15, limit).eq(["albo", "https://a.b/c"]));
         // A face for a part of it changes nothing, nor do the system's letters.
         let face = Face::new(15, 400);
@@ -1888,13 +1861,13 @@ mod tests {
             face.wrap_parts("GIF-ów", limit, Some(bold))
                 .eq(["GIF-", "ów"])
         );
-        assert!(wrap("漢字-字", 15, width("漢字-", 15)).eq(["漢字-", "字"]));
+        assert!(wrap("漢字-字", 15, fit("漢字-")).eq(["漢字-", "字"]));
     }
 
     #[test]
     fn a_word_runs_on_where_the_web_cuts_none() {
         let face = Face::regular(12);
-        let room = face.width("bezpośre");
+        let room = face.fit("bezpośre");
         let wrap = |text| face.wrap_words(text, room).collect::<Vec<_>>();
         let said = "Połączenie bezpośrednie: tak";
         assert_eq!(wrap(said), ["Połączenie", "bezpośrednie:", "tak"]);
@@ -1904,26 +1877,26 @@ mod tests {
             ["Verschlüsselung-", "Ende  a", "b"]
         );
         assert!(face.wrap_words("ab cd", 0).eq(["ab", "cd"]));
-        assert!(face.wrap_strictly("ab cd", 0).eq(["a", "b", "c", "d"]));
+        assert!(face.wrap("ab cd", 0).eq(["a", "b", "c", "d"]));
     }
 
     #[test]
-    fn a_strict_room_takes_no_part_of_a_pixel_more() {
+    fn a_line_takes_no_part_of_a_pixel_more_than_its_room() {
         // The foot of the sign-in page at 420 px, which Chrome breaks: it is
         // less than half a pixel wider than its 380.
         let face = Face::regular(14);
         let foot = "Nie masz konta? Na serwer Stellarr dołącza się z\u{a0}zaproszenia.";
-        assert_eq!((face.width(foot), face.wrap(foot, 380).count()), (380, 1));
+        assert_eq!((face.width(foot), face.fit(foot)), (380, 381));
         let (first, rest) = foot.split_at(foot.find("z\u{a0}").unwrap());
-        assert!(face.wrap_strictly(foot, 380).eq([first.trim_end(), rest]));
-        assert_eq!(face.wrap_strictly(foot, 381).count(), 1);
+        assert!(face.wrap(foot, 380).eq([first.trim_end(), rest]));
+        assert_eq!(face.wrap(foot, 381).count(), 1);
     }
 
     #[test]
     fn wraps_long_words_without_splitting_utf8() {
         assert!(wrap(" łó🦀  ć ", 14, 0).eq(["ł", "ó", "🦀", "ć"]));
         let word = "Ż".repeat(10_001);
-        let mut lines = wrap(&word, 14, width("ŻŻ", 14));
+        let mut lines = wrap(&word, 14, Face::regular(14).fit("ŻŻ"));
         assert!(lines.by_ref().take(5000).all(|s| s == "ŻŻ"));
         assert!(lines.eq(["Ż"]));
     }
@@ -2012,7 +1985,7 @@ mod tests {
         [171, 185, 200, 214, 233, 262, 276, 291, 364, 407, 218, 160, 189, 207, 148, 158, 188, 201, 204, 231, 157, 235, 172, 158, 159, 161],
         [2149, 2327, 2507, 2686, 2933, 3299, 3482, 3666, 4582, 5132, 2749, 2016, 2383, 2608, 1862, 1983, 2363, 2524, 2566, 2908, 1969, 2955, 2155, 1975, 1989, 2021],
     ];
-    const PINNED_BREAKS: u64 = 0xa271341d53a93a61;
+    const PINNED_BREAKS: u64 = 0xd2a49bc1faa70267;
 
     #[test]
     fn every_glyph_keeps_its_cache_slot() {
@@ -2178,7 +2151,10 @@ mod tests {
             assert_eq!(run_advance("\0\u{8}", size), 0);
             // Grapheme layout, as with a combining mark, agrees.
             assert_eq!(width("e\u{301}\u{7}", size), width("e\u{301}", size));
-            assert_eq!(line_count("a\u{7}b", size, width("ab", size)), 1);
+            assert_eq!(
+                line_count("a\u{7}b", size, Face::regular(size).fit("ab")),
+                1
+            );
         }
         let mut s = Surface::recorder(200, 40);
         let white = Color::rgb(255, 255, 255);
