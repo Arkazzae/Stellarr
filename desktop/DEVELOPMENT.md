@@ -70,6 +70,8 @@ CI runs these checks when a change touches `desktop/` or the web and API files t
 
 macOS goes through the same checks, but for the video tests, in a run of its own, [`desktop-macos.yml`](../.github/workflows/desktop-macos.yml). GitHub does not always have a Mac free and drops a job it found none for within a quarter of an hour. [`desktop-macos-again.yml`](../.github/workflows/desktop-macos-again.yml) then asks for it again, six times in all. If that one is red, there was no Mac and nothing was checked; if `desktop-macos.yml` is red and it is not, the checks failed. To ask by hand, run `gh run rerun RUN_ID --failed`.
 
+Whether the code compiles for macOS shows without a Mac: on Linux, `bash tools/check-macos.sh` runs clippy for Apple silicon over the whole workspace. It links nothing and compiles no C, so it needs clang but no Apple SDK. CI does the same in its Linux checks.
+
 ## What to try on real hardware
 
 The tests use generated media and simulated authenticators. Before a release, try by hand on Linux, Windows and macOS what they cannot reach:

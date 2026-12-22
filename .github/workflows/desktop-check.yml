@@ -50,6 +50,11 @@ jobs:
           cargo clean -p audiopus_sys --locked
           cargo clean -p audiopus_sys --locked --release
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      # The Mac's own run may wait long for a machine; what does not compile
+      # there is told here.
+      - name: Check the code for macOS as well
+        if: runner.os == 'Linux'
+        run: bash tools/check-macos.sh
       - run: cargo test --workspace --locked
       - name: Check libfido2 ABI without opening any security keys
         if: runner.os == 'Linux'
