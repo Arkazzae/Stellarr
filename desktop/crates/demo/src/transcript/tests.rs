@@ -427,6 +427,32 @@ fn the_lines_between_messages_add_up_in_fractions() {
     assert_eq!(names, [0, 0, 1, 0, 0, 0, 0, 1, 0]);
 }
 
+/// `--person-name` has one tone, which the light theme keeps.
+#[test]
+fn an_author_has_the_same_colour_in_both_themes() {
+    use stellarr_client::chat_ops::appearance::Theme;
+    let mut c = scene(1280, 800);
+    sync(&mut c, &[wire("m0", "ola", "Hej")]);
+    c.receive_theme(Some(Theme {
+        system: true,
+        ..Default::default()
+    }));
+    let ink = view::identity("ola").1;
+    for light in [false, true] {
+        c.system_scheme(light);
+        assert_eq!(c.appearance.light(), light);
+        let mut s = Surface::new(1280, 800);
+        c.draw(&mut s);
+        let [_, name] = c.front().author(0).unwrap();
+        let pixels = s.pixels().as_chunks::<4>().0;
+        let inside = |(x, y)| {
+            name.contains(x, y) && pixels[(y * 1280 + x) as usize][..3] == [ink.r, ink.g, ink.b]
+        };
+        let all = (0..800).flat_map(|y| (0..1280).map(move |x| (x, y)));
+        assert!(all.filter(|&at| inside(at)).count() > 10, "light: {light}");
+    }
+}
+
 #[test]
 fn toolbar_offers_what_the_viewer_may_do_in_the_web_order() {
     let mut c = scene(1280, 800);

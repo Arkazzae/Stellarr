@@ -440,12 +440,9 @@ impl ChatScene {
             .remote
             .as_ref()
             .map_or_else(|| msg.name(), |m| m.author_id.as_str());
-        // The web keeps the per-person name in the light theme too, where
-        // its light tone falls far under 4.5:1 on the light canvas.
+        // `--person-name`: one light tone in both themes.
         let ink = if msg.system() {
             DIM
-        } else if self.appearance.light() {
-            LILAC
         } else {
             identity(user_id).1
         };

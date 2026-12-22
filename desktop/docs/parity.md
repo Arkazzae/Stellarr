@@ -69,7 +69,6 @@ In your call the member menu adds the person's volume, **Bramka** and **Odszumia
 Known differences:
 
 - The gate for another person opens on a fixed level instead of the web's learning detector.
-- In the light theme people's names have one dark tone, where the web's are pale and hard to read.
 
 ## Messages
 
