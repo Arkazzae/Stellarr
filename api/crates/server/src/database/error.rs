@@ -28,7 +28,9 @@ impl DbError {
     /// SQLite's extended result code, when SQLite refused the statement.
     pub fn extended_code(&self) -> Option<i32> {
         match self {
-            DbError::Sqlite(rusqlite::Error::SqliteFailure(error, _)) => Some(error.extended_code),
+            DbError::Sqlite(rusqlite::Error::SqliteFailure(error, _)) => {
+                Some(error.extended_code.get())
+            }
             _ => None,
         }
     }

@@ -8,7 +8,7 @@ use crate::encoding::hex_digit;
 use std::fmt;
 
 use aws_lc_rs::rand;
-use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ToSql, ToSqlOutput, ValueRef};
+use rusqlite::types::{Assign, FromSql, FromSqlError, FromSqlResult, ToSql, ValueRef};
 use serde::de::{self, Deserializer};
 use serde::{Deserialize, Serialize, Serializer};
 
@@ -116,8 +116,8 @@ pub(crate) fn json_ids(ids: &[Id]) -> String {
 }
 
 impl ToSql for Id {
-    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
-        Ok(ToSqlOutput::from(self.to_db_text()))
+    fn to_sql(&self, to: Assign<'_>) -> rusqlite::Result<()> {
+        to.assign_transient_text(self.to_db_text())
     }
 }
 

@@ -33,8 +33,8 @@ macro_rules! int_enum {
         }
 
         impl rusqlite::types::ToSql for $name {
-            fn to_sql(&self) -> rusqlite::Result<rusqlite::types::ToSqlOutput<'_>> {
-                Ok(rusqlite::types::ToSqlOutput::from(self.to_int()))
+            fn to_sql(&self, to: rusqlite::types::Assign<'_>) -> rusqlite::Result<()> {
+                to.assign_int(self.to_int())
             }
         }
 

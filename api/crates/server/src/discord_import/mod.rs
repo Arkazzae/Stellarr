@@ -61,7 +61,7 @@ use std::collections::BTreeMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use rusqlite::types::{FromSql, FromSqlResult, ToSql, ToSqlOutput, ValueRef};
+use rusqlite::types::{Assign, FromSql, FromSqlResult, ToSql, ValueRef};
 use stellarr_discord::DiscordChannelType;
 
 use crate::database::{Database, DbError};
@@ -190,8 +190,8 @@ impl SkipReason {
 macro_rules! stored_as_number {
     ($($kind:ident),*) => {$(
         impl ToSql for $kind {
-            fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
-                Ok(ToSqlOutput::from(*self as i64))
+            fn to_sql(&self, to: Assign<'_>) -> rusqlite::Result<()> {
+                to.assign_int(*self as i64)
             }
         }
     )*};

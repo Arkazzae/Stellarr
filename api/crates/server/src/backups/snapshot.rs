@@ -139,7 +139,7 @@ fn sqlite_message(error: &rusqlite::Error) -> String {
     match error {
         rusqlite::Error::SqliteFailure(failure, message) => format!(
             "SQLite Error {}: '{}'.",
-            failure.extended_code & 0xff,
+            failure.extended_code.get() & 0xff,
             message.clone().unwrap_or_else(|| failure.to_string())
         ),
         other => other.to_string(),

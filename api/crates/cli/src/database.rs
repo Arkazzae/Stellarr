@@ -307,7 +307,7 @@ impl From<rusqlite::Error> for CliError {
                 .map_or(said.as_str(), |_| "unable to open database file");
             mapped.cause = Some(format!(
                 "SQLite Error {}: '{said}'.",
-                failure.extended_code & 0xff
+                failure.extended_code.get() & 0xff
             ));
         }
         mapped
