@@ -56,6 +56,12 @@ impl Quads {
         self.uploaded
     }
 
+    /// Whether the last frame left a blur for the next one to make, which
+    /// is due though nothing else changes.
+    pub fn unfinished(&self) -> bool {
+        self.blurs.unfinished()
+    }
+
     /// What its textures and buffer hold on the GPU, in bytes.
     pub fn bytes(&self) -> u64 {
         let texture = |t: &w::Texture| {
@@ -1610,7 +1616,9 @@ mod tests {
 
     /// What a frame with dialogs shows.
     struct Dialogs<'a> {
+        /// A picture kept between frames, and which of its own it shows.
         photo: &'a [u8],
+        version: u64,
         page: &'a [u8],
         film: &'a Yuv,
         /// The badge in the room.
@@ -1637,7 +1645,7 @@ mod tests {
         }
         let photo = Picture {
             id: 1,
-            version: 1,
+            version: shown.version,
             width: 64,
             height: 64,
             rgba: shown.photo,
@@ -1690,6 +1698,7 @@ mod tests {
         let film = picture(1280, 720, 1, 1);
         let open = Dialogs {
             photo: &photo,
+            version: 1,
             page: &page,
             film: &film,
             badge: Color::rgb(250, 60, 67),
@@ -1758,6 +1767,7 @@ mod tests {
         let gpu = (&device, &queue);
         let (photo, page) = (photo(64, 64, 40), photo(90, 60, 90));
         let other = page.iter().rev().copied().collect::<Vec<_>>();
+        let still = photo.iter().rev().copied().collect::<Vec<_>>();
         let film = picture(1280, 720, 1, 1);
         let next = picture(1280, 720, 1, 2);
         let mut list = Surface::scaled_recorder(ROOM.width, ROOM.height, 1.5, 8192);
@@ -1765,6 +1775,7 @@ mod tests {
         let mut quads = Quads::new(&device);
         let mut shown = Dialogs {
             photo: &photo,
+            version: 1,
             page: &page,
             film: &film,
             badge: Color::rgb(250, 60, 67),
@@ -1783,7 +1794,8 @@ mod tests {
             let made: Vec<bool> = (0..blurs.shown().len()).map(|i| blurs.waits(i)).collect();
             let drawn = read(&device, &queue, &target);
             render(gpu, &mut Quads::new(&device), &target, &list);
-            assert!(drawn == read(&device, &queue, &target), "{made:?}");
+            let same = drawn == read(&device, &queue, &target);
+            assert!(same || quads.unfinished(), "{made:?}");
             made
         };
         // Without a dialog there is nothing of it on the GPU.
@@ -1809,6 +1821,9 @@ mod tests {
         assert_eq!(frame(&mut quads, &shown), [true]);
         shown.badge = Color::rgb(250, 160, 67);
         assert_eq!(frame(&mut quads, &shown), [true]);
+        // So does the next picture of an animated one.
+        (shown.photo, shown.version) = (&still, 2);
+        assert_eq!(frame(&mut quads, &shown), [true]);
         assert_eq!(frame(&mut quads, &shown), [false]);
         // A question over the sheet has a blur of its own, and only that one
         // follows the sheet.
@@ -1816,6 +1831,19 @@ mod tests {
         assert_eq!(frame(&mut quads, &shown), [false, true]);
         shown.button = Color::rgb(20, 130, 50);
         assert_eq!(frame(&mut quads, &shown), [false, true]);
+        assert_eq!(frame(&mut quads, &shown), [false, false]);
+        // What moves behind both makes one of them in a frame, by turns, and
+        // when it stops they go on until both show it.
+        for i in 0..6 {
+            shown.badge = Color::rgb(40 * i, 160, 67);
+            let first = i % 2 == 0;
+            assert_eq!(frame(&mut quads, &shown), [first, !first]);
+            assert!(quads.unfinished());
+        }
+        assert_eq!(frame(&mut quads, &shown), [true, false]);
+        assert!(quads.unfinished());
+        assert_eq!(frame(&mut quads, &shown), [false, true]);
+        assert!(!quads.unfinished());
         assert_eq!(frame(&mut quads, &shown), [false, false]);
         // Another window has its own.
         let mut second = Quads::new(&device);
@@ -1837,6 +1865,7 @@ mod tests {
         let film = picture(1280, 720, 1, 1);
         let mut shown = Dialogs {
             photo: &photo,
+            version: 1,
             page: &page,
             film: &film,
             badge: Color::rgb(250, 60, 67),
@@ -1896,6 +1925,7 @@ mod tests {
             };
             let mut shown = Dialogs {
                 photo: &photo,
+                version: 1,
                 page: &page,
                 film: &film,
                 badge: Color::rgb(250, 60, 67),
@@ -1943,7 +1973,7 @@ mod tests {
                 shown.badge = Color::rgb(250, i, 167)
             });
             (shown.sheet, shown.question) = (Some(1.), Some(1.));
-            run("and a question, both made", 2, &mut shown, &|shown, i| {
+            run("and a question, one made", 1, &mut shown, &|shown, i| {
                 shown.badge = Color::rgb(150, i, 67)
             });
         }

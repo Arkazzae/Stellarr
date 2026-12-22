@@ -1,7 +1,8 @@
 //! What lies behind a dialog, blurred: CSS `backdrop-filter` on the GPU.
 //! Each blur is made in three small passes and kept until something behind
-//! it changes. Without a dialog there is nothing here: the pipelines come
-//! with the first one, and the pictures go with the last.
+//! it changes. Where dialogs lie on each other a frame makes one of their
+//! blurs, by turns. Without a dialog there is nothing here: the pipelines
+//! come with the first one, and the pictures go with the last.
 use crate::quads::{Instance, clip_space, pipeline};
 use stellarr_ui::paint::{Behind, Command, Layer, Rect, Shrunk, Surface, Video};
 use wgpu as w;
@@ -15,6 +16,10 @@ pub struct Blurs {
     /// One for each of the frame's blurs, in their order.
     kept: Vec<Option<Blur>>,
     shown: Vec<Shown>,
+    /// How many were made so far.
+    count: u64,
+    /// One of the frame's blurs still shows what was behind it before.
+    unfinished: bool,
 }
 
 struct Tools {
@@ -46,6 +51,10 @@ struct Blur {
     down: w::BindGroup,
     place: w::BindGroup,
     made: Made,
+    /// Tells what it holds from all it held before.
+    serial: u64,
+    /// Frames in a row that made another one though this had changed.
+    waited: u32,
 }
 
 /// All that decides how what lies behind a blur looks, borrowed from a
@@ -66,18 +75,31 @@ struct Seen<'a> {
 /// A [Seen] of its own.
 #[derive(Default)]
 struct Made {
-    from: Option<(Rect, Shrunk, Rect, (u64, u64))>,
+    place: Option<(Rect, Shrunk, Rect)>,
+    packing: (u64, u64),
     commands: Vec<Command>,
     layers: Vec<Layer>,
     behinds: Vec<Behind>,
     videos: Vec<(usize, u64, u64)>,
     sprites: Vec<u8>,
+    /// The serials of the blurs among what it shows.
+    under: Vec<u64>,
+}
+
+impl Seen<'_> {
+    /// Where it lies: as long as this stays, the kept blur fits its place
+    /// even if something in it has changed.
+    fn place(&self) -> (Rect, Shrunk, Rect) {
+        (self.region, self.how, self.extent)
+    }
 }
 
 impl Made {
+    /// Whether it was made from this, but for the blurs in it.
     fn is(&self, seen: &Seen) -> bool {
         let videos = seen.videos.iter().map(video);
-        self.from == Some((seen.region, seen.how, seen.extent, seen.packing))
+        self.place == Some(seen.place())
+            && self.packing == seen.packing
             && self.commands == seen.commands
             && self.layers == seen.layers
             && self.behinds == seen.behinds
@@ -85,8 +107,10 @@ impl Made {
             && self.sprites == seen.sprites
     }
 
-    fn take(&mut self, seen: &Seen) {
-        self.from = Some((seen.region, seen.how, seen.extent, seen.packing));
+    fn take(&mut self, seen: &Seen, under: Vec<u64>) {
+        self.under = under;
+        self.place = Some(seen.place());
+        self.packing = seen.packing;
         self.commands.clear();
         self.commands.extend_from_slice(seen.commands);
         self.layers.clear();
@@ -120,6 +144,44 @@ fn allowed<T>(device: &w::Device, make: impl FnOnce() -> T) -> Option<T> {
             None
         }
         None => Some(made),
+    }
+}
+
+/// The instances of the three steps that make a blur on pictures of `size`.
+fn steps(seen: &Seen, size: (u32, u32), instances: &mut Vec<Instance>) {
+    let Seen {
+        region,
+        how,
+        extent,
+        ..
+    } = *seen;
+    let scale = clip_space(size.0, size.1);
+    let reach = how.reach as f32;
+    let (width, height) = (how.width as f32, how.height as f32);
+    // Only what the next step reads.
+    let columns = [reach, 0., width - 2. * reach, height];
+    let inside = [reach, reach, width - 2. * reach, height - 2. * reach];
+    let from = [
+        (region.x - extent.x) as f32,
+        (region.y - extent.y) as f32,
+        region.width as f32,
+        region.height as f32,
+    ];
+    for (rect, clip, shape) in [
+        (
+            from,
+            [0., 0., width, height],
+            [how.side as f32, how.pad as f32, 0., 0.],
+        ),
+        ([0.; 4], columns, [1., 0., how.sigma, reach]),
+        ([0.; 4], inside, [0., 1., how.sigma, reach]),
+    ] {
+        let mut instance = [0.; 18];
+        instance[..4].copy_from_slice(&rect);
+        instance[4..8].copy_from_slice(&clip);
+        instance[8..12].copy_from_slice(&shape);
+        instance[16..].copy_from_slice(&scale);
+        instances.push(instance);
     }
 }
 
@@ -196,6 +258,8 @@ impl Blur {
             place: tools.reads(device, &tools.place, &pictures[0].1),
             pictures,
             made: Made::default(),
+            serial: 0,
+            waited: 0,
         }
     }
 
@@ -225,36 +289,55 @@ impl Blurs {
         target: impl Fn(Option<usize>) -> (&'a w::TextureView, Rect),
     ) {
         self.shown.clear();
+        self.unfinished = false;
         let behinds = list.backdrops();
         self.kept.truncate(behinds.len());
         if behinds.is_empty() || self.refused {
             return;
         }
-        if self.tools.is_none() {
-            self.tools = allowed(device, || Tools::new(device));
-        }
-        let Some(tools) = &self.tools else {
-            self.refused = true;
-            return;
-        };
         self.kept.resize_with(behinds.len(), || None);
+        if self
+            .blurs(device, list, starts, instances, target)
+            .is_none()
+        {
+            self.refused = true;
+            self.unfinished = false;
+            self.shown.clear();
+            self.kept.clear();
+            // Transparent placeholders again.
+            for behind in behinds {
+                instances[starts[behind.command] as usize][8..16].fill(0.);
+            }
+        }
+    }
+
+    /// [Blurs::prepare] for a frame with blurs; None once the GPU refuses
+    /// something they need.
+    fn blurs<'a>(
+        &mut self,
+        device: &w::Device,
+        list: &Surface,
+        starts: &[u32],
+        instances: &mut Vec<Instance>,
+        target: impl Fn(Option<usize>) -> (&'a w::TextureView, Rect),
+    ) -> Option<()> {
+        if self.tools.is_none() {
+            self.tools = Some(allowed(device, || Tools::new(device))?);
+        }
+        let tools = self.tools.as_ref()?;
+        let behinds = list.backdrops();
         let (commands, layers) = (list.commands(), list.layers());
+        // What each shows now, and whether the kept one was made from it.
+        let mut frame = Vec::with_capacity(behinds.len());
         for (behind, kept) in behinds.iter().zip(&mut self.kept) {
             // The group it is in, the target that one covers, and the first
             // command that is not behind it.
             let group = behind.within.map(|i| &layers[i]);
             let (view, extent) = target(group.and_then(|l| l.within));
             let first = group.map_or(behind.command, |l| l.commands.start);
-            let at = starts[behind.command];
-            let mut shown = Shown {
-                at,
-                within: behind.within,
-                make: None,
-                covers: false,
-            };
             let Some(region) = behind.region.intersection(extent) else {
                 *kept = None;
-                self.shown.push(shown);
+                frame.push(None);
                 continue;
             };
             let how = Shrunk::new(behind.sigma, region.width, region.height);
@@ -274,51 +357,47 @@ impl Blurs {
             let side = |length: u32| length.next_multiple_of(32).min(limit);
             let size = (side(how.width), side(how.height));
             if kept.as_ref().is_none_or(|b| b.size() != size) {
-                *kept = allowed(device, || Blur::new(device, tools, size));
+                *kept = Some(allowed(device, || Blur::new(device, tools, size))?);
             }
-            let holds = kept.as_ref().is_some_and(|b| b.made.is(&seen));
-            let source = if holds {
-                None
-            } else {
-                allowed(device, || tools.reads(device, &tools.shrink, view))
+            let same = kept.as_ref().is_some_and(|b| b.made.is(&seen));
+            frame.push(Some((seen, view, same)));
+        }
+        let turns = self.turns(&frame);
+        for (i, behind) in behinds.iter().enumerate() {
+            let at = starts[behind.command];
+            let mut shown = Shown {
+                at,
+                within: behind.within,
+                make: None,
+                covers: false,
             };
-            let Some(blur) = kept.as_mut().filter(|_| holds || source.is_some()) else {
-                self.refused = true;
-                break;
+            let Some((seen, view, same)) = &frame[i] else {
+                self.shown.push(shown);
+                continue;
             };
-            if let Some(source) = source {
-                blur.made.take(&seen);
+            let under = self.under(seen);
+            let blur = self.kept[i].as_mut()?;
+            let Seen {
+                region,
+                how,
+                extent,
+                ..
+            } = *seen;
+            if turns[i] {
+                let source = allowed(device, || tools.reads(device, &tools.shrink, view))?;
                 shown.make = Some((instances.len() as u32, source));
-                let scale = clip_space(size.0, size.1);
-                let reach = how.reach as f32;
-                let (width, height) = (how.width as f32, how.height as f32);
-                // Only what the next step reads.
-                let columns = [reach, 0., width - 2. * reach, height];
-                let inside = [reach, reach, width - 2. * reach, height - 2. * reach];
-                let from = [
-                    (region.x - extent.x) as f32,
-                    (region.y - extent.y) as f32,
-                    region.width as f32,
-                    region.height as f32,
-                ];
-                for (rect, clip, shape) in [
-                    (
-                        from,
-                        [0., 0., width, height],
-                        [how.side as f32, how.pad as f32, 0., 0.],
-                    ),
-                    ([0.; 4], columns, [1., 0., how.sigma, reach]),
-                    ([0.; 4], inside, [0., 1., how.sigma, reach]),
-                ] {
-                    let mut instance = [0.; 18];
-                    instance[..4].copy_from_slice(&rect);
-                    instance[4..8].copy_from_slice(&clip);
-                    instance[8..12].copy_from_slice(&shape);
-                    instance[16..].copy_from_slice(&scale);
-                    instances.push(instance);
-                }
+                steps(seen, blur.size(), instances);
+                blur.made.take(seen, under);
+                self.count += 1;
+                (blur.serial, blur.waited) = (self.count, 0);
+            } else if *same && blur.made.under == under {
+                blur.waited = 0;
+            } else {
+                blur.waited += 1;
+                self.unfinished = true;
             }
             // From a pixel where it is drawn to one of the small picture.
+            let group = behind.within.map(|i| &layers[i]);
             let (x, y) = group.map_or((0., 0.), |l| (l.area.x as f32, l.area.y as f32));
             let ([a, b, c, d], [mx, my]) = (behind.there, behind.moved);
             let (side, pad) = (how.side as f32, how.pad as f32);
@@ -338,23 +417,54 @@ impl Blurs {
                 group.is_none() && behind.radius == 0 && whole(command.rect) && whole(command.clip);
             self.shown.push(shown);
         }
-        if self.refused {
-            self.shown.clear();
-            self.kept.clear();
-        }
+        Some(())
+    }
+
+    /// The serials of the blurs behind one, as they stand.
+    fn under(&self, seen: &Seen) -> Vec<u64> {
+        let under = self.kept[..seen.behinds.len()].iter();
+        under.map(|b| b.as_ref().map_or(0, |b| b.serial)).collect()
+    }
+
+    /// Which blurs the frame makes: all that have nothing to show in their
+    /// place yet, or else one of those that changed, the one that waited
+    /// longest. So a video behind two dialogs costs a frame one blur, and
+    /// each of them follows it every other frame.
+    fn turns(&self, frame: &[Option<(Seen, &w::TextureView, bool)>]) -> Vec<bool> {
+        let needs = frame.iter().zip(&self.kept).map(|(seen, kept)| {
+            let ((seen, _, same), blur) = (seen.as_ref()?, kept.as_ref()?);
+            if blur.made.place != Some(seen.place()) {
+                Some(u32::MAX)
+            } else if *same && blur.made.under == self.under(seen) {
+                None
+            } else {
+                Some(blur.waited)
+            }
+        });
+        let needs: Vec<Option<u32>> = needs.collect();
+        let most = needs.iter().copied().max().flatten();
+        let next = needs.iter().position(|n| *n == most);
+        let turn = |(i, need): (usize, &Option<u32>)| {
+            need.is_some() && (*need == Some(u32::MAX) || most != Some(u32::MAX) && next == Some(i))
+        };
+        needs.iter().enumerate().map(turn).collect()
+    }
+
+    /// Whether a blur waits for its turn, so that another frame is due.
+    pub fn unfinished(&self) -> bool {
+        self.unfinished
     }
 
     pub fn shown(&self) -> &[Shown] {
         &self.shown
     }
 
-    /// The last blur that hides all before it and needs none of it: the
-    /// window's drawing starts there.
+    /// The last blur that hides all before it while nothing before it is
+    /// needed to make one: the window's drawing starts there.
     pub fn first(&self) -> Option<&Shown> {
-        self.shown
-            .iter()
-            .rev()
-            .find(|b| b.covers && b.make.is_none())
+        let makes = self.shown.iter().position(|b| b.make.is_some());
+        let before = &self.shown[..makes.unwrap_or(self.shown.len())];
+        before.iter().rev().find(|b| b.covers)
     }
 
     /// Whether blur `i` still has to be made from what lies behind it.

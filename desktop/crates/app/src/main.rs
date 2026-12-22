@@ -1374,6 +1374,9 @@ impl State {
         win.window.pre_present_notify();
         frame.present();
         win.frames += 1;
+        if gpu.unfinished() {
+            win.window.request_redraw();
+        }
         let uploaded = gpu.uploaded();
         if mode == Mode::Smoke && role == Role::Main {
             let mut reference =

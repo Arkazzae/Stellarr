@@ -292,6 +292,12 @@ impl Gpu {
         self.quads.uploaded()
     }
 
+    /// Whether another frame is due though nothing changes; see
+    /// [Quads::unfinished](crate::quads::Quads::unfinished).
+    pub fn unfinished(&self) -> bool {
+        self.quads.unfinished()
+    }
+
     pub fn wait(&self) -> Result<()> {
         self.shared.device.poll(w::PollType::Wait)?;
         Ok(())
