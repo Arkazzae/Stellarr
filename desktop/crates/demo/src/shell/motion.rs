@@ -279,7 +279,7 @@ impl ChatScene {
             }
             VoiceMark(_) => s.with_clip(rail, |s| self.rail_focus_ring(s, r, 7, 1, true)),
             Group(_) | VoiceGroup => {
-                let caption = rows::caption_box(r);
+                let caption = self.rail_sizes().caption_box(r);
                 s.with_clip(rail, |s| self.rail_focus_ring(s, caption, 6, 2, false));
             }
             RailSettings(Some(_)) | ThreadRow(..) | ChannelCog(_) | VoiceCog(_) => {
@@ -293,7 +293,9 @@ impl ChatScene {
             Social | Directory => {
                 self.rail_focus_ring(s, Rect::new(r.x, r.y, 46, 46), 16, 2, false)
             }
-            Invite | Manage | RailSettings(None) => self.rail_focus_ring(s, r, 16, 2, false),
+            Invite | Manage | RailSettings(None) => {
+                self.rail_focus_ring(s, r, r.width / 2, 2, false)
+            }
             AccountMenu => self.rail_focus_ring(s, r, 10, 2, false),
             // Your own activity's row and its cross, inside their edge.
             RailActivity => self.rail_focus_ring(s, r, 10, -2, true),

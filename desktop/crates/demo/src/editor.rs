@@ -582,7 +582,8 @@ impl ChatScene {
         let changed = self.shell.coarse != coarse;
         if changed {
             self.shell.coarse = coarse;
-            self.relayout()
+            self.relayout();
+            self.clamp_rail_scroll();
         }
         changed
     }

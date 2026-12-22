@@ -150,16 +150,18 @@ impl ChatScene {
         visit: &mut dyn FnMut(Spot),
     ) -> i32 {
         let row = |y, h| Rect::new(column.x, column.y + y, column.width, h);
+        let sizes = self.rail_sizes();
+        let (tall, caption) = (sizes.row, sizes.caption + 4);
         let mut y = 12;
-        let events = self.events_row(row(y, 32), &mut |c, r| visit(Spot::Row(c, r)));
+        let events = self.events_row(row(y, tall), &mut |c, r| visit(Spot::Row(c, r)));
         y += events;
         for (i, g) in nav.groups.iter().enumerate() {
             if i > 0 || matches!(g.key, SectionKey::Section(_)) {
                 // The space under the events row runs into the caption's own.
                 y += if i == 0 && events > 0 { 12 } else { 16 };
             }
-            visit(Spot::Row(Group(i), row(y, 26)));
-            y += 26;
+            visit(Spot::Row(Group(i), row(y, caption)));
+            y += caption as i32;
             let (height, level) = open(Fold::Group(&g.key));
             if height <= 0. {
                 continue;
@@ -175,14 +177,14 @@ impl ChatScene {
             for &(c, _) in &g.rows {
                 match c {
                     Voice(n) => {
-                        y += self.voice_row(n, row(y, 32), &mut |c, r| visit(Spot::Row(c, r)))
+                        y += self.voice_row(n, row(y, tall), &mut |c, r| visit(Spot::Row(c, r)))
                     }
                     Channel(n) => {
-                        visit(Spot::Row(c, row(y, 32)));
-                        if let Some(r) = self.thread_toggle(n, row(y, 32)) {
+                        visit(Spot::Row(c, row(y, tall)));
+                        if let Some(r) = self.thread_toggle(n, row(y, tall)) {
                             visit(Spot::Row(ThreadList(n), r));
                         }
-                        y += 32;
+                        y += tall as i32;
                         y += self.walk_threads(n, row(y, 0), open, visit);
                     }
                     _ => {}
@@ -233,17 +235,18 @@ impl ChatScene {
         if !still {
             visit(Spot::Open);
         }
+        let sizes = self.rail_sizes();
         for n in 0..count {
-            let top = threads_height(n);
+            let top = sizes.threads(n);
             let r = Rect::new(
                 at.x,
                 at.y + top as i32,
                 at.width,
-                threads_height(n + 1) - top,
+                sizes.threads(n + 1) - top,
             );
             visit(Spot::Row(ThreadRow(i, n), r));
         }
-        let all = threads_height(count);
+        let all = sizes.threads(count);
         if still {
             return all as i32;
         }

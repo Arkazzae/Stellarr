@@ -7,9 +7,6 @@ use stellarr_ui::icons::draw as icon;
 use stellarr_ui::text::{Face, LineBox};
 use view::label_face;
 
-/// The row and the space under it.
-const HEIGHT: i32 = 32 + 4;
-
 #[derive(Default)]
 pub(crate) struct EventsRow {
     meetings: Vec<Meeting>,
@@ -62,7 +59,8 @@ impl ChatScene {
             return 0;
         }
         visit(Events, r);
-        HEIGHT
+        // The row and the space under it.
+        self.rail_sizes().row as i32 + 4
     }
     /// Opens the list past the rail's edge, level with the row.
     pub(super) fn press_events_row(&mut self) {
@@ -94,7 +92,14 @@ impl ChatScene {
         self.rail_wash(s, r, 6, OVER, self.rail_row(Events));
         let row = &self.shell.events;
         let mark = if row.live { MINT } else { BODY };
-        icon(s, "calendar", r.x + 9, r.y + 9, 14, mark);
+        icon(
+            s,
+            "calendar",
+            r.x + 9,
+            r.y + (r.height as i32 - 14) / 2,
+            14,
+            mark,
+        );
         let mut end = r.x + r.width as i32 - 8;
         if row.live {
             // `.now`: 12 px at 550.
@@ -110,7 +115,7 @@ impl ChatScene {
             let words = row.upcoming.to_string();
             let w = (face.width(&words) + 12).max(20);
             end -= w as i32;
-            let pill = Rect::new(end, r.y + 7, w, 18);
+            let pill = Rect::new(end, r.y + (r.height as i32 - 18) / 2, w, 18);
             s.rounded(pill, 9, OVER);
             let x = end + (w - face.width(&words)) as i32 / 2;
             let y = face.line_in(1840, pill.y, pill.height);

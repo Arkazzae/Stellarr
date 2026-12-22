@@ -11,16 +11,45 @@ use view::label_face;
 /// `--on-live`, over the badge of a screen being shared.
 const ON_LIVE: Color = Color::rgb(0, 28, 11);
 
-/// How far down the rail the first `n` threads of a channel reach. Each row
-/// is 41.5 px: 5 px, a line of 12 px at 1.35, 1 px, one of 11 px at 1.3 and
-/// 5 px. The browser rounds where each one starts.
-pub(super) const fn threads_height(n: usize) -> u32 {
-    (83 * n as u32).div_ceil(2)
+/// How large the rows of the rail and their buttons are: as the web has them
+/// for a mouse, or as wide as a finger under `pointer: coarse`.
+#[derive(Clone, Copy)]
+pub(super) struct Sizes {
+    finger: bool,
+    /// `.channel`.
+    pub row: u32,
+    /// `.rail-cap`, without the 4 px under it.
+    pub caption: u32,
+    /// `.ch-cog` and `.ch-threads-toggle`.
+    pub button: u32,
+    /// `.ch-act`.
+    pub mark: u32,
 }
-
-/// `button.group-caption` in its row: a line of 17.6 px in the middle of 22.
-pub(super) fn caption_box(r: Rect) -> Rect {
-    Rect::new(r.x, r.y + 2, r.width, 18)
+impl Sizes {
+    /// How far down the rail the first `n` threads of a channel reach. Each
+    /// row is 41.5 px: 5 px, a line of 12 px at 1.35, 1 px, one of 11 px at
+    /// 1.3 and 5 px. The browser rounds where each one starts.
+    pub fn threads(self, n: usize) -> u32 {
+        let n = n as u32;
+        if self.finger {
+            44 * n
+        } else {
+            (83 * n).div_ceil(2)
+        }
+    }
+    /// `button.group-caption` in its row: a line of 17.6 px in the middle of
+    /// 22, or a finger's target.
+    pub fn caption_box(self, r: Rect) -> Rect {
+        if self.finger {
+            Rect::new(r.x, r.y, r.width, self.caption)
+        } else {
+            Rect::new(r.x, r.y + 2, r.width, 18)
+        }
+    }
+}
+/// The top of something `size` tall in the middle of `r`.
+fn midway(r: Rect, size: u32) -> i32 {
+    r.y + r.height.saturating_sub(size).div_ceil(2) as i32
 }
 
 /// The marks on a seat in the rail.
@@ -32,8 +61,41 @@ pub(crate) struct OccupantMarks {
 }
 
 impl ChatScene {
-    /// Header buttons from the right: invite, edit, create, 32 px round with
-    /// 4 px between them and 12 px to the rail's edge.
+    pub(super) fn rail_sizes(&self) -> Sizes {
+        let finger = self.shell.coarse;
+        let size = |mouse, wide| if finger { wide } else { mouse };
+        Sizes {
+            finger,
+            row: size(32, 44),
+            caption: size(22, 44),
+            button: size(20, 44),
+            mark: size(24, 40),
+        }
+    }
+    /// The seats of voice channel `i` under its row at `r`, and where the
+    /// last one ends. One that can be dragged is as tall as a finger needs.
+    pub(super) fn voice_seats(&self, i: usize, r: Rect) -> (Vec<Rect>, i32) {
+        let voice = self.voice.as_ref();
+        let members = voice.and_then(|v| v.members.get(&v.rooms.get(i)?.id));
+        let mut y = r.y + self.rail_sizes().row as i32;
+        let Some(members) = members.filter(|m| !m.is_empty()) else {
+            return (vec![], y);
+        };
+        y += 2;
+        let seats = members.iter().map(|m| {
+            let tall = if self.shell.coarse && self.occupant_movable(&m.user_id) {
+                44
+            } else {
+                30
+            };
+            let seat = Rect::new(r.x + 28, y, r.width.saturating_sub(32), tall);
+            y += tall as i32;
+            seat
+        });
+        (seats.collect(), y + 4)
+    }
+    /// Header buttons from the right: invite, edit, create, round with 4 px
+    /// between them and 12 px to the rail's edge.
     pub(super) fn header_button(&self, slot: u8) -> Rect {
         let end = self.geometry.rail.x + self.geometry.rail.width as i32;
         let shown = [
@@ -42,7 +104,13 @@ impl ChatScene {
             self.create_in_header(),
         ];
         let before = shown[..usize::from(slot)].iter().filter(|&&b| b).count() as i32;
-        Rect::new(end - 44 - 36 * before, 10, 32, 32)
+        let size = if self.shell.coarse { 44 } else { 32 };
+        Rect::new(
+            end - 12 - size - (size + 4) * before,
+            (52 - size) / 2,
+            size as u32,
+            size as u32,
+        )
     }
     /// Where the server name stops: before the leftmost header button.
     pub(crate) fn header_name_end(&self) -> i32 {
@@ -68,11 +136,13 @@ impl ChatScene {
         };
         hot(self.focus.hovered) || hot(self.focus.focused)
     }
-    /// The managers' cog on a hovered or focused row, at its right edge. A
-    /// channel's thread toggle makes room for it.
+    /// The managers' cog on a hovered or focused row, at its right edge, and
+    /// on every one for a finger, which hovers over none. A channel's thread
+    /// toggle makes room for it.
     pub(super) fn row_cog(&self, c: Control, r: Rect) -> Option<(Control, Rect)> {
         // The cheap test first: controls() asks this for every rail row.
-        if !self.rail_row_hot(c) || !self.suggestions.allowed("manageChannels") {
+        let shown = self.shell.coarse || self.rail_row_hot(c);
+        if !shown || !self.suggestions.allowed("manageChannels") {
             return None;
         }
         let cog = match c {
@@ -80,7 +150,19 @@ impl ChatScene {
             Voice(i) => VoiceCog(i),
             _ => return None,
         };
-        Some((cog, Rect::new(r.x + r.width as i32 - 20, r.y + 6, 20, 20)))
+        Some((cog, self.row_button(r, 0)))
+    }
+    /// The place of a button at the end of the row at `r`, `inset` px short
+    /// of it. A voice channel's box holds its people too.
+    fn row_button(&self, r: Rect, inset: i32) -> Rect {
+        let Sizes { row, button, .. } = self.rail_sizes();
+        let x = r.x + r.width as i32 - inset - button as i32;
+        Rect::new(x, r.y + (row - button) as i32 / 2, button, button)
+    }
+    /// How many people sit there or how much is unread steps back for the
+    /// row's cog.
+    fn count_shown(&self, c: Control, r: Rect) -> bool {
+        !self.rail_row_hot(c) && self.row_cog(c, r).is_none()
     }
     /// The toggle of a channel that has threads, at the row's right edge or
     /// before the cog.
@@ -88,17 +170,17 @@ impl ChatScene {
         if self.thread_count(i) == 0 {
             return None;
         }
-        let cog = self.row_cog(Channel(i), r).map_or(0, |_| 20);
-        Some(Rect::new(r.x + r.width as i32 - 20 - cog, r.y + 6, 20, 20))
+        let cog = self.row_cog(Channel(i), r);
+        Some(self.row_button(r, cog.map_or(0, |(_, cog)| cog.width as i32)))
     }
     /// `.channel-main`: the row up to its buttons, which is what opens it.
     pub(super) fn row_main(&self, c: Control, r: Rect) -> Rect {
-        let cog = self.row_cog(c, r).map_or(0, |_| 20);
+        let cog = self.row_cog(c, r).map_or(0, |(_, cog)| cog.width);
         let other = match c {
-            Channel(i) => self.thread_toggle(i, r).map_or(0, |_| 20),
-            _ => self.voice_mark(c, r).map_or(0, |_| 26),
+            Channel(i) => self.thread_toggle(i, r).map_or(0, |r| r.width),
+            _ => self.voice_mark(c, r).map_or(0, |(_, mark)| mark.width + 2),
         };
-        Rect::new(r.x, r.y, r.width - cog - other, 32)
+        Rect::new(r.x, r.y, r.width - cog - other, self.rail_sizes().row)
     }
     /// The room shows this channel itself, not a thread of it nor the call.
     pub(crate) fn channel_shown(&self, i: usize) -> bool {
@@ -122,14 +204,14 @@ impl ChatScene {
 
     pub(crate) fn paint_header_button(&self, s: &mut Surface, c: Control, r: Rect) {
         let hover = self.rail_hover(c);
-        self.rail_wash(s, r, 16, OVER, hover);
+        self.rail_wash(s, r, r.width / 2, OVER, hover);
         let (name, size) = match c {
             Invite => ("userAdd", 17),
             Manage => ("edit", 16),
             _ => ("plus", 16),
         };
         let ink = self.rail_lit(DIM, if c == Invite { LILAC } else { INK }, hover);
-        let at = (32 - size) / 2;
+        let at = (r.width as i32 - size) / 2;
         icon(s, name, r.x + at, r.y + at, size as u32, ink);
     }
     /// `.group-caption`: 11 px at 600, spaced 0.08 em, cut with an ellipsis.
@@ -148,14 +230,19 @@ impl ChatScene {
     pub(super) fn caption_button(&self, c: Control, r: Rect) -> Option<(Control, Rect)> {
         let Group(i) = c else { return None };
         let shown = self.shell.navigation.is_some() && self.suggestions.allowed("manageChannels");
-        let at = Rect::new(r.x + r.width as i32 - 46, r.y, 22, 22);
+        let end = r.x + r.width as i32;
+        let at = if self.shell.coarse {
+            Rect::new(end - 64, r.y, 44, 44)
+        } else {
+            Rect::new(end - 46, r.y, 22, 22)
+        };
         shown.then_some((RailSettings(Some(i)), at))
     }
     /// `.rail-add` and `.rail-section-cog`: they come in with the caption's
-    /// hover.
+    /// hover, and are always there for a finger.
     pub(super) fn paint_caption_button(&self, s: &mut Surface, c: Control, r: Rect) {
         let RailSettings(Some(i)) = c else { return };
-        let shown = if self.focus.focused == Some(c) {
+        let shown = if self.shell.coarse || self.focus.focused == Some(c) {
             255
         } else {
             self.rail_row(Group(i))
@@ -171,7 +258,8 @@ impl ChatScene {
             "plus"
         };
         let ink = fade(self.rail_lit(DIM, INK, hover), shown);
-        icon(s, name, r.x + 4, r.y + 4, 14, ink);
+        let inset = (r.width as i32 - 14) / 2;
+        icon(s, name, r.x + inset, r.y + inset, 14, ink);
     }
     pub(super) fn paint_caption(&self, s: &mut Surface, c: Control, r: Rect, look: Look) {
         let end = r.x + r.width as i32;
@@ -186,19 +274,21 @@ impl ChatScene {
             (_, true) => BODY,
             _ => DIM,
         };
+        let sizes = self.rail_sizes();
         if look.taking {
-            s.rounded(caption_box(r), 6, OVER);
+            s.rounded(sizes.caption_box(r), 6, OVER);
         }
-        self.paint_caret(s, c, (end - 18, r.y + 6), folded, ink);
-        let room = if i.is_some() && self.suggestions.allowed("manageChannels") {
-            50
-        } else {
-            22
+        let caret = (sizes.caption as i32 - 10) / 2;
+        self.paint_caret(s, c, (end - 18, r.y + caret), folded, ink);
+        // The name ends 4 px short of the caret, or of the button's place.
+        let room = match self.caption_button(c, r) {
+            Some((_, button)) => end - button.x + 4,
+            None => 22,
         };
         Self::spaced(
             s,
             r.x + 8,
-            LineBox::centred(11, r.y, 22),
+            LineBox::centred(11, r.y, sizes.caption),
             end - room,
             &title.to_uppercase(),
             ink,
@@ -209,7 +299,8 @@ impl ChatScene {
         self.rail_wash(s, r, 6, self.appearance.tones.surface_pop, hover);
         let folded = self.listed_threads(i) == 0;
         let ink = self.rail_lit(DIM, INK, hover);
-        self.paint_caret(s, c, (r.x + 5, r.y + 5), folded, ink);
+        let inset = (r.width as i32 - 10) / 2;
+        self.paint_caret(s, c, (r.x + inset, r.y + inset), folded, ink);
     }
     /// The ground of a channel's row.
     fn paint_row_ground(&self, s: &mut Surface, r: Rect, on: bool, hover: u8, look: Look) {
@@ -236,7 +327,8 @@ impl ChatScene {
         };
         self.rail_wash(s, r, 6, ground, hover);
         let ink = self.rail_lit(DIM, INK, if active { 255 } else { hover });
-        icon(s, "gear", r.x + 4, r.y + 4, 13, ink);
+        let inset = midway(r, 13) - r.y;
+        icon(s, "gear", r.x + inset, r.y + inset, 13, ink);
     }
     pub(super) fn paint_channel(&self, s: &mut Surface, c: Control, r: Rect, i: usize, look: Look) {
         let on = self.channel_shown(i);
@@ -264,7 +356,7 @@ impl ChatScene {
         );
         let main = self.row_main(c, r);
         let mut end = main.x + main.width as i32 - 8;
-        if unread > 0 && !self.rail_row_hot(c) {
+        if unread > 0 && self.count_shown(c, r) {
             let n = if unread > 99 {
                 "99+".to_string()
             } else {
@@ -274,8 +366,9 @@ impl ChatScene {
             let wide = face.width(&n);
             let w = wide.max(8) + 10;
             end -= w as i32;
-            s.rounded(Rect::new(end, r.y + 7, w, 18), 9, BRAND);
-            let y = LineBox::centred(11, r.y + 7, 18);
+            let top = midway(r, 18);
+            s.rounded(Rect::new(end, top, w, 18), 9, BRAND);
+            let y = LineBox::centred(11, top, 18);
             face.draw(s, end + (w - wide) as i32 / 2, y, &n, ON_BRAND);
             end -= 8;
         }
@@ -284,7 +377,7 @@ impl ChatScene {
             .is_some_and(|id| self.shell.muted.contains(id));
         if muted {
             end -= 13;
-            icon(s, "bellSlash", end, r.y + 10, 13, DIM);
+            icon(s, "bellSlash", end, midway(r, 13), 13, DIM);
             end -= 8;
         }
         let ink = self.rail_lit(BODY, INK, if on || unread > 0 { 255 } else { hover });
@@ -363,10 +456,10 @@ impl ChatScene {
         let room = &v.rooms[i];
         let members = v.members.get(&room.id).map_or(&[][..], Vec::as_slice);
         self.paint_zone(s, &room.id, r, look.taking, |s| {
-            let head = Rect::new(r.x, r.y, r.width, 32);
+            let head = Rect::new(r.x, r.y, r.width, self.rail_sizes().row);
             self.paint_voice_head(s, c, head, (i, &room.name, members.len()), look);
-            for (n, m) in members.iter().enumerate() {
-                let row = Rect::new(r.x + 28, r.y + 34 + 30 * n as i32, r.width - 32, 30);
+            let (seats, _) = self.voice_seats(i, r);
+            for (n, (m, row)) in members.iter().zip(seats).enumerate() {
                 let pose = self.seat_pose(s, &m.user_id);
                 if row.intersection(self.geometry.rail).is_some() {
                     s.group(pose, row, |s| self.paint_occupant(s, row, (i, n), m));
@@ -386,10 +479,10 @@ impl ChatScene {
         let hover = self.rail_row(c);
         self.paint_row_ground(s, r, on, hover, look);
         let quiet = if on { INK } else { DIM };
-        icon(s, "speaker", r.x + 9, r.y + 9, 14, quiet);
+        icon(s, "speaker", r.x + 9, midway(r, 14), 14, quiet);
         let main = self.row_main(c, r);
         let mut end = main.x + main.width as i32 - 8;
-        if seated > 0 && !self.rail_row_hot(c) {
+        if seated > 0 && self.count_shown(c, r) {
             // `.channel .count`: 11 px at 500, tabular.
             let count = seated.to_string();
             let face = Face::new(11, 500).tabular();
@@ -413,7 +506,9 @@ impl ChatScene {
             0
         };
         self.rail_wash(s, r, 6, OVER, wash);
-        let face = Rect::new(r.x + 4, r.y + 3, 24, 24);
+        let face = Rect::new(r.x + 4, midway(r, 24), 24, 24);
+        // The marks of 13 px stand half a pixel above the middle.
+        let mark = r.y + (r.height as i32 - 13) / 2;
         let marks = self.occupant_marks(i, n);
         self.speaking_ring(s, "rail", face, &m.user_id, marks.speaking);
         self.person_face(s, face, &m.user_id, None, PANEL);
@@ -423,7 +518,7 @@ impl ChatScene {
         let mut end = r.x + r.width as i32 - 4;
         if m.muted {
             end -= 13;
-            icon(s, "micSlash", end, r.y + 8, 13, RED);
+            icon(s, "micSlash", end, mark, 13, RED);
             end -= 8;
         }
         if marks.live {
@@ -432,7 +527,7 @@ impl ChatScene {
             let words = web!("share.live");
             let w = face.width(words) + 10;
             end -= w as i32;
-            let badge = Rect::new(end, r.y + 7, w, 16);
+            let badge = Rect::new(end, midway(r, 16), w, 16);
             s.rounded(badge, 4, self.appearance.tones.live_line);
             let y = LineBox::centred(10, badge.y, badge.height);
             face.draw(s, end + 5, y, words, ON_LIVE);
@@ -440,7 +535,7 @@ impl ChatScene {
         }
         if marks.camera {
             end -= 13;
-            icon(s, "camera", end, r.y + 8, 13, DIM);
+            icon(s, "camera", end, mark, 13, DIM);
             end -= 8;
         }
         let ink = if m.muted {

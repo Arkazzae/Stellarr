@@ -15,9 +15,11 @@ impl ChatScene {
     pub(super) fn voice_mark(&self, row: Control, r: Rect) -> Option<(Control, Rect)> {
         let Voice(i) = row else { return None };
         self.runs_on(i)?;
-        let cog = self.row_cog(row, r).map_or(0, |_| 20);
-        let x = r.x + r.width as i32 - cog - 26;
-        Some((VoiceMark(i), Rect::new(x, r.y + 4, 24, 24)))
+        let cog = self.row_cog(row, r).map_or(0, |(_, cog)| cog.width);
+        let sizes = self.rail_sizes();
+        let x = r.x + (r.width - cog - sizes.mark) as i32 - 2;
+        let y = r.y + (sizes.row - sizes.mark) as i32 / 2;
+        Some((VoiceMark(i), Rect::new(x, y, sizes.mark, sizes.mark)))
     }
     /// No seat is left there for you: the mark tells so and takes no press,
     /// which would seat you in the call and then fail at the activity.
@@ -69,7 +71,8 @@ impl ChatScene {
                 s.border(ring, 9, 2, fade(self.rail_tone(BRAND), lit));
             }
         }
-        self.activity_mark(s, &live.install, &live.name, r.x + 3, r.y + 3, 18);
+        let inset = (r.width as i32 - 18) / 2;
+        self.activity_mark(s, &live.install, &live.name, r.x + inset, r.y + inset, 18);
     }
     /// The mark's name once the pointer has rested on it, as the browser
     /// shows a title: under the mark, on the tiles' card.

@@ -568,6 +568,48 @@ fn a_finger_that_holds_still_lifts_a_row_and_then_gets_its_menu() {
 }
 
 #[test]
+fn a_finger_gets_rows_and_buttons_as_large_as_itself() {
+    let find = |s: &ChatScene, c| {
+        let mut list = s.controls().into_iter();
+        list.find(|(row, _)| *row == c).map(|(_, r)| r)
+    };
+    let mut s = scene();
+    s.composer_permissions(vec!["manageChannels".into(), "moderateMembers".into()]);
+    let row = find(&s, Channel(0)).unwrap();
+    assert_eq!((row.height, find(&s, ChannelCog(0))), (32, None));
+    s.pointer_coarse(true);
+    // The cogs stand on every row, since a finger hovers over none.
+    let row = find(&s, Channel(0)).unwrap();
+    let end = row.x + row.width as i32;
+    assert_eq!(row.height, 44);
+    let cog = Some(Rect::new(end - 44, row.y, 44, 44));
+    assert_eq!(find(&s, ChannelCog(0)), cog);
+    assert!(find(&s, VoiceCog(0)).is_some());
+    let caption = find(&s, Group(0)).unwrap();
+    assert_eq!((caption.y + 48, caption.height), (row.y, 48));
+    let gear = Some(Rect::new(end - 64, caption.y, 44, 44));
+    assert_eq!(find(&s, RailSettings(Some(0))), gear);
+    // A seat grows where it can be dragged, and its channel's box with it.
+    let voice = find(&s, Voice(0)).unwrap();
+    assert_eq!(s.row_main(Voice(0), voice).height, 44);
+    let v = s.voice.as_ref().unwrap();
+    let mut y = None;
+    for (n, someone) in v.members[&v.rooms[0].id].iter().enumerate() {
+        let seat = find(&s, Occupant(0, n)).unwrap();
+        let carried = s.occupant_movable(&someone.user_id);
+        assert_eq!(seat.height, if carried { 44 } else { 30 });
+        assert_eq!(seat.y, y.unwrap_or(seat.y));
+        y = Some(seat.y + seat.height as i32);
+    }
+    assert_eq!(y.unwrap() + 4, voice.y + voice.height as i32);
+    // Dragging still goes by where the rows stand.
+    drag(&mut s, Channel(0), 4, Channel(1));
+    assert!(asked(&mut s).is_some());
+    s.pointer_coarse(false);
+    assert_eq!(find(&s, Channel(0)).unwrap().height, 32);
+}
+
+#[test]
 fn drag_scroll_is_timed_and_bounded() {
     let mut s = scene();
     s.composer_permissions(vec!["manageChannels".into()]);

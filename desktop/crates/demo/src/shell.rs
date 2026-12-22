@@ -8,7 +8,6 @@ mod servers;
 mod voice_mark;
 use super::*;
 use Control::*;
-use rows::threads_height;
 
 #[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Control {
@@ -657,6 +656,8 @@ impl ChatScene {
     /// The rail without the server's own layout.
     fn plain_rows(&self, column: Rect, mut visit: impl FnMut(Control, Rect)) -> i32 {
         let row = |y, h| Rect::new(column.x, column.y + y, column.width, h);
+        let sizes = self.rail_sizes();
+        let (tall, caption) = (sizes.row, sizes.caption + 4);
         let mut y = 12;
         let mut folded = false;
         let mut previous = None;
@@ -674,12 +675,12 @@ impl ChatScene {
                     y += 16;
                 }
                 folded = self.shell.collapsed.contains(&i);
-                visit(Group(i), row(y, 26));
-                y += 26;
+                visit(Group(i), row(y, caption));
+                y += caption as i32;
             }
             if !folded {
-                visit(Channel(i), row(y, 32));
-                y += 32;
+                visit(Channel(i), row(y, tall));
+                y += tall as i32;
             }
         }
         if let Some(voice) = &self.voice
@@ -688,13 +689,13 @@ impl ChatScene {
             if count > 0 {
                 y += 16;
             }
-            visit(VoiceGroup, row(y, 26));
-            y += 26;
+            visit(VoiceGroup, row(y, caption));
+            y += caption as i32;
             if self.shell.voice_folded {
                 return y + 12;
             }
             for i in 0..voice.rooms.len() {
-                y += self.voice_row(i, row(y, 32), &mut visit);
+                y += self.voice_row(i, row(y, tall), &mut visit);
             }
         }
         y + 12
@@ -704,23 +705,18 @@ impl ChatScene {
         let Some(voice) = &self.voice else {
             return 0;
         };
-        let Some(c) = voice.rooms.get(i) else {
+        if i >= voice.rooms.len() {
             return 0;
-        };
-        let count = voice.members.get(&c.id).map_or(0, Vec::len) as u32;
-        let height = 32 + if count > 0 { 6 + 30 * count } else { 0 };
-        visit(Voice(i), Rect::new(r.x, r.y, r.width, height));
-        if let Some(members) = voice.members.get(&c.id) {
-            // Every seat is a control so its person menu can open, with or
-            // without a server layout; dragging stays limited to yourself
-            // and moderators.
-            for n in 0..members.len() {
-                let top = r.y + 34 + 30 * n as i32;
-                let seat = Rect::new(r.x + 28, top, r.width.saturating_sub(32), 30);
-                visit(Occupant(i, n), seat);
-            }
         }
-        height as i32
+        let (seats, end) = self.voice_seats(i, r);
+        visit(Voice(i), Rect::new(r.x, r.y, r.width, (end - r.y) as u32));
+        // Every seat is a control so its person menu can open, with or
+        // without a server layout; dragging stays limited to yourself and
+        // moderators.
+        for (n, seat) in seats.into_iter().enumerate() {
+            visit(Occupant(i, n), seat);
+        }
+        end - r.y
     }
     /// The server tiles and what stands over and under the rail's list.
     pub(super) fn frame_controls(&self, list: &mut Vec<(Control, Rect)>) {
@@ -871,22 +867,23 @@ impl ChatScene {
                 self.account_controls(&mut list);
             }
             let dragging = self.dragging_rail();
-            // Only a hovered or focused row can show a cog, so most frames
-            // skip the per-row check entirely.
-            let cogs = self.suggestions.allowed("manageChannels")
-                && [self.focus.hovered, self.focus.focused].iter().any(|c| {
-                    matches!(
-                        c,
-                        Some(
-                            Channel(_)
-                                | ThreadList(_)
-                                | ChannelCog(_)
-                                | Voice(_)
-                                | VoiceCog(_)
-                                | VoiceMark(_)
-                        )
+            // For a mouse only a hovered or focused row can show a cog, so
+            // most frames skip the per-row check entirely.
+            let near = |c: &Option<Control>| {
+                matches!(
+                    c,
+                    Some(
+                        Channel(_)
+                            | ThreadList(_)
+                            | ChannelCog(_)
+                            | Voice(_)
+                            | VoiceCog(_)
+                            | VoiceMark(_)
                     )
-                });
+                )
+            };
+            let cogs = self.suggestions.allowed("manageChannels")
+                && (self.shell.coarse || near(&self.focus.hovered) || near(&self.focus.focused));
             self.nav(|c, r| {
                 if dragging || r.intersection(g.rail).is_some() {
                     list.push((c, r));
@@ -975,7 +972,7 @@ impl ChatScene {
                 | VoiceCog(_)
                 | VoiceMark(_)
                 | RailSettings(Some(_)) => g.rail.contains(x, y),
-                Voice(_) => g.rail.contains(x, y) && y < r.y + 32,
+                Voice(_) => g.rail.contains(x, y) && y < r.y + self.rail_sizes().row as i32,
                 Person(_) | PersonMore(_) => y >= self.roster_top(),
                 Server(_) => self.server_clip().contains(x, y),
                 Close if self.shell.drawer => x >= g.rail.x + g.rail.width as i32,

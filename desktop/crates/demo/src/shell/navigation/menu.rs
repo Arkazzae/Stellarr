@@ -290,7 +290,8 @@ impl ChatScene {
                 Event::Secondary => self.pointer.unwrap_or_default(),
                 _ => {
                     let r = self.controls().into_iter().find(|(row, _)| *row == c);
-                    r.map_or((0, 0), |(_, r)| (r.x + 24, r.y + 32))
+                    let row = self.rail_sizes().row as i32;
+                    r.map_or((0, 0), |(_, r)| (r.x + 24, r.y + row))
                 }
             };
             return self.open_channel_menu(c, at, matches!(e, Event::Key(_)));

@@ -31,18 +31,17 @@ enum Source {
 /// A group of the rail as it stands at rest, in pixels of its content.
 struct Stand {
     group: usize,
+    /// Its caption, and where its rows start.
     top: i32,
+    body: i32,
     rows: Vec<(Control, i32, i32)>,
 }
 impl Stand {
-    fn body(&self) -> i32 {
-        self.top + 26
-    }
     /// Where its last row of either kind ends, or its last text channel.
     fn end(&self, text: bool) -> i32 {
         let mut rows = self.rows.iter().rev();
         rows.find(|(c, ..)| !text || matches!(c, Channel(_)))
-            .map_or(self.body(), |(_, top, height)| top + height)
+            .map_or(self.body, |(_, top, height)| top + height)
     }
 }
 /// What one list of a sort holds: indices into the server's layout.
@@ -193,6 +192,7 @@ impl ChatScene {
                 (Group(group), _) => out.push(Stand {
                     group,
                     top,
+                    body: top + r.height as i32,
                     rows: vec![],
                 }),
                 (Channel(_) | Voice(_), Some(stand)) => stand.rows.push((c, top, r.height as i32)),
@@ -313,7 +313,7 @@ impl ChatScene {
                 let rows = s.rows.iter().filter(|(c, ..)| kind(c));
                 lists.push(List {
                     items: if closed {
-                        vec![(s.body(), 0); items.len()]
+                        vec![(s.body, 0); items.len()]
                     } else {
                         rows.map(|&(_, top, height)| (top, height)).collect()
                     },
@@ -548,7 +548,7 @@ impl ChatScene {
 
     pub(super) fn reveal_rail(&mut self, c: Control) {
         if let Some(r) = self.rail_rect(c) {
-            self.reveal_box(r.y, r.height.min(32) as i32);
+            self.reveal_box(r.y, r.height.min(self.rail_sizes().row) as i32);
         }
     }
     /// Scrolls just far enough for a box of the screen to be in the rail.
