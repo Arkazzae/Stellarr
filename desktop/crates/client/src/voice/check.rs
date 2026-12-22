@@ -299,7 +299,7 @@ impl Controller {
         if self.camera() {
             return Some(self.preview.clone());
         }
-        let order = self.cameras.as_ref().filter(|o| o.permit.is_some())?;
+        let order = self.cameras.iter().find(|o| o.permit.is_some())?;
         Some(order.want.showcase.own())
     }
     /// Whether the call's own camera is to be shown here.
@@ -583,12 +583,12 @@ mod tests {
         let (mut v, _rx) = in_call();
         let showcase = cameras::Showcase::new(|| {});
         let wants = |sending| {
-            Some(cameras::Cameras {
+            vec![cameras::Cameras {
                 showcase: showcase.clone(),
                 lease: None,
                 watching: vec![],
                 sending,
-            })
+            }]
         };
         // A check that was looking lets go when the activity takes over.
         v.checks.camera = Some(Camera(Arc::default()));

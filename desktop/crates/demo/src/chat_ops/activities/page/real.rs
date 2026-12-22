@@ -419,7 +419,7 @@ fn the_microphones_level_reaches_a_page_the_person_lets_hear_it() {
     };
     click(&mut c, button(670));
     hears(&mut c, "media tiles 3");
-    let wanted = |c: &ChatScene| c.voice.as_ref().unwrap().wanted_cameras().unwrap();
+    let wanted = |c: &ChatScene| c.voice.as_ref().unwrap().wanted_cameras().remove(0);
     until_for(&mut c, "whose cameras it shows", START, |c| {
         wanted(c).watching == ["ola"]
     });

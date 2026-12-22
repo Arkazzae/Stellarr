@@ -662,7 +662,7 @@ pub(super) async fn run(
         clock,
     };
     let mut shown = cameras::Cameras::new(site, link.channel.clone());
-    shown.order(current.cameras.as_ref());
+    shown.order(&current.cameras);
     let mut published = [false; 2];
     let mut decoders: Vec<Remote> = vec![];
     let mut sources = vec![];
@@ -997,7 +997,7 @@ pub(super) async fn run(
                 let was_held=current.held;
                 current=settings.borrow_and_update().clone().ok_or(LOST)?;
                 if target.generation!=current.generation{return Ok(())}
-                shown.order(current.cameras.as_ref());
+                shown.order(&current.cameras);
                 devices.route(&current.routes);
                 peer.mixer.configure(&current.routes)?;
                 let mut changed=muted!=talk::Talk::signalled(&current);
@@ -1278,7 +1278,7 @@ pub(super) async fn run(
                         }
                         // Every picture goes: the outbox keeps only the
                         // newest preview for the window.
-                        let shares=i==0 && shown.shares().is_some();
+                        let shares=i==0 && shown.shares();
                         if (monitor || shares) && !failed && let Some(capture)=captures[i].as_mut() && let Some(picture)=capture.preview(){
                             if shares{shown.picture(&picture)}
                             if !monitor{continue}

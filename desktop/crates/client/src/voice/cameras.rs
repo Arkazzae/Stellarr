@@ -6,9 +6,10 @@
 //! the connection seated in the call. Your own activity shows only you, so
 //! nothing of its camera is sent anywhere.
 //!
-//! The camera opens once. While the call sends it the activity gets the
-//! call's pictures; otherwise the activity opens it itself, and a preview in
-//! the call's settings is drawn from that.
+//! The camera opens once. While the call sends it the activities get the
+//! call's pictures; otherwise one of them opens it itself, the call's before
+//! your own, and the other and a preview in the call's settings are drawn
+//! from that.
 use super::*;
 use crate::chat_ops::activities::Lease;
 use std::sync::{Mutex, MutexGuard};
@@ -255,35 +256,31 @@ fn mirror(order: &Order, routes: &devices::Routes) {
 }
 
 impl Controller {
-    /// What an activity was last heard to want.
+    /// What the activities were last heard to want.
     #[cfg(feature = "fixtures")]
-    pub fn wanted_cameras(&self) -> Option<Cameras> {
-        self.cameras.as_ref().map(|o| o.want.clone())
+    pub fn wanted_cameras(&self) -> Vec<Cameras> {
+        self.cameras.iter().map(|o| o.want.clone()).collect()
     }
-    /// What an activity wants of the cameras, for as long as it runs; none
-    /// lets all of them go.
-    pub fn activity_cameras(&mut self, wanted: Option<Cameras>) {
-        let same = match (&self.cameras, &wanted) {
-            (None, None) => true,
-            (Some(o), Some(w)) => o.want.same(w),
-            _ => false,
-        };
-        if same {
+    /// What each activity wants of the cameras, for as long as it runs: the
+    /// call's before your own. One that is not among them lets all go.
+    pub fn activity_cameras(&mut self, wanted: Vec<Cameras>) {
+        if self.cameras.len() == wanted.len()
+            && (self.cameras.iter().zip(&wanted)).all(|(o, w)| o.want.same(w))
+        {
             return;
         }
-        let mut before = self.cameras.take();
-        // Another activity's hold on the camera goes with it.
-        let shows = |o: &mut Order| {
-            wanted
-                .as_ref()
-                .is_some_and(|w| Arc::ptr_eq(&w.showcase, &o.want.showcase))
-        };
-        if let Some(mut gone) = before.take_if(|o| !shows(o)) {
-            gone.let_go();
-            gone.want.showcase.stop();
+        let mut before = std::mem::take(&mut self.cameras);
+        let of = |o: &Order, w: &Cameras| Arc::ptr_eq(&o.want.showcase, &w.showcase);
+        // An activity's hold on the camera goes with it.
+        for gone in &mut before {
+            if !wanted.iter().any(|w| of(gone, w)) {
+                gone.let_go();
+                gone.want.showcase.stop();
+            }
         }
-        self.cameras = wanted.map(|want| {
-            let (was, mut run, permit, seat) = match before {
+        let orders = wanted.into_iter().map(|want| {
+            let known = before.iter().position(|o| of(o, &want));
+            let (was, mut run, permit, seat) = match known.map(|at| before.swap_remove(at)) {
                 Some(o) => (o.want.sending, o.run, o.permit, o.seat),
                 None => (false, 0, None, None),
             };
@@ -299,28 +296,36 @@ impl Controller {
                 seat,
             }
         });
+        self.cameras = orders.collect();
         self.send();
     }
     /// Gives the camera to whoever may have it before the call hears of a
     /// change, so that it is never opened twice.
     pub(super) fn hold_camera(&mut self) {
         let seat = self.current.map(|_| self.generation);
-        let Some(order) = &mut self.cameras else {
+        let sent = self.capture.as_ref().is_some_and(|p| !p.local);
+        // The first that shows it holds it, and the other gets its pictures.
+        let mut held = sent;
+        let mut opens = None;
+        for order in &mut self.cameras {
+            // The seat in the call's activity went with the call.
+            let gone = seat.is_none() && order.want.lease.is_some();
+            if gone && order.want.sending {
+                order.want.showcase.lose(order.run)
+            }
+            let holds = order.want.sending && !gone && !held;
+            held |= holds;
+            if !holds || order.seat != seat {
+                order.let_go();
+            }
+            if holds && order.permit.is_none() {
+                opens = Some(order)
+            }
+        }
+        let Some(order) = opens else {
             return;
         };
-        let sent = self.capture.as_ref().is_some_and(|p| !p.local);
-        let own = order.want.sending && !sent;
-        if !own || order.seat != seat {
-            order.let_go();
-        }
-        if !own || order.permit.is_some() {
-            return;
-        }
         order.seat = seat;
-        // The seat in the call's activity went with the call.
-        if seat.is_none() && order.want.lease.is_some() {
-            return order.want.showcase.lose(order.run);
-        }
         // An open preview lets go, and shows the activity's pictures.
         if let Some(preview) = &mut self.capture {
             preview.stop();
@@ -337,13 +342,13 @@ impl Controller {
             mirror(order, &self.routes)
         }
     }
-    /// The call's camera went off, and the activity's goes with it, as on
+    /// The call's camera went off, and the activities' goes with it, as on
     /// the web.
     pub(super) fn camera_off(&mut self) {
-        if let Some(order) = &mut self.cameras
-            && std::mem::take(&mut order.want.sending)
-        {
-            order.want.showcase.stop();
+        for order in &mut self.cameras {
+            if std::mem::take(&mut order.want.sending) {
+                order.want.showcase.stop();
+            }
         }
     }
 }

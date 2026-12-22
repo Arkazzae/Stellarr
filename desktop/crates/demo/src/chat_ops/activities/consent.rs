@@ -8,7 +8,6 @@ use super::*;
 use crate::controls::Asking;
 use crate::dialog::QUESTION;
 use stellarr_client::chat_ops::activities::Device;
-use stellarr_client::voice::Cameras;
 
 /// The question open now, by its device and the page's number for it.
 pub(super) struct Consent {
@@ -39,16 +38,6 @@ pub(super) fn device_stop(device: Device) -> &'static str {
     }
 }
 
-/// Which side has the camera, which opens for one: an activity that shows
-/// somebody before one that only may, and the call's before your own.
-fn films(wanted: &[Option<Cameras>; 2]) -> Option<Side> {
-    let of = |side: &Side| wanted[*side as usize].as_ref();
-    let shows = |c: &Cameras| c.sending || !c.watching.is_empty();
-    let order = [Side::Call, Side::Own];
-    let showing = order.into_iter().find(|side| of(side).is_some_and(shows));
-    showing.or_else(|| order.into_iter().find(|side| of(side).is_some()))
-}
-
 impl ChatScene {
     /// Keeps the activities' devices and the voice side in step: the level
     /// they hear, the cameras they show, and the question one has open. An
@@ -63,22 +52,22 @@ impl ChatScene {
             .is_some_and(|v| v.current.is_some() && v.camera() && !v.preview_only());
         // The call's camera going off takes the activity's along before the
         // voice side hears what the activity wants.
-        let mut wanted = Side::BOTH.map(|side| {
-            let s = running.on_mut(side)?;
+        let mut wanted = vec![];
+        for side in [Side::Call, Side::Own] {
+            let Some(s) = running.on_mut(side) else {
+                continue;
+            };
             let hears = s.body.measures();
             s.body.meter(meter.clone().filter(|_| hears));
             s.body.call_camera(camera);
-            s.body.cameras(&self.shell.me_id)
-        });
-        let films = films(&wanted);
+            wanted.extend(s.body.cameras(&self.shell.me_id));
+        }
         let heard = voice.is_some();
         if let Some(v) = voice {
-            v.activity_cameras(films.and_then(|side| wanted[side as usize].take()));
+            v.activity_cameras(wanted);
         }
-        for side in Side::BOTH {
-            if let Some(s) = running.on_mut(side) {
-                s.body.filmed(heard && films.is_none_or(|k| k == side))
-            }
+        for s in running.both_mut() {
+            s.body.filmed(heard)
         }
         // The one with its question open goes first, so that the other's
         // opens as soon as that is answered.
@@ -217,32 +206,5 @@ impl ChatScene {
     pub(crate) fn paint_consent(&self, s: &mut Surface) {
         let how = QUESTION.gone_at_once();
         self.paint_question(s, "activity consent", &how, self.consent_asked());
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use stellarr_client::voice::Showcase;
-
-    #[test]
-    fn the_camera_is_the_calls_first_but_never_kept_from_one_that_shows_it() {
-        let wants = |sending: bool, watching: &[&str]| {
-            Some(Cameras {
-                showcase: Showcase::new(|| {}),
-                lease: None,
-                watching: watching.iter().map(|u| u.to_string()).collect(),
-                sending,
-            })
-        };
-        assert_eq!(films(&[None, None]), None);
-        let may = || wants(false, &[]);
-        assert_eq!(films(&[may(), None]), Some(Side::Own));
-        assert_eq!(films(&[may(), may()]), Some(Side::Call));
-        assert_eq!(films(&[wants(true, &[]), may()]), Some(Side::Own));
-        assert_eq!(
-            films(&[wants(true, &[]), wants(false, &["ola"])]),
-            Some(Side::Call)
-        );
     }
 }

@@ -43,7 +43,7 @@ async fn quiet(cameras: &mut Cameras) {
 #[tokio::test]
 async fn your_own_activity_opens_no_room() {
     let mut c = cameras_of("c1");
-    c.order(Some(&order(&Showcase::new(|| {}), None, &["u2"])));
+    c.order(&[order(&Showcase::new(|| {}), None, &["u2"])]);
     quiet(&mut c).await;
 }
 
@@ -54,9 +54,9 @@ async fn a_room_is_asked_for_by_the_seat_and_given_back() {
     let mut c = cameras_of("c1");
     let showcase = Showcase::new(|| {});
     // A page with no place for anyone needs none.
-    c.order(Some(&order(&showcase, Some("i1"), &[])));
+    c.order(&[order(&showcase, Some("i1"), &[])]);
     quiet(&mut c).await;
-    c.order(Some(&order(&showcase, Some("i1"), &["u2"])));
+    c.order(&[order(&showcase, Some("i1"), &["u2"])]);
     let open = call(&mut c, 7).await;
     assert_eq!(open.method, "ActivityCamera");
     assert_eq!(
@@ -71,7 +71,7 @@ async fn a_room_is_asked_for_by_the_seat_and_given_back() {
         (&sent["channelId"], &sent["sessionId"], &sent["kind"]),
         (&json!("r1"), &json!("s1"), &json!("offer"))
     );
-    c.order(None);
+    c.order(&[]);
     let close = call(&mut c, 9).await;
     assert_eq!(close.args[1]["action"], json!({"op":"close","grant":"g1"}));
     quiet(&mut c).await;
@@ -83,9 +83,9 @@ async fn a_room_is_asked_for_by_the_seat_and_given_back() {
 async fn a_room_that_comes_too_late_is_given_back() {
     let mut c = cameras_of("c1");
     let showcase = Showcase::new(|| {});
-    c.order(Some(&order(&showcase, Some("i1"), &["u2"])));
+    c.order(&[order(&showcase, Some("i1"), &["u2"])]);
     call(&mut c, 1).await;
-    c.order(Some(&order(&showcase, Some("i2"), &["u2"])));
+    c.order(&[order(&showcase, Some("i2"), &["u2"])]);
     let next = call(&mut c, 2).await;
     assert_eq!(next.args[1]["install"], "i2");
     c.answer(&granted(1, "late"));
@@ -103,7 +103,7 @@ async fn a_room_that_comes_too_late_is_given_back() {
 #[tokio::test]
 async fn a_refused_or_closed_session_is_given_back_and_tried_again() {
     let mut c = cameras_of("c1");
-    c.order(Some(&order(&Showcase::new(|| {}), Some("i1"), &["u2"])));
+    c.order(&[order(&Showcase::new(|| {}), Some("i1"), &["u2"])]);
     call(&mut c, 1).await;
     // Refused by the hub, in both ways it refuses.
     c.answer(&json!({"type":"result","id":1,"value":{"error":"no","status":503}}));
@@ -123,18 +123,39 @@ async fn a_refused_or_closed_session_is_given_back_and_tried_again() {
     assert_eq!(open.args[1]["action"]["op"], "open");
 }
 
+// Your camera shows in both activities, whichever of them opened it, and
+// only what the call's has goes to its room.
+#[tokio::test]
+async fn both_activities_get_the_picture_and_the_room_only_the_calls() {
+    let mut c = cameras_of("c1");
+    let (call, own) = (Showcase::new(|| {}), Showcase::new(|| {}));
+    let shows = |showcase, lease, sending| {
+        let mut order = order(showcase, lease, &["u2"]);
+        order.want.sending = sending;
+        order
+    };
+    let picture = crate::voice::stage::solid(320, 240);
+    c.order(&[shows(&call, Some("i1"), false), shows(&own, None, true)]);
+    c.picture(&picture);
+    assert!(call.own().is_none() && own.own().is_some());
+    assert!(c.shares() && !c.relays());
+    c.order(&[shows(&call, Some("i1"), true), shows(&own, None, true)]);
+    c.picture(&picture);
+    assert!(call.own().is_some() && c.relays());
+}
+
 // While the uplink holds the camera's main layer back, the room gets the
 // thumb. Each starts there on a whole picture.
 #[tokio::test]
 async fn the_room_gets_the_layer_the_call_sends() {
     use video::Layer::{Main, Thumb};
     let mut c = cameras_of("c1");
-    c.order(Some(&Order::watching(cameras::Cameras {
+    c.order(&[Order::watching(cameras::Cameras {
         showcase: Showcase::new(|| {}),
         lease: Some(Lease::fixture("i1")),
         watching: vec![],
         sending: true,
-    })));
+    })]);
     let (words, mut room) = unbounded_channel();
     c.room.as_mut().unwrap().words = words;
     let mut gets = |c: &mut Cameras, layer, keyframe| {

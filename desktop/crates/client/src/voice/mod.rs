@@ -190,7 +190,7 @@ pub(super) struct Target {
     /// An activity hears the microphone's level.
     meter: Option<Arc<level::Meter>>,
     /// An activity shows people's cameras.
-    cameras: Option<cameras::Order>,
+    cameras: Vec<cameras::Order>,
 }
 type Receiver = watch::Receiver<Option<Target>>;
 #[derive(Debug)]
@@ -232,8 +232,8 @@ pub struct Controller {
     /// it while there is no call.
     meter: Option<Arc<level::Meter>>,
     gauge: Option<level::Gauge>,
-    /// What an activity wants of the cameras.
-    cameras: Option<cameras::Order>,
+    /// What each activity wants of the cameras.
+    cameras: Vec<cameras::Order>,
     checks: check::Checks,
     screens: Vec<video::Screen>,
     share_audio: bool,
@@ -344,7 +344,7 @@ fn fresh_controller(
             choices: None,
             meter: None,
             gauge: None,
-            cameras: None,
+            cameras: vec![],
             checks: Default::default(),
             screens: Vec::new(),
             share_audio: false,

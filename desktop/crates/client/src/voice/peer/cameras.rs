@@ -1,5 +1,5 @@
-//! What an activity in this call has of the cameras (`voice::cameras`). Its
-//! room on the media server has a connection and a task of its own (`room`),
+//! What the activity in this call, and your own beside it, have of the
+//! cameras (`voice::cameras`). The room of the one in the call on the media server has a connection and a task of its own (`room`),
 //! as on the web (lib/activities/camera.ts), so nothing that befalls it
 //! reaches the call. Only its few words with the server go over the call's
 //! socket, for the server gives the room to the connection that has the seat
@@ -61,8 +61,8 @@ pub(super) struct Cameras {
     site: Site,
     /// The channel, by which the hub knows the activity's place.
     place: String,
-    order: Option<Order>,
-    /// The activity's own capture, with the permit it runs by.
+    orders: Vec<Order>,
+    /// The activities' own capture, with the permit it runs by.
     capture: Option<(Arc<video::Permit>, video::Capture)>,
     room: Option<Room>,
     sessions: u64,
@@ -80,7 +80,7 @@ impl Cameras {
         Self {
             site,
             place,
-            order: None,
+            orders: vec![],
             capture: None,
             room: None,
             sessions: 0,
@@ -91,19 +91,17 @@ impl Cameras {
             turning: false,
         }
     }
-    /// What the activity wants now.
-    pub fn order(&mut self, order: Option<&Order>) {
-        self.order = order.cloned();
-        let permit = self.order.as_ref().and_then(|o| o.permit.as_ref());
+    /// What the activities want now.
+    pub fn order(&mut self, orders: &[Order]) {
+        self.orders = orders.to_vec();
+        let permit = self.orders.iter().find_map(|o| o.permit.as_ref());
         if let Some((held, _)) = &self.capture
             && !permit.is_some_and(|p| Arc::ptr_eq(p, held))
         {
             self.capture = None
         }
-        let seated = self
-            .order
-            .as_ref()
-            .and_then(|o| Some((o.want.lease.clone()?, o)));
+        let mut orders = self.orders.iter();
+        let seated = orders.find_map(|o| Some((o.want.lease.clone()?, o)));
         let Some((lease, order)) = seated else {
             return self.end_room();
         };
@@ -279,23 +277,33 @@ impl Cameras {
         };
         let _ = room.words.send(word);
     }
-    /// The activity has the camera itself, so nothing else may open it.
+    /// An activity has the camera itself, so nothing else may open it.
     pub fn holds(&self) -> bool {
-        self.order.as_ref().is_some_and(|o| o.permit.is_some())
+        self.orders.iter().any(|o| o.permit.is_some())
     }
-    /// The activity has the camera from the call, by its run.
-    pub fn shares(&self) -> Option<u64> {
-        self.order
-            .as_ref()
-            .filter(|o| o.permit.is_none())?
-            .sending()
+    /// The activities have the camera from the call.
+    pub fn shares(&self) -> bool {
+        !self.holds() && self.orders.iter().any(|o| o.want.sending)
     }
-    /// A picture of the camera, for your own tile.
+    /// The others in the call's activity have it from the call.
+    fn relays(&self) -> bool {
+        let seated = |o: &Order| o.want.lease.is_some() && o.want.sending;
+        self.shares() && self.orders.iter().any(seated)
+    }
+    /// A picture of the camera, for your own tile in each activity.
     pub fn picture(&self, picture: &Arc<Picture>) {
-        if let Some(order) = &self.order
-            && let Some(run) = order.sending()
-        {
-            order.want.showcase.mine(run, picture.clone())
+        for order in &self.orders {
+            if let Some(run) = order.sending() {
+                order.want.showcase.mine(run, picture.clone())
+            }
+        }
+    }
+    /// The camera an activity had itself went.
+    fn lose(&self) {
+        for order in &self.orders {
+            if let Some(run) = order.sending() {
+                order.want.showcase.lose(run)
+            }
         }
     }
     /// The call sends its camera's main layer, or holds it back for want of
@@ -314,10 +322,7 @@ impl Cameras {
     /// A picture the call's camera encoded. The web gives the activity the
     /// call's own track, so the main layer goes there too, while it is sent.
     pub fn packet(&mut self, packet: &video::Encoded) {
-        if self.shares().is_some()
-            && packet.layer == self.layer
-            && (packet.keyframe || !self.turning)
-        {
+        if self.relays() && packet.layer == self.layer && (packet.keyframe || !self.turning) {
             self.turning = false;
             self.publish(packet)
         }
@@ -330,13 +335,12 @@ impl Cameras {
     /// The layer of the call's camera to make a whole picture of, if the
     /// room asked for one.
     pub fn key_wanted(&self) -> Option<video::Layer> {
-        (self.shares().is_some() && self.key.swap(false, Ordering::Relaxed)).then_some(self.layer)
+        (self.relays() && self.key.swap(false, Ordering::Relaxed)).then_some(self.layer)
     }
-    /// Runs the activity's own camera; its newest picture, for a preview in
+    /// Runs the camera an activity has itself; its newest picture, for a preview in
     /// the call's settings.
     pub fn tick(&mut self, routes: &devices::Routes) -> Option<Arc<Picture>> {
-        let order = self.order.as_ref()?;
-        let (permit, run) = (order.permit.clone()?, order.sending()?);
+        let permit = self.orders.iter().find_map(|o| o.permit.clone())?;
         // Taken back or lost already: the next order says what follows.
         if permit.revoked() {
             self.capture = None;
@@ -353,7 +357,7 @@ impl Cameras {
             // Stopped by the controller meanwhile, it did not fail.
             if !permit.revoked() {
                 permit.stop();
-                order.want.showcase.lose(run);
+                self.lose();
             }
             self.capture = None;
         }

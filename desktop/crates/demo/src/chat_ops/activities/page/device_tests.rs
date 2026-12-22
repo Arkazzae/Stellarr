@@ -4,7 +4,7 @@
 //! them.
 use super::super::access;
 use super::super::window::Target as Bar;
-use super::pump::Msg;
+use super::pump::{Msg, Shared};
 use super::tests::*;
 use super::*;
 use std::path::PathBuf;
@@ -27,9 +27,12 @@ fn asking(load: u32) -> Page {
 
 /// The page of the latest start says this to the app.
 fn says(c: &ChatScene, op: &str, device: &str, id: u32) {
+    say(&shared(c), op, device, id)
+}
+fn say(page: &Shared, op: &str, device: &str, id: u32) {
     let body = format!(r#"{{"kind":"device","op":"{op}","device":"{device}","id":{id}}}"#);
     let text = format!("fake:bridge {body}");
-    let _ = shared(c).tx.send(Msg::Send(ToHelper::Commit { text }));
+    let _ = page.tx.send(Msg::Send(ToHelper::Commit { text }));
 }
 
 fn asks(c: &mut ChatScene, id: u32) {
@@ -310,7 +313,7 @@ fn a_crashed_page_has_no_question_left() {
 
 /// What the voice side was last told the activity wants of the cameras.
 fn wanted(c: &ChatScene) -> Cameras {
-    c.voice.as_ref().unwrap().wanted_cameras().expect("cameras")
+    c.voice.as_ref().unwrap().wanted_cameras().remove(0)
 }
 
 /// The page has these places for people's cameras: left, top, width and
@@ -493,13 +496,135 @@ fn a_camera_ends_with_the_calls_own_and_with_what_showed_it() {
     };
     deliver(&mut c, View::Update("room-1".into(), playing(bare)));
     c.sync_body();
-    assert!(c.voice.as_ref().unwrap().wanted_cameras().is_none());
+    assert!(c.voice.as_ref().unwrap().wanted_cameras().is_empty());
     deliver(&mut c, View::Update("room-1".into(), playing(asking(1))));
     c.sync_body();
     wanted(&c);
     c.leave_activity();
     c.sync_body();
-    assert!(c.voice.as_ref().unwrap().wanted_cameras().is_none());
+    assert!(c.voice.as_ref().unwrap().wanted_cameras().is_empty());
+    drop(c);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn two_activities_have_the_devices_each_for_itself() {
+    let (mut c, dir) = running("both", true);
+    let (mine, ..) = Handle::page_fixture("room-2", BOARD, "Zeszyt");
+    let mine = View::Playing(PERSONAL.into(), mine, playing(asking(0)));
+    deliver(&mut c, mine);
+    c.sync_body();
+    until(&mut c, "your own page", |c| {
+        let s = c.activity.sessions.on(Side::Own).unwrap();
+        s.state(c.activity.clock).is_none()
+    });
+    let pages = setup(&c).watch.runs.lock().unwrap().clone();
+    let [call, own] = &pages[..] else {
+        panic!("two pages")
+    };
+    let yes = |c: &mut ChatScene, start| {
+        until(c, "the question", |c| c.consent_open());
+        let card = c.activity_question_card().unwrap();
+        click(c, card.yes.unwrap());
+        answered(c, start, 1, true);
+    };
+    // One question at a time; the second is asked once the first is
+    // answered.
+    say(call, "ask", "cameraTile", 1);
+    until(&mut c, "the question", |c| c.consent_open());
+    say(own, "ask", "cameraTile", 1);
+    yes(&mut c, 1);
+    assert_eq!(count(&c, 2, &[r#""allowed""#]), 0);
+    yes(&mut c, 2);
+    let cameras = |c: &ChatScene| c.voice.as_ref().unwrap().wanted_cameras();
+    for page in [call, own] {
+        say(page, "open", "cameraTile", 1);
+    }
+    until(&mut c, "both cameras", |c| {
+        cameras(c).len() == 2 && cameras(c).iter().all(|w| w.sending)
+    });
+    for wanted in cameras(&c) {
+        wanted.showcase.filmed(camera(ME));
+    }
+    for start in [1, 2] {
+        told(&mut c, start, &[r#""id":1"#, r#""opened":true"#]);
+    }
+    // The level goes only where the person let it.
+    say(own, "ask", "microphoneLevel", 2);
+    until(&mut c, "the question", |c| c.consent_open());
+    let card = c.activity_question_card().unwrap();
+    click(&mut c, card.yes.unwrap());
+    answered(&mut c, 2, 2, true);
+    say(own, "open", "microphoneLevel", 2);
+    told(&mut c, 2, &[r#""id":2"#, r#""opened":true"#]);
+    let v = c.voice.as_mut().unwrap();
+    if v.muted {
+        v.mute();
+    }
+    let (heard, watch) = (meter(&mut c), setup(&c).watch.clone());
+    until(&mut c, "the level", |_| {
+        heard.hear(0.25);
+        pushed(&watch, 2, &[r#""level":0.25"#])
+    });
+    assert_eq!(count(&c, 1, &[r#""level":"#]), 0);
+    // Your own leaves with its devices, and the call's keeps its camera.
+    c.fire_on(Side::Own, Bar::Leave);
+    c.sync_body();
+    let [left] = &cameras(&c)[..] else {
+        panic!("one activity's cameras")
+    };
+    assert!(left.lease.is_some() && left.sending && left.showcase.own().is_some());
+    assert_eq!(count(&c, 1, &[r#""ended""#]), 0);
+    assert!(!session(&c).body.measures());
+    // With the last of them nobody has a camera any more.
+    c.fire_on(Side::Call, Bar::Leave);
+    c.sync_body();
+    assert!(cameras(&c).is_empty());
+    drop(c);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_yes_to_one_activity_gives_the_other_no_camera() {
+    let (mut c, dir) = running("neighbour", true);
+    camera_allowed(&mut c, 1, 1);
+    // Your own has not said it wants the camera, then it only may ask.
+    let bare = Page {
+        permissions: vec![],
+        ..asking(0)
+    };
+    let (mine, ..) = Handle::page_fixture("room-2", BOARD, "Zeszyt");
+    deliver(&mut c, View::Playing(PERSONAL.into(), mine, playing(bare)));
+    c.sync_body();
+    until(&mut c, "your own page", |c| {
+        let s = c.activity.sessions.on(Side::Own).unwrap();
+        s.state(c.activity.clock).is_none()
+    });
+    let cameras = |c: &ChatScene| c.voice.as_ref().unwrap().wanted_cameras();
+    let own = setup(&c).watch.runs.lock().unwrap()[1].clone();
+    // The place it has for you stays the page's.
+    places(&mut c, &[("me", [40, 40, 160, 120])]);
+    let page = page_at(&c, (100, 100));
+    cameras(&c)[0].showcase.filmed(camera(ME));
+    told(&mut c, 1, &[r#""id":1"#, r#""opened":true"#]);
+    assert_eq!(cameras(&c).len(), 1);
+    assert!(shows(&c, (100, 100), page) && !shows(&c, (100, 100), ME));
+    say(&own, "ask", "cameraTile", 5);
+    answered(&mut c, 2, 5, false);
+    assert!(!c.consent_open());
+    say(&own, "open", "cameraTile", 5);
+    told(&mut c, 2, &[r#""id":5"#, r#""ended":true"#]);
+    deliver(&mut c, View::Update("room-2".into(), playing(asking(0))));
+    c.sync_body();
+    let [call, yours] = &cameras(&c)[..] else {
+        panic!("two activities")
+    };
+    assert!(call.sending && !yours.sending);
+    assert!(call.showcase.own().is_some() && yours.showcase.own().is_none());
+    assert!(!shows(&c, (100, 100), ME));
+    say(&own, "open", "cameraTile", 6);
+    told(&mut c, 2, &[r#""id":6"#, r#""ended":true"#]);
+    assert_eq!(count(&c, 2, &[r#""opened":true"#]), 0);
     drop(c);
     let _ = std::fs::remove_dir_all(&dir);
 }
