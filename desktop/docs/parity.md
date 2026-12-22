@@ -34,7 +34,8 @@ Known differences:
 
 - The pages that ask for the instance's address and to trust a certificate have no web counterpart: a browser has an address bar and keeps certificates itself. See [servers the client accepts](../packaging/README.md#servers-the-client-accepts). The demo is the app's own too.
 - An identity provider signs in through the system browser and the instance's approval page for the desktop, since the API has no return to a loopback address for native clients. Registration through a provider is finished in the browser, which asks for the invite link again.
-- On macOS, and on Linux without a Secret Service, neither the session nor the mark of a remembered device is kept after the app quits.
+- On Linux without a Secret Service, and on macOS when the app is refused its key in the keychain, neither the session nor the mark of a remembered device is kept after the app quits. macOS asks about that key again after each update.
+- On macOS there are no passkeys, neither to sign in with nor to add: the system gives them only to an app signed with an Apple certificate.
 - A mark of a remembered device that the instance no longer takes stays sealed until a newer one replaces it, where a browser drops an expired cookie. The instance then does not offer **Kontynuuj na tym urządzeniu**.
 - Nothing is copied or cut out of a password, a token, a PIN or a code, not even while the password is shown, where a browser copies both. Shift with a click does not extend a selection, and a drag held still past the end of a long value does not scroll on.
 - In a low window the scene beside the form shrinks to fit, where the web cuts off its lower part.
@@ -51,7 +52,7 @@ Known differences:
 
 - The web keeps showing those rooms until its next reconnect.
 - The launcher at the foot of the server column closes as the pointer leaves, instead of 140 ms later.
-- The count that the installed web app shows on its icon is on the Windows taskbar button, and on Linux in docks that read the launcher entry signal.
+- The count that the installed web app shows on its icon is on the Windows taskbar button, on the app's icon in the Dock on macOS, and on Linux in docks that read the launcher entry signal.
 - The open navigation and members drawers are solid over a wallpaper, and a closed one casts no shadow. On the web they are see-through, and the shadow stays at the window's edge.
 
 ## Room header
@@ -273,7 +274,7 @@ Known differences:
 
 **Web:** each component's transitions and keyframes. **Desktop:** [motion](../crates/ui/src/motion.rs), `dialog.rs`, [the system's setting](../crates/app/src/calm.rs).
 
-**Ogranicz animacje** lands everything at once. The system's wish for less motion changes what the web's `prefers-reduced-motion` rules change. It is read on Windows and through the Linux desktop portal, and followed while the app runs.
+**Ogranicz animacje** lands everything at once. The system's wish for less motion changes what the web's `prefers-reduced-motion` rules change. It is read on Windows, on macOS and through the Linux desktop portal, and followed while the app runs.
 
 Known differences:
 
@@ -307,4 +308,8 @@ Known differences:
 
 **Web:** the browser. **Desktop:** [packaging](../packaging/README.md).
 
-Linux x64 gets an AppImage, a deb and an rpm, and Windows x64 an installer for one user and a portable ZIP. The app does not look for new versions: a newer package installs over the old one.
+Linux x64 gets an AppImage, a deb and an rpm, Windows x64 an installer for one user and a portable ZIP, and Macs with Apple silicon a disk image. The app does not look for new versions: a newer package installs over the old one. It can start with the system on all three, on macOS once it is in **Applications**.
+
+Known differences:
+
+- macOS lets a new version open only after **Open Anyway** in its settings, and asks again for the microphone, the camera and the screen, which a browser is asked once.
