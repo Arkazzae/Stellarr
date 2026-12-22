@@ -7,6 +7,7 @@
 #![allow(dead_code)]
 
 pub mod instance;
+pub mod provider;
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Receiver;

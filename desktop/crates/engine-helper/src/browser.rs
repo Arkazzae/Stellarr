@@ -7,7 +7,7 @@
 
 use crate::cef::{self, Object, Ref, Text, call, lib, zeroed};
 use crate::note;
-use crate::{host, state, tell, watchdog};
+use crate::{host, player, state, tell, watchdog};
 use std::collections::HashMap;
 use std::ffi::{c_int, c_void};
 use std::path::{Path, PathBuf};
@@ -392,7 +392,7 @@ unsafe extern "C" fn before_popup(
     target_url: *const cef::cef_string_t,
     _target_frame_name: *const cef::cef_string_t,
     _disposition: cef::cef_window_open_disposition_t,
-    _user_gesture: c_int,
+    user_gesture: c_int,
     _features: *const cef::cef_popup_features_t,
     _window_info: *mut cef::cef_window_info_t,
     _client: *mut *mut cef::cef_client_t,
@@ -404,10 +404,7 @@ unsafe extern "C" fn before_popup(
     unsafe {
         let _browser = Ref::adopt(browser);
         let _frame = Ref::adopt(frame);
-        tell(FromHelper::Refused {
-            what: "popup".into(),
-            url: cef::read(target_url),
-        });
+        host::new_window("popup", cef::read(target_url), user_gesture != 0);
     }
     1
 }
@@ -418,7 +415,10 @@ unsafe extern "C" fn after_created(
 ) {
     // SAFETY: the reference is ours and is kept until the browser closes.
     *state().browser.lock().unwrap() = unsafe { Ref::adopt(browser) };
-    inject::attach();
+    // A provider's player runs as its provider wrote it.
+    if !shows_player() {
+        inject::attach();
+    }
     watchdog::watch();
 }
 
@@ -483,9 +483,19 @@ unsafe extern "C" fn load_error(
     // SAFETY: references ours, strings lent.
     unsafe {
         let _browser = Ref::adopt(browser);
-        let _frame = Ref::adopt(frame);
+        let frame = Ref::adopt(frame);
+        let mut url = cef::read(url);
+        if let Some(player) = host::player_shown() {
+            // What fails inside the player is its provider's to show, and a
+            // load cut short for the next one is no failure.
+            let nested = frame.as_ref().is_none_or(|f| host::nested(f.ptr()));
+            if nested || code == cef::ERR_ABORTED {
+                return;
+            }
+            url = player;
+        }
         tell(FromHelper::Failed {
-            url: cef::read(url),
+            url,
             code,
             text: cef::read(text),
         });
@@ -1014,6 +1024,16 @@ fn focus() -> Ref<cef::cef_focus_handler_t> {
 
 // --- The app's messages, on the UI thread. ---
 
+/// Whether the browser shows a video provider's player.
+fn shows_player() -> bool {
+    state()
+        .open
+        .lock()
+        .unwrap()
+        .as_ref()
+        .is_some_and(|o| o.player)
+}
+
 fn browser_host() -> Option<Ref<cef::cef_browser_host_t>> {
     let browser = state().browser.lock().unwrap().clone()?;
     let browser = browser.ptr();
@@ -1056,6 +1076,12 @@ fn create(open: wire::Open) {
         return;
     }
     let url = Text::new(&host::page(&open.origin));
+    // An activity is told the app's language; a provider reads the browser's.
+    let languages = Text::new(&match open.locale.as_str() {
+        "" | "en" => "en".into(),
+        own => format!("{own},en"),
+    });
+    let player = open.player;
     *state().open.lock().unwrap() = Some(open);
     let mut window: cef::cef_window_info_t = zeroed();
     window.size = std::mem::size_of::<cef::cef_window_info_t>();
@@ -1069,6 +1095,9 @@ fn create(open: wire::Open) {
     // history and caches stay in memory and go with the helper.
     let mut memory: cef::cef_request_context_settings_t = zeroed();
     memory.size = std::mem::size_of::<cef::cef_request_context_settings_t>();
+    if player {
+        memory.accept_language_list = languages.cef();
+    }
     // SAFETY: on the UI thread after the context exists; the settings are
     // lent for the call and the new context's reference is ours.
     let context = unsafe {
@@ -1234,7 +1263,12 @@ pub(crate) fn handle(message: ToHelper) {
                 call!(host.ime_commit_text(&text.cef(), &NO_RANGE, 0));
             }
             ToHelper::CancelComposition => call!(host.ime_cancel_composition()),
-            ToHelper::Focus(focus) => call!(host.set_focus(focus as c_int)),
+            ToHelper::Focus(focus) => {
+                call!(host.set_focus(focus as c_int));
+                if focus && shows_player() {
+                    crate::run_script(player::FOCUS);
+                }
+            }
             ToHelper::PointerLock(granted) => inject::grant(granted),
             ToHelper::Motion { dx, dy } => inject::motion(dx, dy),
             // The app resizes the view itself.

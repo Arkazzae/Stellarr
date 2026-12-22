@@ -6,7 +6,8 @@
 //! The browser shows only the host page, which the helper serves itself at
 //! `<instance>/_stellarr/host/` so that the page has the instance's origin and
 //! may frame the activity under the instance's own headers. Everything else
-//! the page and the activity load comes from the network unchanged.
+//! the page and the activity load comes from the network unchanged. A video
+//! provider's player is shown the same way, in a stricter page (`player`).
 //!
 //! The bindings exist for Linux and Windows; elsewhere the crate is empty.
 #![cfg(any(target_os = "linux", windows))]
@@ -18,6 +19,7 @@ pub mod cef;
 mod browser;
 #[allow(clippy::too_many_arguments)]
 mod host;
+mod player;
 mod sandbox;
 mod watchdog;
 
@@ -413,10 +415,15 @@ pub(crate) fn on_ui(job: impl FnOnce() + Send + 'static) {
 
 /// Hands a JSON message to the host page.
 pub(crate) fn push(body: &str) {
+    run_script(&format!("window.__stellarrHost?.deliver({body});"));
+}
+
+/// Runs a script of the helper's own in the host page.
+pub(crate) fn run_script(code: &str) {
     let Some(browser) = state().browser.lock().unwrap().clone() else {
         return;
     };
-    let code = Text::new(&format!("window.__stellarrHost?.deliver({body});"));
+    let code = Text::new(code);
     let url = Text::new("stellarr:push");
     let browser = browser.ptr();
     // SAFETY: a live browser on the UI thread; the frame reference is ours.

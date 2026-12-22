@@ -7,13 +7,16 @@
 //! performs the call with its own signed-in client and replies; the account
 //! session never enters the engine. Only the main frame's requests are
 //! answered here, and only while the main frame shows the host page.
+//!
+//! A video provider's player gets a page of its own there (`player`): no
+//! scripts, no bridge, and limits on what the player fetches.
 
 use crate::cef::{self, Object, Ref, Text, call, zeroed};
-use crate::{state, tell};
+use crate::{player, state, tell};
 use std::collections::HashMap;
 use std::ffi::{c_int, c_void};
 use std::sync::{LazyLock, Mutex};
-use stellarr_engine::wire::{self, FromHelper};
+use stellarr_engine::wire::{self, FromHelper, Open};
 
 const PREFIX: &str = "/_stellarr/host/";
 
@@ -73,15 +76,18 @@ struct Waiter {
 
 static WAITING: LazyLock<Mutex<HashMap<u64, Waiter>>> = LazyLock::new(Default::default);
 
-fn headers(origin: &str, src: &str) -> Vec<(&'static str, String)> {
-    let files = src.rfind('/').map_or(src, |end| &src[..=end]);
+fn headers(open: &Open) -> Vec<(&'static str, String)> {
+    let (origin, src) = (&open.origin, &open.src);
+    let policy = if open.player {
+        player::policy(src)
+    } else {
+        let files = src.rfind('/').map_or(src.as_str(), |end| &src[..=end]);
+        format!(
+            "default-src 'none'; script-src {origin}{PREFIX}; connect-src {origin}{PREFIX}bridge; frame-src {files}; style-src 'unsafe-inline'; img-src data: blob:; base-uri 'none'; form-action 'none'; object-src 'none'; frame-ancestors 'none'"
+        )
+    };
     vec![
-        (
-            "Content-Security-Policy",
-            format!(
-                "default-src 'none'; script-src {origin}{PREFIX}; connect-src {origin}{PREFIX}bridge; frame-src {files}; style-src 'unsafe-inline'; img-src data: blob:; base-uri 'none'; form-action 'none'; object-src 'none'; frame-ancestors 'none'"
-            ),
-        ),
+        ("Content-Security-Policy", policy),
         ("Cache-Control", "no-store".into()),
         ("X-Content-Type-Options", "nosniff".into()),
         ("Referrer-Policy", "strict-origin-when-cross-origin".into()),
@@ -176,21 +182,26 @@ unsafe extern "C" fn open(
         let request = request.ptr();
         let url = cef::take(call!(request.get_url()));
         let method = cef::take(call!(request.get_method()));
-        let (origin, src) = match state().open.lock().unwrap().as_ref() {
-            Some(open) => (open.origin.clone(), open.src.clone()),
-            None => return 0,
+        let Some(shown) = state().open.lock().unwrap().clone() else {
+            return 0;
         };
         let path = url
-            .strip_prefix(&prefix(&origin))
+            .strip_prefix(&prefix(&shown.origin))
             .unwrap_or_default()
             .split(['?', '#'])
             .next()
             .unwrap_or_default()
             .to_owned();
         let mut served = Handler::data(this).lock().unwrap();
-        served.headers = headers(&origin, &src);
+        served.headers = headers(&shown);
         *handle_request = 1;
-        if path == "bridge" && method == "POST" {
+        if shown.player && path == "index.html" && method == "GET" {
+            served.status = 200;
+            served.mime = "text/html";
+            served.body = player::page(&shown.title, &shown.src).into_bytes();
+            return 1;
+        }
+        if path == "bridge" && method == "POST" && !shown.player {
             served.mime = "application/json";
             let Some(body) = body(request) else {
                 served.status = 413;
@@ -223,7 +234,7 @@ unsafe extern "C" fn open(
             });
             return 1;
         }
-        match file(&path).filter(|_| method == "GET") {
+        match file(&path).filter(|_| method == "GET" && !shown.player) {
             Some((mime, text)) => {
                 served.status = 200;
                 served.mime = mime;
@@ -399,6 +410,58 @@ unsafe extern "C" fn resource_handler_for(
     }
 }
 
+/// The address of the player shown, None for an activity.
+pub(crate) fn player_shown() -> Option<String> {
+    let open = state().open.lock().unwrap();
+    open.as_ref().filter(|o| o.player).map(|o| o.src.clone())
+}
+
+/// Whether a player's request goes out; an activity's always does, under the
+/// instance's own headers. Asked again for each address a redirect leads to.
+unsafe extern "C" fn before_resource_load(
+    _this: *mut cef::cef_resource_request_handler_t,
+    browser: *mut cef::cef_browser_t,
+    frame: *mut cef::cef_frame_t,
+    request: *mut cef::cef_request_t,
+    callback: *mut cef::cef_callback_t,
+) -> cef::cef_return_value_t {
+    // SAFETY: references ours; a request of a worker has no frame.
+    unsafe {
+        let _browser = Ref::adopt(browser);
+        let _callback = Ref::adopt(callback);
+        let frame = Ref::adopt(frame);
+        let Some(request) = Ref::adopt(request) else {
+            return cef::RV_CANCEL;
+        };
+        if player_shown().is_none() {
+            return cef::RV_CONTINUE;
+        }
+        let main = frame.as_ref().is_some_and(|f| {
+            let f = f.ptr();
+            call!(f.is_main()) != 0
+        });
+        if main {
+            // The page itself asks for nothing but itself.
+            let frame = frame.as_ref().map_or(std::ptr::null_mut(), |f| f.ptr());
+            return if ours(frame, request.ptr()) {
+                cef::RV_CONTINUE
+            } else {
+                cef::RV_CANCEL
+            };
+        }
+        let request = request.ptr();
+        let url = cef::take(call!(request.get_url()));
+        if player::fetches(&url) {
+            return cef::RV_CONTINUE;
+        }
+        tell(FromHelper::Refused {
+            what: "address".into(),
+            url,
+        });
+    }
+    cef::RV_CANCEL
+}
+
 unsafe extern "C" fn resource_response(
     _this: *mut cef::cef_resource_request_handler_t,
     browser: *mut cef::cef_browser_t,
@@ -466,6 +529,67 @@ unsafe extern "C" fn resource_request_handler(
     }
 }
 
+/// Whether a frame lies inside the player's own, which is the main frame's
+/// one child.
+///
+/// # Safety
+/// `frame` is a live frame.
+pub(crate) unsafe fn nested(frame: *mut cef::cef_frame_t) -> bool {
+    // SAFETY: by the caller's promise; the parent's reference is ours.
+    unsafe {
+        Ref::adopt(call!(frame.get_parent())).is_some_and(|parent| {
+            let parent = parent.ptr();
+            call!(parent.is_main()) == 0
+        })
+    }
+}
+
+/// Whether a frame of a player is kept from `url`, as `before_browse` says
+/// it: the player's own frame stays at its provider, the frames inside it
+/// go where its requests may. The app hears that the player's frame did not
+/// load, since a player refused at its first address never will.
+///
+/// # Safety
+/// `frame` is a live frame below the main one.
+unsafe fn player_browse(src: &str, frame: *mut cef::cef_frame_t, url: String) -> c_int {
+    // SAFETY: by the caller's promise.
+    let own = unsafe { !nested(frame) };
+    let goes = if own {
+        player::stays(src, &url)
+    } else {
+        player::fetches(&url)
+    };
+    if goes {
+        return 0;
+    }
+    if own {
+        tell(FromHelper::Failed {
+            url: src.into(),
+            code: -20,
+            text: "the player left its provider".into(),
+        });
+    }
+    tell(FromHelper::Refused {
+        what: "navigation".into(),
+        url,
+    });
+    1
+}
+
+/// A new window the page asked for: none opens. The app hears of the address
+/// when a player's page opened it on a press of the person's.
+pub(crate) fn new_window(what: &str, url: String, gesture: bool) {
+    let web = url.starts_with("https://") && player::fetches(&url);
+    tell(if web && gesture && player_shown().is_some() {
+        FromHelper::Popup { url }
+    } else {
+        FromHelper::Refused {
+            what: what.into(),
+            url,
+        }
+    });
+}
+
 unsafe extern "C" fn before_browse(
     _this: *mut cef::cef_request_handler_t,
     browser: *mut cef::cef_browser_t,
@@ -481,10 +605,13 @@ unsafe extern "C" fn before_browse(
             return 1;
         };
         let (frame, request) = (frame.ptr(), request.ptr());
-        if call!(frame.is_main()) == 0 {
-            return 0;
-        }
         let url = cef::take(call!(request.get_url()));
+        if call!(frame.is_main()) == 0 {
+            return match player_shown() {
+                Some(src) => player_browse(&src, frame, url),
+                None => 0,
+            };
+        }
         let allowed = state()
             .open
             .lock()
@@ -508,16 +635,13 @@ unsafe extern "C" fn open_from_tab(
     frame: *mut cef::cef_frame_t,
     url: *const cef::cef_string_t,
     _disposition: cef::cef_window_open_disposition_t,
-    _gesture: c_int,
+    gesture: c_int,
 ) -> c_int {
     // SAFETY: references ours, url lent.
     unsafe {
         let _browser = Ref::adopt(browser);
         let _frame = Ref::adopt(frame);
-        tell(FromHelper::Refused {
-            what: "new tab".into(),
-            url: cef::read(url),
-        });
+        new_window("new tab", cef::read(url), gesture != 0);
     }
     1
 }
@@ -562,6 +686,7 @@ unsafe extern "C" fn render_terminated(
 /// The browser's request handler: navigation rules and the host page.
 pub(crate) fn request_handler() -> Ref<cef::cef_request_handler_t> {
     let mut resources: cef::cef_resource_request_handler_t = zeroed();
+    resources.on_before_resource_load = Some(before_resource_load);
     resources.get_resource_handler = Some(resource_handler_for);
     resources.on_resource_response = Some(resource_response);
     let resources = Object::create(resources, ());

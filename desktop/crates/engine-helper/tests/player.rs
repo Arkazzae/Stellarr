@@ -1,0 +1,323 @@
+//! A video provider's player in the real engine: what the provider learns,
+//! what the player can reach, and what comes of a press in it. The provider
+//! is a server of the test's own. Needs the engine pack.
+#![cfg(any(target_os = "linux", windows))]
+
+mod support;
+
+use std::time::Duration;
+use stellarr_engine::wire::{Key, KeyKind};
+use stellarr_engine::{FromHelper, Open, ToHelper};
+use support::provider::{ORIGIN, PLAYER, Provider};
+use support::{APP_SANDBOX, Run, native, place};
+
+const PATIENCE: Duration = Duration::from_secs(30);
+/// The ground every page of these tests paints.
+const GROUND: [u8; 3] = [0x20, 0x50, 0x80];
+
+fn start<'a>(name: &str, provider: &Provider, near: bool) -> Run<'a> {
+    let run = Run::start(name, APP_SANDBOX, &provider.switches(near)).unwrap();
+    size(&run, 640, 360);
+    run.send(ToHelper::Open(Open {
+        origin: ORIGIN.into(),
+        src: PLAYER.into(),
+        title: "A film".into(),
+        locale: "pl".into(),
+        volume: 1.0,
+        player: true,
+        ..Default::default()
+    }));
+    run
+}
+
+fn size(run: &Run, width: u32, height: u32) {
+    run.send(ToHelper::Resize {
+        width,
+        height,
+        scale: 1.0,
+    });
+}
+
+/// A page on the ground's colour that runs `script`; it says things to the
+/// test through its console.
+fn page(body: &str, script: &str) -> String {
+    format!(
+        "<!doctype html><style>html,body{{margin:0;height:100%;background:#205080}}</style>{body}\
+         <script>const say = (...a) => console.log('film', ...a);{script}</script>"
+    )
+}
+
+fn said(run: &mut Run, wanted: &str) -> bool {
+    run.hears(
+        PATIENCE,
+        |e| matches!(e, FromHelper::Console { text, .. } if text == wanted),
+    )
+}
+
+/// Every line the page said that starts with `about`.
+fn lines(run: &Run, about: &str) -> Vec<String> {
+    let start = format!("film {about}");
+    run.said
+        .iter()
+        .filter_map(|e| match e {
+            FromHelper::Console { text, .. } if text.starts_with(&start) => Some(text.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+#[ignore = "needs the engine pack"]
+fn a_player_starts_by_itself_and_its_provider_learns_the_instance_alone() {
+    let provider = Provider::start(&page(
+        "",
+        "say('kept', localStorage.getItem('a'), document.cookie || 'none');
+         localStorage.setItem('a', '1');
+         document.cookie = 'a=1; Secure; SameSite=None';
+         const sound = new AudioContext(), tone = sound.createOscillator();
+         tone.connect(sound.destination); tone.start();
+         say('ready');",
+    ));
+    // Twice: what the first run stored went with it.
+    for _ in 0..2 {
+        let mut run = start("player-learns", &provider, false);
+        assert!(
+            run.shows(GROUND, PATIENCE).is_some(),
+            "{:?}\n{}",
+            run.said,
+            run.engine_log()
+        );
+        assert!(said(&mut run, "film ready"), "{:?}", run.said);
+        assert_eq!(lines(&run, "kept"), ["film kept null none"]);
+        // It plays with its sound before anyone pressed anything in it.
+        assert!(
+            run.hears(PATIENCE, |e| matches!(e, FromHelper::Audio { samples, .. }
+                if samples.iter().any(|s| s.abs() > 0.1))),
+            "{:?}",
+            run.said
+        );
+        run.send(ToHelper::Close);
+        run.wait(support::CLOSE, |e| *e == FromHelper::Closed);
+    }
+    let seen = provider.seen();
+    let films: Vec<_> = seen.iter().filter(|s| s.host == "player.test").collect();
+    assert!(films.len() >= 2, "{seen:?}");
+    let film = films[0];
+    assert_eq!(film.path, "/embed/film?autoplay=1");
+    assert_eq!(film.header("referer"), Some("https://chat.test/"));
+    assert_eq!(film.header("cookie"), None);
+    let language = film.header("accept-language").unwrap_or_default();
+    assert!(language.starts_with("pl"), "{language}");
+    assert!(seen.iter().all(|s| s.host != "chat.test"), "{seen:?}");
+}
+
+#[test]
+#[ignore = "needs the engine pack"]
+fn a_player_reaches_the_internet_and_nothing_in_the_persons_network() {
+    let film = page(
+        "",
+        "const ask = (what, url) => fetch(url, { cache: 'no-store' })
+             .then(() => say(what, 'came'), () => say(what, 'refused'));
+         const load = (what, tag, url) => new Promise((done) => {
+             const at = document.createElement(tag);
+             at.onload = () => done(say(what, 'came'));
+             at.onerror = () => done(say(what, 'refused'));
+             setTimeout(() => done(), 3000);
+             at.src = url;
+             document.body.append(at);
+         });
+         const socket = (what, url) => new Promise((done) => {
+             const at = new WebSocket(url);
+             at.onopen = () => done(say(what, 'came'));
+             at.onerror = () => done(say(what, 'refused'));
+         });
+         const call = async () => {
+             const rtc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:127.0.0.1:UDP' }] });
+             rtc.createDataChannel('a');
+             await rtc.setLocalDescription();
+             await new Promise((done) => setTimeout(done, 3000));
+         };
+         (async () => {
+             await ask('elsewhere', 'https://cdn.test/video');
+             await ask('number', 'https://127.0.0.1:NEAR/number');
+             await ask('name', 'https://near.test/name');
+             await ask('number-behind', 'https://cdn.test/to-a-number');
+             await ask('name-behind', 'https://cdn.test/to-a-name');
+             await load('picture', 'img', 'https://near.test/picture');
+             await load('frame', 'iframe', 'https://near.test/frame');
+             await socket('socket', 'wss://near.test/socket');
+             await call();
+             say('done');
+         })();",
+    );
+    let provider = Provider::start(&film);
+    let mut run = start("player-reaches", &provider, false);
+    assert!(said(&mut run, "film done"), "{:?}", run.said);
+    eprintln!("{:?}", run.said);
+    assert_eq!(lines(&run, "elsewhere"), ["film elsewhere came"]);
+    for what in [
+        "number ",
+        "name ",
+        "number-behind",
+        "name-behind",
+        "picture",
+        "socket",
+    ] {
+        let said = lines(&run, what);
+        assert!(said.iter().all(|s| s.ends_with("refused")), "{said:?}");
+        assert!(!said.is_empty(), "{what}");
+    }
+    assert!(provider.near().is_empty(), "{:?}", provider.near());
+    assert_eq!(provider.datagrams(), 0);
+
+    // A provider's own name that leads there is no better.
+    let provider = Provider::start(&film);
+    let mut run = start("player-near", &provider, true);
+    assert!(
+        run.hears(
+            PATIENCE,
+            |e| matches!(e, FromHelper::Failed { url, .. } if url == PLAYER)
+        ),
+        "{:?}",
+        run.said
+    );
+    assert!(provider.seen().is_empty(), "{:?}", provider.seen());
+}
+
+#[test]
+#[ignore = "needs the engine pack"]
+fn a_player_opens_a_pressed_link_and_goes_nowhere_itself() {
+    let provider = Provider::start(&page(
+        "<a href='https://watch.test/film?t=1' target='_blank' style='position:fixed;inset:0 50% 50% 0'></a>
+         <a href='http://watch.test/plain' target='_blank' style='position:fixed;inset:0 0 50% 50%'></a>
+         <a href='https://192.168.1.1/' target='_blank' style='position:fixed;inset:50% 0 0 50%'></a>
+         <a href='https://watch.test/away' style='position:fixed;inset:50% 50% 0 0'></a>",
+        "window.open('https://watch.test/unasked');
+         try { top.location = 'https://watch.test/top'; } catch { say('top refused'); }
+         setTimeout(() => say('ready'), 1000);",
+    ));
+    let mut run = start("player-links", &provider, false);
+    assert!(said(&mut run, "film ready"), "{:?}", run.said);
+    assert!(
+        run.shows(GROUND, PATIENCE).is_some(),
+        "the player stayed: {:?}",
+        run.said
+    );
+    run.click(500, 90);
+    run.click(500, 270);
+    run.click(100, 90);
+    let popups = |run: &Run| {
+        let popup = |e: &FromHelper| match e {
+            FromHelper::Popup { url } => Some(url.clone()),
+            _ => None,
+        };
+        run.said.iter().filter_map(popup).collect::<Vec<_>>()
+    };
+    assert!(
+        run.hears(PATIENCE, |e| matches!(e, FromHelper::Popup { .. })),
+        "{:?}",
+        run.said
+    );
+    run.idle(Duration::from_secs(1));
+    assert_eq!(popups(&run), ["https://watch.test/film?t=1"]);
+    // One that leaves its provider is lost, and the app hears of it.
+    run.click(100, 270);
+    assert!(
+        run.hears(
+            PATIENCE,
+            |e| matches!(e, FromHelper::Failed { url, .. } if url == PLAYER)
+        ),
+        "{:?}",
+        run.said
+    );
+    let seen = provider.seen();
+    assert!(seen.iter().all(|s| s.host != "watch.test"), "{seen:?}");
+}
+
+#[test]
+#[ignore = "needs the engine pack"]
+fn a_player_gets_the_keys_and_the_screen_and_no_device_file_or_notice() {
+    let provider = Provider::start(&page(
+        "<button style='position:fixed;inset:0;opacity:0'></button>",
+        "window.onfocus = () => say('focused');
+         document.onkeydown = (e) => say('key', e.key);
+         document.onfullscreenchange = () => say('full', !!document.fullscreenElement);
+         const told = (what, ask) => Promise.resolve().then(ask).then(
+             (answer) => say(what, answer === 'denied' ? 'refused' : 'given'), () => say(what, 'refused'));
+         (async () => {
+             await told('microphone', () => navigator.mediaDevices.getUserMedia({ audio: true }));
+             await told('camera', () => navigator.mediaDevices.getUserMedia({ video: true }));
+             await told('screen', () => navigator.mediaDevices.getDisplayMedia());
+             await told('notices', () => Notification.requestPermission());
+             await told('clipboard', () => navigator.clipboard.readText());
+             say('ready');
+         })();
+         const press = [
+             () => document.documentElement.requestFullscreen(),
+             () => {
+                 const link = document.createElement('a');
+                 link.download = 'film.txt';
+                 link.href = URL.createObjectURL(new Blob(['film']));
+                 link.click();
+             },
+             () => {
+                 const field = document.createElement('input');
+                 field.type = 'file';
+                 field.click();
+             },
+         ];
+         document.querySelector('button').onclick = () => press.shift()?.();",
+    ));
+    let mut run = start("player-asks", &provider, false);
+    assert!(said(&mut run, "film ready"), "{:?}", run.said);
+    for what in ["microphone", "camera", "screen", "notices", "clipboard"] {
+        assert_eq!(lines(&run, what), [format!("film {what} refused")]);
+    }
+    assert!(run.shows(GROUND, PATIENCE).is_some());
+
+    // The keys go to the player itself, though nothing in it was pressed.
+    run.send(ToHelper::Focus(true));
+    assert!(said(&mut run, "film focused"), "{:?}", run.said);
+    for kind in [KeyKind::Down, KeyKind::Char, KeyKind::Up] {
+        run.send(ToHelper::Key(Key {
+            kind,
+            code: 0x4d,
+            native: native(place::M),
+            character: 'm' as u16,
+            unmodified: 'm' as u16,
+            modifiers: 0,
+        }));
+    }
+    assert!(said(&mut run, "film key m"), "{:?}", run.said);
+
+    run.click(320, 180);
+    // The app gives it the window and takes that back, as it asks.
+    assert!(run.hears(PATIENCE, |e| *e == FromHelper::Fullscreen(true)));
+    size(&run, 1280, 720);
+    assert!(said(&mut run, "film full true"), "{:?}", run.said);
+    run.send(ToHelper::LeaveFullscreen);
+    size(&run, 640, 360);
+    assert!(said(&mut run, "film full false"), "{:?}", run.said);
+
+    run.click(320, 180);
+    // Its sandbox stops a download before the helper is asked.
+    assert!(
+        run.hears(PATIENCE, |e| matches!(e, FromHelper::Console { text, .. }
+            if text.starts_with("Download is disallowed"))),
+        "{:?}",
+        run.said
+    );
+    run.click(320, 180);
+    assert!(
+        run.hears(PATIENCE, |e| matches!(e, FromHelper::Refused { what, .. }
+        if what == "file dialog"))
+    );
+    run.idle(Duration::from_secs(1));
+    let saved = |e: &FromHelper| {
+        matches!(
+            e,
+            FromHelper::Download { .. } | FromHelper::Downloaded { .. }
+        )
+    };
+    assert!(!run.said.iter().any(saved), "{:?}", run.said);
+}

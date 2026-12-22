@@ -248,6 +248,7 @@ fn what_reaches_an_activity_through_the_engine() {
         dock: true,
         files: true,
         gifs: true,
+        player: false,
         downloads: downloads.display().to_string(),
     }));
     expect(&mut run, "ready", Duration::from_secs(30))

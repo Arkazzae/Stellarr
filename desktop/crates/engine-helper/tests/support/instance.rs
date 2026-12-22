@@ -115,7 +115,9 @@ pub struct Front {
     pub spki: String,
 }
 
-async fn front(backend: SocketAddr, hosts: Vec<String>) -> Front {
+/// TLS for these hosts under a certificate of its own: the acceptor, the
+/// certificate (DER) and the SPKI's digest, as `Front` has them.
+pub fn tls(hosts: Vec<String>) -> (TlsAcceptor, Vec<u8>, String) {
     use rcgen::PublicKeyData;
     let key = rcgen::KeyPair::generate().unwrap();
     let cert = rcgen::CertificateParams::new(hosts)
@@ -124,7 +126,6 @@ async fn front(backend: SocketAddr, hosts: Vec<String>) -> Front {
         .unwrap();
     let digest = ring::digest::digest(&ring::digest::SHA256, &key.subject_public_key_info());
     let spki = data_encoding::BASE64.encode(digest.as_ref());
-    let certificate = cert.der().to_vec();
     // A test certificate on loopback: ring's provider is enough, and is what
     // the workspace's rustls already builds.
     #[allow(deprecated)]
@@ -139,7 +140,12 @@ async fn front(backend: SocketAddr, hosts: Vec<String>) -> Front {
         )
         .unwrap();
     config.alpn_protocols = vec![b"http/1.1".to_vec()];
-    let acceptor = TlsAcceptor::from(Arc::new(config));
+    let certificate = cert.der().to_vec();
+    (TlsAcceptor::from(Arc::new(config)), certificate, spki)
+}
+
+async fn front(backend: SocketAddr, hosts: Vec<String>) -> Front {
+    let (acceptor, certificate, spki) = tls(hosts);
     let ip = std::env::var("STELLARR_ENGINE_FRONT_IP").unwrap_or_else(|_| "127.0.0.1".into());
     let listener = TcpListener::bind((ip.as_str(), 0)).await.unwrap();
     let port = listener.local_addr().unwrap().port();
