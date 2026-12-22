@@ -1,7 +1,7 @@
 //! The web's profile pane: the card other people see, then the name, pronouns
 //! and bio, which save together from a bar at the foot of the pane.
 use super::pane::{Decor, Item, Layout, Pane, Target};
-use super::rows::{LABEL, NOTE, Rows, SENTENCE, Words, px, snap};
+use super::rows::{LABEL, NOTE, Rows, SENTENCE, Seat, Words, px, snap};
 use super::*;
 use crate::controls::{State, Well};
 use crate::settings_frame::{SaveBar, SavePlace, flashed};
@@ -802,6 +802,7 @@ impl ChatScene {
             .zip(named)
             .map(|(rect, (target, label))| Item {
                 rect,
+                rest: 0,
                 target,
                 scrolling: false,
                 label,
@@ -866,7 +867,7 @@ impl ChatScene {
             let (x, room) = rows.inside();
             let x = x + 1 + room as i32 - w as i32;
             let high = rows.tall(32);
-            let r = Rect::new(x, rows.y(), w, high);
+            let r = Seat::new(x, rows.fine(), (w, high));
             rows.control(r, Target::Unpicture(Picture::Banner), label);
             rows.skip(high as i32 + 14);
         }

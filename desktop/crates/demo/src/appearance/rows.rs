@@ -14,6 +14,29 @@ pub(crate) const fn snap(n: i32) -> i32 {
     (n + 32) >> 6
 }
 
+/// Where a control stands: the whole pixels of its box, and how far under
+/// their top it begins, in 64ths of one. A button's icon and its label each
+/// take the pixel nearest to their own place.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) struct Seat {
+    pub at: Rect,
+    pub rest: i32,
+}
+impl Seat {
+    /// A box whose top is `y`, in 64ths of a pixel.
+    pub fn new(x: i32, y: i32, (w, h): (u32, u32)) -> Self {
+        Self {
+            at: Rect::new(x, snap(y), w, h),
+            rest: y - px(snap(y)),
+        }
+    }
+}
+impl From<Rect> for Seat {
+    fn from(at: Rect) -> Self {
+        Self { at, rest: 0 }
+    }
+}
+
 /// How words are set: a face, its CSS `line-height` in hundredths and a
 /// colour. A `max-width` in `ch` holds the web's longer sentences in.
 #[derive(Clone, Copy)]
@@ -252,7 +275,7 @@ impl<'a> Rows<'a> {
     }
 
     /// A control of the pane at `r`.
-    pub(super) fn control(&mut self, r: Rect, target: Target, label: &'static str) {
+    pub(super) fn control(&mut self, r: impl Into<Seat>, target: Target, label: &'static str) {
         self.p.item(r, target, label);
     }
     pub(super) fn decor(&mut self, d: Decor) {
@@ -266,7 +289,7 @@ impl<'a> Rows<'a> {
         copy: &[(&str, Words)],
         end: Option<(u32, i32)>,
         under: bool,
-    ) -> Option<Rect> {
+    ) -> Option<Seat> {
         let under = under && self.phone();
         // `gap: 14px 28px`, and 10 once the form is one column.
         let (down, aside) = if self.stacks() { (10, 10) } else { (14, 28) };
@@ -278,7 +301,7 @@ impl<'a> Rows<'a> {
         let words = copy.iter().map(|(t, how)| how.tall(t, room)).sum::<i32>() + gaps;
         let place = |y: i32, w: u32, h: i32| {
             let x = self.x + self.w as i32 - w as i32;
-            Rect::new(x, snap(y), w, snap(h) as u32)
+            Seat::new(x, y, (w, snap(h) as u32))
         };
         let (at, start, tall) = match end {
             None => (None, top, words),
@@ -345,7 +368,9 @@ impl<'a> Rows<'a> {
         let mut copy = vec![(title, LABEL), (detail, SENTENCE)];
         copy.extend(failed.map(|e| (e, SENTENCE.tint(RED))));
         let track = crate::controls::SWITCH;
-        if let Some(r) = self.form(&copy, Some((track.0, px(track.1 as i32))), false) {
+        if let Some(Seat { at: r, .. }) =
+            self.form(&copy, Some((track.0, px(track.1 as i32))), false)
+        {
             // It takes presses 9 px above and below the track.
             let r = Rect::new(r.x, r.y - 9, r.width, r.height + 18);
             self.control(r, target, title)
@@ -354,7 +379,7 @@ impl<'a> Rows<'a> {
 
     /// `.sec-row`: what it is and what to do about it, side by side at
     /// every width. Gives the place of a small button `action` wide.
-    pub fn row(&mut self, copy: &[(&str, Words)], action: Option<u32>) -> Option<Rect> {
+    pub fn row(&mut self, copy: &[(&str, Words)], action: Option<u32>) -> Option<Seat> {
         let shape = Shape {
             pad: 14,
             gap: 2,
@@ -366,7 +391,7 @@ impl<'a> Rows<'a> {
     }
     /// `.acc-security-item`: the button beside the first line, or under the
     /// words in a narrow window.
-    pub fn item(&mut self, copy: &[(&str, Words)], action: Option<u32>) -> Option<Rect> {
+    pub fn item(&mut self, copy: &[(&str, Words)], action: Option<u32>) -> Option<Seat> {
         let shape = Shape {
             pad: 16,
             gap: 3,
@@ -376,7 +401,7 @@ impl<'a> Rows<'a> {
         };
         self.place(shape, copy, action)
     }
-    fn place(&mut self, s: Shape, copy: &[(&str, Words)], action: Option<u32>) -> Option<Rect> {
+    fn place(&mut self, s: Shape, copy: &[(&str, Words)], action: Option<u32>) -> Option<Seat> {
         let high = self.tall(32);
         let under = s.drops && self.stacks();
         let aside = action.filter(|_| !under).map_or(0, |w| w + s.aside);
@@ -399,13 +424,13 @@ impl<'a> Rows<'a> {
         let button = action.map(|w| {
             if under {
                 self.skip(12);
-                let r = Rect::new(self.x, snap(self.y), w, high);
+                let r = Seat::new(self.x, self.y, (w, high));
                 self.skip(high as i32);
                 return r;
             }
             let lower = if s.middle { tall - px(high as i32) } else { 0 };
             let x = self.x + self.w as i32 - w as i32;
-            Rect::new(x, snap(top + lower / 2), w, high)
+            Seat::new(x, top + lower / 2, (w, high))
         });
         self.skip(s.pad);
         button
@@ -414,7 +439,7 @@ impl<'a> Rows<'a> {
     /// window the face and the words stand in the middle, one under the
     /// other, and the button at the left under them. Gives the face's place
     /// and the button's.
-    pub fn person(&mut self, name: &str, handle: &str, action: u32) -> (Rect, Rect) {
+    pub fn person(&mut self, name: &str, handle: &str, action: u32) -> (Rect, Seat) {
         const FACE: u32 = 32;
         const GAP: u32 = 12;
         let high = self.tall(32);
@@ -439,7 +464,7 @@ impl<'a> Rows<'a> {
                 Rect::new(middle(FACE), snap(top), FACE, FACE),
                 middle(room),
                 y,
-                Rect::new(self.x, snap(foot), action, high),
+                Seat::new(self.x, foot, (action, high)),
             )
         } else {
             let tall = words.max(px(FACE.max(high) as i32));
@@ -450,7 +475,7 @@ impl<'a> Rows<'a> {
                 Rect::new(self.x, snap(mid(px(FACE as i32))), FACE, FACE),
                 self.x + (FACE + GAP) as i32,
                 mid(words),
-                Rect::new(right, snap(mid(px(high as i32))), action, high),
+                Seat::new(right, mid(px(high as i32)), (action, high)),
             )
         };
         let mut y = y;
@@ -519,7 +544,7 @@ mod tests {
         let at = |window: u32| {
             let mut p = Pane::new(16, 0, 660);
             let mut rows = Rows::new(&mut p, window);
-            let r = rows.item(&session, Some(73)).unwrap();
+            let r = rows.item(&session, Some(73)).unwrap().at;
             (r.x, r.y)
         };
         // 761 px and wider: at the right end of the row, level with its top.
@@ -529,7 +554,7 @@ mod tests {
         let mut p = Pane::new(16, 0, 350);
         let mut rows = Rows::new(&mut p, 390);
         let r = rows.row(&[("Hasło", TITLE), (SENTENCE, SMALL)], Some(98));
-        assert_eq!(r.map(|r| r.x), Some(16 + 350 - 17 - 98));
+        assert_eq!(r.map(|r| r.at.x), Some(16 + 350 - 17 - 98));
     }
 
     #[test]
@@ -538,7 +563,7 @@ mod tests {
         let at = |window: u32, under: bool| {
             let mut p = Pane::new(0, 0, 350);
             let mut rows = Rows::new(&mut p, window);
-            rows.form(&row, Some((44, px(26))), under).unwrap()
+            rows.form(&row, Some((44, px(26))), under).unwrap().at
         };
         let pad = |window| if window < 768 { 17 } else { 21 };
         for (window, under) in [(1440, true), (768, true), (767, false), (390, false)] {
@@ -561,13 +586,35 @@ mod tests {
             let row_ends = rows.y();
             let under = rows.item(&[("Nazwa", NAME)], Some(90)).unwrap();
             let (_, person) = rows.person("Ada", "@ada", 90);
-            assert!(row.height == under.height && row.height == person.height);
-            (row.height, row_ends)
+            let high = row.at.height;
+            assert!(high == under.at.height && high == person.at.height);
+            (high, row_ends)
         };
         for window in [1280, 760] {
             assert_eq!(at(false, window), (32, 60));
             assert_eq!(at(true, window), (44, 72));
         }
+    }
+
+    /// The buttons of three sessions, which Chrome has at 246.17, 323.41 and
+    /// 400.64 px.
+    #[test]
+    fn a_button_knows_where_between_two_pixels_it_stands() {
+        let mut p = Pane::new(373, 0, 778);
+        p.set_fine(px(121) + 35);
+        let mut rows = Rows::new(&mut p, 1280);
+        let session = [("Linux", NAME), ("To urządzenie, 127.0.0.1", DETAIL)];
+        let mut seats = vec![];
+        rows.group("Aktywne sesje", |rows| {
+            for i in 0..4 {
+                if i > 0 {
+                    rows.rule();
+                }
+                seats.extend(rows.item(&session, (i > 0).then_some(73)));
+            }
+        });
+        let tops: Vec<_> = seats.iter().map(|s| (s.at.y, s.rest)).collect();
+        assert_eq!(tops, [(246, 11), (323, 26), (401, -23)]);
     }
 
     #[test]

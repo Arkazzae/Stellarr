@@ -4,7 +4,7 @@
 //! recorded here for both.
 use super::checks::ACTION;
 use super::*;
-use crate::appearance::rows::{NOTE, Rows, SENTENCE, TITLE, Words, px, snap};
+use crate::appearance::rows::{NOTE, Rows, SENTENCE, Seat, TITLE, Words, px, snap};
 use crate::controls::{Place, State};
 use std::borrow::Cow;
 use stellarr_client::voice::keys::{Chord, Refusal};
@@ -283,8 +283,8 @@ impl ChatScene {
         let x = end - (wide + 8 + least) as i32;
         let record = Rect::new(x, snap(y), wide, tall as u32);
         r.control(record, Target::Voice(Knob::Record(i)), name);
-        let y = snap(y + (px(tall) - px(high as i32)) / 2);
-        let unbind = Rect::new(end - least as i32, y, least, high);
+        let y = y + (px(tall) - px(high as i32)) / 2;
+        let unbind = Seat::new(end - least as i32, y, (least, high));
         r.control(unbind, Target::Voice(Knob::Unbind(i)), clear.label);
         if let Some(why) = self.appearance.voice.key_trouble(Some(i)) {
             r.skip(10);
@@ -313,7 +313,7 @@ impl ChatScene {
             r.resume(top + all);
             (x + w.saturating_sub(wide) as i32, top + (all - tall) / 2)
         };
-        let at = Rect::new(left, snap(y), wide, high);
+        let at = Seat::new(left, y, (wide, high));
         r.control(at, Target::Voice(Knob::Defaults), button.label);
         if let Some(why) = self.appearance.voice.key_trouble(None) {
             r.skip(10);

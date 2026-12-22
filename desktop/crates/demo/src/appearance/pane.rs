@@ -1,4 +1,4 @@
-use super::rows::{Words, px, snap};
+use super::rows::{Seat, Words, px, snap};
 use super::*;
 use crate::controls::{Button, Look, Place, State};
 use crate::dialog::VIEW_IN;
@@ -48,6 +48,8 @@ pub(super) enum Target {
 }
 pub(super) struct Item {
     pub rect: Rect,
+    /// See [Seat].
+    pub rest: i32,
     pub target: Target,
     pub scrolling: bool,
     pub label: &'static str,
@@ -170,9 +172,11 @@ impl Pane {
     pub fn near(&mut self, by: i32) {
         self.y += by - self.gap();
     }
-    pub fn item(&mut self, rect: Rect, target: Target, label: &'static str) {
+    pub fn item(&mut self, seat: impl Into<Seat>, target: Target, label: &'static str) {
+        let Seat { at: rect, rest } = seat.into();
         self.items.push(Item {
             rect,
+            rest,
             target,
             scrolling: true,
             label,
@@ -283,6 +287,7 @@ impl ChatScene {
         let shell = SettingsShell::of(g.w, g.h, live).touched(self.shell.coarse);
         let still = |rect, target, label, icon| Item {
             rect,
+            rest: 0,
             target,
             scrolling: false,
             label,
@@ -517,7 +522,8 @@ impl ChatScene {
         let active = self.setting_active(item.target);
         if let Some((button, off)) = self.setting_button(item) {
             let kit = self.kit(Place::Sheet, ROOM);
-            kit.button(s, rect, &button, State { off, ..state });
+            let rest = item.rest;
+            kit.button(s, rect, &Button { rest, ..button }, State { off, ..state });
             return;
         }
         if item.target == Close {

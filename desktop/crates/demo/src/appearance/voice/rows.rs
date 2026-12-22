@@ -2,6 +2,7 @@
 //! are. A line of text there is seldom a whole number of pixels high, so
 //! the column counts in hundredths and rounds each part where it is put.
 use super::*;
+use crate::appearance::rows::Seat;
 use crate::controls::{Button, Place, Screen, native_height};
 use stellarr_ui::text::{Face, centred_in};
 
@@ -47,9 +48,11 @@ impl Column {
     pub fn end(&self) -> i32 {
         self.left + self.room as i32
     }
-    pub fn item(&mut self, rect: Rect, target: Target, label: &'static str) {
+    pub fn item(&mut self, seat: impl Into<Seat>, target: Target, label: &'static str) {
+        let Seat { at: rect, rest } = seat.into();
         self.items.push(Item {
             rect,
+            rest,
             target,
             scrolling: true,
             label,
@@ -78,8 +81,8 @@ impl Column {
     pub fn heading(&mut self, text: &str) {
         let lead = if self.phone() { 2 } else { 4 };
         let face = Face::new(14, 600);
-        self.line(self.left + lead, self.y - 20, text, face, TITLE, INK);
-        self.y += 3000;
+        self.line(self.left + lead, self.y, text, face, TITLE, INK);
+        self.y += TITLE as i32 + 800;
     }
     fn inset(&self) -> i32 {
         if self.phone() { 17 } else { 21 }
@@ -255,14 +258,11 @@ impl Column {
     }
     /// A button as wide as its words, at the column's start.
     pub fn button(&mut self, knob: Knob, button: &Button<'static>) {
-        let r = Rect::new(
-            self.left,
-            px(self.y),
-            Place::Sheet.width(button).min(self.room),
-            self.high(button),
-        );
-        self.item(r, Target::Voice(knob), button.label);
-        self.y += 100 * r.height as i32;
+        let wide = Place::Sheet.width(button).min(self.room);
+        let high = self.high(button);
+        let seat = Seat::new(self.left, self.y * 16 / 25, (wide, high));
+        self.item(seat, Target::Voice(knob), button.label);
+        self.y += 100 * high as i32;
     }
 }
 
@@ -305,7 +305,7 @@ impl ChatScene {
                 room: (px(end) - px(checks.y)).max(0),
             });
         }
-        p.y = px(end.max(checks.y));
+        p.set_fine(end.max(checks.y) * 16 / 25);
     }
     fn your_voice(&self, v: &Controller, shown: &Shown, c: &mut Column) {
         c.heading(web!("voice.yourVoice"));

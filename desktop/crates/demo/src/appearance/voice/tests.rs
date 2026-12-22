@@ -506,6 +506,27 @@ fn the_panel_stays_in_view_beside_the_settings_and_stands_before_them_in_a_narro
     }
 }
 
+/// Chrome begins the pane at 121.547 px and has a check's button 347.51 px
+/// down, whose label then stands a pixel higher than 348 alone would put it.
+#[test]
+fn a_pane_and_its_buttons_stand_between_two_pixels_as_in_the_browser() {
+    let l = sheet(Page::Voice, 1280).settings_layout();
+    let item = |knob| {
+        let wanted = Target::Voice(knob);
+        l.items.iter().find(|i| i.target == wanted).unwrap()
+    };
+    let button = item(Knob::Check(DeviceKind::Speaker));
+    assert_eq!(button.rect.y, 348);
+    assert!((-32..=-28).contains(&button.rest), "{}", button.rest);
+    let heading = l.decor.iter().find_map(|d| match d {
+        Decor::Text(_, y, _, text, ..) if text == web!("voice.yourVoice") => Some(*y),
+        _ => None,
+    });
+    assert_eq!(heading, Some(124));
+    // 336.563 px, with all that is over it.
+    assert_eq!(item(Knob::Talk(false)).rect.y, 337);
+}
+
 /// Every width the web lays the panes out for keeps its controls inside
 /// their column and apart from each other, and as tall as a finger needs.
 #[test]

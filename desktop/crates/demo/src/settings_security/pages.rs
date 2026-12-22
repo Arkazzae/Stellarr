@@ -1,7 +1,7 @@
 //! What the two panes hold, in the web client's order.
 use super::layout::{Piece, Tone, date};
 use super::*;
-use crate::appearance::rows::{DETAIL, NAME, NOTE, SMALL, TITLE, Words, px};
+use crate::appearance::rows::{DETAIL, NAME, NOTE, SMALL, Seat, TITLE, Words, px};
 use crate::controls::Place;
 use stellarr_client::chat_ops::security::{Identity, Method};
 
@@ -333,7 +333,7 @@ impl ChatScene {
                 at = x;
                 f.skip(high as i32 + 8);
             }
-            let r = Rect::new(at, f.y(), w, high);
+            let r = Seat::new(at, f.fine(), (w, high));
             out.push(Piece::Button(r, Target::Way(way), label.to_owned(), tone));
             let way_named = way_title(way);
             let spoken = tr_fmt!(
@@ -395,7 +395,7 @@ impl ChatScene {
             for (way, left, wide, text) in cells {
                 let target = Target::Way(way);
                 let r = Rect::new(left, from, wide, (foot - from) as u32);
-                out.push(Piece::Button(r, target, String::new(), Tone::Card));
+                out.push(Piece::Button(r.into(), target, String::new(), Tone::Card));
                 out.push(Piece::Icon(
                     way_glyph(way),
                     left + 16,
@@ -539,7 +539,7 @@ impl ChatScene {
                 let w = wide(have, Tone::Quiet).min(f.w());
                 let others = wide(send, Tone::Primary) + wide(web!("common.cancel"), Tone::Quiet);
                 let high = f.tall(36);
-                let r = Rect::new(f.x(), f.y(), w, high);
+                let r = Seat::new(f.x(), f.fine(), (w, high));
                 if w + others + 16 > f.w() {
                     f.skip(high as i32 + 8);
                 }
@@ -601,9 +601,9 @@ impl ChatScene {
         let end = f.x() + f.w() as i32;
         let w = Tone::Primary.width(save, Place::Sheet, false);
         let high = f.tall(36);
-        let r = Rect::new(end - w as i32, f.y(), w, high);
+        let r = Seat::new(end - w as i32, f.fine(), (w, high));
         let cw = Tone::Quiet.width(cancel, Place::Sheet, false);
-        let c = Rect::new(r.x - 8 - cw as i32, r.y, cw, high);
+        let c = Seat::new(r.at.x - 8 - cw as i32, f.fine(), (cw, high));
         out.push(Piece::Button(c, Target::Cancel, cancel.into(), Tone::Quiet));
         out.push(Piece::Button(r, Target::Save, save.into(), Tone::Primary));
         f.skip(high as i32 + 18);
@@ -710,7 +710,7 @@ impl ChatScene {
                     let label = web!("security.sessions.signOutOthers");
                     let w = Self::small(label, Tone::Plain);
                     let high = f.tall(32);
-                    let r = Rect::new(f.x(), f.y(), w, high);
+                    let r = Seat::new(f.x(), f.fine(), (w, high));
                     let all = Target::RevokeOthers;
                     out.push(Piece::Button(r, all, label.into(), Tone::Plain));
                     f.skip(high as i32 + 16);

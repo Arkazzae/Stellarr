@@ -1,5 +1,6 @@
 //! The pane painted: the shared controls where there is one, and what only
 //! this pane has: the theme tiles, the palette's chips and its codes.
+use super::super::rows::{Seat, px, snap};
 use super::layout::{READING, choice_name, choice_width, lead, role_name, sample};
 use super::*;
 use crate::controls::{Kit, Place, State, Well};
@@ -129,14 +130,19 @@ impl ChatScene {
         let ground = if knob == Knob::Reset { PANEL } else { ROOM };
         let kit = self.kit(Place::Sheet, ground);
         if let Some(button) = self.look_button(knob) {
-            kit.button(s, r, &button, state);
+            let rest = item.rest;
+            kit.button(s, r, &Button { rest, ..button }, state);
             return true;
         }
         let on = self.look_on(knob);
         match knob {
             Knob::Tile(i) => self.paint_look_tile(s, r, i, state),
             Knob::Scheme(_) | Knob::Size(_) | Knob::Density(_) => {
-                paint_choice(s, &kit, r, knob, on, state)
+                let seat = Seat {
+                    at: r,
+                    rest: item.rest,
+                };
+                paint_choice(s, &kit, seat, knob, on, state)
             }
             Knob::Accent(i) => {
                 let theme = &self.appearance.current;
@@ -473,7 +479,8 @@ pub(super) fn pick_name(role: usize) -> String {
 }
 
 /// A choice of a joined pill with what leads its words.
-fn paint_choice(s: &mut Surface, kit: &Kit, r: Rect, knob: Knob, on: bool, state: State) {
+fn paint_choice(s: &mut Surface, kit: &Kit, seat: Seat, knob: Knob, on: bool, state: State) {
+    let Seat { at: r, rest } = seat;
     let name = choice_name(knob);
     let lead = lead(knob);
     if lead == 0 {
@@ -487,18 +494,18 @@ fn paint_choice(s: &mut Surface, kit: &Kit, r: Rect, knob: Knob, on: bool, state
     match knob {
         Knob::Scheme(i) => {
             let name = ["moon", "sun", "monitor"][usize::from(i.min(2))];
-            icon(s, name, x, r.y + (r.height as i32 - 16) / 2, 16, ink)
+            let y = r.y + snap(rest + px(r.height as i32 - 16) / 2);
+            icon(s, name, x, y, 16, ink)
         }
         Knob::Size(size) => {
             let face = sample(size);
             let at = x + (lead - face.width("Aa")) as i32 / 2;
-            let line = LineBox::centred(face.size(), r.y, r.height);
-            face.draw(s, at, line, "Aa", ink)
+            face.draw(s, at, face.line_from(r.y, rest, r.height), "Aa", ink)
         }
         _ => {}
     }
-    let y = LineBox::centred(12, r.y, r.height);
     let face = Face::new(12, 600);
+    let y = face.line_from(r.y, rest, r.height);
     view::label_face(s, x + lead as i32 + 7, y, end - 4, name, face, ink);
 }
 

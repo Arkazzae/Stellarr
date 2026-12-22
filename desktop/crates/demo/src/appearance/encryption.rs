@@ -12,7 +12,7 @@
 //! Secrets never become labels or decor: they are zeroized when the step
 //! that needs them ends.
 use super::pane::{Pane, Target};
-use super::rows::{DETAIL, EMPTY, NAME, NOTE, Rows};
+use super::rows::{DETAIL, EMPTY, NAME, NOTE, Rows, Seat};
 use super::*;
 use crate::chat_ops::card::Hold;
 use crate::controls::Well;
@@ -426,11 +426,11 @@ impl ChatScene {
         let Some(r) = rows.item(&copy, (!list.is_empty()).then_some(total)) else {
             return;
         };
-        let mut x = r.x;
+        let Seat { mut at, rest } = r;
         for (id, label) in list {
-            let w = sheet_width(id, label);
-            rows.control(Rect::new(x, r.y, w, r.height), slot(id), label);
-            x += w as i32 + 8;
+            at.width = sheet_width(id, label);
+            rows.control(Seat { at, rest }, slot(id), label);
+            at.x += at.width as i32 + 8;
         }
     }
     /// Whether the status waits for a free moment to be asked for.

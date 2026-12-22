@@ -22,7 +22,7 @@ mod rules;
 mod steps;
 #[cfg(test)]
 mod tests;
-use crate::appearance::rows::Rows;
+use crate::appearance::rows::{Rows, Seat};
 use crate::controls::Asking;
 pub(crate) use layout::{Piece, Said};
 pub use steps::{Ceremony, Told};
@@ -184,7 +184,7 @@ fn wipe(d: &mut Draft) {
 pub(super) fn shift(list: &mut [Piece], dy: i32) {
     for p in list {
         match p {
-            Piece::Button(r, ..) | Piece::Field(r, ..) => r.y += dy,
+            Piece::Button(Seat { at: r, .. }, ..) | Piece::Field(r, ..) => r.y += dy,
             Piece::Text(_, y, ..) | Piece::Icon(_, _, y, ..) => *y += dy,
             Piece::Said(..) => {}
         }

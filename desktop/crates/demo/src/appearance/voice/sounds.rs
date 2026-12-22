@@ -1,7 +1,7 @@
 //! "Dźwięki": what the room hears when one walks in, and what one hears of
 //! the others.
 use super::checks::STATUS;
-use super::rows::{COUNT, Column, px};
+use super::rows::{COUNT, Column};
 use super::*;
 use crate::controls::Place;
 use stellarr_client::voice::board::Library;
@@ -184,7 +184,7 @@ impl ChatScene {
             });
         }
         c.close();
-        p.y = px(c.y);
+        p.set_fine(c.y * 16 / 25);
         p.items.append(&mut c.items);
         p.decor.append(&mut c.decor);
     }

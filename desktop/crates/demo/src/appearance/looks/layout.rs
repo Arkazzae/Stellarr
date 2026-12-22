@@ -1,6 +1,6 @@
 //! Where the pane's parts stand, after the web's `settings.css` and
 //! `PaletteBoard.module.css`.
-use super::super::rows::{LABEL, Rows, SENTENCE, Words, px, snap};
+use super::super::rows::{LABEL, Rows, SENTENCE, Seat, Words, px, snap};
 use super::super::wallpaper::Source;
 use super::*;
 use crate::controls::{Button, Look, Place};
@@ -114,15 +114,14 @@ fn flow(things: &[(u32, u32)], room: u32) -> Flow {
 
 /// `.frm-row.ap-row`: words, and at the row's end a place `wide` by `tall`,
 /// the height in 64ths. On a phone it is at the left under the words.
-fn beside(r: &mut Rows, copy: &[(&str, Words)], wide: u32, tall: i32) -> Rect {
+fn beside(r: &mut Rows, copy: &[(&str, Words)], wide: u32, tall: i32) -> Seat {
     let wide = wide.min(r.w());
-    let at = r.form(copy, Some((wide, tall)), true);
-    let at = at.unwrap_or(Rect::new(r.x(), r.y(), wide, 0));
+    let seat = r.form(copy, Some((wide, tall)), true);
+    let mut seat = seat.unwrap_or(Rect::new(r.x(), r.y(), wide, 0).into());
     if r.phone() {
-        Rect::new(r.x(), at.y, at.width, at.height)
-    } else {
-        at
+        seat.at.x = r.x();
     }
+    seat
 }
 /// How wide what stands there can be.
 fn beside_room(r: &Rows) -> u32 {
@@ -138,25 +137,24 @@ fn beside_flow(
     copy: &[(&str, Words)],
     things: &[(u32, u32)],
     tall: u32,
-) -> Vec<Rect> {
+) -> Vec<Seat> {
     let phone = r.phone();
     let f = flow(things, beside_room(r));
     let wide = f.lines.iter().copied().max().unwrap_or_default();
     let step = tall as i32 + 8;
     let high = f.lines.len() as i32 * step - 8;
-    let at = beside(r, copy, wide, px(high));
+    let Seat { at, rest } = beside(r, copy, wide, px(high));
     let place = |(&(line, x), &(wide, _)): (&(usize, u32), &(u32, u32))| {
         let lead = if phone {
             0
         } else {
             at.width.saturating_sub(f.lines[line])
         };
-        Rect::new(
-            at.x + (lead + x) as i32,
-            at.y + line as i32 * step,
-            wide,
-            tall,
-        )
+        let (x, y) = (at.x + (lead + x) as i32, at.y + line as i32 * step);
+        Seat {
+            at: Rect::new(x, y, wide, tall),
+            rest,
+        }
     };
     f.at.iter().zip(things).map(place).collect()
 }
@@ -256,7 +254,7 @@ impl ChatScene {
             _ => room,
         };
         let tall = step * dots.lines.len() as i32 - 8;
-        let at = beside(r, &copy, wide + side + 8, px(tall));
+        let at = beside(r, &copy, wide + side + 8, px(tall)).at;
         for (i, ((line, x), (_, name))) in dots.at.iter().zip(accents).enumerate() {
             let y = at.y + step * *line as i32;
             let dot = Rect::new(at.x + *x as i32, y, side, side);
@@ -336,7 +334,7 @@ impl ChatScene {
         let wide = |knob: &Knob| choice_width(*knob) + pad;
         let all: u32 = knobs.iter().map(wide).sum();
         let tall = if r.large() { 50 } else { 32 };
-        let at = beside(r, copy, all + 6, px(tall));
+        let Seat { at, rest } = beside(r, copy, all + 6, px(tall));
         r.decor(Decor::Looks(at, Part::Track));
         let room = at.width.saturating_sub(6);
         let (mut gone, mut from) = (0, 0);
@@ -349,6 +347,7 @@ impl ChatScene {
                 to - from,
                 at.height.saturating_sub(6),
             );
+            let cell = Seat { at: cell, rest };
             r.control(cell, Target::Looks(*knob), choice_name(*knob));
             from = to;
         }
@@ -407,7 +406,7 @@ impl ChatScene {
             let (wide, tall) = self.look_button_size(Knob::Discard);
             let wide = wide.min(r.w());
             let x = r.x() + (r.w() - wide) as i32;
-            let at = Rect::new(x, r.y(), wide, tall);
+            let at = Seat::new(x, r.fine(), (wide, tall));
             let label = web!("theme.custom.discard");
             r.control(at, Target::Looks(Knob::Discard), label);
             r.skip(tall as i32 + 14);
@@ -485,7 +484,7 @@ impl ChatScene {
             r.rule();
             let tall = if r.large() { 44 } else { 20 };
             let copy = [(title, LABEL), (detail, SENTENCE)];
-            let at = beside(r, &copy, TRACK + 12 + READING, px(tall));
+            let at = beside(r, &copy, TRACK + 12 + READING, px(tall)).at;
             let track = Rect::new(at.x, at.y, TRACK.min(at.width), at.height);
             r.control(track, Target::Looks(knob), title);
         }
@@ -527,7 +526,7 @@ impl ChatScene {
         if r.phone() {
             r.words(x, all, note, SENTENCE);
             r.skip(8);
-            r.control(Rect::new(x, r.y(), wide, tall), target, label);
+            r.control(Seat::new(x, r.fine(), (wide, tall)), target, label);
             r.skip(tall as i32);
             return;
         }
@@ -536,8 +535,8 @@ impl ChatScene {
         let high = words.max(px(tall as i32));
         let y = r.fine();
         r.set(x, y + (high - words) / 2, room, note, SENTENCE);
-        let top = snap(y + (high - px(tall as i32)) / 2);
-        let at = Rect::new(x + (all - wide) as i32, top, wide, tall);
+        let top = y + (high - px(tall as i32)) / 2;
+        let at = Seat::new(x + (all - wide) as i32, top, (wide, tall));
         r.control(at, target, label);
         r.resume(y + high);
     }

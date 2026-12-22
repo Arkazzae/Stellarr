@@ -131,6 +131,10 @@ impl ChatScene {
             };
             kit.switch(s, at, on, state);
         };
+        let press = |s: &mut Surface, button: Button| {
+            let rest = item.rest;
+            kit.button(s, r, &Button { rest, ..button }, state)
+        };
         match knob {
             Knob::Dial(_) | Knob::Quality => {
                 if let Some(range) = knob.range() {
@@ -160,7 +164,11 @@ impl ChatScene {
             Knob::Record(i) => self.paint_record(s, r, i, state),
             Knob::Check(kind) => {
                 let shown = v.checks();
-                let button = check_button(kind, &shown);
+                let rest = item.rest;
+                let button = Button {
+                    rest,
+                    ..check_button(kind, &shown)
+                };
                 let running = match kind {
                     DeviceKind::Microphone => matches!(shown.microphone, Check::On(_)),
                     DeviceKind::Speaker => shown.speaker.running(),
@@ -173,9 +181,9 @@ impl ChatScene {
                 }
             }
             Knob::Again(_) | Knob::Reload => self.paint_answer(s, r, item.label, state),
-            Knob::Unbind(_) => kit.button(s, r, &keys::clear_button(), state),
-            Knob::Defaults => kit.button(s, r, &keys::defaults_button(), state),
-            Knob::Audition => kit.button(s, r, &audition_button(), state),
+            Knob::Unbind(_) => press(s, keys::clear_button()),
+            Knob::Defaults => press(s, keys::defaults_button()),
+            Knob::Audition => press(s, audition_button()),
             Knob::Reset | Knob::Keep | Knob::Restore => {
                 if let Some(button) = foot_button(knob) {
                     self.kit(Place::Sheet, PANEL).button(s, r, &button, state)

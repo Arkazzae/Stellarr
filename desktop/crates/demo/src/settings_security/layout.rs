@@ -40,7 +40,7 @@ impl Tone {
 pub(crate) enum Piece {
     Text(i32, i32, String, Face, Color),
     Icon(&'static str, i32, i32, u32, Color),
-    Button(Rect, Target, String, Tone),
+    Button(Seat, Target, String, Tone),
     Field(Rect, Target, String),
     /// Words for a screen reader that are not drawn as one: see [`Said`].
     Said(Said, String),
@@ -59,7 +59,8 @@ pub(crate) enum Said {
 impl Piece {
     pub fn target(&self) -> Option<(Rect, Target)> {
         match self {
-            Piece::Button(r, t, ..) | Piece::Field(r, t, _) => Some((*r, *t)),
+            Piece::Button(r, t, ..) => Some((r.at, *t)),
+            Piece::Field(r, t, _) => Some((*r, *t)),
             _ => None,
         }
     }
@@ -85,24 +86,26 @@ impl ChatScene {
             Piece::Said(..) => {}
             Piece::Text(x, y, text, face, color) => face.draw(s, *x, *y, text, *color),
             Piece::Icon(name, x, y, size, color) => icon(s, name, *x, *y, *size, *color),
-            Piece::Button(r, target, label, t) => match t.button(label, target.small()) {
-                Some(b) => kit.button(s, *r, &b, keyed),
-                None => {
-                    let (fill, line) = if state.hot && !state.off {
-                        (SOFT, BRAND)
-                    } else {
-                        (ROOM, self.appearance.tones.line_subtle)
-                    };
-                    let id = target.id();
-                    let fill = s.ease("way fill", id, fill, FAST);
-                    let line = s.ease("way line", id, line, FAST);
-                    s.rounded(*r, 10, fill);
-                    s.border(*r, 10, 1, line);
-                    if keyed.focus {
-                        kit.ring(s, *r, 10);
+            Piece::Button(Seat { at: r, rest }, target, label, t) => {
+                match t.button(label, target.small()) {
+                    Some(b) => kit.button(s, *r, &Button { rest: *rest, ..b }, keyed),
+                    None => {
+                        let (fill, line) = if state.hot && !state.off {
+                            (SOFT, BRAND)
+                        } else {
+                            (ROOM, self.appearance.tones.line_subtle)
+                        };
+                        let id = target.id();
+                        let fill = s.ease("way fill", id, fill, FAST);
+                        let line = s.ease("way line", id, line, FAST);
+                        s.rounded(*r, 10, fill);
+                        s.border(*r, 10, 1, line);
+                        if keyed.focus {
+                            kit.ring(s, *r, 10);
+                        }
                     }
                 }
-            },
+            }
             Piece::Field(r, target, _) => {
                 kit.field(s, *r, Well::Set, state, a.refused(*target));
                 if let Some((words, entry)) = a.entry(*target, *r) {

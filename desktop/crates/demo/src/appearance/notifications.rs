@@ -2,7 +2,7 @@
 //! also where it is set, the account's e-mail and push, this system's own
 //! notifications with a test, and the muted channels.
 use super::pane::{Decor, Item, Pane, Target};
-use super::rows::{EMPTY, LABEL, NAME, Rows, SENTENCE, Words, px, snap};
+use super::rows::{EMPTY, LABEL, NAME, Rows, SENTENCE, Seat, Words, px, snap};
 use super::switches::Ask;
 use super::*;
 use stellarr_client::chat_ops::Op;
@@ -314,7 +314,7 @@ impl ChatScene {
             let x = start + (width - button) as i32;
             (x, top + (tall - px(high as i32)) / 2, top + tall)
         };
-        rows.control(Rect::new(x, snap(y), button, high), Target::Sound, play);
+        rows.control(Seat::new(x, y, (button, high)), Target::Sound, play);
         rows.resume(end + px(10));
     }
     /// E-mail and push: two switches of the account, on offer only where the
@@ -341,7 +341,7 @@ impl ChatScene {
             rows.say(text, how);
             rows.skip(if rows.stacks() { 10 } else { 14 });
             let high = rows.tall(32);
-            let r = Rect::new(rows.x(), rows.y(), sheet_button(button), high);
+            let r = Seat::new(rows.x(), rows.fine(), (sheet_button(button), high));
             rows.control(r, Target::Slot(Page::Notifications, RECHECK), button);
             rows.skip(high as i32 + 16);
             rows.rule();
@@ -448,8 +448,9 @@ impl ChatScene {
         };
         if state == Popups::Blocked {
             let ink = self.appearance.tones.warn_text;
+            let (r, y) = (r.at, px(r.at.y) + r.rest);
             rows.decor(Decor::Icon(r.x, r.y + 2, 15, "lock", ink));
-            rows.set(r.x + 21, px(r.y), r.width, blocked, word);
+            rows.set(r.x + 21, y, r.width, blocked, word);
         } else {
             rows.control(r, Target::TestPopup, label);
         }
