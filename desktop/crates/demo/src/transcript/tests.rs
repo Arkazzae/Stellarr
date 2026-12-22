@@ -1142,6 +1142,26 @@ fn an_editor_is_as_wide_as_its_block_and_stays_so() {
 }
 
 #[test]
+fn an_editor_makes_room_for_a_finger_and_for_a_refusal() {
+    let mut c = scene(1280, 800);
+    sync(&mut c, &[wire("a", ME, "Hej")]);
+    c.activate(Edit(0));
+    let tall = |c: &ChatScene| c.room().timeline.height(0);
+    let mouse = tall(&c);
+    c.pointer_coarse(true);
+    let parts = c.inline_edit_controls(0);
+    assert!(parts[1..].iter().all(|(_, r)| r.height == 44));
+    assert_eq!(tall(&c), mouse + 16);
+    // The refusal stands in the box, in as many lines as it takes there.
+    c.event(Event::Text("!".into()), 0);
+    c.event(Event::Key(Key::Enter), 0);
+    c.finish_send(0, Some("refused"));
+    assert_eq!(tall(&c), mouse + 16 + 8 + 20);
+    c.resize(360, 800);
+    assert!(tall(&c) >= mouse + 16 + 8 + 39);
+}
+
+#[test]
 fn readers_get_the_delete_question_and_the_message_menu() {
     use crate::accessibility::{Snapshot, Target};
     use accesskit::Role;

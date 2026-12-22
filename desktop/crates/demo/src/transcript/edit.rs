@@ -3,7 +3,9 @@
 //! A refusal keeps the editor open with the text intact, and the composer's
 //! own draft is never touched.
 use super::*;
-use stellarr_ui::text::{centred, draw_weighted, weighted_width};
+use crate::controls::{self, Look, Place, State};
+use stellarr_ui::motion::Pose;
+use stellarr_ui::text::{Face, LineBox};
 
 /// The field's lines, as the composer's.
 const ROW: u32 = 22;
@@ -13,13 +15,21 @@ const MOST: usize = 8;
 const TOP: i32 = 3;
 const INSIDE_Y: i32 = 8;
 const INSIDE_X: i32 = 11;
-/// `.msg-edit-foot`: 8 px under the field, 28 px buttons.
+/// `.msg-edit-foot`: 8 px under the field, with buttons of 28 px, or 44
+/// for a finger.
 const FOOT: i32 = 8;
 const BUTTON: u32 = 28;
-/// The 8 px under the foot, the border and the 4 px margin under the box.
-const BOTTOM: u32 = 13;
-/// `.acc-answer.bad` under the box.
-const ERROR: u32 = 22;
+const TOUCH_BUTTON: u32 = 44;
+/// The 8 px at the foot of the box and its border.
+const END: u32 = 9;
+/// The box's margins.
+const ABOVE: i32 = 2;
+const BELOW: u32 = 4;
+/// `.acc-answer`: a refusal under the buttons, 8 px off, and its lines in
+/// hundredths of a pixel.
+const SAID: Face = Face::new(13, 400);
+const SAID_LINE: u32 = 1950;
+const SAID_GAP: u32 = 8;
 
 pub(crate) struct Editing {
     pub(crate) draft: Draft,
@@ -30,6 +40,8 @@ pub(crate) struct Editing {
     /// How wide its box is: all of the message's block, which `--measure`
     /// holds only the words of.
     across: u32,
+    /// Whether a finger works it (`pointer: coarse`).
+    touch: bool,
 }
 /// A part of an editor: its field, Cancel or Save.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -71,7 +83,7 @@ pub(crate) enum EditSave {
 impl Editing {
     /// An editor on `text`, `across` wide, the caret at its end and nothing
     /// selected.
-    pub(crate) fn new(text: String, across: u32) -> Self {
+    pub(crate) fn new(text: String, across: u32, touch: bool) -> Self {
         Self {
             draft: Draft {
                 caret: text.len(),
@@ -82,11 +94,12 @@ impl Editing {
             saving: false,
             error: None,
             across,
+            touch,
         }
     }
-    /// The block is `across` wide now.
-    pub(crate) fn fit(&mut self, across: u32) {
-        self.across = across;
+    /// The block is `across` wide now, and a finger works it or does not.
+    pub(crate) fn fit(&mut self, across: u32, touch: bool) {
+        (self.across, self.touch) = (across, touch);
     }
     /// The field, Cancel and Save of the editor over words that would
     /// start at `(x, y)`.
@@ -96,8 +109,8 @@ impl Editing {
         let end = x + self.across as i32 - INSIDE_X;
         let save = button_width(web!("common.save"));
         let cancel = button_width(web!("common.cancel"));
-        let s = Rect::new(end - save as i32, foot, save, BUTTON);
-        let c = Rect::new(s.x - 8 - cancel as i32, foot, cancel, BUTTON);
+        let s = Rect::new(end - save as i32, foot, save, self.button());
+        let c = Rect::new(s.x - 8 - cancel as i32, foot, cancel, self.button());
         [
             (EditPart::Field, field),
             (EditPart::Cancel, c),
@@ -188,26 +201,46 @@ impl Editing {
         };
         (done, copy)
     }
+    fn button(&self) -> u32 {
+        if self.touch { TOUCH_BUTTON } else { BUTTON }
+    }
+    /// How wide what stands in the box is.
+    fn inside(&self) -> u32 {
+        self.across.saturating_sub(2 * INSIDE_X as u32).max(1)
+    }
     fn field(&self, x: i32, y: i32) -> Rect {
-        let w = self.across.saturating_sub(2 * INSIDE_X as u32).max(1);
+        let w = self.inside();
         let probe = Rect::new(x, y, w, ROW);
         let lines = self.draft.lines(probe, false).len().clamp(1, MOST) as u32;
         Rect::new(x + INSIDE_X, y + TOP + INSIDE_Y, w, lines * ROW)
     }
-    /// The box, its foot and the refusal under it, from the body's top.
+    /// The box with what is around it, from the body's top.
     pub(crate) fn height(&self) -> u32 {
-        let field = self.field(0, 0);
-        (field.y + field.height as i32 + FOOT) as u32
-            + BUTTON
-            + BOTTOM
-            + if self.error.is_some() { ERROR } else { 0 }
+        let frame = self.frame(0, 0);
+        frame.y as u32 + frame.height + BELOW
+    }
+    /// The box, over words that would start at `(x, y)`.
+    fn frame(&self, x: i32, y: i32) -> Rect {
+        let top = y + ABOVE;
+        let field = self.field(x, y);
+        let foot = field.y + field.height as i32 + FOOT - top;
+        let said = self.error.map_or(0, |error| {
+            let lines = SAID.line_count(error, self.inside());
+            SAID_GAP + (lines * SAID_LINE).div_ceil(100)
+        });
+        Rect::new(
+            x,
+            top,
+            self.across,
+            foot as u32 + self.button() + said + END,
+        )
     }
     fn empty(&self) -> bool {
         self.draft.body.trim().is_empty()
     }
 }
 fn button_width(label: &str) -> u32 {
-    weighted_width(label, 13, 600) + 24
+    Face::new(13, 600).width(label) + 24
 }
 
 impl ChatScene {
@@ -239,16 +272,18 @@ impl ChatScene {
             room.timeline.set_height(i, h);
         }
     }
-    /// Fits an open editor to a block as wide as the window now leaves it.
+    /// Fits an open editor to a block as wide as the window now leaves it,
+    /// and to what points at it.
     pub(crate) fn fit_inline_edit(&mut self) {
-        let across = self.geometry.across();
+        let (across, touch) = (self.geometry.across(), self.appearance.style.coarse);
         let rows = &mut self.rooms[self.active].messages;
-        let open = |row: &Row| row.edit.as_ref().is_some_and(|e| e.across != across);
+        let other = |e: &Editing| (e.across, e.touch) != (across, touch);
+        let open = |row: &Row| row.edit.as_ref().is_some_and(|e| other(e));
         let Some(i) = rows.iter().position(open) else {
             return;
         };
         if let Some(edit) = &mut rows[i].edit {
-            edit.fit(across);
+            edit.fit(across, touch);
         }
         self.refit_row(i);
     }
@@ -272,8 +307,9 @@ impl ChatScene {
                 self.refit_row(j);
             }
         }
+        let (across, touch) = (self.geometry.across(), self.appearance.style.coarse);
         self.rooms[self.active].messages[i].edit =
-            Some(Box::new(Editing::new(text, self.geometry.across())));
+            Some(Box::new(Editing::new(text, across, touch)));
         self.refit_row(i);
         self.focus.focused = Some(Control::EditField(i));
         self.reveal_inline_edit(i);
@@ -413,79 +449,66 @@ impl ChatScene {
             return;
         };
         let look = |part: EditPart| {
-            let c = part.on_row(i);
-            (self.focus.hovered == Some(c), self.focus.focused == Some(c))
+            let c = Some(part.on_row(i));
+            State {
+                hot: self.focus.hovered == c,
+                down: self.focus.pressed == c,
+                focus: self.focus.focused == c,
+                off: false,
+            }
         };
         self.paint_editor(s, edit, self.edit_origin(i), &look);
     }
     /// `.msg-edit`: the field's surface with its line, the keys in the
-    /// quietest voice, Cancel as a word and Save on the accent. `look`
-    /// says whether the pointer and the keyboard are on each part.
+    /// quietest voice, Cancel as a word and Save on its edge. `look` says
+    /// what the pointer and the keyboard do to each part.
     pub(crate) fn paint_editor(
         &self,
         s: &mut Surface,
         edit: &Editing,
         (x, y): (i32, i32),
-        look: &dyn Fn(EditPart) -> (bool, bool),
+        look: &dyn Fn(EditPart) -> State,
     ) {
         let [(_, field), (_, cancel), (_, save)] = edit.rects(x, y);
-        let foot = save.y;
-        let frame = Rect::new(
-            x,
-            y + 2,
-            edit.across,
-            (foot + BUTTON as i32 + 9 - (y + 2)) as u32,
-        );
-        let focused = look(EditPart::Field).1;
+        let frame = edit.frame(x, y);
         s.rounded(frame, 10, FIELD);
         s.border(frame, 10, 1, LINE);
-        self.paint_draft(s, field, &edit.draft, "", focused && !edit.saving, None);
-        let hint = web!("message.edit.hint");
-        view::label(s, field.x, foot + 6, cancel.x - 8, hint, 12, DIM);
-        let hot = |part| look(part).0;
-        if hot(EditPart::Cancel) {
-            s.rounded(cancel, BUTTON / 2, OVER);
+        let still = Pose::faded(if edit.saving { 0.6 } else { 1. });
+        let typing = look(EditPart::Field).focus && !edit.saving;
+        s.group(still, field, |s| {
+            self.paint_draft(s, field, &edit.draft, "", typing, None)
+        });
+        // The keys are nothing to a finger.
+        if !edit.touch {
+            let hint = web!("message.edit.hint");
+            let line = LineBox::centred(12, save.y, save.height);
+            view::label(s, field.x, line, cancel.x - 8, hint, 12, DIM);
         }
-        let off = edit.saving || edit.empty();
-        s.rounded(save, BUTTON / 2, if off { OVER } else { BRAND });
-        for (part, r, label, ink) in [
-            (
-                EditPart::Cancel,
-                cancel,
-                web!("common.cancel"),
-                if hot(EditPart::Cancel) { INK } else { DIM },
-            ),
-            (
-                EditPart::Save,
-                save,
-                web!("common.save"),
-                if off { DIM } else { ON_BRAND },
-            ),
-        ] {
-            if look(part).1 {
-                self.rail_focus_ring(s, r, BUTTON / 2, 0, false);
+        let kit = self.kit(Place::Room, FIELD);
+        let state = |part| {
+            let at = look(part);
+            State {
+                focus: self.keyed(at.focus),
+                ..at
             }
-            let w = weighted_width(label, 13, 600) as i32;
-            draw_weighted(
-                s,
-                r.x + (r.width as i32 - w) / 2,
-                r.y + centred(13, r.height),
-                label,
-                13,
-                600,
-                ink,
-            );
-        }
+        };
+        let cancels = controls::Button::new(Look::Quiet, web!("common.cancel")).small();
+        kit.button(s, cancel, &cancels, state(EditPart::Cancel));
+        let saves = controls::Button::new(Look::Primary, web!("common.save")).small();
+        let (at, shown) = if edit.saving || edit.empty() {
+            (State::default(), 0.45)
+        } else {
+            (state(EditPart::Save), 1.)
+        };
+        s.group(Pose::faded(shown), save, |s| {
+            kit.button(s, save, &saves, at)
+        });
         if let Some(error) = edit.error {
-            view::label(
-                s,
-                x,
-                frame.y + frame.height as i32 + 9,
-                x + edit.across as i32,
-                error,
-                13,
-                RED,
-            );
+            let top = save.y + (save.height + SAID_GAP) as i32;
+            for (i, line) in SAID.wrap(error, edit.inside()).enumerate() {
+                let at = LineBox::below(13, SAID_LINE, top, (i as u32 * SAID_LINE) as i32);
+                SAID.draw(s, field.x, at, line, RED);
+            }
         }
     }
 }

@@ -2,6 +2,7 @@
 //! `MessageEditor`: the keys are the composer's, a refusal keeps the
 //! words, and one message is rewritten at a time, here or in the channel.
 use super::*;
+use crate::controls::State;
 use crate::transcript::{EditInput, EditPart, EditSave, Editing};
 
 impl Reader {
@@ -56,6 +57,7 @@ impl ChatScene {
             }
         }
         let b = self.thread_body();
+        let touch = self.appearance.style.coarse;
         let Some(t) = self.panel.reader.as_mut() else {
             return;
         };
@@ -65,7 +67,7 @@ impl ChatScene {
         let Some(n) = t.position(id) else {
             return;
         };
-        t.rows[n].edit = Some(Box::new(Editing::new(text, column(b))));
+        t.rows[n].edit = Some(Box::new(Editing::new(text, column(b), touch)));
         t.edit_keys = true;
         t.selected = None;
         self.focus = Focus::default();
@@ -229,8 +231,13 @@ impl ChatScene {
         let pointed = t.hover.filter(|(m, _)| *m == n).and_then(|(_, part)| part);
         let keys = t.edit_keys && self.panel.focused && self.panel.stop.is_none();
         let look = |part: EditPart| {
-            let field = part == EditPart::Field && keys;
-            (pointed == Some(Part::Edit(part)), field)
+            let target = RowTarget::Entry(Part::Edit(part));
+            State {
+                hot: pointed == Some(Part::Edit(part)),
+                down: t.down.as_ref().is_some_and(|d| *d == (n, target)),
+                focus: part == EditPart::Field && keys,
+                off: false,
+            }
         };
         self.paint_editor(s, edit, t.words(b, n), &look);
     }

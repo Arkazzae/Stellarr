@@ -477,7 +477,7 @@ impl ChatScene {
             }
         }
         self.geometry = next;
-        if wider {
+        if wider || turned {
             self.fit_inline_edit();
         }
         if again {
