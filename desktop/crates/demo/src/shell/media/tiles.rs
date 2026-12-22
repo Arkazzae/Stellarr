@@ -1644,7 +1644,9 @@ impl ChatScene {
             let (ph, size, pad): (i32, u32, u32) = if small { (28, 12, 12) } else { (36, 13, 18) };
             let face = Face::new(size, 600);
             let pw = face.width(text) + 21 + 2 * pad;
-            let top = if small { y - ph / 2 } else { y - 4 };
+            // Alone in the middle, or 10 px under a mark of 22.
+            let middle = r.y as f32 + r.height as f32 / 2.;
+            let top = (middle - if small { 14. } else { 2. }).round() as i32;
             let pill = Rect::new(x - pw as i32 / 2, top, pw, ph as u32);
             if !small && r.height >= 96 {
                 icon(s, "screencast", x - 11, pill.y - 32, 22, DIM);
@@ -1667,27 +1669,28 @@ impl ChatScene {
         let live = live_face().width(web!("share.live")) + 10;
         if !focus && r.width >= 90 && r.height >= 40 {
             // Whose screen, live, in the corner: `.st-label` is 12 px at
-            // 550, 11 in the strip.
-            let inset = if small { 6 } else { 10 };
-            let face = Face::new(if small { 11 } else { 12 }, 550);
+            // 550, 11 in the strip, and stands inside the tile's edge.
+            let (inset, size, high) = if small { (7, 11, 22) } else { (11, 12, 23) };
+            let face = Face::new(size, 550);
             let badge = if ended { 0 } else { live + 6 };
-            let room = r.width.saturating_sub(2 * inset as u32 + 36 + badge);
+            let room = r.width.saturating_sub(2 * inset as u32 + 34 + badge);
             let text = fit_face(name, face, room);
-            let by = r.y + r.height as i32 - inset - 20;
-            let veil = Rect::new(r.x + inset, by, 34 + face.width(&text) + badge, 20);
+            let by = r.y + r.height as i32 - inset - high as i32;
+            let veil = Rect::new(r.x + inset, by, 34 + face.width(&text) + badge, high);
             s.rounded(veil, 6, VEIL);
-            icon(s, "screencast", veil.x + 8, by + 4, 12, ON_VEIL_DIM);
+            icon(s, "screencast", veil.x + 8, by + 5, 12, ON_VEIL_DIM);
             let tx = veil.x + 26;
             let bx = tx + face.width(&text) as i32 + 6;
             let color = if ended { ON_VEIL_DIM } else { ON_VEIL };
-            label_face(s, tx, by + 2, bx, &text, face, color);
+            let ty = by + centred(size, high);
+            label_face(s, tx, ty, bx, &text, face, color);
             if !ended {
-                s.rounded(Rect::new(bx, by + 2, live, 16), 4, tones.live_line);
+                s.rounded(Rect::new(bx, by + 3, live, 16), 4, tones.live_line);
                 let end = bx + live as i32;
                 label_face(
                     s,
                     bx + 5,
-                    by + 3,
+                    by + 4,
                     end,
                     web!("share.live"),
                     live_face(),
