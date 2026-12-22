@@ -276,6 +276,13 @@ pub mod place {
         }
     }
 
+    const fn arrow(x11: i32, scan: u32, usb: i32) -> Place {
+        Place {
+            extended: true,
+            ..at(x11, scan, usb)
+        }
+    }
+
     pub const A: Place = at(38, 0x1e, 0x04);
     pub const C: Place = at(54, 0x2e, 0x06);
     pub const H: Place = at(43, 0x23, 0x0b);
@@ -283,13 +290,14 @@ pub mod place {
     pub const Q: Place = at(24, 0x10, 0x14);
     pub const U: Place = at(30, 0x16, 0x18);
     pub const W: Place = at(25, 0x11, 0x1a);
+    pub const X: Place = at(53, 0x2d, 0x1b);
     pub const Z: Place = at(52, 0x2c, 0x1d);
     pub const TAB: Place = at(23, 0x0f, 0x2b);
     pub const ENTER: Place = at(36, 0x1c, 0x28);
-    pub const DOWN: Place = Place {
-        extended: true,
-        ..at(116, 0x50, 0x51)
-    };
+    pub const BACKSPACE: Place = at(22, 0x0e, 0x2a);
+    pub const DOWN: Place = arrow(116, 0x50, 0x51);
+    pub const LEFT: Place = arrow(113, 0x4b, 0x50);
+    pub const RIGHT: Place = arrow(114, 0x4d, 0x4f);
 }
 
 /// A key's own code as the app sends it on this system, the same going down,

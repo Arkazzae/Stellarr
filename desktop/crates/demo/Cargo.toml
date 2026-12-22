@@ -22,9 +22,9 @@ unicode-segmentation = "1"
 stellarr-ui = { path = "../ui", features = ["baked-only"] }
 stellarr-client = { path = "../client", features = ["fixtures"] }
 
-# The real-engine tests run on Linux only for now, on the instance harness
-# of the helper's own tests.
-[target.'cfg(target_os = "linux")'.dev-dependencies]
+# The real-engine tests run on Linux and macOS, on the instance harness of
+# the helper's own tests.
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dev-dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "time"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs"] }

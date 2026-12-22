@@ -197,6 +197,18 @@ fn keeps_the_display_on() -> bool {
     display.contains("Video Wake Lock")
 }
 
+/// Whether macOS lists such a video among what keeps the display on.
+#[cfg(target_os = "macos")]
+fn keeps_the_display_on() -> bool {
+    let out = std::process::Command::new("pmset")
+        .args(["-g", "assertions"])
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&out.stdout);
+    said.lines()
+        .any(|line| line.contains("DisplaySleep") && line.contains("Video Wake Lock"))
+}
+
 /// The engine keeps the display on for a video that plays in a page, and
 /// lets go of it while the app's window does not show.
 #[test]
@@ -214,7 +226,7 @@ fn a_film_keeps_the_display_on_while_the_window_shows() {
     ));
     let mut run = start("player-seen", &provider, false);
     assert!(said(&mut run, "film plays"), "{:?}", run.said);
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     let held = |run: &mut Run, wanted: bool| {
         let end = std::time::Instant::now() + Duration::from_secs(10);
         while keeps_the_display_on() != wanted {
@@ -222,7 +234,7 @@ fn a_film_keeps_the_display_on_while_the_window_shows() {
             run.idle(Duration::from_millis(200));
         }
     };
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "macos")))]
     let held = |_: &mut Run, _: bool| {};
     held(&mut run, true);
     run.send(ToHelper::Seen(false));

@@ -3,10 +3,13 @@
 //! reload, the microphone's level a page asks for, and what the picture
 //! path costs. Needs the helper built in the target folder (or
 //! `STELLARR_ENGINE_HELPER`), the engine pack in `STELLARR_ENGINE_DIR`,
-//! `STELLARR_API_BIN` and `sqlite3`; Linux only, since it reads `/proc`.
+//! `STELLARR_API_BIN` and `sqlite3`; Linux and macOS only, where it can ask
+//! about processes.
 //! Shots go to `STELLARR_ACTIVITY_PPM`; numbers go to stderr as `REPORT`.
 #[path = "../../../../../engine-helper/tests/support/instance.rs"]
 mod instance;
+#[cfg(target_os = "macos")]
+mod macos;
 
 use super::tests::{
     CALL, click, content, deliver, folder, in_call, own, playing, profiles, scene, session, setup,
@@ -14,6 +17,8 @@ use super::tests::{
 };
 use super::*;
 use instance::{Instance, Launch, ORIGIN};
+#[cfg(target_os = "macos")]
+use macos::{alive, family, pss, ticks};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use stellarr_client::chat_ops::activities::{Calls, View};
@@ -51,6 +56,9 @@ fn engine(dir: &Path, instance: &Instance) -> Setup {
             .filter(|s| !s.starts_with(accept)),
     );
     setup.switches(switches);
+    if setup::sandbox() {
+        setup.sandbox = stellarr_engine::Sandbox::On;
+    }
     let key = stellarr_client::trust::engine_key(&instance.front.certificate);
     assert_eq!(key.as_deref(), Some(instance.front.spki.as_str()));
     setup.pinned = Arc::new(move |origin: &str| key.clone().filter(|_| origin == ORIGIN));
@@ -107,8 +115,10 @@ fn answer(instance: &Instance, launch: &Launch, calls: &mut Calls) {
 
 /// Where a colour is in the page's picture.
 fn find(c: &ChatScene, rgb: [u8; 3]) -> Option<(u32, u32)> {
-    let shared = shared(c);
-    let p = shared.picture.lock().unwrap();
+    spot(&shared(c), rgb)
+}
+fn spot(run: &pump::Shared, rgb: [u8; 3]) -> Option<(u32, u32)> {
+    let p = run.picture.lock().unwrap();
     let at = p
         .rgba
         .as_chunks::<4>()
@@ -530,6 +540,7 @@ fn enter_and_a_screen_reader_give_a_page_the_keyboard() {
 }
 
 /// User plus system CPU time of a process, in clock ticks.
+#[cfg(target_os = "linux")]
 fn ticks(pid: &str) -> u64 {
     let text = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
     let Some(close) = text.rfind(')') else {
@@ -546,6 +557,7 @@ fn ticks(pid: &str) -> u64 {
 }
 
 /// A process and everything below it.
+#[cfg(target_os = "linux")]
 fn family(root: u32) -> Vec<u32> {
     let parents: Vec<(u32, u32)> = std::fs::read_dir("/proc")
         .into_iter()
@@ -574,6 +586,7 @@ fn family(root: u32) -> Vec<u32> {
 }
 
 /// Proportional memory of a process, in kB.
+#[cfg(target_os = "linux")]
 fn pss(pid: u32) -> u64 {
     std::fs::read_to_string(format!("/proc/{pid}/smaps_rollup"))
         .unwrap_or_default()
@@ -821,10 +834,24 @@ impl Two {
         runs.iter().map(size).collect()
     }
 }
-fn has(run: &pump::Shared, rgb: [u8; 3]) -> bool {
-    let p = run.picture.lock().unwrap();
-    p.rgba.as_chunks::<4>().0.iter().any(|px| px[..3] == rgb)
+/// A failed test shows what there is to read of its pages.
+impl Drop for Two {
+    fn drop(&mut self) {
+        if !std::thread::panicking() {
+            return;
+        }
+        let setup = super::tests::setup(&self.c);
+        for (i, pid) in self.pids.iter().enumerate() {
+            let lines = self.watch.lines(i + 1);
+            eprintln!("page {}, running {}: {lines:?}", i + 1, alive(*pid));
+        }
+        let frames = self.watch.frames.load(Ordering::SeqCst);
+        eprintln!("{frames} frames, pictures {:?}", self.pictures());
+        let dir = setup.log.as_ref().and_then(|log| log.parent());
+        eprintln!("helper:\n{}", dir.map(helper_log).unwrap_or_default());
+    }
 }
+#[cfg(target_os = "linux")]
 fn alive(pid: u32) -> bool {
     // One that ended and is not waited for yet is no longer running.
     std::fs::read_to_string(format!("/proc/{pid}/stat"))
@@ -840,8 +867,9 @@ fn two_pages_rest_side_by_side_and_end_apart_and_together() {
     let instance = Instance::start();
     let dir = folder("two");
     let install = instance.install(&as_page(&examples().join("orbita"), &dir), "orbita");
-    let launch = instance.launch(&install);
     for (size, scale) in [((1280, 760), 1), ((1920, 1080), 1), ((2560, 1440), 2)] {
+        // Nothing renews a launch here, and the server ends it after a minute.
+        let launch = instance.launch(&install);
         let (w, h) = size;
         let app = pss(std::process::id()) / 1024;
         let mut two = Two::new(size, scale, engine(&dir, &instance));
@@ -851,7 +879,7 @@ fn two_pages_rest_side_by_side_and_end_apart_and_together() {
             two.until("every page's answers", &instance, &launch, |c, runs| {
                 let trouble = c.activity.sessions.both().find_map(|s| s.body.trouble());
                 assert!(trouble.is_none(), "{}", helper_log(&dir));
-                runs.len() == n && runs.iter().all(|r| has(r, OPTION))
+                runs.len() == n && runs.iter().all(|r| spot(r, OPTION).is_some())
             });
             two.rest(Duration::from_secs(8), &instance, &launch);
             let trees = two.trees();
@@ -892,18 +920,15 @@ fn two_pages_rest_side_by_side_and_end_apart_and_together() {
             });
             let call = two.c.activity.sessions.on(Side::Call).unwrap();
             assert!(call.state(0).is_none(), "the call's page went with it");
-            let before = two.watch.frames.load(Ordering::SeqCst);
-            let area = two.page(Side::Call);
-            click(
-                &mut two.c,
-                Rect::new(
-                    area.x + area.width as i32 / 5,
-                    area.y + area.height as i32 / 2,
-                    1,
-                    1,
-                ),
-            );
+            // Inside the first answer: where the answers stand depends on
+            // the system's font.
             let watch = two.watch.clone();
+            let call = watch.runs.lock().unwrap()[0].clone();
+            let (x, y) = spot(&call, OPTION).expect("the call's page has no answers");
+            let area = two.page(Side::Call);
+            let first = Rect::new(area.x + x as i32, area.y + y as i32 + 8, 1, 1);
+            let before = watch.frames.load(Ordering::SeqCst);
+            click(&mut two.c, first);
             two.until("the call's next picture", &instance, &launch, |_, _| {
                 watch.frames.load(Ordering::SeqCst) > before
             });
@@ -942,8 +967,9 @@ fn two_pages_that_play_side_by_side_cost_this_much() {
     let dir = folder("play");
     let motion = Path::new(env!("CARGO_MANIFEST_DIR")).join("../engine-helper/tests/motion");
     let install = instance.install(&motion, "motion");
-    let launch = instance.launch(&install);
     for (size, scale) in [((1280, 760), 1), ((1920, 1080), 1), ((2560, 1440), 2)] {
+        // As above: a launch for each size.
+        let launch = instance.launch(&install);
         let (w, h) = size;
         let mut two = Two::new(size, scale, engine(&dir, &instance));
         for (place, side) in [(CALL, Side::Call), (PERSONAL, Side::Own)] {

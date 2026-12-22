@@ -244,7 +244,11 @@ fn what_the_page_copies_reaches_the_app() {
     // A selection copied with the keyboard.
     run.click(200, 275);
     focused(&mut run, "text");
-    let command = modifiers::CONTROL;
+    let command = if cfg!(target_os = "macos") {
+        modifiers::COMMAND
+    } else {
+        modifiers::CONTROL
+    };
     for (vk, at, c) in [(0x41, place::A, 'a'), (0x43, place::C, 'c')] {
         key(&run, KeyKind::Down, vk, at, c, command);
         key(&run, KeyKind::Up, vk, at, c, command);
@@ -257,6 +261,63 @@ fn what_the_page_copies_reaches_the_app() {
         "copy event {:?}",
         findings(&run, "copyevent")
     );
+    run.engine.close(Duration::from_secs(5));
+}
+
+/// What a Mac's menus and key bindings do in a text field, which a view
+/// without a window has neither of.
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "needs the engine pack and STELLARR_API_BIN"]
+fn command_moves_and_edits_in_a_field() {
+    use modifiers::{ALT, COMMAND, SHIFT};
+    let instance = Instance::start();
+    let mut run = open(&instance, "input-command");
+    run.click(200, 275);
+    focused(&mut run, "text");
+    let mut field = |vk: i32, at: Place, mods: u32, typed: Option<char>, value: Option<&str>| {
+        run.said.clear();
+        let c = typed.unwrap_or('\0');
+        key(&run, KeyKind::Down, vk, at, c, mods);
+        if typed.is_some() {
+            key(&run, KeyKind::Char, c as i32, at, c, mods);
+        }
+        key(&run, KeyKind::Up, vk, at, c, mods);
+        let soon = Duration::from_secs(5);
+        // Once it is let go, nothing of this key comes later than the next.
+        let up = expect(&mut run, "keyup", None, soon);
+        assert!(up.is_some(), "key {vk:#x} with {mods:#x} is not let go");
+        if let Some(value) = value {
+            let value = format!("{value:?}");
+            assert_eq!(
+                expect(&mut run, "input", Some(&value), soon).as_deref(),
+                Some(value.as_str()),
+                "key {vk:#x} with {mods:#x}"
+            );
+            assert_eq!(findings(&run, "keydown").len(), 1, "one key, one keydown");
+        }
+    };
+    const LEFT: i32 = 0x25;
+    const RIGHT: i32 = 0x27;
+    const BACK: i32 = 0x08;
+    field(LEFT, place::LEFT, COMMAND, None, None);
+    field(0x41, place::A, 0, Some('a'), Some("akopia ą"));
+    field(RIGHT, place::RIGHT, COMMAND, None, None);
+    field(0x43, place::C, 0, Some('c'), Some("akopia ąc"));
+    // An arrow alone moves by one, and with Option by a word.
+    field(LEFT, place::LEFT, 0, None, None);
+    field(0x48, place::H, 0, Some('h'), Some("akopia ąhc"));
+    field(LEFT, place::LEFT, ALT, None, None);
+    field(0x4d, place::M, 0, Some('m'), Some("akopia mąhc"));
+    field(BACK, place::BACKSPACE, COMMAND, None, Some("ąhc"));
+    field(0x5a, place::Z, COMMAND, None, Some("akopia mąhc"));
+    field(0x5a, place::Z, COMMAND | SHIFT, None, Some("ąhc"));
+    field(RIGHT, place::RIGHT, COMMAND | SHIFT, None, None);
+    field(0x57, place::W, 0, Some('w'), Some("w"));
+    field(0x41, place::A, COMMAND, None, None);
+    field(0x58, place::X, COMMAND, None, Some(""));
+    let cut = FromHelper::Clipboard { text: "w".into() };
+    assert!(heard(&mut run, &cut, Duration::from_secs(5)));
     run.engine.close(Duration::from_secs(5));
 }
 
