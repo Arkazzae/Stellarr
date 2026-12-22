@@ -2,18 +2,10 @@ use super::*;
 use crate::suggestions::people::scroll_mark;
 use stellarr_client::Member;
 use stellarr_ui::icons::draw as icon;
-use stellarr_ui::motion::{Calm, FAST, Keyframes, Pose, STANDARD};
+use stellarr_ui::motion::{FAST, Pose};
 use stellarr_ui::text::{Face, LineBox};
 use view::{label, label_face};
 
-/// `viewIn var(--dur-base) var(--ease-standard)`.
-const VIEW_IN: Keyframes<Pose> = Keyframes::new(
-    140,
-    STANDARD,
-    Pose::REST,
-    &[(0., Pose::faded(0.).moved(0., 6.)), (1., Pose::REST)],
-)
-.calm(Calm::None);
 /// `.group-caption` with the 4 px under it: a 17.6 px line of 11 px text.
 const CAPTION: f32 = 21.6;
 /// What the list keeps for its scrollbar once it scrolls.
@@ -246,7 +238,7 @@ impl ChatScene {
             s.fill(Rect::new(r.x, 0, 1, g.h), LINE);
         }
         if r.width == 60 {
-            let pose = s.play("people.column", (), &VIEW_IN);
+            let pose = s.play("people.column", (), &crate::dialog::VIEW_IN);
             s.group(pose, r, |s| {
                 self.paint_roster_toggle(s, "caretL", 16);
                 self.paint_people(s);
