@@ -855,6 +855,8 @@ mod tests {
             enabled_at: None,
             current_epoch_id: None,
         });
+        // Encrypted before, and not agreed to go on without it.
+        list.conversations[0].held = true;
         scene.social_result(View::Conversation(list, "dm".into(), page(false)));
         scene.take_action();
         let told = |scene: &ChatScene| {
