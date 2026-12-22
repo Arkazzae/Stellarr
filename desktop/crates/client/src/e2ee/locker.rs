@@ -491,14 +491,17 @@ pub(super) struct Trust {
     // aside and starts a new one.
     #[serde(skip)]
     damaged: bool,
-    // While it is damaged: the consents to plaintext it still says, by
-    // person, and those given since in this session. Never written.
-    #[serde(skip)]
-    salvaged: BTreeMap<String, bool>,
     version: u8,
     verified: BTreeMap<String, Verified>,
     peers: BTreeMap<String, String>,
     known: BTreeMap<String, Vec<Value>>,
+    // The conversations encrypted here once: true until the switch-off is
+    // accepted on this device, then false. The web keeps no such mark.
+    sealed: BTreeMap<String, bool>,
+    // A file that did not read stood here before this one, or stands here
+    // now. What it said is not known, so a conversation `sealed` does not
+    // name counts as one that was encrypted.
+    lost: bool,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -544,45 +547,53 @@ fn public_key(key: &Value) -> Option<Value> {
         .then(|| json!({"keyId":id,"algorithm":"x25519","publicKey":public}))
 }
 
+// Where a damaged file is set aside.
+fn aside(path: &Path) -> PathBuf {
+    path.with_extension("trust.damaged")
+}
+
 impl Trust {
-    // No file yet is an empty one. One that does not read, is too large or
-    // holds anything invalid is damaged, not missing.
+    // No file yet is an empty one. One that does not read, is too large, was
+    // changed or holds anything invalid is damaged, not missing. So is one
+    // set aside before a new file could be written in its place.
     fn load(path: PathBuf) -> Self {
-        let read = match path.symlink_metadata() {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(Self::default()),
-            _ => read_limited(&path, TRUST_LIMIT)
-                .and_then(|bytes| serde_json::from_slice::<Self>(&bytes).ok())
-                .filter(Self::valid),
+        let missing = |path: &Path| {
+            (path.symlink_metadata()).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        };
+        let read = if missing(&path) && missing(&aside(&path)) {
+            Some(Self::default())
+        } else {
+            read_limited(&path, TRUST_LIMIT).and_then(|bytes| Self::read(&bytes))
         };
         let mut trust = read.unwrap_or_else(|| Self {
             damaged: true,
-            salvaged: Self::salvage(&path),
+            lost: true,
             ..Self::default()
         });
         trust.path = Some(path);
         trust
     }
-    // The consents to plaintext a damaged file still says, read only to hold
-    // plaintext back: someone it lists without one has none, as on the web
-    // (client.ts plaintextAllowed). Read only when the file is JSON within
-    // the size it is read at; nothing in it counts for codes.
-    fn salvage(path: &Path) -> BTreeMap<String, bool> {
-        let file = read_limited(path, TRUST_LIMIT)
-            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
-        let listed = file.as_ref().and_then(|f| f["verified"].as_object());
-        let Some(listed) = listed.filter(|l| l.len() <= PEOPLE) else {
-            return BTreeMap::new();
-        };
-        (listed.iter())
-            .filter(|(peer, v)| http::valid_id(peer) && v.is_object())
-            .map(|(peer, v)| (peer.clone(), v["plaintextAllowed"] == true))
-            .collect()
+    // The first line is the digest of the rest, so that a file changed on
+    // the disk does not read as a whole one with less in it. It holds no
+    // secret: whoever can write this file could write the line as well.
+    fn read(bytes: &[u8]) -> Option<Self> {
+        let end = bytes.iter().position(|b| *b == b'\n')?;
+        let (line, body) = (&bytes[..end], &bytes[end + 1..]);
+        if line != Self::digest_line(body).as_bytes() {
+            return None;
+        }
+        serde_json::from_slice(body).ok().filter(Self::valid)
+    }
+    fn digest_line(body: &[u8]) -> String {
+        BASE64.encode(digest::digest(&digest::SHA256, body).as_ref())
     }
     fn valid(&self) -> bool {
         self.version == 1
             && self.verified.len() <= PEOPLE
             && self.peers.len() <= PEOPLE
             && self.known.len() <= PEOPLE
+            && self.sealed.len() <= PEOPLE
+            && self.sealed.keys().all(|id| http::valid_id(id))
             && self.verified.iter().all(|(peer, v)| {
                 http::valid_id(peer)
                     && v.code.as_deref().is_none_or(safety_code)
@@ -609,7 +620,8 @@ impl Trust {
         let Some(path) = &self.path else {
             return Ok(());
         };
-        let bytes = serde_json::to_vec(self).map_err(|_| TRUST)?;
+        let body = serde_json::to_vec(self).map_err(|_| TRUST)?;
+        let bytes = [Self::digest_line(&body).as_bytes(), b"\n", &body[..]].concat();
         if bytes.len() as u64 > TRUST_LIMIT {
             return Err(TRUST);
         }
@@ -660,15 +672,21 @@ impl Trust {
 
     /// Kept on this device before it counts. Confirming a code is the way
     /// out of a damaged file: that file is set aside, under `.damaged`, and
-    /// a new one starts with this confirmation alone.
+    /// a new one starts with this confirmation and with what was said of
+    /// plaintext in this session.
     pub(super) fn verify(&mut self, peer: &str, code: &str) -> ResultWire<()> {
-        if self.damaged {
+        let damaged = self.damaged;
+        if damaged {
             let path = self.path.as_ref().ok_or(TRUST)?;
-            std::fs::rename(path, path.with_extension("trust.damaged")).map_err(|_| TRUST)?;
-            self.damaged = false;
-            self.salvaged.clear();
+            match std::fs::rename(path, aside(path)) {
+                // Set aside already, when the new file could not be written.
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(TRUST),
+                _ => self.damaged = false,
+            }
         }
-        self.record(peer, Some(code))
+        let kept = self.record(peer, Some(code));
+        self.damaged = damaged && kept.is_err();
+        kept
     }
 
     /// The codes differ: kept like a confirmation, so the block outlives a
@@ -741,42 +759,74 @@ impl Trust {
     /// As the web's plaintextAllowed (client.ts): plaintext with
     /// someone whose code was compared here needs this device's consent,
     /// which outlives a restart. A conversation bound to someone else never
-    /// has it. While the file is damaged, a consent it still says, or one
-    /// given since in this session, counts for those it lists, and the
-    /// consent given in this session alone for anyone else.
+    /// has it. Beyond the web, neither does one that was encrypted here
+    /// until its switch-off is accepted on this device, whatever the server
+    /// says of it since. While the file is damaged that is every
+    /// conversation, and what is accepted holds for this session.
     pub(super) fn plain_allowed(&self, conversation: &str, peer: &str) -> bool {
-        if self
-            .peers
+        self.peers
             .get(conversation)
-            .is_some_and(|bound| bound != peer)
-        {
-            return false;
-        }
-        if self.damaged {
-            return self.salvaged.get(peer).is_none_or(|plain| *plain);
-        }
-        self.verified.get(peer).is_none_or(|v| v.plain)
+            .is_none_or(|bound| bound == peer)
+            && !self.was_sealed(conversation)
+            && self.verified.get(peer).is_none_or(|v| v.plain)
+    }
+    fn was_sealed(&self, conversation: &str) -> bool {
+        (self.sealed.get(conversation).copied()).unwrap_or(self.lost)
     }
 
-    /// As the web's setPlaintextAllowed: kept on the person's record, and
-    /// nothing for someone never compared here.
-    pub(super) fn allow_plain(&mut self, peer: &str, allowed: bool) -> ResultWire<()> {
-        // A damaged file is never written: the consent holds this session.
-        if self.damaged {
-            if let Some(plain) = self.salvaged.get_mut(peer) {
-                *plain = allowed;
-            }
+    /// The conversation is encrypted: kept until its switch-off is accepted
+    /// here, and the consent to plaintext with its person goes, as on the
+    /// web (keysOf in client.ts). Without `peer` it is the person it is
+    /// bound to.
+    pub(super) fn seal(&mut self, conversation: &str, peer: Option<&str>) -> ResultWire<()> {
+        self.mark(conversation, peer, true, false)
+    }
+
+    /// The switch-off accepted here: consent to plaintext with the person,
+    /// kept on their record as the web's setPlaintextAllowed keeps it.
+    pub(super) fn accept_plain(&mut self, conversation: &str, peer: &str) -> ResultWire<()> {
+        self.mark(conversation, Some(peer), false, true)
+    }
+
+    /// Encryption asked for, or our own request taken back: the consent
+    /// goes, as on the web (switchConversation in client.ts), and nothing
+    /// changes for someone never compared here. While the file is damaged
+    /// everyone counts as compared.
+    pub(super) fn withdraw_plain(&mut self, conversation: &str) -> ResultWire<()> {
+        let sealed = self.damaged || self.was_sealed(conversation);
+        self.mark(conversation, None, sealed, false)
+    }
+
+    // Both in one write, or neither. A damaged file is never written and
+    // need not be: it holds back every conversation it is not told of here.
+    fn mark(
+        &mut self,
+        conversation: &str,
+        peer: Option<&str>,
+        sealed: bool,
+        plain: bool,
+    ) -> ResultWire<()> {
+        let peer = peer.or(self.peer_of(conversation)).map(str::to_owned);
+        let person = (peer.as_ref())
+            .and_then(|peer| self.verified.get(peer))
+            .is_some_and(|v| v.plain != plain);
+        let moved = self.was_sealed(conversation) != sealed;
+        if !moved && !person {
             return Ok(());
         }
-        let Some(v) = self.verified.get_mut(peer).filter(|v| v.plain != allowed) else {
-            return Ok(());
-        };
-        v.plain = allowed;
-        let saved = self.save();
-        if saved.is_err()
-            && let Some(v) = self.verified.get_mut(peer)
-        {
-            v.plain = !allowed;
+        let before = (self.sealed.clone(), self.verified.clone());
+        if moved {
+            if self.sealed.len() >= PEOPLE && !self.sealed.contains_key(conversation) {
+                return Err(TRUST);
+            }
+            self.sealed.insert(conversation.into(), sealed);
+        }
+        if let Some(v) = peer.and_then(|peer| self.verified.get_mut(&peer)) {
+            v.plain = plain;
+        }
+        let saved = if self.damaged { Ok(()) } else { self.save() };
+        if saved.is_err() {
+            (self.sealed, self.verified) = before;
         }
         saved
     }

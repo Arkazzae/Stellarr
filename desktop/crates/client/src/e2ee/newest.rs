@@ -83,7 +83,7 @@ impl Vault {
         }
     }
     /// The same for every conversation in `list`.
-    pub(crate) fn present_last(&mut self, list: &mut crate::social::State) {
+    pub(super) fn present_last(&mut self, list: &mut crate::social::State) {
         for c in &mut list.conversations {
             if let Some(last) = &mut c.last_message {
                 self.present_newest(last)
@@ -143,7 +143,7 @@ impl Vault {
         {
             return None;
         }
-        self.keys_read(peer, &keys).ok()?;
+        self.keys_read(&id, peer, &keys).ok()?;
         // Asked for another key, the locker would delete the one it has.
         if !self.locker.holds(own) {
             self.newest.useless = true;

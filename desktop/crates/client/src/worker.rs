@@ -857,7 +857,7 @@ impl Chat<'_> {
             "DirectMessageCreated" => {
                 if let Ok(mut message) = serde_json::from_value::<crate::social::Message>(data) {
                     if message.encrypted.is_some() {
-                        self.vault.protect(&message.channel_id)
+                        self.vault.seen_on(&message.channel_id)
                     }
                     // Only the conversation on screen shows more than its
                     // newest message.
@@ -1009,15 +1009,7 @@ impl Chat<'_> {
         if let Some(id) = self.vault.opened.clone() {
             let view = match social::state(&self.api).await {
                 Ok(mut list) => {
-                    if let Some(c) = list.conversations.iter_mut().find(|c| c.id == id)
-                        && (!c.plain() || !self.vault.plain_for(&id, &c.peer.id))
-                    {
-                        if c.plain() {
-                            c.encryption = None;
-                        }
-                        self.vault.protect(&id);
-                    }
-                    self.vault.present_last(&mut list);
+                    self.vault.take_list(&mut list);
                     View::Back(list)
                 }
                 Err(error) if error == SESSION || crate::http::lost(error) => return Err(error),
@@ -1423,7 +1415,7 @@ impl Chat<'_> {
                     snapshot=None;
                     match result{
                         Ok(mut list)=>{
-                            self.vault.present_last(&mut list);
+                            self.vault.take_list(&mut list);
                             let view=View::Sync(list);
                             view.queue_images(&self.images);
                             self.out.emit(Event::Social(view)).await;

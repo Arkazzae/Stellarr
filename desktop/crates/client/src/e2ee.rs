@@ -1071,7 +1071,11 @@ impl Vault {
         if open {
             self.shut();
         }
-        self.protect(id);
+        if encryption["state"] == "on" {
+            self.seen_on(id);
+        } else {
+            self.protect(id);
+        }
         Some(View::Changed(id.to_owned(), state_of(&encryption)))
     }
     // Whether the conversation open for sending goes on after a key event:
@@ -1158,7 +1162,7 @@ impl Vault {
             || keys["self"]["userId"] != me
             || keys["peer"]["userId"] != peer
             || keys["self"]["accountKey"] != known["self"]["accountKey"]
-            || self.keys_read(peer, keys).is_err()
+            || self.keys_read(id, peer, keys).is_err()
         {
             return false;
         }
@@ -1185,20 +1189,21 @@ impl Vault {
         self.reading.as_deref() != Some(id) && !self.protected.borrow().contains(id)
     }
     /// Whether plaintext may go to `peer` in `id`: allowed in this session,
-    /// and, with someone whose code was compared here, by the consent this
+    /// not encrypted here before without the switch-off being accepted, and,
+    /// with someone whose code was compared here, by the consent this
     /// device keeps, as the web asks before a plain send, upload or call
     /// (adapters/friends.ts sendDm and uploadAttachment; client.ts callKeys).
     pub(crate) fn plain_for(&self, id: &str, peer: &str) -> bool {
         self.plain(id) && self.locker.trust.plain_allowed(id, peer)
     }
     /// This device switched `id` off with `peer`, or accepted the switch:
-    /// plaintext is allowed here, and kept as the web's switchConversation
-    /// keeps it (client.ts), only for a confirmed switch-off.
-    pub(crate) fn allow_plain(&mut self, id: &str, peer: &str, kept: bool) -> ResultWire<()> {
+    /// plaintext is allowed here from now on, as the web's switchConversation
+    /// keeps it (client.ts). Nothing is allowed that could not be kept.
+    pub(crate) fn accept_plain(&mut self, id: &str, peer: &str) -> ResultWire<()> {
         if !self.locker.trust.bind(id, peer)? {
             return Err(INVALID);
         }
-        self.locker.trust.allow_plain(peer, kept)?;
+        self.locker.trust.accept_plain(id, peer)?;
         self.shut();
         self.protected.send_if_modified(|all| all.remove(id));
         self.confirmed_plain.insert(id.into());
@@ -1208,18 +1213,40 @@ impl Vault {
     /// person it is bound to goes, as on the web.
     pub(crate) fn refuse_plain(&mut self, id: &str) -> ResultWire<()> {
         self.protect(id);
-        match self.locker.trust.peer_of(id).map(str::to_owned) {
-            Some(peer) => self.locker.trust.allow_plain(&peer, false),
-            None => Ok(()),
-        }
+        self.locker.trust.withdraw_plain(id)
     }
-    // As the web's keysOf (client.ts): keys read with encryption on
-    // take back this device's consent to plaintext with the person.
-    fn keys_read(&mut self, peer: &str, keys: &Value) -> ResultWire<()> {
+    /// The conversation `id` was seen encrypted, before any key of it was
+    /// used. It takes no plaintext, also after a restart, until its
+    /// switch-off is accepted here. What cannot be written holds for this
+    /// session, and no key is used then: `keys_read` writes it first.
+    pub(crate) fn seen_on(&mut self, id: &str) {
+        self.protect(id);
+        let _ = self.locker.trust.seal(id, None);
+    }
+    // As the web's keysOf (client.ts): keys read with encryption on take
+    // back this device's consent to plaintext with the person. That the
+    // conversation is encrypted is kept before a key of it opens or seals
+    // anything, a message or a call.
+    fn keys_read(&mut self, id: &str, peer: &str, keys: &Value) -> ResultWire<()> {
         if keys["encryption"]["state"] == "on" {
-            self.locker.trust.allow_plain(peer, false)?;
+            self.protect(id);
+            self.locker.trust.seal(id, Some(peer))?;
         }
         Ok(())
+    }
+    /// Every list of conversations passes here before anything else has it:
+    /// what is encrypted is kept as such, each conversation says whether
+    /// this device lets plaintext into it, and the newest messages open.
+    pub(crate) fn take_list(&mut self, list: &mut crate::social::State) {
+        for c in &mut list.conversations {
+            if c.encryption.as_ref().is_some_and(|e| e.state == "on") {
+                self.seen_on(&c.id)
+            } else if !c.plain() {
+                self.protect(&c.id)
+            }
+            c.held = !self.plain_for(&c.id, &c.peer.id);
+        }
+        self.present_last(list)
     }
     pub fn protect(&mut self, id: &str) {
         if self.retry.as_ref().is_some_and(|r| r.plain_for(id)) {
@@ -1363,7 +1390,7 @@ impl Vault {
         {
             return Err(LOCKED);
         }
-        self.keys_read(peer, &keys)?;
+        self.keys_read(id, peer, &keys)?;
         let pin = setup::safety(&keys)?;
         if let Some(expected) = confirmed {
             if pin != expected {
@@ -1441,7 +1468,7 @@ impl Vault {
         {
             return Err(LOCKED);
         }
-        self.keys_read(peer, &keys)?;
+        self.keys_read(id, peer, &keys)?;
         let pin = setup::safety(&keys)?;
         // A code compared here that changed during this session is compared
         // again first. One never compared is followed, as on the web.
@@ -1686,7 +1713,7 @@ impl Vault {
                 self.revoke(id, &keys);
                 return Err(LOCKED);
             }
-            self.keys_read(peer, &keys)?;
+            self.keys_read(id, peer, &keys)?;
             let pin = setup::safety(&keys)?;
             if !self.verified(peer) {
                 // As the web's checkVerification (client.ts): with no code

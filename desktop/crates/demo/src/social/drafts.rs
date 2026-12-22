@@ -295,6 +295,7 @@ mod tests {
                 current_epoch_id: None,
             }),
             last_message: None,
+            held: false,
         }
     }
     /// The encrypted conversation of `state()` and two plain ones.
@@ -541,7 +542,8 @@ mod tests {
         assert_eq!(held(&scene), all);
         scene.social_result(View::Unlocked("dm".into(), page(true)));
         assert_eq!(scene.social.field.body, "tajne");
-        // Protection switched off: the words are in the plain field.
+        // Protection switched off: the words wait for the consent to go on
+        // in the clear.
         let mut off = three().conversations[0].encryption.clone().unwrap();
         off.state = "off".into();
         off.current_epoch_id = None;

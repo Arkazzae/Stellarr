@@ -320,7 +320,9 @@ async fn codes_said_to_differ_are_kept_until_a_code_is_confirmed() {
     second.trust.differ("peer-1").unwrap();
     second.trust.differ("peer-1").unwrap();
     let path = dir.0.join(format!("{}.trust", item(ORIGIN, USER)));
-    let file: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let file = std::fs::read_to_string(&path).unwrap();
+    let (_, body) = file.split_once('\n').unwrap();
+    let file: Value = serde_json::from_str(body).unwrap();
     assert_eq!(file["verified"]["peer-1"]["code"], Value::Null);
     let mut third = locker(&store, &dir).await;
     let kept = third.trust.verification("peer-1").unwrap();
@@ -338,48 +340,56 @@ async fn codes_said_to_differ_are_kept_until_a_code_is_confirmed() {
     );
 }
 
+/// `body` as the app writes it, under its digest.
+fn written(body: &str) -> String {
+    format!("{}\n{body}", Trust::digest_line(body.as_bytes()))
+}
+
 #[tokio::test]
 async fn a_damaged_trust_file_is_kept_and_counts_everyone_as_differing() {
     let store = Arc::new(Memory::default());
     let path = |dir: &Dir| dir.0.join(format!("{}.trust", item(ORIGIN, USER)));
-    for body in [
-        json!({"version":1,"verified":{"peer-1":{"code":"12345","previous":[],"at":"now"}}})
-            .to_string(),
-        json!({"version":1,"verified":{"peer-1":{"code":null,"previous":["12345"],"at":"now"}}})
-            .to_string(),
-        json!({"version":1,"peers":{"../x":"peer-1"}}).to_string(),
-        json!({"version":1,"known":{"peer-1":[{"keyId":"k","algorithm":"x25519","publicKey":"short"}]}})
-            .to_string(),
-        json!({"version":2,"verified":{"peer-1":{"code":code('1'),"previous":[],"at":"now"}}})
-            .to_string(),
-        "{\"version\":1,\"verified\":".into(),
+    let whole = json!({"version":1,"verified":{"peer-1":{"code":code('1'),"previous":[],
+        "at":"now","plaintextAllowed":true}},"sealed":{"conversation-1":true}})
+    .to_string();
+    for file in [
+        written(&json!({"version":1,"verified":{"peer-1":{"code":"12345","previous":[],"at":"now"}}}).to_string()),
+        written(&json!({"version":1,"verified":{"peer-1":{"code":null,"previous":["12345"],"at":"now"}}}).to_string()),
+        written(&json!({"version":1,"peers":{"../x":"peer-1"}}).to_string()),
+        written(&json!({"version":1,"sealed":{"../x":false}}).to_string()),
+        written(&json!({"version":1,"known":{"peer-1":[{"keyId":"k","algorithm":"x25519","publicKey":"short"}]}}).to_string()),
+        written(&json!({"version":2,"verified":{"peer-1":{"code":code('1'),"previous":[],"at":"now"}}}).to_string()),
+        written("{\"version\":1,\"verified\":"),
+        // Whole, and changed by something else than the app: the mark that
+        // the conversation was encrypted is gone, or its digest is.
+        written(&whole).replace("\"conversation-1\":true", "\"conversation-1\":false"),
+        whole,
+        String::new(),
     ] {
         let dir = Dir::new();
-        store_file(&path(&dir), body.as_bytes()).unwrap();
+        store_file(&path(&dir), file.as_bytes()).unwrap();
         let mut first = locker(&store, &dir).await;
         let trust = &mut first.trust;
         // Not taken for an empty file: everyone counts as said to differ.
-        assert!(trust.damaged());
+        assert!(trust.damaged(), "{file}");
         assert_eq!(trust.verification("peer-1").unwrap().code, None);
         assert!(trust.changed("peer-1", &code('1')) && !trust.may_read("peer-1", &code('1')));
-        // A person it still lists has no consent to plaintext; with anyone
-        // else plaintext falls back to the consent given in this session.
-        let listed = body.contains("\"verified\":{\"peer-1\"");
-        assert_eq!(trust.plain_allowed("conversation-1", "peer-1"), !listed);
-        assert!(trust.plain_allowed("conversation-1", "peer-2"));
+        // No plaintext either, with anyone: which conversations were
+        // encrypted here is no longer known.
+        assert!(!trust.plain_allowed("conversation-1", "peer-1"));
+        assert!(!trust.plain_allowed("conversation-2", "peer-2"));
         // Nothing is written over it.
         assert_eq!(trust.bind("conversation-1", "peer-1"), Ok(true));
         assert_eq!(trust.differ("peer-1"), Err(TRUST));
         let key = json!({"keyId":"key-1","algorithm":"x25519","publicKey":BASE64.encode(&[1; 32])});
         trust.know("peer-1", &key);
         assert!(trust.known("peer-1").is_empty());
-        assert_eq!(std::fs::read(path(&dir)).unwrap(), body.as_bytes());
+        assert_eq!(std::fs::read(path(&dir)).unwrap(), file.as_bytes());
         // A restart finds it as it was.
         assert!(locker(&store, &dir).await.trust.damaged());
         // Confirming a code sets it aside and starts a new file.
         first.trust.verify("peer-1", &code('1')).unwrap();
-        let aside = path(&dir).with_extension("trust.damaged");
-        assert_eq!(std::fs::read(aside).unwrap(), body.as_bytes());
+        assert_eq!(std::fs::read(aside(&path(&dir))).unwrap(), file.as_bytes());
         let second = locker(&store, &dir).await;
         assert!(!second.trust.damaged());
         assert!(!second.trust.changed("peer-1", &code('1')));
@@ -388,34 +398,49 @@ async fn a_damaged_trust_file_is_kept_and_counts_everyone_as_differing() {
 }
 
 #[tokio::test]
-async fn consents_a_damaged_file_still_says_hold_plaintext_back() {
-    // As the web reads plaintextAllowed (client.ts), from what of
-    // the file still reads; nothing of it is written or counts for codes.
+async fn a_damaged_file_lets_no_plaintext_out_until_it_is_accepted_here() {
     let dir = Dir::new();
     let store = Arc::new(Memory::default());
     let path = dir.0.join(format!("{}.trust", item(ORIGIN, USER)));
-    let record =
-        |plain: bool| json!({"code":"12345","previous":[],"at":"now","plaintextAllowed":plain});
-    let body =
-        json!({"version":1,"verified":{"peer-1":record(false),"peer-2":record(true)}}).to_string();
-    store_file(&path, body.as_bytes()).unwrap();
+    store_file(&path, b"broken").unwrap();
     let mut vault = Vault::new(locker(&store, &dir).await);
-    let trust = &vault.locker.trust;
-    assert!(trust.damaged() && trust.changed("peer-2", &code('1')));
-    assert!(!vault.plain_for("conversation-1", "peer-1"));
-    assert!(vault.plain_for("conversation-2", "peer-2"));
-    assert!(vault.plain_for("conversation-3", "peer-3"));
-    // Consent given here holds for this session only.
-    vault.allow_plain("conversation-1", "peer-1", true).unwrap();
-    assert!(vault.plain_for("conversation-1", "peer-1"));
-    // Keys read with encryption on take it back, as for a kept consent.
     let on = json!({"encryption":{"state":"on"}});
-    vault.keys_read("peer-2", &on).unwrap();
-    assert!(!vault.plain_for("conversation-2", "peer-2"));
-    assert_eq!(std::fs::read(&path).unwrap(), body.as_bytes());
+    let plain =
+        |vault: &Vault, n: u8| vault.plain_for(&format!("conversation-{n}"), &format!("peer-{n}"));
+    vault.accept_plain("conversation-1", "peer-1").unwrap();
+    assert!(plain(&vault, 1) && !plain(&vault, 2));
+    // Keys read with encryption on take it back.
+    vault.keys_read("conversation-1", "peer-1", &on).unwrap();
+    assert!(!plain(&vault, 1));
+    // It holds for this session: the file stays as it is.
+    vault.accept_plain("conversation-1", "peer-1").unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), b"broken");
+    let mut vault = Vault::new(locker(&store, &dir).await);
+    assert!(!plain(&vault, 1));
+    // The file that takes its place keeps what is accepted, and still holds
+    // back what it knows nothing of.
+    vault.accept_plain("conversation-1", "peer-1").unwrap();
+    vault.locker.trust.verify("peer-3", &code('3')).unwrap();
+    vault.accept_plain("conversation-2", "peer-2").unwrap();
     let vault = Vault::new(locker(&store, &dir).await);
-    assert!(!vault.plain_for("conversation-1", "peer-1"));
-    assert!(vault.plain_for("conversation-2", "peer-2"));
+    assert!(!vault.locker.trust.damaged());
+    assert!(plain(&vault, 1) && plain(&vault, 2));
+    assert!(!plain(&vault, 3) && !plain(&vault, 4));
+}
+
+#[tokio::test]
+async fn a_damaged_file_set_aside_with_nothing_in_its_place_is_still_missed() {
+    let dir = Dir::new();
+    let store = Arc::new(Memory::default());
+    let path = dir.0.join(format!("{}.trust", item(ORIGIN, USER)));
+    // The app stopped between setting it aside and writing the new one.
+    store_file(&aside(&path), b"broken").unwrap();
+    let mut first = locker(&store, &dir).await;
+    assert!(first.trust.damaged() && !first.trust.plain_allowed("conversation-1", "peer-1"));
+    first.trust.verify("peer-1", &code('1')).unwrap();
+    assert_eq!(std::fs::read(aside(&path)).unwrap(), b"broken");
+    let second = locker(&store, &dir).await;
+    assert!(!second.trust.damaged() && !second.trust.changed("peer-1", &code('1')));
 }
 
 #[tokio::test]
@@ -431,7 +456,8 @@ async fn a_confirmation_that_cannot_be_kept_changes_nothing() {
     assert_eq!(trust.verify("peer-1", &code('2')), Err(TRUST));
     assert_eq!(trust.differ("peer-1"), Err(TRUST));
     assert_eq!(trust.bind("conversation-1", "peer-1"), Err(TRUST));
-    assert_eq!(trust.allow_plain("peer-1", true), Err(TRUST));
+    assert_eq!(trust.accept_plain("conversation-1", "peer-1"), Err(TRUST));
+    assert_eq!(trust.seal("conversation-2", None), Err(TRUST));
     assert_eq!(trust.verification("peer-1").unwrap().code, Some(code('1')));
     assert!(trust.peer_of("conversation-1").is_none());
     assert!(!trust.plain_allowed("conversation-1", "peer-1"));
@@ -450,24 +476,21 @@ async fn consent_to_plaintext_with_a_compared_person_survives_a_restart() {
     assert!(vault.plain_for(id, peer));
     vault.locker.trust.verify(peer, &code('1')).unwrap();
     assert!(!vault.plain_for(id, peer));
-    vault.allow_plain(id, peer, true).unwrap();
+    vault.accept_plain(id, peer).unwrap();
     assert!(vault.plain_for(id, peer));
     let mut vault = Vault::new(locker(&store, &dir).await);
     assert!(vault.plain_for(id, peer));
     // Never in a conversation bound to someone else.
     assert!(!vault.plain_for(id, "peer-2"));
     // Keys read with encryption on take it back, after a restart too.
-    vault
-        .keys_read(peer, &json!({"encryption":{"state":"on"}}))
-        .unwrap();
+    let on = json!({"encryption":{"state":"on"}});
+    vault.keys_read(id, peer, &on).unwrap();
     assert!(!vault.plain_for(id, peer));
     let mut vault = Vault::new(locker(&store, &dir).await);
     assert!(!vault.plain_for(id, peer));
-    // A cancelled request is allowed in this session only, as on the web.
-    vault.allow_plain(id, peer, false).unwrap();
-    assert!(!vault.plain_for(id, peer));
     // Asking for encryption again takes it back.
-    vault.allow_plain(id, peer, true).unwrap();
+    vault.accept_plain(id, peer).unwrap();
+    assert!(vault.plain_for(id, peer));
     vault.refuse_plain(id).unwrap();
     assert!(!vault.plain_for(id, peer));
     assert!(!Vault::new(locker(&store, &dir).await).plain_for(id, peer));

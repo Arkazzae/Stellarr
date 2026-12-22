@@ -2,6 +2,7 @@
 //! against a stand-in server that keeps the conversation's keys and epochs
 //! and can refuse a new epoch or a message as the real one does.
 mod outage;
+mod switch;
 use super::*;
 use crate::social::{self, Op, View};
 use std::collections::{HashSet, VecDeque};
@@ -200,6 +201,15 @@ impl Stand {
             };
         }
         let encryption = self.keys["encryption"].clone();
+        if !body["encrypted"].is_object() {
+            if encryption["state"] == "on" {
+                return self.refuse("encryption-required", json!({"encryption":encryption}));
+            }
+            let id = self.keys["conversationId"].clone();
+            let message = json!({"channelId":id,"id":key,"author":{"id":me,"username":"me","displayName":"Me"},"content":body["content"],"createdAt":"2026-01-01T00:00:00Z","encrypted":null,"attachmentIds":body["attachmentIds"],"system":null,"attachments":[]});
+            self.messages.push(message.clone());
+            return (200, message);
+        }
         if encryption["state"] != "on" {
             return self.refuse("encryption-off", json!({"encryption":encryption}));
         }
@@ -223,6 +233,13 @@ impl Stand {
         let message = json!({"channelId":id,"id":key,"author":{"id":me,"username":"me","displayName":"Me"},"content":"","createdAt":"2026-01-01T00:00:00Z","encrypted":body["encrypted"],"attachmentIds":body["attachmentIds"],"system":null,"attachments":[]});
         self.messages.push(message.clone());
         (200, message)
+    }
+    /// The conversation's switch, as `switch` in direct.rs leaves it.
+    fn switch(&mut self, state: &str, by: Option<&str>) {
+        let since = (state == "on").then_some("2026-02-01T00:00:00Z");
+        self.keys["encryption"] =
+            json!({"state":state,"requestedById":by,"enabledAt":since,"currentEpochId":null});
+        self.keys["currentEpoch"] = Value::Null;
     }
     fn reply(&mut self, method: &str, path: &str, body: Value) -> (u16, Value) {
         self.log.push((method.into(), path.into(), body.clone()));
@@ -302,6 +319,20 @@ impl Stand {
                     None => {}
                 }
                 self.create(&body, &me)
+            }
+            ("POST", p) if p.ends_with("/encryption/request") => {
+                self.switch("requested", Some(&me));
+                (200, self.keys["encryption"].clone())
+            }
+            ("POST", p) if p.ends_with("/encryption/confirm") => {
+                self.switch("on", None);
+                (200, self.keys["encryption"].clone())
+            }
+            ("POST", p)
+                if p.ends_with("/encryption/cancel") || p.ends_with("/encryption/disable") =>
+            {
+                self.switch("off", None);
+                (200, self.keys["encryption"].clone())
             }
             ("POST", p) if p.ends_with("/messages") => {
                 match self.before_messages.pop_front() {

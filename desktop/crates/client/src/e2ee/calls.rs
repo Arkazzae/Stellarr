@@ -114,7 +114,7 @@ impl Vault {
     ) -> (ResultWire<Arc<Epoch>>, Option<crate::social::View>) {
         let read = tokio::time::timeout(LIMIT, async {
             let (keys, private) = self.for_call(api, id, peer).await?;
-            self.keys_read(peer, &keys)?;
+            self.keys_read(id, peer, &keys)?;
             Ok((keys, private))
         });
         let (keys, private) = match read.await.unwrap_or(Err(NETWORK)) {

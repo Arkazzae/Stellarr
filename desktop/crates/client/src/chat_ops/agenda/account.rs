@@ -85,12 +85,11 @@ pub(crate) async fn apply(
     }
     if let Some(id) = &expected.conversation
         && !matches!(change, Change::Cancel)
-        && (!vault.plain(id)
-            || !crate::social::state(api)
-                .await?
-                .conversations
-                .iter()
-                .any(|c| c.id == *id && c.plain()))
+        && !crate::social::state(api)
+            .await?
+            .conversations
+            .iter()
+            .any(|c| c.id == *id && c.takes_plain() && vault.plain_for(id, &c.peer.id))
     {
         return Err("Nie można wysłać zaplanowanej wiadomości do zabezpieczonej rozmowy.");
     }

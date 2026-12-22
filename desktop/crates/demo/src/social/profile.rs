@@ -231,6 +231,7 @@ mod tests {
                     requested_by_id: None,
                 }),
                 last_message: None,
+                held: false,
             }],
             ..Default::default()
         }

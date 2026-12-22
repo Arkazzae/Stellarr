@@ -74,6 +74,10 @@ pub struct Conversation {
     /// conversation. It stays sealed when the conversation is encrypted.
     #[serde(default)]
     pub last_message: Option<Message>,
+    /// This device lets no plaintext into it, whatever the server says of
+    /// its encryption: that waits for the person's consent here.
+    #[serde(skip)]
+    pub held: bool,
 }
 #[derive(Debug, Deserialize, Clone, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -83,11 +87,22 @@ pub struct Encryption {
     pub enabled_at: Option<String>,
     pub current_epoch_id: Option<String>,
 }
+impl Encryption {
+    /// The server takes plaintext in this state.
+    pub fn takes_plain(&self) -> bool {
+        self.state == "off" && self.enabled_at.is_none() && self.current_epoch_id.is_none()
+    }
+}
 impl Conversation {
+    /// The server takes plaintext here.
+    pub fn takes_plain(&self) -> bool {
+        self.encryption
+            .as_ref()
+            .is_some_and(Encryption::takes_plain)
+    }
+    /// Plaintext may go out here, to the server and from this device.
     pub fn plain(&self) -> bool {
-        self.encryption.as_ref().is_some_and(|e| {
-            e.state == "off" && e.enabled_at.is_none() && e.current_epoch_id.is_none()
-        })
+        self.takes_plain() && !self.held
     }
 }
 #[derive(Debug, Deserialize, Default)]
@@ -637,14 +652,7 @@ pub(crate) async fn run(
     }
     match &mut result {
         View::List(list) | View::Conversation(list, ..) | View::Invited(_, _, list) => {
-            for c in &mut list.conversations {
-                if !c.plain() {
-                    vault.protect(&c.id)
-                } else if !vault.plain_for(&c.id, &c.peer.id) {
-                    c.encryption = None
-                }
-            }
-            vault.present_last(list);
+            vault.take_list(list)
         }
         View::Older(.., data) | View::Unlocked(_, data) | View::History(_, data) => {
             for m in &mut data.messages {
@@ -761,9 +769,9 @@ async fn execute(api: &Api, op: Op, vault: &mut crate::e2ee::Vault, me: &str) ->
             let matches = |c: &&Conversation| c.id == id && c.peer.id == peer;
             let before = state(api).await?;
             let current = before.conversations.iter().find(matches).ok_or(INVALID)?;
-            // As the web's switchConversation (client.ts): the
-            // consent is kept only for a switch-off.
-            let mut kept = true;
+            // As the web's switchConversation (client.ts): only a
+            // switch-off is consent to plaintext.
+            let mut accepted = true;
             if let Some(expected) = expected {
                 let actual = current.encryption.as_ref().ok_or(INVALID)?;
                 if expected.state != actual.state
@@ -778,7 +786,7 @@ async fn execute(api: &Api, op: Op, vault: &mut crate::e2ee::Vault, me: &str) ->
                     "on" if actual.enabled_at.is_some() => "disable",
                     _ => return Err(INVALID),
                 };
-                kept = action == "disable";
+                accepted = action == "disable";
                 let result: Encryption =
                     read(api.session(
                         client.post(format!("{url}/conversations/{id}/encryption/{action}")),
@@ -790,7 +798,7 @@ async fn execute(api: &Api, op: Op, vault: &mut crate::e2ee::Vault, me: &str) ->
                 {
                     return Err(INVALID);
                 }
-            } else if !current.plain() || vault.plain_for(&id, &peer) {
+            } else if !current.takes_plain() {
                 return Err(INVALID);
             }
             let after = state(api).await?;
@@ -798,12 +806,16 @@ async fn execute(api: &Api, op: Op, vault: &mut crate::e2ee::Vault, me: &str) ->
                 .conversations
                 .iter()
                 .find(matches)
-                .is_some_and(Conversation::plain)
+                .is_some_and(Conversation::takes_plain)
             {
                 return Err(INVALID);
             }
             let messages = page(api, &id, None).await?;
-            vault.allow_plain(&id, &peer, kept)?;
+            if accepted {
+                vault.accept_plain(&id, &peer)?;
+            } else {
+                vault.refuse_plain(&id)?;
+            }
             return Ok(View::Conversation(after, id, messages));
         }
         Op::Enable(id, confirm) => {
@@ -943,7 +955,7 @@ pub(crate) async fn plain_call(api: &Api, id: &str, peer: &str) -> ResultWire<()
         && list
             .conversations
             .iter()
-            .any(|c| c.id == id && c.peer.id == peer && c.plain())
+            .any(|c| c.id == id && c.peer.id == peer && c.takes_plain())
     {
         Ok(())
     } else {

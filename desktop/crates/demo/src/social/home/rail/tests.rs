@@ -73,6 +73,7 @@ fn list() -> State {
                 unread: 120,
                 encryption: plain.clone(),
                 last_message: Some(said(&maja, "Widzimy się\n w sobotę?", 300)),
+                held: false,
             },
             Conversation {
                 id: "dm2".into(),
@@ -85,6 +86,7 @@ fn list() -> State {
                     current_epoch_id: Some("e".into()),
                 }),
                 last_message: Some(sealed),
+                held: false,
             },
             Conversation {
                 id: "dm3".into(),
@@ -92,6 +94,7 @@ fn list() -> State {
                 unread: 0,
                 encryption: plain,
                 last_message: Some(said(&me, "Do jutra", 30 * 3600)),
+                held: false,
             },
         ],
         requests: vec![Request {

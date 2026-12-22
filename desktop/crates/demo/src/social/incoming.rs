@@ -319,6 +319,7 @@ mod tests {
                     current_epoch_id: None,
                 }),
                 last_message: None,
+                held: false,
             }],
             ..Default::default()
         }));
@@ -362,6 +363,7 @@ mod tests {
             unread: 0,
             encryption: Some(open),
             last_message: None,
+            held: false,
         });
         let page = crate::social::tests::page(false);
         scene.social_result(View::Conversation(list, "other".into(), page));

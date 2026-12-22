@@ -354,9 +354,9 @@ impl ChatScene {
             Some(Op::Block(id)) => {
                 p.user(id).is_some() && !p.list.blocked.iter().any(|u| &u.id == id)
             }
-            Some(Op::Disable(id, _, state)) => p
-                .current()
-                .is_some_and(|c| c.id == *id && c.encryption == *state),
+            Some(deed) if matches!(deed, Op::Disable(..)) => {
+                p.current().is_some_and(|c| switch_off(c) == *deed)
+            }
             _ => true,
         };
         if !alive {

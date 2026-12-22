@@ -773,6 +773,7 @@ impl ChatScene {
                     .find(|c| c.id == current.id && c.peer.id == current.peer.id)
                 {
                     c.encryption = current.encryption.clone();
+                    c.held = current.held;
                 } else {
                     // The conversation disappeared (e.g. a block). Its draft
                     // waits for it to come back. Never reinterpret private
@@ -876,6 +877,9 @@ impl ChatScene {
         if let View::Changed(id, encryption) = view {
             if let Some(c) = p.list.conversations.iter_mut().find(|c| c.id == id) {
                 c.encryption = encryption;
+                // The core lets no plaintext in from here on. That a switch
+                // says off is no consent of the person here.
+                c.held = true;
             }
             if p.current().is_some_and(|c| c.id == id) {
                 self.images.gallery = None;
@@ -1711,7 +1715,7 @@ impl ChatScene {
                 let mine = c.encryption.as_ref().is_some_and(|e| {
                     e.state == "requested" && e.requested_by_id.as_ref() != Some(&c.peer.id)
                 });
-                let op = Op::Disable(c.id.clone(), c.peer.id.clone(), c.encryption.clone());
+                let op = switch_off(c);
                 if !mine {
                     self.ask_in_private(op);
                     return;
@@ -2431,6 +2435,12 @@ fn sealed_words() -> &'static str {
 fn encrypted(c: &Conversation) -> bool {
     c.encryption.as_ref().is_some_and(|e| e.state == "on")
 }
+/// Switching encryption off in `c`, or agreeing here to go on without it
+/// where the server says it is off already.
+fn switch_off(c: &Conversation) -> Op {
+    let known = c.encryption.clone().filter(|e| e.state != "off");
+    Op::Disable(c.id.clone(), c.peer.id.clone(), known)
+}
 /// A wrong recovery code and the attempts left, as web words it.
 pub(crate) fn wrong_code(count: u32) -> String {
     match count {
@@ -2482,6 +2492,7 @@ mod tests {
                     current_epoch_id: Some("epoch".into()),
                 }),
                 last_message: None,
+                held: false,
             }],
             ..Default::default()
         }
@@ -3332,6 +3343,7 @@ mod tests {
                     unread: if i == 2 { 3 } else { 0 },
                     encryption: None,
                     last_message: None,
+                    held: false,
                 });
             }
             list.friends.push(Friend {

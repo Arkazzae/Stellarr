@@ -164,6 +164,7 @@ fn conversations_badge_sums_unread_messages() {
             unread,
             encryption: None,
             last_message: None,
+            held: false,
         });
     }
     assert_eq!(s.direct_unread(), 7);

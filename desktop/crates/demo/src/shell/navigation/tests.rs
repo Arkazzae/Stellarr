@@ -840,6 +840,7 @@ fn rail_preview() {
                 unread: 3,
                 encryption: None,
                 last_message: None,
+                held: false,
             });
         for (c, name) in [(Directory, "launcher"), (Server(1), "tip")] {
             let r = s

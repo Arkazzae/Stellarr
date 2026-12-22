@@ -12,7 +12,7 @@ fn same(a: &Conversation, b: &Conversation) -> bool {
         let e = c.encryption.clone()?;
         Some((e.state, e.requested_by_id, e.enabled_at))
     };
-    state(a) == state(b)
+    state(a) == state(b) && a.plain() == b.plain()
 }
 
 impl ChatScene {
