@@ -170,6 +170,13 @@ impl Face {
     pub fn line_count(self, value: &str, max_width: u32) -> u32 {
         count_lines(value, self.font_for(value), max_width)
     }
+    /// Each letter of `value`, where it begins and how far it moves the pen
+    /// in 1/64 pixels, the kerning before it included, for a field that
+    /// breaks its lines by rules of its own.
+    pub fn steps(self, value: &str) -> impl Iterator<Item = (usize, &str, i64)> {
+        let (font, mut kern) = (self.font_for(value), Kerning::default());
+        units(value).map(move |(i, unit)| (i, unit, kern.unit(font, unit)))
+    }
     /// See [caret_at].
     pub fn caret_at(self, value: &str, x: u32) -> usize {
         caret(value, self.font_for(value), x)

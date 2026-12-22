@@ -118,7 +118,8 @@ impl Typed<'_> {
     pub fn place(&self, r: Rect) -> (i32, i32) {
         (r.x + self.caret() - self.shift(r), r.y + r.height as i32)
     }
-    pub fn paint(&self, s: &mut Surface, r: Rect, hint: &str, focused: bool) {
+    /// `lit` says whether the caret shows while it blinks.
+    pub fn paint(&self, s: &mut Surface, r: Rect, hint: &str, focused: bool, lit: bool) {
         let (face, text) = (self.face, self.text());
         let y = r.y + in_input(face.size(), r.height);
         let high = face.size() + 4;
@@ -144,7 +145,9 @@ impl Typed<'_> {
                 let line = Rect::new(x + from, y + high as i32 - 1, (caret - from) as u32, 1);
                 s.fill(line, LILAC);
             }
-            s.fill(Rect::new(x + caret, y, 1, high), LILAC);
+            if lit && marked.is_empty() {
+                s.fill(Rect::new(x + caret, y, 1, high), INK);
+            }
         });
     }
 }
@@ -301,7 +304,7 @@ impl ChatScene {
         let space = composer::row(probe, 1, fit.row, true, 1, true).text.width;
         let (_, lines) = active.flow(space as i32, fit, &self.preedit);
         let high = (8 + lines * (fit.chip() + GAP) - GAP) as u32;
-        Some(composer::box_round(high, fit.row))
+        Some(composer::box_height(high, fit.row))
     }
     fn argument_laid(&self, active: &Active) -> Laid {
         let fit = self.argument_fit(self.geometry.w);
@@ -448,6 +451,7 @@ impl ChatScene {
             return;
         };
         let before = field.words.body.clone();
+        field.words.remember();
         let copied = edit(&mut field.words, arg.most);
         if field.words.body != before {
             if sent {
@@ -558,17 +562,18 @@ impl ChatScene {
                 key @ (Key::SelectAll
                 | Key::Copy
                 | Key::Cut
+                | Key::Undo
+                | Key::Redo
                 | Key::Delete
                 | Key::Left
                 | Key::Right
                 | Key::Home
                 | Key::End),
-            ) => self
-                .edit_argument(|words, _| words.key_at(Rect::default(), false, false, *key, false)),
+            ) => {
+                self.edit_argument(|words, _| words.key_at(Rect::default(), Hand::ONE, *key, false))
+            }
             Event::Extend(key) => {
-                self.edit_argument(|words, _| {
-                    words.key_at(Rect::default(), false, false, *key, true)
-                });
+                self.edit_argument(|words, _| words.key_at(Rect::default(), Hand::ONE, *key, true));
             }
             // One line has no way up or down, and no formatting.
             Event::Key(Key::Up | Key::Down | Key::Bold | Key::Italic | Key::Strike | Key::Code) => {
@@ -697,7 +702,7 @@ impl ChatScene {
         if !field.words.body.is_empty() {
             let key = Key::Backspace;
             return self
-                .edit_argument(|words, _| words.key_at(Rect::default(), false, false, key, false));
+                .edit_argument(|words, _| words.key_at(Rect::default(), Hand::ONE, key, false));
         }
         if active.current == 0 {
             self.leave_command(true)
@@ -744,7 +749,8 @@ impl ChatScene {
                 let y = r.y + centred(13, r.height);
                 LABEL.draw(s, r.x + 10, y, &active.entry.args[i].label, DIM);
                 let typed = active.typed(i, &self.preedit, fit.face());
-                typed.paint(s, words, active.placeholder(i), here && keys);
+                let lit = here && keys && self.caret_lit(s);
+                typed.paint(s, words, active.placeholder(i), here && keys, lit);
             }
         });
         let (r, on) = (laid.cancel, hot == Some(Part::Cancel));

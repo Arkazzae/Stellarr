@@ -985,8 +985,8 @@ impl ChatScene {
             match c {
                 Input => {
                     let room = self.room();
-                    let code = room.language().is_some();
-                    tree.typed(&room.draft, typed::Wrap::Message(g.text, code));
+                    let hand = self.channel_hand(g.w);
+                    tree.typed(&room.draft, typed::Wrap::Message(g.text, hand));
                     tree.leads(picked);
                 }
                 Query => tree.typed(&self.shell.query, typed::Wrap::One),
@@ -1041,7 +1041,7 @@ impl ChatScene {
             if let EditField(i) = c
                 && let Some(edit) = &room.messages[i].edit
             {
-                tree.typed(&edit.draft, typed::Wrap::Message(field, false));
+                tree.typed(&edit.draft, typed::Wrap::Message(field, Hand::PLAIN));
             }
         }
     }

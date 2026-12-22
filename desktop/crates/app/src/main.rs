@@ -858,6 +858,13 @@ impl State {
                 self.focused = Some(role);
                 self.calm.refresh();
                 self.sync_coarse();
+                if role == Role::Main {
+                    let now = self.now();
+                    if let Some(chat) = self.scene.shortcut_scene() {
+                        chat.caret_back(now)
+                    }
+                    self.redraw(Cause::Input);
+                }
             }
             WindowEvent::Focused(false) if self.focused == Some(role) => self.focused = None,
             // A held pointer stays where it was for the scene; only its

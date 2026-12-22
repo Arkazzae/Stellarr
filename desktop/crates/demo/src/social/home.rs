@@ -647,7 +647,7 @@ impl ChatScene {
                     _ => {}
                 }
             }
-            Event::Text(_) | Event::Key(_) if !p.busy() => {
+            Event::Text(_) | Event::Key(_) | Event::Extend(_) if !p.busy() => {
                 if floating || p.friends.ask.is_some() || p.friends.menu.is_some() {
                     return None;
                 }

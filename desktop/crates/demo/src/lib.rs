@@ -77,6 +77,7 @@ mod typing;
 mod view;
 pub use live::{Action, Message};
 mod login;
+use editor::Hand;
 use fixture::PEOPLE;
 pub use login::{Login, LoginAction};
 pub use shell::{Edge, PIP_SIZE, POPOUT_SIZE, PipInput, Windows};
@@ -267,8 +268,20 @@ struct Draft {
     anchor: Option<usize>,
     /// This device could not keep the words or the files with them.
     unsaved: bool,
+    view: editor::View,
+    past: Option<Box<editor::Past>>,
 }
 impl Draft {
+    const fn new() -> Self {
+        Self {
+            body: String::new(),
+            caret: 0,
+            anchor: None,
+            unsaved: false,
+            view: editor::View::new(),
+            past: None,
+        }
+    }
     /// Words brought back, to write on at their end.
     fn kept(text: &str) -> Self {
         Self {
@@ -394,6 +407,7 @@ pub struct ChatScene {
     preedit: String,
     /// A wheel's or a key's scroll easing to its target.
     smooth: smooth::Smooth,
+    blink: editor::Blink,
 }
 
 impl ChatScene {
@@ -475,6 +489,7 @@ impl ChatScene {
             action: None,
             preedit: String::new(),
             smooth: Default::default(),
+            blink: Default::default(),
         };
         // Account for toolbar space and wrapped placeholders on the first frame.
         scene.resize(width, height);
@@ -634,6 +649,7 @@ impl ChatScene {
         // Files held over the window have landed, taken or not.
         let landed = matches!(event, Event::Drop(_)) && std::mem::take(&mut self.chips.hover);
         self.note_input(&event);
+        self.note_caret(&event, now_ms);
         self.enter_field();
         if matches!(event, Event::Down) {
             self.leave_field();
@@ -843,6 +859,8 @@ impl ChatScene {
             Event::Text(_)
                 | Event::Key(
                     Key::Cut
+                        | Key::Undo
+                        | Key::Redo
                         | Key::Backspace
                         | Key::Delete
                         | Key::Bold
@@ -921,6 +939,9 @@ impl ChatScene {
                 }
             }
             Event::Scroll(delta) => {
+                if self.roll_field(delta) {
+                    return true;
+                }
                 if self.scroll_panel(delta) {
                     self.refresh();
                     return true;
@@ -943,10 +964,14 @@ impl ChatScene {
                 }
                 value.retain(|c| !c.is_control() || c == '\n');
                 if !value.is_empty() {
-                    let code = focused == Some(Input) && self.room().language().is_some();
+                    let field = focused == Some(Input);
+                    let code = field && self.room().language().is_some();
                     let pos = self.editor().selection().start;
-                    self.editor_mut()
-                        .insert_limited(&value, if code { 300_000 } else { 32768 });
+                    let draft = self.editor_mut();
+                    if field {
+                        draft.remember()
+                    }
+                    draft.insert_limited(&value, if code { 300_000 } else { 32768 });
                     if focused == Some(Input)
                         && self.editor().caret == pos + value.len()
                         && self.editor().anchor.is_none()

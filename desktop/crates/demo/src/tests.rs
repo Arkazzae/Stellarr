@@ -566,8 +566,10 @@ fn multiline_ime_selection_and_formatting() {
     let mut scene = live_chat();
     let y = scene.geometry.field.y;
     scene.event(Event::Text("pierwsza\r\ndruga 👋🏽".into()), 0);
-    assert_eq!(scene.geometry.field.y, y - 20);
-    assert_eq!(scene.ime_position().unwrap().1, scene.geometry.text.y + 44);
+    assert_eq!(scene.geometry.field.y, y - 24);
+    // The input method's window hangs under the second line.
+    let second = scene.geometry.text.y + 6 + 24;
+    assert!((second + 15..=second + 24).contains(&scene.ime_position().unwrap().1));
     scene.event(Event::Extend(Key::Left), 0);
     scene.event(Event::Key(Key::Cut), 0);
     assert_eq!(scene.take_action(), Some(Action::Copy("👋🏽".into())));

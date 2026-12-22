@@ -204,7 +204,6 @@ impl ChatScene {
         d.asking.at = stop;
         true
     }
-    #[cfg(test)]
     pub(crate) fn delete_question_open(&self) -> bool {
         self.entries.deleting.is_some()
     }

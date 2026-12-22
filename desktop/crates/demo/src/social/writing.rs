@@ -118,10 +118,11 @@ impl ChatScene {
                 let p = &mut self.social;
                 p.format = false;
                 p.retry = None;
+                p.field.remember();
                 if let Control::Style(key) = c {
-                    p.field.key_at(Rect::default(), true, false, key, false);
+                    p.field.key_at(Rect::default(), Hand::PLAIN, key, false);
                 } else {
-                    p.field.spoiler();
+                    p.field.mark("||");
                 }
             }
             _ => {}
@@ -162,15 +163,17 @@ impl ChatScene {
             Event::Key(Key::Enter) => Some(Event::Text("\n".into())),
             Event::Key(Key::Bold | Key::Italic | Key::Strike | Key::Code) => None,
             Event::Tab { reverse } if !release => {
-                self.social.field.indent(reverse);
-                self.social.retry = None;
+                let p = &mut self.social;
+                p.field.remember();
+                p.field.indent(reverse);
+                p.retry = None;
                 None
             }
             Event::Key(Key::Escape) => {
                 self.shell.release_tab = true;
                 Some(event)
             }
-            Event::Tab { .. } | Event::Key(_) | Event::Text(_) => Some(event),
+            Event::Tab { .. } | Event::Key(_) | Event::Extend(_) | Event::Text(_) => Some(event),
             // A move of the pointer or a redraw keeps the way out armed.
             other => {
                 self.shell.release_tab = release;

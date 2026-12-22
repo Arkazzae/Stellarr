@@ -1240,6 +1240,7 @@ mod tests {
     #[test]
     fn a_page_card_lights_under_the_pointer_and_the_window_then_rests() {
         let mut c = scene(1280, 800);
+        c.steady_caret();
         sync(&mut c, &[linked(0)]);
         let mut s = Surface::recorder(1280, 800);
         let mut frame = |c: &ChatScene, now| {

@@ -407,7 +407,7 @@ pub(super) fn edit(d: &mut Draft, e: &Event) -> Option<Option<String>> {
     ) {
         return None;
     }
-    Some(d.key_at(Rect::default(), false, false, key, extend))
+    Some(d.key_at(Rect::default(), Hand::ONE, key, extend))
 }
 
 /// A description's lines: 14 px at 1.45.

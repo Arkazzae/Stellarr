@@ -279,12 +279,7 @@ impl ChatScene {
     /// The composer's draft, whoever has the keys.
     fn desk_draft(&self) -> Option<&Draft> {
         /// A thread nothing was written in yet has no draft.
-        static NOTHING: Draft = Draft {
-            body: String::new(),
-            caret: 0,
-            anchor: None,
-            unsaved: false,
-        };
+        static NOTHING: Draft = Draft::new();
         if self.social.open {
             self.talk_desk().map(|_| self.talk_draft())
         } else if self.panel.reading() {

@@ -91,6 +91,8 @@ pub(crate) struct Ink {
     pub tones: Tones,
     /// The panel's own colour, over a mark that stands back.
     pub veil: Color,
+    /// Whether the search's caret shows while it blinks.
+    pub lit: bool,
 }
 
 /// A section's caption and tiles, in 64ths from the top of the list.
@@ -610,7 +612,7 @@ impl Grid {
         s.group(pose, r, |s| {
             s.shadow(r, 14, 4, 14, tones.elev_pop);
             s.rounded(r, 14, PANEL);
-            self.draw_search(s, p, tones);
+            self.draw_search(s, p, ink);
             // A search has no rail.
             if self.rail.width > 0 {
                 s.with_clip(self.rail, |s| self.draw_rail(s, p, ink));
@@ -631,7 +633,8 @@ impl Grid {
     fn ringed(&self, p: &Panel, b: &Button) -> bool {
         p.extra.keys && !p.extra.away && p.home.focus.as_ref() == Some(b)
     }
-    fn draw_search(&self, s: &mut Surface, p: &Panel, tones: &Tones) {
+    fn draw_search(&self, s: &mut Surface, p: &Panel, ink: &Ink) {
+        let (tones, lit) = (&ink.tones, ink.lit);
         let (f, t) = (self.search, &p.extra.text);
         let keys = p.home.focus.is_none() && !p.extra.away;
         let (back, edge) = if keys {
@@ -660,7 +663,7 @@ impl Grid {
                 face.draw(s, x, y, web!("emoji.search"), DIM)
             }
             face.draw(s, x - start, y, &t.body, INK);
-            if keys {
+            if keys && lit {
                 let caret = face.caret_x(&t.body, t.caret) as i32;
                 s.fill(Rect::new(x - start + caret, y, 1, face.size() + 4), INK)
             }

@@ -713,8 +713,8 @@ impl ChatScene {
             && let Some(area) = self.sound_picker_area(f)
         {
             let place = self.emoji_place(area, false);
-            self.emoji
-                .draw(s, place, &self.emoji_ink(), &self.images.emoji)
+            let ink = self.emoji_ink(s);
+            self.emoji.draw(s, place, &ink, &self.images.emoji)
         }
     }
 }

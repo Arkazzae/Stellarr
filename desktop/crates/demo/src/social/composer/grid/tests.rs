@@ -121,6 +121,7 @@ fn a_search_takes_the_categories_room_and_starts_from_the_first_hit() {
     let ink = Ink {
         tones: Tones::default(),
         veil: PANEL,
+        lit: true,
     };
     picker.draw(&mut Surface::new(1280, 700), at, &ink, &Catalog::new());
     assert_eq!(picker.event(&Event::Key(Key::Enter), at), None);
@@ -295,6 +296,7 @@ fn emoji_grid_bench() {
     let ink = Ink {
         tones: Tones::default(),
         veil: PANEL,
+        lit: true,
     };
     let icons = Catalog::new();
     for w in [320, 820] {

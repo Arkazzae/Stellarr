@@ -196,7 +196,7 @@ impl ChatScene {
                     let mut node = Node::new(Role::MultilineTextInput);
                     node.set_label(web!("message.edit.label"));
                     tree.push(Access::Thread(usize::MAX), at, node, true);
-                    tree.typed(draft, Wrap::Message(field, false));
+                    tree.typed(draft, Wrap::Message(field, Hand::PLAIN));
                 }
                 picked = self.accessible_suggestions(tree);
             }
@@ -268,7 +268,8 @@ impl ChatScene {
             if stop.is_none() {
                 let empty = Draft::default();
                 let draft = self.thread_draft().unwrap_or(&empty);
-                tree.typed(draft, Wrap::Message(at, false));
+                let hand = self.message_hand(self.geometry.w);
+                tree.typed(draft, Wrap::Message(at, hand));
                 tree.leads(picked);
             }
         }

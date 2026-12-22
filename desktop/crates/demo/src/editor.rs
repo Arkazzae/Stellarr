@@ -1,7 +1,15 @@
 use super::*;
+use crate::suggestions::people::scroll_mark;
 use std::ops::Range;
-use stellarr_ui::text::{Face, bidi, mono};
+use std::sync::atomic::{AtomicI32, AtomicUsize, Ordering::Relaxed};
+use stellarr_ui::text::{bidi, mono};
 use unicode_segmentation::UnicodeSegmentation;
+
+mod hand;
+mod history;
+mod markers;
+pub(crate) use hand::Hand;
+pub(crate) use history::Past;
 
 impl Draft {
     pub(super) fn selection(&self) -> Range<usize> {
@@ -16,9 +24,7 @@ impl Draft {
         if self.body.len() - range.len() + text.len() > limit.max(self.body.len()) {
             return;
         }
-        self.caret = range.start + text.len();
-        self.body.replace_range(range, text);
-        self.anchor = None;
+        self.change(range, text)
     }
     /// `insertEmojiAt`: puts an emoji at the start of the selection, spaced
     /// from the words around it so that what is typed next starts a word.
@@ -55,10 +61,12 @@ impl Draft {
                 .map_or(0, str::len);
         match key {
             Key::Backspace | Key::Delete => {
-                if sel.is_empty() {
-                    self.anchor = Some(if key == Key::Backspace { left } else { right });
-                }
-                self.insert("");
+                let gone = match key {
+                    _ if !sel.is_empty() => sel,
+                    Key::Backspace => left..self.caret,
+                    _ => self.caret..right,
+                };
+                self.change(gone, "")
             }
             Key::Left | Key::Right | Key::Home | Key::End => {
                 let pos = match key {
@@ -75,152 +83,196 @@ impl Draft {
         }
     }
     pub(super) fn jump(&mut self, pos: usize, extend: bool) {
+        self.part();
         self.anchor = extend.then_some(self.anchor.unwrap_or(self.caret));
         self.caret = pos;
     }
-    pub(super) fn point_single(&mut self, r: Rect, x: i32) {
-        let l = self.layout(r, false, false);
-        self.jump(
-            l.caret(&self.body, 15, (x - Lines::origin(r, l.x)).max(0) as u32),
-            false,
-        );
+    /// Puts the caret, or the end of the selection, under a press at `(x, y)`
+    /// in the field in `r`.
+    pub(super) fn point(&mut self, r: Rect, hand: Hand, x: i32, y: i32, extend: bool) {
+        let l = self.layout(r, hand);
+        let i = l.at(r, y);
+        let range = l.lines[i].clone();
+        let from = l.left(r, i, l.x);
+        let pos = range.start + hand.index(&self.body[range], (x - from).max(0) as u32);
+        self.jump(pos, extend);
     }
+    /// The same in a settings page's field of several lines, or of one.
     pub(super) fn point_draft(&mut self, r: Rect, x: i32, y: i32) {
-        let l = self.layout(r, true, false);
-        let i =
-            (l.first as i32 + (y - r.y).div_euclid(22)).clamp(0, l.lines.len() as i32 - 1) as usize;
-        let range = &l.lines[i];
-        let pos = range.start + l.caret(&self.body[range.clone()], 15, (x - r.x).max(0) as u32);
-        self.jump(pos, false);
+        self.point(r, Hand::PLAIN, x, y, false)
     }
-    /// Wraps the selection in spoiler bars, or leaves the caret between an
-    /// empty pair.
-    pub(crate) fn spoiler(&mut self) {
-        let selection = self.selection();
-        if self.body.len() + 4 > 32768 {
+    pub(super) fn point_single(&mut self, r: Rect, x: i32) {
+        self.point(r, Hand::ONE, x, r.y, false)
+    }
+    /// Puts a marker of the formatting bar round the selection, or takes it
+    /// away. With nothing selected the caret stands between an empty pair.
+    pub(crate) fn mark(&mut self, marker: &str) {
+        let (text, picked) = markers::toggle(&self.body, self.selection(), marker);
+        if text.len() > self.body.len().max(32768) {
             return;
         }
-        let start = selection.start;
-        let empty = selection.is_empty();
-        let text = format!("||{}||", &self.body[selection]);
-        self.insert(&text);
-        self.caret -= 2;
-        if !empty {
-            self.anchor = Some(start + 2)
-        }
+        // Only what differs is a change, so that it can be taken back.
+        let pairs = self.body.char_indices().zip(text.chars());
+        let head = pairs
+            .take_while(|((_, a), b)| a == b)
+            .last()
+            .map_or(0, |((i, a), _)| i + a.len_utf8());
+        let pairs = self.body[head..]
+            .chars()
+            .rev()
+            .zip(text[head..].chars().rev());
+        let tail: usize = pairs
+            .take_while(|(a, b)| a == b)
+            .map(|(a, _)| a.len_utf8())
+            .sum();
+        self.part();
+        self.change(head..self.body.len() - tail, &text[head..text.len() - tail]);
+        self.leave(picked);
     }
-    pub(super) fn lines(&self, r: Rect, code: bool) -> Vec<Range<usize>> {
-        let width = if code { mono::width } else { width };
+    /// The body's lines in a field `width` wide.
+    pub(super) fn lines(&self, width: u32, hand: Hand) -> Vec<Range<usize>> {
         let mut lines = Vec::new();
         let mut offset = 0;
         for paragraph in self.body.split('\n') {
-            let mut start = 0;
-            if !code && bidi::directional(paragraph) {
-                while start < paragraph.len() {
-                    let end = start
-                        + bidi::fitting_prefix(&paragraph[start..], 15, r.width.saturating_sub(6));
-                    lines.push(offset + start..offset + end);
-                    start = end;
-                }
-                offset += paragraph.len() + 1;
-                continue;
-            }
-            // Prose breaks after the last space that fits, as a textarea
-            // does; spaces may hang past the edge. Words longer than the line
-            // and code break between graphemes.
-            let limit = r.width.saturating_sub(6);
-            let mut pen = 0;
-            let mut space = None;
-            for (i, cluster) in paragraph.grapheme_indices(true) {
-                let advance = width(cluster, 15);
-                let blank = !code && cluster.chars().all(char::is_whitespace);
-                if i > start && !blank && pen + advance > limit {
-                    if let Some((at, before)) = space.take() {
-                        lines.push(offset + start..offset + at);
-                        start = at;
-                        pen -= before;
-                    }
-                    if i > start && pen + advance > limit {
-                        lines.push(offset + start..offset + i);
-                        start = i;
-                        pen = 0;
-                    }
-                }
-                pen += advance;
-                if blank {
-                    space = Some((i + cluster.len(), pen));
-                }
-            }
-            lines.push(offset + start..offset + paragraph.len());
+            hand.wrap(paragraph, offset, width, &mut lines);
             offset += paragraph.len() + 1;
         }
         lines
     }
     /// The lines as the field in `r` draws them, each with where it starts.
-    pub(super) fn drawn(&self, r: Rect, code: bool) -> Vec<(Range<usize>, i32, i32)> {
-        let l = self.layout(r, true, code);
-        let (current, first) = (l.current, l.first as i32);
-        let shifted = Lines::origin(r, l.x);
-        let lines = l.lines.into_iter().enumerate();
+    pub(super) fn drawn(&self, r: Rect, hand: Hand) -> Vec<(Range<usize>, i32, i32)> {
+        let l = self.layout(r, hand);
+        let lines = l.lines.iter().cloned().enumerate();
         lines
-            .map(|(i, line)| {
-                let x = if i == current { shifted } else { r.x };
-                (line, x, r.y + 22 * (i as i32 - first))
-            })
+            .map(|(i, line)| (line, l.left(r, i, l.x), l.first(r) + hand.top(i)))
             .collect()
     }
-    fn layout(&self, r: Rect, multi: bool, code: bool) -> Lines {
-        let lines = if multi {
-            self.lines(r, code)
-        } else {
+    /// Scrolls the field in `r` by the wheel. False when all of it shows.
+    pub(crate) fn roll(&self, r: Rect, hand: Hand, delta: i64) -> bool {
+        let l = self.layout(r, hand);
+        let most = l.high - r.height as i32;
+        if most <= 0 {
+            return false;
+        }
+        let to = i64::from(l.scroll).saturating_add(delta);
+        self.view.put(to.clamp(0, i64::from(most)) as i32);
+        true
+    }
+    fn layout(&self, r: Rect, hand: Hand) -> Lines {
+        let mut lines = if hand.one {
             std::iter::once(0..self.body.len()).collect()
-        };
-        let current = lines.partition_point(|range| range.start <= self.caret) - 1;
-        let text = &self.body[lines[current].clone()];
-        let at = self.caret - lines[current].start;
-        let x = if code {
-            mono::width(&text[..at], 15)
-        } else if bidi::directional(text) {
-            bidi::caret_x(text, 15, at)
         } else {
-            caret_x(text, 15, at)
-        } as i32;
-        let first = (current + 1).saturating_sub((r.height / 22).max(1) as usize);
+            self.lines(r.width, hand)
+        };
+        let mut high = hand.tall(lines.len()) as i32;
+        let port = r.height as i32;
+        if !hand.one && high > port {
+            lines = self.lines(r.width.saturating_sub(BAR), hand);
+            high = hand.tall(lines.len()) as i32;
+        }
+        let current = lines.partition_point(|range| range.start <= self.caret) - 1;
+        let range = lines[current].clone();
+        let x = hand.reach(&self.body[range.clone()], self.caret - range.start);
+        let scroll = if hand.one || high <= port {
+            0
+        } else {
+            // The browser shows the caret after a change and a move, and
+            // leaves the field where the wheel put it otherwise.
+            let (top, tall) = hand.caret(hand.pad(), current, 1.);
+            self.view
+                .settle((self.caret, self.body.len()), top..top + tall as i32, port)
+                .clamp(0, high - port)
+        };
+        self.view.put(scroll);
         Lines {
-            code,
+            hand,
             lines,
             current,
-            first,
+            scroll,
+            high,
             x,
         }
     }
 }
-struct Lines {
-    code: bool,
-    lines: Vec<Range<usize>>,
-    current: usize,
-    first: usize,
-    x: i32,
+/// What the web's scrollbar takes of a field that needs one.
+const BAR: u32 = 8;
+
+/// Where a field is scrolled to, and the caret and the text it was last
+/// brought to show. Atomic only for a draft that is a `static`.
+#[derive(Default)]
+pub(crate) struct View {
+    top: AtomicI32,
+    seen: [AtomicUsize; 2],
 }
-impl Lines {
-    fn measure(&self, text: &str, size: u32) -> u32 {
-        if self.code {
-            mono::width(text, size)
-        } else {
-            width(text, size)
+impl View {
+    pub const fn new() -> Self {
+        Self {
+            top: AtomicI32::new(0),
+            seen: [AtomicUsize::new(0), AtomicUsize::new(0)],
         }
     }
-    fn caret(&self, text: &str, size: u32, x: u32) -> usize {
-        if self.code {
-            mono::caret_at(text, size, x)
+    fn put(&self, top: i32) {
+        self.top.store(top, Relaxed)
+    }
+    /// How far down the field shows the caret's rows, `caret`, in `port`
+    /// pixels, moved no further than that takes.
+    fn settle(&self, now: (usize, usize), caret: Range<i32>, port: i32) -> i32 {
+        let top = self.top.load(Relaxed);
+        let was = (self.seen[0].load(Relaxed), self.seen[1].load(Relaxed));
+        if was == now {
+            return top;
+        }
+        self.seen[0].store(now.0, Relaxed);
+        self.seen[1].store(now.1, Relaxed);
+        top.max(caret.end - port).min(caret.start)
+    }
+}
+
+/// The caret's blinking: since when it does, whether the window lost the
+/// keyboard, and whether it stands still instead.
+#[derive(Default)]
+pub(crate) struct Blink {
+    since: u64,
+    away: bool,
+    steady: bool,
+}
+
+struct Lines {
+    hand: Hand,
+    lines: Vec<Range<usize>>,
+    /// The caret's line, and how far into it the caret stands.
+    current: usize,
+    x: i32,
+    /// How far down the field is scrolled, and the height of all in it.
+    scroll: i32,
+    high: i32,
+}
+impl Lines {
+    /// The top of the first line, scrolled along, in the field in `r`.
+    fn first(&self, r: Rect) -> i32 {
+        r.y + self.hand.pad() - self.scroll
+    }
+    /// The line under `y`, or the one nearest to it.
+    fn at(&self, r: Rect, y: i32) -> usize {
+        let y = y - self.first(r);
+        (1..self.lines.len())
+            .take_while(|&i| self.hand.top(i) <= y)
+            .last()
+            .unwrap_or(0)
+    }
+    /// Where line `i` begins, with the caret `caret` into its own: a line
+    /// that does not break moves to keep it in sight.
+    fn left(&self, r: Rect, i: usize, caret: i32) -> i32 {
+        if self.hand.one && i == self.current {
+            r.x - (caret + 2 - r.width as i32).max(0)
         } else {
-            caret_at(text, size, x)
+            r.x
         }
     }
     // Shape the entire composition so joining letters on either side of
     // the insertion point stay connected. The draft keeps logical offsets.
     fn composition(&self, draft: &Draft, ime: &str) -> Option<(String, Range<usize>, i32)> {
-        if self.code || ime.is_empty() {
+        if self.hand.code.is_some() || ime.is_empty() {
             return None;
         }
         let range = &self.lines[self.current];
@@ -232,14 +284,8 @@ impl Lines {
         let end = start + ime.len();
         let mut composed = text.to_owned();
         composed.insert_str(start, ime);
-        let x = bidi::caret_x(&composed, 15, end) as i32;
+        let x = bidi::caret_x(&composed, self.hand.size(), end) as i32;
         Some((composed, start..end, x))
-    }
-    fn origin(r: Rect, caret: i32) -> i32 {
-        r.x - (caret + 2 - r.width as i32).max(0)
-    }
-    fn y(&self, r: Rect) -> i32 {
-        r.y + 22 * (self.current - self.first) as i32
     }
 }
 
@@ -303,231 +349,251 @@ impl ChatScene {
             return Some(at);
         }
         let empty = Draft::default();
-        let (r, draft, multi, code) = if let Some((r, d)) = self.thread_editor() {
-            (r, d.unwrap_or(&empty), true, false)
+        let (r, draft, hand) = if let Some((r, d)) = self.thread_editor() {
+            let hand = if self.thread_field_keys() {
+                self.message_hand(self.geometry.w)
+            } else {
+                Hand::PLAIN
+            };
+            (r, d.unwrap_or(&empty), hand)
         } else {
-            if !matches!(self.focus.focused, Some(Control::Input | Control::Query)) {
-                return None;
-            }
-            let multi = self.focus.focused == Some(Control::Input);
-            (
-                self.editor_rect(),
-                self.editor(),
-                multi,
-                multi && self.room().language().is_some(),
-            )
+            let field = self.focus.focused;
+            field.filter(|c| matches!(c, Control::Input | Control::Query))?;
+            (self.editor_rect(), self.editor(), self.editor_hand())
         };
-        let l = draft.layout(r, multi, code);
+        let l = draft.layout(r, hand);
         let caret = l
             .composition(draft, &self.preedit)
-            .map_or_else(|| l.x + l.measure(&self.preedit, 15) as i32, |(_, _, x)| x);
-        Some((Lines::origin(r, caret) + caret, l.y(r) + 22))
+            .map_or_else(|| l.x + hand.measure(&self.preedit) as i32, |(_, _, x)| x);
+        let (top, tall) = hand.caret(l.first(r), l.current, 1.);
+        let x = l.left(r, l.current, caret) + caret;
+        Some((x.min(r.x + r.width as i32 - 1), top + tall as i32))
+    }
+    /// How the message fields are written in, in a window `w` wide.
+    pub(super) fn message_hand(&self, w: u32) -> Hand {
+        Hand::message(self.appearance.theme(), self.fit_at(w).compact, false)
+    }
+    /// How the channel's field is.
+    pub(super) fn channel_hand(&self, w: u32) -> Hand {
+        self.message_hand(w).source(self.room().language())
+    }
+    /// How the field with the keys is: the channel's or the search over it.
+    fn editor_hand(&self) -> Hand {
+        if self.focus.focused == Some(Control::Input) {
+            self.channel_hand(self.geometry.w)
+        } else {
+            Hand::ONE
+        }
     }
     pub(super) fn point_editor(&mut self, x: i32, y: i32, extend: bool) {
-        let r = self.editor_rect();
-        let draft = self.editor();
-        let l = draft.layout(
-            r,
-            self.focus.focused == Some(Control::Input),
-            self.focus.focused == Some(Control::Input) && self.room().language().is_some(),
-        );
-        let i =
-            (l.first as i32 + (y - r.y).div_euclid(22)).clamp(0, l.lines.len() as i32 - 1) as usize;
-        let range = &l.lines[i];
-        let pos = range.start
-            + l.caret(
-                &draft.body[range.clone()],
-                15,
-                (x - Lines::origin(r, l.x)).max(0) as u32,
-            );
-        self.editor_mut().jump(pos, extend);
+        let (r, hand) = (self.editor_rect(), self.editor_hand());
+        self.editor_mut().point(r, hand, x, y, extend)
     }
     pub(super) fn edit_key(&mut self, key: Key, extend: bool) {
-        let multi = self.focus.focused == Some(Control::Input);
-        let r = self.editor_rect();
-        let code = multi && self.room().language().is_some();
-        if let Some(data) = self.editor_mut().key_at(r, multi, code, key, extend) {
+        let (r, hand) = (self.editor_rect(), self.editor_hand());
+        let field = self.focus.focused == Some(Control::Input);
+        let draft = self.editor_mut();
+        if field {
+            draft.remember()
+        }
+        if let Some(data) = draft.key_at(r, hand, key, extend) {
             self.action = Some(Action::Copy(data))
         }
     }
 }
 impl Draft {
-    pub(crate) fn key_at(
-        &mut self,
-        r: Rect,
-        multi: bool,
-        code: bool,
-        key: Key,
-        extend: bool,
-    ) -> Option<String> {
+    /// What `key` does to the field in `r`; what was copied, if anything.
+    pub(crate) fn key_at(&mut self, r: Rect, hand: Hand, key: Key, extend: bool) -> Option<String> {
         use Key::*;
-        let draft = self;
-        let sel = draft.selection();
+        let sel = self.selection();
         match key {
             SelectAll => {
-                draft.anchor = Some(0);
-                draft.caret = draft.body.len();
+                self.part();
+                self.anchor = Some(0);
+                self.caret = self.body.len();
             }
             Cut | Copy if !sel.is_empty() => {
-                let data = draft.body[sel].to_owned();
+                let data = self.body[sel].to_owned();
                 if key == Cut {
-                    draft.insert("")
+                    self.part();
+                    self.insert("");
+                    self.part()
                 }
                 return Some(data);
             }
-            Home | End | Up | Down if multi => {
-                let l = draft.layout(r, true, code);
-                let current = &l.lines[l.current];
+            Undo | Redo => self.turn(key == Undo),
+            Home | End | Up | Down if !hand.one => {
+                let l = self.layout(r, hand);
+                let line = &l.lines[l.current];
                 let pos = match key {
-                    Home => current.start,
-                    End => current.end,
+                    Home => line.start,
+                    End => line.end,
+                    // The browser goes on to the text's own ends.
+                    Up if l.current == 0 => 0,
+                    Down if l.current + 1 == l.lines.len() => self.body.len(),
                     _ => {
-                        let next = l
-                            .current
-                            .saturating_add_signed(if key == Up { -1 } else { 1 })
-                            .min(l.lines.len() - 1);
-                        let range = &l.lines[next];
-                        range.start + l.caret(&draft.body[range.clone()], 15, l.x as u32)
+                        let next = if key == Up {
+                            l.current - 1
+                        } else {
+                            l.current + 1
+                        };
+                        let range = l.lines[next].clone();
+                        range.start + hand.index(&self.body[range], l.x as u32)
                     }
                 };
-                draft.jump(pos, extend)
+                self.jump(pos, extend)
             }
-            Bold | Italic | Strike | Code if multi => {
-                let m = match key {
-                    Bold => "**",
-                    Italic => "*",
-                    Strike => "~~",
-                    _ => "`",
-                };
-                let text = format!("{m}{}{m}", &draft.body[sel.clone()]);
-                if draft.body.len() + 2 * m.len() <= 32768 {
-                    draft.insert(&text);
-                    draft.caret -= m.len();
-                    if !sel.is_empty() {
-                        draft.anchor = Some(sel.start + m.len());
-                    }
-                }
-            }
-            _ => draft.move_key(key, extend),
+            Bold | Italic | Strike | Code if !hand.one => self.mark(match key {
+                Bold => "**",
+                Italic => "*",
+                Strike => "~~",
+                _ => "`",
+            }),
+            _ => self.move_key(key, extend),
         }
         None
     }
 }
 impl ChatScene {
-    pub(super) fn paint_edit(
-        &self,
-        s: &mut Surface,
-        c: Control,
-        r: Rect,
-        draft: &Draft,
-        hint: &str,
-    ) {
-        self.paint_draft(s, r, draft, hint, self.focus.focused == Some(c), Some(c));
+    /// Whether the caret of the field with the keys shows in this frame. It
+    /// blinks twice a second from the last press or key on, and stands still
+    /// ten seconds after, so that a window left alone has nothing to draw.
+    /// A window without the keyboard has no caret.
+    pub(crate) fn caret_lit(&self, s: &mut Surface) -> bool {
+        const FLIP: u64 = 500;
+        const REST: u64 = 10_000;
+        let Some(now) = s.now().filter(|_| !self.blink.steady) else {
+            return true;
+        };
+        let gone = now.saturating_sub(self.blink.since);
+        if self.blink.away || gone >= REST {
+            return !self.blink.away;
+        }
+        s.wake(self.blink.since + (gone / FLIP + 1) * FLIP);
+        (gone / FLIP).is_multiple_of(2)
     }
+    /// Lights the caret anew at what may have moved it.
+    pub(super) fn note_caret(&mut self, event: &Event, now: u64) {
+        match event {
+            Event::Blur => self.blink.away = true,
+            Event::Move(..) | Event::Leave | Event::Scroll(_) | Event::Wheel(_) => {}
+            _ => self.caret_back(now),
+        }
+    }
+    /// The window has the keyboard again.
+    pub fn caret_back(&mut self, now: u64) {
+        self.blink.away = false;
+        self.blink.since = now
+    }
+    /// Keeps the caret from blinking, for pictures that are compared.
+    pub fn steady_caret(&mut self) {
+        self.blink.steady = true
+    }
+    /// What is written in the field in `r`, or `hint` in its place, with the
+    /// selection, the caret and what an input method holds while it has the
+    /// keys, and the scrollbar once it needs one.
     pub(super) fn paint_draft(
         &self,
         s: &mut Surface,
         r: Rect,
         draft: &Draft,
+        hand: Hand,
         hint: &str,
         focused: bool,
-        control: Option<Control>,
     ) {
-        if focused && draft.selection().is_empty() && self.typed_command(draft) {
-            let face = Face::new(15, 550);
-            let x = r.x + face.caret_x(&draft.body, draft.caret) as i32;
-            return s.with_clip(r, |s| {
-                face.draw(s, r.x, r.y + 1, &draft.body, LILAC);
-                s.fill(Rect::new(x, r.y, 1, 22), LILAC)
-            });
-        }
-        let c = control.unwrap_or(Control::Input);
+        let command = focused && draft.selection().is_empty() && self.typed_command(draft);
+        let (hand, ink) = if command {
+            (hand.strong(), LILAC)
+        } else {
+            (hand, INK)
+        };
         let ime = if focused { self.preedit.as_str() } else { "" };
-        let l = draft.layout(
-            r,
-            c == Control::Input,
-            control == Some(Control::Input) && self.source().is_some(),
-        );
+        let l = draft.layout(r, hand);
         let composition = l.composition(draft, ime);
         let caret = composition
             .as_ref()
-            .map_or_else(|| l.x + l.measure(ime, 15) as i32, |c| c.2);
-        let draw = if l.code { mono::draw } else { draw };
+            .map_or_else(|| l.x + hand.measure(ime) as i32, |c| c.2);
+        let (first, end) = (l.first(r), r.y + r.height as i32);
         let sel = draft.selection();
+        let lit = focused && sel.is_empty() && self.caret_lit(s);
         s.with_clip(r, |s| {
             if draft.body.is_empty() && ime.is_empty() {
-                if control == Some(Control::Input) && r.height >= 44 && r.width > 0 {
-                    for (i, line) in wrap(hint, 15, r.width).take(2).enumerate() {
-                        draw(s, r.x, r.y + 1 + 22 * i as i32, line, 15, DIM);
+                let wide = if hand.one { u32::MAX } else { r.width };
+                for (i, line) in hand.face.wrap(hint, wide).enumerate() {
+                    if i > 0 && first + hand.top(i + 1) > end {
+                        break;
                     }
-                } else {
-                    draw(s, r.x, r.y + 1, hint, 15, DIM);
+                    hand.face.draw(s, r.x, hand.line_box(first, i), line, DIM)
                 }
             }
-            for (i, range) in l
-                .lines
-                .iter()
-                .enumerate()
-                .skip(l.first)
-                .take((r.height / 22) as usize)
-            {
-                let y = r.y + 22 * (i - l.first) as i32;
-                let x = if i == l.current {
-                    Lines::origin(r, caret)
-                } else {
-                    r.x
-                };
+            for (i, range) in l.lines.iter().enumerate() {
+                let (y, next) = (first + hand.top(i), first + hand.top(i + 1));
+                if next <= r.y {
+                    continue;
+                }
+                if y >= end {
+                    break;
+                }
+                let x = l.left(r, i, caret);
                 let line = &draft.body[range.clone()];
-                let directional = !l.code && bidi::directional(line);
+                let directional = hand.code.is_none() && bidi::directional(line);
                 if focused && !sel.is_empty() {
                     let at = |p: usize| p.clamp(range.start, range.end) - range.start;
                     let mark = at(sel.start)..at(sel.end);
+                    let mut fill = |from: i32, to: i32| {
+                        let wide = (to - from).max(0) as u32;
+                        s.fill(Rect::new(x + from, y, wide, (next - y) as u32), BRAND)
+                    };
                     if directional {
-                        bidi::selection(line, 15, mark, |span| {
-                            s.fill(
-                                Rect::new(x + span.start as i32, y, span.end - span.start, 22),
-                                BRAND,
-                            )
+                        bidi::selection(line, hand.size(), mark, |span| {
+                            fill(span.start as i32, span.end as i32)
                         });
-                    } else {
-                        let a = l.measure(&line[..mark.start], 15);
-                        let b = l.measure(&line[..mark.end], 15);
-                        if b > a {
-                            s.fill(Rect::new(x + a as i32, y, b - a, 22), BRAND)
-                        }
+                    } else if !mark.is_empty() {
+                        fill(hand.reach(line, mark.start), hand.reach(line, mark.end));
                     }
                 }
-                if control == Some(Control::Input)
-                    && ime.is_empty()
-                    && let Some(language) = self.source()
-                {
-                    code::highlight(s, x, y + 1, &draft.body[range.clone()], 15, language);
-                    if focused && i == l.current {
-                        s.fill(Rect::new(x + l.x, y, 1, 22), LILAC)
+                let split = (i == l.current && !ime.is_empty())
+                    .then(|| line.split_at(draft.caret - range.start));
+                if let Some(language) = hand.code {
+                    let Some((a, b)) = split else {
+                        code::highlight(s, x, y + 1, line, hand.size(), language);
+                        continue;
+                    };
+                    let mut pen = x;
+                    for (part, ink) in [(a, INK), (ime, LILAC), (b, INK)] {
+                        mono::draw(s, pen, y + 1, part, hand.size(), ink);
+                        pen += hand.measure(part) as i32;
                     }
-                } else if focused && i == l.current && (directional || composition.is_some()) {
-                    if let Some((text, mark, _)) = &composition {
-                        draw(s, x, y + 1, text, 15, INK);
-                        bidi::selection(text, 15, mark.clone(), |span| {
-                            s.fill(
-                                Rect::new(x + span.start as i32, y + 19, span.end - span.start, 1),
-                                LILAC,
-                            )
-                        });
-                    } else {
-                        draw(s, x, y + 1, line, 15, INK);
-                    }
-                    s.fill(Rect::new(x + caret, y, 1, 22), LILAC)
-                } else if focused && i == l.current {
-                    let (a, b) = draft.body[range.clone()].split_at(draft.caret - range.start);
-                    draw(s, x, y + 1, a, 15, INK);
-                    draw(s, x + l.x, y + 1, ime, 15, LILAC);
-                    let end = x + l.x + l.measure(ime, 15) as i32;
-                    draw(s, end, y + 1, b, 15, INK);
-                    s.fill(Rect::new(end, y, 1, 22), LILAC)
+                    continue;
+                }
+                let line_box = hand.line_box(first, i);
+                let Some((a, b)) = split else {
+                    hand.face.draw(s, x, line_box, line, ink);
+                    continue;
+                };
+                let (top, tall) = hand.caret(first, i, s.scale());
+                if let Some((text, mark, _)) = &composition {
+                    hand.face.draw(s, x, line_box, text, INK);
+                    bidi::selection(text, hand.size(), mark.clone(), |span| {
+                        let wide = span.end - span.start;
+                        let y = top + tall as i32 - 1;
+                        s.fill(Rect::new(x + span.start as i32, y, wide, 1), LILAC)
+                    });
                 } else {
-                    draw(s, x, y + 1, &draft.body[range.clone()], 15, INK)
+                    hand.face.draw(s, x, line_box, a, INK);
+                    hand.face.draw(s, x + l.x, line_box, ime, LILAC);
+                    let end = x + l.x + hand.measure(ime) as i32;
+                    hand.face.draw(s, end, line_box, b, INK);
                 }
+            }
+            if lit {
+                let (top, tall) = hand.caret(first, l.current, s.scale());
+                let x = l.left(r, l.current, caret) + caret;
+                let x = x.min(r.x + r.width as i32 - 1);
+                s.fill(Rect::new(x, top, 1, tall), INK)
+            }
+            if !hand.one {
+                scroll_mark(s, r, l.high, l.scroll)
             }
         });
     }
@@ -565,7 +631,9 @@ fn emoji_uses_caret_and_does_not_send_or_hide_the_input() {
 impl ChatScene {
     pub(super) fn insert_spoiler(&mut self) {
         self.focus.focused = Some(Control::Input);
-        self.editor_mut().spoiler();
+        let draft = self.editor_mut();
+        draft.remember();
+        draft.mark("||");
         self.relayout();
     }
 }
@@ -629,7 +697,7 @@ fn rtl_composer_keeps_logical_copy_and_visual_selection() {
         body: "بِسْمِ الله שלום 👋🏽".into(),
         ..Draft::default()
     };
-    let ranges = draft.lines(Rect::new(0, 0, 45, 200), false);
+    let ranges = draft.lines(45, Hand::PLAIN);
     assert!(ranges.len() > 1);
     for range in ranges {
         assert!(
@@ -638,6 +706,6 @@ fn rtl_composer_keeps_logical_copy_and_visual_selection() {
                 .grapheme_indices(true)
                 .any(|(i, _)| i == range.start)
         );
-        assert!(width(&draft.body[range], 15) <= 39);
+        assert!(width(&draft.body[range], 15) <= 45);
     }
 }

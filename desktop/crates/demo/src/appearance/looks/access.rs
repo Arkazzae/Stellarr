@@ -67,7 +67,9 @@ impl ChatScene {
         Some(match typed.filter(|(k, _)| *k == knob) {
             Some((_, words)) => Draft {
                 body: words.body.clone(),
-                ..*words
+                caret: words.caret,
+                anchor: words.anchor,
+                ..Draft::default()
             },
             None => Draft::kept(&self.look_kept(knob)),
         })

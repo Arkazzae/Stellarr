@@ -13,15 +13,6 @@ mod intake;
 pub(crate) mod later;
 pub(crate) mod voice;
 
-/// One line of composer text.
-pub(crate) const ROW: u32 = 22;
-const ROWS: u32 = 8;
-
-/// Most visible lines: eight, or fewer when a third of the window is shorter.
-pub(crate) fn max_rows(window: u32) -> u32 {
-    ROWS.min((window / 3).saturating_sub(12) / ROW).max(1)
-}
-
 /// `emoPopIn` and `gifPanelIn`: how what stands over a field comes in.
 pub(crate) const POP_IN: Keyframes<Pose> = Keyframes::new(
     BASE.ms,
@@ -58,41 +49,42 @@ impl Fit {
     }
 }
 
-/// Box height for `rows` visible lines.
-pub(crate) fn box_height(rows: u32, fit: Fit) -> u32 {
-    box_round(ROW * rows.max(1) + 12, fit)
-}
 /// How high the box round a field `field` high is: its padding and edge
 /// round the field or its buttons, whichever is taller.
-pub(crate) fn box_round(field: u32, fit: Fit) -> u32 {
+pub(crate) fn box_height(field: u32, fit: Fit) -> u32 {
     let (around, least) = fit.frame();
     (around + field.max(fit.buttons().0)).max(least)
 }
 
 /// The wrapped line count of the last draft laid out. Thread and message
 /// rows are laid out several times per event and wrapping is the costly
-/// part, so the count is kept for one text and width, as words or code.
+/// part, so the count is kept for one text, hand and width.
 #[derive(Default)]
-pub(crate) struct LineMemo(std::cell::RefCell<Option<(String, u32, bool, usize)>>);
+pub(crate) struct LineMemo(std::cell::RefCell<Option<Counted>>);
+struct Counted {
+    body: String,
+    hand: Hand,
+    width: u32,
+    lines: usize,
+}
 
 impl LineMemo {
-    pub(crate) fn count(&self, draft: &Draft, text: Rect) -> usize {
-        self.count_as(draft, text, false)
-    }
-    pub(crate) fn count_as(&self, draft: &Draft, text: Rect, code: bool) -> usize {
+    pub(crate) fn count(&self, draft: &Draft, width: u32, hand: Hand) -> usize {
         let mut memo = self.0.borrow_mut();
-        match &*memo {
-            Some((body, width, as_code, count))
-                if (*width, *as_code) == (text.width, code) && *body == draft.body =>
-            {
-                *count
-            }
-            _ => {
-                let count = draft.lines(text, code).len();
-                *memo = Some((draft.body.clone(), text.width, code, count));
-                count
-            }
+        if let Some(last) = &*memo
+            && (last.hand, last.width) == (hand, width)
+            && last.body == draft.body
+        {
+            return last.lines;
         }
+        let lines = draft.lines(width, hand).len();
+        *memo = Some(Counted {
+            body: draft.body.clone(),
+            hand,
+            width,
+            lines,
+        });
+        lines
     }
 }
 
@@ -107,7 +99,7 @@ pub(crate) struct Strip {
 /// `frame`. Everything is centred vertically, as in the web flex row.
 pub(crate) fn row(
     frame: Rect,
-    rows: u32,
+    field: u32,
     fit: Fit,
     lead: bool,
     actions: usize,
@@ -134,10 +126,9 @@ pub(crate) fn row(
     } else {
         frame.x + 17
     };
-    let height = ROW * rows.max(1);
     Strip {
         lead: lead_rect,
-        text: Rect::new(x, mid(height), (end - x).max(0) as u32, height),
+        text: Rect::new(x, mid(field), (end - x).max(0) as u32, field),
         actions: list,
         send: send_rect,
     }
@@ -563,6 +554,27 @@ impl ChatScene {
         .flatten()
         .collect()
     }
+    /// How many lines a field `width` wide holds: of what is written, or of
+    /// `hint`, which breaks once where the field is narrow.
+    pub(crate) fn field_lines(&self, draft: &Draft, hint: &str, width: u32, hand: Hand) -> usize {
+        if !draft.body.is_empty() {
+            return self.shell.wrapped.count(draft, width, hand);
+        }
+        match width {
+            1..220 => hand.face.wrap(hint, width).take(2).count().max(1),
+            _ => 1,
+        }
+    }
+    /// The wheel over the channel's field turns a draft that does not fit.
+    pub(super) fn roll_field(&mut self, delta: i64) -> bool {
+        let text = self.geometry.text;
+        self.hit() == Some(Control::Input)
+            && self.pointer.is_some_and(|(x, y)| text.contains(x, y))
+            && self
+                .room()
+                .draft
+                .roll(text, self.channel_hand(self.geometry.w), delta)
+    }
     pub(super) fn grow_field(&self, g: &mut Geometry) {
         let fit = self.fit_at(g.w);
         let code = self.room().language().is_some();
@@ -609,20 +621,13 @@ impl ChatScene {
             )
         };
         let probe = narrowed(row(g.field, 1, fit, lead, slots.len(), send).text);
-        let count = if self.room().draft.body.is_empty() && probe.width > 0 && probe.width < 220 {
-            wrap(&self.composer_hint(), 15, probe.width)
-                .take(2)
-                .count()
-                .max(1) as u32
-        } else {
-            self.room().draft.lines(probe, code).len() as u32
-        };
-        let rows = count
-            .min(max_rows(g.h))
-            .min(g.viewport.height.saturating_sub(40) / ROW + 1)
-            .max(1);
+        let hand = self.channel_hand(g.w);
+        let (draft, hint) = (&self.room().draft, self.composer_hint());
+        let lines = self.field_lines(draft, &hint, probe.width, hand);
+        let most = g.viewport.height.saturating_sub(40) + hand.tall(1);
+        let field = hand.grown(lines, g.h, most);
         let tray = if code { 32 } else { 0 };
-        let height = box_height(rows, fit) + tray;
+        let height = box_height(field, fit) + tray;
         g.field = Rect::new(g.field.x, bottom - height as i32, g.field.width, height);
         g.viewport.height = g.viewport.height.saturating_sub(height - low as u32 - 54);
         let inner = Rect::new(
@@ -631,7 +636,7 @@ impl ChatScene {
             g.field.width,
             height - tray,
         );
-        let mut r = row(inner, rows, fit, lead, slots.len(), send);
+        let mut r = row(inner, field, fit, lead, slots.len(), send);
         // The send button widens to the left to say it schedules.
         r.send = Rect::new(
             r.send.x - grow as i32,
@@ -800,7 +805,14 @@ impl ChatScene {
             }
             return self.paint_arguments(s);
         }
-        self.paint_edit(s, Input, g.text, &self.room().draft, &self.composer_hint());
+        self.paint_draft(
+            s,
+            g.text,
+            &self.room().draft,
+            self.channel_hand(g.w),
+            &self.composer_hint(),
+            self.focus.focused == Some(Input) && !self.keys_over_field(),
+        );
         let pending = self
             .live
             .as_ref()

@@ -1131,7 +1131,8 @@ impl ChatScene {
         if let Some(grid) = self.account_grid(&l) {
             let place = self.emoji_place(grid, false);
             let picker = &self.shell.account.picker;
-            picker.draw(s, place, &self.emoji_ink(), &self.images.emoji);
+            let ink = self.emoji_ink(s);
+            picker.draw(s, place, &ink, &self.images.emoji);
         }
     }
     /// How far a control of the panel is lit, and its outline while the

@@ -424,9 +424,7 @@ impl ChatScene {
             Event::Key(key) | Event::Extend(key) => {
                 let extend = matches!(event, Event::Extend(_));
                 let before = sheet.find.body.len();
-                let copied = sheet
-                    .find
-                    .key_at(Rect::default(), false, false, *key, extend);
+                let copied = sheet.find.key_at(Rect::default(), Hand::ONE, *key, extend);
                 if sheet.find.body.len() != before {
                     sheet.scroll = 0;
                 }
@@ -568,7 +566,9 @@ impl ChatScene {
             ime: if keys { &self.preedit } else { "" },
             face: Face::new(16, 400),
         };
-        typed.paint(s, laid.words(), web!("composer.commands.search"), keys);
+        let lit = keys && self.caret_lit(s);
+        let hint = web!("composer.commands.search");
+        typed.paint(s, laid.words(), hint, keys, lit);
     }
     fn paint_sheet_items(&self, s: &mut Surface, sheet: &Sheet, laid: &Laid) {
         let view = laid.view;

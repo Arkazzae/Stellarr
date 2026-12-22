@@ -336,8 +336,7 @@ impl ChatScene {
             Event::Extend(key) | Event::Key(key) if editing => {
                 if let Some(text) = c.draft.key_at(
                     l.input().unwrap(),
-                    false,
-                    false,
+                    Hand::ONE,
                     *key,
                     matches!(event, Event::Extend(_)),
                 ) {
@@ -508,7 +507,7 @@ impl ChatScene {
                 let focus = c.active == Button::Input;
                 s.border(field, 10, 1, if focus { LILAC } else { LINE });
                 let hint = tr_fmt!("Napisz do @{}", "Write to @{}", "@{} schreiben", m.username);
-                self.paint_draft(s, input, &c.draft, &hint, focus, Some(Control::Query));
+                self.paint_draft(s, input, &c.draft, Hand::ONE, &hint, focus);
             }
             for (b, key, name) in &l.buttons {
                 if *key == Button::Input {

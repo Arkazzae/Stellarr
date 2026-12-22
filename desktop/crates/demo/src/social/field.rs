@@ -12,7 +12,7 @@
 use super::writing::HEAD;
 use super::*;
 use crate::chat_ops::agenda::{picker, when};
-use crate::composer::{self, Go, Look, ROW, Site};
+use crate::composer::{self, Go, Look, Site};
 use stellarr_client::chat_ops::agenda::clock::{self, Timestamp};
 
 pub(super) struct Row {
@@ -127,21 +127,14 @@ impl ChatScene {
         let foot = self.field_foot();
         let bottom = self.geometry.h as i32 - foot;
         let room = (bottom - 54 - 95 - 120 - tray as i32).max(0) as u32;
-        let text = narrowed(probe.text).width;
-        let count = if p.field.body.is_empty() && text > 0 && text < 220 {
-            wrap(&self.dm_hint(), 15, text).take(2).count().max(1)
-        } else {
-            let text = narrowed(probe.text);
-            self.shell.wrapped.count_as(&p.field, text, code)
-        };
-        let rows = (count as u32)
-            .min(composer::max_rows(self.geometry.h))
-            .min(room / ROW + 1)
-            .max(1);
-        let height = command.unwrap_or_else(|| composer::box_height(rows, fit) + tray);
+        let hand = self.dm_hand();
+        let words = narrowed(probe.text).width;
+        let lines = self.field_lines(&p.field, &self.dm_hint(), words, hand);
+        let field = hand.grown(lines, self.geometry.h, room + hand.tall(1));
+        let height = command.unwrap_or_else(|| composer::box_height(field, fit) + tray);
         let frame = Rect::new(x, bottom - height as i32, width, height);
         let under = Rect::new(x, frame.y + tray as i32, width, height - tray);
-        let mut row = composer::row(under, rows, fit, !code, slots.len(), payload);
+        let mut row = composer::row(under, field, fit, !code, slots.len(), payload);
         // The send button widens to the left to say it schedules.
         row.send = Rect::new(
             row.send.x - grow as i32,
@@ -272,16 +265,8 @@ impl ChatScene {
         if let (Some(r), Some(_)) = (row.send, row.chip) {
             self.paint_later_send(s, r, look(&Button::Submit), busy);
         }
-        if p.field.body.is_empty() && self.preedit.is_empty() {
-            let t = row.text;
-            s.with_clip(t, |s| {
-                for (i, line) in wrap(&self.dm_hint(), 15, t.width).take(2).enumerate() {
-                    draw(s, t.x, t.y + 1 + ROW as i32 * i as i32, line, 15, DIM)
-                }
-            });
-        }
-        let field = Some(Control::Input);
-        self.paint_draft(s, row.text, &p.field, "", keys, field);
+        let keys = keys && !self.keys_over_field();
+        self.paint_draft(s, row.text, &p.field, self.dm_hand(), &self.dm_hint(), keys);
         let bar = self.talk_format(row);
         if !bar.is_empty() {
             self.paint_format_bar(s, &bar, |c| {
@@ -289,6 +274,13 @@ impl ChatScene {
                 (look.hover, look.focus)
             });
         }
+    }
+    /// How a private message is written in. Beside a call its lines stand
+    /// close, whatever the density.
+    pub(crate) fn dm_hand(&self) -> Hand {
+        let compact = self.fit().compact;
+        let words = Hand::message(self.appearance.theme(), compact, self.chat_open());
+        words.source(self.social.language())
     }
     /// Web `dm.writeTo`, or what code asks for.
     fn dm_hint(&self) -> String {

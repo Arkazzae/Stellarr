@@ -77,6 +77,8 @@ pub enum Key {
     SelectAll,
     Copy,
     Cut,
+    Undo,
+    Redo,
     Bold,
     Italic,
     Strike,

@@ -182,8 +182,9 @@ impl ChatScene {
         };
         self.emoji_place(rect, true)
     }
-    pub(crate) fn emoji_ink(&self) -> Ink {
+    pub(crate) fn emoji_ink(&self, s: &mut Surface) -> Ink {
         Ink {
+            lit: self.caret_lit(s),
             tones: self.appearance.tones,
             veil: self.role_tint(1, 255),
         }
@@ -270,8 +271,9 @@ impl ChatScene {
     }
     pub(super) fn draw_composer_tool(&self, s: &mut Surface) {
         if self.social.extra.picking() {
+            let ink = self.emoji_ink(s);
             self.dm_grid()
-                .draw(s, &self.social, &self.emoji_ink(), &self.images.emoji)
+                .draw(s, &self.social, &ink, &self.images.emoji)
         }
     }
 }

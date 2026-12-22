@@ -1428,7 +1428,7 @@ impl ChatScene {
         let area = self.social_area();
         let controls = self.social_buttons();
         let composing = self.dm_composing();
-        let text = composing.then(|| self.dm_row(area.x, area.width).text);
+        let text = composing.then(|| (self.dm_row(area.x, area.width).text, self.dm_hand()));
         let over_talk = self.talk_place() == beside::Place::Room
             || self
                 .chat_rect()
@@ -1443,9 +1443,17 @@ impl ChatScene {
             Event::Move(x, y) => self.talk_hit(&controls, (x, y)),
             _ => None,
         };
+        let extend = matches!(event, Event::Extend(_));
         let p = &mut self.social;
         let action = match event {
-            Event::Move(..) => {
+            Event::Move(x, y) => {
+                // The button held since a press in the words selects them.
+                if p.pressed == Some(Button::Input)
+                    && let Some((r, hand)) = text
+                {
+                    p.field.point(r, hand, x, y, true);
+                    return;
+                }
                 p.hover = hit;
                 return;
             }
@@ -1454,6 +1462,11 @@ impl ChatScene {
                     .hover
                     .clone()
                     .filter(|b| controls.iter().any(|(c, ..)| c == b));
+                if p.pressed == Some(Button::Input)
+                    && let (Some((r, hand)), Some((x, y))) = (text, self.pointer)
+                {
+                    p.field.point(r, hand, x, y, false);
+                }
                 return;
             }
             Event::Up => match p.pressed.take() {
@@ -1489,6 +1502,14 @@ impl ChatScene {
                         || controls.iter().any(|(c, ..)| c == b)
                 })
                 .unwrap_or(Button::Submit),
+            // A draft that does not fit its field turns under the wheel.
+            Event::Scroll(delta)
+                if text.zip(self.pointer).is_some_and(|((r, hand), (x, y))| {
+                    r.contains(x, y) && p.field.roll(r, hand, delta)
+                }) =>
+            {
+                return;
+            }
             // The wheel turns the conversation where it is; over its call it
             // does nothing to it.
             Event::Scroll(_) if !over_talk => return,
@@ -1525,20 +1546,30 @@ impl ChatScene {
                 if p.backup_input() && p.field.body.len() + text.len() > 128 {
                     return;
                 }
+                // Only a message is remembered, never a PIN or a code.
+                if composing {
+                    p.field.remember()
+                } else {
+                    p.field.forget()
+                }
                 p.write(&text);
                 return;
             }
-            Event::Key(key) if p.takes_words() => {
+            Event::Extend(key) | Event::Key(key) if p.takes_words() => {
                 // The message row moves by visual line like the channel field.
-                if let Some(r) = text {
-                    let code = p.language().is_some();
-                    if let Some(data) = p.field.key_at(r, true, code, key, false) {
+                if let Some((r, hand)) = text {
+                    p.field.remember();
+                    if let Some(data) = p.field.key_at(r, hand, key, extend) {
                         self.action = Some(Action::Copy(data))
                     }
-                } else {
+                } else if !extend {
+                    p.field.forget();
                     p.field.edit(key);
                 }
-                if matches!(key, Key::Delete | Key::Backspace) {
+                if matches!(
+                    key,
+                    Key::Delete | Key::Backspace | Key::Cut | Key::Undo | Key::Redo
+                ) {
                     p.retry = None;
                 }
                 return;

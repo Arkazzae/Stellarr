@@ -1,7 +1,7 @@
 use super::*;
 use crate::chat_ops::agenda::when;
 use crate::composer::chips::{self, Strip};
-use crate::composer::{self, Go, Look, ROW, Site};
+use crate::composer::{self, Go, Look, Site};
 use stellarr_client::chat_ops::agenda::clock::Timestamp;
 
 pub(super) fn column(b: Rect) -> u32 {
@@ -146,9 +146,14 @@ impl ChatScene {
         } else {
             0
         };
-        let count = draft.map_or(1, |d| {
-            self.shell.wrapped.count(d, narrowed(probe.text)) as u32
-        });
+        let hand = self.message_hand(self.geometry.w);
+        let empty = Draft::new();
+        let lines = self.field_lines(
+            draft.unwrap_or(&empty),
+            web!("room.threadPlaceholder"),
+            narrowed(probe.text).width,
+            hand,
+        );
         // The strip never takes more than a quarter of the window, as over
         // the channel's field; the field gives up rows before it does.
         let strip = |bottom| chips::lay(list, x, bottom, width, limit, touch);
@@ -156,13 +161,10 @@ impl ChatScene {
         let room = r.height.saturating_sub(
             52 + 24 + 88 + self.thread_waiting_reserve() as u32 + strip_over + lifted + told,
         );
-        let rows = count
-            .min(composer::max_rows(self.geometry.h))
-            .min(room / ROW + 1)
-            .max(1);
-        let height = command.unwrap_or_else(|| composer::box_height(rows, fit));
+        let field = hand.grown(lines, self.geometry.h, room + hand.tall(1));
+        let height = command.unwrap_or_else(|| composer::box_height(field, fit));
         let frame = Rect::new(x, bottom - height as i32, width, height);
-        let mut row = composer::row(frame, rows, fit, true, slots.len(), payload);
+        let mut row = composer::row(frame, field, fit, true, slots.len(), payload);
         let shown = time.as_ref().filter(|_| command.is_none() || !inline);
         let chip = shown.map(|(_, label)| {
             let words = if inline { row.text.x } else { frame.x };
@@ -294,7 +296,11 @@ impl ChatScene {
             Vec::new()
         };
         let taping = self.taping_thread();
+        let hand = self.message_hand(self.geometry.w);
         let p = &mut self.panel;
+        if !matches!(e, Event::Move(..)) {
+            p.selecting = false
+        }
         if let Event::Move(x, y) = e {
             p.pointer = Some((*x, *y))
         }
@@ -352,6 +358,12 @@ impl ChatScene {
                 self.preedit.clear();
                 return false;
             }
+            // The button held since a press in the words selects them.
+            Event::Move(x, y) if p.selecting => {
+                let draft = self.threads.drafts.entry(key.clone()).or_default();
+                draft.point(laid.text, hand, *x, *y, true);
+                return true;
+            }
             Event::Move(..) if inside => {
                 self.pointer = None;
                 self.focus.hovered = None;
@@ -374,7 +386,8 @@ impl ChatScene {
                         .drafts
                         .entry(key.clone())
                         .or_default()
-                        .point_draft(laid.text, x, y)
+                        .point(laid.text, hand, x, y, false);
+                    p.selecting = true
                 }
             }
             Event::Down => {
@@ -419,19 +432,15 @@ impl ChatScene {
                         }
                         Some(Hit::Style(k)) => {
                             current.format = false;
-                            self.threads
-                                .drafts
-                                .entry(key.clone())
-                                .or_default()
-                                .key_at(laid.text, true, false, k, false);
+                            let draft = self.threads.drafts.entry(key.clone()).or_default();
+                            draft.remember();
+                            draft.key_at(laid.text, hand, k, false);
                         }
                         Some(Hit::Tool(Control::Spoiler)) => {
                             current.format = false;
-                            self.threads
-                                .drafts
-                                .entry(key.clone())
-                                .or_default()
-                                .spoiler();
+                            let draft = self.threads.drafts.entry(key.clone()).or_default();
+                            draft.remember();
+                            draft.mark("||");
                         }
                         Some(Hit::Tool(Control::Gif)) => {
                             current.format = false;
@@ -464,6 +473,17 @@ impl ChatScene {
                         _ => {}
                     }
                 }
+            }
+            // A draft that does not fit its field turns under the wheel.
+            Event::Scroll(d)
+                if laid.text.contains(x, y)
+                    && self
+                        .threads
+                        .drafts
+                        .get(key)
+                        .is_some_and(|draft| draft.roll(laid.text, hand, *d)) =>
+            {
+                return true;
             }
             Event::Scroll(d) if inside => current.timeline.scroll_by(*d),
             Event::Secondary if inside => {
@@ -526,11 +546,12 @@ impl ChatScene {
             }
             _ => {
                 let d = self.threads.drafts.entry(key.clone()).or_default();
+                d.remember();
                 let before = d.body.len();
                 match e {
                     Event::Key(k) | Event::Extend(k) => {
                         if let Some(data) =
-                            d.key_at(laid.text, true, false, *k, matches!(e, Event::Extend(_)))
+                            d.key_at(laid.text, hand, *k, matches!(e, Event::Extend(_)))
                         {
                             self.action = Some(Action::Copy(data))
                         }
@@ -812,14 +833,10 @@ impl ChatScene {
             }
         }
         let busy = !t.rows.is_empty() && (pending || blocked);
-        self.paint_draft(
-            s,
-            laid.text,
-            draft,
-            web!("room.threadPlaceholder"),
-            typing,
-            None,
-        );
+        let hand = self.message_hand(self.geometry.w);
+        let hint = web!("room.threadPlaceholder");
+        let typing = typing && !self.keys_over_field();
+        self.paint_draft(s, laid.text, draft, hand, hint, typing);
         self.paint_thread_time(s, laid, busy);
         if t.format {
             let bar = self.thread_format(laid);

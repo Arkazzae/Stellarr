@@ -204,6 +204,8 @@ pub(super) struct ChannelPanel {
     scroll: u32,
     down: Option<Target>,
     pressed: Option<Hit>,
+    /// The button went down in the field's words and is still held.
+    selecting: bool,
     pointer: Option<(i32, i32)>,
     /// The reader's button the keyboard is on; none while on the field.
     stop: Option<Hit>,

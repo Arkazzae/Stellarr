@@ -251,6 +251,7 @@ fn the_band_between_the_controls_does_not_play_the_video() {
 #[test]
 fn play_grows_under_the_pointer_and_the_window_then_rests() {
     let mut c = scene(1280, 800);
+    c.steady_caret();
     post(&mut c, vec![vec![upload("a", "audio/ogg", true)]]);
     let mut s = Surface::recorder(1280, 800);
     let mut draw = |c: &ChatScene, now| {

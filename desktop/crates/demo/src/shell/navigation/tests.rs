@@ -1311,6 +1311,7 @@ fn window_frame(
 #[test]
 fn the_channel_menu_rises_and_its_highlight_fades() {
     let mut s = scene();
+    s.steady_caret();
     let mut window = Surface::recorder(1280, 800);
     let mut frame = |s: &ChatScene, now| window_frame(&mut window, s, now, Reduce::Off);
     // The room and the column of faces come in first.
@@ -1371,6 +1372,7 @@ fn reduced_motion_opens_the_channel_menu_at_once() {
     let mut s = scene();
     open_menu(&mut s, Channel(1));
     let mut window = Surface::recorder(1280, 800);
+    // Nor does the caret of the field blink on under it.
     let frame = window_frame(&mut window, &s, 20, Reduce::Setting);
     assert_eq!(frame, (None, None));
 }

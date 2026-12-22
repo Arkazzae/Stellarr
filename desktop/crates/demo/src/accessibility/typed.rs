@@ -4,14 +4,11 @@
 //! node has a name and no words.
 use super::*;
 use accesskit::TextDirection;
-use stellarr_ui::text::{bidi, mono};
+use stellarr_ui::text::bidi;
 use unicode_segmentation::UnicodeSegmentation;
 
 /// The most characters a run holds: it counts them to its words in a byte.
 const RUN: usize = u8::MAX as usize;
-/// The message field's line, and the size of its words.
-const LINE: i32 = 22;
-const SIZE: u32 = 15;
 
 /// How a field breaks what is typed in it.
 #[derive(Clone, Copy)]
@@ -20,8 +17,8 @@ pub(crate) enum Wrap {
     One,
     /// Into lines this module does not measure: a reader goes by paragraph.
     Paragraphs,
-    /// As the message field does in this box, or as it does with code.
-    Message(Rect, bool),
+    /// As a message field in this box does, written in this hand.
+    Message(Rect, Hand),
 }
 
 #[derive(PartialEq)]
@@ -55,7 +52,7 @@ impl Snapshot {
                     })
                     .collect()
             }
-            Wrap::Message(r, code) => draft.drawn(r, code),
+            Wrap::Message(r, hand) => draft.drawn(r, hand),
         };
         let mut runs = Vec::with_capacity(lines.len());
         let mut starts = Vec::with_capacity(lines.len());
@@ -90,8 +87,8 @@ impl Snapshot {
                 node.set_value(&body[from..end]);
                 node.set_character_lengths(part.iter().map(|l| l.len() as u8).collect::<Vec<_>>());
                 node.set_word_starts(words);
-                if let Wrap::Message(_, code) = wrap {
-                    pen += self.place(&mut node, part, (x + pen, y), code) as i32;
+                if let Wrap::Message(_, hand) = wrap {
+                    pen += self.place(&mut node, part, (x + pen, y), hand) as i32;
                 }
                 runs.push(Run {
                     node,
@@ -124,15 +121,14 @@ impl Snapshot {
 
     /// Where a run of the message field and its letters are drawn, for a
     /// magnifier to follow the caret. Gives back how wide the run is.
-    fn place(&self, run: &mut Node, letters: &[&str], (x, y): (i32, i32), code: bool) -> u32 {
-        let measure = if code { mono::width } else { width };
+    fn place(&self, run: &mut Node, letters: &[&str], (x, y): (i32, i32), hand: Hand) -> u32 {
         let mut pen = 0;
         let (mut at, mut wide) = (Vec::new(), Vec::new());
         for letter in letters {
             let w = if *letter == "\n" {
                 0
             } else {
-                measure(letter, SIZE)
+                hand.measure(letter)
             };
             at.push((f64::from(pen) * self.scale) as f32);
             wide.push((f64::from(w) * self.scale) as f32);
@@ -142,10 +138,10 @@ impl Snapshot {
             f64::from(x) * self.scale,
             f64::from(y) * self.scale,
             f64::from(x + pen as i32) * self.scale,
-            f64::from(y + LINE) * self.scale,
+            f64::from(y + hand.top(1)) * self.scale,
         ));
         // Letters of a line that also runs from the right are not in a row.
-        if code || !bidi::directional(run.value().unwrap_or_default()) {
+        if hand.code.is_some() || !bidi::directional(run.value().unwrap_or_default()) {
             run.set_text_direction(TextDirection::LeftToRight);
             run.set_character_positions(at);
             run.set_character_widths(wide);
@@ -195,8 +191,8 @@ mod tests {
             for wrap in [
                 Wrap::One,
                 Wrap::Paragraphs,
-                Wrap::Message(Rect::new(10, 10, 120, 44), false),
-                Wrap::Message(Rect::new(10, 10, 120, 44), true),
+                Wrap::Message(Rect::new(10, 10, 120, 44), Hand::PLAIN),
+                Wrap::Message(Rect::new(10, 10, 120, 44), Hand::PLAIN.source(Some("rust"))),
             ] {
                 if matches!(wrap, Wrap::One) && body.contains('\n') {
                     continue;
@@ -232,7 +228,7 @@ mod tests {
     #[test]
     fn words_start_after_spaces_and_not_where_a_line_breaks() {
         let draft = Draft::kept("raz dwa\n  Konstantynopolitańczykowianeczka tu");
-        let t = typed(&draft, Wrap::Message(Rect::new(0, 0, 100, 44), false));
+        let t = typed(&draft, Wrap::Message(Rect::new(0, 0, 100, 44), Hand::PLAIN));
         let words: Vec<String> = t
             .runs
             .iter()

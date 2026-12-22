@@ -57,6 +57,9 @@ fn key(name: &str) -> Option<Key> {
         "Escape" => Key::Escape,
         "Find" => Key::Find,
         "SelectAll" => Key::SelectAll,
+        "Undo" => Key::Undo,
+        "Redo" => Key::Redo,
+        "Bold" => Key::Bold,
         "Backspace" => Key::Backspace,
         "Delete" => Key::Delete,
         "Left" => Key::Left,
@@ -89,6 +92,10 @@ impl State {
     fn shots_command(&mut self, events: &ActiveEventLoop, line: &str) -> Result<String> {
         let (word, rest) = line.split_once(' ').unwrap_or((line, ""));
         let now = self.now();
+        // A caret that blinks would make two pictures of a screen differ.
+        if let Some(chat) = self.scene.shortcut_scene() {
+            chat.steady_caret()
+        }
         let wrong = || format!("cannot read `{line}`");
         let mut input = |list: Vec<Event>| {
             for event in list {

@@ -1030,7 +1030,7 @@ impl ChatScene {
         // The grid's own shadow ends at the lines around it.
         let place = self.emoji_place(g.grid, false);
         s.with_clip(g.card, |s| {
-            let ink = self.emoji_ink();
+            let ink = self.emoji_ink(s);
             sheet.picker.draw(s, place, &ink, &self.images.emoji);
         });
     }

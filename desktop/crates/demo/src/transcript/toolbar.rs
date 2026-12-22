@@ -496,9 +496,8 @@ impl ChatScene {
     pub(super) fn paint_reaction_picker(&self, s: &mut Surface) {
         if let Some(rect) = self.reaction_picker_rect() {
             let place = self.emoji_place(rect, true);
-            self.entries
-                .picker
-                .draw(s, place, &self.emoji_ink(), &self.images.emoji);
+            let ink = self.emoji_ink(s);
+            self.entries.picker.draw(s, place, &ink, &self.images.emoji);
         }
     }
 }

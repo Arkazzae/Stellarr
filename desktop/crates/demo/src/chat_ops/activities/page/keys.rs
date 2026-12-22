@@ -131,6 +131,8 @@ pub(super) fn key(key: Key, extend: bool) -> Option<Vec<ToHelper>> {
         Key::SelectAll => chord('a', 0),
         Key::Copy => chord('c', 0),
         Key::Cut => chord('x', 0),
+        Key::Undo => chord('z', 0),
+        Key::Redo => chord('z', modifiers::SHIFT),
         Key::Find => chord('f', 0),
         Key::Bold => chord('b', 0),
         Key::Italic => chord('i', 0),

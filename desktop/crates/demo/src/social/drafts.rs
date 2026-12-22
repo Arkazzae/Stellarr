@@ -575,6 +575,24 @@ mod tests {
     }
 
     #[test]
+    fn a_recovery_code_typed_after_a_message_cannot_be_taken_back() {
+        let mut scene = chat();
+        social(&mut scene);
+        open(&mut scene, "a");
+        let typed = |s: &mut ChatScene, text: &str| s.event(Event::Text(text.into()), 0);
+        typed(&mut scene, "raz");
+        scene.event(Event::Key(Key::Undo), 0);
+        assert_eq!(scene.social.field.body, "");
+        scene.event(Event::Key(Key::Redo), 0);
+        assert_eq!(scene.social.field.body, "raz");
+        scene.social.security = Some(Security::Unlock);
+        typed(&mut scene, "kod");
+        scene.social.security = None;
+        scene.event(Event::Key(Key::Undo), 0);
+        assert_eq!(scene.social.field.body, "razkod");
+    }
+
+    #[test]
     fn a_message_confirmed_after_its_conversation_was_left_takes_its_draft() {
         use stellarr_client::chat_ops::agenda::clock;
         for (planned, away) in [(false, 0), (false, 1), (true, 0), (true, 1)] {

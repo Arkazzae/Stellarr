@@ -253,8 +253,7 @@ impl ChatScene {
                 Button::Input if self.dm_composing() => {
                     let area = self.social_area();
                     let text = self.dm_row(area.x, area.width).text;
-                    let code = p.language().is_some();
-                    Some((&p.field, Wrap::Message(text, code)))
+                    Some((&p.field, Wrap::Message(text, self.dm_hand())))
                 }
                 Button::Input if p.security.is_some() || p.conversation.is_some() => None,
                 Button::Input if p.home.tab == Tab::Add => Some((&p.friends.add, Wrap::One)),

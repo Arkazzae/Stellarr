@@ -196,6 +196,7 @@ mod tests {
     #[test]
     fn the_dots_ask_for_frames_only_while_someone_types() {
         let mut c = scene();
+        c.steady_caret();
         let mut s = Surface::new(320, 600);
         let mut frame = |c: &mut ChatScene, now| {
             c.tick(now);

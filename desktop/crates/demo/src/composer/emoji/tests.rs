@@ -172,6 +172,8 @@ fn a_thread_picks_into_its_own_field() {
 fn a_category_glides_there_and_then_the_window_rests() {
     use stellarr_ui::motion::Reduce;
     let mut c = channel(1280, 800);
+    // The caret in the grid's search blinks on its own.
+    c.steady_caret();
     let mut s = Surface::new(1280, 800);
     s.frame(1000, Reduce::Off);
     c.draw(&mut s);

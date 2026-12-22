@@ -28,7 +28,7 @@ fn escaped(words: &str) -> String {
 /// caret inside, as the formatting button does.
 fn spoiler(draft: &mut Draft, words: &str) {
     if words.is_empty() {
-        return draft.spoiler();
+        return draft.mark("||");
     }
     let (before, after) = draft.body.split_at(draft.caret);
     let apart = before.is_empty() || before.ends_with(char::is_whitespace);

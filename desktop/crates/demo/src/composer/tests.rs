@@ -330,31 +330,28 @@ fn channel_row_keeps_web_order_sizes_and_send_rule() {
 
 #[test]
 fn composer_grows_to_eight_rows_or_a_third_of_the_window() {
-    assert_eq!(composer::max_rows(800), 8);
-    assert_eq!(composer::max_rows(400), 5);
-    assert_eq!(composer::max_rows(60), 1);
     let lines = (1..=12)
         .map(|n| format!("Wiersz {n}"))
         .collect::<Vec<_>>()
         .join("\n");
-    for (h, rows) in [(800, 8), (400, 5)] {
+    for (h, most) in [(800, 192), (400, 132)] {
         let mut c = channel(1280, h);
         let bottom = c.geometry.field.y + c.geometry.field.height as i32;
         let viewport = c.geometry.viewport.height;
         c.event(Event::Text("Jeden\nDwa".into()), 0);
         assert_eq!(
             c.geometry.field.height,
-            composer::box_height(2, Fit::default())
+            composer::box_height(60, Fit::default())
         );
-        assert_eq!(c.geometry.text.height, 2 * composer::ROW);
+        assert_eq!(c.geometry.text.height, 60);
         c.event(Event::Text(lines.clone()), 0);
         let g = &c.geometry;
         assert_eq!(
             g.field.height,
-            composer::box_height(rows, Fit::default()),
+            composer::box_height(most, Fit::default()),
             "{h}"
         );
-        assert_eq!(g.text.height, rows * composer::ROW);
+        assert_eq!(g.text.height, most);
         assert_eq!(
             g.field.y + g.field.height as i32,
             bottom,
@@ -464,7 +461,8 @@ fn prose_wraps_between_words_and_long_words_still_fit() {
     let text = "Spotkajmy się o 20:30 przy bramie. Kto bierze statyw?";
     c.event(Event::Text(text.into()), 0);
     let r = c.geometry.text;
-    let lines = c.room().draft.lines(r, false);
+    let hand = c.channel_hand(320);
+    let lines = c.room().draft.lines(r.width, hand);
     assert!(lines.len() > 2, "{lines:?}");
     for pair in lines.windows(2) {
         assert!(
@@ -472,22 +470,22 @@ fn prose_wraps_between_words_and_long_words_still_fit() {
             "{:?}",
             &text[pair[0].clone()]
         );
-        assert!(width(text[pair[0].clone()].trim_end(), 15) <= r.width - 6);
+        assert!(hand.measure(text[pair[0].clone()].trim_end()) <= r.width);
     }
     let long = "a".repeat(80);
     let mut d = Draft::default();
     d.insert(&long);
-    let lines = d.lines(r, false);
+    let lines = d.lines(r.width, hand);
     assert!(lines.len() > 1);
     assert!(
         lines
             .iter()
-            .all(|l| width(&long[l.clone()], 15) <= r.width - 6)
+            .all(|l| hand.measure(&long[l.clone()]) <= r.width)
     );
     assert_eq!(lines.iter().map(|l| l.len()).sum::<usize>(), long.len());
     let mut d = Draft::default();
     d.insert("fn main() { println!(\"x\"); }");
-    let code = d.lines(Rect::new(0, 0, 90, 22), true);
+    let code = d.lines(90, hand.source(Some("rust")));
     assert!(code.len() > 1, "code keeps breaking between graphemes");
 }
 
@@ -503,7 +501,8 @@ fn thread_composer_shares_the_channel_row_and_grows_over_the_transcript() {
         let mut c = thread(w, 700);
         let r = c.panel_rect();
         let touch = w < 768;
-        let high = |rows| composer::box_height(rows, c.fit());
+        let hand = c.message_hand(w);
+        let high = |rows| composer::box_height(hand.tall(rows), c.fit());
         let (one, three) = (high(1), high(3));
         let laid = c.thread_box(r);
         assert_eq!(laid.frame.x, r.x + 16);
@@ -584,7 +583,7 @@ fn direct_row_keeps_lines_and_shows_send_only_with_something_to_send() {
         let (frame, send, slots, _, bottom) = c.dm_probe();
         let (x, width) = c.dm_area();
         assert_eq!((frame.x, frame.width), (x, width), "the row spans the area");
-        let two = composer::box_height(2, c.fit());
+        let two = composer::box_height(c.dm_hand().tall(2), c.fit());
         assert!(frame.height <= two, "{w}");
         assert_eq!(frame.y + frame.height as i32, 700 - 16);
         assert!(send.is_none());
@@ -676,18 +675,24 @@ fn direct_row_moves_the_caret_by_line() {
 }
 
 #[test]
-fn line_memo_follows_text_and_width() {
+fn line_memo_follows_text_hand_and_width() {
     let memo = super::LineMemo::default();
     let mut d = Draft::default();
-    let wide = Rect::new(0, 0, 400, 22);
-    let narrow = Rect::new(0, 0, 60, 22);
-    assert_eq!(memo.count(&d, wide), 1);
+    let hand = Hand::PLAIN;
+    let (wide, narrow) = (400, 60);
+    assert_eq!(memo.count(&d, wide, hand), 1);
     d.insert("jeden dwa trzy cztery");
-    assert_eq!(memo.count(&d, wide), d.lines(wide, false).len());
-    assert_eq!(memo.count(&d, narrow), d.lines(narrow, false).len());
-    assert!(memo.count(&d, narrow) > 1);
+    assert_eq!(memo.count(&d, wide, hand), 1);
+    let prose = memo.count(&d, narrow, hand);
+    assert!(prose > 1);
+    assert_eq!(prose, d.lines(narrow, hand).len());
+    let source = hand.source(Some("rust"));
+    assert_eq!(
+        memo.count(&d, narrow, source),
+        d.lines(narrow, source).len()
+    );
     d.insert("\npięć");
-    assert_eq!(memo.count(&d, narrow), d.lines(narrow, false).len());
+    assert_eq!(memo.count(&d, narrow, hand), prose + 1);
 }
 
 #[test]
@@ -830,4 +835,62 @@ fn the_send_button_grows_in_and_pushes_the_actions_aside() {
     c.event(Event::Key(Key::Backspace), 0);
     assert_eq!(slide(&c, &mut s, 300, false), -34);
     assert_eq!(slide(&c, &mut s, 440, false), 0);
+}
+
+#[test]
+fn a_box_that_grows_moves_only_a_list_at_its_end() {
+    for up in [0, 300] {
+        let mut c = ChatScene::new(420, 720, 1000);
+        c.focus.focused = Some(Control::Input);
+        c.scroll_by(-up);
+        let place = |c: &ChatScene| {
+            let t = &c.room().timeline;
+            (t.offset(), t.max_offset())
+        };
+        let (was, end) = place(&c);
+        for word in "dłuższy wiersz, który zawija się na wąskim ekranie ".split_inclusive(' ')
+        {
+            c.event(Event::Text(word.into()), 0);
+        }
+        let (now, last) = place(&c);
+        assert!(last > end, "the box took room from the list");
+        assert_eq!(now, if up == 0 { last } else { was });
+    }
+}
+
+#[test]
+fn a_wheel_over_a_long_draft_turns_the_draft_and_not_the_transcript() {
+    crate::smooth::smooth_scrolling(true);
+    let mut c = ChatScene::new(1280, 800, 1000);
+    c.focus.focused = Some(Control::Input);
+    c.event(Event::Text("a".into()), 0);
+    // A notch over the field, played to its end: how far the draft's first
+    // line and the transcript went.
+    let notch = |c: &mut ChatScene, delta, now| {
+        let text = c.geometry.text;
+        c.event(Event::Move(text.x + 4, text.y + 4), now);
+        let hand = c.channel_hand(c.geometry.w);
+        let place = |c: &ChatScene| {
+            let first = c.room().draft.drawn(text, hand)[0].2;
+            (first, c.room().timeline.offset())
+        };
+        let before = place(c);
+        c.event(Event::Wheel(delta), now);
+        for t in (0..=400).step_by(16) {
+            c.smooth_tick(now + t);
+        }
+        let after = place(c);
+        (after.0 - before.0, before.1 - after.1)
+    };
+    // One that shows whole leaves the wheel to the transcript.
+    assert_eq!(notch(&mut c, -60, 0), (0, 60));
+    c.event(Event::Text("\n".repeat(20)), 1000);
+    assert_eq!(c.room().draft.body.len(), 21);
+    assert_eq!(notch(&mut c, -60, 1000), (60, 0));
+    assert_eq!(notch(&mut c, 40, 2000), (-40, 0));
+    // The caret at the end left the padding under it out of sight, as in a
+    // browser; the wheel reaches it, and there the draft holds it still.
+    let (rest, moved) = notch(&mut c, 400, 3000);
+    assert!(rest < -20 && moved == 0, "{rest}");
+    assert_eq!(notch(&mut c, 400, 4000), (0, 0));
 }

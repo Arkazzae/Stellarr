@@ -739,7 +739,7 @@ impl ChatScene {
             Event::Extend(key) => (*key, true),
             _ => return false,
         };
-        if let Some(text) = p.search.key_at(input(r), false, false, key, extend) {
+        if let Some(text) = p.search.key_at(input(r), Hand::ONE, key, extend) {
             self.action = Some(Action::Copy(text));
         }
         if matches!(key, Key::Backspace | Key::Delete | Key::Cut) {

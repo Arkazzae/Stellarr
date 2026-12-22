@@ -128,6 +128,7 @@ fn drawers_and_the_room_come_and_go_as_long_as_the_web_has_them() {
     let people: fn(&mut ChatScene, bool) = |c, open| c.show_roster(open);
     for (w, slide) in [(600, rail), (600, people), (900, people)] {
         let mut c = ChatScene::connected(w, 800, "Test".into(), "Ja".into(), vec!["a".into()]);
+        c.steady_caret();
         let mut s = Surface::new(w, 800);
         let mut shot = |c: &ChatScene, now| {
             s.frame(now, Reduce::Off);

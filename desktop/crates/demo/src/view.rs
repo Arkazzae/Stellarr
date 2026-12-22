@@ -568,16 +568,17 @@ impl ChatScene {
         let end = g.end();
         if self.shell.search {
             s.fill(Rect::new(v.x, 52, v.width, 42), PANEL);
-            self.paint_edit(
+            self.paint_draft(
                 s,
-                Query,
                 g.query,
                 &self.shell.query,
+                Hand::ONE,
                 tr!(
                     "Szukaj w historii kanału",
                     "Search channel history",
                     "Kanal durchsuchen"
                 ),
+                self.focus.focused == Some(Query),
             );
             if self.shell.found.is_none() && !self.shell.query.body.is_empty() {
                 icon(s, "warning", end - 125, 62, 18, RED)
@@ -788,8 +789,8 @@ impl ChatScene {
         // The bio's and a sound's grid are drawn by their own dialogs.
         if self.emoji.field().is_some() {
             let place = self.field_emoji_place();
-            self.emoji
-                .draw(s, place, &self.emoji_ink(), &self.images.emoji);
+            let ink = self.emoji_ink(s);
+            self.emoji.draw(s, place, &ink, &self.images.emoji);
         }
         self.paint_entry_layers(s);
         self.draw_gifs(s);

@@ -933,6 +933,21 @@ impl ChatScene {
         let v = self.geometry.viewport;
         v.y + ((self.geometry.h as i32 - v.y - 112) / 2).max(0)
     }
+    /// Whether something over a message field took the keys from it: the
+    /// emoji or GIFs, a menu, a question, a card, a dialog or the settings.
+    /// The web moves the focus into each of them, so the field under it has
+    /// no caret.
+    pub(super) fn keys_over_field(&self) -> bool {
+        self.gifs.open()
+            || self.emoji.is_open() && !self.emoji.away()
+            || self.shell.channel_menu.is_some()
+            || self.entries.menu.is_some()
+            || self.delete_question_open()
+            || self.shell.card.is_some()
+            || self.tools.is_open()
+            || self.sheet.open
+            || self.appearance.open
+    }
     pub(super) fn hit(&self) -> Option<Control> {
         // Everything here stands on the server's side, which the messages
         // side covers whole.

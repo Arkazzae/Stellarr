@@ -326,6 +326,10 @@ impl Appearance {
             ..Self::default()
         }
     }
+    /// The chosen looks, as they show now.
+    pub(crate) fn theme(&self) -> &Theme {
+        &self.current
+    }
     pub fn light(&self) -> bool {
         if self.current.system {
             self.system_light
