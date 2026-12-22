@@ -369,7 +369,7 @@ impl ChatScene {
         }
     }
     /// The open row's ground, coming in over the pointer's.
-    fn paint_open(&self, s: &mut Surface, r: Rect, on: u8, hover: u8) {
+    pub(crate) fn paint_open(&self, s: &mut Surface, r: Rect, on: u8, hover: u8) {
         match (on, hover) {
             (0, _) => self.rail_wash(s, r, 6, OVER, hover),
             (255, _) | (_, 0) => self.rail_wash(s, r, 6, ROOM, on),

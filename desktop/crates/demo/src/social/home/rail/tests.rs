@@ -484,6 +484,46 @@ fn rail_rows_fade_in_and_tiles_sink_as_on_the_web() {
     assert_eq!(s.side_press(SideKey::Server(0)), 255);
 }
 
+#[test]
+fn the_open_row_comes_in_as_the_last_one_goes() {
+    use stellarr_ui::motion::Reduce;
+    let mut s = scene(1280, 800);
+    let rows = [
+        Button::Friends,
+        Button::Run(Op::Read("dm2".into(), None)),
+        Button::Run(Op::Read("dm3".into(), None)),
+    ]
+    .map(|b| rect(&s, &b));
+    let mut canvas = Surface::new(1280, 800);
+    let mut at = |s: &ChatScene, now| {
+        canvas.frame(now, Reduce::Off);
+        s.draw(&mut canvas);
+        rows.map(|r| {
+            let i = ((r.y + 3) * 1280 + r.x + 28) as usize * 4;
+            <[u8; 3]>::try_from(&canvas.pixels()[i..i + 3]).unwrap()
+        })
+    };
+    let [open, shut, _] = at(&s, 0);
+    assert_ne!(open, shut);
+    for (now, id, from, to) in [
+        (1000, "dm2", [open, shut, shut], [shut, open, shut]),
+        (2000, "dm3", [shut, open, shut], [shut, shut, open]),
+    ] {
+        let page = Page {
+            messages: vec![],
+            next_cursor: None,
+        };
+        s.social.conversation = Some((id.into(), page));
+        assert_eq!(at(&s, now), from);
+        let half = at(&s, now + 30);
+        for i in 0..3 {
+            let moves = from[i] != to[i];
+            assert_eq!(moves, ![open, shut].contains(&half[i]), "{id} {i}");
+        }
+        assert_eq!(at(&s, now + 90), to);
+    }
+}
+
 /// In the voice fixture's first room, then on this side.
 fn in_call(w: u32, h: u32) -> ChatScene {
     let mut s = ChatScene::connected(

@@ -5,7 +5,7 @@
 //! Over its own footer row stands the server rail's footer, as the web's
 //! `RailVoiceDock`: your own activity's row and the call's dock.
 use super::*;
-use crate::shell::SideKey;
+use crate::shell::{SideKey, mix};
 use lines::{About, line_text};
 use stellarr_ui::text::{Face, LineBox};
 
@@ -449,12 +449,9 @@ impl ChatScene {
             }
             Button::Friends => {
                 let on = p.conversation.is_none();
-                if on {
-                    s.rounded(r, 6, ROOM);
-                } else {
-                    self.rail_wash(s, r, 6, OVER, hot);
-                }
-                let ink = self.rail_lit(BODY, INK, if on { 255 } else { hot });
+                let lit = self.rail_on(s, "dm.rail.on", "", on, FAST);
+                self.paint_open(s, r, lit, hot);
+                let ink = self.rail_lit(BODY, INK, lit.max(hot));
                 icon(s, "users", r.x + 8, r.y + 8, 16, if on { INK } else { DIM });
                 let pending = p.badge() as u64;
                 let mut end = r.x + r.width as i32 - 8;
@@ -537,13 +534,9 @@ impl ChatScene {
         };
         let user = p.user(&c.peer.id).unwrap_or(&c.peer);
         let current = p.current().is_some_and(|cur| cur.id == id);
-        let ground = if current {
-            s.rounded(r, 6, ROOM);
-            self.rail_tone(ROOM)
-        } else {
-            self.rail_wash(s, r, 6, OVER, hot);
-            self.rail_lit(PANEL, OVER, hot)
-        };
+        let on = self.rail_on(s, "dm.rail.on", id, current, FAST);
+        self.paint_open(s, r, on, hot);
+        let ground = mix(self.rail_lit(PANEL, OVER, hot), self.rail_tone(ROOM), on);
         let face = row_face(r);
         self.person_face(s, face, &user.id, Some(&user.presence), ground);
         let unread = c.unread > 0;
@@ -572,8 +565,9 @@ impl ChatScene {
             icon(s, "lock", at.x, at.y, at.width, DIM);
             name_x += 21;
         }
-        // `.dm-name`: 14 px at 500, or 600 while unread.
-        let ink = self.rail_lit(BODY, INK, if unread || current { 255 } else { hot });
+        // `.dm-name`: 14 px at 500, or 600 while unread, when it has an ink
+        // of its own that is there at once.
+        let ink = self.rail_lit(BODY, INK, if unread { 255 } else { on.max(hot) });
         let face = Face::new(14, if unread { 600 } else { 500 });
         let y = LineBox::below(14, 1820, r.y, top);
         view::label_face(s, name_x, y, name_end, &user.display_name, face, ink);
