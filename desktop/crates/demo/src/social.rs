@@ -1466,10 +1466,15 @@ impl ChatScene {
                     .filter(|b| controls.iter().any(|(c, ..)| c == b));
                 if words && self.code_bar_press(select::List::Private) {
                     self.social.pressed = None;
-                } else if self.social.pressed == Some(Button::Input)
-                    && let (Some((r, hand)), Some((x, y))) = (text, self.pointer)
-                {
-                    self.social.field.point(r, hand, x, y, false);
+                } else if words && self.pick_press(select::List::Private) {
+                    self.social.field.anchor = None;
+                } else if matches!(self.social.pressed, Some(Button::Input | Button::Find)) {
+                    self.picked.clear();
+                    if self.social.pressed == Some(Button::Input)
+                        && let (Some((r, hand)), Some((x, y))) = (text, self.pointer)
+                    {
+                        self.social.field.point(r, hand, x, y, false);
+                    }
                 }
                 return;
             }
@@ -1552,6 +1557,10 @@ impl ChatScene {
                 return;
             }
             Event::Extend(key) | Event::Key(key) if p.takes_words() => {
+                // What the field selects is all that is.
+                if extend || matches!(key, Key::SelectAll) {
+                    self.picked.clear();
+                }
                 // The message row moves by visual line like the channel field.
                 if let Some((r, hand)) = text {
                     p.field.remember();

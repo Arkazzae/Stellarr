@@ -4,6 +4,7 @@ use super::layout::{CODE, Laid, Line, Piece, SPOILER_PAD, Set};
 use super::listing::{Button, Listing, Plan};
 use super::*;
 use crate::appearance::Tones;
+use crate::select::Part;
 use crate::transcript::EntryKey;
 use stellarr_ui::motion::{EASE, Pose, Timing};
 use stellarr_ui::text::{Face, LineBox, baseline, mono};
@@ -14,6 +15,8 @@ pub(crate) struct Look<'a> {
     pub tones: &'a Tones,
     /// The message, for what moves on it.
     pub key: EntryKey<'a>,
+    /// What of it is selected.
+    pub part: Option<Part>,
     /// What of it is under the pointer.
     pub lit: Option<Touch>,
     /// The block of code whose languages are listed.
@@ -67,6 +70,10 @@ impl Fold {
         } else {
             web!("message.showMore")
         }
+    }
+    /// How much of the lines shows while they are folded.
+    pub fn cut(&self) -> i32 {
+        self.cut
     }
     fn shown(&self, open: bool) -> i32 {
         if open { self.all } else { self.cut }
@@ -140,6 +147,11 @@ impl<'a> Canvas<'a> {
             code: None,
             stops: None,
         }
+    }
+    /// The selected bytes of a line of the block's `text`, and whether the
+    /// break after it is selected too.
+    fn picked_on(&self, text: &str, line: Range<usize>) -> Option<(Range<usize>, bool)> {
+        self.look?.part?.on_line(self.block, text, line)
     }
     fn on(&self, r: Rect) -> bool {
         self.pointer.is_some_and(|(x, y)| r.contains(x, y))
@@ -305,6 +317,7 @@ impl<'a> Canvas<'a> {
                 s.rounded(round(r, ascent, descent), 4, color);
             }
         }
+        let picked = self.picked_on(p.words(), line.range.clone());
         for piece in pieces {
             let run = &p.runs[piece.run];
             let st = run.style;
@@ -369,29 +382,64 @@ impl<'a> Canvas<'a> {
             let face = run.face(&set);
             let start = left + piece.x;
             let y = base - baseline(face.size());
-            if let Some((icon, _)) = &run.icon {
-                let (side, margin) = set.emoji();
-                let mut at = across(piece.x + margin, piece.x + margin + side);
-                at.y = (base - set.emoji_top()).max(top);
-                at.height = ((side + 32) >> 6) as u32;
-                images::paint_icon(s, icon, at);
-            } else if value == "\t" {
-            } else if st.code {
-                mono::draw_beside(s, start, y, value, CODE, ink);
-            } else if st.italic {
-                lean(s, r, base, (ascent, descent), |s, by| {
-                    face.draw_run(s, start + by, y, value, ink)
-                });
-            } else {
-                face.draw_run(s, start, y, value, ink);
+            let letters = |s: &mut Surface, on: Option<Color>| {
+                let ink = on.unwrap_or(ink);
+                if let Some((icon, _)) = &run.icon {
+                    let (side, margin) = set.emoji();
+                    let mut at = across(piece.x + margin, piece.x + margin + side);
+                    at.y = (base - set.emoji_top()).max(top);
+                    at.height = ((side + 32) >> 6) as u32;
+                    images::paint_icon(s, icon, at);
+                } else if value == "\t" {
+                } else if st.code {
+                    mono::draw_beside(s, start, y, value, CODE, ink);
+                } else if st.italic {
+                    lean(s, r, base, (ascent, descent), |s, by| {
+                        face.draw_run(s, start + by, y, value, ink)
+                    });
+                } else {
+                    face.draw_run(s, start, y, value, ink);
+                }
+                if underlined {
+                    s.fill(Rect::new(r.x, base + 2, r.width, 1), ink);
+                }
+                if st.strike {
+                    let up = ((2 * set.em / 5) >> 6) as i32;
+                    s.fill(Rect::new(r.x, base - up, r.width, 1), on.unwrap_or(INK));
+                }
+            };
+            let part = picked.as_ref().and_then(|(bytes, _)| {
+                let from = bytes.start.max(piece.range.start);
+                let to = bytes.end.min(piece.range.end);
+                (from < to).then(|| from - piece.range.start..to - piece.range.start)
+            });
+            match part {
+                None => letters(s, None),
+                Some(_) if run.icon.is_some() => {
+                    letters(s, None);
+                    select::tint(s, r)
+                }
+                Some(part) => {
+                    let whole = r.x..r.x + r.width as i32;
+                    let bands = if value == "\t" {
+                        vec![whole]
+                    } else if st.code {
+                        let to = |at: usize| mono::run_advance(&value[..at], CODE) as i64;
+                        let edge = |at: usize| ((start + to(at) + 32) >> 6) as i32;
+                        let band = edge(part.start)..edge(part.end);
+                        vec![band]
+                    } else {
+                        select::bands(face, value, r.x, part)
+                    };
+                    select::over(s, r, &bands, letters)
+                }
             }
-            if underlined {
-                s.fill(Rect::new(r.x, base + 2, r.width, 1), ink);
-            }
-            if st.strike {
-                let up = ((2 * set.em / 5) >> 6) as i32;
-                s.fill(Rect::new(r.x, base - up, r.width, 1), INK);
-            }
+        }
+        if let Some((_, true)) = picked
+            && let Some(s) = self.surface.as_deref_mut()
+        {
+            let space = self.set.face.width(" ");
+            select::line_break(s, px(line.end), top, line.height, space);
         }
     }
     fn listing(&mut self, info: &str, source: &str, listing: &Listing) {
@@ -460,11 +508,20 @@ impl<'a> Canvas<'a> {
                 if !canvas.wanted(y, leading) {
                     continue;
                 }
+                let from = line.as_ptr() as usize - body.as_ptr() as usize;
+                let picked = canvas.picked_on(body, from..from + line.len());
                 let (x, text) = (canvas.x, y + canvas.style.text());
                 let Some(s) = canvas.surface.as_deref_mut() else {
                     continue;
                 };
-                face.draw(s, x, text, line, INK);
+                match picked {
+                    None => face.draw(s, x, text, line, INK),
+                    Some((bytes, past)) => {
+                        let bytes = bytes.start - from..bytes.end - from;
+                        let at = Rect::new(x, y, 0, leading);
+                        select::over_plain(s, at, line, face, text, bytes, past)
+                    }
+                }
             }
         });
     }

@@ -4,6 +4,8 @@ use super::*;
 use crate::accessibility::Snapshot;
 use crate::chat_ops::clip_tests::{held, player, wave};
 use crate::chat_ops::saves::Save;
+use crate::select::List;
+use crate::select::tests::{clicks, copied, drag, place};
 use stellarr_client::chat_ops::saves::Step;
 use stellarr_client::images::Wants;
 use stellarr_client::media::{Fetched, Source};
@@ -208,6 +210,99 @@ fn code_is_copied_whole_from_its_button() {
     assert_eq!(scene.take_action(), Some(Action::Copy(source.into())));
 }
 
+/// What copying gives after a drag between two places in the words.
+fn picked(scene: &mut ChatScene, ends: [(usize, &str, usize); 2]) -> Option<String> {
+    let [from, to] = ends.map(|(i, text, k)| place(scene, List::Private, i, text, k));
+    drag(scene, from, to);
+    let opened = matches!(scene.take_action(), Some(Action::OpenWeb(_)));
+    assert!(!opened, "a drag opens nothing");
+    copied(scene)
+}
+
+#[test]
+fn a_conversations_words_are_selected_as_a_channels() {
+    let mut messages = history("a", 0, 30);
+    messages[28].content = "Alfa beta gamma".into();
+    messages[29].content = "Mapa [na stronie](https://example.org/a) i ||tajne|| tutaj".into();
+    let mut scene = open(messages, None);
+    let (over, under) = (row_of(&scene, "a28"), row_of(&scene, "a29"));
+    // Over two messages, with nothing of what a spoiler hides.
+    let ends = [(over, "beta", 0), (under, "tutaj", 3)];
+    let text = "beta gamma\nMapa na stronie i  tut";
+    assert_eq!(picked(&mut scene, ends).as_deref(), Some(text));
+    // It stays on its words.
+    wheel(&mut scene, -400);
+    scene.incoming(message("b", 40, "Jesteś?"));
+    scene.tick(80);
+    assert_eq!(copied(&mut scene).as_deref(), Some(text));
+    // A press in the field ends it.
+    let mut buttons = scene.social_buttons().into_iter();
+    let field = buttons.find(|(b, ..)| *b == Button::Input).unwrap().1;
+    let middle = (field.x + field.width as i32 / 2, field.y + 20);
+    clicks(&mut scene, middle, 1);
+    assert_eq!(copied(&mut scene), None);
+    // So does Ctrl+A, which is the field's here, and a dialog keeps the
+    // words under it to itself.
+    wheel(&mut scene, 10_000);
+    assert_eq!(picked(&mut scene, ends).as_deref(), Some(text));
+    scene.confirm_link("https://example.org/b".into());
+    assert_eq!(copied(&mut scene), None);
+    scene.event(Event::Key(Key::Escape), 0);
+    assert_eq!(copied(&mut scene).as_deref(), Some(text));
+    scene.event(Event::Key(Key::SelectAll), 0);
+    assert_eq!(copied(&mut scene), None);
+    // So does a press on a link, which opens it.
+    wheel(&mut scene, 10_000);
+    let link = place(&scene, List::Private, under, "stronie", 0);
+    let ends = [(under, "stronie", 0), (under, "Mapa", 1)];
+    assert_eq!(picked(&mut scene, ends).as_deref(), Some("apa na "));
+    scene.picked.clear();
+    clicks(&mut scene, link, 1);
+    let there = Action::OpenWeb("https://example.org/a".into());
+    assert_eq!(scene.take_action(), Some(there));
+}
+
+#[test]
+fn the_pointer_is_a_beam_over_a_conversations_words() {
+    let words = "Mapa [strona](https://example.org/a)";
+    let mut scene = open(vec![message("1", 0, words)], None);
+    let i = row_of(&scene, "1");
+    let at = |text| place(&scene, List::Private, i, text, 1);
+    let (words, link) = (at("Mapa"), at("strona"));
+    let beside = (link.0 + 400, link.1);
+    for (at, cursor) in [
+        (words, Cursor::Text),
+        (link, Cursor::Pointer),
+        (beside, Cursor::Default),
+    ] {
+        scene.event(Event::Move(at.0, at.1), 0);
+        assert_eq!(scene.cursor(), cursor, "{at:?}");
+    }
+}
+
+#[test]
+fn nothing_stays_selected_of_a_conversation_that_locked_or_was_left() {
+    let unlocked = || {
+        let mut scene = chat();
+        scene.open_social();
+        scene.social_result(View::Conversation(state(), "dm".into(), page(false)));
+        scene.social_result(View::Unlocked("dm".into(), page(true)));
+        scene
+    };
+    let mut scene = unlocked();
+    let i = row_of(&scene, "3");
+    let ends = [(i, "Pamiętasz", 0), (i, "ten", 3)];
+    let text = "Pamiętasz ten";
+    assert_eq!(picked(&mut scene, ends).as_deref(), Some(text));
+    scene.social_result(View::AccountChanged);
+    assert_eq!(copied(&mut scene), None);
+    let mut scene = unlocked();
+    assert_eq!(picked(&mut scene, ends).as_deref(), Some(text));
+    scene.social.open = false;
+    scene.tick(80);
+    assert_eq!(copied(&mut scene), None);
+}
+
 #[test]
 fn the_keyboard_stops_in_the_words_of_a_message() {
     let words = "||tajne|| i [strona](https://example.org/a)";
@@ -234,6 +329,20 @@ fn the_keyboard_stops_in_the_words_of_a_message() {
     scene.event(Event::Key(Key::Enter), 0);
     let there = Action::OpenWeb("https://example.org/a".into());
     assert_eq!(scene.take_action(), Some(there));
+}
+
+#[test]
+fn the_keyboard_stops_on_code_whose_words_are_the_pointers() {
+    let mut scene = open(vec![message("1", 0, "```rs\nlet a = 1;\n```")], None);
+    let words = scene.talk_words(row_of(&scene, "1"));
+    let code = |(stop, boxes): &(Stop, Vec<Rect>)| (*stop == Stop::View(0)).then(|| boxes[0]);
+    let r = words.iter().find_map(code).unwrap();
+    // Past the padding and the line's number.
+    scene.event(Event::Move(r.x + 55, r.y + 20), 0);
+    assert_eq!(scene.cursor(), Cursor::Text);
+    let controls = scene.social_buttons();
+    let part = |b: &Button| matches!(b, Button::Row(_, RowPart::Word(Stop::View(0))));
+    assert!(controls.iter().any(|(b, ..)| part(b)));
 }
 
 #[test]

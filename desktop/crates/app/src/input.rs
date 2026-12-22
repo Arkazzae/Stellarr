@@ -334,6 +334,13 @@ impl Input {
         scale: f64,
         chat: Option<&mut ChatScene>,
     ) -> Option<Event> {
+        // Shift with a press carries the selection on to it.
+        if matches!(event, WindowEvent::MouseInput { .. })
+            && let Some(chat) = chat
+        {
+            chat.hold_shift(self.modifiers.shift_key());
+            return self.translate(event, scale);
+        }
         // Only the chord's own modifiers let the talk key go: one it is held
         // with coming up, or seen gone when its key-up was missed.
         if let WindowEvent::ModifiersChanged(mods) = &event

@@ -309,6 +309,7 @@ impl ChatScene {
         let channel = !front.private;
         let wash = channel.then(|| self.wash(s)).flatten();
         let list = front.list();
+        let chosen = self.pick_chosen(list);
         let lit = self.lit_words(list);
         let asks = self.asked_code(list);
         s.with_clip(region, |s| {
@@ -355,6 +356,7 @@ impl ChatScene {
                     let look = inline::Look {
                         tones,
                         key: msg.key(transcript::Source::Channel, self.active, i),
+                        part: chosen.as_ref().and_then(|c| c.part(i, msg)),
                         lit: lit.and_then(|(row, touch)| (row == i).then_some(touch)),
                         asks: asks.and_then(|(row, block)| (row == i).then_some(block)),
                     };

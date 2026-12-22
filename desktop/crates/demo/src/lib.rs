@@ -414,6 +414,7 @@ pub struct ChatScene {
     code_menu: Option<inline::CodeMenu>,
     code_thumb: Option<inline::CodeThumb>,
     code_turning: Option<inline::Turning>,
+    picked: select::Picked,
     /// Whom an `@name` in a message calls on.
     people: inline::People,
 }
@@ -503,6 +504,7 @@ impl ChatScene {
             code_menu: None,
             code_thumb: None,
             code_turning: None,
+            picked: Default::default(),
             people: Default::default(),
         };
         // Account for toolbar space and wrapped placeholders on the first frame.
@@ -606,6 +608,9 @@ impl ChatScene {
         if self.dragging_rail() {
             return Cursor::Grabbing;
         }
+        if self.pick_dragging() {
+            return Cursor::Text;
+        }
         if let Some(cursor) = self
             .person_menu_cursor()
             .or_else(|| self.activity_cursor())
@@ -691,12 +696,22 @@ impl ChatScene {
         let lit = self.panel_hover();
         let pressed = matches!(event, Event::Down);
         let used = pressed || matches!(event, Event::Secondary);
+        let picked = self.pick_follow(&event, now_ms);
+        let yields = match event {
+            Event::Down | Event::Extend(_) | Event::Key(Key::SelectAll) => Some(true),
+            Event::Secondary => Some(false),
+            _ => None,
+        };
         let redraw = self.handle_event(event, now_ms)
             || landed
+            || picked
             || listed != self.over_people()
             || lit != self.panel_hover();
         let redraw = self.activity_pointed(pressed) || redraw;
         let redraw = self.title_pointed(used) || redraw;
+        if let Some(field) = yields {
+            self.pick_yield(field);
+        }
         self.follow_field();
         self.settle_side();
         self.follow_talk();
@@ -791,6 +806,7 @@ impl ChatScene {
             // pointer where it is.
             if !self.card_event(&event)
                 && !self.call_view_event(&event, now_ms)
+                && !(self.talk_reachable() && self.pick_copy(&event))
                 && !self.code_turn(&event, now_ms)
                 && !self.code_key(&event, now_ms)
             {
@@ -847,7 +863,8 @@ impl ChatScene {
             }
             return true;
         }
-        if self.clip_event(&event)
+        if self.pick_copy(&event)
+            || self.clip_event(&event)
             || self.code_turn(&event, now_ms)
             || self.code_key(&event, now_ms)
         {
@@ -952,10 +969,12 @@ impl ChatScene {
                 if self.focus.pressed.is_some_and(Control::rests) {
                     (self.focus.focused, self.focus.pressed) = (None, None);
                 }
-                if matches!(self.focus.pressed, Some(RowAt(_)))
-                    && self.code_bar_press(select::List::Front)
-                {
-                    self.focus.pressed = None;
+                if matches!(self.focus.pressed, Some(RowAt(_))) {
+                    if self.code_bar_press(select::List::Front) {
+                        self.focus.pressed = None;
+                    } else {
+                        self.pick_press(select::List::Front);
+                    }
                 }
                 if matches!(self.focus.focused, Some(Input | Query))
                     && let Some((x, y)) = self.pointer
@@ -1062,6 +1081,7 @@ impl ChatScene {
             }
             Event::Key(Key::Up) if focused == Some(Input) && self.edit_last_on_up() => {}
             Event::Key(key) if editing => self.edit_key(key, false),
+            Event::Key(Key::SelectAll) => return self.pick_all(),
             Event::Key(Key::Up) => self.key_scroll(-smooth::LINE_STEP, now_ms),
             Event::Key(Key::Down) => self.key_scroll(smooth::LINE_STEP, now_ms),
 
@@ -1128,8 +1148,11 @@ impl ChatScene {
         self.memo_tick(now_ms);
         self.events_tick(now_ms);
         self.tick_reading(now_ms);
-        let moving =
-            self.rail_tick(now_ms) | self.sheet_tick(now_ms) | self.fade.tick(now_ms) | scrolling;
+        let moving = self.rail_tick(now_ms)
+            | self.sheet_tick(now_ms)
+            | self.fade.tick(now_ms)
+            | self.pick_tick(now_ms)
+            | scrolling;
         let changed = checked
             | self.call_tick(now_ms)
             | self.account_tick(now_ms)

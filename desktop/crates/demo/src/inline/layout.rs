@@ -95,7 +95,6 @@ pub(super) struct Piece {
 pub(super) struct Line {
     /// Its bytes with the spaces that hang over its end, but without the
     /// break that ends it.
-    #[cfg(test)]
     pub range: Range<usize>,
     /// Its parts from left to right.
     pub pieces: Range<usize>,
@@ -104,6 +103,8 @@ pub(super) struct Line {
     pub height: u32,
     /// From the line's top to the baseline of its text.
     pub base: i32,
+    /// Where its last part ends.
+    pub end: i64,
 }
 #[derive(Default)]
 pub(super) struct Laid {
@@ -405,7 +406,9 @@ impl Prose {
             vec![(line.clone(), false)]
         };
         let from = laid.pieces.len();
-        self.pieces(set, space, &spans, |piece| laid.pieces.push(piece));
+        let end = self
+            .pieces(set, space, &spans, |piece| laid.pieces.push(piece))
+            .end();
         // A cheer's emoji are taller than its line.
         let (mut over, mut under) = (0, 0);
         if laid.pieces[from..]
@@ -419,12 +422,12 @@ impl Prose {
         }
         let height = set.leading + (over + under) as u32;
         laid.lines.push(Line {
-            #[cfg(test)]
             range: line,
             pieces: from..laid.pieces.len(),
             y: laid.height as i32,
             height,
             base: set.base + over,
+            end,
         });
         laid.height += height;
     }

@@ -1,8 +1,45 @@
-//! The words of messages in whichever list they stand: the open channel's,
-//! the open conversation's or the open thread's.
+//! Selecting messages' words with the mouse and copying them, as a browser
+//! does on the web's page: by letters, by words after a double click, by
+//! lines after a triple one, over one message or several.
+//!
+//! What is selected hangs on messages and places in their words, never on
+//! places in the window, so it stays put while the list scrolls or grows. It
+//! goes with its message, with other words in it, and with the list.
 use super::*;
+use inline::select::{Found, Under};
+use std::ops::Range;
 
-/// The lists of messages. A row of one is never looked up in another.
+/// Presses this close in time and place count up to a double and a triple
+/// click, as Chrome counts them.
+const REPEAT_MS: u64 = 500;
+const REPEAT_PX: i32 = 2;
+/// How far the hand may slip on a link or a covered spoiler and still press
+/// it.
+const SLIP: i32 = 4;
+/// A frame of Chrome's, which scrolls by how far the pointer is over the
+/// edge once in each.
+const FRAME_MS: i64 = 16;
+
+/// A place in a message's words: a block, and a byte of its shown text.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct At {
+    pub block: usize,
+    pub byte: usize,
+}
+impl At {
+    pub(crate) fn new(block: usize, byte: usize) -> Self {
+        Self { block, byte }
+    }
+}
+/// What of one message is selected. Without an end it goes on past it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Part {
+    pub from: At,
+    pub to: Option<At>,
+}
+
+/// The lists whose words can be selected. A row of one is never looked up
+/// in another.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum List {
     /// The open channel's transcript.
@@ -29,24 +66,181 @@ pub(crate) struct Words<'a> {
     pub size: fn(&Row, Type) -> Type,
 }
 
+/// A place in a list: a message by its row, and a place in its words.
+type Spot = (usize, At);
+
 impl Words<'_> {
     pub(crate) fn row_top(&self, i: usize) -> i32 {
         let lead = (self.lead)(&self.rows[i], self.style);
         self.top + self.timeline.row_y(i) as i32 + lead as i32
     }
+    /// The words nearest to a point. Between two messages that is the
+    /// start of the lower one, as in Chrome.
+    fn find(&self, (x, y): (i32, i32)) -> Option<(usize, Found)> {
+        let mut last = None;
+        for i in self.timeline.visible() {
+            let row = &self.rows[i];
+            if !row.has_words() {
+                continue;
+            }
+            // Only the row under the point is laid out.
+            if y < self.top + self.timeline.row_y(i + 1) as i32 {
+                let (top, style) = (self.row_top(i), (self.size)(row, self.style));
+                let at = (x - self.left, y - top);
+                if at.1 < row.body_height(self.column, style) as i32 {
+                    return Some((i, row.place_at(self.column, style, at)?));
+                }
+            }
+            last = Some(i);
+        }
+        let i = last?;
+        let at = self.rows[i].words_end();
+        let under = Under::Beside;
+        Some((i, Found { at, under }))
+    }
     /// What a press at the point would open.
-    fn hit(&self, at: (i32, i32)) -> Option<inline::Hit> {
-        let above = |&i: &usize| at.1 < self.top + self.timeline.row_y(i + 1) as i32;
-        let i = self.timeline.visible().find(above)?;
-        let row = Some(&self.rows[i]).filter(|row| row.has_words())?;
+    fn hit(&self, i: usize, at: (i32, i32)) -> Option<inline::Hit> {
+        let row = &self.rows[i];
         let style = (self.size)(row, self.style);
         row.text_hit(self.left, self.row_top(i), self.column, style, at)
+    }
+    /// The next message with words after row `i`.
+    fn after(&self, i: usize) -> Option<usize> {
+        (i + 1..self.rows.len()).find(|&j| self.rows[j].has_words())
+    }
+    fn round(&self, by: By, i: usize, at: At) -> Range<Spot> {
+        let row = &self.rows[i];
+        match by {
+            By::Letters => (i, at)..(i, at),
+            By::Words => match (row.word_round(at), self.after(i)) {
+                (Some(word), _) => (i, word.start)..(i, word.end),
+                // Past a message's last letter is the break after it, and
+                // past the list's the last word.
+                (None, Some(next)) => (i, at)..(next, At::default()),
+                (None, None) => {
+                    let word = row.last_word().unwrap_or(at..at);
+                    (i, word.start)..(i, word.end)
+                }
+            },
+            By::Lines => {
+                let line = row.line_round(at);
+                (i, line.start)..(i, line.end)
+            }
+        }
+    }
+    fn end(&self, (i, at): Spot) -> End {
+        let row = &self.rows[i];
+        End {
+            id: row.word_key(i),
+            row: i,
+            stamp: row.words_stamp(),
+            at,
+        }
     }
     /// The row whose words go by `key`.
     pub(crate) fn place(&self, key: &str) -> Option<usize> {
         (0..self.rows.len()).find(|&i| self.rows[i].goes_by(i, key))
     }
+    /// Where an end is now, while its message has the same words.
+    fn spot(&self, end: &End) -> Option<Spot> {
+        let there = |i: &usize| self.rows.get(*i).is_some_and(|r| r.goes_by(*i, &end.id));
+        let i = Some(end.row)
+            .filter(there)
+            .or_else(|| self.place(&end.id))?;
+        let row = &self.rows[i];
+        (row.has_words() && row.words_stamp() == end.stamp).then_some((i, end.at))
+    }
 }
+
+/// How a selection grows.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum By {
+    Letters,
+    Words,
+    Lines,
+}
+
+/// A place that outlives the rows: the message's own id, with the row it was
+/// last in and a mark of its words.
+struct End {
+    id: String,
+    row: usize,
+    stamp: u64,
+    at: At,
+}
+
+struct Selection {
+    list: List,
+    /// The channel, whether the messages side was open, and the thread's
+    /// root or the conversation.
+    room: usize,
+    private: bool,
+    thread: Option<String>,
+    by: By,
+    /// What the first press took, and what the pointer is on now: a place, a
+    /// word or a line each. All between them is selected.
+    fixed: Range<End>,
+    moving: Range<End>,
+}
+
+/// The button that is down since a press on words.
+struct Press {
+    list: List,
+    from: (i32, i32),
+    pointer: (i32, i32),
+    /// What it opens if it is let go there.
+    on: Option<inline::Hit>,
+    /// It was on what is selected, which goes when it is let go.
+    inside: bool,
+    /// It moved and selects or carries what is selected, and opens nothing
+    /// any more. The clicks that take a word or a line still do.
+    dragged: bool,
+    /// How far the list was scrolled and when it last was from here.
+    offset: u64,
+    scrolled: u64,
+}
+
+#[derive(Default)]
+pub(crate) struct Picked {
+    selection: Option<Selection>,
+    press: Option<Press>,
+    /// The last press: when, where, and which in a row it was.
+    last: Option<(u64, (i32, i32), u8)>,
+    /// Shift is held.
+    shift: bool,
+    /// When the input being handled came.
+    now: u64,
+}
+
+impl Picked {
+    pub(crate) fn clear(&mut self) {
+        self.selection = None;
+    }
+}
+
+/// What is selected of a list, by its rows.
+pub(crate) struct Chosen(Range<Spot>);
+impl Chosen {
+    /// What of row `i` is selected.
+    pub(crate) fn part(&self, i: usize, row: &Row) -> Option<Part> {
+        let Range { start, end } = &self.0;
+        if !(start.0..=end.0).contains(&i) || !row.has_words() {
+            return None;
+        }
+        Some(Part {
+            from: if i == start.0 { start.1 } else { At::default() },
+            to: if i == end.0 {
+                Some(end.1)
+            } else {
+                // The edited mark follows the words, not their break.
+                row.edited.then(|| row.words_end())
+            },
+        })
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests;
 
 impl Row {
     /// What row `i` is found by again: its message's id, a private one's
@@ -65,6 +259,10 @@ impl Row {
 }
 
 impl ChatScene {
+    /// Whether Shift is held, which a press on words carries on with.
+    pub fn hold_shift(&mut self, held: bool) {
+        self.picked.shift = held;
+    }
     pub(crate) fn pick_words(&self, list: List) -> Option<Words<'_>> {
         let front = match list {
             List::Front if self.social.open => return None,
@@ -94,16 +292,358 @@ impl ChatScene {
             List::Thread => self.pick_thread_pointer(),
         }
     }
-    /// The pointer over a list's words: a hand on what a press opens.
-    pub(crate) fn pick_cursor(&self, list: List) -> Cursor {
-        let hit = self.pick_pointer(list).and_then(|at| {
-            let words = self.pick_words(list)?;
-            let on = words.view.contains(at.0, at.1) && !words.on_code_bar(at);
-            on.then(|| words.hit(at))?
-        });
-        match hit {
-            Some(_) => Cursor::Pointer,
-            None => Cursor::Default,
+    /// The list's place among others: its channel, whether the messages
+    /// side is open instead, and its thread or conversation.
+    fn pick_place(&self, list: List) -> (usize, bool, Option<&str>) {
+        let thread = match list {
+            List::Front => None,
+            List::Private => self.social.talk_id(),
+            List::Thread => self.thread_history().map(|(root, _)| root),
+        };
+        (self.active, self.social.open, thread)
+    }
+    /// What is selected of a list on screen, a mere caret included.
+    fn pick_range(&self, list: List) -> Option<Range<Spot>> {
+        let s = self.picked.selection.as_ref().filter(|s| s.list == list)?;
+        if self.pick_place(list) != (s.room, s.private, s.thread.as_deref()) {
+            return None;
         }
+        let words = self.pick_words(list)?;
+        let spot = |end| words.spot(end);
+        let (a, b) = (spot(&s.fixed.start)?, spot(&s.fixed.end)?);
+        let (c, d) = (spot(&s.moving.start)?, spot(&s.moving.end)?);
+        Some(a.min(c)..b.max(d))
+    }
+    /// What is selected of a list, for its rows to draw.
+    pub(crate) fn pick_chosen(&self, list: List) -> Option<Chosen> {
+        self.picked.selection.as_ref()?;
+        let range = self.pick_range(list)?;
+        (range.start < range.end).then_some(Chosen(range))
+    }
+    /// The words selected in either list as Chrome copies them.
+    pub(crate) fn pick_text(&self) -> Option<String> {
+        let list = self.picked.selection.as_ref()?.list;
+        let (chosen, words) = (self.pick_chosen(list)?, self.pick_words(list)?);
+        let mut out = String::new();
+        let mut first = true;
+        let Range { start, end } = &chosen.0;
+        for (i, row) in words.rows.iter().enumerate().take(end.0 + 1).skip(start.0) {
+            let Some(part) = chosen.part(i, row) else {
+                continue;
+            };
+            if !std::mem::take(&mut first) {
+                out.push('\n');
+            }
+            row.picked_words(part, &mut out);
+        }
+        Some(out)
+    }
+    /// The copy key takes what is selected.
+    pub(crate) fn pick_copy(&mut self, event: &Event) -> bool {
+        if !matches!(event, Event::Key(Key::Copy)) {
+            return false;
+        }
+        let Some(text) = self.pick_text().filter(|text| !text.is_empty()) else {
+            return false;
+        };
+        self.action = Some(Action::Copy(text));
+        true
+    }
+
+    fn pick_new(
+        &self,
+        list: List,
+        by: By,
+        fixed: Range<Spot>,
+        moving: Range<Spot>,
+    ) -> Option<Selection> {
+        let words = self.pick_words(list)?;
+        let ends = |range: Range<Spot>| words.end(range.start)..words.end(range.end);
+        let (room, private, thread) = self.pick_place(list);
+        Some(Selection {
+            list,
+            room,
+            private,
+            thread: thread.map(str::to_owned),
+            by,
+            fixed: ends(fixed),
+            moving: ends(moving),
+        })
+    }
+    /// Ctrl+A outside a field takes all the words of the transcript.
+    pub(crate) fn pick_all(&mut self) -> bool {
+        let Some(words) = self.pick_words(List::Front) else {
+            return false;
+        };
+        let has = |i: &usize| words.rows[*i].has_words();
+        let all = 0..words.rows.len();
+        let (Some(first), Some(last)) = (all.clone().find(has), all.rev().find(has)) else {
+            return false;
+        };
+        let (from, to) = ((first, At::default()), (last, words.rows[last].words_end()));
+        self.picked.selection = self.pick_new(List::Front, By::Letters, from..from, to..to);
+        true
+    }
+
+    /// The button goes down over a list. False when it is not on words, and
+    /// what is selected then stays, as in Chrome.
+    pub(crate) fn pick_press(&mut self, list: List) -> bool {
+        let now = self.picked.now;
+        let Some(at) = self.pick_pointer(list) else {
+            return false;
+        };
+        let near = |a: i32, b: i32| (a - b).abs() <= REPEAT_PX;
+        let count = match self.picked.last {
+            Some((then, (x, y), n))
+                if now.saturating_sub(then) <= REPEAT_MS && near(x, at.0) && near(y, at.1) =>
+            {
+                (n + 1).min(3)
+            }
+            _ => 1,
+        };
+        self.picked.last = Some((now, at, count));
+        let Some(words) = self
+            .pick_words(list)
+            .filter(|w| w.view.contains(at.0, at.1))
+        else {
+            return false;
+        };
+        let Some((i, found)) = words.find(at).filter(|(_, f)| f.under != Under::Beside) else {
+            return false;
+        };
+        if self.shell.finger {
+            // A finger selects nothing: held still it asks for the menu.
+            self.picked.clear();
+            return false;
+        }
+        let spot = (i, found.at);
+        let on = words.hit(i, at);
+        let offset = words.timeline.offset();
+        let range = self.pick_range(list);
+        let shift = self.picked.shift && range.is_some();
+        let inside =
+            !shift && count == 1 && range.is_some_and(|r| r.start < r.end && r.contains(&spot));
+        let mut dragged = false;
+        if found.under == Under::Covered {
+            // Nothing is selected from under a spoiler.
+            self.picked.clear();
+        } else if shift {
+            let by = self.picked.selection.as_ref().map_or(By::Letters, |s| s.by);
+            let to = words.round(by, i, found.at);
+            let moving = words.end(to.start)..words.end(to.end);
+            if let Some(s) = &mut self.picked.selection {
+                s.moving = moving;
+            }
+            dragged = true;
+        } else if !inside {
+            let by = [By::Letters, By::Words, By::Lines][usize::from(count) - 1];
+            let round = words.round(by, i, found.at);
+            self.picked.selection = self.pick_new(list, by, round.clone(), round);
+        }
+        self.picked.press = Some(Press {
+            list,
+            from: at,
+            pointer: at,
+            on,
+            inside,
+            dragged,
+            offset,
+            scrolled: now,
+        });
+        true
+    }
+    /// What the pointer does while a press on words is held, wherever it
+    /// goes and whatever has come up over the list since. True when the
+    /// selection changed.
+    pub(crate) fn pick_follow(&mut self, event: &Event, now: u64) -> bool {
+        self.picked.now = now;
+        let Some(press) = &mut self.picked.press else {
+            return false;
+        };
+        match event {
+            Event::Move(x, y) => {
+                press.pointer = (*x, *y);
+                self.pick_reach()
+            }
+            Event::Up => self.pick_release(),
+            Event::Down | Event::Blur => {
+                self.picked.press = None;
+                false
+            }
+            _ => false,
+        }
+    }
+    /// The selection reaches for the pointer.
+    fn pick_reach(&mut self) -> bool {
+        let (Some(press), Some(s)) = (&self.picked.press, &self.picked.selection) else {
+            return false;
+        };
+        let (list, by, at) = (s.list, s.by, press.pointer);
+        let slip = (at.0 - press.from.0).abs().max((at.1 - press.from.1).abs());
+        if !press.dragged && slip <= SLIP && (press.on.is_some() || press.inside) {
+            return false;
+        }
+        if press.inside {
+            // Chrome carries the words off then, which nothing here takes.
+            if let Some(press) = &mut self.picked.press {
+                press.dragged = true;
+            }
+            return false;
+        }
+        let Some(before) = self.pick_range(list) else {
+            return false;
+        };
+        let Some(words) = self.pick_words(list) else {
+            return false;
+        };
+        let bottom = words.view.y + words.view.height as i32 - 1;
+        let y = at.1.clamp(words.view.y, bottom.max(words.view.y));
+        let Some((i, found)) = words.find((at.0, y)) else {
+            return false;
+        };
+        // Beside a line's letters there is no word to take whole.
+        let by = match by {
+            By::Words if found.under != Under::Letters => By::Letters,
+            by => by,
+        };
+        let to = words.round(by, i, found.at);
+        let moving = words.end(to.start)..words.end(to.end);
+        if let Some(s) = &mut self.picked.selection {
+            s.moving = moving;
+        }
+        let after = self.pick_range(list);
+        let grown = after.as_ref().is_some_and(|r| r.start < r.end);
+        if let Some(press) = &mut self.picked.press {
+            press.dragged |= grown;
+        }
+        after != Some(before)
+    }
+    /// The button comes up: a press that selected opens nothing, and one
+    /// that did not opens only what it went down on.
+    fn pick_release(&mut self) -> bool {
+        let Some(press) = self.picked.press.take() else {
+            return false;
+        };
+        if press.inside && !press.dragged {
+            self.picked.clear();
+        }
+        let still = self.pick_words(press.list).is_some_and(|words| {
+            let row = words.find(press.pointer).map(|(i, _)| i);
+            row.and_then(|i| words.hit(i, press.pointer)) == press.on
+        });
+        if press.dragged || !still {
+            if matches!(self.focus.pressed, Some(Control::RowAt(_))) {
+                self.focus = Focus {
+                    hovered: self.focus.hovered,
+                    ..Focus::default()
+                };
+            }
+            self.social.let_go();
+            self.pick_let_go_of_thread();
+        }
+        press.inside
+    }
+    /// Once for a frame: a pointer held beyond the edge scrolls the list
+    /// under it, and the selection keeps up with a list that scrolls. True
+    /// while there is further to go.
+    pub(crate) fn pick_tick(&mut self, now: u64) -> bool {
+        if let Some(s) = &self.picked.selection
+            && self.pick_range(s.list).is_none()
+        {
+            // Its message changed or went, or the reader left.
+            self.picked.clear();
+            return true;
+        }
+        let (Some(press), Some(s)) = (&self.picked.press, &self.picked.selection) else {
+            return false;
+        };
+        let (list, y, inside) = (s.list, press.pointer.1, press.inside);
+        let Some(words) = self.pick_words(list).filter(|_| !inside) else {
+            return false;
+        };
+        let bottom = words.view.y + words.view.height as i32;
+        let over = (y - words.view.y).min(0) + (y - bottom + 1).max(0);
+        let offset = words.timeline.offset();
+        let most = words.timeline.max_offset();
+        let Some(press) = &mut self.picked.press else {
+            return false;
+        };
+        let room = if over < 0 { offset > 0 } else { offset < most };
+        if over == 0 || !room || !press.dragged {
+            press.scrolled = now;
+            let moved = std::mem::replace(&mut press.offset, offset) != offset;
+            return moved && self.pick_reach();
+        }
+        let ms = (now.saturating_sub(press.scrolled) as i64).min(100);
+        let delta = i64::from(over) * ms / FRAME_MS;
+        if delta != 0 {
+            press.scrolled = now;
+            self.stop_glide();
+            match list {
+                List::Front => {
+                    self.scroll_by(delta);
+                    self.refresh();
+                }
+                List::Private => self.scroll_talk(delta),
+                List::Thread => self.pick_scroll_thread(delta),
+            }
+            let offset = self.pick_words(list).map(|w| w.timeline.offset());
+            if let Some(press) = &mut self.picked.press {
+                press.offset = offset.unwrap_or_default();
+            }
+            self.pick_reach();
+        }
+        true
+    }
+    /// The window has one selection: a press in a field or words selected
+    /// there end this one, and so does a right click on other words.
+    pub(crate) fn pick_yield(&mut self, field: bool) {
+        if self.picked.selection.is_none() || self.picked.press.is_some() {
+            return;
+        }
+        let elsewhere = |list| {
+            let words = self.pick_words(list)?;
+            let at = self
+                .pick_pointer(list)
+                .filter(|&(x, y)| words.view.contains(x, y))?;
+            let (i, found) = words.find(at).filter(|(_, f)| f.under != Under::Beside)?;
+            let range = self.pick_range(list);
+            Some(!range.is_some_and(|r| r.contains(&(i, found.at))))
+        };
+        let gone = if field {
+            self.ime_position().is_some()
+        } else {
+            [List::Front, List::Private, List::Thread]
+                .into_iter()
+                .any(|list| elsewhere(list) == Some(true))
+        };
+        if gone {
+            self.picked.clear();
+        }
+    }
+    /// The pointer over a list's words: a text beam on letters, a hand on
+    /// what a press opens.
+    pub(crate) fn pick_cursor(&self, list: List) -> Cursor {
+        let found = self.pick_pointer(list).and_then(|at| {
+            let words = self.pick_words(list)?;
+            if !words.view.contains(at.0, at.1) {
+                return None;
+            }
+            let (i, found) = words.find(at).filter(|_| !words.on_code_bar(at))?;
+            Some((words.hit(i, at).is_some(), found.under))
+        });
+        match found {
+            Some((true, _)) => Cursor::Pointer,
+            Some((false, Under::Letters)) => Cursor::Text,
+            _ => Cursor::Default,
+        }
+    }
+    /// Whether words are being selected, which keeps the text beam
+    /// wherever the pointer goes.
+    pub(crate) fn pick_dragging(&self) -> bool {
+        self.picked
+            .press
+            .as_ref()
+            .is_some_and(|p| p.dragged && !p.inside)
     }
 }

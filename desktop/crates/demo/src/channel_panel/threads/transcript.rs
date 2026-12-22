@@ -158,6 +158,12 @@ impl ChatScene {
     pub(crate) fn pick_thread_pointer(&self) -> Option<(i32, i32)> {
         self.panel.pointer
     }
+    /// A press on the thread's words that selected opens nothing.
+    pub(crate) fn pick_let_go_of_thread(&mut self) {
+        if let Some(t) = &mut self.panel.reader {
+            t.down = None;
+        }
+    }
     pub(crate) fn pick_scroll_thread(&mut self, delta: i64) {
         if let Some(t) = &mut self.panel.reader {
             t.timeline.scroll_by(delta);

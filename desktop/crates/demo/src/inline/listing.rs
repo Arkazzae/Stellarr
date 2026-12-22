@@ -85,6 +85,9 @@ pub(super) struct Plan {
 }
 
 impl Plan {
+    pub fn size(&self) -> u32 {
+        self.size
+    }
     /// Where the lines' first letters stand, in 1/64 px.
     pub fn start(&self) -> i64 {
         let cell = mono::run_advance("0", self.size) as i64;
@@ -345,7 +348,8 @@ impl Listing {
         }
     }
 
-    /// Draws the block. `block` is its place in the message.
+    /// Draws the block. `part` is what of the message is selected, and
+    /// `block` its place in it.
     pub fn paint(
         &self,
         s: &mut Surface,
@@ -405,7 +409,9 @@ impl Listing {
         });
         self.paint_copy(s, plan.copy, lit(Button::Copy), look, block);
 
-        s.with_clip(view, |s| self.paint_lines(s, plan, (info, source), look));
+        s.with_clip(view, |s| {
+            self.paint_lines(s, plan, (info, source), block, look)
+        });
         self.paint_bars(s, plan, block, look);
         if let Some(r) = plan.more {
             let on = lit(Button::More);
@@ -481,7 +487,14 @@ impl Listing {
         let to = line(plan.view.height as i32) + 1;
         from..(to.clamp(0, count as i64) as usize).max(from)
     }
-    fn paint_lines(&self, s: &mut Surface, plan: &Plan, (info, source): (&str, &str), look: Look) {
+    fn paint_lines(
+        &self,
+        s: &mut Surface,
+        plan: &Plan,
+        (info, source): (&str, &str),
+        block: usize,
+        look: Look,
+    ) {
         let read = || tokens::tokens(source, self.language(info, source));
         let tokens = self.tokens.get_or_init(read);
         let (size, view) = (plan.size, plan.view);
@@ -538,15 +551,32 @@ impl Listing {
                     (at, x) = (to, x + width);
                 }
             }
-            for (kind, value, x, r) in parts {
-                let ink = look.tones.syntax(kind);
-                if kind == Some(Kind::Comment) {
-                    canvas::lean(s, r, base, (12, 3), |s, by| {
-                        mono::draw_run(s, x + by, y, value, size, ink)
-                    });
-                } else {
-                    mono::draw_run(s, x, y, value, size, ink);
+            let letters = |s: &mut Surface, on: Option<Color>| {
+                for &(kind, value, x, r) in &parts {
+                    let ink = on.unwrap_or_else(|| look.tones.syntax(kind));
+                    if kind == Some(Kind::Comment) {
+                        canvas::lean(s, r, base, (12, 3), |s, by| {
+                            mono::draw_run(s, x + by, y, value, size, ink)
+                        });
+                    } else {
+                        mono::draw_run(s, x, y, value, size, ink);
+                    }
                 }
+            };
+            let picked = look
+                .part
+                .and_then(|part| part.on_line(block, source, range.clone()));
+            let Some((bytes, past)) = picked else {
+                letters(s, None);
+                continue;
+            };
+            let edge = |byte: usize| px(start + reach(&line[..byte - range.start], size));
+            let end = edge(range.end);
+            let r = Rect::new(px(start), top, (end - px(start)).max(0) as u32, height);
+            let band = edge(bytes.start)..edge(bytes.end);
+            select::over(s, r, &[band], letters);
+            if past {
+                select::line_break(s, end, top, height, px(cell) as u32);
             }
         }
     }

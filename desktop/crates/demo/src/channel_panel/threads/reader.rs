@@ -433,8 +433,8 @@ impl ChatScene {
                 );
                 if let Some(n) = field {
                     self.point_thread_edit(n, b, false)
-                } else if hit.is_none() && !on_bar && words {
-                    self.code_bar_press(List::Thread);
+                } else if hit.is_none() && !on_bar && words && !self.code_bar_press(List::Thread) {
+                    self.pick_press(List::Thread);
                 }
             }
             Event::Down => {
@@ -707,6 +707,7 @@ impl ChatScene {
                     BODY,
                 )
             }
+            let chosen = self.pick_chosen(List::Thread);
             let lit = self.lit_words(List::Thread);
             let asks = self.asked_code(List::Thread);
             s.with_clip(b, |s| {
@@ -752,6 +753,7 @@ impl ChatScene {
                         let look = crate::inline::Look {
                             tones: &self.appearance.tones,
                             key: row.key(crate::transcript::Source::Thread, t.target.0, n),
+                            part: chosen.as_ref().and_then(|c| c.part(n, row)),
                             lit: lit.and_then(|(at, touch)| (at == n).then_some(touch)),
                             asks: asks.and_then(|(at, block)| (at == n).then_some(block)),
                         };

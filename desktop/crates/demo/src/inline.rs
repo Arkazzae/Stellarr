@@ -698,6 +698,7 @@ mod tests {
         let look = Look {
             tones: &tones,
             key: (transcript::Source::Channel, 0, "", 0),
+            part: None,
             lit: None,
             asks: None,
         };
@@ -915,6 +916,7 @@ mod tests {
         let set = Set::of(style, 400);
         assert_eq!(row.body_height(400, style), style.leading);
         assert_eq!(row.blocks().collect::<Vec<_>>(), ["Zmienione słowa"]);
+        assert_eq!(row.words_end().byte, "Zmienione słowa".len());
         assert_eq!(row.spoken_body(), "Zmienione słowa (edytowano)");
         let Block::Text(p) = &row.rich.as_ref().unwrap().blocks[0] else {
             panic!()

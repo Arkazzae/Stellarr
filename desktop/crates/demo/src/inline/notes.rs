@@ -75,7 +75,7 @@ impl ChatScene {
     }
     /// The note on what the pointer rests on, over everything in the list.
     pub(crate) fn paint_words_note(&self, s: &mut Surface, list: List) {
-        if self.overlay() || self.tools.is_open() {
+        if self.overlay() || self.tools.is_open() || self.pick_dragging() {
             return;
         }
         let Some((i, touch, r)) = self.words_touch(list) else {

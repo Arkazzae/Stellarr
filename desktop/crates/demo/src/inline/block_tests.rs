@@ -242,6 +242,35 @@ fn the_scrollbars_of_code_are_dragged() {
     c.event(Event::Down, 0);
     c.event(Event::Up, 0);
     assert_eq!(at(&c, false), side.paged(track.y + long + 9));
+    c.event(Event::Key(Key::Copy), 0);
+    assert_eq!(c.take_action(), None, "the presses selected nothing");
+}
+
+#[test]
+fn a_place_in_code_is_found_where_it_is_scrolled_to() {
+    let c = scene(1280, 900, &[&fenced("\tab\ncd")]);
+    let laid = plan(&c);
+    let style = c.appearance.style;
+    let row = &c.room().messages[0];
+    let cell = stellarr_ui::text::mono::run_advance("0", 13) as i64;
+    // The tab is two cells wide, and is taken whole.
+    let x = |halves: i64| listing::px(laid.start() + halves * cell / 2) + 1;
+    for (line, halves, byte) in [(0, 1, 0), (0, 3, 1), (0, 4, 1), (0, 6, 2), (1, 2, 5)] {
+        let y = laid.row(line).0 + 5;
+        let found = row.place_at(560, style, (x(halves), y)).unwrap();
+        assert_eq!(found.at.byte, byte, "{halves} half cells into {line}");
+    }
+    let wide = format!("{}end", "x".repeat(200));
+    let mut c = scene(1280, 900, &[&fenced(&wide)]);
+    let words = c.pick_words(List::Front).unwrap();
+    let at = (words.left + 60, words.row_top(0) + 60);
+    c.event(Event::Move(at.0, at.1), 0);
+    c.event(Event::Aside(100_000), 0);
+    let laid = plan(&c);
+    let last = laid.view.x + laid.view.width as i32 - 1;
+    let row = &c.room().messages[0];
+    let found = row.place_at(560, style, (last, laid.row(0).0 + 5));
+    assert_eq!(found.unwrap().at.byte, wide.len());
 }
 
 /// `.msg-long-text`: 12.8 em, 3 px and 21.2 px of the button.

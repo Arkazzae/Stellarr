@@ -286,6 +286,19 @@ impl Panel {
             }
         }
     }
+    /// The open conversation.
+    pub(crate) fn talk_id(&self) -> Option<&str> {
+        let (id, _) = self.conversation.as_ref()?;
+        Some(id)
+    }
+    /// The press on the rows selected words and opens nothing.
+    pub(crate) fn let_go(&mut self) {
+        if let Some(Button::Row(_, part)) = &self.pressed
+            && part.words()
+        {
+            self.pressed = None;
+        }
+    }
     /// The conversation's row `i`.
     pub(crate) fn talk_row(&mut self, i: usize) -> Option<&mut Row> {
         self.talk.rows.get_mut(i)

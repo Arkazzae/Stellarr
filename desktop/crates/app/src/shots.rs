@@ -8,7 +8,7 @@
 //!
 //! - `size W H`, `scheme light|dark`
 //! - `move X Y`, `leave`, `down`, `up`, `click X Y`, `secondary X Y`,
-//!   `scroll DELTA`, `wheel DELTA`
+//!   `scroll DELTA`, `wheel DELTA`, `shift on|off` for the presses after it
 //! - `touch start|move|end X Y`, a finger on the main window
 //! - `pointer coarse|fine`, what the computer's main pointer is
 //! - `text WORDS`, `key NAME`, `tab`, `backtab`, `drop PATH`
@@ -60,6 +60,7 @@ fn key(name: &str) -> Option<Key> {
         "Undo" => Key::Undo,
         "Redo" => Key::Redo,
         "Bold" => Key::Bold,
+        "Copy" => Key::Copy,
         "Backspace" => Key::Backspace,
         "Delete" => Key::Delete,
         "Left" => Key::Left,
@@ -119,6 +120,12 @@ impl State {
             "secondary" => {
                 let (x, y) = pair(rest).ok_or_else(wrong)?;
                 input(vec![Event::Move(x, y), Event::Secondary])
+            }
+            "shift" => {
+                if let Some(chat) = self.scene.shortcut_scene() {
+                    chat.hold_shift(rest == "on");
+                }
+                Ok(String::new())
             }
             "leave" => input(vec![Event::Leave]),
             "down" => input(vec![Event::Down]),
