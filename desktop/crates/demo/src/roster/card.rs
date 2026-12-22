@@ -9,7 +9,7 @@ use crate::controls::Place;
 use crate::inline::profile::{Leads, Profile};
 use crate::select::{CardWords, List, Page};
 use crate::shell::{VEIL, VEIL_HOT};
-use accesskit::{Node, Role};
+use accesskit::{Live, Node, Role};
 use stellarr_client::chat_ops::agenda::clock::profile_date;
 use stellarr_client::chat_ops::integration::{Card as Details, Integration};
 use stellarr_client::chat_ops::safe_link;
@@ -105,6 +105,8 @@ struct Text {
 #[derive(Default)]
 struct Sheet {
     texts: Vec<Text>,
+    /// What a reader hears of it from the top down, and where it starts.
+    said: Vec<(i32, Role, String)>,
     face: i32,
     words: Option<(Profile, i32)>,
     /// The ground of the facts: where it starts and ends.
@@ -212,6 +214,21 @@ fn place(a: Rect, w: i32, h: i32, window: (i32, i32)) -> (i32, i32) {
 }
 
 impl Sheet {
+    fn say(&mut self, y: i32, role: Role, words: impl Into<String>) {
+        self.said.push((y, role, words.into()))
+    }
+    /// The words of their own or of the app's, from `top` down.
+    fn set_words(&mut self, words: Profile, top: i32) {
+        for (y, said) in words.said(top) {
+            self.say(y, Role::Label, said);
+        }
+        self.words = Some((words, top));
+    }
+    /// `.mp-name`, the card's heading.
+    fn name(&mut self, t: &mut i32, name: &str, room: u32) {
+        self.say(px(*t), Role::Heading, name);
+        self.paragraph(t, name, name_face(), 240, INK, room);
+    }
     /// `text` over as many lines of `line` tenths as it takes, from `t`
     /// down, which moves past them.
     fn paragraph(&mut self, t: &mut i32, text: &str, face: Face, line: i32, ink: Color, room: u32) {
@@ -247,6 +264,7 @@ impl Sheet {
             let mut tallest = 0;
             for (i, fact) in row.iter().enumerate() {
                 let x = PAD + INSET + i as i32 * (half + 12);
+                self.say(px(*t), Role::Heading, fact.caption);
                 let room = if row.len() > 1 { half } else { inner } as u32;
                 self.texts.push(Text {
                     x,
@@ -258,6 +276,11 @@ impl Sheet {
                     ink: DIM,
                 });
                 let y = *t + CAPTION;
+                let (What::Call(words)
+                | What::Role(words, _)
+                | What::Words(words)
+                | What::Operator(words, _)) = &fact.what;
+                self.say(px(y), Role::Label, words);
                 let line = |sheet: &mut Self, x: i32, y: i32, text: &str, room: u32, ink| {
                     sheet.texts.push(Text {
                         x,
@@ -300,6 +323,8 @@ impl Sheet {
                                 url: link,
                             };
                             self.links.push((r, leads));
+                        } else {
+                            self.say(px(y + VALUE), Role::Label, url);
                         }
                         2 * VALUE
                     }
@@ -447,7 +472,7 @@ impl ChatScene {
             ..Sheet::default()
         };
         let mut t = 10 * (sheet.face + FACE as i32 + 12);
-        sheet.paragraph(&mut t, &m.display_name, name_face(), 240, INK, room);
+        sheet.name(&mut t, &m.display_name, room);
         self.card_handle(&mut sheet, &mut t, m, room);
         let words = Profile::new(
             room,
@@ -458,7 +483,7 @@ impl ChatScene {
         let top = px(t);
         t += 10 * words.height() as i32;
         sheet.links = words.links(PAD, top);
-        sheet.words = Some((words, top));
+        sheet.set_words(words, top);
 
         let mut rows = vec![];
         if let Some(call) = self.call_name(&c.id) {
@@ -509,6 +534,7 @@ impl ChatScene {
             ""
         };
         if !note.is_empty() {
+            sheet.say(px(t), Role::Label, note);
             // 18.85, to the tenth.
             sheet.paragraph(&mut t, note, Face::regular(13), 189, DIM, room);
         }
@@ -570,8 +596,11 @@ impl ChatScene {
         } else {
             format!("@{}", m.username)
         };
+        let pronouns = m.pronouns.as_deref().filter(|p| !p.trim().is_empty());
+        let said = [&*handle].into_iter().chain(pronouns);
+        sheet.say(px(*t), Role::Label, said.collect::<Vec<_>>().join(" "));
         sheet.paragraph(t, &handle, face, 196, BODY, room);
-        let Some(pronouns) = m.pronouns.as_deref().filter(|p| !p.trim().is_empty()) else {
+        let Some(pronouns) = pronouns else {
             return;
         };
         // The dot, and as much on both its sides.
@@ -614,12 +643,13 @@ impl ChatScene {
         };
         let mut t = 10 * (16 + FACE as i32 + 4);
         let name = details.map_or(&p.name, |d| &d.name);
-        sheet.paragraph(&mut t, name, name_face(), 240, INK, room);
+        sheet.name(&mut t, name, room);
         t += 40;
         let tag = match p.kind {
             Integration::Bot => web!("integration.tag.bot"),
             Integration::Webhook => web!("integration.tag.webhook"),
         };
+        sheet.say(px(t), Role::Label, tag);
         sheet.paragraph(&mut t, tag, Face::regular(14), 196, BODY, room);
         let mut notes = vec![match p.kind {
             Integration::Bot => web!("integration.card.noteBot"),
@@ -634,7 +664,11 @@ impl ChatScene {
         let words = Profile::notes(room, &notes);
         let top = px(t);
         t += 10 * words.height() as i32;
-        sheet.words = Some((words, top));
+        sheet.set_words(words, top);
+        if matches!(p.answer, Answer::Refused) {
+            // Said at once instead.
+            sheet.said.pop();
+        }
         let mut rows = vec![];
         if let Some(d) = details.filter(|_| p.kind == Integration::Bot) {
             if let Some(slug) = &d.slug {
@@ -1153,6 +1187,20 @@ impl ChatScene {
         };
         tree.push(Target::Read, l.rect, dialog, false);
         let outer = tree.enter();
+        let mut said = l.sheet.said.iter().peekable();
+        // The words stand before the first control under them, as on the page.
+        let mut over = |tree: &mut Snapshot, end: i32| {
+            while let Some((y, role, words)) = said.next_if(|(y, ..)| *y < end) {
+                let mut node = Node::new(*role);
+                if *role == Role::Heading {
+                    node.set_label(words.as_str())
+                } else {
+                    node.set_value(words.as_str())
+                }
+                let r = l.put(Rect::new(PAD, *y, l.rect.width - 2 * PAD as u32, 20));
+                tree.plain(Target::Read, r, node);
+            }
+        };
         for b in Self::card_stops(&l) {
             let i = l.buttons.iter().position(|(_, found)| found == b);
             let Some((i, r)) = i.and_then(|i| Some((i, l.buttons[i].0.intersection(l.rect)?)))
@@ -1206,6 +1254,7 @@ impl ChatScene {
                 Button::Link(..) => Role::Link,
                 _ => Role::Button,
             };
+            over(tree, l.at + r.y + r.height as i32 - l.rect.y);
             let focused = c.active.as_ref() == Some(b);
             let node = tree.control(Target::Card(i), r, role, &words, focused);
             if role == Role::Link {
@@ -1214,6 +1263,11 @@ impl ChatScene {
             if *b == Button::Input {
                 tree.typed(&c.draft, Wrap::One);
             }
+        }
+        over(tree, i32::MAX);
+        let refused = |p: &Posted| matches!(p.answer, Answer::Refused);
+        if c.posted.as_ref().is_some_and(refused) {
+            tree.notice(l.rect, web!("integration.card.failed"), Live::Assertive);
         }
         tree.leave(outer);
     }

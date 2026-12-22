@@ -5,7 +5,7 @@ use super::*;
 impl Prose {
     /// A link is its text, a server emoji its `:name:`, a covered spoiler
     /// the web's label for it, once however many styles it holds.
-    fn speak(&self, revealed: &[bool], out: &mut String) {
+    pub(super) fn speak(&self, revealed: &[bool], out: &mut String) {
         let mut before = None;
         // The mark is said after the whole message.
         for run in self.runs.iter().filter(|run| !run.style.mark) {

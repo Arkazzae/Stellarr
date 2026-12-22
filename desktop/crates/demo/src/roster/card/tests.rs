@@ -520,6 +520,57 @@ fn what_a_bot_s_card_says_is_selected_like_a_status() {
 }
 
 #[test]
+fn a_reader_hears_a_card_as_its_page_has_it() {
+    use stellarr_client::images::emoji::{Catalog, Icon};
+    let read = |scene: &ChatScene| -> Vec<(Role, String)> {
+        let items = Snapshot::new(1., None, Some(scene)).items;
+        let card = items.iter().position(|i| i.node.role() == Role::Dialog);
+        let inside = items.iter().filter(|i| i.inside == card);
+        let named = inside.map(|i| {
+            let words = i.node.label().or(i.node.value());
+            (i.node.role(), words.unwrap_or_default().to_owned())
+        });
+        named.collect()
+    };
+    let mut scene = fixture(1280, 800, "outgoing");
+    scene.shell.members[1].bio =
+        Some("**Fotografia** i spacery :sun: [Album](https://example.org)".into());
+    let icon = std::sync::Arc::new(Icon::new(1, 1, vec![255; 4]));
+    scene.emoji_images(Catalog::from([("sun".into(), icon)]));
+    let since = profile_date("2026-03-19").unwrap();
+    let want = [
+        (Role::Button, "Anuluj zaproszenie do Emil Polak"),
+        (Role::Heading, "Emil Polak"),
+        (Role::Label, "@emil on/jego"),
+        (Role::Label, "W górach"),
+        // The words come whole, then the link among them.
+        (Role::Label, "Fotografia i spacery :sun: Album"),
+        (Role::Link, "Album"),
+        (Role::Heading, web!("profile.roles")),
+        (Role::Label, "Fotograf"),
+        (Role::Heading, web!("profile.onServerSince")),
+        (Role::Label, &*since),
+        (Role::Label, web!("profile.pendingNote")),
+        (Role::TextInput, "Napisz do Emil Polak"),
+    ];
+    let want = want.map(|(role, words)| (role, words.to_owned()));
+    assert_eq!(read(&scene), want);
+    // A bot's card that could not be read says so at once, and once.
+    let posted = Posted {
+        kind: Integration::Bot,
+        name: "Bot".into(),
+        answer: Answer::Refused,
+    };
+    let anchor = Anchor::Fixed(Rect::new(300, 200, 40, 40));
+    scene.show_posted("bot".into(), posted, anchor);
+    let failed = web!("integration.card.failed");
+    let last = read(&scene).pop().unwrap();
+    assert_eq!(last, (Role::Status, failed.to_owned()));
+    let said = read(&scene).into_iter().filter(|(_, w)| w == failed);
+    assert_eq!(said.count(), 1);
+}
+
+#[test]
 fn a_drag_over_a_card_s_link_opens_nothing_and_a_press_opens_it() {
     use stellarr_client::images::emoji::{Catalog, Icon};
     let mut scene = fixture(1280, 800, "emoji");

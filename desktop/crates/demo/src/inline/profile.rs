@@ -257,6 +257,15 @@ impl Profile {
         };
         Some(Found { under, ..found })
     }
+    /// What each part says and where it starts, from `y` down.
+    pub(crate) fn said(&self, y: i32) -> Vec<(i32, String)> {
+        let said = |(part, top): (&Part, i32)| {
+            let mut said = String::new();
+            part.words.speak(&[], &mut said);
+            (snap(top), said)
+        };
+        self.tops(y).map(said).collect()
+    }
     /// The links and where they lie, a box for each line of one.
     pub(crate) fn links(&self, x: i32, y: i32) -> Vec<(Rect, Leads)> {
         let mut links = vec![];
