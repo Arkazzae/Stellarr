@@ -187,6 +187,9 @@ impl Question<'_> {
             (24, 24 + 24, 440)
         };
         let (side, top, end) = if phone { (19, 21, 17) } else { (25, 25, 25) };
+        // A phone's body scrolls, with 4 px round it for a field's ring. Its
+        // margin takes them back at the top and the sides, not under it.
+        let under = if phone { 4 } else { 0 };
         let width = w.saturating_sub(2 * edge).min(most);
         let room = width.saturating_sub(2 * side).max(1);
         // Down from the body's top.
@@ -221,7 +224,7 @@ impl Question<'_> {
         let (alone, stacked) = (self.yes.is_empty(), w <= 560);
         let tall = if stacked { 46 } else { 40 };
         let both = tall + if stacked && !alone { tall + 8 } else { 0 };
-        let rest = top + told + 24 + both + end;
+        let rest = top + under + told + 24 + both + end;
         let shown = whole.min(h.saturating_sub(air + rest));
         let height = shown + rest;
         let left = (w - width) as i32 / 2;
@@ -232,8 +235,9 @@ impl Question<'_> {
         };
         let x = left + side as i32;
         let body = Rect::new(x, above + top as i32, room, shown);
-        let failed = body.y + shown as i32 + 16;
-        let foot = body.y + (shown + told + 24) as i32;
+        let below = body.y + (shown + under) as i32;
+        let failed = below + 16;
+        let foot = below + (told + 24) as i32;
         let (no, yes) = if alone {
             (Rect::new(x, foot, room, tall), None)
         } else if stacked {
@@ -717,6 +721,12 @@ mod tests {
         let yes = l.yes.unwrap();
         assert_eq!((l.card.x, l.card.width, end(l.card)), (12, 396, 788));
         assert!(l.no.y > yes.y && l.no.width == yes.width);
+        // Its scrolling body leaves 4 px more over them than a wide card's.
+        let tall = 21 + 52 + 4 + 24 + 46 + 8 + 46 + 17;
+        assert_eq!((l.card.height, yes.y - end(l.body)), (tall, 28));
+        let refused = told.laid((420, 800));
+        assert_eq!(refused.failed - end(refused.body), 20);
+        assert_eq!(refused.yes.unwrap().y - refused.failed, 19 + 24);
         // A notice has one answer, as wide as the card.
         let l = Question { yes: "", ..ASK }.laid(WIDE);
         assert!(l.yes.is_none() && l.no.width == 390);
