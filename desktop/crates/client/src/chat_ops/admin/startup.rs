@@ -9,7 +9,55 @@ pub(super) async fn change(value: Option<bool>) -> ResultWire<bool> {
         .map_err(|_| ERROR)
 }
 
-#[cfg(not(any(windows, target_os = "linux")))]
+/// The app itself as a login item, which the system's settings list by name.
+#[cfg(target_os = "macos")]
+mod platform {
+    use objc2_foundation::NSBundle;
+    use objc2_service_management::{SMAppService, SMAppServiceStatus};
+
+    /// Whether the app will be where it is now at the next login: the disk
+    /// image goes, and so does the copy that the system runs an app from
+    /// until the person has moved it.
+    fn stays(path: &str) -> bool {
+        !path.starts_with("/Volumes/") && !path.contains("/AppTranslocation/")
+    }
+
+    pub fn change(value: Option<bool>) -> Result<bool, ()> {
+        // SAFETY: takes nothing.
+        let app = unsafe { SMAppService::mainAppService() };
+        // SAFETY: reads the state.
+        let on = || unsafe { app.status() } == SMAppServiceStatus::Enabled;
+        match (on(), value) {
+            (true, Some(false)) => {
+                // SAFETY: takes nothing and says what went wrong.
+                unsafe { app.unregisterAndReturnError() }.map_err(|_| ())?
+            }
+            (false, Some(true)) => {
+                if !stays(&NSBundle::mainBundle().bundlePath().to_string()) {
+                    return Err(());
+                }
+                // SAFETY: as above.
+                unsafe { app.registerAndReturnError() }.map_err(|_| ())?
+            }
+            (on, _) => return Ok(on),
+        }
+        // One the person switched off in the system's settings stays off.
+        let now = on();
+        (Some(now) == value).then_some(now).ok_or(())
+    }
+
+    #[test]
+    fn an_app_that_is_not_installed_yet_is_no_login_item() {
+        assert!(stays("/Applications/Stellarr.app"));
+        assert!(!stays("/Volumes/Stellarr/Stellarr.app"));
+        let aside = "/private/var/folders/x/y/T/AppTranslocation/1-2/d/Stellarr.app";
+        assert!(!stays(aside));
+        // The tests run outside a bundle.
+        assert_eq!(change(None), Ok(false));
+    }
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 mod platform {
     pub fn change(_: Option<bool>) -> Result<bool, ()> {
         Err(())

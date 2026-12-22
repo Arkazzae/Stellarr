@@ -32,6 +32,18 @@ pub(crate) async fn read(api: std::sync::Arc<http::Api>) -> ResultWire<Badge> {
     Ok(Badge { unread, asked })
 }
 
+/// Puts `count` on the app's icon in the Dock, or takes it off when empty.
+#[cfg(target_os = "macos")]
+pub fn dock(count: &str) {
+    let Some(main) = objc2::MainThreadMarker::new() else {
+        return;
+    };
+    let count = (!count.is_empty()).then(|| objc2_foundation::NSString::from_str(count));
+    objc2_app_kit::NSApplication::sharedApplication(main)
+        .dockTile()
+        .setBadgeLabel(count.as_deref());
+}
+
 /// Lays a picture of `size` × `size` straight RGBA pixels over the taskbar
 /// button of a window of this app's, or takes it off. The taskbar reads
 /// `says` out for it.

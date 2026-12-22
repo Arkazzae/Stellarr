@@ -68,7 +68,7 @@ impl ChatScene {
                     edit(web!("profile.editTitle"), Edit::Profile(a.clone())),
                     notices::personal(),
                 ];
-                if cfg!(any(windows, target_os = "linux")) {
+                if cfg!(any(windows, target_os = "linux", target_os = "macos")) {
                     choices.push(request(
                         tr!(
                             "Autostart na tym urządzeniu",

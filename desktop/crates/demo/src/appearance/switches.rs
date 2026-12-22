@@ -7,7 +7,7 @@ use stellarr_client::chat_ops::admin::{Panel, Request};
 use stellarr_client::chat_ops::{Op, ResultView};
 
 /// Starting with the system is offered where the client can set it.
-const STARTUP: bool = cfg!(any(windows, target_os = "linux"));
+const STARTUP: bool = cfg!(any(windows, target_os = "linux", target_os = "macos"));
 /// The app's version and its log's file, which only the app knows.
 static ABOUT: std::sync::OnceLock<(&'static str, Option<String>)> = std::sync::OnceLock::new();
 
@@ -492,7 +492,7 @@ mod tests {
         assert!(!c.tools.is_open());
         assert_eq!(c.appearance.page, Page::Security);
     }
-    #[cfg(any(windows, target_os = "linux"))]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     #[test]
     fn advanced_asks_the_system_once_the_account_is_here() {
         let mut c = sheet(Page::Advanced, &[]);

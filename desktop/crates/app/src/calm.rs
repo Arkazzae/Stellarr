@@ -10,10 +10,13 @@ use winit::event_loop::EventLoopProxy;
 #[cfg(target_os = "linux")]
 #[path = "calm/linux.rs"]
 mod platform;
+#[cfg(target_os = "macos")]
+#[path = "calm/macos.rs"]
+mod platform;
 #[cfg(windows)]
 #[path = "calm/windows.rs"]
 mod platform;
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 mod platform {
     pub(super) struct Watch;
     pub(super) fn watch(_: super::Tell) -> Option<Watch> {
@@ -65,7 +68,10 @@ struct Tell {
 }
 
 impl Tell {
-    #[cfg_attr(not(any(windows, target_os = "linux")), expect(dead_code))]
+    #[cfg_attr(
+        not(any(windows, target_os = "linux", target_os = "macos")),
+        expect(dead_code)
+    )]
     fn say(&self, on: bool) {
         if self.on.swap(on, Ordering::Relaxed) != on {
             let _ = self.wake.send_event(crate::Wake::Calm);

@@ -1,6 +1,9 @@
 //! What may be told outside the window: one transient event for a live
 //! channel post, and one for a new entry of the account's inbox. No history
 //! and no edits.
+#[cfg(target_os = "macos")]
+pub mod macos;
+
 use crate::{ResultWire, chat_ops::agenda::Notification, http};
 use serde::Deserialize;
 use serde_json::Value;

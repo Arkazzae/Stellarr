@@ -141,7 +141,10 @@ enum Wake {
     /// A second start handed over: the main window comes forward.
     Raise,
     /// The system asks for less motion, or no longer does.
-    #[cfg_attr(not(any(windows, target_os = "linux")), expect(dead_code))]
+    #[cfg_attr(
+        not(any(windows, target_os = "linux", target_os = "macos")),
+        expect(dead_code)
+    )]
     Calm,
     /// A line of the picture harness's script.
     #[cfg(feature = "shots")]

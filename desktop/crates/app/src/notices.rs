@@ -23,10 +23,13 @@ use winit::event_loop::EventLoopProxy;
 #[cfg(target_os = "linux")]
 #[path = "notices/linux.rs"]
 mod platform;
+#[cfg(target_os = "macos")]
+#[path = "notices/macos.rs"]
+mod platform;
 #[cfg(windows)]
 #[path = "notices/windows.rs"]
 mod platform;
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 mod platform {
     pub(super) struct Handle;
     pub(super) fn show(_: super::Notice, reply: super::Reply) -> Option<Handle> {
@@ -46,10 +49,11 @@ pub fn settle(patience: std::time::Duration) {
 }
 /// One notification for the system to show.
 #[derive(Clone, Debug)]
-#[cfg_attr(not(any(windows, target_os = "linux")), expect(dead_code))]
 struct Notice {
     words: Words,
-    /// Stays up until it is taken back, as the web's call does.
+    /// Stays up until it is taken back, as the web's call does. On macOS
+    /// that is the person's to say, in the system's settings.
+    #[cfg_attr(target_os = "macos", expect(dead_code))]
     stays: bool,
 }
 /// What became of a popup.
