@@ -1669,6 +1669,45 @@ mod tests {
         answer(&mut c, tag, ResultView::Error("x"));
         assert_eq!(error(&c), None);
     }
+    /// The face hangs over the banner, and that part of it is the face's.
+    #[test]
+    fn what_lies_on_top_takes_the_pointer() {
+        for (w, h) in [(390, 844), (680, 680), (1280, 800)] {
+            let mut c = sheet(w, h);
+            let face = Target::Picture(Picture::Avatar);
+            let r = rect(&c, face);
+            let banner = Target::Picture(Picture::Banner);
+            let over = rect(&c, banner).intersection(r).unwrap();
+            assert!(over.height > 10, "{over:?}");
+            let at = (over.x + over.width as i32 / 2, over.y + 4);
+            c.event(Event::Move(at.0, at.1), 0);
+            let l = c.settings_layout();
+            let lit = l.items.iter().filter(|i| c.item_state(&l, i).hot);
+            assert_eq!(lit.map(|i| i.target).collect::<Vec<_>>(), [face]);
+            c.event(Event::Down, 0);
+            c.event(Event::Up, 0);
+            assert_eq!(c.appearance.focus, Some(face));
+            // In every pane a control over another is the smaller one.
+            for page in Page::GROUPS.iter().flat_map(|g| g.1.iter().copied()) {
+                c.activate_setting(Target::Nav(page));
+                let l = c.settings_layout();
+                let seen = |i: &Item| i.rect.intersection(l.clip(i));
+                for (k, upper) in l.items.iter().enumerate() {
+                    for lower in &l.items[..k] {
+                        let shared = seen(upper).zip(seen(lower));
+                        let apart = shared.and_then(|(a, b)| a.intersection(b)).is_none();
+                        let size = |i: &Item| i.rect.width * i.rect.height;
+                        assert!(
+                            apart || size(upper) < size(lower),
+                            "{page:?} {w} {:?} {:?}",
+                            upper.target,
+                            lower.target
+                        );
+                    }
+                }
+            }
+        }
+    }
     #[test]
     fn an_avatar_has_no_way_back_as_on_the_web() {
         let mut c = sheet(1280, 800);

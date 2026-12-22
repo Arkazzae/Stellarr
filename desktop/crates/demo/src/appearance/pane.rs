@@ -217,8 +217,9 @@ impl Layout {
         let covered = i.scrolling && self.bar.is_some_and(|bar| bar.contains(x, y));
         i.rect.contains(x, y) && self.clip(i).contains(x, y) && !covered
     }
+    /// The item at a point: the last one laid there lies over the others.
     pub fn under(&self, (x, y): (i32, i32)) -> Option<&Item> {
-        self.items.iter().find(|i| self.hits(i, x, y))
+        self.items.iter().rfind(|i| self.hits(i, x, y))
     }
     pub fn scroll_bar(&self, what: Scroller) -> Option<Bar> {
         match what {
@@ -483,7 +484,8 @@ impl ChatScene {
     }
     pub(super) fn item_state(&self, l: &Layout, item: &Item) -> State {
         let a = &self.appearance;
-        let hot = self.pointer.is_some_and(|(x, y)| l.hits(item, x, y));
+        let on = self.pointer.and_then(|at| l.under(at));
+        let hot = on.is_some_and(|on| (on.target, on.rect) == (item.target, item.rect));
         State {
             hot,
             down: hot && a.pressed == Some(item.target),
