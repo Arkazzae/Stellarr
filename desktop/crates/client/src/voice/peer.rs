@@ -53,6 +53,8 @@ struct Peer {
     /// media server gives each receiver the one that fits: only where it
     /// says it takes them and the call is not encrypted, as on the web.
     simulcast: bool,
+    /// How the connection does, which the voice's rate follows.
+    quality: link::Link,
     /// What of the uplink each layer may take, from str0m's estimate of it.
     uplink: video::allocator::Allocator,
     /// Whether the camera's and the screen's streams can resend.
@@ -83,6 +85,7 @@ impl Peer {
                 entries: Vec::new(),
                 mixer: audio::Mixer::new()?,
                 simulcast,
+                quality: Default::default(),
                 uplink: Default::default(),
                 resends: [true; 2],
                 looked: now,
@@ -356,6 +359,15 @@ impl Peer {
         bwe.set_bitrate(Bitrate::ZERO, Bitrate::ZERO);
         bwe.reset(Bitrate::bps(estimate));
     }
+    /// The link's latest round trip, and how much of what this side sends is
+    /// lost on it: the voice plans for that. The round trip as told on.
+    fn measured(&mut self, rtt: Option<Duration>, loss: f32) -> Option<u32> {
+        let rtt = rtt.map(|d| d.as_millis().min(60_000) as u32);
+        self.quality.observe(rtt, loss);
+        self.mixer.link_loss(loss);
+        self.mixer.link_tier(self.quality.confirmed());
+        rtt
+    }
     /// Shares the uplink among the camera (first) and the screen while they
     /// send; the limits that changed, for their captures.
     fn share_uplink(
@@ -366,6 +378,7 @@ impl Peer {
         for (source, sending) in [Source::Camera, Source::Screen].into_iter().zip(&sending) {
             self.resend(source, sending.is_some());
         }
+        self.uplink.voice(self.mixer.voice_rate() as u64);
         let changes = self.uplink.update(now, sending);
         for change in changes.iter().filter(|change| change.clear) {
             self.restream(change.source, self.simulcast.then_some(change.layer), true);
@@ -819,13 +832,8 @@ pub(super) async fn run(
                         if let Some(pair) = stats.selected_candidate_pair {
                             relay.selected(pair.local.addr)
                         }
-                        peer.mixer
-                            .link_loss(stats.egress_loss_fraction.unwrap_or(0.));
-                        let loss = stats
-                            .egress_loss_fraction
-                            .unwrap_or(0.)
-                            .max(stats.ingress_loss_fraction.unwrap_or(0.));
-                        let rtt = stats.rtt.map(|d| d.as_millis().min(60_000) as u32);
+                        let loss = stats.egress_loss_fraction.unwrap_or(0.);
+                        let rtt = peer.measured(stats.rtt, loss);
                         out.emit(Event::Voice(Update::Link(target.generation, rtt, loss)))
                             .await;
                     }

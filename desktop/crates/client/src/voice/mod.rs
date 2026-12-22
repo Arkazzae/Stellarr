@@ -114,7 +114,8 @@ pub enum Update {
     /// The system ended a capture, as a cancelled screen picker does.
     VideoEnded(u64, u64, Source),
     Speakers(u64, Vec<String>),
-    /// Round trip in milliseconds and the worse direction's loss fraction.
+    /// Round trip in milliseconds, and how much of what this side sends is
+    /// lost, as a fraction.
     Link(u64, Option<u32>, f32),
     /// Whether the connection of a call that was up is broken, until it or
     /// the one that replaces it works.

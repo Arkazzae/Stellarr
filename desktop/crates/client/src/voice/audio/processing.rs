@@ -1,6 +1,6 @@
 //! 48 kHz, the microphone mono and what the speaker plays in stereo. CPU
 //! work runs on the media loop, outside CPAL callbacks.
-use super::{N, sound::Pair};
+use super::{super::link::Quality, N, sound::Pair};
 use serde::{Deserialize, Serialize};
 use sonora::{
     AudioProcessing, Config, StreamConfig,
@@ -85,8 +85,31 @@ impl Default for Tuning {
         }
     }
 }
-pub(in crate::voice) const RATES: [i32; 6] = [0, 32, 64, 96, 128, 256];
+/// The most and the least each choice of `Tuning::opus` lets the encoder send,
+/// in bits a second, the automatic one first (the web's audioProfiles.ts).
+const RATES: [(i32, i32); 6] = [
+    (128_000, 16_000),
+    (32_000, 16_000),
+    (64_000, 24_000),
+    (96_000, 32_000),
+    (128_000, 64_000),
+    (256_000, 96_000),
+];
 impl Tuning {
+    /// What the voice may send over a link of this tier (bitrate.ts): the
+    /// automatic choice steps down through the others, and each of those
+    /// takes a part of its own most.
+    pub fn voice_rate(self, link: Quality) -> i32 {
+        let (most, least) = RATES[usize::from(self.opus)];
+        let rate = match (self.opus, link) {
+            (_, Quality::Unknown | Quality::Good) => most,
+            (0, Quality::Fair) => RATES[2].0,
+            (0, Quality::Poor) => RATES[1].0,
+            (_, Quality::Fair) => most / 10 * 7,
+            (_, Quality::Poor) => most / 100 * 45,
+        };
+        rate.clamp(least, most)
+    }
     pub fn preset(&mut self, p: u8) {
         self.profile = p;
         (self.eq, self.compression) = match p {
@@ -564,6 +587,29 @@ mod tests {
             (Noise::Browser, true, true, true)
         );
         assert_eq!((t.input_gain_db, t.vad_sensitivity, t.opus), (0, 60, 0));
+    }
+    #[test]
+    fn a_voice_takes_the_webs_rate_for_its_quality_and_link() {
+        let rates = |opus| {
+            let t = Tuning {
+                opus,
+                ..Default::default()
+            };
+            [
+                Quality::Unknown,
+                Quality::Good,
+                Quality::Fair,
+                Quality::Poor,
+            ]
+            .map(|q| t.voice_rate(q))
+        };
+        assert_eq!(rates(0), [128_000, 128_000, 64_000, 32_000]);
+        // Economy and premium end at their floors.
+        assert_eq!(rates(1), [32_000, 32_000, 22_400, 16_000]);
+        assert_eq!(rates(2), [64_000, 64_000, 44_800, 28_800]);
+        assert_eq!(rates(3), [96_000, 96_000, 67_200, 43_200]);
+        assert_eq!(rates(4), [128_000, 128_000, 89_600, 64_000]);
+        assert_eq!(rates(5), [256_000, 256_000, 179_200, 115_200]);
     }
     #[test]
     fn voices_play_through_the_studio_profile_as_on_the_web() {

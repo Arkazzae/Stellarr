@@ -145,6 +145,10 @@ struct Run {
     /// When the viewer got each picture, and of which layer.
     seen: Vec<(u64, Layer)>,
     limits: Vec<(u64, Layer, Limit)>,
+    /// Bytes of Opus the voice came to, by second, and when it was given
+    /// another rate, in bits a second.
+    coded: Vec<usize>,
+    rates: Vec<(u64, i32)>,
     /// How often the sender was handed the time.
     looks: u64,
 }
@@ -152,10 +156,12 @@ struct Run {
 /// One member sends its voice, and its camera in the seconds given; another
 /// watches it large.
 fn run(steps: &[Step], seconds: u64, camera: &[Span], simulcast: bool) -> Run {
-    run_over(DELAY, steps, seconds, camera, simulcast)
+    run_over(DELAY, 0, steps, seconds, camera, simulcast)
 }
+/// The same with another delay and choice of the voice's quality.
 fn run_over(
     delay: Duration,
+    quality: u8,
     steps: &[Step],
     seconds: u64,
     camera: &[Span],
@@ -176,7 +182,7 @@ fn run_over(
         let client: SocketAddr = format!("192.0.2.{n}:45000").parse().unwrap();
         let session = core.create_session(start, ROOM, &user(n)).unwrap();
         let (mut peer, offer) = Peer::new(client, start, simulcast).unwrap();
-        peer.mixer = audio::Mixer::ungated();
+        peer.mixer = audio::Mixer::ungated_at(quality);
         peer.large = true;
         let sdp = offer["sdp"].as_str().unwrap();
         core.offer(start, &session.session_id, sdp).unwrap();
@@ -203,11 +209,13 @@ fn run_over(
         sent: vec![[0; 5]; seconds as usize],
         seen: Vec::new(),
         limits: Vec::new(),
+        coded: vec![0; seconds as usize],
+        rates: Vec::new(),
         looks: 0,
     };
     let mut coders: Vec<Coder> = Vec::new();
     let mut spoken: VecDeque<u64> = VecDeque::new();
-    let (mut seq, mut phase) = (0, 0u64);
+    let (mut seq, mut phase, mut link_due) = (0, 0u64, start);
     for ms in 0..seconds * 1_000 {
         let now = start + Duration::from_millis(ms);
         for e in core.events(Some("test"), seq).events {
@@ -263,8 +271,13 @@ fn run_over(
             if ms / 1_000 % 12 < 8
                 && let Some(packet) = sender.mixer.encode_frame(&mut pcm, None, now)
             {
+                out.coded[ms as usize / 1_000] += packet.len();
                 spoken.push_back(ms);
                 sender.send(ms, now, packet, false).unwrap();
+            }
+            let rate = sender.mixer.voice_rate();
+            if out.rates.last().is_none_or(|r| r.1 != rate) {
+                out.rates.push((ms, rate))
             }
             let on = camera
                 .iter()
@@ -351,7 +364,10 @@ fn run_over(
                     })) if n == 0 => peer.uplink.ready(can_probe),
                     RtcOutput::Event(RtcEvent::PeerStats(stats)) if n == 0 => {
                         let loss = stats.egress_loss_fraction.unwrap_or(0.);
-                        peer.mixer.link_loss(loss);
+                        if stats.timestamp >= link_due {
+                            link_due = stats.timestamp + LINK;
+                            peer.measured(stats.rtt, loss);
+                        }
                         if let Some(estimate) = stats.bwe_tx {
                             peer.uplink
                                 .estimate(now, estimate.as_u64(), stats.rtt, loss)
@@ -447,7 +463,7 @@ fn a_call_without_video_costs_what_its_voice_does() {
 #[test]
 fn a_call_rests_beside_a_near_media_server() {
     let near = Duration::from_millis(1);
-    let run = run_over(near, &[(0, 0, 0.)], 14, &[], true);
+    let run = run_over(near, 0, &[(0, 0, 0.)], 14, &[], true);
     assert!(run.looks < 14 * 150, "{} looks", run.looks);
 }
 
@@ -475,13 +491,29 @@ fn a_weak_uplink_keeps_the_voice_whole_and_a_small_picture() {
     }
 }
 
+// Two readings two seconds apart say that the voice picked by hand is too
+// heavy; some of it is lost until then, and nothing after.
+#[test]
+fn a_voice_too_heavy_for_its_uplink_comes_down() {
+    let run = run_over(DELAY, 5, &[(0, 250_000, 0.)], 14, &[], true);
+    let rates: Vec<_> = run.rates.iter().map(|r| r.1).collect();
+    assert_eq!(rates, [256_000, 179_200]);
+    assert!(run.rates[1].0 < 5_000, "{:?}", run.rates);
+    let f = run.figures(0, 5);
+    assert!(f.voice_lost < 10., "{f:?}");
+    let f = run.figures(7, 14);
+    assert!(f.voice_lost == 0. && f.voice_late < 100, "{f:?}");
+}
+
 #[test]
 fn main_goes_when_the_uplink_drops_and_comes_back_with_it() {
     let steps = [(0, 3_000_000, 0.), (15, 500_000, 0.), (25, 3_000_000, 0.)];
-    let run = run(&steps, 40, &[(2, 50)], true);
+    let run = run(&steps, 50, &[(2, 50)], true);
     assert_eq!(run.main_at(15), Limit::default());
     assert!(run.main_at(17).paused);
-    assert_eq!(run.main_at(38), Limit::default());
+    // Main is whole about twelve seconds after the uplink is, at worst twenty:
+    // it waits for a probe that finds the room, and one can miss it.
+    assert_eq!(run.main_at(46), Limit::default());
     // What was on its way fills the link for a moment and takes some of
     // the voice with it; two seconds later nothing is left of that.
     let f = run.figures(15, 25);
@@ -489,7 +521,7 @@ fn main_goes_when_the_uplink_drops_and_comes_back_with_it() {
     let f = run.figures(17, 25);
     assert!(f.voice_lost == 0. && f.voice_late < 200, "{f:?}");
     // The viewer goes on seeing pictures through every change of layer.
-    let f = run.figures(18, 40);
+    let f = run.figures(18, 50);
     assert!(f.fps >= 8 && f.gap < 3_000, "{f:?}");
 }
 
@@ -527,6 +559,50 @@ fn figures() {
                             run.figures(*from, *to)
                         );
                     }
+                });
+            }
+        }
+    });
+}
+
+/// What each choice of the voice's quality comes to, alone and beside a
+/// camera, for whoever changes how it follows the link.
+#[test]
+#[ignore = "prints how the voice does on each uplink"]
+fn voice_figures() {
+    let uplinks: [(&str, &[Step]); 6] = [
+        ("unlimited", &[(0, 0, 0.)]),
+        ("1.5 Mbit/s", &[(0, 1_500_000, 0.)]),
+        ("600 kbit/s", &[(0, 600_000, 0.)]),
+        ("250 kbit/s", &[(0, 250_000, 0.)]),
+        ("100 kbit/s", &[(0, 100_000, 0.)]),
+        ("20 % loss from 15 s", &[(0, 0, 0.), (15, 0, 0.2)]),
+    ];
+    std::thread::scope(|scope| {
+        for (name, steps) in uplinks {
+            for (quality, camera) in [(0, false), (0, true), (4, true), (5, false), (5, true)] {
+                scope.spawn(move || {
+                    let camera: &[Span] = if camera { &[(2, 100)] } else { &[] };
+                    let run = run_over(DELAY, quality, steps, 48, camera, true);
+                    let spans = [(0, 4), (4, 8), (12, 20), (24, 32), (36, 44)];
+                    let of = |(from, to)| {
+                        let f = run.figures(from, to);
+                        let coded = &run.coded[from as usize..to as usize];
+                        format!(
+                            "{from}-{to} s: {} kb/s, {:.1} % lost, {} ms late, {} fps, sent {:?}",
+                            coded.iter().sum::<usize>() / 125 / coded.len(),
+                            f.voice_lost,
+                            f.voice_late,
+                            f.fps,
+                            f.kbps
+                        )
+                    };
+                    println!(
+                        "{name}, quality {quality}, camera {}: rates {:?}; {}",
+                        !camera.is_empty(),
+                        run.rates,
+                        spans.map(of).join("; ")
+                    );
                 });
             }
         }

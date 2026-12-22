@@ -65,6 +65,11 @@ impl Link {
             tier => tier,
         }
     }
+    /// The tier the readings have confirmed, which is all that a voice's rate
+    /// follows; nothing before the first.
+    pub fn confirmed(&self) -> Quality {
+        self.tier
+    }
     pub fn reading(&self) -> Option<(f32, f32)> {
         self.last
     }

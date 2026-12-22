@@ -47,8 +47,9 @@ use std::{
 /// What the uplink is taken to carry before str0m has measured it, Chrome's
 /// first guess.
 pub const INITIAL_ESTIMATE: u64 = 300_000;
-/// Left for the voice, and for a shared screen's sound while one is shared.
-const VOICE: u64 = 64_000;
+/// Left beside the voice's own rate for what carries its packets, and for a
+/// shared screen's sound while one is shared.
+const CARRIAGE: u64 = 12_000;
 const SHARED_SOUND: u64 = 128_000;
 /// The first guess counts as measured when no probe has moved it in this
 /// long.
@@ -70,6 +71,11 @@ const FLAP_WINDOW: Duration = Duration::from_secs(30);
 /// taken sooner.
 const OPENING: Duration = Duration::from_secs(3);
 const RESUME_OPENING: Duration = Duration::from_millis(500);
+/// The least picture there is no more than doubles its rate at once, and goes
+/// on after this long. The media server knows a viewer's link by what it sends
+/// there, and holds back a picture that grows faster: this one has no smaller
+/// one to stand in for it.
+const STEP_ON: Duration = Duration::from_secs(2);
 /// More is taken only when it is this much more, or the whole preset: each
 /// change costs a key frame.
 const UP_STEP: f64 = 1.2;
@@ -98,6 +104,9 @@ const QUIET: Duration = Duration::from_millis(600);
 /// stood still since the last look starts again.
 const LOOK: Duration = Duration::from_secs(5);
 const LOOK_MAX: Duration = Duration::from_secs(60);
+/// And this soon after a look that found more, which may not be all: a probe
+/// goes to twice the estimate at most.
+const LOOK_ON: Duration = Duration::from_secs(1);
 /// An estimate that falls under this part of what it was is doubted this
 /// long: str0m takes it from what gets through, which is little when little
 /// is sent, and a key frame's burst sets it off. The fall is believed when
@@ -265,7 +274,8 @@ impl Gear {
         self.more.room = Since::default();
     }
     /// Follows a share: less soon after it is over, more after lasting room.
-    fn follow(&mut self, now: Instant, share: u64, opening: bool, grace: Duration) {
+    /// The `least` layer goes there in steps.
+    fn follow(&mut self, now: Instant, share: u64, opening: bool, grace: Duration, least: bool) {
         let (rate, share_f) = (self.rate as f64, share as f64);
         let deep = self.deep.held(rate > share_f * DEEP_DROP, now, grace);
         let over = self
@@ -279,7 +289,13 @@ impl Gear {
         }
         let more = next > self.rate && (next as f64 >= rate * UP_STEP || next == self.full());
         if self.more.take(more, now, opening) {
+            let most = self.rate * 2;
             self.place(share);
+            if least && !opening && self.rate > most {
+                // The rest soon after.
+                self.rate = most;
+                self.more.room.0 = now.checked_sub(self.more.wait - STEP_ON);
+            }
         }
     }
     /// What the capture is held to at the rate given.
@@ -395,7 +411,7 @@ impl Sender {
             if first {
                 self.main.place(share)
             } else {
-                self.main.follow(now, share, opening, grace)
+                self.main.follow(now, share, opening, grace, true)
             }
             return;
         };
@@ -408,7 +424,7 @@ impl Sender {
             self.main_on = left >= main.min;
             return;
         }
-        thumb.follow(now, share, opening, grace);
+        thumb.follow(now, share, opening, grace, true);
         if self.main_on {
             let short = self.short.held(left < main.min, now, OVER_GRACE);
             let far = (left as f64) * DEEP_DROP < main.min as f64;
@@ -419,7 +435,7 @@ impl Sender {
                 self.far_short = Since::default();
                 self.back.give_up();
             } else {
-                self.main.follow(now, left, opening, grace);
+                self.main.follow(now, left, opening, grace, false);
             }
         } else {
             let hysteresis = match source {
@@ -518,6 +534,17 @@ pub enum Ask {
     Desire(u64),
 }
 
+/// The next look for a held layer.
+#[derive(Clone, Copy, Debug)]
+struct Look {
+    at: Instant,
+    /// How long it was waited for; the one after waits twice as long.
+    wait: Duration,
+    /// What was sent, and the estimate, at the look before.
+    sent: u64,
+    found: u64,
+}
+
 /// Turns the uplink's estimates into limits for the layers sent.
 #[derive(Debug, Default)]
 pub struct Allocator {
@@ -531,6 +558,8 @@ pub struct Allocator {
     /// Since when the uplink is measured for the captures that send.
     opened: Option<Instant>,
     senders: [Option<Sender>; 2],
+    /// The most the voice sends now.
+    voice: u64,
     /// What str0m was last asked to probe toward.
     asked: u64,
     /// When it was last told to measure afresh, and until when it is not to
@@ -547,9 +576,7 @@ pub struct Allocator {
     believed: bool,
     /// The rate str0m is to start again from.
     restart: Option<u64>,
-    /// When it is to probe for a held layer next, how long after that, and
-    /// what was sent then.
-    look: Option<(Instant, Duration, u64)>,
+    look: Option<Look>,
     round_trips: VecDeque<(Instant, Duration)>,
 }
 impl Allocator {
@@ -558,11 +585,17 @@ impl Allocator {
     pub fn renew(&mut self) {
         *self = Self {
             senders: std::mem::take(&mut self.senders),
+            voice: self.voice,
             ..Self::default()
         };
         for sender in self.senders.iter_mut().flatten() {
             sender.since = None
         }
+    }
+
+    /// The most the voice sends from now on: that much is not the pictures'.
+    pub fn voice(&mut self, rate: u64) {
+        self.voice = rate
     }
 
     /// Whether str0m can measure the uplink.
@@ -660,7 +693,8 @@ impl Allocator {
     }
 
     fn audio(&self) -> u64 {
-        VOICE
+        self.voice
+            + CARRIAGE
             + if self.senders[1].is_some() {
                 SHARED_SOUND
             } else {
@@ -734,20 +768,31 @@ impl Allocator {
             self.look = None;
             return false;
         }
-        match self.look {
-            Some((at, wait, before)) if sent <= before => {
-                if now < at {
-                    return false;
-                }
-                let wait = (wait * 2).min(LOOK_MAX);
-                self.look = Some((now + wait, wait, sent));
-                true
-            }
-            _ => {
-                self.look = Some((now + LOOK, LOOK, sent));
-                false
-            }
+        let found = self.estimate.unwrap_or(0);
+        let Some(look) = self.look.as_mut().filter(|look| sent <= look.sent) else {
+            let (at, wait) = (now + LOOK, LOOK);
+            self.look = Some(Look {
+                at,
+                wait,
+                sent,
+                found,
+            });
+            return false;
+        };
+        if found as f64 > look.found as f64 * UP_STEP && look.at > now + LOOK_ON {
+            (look.at, look.wait, look.found) = (now + LOOK_ON, look.wait / 2, found);
         }
+        if now < look.at {
+            return false;
+        }
+        let wait = (look.wait * 2).min(LOOK_MAX);
+        *look = Look {
+            at: now + wait,
+            wait,
+            sent,
+            found,
+        };
+        true
     }
 
     /// What str0m is to be told now, if anything.
@@ -803,6 +848,9 @@ mod tests {
     use super::*;
     use crate::voice::video::profile;
 
+    /// A voice of 52 kbps and what carries it.
+    const VOICE: u64 = 64_000;
+
     fn plan(source: Source, simulcast: bool) -> Plan {
         Plan {
             main: profile::preset(source, 0),
@@ -824,8 +872,10 @@ mod tests {
     }
     impl Run {
         fn new(camera: Option<Plan>, screen: Option<Plan>) -> Self {
+            let mut allocator = Allocator::default();
+            allocator.voice(VOICE - CARRIAGE);
             Self {
-                allocator: Allocator::default(),
+                allocator,
                 start: Instant::now(),
                 at: Duration::ZERO,
                 plans: [camera, screen],
@@ -1036,14 +1086,17 @@ mod tests {
             (Some(100_000), Some(180))
         );
         assert!(run.changes(Source::Camera, Layer::Thumb).is_empty());
-        // Room gives more after four seconds of it.
-        run.hold(4.5, 700_000);
-        let main = run.main();
-        assert_eq!(
-            (main.max_bitrate, main.max_height),
-            (Some(500_000), Some(540))
-        );
-        run.hold(4.5, 5_000_000);
+        // Room gives more after four seconds of it, twice as much at most,
+        // and the rest every two seconds after.
+        for (long, rate, height) in [(4.5, 200_000, 270), (2., 400_000, 360), (2., 500_000, 540)] {
+            run.hold(long, 700_000);
+            let main = run.main();
+            assert_eq!(
+                (main.max_bitrate, main.max_height),
+                (Some(rate), Some(height))
+            );
+        }
+        run.hold(6.5, 5_000_000);
         assert_eq!(run.main(), Limit::default());
     }
 
@@ -1181,6 +1234,25 @@ mod tests {
         assert!(asks.iter().all(|a| matches!(a.1, Ask::Desire(_))));
         // One that stands still is stuck: str0m starts from it again.
         assert!(looks(0).iter().any(|a| a.1 == Ask::Restart(400_000)));
+    }
+
+    #[test]
+    fn a_look_that_found_more_is_followed_by_another_soon() {
+        let mut run = Run::camera();
+        run.hold(1.0, 300_000).hold(20.0, 300_000);
+        run.asks.clear();
+        // More, but too little for the layer; then nothing further.
+        run.hold(3.0, 700_000);
+        let at = |run: &Run| -> Vec<_> { run.asks.iter().map(|a| a.0.as_millis()).collect() };
+        assert!(
+            matches!(at(&run)[..], [21_000..=21_300, 22_000..=22_400]),
+            "{:?}",
+            run.asks
+        );
+        run.asks.clear();
+        run.hold(5.0, 700_000);
+        assert!(run.asks.is_empty(), "{:?}", run.asks);
+        assert!(run.main().paused);
     }
 
     #[test]

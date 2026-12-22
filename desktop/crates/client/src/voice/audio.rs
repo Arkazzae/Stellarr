@@ -17,6 +17,7 @@ pub mod tap;
 use super::{
     DEVICE, ResultWire,
     devices::{DeviceKind, Fallback},
+    link::Quality,
     media::{jitter::Jitter, route::Route},
 };
 use cpal::{
@@ -25,7 +26,7 @@ use cpal::{
 };
 pub(super) use opener::names;
 use opener::{Answer, Ask, Listing, Opened, Request};
-pub(super) use processing::{Noise, RATES, Tuning};
+pub(super) use processing::{Noise, Tuning};
 pub(super) use share::Share;
 use std::{
     collections::{HashMap, VecDeque},
@@ -523,8 +524,10 @@ pub(super) struct Mixer {
     flowing: bool,
     /// When what was last sent was recorded.
     sent: Option<Instant>,
-    /// The link's loss, as the encoder's in-band FEC plans for it.
+    /// The link's loss, as the encoder's in-band FEC plans for it, and its
+    /// confirmed tier, which the voice's rate follows.
     loss: f32,
+    link: Quality,
     epoch: u64,
     encoder: opus::Encoder,
     peers: HashMap<String, TrackAudio>,
@@ -547,6 +550,7 @@ impl Mixer {
             flowing: false,
             sent: None,
             loss: 0.,
+            link: Quality::Unknown,
             epoch: u64::MAX,
             encoder: {
                 let mut encoder =
@@ -585,12 +589,7 @@ impl Mixer {
         let old = std::mem::replace(&mut self.tuning, r.tuning);
         self.epoch = r.input_epoch;
         if first || old.opus != r.tuning.opus {
-            self.encoder
-                .set_bitrate(match RATES[self.tuning.opus as usize] {
-                    0 => opus::Bitrate::Auto,
-                    n => opus::Bitrate::Bits(n * 1000),
-                })
-                .map_err(|_| DEVICE)?;
+            self.pace()?;
         }
         if (old.profile, old.eq, old.compression)
             != (r.tuning.profile, r.tuning.eq, r.tuning.compression)
@@ -880,6 +879,22 @@ impl Mixer {
             let _ = self.encoder.set_packet_loss_perc(now.min(25.) as i32);
         }
     }
+    /// The link's confirmed tier: a worse one leaves the voice less to send,
+    /// from its next frame on.
+    pub fn link_tier(&mut self, tier: Quality) {
+        if std::mem::replace(&mut self.link, tier) != tier {
+            let _ = self.pace();
+        }
+    }
+    /// The most the voice sends now, in bits a second, less what carries it.
+    pub fn voice_rate(&self) -> i32 {
+        self.tuning.voice_rate(self.link)
+    }
+    fn pace(&mut self) -> ResultWire<()> {
+        self.encoder
+            .set_bitrate(opus::Bitrate::Bits(self.voice_rate()))
+            .map_err(|_| DEVICE)
+    }
     /// Cleans one frame of the microphone, recorded `at`, and encodes it
     /// when the gate lets it out; `held` is push to talk's hold on the gate.
     pub fn encode_frame(
@@ -919,9 +934,13 @@ impl Mixer {
     /// A capture with the gate off, for tests that send silence: the gate,
     /// on by default as on the web, would rightly send nothing.
     pub fn ungated() -> Self {
+        Self::ungated_at(0)
+    }
+    /// The same at a chosen quality of the voice.
+    pub fn ungated_at(opus: u8) -> Self {
         let mut mix = Self::new().unwrap();
         let mut r = super::devices::Routes::default();
-        r.tuning.input_gate = false;
+        (r.tuning.input_gate, r.tuning.opus) = (false, opus);
         mix.configure(&r).unwrap();
         mix
     }
@@ -1164,6 +1183,25 @@ fn the_encoder_plans_for_the_loss_it_is_told_of() {
         mix.link_loss(0.);
     }
     assert_eq!(mix.encoder.get_packet_loss_perc().unwrap(), 0);
+}
+
+#[test]
+fn the_encoder_takes_the_rate_of_the_quality_and_the_link() {
+    let mut mix = Mixer::ungated();
+    let rate = |mix: &mut Mixer| match mix.encoder.get_bitrate().unwrap() {
+        opus::Bitrate::Bits(n) => n,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(rate(&mut mix), 128_000);
+    mix.link_tier(Quality::Poor);
+    assert_eq!(rate(&mut mix), 32_000);
+    // Another choice takes its own part of the same link.
+    let mut r = super::devices::Routes::default();
+    (r.tuning.opus, r.input_epoch) = (5, 1);
+    mix.configure(&r).unwrap();
+    assert_eq!(rate(&mut mix), 115_200);
+    mix.link_tier(Quality::Good);
+    assert_eq!((rate(&mut mix), mix.voice_rate()), (256_000, 256_000));
 }
 
 #[test]
