@@ -188,6 +188,8 @@ impl ChatScene {
         }
         let mut rows = Rows::new(p, self.geometry.w);
         rows.boxed(|rows| self.stage(rows));
+        // `.nt-stage` keeps the same room under it on a phone.
+        rows.near(30);
         rows.group(web!("preference.delivery"), |rows| self.delivery_rows(rows));
         rows.group(web!("preference.popups"), |rows| self.system_row(rows));
         rows.group(web!("preference.muted"), |rows| self.muted_rows(rows));
@@ -203,7 +205,8 @@ impl ChatScene {
         let first = table.saturating_sub(3 * col);
         let start = left + pad;
         let place = |k: usize| left + (first + k as u32 * col) as i32;
-        let middle = |k: usize, w: u32| place(k) + (col as i32 - w as i32) / 2;
+        // What is `w` 64ths wide in the middle of a column.
+        let middle = |k: usize, w: i32| px(place(k)) + (px(col as i32) - w) / 2;
 
         // The first head names the table, so it reads as the group's title.
         // On a phone the others put their icon over the word.
@@ -224,16 +227,17 @@ impl ChatScene {
         );
         for k in 0..COLUMNS {
             let (glyph, word) = outcome(k);
-            let w = name.face().width(word);
+            let w = name.face().run_advance(word) as i32;
             let (icon_at, word_at) = if phone {
                 let y = top + (tall - others) / 2;
-                ((middle(k, 15), y), (middle(k, w), y + px(19)))
+                ((middle(k, px(15)), y), (middle(k, w), y + px(19)))
             } else {
-                let x = middle(k, 21 + w);
-                ((x, top + px(2)), (x + 21, top))
+                let x = middle(k, px(21) + w);
+                ((x, top + px(2)), (x + px(21), top))
             };
-            rows.decor(Decor::Icon(icon_at.0, snap(icon_at.1), 15, glyph, DIM));
-            rows.set(word_at.0, word_at.1, w + 1, word, name);
+            let (x, y) = (snap(icon_at.0), snap(icon_at.1));
+            rows.decor(Decor::Icon(x, y, 15, glyph, DIM));
+            rows.set(snap(word_at.0), word_at.1, (w / 64) as u32 + 2, word, name);
         }
         rows.resume(top + tall + px(12));
         rows.line_across();
@@ -262,8 +266,10 @@ impl ChatScene {
             rows.set(x, y + px(2), room, place_of, whence);
             for (k, cell) in cells[row * COLUMNS..][..COLUMNS].iter().enumerate() {
                 let index = (row * COLUMNS + k) as u8;
-                // 26 px across, with a finger's reach of 9 px around it.
-                let r = Rect::new(middle(k, 44), snap(top + tall / 2 - px(22)), 44, 44);
+                // 26 px across, with a finger's reach of 9 px around it. On
+                // its line it stands a little under the row's middle.
+                let y = snap(top + tall / 2 - px(22) + 13);
+                let r = Rect::new(snap(middle(k, px(44))), y, 44, 44);
                 let target = match cell {
                     Cell::Switch(_) => Target::Cell(index),
                     Cell::Fact(..) => Target::Fact(index),
@@ -793,6 +799,36 @@ mod tests {
             let apart = if window == 390 { 58 } else { 112 };
             assert_eq!(mark(11).x - mark(10).x, apart);
             assert_eq!((mark(11).x, mark(11).width), (mark(5).x, 44));
+        }
+    }
+
+    /// Where Chrome paints the heads, the marks of two rows and the next
+    /// section, in windows of both kinds.
+    #[test]
+    fn the_table_and_what_is_under_it_stand_where_the_browser_has_them() {
+        language::sign_in(language::Locale::Pl);
+        for (size, words, marks, next) in [
+            ((1280, 800), [861, 971, 1080], [184, 253], 560),
+            ((420, 720), [231, 286, 342], [219, 288], 664),
+        ] {
+            let mut c = pane(&["callRingtone", "messageSound"]);
+            c.resize(size.0, size.1);
+            let l = c.settings_layout();
+            let word = |k: usize| {
+                let is = |d: &Decor| match d {
+                    Decor::Text(x, .., t, _, _) if t == outcome(k).1 => Some(*x),
+                    _ => None,
+                };
+                l.decor.iter().find_map(is).unwrap()
+            };
+            assert_eq!([0, 1, 2].map(word), words, "{size:?}");
+            let mark = |i| l.items.iter().find(|t| t.target == Target::Cell(i));
+            assert_eq!([0, 3].map(|i| mark(i).unwrap().rect.y), marks, "{size:?}");
+            let boxes = l.decor.iter().filter_map(|d| match d {
+                Decor::Group(r) => Some(r.y),
+                _ => None,
+            });
+            assert_eq!(boxes.collect::<Vec<_>>()[1], next, "{size:?}");
         }
     }
 
