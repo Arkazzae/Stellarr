@@ -143,7 +143,11 @@ impl Claim {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use std::{fs, sync::mpsc, time::Duration};
+    use std::{
+        fs,
+        sync::mpsc,
+        time::{Duration, Instant},
+    };
 
     // Short: a socket's path has to fit in about a hundred bytes.
     fn scratch(name: &str) -> std::path::PathBuf {
@@ -178,8 +182,15 @@ mod tests {
         drop(claim);
         // Its socket is still there, its lock is not.
         assert!(dir.join(format!("{NAME}.sock")).exists());
-        let Start::First(Some(claim)) = claim_in(&dir) else {
-            panic!("the next start claims again")
+        // Unless a child holds it: one that another test starts just then has
+        // every open file of this process until it runs its own program.
+        let end = Instant::now() + Duration::from_secs(60);
+        let claim = loop {
+            if let Start::First(Some(claim)) = claim_in(&dir) {
+                break claim;
+            }
+            assert!(Instant::now() < end, "the next start claims again");
+            std::thread::sleep(Duration::from_millis(5));
         };
         assert!(claim.listener.is_some());
         fs::remove_dir_all(dir).unwrap();
