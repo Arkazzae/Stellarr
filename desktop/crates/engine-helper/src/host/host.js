@@ -28,6 +28,11 @@ function storedPortraits(value, base) {
   portrait(value.entry);
 }
 
+// To the app this page is there once its document loaded, which can be before
+// the answer to "hello". What the app pushes until then waits here.
+const waiting = [];
+window.__stellarrHost = { deliver: message => waiting.push(message) };
+
 const config = await bridge({ kind: "hello" });
 const nonce = crypto.randomUUID();
 const target = new URL(config.src);
@@ -202,3 +207,4 @@ window.__stellarrHost = {
     }
   },
 };
+for (const message of waiting) window.__stellarrHost.deliver(message);
