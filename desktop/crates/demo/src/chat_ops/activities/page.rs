@@ -184,6 +184,7 @@ pub(in crate::chat_ops) struct PageBody {
     /// A reload: the helper starts again with the room's next load.
     waiting: bool,
     shown: bool,
+    seen: bool,
     volume: f32,
     dock: Dock,
     /// What the page was last told of the dock.
@@ -278,6 +279,7 @@ impl PageBody {
             placed: false,
             waiting: false,
             shown: true,
+            seen: true,
             volume: 1.0,
             dock: Dock::default(),
             pushed: None,
@@ -783,6 +785,11 @@ impl Body for PageBody {
             self.asks.push(Ask::Redraw)
         }
     }
+    fn seen(&mut self, seen: bool) {
+        if std::mem::replace(&mut self.seen, seen) != seen && self.loaded {
+            self.send(ToHelper::Seen(seen))
+        }
+    }
     fn volume(&mut self, level: f32) {
         self.volume = level;
         if self.loaded {
@@ -972,6 +979,9 @@ impl Body for PageBody {
             }
             if self.focused {
                 self.enter()
+            }
+            if !self.seen {
+                self.send(ToHelper::Seen(false))
             }
         }
         for note in notes {

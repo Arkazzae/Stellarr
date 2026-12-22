@@ -184,6 +184,59 @@ fn a_player_reaches_the_internet_and_nothing_in_the_persons_network() {
     assert!(provider.seen().is_empty(), "{:?}", provider.seen());
 }
 
+/// Whether Windows lists a video of the engine's as what keeps the display
+/// on, which it tells an administrator alone.
+#[cfg(windows)]
+fn keeps_the_display_on() -> bool {
+    let out = std::process::Command::new("powercfg")
+        .arg("/requests")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let said = String::from_utf8_lossy(&out.stdout);
+    let display = said.split("SYSTEM:").next().unwrap_or_default();
+    display.contains("Video Wake Lock")
+}
+
+/// The engine keeps the display on for a video that plays in a page, and
+/// lets go of it while the app's window does not show.
+#[test]
+#[ignore = "needs the engine pack"]
+fn a_film_keeps_the_display_on_while_the_window_shows() {
+    let provider = Provider::start(&page(
+        "<canvas width=64 height=36 hidden></canvas><video muted></video>",
+        "const at = document.querySelector('canvas'), draw = at.getContext('2d');
+         setInterval(() => { draw.fillStyle = `hsl(${Date.now() % 360} 90% 50%)`; draw.fillRect(0, 0, 64, 36); }, 50);
+         const film = document.querySelector('video');
+         film.onplaying = () => say('plays');
+         film.srcObject = at.captureStream(20);
+         film.play();
+         document.onvisibilitychange = () => say('is', document.visibilityState);",
+    ));
+    let mut run = start("player-seen", &provider, false);
+    assert!(said(&mut run, "film plays"), "{:?}", run.said);
+    #[cfg(windows)]
+    let held = |run: &mut Run, wanted: bool| {
+        let end = std::time::Instant::now() + Duration::from_secs(10);
+        while keeps_the_display_on() != wanted {
+            assert!(std::time::Instant::now() < end, "wanted {wanted}");
+            run.idle(Duration::from_millis(200));
+        }
+    };
+    #[cfg(not(windows))]
+    let held = |_: &mut Run, _: bool| {};
+    held(&mut run, true);
+    run.send(ToHelper::Seen(false));
+    assert!(said(&mut run, "film is hidden"), "{:?}", run.said);
+    held(&mut run, false);
+    run.send(ToHelper::Seen(true));
+    assert!(said(&mut run, "film is visible"), "{:?}", run.said);
+    held(&mut run, true);
+    // It paints again without being asked to.
+    let painted = run.wait(PATIENCE, |e| matches!(e, FromHelper::Frame { .. }));
+    assert!(painted.is_some());
+}
+
 #[test]
 #[ignore = "needs the engine pack"]
 fn a_player_opens_a_pressed_link_and_goes_nowhere_itself() {

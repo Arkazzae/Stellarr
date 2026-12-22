@@ -360,6 +360,12 @@ impl ChatScene {
         }
         changed
     }
+    /// Tells the players' pages whether the main window shows.
+    pub(crate) fn players_seen(&mut self, seen: bool) {
+        for p in &mut self.players.list {
+            p.body.seen(seen)
+        }
+    }
     /// Tells every page its box and whether it shows, and takes the keyboard
     /// from one whose card lost it.
     fn place_players(&mut self) {

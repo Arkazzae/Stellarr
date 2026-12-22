@@ -1273,6 +1273,9 @@ pub(crate) fn handle(message: ToHelper) {
             ToHelper::Motion { dx, dy } => inject::motion(dx, dy),
             // The app resizes the view itself.
             ToHelper::LeaveFullscreen => call!(host.exit_fullscreen(0)),
+            // Out of sight it paints nothing, its sound goes on, and the
+            // engine lets the display go dark over its video.
+            ToHelper::Seen(seen) => call!(host.was_hidden(c_int::from(!seen))),
             _ => {}
         }
     }

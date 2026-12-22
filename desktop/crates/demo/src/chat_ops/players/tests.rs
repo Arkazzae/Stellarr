@@ -135,6 +135,34 @@ fn a_press_plays_a_video_in_its_card() {
 }
 
 #[test]
+fn a_player_hears_whether_its_window_shows() {
+    let mut c = scene(vec![film(FILM)]);
+    let pages = StandIn::new(&mut c, "player-seen");
+    let told = |n: usize| {
+        let lines = pages.lines(n).into_iter();
+        lines.filter(|l| l.starts_with("seen ")).collect::<Vec<_>>()
+    };
+    c.window_seen(true);
+    play(&mut c, &pages);
+    for seen in [true, false, false] {
+        c.window_seen(seen);
+    }
+    pages.until(&mut c, "the cover", |_| !told(1).is_empty());
+    c.window_seen(true);
+    pages.until(&mut c, "the window back", |_| told(1).len() > 1);
+    assert_eq!(told(1), ["seen false", "seen true"]);
+    // One that loads out of sight hears of it once it has.
+    let rows = [said(0, vec![]), said(1, vec![film(FILM)])];
+    sync(&mut c, &rows);
+    let (_, r) = card(&c);
+    press(&mut c, r);
+    c.window_seen(false);
+    pages.until(&mut c, "the player", |c| ready(c));
+    pages.until(&mut c, "its cover", |_| !told(2).is_empty());
+    assert_eq!(told(2), ["seen false"]);
+}
+
+#[test]
 fn a_player_lives_as_long_as_its_card() {
     let rows = |embeds| {
         let mut rows: Vec<_> = (0..60).map(|i| said(i, vec![])).collect();

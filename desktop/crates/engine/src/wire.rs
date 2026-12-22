@@ -6,7 +6,7 @@
 use std::io::{self, Read, Write};
 
 /// Bumped whenever a message changes shape; the helper says which it speaks.
-pub const PROTOCOL: u32 = 4;
+pub const PROTOCOL: u32 = 5;
 /// The longest message either side accepts: room for a 16 MiB shared file in
 /// base64 inside one bridge request or reply.
 pub const MAX_MESSAGE: usize = 32 << 20;
@@ -224,6 +224,9 @@ pub enum ToHelper {
     },
     /// The app left the page's full screen, so the page leaves it too.
     LeaveFullscreen,
+    /// Whether the app's window shows, as a browser tells a page whether its
+    /// tab does. Pages take it to show until told.
+    Seen(bool),
 }
 
 /// What the helper tells the app.
@@ -561,6 +564,9 @@ impl Message for ToHelper {
             ToHelper::LeaveFullscreen => {
                 o.u8(16);
             }
+            ToHelper::Seen(seen) => {
+                o.u8(17).bool(*seen);
+            }
         }
         o.0
     }
@@ -662,6 +668,7 @@ impl Message for ToHelper {
                 dy: i.f32()?,
             },
             16 => ToHelper::LeaveFullscreen,
+            17 => ToHelper::Seen(i.bool()?),
             _ => return Err(invalid("tag")),
         };
         i.end()?;
@@ -991,6 +998,7 @@ mod tests {
         round(ToHelper::PointerLock(true));
         round(ToHelper::Motion { dx: -3.5, dy: 12.0 });
         round(ToHelper::LeaveFullscreen);
+        round(ToHelper::Seen(false));
         round(FromHelper::Hello {
             protocol: PROTOCOL,
             engine: "158".into(),

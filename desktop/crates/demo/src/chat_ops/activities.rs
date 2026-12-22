@@ -855,6 +855,14 @@ impl ChatScene {
     pub(crate) fn place_activity(&mut self) {
         self.sync_body();
     }
+    /// Tells the activities' pages whether the main window shows.
+    pub(crate) fn activities_seen(&mut self, seen: bool) {
+        for side in Side::BOTH {
+            if let Some(s) = self.activity.sessions.on_mut(side) {
+                s.body.seen(seen)
+            }
+        }
+    }
     /// The display scale changed, or the window said it for the first time.
     pub fn rescale(&mut self, scale: f32) {
         if self.activity.scale != Some(scale) {

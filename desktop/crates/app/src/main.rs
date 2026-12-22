@@ -1502,6 +1502,7 @@ impl State {
         let (mut full, mut popout_full) = (false, false);
         if let Some(chat) = scene.shortcut_scene() {
             chat.stage_visibility(main.hidden || !main.drawable, main.scale());
+            chat.window_seen(main.shows());
             chat.gif_visibility(!main.hidden && main.drawable && main.window.has_focus());
             if let Some(win) = popout.as_ref() {
                 chat.popout_visibility(win.hidden || !win.drawable, win.scale());

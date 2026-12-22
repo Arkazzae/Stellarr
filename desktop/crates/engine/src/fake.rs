@@ -265,6 +265,7 @@ pub fn run(link: Link, frames: Frames, mode: Mode, sandbox: Sandbox) -> io::Resu
             ToHelper::PointerLock(on) => send(echo(format!("lock {on}")))?,
             ToHelper::Motion { dx, dy } => send(echo(format!("motion {dx} {dy}")))?,
             ToHelper::LeaveFullscreen => send(echo("leave-fullscreen".into()))?,
+            ToHelper::Seen(seen) => send(echo(format!("seen {seen}")))?,
             ToHelper::Close => {
                 send(FromHelper::Closed)?;
                 break;

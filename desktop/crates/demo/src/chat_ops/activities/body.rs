@@ -100,6 +100,9 @@ pub(crate) trait Body: Send {
     /// False while the app does not show it. It keeps running and keeps its
     /// sound, as a parked frame does on the web.
     fn shown(&mut self, _shown: bool) {}
+    /// False while the app's window does not show, as when a browser's tab
+    /// is behind another. Said as often as the app looks.
+    fn seen(&mut self, _seen: bool) {}
     /// Its own sound, from silent 0.0 to full 1.0, with mute applied.
     fn volume(&mut self, _level: f32) {}
     /// False until it has loaded; the app shows loading meanwhile.

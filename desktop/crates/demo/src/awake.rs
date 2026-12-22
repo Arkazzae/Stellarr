@@ -4,6 +4,13 @@ use super::*;
 use stellarr_client::awake::{Need, Video};
 
 impl ChatScene {
+    /// Tells the pages whether the main window shows, as a browser tells a
+    /// page of its tab. An engine keeps the display on for a video that
+    /// plays in a page it takes to be seen.
+    pub fn window_seen(&mut self, seen: bool) {
+        self.activities_seen(seen);
+        self.players_seen(seen);
+    }
     /// What has to stay on, given whether the main window and the stage's own
     /// one show. Pages of an activity or a player see to it themselves, being
     /// in a browser's engine.
