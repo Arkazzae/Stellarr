@@ -161,6 +161,20 @@ impl<'a> Run<'a> {
         }
     }
 
+    /// Waits until the picture shows exactly this colour; where, as `find`
+    /// finds it. The engine drops clicks on a page it has not painted yet,
+    /// so a test waits for the page's own colour before its first click.
+    pub fn shows(&mut self, rgb: [u8; 3], patience: Duration) -> Option<(u32, u32)> {
+        let end = Instant::now() + patience;
+        loop {
+            if let Some(at) = self.find(rgb) {
+                return Some(at);
+            }
+            let left = end.checked_duration_since(Instant::now())?;
+            self.wait(left, |e| matches!(e, FromHelper::Frame { .. }))?;
+        }
+    }
+
     /// Takes whatever arrives for `time`.
     pub fn idle(&mut self, time: Duration) {
         let _ = self.wait(time, |_| false);

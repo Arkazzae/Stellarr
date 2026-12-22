@@ -56,6 +56,9 @@
   });
   document.addEventListener("keyup", e => log("keyup", [e.key, e.code]));
   el("text").addEventListener("input", () => log("input", el("text").value));
+  // Keys come here from now on: to the page, and in it to the text field.
+  addEventListener("focus", () => log("focused", "page"));
+  el("text").addEventListener("focus", () => log("focused", "text"));
 
   el("pick").addEventListener("change", () => log("pick", el("pick").value));
   el("write").addEventListener("click", () => {

@@ -17,6 +17,8 @@ use support::{APP_SANDBOX, Place, Run, native, place};
 
 /// The `<option>` background the page sets, which only the list shows.
 const OPTION: [u8; 3] = [12, 200, 34];
+/// The background of the page's `#pad`.
+const PAD: [u8; 3] = [0x33, 0x44, 0x55];
 
 fn findings(run: &Run, what: &str) -> Vec<String> {
     run.said
@@ -49,8 +51,9 @@ fn expect(run: &mut Run, what: &str, value: Option<&str>, patience: Duration) ->
     }
 }
 
-/// The helper with the input package open at 800 × 600, its page loaded
-/// and focused; in the engine's sandbox on Windows, as the app starts it.
+/// The helper with the input package open at 800 × 600, its page loaded,
+/// painted and focused; in the engine's sandbox on Windows, as the app
+/// starts it.
 fn open(instance: &Instance, name: &str) -> Run<'static> {
     let package = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/input");
     let install = instance.install(&package, "input");
@@ -74,8 +77,20 @@ fn open(instance: &Instance, name: &str) -> Run<'static> {
     expect(&mut run, "ready", None, Duration::from_secs(30))
         .unwrap_or_else(|| panic!("the page did not load: {:?}", run.said));
     run.send(ToHelper::Focus(true));
-    run.idle(Duration::from_millis(300));
+    assert!(
+        run.shows(PAD, Duration::from_secs(30)).is_some(),
+        "the page was not painted: {:?}",
+        run.said
+    );
     run
+}
+
+/// Waits until the page says that keys come to it, or to its text field: a
+/// key sent earlier can overtake the click that gives it the focus.
+fn focused(run: &mut Run, who: &str) {
+    let who = format!("{who:?}");
+    let told = expect(run, "focused", Some(&who), Duration::from_secs(30));
+    assert!(told.is_some(), "no focus came to the page: {:?}", run.said);
 }
 
 fn key(run: &Run, kind: KeyKind, vk: i32, at: Place, character: char, mods: u32) {
@@ -229,7 +244,7 @@ fn what_the_page_copies_reaches_the_app() {
     );
     // A selection copied with the keyboard.
     run.click(200, 275);
-    run.idle(Duration::from_millis(200));
+    focused(&mut run, "text");
     let command = modifiers::CONTROL;
     for (vk, at, c) in [(0x41, place::A, 'a'), (0x43, place::C, 'c')] {
         key(&run, KeyKind::Down, vk, at, c, command);
@@ -251,9 +266,10 @@ fn what_the_page_copies_reaches_the_app() {
 fn held_keys_reach_the_page_with_their_place() {
     let instance = Instance::start();
     let mut run = open(&instance, "input-keys");
-    // Keys go where the person clicked, as they do in a game.
+    // Keys go where the person clicked, as they do in a game: to the page,
+    // once the click gave it the focus.
     run.click(700, 500);
-    run.idle(Duration::from_millis(200));
+    focused(&mut run, "page");
     // W held: down, the system's repeat, and up only when it is let go.
     key(&run, KeyKind::Down, 0x57, place::W, 'w', 0);
     key(
@@ -383,7 +399,7 @@ fn a_hidden_frame_animates_on_as_on_the_web() {
     let instance = Instance::start();
     let mut run = open(&instance, "input-hidden");
     run.click(700, 200);
-    run.idle(Duration::from_millis(200));
+    focused(&mut run, "page");
     key(&run, KeyKind::Down, 0x4d, place::M, 'm', 0);
     key(&run, KeyKind::Up, 0x4d, place::M, 'm', 0);
     assert!(expect(&mut run, "second", None, Duration::from_secs(5)).is_some());
