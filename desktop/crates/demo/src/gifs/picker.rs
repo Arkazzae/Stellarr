@@ -1,10 +1,11 @@
 //! The panel the GIF button opens: the web's `GifBrowser` with the rules
 //! under "GIPHY BROWSER" in `composer.css`.
 use super::*;
+use crate::composer::POP_IN;
 use crate::shell::ellipsize_face;
-use crate::suggestions::people::{RISE, scroll_mark};
+use crate::suggestions::people::scroll_mark;
 use stellarr_ui::icons::draw as icon;
-use stellarr_ui::motion::{Calm, FAST, Pose};
+use stellarr_ui::motion::{FAST, Pose};
 use stellarr_ui::text::{Face, centred, centred_in, in_input};
 
 pub(crate) mod access;
@@ -518,7 +519,7 @@ impl ChatScene {
             return;
         }
         let g = self.gif_grid();
-        let pose = s.play("gifs.in", (), &RISE.calm(Calm::None));
+        let pose = s.play("gifs.in", (), &POP_IN);
         s.group(pose, g.panel, |s| self.paint_gifs(s, &g))
     }
     fn paint_gifs(&self, s: &mut Surface, g: &Grid) {

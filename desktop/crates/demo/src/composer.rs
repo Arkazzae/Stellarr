@@ -247,8 +247,8 @@ impl ChatScene {
         Color::rgba(c.r, c.g, c.b, alpha)
     }
     /// The field: `line-subtle` at rest, `line` and the hover surface while
-    /// anything inside it has focus. There is no separate ring. Over `code`
-    /// the edge is always lit.
+    /// anything inside it has focus, the GIF browser over it included.
+    /// There is no separate ring. Over `code` the edge is always lit.
     pub(crate) fn paint_box(
         &self,
         s: &mut Surface,
@@ -257,7 +257,7 @@ impl ChatScene {
         focused: bool,
         code: bool,
     ) {
-        let focused = focused && !self.choosing_time();
+        let focused = (focused || self.gifs.open()) && !self.choosing_time();
         let back = if focused { OVER } else { FIELD };
         let edge = if focused || code {
             LINE
