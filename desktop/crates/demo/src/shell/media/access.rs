@@ -681,7 +681,7 @@ mod tests {
         assert!(!all.iter().any(|l| l.starts_with("Oglądaj:")));
         let tree = Snapshot::new(1., None, Some(&scene));
         assert!(tree.items.iter().any(|i| i.focused));
-        // Starting the microphone or the camera takes ordinary input.
+        // Sharing the screen takes ordinary input.
         let click = |labels: &[&str]| {
             let item = tree
                 .items
@@ -689,7 +689,8 @@ mod tests {
                 .find(|i| i.node.label().is_some_and(|l| labels.contains(&l)));
             item.unwrap().node.supports_action(accesskit::Action::Click)
         };
-        assert!(!click(&[web!("voice.microphone")]) && !click(&["Podgląd kamery"]));
+        assert!(!click(&[web!("voiceBar.shareScreen")]));
+        assert!(click(&[web!("voice.microphone")]) && click(&[web!("voiceBar.cameraStart")]));
         assert!(click(&["Rozłącz"]) && click(&[web!("stage.grid")]));
         // A name is read as it is, whatever it looks like.
         let mut people = scene.voice.as_ref().unwrap().participants().to_vec();

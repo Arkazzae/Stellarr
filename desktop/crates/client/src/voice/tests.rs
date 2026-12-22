@@ -1,3 +1,4 @@
+mod loopback;
 mod open;
 pub(super) mod reseat;
 use super::*;
@@ -897,42 +898,63 @@ fn encrypted_seat_requires_exact_participants_and_their_tracks() {
     assert!(session.bind(&changed("kind")).is_err());
 }
 
+/// The web's `toggleCamera`: the camera is sent as soon as it opens, and until
+/// then it is neither on nor to be pressed again.
 #[test]
-fn preview_requires_new_capture_and_discards_stale_frames() {
+fn the_cameras_button_turns_it_on_for_everybody_and_off() {
     let (mut ui, rx) = controls();
+    let asked = |rx: &Receiver| rx.borrow().as_ref().and_then(|t| t.capture.clone());
+    ui.toggle_camera();
+    assert!(!ui.camera() && !ui.camera_pending(), "only in a call");
+    // From the moment you join, as the microphone's.
     ui.select(Some(0));
+    ui.toggle_camera();
+    let first = asked(&rx).unwrap();
+    assert!(!first.local, "nothing of it is private");
+    assert!(ui.camera_pending() && !ui.camera());
     ui.update(Update::Connected(1));
-    ui.preview_camera();
-    let permit = rx
-        .borrow()
-        .as_ref()
-        .unwrap()
-        .capture
-        .as_ref()
-        .unwrap()
-        .clone();
-    assert!(permit.local);
+    ui.toggle_camera();
+    assert!(Arc::ptr_eq(&first, &asked(&rx).unwrap()) && !first.revoked());
+    // What another camera did before says nothing of this one.
+    ui.update(Update::CameraOpen(1, ui.video_epoch - 1));
+    assert!(ui.camera_pending());
+    ui.update(Update::CameraOpen(1, ui.video_epoch));
+    assert!(ui.camera() && !ui.camera_pending());
+    ui.monitor(true);
     let epoch = ui.video_epoch;
     ui.update(Update::Preview(1, epoch, stage::solid(640, 360)));
-    ui.publish_camera();
-    let next = rx
-        .borrow()
-        .as_ref()
-        .unwrap()
-        .capture
-        .as_ref()
-        .unwrap()
-        .clone();
-    assert!(!Arc::ptr_eq(&permit, &next) && !next.local);
-    ui.update(Update::Preview(1, epoch, stage::solid(640, 360)));
-    assert!(ui.preview.is_none());
-    ui.update(Update::Preview(1, ui.video_epoch, stage::solid(640, 360)));
     assert!(ui.preview.is_some());
-    ui.monitor(false);
-    assert!(ui.preview.is_none() && ui.source() == Some(Source::Camera));
-    ui.select(None);
+    // Another device takes over the camera that is on.
+    ui.choose_device(DeviceKind::Camera, Some("/dev/video7"));
+    let next = asked(&rx).unwrap();
+    assert!(first.revoked() && !next.revoked() && ui.camera());
+    ui.update(Update::Preview(1, epoch, stage::solid(640, 360)));
+    assert!(ui.preview.is_none(), "the last one's picture is late");
     ui.update(Update::Preview(1, ui.video_epoch, stage::solid(640, 360)));
-    assert!(ui.preview.is_none());
+    // Leaving the stage hides the picture and leaves the camera on.
+    ui.monitor(false);
+    assert!(ui.preview.is_none() && ui.camera() && !next.revoked());
+    ui.toggle_camera();
+    assert!(next.revoked() && asked(&rx).is_none() && !ui.camera());
+    // One that would not open is off again and says why.
+    ui.toggle_camera();
+    let late = Update::CameraOpen(1, ui.video_epoch);
+    ui.update(Update::VideoError(
+        1,
+        ui.video_epoch,
+        Source::Camera,
+        video::NO_PICTURE,
+    ));
+    let problem = ui.problem.clone().unwrap();
+    assert!(problem.kind == problem::Kind::Camera && problem.specific());
+    assert!(!ui.camera_pending() && ui.current == Some(0));
+    ui.update(late);
+    assert!(!ui.camera());
+    // It goes with the call.
+    ui.toggle_camera();
+    let last = asked(&rx).unwrap();
+    ui.select(None);
+    assert!(last.revoked() && !ui.camera_pending() && ui.source().is_none());
 }
 
 #[test]
@@ -1101,201 +1123,6 @@ async fn seat_with_offer(
         last = [std::mem::take(&mut last[1]), req];
     }
     last
-}
-
-/// How a call that comes up over loopback was muted on its way there.
-struct Way {
-    ptt: bool,
-    /// Presses of the microphone's button as you join, before the call has
-    /// asked for anything, and while it waits for the answer to its offer.
-    presses: (usize, usize),
-}
-
-/// Brings a call up with the media server's own core, over loopback, while a
-/// voice speaks into its microphone. Shut, it sends no media at all and
-/// holds no microphone, and only then opens. Open, it is heard and told so.
-async fn comes_up(way: Way) {
-    // An even number of presses leaves the microphone open, as it was.
-    let open = (way.presses.0 + way.presses.1).is_multiple_of(2);
-    use stellarr_media::core::{Core, CoreConfig};
-    let socket = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let api = Api {
-        origin: format!("http://{}", socket.local_addr().unwrap()),
-        cookie: "mock=only".parse().unwrap(),
-        server: "srv".into(),
-        client: Default::default(),
-    };
-    let (mut ui, rx) = controls();
-    let (events, mut updates) = mpsc::channel(10);
-    let output = Output {
-        events,
-        wake: Box::new(|| {}),
-    };
-    let mail = outbox::Outbox::default();
-    if way.ptt {
-        ui.toggle_talk_mode();
-    }
-    ui.select(Some(0));
-    (0..way.presses.0).for_each(|_| ui.mute());
-    let (_ends, keys) = watch::channel(());
-    let (requests, _asked) = mpsc::channel::<crate::e2ee::CallKeys>(1);
-    let hub = async {
-        let (tcp, _) = socket.accept().await.unwrap();
-        tcp.set_nodelay(true).unwrap();
-        let mut ws = accept_hdr_async(tcp, |_: &Request, mut resp: Response| {
-            resp.headers_mut()
-                .insert("sec-websocket-protocol", "stellarr.v1".parse().unwrap());
-            Ok(resp)
-        })
-        .await
-        .unwrap();
-        let payload = |signal: &Value| -> Value {
-            serde_json::from_str(signal["args"][0]["payload"].as_str().unwrap()).unwrap()
-        };
-        let says_muted = |signal: &Value| payload(signal)["muted"].as_bool().unwrap();
-        let [state, offer] = seat_with_offer(&mut ws).await;
-        (0..way.presses.1).for_each(|_| ui.mute());
-        let media = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
-        let config = CoreConfig {
-            candidates: vec![media.local_addr().unwrap()],
-            receive_label: None,
-        };
-        let mut core = Core::new(config, "test".into());
-        let id = "00000000-0000-4000-8000-000000000001";
-        let session = core.create_session(Instant::now(), id, id).unwrap();
-        let sdp = payload(&offer)["sdp"].as_str().unwrap().to_owned();
-        core.offer(Instant::now(), &session.session_id, &sdp)
-            .unwrap();
-        // Two seconds of a room in which somebody speaks, over and over.
-        let voice = audio::room_then_voice(100, 30);
-        let mut voice = voice.chunks(480).cycle();
-        let mut tick = tokio::time::interval(Duration::from_millis(10));
-        let (mut seq, mut buf) = (0, [0; 2048]);
-        // Media packets, how many came without the gaps of a quiet seat, and
-        // when the last did; what the others are told, when the call came up
-        // and when the button was pressed after that.
-        let (mut sent, mut run, mut last) = (0, 0, Instant::now());
-        let mut told = vec![says_muted(&state)];
-        let (mut up, mut turned) = (None, None);
-        loop {
-            for event in core.events(Some("test"), seq).events {
-                seq = event.seq;
-                let v = serde_json::to_value(&*event).unwrap();
-                let signal = json!({"type":"event","name":"MediaSignal","data":{"sessionId":"sid","channelId":"room","protocolVersion":1,"kind":v["kind"],"payload":v["payload"].to_string()}});
-                ws.send(Message::text(signal.to_string())).await.unwrap();
-            }
-            for t in core.take_outgoing() {
-                media.send_to(&t.contents, t.destination).await.unwrap();
-            }
-            tokio::select! {
-                _ = tick.tick() => {
-                    let now = Instant::now();
-                    if core.poll_timeout().is_some_and(|t| t <= now) {
-                        core.handle_timeout(now);
-                    }
-                    audio::stand_in::say(voice.next().unwrap());
-                }
-                got = media.recv_from(&mut buf) => {
-                    let (n, from) = got.unwrap();
-                    // RTP, without the RTCP that shares its first bits.
-                    let rtp = buf[0] >> 6 == 2 && !(64..96).contains(&(buf[1] & 0x7f));
-                    if rtp {
-                        sent += 1;
-                        let gap = std::mem::replace(&mut last, Instant::now()).elapsed();
-                        run = if gap < Duration::from_millis(100) { run + 1 } else { 1 };
-                    }
-                    core.handle_datagram(Instant::now(), from, &buf[..n]);
-                }
-                message = ws.next() => {
-                    let Message::Text(message) = message.unwrap().unwrap() else { continue };
-                    let signal: Value = serde_json::from_str(&message).unwrap();
-                    if signal["method"] == "SendVoiceSignal" {
-                        told.push(says_muted(&signal));
-                    }
-                }
-                Some(event) = updates.recv() => {
-                    let Event::Voice(update) = event else { continue };
-                    assert!(!matches!(update, Update::Failed(..)), "{update:?}");
-                    let connected = matches!(update, Update::Connected(_));
-                    ui.update(update);
-                    if connected {
-                        up = Some(Instant::now());
-                        // The key opens nothing under a mute.
-                        ui.talk(true);
-                    }
-                }
-            }
-            if !open && turned.is_none() {
-                assert_eq!(sent, 0);
-            }
-            let Some(up) = up else { continue };
-            let heard = run >= 10 && told.last() == Some(&false);
-            match (open, turned) {
-                (false, None) => {
-                    if up.elapsed() > Duration::from_millis(500) {
-                        assert_eq!((told.last(), audio::stand_in::held()), (Some(&true), 0));
-                        ui.mute();
-                        turned = Some((Instant::now(), 0));
-                    }
-                }
-                // The same call is heard once its microphone opens, so the
-                // silence was the mute's.
-                (false, Some(_)) if heard => break,
-                (true, None) if heard => {
-                    assert_eq!(audio::stand_in::held(), 1);
-                    ui.mute();
-                    turned = Some((Instant::now(), 0));
-                }
-                // Shut, it falls silent, but for what was on its way.
-                (true, Some((at, before))) => {
-                    let since = at.elapsed().as_millis();
-                    if since < 200 {
-                        turned = Some((at, sent));
-                    } else if since < 500 {
-                        assert_eq!(sent, before);
-                    } else {
-                        assert_eq!((told.last(), audio::stand_in::held()), (Some(&true), 0));
-                        break;
-                    }
-                }
-                _ => {}
-            }
-        }
-    };
-    tokio::select! {
-        _=run_calls(Arc::new(api),rx,&mail,keys,requests)=>panic!(),
-        _=mail.forward(&output)=>unreachable!(),
-        _=hub=>{},
-        _=tokio::time::sleep(Duration::from_secs(12))=>panic!("hub timeout")
-    }
-}
-
-#[tokio::test]
-async fn a_call_is_heard_by_the_chosen_way_of_opening_as_soon_as_it_is_up() {
-    // Without a press of the button, or muted and unmuted on the way; in
-    // push to talk with its key down.
-    for (ptt, presses) in [
-        (false, (0, 0)),
-        (true, (0, 0)),
-        (false, (2, 0)),
-        (false, (1, 1)),
-    ] {
-        comes_up(Way { ptt, presses }).await;
-    }
-}
-
-#[tokio::test]
-async fn a_call_muted_while_connecting_sends_no_sound_at_all_when_it_connects() {
-    // At once, or while the offer waits; and in push to talk, where the key
-    // opens nothing under it.
-    for (ptt, presses) in [
-        (false, (1, 0)),
-        (false, (0, 1)),
-        (true, (1, 0)),
-        (true, (0, 1)),
-    ] {
-        comes_up(Way { ptt, presses }).await;
-    }
 }
 
 /// The next session's opening on the same seat, after its pause: 200 to
@@ -1737,8 +1564,8 @@ fn camera_holds(rx: &Receiver) -> [Option<Arc<video::Permit>>; 2] {
 }
 
 // One owner has the camera at a time, whichever came first: the call's
-// stands for both, a preview is drawn from the activity's, and who had it
-// before has let go by the time the call hears of the next.
+// stands for both, and who had it before has let go by the time the call
+// hears of the next.
 #[test]
 fn the_camera_is_opened_once_for_the_call_and_an_activity() {
     let (mut ui, rx) = controls();
@@ -1756,6 +1583,22 @@ fn the_camera_is_opened_once_for_the_call_and_an_activity() {
     let [Some(calls), None] = camera_holds(&rx) else {
         panic!("the call has it for both")
     };
+    // One that would not open leaves the activity's as it was.
+    ui.update(Update::VideoError(
+        1,
+        ui.video_epoch,
+        Source::Camera,
+        video::CAMERA_UNAVAILABLE,
+    ));
+    let [None, Some(again)] = camera_holds(&rx) else {
+        panic!("the activity has it back")
+    };
+    ui.capture(Some(Source::Camera));
+    assert!(calls.revoked() && again.revoked());
+    let [Some(calls), None] = camera_holds(&rx) else {
+        panic!("the call has it for both")
+    };
+    ui.update(Update::CameraOpen(1, ui.video_epoch));
     // It goes off, and the activity's with it: nothing opens it again.
     ui.stop(Source::Camera);
     assert!(calls.revoked());
@@ -1764,6 +1607,7 @@ fn the_camera_is_opened_once_for_the_call_and_an_activity() {
 
     // The call's first, then the activity's: no second hold.
     ui.capture(Some(Source::Camera));
+    ui.update(Update::CameraOpen(1, ui.video_epoch));
     ui.activity_cameras(camera_wanted(&showcase, true, true));
     let [Some(calls), None] = camera_holds(&rx) else {
         panic!("the call's stands for both")
@@ -1771,22 +1615,7 @@ fn the_camera_is_opened_once_for_the_call_and_an_activity() {
     ui.activity_cameras(camera_wanted(&showcase, true, false));
     assert!(!calls.revoked(), "the call's camera goes on");
     ui.stop(Source::Camera);
-
-    // A preview lets go for the activity, and has it back after.
-    ui.preview_camera();
-    let [Some(preview), None] = camera_holds(&rx) else {
-        panic!("the preview has it")
-    };
-    ui.activity_cameras(camera_wanted(&showcase, true, true));
-    assert!(preview.revoked());
-    let [Some(preview), Some(own)] = camera_holds(&rx) else {
-        panic!("both show it")
-    };
-    assert!(preview.local && !preview.revoked() && !own.revoked());
-    ui.monitor(false);
-    assert!(preview.revoked() && !own.revoked(), "the settings closed");
-    ui.activity_cameras(vec![]);
-    assert!(own.revoked());
+    assert!(calls.revoked());
 }
 
 // A camera an activity has goes with the call and with the activity, and
@@ -1861,6 +1690,7 @@ fn two_activities_show_the_camera_that_opens_once() {
     // The call's own camera stands for both, and takes both along.
     ui.activity_cameras(both(true, true));
     ui.capture(Some(Source::Camera));
+    ui.update(Update::CameraOpen(1, ui.video_epoch));
     assert!(matches!(holds(&ui), [None, None]));
     ui.stop(Source::Camera);
     assert!(ui.cameras.iter().all(|o| o.sending().is_none()));

@@ -723,13 +723,16 @@ mod tests {
         // Closing that window lets the question go; the stage comes back.
         scene.popout_closed();
         assert!(!scene.shell.share_warning && scene.stage_panel());
-        // The camera key and the dock's camera start the preview there.
+        // The camera's key and the dock's button turn it on where they are.
         scene.media_action(PopOut);
         scene.windows();
         scene.event(Event::Key(Key::VoiceCommand(2)), 0);
         one_stage(&mut scene);
         assert!(scene.voice.as_ref().unwrap().camera());
-        assert!(scene.windows().raise);
+        scene.call_action(super::Call::Camera);
+        assert!(!scene.voice.as_ref().unwrap().camera());
+        scene.call_action(super::Call::Camera);
+        assert!(!scene.windows().raise);
         // The settings asked for there open in the main window, which comes
         // to the front, and the stage stays in its own.
         scene.with_popout(|c| c.call_action(super::Call::Footer));
@@ -793,6 +796,10 @@ mod tests {
         for on in [true, false] {
             scene.popout_event(key(Key::VoiceCommand(0)), 0);
             assert_eq!(muted(&scene), on);
+        }
+        for on in [true, false] {
+            scene.event(key(Key::VoiceCommand(2)), 0);
+            assert_eq!(scene.voice.as_ref().unwrap().camera(), on);
         }
         scene.popout_event(key(Key::VoiceCommand(2)), 0);
         assert!(scene.voice.as_ref().unwrap().camera());

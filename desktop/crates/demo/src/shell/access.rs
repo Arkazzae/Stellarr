@@ -82,15 +82,14 @@ impl ChatScene {
         }
         (!words.is_empty()).then(|| words.join(", "))
     }
-    /// A control of the call as the web has it: pressed or not, and whether
-    /// what it folds is open.
+    /// A control of the call as the web has it: pressed or not, whether what
+    /// it folds is open, and a camera that is opening or that cannot.
     pub(crate) fn call_state(&self, c: Control, node: &mut Node) {
         let Some(v) = &self.voice else { return };
         let on = match c {
             Control::Cinema => Some(self.cinema()),
             Control::FullStage => Some(self.shell.stage_full),
             Control::ScreenFull => Some(self.screen_full()),
-            Control::Camera | Control::StopCamera => Some(v.camera()),
             Control::Strip => {
                 node.set_expanded(!v.strip_hidden());
                 None
@@ -99,6 +98,14 @@ impl ChatScene {
         };
         if let Some(on) = on {
             node.set_toggled(Toggled::from(on));
+        }
+        if dock_twin(c) == Some(Call::Camera) {
+            if v.camera_pending() {
+                node.set_busy();
+            }
+            if v.camera_pending() || !v.camera_supported() {
+                node.set_disabled();
+            }
         }
     }
     /// The name of a control of the stage that the dock has too, which keeps
@@ -162,6 +169,7 @@ fn dock_twin(c: Control) -> Option<Call> {
         Control::Call(call) => Some(call),
         Control::MicToggle => Some(Call::Mic),
         Control::SoundToggle => Some(Call::Sound),
+        Control::Camera => Some(Call::Camera),
         Control::Share | Control::StopScreen => Some(Call::Screen),
         _ => None,
     }
@@ -228,6 +236,36 @@ fn the_calls_controls_say_how_they_stand() {
     assert_eq!(mic(&c), hears(false, web!("voiceBar.mute")));
     c.activate(Control::Call(media::Call::Mic));
     assert_eq!(mic(&c), hears(true, web!("voiceBar.unmute")));
+    // The camera goes by what a press does: one that is opening waits.
+    let start = web!("voiceBar.cameraStart");
+    let opens = web!("voiceBar.cameraStarting");
+    let stop = web!("voiceBar.cameraStop");
+    let camera = |c: &ChatScene, name: &str| {
+        let named = |i: &crate::accessibility::Item| i.node.label() == Some(name);
+        let node = read(c).into_iter().find(named).unwrap().node;
+        let waits = node.is_busy() && node.is_disabled();
+        assert_eq!(waits, name == opens);
+        (
+            node.toggled(),
+            node.supports_action(accesskit::Action::Click),
+        )
+    };
+    let on = |on: bool| (Some(Toggled::from(on)), true);
+    for room in [false, true] {
+        if room {
+            c.open_call_view();
+        }
+        assert_eq!(camera(&c, start), on(false));
+        c.voice.as_mut().unwrap().fixture_camera_opens();
+        assert_eq!(camera(&c, opens), on(false));
+        // Pressed meanwhile it goes on opening.
+        c.activate(Control::Call(media::Call::Camera));
+        assert_eq!(camera(&c, opens), on(false));
+        c.voice.as_mut().unwrap().capture(None);
+        c.activate(Control::Call(media::Call::Camera));
+        assert_eq!(camera(&c, stop), on(true));
+        c.activate(Control::Call(media::Call::Camera));
+    }
 }
 
 #[test]

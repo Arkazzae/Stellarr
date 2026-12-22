@@ -31,9 +31,6 @@ pub(super) struct Friends {
     /// The person whose locked conversation refused a call, for the notice
     /// under the header.
     pub refused: Option<String>,
-    /// The conversation whose call was started from the camera pill: the
-    /// camera page opens once it connects.
-    pub camera: Option<String>,
     /// Request lines answered with "not now": their card becomes a line.
     pub dismissed: Vec<String>,
     /// What was pressed in the lists and is not answered yet, the oldest

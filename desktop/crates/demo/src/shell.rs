@@ -47,7 +47,6 @@ pub(super) enum Control {
     Tune(u8, bool),
     StopVideo,
     Camera,
-    PublishCamera,
     Share,
     ShareTarget,
     ShareAudio,
@@ -70,7 +69,6 @@ pub(super) enum Control {
     FullStage,
     PopOut,
     Pip,
-    StopCamera,
     StopScreen,
     ShareVolume,
     /// Your own share's preview: hides it from its chip, shows it again
@@ -1304,12 +1302,10 @@ impl ChatScene {
         let room = &mut self.rooms[a];
         let pending = self.live.as_ref().is_some_and(|l| l.pending[a].is_some());
         match c {
-            Media | Tune(..) | StopVideo | Camera | PublishCamera | Share | ShareTarget
-            | ShareAudio | ConfirmShare | Tile(_) | TileMore(_) | Slot | Act(_) | Cinema | Grid
-            | FullStage | Strip | Unwatch | ScreenFull | StopCamera | StopScreen | ShareVolume
-            | SharePreview | ShareStop | MicToggle | SoundToggle | PopOut | Pip => {
-                self.media_action(c)
-            }
+            Media | Tune(..) | StopVideo | Camera | Share | ShareTarget | ShareAudio
+            | ConfirmShare | Tile(_) | TileMore(_) | Slot | Act(_) | Cinema | Grid | FullStage
+            | Strip | Unwatch | ScreenFull | StopScreen | ShareVolume | SharePreview
+            | ShareStop | MicToggle | SoundToggle | PopOut | Pip => self.media_action(c),
             Call(c) => self.call_action(c),
             Clip(i, n, part) => self.clip_activate(i, n, part),
             Picture(i, n) => self.channel_picture(i, n),
@@ -1597,7 +1593,6 @@ impl ChatScene {
             {
                 self.notice(language::worker_message(msg));
             }
-            self.camera_after_join();
             self.shell.rail_y = self
                 .shell
                 .rail_y
@@ -1629,36 +1624,17 @@ impl ChatScene {
         if self.pop_here().is_some() && self.pop_event(event) {
             return true;
         }
-        let shown = self.stage_shown();
-        // The search and the conversations hold some of the keys back in the
-        // main window alone.
-        let own = self.in_popout();
-        let searching = self.tools.is_open() && !own;
-        let free = !searching && (own || !self.social.open);
+        // The search holds a key back in the main window alone.
+        let searching = self.tools.is_open() && !self.in_popout();
         if let Some(v) = &mut self.voice {
             match event {
                 Event::Key(Key::VoiceCommand(n)) => {
+                    // As the web's, whatever is on the screen.
                     if v.current.is_some() {
                         match n {
                             0 => v.mute(),
                             1 => v.deafen(),
-                            // The camera waits for the call to come up.
-                            2 if !v.connected => {}
-                            2 if v.camera() => self.media_action(StopCamera),
-                            2 if free && !v.camera() && !self.shell.share_warning => {
-                                if self.parked() {
-                                    // Only over the stage there; a panel in front waits.
-                                    self.in_stage_window(|chat| {
-                                        if chat.stage_panel() {
-                                            chat.media_action(Camera)
-                                        }
-                                    });
-                                } else if shown {
-                                    self.media_action(Camera)
-                                } else {
-                                    self.media_action(Media)
-                                }
-                            }
+                            2 => v.toggle_camera(),
                             _ => {}
                         }
                     }
@@ -1733,17 +1709,18 @@ impl ChatScene {
         {
             return self.media_action(action);
         }
-        // Safety shortcuts are one-way. Only explicitly activated call controls can start capture.
+        // Safety shortcuts are one-way.
         if let Some(v) = &mut self.voice
             && v.current.is_some()
         {
             match action {
                 Hangup => self.leave_voice(),
-                Media | Tune(..) | StopVideo | Camera | PublishCamera | Share | ShareTarget
-                | ShareAudio | ConfirmShare | Tile(_) | TileMore(_) | Slot | Act(_) | Cinema
-                | Grid | FullStage | Strip | Unwatch | ScreenFull | StopCamera | StopScreen
-                | ShareVolume | SharePreview | ShareStop | MicToggle | SoundToggle | PopOut
-                | Pip | Call(_) => self.media_action(action),
+                Media | Tune(..) | StopVideo | Camera | Share | ShareTarget | ShareAudio
+                | ConfirmShare | Tile(_) | TileMore(_) | Slot | Act(_) | Cinema | Grid
+                | FullStage | Strip | Unwatch | ScreenFull | StopScreen | ShareVolume
+                | SharePreview | ShareStop | MicToggle | SoundToggle | PopOut | Pip | Call(_) => {
+                    self.media_action(action)
+                }
                 Mute if !v.muted => v.mute(),
                 Deafen if !v.deaf => v.deafen(),
                 _ => {}

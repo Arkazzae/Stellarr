@@ -184,7 +184,9 @@ impl ChatScene {
         if p.callable(c) {
             if let Some(v) = &mut self.voice {
                 v.call(&c.id, &c.peer.display_name, &c.peer.id, encrypted(c));
-                p.friends.camera = (wanted == Some(Wanted::Camera)).then(|| c.id.clone());
+                if wanted == Some(Wanted::Camera) {
+                    v.toggle_camera()
+                }
                 p.friends.refused = None;
             }
             return;
@@ -313,35 +315,14 @@ impl ChatScene {
         let out = Rect::new(r.x - 4, r.y - 4, r.width + 8, r.height + 8);
         s.border(out, radius + 4, 2, self.appearance.tones.accent_quiet);
     }
-    /// The camera pill: in this conversation's call it stops the camera or
-    /// previews it before it is sent; otherwise it starts the call and
-    /// previews the camera once connected.
+    /// The camera pill: in this conversation's call it turns the camera on or
+    /// off; otherwise it starts the call with the camera on.
     pub(super) fn camera_pill(&mut self) {
         if self.in_this_call() {
-            let on = self.voice.as_ref().is_some_and(|v| v.camera());
-            self.media_action(if on {
-                Control::StopCamera
-            } else {
-                Control::Camera
-            });
+            self.media_action(Control::Camera);
             return;
         }
         self.call_here(Some(Wanted::Camera));
-    }
-    /// A call started from the camera pill previews the camera once it is
-    /// connected, or forgets the wish when the call ends first.
-    pub(crate) fn camera_after_join(&mut self) {
-        let Some(wanted) = self.social.friends.camera.clone() else {
-            return;
-        };
-        let Some(v) = self.voice.as_ref() else { return };
-        if v.direct() != Some(wanted.as_str()) || v.current.is_none() {
-            self.social.friends.camera = None;
-        } else if v.connected {
-            self.social.friends.camera = None;
-            self.open_call_view();
-            self.media_action(Control::Camera);
-        }
     }
     pub(super) fn draw_room_head(&self, s: &mut Surface) {
         let p = &self.social;

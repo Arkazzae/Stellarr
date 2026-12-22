@@ -35,6 +35,13 @@ pub(super) const ERROR: &str = "Wideo niedostępne. Sprawdź FFmpeg, urządzenie
 /// The camera went away in a call and no other took its place
 /// (voiceClient.cameraLost).
 pub(super) const CAMERA_LOST: &str = "Kamera została odłączona i nie znaleziono urządzenia zastępczego. Podłącz kamerę i włącz obraz ponownie.";
+/// Neither the chosen camera nor the system's would open
+/// (voiceClient.cameraUnavailable).
+pub(super) const CAMERA_UNAVAILABLE: &str =
+    "Wybrana kamera jest niedostępna albo używa jej inna aplikacja.";
+/// The camera opened and gave nothing (voiceClient.cameraNoPicture).
+pub(super) const NO_PICTURE: &str =
+    "Kamera nie przekazała obrazu. Wybierz inne urządzenie i spróbuj ponownie.";
 const LIMIT: usize = 2 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

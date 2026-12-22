@@ -2265,6 +2265,7 @@ macro_rules! web {
     ("voiceBar.cameraQuality") => { tr!("Jakość obrazu", "Video quality", "Videoqualität") };
     ("voiceBar.cameraQualityMenu") => { tr!("Jakość i ustawienia kamery", "Camera quality and settings", "Kameraqualität und Einstellungen") };
     ("voiceBar.cameraStart") => { tr!("Włącz kamerę", "Turn camera on", "Kamera einschalten") };
+    ("voiceBar.cameraStarting") => { tr!("Włączam kamerę", "Turning camera on", "Kamera einschalten") };
     ("voiceBar.cameraStop") => { tr!("Wyłącz kamerę", "Turn camera off", "Kamera ausschalten") };
     ("voiceBar.channelSettings") => { tr!("Ustawienia kanału", "Channel settings", "Kanaleinstellungen") };
     ("voiceBar.cinema") => { tr!("Tryb kinowy", "Cinema mode", "Kinomodus") };

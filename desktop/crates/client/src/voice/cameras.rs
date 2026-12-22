@@ -8,8 +8,7 @@
 //!
 //! The camera opens once. While the call sends it the activities get the
 //! call's pictures; otherwise one of them opens it itself, the call's before
-//! your own, and the other and a preview in the call's settings are drawn
-//! from that.
+//! your own, and the other and the settings' preview are drawn from that.
 use super::*;
 use crate::chat_ops::activities::Lease;
 use std::sync::{Mutex, MutexGuard};
@@ -303,9 +302,8 @@ impl Controller {
     /// change, so that it is never opened twice.
     pub(super) fn hold_camera(&mut self) {
         let seat = self.current.map(|_| self.generation);
-        let sent = self.capture.as_ref().is_some_and(|p| !p.local);
         // The first that shows it holds it, and the other gets its pictures.
-        let mut held = sent;
+        let mut held = self.capture.is_some();
         let mut opens = None;
         for order in &mut self.cameras {
             // The seat in the call's activity went with the call.
@@ -326,11 +324,6 @@ impl Controller {
             return;
         };
         order.seat = seat;
-        // An open preview lets go, and shows the activity's pictures.
-        if let Some(preview) = &mut self.capture {
-            preview.stop();
-            *preview = Arc::new(video::Permit::preview());
-        }
         self.checks.lend_camera();
         order.permit = Some(Arc::new(if order.want.lease.is_some() {
             video::Permit::publish(false)

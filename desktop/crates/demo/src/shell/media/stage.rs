@@ -199,18 +199,6 @@ impl ChatScene {
                 self.paint_side(s, c, b, hover == Some(c));
             }
         }
-        if v.preview_only() {
-            // Between the tiles and the bar, while the camera is yours alone.
-            let words = tr!(
-                "Podgląd kamery · tylko dla Ciebie",
-                "Camera preview · only you can see this",
-                "Kameravorschau · nur für dich"
-            );
-            let port = self.stage_port(v);
-            let x = r.x + (r.width.saturating_sub(width(words, 12)) / 2) as i32;
-            let y = port.y + port.height as i32 - 3;
-            label(s, x, y, r.x + r.width as i32 - 5, words, 12, BODY);
-        }
         self.paint_call_bar(s, v);
         if let (Some(p), Some(n)) = (&v.problem, self.room_problem(v)) {
             self.paint_problem(s, p, &n, hover, self.shell.media_focus);
@@ -290,6 +278,7 @@ mod tests {
             title.map(|t| t.1.into_owned())
         };
         assert_eq!(says(MicToggle).as_deref(), Some(web!("voiceBar.mute")));
+        assert_eq!(says(Camera).as_deref(), Some(web!("voiceBar.cameraStart")));
         assert_eq!(says(Share).as_deref(), Some(web!("voiceBar.shareScreen")));
         assert_eq!(says(Hangup).as_deref(), Some(web!("voiceBar.disconnect")));
         // A tile's click has no words.
@@ -315,8 +304,9 @@ mod tests {
                 Share,
                 ConfirmShare,
                 StopScreen,
-                StopCamera,
+                Camera,
             ] {
+                let was = scene.voice.as_ref().unwrap().camera();
                 let buttons = scene.media_buttons();
                 // Controls over a tile lie on it; nothing else overlaps.
                 for (i, (c, rect, _)) in buttons.iter().enumerate() {
@@ -349,7 +339,7 @@ mod tests {
                     }
                     ConfirmShare => assert!(v.camera() && v.sharing()),
                     StopScreen => assert!(v.camera() && !v.sharing()),
-                    StopCamera => assert!(!v.camera()),
+                    Camera => assert_eq!(v.camera(), !was),
                     _ => {}
                 }
             }

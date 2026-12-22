@@ -154,20 +154,14 @@ impl ChatScene {
                 web!("shell.muteSound")
             },
         ));
-        if v.camera() {
-            if v.preview_only() && v.preview.is_some() {
-                say.push((
-                    PublishCamera,
-                    tr!("Nadaj obraz", "Start video", "Video starten"),
-                ))
-            }
-            say.push((StopCamera, web!("voiceBar.cameraStop")));
-        } else {
-            say.push((
-                Camera,
-                tr!("Podgląd kamery", "Camera preview", "Kameravorschau"),
-            ))
-        }
+        say.push((
+            Camera,
+            if v.camera_supported() {
+                Call::Camera.label(v)
+            } else {
+                super::dock::no_camera()
+            },
+        ));
         if !compact {
             say.push(caret(Menu::Camera));
         }
@@ -377,10 +371,7 @@ impl ChatScene {
                 MicToggle => ("mic", 19, u8::from(v.talking()) * 3),
                 SoundToggle if v.deaf => ("headphonesSlash", 19, 2),
                 SoundToggle => ("headphones", 19, 0),
-                PublishCamera => ("broadcast", 19, 3),
-                StopCamera if v.preview_only() => ("camera", 19, 1),
-                StopCamera => ("camera", 19, 3),
-                Camera => ("camera", 19, 0),
+                Camera => ("camera", 19, u8::from(v.camera()) * 3),
                 StopScreen => ("screencast", 22, 3),
                 Share => ("screencast", 22, 0),
                 Tune(26, _) => ("game", 20, 0),
@@ -425,7 +416,6 @@ impl ChatScene {
 /// else stays the button it was, and its colours go over.
 pub(super) fn button(c: Control) -> impl std::hash::Hash + Copy {
     let c = match c {
-        StopCamera => Camera,
         StopScreen => Share,
         c => c,
     };
@@ -681,8 +671,6 @@ mod tests {
         // The way out to the settings closes the panel. They open over the
         // stage, which is there after them with the camera as it was.
         scene.media_action(Camera);
-        scene.voice.as_mut().unwrap().preview = Some(fixture_picture(64, 36, |_| {}));
-        scene.media_action(PublishCamera);
         click(&mut scene, MIC);
         click(&mut scene, Control::Call(Call::Footer));
         assert!(scene.shell.pop.menu.is_none() && scene.appearance.open);

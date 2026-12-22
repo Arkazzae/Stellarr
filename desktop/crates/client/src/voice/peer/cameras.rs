@@ -348,14 +348,15 @@ impl Cameras {
     pub fn key_wanted(&self) -> Option<video::Layer> {
         (self.relays() && self.key.swap(false, Ordering::Relaxed)).then_some(self.layer)
     }
-    /// Runs the camera an activity has itself; its newest picture, for a preview in
-    /// the call's settings.
-    pub fn tick(&mut self, routes: &devices::Routes) -> Option<Arc<Picture>> {
-        let permit = self.orders.iter().find_map(|o| o.permit.clone())?;
+    /// Runs the camera an activity has itself.
+    pub fn tick(&mut self, routes: &devices::Routes) {
+        let Some(permit) = self.orders.iter().find_map(|o| o.permit.clone()) else {
+            return;
+        };
         // Taken back or lost already: the next order says what follows.
         if permit.revoked() {
             self.capture = None;
-            return None;
+            return;
         }
         if self.capture.is_none() {
             let (plan, clock) = (crate::voice::cameras::plan(), self.site.clock);
@@ -372,7 +373,9 @@ impl Cameras {
             }
             self.capture = None;
         }
-        let (_, capture) = self.capture.as_mut()?;
+        let Some((_, capture)) = self.capture.as_mut() else {
+            return;
+        };
         if self.key.swap(false, Ordering::Relaxed) {
             capture.request_keyframe(None);
         }
@@ -383,7 +386,6 @@ impl Cameras {
         if let Some(picture) = &picture {
             self.picture(picture)
         }
-        picture
     }
 }
 

@@ -90,6 +90,7 @@ impl Call {
         match self {
             Call::Mic => web!("voice.microphone"),
             Call::Sound => web!("shell.muteSound"),
+            Call::Camera if v.camera_pending() => web!("voiceBar.cameraStarting"),
             Call::Camera if v.camera() => web!("voiceBar.cameraStop"),
             Call::Camera => web!("voiceBar.cameraStart"),
             Call::Screen => web!("voiceBar.shareScreen"),
@@ -110,6 +111,7 @@ impl Call {
         Some(match self {
             Call::Mic => mic_title(v),
             Call::Sound if v.deaf => web!("shell.unmuteSound").into(),
+            Call::Camera if !v.camera_supported() => no_camera().into(),
             Call::Screen if v.sharing() => web!("shell.stopSharing").into(),
             Call::Sound
             | Call::Camera
@@ -135,6 +137,15 @@ impl Call {
             _ => return None,
         })
     }
+}
+/// Why the camera's button does nothing. The web's
+/// `voiceBar.cameraUnsupported` speaks of the browser.
+pub(super) fn no_camera() -> &'static str {
+    tr!(
+        "Ten system nie udostępnia kamery dla rozmów.",
+        "This system does not provide a camera for calls.",
+        "Dieses System bietet keine Kamera für Anrufe."
+    )
 }
 /// What pressing the microphone does, and how it is held open by a key.
 fn mic_title(v: &Controller) -> String {
@@ -528,25 +539,23 @@ impl ChatScene {
             | Call::Invite => {}
             Call::Mic => v.mute(),
             Call::Sound => v.deafen(),
+            Call::Camera => v.toggle_camera(),
             _ if !v.connected => {}
-            // Capture keeps its consent: a private preview first, a confirmed share.
-            Call::Camera if v.camera() => v.stop(Source::Camera),
             Call::Screen if v.sharing() => v.stop(Source::Screen),
             // Only over the stage there; a panel in front waits.
-            Call::Camera | Call::Screen if self.parked() => {
+            Call::Screen if self.parked() => {
                 self.in_stage_window(|chat| {
                     if chat.stage_panel() {
                         chat.call_action(c)
                     }
                 });
             }
-            Call::Camera | Call::Screen => {
-                // The preview and the question are on the stage, so no
-                // drawer stays over it.
+            Call::Screen => {
+                // The question is on the stage, so no drawer stays over it.
                 self.close_drawers();
                 self.dm_close_drawer();
                 self.open_call_view();
-                self.media_action(if c == Call::Camera { Camera } else { Share });
+                self.media_action(Share);
             }
             Call::Board => self.open_board(),
         }
@@ -610,7 +619,7 @@ impl ChatScene {
         };
         // What has to wait for the call to come up steps back until then.
         let answers = match c {
-            Call::Mic | Call::Sound => v.current.is_some(),
+            Call::Mic | Call::Sound | Call::Camera => v.current.is_some(),
             Call::Menu(_) => true,
             _ => v.connected,
         };
@@ -990,11 +999,13 @@ pub(super) mod tests {
         press(&mut scene, Call::Mic);
         assert!(scene.voice.as_ref().unwrap().muted);
         press(&mut scene, Call::Sound);
-        press(&mut scene, Call::Camera);
-        let v = scene.voice.as_ref().unwrap();
-        assert!(scene.stage_panel() && v.preview_only());
-        scene.leave_call_view();
-        assert!(scene.voice.as_ref().unwrap().source().is_none());
+        // The camera is on for everybody at once and opens nothing here.
+        let shown = scene.stage_panel();
+        for on in [true, false] {
+            press(&mut scene, Call::Camera);
+            assert_eq!(scene.voice.as_ref().unwrap().camera(), on);
+            assert_eq!(scene.stage_panel(), shown);
+        }
         press(&mut scene, Call::Screen);
         assert!(scene.shell.share_warning);
         assert!(scene.voice.as_ref().unwrap().source().is_none());
@@ -1348,6 +1359,12 @@ pub(super) mod tests {
         press(&mut scene, Call::Mic);
         assert_eq!(note(&mut scene, Call::Mic), says("Wyłącz wyciszenie"));
         press(&mut scene, Call::Mic);
+        assert_eq!(note(&mut scene, Call::Camera), says("Włącz kamerę"));
+        press(&mut scene, Call::Camera);
+        assert_eq!(note(&mut scene, Call::Camera), says("Wyłącz kamerę"));
+        scene.voice.as_mut().unwrap().fixture_camera_opens();
+        assert_eq!(note(&mut scene, Call::Camera), says("Włączam kamerę"));
+        scene.voice.as_mut().unwrap().capture(None);
         assert_eq!(note(&mut scene, Call::Sound), says("Wycisz dźwięk"));
         press(&mut scene, Call::Sound);
         assert_eq!(note(&mut scene, Call::Sound), says("Włącz dźwięk"));

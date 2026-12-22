@@ -113,6 +113,8 @@ messages! {
     ("Ten adres jest zajęty.", "Address already in use.", "Adresse bereits vergeben."),
     ("Wysyłka poczty jest niedostępna.", "Email delivery unavailable.", "E-Mail-Versand nicht verfügbar."),
     ("Wideo niedostępne. Sprawdź FFmpeg, urządzenie i uprawnienia.", "Video unavailable. Check FFmpeg, device and permissions.", "Video nicht verfügbar. FFmpeg, Gerät und Rechte prüfen."),
+    ("Wybrana kamera jest niedostępna albo używa jej inna aplikacja.", "The selected camera is unavailable or another app is using it.", "Die ausgewählte Kamera ist nicht verfügbar oder eine andere App verwendet sie."),
+    ("Kamera nie przekazała obrazu. Wybierz inne urządzenie i spróbuj ponownie.", "The camera sent no picture. Choose another device and try again.", "Die Kamera schickte kein Bild. Wählen Sie ein anderes Gerät und versuchen Sie es erneut."),
     ("Kamera została odłączona i nie znaleziono urządzenia zastępczego. Podłącz kamerę i włącz obraz ponownie.", "The camera was disconnected and no replacement was found. Plug in a camera and turn the video on again.", "Die Kamera wurde getrennt und kein Ersatz gefunden. Schließen Sie eine Kamera an und schalten Sie das Video erneut ein."),
     ("Urządzenie audio jest niedostępne. Sprawdź uprawnienia i ustawienia systemu.", "Audio device unavailable. Check permissions and system settings.", "Audiogerät nicht verfügbar. Rechte und Systemeinstellungen prüfen."),
     ("Dostęp do mikrofonu został zablokowany. Zezwól na niego w ustawieniach systemu i spróbuj ponownie.", "Microphone access was blocked. Allow it in your system settings and try again.", "Der Mikrofonzugriff wurde blockiert. Erlaube ihn in den Systemeinstellungen und versuche es erneut."),

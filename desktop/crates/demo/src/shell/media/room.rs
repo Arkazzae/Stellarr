@@ -167,10 +167,6 @@ impl ChatScene {
             self.shell.pop.menu = None;
         }
         if let Some(v) = &mut self.voice {
-            // A camera nobody but you sees does not run on unseen.
-            if v.preview_only() {
-                v.stop(Source::Camera)
-            }
             v.stage_hidden(true)
         }
         self.settle_call_view();

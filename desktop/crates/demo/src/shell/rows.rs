@@ -521,7 +521,11 @@ impl ChatScene {
             v.sources
                 .iter()
                 .any(|t| t.user == m.user_id && t.source == kind)
-                || me && v.source() == Some(kind)
+                || me
+                    && match kind {
+                        Source::Camera => v.camera(),
+                        Source::Screen => v.sharing(),
+                    }
         };
         OccupantMarks {
             speaking: v.speaking(&m.user_id),

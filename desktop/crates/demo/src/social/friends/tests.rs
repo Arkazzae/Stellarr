@@ -1462,7 +1462,7 @@ fn on_a_phone_the_name_opens_the_profile_and_the_topic_gives_way() {
 }
 
 #[test]
-fn the_camera_pill_calls_and_previews_the_camera_once_connected() {
+fn the_camera_pill_calls_with_the_camera_on_and_turns_it_off() {
     let mut scene = dm(1280, 720, with("off", None, None));
     press(&mut scene, |b| *b == Button::Camera);
     assert_eq!(scene.voice.as_ref().unwrap().direct(), Some("dm"));
@@ -1470,12 +1470,19 @@ fn the_camera_pill_calls_and_previews_the_camera_once_connected() {
     for generation in 0..8 {
         scene.voice_update(stellarr_client::voice::Update::Connected(generation));
     }
-    let v = scene.voice.as_ref().unwrap();
-    assert!(v.connected && v.preview_only());
-    assert!(scene.stage_panel() && scene.social.friends.camera.is_none());
+    let on = |scene: &ChatScene| {
+        let v = scene.voice.as_ref().unwrap();
+        assert!(v.connected);
+        v.camera()
+    };
+    assert!(on(&scene) && scene.stage_panel());
     // In the call the pills stay, the call one pressed.
     assert!(scene.in_this_call() && has(&scene, |b| *b == Button::Call));
     paint(&scene);
+    for now in [false, true] {
+        press(&mut scene, |b| *b == Button::Camera);
+        assert_eq!(on(&scene), now);
+    }
 }
 
 #[test]

@@ -49,7 +49,7 @@ impl ChatScene {
         let meter = voice.as_mut().and_then(|v| v.activity_level(measures));
         let camera = voice
             .as_ref()
-            .is_some_and(|v| v.current.is_some() && v.camera() && !v.preview_only());
+            .is_some_and(|v| v.current.is_some() && v.camera());
         // The call's camera going off takes the activity's along before the
         // voice side hears what the activity wants.
         let mut wanted = vec![];

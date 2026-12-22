@@ -264,8 +264,7 @@ impl Snapshot {
         let mut node = Node::new(role);
         node.set_label(name);
         node.add_action(Request::Focus);
-        // What opens the microphone, the camera or the screen to others takes
-        // ordinary input.
+        // What starts a recording, a call or a share takes ordinary input.
         if matches!(role, Role::Button | Role::Tab)
             && !matches!(
                 target,
@@ -274,9 +273,6 @@ impl Snapshot {
                         | Control::Tape(composer::voice::Knob::Retry)
                         | Control::Voice(_)
                         | Control::Occupant(..)
-                        | Control::MicToggle
-                        | Control::Camera
-                        | Control::PublishCamera
                         | Control::Share
                         | Control::ConfirmShare
                 )

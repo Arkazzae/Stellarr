@@ -109,14 +109,9 @@ impl Controller {
             return;
         }
         self.routes.selected[kind as usize] = name.map(str::to_owned);
-        if kind == DeviceKind::Camera && self.camera() {
-            let local = self.preview_only();
+        if kind == DeviceKind::Camera && self.capture.is_some() {
             self.revoke(Source::Camera);
-            self.capture = Some(Arc::new(if local {
-                video::Permit::preview()
-            } else {
-                video::Permit::publish(false)
-            }));
+            self.capture = Some(Arc::new(video::Permit::publish(false)));
         }
         self.send_stage();
     }

@@ -406,7 +406,19 @@ impl ChatScene {
                 rows.push(Row::Footer(web!("voiceBar.moreSoundSettings")));
             }
             Menu::Camera => {
-                video(&mut rows, false);
+                if v.camera_supported() {
+                    video(&mut rows, false);
+                } else {
+                    // The web's `voiceBar.cameraUnavailable` speaks of the
+                    // browser.
+                    let none = tr!(
+                        "Niedostępna w tym systemie",
+                        "Unavailable on this system",
+                        "Nicht verfügbar auf diesem System"
+                    );
+                    rows.push(Row::Head(web!("voiceBar.cameraDrawerTitle"), none.into()));
+                    rows.push(Row::Hint(super::dock::no_camera().into()));
+                }
                 rows.push(Row::Sep);
                 rows.push(Row::Footer(web!("voiceBar.moreVideoSettings")));
             }

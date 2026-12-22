@@ -2698,7 +2698,7 @@ mod tests {
         let me = scene.shell.me_id.clone();
         let v = scene.voice.as_mut().unwrap();
         v.capture(Some(Source::Screen));
-        v.preview_camera();
+        v.capture(Some(Source::Camera));
         // At full size, eight pictures hold far more than the 16 MiB of
         // sprites a frame may upload; none goes through them.
         let full = fixture_picture(1920, 1080, |frame| frame.clear(rgb(22, 31, 53)));

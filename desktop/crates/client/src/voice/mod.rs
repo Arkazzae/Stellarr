@@ -113,6 +113,8 @@ pub enum Update {
     Preview(u64, u64, Arc<Picture>),
     /// Your own shared screen as the others see it, for its tile.
     SharePreview(u64, u64, Arc<Picture>),
+    /// The camera asked for gives pictures.
+    CameraOpen(u64, u64),
     /// The camera or share stopped, and why.
     VideoError(u64, u64, Source, &'static str),
     /// The system ended a capture, as a cancelled screen picker does.
@@ -275,6 +277,8 @@ pub struct Controller {
     repairs: u64,
     peer_id: String,
     capture: Option<Arc<video::Permit>>,
+    /// The camera has yet to give its first picture.
+    camera_opens: bool,
     sharing: Option<Arc<video::Permit>>,
     share_epoch: u64,
     watching: Option<Track>,
@@ -343,6 +347,7 @@ fn fresh_controller(
             sources: vec![],
             streams: Default::default(),
             capture: None,
+            camera_opens: false,
             watching: None,
             stage: Default::default(),
             strip_hidden: false,
@@ -401,9 +406,6 @@ impl Controller {
     pub fn watching(&self) -> Option<&Track> {
         self.watching.as_ref()
     }
-    pub fn preview_only(&self) -> bool {
-        self.capture.as_ref().is_some_and(|permit| permit.local)
-    }
     pub fn monitor(&mut self, open: bool) {
         self.routes.monitor = open;
         if !open {
@@ -412,30 +414,29 @@ impl Controller {
             self.routes.listen = false;
             self.preview = None;
             self.share_picture = None;
-            if self.preview_only() {
-                self.stop(Source::Camera);
-                return;
-            }
         }
         self.send();
     }
-    pub fn preview_camera(&mut self) {
-        if self.connected && !self.camera() {
-            self.routes.monitor = true;
-            self.video_epoch += 1;
-            self.solved(problem::Kind::Camera);
-            self.checks.lend_camera();
-            self.capture = Some(Arc::new(video::Permit::preview()));
-            self.send();
+    /// The camera's button and key, as the web's `toggleCamera`: it is on for
+    /// everybody as soon as it opens, or off. One that is opening waits.
+    pub fn toggle_camera(&mut self) {
+        if self.camera() {
+            self.stop(Source::Camera)
+        } else if self.camera_supported() && !self.camera_pending() {
+            self.capture(Some(Source::Camera))
         }
     }
-    pub fn publish_camera(&mut self) {
-        if self.preview_only() && self.preview.is_some() {
-            self.capture(Some(Source::Camera));
-        }
-    }
+    /// Your camera is on.
     pub fn camera(&self) -> bool {
-        self.capture.is_some()
+        self.capture.is_some() && !self.camera_opens
+    }
+    /// Your camera was asked for and has given no picture yet.
+    pub fn camera_pending(&self) -> bool {
+        self.capture.is_some() && self.camera_opens
+    }
+    /// Whether the app can open a camera on this system.
+    pub fn camera_supported(&self) -> bool {
+        cfg!(any(windows, target_os = "linux")) || self.tx.is_closed()
     }
     pub fn sharing(&self) -> bool {
         self.sharing.is_some()
@@ -470,7 +471,7 @@ impl Controller {
         }
     }
     pub fn stop(&mut self, kind: Source) {
-        if kind == Source::Camera && !self.preview_only() {
+        if kind == Source::Camera && self.camera() {
             self.camera_off();
         }
         self.revoke(kind);
@@ -481,11 +482,15 @@ impl Controller {
     }
     pub fn capture(&mut self, source: Option<Source>) {
         match source {
-            Some(Source::Camera) if self.connected => {
+            // Asked for while the call connects, it opens once the call is up.
+            Some(Source::Camera) if self.current.is_some() => {
                 self.revoke(Source::Camera);
                 self.solved(problem::Kind::Camera);
                 self.checks.lend_camera();
                 self.capture = Some(Arc::new(video::Permit::publish(false)));
+                // A detached controller opens none and has it on at once.
+                self.camera_opens = !self.tx.is_closed();
+                return self.send_stage();
             }
             Some(Source::Screen) if self.connected && !self.sharing() => {
                 let system = self.share_audio && self.can_share_audio();
@@ -899,7 +904,7 @@ impl Controller {
                 if g == self.generation
                     && epoch == self.video_epoch
                     && self.sees_camera()
-                    && self.camera() =>
+                    && self.capture.is_some() =>
             {
                 self.preview = Some(p)
             }
@@ -917,6 +922,9 @@ impl Controller {
             Update::Speakers(g, ids) if g == self.generation => self.stage.speakers = ids,
             Update::Link(g, rtt, loss) if g == self.generation => self.link.observe(rtt, loss),
             Update::Unsteady(g, broken) if g == self.generation => self.unsteady = broken,
+            Update::CameraOpen(g, epoch) if g == self.generation && epoch == self.video_epoch => {
+                self.camera_opens = false
+            }
             Update::VideoError(g, epoch, kind, why)
                 if g == self.generation
                     && epoch

@@ -608,12 +608,11 @@ fn shown_tiles_watch_focus_and_leave_revoke_video_and_share_audio() {
     assert!(c.expire_ended(3100));
     assert!(!c.tiles().contains(&screen) && c.focused().is_none());
     c.capture(Some(Source::Screen));
-    c.preview_camera();
-    let share = rx.borrow().as_ref().unwrap().sharing.clone().unwrap();
-    c.monitor(false);
-    assert!(!c.camera() && !share.revoked() && rx.borrow().as_ref().unwrap().wanted.is_empty());
     c.capture(Some(Source::Camera));
+    let share = rx.borrow().as_ref().unwrap().sharing.clone().unwrap();
     let cam = rx.borrow().as_ref().unwrap().capture.clone().unwrap();
+    c.monitor(false);
+    assert!(!share.revoked() && rx.borrow().as_ref().unwrap().wanted.is_empty());
     c.stop(Source::Screen);
     assert!(share.revoked() && !cam.revoked());
     c.select(None);
@@ -844,6 +843,11 @@ impl Controller {
     /// A picture of your own camera, as its preview decoder would give it.
     pub fn fixture_camera_preview(&mut self, picture: Arc<Picture>) {
         self.update(Update::Preview(self.generation, self.video_epoch, picture));
+    }
+    /// The camera as it is while the system opens it.
+    pub fn fixture_camera_opens(&mut self) {
+        self.capture(Some(Source::Camera));
+        self.camera_opens = true;
     }
     /// A picture of your own share, as its decoder would give it.
     pub fn fixture_share_preview(&mut self, picture: Arc<Picture>) {

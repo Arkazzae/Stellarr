@@ -286,7 +286,12 @@ impl Capture {
             .spawn(move || {
                 let shared = job.shared.clone();
                 if let Err(error) = job.run(input) {
-                    shared.fail(error);
+                    let opened = shared.pictures.load(Ordering::Relaxed) > 0;
+                    shared.fail(if gives_way && !opened && error == ERROR {
+                        CAMERA_UNAVAILABLE
+                    } else {
+                        error
+                    });
                 }
             })
             .map_err(|_| ERROR)?;
@@ -351,6 +356,10 @@ impl Capture {
     pub fn ended(&self) -> bool {
         self.process.0.revoked() || self.screen.as_ref().is_some_and(|s| !s.valid())
     }
+    /// Whether a picture came: the device is open.
+    pub fn opened(&self) -> bool {
+        self.shared.pictures.load(Ordering::Relaxed) > 0
+    }
     /// Whether the camera gave way to the system's since the last call.
     pub fn gave_way(&self) -> bool {
         self.shared.gave_way.swap(false, Ordering::AcqRel)
@@ -383,10 +392,10 @@ impl Capture {
             self.process.0.end_producer();
             return None;
         }
-        Some(if self.gives_way && used {
-            CAMERA_LOST
-        } else {
-            ERROR
+        Some(match (self.gives_way, used) {
+            (true, true) => CAMERA_LOST,
+            (true, false) => NO_PICTURE,
+            _ => ERROR,
         })
     }
     /// The shared screen's sound, when the share includes it; `sealed` in
@@ -452,6 +461,10 @@ impl Input {
         let selected = routes.selected[2]
             .clone()
             .or_else(|| env::var("STELLARR_CAMERA").ok());
+        #[cfg(test)]
+        if let Some(pictures) = selected.as_ref().and_then(|d| d.strip_prefix("lavfi:")) {
+            return Ok(Self::Lavfi(vec![pictures.into()]));
+        }
         match source {
             Source::Camera if cfg!(windows) => Ok(Self::Camera(selected)),
             Source::Camera if cfg!(target_os = "linux") => {
@@ -1405,18 +1418,23 @@ mod tests {
         assert!(swaps == [false, true] && sent > 20, "{swaps:?} {sent}");
         // One that opens and ends without a picture gives way once, and the
         // one that takes over is not opened again when it does the same.
-        let empty = "testsrc2=s=320x240:r=24:d=1,select=0";
+        let empty = "testsrc2=s=320x240:r=24:d=1,trim=start=9";
         let (swaps, sent, _) = swapped(&[empty, short]);
         assert!(swaps == [false, true] && sent > 20, "{swaps:?} {sent}");
         let (swaps, sent, why) = swapped(&[short, empty]);
         assert_eq!((swaps, why), (vec![true], CAMERA_LOST));
         assert!(sent > 20, "{sent}");
-        assert_eq!(swapped(&[empty, empty]), (vec![false], 0, ERROR));
-        assert_eq!(swapped(&[empty]), (vec![], 0, ERROR));
+        let none = |swaps| (swaps, 0, CAMERA_UNAVAILABLE);
+        assert_eq!(swapped(&[empty, empty]), none(vec![false]));
+        assert_eq!(swapped(&[empty]), none(vec![]));
         // Neither opens: it never worked, so it is not lost.
-        assert_eq!(swapped(&[broken, broken]), (vec![false], 0, ERROR));
+        assert_eq!(swapped(&[broken, broken]), none(vec![false]));
         // The system's own that will not open is not tried twice.
-        assert_eq!(swapped(&[broken]), (vec![], 0, ERROR));
+        assert_eq!(swapped(&[broken]), none(vec![]));
+        // One that opens and gives nothing is not waited for longer than
+        // FIRST, and says so.
+        let dark = "testsrc2=s=320x240:r=24,trim=start=1000000";
+        assert_eq!(swapped(&[dark]), (vec![], 0, NO_PICTURE));
     }
 
     /// Needs FFmpeg with libvpx; the bundled one has it.

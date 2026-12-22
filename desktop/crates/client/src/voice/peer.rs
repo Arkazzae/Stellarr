@@ -603,12 +603,20 @@ fn arrived(data: &str0m::media::MediaData, payload: Vec<u8>) -> audio::Packet {
     }
 }
 
-/// What goes out besides the voice. A preview stays here.
+/// What the camera or the screen sends. A camera has nothing for the others
+/// before its first picture, as the web's, which is published once it is open:
+/// until then nobody is offered it and the link is not tried for it.
+fn outgoing(captures: &[Option<video::Capture>; 2], i: usize) -> Option<&video::Capture> {
+    captures[i]
+        .as_ref()
+        .filter(|capture| i == 1 || capture.opened())
+}
+/// What goes out besides the voice.
 fn runs(target: &Target, captures: &[Option<video::Capture>; 2], starts: [u64; 2]) -> Runs {
     let permits = [&target.capture, &target.sharing];
     let [camera, screen] = [0, 1].map(|i| {
-        let permit = permits[i].as_ref().filter(|permit| !permit.local)?;
-        captures[i].as_ref()?;
+        let permit = permits[i].as_ref()?;
+        outgoing(captures, i)?;
         Some((starts[i], permit.system))
     });
     let sound = screen.filter(|(_, sound)| *sound);
@@ -737,6 +745,8 @@ pub(super) async fn run(
     // How often each was started, and whether its pictures are taken.
     let mut starts = [0; 2];
     let mut taken = [false; 2];
+    // The start of the camera that the window was told is open.
+    let mut opened = 0;
     // The call's video clock: a camera turned off and on goes on in time.
     let clock = Instant::now();
     let site = |ip, hub, link: &Link| cameras::Site {
@@ -1337,9 +1347,7 @@ pub(super) async fn run(
                     link.follow|=target.direct && peer.crypto.is_none();
                 }
                 if link.silent(last_message){continue}
-                // The activity's own camera, which the settings' preview shows
-                // too while it holds the device.
-                let mirrored=shown.tick(&current.routes);
+                shown.tick(&current.routes);
                 if ice_lost.is_some_and(|at|at.elapsed()>=ICE_GRACE){lost=true;continue}
                 // In a private call nothing of yours goes out while the other
                 // person is away, or has yet to say whether they encrypt as
@@ -1397,12 +1405,6 @@ pub(super) async fn run(
                             continue
                         }
                         let monitor=if i==0{current.routes.monitor}else{current.share_monitor};
-                        if i==0 && permit.local && shown.holds(){
-                            if monitor && let Some(picture)=mirrored.clone(){
-                                out.emit(Event::Voice(Update::Preview(target.generation,epoch,picture))).await;
-                            }
-                            continue
-                        }
                         let mut failed=false;
                         // The preset follows the menu while the camera or
                         // share goes on.
@@ -1418,6 +1420,10 @@ pub(super) async fn run(
                         // The camera's switch is only remembered, as on the web.
                         if i==0 && captures[0].as_ref().is_some_and(|capture|capture.gave_way()) && current.routes.selected[2].take().is_some(){
                             out.emit(Event::Voice(Update::Device(target.generation,devices::DeviceKind::Camera,devices::Fallback::Switched))).await;
+                        }
+                        if i==0 && opened!=starts[0] && captures[0].as_ref().is_some_and(|capture|capture.opened()){
+                            opened=starts[0];
+                            out.emit(Event::Voice(Update::CameraOpen(target.generation,epoch))).await;
                         }
                         // Whoever takes them starts from a whole picture.
                         let took=std::mem::replace(&mut taken[i],peer.carries(kind));
@@ -1466,7 +1472,8 @@ pub(super) async fn run(
                             captures[i]=None;
                             published[i]=None;
                             link.state(muted,published,peer.watching.as_ref()).await?;
-                            out.emit(Event::Voice(Update::VideoError(target.generation,epoch,kind,trouble.filter(|why|*why==video::CAMERA_LOST).unwrap_or(video::ERROR)))).await;
+                            let why=trouble.filter(|why|i==0 && !why.is_empty()).unwrap_or(video::ERROR);
+                            out.emit(Event::Voice(Update::VideoError(target.generation,epoch,kind,why))).await;
                         }
                     }
                     // The uplink's estimate shared out among the layers
@@ -1474,7 +1481,7 @@ pub(super) async fn run(
                     let plans=[Source::Camera,Source::Screen].map(|kind|video::Plan::new(kind,&current.routes,peer.crypto.is_some(),peer.simulcast));
                     let permits=[&current.capture,&current.sharing];
                     let sending=[0,1].map(|i|{
-                        captures[i].as_ref().filter(|_|heard)?;
+                        outgoing(&captures,i).filter(|_|heard)?;
                         let permit=permits[i].as_ref()?;
                         Some(video::allocator::Sending{id:Arc::as_ptr(permit) as usize,plan:&plans[i],sound:permit.system})
                     });

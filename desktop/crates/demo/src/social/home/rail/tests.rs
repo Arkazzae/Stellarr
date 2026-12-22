@@ -674,8 +674,13 @@ fn every_dock_control_works_from_the_messages_rail() {
     assert!(call(&s).deaf && !call(&s).muted);
     press(&mut s, Control::Call(Call::Sound));
     assert!(!call(&s).deaf);
-    // The camera and the screen keep their consent on the call's stage,
-    // which is in the server's room.
+    // The camera is on at once, wherever its button is pressed.
+    for on in [true, false] {
+        press(&mut s, Control::Call(Call::Camera));
+        assert!(s.social.open && call(&s).camera() == on);
+    }
+    // The screen keeps its question on the call's stage, which is in the
+    // server's room.
     let back = |s: &mut ChatScene| {
         s.leave_call_view();
         assert!(!s.shell.media_open && call(s).source().is_none());
@@ -684,10 +689,6 @@ fn every_dock_control_works_from_the_messages_rail() {
         s.social_result(View::List(list()));
         assert!(s.social.open);
     };
-    press(&mut s, Control::Call(Call::Camera));
-    assert!(s.stage_panel() && !s.social.open && call(&s).preview_only());
-    s.media_action(Control::StopCamera);
-    back(&mut s);
     press(&mut s, Control::Call(Call::Screen));
     assert!(s.shell.share_warning && !s.social.open && call(&s).source().is_none());
     s.event(Event::Key(Key::Escape), 0);

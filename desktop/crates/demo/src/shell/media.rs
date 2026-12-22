@@ -108,9 +108,9 @@ impl ChatScene {
         }
         let Some(v) = self.voice.as_mut() else { return };
         self.shell.media_focus = None;
-        // Muting answers from the moment you join; the rest waits for the
-        // call to come up.
-        if !v.connected && !matches!(c, Media | MicToggle | SoundToggle) {
+        // Muting and the camera answer from the moment you join; the rest
+        // waits for the call to come up.
+        if !v.connected && !matches!(c, Media | MicToggle | SoundToggle | Camera) {
             return;
         }
         match c {
@@ -161,8 +161,7 @@ impl ChatScene {
                 v.capture(Some(Source::Screen));
                 self.shell.share_warning = false;
             }
-            Camera if self.shell.media_open => v.preview_camera(),
-            PublishCamera if self.shell.media_open => v.publish_camera(),
+            Camera => v.toggle_camera(),
             Grid => v.show_grid(),
             Slot => self.shell.stage.slot.keys = true,
             FullStage => self.shell.stage_full = !self.shell.stage_full,
@@ -179,7 +178,6 @@ impl ChatScene {
             // The activity waiting in the strip takes the stage back.
             Tile(i) if i == v.tiles().len() => v.show_grid(),
             Tile(i) => v.focus_tile(i),
-            StopCamera => v.stop(Source::Camera),
             StopScreen | ShareStop => v.stop(Source::Screen),
             SharePreview => v.hide_share_preview(!v.share_preview_hidden()),
             MicToggle => v.mute(),
@@ -270,8 +268,7 @@ impl ChatScene {
         }
         for (c, b, name) in self.media_buttons() {
             let bg = match c {
-                Hangup | StopVideo | ConfirmShare | PublishCamera => rgb(151, 46, 54),
-
+                Hangup | StopVideo | ConfirmShare => rgb(151, 46, 54),
                 _ => ROOM,
             };
             s.rounded(b, 8, bg);
@@ -436,18 +433,15 @@ mod tests {
         assert!(!scene.voice.as_ref().unwrap().sharing_audio());
         scene.event(Event::Key(Key::Escape), 0);
         enter(&mut scene, Camera);
-        assert_eq!(scene.voice.as_ref().unwrap().source(), Some(Source::Camera));
-        assert!(scene.voice.as_ref().unwrap().preview_only());
-        scene.media_action(PublishCamera);
-        assert!(scene.voice.as_ref().unwrap().preview_only());
+        // The camera asks nothing: it is on for everybody, and stays on
+        // beside the call's room, until its button is pressed again.
+        assert!(scene.voice.as_ref().unwrap().camera());
         scene.leave_call_view();
-        assert!(scene.voice.as_ref().unwrap().source().is_none());
+        assert!(scene.voice.as_ref().unwrap().camera());
         scene.media_action(Media);
         enter(&mut scene, Camera);
-        scene.voice.as_mut().unwrap().preview = Some(fixture_picture(64, 36, |_| {}));
-        enter(&mut scene, PublishCamera);
-        assert!(!scene.voice.as_ref().unwrap().preview_only());
-        assert!(scene.voice.as_ref().unwrap().preview.is_none());
+        assert!(scene.voice.as_ref().unwrap().source().is_none());
+        enter(&mut scene, Camera);
         scene.event(Event::Key(Key::VoiceLeave), 0);
         let voice = scene.voice.as_ref().unwrap();
         assert!(voice.current.is_none() && voice.source().is_none() && voice.sources.is_empty());

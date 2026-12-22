@@ -296,7 +296,7 @@ impl Checks {
 impl Controller {
     /// What the call or an activity shows of the camera, while either has it.
     fn lent_camera(&self) -> Option<Option<Arc<Picture>>> {
-        if self.camera() {
+        if self.capture.is_some() {
             return Some(self.preview.clone());
         }
         let order = self.cameras.iter().find(|o| o.permit.is_some())?;
