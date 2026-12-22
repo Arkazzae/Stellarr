@@ -124,7 +124,7 @@ The [media guide](../docs/media.md) covers the optional Linux GStreamer and Pipe
 
 HTML activities and YouTube videos in messages run in a browser engine that every package carries: the [Chromium Embedded Framework](https://github.com/chromiumembedded/cef) (CEF) 158.0.7, which holds Chromium 158.0.8127.108. It comes from the project's own [builds](https://cef-builds.spotifycdn.com/index.html); only the debug information of the Linux libraries is left out. [`engine/cef.json`](engine/cef.json) pins the version, the archives and their digests. The sources are CEF's [commit `8900448`](https://github.com/chromiumembedded/cef/commit/8900448) and Chromium's [tag `158.0.8127.108`](https://chromium.googlesource.com/chromium/src/+/refs/tags/158.0.8127.108).
 
-CEF is under a [BSD licence](https://github.com/chromiumembedded/cef/blob/master/LICENSE.txt), which travels with the packages as `CEF-LICENSE.txt`. `CHROMIUM-CREDITS.html` beside it lists the licences of Chromium and of everything in it. They are in `usr/share/doc/stellarr/` inside the AppImage, with the other licence texts in the deb and the rpm, and beside the application on Windows.
+CEF is under a [BSD licence](https://github.com/chromiumembedded/cef/blob/master/LICENSE.txt), which travels with the packages as `CEF-LICENSE.txt`. `CHROMIUM-CREDITS.html` beside it lists the licences of Chromium and of everything in it. They are in `usr/share/doc/stellarr/` inside the AppImage, with the other licence texts in the deb and the rpm, in `Contents/Resources/licences` inside `Stellarr.app`, and beside the application on Windows.
 
 ## Build packages
 
@@ -218,21 +218,25 @@ To check startup on a Windows desktop with a graphics driver, run the following 
 
 ### macOS
 
-Install Xcode's command line tools (`xcode-select --install`) and CMake.
+Install Xcode's command line tools (`xcode-select --install`), CMake and Node.js.
 
 ```sh
 export OPUS_NO_PKG=1
 export CMAKE_POLICY_VERSION_MINIMUM=3.5
 cargo build --locked --profile ship -p stellarr-desktop
+cargo build --locked --profile ship -p stellarr-engine-helper
+node packaging/engine-pack.mjs macosarm64 target/ship
 bash packaging/ffmpeg.sh build macos target/ship
 bash packaging/macos/package.sh
 ```
 
-[`macos/package.sh`](macos/package.sh) puts `Stellarr.app` together, signs it and writes `target/dist/Stellarr-arm64.dmg`. It takes `ffmpeg` and `Stellarr Engine.app` from `target/ship/` when they are there and warns when they are not; with `STELLARR_PACKAGES_COMPLETE=1`, as for a release, a missing FFmpeg is an error. The lowest macOS it runs on stands once, in [`.cargo/config.toml`](../.cargo/config.toml). The texts macOS shows when it asks for a permission are in [`macos/Info.plist`](macos/Info.plist) and, in each language, in `macos/*.lproj`. The same files give the same app, but not the same disk image byte for byte: macOS writes the time and a new identifier into each.
+[`macos/package.sh`](macos/package.sh) puts `Stellarr.app` together, signs it and writes `target/dist/Stellarr-arm64.dmg`. It takes `ffmpeg` and `Stellarr Engine.app` from `target/ship/` when they are there and warns when they are not; with `STELLARR_PACKAGES_COMPLETE=1`, as for a release, a missing one is an error. The lowest macOS it runs on stands once, in [`.cargo/config.toml`](../.cargo/config.toml). The texts macOS shows when it asks for a permission are in [`macos/Info.plist`](macos/Info.plist) and, in each language, in `macos/*.lproj`. The same files give the same app, but not the same disk image byte for byte: macOS writes the time and a new identifier into each.
 
 The signature is ad hoc: Apple silicon runs nothing without one, and this one names nobody. macOS therefore knows the app by the digest of this very build, so every update is a new app to the keychain and to the permissions. A certificate from Apple would end that, and the way through **Open Anyway** with it.
 
-`bash packaging/macos/check.sh` looks the disk image over as a download: with the mark a browser leaves on it, it checks the signature, the version, what each file links to, the texts and licences, and starts the app's smoke test from the mounted image. When that start fails, `target/failed-start/` holds what the app wrote, where it hung or macOS's crash report. CI does this in [`desktop-macos-package.yml`](../../.github/workflows/desktop-macos-package.yml) on macOS 26, where it builds FFmpeg and the app, and on macOS 15; there a failed start leaves its files, with a picture of the screen, in the artifact `Failed-start-macos-26` or `Failed-start-macos-15`.
+The activity engine is an application of its own inside the app, `Contents/Frameworks/Stellarr Engine.app`, with no place in the Dock. [`engine-pack.mjs`](engine-pack.mjs) checks CEF's archive against [`engine/cef.json`](engine/cef.json), puts the framework and the built helper into it and signs it from the inside out; `package.sh` copies it as it is and signs only the app around it. CEF starts every process of the engine from that one helper. Each enters Chromium's sandbox before it loads the engine, asks the kernel whether it is in one and ends if it is not, so the engine never runs without its sandbox.
+
+`bash packaging/macos/check.sh` looks the disk image over as a download: with the mark a browser leaves on it, it checks the signature, the version, what each file links to, the texts and licences, and starts the activity engine and the app's smoke test from the mounted image. When the app's start fails, `target/failed-start/` holds what the app wrote, where it hung or macOS's crash report. CI does this in [`desktop-macos-package.yml`](../../.github/workflows/desktop-macos-package.yml) on macOS 26, where it builds FFmpeg and the app, and on macOS 15; there a failed start leaves its files, with a picture of the screen, in the artifact `Failed-start-macos-26` or `Failed-start-macos-15`.
 
 ## Release a version
 
