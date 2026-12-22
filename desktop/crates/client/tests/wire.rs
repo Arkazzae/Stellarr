@@ -4,7 +4,10 @@ use serde_json::{Value, json};
 use std::{
     io::{BufRead, BufReader, Read, Write},
     net::{TcpListener, TcpStream},
-    sync::mpsc,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
     time::{Duration, Instant},
 };
 use stellarr_client::chat_ops::ThreadChange;
@@ -18,12 +21,18 @@ const LIMIT: Duration = Duration::from_secs(8);
 struct Server {
     socket: TcpListener,
     origin: String,
+    /// Whether the calls have the account, which they read once.
+    account: AtomicBool,
 }
 impl Server {
     fn new() -> Self {
         let socket = TcpListener::bind("127.0.0.1:0").unwrap();
         let origin = format!("http://{}", socket.local_addr().unwrap());
-        Self { socket, origin }
+        Self {
+            socket,
+            origin,
+            account: AtomicBool::new(false),
+        }
     }
     fn accept(&self) -> TcpStream {
         self.accept_foreground("")
@@ -88,10 +97,21 @@ impl Server {
                 "GET /api/social" => {
                     json!({"friends":[],"requests":[],"blocked":[],"conversations":[]})
                 }
-                "GET /api/me" => json!({"id":"user","preferences":{"joinLeaveSound":true}}),
+                "GET /api/me" => {
+                    self.account.store(true, Ordering::Relaxed);
+                    account()
+                }
                 _ => json!({"voice":{"soundboardVolume":72}}),
             };
             self.reply(socket, &path, data);
+        }
+    }
+    /// Gives the calls the account, unless they have it: from here on
+    /// only what a test does reads it.
+    fn settle_account(&self) {
+        if !self.account.swap(true, Ordering::Relaxed) {
+            let path = "GET /api/me";
+            self.reply(self.accept_foreground(path), path, account());
         }
     }
     fn reply(&self, stream: TcpStream, path: &str, data: Value) -> Value {
@@ -246,6 +266,9 @@ fn channel_event(client: &Client, rx: &mpsc::Receiver<()>, deadline: Instant) ->
     }
 }
 
+fn account() -> Value {
+    json!({"id":"user","preferences":{"joinLeaveSound":true}})
+}
 fn message(id: &str) -> Value {
     json!({"channelId":"general","id":id,"createdAt":"2025-01-01T10:00:00Z","content":id,
         "author":{"id":"user","displayName":"Test"}})
@@ -1896,6 +1919,7 @@ fn paired_preferences_save_in_one_request_and_both_must_stick() {
     let deadline = Instant::now() + LIMIT;
     let next = || channel_event(&client, &rx, deadline);
     while !matches!(next(), Event::Status("Live")) {}
+    server.settle_account();
     let pair = || {
         Command::Chat(
             "general".into(),
