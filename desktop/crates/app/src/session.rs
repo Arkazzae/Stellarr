@@ -577,6 +577,9 @@ impl Session {
     /// own setting, or, where the system asks for less, what the web's
     /// rules say.
     pub fn reduced_motion(&mut self, system: bool) -> Reduce {
+        if let Some(login) = &mut self.login {
+            login.set_calm(system);
+        }
         if let Some(chat) = &mut self.chat {
             chat.set_system_motion(system);
             if chat.reduced_motion() {
@@ -875,11 +878,6 @@ impl Session {
             return false;
         }
         if let Some(login) = &mut self.login {
-            // The sign-in form scrolls a wheel's notch at once.
-            let event = match event {
-                Event::Wheel(delta) => Event::Scroll(delta),
-                event => event,
-            };
             let action = login.event(event);
             self.login_action(action);
             return true;

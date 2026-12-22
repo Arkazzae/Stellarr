@@ -141,8 +141,9 @@ impl Login {
         }
         let mut hits = self.frame().hits;
         hits.retain(|h| !self.busy || self.answers(h.id));
+        let scroll = self.scrolled();
         for hit in &mut hits {
-            hit.rect.y -= self.scroll;
+            hit.rect.y -= scroll;
         }
         hits
     }
@@ -152,13 +153,13 @@ impl Login {
         if self.instead() {
             return (hits, Vec::new());
         }
-        let frame = self.frame();
+        let (frame, scroll) = (self.frame(), self.scrolled());
         let mut pen = self.pen(None, frame.x, frame.w);
         pen.said = Some(Vec::new());
-        pen.y = frame.top - 100 * self.scroll;
+        pen.y = frame.top - 100 * scroll;
         self.compose(&mut pen);
         if let Some(y) = frame.bar {
-            pen.y = 100 * (y - self.scroll);
+            pen.y = 100 * (y - scroll);
             self.bar(&mut pen);
         }
         let mut said = pen.said.take().unwrap_or_default();
@@ -189,15 +190,15 @@ impl Login {
     }
     fn draw_page(&self, s: &mut Surface, theme: &DeviceTheme) {
         s.clear(CANVAS);
-        let frame = self.frame();
+        let (frame, scroll) = (self.frame(), self.scrolled());
         if let Some(r) = frame.scene {
             pen::rise(s, self.scene(), r);
         }
         let mut pen = self.pen(Some((s, theme)), frame.x, frame.w);
-        pen.y = frame.top - 100 * self.scroll;
+        pen.y = frame.top - 100 * scroll;
         self.compose(&mut pen);
         if let Some(y) = frame.bar {
-            pen.y = 100 * (y - self.scroll);
+            pen.y = 100 * (y - scroll);
             self.bar(&mut pen);
         }
         drop(pen);
@@ -211,6 +212,53 @@ impl Login {
         }
         self.draw_apps(s, theme);
         self.count_down(s);
+        if let (Some(run), Some(now)) = (&self.glide, s.now())
+            && !run.done(self.clock())
+        {
+            s.wake(now);
+        }
+    }
+
+    pub(super) fn clock(&self) -> u64 {
+        self.began.elapsed().as_millis() as u64
+    }
+    /// How far down the page is, on the wheel's way there too.
+    pub(super) fn scrolled(&self) -> i32 {
+        let run = self.glide.as_ref();
+        run.map_or(self.scroll, |run| run.value(self.clock()).round() as i32)
+    }
+    /// Ends the wheel's scroll where it is, before anything else scrolls.
+    pub(super) fn rest(&mut self) {
+        self.scroll = self.scrolled();
+        self.glide = None;
+    }
+    /// A notch of the wheel, eased as the browser eases it: the next one
+    /// moves the target and keeps the speed.
+    pub(super) fn wheel(&mut self, delta: i32) {
+        let (now, limit) = (self.clock(), self.max_scroll());
+        let to = |from: i32| (from + delta).clamp(0, limit);
+        let end = if self.calm || !smooth::eased() {
+            self.scroll = to(self.scrolled());
+            self.glide = None;
+            self.scroll
+        } else if let Some(run) = self.glide.as_mut().filter(|run| !run.done(now)) {
+            let end = to(run.target() as i32);
+            run.retarget(now, end.into());
+            end
+        } else {
+            self.rest();
+            let end = to(self.scroll);
+            let (from, to) = (self.scroll.into(), end.into());
+            self.glide = Some(ScrollCurve::new(ScrollDuration::Wheel, from, to, now));
+            end
+        };
+        // What will be under the pointer when the page comes to rest.
+        let (x, y) = self.pointer;
+        self.focus.hovered = self.hit(x, y + end - self.scrolled());
+    }
+    /// Whether the system asks for less motion.
+    pub fn set_calm(&mut self, calm: bool) {
+        self.calm = calm;
     }
 
     /// The part of the scrollbar that shows how much of the page is seen.
@@ -220,13 +268,14 @@ impl Login {
         }
         let h = self.h as i32;
         let tall = (h * h / (h + limit)).clamp(16.min(h), h);
-        let y = self.scroll * (h - tall) / limit;
+        let y = self.scrolled() * (h - tall) / limit;
         let x = self.w as i32 - SCROLLBAR as i32;
         Some(Rect::new(x, y, SCROLLBAR, tall as u32))
     }
     /// Takes hold of the scrollbar under the pointer; beside its thumb it
     /// goes a windowful that way.
     pub(super) fn grab(&mut self) -> bool {
+        self.rest();
         let limit = self.max_scroll();
         let Some(thumb) = self.thumb(limit).filter(|t| self.pointer.0 >= t.x) else {
             return false;

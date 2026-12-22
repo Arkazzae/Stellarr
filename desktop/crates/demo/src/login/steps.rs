@@ -248,6 +248,7 @@ impl Login {
             self.way = i;
             self.focus_code();
         }
+        self.rest();
         self.scroll = self.scroll.min(self.max_scroll());
         ask
     }
@@ -269,7 +270,7 @@ impl Login {
         if self.busy || !(self.apps.is_open() || self.focus.focused == Some(Id::Apps)) {
             return false;
         }
-        let now = self.began.elapsed().as_millis() as u64;
+        let now = self.clock();
         let mut list = std::mem::take(&mut self.apps);
         let pick = self.with_apps(|at| list.event(event, at, now));
         let Some(pick) = pick else {

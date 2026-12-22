@@ -11,7 +11,11 @@ use stellarr_client::{
     social::Secret,
     trust::Refusal,
 };
-use stellarr_ui::{icons, text::Face};
+use stellarr_ui::{
+    animation::{ScrollCurve, ScrollDuration},
+    icons,
+    text::Face,
+};
 mod cells;
 pub(crate) mod check;
 pub(crate) use check::local_invite;
@@ -203,7 +207,8 @@ pub struct Login {
     ways: Vec<Way>,
     key_available: bool,
     way: usize,
-    /// The list of authenticator apps, and when its typing began to count.
+    /// The list of authenticator apps, and when the clock of its typing and
+    /// of the wheel began.
     apps: Select,
     began: Instant,
     /// Whom the second step is for.
@@ -242,6 +247,10 @@ pub struct Login {
     link: Link,
     copied: bool,
     scroll: i32,
+    /// The wheel's scroll under way, on the clock of `began`.
+    glide: Option<ScrollCurve>,
+    /// The system asks for less motion.
+    calm: bool,
     pointer: (i32, i32),
     /// How far down its thumb the scrollbar is held.
     drag: Option<i32>,
@@ -340,6 +349,8 @@ impl Login {
             link: Link::Making,
             copied: false,
             scroll: 0,
+            glide: None,
+            calm: false,
             pointer: (-1, -1),
             drag: None,
             certificate: None,
@@ -399,6 +410,7 @@ impl Login {
         self.drag = None;
         self.focus.pressed = None;
         self.focus.hovered = None;
+        self.rest();
         self.scroll = self.scroll.min(self.max_scroll());
     }
 
@@ -466,6 +478,7 @@ impl Login {
         self.inviting = false;
         self.probing = false;
         self.scroll = 0;
+        self.glide = None;
         self.drag = None;
         self.invite_open = false;
         self.copied = false;
@@ -878,6 +891,7 @@ impl Login {
             .map(|h| h.id)
     }
     fn reveal(&mut self, id: Id) {
+        self.rest();
         let Some(r) = self.rect(id) else { return };
         let h = self.h as i32;
         if r.y < 16 {
@@ -920,7 +934,9 @@ impl Login {
                 self.pointer = (-1, -1);
                 self.focus.hovered = None
             }
+            Event::Wheel(delta) => self.wheel(delta as i32),
             Event::Scroll(delta) => {
+                self.rest();
                 self.scroll = (self.scroll + delta as i32).clamp(0, self.max_scroll());
                 self.focus.hovered = self.hit(self.pointer.0, self.pointer.1);
             }

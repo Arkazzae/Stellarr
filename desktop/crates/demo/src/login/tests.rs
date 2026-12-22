@@ -1885,3 +1885,32 @@ fn registration_offers_the_providers_that_make_accounts() {
     login.go(Page::Register);
     assert!(!ids(&login).iter().any(|id| matches!(id, Id::Provider(_))));
 }
+
+#[test]
+fn the_wheel_eases_a_page_and_less_motion_does_not() {
+    let mut login = Login::new(400, 520, "https://example.test".into());
+    login.go(Page::Register);
+    let limit = login.max_scroll();
+    assert!(limit > 240);
+    // Without frames between inputs a notch scrolls at once.
+    login.event(Event::Wheel(100));
+    assert_eq!(login.scrolled(), 100);
+    smooth_scrolling(true);
+    // A clock that has not begun stands still.
+    login.began = Instant::now() + Duration::from_secs(60);
+    login.event(Event::Wheel(40));
+    login.event(Event::Wheel(40));
+    assert_eq!(login.scrolled(), 100, "on its way");
+    login.began = Instant::now() - Duration::from_secs(1);
+    assert_eq!(login.scrolled(), 180, "both notches");
+    // It stops at the page's end, and what scrolls next starts from there.
+    login.event(Event::Wheel(9000));
+    login.began -= Duration::from_secs(1);
+    assert_eq!(login.scrolled(), limit);
+    login.event(Event::Scroll(-10));
+    assert_eq!(login.scrolled(), limit - 10);
+    login.set_calm(true);
+    login.event(Event::Wheel(-40));
+    assert_eq!(login.scrolled(), limit - 50);
+    smooth_scrolling(false);
+}

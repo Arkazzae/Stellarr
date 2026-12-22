@@ -24,6 +24,11 @@ pub fn smooth_scrolling(on: bool) {
     SMOOTH.set(on);
 }
 
+/// Whether this thread's scenes ease their scrolling.
+pub(crate) fn eased() -> bool {
+    SMOOTH.get()
+}
+
 /// `cc::kPixelsPerLineStep`: an arrow key's scroll.
 pub(crate) const LINE_STEP: i64 = 40;
 
@@ -141,7 +146,7 @@ impl ChatScene {
     }
 
     fn eased(&self) -> bool {
-        SMOOTH.get() && !self.images.still()
+        eased() && !self.images.still()
     }
 
     /// Takes the open room to `goal`, smoothly where scrolls are eased.
