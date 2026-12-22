@@ -1,7 +1,7 @@
 //! The list dialog for a screen reader: the plus menu, the questions and the
-//! poll and command forms. The recorder and the dialogs with a layout of
-//! their own (the inbox, events, scheduled messages, the soundboard and the
-//! import) are not described here.
+//! poll and command forms. The inbox describes itself; the recorder, the
+//! scheduled messages, events, the soundboard and the import are not
+//! described yet.
 use super::*;
 use crate::accessibility::live::Line;
 use crate::accessibility::typed::Wrap;
@@ -25,6 +25,9 @@ impl Tools {
 
 impl ChatScene {
     pub(crate) fn accessible_tools(&self, tree: &mut Snapshot) {
+        if self.accessible_inbox(tree) {
+            return;
+        }
         let t = &self.tools;
         if !t.listed() {
             return;

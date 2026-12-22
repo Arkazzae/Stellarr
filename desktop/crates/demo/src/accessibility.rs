@@ -67,6 +67,8 @@ pub(super) enum Target {
     Tool(usize),
     /// A place in the panel of GIFs.
     Gif(gifs::GifStop),
+    /// A place in the inbox.
+    Notice(chat_ops::agenda::NoticeStop),
     /// A step of a security change over the sheet, and its control by position.
     SecurityStep,
     SecurityStepControl(usize),
@@ -266,6 +268,7 @@ impl Item {
             }
             (Target::Tool(i), None, Some(chat)) => return chat.focus_tool(*i),
             (Target::Gif(stop), None, Some(chat)) => return chat.focus_gif(*stop),
+            (Target::Notice(stop), None, Some(chat)) => return chat.focus_notice(*stop),
             (Target::Setting(k), None, Some(chat)) => return chat.settings_focus(*k),
             (Target::SecurityStepControl(k), None, Some(chat)) => {
                 return chat.security_step_focus(*k);

@@ -5,10 +5,12 @@
 //! A second tab holds the author's scheduled messages, counted as soon as
 //! the inbox opens.
 use super::*;
+mod access;
 mod marks;
 mod paint;
 use crate::language::filled;
 use crate::shell::Bar;
+pub(crate) use access::Stop as NoticeStop;
 use marks::Mark;
 pub(crate) use marks::Marks;
 use queue::{Queue, Source};
@@ -1162,6 +1164,7 @@ mod looks;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::accessibility::{Item, Snapshot};
     use stellarr_client::chat_ops::agenda::{Source, Target};
     pub(super) fn notice(id: &str, sequence: u64, read: bool, kind: Option<&str>) -> Notification {
         Notification {
@@ -1408,6 +1411,37 @@ mod tests {
             assert_eq!(c.tools.is_open(), dialog);
             assert!(!c.inbox_open());
         }
+    }
+    #[test]
+    fn a_reader_has_every_notice_with_its_buttons() {
+        crate::language::sign_in(crate::language::Locale::Pl);
+        let mut c =
+            ChatScene::connected(1280, 400, "S".into(), "Me".into(), vec!["general".into()]);
+        let mut items: Vec<_> = (0..9)
+            .map(|i| notice(&format!("n{i}"), 20 - i, i > 0, None))
+            .collect();
+        items[0].channel_index = Some(0);
+        items[0].target = notice("t", 1, false, Some("channel")).target;
+        open(&mut c, items, 1, None);
+        let read = |c: &ChatScene| Snapshot::new(1., None, Some(c)).items;
+        let find = |c: &ChatScene, name: &str| {
+            let named = |i: &Item| i.node.label() == Some(name);
+            read(c).into_iter().find(named).expect(name)
+        };
+        // Opened, the card has the keyboard, so a reader says its name.
+        assert!(find(&c, web!("notifications.title")).focused);
+        let words = "Notice n0 Nowe\nBody\nBuild · CI\n30 minut temu";
+        let said = |i: &Item| i.node.value() == Some(words);
+        assert!(read(&c).iter().any(said));
+        // The last one is out of view until a reader goes to its button.
+        let last = "Usuń powiadomienie „Notice n8”";
+        assert!(find(&c, last).focus(None, Some(&mut c)));
+        assert!(find(&c, last).focused && c.inbox().unwrap().scroll > 0);
+        // A click is the focus, then Enter.
+        assert!(find(&c, "Otwórz #general").focus(None, Some(&mut c)));
+        c.event(Event::Key(Key::Enter), 0);
+        assert!(!c.tools.is_open(), "the channel opened");
+        assert_eq!(marked(&mut c).1, Request::Read("n0".into()));
     }
     #[test]
     fn empty_inbox_and_times_read_like_the_web() {

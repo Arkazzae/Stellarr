@@ -3,6 +3,7 @@ mod event_sheet;
 mod events;
 mod fields;
 mod inbox;
+pub(crate) use inbox::NoticeStop;
 pub(crate) mod picker;
 mod poll_sheet;
 mod queue;
