@@ -505,6 +505,9 @@ impl ChatScene {
             return;
         }
         let layout = self.settings_layout();
+        if self.bio_corner(&e, &layout) {
+            return;
+        }
         let a = &mut self.appearance;
         let dragged = a
             .grip

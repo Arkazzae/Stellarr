@@ -45,24 +45,7 @@ impl ChatScene {
             }
         }
     }
-    /// Opens the confirmation for a picture chosen or removed in the settings sheet.
-    pub(crate) fn confirm_picture(
-        &mut self,
-        kind: Picture,
-        expected: Option<String>,
-        path: Option<PathBuf>,
-    ) {
-        self.choose_asset(Step::Picture(kind, expected, path))
-    }
-    /// A picture confirmation is waiting for the server.
-    pub(crate) fn picture_dialog(&self) -> bool {
-        self.tools.busy
-            && self
-                .tools
-                .choices
-                .iter()
-                .any(|c| matches!(c.1, Pick::Run(Op::Admin(Request::Picture(..)))))
-    }
+    #[cfg(test)]
     pub(crate) fn close_tools(&mut self) {
         self.tools = Tools::default()
     }
@@ -73,18 +56,14 @@ impl ChatScene {
             self.tools.busy,
         )
     }
-    #[cfg(test)]
-    pub(crate) fn choose_tool(&mut self, i: usize) {
-        self.choose(i)
-    }
     /// The file dialog's answer. A picture that is framed first is read
     /// beside the window, and `wake` called once it is there.
     pub fn image_selected(&mut self, path: PathBuf, wake: impl FnOnce() + Send + 'static) {
-        if let Some((kind, expected)) = self.settings_picture() {
+        if let Some(kind) = self.settings_picture() {
             match kind {
                 Picture::Avatar => self.frame_avatar(path, wake),
                 Picture::Wallpaper => self.wallpaper_picked(path),
-                Picture::Banner => self.confirm_picture(kind, expected, Some(path)),
+                Picture::Banner => self.send_banner(Some(path)),
             }
             return;
         }

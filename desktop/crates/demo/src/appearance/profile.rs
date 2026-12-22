@@ -1,7 +1,9 @@
 //! The web's profile pane: the card other people see, then the name, pronouns
 //! and bio, which save together from a bar at the foot of the pane.
 use super::pane::{Decor, Item, Layout, Pane, Target};
+use super::rows::{LABEL, NOTE, Rows, SENTENCE, Words, px, snap};
 use super::*;
+use crate::controls::{State, Well};
 use crate::settings_frame::{SaveBar, SavePlace, flashed};
 use std::path::PathBuf;
 use stellarr_client::chat_ops::admin::{
@@ -10,14 +12,25 @@ use stellarr_client::chat_ops::admin::{
 };
 use stellarr_client::chat_ops::{Op, ResultView};
 use stellarr_ui::icons::draw as icon;
+use stellarr_ui::motion::{FAST, Pose};
 use stellarr_ui::text::{Face, centred};
 
 /// The API's limits in UTF-16 units, the unit the web's fields count in.
 const LIMITS: [usize; 3] = [64, 32, 2000];
-/// The bio editor: toolbar, text and the hint and counter under it.
-const TOOLS: u32 = 40;
-const AREA: u32 = 150;
-const FOOT: u32 = 26;
+/// `.pf-bio-tools`, with its line.
+const TOOLS: i32 = 40;
+/// How high the bio's field can be dragged, and the corner that is dragged.
+const AREA: (i32, i32) = (120, 280);
+const CORNER: u32 = 15;
+/// The emoji grid that hangs from the bio's box, and what stays free beside it.
+const GRID: (u32, u32) = (392, 438);
+const GRID_SIDE: u32 = 12;
+/// `.pf-face-txt` and the word on a picture that cannot be the avatar.
+const NAME: Words = Words::new(18, 650, 120, INK);
+const HANDLE: Words = Words::new(13, 400, 160, DIM);
+const REFUSED: Words = Words::new(13, 400, 160, RED);
+/// `.pf-bio-meta`.
+const META: Words = Words::new(11, 400, 160, DIM);
 
 #[derive(Default)]
 pub(super) struct Profile {
@@ -29,6 +42,8 @@ pub(super) struct Profile {
     /// dialog opened since.
     pub waiting: Option<usize>,
     pub saving: bool,
+    /// The save goes out once the sheet's other request is answered.
+    pub queued: bool,
     pub saved: bool,
     saved_until: Option<u64>,
     /// A try to leave met unsaved changes.
@@ -36,12 +51,21 @@ pub(super) struct Profile {
     /// How many did, to shake the save bar at each.
     pub nudges: u32,
     pub error: Option<&'static str>,
+    /// Why the file chosen for the avatar is none.
+    pub refused: Option<&'static str>,
+    /// The backgrounds on their way, each by the number of its request, and
+    /// what to say when it fails; nothing once the sheet closed over it.
+    sent: Vec<(u64, Option<&'static str>)>,
     /// The picture the file dialog was opened for.
     pub browsing: Option<Picture>,
     /// The bio shows as the card will, instead of its editor.
     pub preview: bool,
     /// The emoji grid is open for the bio.
     pub emoji: bool,
+    /// How high the bio's field was dragged, and while its corner is held,
+    /// where it was taken and how high the field was then.
+    tall: Option<i32>,
+    held: Option<(i32, i32)>,
     /// The account's default scene, and its pixels at the size last shown.
     scene: Option<stellarr_client::images::Scene>,
     banner: std::cell::RefCell<Option<(u32, u32, Vec<u8>)>>,
@@ -80,6 +104,9 @@ impl Profile {
         self.browsing = None;
         self.preview = false;
         self.emoji = false;
+        self.refused = None;
+        self.sent.iter_mut().for_each(|s| s.1 = None);
+        (self.tall, self.held) = (None, None);
         if self.scene.is_none() {
             self.scene = stellarr_client::images::default_scene(me);
         }
@@ -159,23 +186,58 @@ fn line_move(d: &mut Draft, up: bool, extend: bool) {
     d.anchor = extend.then_some(d.anchor.unwrap_or(d.caret));
     d.caret = target;
 }
-/// Where a field's text sits inside its box.
+/// Where a field's text sits inside its box: 12 px in from the bio's, and
+/// 14 from the line of the others.
 pub(super) fn text_rect(target: Target, r: Rect) -> Rect {
     if target == Target::Field(2) {
         Rect::new(
             r.x + 12,
             r.y + 12,
             r.width.saturating_sub(24),
-            r.height.saturating_sub(20),
+            r.height.saturating_sub(24),
         )
     } else {
         Rect::new(
-            r.x + 14,
+            r.x + 15,
             r.y + (r.height as i32 - 22) / 2,
-            r.width.saturating_sub(28),
+            r.width.saturating_sub(30),
             22,
         )
     }
+}
+/// A box from `y` down, both in 64ths, on whole pixels.
+fn placed(x: i32, w: u32, y: i32, tall: i32) -> Rect {
+    Rect::new(x, snap(y), w, (snap(y + tall) - snap(y)) as u32)
+}
+/// `@ada · ona/jej` in lines `room` wide, each piece with its line and how
+/// far in it stands. The pronouns are a part of their own, 8 px from the dot
+/// before them, which is 8 from the handle.
+fn handle(name: &str, pronouns: &str, room: u32) -> Vec<(usize, i32, String)> {
+    let face = HANDLE.face();
+    let name = format!("@{name}");
+    if pronouns.is_empty() {
+        return vec![(0, 0, name)];
+    }
+    let dot = face.width(&name) + 8;
+    let from = dot + face.width("·") + 8;
+    // As many words as fit after the dot; the first one never leaves it.
+    let mut cut = pronouns.len();
+    while from + face.width(&pronouns[..cut]) > room
+        && let Some(i) = pronouns[..cut].rfind(' ')
+    {
+        cut = i;
+    }
+    let mut lines = vec![
+        (0, 0, name),
+        (0, dot as i32, "·".to_owned()),
+        (0, from as i32, pronouns[..cut].to_owned()),
+    ];
+    let rest = pronouns[cut..].trim_start();
+    if !rest.is_empty() {
+        let rest = face.wrap(rest, room).enumerate();
+        lines.extend(rest.map(|(i, line)| (i + 1, 0, line.to_owned())));
+    }
+    lines
 }
 impl ChatScene {
     pub(super) fn load_profile(&mut self) {
@@ -217,7 +279,9 @@ impl ChatScene {
     /// the dialogs.
     pub(crate) fn settings_result(&mut self, i: usize, result: ResultView) -> Option<ResultView> {
         let rest = self.sheet_answer(i, result);
-        // A wallpaper chosen meanwhile waited for the sheet's one request.
+        // What was saved, turned or chosen meanwhile waited for the sheet's
+        // one request.
+        self.ask_next();
         self.send_wallpaper();
         rest
     }
@@ -233,11 +297,11 @@ impl ChatScene {
             }
             if let Some(ask) = self.appearance.switches.asked.take() {
                 self.switch_answer(ask, result);
-                self.ask_next();
                 return None;
             }
             let p = &mut self.appearance.profile;
-            let saving = std::mem::take(&mut p.saving);
+            // A save that still waits for its turn is not what was answered.
+            let saving = !p.queued && std::mem::take(&mut p.saving);
             match result {
                 ResultView::Admin(Panel::UpdatedProfile(a)) => {
                     if let Some(l) = &mut self.live {
@@ -249,26 +313,14 @@ impl ChatScene {
                     p.saved = self.appearance.open;
                 }
                 ResultView::Admin(Panel::Account(a)) => self.take_account(a),
-                ResultView::Error(e) => {
-                    p.error = Some(if saving {
-                        web!("account.profileSaveFailed")
-                    } else {
-                        language::worker_message(e)
-                    })
+                ResultView::Error(_) if saving => p.error = Some(web!("account.profileSaveFailed")),
+                // The account known so far still stands in the pane.
+                ResultView::Error(e) if p.account.is_none() => {
+                    p.error = Some(language::worker_message(e))
                 }
+                ResultView::Error(_) => {}
                 _ => unreachable!(),
             }
-            self.ask_next();
-            return None;
-        }
-        // A picture confirmed in the dialog above the sheet returns to it.
-        if self.appearance.open
-            && self.active == i
-            && self.picture_dialog()
-            && let ResultView::Admin(Panel::Account(a)) = result
-        {
-            self.close_tools();
-            self.take_account(a);
             return None;
         }
         if self.active == i
@@ -280,21 +332,47 @@ impl ChatScene {
         }
         Some(result)
     }
-    /// The picture a file was chosen for in the sheet, with its current
-    /// address, which the server checks before replacing it.
-    pub(crate) fn settings_picture(&mut self) -> Option<(Picture, Option<String>)> {
+    /// What a file was chosen for in the sheet.
+    pub(crate) fn settings_picture(&mut self) -> Option<Picture> {
         if !self.appearance.open || self.tools.is_open() {
             return None;
         }
-        let p = &mut self.appearance.profile;
-        let kind = p.browsing.take()?;
-        let a = p.account.as_ref()?;
-        Some((kind, kind.url(a).map(str::to_owned)))
+        self.appearance.profile.browsing.take()
     }
     /// Opens the crop card for a new avatar, or says why the file is none.
     pub(crate) fn frame_avatar(&mut self, path: PathBuf, wake: impl FnOnce() + Send + 'static) {
         let refused = self.crop_picture(assets::Place::Avatar, path, wake).err();
-        self.appearance.profile.error = refused;
+        self.appearance.profile.refused = refused;
+    }
+    /// Sends a new background for the profile at once, or takes the one
+    /// there away. The answer comes under a number of its own, past the
+    /// sheet's other requests.
+    pub(crate) fn send_banner(&mut self, path: Option<PathBuf>) {
+        let failed = if path.is_some() {
+            web!("account.imageUploadFailed")
+        } else {
+            web!("account.imageRemoveFailed")
+        };
+        let tag = self.next_tag();
+        let p = &mut self.appearance.profile;
+        p.error = None;
+        p.sent.push((tag, Some(failed)));
+        let send = Box::new(Op::Admin(Request::Banner(path)));
+        self.action = Some(Action::Chat(self.active, Op::Tagged(tag, send)));
+    }
+    /// The answer to a background; anything else is handed back.
+    pub(crate) fn banner_answer(&mut self, tag: u64, view: ResultView) -> Option<ResultView> {
+        let sent = &mut self.appearance.profile.sent;
+        let Some(i) = sent.iter().position(|s| s.0 == tag) else {
+            return Some(view);
+        };
+        let (_, failed) = sent.remove(i);
+        if let ResultView::Admin(Panel::Account(a)) = view {
+            self.take_account(a)
+        } else if failed.is_some() {
+            self.appearance.profile.error = failed
+        }
+        None
     }
     pub(crate) fn settings_tick(&mut self, now: u64) -> bool {
         let p = &mut self.appearance.profile;
@@ -309,45 +387,46 @@ impl ChatScene {
         let p = &mut self.appearance.profile;
         match target {
             Target::Reload => self.load_profile(),
-            Target::Revert => p.reset(),
+            Target::Revert if !p.saving => p.reset(),
             Target::Commit => self.save_profile(),
             Target::Format(kind) => self.format_bio(kind),
             Target::Picture(kind) if p.account.is_some() => {
                 p.browsing = Some(kind);
                 self.action = Some(Action::BrowseImage);
             }
-            Target::Unpicture(kind) => {
-                if let Some(url) = p.account.as_ref().and_then(|a| kind.url(a)) {
-                    let url = url.to_owned();
-                    self.confirm_picture(kind, Some(url), None)
-                }
-            }
+            Target::Unpicture(Picture::Banner) => self.send_banner(None),
             _ => {}
         }
     }
     fn save_profile(&mut self) {
         let p = &mut self.appearance.profile;
-        if p.waiting.is_some() || !p.dirty() {
-            return;
-        }
-        let [name, pronouns, bio] = p.fields.each_ref().map(|d| d.body.trim().to_owned());
-        if name.is_empty() {
-            p.error = Some(tr!(
-                "Wpisz nazwę wyświetlaną.",
-                "Enter a display name.",
-                "Anzeigenamen eingeben."
-            ));
-            self.appearance.focus = Some(Target::Field(0));
+        if p.saving || !p.dirty() {
             return;
         }
         p.error = None;
         p.blocked = false;
         p.saving = true;
+        p.queued = true;
+        self.ask_next();
+    }
+    /// Sends the fields once nothing else of the sheet's is out. An empty
+    /// name goes as well: the server says that it cannot be.
+    pub(super) fn send_profile(&mut self) {
+        let p = &mut self.appearance.profile;
+        if !std::mem::take(&mut p.queued) {
+            return;
+        }
+        // A newer account may have taken the place of what was typed.
+        p.saving = p.dirty();
+        if !p.saving {
+            return;
+        }
+        let [display_name, pronouns, bio] = p.fields.each_ref().map(|d| d.body.trim().to_owned());
         p.waiting = Some(self.active);
         self.action = Some(Action::Chat(
             self.active,
             Op::Admin(Request::Profile {
-                display_name: name,
+                display_name,
                 status: None,
                 bio,
                 pronouns,
@@ -419,6 +498,11 @@ impl ChatScene {
         self.emoji.open();
         p.emoji = true;
         self.appearance.focus = Some(Target::Format(3));
+        // The pane makes room for the grid; all of it comes into view.
+        if let Some(mut grid) = self.bio_grid() {
+            grid.height += GRID_SIDE;
+            self.appearance.scroll = self.settings_layout().bring(grid);
+        }
     }
     fn switch_bio_preview(&mut self) {
         let p = &mut self.appearance.profile;
@@ -426,6 +510,8 @@ impl ChatScene {
             return;
         }
         p.preview = !p.preview;
+        // The field comes back at its own height.
+        (p.tall, p.held) = (None, None);
         if p.emoji {
             p.emoji = false;
             self.emoji.close();
@@ -438,32 +524,30 @@ impl ChatScene {
             self.emoji.close()
         }
     }
-    /// Where the grid sits: under the toolbar, or above it when the sheet has
-    /// more room there.
-    fn bio_picker_area(&self) -> Option<Rect> {
+    /// Where the grid hangs, `.pf-emoji-pop`: 44 px under the top of the
+    /// bio's box and 4 px in from its right end. None on a phone.
+    fn bio_grid(&self) -> Option<Rect> {
         let l = self.settings_layout();
-        let at = |k| l.items.iter().find(|i| i.target == Target::Format(k));
-        let (first, tool) = (at(0)?.rect, at(3)?.rect);
-        let d = l.dialog;
-        let (w, side) = (392u32, 12);
-        if d.width < w + 2 * side {
-            // A phone's grid fills the foot of the sheet.
-            return Some(social::foot_of(d));
+        let eye = l.items.iter().find(|i| i.target == Target::Format(4))?;
+        if l.dialog.width < GRID.0 + 2 * GRID_SIDE {
+            return None;
         }
-        let x = first.x.min(d.x + d.width as i32 - w as i32 - side as i32);
-        let below = d.y + d.height as i32 - side as i32 - (tool.y + tool.height as i32 + 6);
-        let above = tool.y - 6 - (d.y + side as i32);
-        let (y, h) = if below >= 300.min(above) {
-            let h = below.clamp(0, 438);
-            (tool.y + tool.height as i32 + 6, h)
-        } else {
-            let h = above.clamp(0, 438);
-            (tool.y - 6 - h, h)
+        // The eye stands 5 px in from the box's line and as much under it.
+        let x = eye.rect.x + 36 - 4 - GRID.0 as i32;
+        let h = GRID.1.min(l.body.height.saturating_sub(2 * GRID_SIDE));
+        Some(Rect::new(x, eye.rect.y - 5 + 44, GRID.0, h))
+    }
+    /// The grid on screen. A phone's stands at the foot of the sheet, and no
+    /// other leaves the sheet, however far its toolbar is scrolled.
+    fn bio_picker_area(&self) -> Option<Rect> {
+        let d = self.settings_layout().dialog;
+        let Some(g) = self.bio_grid() else {
+            return Some(social::foot_of(d));
         };
-        // A toolbar scrolled away still leaves the grid inside the sheet.
-        let h = h.min(d.height as i32 - 2 * side as i32).max(0);
-        let y = y.clamp(d.y + side as i32, d.y + d.height as i32 - side as i32 - h);
-        Some(Rect::new(x, y, w, h as u32))
+        let side = GRID_SIDE as i32;
+        let lowest = d.y + d.height as i32 - side - g.height as i32;
+        let y = g.y.min(lowest).max(d.y + side);
+        Some(Rect::new(g.x, y, g.width, g.height))
     }
     /// While the bio's grid is open it takes every event: Escape or a press
     /// outside closes only the grid, and a pick goes into the bio.
@@ -517,20 +601,89 @@ impl ChatScene {
     pub(super) fn paint_card_bio(&self, s: &mut Surface, r: Rect) {
         self.card_bio(r.width).layout(r.x, r.y, Some(s), None);
     }
-    /// The bio as the card will show it, in place of its editor.
-    pub(super) fn paint_bio_preview(&self, s: &mut Surface, boxed: Rect) {
-        s.border(boxed, 8, 1, LINE);
-        let area = Rect::new(boxed.x, boxed.y + TOOLS as i32 + 1, boxed.width, AREA - 1);
-        let text = text_rect(Target::Field(2), area);
+    /// `.pf-bio-editor`: the box of the tools, the field and the hint. The
+    /// keyboard anywhere in it lights its line.
+    pub(super) fn paint_bio_box(&self, s: &mut Surface, r: Rect) {
+        let a = &self.appearance;
+        let within = matches!(a.focus, Some(Target::Field(2) | Target::Format(_)));
+        let within = within && !a.profile.emoji;
+        let line = if within { a.tones.line_strong } else { LINE };
+        let line = s.ease("bio line", 0, line, FAST);
+        s.rounded(r, 10, FIELD);
+        s.border(r, 10, 1, line);
+        if within {
+            self.kit(Place::Sheet, ROOM).ring(s, r, 10);
+        }
+    }
+    /// The bio as the card will show it, in place of its field.
+    pub(super) fn paint_bio_preview(&self, s: &mut Surface, r: Rect) {
         let bio = self.appearance.profile.fields[2].body.trim();
         if bio.is_empty() {
-            draw(s, text.x, text.y + 1, web!("account.emptyBio"), 14, DIM);
-            return;
+            let none = Words::new(14, 400, 155, DIM);
+            let y = none.at(px(r.y));
+            none.face().draw(s, r.x, y, web!("account.emptyBio"), DIM);
+        } else {
+            self.paint_card_bio(s, r)
         }
-        let lines = self.card_bio(text.width);
-        s.with_clip(area, |s| {
-            lines.layout(text.x, text.y - 4, Some(s), None);
-        });
+    }
+    /// Drags the corner of the bio's field, which sets how high it is.
+    pub(super) fn bio_corner(&mut self, e: &Event, l: &Layout) -> bool {
+        if matches!(e, Event::Down)
+            && let Some(field) = self.over_corner(l)
+            && let Some((_, y)) = self.pointer
+        {
+            self.appearance.profile.held = Some((y, field.height as i32));
+            return true;
+        }
+        let p = &mut self.appearance.profile;
+        let Some((from, tall)) = p.held else {
+            return false;
+        };
+        match *e {
+            Event::Move(x, y) => {
+                p.tall = Some((tall + y - from).clamp(AREA.0, AREA.1));
+                self.pointer = Some((x, y));
+            }
+            Event::Up => p.held = None,
+            Event::Blur => {
+                p.held = None;
+                return false;
+            }
+            _ => return false,
+        }
+        true
+    }
+    /// The bio's field, while the pointer is on the corner that sizes it.
+    fn over_corner(&self, l: &Layout) -> Option<Rect> {
+        let (x, y) = self.pointer?;
+        let field = l
+            .under((x, y))
+            .filter(|i| i.target == Target::Field(2))?
+            .rect;
+        let (right, foot) = (field.x + field.width as i32, field.y + field.height as i32);
+        let corner = CORNER as i32;
+        (x >= right - corner && y >= foot - corner).then_some(field)
+    }
+    /// The pointer over the profile pane's sheet.
+    pub(crate) fn profile_cursor(&self) -> Option<Cursor> {
+        let a = &self.appearance;
+        if a.page != Page::Account || a.profile.emoji {
+            return None;
+        }
+        if a.profile.held.is_some() {
+            return Some(Cursor::ResizeHeight);
+        }
+        let l = self.settings_layout();
+        if self.over_corner(&l).is_some() {
+            return Some(Cursor::ResizeHeight);
+        }
+        let on = self.pointer.and_then(|at| l.under(at)).map(|i| i.target);
+        Some(match on {
+            None => Cursor::Default,
+            Some(Target::Field(_)) => Cursor::Text,
+            Some(Target::Format(k)) if k < 4 && a.profile.preview => Cursor::Default,
+            Some(_) => Cursor::Pointer,
+        })
     }
     /// Typing in a field. Handled before focus moves, so arrows move the caret.
     pub(super) fn profile_key(&mut self, e: &Event) -> bool {
@@ -708,230 +861,221 @@ impl ChatScene {
         }
         pr.account.is_none()
     }
-    pub(super) fn profile_pane(&self, p: &mut Pane, narrow: bool) {
-        let pr = &self.appearance.profile;
+    pub(super) fn profile_pane(&self, p: &mut Pane) {
         if self.account_missing(p) {
             return;
         }
+        let pr = &self.appearance.profile;
         let Some(a) = &pr.account else { return };
-        let (x, w, end) = (p.x, p.width, p.end());
-        let top = p.y;
-        p.open();
-        p.item(
-            Rect::new(x, top, w, 120),
-            Target::Picture(Picture::Banner),
-            if Picture::Banner.url(a).is_some() {
-                web!("account.changeBackground")
-            } else {
-                web!("account.addBackground")
-            },
-        );
-        p.item(
-            Rect::new(x + 16, top + 98, 72, 72),
-            Target::Picture(Picture::Avatar),
-            if Picture::Avatar.url(a).is_some() {
-                web!("account.changeAvatar")
-            } else {
-                web!("account.addAvatar")
-            },
-        );
-        let tx = x + 102;
-        p.decor.push(Decor::Text(
-            tx,
-            top + 125,
-            end - 16,
-            a.display_name.clone().into(),
-            Face::new(18, 650),
-            INK,
-        ));
-        let pronouns = pr.fields[1].body.trim();
-        let handle = match (a.username.is_empty(), pronouns.is_empty()) {
-            (false, false) => format!("@{}  ·  {pronouns}", a.username),
-            (false, true) => format!("@{}", a.username),
-            _ => pronouns.to_owned(),
+        let mut rows = Rows::new(p, self.geometry.w);
+        rows.boxed(|r| self.profile_card(r, a));
+        rows.near(10);
+        if Picture::Banner.url(a).is_some() {
+            // Rarer than changing it: a quiet button under the card's end.
+            let label = web!("account.removeBackground");
+            let w = Place::Sheet.width(&Button::new(Look::Plain, label).small());
+            let (x, room) = rows.inside();
+            let x = x + 1 + room as i32 - w as i32;
+            let r = Rect::new(x, rows.y(), w, 32);
+            rows.control(r, Target::Unpicture(Picture::Banner), label);
+            rows.skip(32 + 14);
+        }
+        let mut bio = 0;
+        rows.boxed(|r| bio = self.profile_form(r));
+        rows.near(0);
+        if let Some(error) = pr.error {
+            // `.acc-answer.bad`.
+            rows.skip(8);
+            rows.loose(error, NOTE.tint(RED));
+        }
+        if pr.emoji {
+            // What hangs from the bio makes the pane longer, as on the web.
+            let grid = 44 + (GRID.1 + GRID_SIDE) as i32;
+            rows.resume(rows.fine().max(bio + px(grid - 24)));
+        }
+        rows.done();
+    }
+    /// `.pf-preview`: the card other people see. Its two pictures are the
+    /// buttons that change them.
+    fn profile_card(&self, r: &mut Rows, a: &Account) {
+        const FACE: i32 = 64;
+        const GAP: i32 = 14;
+        const BANNER: i32 = 120;
+        let pr = &self.appearance.profile;
+        let label = |kind: Picture, change, add| match kind.url(a) {
+            Some(_) => change,
+            None => add,
         };
-        p.decor.push(Decor::Text(
-            tx,
-            top + 151,
-            end - 16,
-            handle.into(),
-            Face::regular(13),
-            DIM,
-        ));
-        let bio = pr.fields[2].body.trim();
-        p.y = top + 186;
-        if !bio.is_empty() {
-            // As the member card shows it: bold, italic, links and emoji.
-            let bw = w.saturating_sub(32);
-            let h = self.card_bio(bw).height();
-            p.decor
-                .push(Decor::Card(Rect::new(x + 16, top + 174, bw, h)));
-            p.y = top + 186 + h as i32;
-        }
-        p.close();
-        p.near(10);
-        // Removing a picture is rarer than changing one: a quiet row under
-        // the card, right-aligned like the web's.
-        let mut right = end;
-        let mut removable = false;
-        for (kind, label) in [
-            (Picture::Banner, web!("account.removeBackground")),
-            (
-                Picture::Avatar,
-                tr!("Usuń awatar", "Remove avatar", "Avatar entfernen"),
+        let (x, w) = r.inside();
+        let top = r.fine();
+        r.control(
+            Rect::new(x, r.y(), w, BANNER as u32),
+            Target::Picture(Picture::Banner),
+            label(
+                Picture::Banner,
+                web!("account.changeBackground"),
+                web!("account.addBackground"),
             ),
-        ] {
-            if kind.url(a).is_some() {
-                let bw = Face::new(13, 550).width(label) + 28;
-                right -= bw as i32;
-                p.item(
-                    Rect::new(right, p.y, bw, 32),
-                    Target::Unpicture(kind),
-                    label,
-                );
-                right -= 8;
-                removable = true;
-            }
+        );
+        // `.pf-face`: the face, what is wrong with a picture chosen for it,
+        // and the name stand on one foot.
+        let pronouns = pr.fields[1].body.trim();
+        let from = x + 16 + FACE + GAP;
+        let free = (x + w as i32 - 16 - from).max(0) as u32;
+        let (mut left, mut room, mut said) = (from, free, 0);
+        if let Some(text) = pr.refused {
+            let face = REFUSED.face();
+            let few = (face.run_advance("0") * 25 / 64) as u32;
+            let wide = face.width(text).min(few) + 1;
+            let lines = handle(&a.username, pronouns, u32::MAX);
+            let end = |(_, x, text): &(usize, i32, String)| *x as u32 + face.width(text);
+            let name = lines.iter().map(end).max().unwrap_or(0);
+            let name = name.max(NAME.face().width(&a.display_name)) + 1;
+            // Both give way when there is too little room, by what each has,
+            // and the sentence no further than its longest word.
+            let both = wide + name;
+            let over = (both + GAP as u32).saturating_sub(free);
+            let word = text.split_whitespace().map(|w| face.width(w)).max();
+            let wide = wide.saturating_sub(over * wide / both);
+            let wide = wide.max(word.unwrap_or(0));
+            said = REFUSED.tall(text, wide);
+            left += wide as i32 + GAP;
+            room = free.saturating_sub(wide + GAP as u32);
         }
-        if removable {
-            p.y += 46;
+        let lines = handle(&a.username, pronouns, room);
+        let rows = lines.last().map_or(1, |l| l.0 as i32 + 1);
+        let name = NAME.tall(&a.display_name, room);
+        let copy = name + px(2) + rows * HANDLE.line() + px(2);
+        // The face hangs 32 px over the banner.
+        let foot = top + px(BANNER) + copy.max(said).max(px(32));
+        r.control(
+            Rect::new(x + 16, snap(foot - px(FACE)), FACE as u32, FACE as u32),
+            Target::Picture(Picture::Avatar),
+            label(
+                Picture::Avatar,
+                web!("account.changeAvatar"),
+                web!("account.addAvatar"),
+            ),
+        );
+        if let Some(text) = pr.refused {
+            let wide = (left - GAP - from) as u32;
+            r.set(from, foot - said, wide, text, REFUSED);
         }
-        let pad = if narrow { 16 } else { 20 };
-        let (ix, iw) = (x + pad, w.saturating_sub(2 * pad as u32));
-        let two = self.geometry.w > 760;
-        let input = if narrow { 48 } else { 44 };
-        p.open();
+        let y = r.set(left, foot - copy, room, &a.display_name, NAME) + px(2);
+        for (row, dx, text) in lines {
+            r.decor(Decor::Text(
+                left + dx,
+                HANDLE.at(y + row as i32 * HANDLE.line()),
+                x + w as i32,
+                text.into(),
+                HANDLE.face(),
+                DIM,
+            ));
+        }
+        r.resume(foot);
+        if !pr.fields[2].body.trim().is_empty() {
+            // `.pf-preview-bio`: bold, italic, links and emoji.
+            r.skip(10);
+            let wide = w.saturating_sub(32);
+            let tall = self.card_bio(wide).height();
+            r.decor(Decor::Card(Rect::new(x + 16, r.y(), wide, tall)));
+            r.skip(tall as i32);
+        }
+        r.skip(16);
+    }
+    /// The name, the pronouns and the bio, each a row of the form. Gives the
+    /// top of the bio's box, in 64ths.
+    fn profile_form(&self, r: &mut Rows) -> i32 {
+        // `.set-input` is a line at 1.6 with 11 px and a border on each side.
+        let size = if r.phone() { 16 } else { 14 };
+        let input = Words::new(size, 400, 160, INK).line() + px(24);
         let rows = [
             (
                 web!("account.displayName"),
                 web!("account.displayNameDetail"),
             ),
             (web!("account.pronouns"), web!("account.pronounsDetail")),
-            (web!("account.aboutMe"), web!("account.bioDetail")),
         ];
+        let (x, w) = r.aside();
         for (i, (title, detail)) in rows.into_iter().enumerate() {
-            if i > 0 {
-                p.rule();
-            }
-            let row = p.y;
-            let height = if i == 2 { TOOLS + AREA + FOOT } else { input };
-            let lw = if two {
-                (iw.saturating_sub(28)) * 4 / 9
-            } else {
-                iw
-            };
-            let lines = wrap(detail, 13, lw).count().max(1) as u32;
-            let (ty, dy, control) = if two {
-                let cx = ix + lw as i32 + 28;
-                (
-                    row + 27,
-                    row + 51,
-                    Rect::new(cx, row + 16, iw.saturating_sub(lw + 28), height),
-                )
-            } else {
-                let cy = row + 52 + (19 * lines) as i32;
-                (row + 18, row + 40, Rect::new(ix, cy, iw, height))
-            };
-            p.decor.push(Decor::Text(
-                ix,
-                ty,
-                ix + lw as i32,
-                title.into(),
-                Face::new(14, 500),
-                INK,
-            ));
-            p.decor.push(Decor::Wrap(
-                Rect::new(ix, dy, lw, lines * 19),
-                detail.into(),
-                Face::regular(13),
-                19,
-                DIM,
-            ));
-            if i == 2 {
-                self.bio_box(p, control);
-            } else {
-                p.item(control, Target::Field(i as u8), "");
-            }
-            p.y = if two {
-                (row + 52 + (19 * lines) as i32 + 15).max(control.y + height as i32 + 16)
-            } else {
-                control.y + height as i32 + 16
-            };
+            let y = r.beside(&[(title, LABEL), (detail, SENTENCE)], input);
+            r.control(placed(x, w, y, input), Target::Field(i as u8), "");
+            r.rule();
         }
-        p.close();
-        if let Some(error) = pr.error {
-            p.near(14);
-            let width = p.width.saturating_sub(8);
-            let lines = wrap(error, 13, width).count().max(1) as u32;
-            p.decor.push(Decor::Wrap(
-                Rect::new(p.x + 4, p.y, width, lines * 19),
-                error.into(),
-                Face::regular(13),
-                19,
-                RED,
-            ));
-            p.y += (lines * 19) as i32;
-        }
+        self.bio_row(r)
     }
-    fn bio_box(&self, p: &mut Pane, r: Rect) {
+    fn bio_row(&self, r: &mut Rows) -> i32 {
         let pr = &self.appearance.profile;
-        p.decor.push(Decor::Input(r));
-        p.decor
-            .push(Decor::Rule(Rect::new(r.x, r.y + TOOLS as i32, r.width, 1)));
-        for (k, label) in [
-            web!("account.bold"),
-            web!("account.italic"),
-            web!("account.addLink"),
-            web!("account.addEmoji"),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            p.item(
-                Rect::new(r.x + 5 + 32 * k as i32, r.y + 5, 30, 30),
-                Target::Format(k as u8),
-                label,
-            );
-        }
-        // The preview sits at the toolbar's other end, as on the web.
-        p.item(
-            Rect::new(r.x + r.width as i32 - 35, r.y + 5, 30, 30),
-            Target::Format(4),
-            if pr.preview {
-                web!("account.backToEditing")
+        let (x, w) = r.aside();
+        let (inner, wide) = (x + 1, w.saturating_sub(2));
+        let text = wide.saturating_sub(24);
+        let area = if pr.preview {
+            let lines = if pr.fields[2].body.trim().is_empty() {
+                0
             } else {
-                web!("account.showPreview")
-            },
-        );
-        if pr.preview {
-            p.decor.push(Decor::Bio(Rect::new(
-                r.x,
-                r.y,
-                r.width,
-                TOOLS + AREA + FOOT,
-            )));
+                self.card_bio(text).height()
+            };
+            px(AREA.0.max(lines as i32 + 24))
+        } else if let Some(tall) = pr.tall {
+            px(tall)
         } else {
-            p.item(
-                Rect::new(r.x, r.y + TOOLS as i32 + 1, r.width, AREA - 1),
-                Target::Field(2),
-                "",
-            );
-        }
-        let foot = r.y + (TOOLS + AREA) as i32 + centred(11, FOOT);
-        // `.pf-bio-meta` is 11 px; its count is tabular.
+            // `rows={6}`, in the larger text of a phone where it is one.
+            let size = if r.phone() { 16 } else { 14 };
+            6 * Words::new(size, 400, 155, INK).line() + px(24)
+        };
+        // Its count is tabular, at the other end from the hint.
         let count = format!("{}/{}", units(&pr.fields[2].body), LIMITS[2]);
-        let digits = Face::regular(11).tabular();
-        let cx = r.x + r.width as i32 - 10 - digits.width(&count) as i32;
-        p.decor.push(Decor::Text(
-            r.x + 10,
-            foot,
-            cx - 8,
-            web!("account.bioFormattingHint").into(),
-            Face::regular(11),
+        let digits = META.face().tabular();
+        let counted = digits.width(&count);
+        let hint = web!("account.bioFormattingHint");
+        let room = wide.saturating_sub(28 + counted);
+        let said = META.tall(hint, room);
+        let foot = (said + px(11)).max(px(28));
+        let tall = px(TOOLS + 2) + area + foot;
+        let copy = [
+            (web!("account.aboutMe"), LABEL),
+            (web!("account.bioDetail"), SENTENCE),
+        ];
+        let y = r.beside(&copy, tall);
+        r.decor(Decor::Input(placed(x, w, y, tall)));
+        let rule = |y| Decor::Rule(Rect::new(inner, snap(y), wide, 1));
+        r.decor(rule(y + px(TOOLS)));
+        // 39 px over that line hold buttons of 30.
+        let tool = |x, k, label| (Rect::new(x, snap(y + px(11) / 2), 30, 30), k, label);
+        let eye = if pr.preview {
+            web!("account.backToEditing")
+        } else {
+            web!("account.showPreview")
+        };
+        for (at, k, label) in [
+            tool(inner + 5, 0, web!("account.bold")),
+            tool(inner + 37, 1, web!("account.italic")),
+            tool(inner + 69, 2, web!("account.addLink")),
+            tool(inner + 101, 3, web!("account.addEmoji")),
+            tool(inner + wide as i32 - 35, 4, eye),
+        ] {
+            r.control(at, Target::Format(k), label);
+        }
+        let top = y + px(1 + TOOLS);
+        if pr.preview {
+            let lines = placed(inner + 12, text, top + px(12), area - px(24));
+            r.decor(Decor::Bio(lines));
+        } else {
+            r.control(placed(inner, wide, top, area), Target::Field(2), "");
+        }
+        let meta = top + area;
+        r.decor(rule(meta));
+        r.set(inner + 10, meta + px(6), room, hint, META);
+        let end = inner + wide as i32 - 10;
+        r.decor(Decor::Text(
+            end - counted as i32,
+            META.at(meta + px(1) + (foot - px(1) - META.line()) / 2),
+            end + 1,
+            count.into(),
+            digits,
             DIM,
         ));
-        p.decor
-            .push(Decor::Text(cx, foot, cx + 80, count.into(), digits, DIM));
+        y
     }
     /// The save bar with its buttons, over the pane.
     pub(super) fn paint_unsaved(&self, s: &mut Surface, l: &Layout) {
@@ -955,17 +1099,21 @@ impl ChatScene {
         let focus = a.focus == Some(item.target);
         match item.target {
             Field(i) => {
-                let boxed = if i == 2 {
-                    Rect::new(r.x, r.y - TOOLS as i32 - 1, r.width, TOOLS + AREA + FOOT)
-                } else {
-                    s.rounded(r, 8, FIELD);
-                    r
-                };
                 let hint = match i {
                     1 => web!("account.pronounsPlaceholder"),
                     2 => web!("account.bioQuestion"),
                     _ => "",
                 };
+                if i == 2 {
+                    paint_corner(s, r);
+                } else {
+                    let at = State {
+                        focus,
+                        ..State::default()
+                    };
+                    let kit = self.kit(Place::Sheet, ROOM);
+                    kit.field(s, r, Well::Set, at, false);
+                }
                 self.paint_draft(
                     s,
                     text_rect(item.target, r),
@@ -974,96 +1122,119 @@ impl ChatScene {
                     focus,
                     (i != 2).then_some(Control::Query),
                 );
-                s.border(boxed, 8, 1, if focus { LILAC } else { LINE });
-                return true;
             }
             Format(k) => {
                 // Formatting waits while the bio shows as the card will.
                 let off = p.preview && k < 4;
                 let on = k == 3 && p.emoji || k == 4 && p.preview;
-                if on {
-                    s.rounded(r, 6, SOFT);
-                } else if (hot || focus) && !off {
-                    s.rounded(r, 6, OVER);
+                let lit = on || hot && !off;
+                let fill = if lit { OVER } else { Color::default() };
+                let fill = s.ease("bio tool fill", k, fill, FAST);
+                let ink = s.ease("bio tool ink", k, if lit { INK } else { DIM }, FAST);
+                let (name, side) = [
+                    ("bold", 17),
+                    ("italic", 17),
+                    ("link", 16),
+                    ("smiley", 17),
+                    ("eye", 17),
+                ][k as usize];
+                let pose = Pose::faded(if off { 0.45 } else { 1. });
+                s.group(pose, r, |s| {
+                    s.rounded(r, 6, fill);
+                    let inset = (30 - side) as i32 / 2;
+                    icon(s, name, r.x + inset, r.y + inset, side, ink);
+                });
+                if self.keyed(focus) {
+                    self.kit(Place::Sheet, FIELD).ring(s, r, 6);
                 }
-                icon(
-                    s,
-                    ["bold", "italic", "link", "smiley", "eye"][k as usize],
-                    r.x + 6,
-                    r.y + 6,
-                    18,
-                    if off {
-                        LINE
-                    } else if on {
-                        LILAC
-                    } else if hot || focus {
-                        INK
-                    } else {
-                        DIM
-                    },
-                );
             }
             Target::Picture(kind) => {
-                let account = p.account.as_ref();
-                let custom = account.and_then(|a| kind.url(a));
-                let veil = hot || focus;
+                let own = p.account.as_ref().and_then(|a| kind.url(a));
+                let keyed = self.keyed(focus);
+                let veil = if hot || keyed { 1f32 } else { 0. };
+                let veil = s.ease("pf veil", kind == Picture::Avatar, veil, FAST);
                 if kind == Picture::Banner {
-                    if let Some(bytes) = p.banner(r.width, r.height) {
-                        s.bitmap(r, r.width, r.height, &bytes, false);
-                    } else {
-                        s.fill(r, SOFT);
-                    }
-                    if let Some(path) = custom {
-                        self.draw_preview_image(s, path, r, false);
-                    }
-                    if veil {
-                        s.fill(r, Color::rgba(0, 0, 0, 140));
-                        // `.pf-veil`: 13 px at 550.
-                        let face = Face::new(13, 550);
-                        let text_w = face.width(item.label) as i32;
-                        let cx = r.x + (r.width as i32 - text_w - 26) / 2;
-                        icon(s, "camera", cx, r.y + 51, 18, WHITE);
-                        face.draw(s, cx + 26, r.y + centred(13, r.height), item.label, WHITE);
-                    }
-                    s.outside_top_corners(r, 12, PANEL);
-                    s.with_clip(r, |s| {
-                        s.border(Rect::new(r.x, r.y, r.width, r.height + 24), 12, 1, LINE)
-                    });
+                    self.paint_profile_banner(s, r, own);
                 } else {
-                    s.rounded(
-                        Rect::new(r.x - 6, r.y - 6, r.width + 12, r.height + 12),
-                        (r.width + 12) / 2,
-                        PANEL,
-                    );
+                    let ring = Rect::new(r.x - 6, r.y - 6, r.width + 12, r.height + 12);
+                    s.rounded(ring, ring.width / 2, PANEL);
                     view::avatar(self, s, r.x, r.y, r.width, &self.shell.me_id, None);
-                    if veil {
-                        s.rounded(r, r.width / 2, Color::rgba(0, 0, 0, 140));
-                        icon(
-                            s,
-                            "camera",
-                            r.x + (r.width as i32 - 20) / 2,
-                            r.y + (r.height as i32 - 20) / 2,
-                            20,
-                            WHITE,
-                        );
+                }
+                if veil > 0. {
+                    s.group(Pose::faded(veil), r, |s| paint_veil(s, r, kind, item.label));
+                }
+                let kit = self.kit(Place::Sheet, ROOM);
+                if kind == Picture::Banner {
+                    self.paint_card_corners(s, r);
+                    if keyed {
+                        // The card's edge cuts the ring off but at its foot.
+                        let card = Rect::new(r.x, r.y, r.width, r.height + 8);
+                        s.with_clip(card, |s| kit.ring(s, r, 0));
                     }
+                } else if keyed {
+                    kit.ring(s, r, r.width / 2);
                 }
-                if focus {
-                    let radius = if kind == Picture::Avatar {
-                        r.width / 2
-                    } else {
-                        12
-                    };
-                    s.border(r, radius, 2, INK);
-                }
-                return true;
             }
             _ => return false,
         }
-        if focus {
-            s.border(r, 8, 2, INK);
-        }
         true
+    }
+    /// The background that was chosen, or the scene that stands in for one.
+    fn paint_profile_banner(&self, s: &mut Surface, r: Rect, own: Option<&str>) {
+        if let Some(bytes) = self.appearance.profile.banner(r.width, r.height) {
+            s.bitmap(r, r.width, r.height, &bytes, false);
+        } else {
+            s.fill(r, SOFT);
+        }
+        if let Some(path) = own {
+            self.draw_preview_image(s, path, r, false);
+        }
+    }
+    /// The card's rounded corners over the background at `r`, which ends one
+    /// pixel inside its line.
+    fn paint_card_corners(&self, s: &mut Surface, r: Rect) {
+        const ROUND: u32 = 14;
+        let card = Rect::new(r.x - 1, r.y - 1, r.width + 2, r.height + 2 * ROUND);
+        s.outside_top_corners(card, ROUND, PANEL);
+        let line = self.appearance.tones.line_subtle;
+        for x in [card.x, card.x + (card.width - ROUND) as i32] {
+            let corner = Rect::new(x, card.y, ROUND, ROUND);
+            s.with_clip(corner, |s| s.border(card, ROUND, 1, line));
+        }
+    }
+}
+/// `.pf-veil` on the background, with what a press does, and the camera
+/// alone on the face.
+fn paint_veil(s: &mut Surface, r: Rect, kind: Picture, label: &str) {
+    const CAMERA: u32 = 18;
+    let y = r.y + (r.height - CAMERA) as i32 / 2;
+    if kind == Picture::Avatar {
+        s.rounded(r, r.width / 2, Color::rgba(10, 10, 10, 191));
+        let x = r.x + (r.width - CAMERA) as i32 / 2;
+        return icon(s, "camera", x, y, CAMERA, WHITE);
+    }
+    s.fill(r, Color::rgba(0, 0, 0, 140));
+    let face = Face::new(13, 550);
+    let wide = (CAMERA + 8 + face.width(label)) as i32;
+    let x = r.x + (r.width as i32 - wide) / 2;
+    icon(s, "camera", x, y, CAMERA, WHITE);
+    let text = x + (CAMERA + 8) as i32;
+    face.draw(s, text, r.y + centred(13, r.height), label, WHITE);
+}
+/// Chrome's mark on a field that can be dragged higher: two slanting lines,
+/// each dark with a light one along it, 3 px from the field's corner `r`.
+fn paint_corner(s: &mut Surface, r: Rect) {
+    const DARK: Color = Color::rgba(0, 0, 0, 153);
+    const LIGHT: Color = Color::rgba(255, 255, 255, 153);
+    let (right, foot) = (r.x + r.width as i32, r.y + r.height as i32);
+    let mut dot = |x: i32, y: i32, c| s.fill(Rect::new(right - x, foot - y, 1, 1), c);
+    for long in [7, 3] {
+        for i in 0..long {
+            dot(3 + i, long + 2 - i, DARK);
+            if i + 1 < long {
+                dot(3 + i, long + 1 - i, LIGHT);
+            }
+        }
     }
 }
 
@@ -1307,13 +1478,14 @@ mod tests {
         c.event(Event::Key(Key::End), 0);
         click(&mut c, Target::Format(3));
         assert!(c.emoji.is_open() && c.appearance.profile.emoji);
-        // It opens next to the toolbar and inside the sheet.
+        // It hangs from the toolbar's right end, whole and inside the sheet.
         let l = c.settings_layout();
         let grid = c.bio_picker_area().unwrap();
         assert_eq!(grid.width, 392);
         assert_eq!(grid.intersection(l.dialog), Some(grid));
-        let tool = rect(&c, Target::Format(0));
-        assert!(grid.x == tool.x && (grid.y > tool.y || grid.y + 438 < tool.y));
+        let eye = rect(&c, Target::Format(4));
+        assert_eq!((grid.x + 392, grid.height), (eye.x + 32, 438));
+        assert_eq!(grid.y, eye.y + 39);
         c.draw(&mut Surface::recorder(1280, 800));
         c.event(Event::Text("uśmiech".into()), 0);
         c.event(Event::Key(Key::Enter), 0);
@@ -1438,57 +1610,81 @@ mod tests {
             Some(Action::Chat(0, Op::Admin(Request::Account)))
         );
     }
+    /// The number and the path of the background that was just sent.
+    fn sent(c: &mut ChatScene) -> (u64, Option<PathBuf>) {
+        match c.take_action() {
+            Some(Action::Chat(0, Op::Tagged(tag, op))) => match *op {
+                Op::Admin(Request::Banner(path)) => (tag, path),
+                op => panic!("{op:?}"),
+            },
+            other => panic!("{other:?}"),
+        }
+    }
     #[test]
-    fn pictures_confirm_above_the_sheet_and_return_to_it() {
+    fn a_background_is_sent_and_taken_away_at_once() {
         let mut c = sheet(680, 680);
+        let answer = |c: &mut ChatScene, tag, view| {
+            c.chat_result(0, ResultView::Tagged(tag, Box::new(view)));
+        };
+        let banner = |url| ada().with_picture(Picture::Banner, url);
+        let offered = |c: &ChatScene| {
+            let l = c.settings_layout();
+            let remove = |i: &Item| matches!(i.target, Target::Unpicture(_));
+            l.items.iter().any(remove)
+        };
         click(&mut c, Target::Picture(Picture::Banner));
         assert_eq!(c.take_action(), Some(Action::BrowseImage));
         c.image_selected("banner.png".into(), || {});
-        assert!(c.tools.is_open() && c.appearance.open);
-        // The dialog ends with its send button, then Close.
-        let last = c.tool_labels().0.len() - 2;
-        c.choose_tool(last);
-        assert_eq!(
-            c.take_action(),
-            Some(Action::Chat(
-                0,
-                Op::Admin(Request::Picture(
-                    Picture::Banner,
-                    None,
-                    Some("banner.png".into())
-                ))
-            ))
-        );
-        let with = ada().with_picture(Picture::Banner, Some("/assets/b"));
-        c.chat_result(0, ResultView::Admin(Panel::Account(with)));
-        assert!(!c.tools.is_open() && c.appearance.open);
+        assert!(!c.tools.is_open() && !offered(&c));
+        let (tag, path) = sent(&mut c);
+        assert_eq!(path, Some("banner.png".into()));
+        // What is typed meanwhile stays, and may be saved.
+        click(&mut c, Target::Field(0));
+        c.event(Event::Text("x".into()), 0);
+        let account = Panel::Account(banner(Some("/assets/b")));
+        answer(&mut c, tag, ResultView::Admin(account));
+        assert!(body(&c, 0).contains('x') && offered(&c));
         c.draw(&mut Surface::recorder(680, 680));
+        click(&mut c, Target::Revert);
         click(&mut c, Target::Unpicture(Picture::Banner));
-        assert!(c.tools.is_open());
-        // The dialog ends with its send button, then Close.
-        let last = c.tool_labels().0.len() - 2;
-        c.choose_tool(last);
-        assert_eq!(
-            c.take_action(),
-            Some(Action::Chat(
-                0,
-                Op::Admin(Request::Picture(
-                    Picture::Banner,
-                    Some("/assets/b".into()),
-                    None
-                ))
-            ))
-        );
-        // Cancelling also returns to the sheet.
-        c.chat_result(0, ResultView::Admin(Panel::Account(ada())));
         assert!(!c.tools.is_open());
-        assert!(
-            c.settings_layout()
-                .items
-                .iter()
-                .all(|i| i.target != Target::Unpicture(Picture::Banner))
-        );
-        // The wallpaper is chosen where the web keeps it, beside its shade.
+        let (tag, path) = sent(&mut c);
+        assert_eq!(path, None);
+        answer(&mut c, tag, ResultView::Error("x"));
+        let error = |c: &ChatScene| c.appearance.profile.error;
+        assert_eq!(error(&c), Some(web!("account.imageRemoveFailed")));
+        assert!(offered(&c));
+        // The next try takes the sentence away; its answer the button.
+        click(&mut c, Target::Unpicture(Picture::Banner));
+        assert_eq!(error(&c), None);
+        let (tag, _) = sent(&mut c);
+        answer(&mut c, tag, ResultView::Admin(Panel::Account(banner(None))));
+        assert!(!offered(&c));
+        // One that fails after the sheet closed is not told in the next.
+        c.send_banner(Some("banner.png".into()));
+        let (tag, _) = sent(&mut c);
+        c.close_settings();
+        c.open_user_settings();
+        c.take_action();
+        answer(&mut c, tag, ResultView::Error("x"));
+        assert_eq!(error(&c), None);
+    }
+    #[test]
+    fn an_avatar_has_no_way_back_as_on_the_web() {
+        let mut c = sheet(1280, 800);
+        let with = ada().with_picture(Picture::Avatar, Some("/assets/a"));
+        c.know_account(with.clone());
+        c.take_account(with);
+        let l = c.settings_layout();
+        let remove = |i: &Item| matches!(i.target, Target::Unpicture(_));
+        assert!(!l.items.iter().any(remove));
+        let face = |i: &&Item| i.target == Target::Picture(Picture::Avatar);
+        let face = l.items.iter().find(face).unwrap();
+        assert_eq!(face.label, web!("account.changeAvatar"));
+    }
+    #[test]
+    fn a_wallpaper_is_chosen_beside_its_shade_and_sent_at_once() {
+        let mut c = sheet(680, 680);
         c.activate_setting(Target::Nav(Page::Appearance));
         let choose = Target::Looks(crate::appearance::looks::Knob::Choose);
         rect(&c, choose);
@@ -1505,13 +1701,13 @@ mod tests {
         assert_eq!(c.take_action(), Some(Action::BrowseImage));
         c.image_selected("notes.txt".into(), || {});
         let p = &c.appearance.profile;
-        assert_eq!(p.error, Some(web!("avatar.format")));
+        assert_eq!((p.refused, p.error), (Some(web!("avatar.format")), None));
         click(&mut c, Target::Picture(Picture::Avatar));
         c.take_action();
         let file = File::picture(90, 60);
         let path = file.0.clone();
         read(&mut c, |c, wake| c.image_selected(path, wake));
-        assert!(c.appearance.profile.error.is_none() && !c.tools.is_open());
+        assert!(c.appearance.profile.refused.is_none() && !c.tools.is_open());
         c.event(Event::Tab { reverse: true }, 0);
         c.event(Event::Key(Key::Enter), 0);
         let Some(Action::Chat(0, Op::Tagged(tag, _))) = c.take_action() else {
@@ -1550,24 +1746,228 @@ mod tests {
         assert!(body(&c, 2).ends_with("*Kursywa*"));
     }
     #[test]
-    fn empty_or_failed_saves_keep_the_draft() {
+    fn a_failed_save_keeps_the_draft_and_an_empty_name_is_the_servers_to_refuse() {
         let mut c = sheet(1280, 800);
         c.appearance.focus = Some(Target::Field(0));
         c.event(Event::Key(Key::SelectAll), 0);
         c.event(Event::Key(Key::Backspace), 0);
         c.event(Event::Key(Key::Submit), 0);
-        assert!(c.take_action().is_none() && c.appearance.profile.error.is_some());
+        assert!(matches!(
+            c.take_action(),
+            Some(Action::Chat(0, Op::Admin(Request::Profile { display_name, .. })))
+                if display_name.is_empty()
+        ));
+        assert!(c.appearance.profile.error.is_none());
+        c.chat_result(0, ResultView::Error("Brak dostępu."));
+        let p = &c.appearance.profile;
+        assert_eq!(p.error, Some(web!("account.profileSaveFailed")));
+        assert!(p.dirty() && body(&c, 0).is_empty() && !p.saving);
+        c.draw(&mut Surface::recorder(1280, 800));
         c.event(Event::Text("Ada".into()), 0);
         assert!(c.appearance.profile.error.is_none());
-        c.event(Event::Key(Key::Submit), 0);
+    }
+    #[test]
+    fn a_save_waits_for_the_request_before_it() {
+        let mut c = sheet(1280, 800);
+        c.load_profile();
+        assert!(c.take_action().is_some());
+        c.appearance.focus = Some(Target::Field(0));
+        c.event(Event::Text("!".into()), 0);
+        c.activate_setting(Target::Commit);
+        assert!(c.take_action().is_none() && c.appearance.profile.saving);
+        // The first one's failure is not the save's.
+        c.chat_result(0, ResultView::Error("x"));
+        assert!(c.appearance.profile.error.is_none());
+        assert!(matches!(
+            c.take_action(),
+            Some(Action::Chat(0, Op::Admin(Request::Profile { display_name, .. })))
+                if display_name.ends_with('!')
+        ));
+        c.chat_result(0, ResultView::Error("x"));
+        let p = &c.appearance.profile;
+        assert_eq!(p.error, Some(web!("account.profileSaveFailed")));
+        assert!(!p.saving);
+        // Nor does it wait for ever behind a picture.
+        c.wallpaper_picked("wall.jpg".into());
+        assert!(c.take_action().is_some());
+        c.activate_setting(Target::Commit);
+        assert!(c.take_action().is_none() && c.appearance.profile.saving);
+        c.chat_result(0, ResultView::Error("x"));
         assert!(matches!(
             c.take_action(),
             Some(Action::Chat(0, Op::Admin(Request::Profile { .. })))
         ));
-        c.chat_result(0, ResultView::Error("Brak dostępu."));
-        let p = &c.appearance.profile;
-        assert_eq!(p.error, Some(web!("account.profileSaveFailed")));
-        assert!(p.dirty() && body(&c, 0) == "Ada" && !p.saving);
+        c.chat_result(0, ResultView::Error("x"));
+        // Nothing is sent once the account that came back has the same words.
+        c.load_profile();
+        c.take_action();
+        c.activate_setting(Target::Commit);
+        let saved = Account::fixture("me", "Ada Nowak!", "ada", "on/jego", BIO);
+        c.chat_result(0, ResultView::Admin(Panel::Account(saved)));
+        assert!(c.take_action().is_none() && !c.appearance.profile.saving);
+    }
+    /// Chrome's places at three widths, from the pane's top left.
+    #[test]
+    fn the_pane_stands_as_on_the_web() {
+        type Place = [f64; 4];
+        let far = |r: Rect, place: Place, from: (i32, i32)| {
+            let is = [r.x - from.0, r.y - from.1, r.width as i32, r.height as i32];
+            let off = is.iter().zip(place).map(|(a, b)| (f64::from(*a) - b).abs());
+            off.fold(0., f64::max)
+        };
+        let box_of = |c: &ChatScene| {
+            let l = c.settings_layout();
+            let bio = l.decor.iter().find_map(|d| match d {
+                Decor::Input(r) => Some(Rect::new(r.x, r.y - l.offset, r.width, r.height)),
+                _ => None,
+            });
+            bio.unwrap()
+        };
+        const FACE: Place = [17., 103.39, 64., 64.];
+        let wide: [(Target, Place); 7] = [
+            (Target::Picture(Picture::Banner), [1., 1., 776., 120.]),
+            (Target::Picture(Picture::Avatar), FACE),
+            (Target::Field(0), [363.66, 211.39, 393.33, 46.39]),
+            (Target::Field(1), [363.66, 298.63, 393.33, 46.39]),
+            (Target::Format(0), [369.66, 410.2, 30., 30.]),
+            (Target::Format(4), [720.98, 410.2, 30., 30.]),
+            (Target::Field(2), [364.66, 445.7, 391.33, 154.13]),
+        ];
+        let middle: [(Target, Place); 7] = [
+            (Target::Picture(Picture::Banner), [1., 1., 658., 120.]),
+            (Target::Picture(Picture::Avatar), FACE),
+            (Target::Field(0), [17., 266.63, 626., 49.59]),
+            (Target::Field(1), [17., 404.45, 626., 49.59]),
+            (Target::Format(3), [119., 547.78, 30., 30.]),
+            (Target::Format(4), [607., 547.78, 30., 30.]),
+            (Target::Field(2), [18., 583.28, 624., 172.78]),
+        ];
+        let phone: [(Target, Place); 7] = [
+            (Target::Picture(Picture::Banner), [1., 1., 348., 120.]),
+            (Target::Picture(Picture::Avatar), FACE),
+            (Target::Field(0), [17., 266.63, 316., 49.59]),
+            (Target::Field(1), [17., 423.3, 316., 49.59]),
+            (Target::Format(3), [119., 585.47, 30., 30.]),
+            (Target::Format(4), [297., 585.47, 30., 30.]),
+            (Target::Field(2), [18., 620.97, 314., 172.78]),
+        ];
+        let bios: [Place; 3] = [
+            [363.66, 404.7, 393.33, 224.72],
+            [17., 542.28, 626., 243.38],
+            [17., 579.97, 316., 243.38],
+        ];
+        for ((window, places), bio) in [
+            ((1440, 900), wide),
+            ((700, 900), middle),
+            ((390, 844), phone),
+        ]
+        .into_iter()
+        .zip(bios)
+        {
+            let mut c = sheet(window.0, window.1);
+            c.take_account(Account::fixture("me", "Stefan Król", "stefan", "", ""));
+            let banner = rect(&c, Target::Picture(Picture::Banner));
+            let from = (banner.x - 1, banner.y - 1);
+            for (target, place) in places {
+                let r = rect(&c, target);
+                assert!(
+                    far(r, place, from) <= 1.,
+                    "{window:?} {target:?} {r:?} {from:?}"
+                );
+            }
+            let r = box_of(&c);
+            assert!(far(r, bio, from) <= 1., "{window:?} {r:?}");
+            // The preview is no lower than the field can be.
+            click(&mut c, Target::Format(4));
+            let shorter = r.height as i32 - box_of(&c).height as i32;
+            let field = places[6].1[3].round() as i32;
+            assert!((shorter - (field - 120)).abs() <= 1, "{shorter}");
+        }
+    }
+    #[test]
+    fn the_bios_field_is_dragged_by_its_corner() {
+        let mut c = sheet(1280, 800);
+        let tall = |c: &ChatScene| rect(c, Target::Field(2)).height;
+        let first = tall(&c);
+        let field = rect(&c, Target::Field(2));
+        let foot = field.y + field.height as i32;
+        let corner = (field.x + field.width as i32 - 5, foot - 5);
+        let at = |c: &mut ChatScene, y: i32| {
+            c.event(Event::Move(corner.0, corner.1 + y), 0);
+        };
+        at(&mut c, 0);
+        assert_eq!(c.cursor(), Cursor::ResizeHeight);
+        c.event(Event::Down, 0);
+        // Neither the caret nor the page goes there.
+        assert_eq!(c.appearance.focus, None);
+        at(&mut c, 40);
+        assert_eq!(tall(&c), first + 40);
+        at(&mut c, 400);
+        assert_eq!(tall(&c), 280);
+        at(&mut c, -400);
+        assert_eq!(tall(&c), 120);
+        c.event(Event::Up, 0);
+        at(&mut c, 0);
+        assert_eq!(tall(&c), 120);
         c.draw(&mut Surface::recorder(1280, 800));
+        // A press beside the corner is one on the text.
+        let field = rect(&c, Target::Field(2));
+        c.event(Event::Move(field.x + 40, field.y + 20), 0);
+        assert_eq!(c.cursor(), Cursor::Text);
+        c.event(Event::Down, 0);
+        c.event(Event::Up, 0);
+        assert_eq!(c.appearance.focus, Some(Target::Field(2)));
+        // The field that comes back from the preview has its own height.
+        click(&mut c, Target::Format(4));
+        click(&mut c, Target::Format(4));
+        assert_eq!(tall(&c), first);
+    }
+    #[test]
+    fn pronouns_are_a_part_of_their_own() {
+        let face = HANDLE.face();
+        let wide = |t: &str| face.width(t) as i32;
+        assert_eq!(handle("ada", "", 10), [(0, 0, "@ada".to_owned())]);
+        let dot = wide("@ada") + 8;
+        let from = dot + wide("·") + 8;
+        let parts = |room| handle("ada", "ona/jej lub on/jego", room);
+        let [_, (0, at, mark), (0, x, words)] = &parts(500)[..] else {
+            panic!("one line")
+        };
+        assert_eq!((*at, mark.as_str()), (dot, "·"));
+        assert_eq!((*x, words.as_str()), (from, "ona/jej lub on/jego"));
+        // What does not fit goes on under the handle, but for the first word.
+        let room = from as u32 + face.width("ona/jej lub") + 2;
+        let lines = parts(room);
+        assert_eq!(lines[2].2, "ona/jej lub");
+        assert_eq!(lines[3], (1, 0, "on/jego".to_owned()));
+        assert_eq!(parts(10)[2].2, "ona/jej");
+    }
+    #[test]
+    fn a_refused_avatar_is_told_between_the_face_and_the_name() {
+        for (w, h) in [(1280, 800), (390, 844), (320, 700)] {
+            let mut c = sheet(w, h);
+            let face = rect(&c, Target::Picture(Picture::Avatar));
+            c.frame_avatar("notes.txt".into(), || {});
+            let l = c.settings_layout();
+            let text = |red: bool| {
+                let ink = if red { RED } else { INK };
+                l.decor.iter().find_map(|d| match d {
+                    Decor::Text(x, y, _, text, _, c) if *c == ink && *y < face.y + 90 => {
+                        Some((*x, text.len() as u32))
+                    }
+                    _ => None,
+                })
+            };
+            let (said, name) = (text(true).unwrap(), text(false).unwrap());
+            assert_eq!(said.0, face.x + 64 + 14, "{w}");
+            assert!(name.0 > said.0 + 14 && name.0 < l.view.x + l.view.width as i32);
+            let tree = crate::accessibility::Snapshot::new(1., None, Some(&c));
+            let told = |i: &crate::accessibility::Item| {
+                i.node.value() == Some(web!("avatar.format"))
+                    || i.node.label() == Some(web!("avatar.format"))
+            };
+            assert!(tree.items.iter().any(told), "{w}");
+            c.draw(&mut Surface::recorder(w, h));
+        }
     }
 }

@@ -116,6 +116,9 @@ struct Shape {
     drops: bool,
 }
 
+/// What parts the two columns of [`Rows::beside`].
+const ASIDE: i32 = 28;
+
 /// The rows of the group that is open, from the top down.
 pub(crate) struct Rows<'a> {
     p: &'a mut Pane,
@@ -194,6 +197,11 @@ impl<'a> Rows<'a> {
         self.skip(1);
         self.p.set_fine(self.y);
         self.p.close();
+        self.y = self.p.fine();
+    }
+    /// What follows stands `by` under the box that was just closed.
+    pub fn near(&mut self, by: i32) {
+        self.p.near(by);
         self.y = self.p.fine();
     }
     /// The line between two rows.
@@ -281,6 +289,40 @@ impl<'a> Rows<'a> {
             y = self.set(self.x, y, room, text, *how) + px(4);
         }
         self.y = top + tall;
+        self.skip(16);
+        at
+    }
+    /// Where the control of [`Rows::beside`] stands: the wider of two columns
+    /// or, in a narrow window, the whole row. Its left end and its width.
+    pub fn aside(&self) -> (i32, u32) {
+        if self.stacks() {
+            return (self.x, self.w);
+        }
+        let x = snap(px(self.x + ASIDE) + self.column());
+        (x, (self.x + self.w as i32 - x).max(0) as u32)
+    }
+    /// The words' column in 64ths: `minmax(0,1fr) minmax(0,1.25fr)`.
+    fn column(&self) -> i32 {
+        px((self.w as i32 - ASIDE).max(0)) * 4 / 9
+    }
+    /// `.frm-row` with a control `tall`, in 64ths, beside its words, or
+    /// under them in a narrow window. Gives the control's top in 64ths.
+    pub fn beside(&mut self, copy: &[(&str, Words)], tall: i32) -> i32 {
+        self.skip(16);
+        let (top, stacks) = (self.y, self.stacks());
+        let (room, mut y) = if stacks {
+            (self.w, top)
+        } else {
+            ((self.column() >> 6) as u32, top + px(9))
+        };
+        for (i, (text, how)) in copy.iter().enumerate() {
+            if i > 0 {
+                y += px(4)
+            }
+            y = self.set(self.x, y, room, text, *how);
+        }
+        let at = if stacks { y + px(10) } else { top };
+        self.y = y.max(at + tall);
         self.skip(16);
         at
     }

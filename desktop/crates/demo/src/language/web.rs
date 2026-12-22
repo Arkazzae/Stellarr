@@ -31,6 +31,8 @@ macro_rules! web {
     ("account.emailSecondStep") => { tr!("Zmiana adresu wymaga potwierdzenia drugim krokiem. Spróbuj ponownie i potwierdź.", "Changing the address needs a second step. Try again and confirm it.", "Das Ändern der Adresse erfordert einen zweiten Schritt. Versuchen Sie es noch einmal und bestätigen Sie es.") };
     ("account.emailTaken") => { tr!("Ten adres należy do innego konta.", "That address belongs to another account.", "Diese Adresse gehört einem anderen Konto.") };
     ("account.emptyBio") => { tr!("Twój opis jest pusty.", "Your bio is empty.", "Ihre Profilbeschreibung ist noch leer.") };
+    ("account.imageRemoveFailed") => { tr!("Nie udało się usunąć obrazu. Spróbuj ponownie.", "The image could not be removed. Try again.", "Das Bild konnte nicht entfernt werden. Versuchen Sie es noch einmal.") };
+    ("account.imageUploadFailed") => { tr!("Nie udało się przesłać obrazu. Sprawdź format i rozmiar pliku.", "The image could not be uploaded. Check the file format and size.", "Das Bild konnte nicht hochgeladen werden. Überprüfen Sie das Dateiformat und die Größe.") };
     ("account.italic") => { tr!("Kursywa", "Italic", "Kursiv") };
     ("account.linkDescription") => { tr!("opis linku", "link description", "Linkbeschreibung") };
     ("account.newEmail") => { tr!("Nowy adres e-mail", "New email address", "Neue E-Mail-Adresse") };

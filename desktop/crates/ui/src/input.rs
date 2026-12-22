@@ -105,6 +105,8 @@ pub enum Cursor {
     Grabbing,
     /// Over a corner that sizes a box down and to the right.
     ResizeCorner,
+    /// Over what makes a box taller or lower.
+    ResizeHeight,
 }
 
 #[derive(Default, Debug)]

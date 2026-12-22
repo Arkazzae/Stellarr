@@ -120,7 +120,8 @@ impl ChatScene {
         };
         // The security panes say whether a change was done or refused.
         let (refused, said) = self.security_note().unzip();
-        let own = a.error.or(a.profile.error).or(status);
+        let own = a.error.or(a.profile.refused).or(a.profile.error);
+        let own = own.or(status);
         if let Some(text) = own.map(str::to_owned).or(said) {
             let mut node = accesskit::Node::new(Role::Status);
             let refused = refused.unwrap_or(false);

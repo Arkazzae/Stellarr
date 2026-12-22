@@ -289,10 +289,14 @@ impl ChatScene {
         self.appearance.switches.asked = Some(ask);
         self.action = Some(Action::Chat(self.active, op));
     }
-    /// Sends the next switch turned meanwhile, once nothing else is out.
+    /// Sends the profile that waits for it, or the next switch turned
+    /// meanwhile, once nothing else is out.
     pub(super) fn ask_next(&mut self) {
-        let free = self.appearance.profile.waiting.is_none() && self.action.is_none();
-        if free && !self.appearance.switches.later.is_empty() {
+        let free = |c: &Self| c.appearance.profile.waiting.is_none() && c.action.is_none();
+        if free(self) {
+            self.send_profile()
+        }
+        if free(self) && !self.appearance.switches.later.is_empty() {
             let (ask, op) = self.appearance.switches.later.remove(0);
             self.send_ask(ask, op);
         }

@@ -62,7 +62,7 @@ pub(super) enum Decor {
     Text(i32, i32, i32, Cow<'static, str>, Face, Color),
     /// A paragraph wrapped to the rectangle's width: face, line height.
     Wrap(Rect, Cow<'static, str>, Face, u32, Color),
-    /// A text box drawn behind the controls inside it.
+    /// The bio editor's box, behind the controls inside it.
     Input(Rect),
     /// An icon: x, y, size, name, colour.
     Icon(i32, i32, u32, &'static str, Color),
@@ -72,7 +72,7 @@ pub(super) enum Decor {
     Face(Rect, &'static str),
     /// The face of a blocked person, by their place in the list.
     Blocked(Rect, u16),
-    /// The bio editor's box showing the bio as the card will.
+    /// The bio as the card will show it, in place of its field.
     Bio(Rect),
     /// The bio on the profile card, with its formatting and emoji.
     Card(Rect),
@@ -162,15 +162,6 @@ impl Pane {
     /// What follows stands `by` under the box that was just closed.
     pub fn near(&mut self, by: i32) {
         self.y += by - self.gap();
-    }
-    /// A hairline between two rows of a group.
-    pub fn rule(&mut self) {
-        self.decor.push(Decor::Rule(Rect::new(
-            self.x + 20,
-            self.y,
-            self.width.saturating_sub(40),
-            1,
-        )));
     }
     pub fn item(&mut self, rect: Rect, target: Target, label: &'static str) {
         self.items.push(Item {
@@ -336,7 +327,7 @@ impl ChatScene {
         pane.phone = narrow;
         pane.set_fine(shell.top());
         match a.page {
-            Page::Account => self.profile_pane(&mut pane, narrow),
+            Page::Account => self.profile_pane(&mut pane),
             Page::Security => self.security_pane(&mut pane, narrow),
             Page::Sessions => self.sessions_pane(&mut pane, narrow),
             Page::Encryption => self.encryption_pane(&mut pane, narrow),
@@ -431,7 +422,7 @@ impl ChatScene {
                     face.draw(s, r.x, top + (*line * i as u32) as i32, row, *color);
                 }
             }
-            Decor::Input(r) => s.rounded(Rect::new(r.x, r.y - dy, r.width, r.height), 8, FIELD),
+            Decor::Input(r) => self.paint_bio_box(s, Rect::new(r.x, r.y - dy, r.width, r.height)),
             Decor::Icon(x, y, size, name, color) => icon(s, name, *x, y - dy, *size, *color),
             Decor::Glyph(r, name) => {
                 s.rounded(

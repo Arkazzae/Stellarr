@@ -503,6 +503,7 @@ impl ChatScene {
                 && let Some(view) = self.crop_answer(tag, view)
                 && let Some(view) = self.command_answer(tag, view)
                 && let Some(view) = self.given_answer(tag, view)
+                && let Some(view) = self.banner_answer(tag, view)
             {
                 self.channel_later_answer(tag, view)
             }
