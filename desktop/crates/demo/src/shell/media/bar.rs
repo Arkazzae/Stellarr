@@ -456,12 +456,15 @@ fn paint_turned_caret(s: &mut Surface, c: Control, b: Rect, open: bool, ink: Col
     });
 }
 
-fn centred_icon(s: &mut Surface, glyph: &str, b: Rect, size: u32, color: Color) {
+/// An icon in the middle of `b`. Half a pixel goes to the right and down, as
+/// the browser rounds it.
+pub(super) fn centred_icon(s: &mut Surface, glyph: &str, b: Rect, size: u32, color: Color) {
+    let half = |side: u32| (side as i32 - size as i32 + 1).div_euclid(2);
     icon(
         s,
         glyph,
-        b.x + (b.width as i32 - size as i32) / 2,
-        b.y + (b.height as i32 - size as i32) / 2,
+        b.x + half(b.width),
+        b.y + half(b.height),
         size,
         color,
     );
