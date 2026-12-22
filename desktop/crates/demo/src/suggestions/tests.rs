@@ -531,6 +531,20 @@ fn a_command_without_options_stands_in_the_phones_field() {
     ));
 }
 #[test]
+fn a_commands_cross_is_small_for_a_mouse_in_a_narrow_window() {
+    for (finger, size) in [(false, 34), (true, 44)] {
+        let mut c = scene(360);
+        c.shell.coarse = finger;
+        write(&mut c, "/zaplanuj");
+        write(&mut c, " ");
+        let titles = c.argument_titles();
+        let (cross, run) = (titles[0].0, titles[1].0);
+        assert_eq!((cross.width, cross.height), (size, size));
+        assert_eq!(cross.x + size as i32 + 4, run.x);
+        assert_eq!(cross.y, run.y);
+    }
+}
+#[test]
 fn what_a_command_is_told_reaches_what_it_opens() {
     let given = |typed: [&str; 2]| {
         let mut c = scene(1280);

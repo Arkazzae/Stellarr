@@ -80,6 +80,21 @@ struct Laid {
     run: Rect,
 }
 
+/// The row of a command's box in `frame`: the plus, the arguments, the
+/// cross and send. The cross is as large as send, small for a mouse at any
+/// width, where a draft's round buttons grow under 768 px.
+fn command_row(frame: Rect, fit: composer::Fit) -> composer::Strip {
+    let mut row = composer::row(frame, 1, fit, true, 1, true);
+    let size = row.send.width;
+    if let Some(cross) = row.actions.first_mut() {
+        let less = cross.width - size;
+        let (x, y) = (cross.x + less as i32, cross.y + less as i32 / 2);
+        *cross = Rect::new(x, y, size, size);
+        row.text.width += less;
+    }
+    row
+}
+
 /// What a field of one line keeps of `text`.
 pub(super) fn one_line(text: &str) -> String {
     let text = text.replace('\t', " ");
@@ -240,7 +255,7 @@ impl Active {
         (chips, line + 1)
     }
     fn lay(&self, frame: Rect, fit: Fit, ime: &str) -> Laid {
-        let strip = composer::row(frame, 1, fit.row, true, 1, true);
+        let strip = command_row(frame, fit.row);
         let view = Rect::new(
             strip.text.x,
             frame.y + 1,
@@ -301,7 +316,7 @@ impl ChatScene {
         let active = self.command()?;
         let fit = self.argument_fit(window);
         let probe = Rect::new(0, 0, width, 54);
-        let space = composer::row(probe, 1, fit.row, true, 1, true).text.width;
+        let space = command_row(probe, fit.row).text.width;
         let (_, lines) = active.flow(space as i32, fit, &self.preedit);
         let high = (8 + lines * (fit.chip() + GAP) - GAP) as u32;
         Some(composer::box_height(high, fit.row))
