@@ -441,7 +441,7 @@ impl ChatScene {
                 let refused = p.friends.answer.as_ref();
                 let refused = refused.is_some_and(|(a, _)| *a != Invite::Sent);
                 let edge = if refused {
-                    DANGER
+                    self.appearance.tones.danger_line
                 } else if hot {
                     self.appearance.tones.line_strong
                 } else {
