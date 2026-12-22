@@ -3,7 +3,7 @@
 //! bar and the question over it.
 use super::typing::words_in;
 use super::*;
-use crate::appearance::rows::{Words, px, snap};
+use crate::appearance::rows::{self as set, Words, px, snap};
 use crate::chat_ops::card::{Area, Entry, tabbed, turned};
 use crate::controls::{Choice, Place, State, Well};
 use crate::dialog::VIEW_IN;
@@ -14,7 +14,7 @@ use crate::shell::Bar;
 use panes::Block;
 use sorting::Sort;
 use stellarr_ui::icons::draw as icon;
-use stellarr_ui::text::{Face, centred_in, line_count};
+use stellarr_ui::text::{Face, centred_in};
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Hit {
@@ -45,7 +45,6 @@ pub(super) enum Paint {
     Copy(Rect, String, String, Face),
     /// The same in a row of the settings, in exact places.
     Label(Rect, form::Label),
-    Text(Rect, String, u32, Color),
     /// Text in a web weight, wrapped at the given line pitch.
     Faced(Rect, String, Face, u32, Color),
     /// A field, whether it takes several lines, its hint and its type.
@@ -259,11 +258,12 @@ pub(super) fn mix(a: Color, b: Color, p: u32) -> Color {
     let f = |x: u8, y: u8| ((x as u32 * (100 - p) + y as u32 * p + 50) / 100) as u8;
     rgb(f(a.r, b.r), f(a.g, b.g), f(a.b, b.b))
 }
-fn text_height(text: &str, size: u32, w: u32, leading: u32) -> u32 {
-    if text.is_empty() {
-        0
-    } else {
-        line_count(text, size, w.max(1)) * leading
+/// How a note or a refusal is set, and what it says.
+fn said(block: Block) -> (Words, String) {
+    match block {
+        Block::Alert(text) => (set::NOTE.tint(RED), text),
+        Block::Note(text) => (set::NOTE, text),
+        _ => (set::NOTE, String::new()),
     }
 }
 /// `.sc-h`: a section's name over its box, 8 px above it.
@@ -437,7 +437,7 @@ impl ChatScene {
                     headed(&mut y, &mut rest);
                     open(&mut f.paint, &mut card, &mut rows_in_card, &mut y);
                 }
-                Block::Headed(title, b) => {
+                Block::Headed(title, mut b) => {
                     close(&mut f.paint, &mut card, &mut y);
                     let (bw, bh) = f.button(&b);
                     // The button goes under a heading that leaves it no room.
@@ -448,10 +448,11 @@ impl ChatScene {
                         f.paint.push(Paint::Heading(x0 + lead, at, title));
                         headed(&mut y, &mut rest);
                     } else {
-                        let down = (bh as i32 - 18) / 2;
-                        f.paint.push(Paint::Heading(x0 + lead, y + down, title));
+                        let down = (px(bh as i32) - HEADING.line()) / 2;
+                        let at = HEADING.at(px(y) + rest + down);
+                        f.paint.push(Paint::Heading(x0 + lead, at, title));
                     }
-                    let r = Rect::new(end - bw as i32, y, bw, bh);
+                    let r = b.at(end - bw as i32, px(y) + rest, (bw, bh));
                     f.targets.push((r, Hit::Act(b.act.clone()), true));
                     f.paint.push(Paint::Button(r, b));
                     y += bh as i32 + 8;
@@ -503,33 +504,29 @@ impl ChatScene {
                     f.paint.push(Paint::Own(Rect::new(x0, y, w, h), p));
                     y += h as i32 + 24;
                 }
-                Block::Alert(text) if card.is_some() => {
+                Block::Lock(text) => {
+                    close(&mut f.paint, &mut card, &mut y);
+                    rest += form::say(f, (x0, px(y) + rest, w), set::NOTE, text) + px(16);
+                }
+                Block::Note(_) | Block::Alert(_) if card.is_none() => {
+                    let (words, text) = said(block);
+                    // `.set-note` stands 4 px higher than what is before it
+                    // leaves off, and 10 px under another one.
+                    rest -= px(4);
+                    rest += form::say(f, (x0, px(y) + rest, w), words, text) + px(14);
+                }
+                Block::Alert(_) => {
                     // Inside a card it keeps the rows' inset and sits under
                     // the row it refuses, as the web's line under a field.
-                    let pad = if rows_in_card == 0 { 14 } else { -4 };
-                    let h = text_height(&text, 13, iw, 19);
-                    f.paint
-                        .push(Paint::Text(Rect::new(ix, y + pad, iw, h), text, 13, RED));
-                    y += pad + h as i32 + 14;
+                    let (words, text) = said(block);
+                    rest += px(if rows_in_card == 0 { 14 } else { -4 });
+                    rest += form::say(f, (ix, px(y) + rest, iw), words, text) + px(14);
                 }
-                Block::Alert(text) => {
-                    let h = text_height(&text, 13, w, 19);
-                    f.paint
-                        .push(Paint::Text(Rect::new(x0, y, w, h), text, 13, RED));
-                    y += h as i32 + 14;
-                }
-                Block::Note(text) if card.is_none() => {
-                    let h = text_height(&text, 13, w, 19);
-                    f.paint
-                        .push(Paint::Text(Rect::new(x0, y, w, h), text, 13, DIM));
-                    y += h as i32 + 14;
-                }
-                Block::Note(text) => {
+                Block::Note(_) => {
+                    let (words, text) = said(block);
                     rule(&mut f.paint, &mut rows_in_card, y);
-                    let h = text_height(&text, 13, iw, 19);
-                    f.paint
-                        .push(Paint::Text(Rect::new(ix, y + 14, iw, h), text, 13, DIM));
-                    y += h as i32 + 28;
+                    rest += px(14);
+                    rest += form::say(f, (ix, px(y) + rest, iw), words, text) + px(14);
                 }
                 Block::Row(title, detail, control) => {
                     if card.is_none() {
@@ -651,13 +648,6 @@ impl ChatScene {
                         }
                     }),
                     Paint::Label(r, label) => label.paint(s, *r),
-                    Paint::Text(r, text, size, color) => {
-                        let pitch = *size + 6;
-                        let top = r.y + centred_in(*size, 100 * pitch, pitch);
-                        for (i, line) in wrap(text, *size, r.width.max(1)).enumerate() {
-                            draw(s, r.x, top + i as i32 * pitch as i32, line, *size, *color);
-                        }
-                    }
                     Paint::Faced(r, text, face, pitch, color) => {
                         let top = r.y + centred_in(face.size(), 100 * *pitch, *pitch);
                         for (i, line) in face.wrap(text, r.width.max(1)).enumerate() {

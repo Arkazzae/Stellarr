@@ -6,10 +6,11 @@ use super::panes::{Block, Control, Tone, button, tint};
 use super::piece::{Drawn, Piece, Said};
 use super::rows::{self, End, Row};
 use super::*;
+use crate::appearance::rows::{SMALL, TITLE, Words, px, snap};
 use crate::controls::{Anchor, Colour, Place, State, Tint};
 use stellarr_client::chat_ops::{admin::Role, moderation::Member};
 use stellarr_ui::icons::draw as icon;
-use stellarr_ui::text::{Face, centred, centred_in};
+use stellarr_ui::text::Face;
 
 /// A role made here starts with this colour and no permissions.
 const NEW_COLOR: &str = "#8b7cf6";
@@ -56,11 +57,12 @@ pub(super) fn mark(role: &Role) -> &'static str {
 
 pub(super) fn roles(c: &Context, off: bool, b: &mut Vec<Block>) {
     let fallback = |r: &&Role| r.is_system && !r.is_owner;
-    let row = |r: &Role, detail: &'static str| {
+    let row = |r: &Role, detail: &'static str, first: bool| {
         Block::Own(Box::new(Line {
             id: r.id.clone(),
             name: r.name.clone(),
             detail,
+            first,
             color: tint(&r.color).unwrap_or(BRAND),
             mark: mark(r),
             // Everybody has the role a server gives by default.
@@ -73,13 +75,13 @@ pub(super) fn roles(c: &Context, off: bool, b: &mut Vec<Block>) {
     };
     if let Some(r) = c.roles.iter().find(fallback) {
         b.push(Block::Section(web!("srv.roles.default").into()));
-        b.push(row(r, web!("srv.roles.defaultDetail")));
+        b.push(row(r, web!("srv.roles.defaultDetail"), true));
     }
     let others: Vec<_> = c.roles.iter().filter(|r| !fallback(r)).collect();
     let title = web!("server.roles");
     b.push(Block::Counted(title.into(), others.len().to_string()));
     b.push(Block::Own(Box::new(Columns)));
-    b.extend(others.into_iter().map(|r| row(r, "")));
+    b.extend(others.iter().enumerate().map(|(i, r)| row(r, "", i == 0)));
     let new = button(web!("settings.newRole"), Act::NewRole, Tone::Plain);
     b.push(Block::Foot(
         web!("srv.roles.note").into(),
@@ -92,9 +94,9 @@ impl ChatScene {
         let locked = role.is_owner;
         b.push(Block::Back(web!("srv.roles.back").into()));
         if locked {
-            b.push(Block::Note(web!("srv.roles.ownerLock").into()))
+            b.push(Block::Lock(web!("srv.roles.ownerLock").into()))
         } else if role.is_system {
-            b.push(Block::Note(web!("srv.roles.defaultLock").into()))
+            b.push(Block::Lock(web!("srv.roles.defaultLock").into()))
         }
         let f = &self.sheet.form;
         let color = tint(&f.color).unwrap_or(BRAND);
@@ -280,7 +282,9 @@ impl ChatScene {
     }
 }
 
-const CAPTION: Face = Face::new(12, 600);
+const CAPTION: Words = Words::new(12, 600, 160, DIM);
+/// `.ss-role-count`: the line its number is on, and its face.
+const HELD: Words = Words::new(13, 550, 160, BODY);
 const COUNT: Face = Face::new(13, 550).tabular();
 /// The width of the count and of what opens the role, which is as wide as
 /// `edit`, with the 14 px before each.
@@ -301,11 +305,21 @@ impl Piece for Columns {
             (at.x, web!("srv.roles.colRole")),
             (end - columns(EDIT) + 14, web!("srv.roles.colMembers")),
         ];
+        let from = px(at.y) + f.rest;
         for (x, text) in words {
-            let r = Rect::new(x, at.y + 14, (end - x).max(1) as u32, 19);
-            f.paint.push(Paint::Faced(r, text.into(), CAPTION, 19, DIM));
+            let room = (end - x).max(1) as u32;
+            form::say(f, (x, from + px(14), room), CAPTION, text.into());
         }
-        41
+        // The line under it is its own, and the first role has none.
+        let under = from + px(14) + CAPTION.line() + px(8);
+        f.paint
+            .push(Paint::Rule(Rect::new(at.x, snap(under), at.width, 1)));
+        let high = snap(under + px(1)) - at.y;
+        f.spare = under + px(1) - from - px(high);
+        high as u32
+    }
+    fn begins(&self) -> bool {
+        true
     }
 }
 /// `.ss-role-row`: a role, which opens its editor.
@@ -314,6 +328,8 @@ struct Line {
     name: String,
     /// What the default role is, under its name; empty for the others.
     detail: &'static str,
+    /// Nothing parts it from what is over it.
+    first: bool,
     color: Color,
     mark: &'static str,
     count: usize,
@@ -323,74 +339,98 @@ impl Line {
     fn copy(width: u32, touch: bool) -> u32 {
         (width as i32 - 34 - columns(edit_side(touch))).max(40) as u32
     }
+    /// How tall the name and what is under it are, in 64ths of a pixel.
+    fn tall(&self, room: u32) -> i32 {
+        let under = match self.detail {
+            "" => 0,
+            text => px(2) + SMALL.tall(text, room),
+        };
+        TITLE.line() + under
+    }
 }
 impl Piece for Line {
     fn place(self: Box<Self>, f: &mut Frame, at: Rect) -> u32 {
-        let lines = match self.detail {
-            "" => 0,
-            text => rows::DETAIL.line_count(text, Self::copy(at.width, f.touch)),
-        };
-        // 10 px over and under a name and what is under it.
-        let copy = (224 + 20 + 174 * lines + 5) / 10;
-        let high = 56.max(20 + copy.max(edit_side(f.touch)));
-        let row = Rect::new(at.x - 10, at.y, at.width + 20, high);
-        let act = Act::Role(self.id.clone());
-        f.targets.push((row, Hit::Act(act), true));
-        f.paint.push(Paint::Own(row, self));
-        high
+        let copy = self.tall(Self::copy(at.width, f.touch));
+        // 10 px over and under what is in it, and the line over it, which is
+        // a pixel of the row and pushes the rest down by half of that.
+        let line = px(i32::from(!self.first));
+        let inner = copy.max(px(edit_side(f.touch) as i32));
+        let tall = px(56).max(line + px(20) + inner);
+        let from = px(at.y) + f.rest;
+        let row = form::boxed(at.x - 10, from, at.width + 20, tall);
+        f.targets
+            .push((row, Hit::Act(Act::Role(self.id.clone())), true));
+        f.paint.push(Paint::Own(
+            row,
+            Box::new(Laid {
+                line: *self,
+                middle: from + (tall + line) / 2,
+            }),
+        ));
+        f.spare = tall - px(row.height as i32);
+        row.height
     }
     #[cfg(test)]
     fn words(&self) -> String {
         format!("{} | {} | {}", self.name, self.detail, self.count)
     }
 }
-impl Drawn for Line {
+/// A role in its row, whose parts stand round `middle`, in 64ths of a pixel.
+struct Laid {
+    line: Line,
+    middle: i32,
+}
+impl Drawn for Laid {
     fn draw(&self, c: &ChatScene, s: &mut Surface, r: Rect, at: State) {
-        rows::pressable(c, s, r, &self.id, at);
-        let middle = |high: i32| r.y + (r.height as i32 - high) / 2;
+        let line = &self.line;
+        rows::pressable(c, s, r, &line.id, at);
+        if !line.first {
+            // The line over it is the row's own border, so past the card's
+            // rows it goes round the row's corners.
+            let edge = c.appearance.tones.line_subtle;
+            for x in [r.x, r.x + r.width as i32 - 10] {
+                s.with_clip(Rect::new(x, r.y, 10, 6), |s| s.border(r, 10, 1, edge));
+            }
+        }
+        let exact = |high: i32| self.middle - high / 2;
+        let middle = |high: i32| snap(exact(px(high)));
         let side = edit_side(c.shell.coarse);
-        let (x, w) = (r.x + 10, Self::copy(r.width - 20, c.shell.coarse));
+        let (x, w) = (r.x + 10, Line::copy(r.width - 20, c.shell.coarse));
         let copy = x + 34;
-        if self.detail.is_empty() {
-            icon(s, self.mark, x, middle(20), 20, self.color);
-            let name = crate::shell::ellipsize_face(&self.name, rows::NAME, w);
-            let y = r.y + centred(14, r.height);
-            rows::NAME.draw(s, copy, y, &name, INK);
+        let name = crate::shell::ellipsize_face(&line.name, rows::NAME, w);
+        let alone = line.detail.is_empty();
+        let (mark, ink) = if alone {
+            (line.mark, line.color)
         } else {
-            icon(s, "users", x, middle(20), 20, INK);
-            let lines = rows::DETAIL.line_count(self.detail, w) as i32;
-            let top = middle((224 + 20 + 174 * lines + 5) / 10);
-            let name = crate::shell::ellipsize_face(&self.name, rows::NAME, w);
-            let y = top + centred_in(14, 14 * 160, 22);
-            rows::NAME.draw(s, copy, y, &name, INK);
-            for (i, line) in rows::DETAIL.wrap(self.detail, w).enumerate() {
-                let y = top + (244 + 174 * i as i32 + 5) / 10;
-                let lead = centred_in(12, 12 * 145, 17);
-                rows::DETAIL.draw(s, copy, y + lead, line, DIM);
+            ("users", INK)
+        };
+        icon(s, mark, x, middle(20), 20, ink);
+        let top = exact(line.tall(w));
+        rows::NAME.draw(s, copy, TITLE.at(top), &name, INK);
+        if !alone {
+            for (y, words) in SMALL.lines(line.detail, top + TITLE.line() + px(2), w) {
+                rows::DETAIL.draw(s, copy, y, words, DIM);
             }
         }
         let x = r.x + r.width as i32 - 10 - columns(side) + 14;
         icon(s, "users", x, middle(16), 16, DIM);
-        let count = self.count.to_string();
-        COUNT.draw(s, x + 22, r.y + centred(13, r.height), &count, BODY);
+        let count = line.count.to_string();
+        COUNT.draw(s, x + 22, HELD.at(exact(HELD.line())), &count, BODY);
         let edit = Rect::new(x + 64 + 14, middle(side as i32), side, side);
         let lit = at.hot || at.focus;
         if lit {
             s.rounded(edit, side / 2, OVER);
         }
-        let name = if self.detail.is_empty() {
-            "edit"
-        } else {
-            "caretR"
-        };
+        let name = if alone { "edit" } else { "caretR" };
         let ink = if lit { INK } else { DIM };
         let inset = (side as i32 - 16) / 2;
         icon(s, name, edit.x + inset, edit.y + inset, 16, ink);
     }
     fn said(&self) -> Said {
+        let Line { name, count, .. } = &self.line;
         Said {
-            name: language::filled(web_form!("srv.roles.edit"), &[("name", &self.name)]),
-            detail: people(self.count),
+            name: language::filled(web_form!("srv.roles.edit"), &[("name", name)]),
+            detail: people(*count),
             ..Said::default()
         }
     }

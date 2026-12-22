@@ -88,16 +88,17 @@ fn difference(c: &Difference) -> String {
     let option = isolate(c.option.as_deref().unwrap_or(""));
     language::filled(form, &[("command", &command), ("option", &option)])
 }
-/// `CommandList`: what a member can type, each command over its options.
+/// `CommandList`: what a member can type, each command over its options, as
+/// one note.
 fn commands(app: &App) -> Prose {
-    let mut list = Prose::default().last();
+    let mut list = Prose::list().last();
     for (i, command) in app.commands.iter().enumerate() {
         let name = format!("/{}", isolate(&command.name));
         let words = format!(" {}", isolate(&command.description));
         list.push(
             vec![(name, true), (words, false)],
             0,
-            if i == 0 { 0 } else { 10 },
+            if i == 0 { -4 } else { 10 },
         );
         for o in &command.options {
             let needed = if o.required {

@@ -1,10 +1,12 @@
 //! Sentences set in two weights: the lines of the audit log, and the notes and
 //! lists that settings explain things with.
+use super::form::boxed;
 use super::frame::{Frame, Paint};
 use super::piece::{Drawn, Piece, Said};
 use super::*;
+use crate::appearance::rows::{self as set, px, snap};
 use crate::controls::State;
-use stellarr_ui::text::{Face, centred_in};
+use stellarr_ui::text::Face;
 
 /// The face of a sentence and that of the words that stand out in it.
 #[derive(Clone, Copy)]
@@ -94,13 +96,13 @@ const NOTE: Faces = Faces {
     plain: Face::regular(13),
     bold: Face::new(13, 600),
 };
-/// A line's pitch in tenths of a pixel.
-const PITCH: i32 = 195;
 
 /// Notes and lists that stand in a card.
 #[derive(Default)]
 pub(super) struct Prose {
     lines: Vec<Line>,
+    /// What the last note leaves under it.
+    after: i32,
     last: bool,
 }
 struct Line {
@@ -110,13 +112,28 @@ struct Line {
     over: i32,
 }
 impl Prose {
+    /// A list that is one `.set-note`, whose parts are pushed.
+    pub fn list() -> Self {
+        Self {
+            after: 14,
+            ..Self::default()
+        }
+    }
     /// Nothing of the card comes after it.
     pub fn last(self) -> Self {
         Self { last: true, ..self }
     }
+    /// `.set-note`, which stands 4 px higher than what is before it leaves
+    /// off and keeps 14 px under it.
     pub fn note(mut self, text: impl Into<String>) -> Self {
-        let over = if self.lines.is_empty() { 0 } else { 10 };
-        self.push(vec![(text.into(), false)], 0, over);
+        self.push(vec![(text.into(), false)], 0, self.after - 4);
+        self.after = 14;
+        self
+    }
+    /// `.fld-note`: 10 px under it.
+    pub fn help(mut self, text: impl Into<String>) -> Self {
+        self.push(vec![(text.into(), false)], 0, self.after);
+        self.after = 10;
         self
     }
     pub fn push(&mut self, spans: Vec<(String, bool)>, indent: i32, over: i32) {
@@ -127,26 +144,28 @@ impl Prose {
         });
     }
 }
-/// Its lines laid out: where each starts, the second in tenths of a pixel.
+/// Its lines laid out: where each starts, the second in 64ths of a pixel.
 struct Set(Vec<(i32, i32, Vec<Run>)>);
 impl Piece for Prose {
     fn place(self: Box<Self>, f: &mut Frame, at: Rect) -> u32 {
-        // The card's 20 px less the 4 a note stands higher by.
-        let mut y = (at.y + 16) * 10;
-        let mut set = vec![];
+        let pad = px(if f.full { 16 } else { 20 });
+        let from = px(at.y) + f.rest;
+        let mut y = from + pad;
+        let mut laid = vec![];
         for line in self.lines {
-            y += line.over * 10;
+            y += px(line.over);
             let room = (at.width as i32 - line.indent).max(1) as u32;
             for runs in wrapped(&line.spans, NOTE, room) {
-                set.push((at.x + line.indent, y, runs));
-                y += PITCH;
+                laid.push((at.x + line.indent, y, runs));
+                y += set::NOTE.line();
             }
         }
-        let under = if self.last { 34 } else { 14 };
-        let high = ((y + 5) / 10 - at.y + under) as u32;
-        let r = Rect::new(at.x, at.y, at.width, high);
-        f.paint.push(Paint::Own(r, Box::new(Set(set))));
-        high
+        y += px(self.after) + if self.last { pad } else { 0 };
+        let high = snap(y) - at.y;
+        f.spare = y - from - px(high);
+        let r = boxed(at.x, from, at.width, y - from);
+        f.paint.push(Paint::Own(r, Box::new(Set(laid))));
+        high as u32
     }
     fn begins(&self) -> bool {
         true
@@ -159,12 +178,11 @@ impl Piece for Prose {
 }
 impl Drawn for Set {
     fn draw(&self, _: &ChatScene, s: &mut Surface, _: Rect, _: State) {
-        let lead = centred_in(13, 13 * 150, 20);
         for (x, y, runs) in &self.0 {
             for run in runs {
                 let x = (i64::from(*x) << 6) + run.x as i64;
                 let face = NOTE.of(run.bold);
-                face.draw_run(s, x, (y + 5) / 10 + lead, &run.text, DIM);
+                face.draw_run(s, x, set::NOTE.at(*y), &run.text, DIM);
             }
         }
     }

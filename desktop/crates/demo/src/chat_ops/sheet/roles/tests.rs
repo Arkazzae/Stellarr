@@ -128,3 +128,19 @@ fn everybody_has_the_default_role() {
     assert!(text.contains(&format!("Członek | {detail} | 3")), "{text}");
     assert!(text.contains("Moderator |  | 1"), "{text}");
 }
+
+/// In Chrome the head over the roles is 42.19 px tall with the line under it,
+/// and a role 56, the line over it among them.
+#[test]
+fn the_roles_stand_on_the_browsers_rows() {
+    let s = opened(1280, 800, ROLES, "me", Pane::Roles);
+    let f = s.sheet_frame();
+    let of = |id: &str| f.rect(&Hit::Act(Act::Role(id.into()))).unwrap().0;
+    let (first, second) = (of("r-owner"), of("r-mod"));
+    assert_eq!((second.y - first.y, second.height), (56, 56));
+    let card = f.paint.iter().filter_map(|p| match p {
+        Paint::Card(r) if r.y < first.y => Some(r.y + 1),
+        _ => None,
+    });
+    assert_eq!(first.y - card.max().unwrap(), 42);
+}

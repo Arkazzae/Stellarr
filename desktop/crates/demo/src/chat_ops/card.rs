@@ -99,6 +99,7 @@ impl Deed {
             small: self.small,
             busy: self.busy,
             face: None,
+            rest: 0,
         }
     }
     /// As wide as its words.

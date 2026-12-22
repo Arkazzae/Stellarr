@@ -313,7 +313,7 @@ impl ChatScene {
                     push(*r, label.title(), false);
                     push(*r, label.detail(), false);
                 }
-                Paint::Text(r, text, ..) | Paint::Faced(r, text, ..) => push(*r, text, false),
+                Paint::Faced(r, text, ..) => push(*r, text, false),
                 // A control says it itself.
                 Paint::Own(r, own) if !f.targets.iter().any(|(at, ..)| at == r) => {
                     let own = own.said();

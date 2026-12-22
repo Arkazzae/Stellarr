@@ -198,3 +198,24 @@ fn a_roles_whole_name_is_read_on_a_phone() {
     assert!((8..=10).contains(&button), "{button}");
     assert!((17..=19).contains(&next), "{next}");
 }
+
+/// The first role begins where the page has it: 10 px under a note on lines
+/// of 19.5 px, in a card with 20 px inside its edge, or 16 on a phone.
+#[test]
+fn the_roles_begin_where_the_browser_has_them() {
+    for (w, h, down) in [(1280, 800, 70), (420, 720, 85)] {
+        let mut s = listed(ADMIN);
+        s.resize(w, h);
+        let f = s.sheet_frame();
+        let card = f.paint.iter().find_map(|p| match p {
+            Paint::Card(r) => Some(r.y),
+            _ => None,
+        });
+        let role = f.paint.iter().find_map(|p| match p {
+            Paint::Own(r, own) if !own.said().name.is_empty() => Some(r.y),
+            _ => None,
+        });
+        let far = role.unwrap() - card.unwrap();
+        assert!((down..=down + 1).contains(&far), "{w}: {far}");
+    }
+}

@@ -163,9 +163,11 @@ pub(super) fn shown(s: &ChatScene) -> String {
     let mut out = String::new();
     for b in s.blocks() {
         match b {
-            Block::Section(t) | Block::Marked(_, _, t) | Block::Note(t) | Block::Alert(t) => {
-                out += &t
-            }
+            Block::Section(t)
+            | Block::Marked(_, _, t)
+            | Block::Note(t)
+            | Block::Lock(t)
+            | Block::Alert(t) => out += &t,
             Block::Counted(t, n) => out += &format!("{t} {n}"),
             Block::Row(t, d, c) => {
                 out += &t;

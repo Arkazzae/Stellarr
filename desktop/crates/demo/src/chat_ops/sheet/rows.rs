@@ -1,17 +1,18 @@
 //! The rows of the lists of people, bans and links, the web's `.sec-row`:
 //! who or what at the start, its name over a line of detail, and what can
 //! be done with it at the end.
-use super::form::{field_face, field_tall};
+use super::form::{boxed, field_face, field_tall};
 use super::frame::{Frame, Paint};
 use super::panes::{Block, Button};
 use super::piece::{Drawn, Piece, Said, flow};
 use super::typing::words_in;
 use super::*;
+use crate::appearance::rows::{self as set, SMALL, TITLE, px, snap};
 use crate::chat_ops::card::Entry;
 use crate::controls::{Place, State, Well};
 use stellarr_ui::icons::draw as icon;
 use stellarr_ui::motion::{FAST, Pose};
-use stellarr_ui::text::{Face, centred_in, mono};
+use stellarr_ui::text::{Face, LineBox, centred_in, mono};
 
 /// What stands at a row's end.
 pub(super) enum End {
@@ -51,6 +52,10 @@ pub(super) struct Row {
 
 pub(super) const NAME: Face = Face::new(14, 550);
 pub(super) const DETAIL: Face = Face::regular(12);
+/// The line of a name that is a code, and what is between either and the
+/// detail under it.
+const CODE: set::Words = set::Words::new(13, 550, 160, INK);
+const BETWEEN: i32 = px(2);
 const TAG: Face = Face::new(11, 650);
 /// A pill's name.
 const LABEL: Face = Face::new(13, 550);
@@ -67,16 +72,20 @@ impl End {
             Self::Space(w) => (*w, 0),
         }
     }
-    fn place(self, f: &mut Frame, r: Rect) {
+    /// Puts it `size` large at `x`, from `y` in 64ths of a pixel.
+    fn place(self, f: &mut Frame, x: i32, y: i32, size: (u32, u32)) {
+        let r = Rect::new(x, snap(y), size.0, size.1);
+        let rest = y - px(r.y);
         match self {
-            Self::Tag(text) => f.paint.push(Paint::Own(r, Box::new(Tag(text)))),
+            Self::Tag(text) => f.paint.push(Paint::Own(r, Box::new(Tag(text, rest)))),
             Self::Role(role) => {
                 if let Some((act, _)) = &role.menu {
                     f.targets.push((r, Hit::Act(act.clone()), true));
                 }
-                f.paint.push(Paint::Own(r, Box::new(role)));
+                f.paint.push(Paint::Own(r, Box::new(Pill(role, rest))));
             }
-            Self::Button(b) => {
+            Self::Button(mut b) => {
+                b.rest = rest;
                 f.targets.push((r, Hit::Act(b.act.clone()), true));
                 f.paint.push(Paint::Button(r, b));
             }
@@ -93,24 +102,28 @@ struct Body {
     detail: (String, Color),
     /// How tall the field in the name's place is.
     field: Option<u32>,
-    at: Rect,
+    /// Where the words are, their top in 64ths of a pixel, and that of the
+    /// face beside them.
+    copy: (i32, i32, u32),
+    head: i32,
 }
 impl Row {
-    /// The name's height in tenths of a pixel: 1.6 of its size a line.
-    fn title_height(&self, f: &Frame, w: u32) -> u32 {
+    /// How tall the name is, in 64ths of a pixel.
+    fn title_height(&self, f: &Frame, w: u32) -> i32 {
         if self.field.is_some() {
-            10 * field_tall(f)
+            px(field_tall(f) as i32)
         } else if self.code {
-            208 * mono::wrap(&self.title, 13, w).count() as u32
+            CODE.line() * mono::wrap(&self.title, 13, w).count() as i32
         } else {
-            224 * NAME.line_count(&self.title, w)
+            TITLE.tall(&self.title, w)
         }
     }
 }
 impl Piece for Row {
     fn place(self: Box<Self>, f: &mut Frame, at: Rect) -> u32 {
-        let face = if self.face.is_some() {
-            32 + GAP as u32
+        const SIDE: u32 = 32;
+        let aside = if self.face.is_some() {
+            SIDE + GAP as u32
         } else {
             0
         };
@@ -118,38 +131,25 @@ impl Piece for Row {
         let beside: u32 = sizes.iter().map(|s| s.0 + GAP as u32).sum();
         let fold = self.fold.filter(|_| f.full && !sizes.is_empty());
         let beside = if fold.is_some() { 0 } else { beside };
-        let copy_w = at.width.saturating_sub(face + beside).max(40);
-        // 2 px, then the detail at 1.45.
-        let detail = match self.detail.as_str() {
-            "" => 0,
-            text => 20 + 174 * DETAIL.line_count(text, copy_w),
-        };
-        let exact = self.title_height(f, copy_w) + detail;
-        let copy = (exact + 5) / 10;
-        let mut high = copy.max(if face > 0 { 32 } else { 0 });
-        if fold.is_none() {
-            high = sizes.iter().fold(high, |high, s| high.max(s.1));
+        let copy_w = at.width.saturating_sub(aside + beside).max(40);
+        let mut copy = self.title_height(f, copy_w);
+        if !self.detail.is_empty() {
+            copy += BETWEEN + SMALL.tall(&self.detail, copy_w);
         }
-        let middle = |h: u32| at.y + PAD + (high as i32 - h as i32) / 2;
-        let text = Rect::new(at.x + face as i32, middle(copy), copy_w, copy);
-        let row = Rect::new(at.x, at.y, at.width, high + 2 * PAD as u32);
-        let (ends, under) = match fold {
-            Some(indent) => {
-                let gap = GAP as u32;
-                let corner = (at.x, at.y + PAD + high as i32 + GAP, at.width);
-                let (ends, under) = flow(sizes, corner, indent, (gap, gap));
-                (ends, gap + under)
-            }
-            None => {
-                let mut x = text.x + copy_w as i32;
-                let next = |(w, h)| {
-                    let r = Rect::new(x + GAP, middle(h), w, h);
-                    x += GAP + w as i32;
-                    r
-                };
-                (sizes.into_iter().map(next).collect(), 0)
-            }
-        };
+        let mut high = copy;
+        if self.face.is_some() {
+            high = high.max(px(SIDE as i32));
+        }
+        if fold.is_none() {
+            high = sizes.iter().fold(high, |high, s| high.max(px(s.1 as i32)));
+        }
+        // All of it in 64ths of a pixel; each part takes the nearest pixel.
+        let from = px(at.y) + f.rest;
+        let top = from + px(PAD);
+        let middle = |h: i32| top + (high - h) / 2;
+        let x = at.x + aside as i32;
+        let mut tall = high + px(2 * PAD);
+        let row = boxed(at.x, from, at.width, tall);
         f.paint.push(Paint::Own(
             row,
             Box::new(Body {
@@ -158,22 +158,33 @@ impl Piece for Row {
                 code: self.code,
                 detail: (self.detail, if self.field.is_some() { RED } else { DIM }),
                 field: self.field.is_some().then(|| field_tall(f)),
-                at: text,
+                copy: (x, middle(copy), copy_w),
+                head: snap(middle(px(SIDE as i32))),
             }),
         ));
         if let Some((slot, name)) = self.field {
-            let r = Rect::new(text.x, text.y, copy_w, field_tall(f));
+            let r = Rect::new(x, snap(middle(copy)), copy_w, field_tall(f));
             f.targets.push((r, Hit::Field(slot), true));
             f.paint.push(Paint::Own(r, Box::new(Typed { slot, name })));
         }
-        for (end, r) in self.ends.into_iter().zip(ends) {
-            end.place(f, r);
+        if let Some(indent) = fold {
+            let under = top + high + px(GAP);
+            let gap = GAP as u32;
+            let (spots, more) = flow(sizes, (at.x, 0, at.width), indent, (gap, gap));
+            for (end, r) in self.ends.into_iter().zip(spots) {
+                end.place(f, r.x, under + px(r.y), (r.width, r.height));
+            }
+            tall += px(GAP + more as i32);
+        } else {
+            let mut x = x + copy_w as i32;
+            for (end, size) in self.ends.into_iter().zip(sizes) {
+                end.place(f, x + GAP, middle(px(size.1 as i32)), size);
+                x += GAP + size.0 as i32;
+            }
         }
-        // Its lines are 22.4 and 17.4 px tall.
-        if high == copy {
-            f.spare = (exact as i32 - 10 * copy as i32) * 64 / 10;
-        }
-        row.height + under
+        let whole = snap(from + tall) - at.y;
+        f.spare = tall - px(whole);
+        whole as u32
     }
     fn under_rule(&self) -> bool {
         true
@@ -192,34 +203,27 @@ impl Piece for Row {
 }
 impl Drawn for Body {
     fn draw(&self, c: &ChatScene, s: &mut Surface, row: Rect, _: State) {
-        let (at, w) = (self.at, self.at.width);
+        let (x, mut y, w) = self.copy;
         if let Some((id, here)) = &self.face {
-            let y = at.y + (at.height as i32 - 32) / 2;
-            c.bare_face(s, Rect::new(row.x, y, 32, 32), id, *here);
+            c.bare_face(s, Rect::new(row.x, self.head, 32, 32), id, *here);
         }
-        // Lines are set in tenths of a pixel, as their pitch is.
-        let mut y = at.y * 10;
-        let (detail, ink) = &self.detail;
         if let Some(tall) = self.field {
-            y += 10 * tall as i32;
+            y += px(tall as i32);
         } else if self.code {
             for line in mono::wrap(&self.title, 13, w) {
-                let lead = centred_in(13, 13 * 160, 21);
-                mono::draw(s, at.x, (y + 5) / 10 + lead, line, 13, INK);
-                y += 208;
+                let at = LineBox::below(13, 13 * 160, y >> 6, (y & 63) * 100 / 64);
+                mono::draw_name(s, (x, at), line, 13, INK);
+                y += CODE.line();
             }
         } else {
-            for line in NAME.wrap(&self.title, w) {
-                let lead = centred_in(14, 14 * 160, 22);
-                NAME.draw(s, at.x, (y + 5) / 10 + lead, line, INK);
-                y += 224;
+            for (at, line) in TITLE.lines(&self.title, y, w) {
+                NAME.draw(s, x, at, line, INK);
             }
+            y += TITLE.tall(&self.title, w);
         }
-        y += 20;
-        for line in DETAIL.wrap(detail, w) {
-            let lead = centred_in(12, 12 * 145, 17);
-            DETAIL.draw(s, at.x, (y + 5) / 10 + lead, line, *ink);
-            y += 174;
+        let (detail, ink) = &self.detail;
+        for (at, line) in SMALL.lines(detail, y + BETWEEN, w) {
+            DETAIL.draw(s, x, at, line, *ink);
         }
     }
     fn said(&self) -> Said {
@@ -262,11 +266,12 @@ impl Drawn for Typed {
         }
     }
 }
-struct Tag(String);
+/// Its words, and how far under its whole pixel it begins, in 64ths.
+struct Tag(String, i32);
 impl Drawn for Tag {
     fn draw(&self, _: &ChatScene, s: &mut Surface, r: Rect, _: State) {
         s.rounded(r, r.height / 2, OVER);
-        let y = r.y + centred_in(11, 11 * 160, r.height);
+        let y = TAG.line_from(r.y, self.1, r.height);
         TAG.draw(s, r.x + 8, y, &self.0, DIM);
     }
     fn said(&self) -> Said {
@@ -280,53 +285,58 @@ impl Drawn for Tag {
 pub(super) fn pill_width(name: &str, caret: bool) -> u32 {
     (39 + if caret { 18 } else { 0 } + LABEL.width(name)).min(200)
 }
-/// A role in its pill; `ground` is what is under its name and its edge.
+/// A role in its pill, `rest` 64ths of a pixel under the top of `r`; then
+/// what is under its name and its edge.
 pub(super) fn pill(
     s: &mut Surface,
-    r: Rect,
+    (r, rest): (Rect, i32),
     (name, color): (&str, Option<Color>),
     caret: bool,
     (back, edge): (Color, Color),
 ) {
     s.rounded(r, r.height / 2, back);
     s.border(r, r.height / 2, 1, edge);
-    icon(s, "shield", r.x + 9, r.y + 7, 14, color.unwrap_or(DIM));
+    let down = |by: i32| r.y + snap(px(by) + rest);
+    icon(s, "shield", r.x + 9, down(7), 14, color.unwrap_or(DIM));
     let room = r.width.saturating_sub(39 + if caret { 18 } else { 0 });
     let name = crate::shell::ellipsize_face(name, LABEL, room);
-    let y = r.y + centred_in(13, 13 * 160, r.height);
+    let y = LABEL.line_from(r.y, rest, r.height);
     LABEL.draw(s, r.x + 29, y, &name, INK);
     if caret {
         let x = r.x + r.width as i32 - 22;
-        icon(s, "caret", x, r.y + 8, 12, DIM);
+        icon(s, "caret", x, down(8), 12, DIM);
     }
 }
-impl Drawn for Role {
+/// A role at a row's end, and how far under its whole pixel it begins.
+struct Pill(Role, i32);
+impl Drawn for Pill {
     fn draw(&self, c: &ChatScene, s: &mut Surface, r: Rect, at: State) {
-        let tones = &c.appearance.tones;
-        let rest = (OVER, tones.line_subtle);
-        let named = (self.name.as_str(), self.color);
-        let Some((act, _)) = &self.menu else {
-            return pill(s, r, named, false, rest);
+        let (tones, Self(role, rest)) = (&c.appearance.tones, self);
+        let spot = (r, *rest);
+        let bare = (OVER, tones.line_subtle);
+        let named = (role.name.as_str(), role.color);
+        let Some((act, _)) = &role.menu else {
+            return pill(s, spot, named, false, bare);
         };
-        let lit = !self.off && (at.hot || c.sheet_menu_open(act));
+        let lit = !role.off && (at.hot || c.sheet_menu_open(act));
         let (back, edge) = if lit {
             (tones.surface_hover, LINE)
         } else {
-            rest
+            bare
         };
         let key = format!("{act:?}");
         let back = s.ease("sheet.pill", &key, back, FAST);
         let edge = s.ease("sheet.pill.edge", &key, edge, FAST);
-        let pose = Pose::faded(if self.off { 0.6 } else { 1. });
-        s.group(pose, r, |s| pill(s, r, named, true, (back, edge)));
+        let pose = Pose::faded(if role.off { 0.6 } else { 1. });
+        s.group(pose, r, |s| pill(s, spot, named, true, (back, edge)));
         if at.focus {
             c.kit(Place::Sheet, CARD).ring(s, r, r.height / 2);
         }
     }
     fn said(&self) -> Said {
         Said {
-            name: self.menu.as_ref().map_or(&self.name, |m| &m.1).clone(),
-            off: self.off,
+            name: self.0.menu.as_ref().map_or(&self.0.name, |m| &m.1).clone(),
+            off: self.0.off,
             ..Said::default()
         }
     }

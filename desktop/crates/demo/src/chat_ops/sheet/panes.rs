@@ -1,5 +1,6 @@
 //! What each pane shows, as blocks the frame lays out, and what its controls do.
 use super::*;
+use crate::appearance::rows::{px, snap};
 use crate::controls::{self, Look};
 use stellarr_client::voice::board::Request as Board;
 
@@ -128,6 +129,8 @@ pub(super) struct Button {
     pub icon: Option<(&'static str, u32)>,
     /// Its name for a reader when its label is not enough.
     pub said: String,
+    /// See [`controls::Button::rest`].
+    pub rest: i32,
 }
 impl Button {
     pub fn off(self, off: bool) -> Self {
@@ -141,6 +144,12 @@ impl Button {
     }
     pub fn said(self, said: String) -> Self {
         Self { said, ..self }
+    }
+    /// Its box where its top is `y`, in 64ths of a pixel.
+    pub fn at(&mut self, x: i32, y: i32, (w, h): (u32, u32)) -> Rect {
+        let top = snap(y);
+        self.rest = y - px(top);
+        Rect::new(x, top, w, h)
     }
     /// At its full height, as in a page's foot.
     pub fn full(self) -> Self {
@@ -160,6 +169,7 @@ impl Button {
         controls::Button {
             small: self.small,
             icon: self.icon,
+            rest: self.rest,
             ..controls::Button::new(look, &self.label)
         }
     }
@@ -173,6 +183,7 @@ pub(super) fn button(label: impl Into<String>, act: Act, tone: Tone) -> Button {
         small: true,
         icon: None,
         said: String::new(),
+        rest: 0,
     }
 }
 pub(super) enum Control {
@@ -204,6 +215,8 @@ pub(super) enum Block {
     Row(String, String, Control),
     Back(String),
     Note(String),
+    /// Why the role under it cannot be changed, `.ss-lock`.
+    Lock(String),
     Alert(String),
     /// The channel or section where it lives, following the draft.
     Preview(Box<super::preview::Preview>),

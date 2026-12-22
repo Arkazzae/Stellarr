@@ -2,7 +2,7 @@
 //! first, a card per day. A line says it in the reader's language and opens
 //! to what changed. An older one, written before the server kept its parts,
 //! stays the sentence it was written as.
-use super::form::choice_height;
+use super::form::{boxed, choice_height};
 use super::frame::{Frame, Paint};
 use super::panes::{Block, Tone, button, tint};
 use super::picks::Picked;
@@ -10,6 +10,7 @@ use super::piece::{Drawn, Piece, Said, flow};
 use super::prose::{Faces, Run, wrapped};
 use super::roles::permission_name;
 use super::*;
+use crate::appearance::rows::{Words, px, snap};
 use crate::controls::State;
 use crate::language::{Part, filled, parts};
 use stellarr_client::chat_ops::admin::access::Change;
@@ -432,11 +433,19 @@ const SAID: Faces = Faces {
     plain: Face::regular(14),
     bold: Face::new(14, 600),
 };
+/// `.ss-log-line` and the `small` under it, which begins 2 px further down.
+const SENTENCE: Words = Words::new(14, 400, 145, BODY);
+const META: Words = Words::new(12, 400, 145, DIM);
+const BETWEEN: i32 = px(2);
+/// `.ss-log`: 12 px over and under what is in it.
+const PAD: i32 = px(12);
 
 /// A line laid out: everything at its place on the pane.
 struct Laid {
     line: Line,
     row: Rect,
+    /// Where it begins, in 64ths of a pixel.
+    top: i32,
     said: Vec<Vec<Run>>,
     copy: i32,
     copy_w: u32,
@@ -491,16 +500,19 @@ impl Piece for Line {
         // A 32 px face and 12 px, and the chevron's 16 px with as much.
         let copy_w = at.width.saturating_sub(44 + if opens { 28 } else { 0 });
         let said = wrapped(&self.spans, SAID, copy_w);
-        let meta = META.line_count(&self.meta, copy_w.max(1));
-        // Lines of 14 and 12 px at 1.45, 2 px apart.
-        let copy = (203 * said.len() as u32 + 20 + 174 * meta + 5) / 10;
-        let high = 24 + copy.max(33);
-        let row = Rect::new(at.x - 10, at.y, at.width + 20, high);
+        let copy = SENTENCE.line() * said.len() as i32 + BETWEEN + META.tall(&self.meta, copy_w);
+        // The face stands 1 px lower than the words.
+        let tall = 2 * PAD + copy.max(px(33));
+        let top = px(at.y) + f.rest;
+        let row = boxed(at.x - 10, top, at.width + 20, tall);
+        // What is under it stands on whole pixels and hands the rest on.
+        let high = snap(top + tall) - at.y;
+        f.spare = top + tall - px(at.y + high) - f.rest;
         let detail = (self.open && opens).then(|| {
             let aside = if f.full { 0 } else { 44 };
             let at = Rect::new(
                 at.x + aside,
-                at.y + high as i32,
+                at.y + high,
                 at.width.saturating_sub(aside as u32),
                 0,
             );
@@ -514,20 +526,24 @@ impl Piece for Line {
             row,
             Box::new(Laid {
                 row,
+                top,
                 said,
                 copy: at.x + 44,
                 copy_w,
                 line: *self,
             }),
         ));
+        let high = high as u32;
         let Some(detail) = detail else { return high };
         let total = high + detail.r.height + 14;
         f.paint.push(Paint::Own(detail.r, Box::new(detail)));
         total
     }
+    /// A line is as tall as what is in it, with the rule over that.
+    fn under_rule(&self) -> bool {
+        true
+    }
 }
-/// `.sec-copy small`.
-const META: Face = Face::regular(12);
 
 impl Drawn for Laid {
     fn draw(&self, c: &ChatScene, s: &mut Surface, _: Rect, at: State) {
@@ -536,29 +552,28 @@ impl Drawn for Laid {
         if opens {
             rows::pressable(c, s, row, &line.id, at);
         }
-        let top = row.y + 12;
-        let face = Rect::new(row.x + 10, top + 1, 32, 32);
+        let top = self.top + PAD;
+        let face = Rect::new(row.x + 10, snap(top + px(1)), 32, 32);
         match &line.actor {
             Some(id) => crate::view::avatar(c, s, face.x, face.y, 32, id, None),
             None => s.rounded(face, 16, OVER),
         }
         for (i, runs) in self.said.iter().enumerate() {
-            let y = top + (203 * i as i32 + 5) / 10 + centred_in(14, 14 * 145, 20);
+            let y = SENTENCE.at(top + SENTENCE.line() * i as i32);
             for run in runs {
                 let ink = if run.bold || line.plain { INK } else { BODY };
                 let x = (i64::from(self.copy) << 6) + run.x as i64;
                 SAID.of(run.bold).draw_run(s, x, y, &run.text, ink);
             }
         }
-        let under = top + (203 * self.said.len() as i32 + 25) / 10;
-        for (i, text) in META.wrap(&line.meta, self.copy_w.max(1)).enumerate() {
-            let y = under + (174 * i as i32 + 5) / 10 + centred_in(12, 12 * 145, 17);
-            META.draw(s, self.copy, y, text, DIM);
+        let under = top + SENTENCE.line() * self.said.len() as i32 + BETWEEN;
+        for (y, text) in META.lines(&line.meta, under, self.copy_w) {
+            META.face().draw(s, self.copy, y, text, DIM);
         }
         if opens {
             let turn = if line.open { 180. } else { 0. };
             let turn = s.ease("audit.chevron", &line.id, turn, FAST);
-            let r = Rect::new(row.x + row.width as i32 - 26, top + 7, 16, 16);
+            let r = Rect::new(row.x + row.width as i32 - 26, snap(top + px(7)), 16, 16);
             s.group(Pose::REST.turned(turn), r, |s| {
                 icon(s, "caret", r.x, r.y, 16, DIM)
             });
@@ -615,7 +630,7 @@ impl Drawn for Detail {
                     LABEL.draw(s, r.x + 9, r.y + 2 + lead, &text, ink);
                 }
                 Token::Role(name, color) => {
-                    rows::pill(s, *r, (name, *color), false, (OVER, tones.line_subtle));
+                    rows::pill(s, (*r, 0), (name, *color), false, (OVER, tones.line_subtle));
                 }
             }
         }

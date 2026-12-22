@@ -2,6 +2,7 @@ use super::super::tests::{
     ADMIN, answer, choose, click, full, handed_to_kuba, hooks_listed, opened, press, shown, typed,
 };
 use super::*;
+use crate::appearance::rows::{NOTE, px, snap};
 use stellarr_client::from_json;
 
 const HOOK_URL: &str = "https://stellarr.test/api/webhooks/h2/sekretny-token";
@@ -227,4 +228,42 @@ fn a_webhooks_buttons_wrap_on_a_phone() {
     // The way to make another begins under all of them.
     let field = f.rect(&Hit::Field(LOOSE)).unwrap().0;
     assert!(field.y > delete.y + 32);
+}
+
+/// Chrome's rows of the pane that cannot make a webhook: the note stands 4 px
+/// over where a card would begin, on lines of 19.5 px, and a list is 320 px
+/// wide where the field over it is wider.
+#[test]
+fn the_pane_begins_with_its_note_where_the_browser_has_it() {
+    for (w, h, beside) in [(1280, 800, true), (420, 720, false)] {
+        let mut s = opened(w, h, ADMIN, "owner", Pane::Webhooks);
+        s.sheet.hooks.as_mut().unwrap().enabled = false;
+        let f = s.sheet_frame();
+        let top = f.shell.top();
+        let note = web!("srv.webhooks.off");
+        let (at, words) = (f.paint.iter())
+            .find_map(|p| match p {
+                Paint::Own(r, own) if own.said().detail == note => Some((*r, own.said())),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(at.y, snap(top - px(4)), "{w}");
+        let lines = NOTE.tall(&words.detail, at.width);
+        let title = f.paint.iter().find_map(|p| match p {
+            Paint::Heading(_, y, _) => Some(*y),
+            _ => None,
+        });
+        let next = top + lines + px(10);
+        assert_eq!(title, Some(super::super::frame::HEADING.at(next)), "{w}");
+        let field = f.paint.iter().find_map(|p| match p {
+            Paint::Field(r, ..) => Some(r.width),
+            _ => None,
+        });
+        let list = f.paint.iter().find_map(|p| match p {
+            Paint::Choice(r, _) => Some(r.width),
+            _ => None,
+        });
+        let wide = if beside { Some(320) } else { field };
+        assert_eq!(list, wide, "{w}");
+    }
 }

@@ -347,3 +347,25 @@ fn a_control_comes_to_rest_after_a_change_and_only_a_spinner_goes_on() {
     assert_eq!(at(1200, true, false), None);
     assert!(at(2000, true, true).is_some() && at(9000, true, true).is_some());
 }
+
+/// A button's words stand on the pixel nearest to their own place, not to
+/// that of the box: 5.6 px down in one of 32, which a fifth less rounds up.
+#[test]
+fn the_words_of_a_button_between_two_pixels_take_their_own() {
+    let r = Rect::new(20, 20, 200, 32);
+    let kit = Kit::fresh(Place::Sheet, ROOM);
+    let first = |rest: i32| {
+        let b = Button {
+            rest,
+            ..Button::new(Look::Quiet, "Save")
+        };
+        let mut s = Surface::new(400, 120);
+        s.fill(Rect::new(0, 0, 400, 120), ROOM);
+        kit.button(&mut s, r, &b, State::default());
+        let rows = s.pixels().chunks(4 * 400);
+        let ground = rows.clone().next().unwrap().to_vec();
+        rows.enumerate().find(|(_, row)| *row != ground).unwrap().0
+    };
+    assert_eq!(first(0) - first(-13), 1);
+    assert_eq!(first(0), first(13));
+}

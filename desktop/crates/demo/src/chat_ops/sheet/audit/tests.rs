@@ -250,3 +250,20 @@ fn the_newest_page_is_read_as_the_pane_opens_over_what_was_read() {
     assert_eq!(ids(&s).len(), PAGE);
     assert!(s.sheet.audit_more);
 }
+
+/// A row takes 64.6875 px in Chrome with the line over it, so a log of whole
+/// pixels ran away from the page by one with every row and a half.
+#[test]
+fn eight_lines_come_out_as_tall_as_in_the_browser() {
+    let s = log(page(9, 400));
+    let tops: Vec<_> = (s.sheet_frame().paint.iter())
+        .filter_map(|p| match p {
+            Paint::Own(r, own) if !own.said().name.is_empty() => Some(r.y),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(tops.len(), 9);
+    // 517.5 px, from any part of a pixel.
+    let far = tops[8] - tops[0];
+    assert!((517..=518).contains(&far), "{far}");
+}

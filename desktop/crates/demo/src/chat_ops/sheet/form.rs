@@ -97,6 +97,16 @@ impl piece::Drawn for Lines {
     }
 }
 
+/// Sets `text` in `f` from `top`, in 64ths of a pixel, and says how tall it
+/// came out.
+pub(super) fn say(f: &mut Frame, (x, top, w): (i32, i32, u32), how: Words, text: String) -> i32 {
+    let tall = how.tall(&text, w);
+    let at = boxed(x, top, w, tall);
+    f.paint
+        .push(Paint::Own(at, Box::new(Lines(how, top, text))));
+    tall
+}
+
 impl ChatScene {
     /// Lays out `.ss-foot`, a card's last row, as `place_form_row` does its
     /// own: a note with 240 px at least and buttons after it, 16 px between
@@ -139,9 +149,9 @@ impl ChatScene {
                 f.paint
                     .push(Paint::Own(at, Box::new(Lines(SENTENCE, from, note))));
             }
-            for (b, wide, high) in line {
-                let from = snap(y + (tall - px(high as i32)) / 2);
-                let r = Rect::new(end, from, wide, high);
+            for (mut b, wide, high) in line {
+                let from = y + (tall - px(high as i32)) / 2;
+                let r = b.at(end, from, (wide, high));
                 end += (wide + GAP) as i32;
                 f.targets.push((r, Hit::Act(b.act.clone()), true));
                 f.paint.push(Paint::Button(r, b));
@@ -232,7 +242,12 @@ impl ChatScene {
                     Scope::Channel(_) => native_height(large),
                     _ => choice_height(f),
                 } as i32);
-                let r = boxed(cx, y, cw, h);
+                // `.ui-dropdown` is 320 px wide at most where there is room.
+                let most = match self.sheet.scope {
+                    Scope::Server if !f.full => 320,
+                    _ => cw,
+                };
+                let r = boxed(cx, y, cw.min(most), h);
                 f.paint.push(Paint::Choice(r, value));
                 f.targets.push((r, Hit::Act(Act::Pick(slot)), true));
                 h

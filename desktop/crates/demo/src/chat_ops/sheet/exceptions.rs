@@ -14,7 +14,7 @@ use crate::controls::{self, State};
 use stellarr_client::chat_ops::admin::Role;
 use stellarr_ui::icons::draw as icon;
 use stellarr_ui::motion::FAST;
-use stellarr_ui::text::{Face, centred};
+use stellarr_ui::text::Face;
 
 /// What a channel or section can allow or deny, in the web's order. Server
 /// wide powers have no exceptions.
@@ -66,13 +66,13 @@ impl ChatScene {
         } else {
             Block::Section(title.into())
         });
-        let mut notes = Prose::default().note(if section {
+        let mut notes = Prose::default().help(if section {
             web!("section.permissionsDetailText")
         } else {
             web!("channel.permissionsDetailText")
         });
         if roles.is_empty() {
-            notes = notes.note(web!("channel.noRoles"));
+            notes = notes.help(web!("channel.noRoles"));
         } else if !manages {
             notes = notes.note(web!("settings.permissionOverridesUnsupported"));
         }
@@ -228,7 +228,7 @@ impl Piece for Line {
             f.paint
                 .push(Paint::Rule(Rect::new(at.x, at.y, at.width, 1)));
         }
-        let b = self.button.clone();
+        let mut b = self.button.clone();
         let (w, h) = f.button(&b);
         // `.int-row`: the 38 px mark, the words and the button, 14 px apart
         // with as much over and under them and 2 px beside.
@@ -241,12 +241,12 @@ impl Piece for Line {
         let middle = |tall: i32| top + (high - tall) / 2;
         let foot = top + high + px(14);
         let row = Rect::new(at.x, at.y, at.width, (snap(foot) - at.y) as u32);
-        let r = Rect::new(end, snap(middle(px(h as i32))), w, h);
+        let r = b.at(end, middle(px(h as i32)), (w, h));
         f.targets.push((r, Hit::Act(b.act.clone()), true));
         f.paint.push(Paint::Own(
             row,
             Box::new(Placed {
-                mark: snap(middle(px(38))),
+                mark: middle(px(38)),
                 copy: (x, middle(copy), room),
                 line: *self,
             }),
@@ -265,8 +265,8 @@ impl Piece for Line {
         format!("{} | {} | {button}", self.name, tags.join(" "))
     }
 }
-/// A role laid out: where its mark begins, and the left end, the top in
-/// 64ths of a pixel and the width of its words.
+/// A role laid out: where its mark begins, in 64ths of a pixel, and the left
+/// end, the top in the same and the width of its words.
 struct Placed {
     line: Line,
     mark: i32,
@@ -280,9 +280,11 @@ impl Drawn for Placed {
             s.fill(Rect::new(r.x, r.y, 2, r.height), BRAND);
         }
         // `.int-mark`: 38 px at 12, a fifth of it the role's colour.
-        let mark = Rect::new(r.x + 2, self.mark, 38, 38);
+        let mark = Rect::new(r.x + 2, snap(self.mark), 38, 38);
         s.rounded(mark, 12, mix(c.appearance.colors[10], line.color, 20));
-        icon(s, "shield", mark.x + 10, mark.y + 10, 17, line.color);
+        // Its 17 px have ten and a half on every side.
+        let down = snap(self.mark + px(21) / 2);
+        icon(s, "shield", mark.x + 11, down, 17, line.color);
         for (y, words) in ROLE.lines(&line.name, y, room) {
             ROLE.face().draw(s, x, y, words, line.color);
         }
@@ -324,48 +326,45 @@ impl Drawn for Placed {
 
 /// `.perm-editor-head`: whose exceptions these are and what they mean.
 struct Head(String);
-const TITLE: Face = Face::new(14, 600);
-const LEGEND: Face = Face::regular(12);
+const TITLE: Words = Words::new(14, 600, 160, INK);
+const LEGEND: Words = Words::new(12, 400, 160, DIM);
 impl Piece for Head {
     fn place(self: Box<Self>, f: &mut Frame, at: Rect) -> u32 {
-        let line = Rect::new(at.x, at.y + 14, at.width, 1);
+        let from = px(at.y) + f.rest;
+        let line = Rect::new(at.x, snap(from + px(14)), at.width, 1);
         f.paint.push(Paint::Rule(line));
-        let y = at.y + 29;
+        let top = from + px(29);
         let legend = web!("settings.permission.legend");
-        let (title, side) = if f.narrow() {
+        let narrow = f.narrow();
+        let (title, side) = if narrow {
             (at.width, 0)
         } else {
             // The two share the line as far as each needs it.
-            let (a, b) = (TITLE.width(&self.0) + 1, LEGEND.width(legend) + 1);
+            let wide = |how: Words, text: &str| how.face().width(text) + 1;
+            let (a, b) = (wide(TITLE, &self.0), wide(LEGEND, legend));
             let room = at.width.saturating_sub(16).max(2);
             let title = if a + b <= room { a } else { a.min(room / 2) };
             (title, room - title)
         };
-        let high = 22 * TITLE.line_count(&self.0, title);
-        f.paint.push(Paint::Faced(
-            Rect::new(at.x, y, title, high),
-            self.0,
-            TITLE,
-            22,
-            INK,
-        ));
-        if side == 0 {
-            let under = 19 * LEGEND.line_count(legend, at.width);
-            let r = Rect::new(at.x, y + high as i32 + 4, at.width, under);
-            f.paint
-                .push(Paint::Faced(r, legend.into(), LEGEND, 19, DIM));
-            return 29 + high + 4 + under + 8;
+        let high = form::say(f, (at.x, top, title), TITLE, self.0);
+        let mut end = top + high;
+        if narrow {
+            let under = end + px(4);
+            end = under + form::say(f, (at.x, under, at.width), LEGEND, legend.into());
+        } else {
+            // Set to the right, on the title's baseline.
+            let mut y = top + px(2);
+            for text in LEGEND.face().wrap(legend, side) {
+                let w = LEGEND.face().width(text);
+                let x = at.x + at.width as i32 - w as i32;
+                y += form::say(f, (x, y, w), LEGEND, text.into());
+            }
+            end = end.max(y);
         }
-        // Set to the right, on the title's baseline.
-        let lines: Vec<_> = LEGEND.wrap(legend, side).map(str::to_owned).collect();
-        let under = 2 + 19 * lines.len() as u32;
-        for (i, text) in lines.into_iter().enumerate() {
-            let w = LEGEND.width(&text);
-            let x = at.x + at.width as i32 - w as i32;
-            let r = Rect::new(x, y + 2 + 19 * i as i32, w, 19);
-            f.paint.push(Paint::Faced(r, text, LEGEND, 19, DIM));
-        }
-        29 + high.max(under) + 8
+        end += px(8);
+        let high = snap(end) - at.y;
+        f.spare = end - from - px(high);
+        high as u32
     }
     fn ruled(&self) -> bool {
         false
@@ -376,6 +375,8 @@ impl Piece for Head {
     }
 }
 
+/// `.perm-row-txt`.
+const PERMISSION: Words = Words::new(14, 550, 160, INK);
 /// `.perm-row`: one permission as the role has it, allowed or denied.
 struct Grants {
     key: &'static str,
@@ -406,12 +407,14 @@ impl Piece for Grants {
         };
         let row = Rect::new(at.x, at.y, at.width, high);
         f.paint.push(Paint::Own(row, Box::new(Wash(self.key))));
-        let name = Rect::new(
-            at.x + 10,
-            at.y + if f.full { 10 } else { 0 } + centred(14, if f.full { 22 } else { high }),
-            room,
-            22,
-        );
+        // The name is on a line of its own on a phone, or in the middle.
+        let over = if f.full {
+            px(10)
+        } else {
+            (px(high as i32) - PERMISSION.line()) / 2
+        };
+        let y = PERMISSION.at(px(at.y) + f.rest + over);
+        let name = Rect::new(at.x + 10, y, room, 22);
         let label = crate::shell::ellipsize_face(label, NAME, room);
         f.paint.push(Paint::Copy(name, label, String::new(), NAME));
         f.paint.push(Paint::Track(track));
@@ -454,8 +457,9 @@ impl Piece for Foot {
             f.paint.push(Paint::Faced(r, self.why, DETAIL, 19, RED));
         }
         let top = y + (high as i32 - tall as i32) / 2;
-        for (b, (w, _)) in self.buttons.into_iter().zip([cancel, save]) {
-            let r = Rect::new(x, top, w, tall);
+        let from = px(top) + f.rest;
+        for (mut b, (w, _)) in self.buttons.into_iter().zip([cancel, save]) {
+            let r = b.at(x, from, (w, tall));
             f.targets.push((r, Hit::Act(b.act.clone()), true));
             f.paint.push(Paint::Button(r, b));
             x += w as i32 + 8;
@@ -475,21 +479,27 @@ impl Piece for Foot {
 struct Below(Button);
 impl Piece for Below {
     fn place(self: Box<Self>, f: &mut Frame, at: Rect) -> u32 {
-        let (w, h) = f.button(&self.0);
-        let r = Rect::new(at.x, at.y + 14, w.min(at.width), h);
-        f.targets.push((r, Hit::Act(self.0.act.clone()), true));
-        f.paint.push(Paint::Button(r, self.0));
-        14 + h + 20
+        let Self(mut b) = *self;
+        let (w, h) = f.button(&b);
+        let top = px(at.y + 14) + f.rest;
+        let r = b.at(at.x, top, (w.min(at.width), h));
+        f.targets.push((r, Hit::Act(b.act.clone()), true));
+        f.paint.push(Paint::Button(r, b));
+        14 + h + inset(f)
     }
     fn ruled(&self) -> bool {
         false
     }
 }
+/// `.sc-b`: what the card leaves inside its edge.
+fn inset(f: &Frame) -> u32 {
+    if f.full { 16 } else { 20 }
+}
 /// What the card leaves under its last row.
 struct End;
 impl Piece for End {
-    fn place(self: Box<Self>, _: &mut Frame, _: Rect) -> u32 {
-        20
+    fn place(self: Box<Self>, f: &mut Frame, _: Rect) -> u32 {
+        inset(f)
     }
     fn ruled(&self) -> bool {
         false

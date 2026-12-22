@@ -110,6 +110,9 @@ pub(crate) struct Button<'a> {
     pub busy: bool,
     /// Set where the web gives this one a text size of its own.
     pub face: Option<Face>,
+    /// How far under the whole pixel of its box it begins, in 64ths: the
+    /// icon and the label each take the nearest pixel of their own.
+    pub rest: i32,
 }
 impl<'a> Button<'a> {
     pub fn new(look: Look, label: &'a str) -> Self {
@@ -120,6 +123,7 @@ impl<'a> Button<'a> {
             small: false,
             busy: false,
             face: None,
+            rest: 0,
         }
     }
     pub fn face(self, face: Face) -> Self {
@@ -498,7 +502,8 @@ impl<'a> Kit<'a> {
         let mut x = r.x + (r.width as i32 - wide).max(least) / 2;
         s.with_clip(r, |s| {
             if let Some((name, size)) = b.lead() {
-                let y = r.y + (r.height as i32 - size as i32) / 2;
+                let over = 32 * (r.height as i32 - size as i32);
+                let y = r.y + ((over + b.rest + 32) >> 6);
                 match name {
                     Some(name) => icon(s, name, x, y, size, mark),
                     None => spinner(s, Rect::new(x, y, size, size), ink),
@@ -507,7 +512,7 @@ impl<'a> Kit<'a> {
             }
             if !b.label.is_empty() {
                 let room = (r.x + r.width as i32 - 8 - x).max(0) as u32;
-                let y = face.line(r.y, r.height);
+                let y = face.line_from(r.y, b.rest, r.height);
                 let label = crate::shell::ellipsize_face(b.label, face, room);
                 face.draw(s, x, y, &label, ink);
             }
