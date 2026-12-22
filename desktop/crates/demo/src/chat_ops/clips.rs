@@ -640,7 +640,7 @@ impl ChatScene {
                 else {
                     return false;
                 };
-                let Some(m) = self.front().messages[i].wire().cloned() else {
+                let Some(m) = self.channel_front().messages[i].wire().cloned() else {
                     return false;
                 };
                 let f = &m.attachments[n];
@@ -663,7 +663,10 @@ impl ChatScene {
                 let Some(Control::Clip(i, n, part)) = self.focus.focused else {
                     return false;
                 };
-                let Some(m) = self.front().messages.get(i).and_then(Row::wire).cloned() else {
+                let Some(m) = (self.channel_front().messages.get(i))
+                    .and_then(Row::wire)
+                    .cloned()
+                else {
                     return false;
                 };
                 self.clip_key(&m, n, part, *key)
@@ -693,7 +696,7 @@ impl ChatScene {
         }
     }
     fn clip_attachment(&self, id: &str) -> Option<Attachment> {
-        self.front()
+        self.channel_front()
             .messages
             .iter()
             .filter_map(Row::wire)
@@ -761,7 +764,10 @@ impl ChatScene {
     }
     /// A press activated from the keyboard or a click on a part of a row.
     pub(crate) fn clip_activate(&mut self, i: usize, n: usize, part: Part) {
-        let Some(m) = self.front().messages.get(i).and_then(Row::wire).cloned() else {
+        let Some(m) = (self.channel_front().messages.get(i))
+            .and_then(Row::wire)
+            .cloned()
+        else {
             return;
         };
         // A slider takes its point from the pointer; Enter changes nothing.

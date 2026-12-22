@@ -7,7 +7,7 @@ use super::*;
 use crate::controls::{Look, Place, State};
 use friends::{custom, presence};
 use stellarr_ui::icons::draw as icon;
-use stellarr_ui::text::{Face, baseline};
+use stellarr_ui::text::{Face, baseline, centred_in};
 
 type Controls = Vec<(Button, Rect, &'static str)>;
 /// The header's height, as `--header-h` on web.

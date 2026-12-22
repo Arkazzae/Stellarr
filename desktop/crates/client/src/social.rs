@@ -227,7 +227,10 @@ pub enum View {
     History(String, Page),
     List(State),
     Conversation(State, String, Page),
-    Older(String, Page),
+    /// The page of a conversation before the cursor it was asked with.
+    Older(String, String, Page),
+    /// That page could not be read. Nothing waits on it.
+    NoOlder(String, String),
     Sent(Message),
     /// The newest message of a conversation, now readable in the rail.
     Newest(Message),
@@ -272,6 +275,14 @@ impl Op {
                 | Self::SaveFile(_)
                 | Self::Sealed { .. }
         )
+    }
+    /// What answers for this operation when it was never sent.
+    pub fn refused(&self, why: &'static str) -> View {
+        match self {
+            // Scrolling asks for it, so its failure stops nothing else.
+            Self::Read(id, Some(cursor)) => View::NoOlder(id.clone(), cursor.clone()),
+            _ => View::Error(why),
+        }
     }
 }
 
@@ -574,7 +585,7 @@ pub(crate) async fn run(
             }
             vault.present_last(list);
         }
-        View::Older(_, data) | View::Unlocked(_, data) | View::History(_, data) => {
+        View::Older(.., data) | View::Unlocked(_, data) | View::History(_, data) => {
             for m in &mut data.messages {
                 vault.present(m);
             }
@@ -817,10 +828,15 @@ async fn execute(api: &Api, op: Op, vault: &mut crate::e2ee::Vault, me: &str) ->
             return Ok(View::Conversation(list, id.to_owned(), data));
         }
         Op::Read(id, cursor) => {
-            let data = page(api, &id, cursor.clone()).await?;
-            if cursor.is_some() {
-                return Ok(View::Older(id, data));
+            let data = page(api, &id, cursor.clone()).await;
+            if let Some(cursor) = cursor {
+                return match data {
+                    Ok(data) => Ok(View::Older(id, cursor, data)),
+                    Err(crate::SESSION) => Err(crate::SESSION),
+                    Err(_) => Ok(View::NoOlder(id, cursor)),
+                };
             }
+            let data = data?;
             let list = state(api).await?;
             if !list.conversations.iter().any(|c| c.id == id) {
                 return Err(INVALID);
@@ -871,12 +887,15 @@ pub(crate) async fn plain_call(api: &Api, id: &str, peer: &str) -> ResultWire<()
     }
 }
 
+/// The largest file of an encrypted message that opens as a picture.
+pub const PICTURE: u64 = crate::images::gallery::MAX_FILE as u64;
+
 impl Message {
     pub fn private_previews(&self) -> impl Iterator<Item = (&str, Op)> {
         self.attachments.iter().filter_map(|file| {
             if !self.decrypted
                 || !file["contentType"].as_str()?.starts_with("image/")
-                || file["size"].as_u64()? > crate::images::gallery::MAX_FILE as u64
+                || file["size"].as_u64()? > PICTURE
             {
                 return None;
             }
@@ -927,15 +946,8 @@ impl View {
                 }
             }
         }
-        match self {
-            View::Conversation(_, _, page) | View::Older(_, page) => {
-                for m in page.messages.iter().rev().take(64) {
-                    m.queue_previews(queue)
-                }
-            }
-            View::Profile(_, Some(path), _) => crate::images::queue(queue, path, false),
-            View::Sent(m) => m.queue_previews(queue),
-            _ => {}
+        if let View::Profile(_, Some(path), _) = self {
+            crate::images::queue(queue, path, false)
         }
     }
 }
@@ -950,20 +962,21 @@ impl Message {
             })
             .filter(|f| valid_id(&f.id))
     }
-    pub fn preview(file: &stellarr_cache::Attachment) -> Option<String> {
-        let path = format!("/assets/{}", file.id);
-        file.preview_url
-            .as_ref()
-            .filter(|url| **url == format!("{path}/preview"))
-            .cloned()
-            .or_else(|| file.content_type.starts_with("image/").then_some(path))
-    }
-    pub(crate) fn queue_previews(&self, queue: &crate::images::Sender) {
-        for file in self.plain_files() {
-            if let Some(path) = Self::preview(&file) {
-                crate::images::queue(queue, &path, false)
-            }
-        }
+    /// The files of an encrypted message this device opened. The address of
+    /// one is of no use without its key, so none is given.
+    pub fn private_files(&self) -> impl Iterator<Item = stellarr_cache::Attachment> + '_ {
+        self.attachments
+            .iter()
+            .filter(|_| self.decrypted)
+            .filter_map(|file| {
+                Some(stellarr_cache::Attachment {
+                    id: file["id"].as_str().filter(|id| valid_id(id))?.into(),
+                    name: file["name"].as_str()?.into(),
+                    size: file["size"].as_u64()?,
+                    content_type: file["contentType"].as_str()?.into(),
+                    ..Default::default()
+                })
+            })
     }
 }
 

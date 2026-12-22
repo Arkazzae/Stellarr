@@ -1,6 +1,6 @@
 use super::*;
 use crate::social::composer::dm_plain;
-use crate::social::tests::{page, person, state};
+use crate::social::tests::{page, person, state, words_of};
 use stellarr_client::voice::{Update, fixture};
 
 /// The conversation with Maja, open, with its call on the stage.
@@ -437,14 +437,9 @@ fn menus_and_files_of_the_panel_stay_in_the_window() {
             send(scene, Event::Move(x, y));
             send(scene, Event::Secondary);
         };
-        // The message's words stand over the status line and the field.
-        let area = scene.social_area();
-        let foot = room::TOP + area.file_grid(0).2;
-        let raised = (0..6).map(|k| foot - 11 - 22 * k).any(|y| {
-            right_click(&mut scene, area.end - 20, y);
-            scene.dm_menu_open()
-        });
-        assert!(raised, "{w}: a message to copy");
+        let (x, y) = words_of(&scene, "a");
+        right_click(&mut scene, x, y);
+        assert!(scene.dm_menu_open(), "{w}: a message to copy");
         let (card, items) = scene.message_menu_nodes().unwrap();
         assert!(inside(window, card), "{w}: {card:?}");
         assert!(items.iter().any(|i| i.2 == web!("message.action.copyText")));

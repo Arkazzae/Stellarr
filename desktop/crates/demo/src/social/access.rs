@@ -275,53 +275,17 @@ impl ChatScene {
         })
     }
 
-    /// The open conversation as far as it shows: its messages, and the notes
-    /// between them. The first one on screen says whose it is, as in a
-    /// channel. Nothing while a card or a menu lies over it.
+    /// The open conversation as far as it shows: its messages, and the
+    /// notices between them, as a channel's are read. Nothing while a card
+    /// or a menu lies over it.
     fn accessible_history(&self, tree: &mut Snapshot) {
-        let p = &self.social;
-        let Some((_, page)) = &p.conversation else {
+        let covered = self.rail_only() || self.talk_covered() || self.social.security.is_some();
+        let Some(front) = self.private_front().filter(|_| !covered) else {
             return;
         };
-        if self.rail_only() || self.overlay_open() || p.security.is_some() {
-            return;
-        }
-        let area = self.social_area();
-        let visible = area.file_grid(p.files.len()).2;
-        let clip = Rect::new(area.x, room::TOP, area.width, visible.max(0) as u32);
-        let lines = p.owned_lines(area.width);
-        let top = room::TOP + visible - 22 * lines.len() as i32 + p.scroll;
-        let mut first = true;
-        let mut k = 0;
-        while let Some((tag, _, author, owner)) = lines.get(k) {
-            let start = k;
-            k += 1;
-            while lines
-                .get(k)
-                .is_some_and(|(_, color, _, o)| o == owner && *color != notices::NOTE)
-            {
-                k += 1;
-            }
-            let r = Rect::new(
-                clip.x,
-                top + 22 * start as i32,
-                clip.width,
-                22 * (k - start) as u32,
-            );
-            let Some(r) = r.intersection(clip) else {
-                continue;
-            };
-            let (id, words) = match owner.and_then(|i| page.messages.get(i)) {
-                Some(m) => (m.id.as_str(), p.spoken(m, first || author.is_some())),
-                None => (tag.as_str(), p.note_words(tag).unwrap_or_default()),
-            };
-            first = false;
-            if words.is_empty() {
-                continue;
-            }
-            let mut node = Node::new(Role::Label);
-            node.set_value(words);
-            tree.plain(Target::Message(id.to_owned()), r, node);
+        for i in front.timeline.visible() {
+            self.accessible_message(tree, i, front.view);
+            self.accessible_pictures(tree, i, front.view);
         }
     }
 
@@ -442,15 +406,12 @@ impl ChatScene {
             }
             Button::Answer => web!("dm.answer").into(),
             Button::Run(Op::Decline(_)) => web!("dm.decline").into(),
-            Button::Run(Op::Read(_, Some(_))) => web!("message.loadOlder").into(),
+            Button::Row(id, part) => return self.row_part_name(id, *part),
             Button::Run(Op::Read(id, None)) => {
                 let c = p.list.conversations.iter().find(|c| &c.id == id)?;
                 person(&c.peer.id)
             }
-            Button::Run(Op::Download(..) | Op::SaveFile(_)) => web!("common.download").into(),
-            Button::Run(Op::Preview(..)) | Button::Preview(_) => {
-                tr!("Pokaż podgląd", "Show preview", "Vorschau anzeigen").into()
-            }
+            Button::Preview(_) => tr!("Pokaż podgląd", "Show preview", "Vorschau anzeigen").into(),
             Button::RemoveFile(i) => {
                 let n = i + 1;
                 tr_fmt!(
@@ -480,6 +441,7 @@ impl ChatScene {
         let p = &mut self.social;
         match b {
             Button::Scrim | Button::Card => return false,
+            Button::Row(_, part) if !part.stop() => return false,
             Button::When(spot) => {
                 if let Some(when) = p.later.when.as_deref_mut() {
                     when.focus = spot;

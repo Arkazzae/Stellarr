@@ -8,7 +8,7 @@
 use super::*;
 use accessibility::{Snapshot, Target};
 use accesskit::{Live, Node, Role};
-use stellarr_ui::text::Face;
+use stellarr_ui::text::{Face, centred_in};
 
 /// `.dm-call-copy span`: 12 px at 1.25.
 const LINE_H: i32 = 15;

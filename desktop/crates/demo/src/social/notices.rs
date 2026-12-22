@@ -4,46 +4,61 @@
 //! person's request as a card with its answers, and messages this device
 //! cannot read, counted in one block.
 //!
-//! The transcript lays out 22 px rows. A notice takes whole rows: the first
-//! carries the tag colour [`NOTE`] and the message id (empty for the intro),
-//! the rest are blank, and [`ChatScene::draw_note`] paints over them.
+//! Each stands in the transcript as a row of its own (`talk.rs`), as tall as
+//! [`Panel::stands`] says, and is laid out and painted here.
 use super::person::half_lines;
 use super::*;
 use crate::controls::{Look, Place};
-use stellarr_client::chat_ops::agenda::clock::{Timestamp, day_heading, profile_date, stamp};
+use stellarr_client::chat_ops::agenda::clock::{Timestamp, profile_date, stamp};
 use stellarr_ui::icons::draw as icon;
 use stellarr_ui::text::{Face, baseline, centred, centred_in};
 
-/// The tag of a notice's first transcript row. Never painted.
-pub(super) const NOTE: Color = Color::rgb(1, 2, 3);
-const ROW: i32 = 22;
-/// Where words start beside a 40 px face: a message's and a notice's.
-pub(super) const TEXT: i32 = 52;
+/// Where a line's words start, as a message's do beside its 40 px face.
+const TEXT: i32 = 52;
 pub(super) const WARN: Color = rgb(255, 195, 86);
 /// The widest a request card grows, as `.dm-req` on web.
 const CARD: i32 = 600;
-
-type Row<'a> = (String, Color, Option<&'a str>);
-
-/// What the id of a day's rows starts with, its local date after it. No
-/// message id does.
-const DAY: &str = "day ";
 /// Messages of one person within this many seconds stand under one name.
 const BLOCK: i64 = 5 * 60;
 
-/// The rows of `.day-sep` when `message` is the first of its local day.
-/// `day` keeps the day of the entry before.
-pub(super) fn new_day<'a>(day: &mut String, message: &Message) -> Option<[Row<'a>; 2]> {
-    let local = stamp(&message.created_at);
-    let date = local.get(..10)?;
-    if date == day {
-        return None;
+/// What an entry of the history stands as.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Stands {
+    Message,
+    /// A notice this tall, the room over and under it included.
+    Notice(u32),
+    /// It is counted by the notice before it.
+    Nothing,
+}
+/// The strip of the transcript a notice stands in.
+#[derive(Clone, Copy)]
+pub(super) struct Strip {
+    pub x: i32,
+    pub width: i32,
+    /// How far a notice keeps from both sides.
+    pub inset: i32,
+    /// Beside the conversation's call, where the intro stands closer.
+    pub beside: bool,
+}
+impl Strip {
+    fn span(self, note: &Note) -> (i32, u32) {
+        let by = match note {
+            Note::Intro if self.beside => 16,
+            _ => self.inset,
+        };
+        (self.x + by, (self.width - 2 * by).max(0) as u32)
     }
+}
+
+/// Whether `message` is the first of its local day. `day` keeps the day of
+/// the entry before.
+pub(super) fn new_day(day: &mut String, message: &Message) -> bool {
+    let local = stamp(&message.created_at);
+    let Some(date) = local.get(..10).filter(|date| *date != day) else {
+        return false;
+    };
     day.replace_range(.., date);
-    Some([
-        (format!("{DAY}{date}"), NOTE, None),
-        (String::new(), DIM, None),
-    ])
+    true
 }
 /// `message` goes on the block `before` stands in, as `buildTranscript` on
 /// web joins them.
@@ -58,8 +73,6 @@ pub(super) fn same_block(before: &Message, message: &Message) -> bool {
 /// One entry of the history that is not a message.
 enum Note {
     Intro,
-    /// The day the messages under it were written.
-    Day(String),
     Line {
         glyph: &'static str,
         tone: Color,
@@ -85,10 +98,6 @@ enum Why {
     Lost,
 }
 
-/// The transcript rows under something `height` tall.
-fn rows_of(height: i32) -> i32 {
-    ((height + ROW - 1) / ROW).max(1)
-}
 /// A border of 3 px strokes 2 px apart, as Chrome dashes a thin one.
 fn dashed(s: &mut Surface, r: Rect, radius: i32, color: Color) {
     let (right, bottom) = (r.x + r.width as i32, r.y + r.height as i32);
@@ -363,46 +372,40 @@ impl Panel {
             (off && !self.history).then_some((Button::Run(Op::Prepare), web!("e2ee.intro.enable")));
         Some((text, action))
     }
-    /// The transcript rows a notice takes, or `None` for a message.
-    pub(super) fn note_rows(&self, page: &Page, i: Option<usize>, w: u32) -> Option<Vec<Row<'_>>> {
-        let (id, note) = match i {
-            None => (String::new(), Note::Intro),
-            Some(i) => match self.note(page, i)? {
-                None => return Some(vec![]),
-                Some(note) => (page.messages[i].id.clone(), note),
+    /// What entry `i` of the page stands as in `strip`; none is the intro.
+    pub(super) fn stands(&self, page: &Page, i: Option<usize>, strip: Strip) -> Stands {
+        let note = match i {
+            None => Note::Intro,
+            Some(i) => match self.note(page, i) {
+                None => return Stands::Message,
+                Some(None) => return Stands::Nothing,
+                Some(Some(note)) => note,
             },
         };
-        let height = self.note_block(&note, 0, 0, w, None).0;
-        let mut rows = vec![(id, NOTE, None)];
-        rows.extend((1..rows_of(height)).map(|_| (String::new(), DIM, None)));
-        Some(rows)
+        Stands::Notice(self.note_block(&note, strip, 0, None).0.max(0) as u32)
     }
+    /// The notice standing for the message `id`; the empty one is the intro.
     fn note_at(&self, id: &str) -> Option<Note> {
         let (_, page) = self.conversation.as_ref()?;
         if id.is_empty() {
             return Some(Note::Intro);
         }
-        if let Some(day) = id.strip_prefix(DAY) {
-            // Worded as it is painted, so a night passes with it open.
-            return day_heading(day, language::current()).map(Note::Day);
-        }
         let i = page.messages.iter().position(|m| m.id == id)?;
         self.note(page, i)?
     }
-    /// Lays out one notice at `(x, y)` in `w` pixels: its height and its
-    /// buttons. With a surface it paints too, so the layout is written once.
+    /// Lays out one notice from `y` down in `strip`: its height with the
+    /// room over and under it, and its buttons. With a surface it paints
+    /// too, so the layout is written once.
     fn note_block(
         &self,
         note: &Note,
-        x: i32,
+        strip: Strip,
         y: i32,
-        w: u32,
         mut paint: Option<(&ChatScene, &mut Surface)>,
     ) -> (i32, Vec<(Button, Rect, &'static str)>) {
         let mut buttons = vec![];
+        let (x, w) = strip.span(note);
         let w = w as i32;
-        // The rows leave a rest, shared by what is over and under a notice.
-        let middle = |height: i32| (rows_of(height) * ROW - height) / 2;
         match note {
             Note::Intro => {
                 let Some(c) = self.current() else {
@@ -412,7 +415,8 @@ impl Panel {
                     return (0, buttons);
                 };
                 let name = Face::new(20, 600);
-                let mut at = y + 24;
+                let (over, under) = if strip.beside { (20, 16) } else { (24, 20) };
+                let mut at = y + over;
                 if let Some((scene, s)) = paint.as_mut() {
                     view::avatar(scene, s, x, at, 64, &c.peer.id, None);
                 }
@@ -448,19 +452,7 @@ impl Panel {
                     buttons.push((b, r, t));
                     at += 32;
                 }
-                (at + 20 - y, buttons)
-            }
-            Note::Day(day) => {
-                if let Some((scene, s)) = paint.as_mut() {
-                    let len = width(day, 12) as i32;
-                    let left = x + (w - len) / 2;
-                    let rule = scene.appearance.tones.line_subtle;
-                    let side = (left - 12 - x).max(0) as u32;
-                    s.fill(Rect::new(x, y + 24, side, 1), rule);
-                    s.fill(Rect::new(left + len + 12, y + 24, side, 1), rule);
-                    label(s, left.max(x), y + 15, x + w, day, 12, DIM);
-                }
-                (2 * ROW, buttons)
+                (at + under - y, buttons)
             }
             Note::Line {
                 glyph,
@@ -481,7 +473,7 @@ impl Panel {
                     after = 0;
                 }
                 let height = half_lines(n);
-                let top = y + 8 + middle(height + 16);
+                let top = y + 16;
                 if let Some((scene, s)) = paint.as_mut() {
                     let tone = scene.said(*tone);
                     icon(s, glyph, x + 12, top + (height - 16) / 2, 16, tone);
@@ -510,7 +502,7 @@ impl Panel {
                     }
                     buttons.push((b.clone(), r, *t));
                 }
-                (height + 16, buttons)
+                (16 + height + 16, buttons)
             }
             Note::Card { title } => {
                 // `.dm-req`: the border, 16 px, the lock and 12 px more.
@@ -527,7 +519,7 @@ impl Panel {
                 let acts = if beside { 32 } else { 2 * 32 + 8 };
                 let words = 20 * titles.len() as i32 + 4 + half_lines(body.len());
                 let height = 17 + words + 12 + acts + 17;
-                let top = y + 8 + middle(height + 16);
+                let top = y + 16;
                 let card = Rect::new(x, top, card_w as u32, height as u32);
                 let tx = x + 17 + 30;
                 let mut at = top + 17;
@@ -567,7 +559,7 @@ impl Panel {
                     }
                     buttons.push((b, r, t));
                 }
-                (height + 16, buttons)
+                (16 + height + 8, buttons)
             }
             Note::Sealed { count, why } => {
                 let heading = sealed_heading(*count);
@@ -588,7 +580,7 @@ impl Panel {
                 let part = |n: usize, hundredths: i32| (hundredths * n as i32 + 50) / 100;
                 let words = part(heads.len(), 2030) + part(lines.len(), 1885);
                 let height = 13 + words.max(open.map_or(0, |_| 32)) + 13;
-                let top = y + 4 + middle(height + 8);
+                let top = y + 8;
                 let block = Rect::new(x, top, w as u32, height as u32);
                 let tx = x + 17 + 30;
                 if let Some((scene, s)) = paint.as_mut() {
@@ -614,7 +606,7 @@ impl Panel {
                     }
                     buttons.push((b.clone(), r, unlock));
                 }
-                (height + 8, buttons)
+                (8 + height + 8, buttons)
             }
         }
     }
@@ -625,7 +617,7 @@ impl Panel {
 }
 
 impl Panel {
-    /// What the notice tagged `id` says, in the order it is drawn; its
+    /// What the notice for `id` says, in the order it is drawn; its
     /// buttons are read among the conversation's controls.
     pub(super) fn note_words(&self, id: &str) -> Option<String> {
         Some(match self.note_at(id)? {
@@ -634,7 +626,7 @@ impl Panel {
                 let (text, _) = self.intro()?;
                 format!("{}\n@{}\n{text}", peer.display_name, peer.username)
             }
-            Note::Day(text) | Note::Line { text, .. } => text,
+            Note::Line { text, .. } => text,
             Note::Card { title } => format!("{title}\n{}", web!("e2ee.card.body")),
             Note::Sealed { count, why } => {
                 format!("{}\n{}", sealed_heading(count), sealed_detail(&why))
@@ -649,59 +641,25 @@ fn small(look: Look, label: &str) -> controls::Button<'_> {
 }
 
 impl ChatScene {
-    /// The first row of a block of messages: the author's face, the name in
-    /// their colour and the time beside it, as `.msg-head`.
-    pub(super) fn draw_block_head(
-        &self,
-        s: &mut Surface,
-        x: i32,
-        y: i32,
-        end: i32,
-        owner: Option<usize>,
-    ) {
-        let Some((_, page)) = &self.social.conversation else {
-            return;
-        };
-        let Some(message) = owner.and_then(|i| page.messages.get(i)) else {
-            return;
-        };
-        let id = message.author.id.as_str();
-        view::avatar(self, s, x, y + 2, 40, id, None);
-        let local = stamp(&message.created_at);
-        let time = crate::live::localized_stamp(&local).unwrap_or(local);
-        let (name, small) = (Face::new(15, 600), Face::new(12, 400).tabular());
-        let x = x + TEXT;
-        let room = (end - x - 8 - small.width(&time) as i32).max(0) as u32;
-        let shown = crate::shell::ellipsize_face(&message.author.display_name, name, room);
-        // As in a channel, whose light theme keeps one readable colour.
-        let ink = if self.appearance.light() {
-            LILAC
-        } else {
-            view::identity(id).1
-        };
-        name.draw(s, x, y, &shown, ink);
-        let after = x + name.width(&shown) as i32 + 8;
-        let line = y + baseline(15) - baseline(12);
-        view::label_face(s, after, line, end, &time, small, DIM);
-    }
-    /// Paints the notice whose first row is at `y`.
-    pub(super) fn draw_note(&self, s: &mut Surface, id: &str, x: i32, w: u32, y: i32) {
-        let p = &self.social;
-        if let Some(note) = p.note_at(id) {
-            p.note_block(&note, x, y, w, Some((self, s)));
+    /// Paints the notice that row `i` of the conversation is.
+    pub(crate) fn paint_talk_notice(&self, s: &mut Surface, i: usize) {
+        if let Some((id, strip, y)) = self.notice_place(i)
+            && let Some(note) = self.social.note_at(id)
+        {
+            (self.social).note_block(&note, strip, y, Some((self, s)));
         }
     }
-    /// The buttons of the notice whose first row is at `y`.
-    pub(super) fn note_controls(
-        &self,
-        id: &str,
-        x: i32,
-        w: u32,
-        y: i32,
-    ) -> Vec<(Button, Rect, &'static str)> {
-        let p = &self.social;
-        p.note_at(id)
-            .map(|note| p.note_block(&note, x, y, w, None).1)
+    /// What the notice that row `i` is says.
+    pub(crate) fn notice_words(&self, i: usize) -> Option<String> {
+        self.social.note_words(self.notice_place(i)?.0)
+    }
+    /// The buttons of the notice that row `i` is.
+    pub(super) fn notice_controls(&self, i: usize) -> Vec<(Button, Rect, &'static str)> {
+        self.notice_place(i)
+            .and_then(|(id, strip, y)| {
+                let note = self.social.note_at(id)?;
+                Some(self.social.note_block(&note, strip, y, None).1)
+            })
             .unwrap_or_default()
     }
 }
@@ -709,7 +667,7 @@ impl ChatScene {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::social::tests::{chat, click, page, person};
+    use crate::social::tests::{chat, click, page, person, row_of};
     use stellarr_client::social::{Encryption, State};
 
     fn line(id: &str, kind: &str, actor: &str) -> Message {
@@ -772,6 +730,10 @@ mod tests {
             Some(Note::Line { text, action, .. }) => (text, action.map(|a| a.0)),
             _ => panic!("a line"),
         }
+    }
+    /// The rows on screen.
+    fn rows(scene: &ChatScene) -> &[Row] {
+        scene.private_front().unwrap().messages
     }
     fn press(scene: &mut ChatScene, b: Button) {
         let r = scene
@@ -890,14 +852,10 @@ mod tests {
         for i in 1..6 {
             assert!(note(&scene, i).is_none(), "counted by the first");
         }
-        let p = &scene.social;
-        let rows = p.lines(1000);
-        assert_eq!(
-            rows.iter().filter(|r| r.1 == NOTE).count(),
-            3,
-            "intro, day and block"
-        );
-        assert!(!rows.iter().any(|r| r.2.is_some()), "no author rows");
+        // The intro and the block, which nobody signs.
+        assert_eq!(rows(&scene).len(), 2);
+        assert!(rows(&scene).iter().all(|r| r.notice().is_some()));
+        assert!((0..2).all(|i| scene.private_front().unwrap().author(i).is_none()));
         paint(&scene);
         scene.social_result(View::Unlocked("dm".into(), page(true)));
         assert!(note(&scene, 0).is_none());
@@ -928,8 +886,7 @@ mod tests {
                 messages.push(m);
             }
             let scene = room("on", None, messages, false);
-            let rows = scene.social.lines(1000);
-            assert_eq!(rows.iter().filter(|r| r.1 == NOTE).count(), 3);
+            assert_eq!(rows(&scene).len(), 2);
             let Some(Note::Sealed { count, .. }) = note(&scene, 0) else {
                 panic!()
             };
@@ -942,9 +899,8 @@ mod tests {
     #[test]
     fn the_intro_opens_a_full_history_and_offers_encryption_in_a_plain_chat() {
         let mut scene = room("off", None, vec![text("1", "maja")], false);
-        let rows = scene.social.lines(1000);
-        assert_eq!(rows[0].1, NOTE);
-        assert!(rows[0].0.is_empty(), "the intro's row");
+        assert_eq!(row_of(&scene, ""), 0, "the intro's row");
+        assert!(rows(&scene)[0].notice().is_some());
         paint(&scene);
         press(&mut scene, Button::Run(Op::Prepare));
         assert_eq!(scene.take_action(), Some(Action::Social(Op::Prepare)));
@@ -971,8 +927,7 @@ mod tests {
         late.social_result(View::Prepared(None));
         assert!(late.take_action().is_none());
         let older = room("off", None, vec![text("1", "maja")], true);
-        let first = &older.social.lines(1000)[0].0;
-        assert!(first.starts_with(DAY), "older pages first");
+        assert_eq!(row_of(&older, "1"), 0, "older pages first");
         let on = room("on", None, vec![], false);
         let (words, action) = on.social.intro().unwrap();
         assert!(words.contains("jest szyfrowana end-to-end") && action.is_none());
@@ -993,37 +948,27 @@ mod tests {
             line("6", "encryption_enabled", "leon"),
             at("7", "leon", "2026-12-19T18:00:10Z"),
         ];
-        let mut scene = room("off", None, history, true);
-        let rows = scene.social.owned_lines(1000);
-        let days: Vec<_> = rows
-            .iter()
-            .filter_map(|r| r.0.strip_prefix(DAY).filter(|_| r.1 == NOTE))
-            .collect();
-        assert_eq!(days, ["2026-03-02", "2026-03-04", "2026-12-19"]);
+        let scene = room("off", None, history, true);
+        let which = |test: &dyn Fn(usize) -> bool| -> Vec<_> {
+            let ids = rows(&scene).iter().map(|r| r.private().unwrap().id());
+            (ids.enumerate().filter(|(i, _)| test(*i)))
+                .map(|(_, id)| id.text())
+                .collect()
+        };
+        // Each day opens with its own heading, over a notice too.
+        assert_eq!(
+            which(&|i| rows(&scene)[i].divider_inset() > 0),
+            ["1", "5", "6"]
+        );
         // Five minutes join a block; a line about the conversation ends it.
-        let heads: Vec<_> = rows
-            .iter()
-            .filter(|r| r.2.is_some())
-            .map(|r| r.3.unwrap())
-            .collect();
-        assert_eq!(heads, [0, 2, 3, 4, 6]);
+        let front = scene.private_front().unwrap();
+        assert_eq!(
+            which(&|i| front.author(i).is_some()),
+            ["1", "3", "4", "5", "7"]
+        );
         // The second message follows the first with nothing between them.
-        let owned: Vec<_> = rows.iter().map(|r| r.3).collect();
-        let at = owned.iter().position(|o| *o == Some(1)).unwrap();
-        assert!(owned[at - 1] == Some(0) && rows[at - 1].0 == "Cześć");
-        assert!(matches!(
-            scene.social.note_at(&format!("{DAY}2026-03-02")),
-            Some(Note::Day(day)) if day.contains("2 marca")
-        ));
+        assert!(front.messages[1].grouped);
+        assert_eq!(front.row_end(0), front.row_y(1));
         paint(&scene);
-        // What arrives in the block moves a reader up in it by its own rows.
-        scene.social.scroll = 44;
-        let before = scene.social.lines(scene.social_area().width).len();
-        scene.incoming(Message {
-            created_at: "2026-12-19T18:00:20Z".into(),
-            ..text("8", "maja")
-        });
-        let more = scene.social.lines(scene.social_area().width).len() - before;
-        assert_eq!(scene.social.scroll, 44 + 22 * more as i32);
     }
 }

@@ -294,13 +294,24 @@ impl ChatScene {
     fn paint_region(&self, s: &mut Surface, region: Rect) {
         let front = self.front();
         let (view, v, x) = (front.view, front.strip(), front.text());
-        let washed = self.washed_entries();
+        let washed = if front.private {
+            self.washed_private()
+        } else {
+            self.washed_entries()
+        };
         self.note_spot();
         let tones = &self.appearance.tones;
-        let wash = self.wash(s);
+        // What marks a message in the channel's own list, and what stands
+        // over its rows, has no place over a conversation's.
+        let channel = !front.private;
+        let wash = channel.then(|| self.wash(s)).flatten();
         s.with_clip(region, |s| {
-            s.fill(view, ROOM);
-            self.wallpaper(s, view);
+            if channel {
+                s.fill(view, ROOM);
+            }
+            if channel || self.private_wallpaper() {
+                self.wallpaper(s, view);
+            }
             for i in front.timeline.visible() {
                 let y = front.row_y(i);
                 let h = front.timeline.height(i);
@@ -310,13 +321,17 @@ impl ChatScene {
                 let (msg, style) = (&front.messages[i], front.style);
                 let lead = msg.block_lead(style) as i32;
                 let inset = msg.day_inset(style);
-                day_divider(s, msg, v, y + lead, front.pad, tones.line_subtle);
+                day_divider(s, msg, v, y + lead, front.inset(), tones.line_subtle);
                 reading::unread_line(s, msg, v, y + lead, front.pad, tones.accent_quiet);
+                if msg.notice().is_some() {
+                    self.paint_talk_notice(s, i);
+                    continue;
+                }
                 let row_top = y + inset as i32;
                 let h = h.saturating_sub(inset);
                 if let Some((_, wash)) = wash.as_ref().filter(|(rows, _)| rows.contains(&i)) {
                     s.fill(Rect::new(v.x, row_top, v.width, h), *wash)
-                } else if self.shell.found == Some(i) {
+                } else if channel && self.shell.found == Some(i) {
                     s.fill(Rect::new(v.x, row_top, v.width, h), SOFT)
                 }
                 let key = msg.key(transcript::Source::Channel, self.active, i);
@@ -339,14 +354,21 @@ impl ChatScene {
                     }
                 }
                 self.draw_extra(s, i);
+                if !channel {
+                    continue;
+                }
                 self.paint_reaction_chips(s, i);
                 if let Some(r) = self.more_rect(i) {
                     self.paint_dots(s, i, r);
                 }
             }
-            self.paint_older(s);
-            self.paint_entries_over(s);
-            self.paint_scroll_bar(s, shell::Scrolled::Room);
+            if channel {
+                self.paint_older(s);
+                self.paint_entries_over(s);
+                self.paint_scroll_bar(s, shell::Scrolled::Room);
+            } else {
+                self.paint_private_over(s);
+            }
         });
     }
     /// A block's own lines over its first message: the reply line, the

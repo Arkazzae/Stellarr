@@ -522,7 +522,7 @@ async fn exercise(encrypted: bool) {
                 assert!(matches!(photo, PhotoResult::Failed(Want::Show)));
             }
         }
-        let preview = stellarr_client::social::Message::preview(&file).unwrap();
+        let preview = file.preview_url.as_deref().unwrap();
         assert!(
             owner
                 .get(format!("{origin}{preview}"))

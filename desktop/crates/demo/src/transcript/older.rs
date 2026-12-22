@@ -8,16 +8,23 @@ use stellarr_ui::text::centred;
 pub(crate) const OLDER_BAND: u32 = 43;
 const BUTTON: u32 = 31;
 
+/// What the button says, while a page is on its way too.
+pub(crate) fn older_words(busy: bool) -> &'static str {
+    if busy {
+        web!("message.loadingOlder")
+    } else {
+        web!("message.loadOlder")
+    }
+}
+/// The button at `top`, in the middle of the strip `v`.
+pub(crate) fn older_button(v: Rect, top: i32, busy: bool) -> Rect {
+    let w = (width(older_words(busy), 12) + 20).min(v.width);
+    Rect::new(v.x + (v.width - w) as i32 / 2, top, w, BUTTON)
+}
+
 impl ChatScene {
     pub(crate) fn older_name(&self) -> &'static str {
-        self.older_label()
-    }
-    fn older_label(&self) -> &'static str {
-        if self.older_pending() {
-            web!("message.loadingOlder")
-        } else {
-            web!("message.loadOlder")
-        }
+        older_words(self.older_pending())
     }
     /// The button, centred over the first row that carries the band.
     pub(crate) fn older_rect(&self) -> Option<Rect> {
@@ -25,14 +32,9 @@ impl ChatScene {
             return None;
         }
         let v = self.channel_front().strip();
-        let w = (width(self.older_label(), 12) + 20).min(v.width);
-        Some(Rect::new(
-            v.x + (v.width - w) as i32 / 2,
-            // Under the space that would end a block before it.
-            self.row_y(0) + self.appearance.style.block as i32,
-            w,
-            BUTTON,
-        ))
+        // Under the space that would end a block before it.
+        let top = self.row_y(0) + self.appearance.style.block as i32;
+        Some(older_button(v, top, self.older_pending()))
     }
     /// Puts the band on the first row while older history exists and takes
     /// it off any other, keeping what is on screen where it was.
@@ -47,19 +49,31 @@ impl ChatScene {
             }
         }
     }
-    /// `.tr-older`: muted, washed under the pointer, faded while a page is
-    /// on its way.
     pub(crate) fn paint_older(&self, s: &mut Surface) {
-        let Some(r) = self.older_rect() else { return };
-        let busy = self.older_pending();
-        let hot = !busy && self.focus.hovered == Some(Control::Older);
+        let on = |f: Option<Control>| f == Some(Control::Older);
+        if let Some(r) = self.older_rect() {
+            let held = (on(self.focus.hovered), on(self.focus.focused));
+            self.paint_older_button(s, r, self.older_pending(), held);
+        }
+    }
+    /// `.tr-older` at `r`: muted, washed under the pointer, faded while a
+    /// page is on its way. `held` says whether the pointer and the keyboard
+    /// are on it.
+    pub(crate) fn paint_older_button(
+        &self,
+        s: &mut Surface,
+        r: Rect,
+        busy: bool,
+        (hot, focused): (bool, bool),
+    ) {
+        let hot = hot && !busy;
         if hot {
             s.rounded(r, 6, OVER);
         }
-        if self.focus.focused == Some(Control::Older) {
+        if focused {
             self.rail_focus_ring(s, r, 6, 2, false);
         }
-        let label = self.older_label();
+        let label = older_words(busy);
         let x = r.x + (r.width as i32 - width(label, 12) as i32) / 2;
         let ink = match (busy, hot) {
             (true, _) => DIM,

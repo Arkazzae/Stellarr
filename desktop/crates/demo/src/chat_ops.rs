@@ -46,6 +46,14 @@ impl Row {
     pub(super) fn wire(&self) -> Option<&Arc<Wire>> {
         self.remote.as_ref()?.raw.as_ref()
     }
+    /// The files under the message, whichever world it was sent in.
+    pub(super) fn files(&self) -> &[stellarr_client::chat_ops::Attachment] {
+        match (self.wire(), self.private()) {
+            (Some(m), _) => &m.attachments,
+            (None, Some(private)) => &private.files,
+            (None, None) => &[],
+        }
+    }
     /// The previews, the files, the poll and the event under the message's
     /// text.
     pub(super) fn material_height(&self, column: u32, style: Type) -> u32 {
@@ -1364,17 +1372,13 @@ impl ChatScene {
     }
     /// Where what lies under row `i`'s text starts, as wide as the column.
     pub(crate) fn material(&self, i: usize) -> Rect {
-        let front = self.front();
-        let (row, style) = (&front.messages[i], front.style);
-        let w = front.column;
-        let y = front.row_end(i) - style.pad as i32 - row.extra_height(w, style) as i32;
-        let h = row.material_height(w, style);
-        Rect::new(front.text(), y, w, h)
+        self.front().material(i)
     }
     pub(super) fn draw_extra(&self, s: &mut Surface, i: usize) {
-        let row = &self.front().messages[i];
-        if row.wire().is_some() {
-            self.draw_row_extra(s, row, Some(i), self.material(i))
+        let front = self.front();
+        let row = &front.messages[i];
+        if row.wire().is_some() || row.private().is_some() {
+            self.draw_row_extra(s, row, Some(i), self.material(i), front.style)
         }
     }
     pub(super) fn draw_row_extra(
@@ -1383,17 +1387,17 @@ impl ChatScene {
         row: &Row,
         channel_index: Option<usize>,
         area: Rect,
+        style: Type,
     ) {
-        let Some(m) = row.wire() else { return };
+        let files = row.files();
         let Rect {
             x, mut y, width: w, ..
         } = area;
-        let style = self.appearance.style;
         // The outline of a focused card or picture lies round it.
         let around = Rect::new(area.x - 4, area.y, area.width + 8, area.height + 4);
         s.with_clip(around, |s| {
             // The channel marks a pin over the message instead.
-            if m.pinned_at.is_some() && channel_index.is_none() {
+            if row.pinned() && channel_index.is_none() {
                 draw(
                     s,
                     x,
@@ -1411,19 +1415,18 @@ impl ChatScene {
             self.draw_previews(s, row, channel_index, Rect { y, ..area });
             for part in row.parts(w, style) {
                 for (n, r) in part.tiles(style) {
-                    let (f, r) = (
-                        &m.attachments[n],
-                        Rect::new(x + r.x, y + r.y, r.width, r.height),
-                    );
+                    let (f, r) = (&files[n], Rect::new(x + r.x, y + r.y, r.width, r.height));
                     let key = channel_index.map(|i| (i, n));
-                    if parts::is_picture(f) {
-                        let hot = channel_index.map_or_else(
-                            || self.pointed(false).is_some_and(|(x, y)| r.contains(x, y)),
-                            |i| self.focus.hovered == Some(Control::Picture(i, n)),
-                        );
-                        self.paint_still(s, f, r, hot, channel_index.is_none());
-                    } else if !self.draw_clip_card(s, f, key, r) {
-                        self.file_card(s, f, key, r);
+                    match row.stands(f) {
+                        parts::Stands::Picture => {
+                            let hot = channel_index.map_or_else(
+                                || self.pointed(false).is_some_and(|(x, y)| r.contains(x, y)),
+                                |i| self.on_row(Control::Picture(i, n)).0,
+                            );
+                            self.paint_still(s, f, r, hot, channel_index.is_none());
+                        }
+                        parts::Stands::Player if self.draw_clip_card(s, f, key, r) => {}
+                        _ => self.file_card(s, f, key, r, style),
                     }
                 }
             }

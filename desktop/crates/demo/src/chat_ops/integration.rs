@@ -19,34 +19,16 @@ impl ChatScene {
         let places = self.author_places(i)?;
         places.into_iter().find(|r| r.contains(x, y))
     }
-    /// The author's face and name over row `i`, where they open a card.
+    /// The author's face and name over the channel's row `i`, where they
+    /// open a card.
     pub(crate) fn author_places(&self, i: usize) -> Option<[Rect; 2]> {
-        let front = self.front();
-        let row = front.messages.get(i)?;
-        if row.grouped || row.remote.is_none() || row.system() {
-            return None;
-        }
-        let style = front.style;
-        let top = front.row_y(i) + row.author_top(style) as i32;
-        let name = Rect::new(
-            front.text(),
-            top,
-            view::name_face(row).width(row.name()).min(front.column),
-            24,
-        );
-        let face = Rect::new(
-            front.left(),
-            front.row_y(i) + row.face_top(style) as i32,
-            40,
-            40,
-        );
-        Some([face, name])
+        self.channel_front().author(i)
     }
     pub(crate) fn author_card(&mut self, i: usize) -> bool {
         let Some(anchor) = self.author_target(i) else {
             return false;
         };
-        let row = &self.front().messages[i];
+        let row = &self.channel_front().messages[i];
         let Some(meta) = &row.remote else {
             return false;
         };

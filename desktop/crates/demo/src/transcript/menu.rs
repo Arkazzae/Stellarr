@@ -181,7 +181,6 @@ impl ChatScene {
         [
             target.file.is_some().then_some(Item::Download),
             target.text.is_some().then_some(Item::CopyText),
-            self.shell.developer.then_some(Item::CopyId),
         ]
         .into_iter()
         .flatten()
@@ -342,13 +341,14 @@ impl ChatScene {
     }
     /// Opens the menu of message `id` of the open conversation at the
     /// pointer; false when it would offer nothing.
-    pub(crate) fn open_dm_menu(&mut self, id: String, at: (i32, i32), target: DmTarget) -> bool {
+    pub(crate) fn open_dm_menu(&mut self, at: (i32, i32), target: DmTarget) -> bool {
         let shown = self.dm_entries(&target);
         if shown.is_empty() {
             return false;
         }
         self.entries.menu = Some(MessageMenu {
-            id,
+            // No operation of the channel's finds a message by it.
+            id: String::new(),
             at,
             cursor: Some(0),
             scroll: 0,

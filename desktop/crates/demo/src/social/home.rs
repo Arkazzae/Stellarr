@@ -355,10 +355,12 @@ impl ChatScene {
         }
         // What only takes a press on a ground is no stop.
         let pop = Button::Footer(Control::Call(crate::shell::Call::Pop));
-        out.into_iter()
-            .map(|(b, ..)| b)
-            .filter(|b| !matches!(b, Button::Scrim | Button::Card) && *b != pop)
-            .collect()
+        let stop = |b: &Button| match b {
+            Button::Scrim | Button::Card => false,
+            Button::Row(_, part) => part.stop(),
+            b => *b != pop,
+        };
+        out.into_iter().map(|(b, ..)| b).filter(stop).collect()
     }
     /// Puts the keyboard on `b`, bringing it into view.
     pub(super) fn focus_on(&mut self, b: Button) {

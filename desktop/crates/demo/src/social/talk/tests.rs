@@ -1,0 +1,420 @@
+//! A conversation's rows against what the web's transcript does with them.
+use super::super::tests::{chat, page, person, row_of, state, words_of};
+use super::*;
+use crate::accessibility::Snapshot;
+use stellarr_client::images::Wants;
+use stellarr_client::social::Encryption;
+
+fn message(id: &str, minute: usize, words: &str) -> Message {
+    let (day, hour) = (1 + minute / 1440, minute / 60 % 24);
+    Message {
+        id: id.into(),
+        channel_id: "dm".into(),
+        author: person("maja"),
+        content: words.into(),
+        created_at: format!("2026-11-{day:02}T{hour:02}:{:02}:00Z", minute % 60),
+        encrypted: None,
+        decrypted: false,
+        system: None,
+        attachments: vec![],
+    }
+}
+/// `count` messages a minute apart, the first one at `from`.
+fn history(prefix: &str, from: usize, count: usize) -> Vec<Message> {
+    (0..count)
+        .map(|n| message(&format!("{prefix}{n}"), from + n, "Wiadomość"))
+        .collect()
+}
+fn part(messages: Vec<Message>, cursor: Option<&str>) -> Page {
+    Page {
+        messages,
+        next_cursor: cursor.map(Into::into),
+    }
+}
+fn file(id: &str, kind: &str) -> serde_json::Value {
+    serde_json::json!({
+        "id": id, "name": format!("{id}.bin"), "contentType": kind,
+        "size": 512, "width": 320, "height": 200
+    })
+}
+/// A conversation without encryption.
+fn open(messages: Vec<Message>, cursor: Option<&str>) -> ChatScene {
+    let mut scene = chat();
+    scene.open_social();
+    scene.take_action();
+    let mut list = state();
+    list.conversations[0].encryption = Some(Encryption {
+        state: "off".into(),
+        requested_by_id: None,
+        enabled_at: None,
+        current_epoch_id: None,
+    });
+    scene.social_result(View::Conversation(
+        list,
+        "dm".into(),
+        part(messages, cursor),
+    ));
+    scene
+}
+fn row<'a>(scene: &'a ChatScene, id: &str) -> &'a Row {
+    &scene.private_front().unwrap().messages[row_of(scene, id)]
+}
+fn press_at(scene: &mut ChatScene, (x, y): (i32, i32)) {
+    for e in [Event::Move(x, y), Event::Down, Event::Up] {
+        scene.event(e, 0);
+    }
+}
+fn press_words(scene: &mut ChatScene, id: &str) {
+    let at = words_of(scene, id);
+    press_at(scene, at);
+}
+/// The wheel over the messages.
+fn wheel(scene: &mut ChatScene, delta: i64) {
+    let view = scene.private_front().unwrap().view;
+    scene.event(Event::Move(view.x + 100, view.y + 100), 0);
+    scene.event(Event::Scroll(delta), 0);
+}
+/// The page a scene asks for, by its cursor.
+fn asked(scene: &mut ChatScene) -> Option<String> {
+    match scene.take_action()? {
+        Action::Social(Op::Read(id, cursor)) if id == "dm" => cursor,
+        other => panic!("{other:?}"),
+    }
+}
+/// Every other pixel or so of the messages.
+fn points(scene: &ChatScene) -> Vec<(i32, i32)> {
+    let view = scene.front().view;
+    let xs = (view.x + 4..view.x + view.width as i32).step_by(37);
+    xs.flat_map(|x| {
+        let ys = (view.y + 3..view.y + view.height as i32).step_by(19);
+        ys.map(move |y| (x, y))
+    })
+    .collect()
+}
+
+#[test]
+fn a_hidden_word_shows_once_it_is_pressed_and_stays_open() {
+    let mut scene = open(vec![message("1", 0, "||tajne|| słowo")], None);
+    let covered = |scene: &ChatScene| !row(scene, "1").spoken_body().contains("tajne");
+    assert!(covered(&scene));
+    press_words(&mut scene, "1");
+    assert!(!covered(&scene));
+    // What arrives after it, and a narrower window, leave it open.
+    scene.incoming(message("2", 1, "Jesteś?"));
+    scene.resize(700, 640);
+    assert!(!covered(&scene));
+    press_words(&mut scene, "1");
+    assert!(covered(&scene));
+}
+
+#[test]
+fn a_link_is_asked_about_and_opens_where_it_says() {
+    let words = "[strona](https://example.org/a)";
+    let mut scene = open(vec![message("1", 0, words)], None);
+    press_words(&mut scene, "1");
+    assert!(scene.tools.is_open() && scene.take_action().is_none());
+    // Nothing behind the question is read, and its answer opens the page.
+    let tree = Snapshot::new(1., None, Some(&scene));
+    let named = |i: &crate::accessibility::Item| {
+        i.node.label() == Some("strona") || i.node.value() == Some("strona")
+    };
+    assert!(!tree.items.iter().any(named));
+    let choices = scene.choice_labels();
+    let open = choices.iter().position(|l| *l == "Otwórz w przeglądarce");
+    for _ in 0..open.unwrap() {
+        scene.event(Event::Key(Key::Down), 0);
+    }
+    scene.event(Event::Key(Key::Enter), 0);
+    assert_eq!(
+        scene.take_action(),
+        Some(Action::OpenWeb("https://example.org/a".into()))
+    );
+    assert!(!scene.tools.is_open() && scene.social.open);
+}
+
+#[test]
+fn code_is_copied_whole_from_its_button() {
+    let source = "fn main() {\n    let x = 1;\n}";
+    let fence = "`".repeat(3);
+    let words = format!("{fence}rust\n{source}\n{fence}");
+    let mut scene = open(vec![message("1", 0, &words)], None);
+    let front = scene.private_front().unwrap();
+    let wide = front.column as i32;
+    let (x, y) = words_of(&scene, "1");
+    press_at(&mut scene, (x + wide - 40, y));
+    assert_eq!(scene.take_action(), Some(Action::Copy(source.into())));
+}
+
+#[test]
+fn older_pages_come_while_scrolling_and_leave_the_reader_in_place() {
+    let mut scene = open(history("m", 600, 100), Some("c1"));
+    let stands = |scene: &ChatScene, id: &str| {
+        let front = scene.private_front().unwrap();
+        front.row_end(row_of(scene, id))
+    };
+    let opens = |scene: &ChatScene| {
+        let front = scene.private_front().unwrap();
+        front.messages[0].private().unwrap().id().text().to_owned()
+    };
+    // Far from the top nothing is asked, and no intro claims a beginning.
+    assert_eq!(asked(&mut scene), None);
+    assert_eq!(opens(&scene), "m0");
+    wheel(&mut scene, -100_000);
+    assert_eq!(asked(&mut scene).as_deref(), Some("c1"));
+    wheel(&mut scene, 5);
+    assert_eq!(asked(&mut scene), None, "it is on its way");
+    // An answer to a question from before goes to nobody.
+    let late = View::Older("dm".into(), "c0".into(), part(history("x", 0, 3), None));
+    scene.social_result(late);
+    assert_eq!(opens(&scene), "m0");
+    let stood = stands(&scene, "m0");
+    let older = part(history("o", 400, 100), Some("c2"));
+    scene.social_result(View::Older("dm".into(), "c1".into(), older));
+    assert_eq!(opens(&scene), "o0");
+    assert_eq!(stands(&scene, "m0"), stood);
+    assert_eq!(asked(&mut scene), None, "the top is far again");
+
+    // One that cannot be read is asked for again by the button, or by
+    // coming back to the top, and not over and over by staying there.
+    wheel(&mut scene, -100_000);
+    assert_eq!(asked(&mut scene).as_deref(), Some("c2"));
+    let failed = || View::NoOlder("dm".into(), "c2".into());
+    scene.social_result(failed());
+    wheel(&mut scene, 5);
+    wheel(&mut scene, -5);
+    assert_eq!(asked(&mut scene), None);
+    let button = scene.older_place().unwrap();
+    press_at(&mut scene, (button.x + 8, button.y + 8));
+    assert_eq!(asked(&mut scene).as_deref(), Some("c2"));
+    scene.social_result(failed());
+    wheel(&mut scene, 1500);
+    assert_eq!(asked(&mut scene), None);
+    wheel(&mut scene, -1500);
+    assert_eq!(asked(&mut scene).as_deref(), Some("c2"));
+    // The last page brings the conversation's beginning with it.
+    let first = part(history("f", 0, 100), None);
+    scene.social_result(View::Older("dm".into(), "c2".into(), first));
+    assert_eq!(opens(&scene), "");
+    assert!(scene.older_place().is_none());
+    wheel(&mut scene, -100_000);
+    assert_eq!(asked(&mut scene), None);
+}
+
+#[test]
+fn a_short_history_goes_on_asking_until_the_room_is_full() {
+    let mut scene = open(history("m", 600, 3), Some("c1"));
+    assert_eq!(asked(&mut scene).as_deref(), Some("c1"));
+    let older = part(history("o", 400, 3), Some("c2"));
+    scene.social_result(View::Older("dm".into(), "c1".into(), older));
+    assert_eq!(asked(&mut scene).as_deref(), Some("c2"));
+    let older = part(history("p", 0, 300), Some("c3"));
+    scene.social_result(View::Older("dm".into(), "c2".into(), older));
+    assert_eq!(asked(&mut scene), None);
+    assert!(scene.social.talk_at_end());
+}
+
+#[test]
+fn a_long_conversation_is_laid_out_once_and_drawn_by_the_screenful() {
+    let mut scene = open(history("m", 0, 3000), None);
+    // A row made anew has its words somewhere else.
+    let made = |scene: &ChatScene| -> Vec<_> {
+        let rows = scene.private_front().unwrap().messages.iter();
+        rows.map(|r| r.body.as_ptr()).collect()
+    };
+    let before = made(&scene);
+    assert_eq!(before.len(), 3001);
+    assert!(scene.private_front().unwrap().timeline.visible().len() < 60);
+    let drawn = |scene: &ChatScene| {
+        let mut s = Surface::recorder(960, 640);
+        scene.draw(&mut s);
+        s.commands().len()
+    };
+    let (long, short) = (drawn(&scene), drawn(&open(history("m", 0, 60), None)));
+    assert!(long < short + short / 4, "{long} against {short}");
+    wheel(&mut scene, -20_000);
+    scene.tick(16);
+    scene.incoming(message("new", 3000, "Jesteś?"));
+    assert_eq!(made(&scene)[..3001], before[..]);
+    // Another width measures them, and still makes none of them again.
+    scene.resize(700, 640);
+    assert_eq!(made(&scene)[..3001], before[..]);
+}
+
+#[test]
+fn a_message_that_failed_goes_again_as_the_same_one() {
+    let mut scene = open(history("m", 0, 3), None);
+    scene.event(Event::Text("Cześć".into()), 0);
+    let send = |scene: &mut ChatScene| {
+        scene.event(Event::Key(Key::Enter), 0);
+        match scene.take_action() {
+            Some(Action::Social(Op::Send { text, key, .. })) => (text, key),
+            other => panic!("{other:?}"),
+        }
+    };
+    let first = send(&mut scene);
+    scene.social_result(View::Error("offline"));
+    assert_eq!(scene.social.field.body, "Cześć");
+    // It never stood among the messages, as on the web.
+    assert_eq!(scene.private_front().unwrap().messages.len(), 4);
+    assert_eq!(send(&mut scene), first);
+    let sent = Message {
+        author: person("leon"),
+        ..message("sent", 9, "Cześć")
+    };
+    scene.social_result(View::Sent(sent));
+    assert_eq!(row(&scene, "sent").body, "Cześć");
+    assert!(scene.social.field.body.is_empty());
+}
+
+#[test]
+fn a_file_is_a_picture_or_a_card_that_saves_it() {
+    let mut with = message("1", 0, "Zobacz");
+    with.attachments = vec![file("photo", "image/png"), file("plan", "text/plain")];
+    let mut scene = open(vec![with], None);
+    let (wants, _kept) = Wants::new();
+    scene.picture_wants(wants.clone());
+    scene.tick(16);
+    assert_eq!(wants.list(), ["/assets/photo"]);
+    let i = row_of(&scene, "1");
+    let places: Vec<_> = scene.placed_files(i).map(|(_, r)| r).collect();
+    assert_eq!((places[0].width, places[0].height), (322, 202));
+    let (_, save) = scene.file_buttons(i)[0];
+    press_at(&mut scene, (save.x + 6, save.y + 6));
+    assert!(matches!(
+        scene.take_action(),
+        Some(Action::Social(Op::SaveFile(f))) if f.id == "plan"
+    ));
+    scene.social_result(View::Error("x"));
+    press_at(&mut scene, (places[0].x + 20, places[0].y + 20));
+    assert!(scene.gallery_open());
+}
+
+#[test]
+fn an_encrypted_conversation_asks_nobody_for_what_it_holds() {
+    let mut scene = chat();
+    scene.gifs = crate::gifs::Browser::offering();
+    let (wants, _kept) = Wants::new();
+    scene.picture_wants(wants.clone());
+    scene.open_social();
+    let mut opened = page(true);
+    opened.messages[2].content = "https://example.org/artykul".into();
+    opened.messages[3].content = "https://orbit.example/g/star-1".into();
+    opened.messages[4].attachments = vec![file("photo", "image/png")];
+    // One that did not open shows nothing of what came with it.
+    opened.messages[5].decrypted = false;
+    opened.messages[5].content = "szyfrogram".into();
+    opened.messages[5].attachments = vec![file("other", "image/png")];
+    scene.social_result(View::Conversation(state(), "dm".into(), page(false)));
+    scene.social_result(View::Unlocked("dm".into(), opened));
+    while scene.take_action().is_some() {}
+    for now in [16, 32, 48] {
+        scene.tick(now);
+    }
+    assert!(wants.list().is_empty() && !scene.gifs.asking());
+    assert!(scene.take_action().is_none());
+    let front = scene.private_front().unwrap();
+    for row in front.messages {
+        assert!(row.wire().is_none());
+        assert!(row.rich.as_ref().is_none_or(|r| r.cards.is_empty()));
+    }
+    let shut = row(&scene, "5");
+    assert!(shut.notice().is_some() && shut.body.is_empty() && shut.files().is_empty());
+    // The picture stands as a card, by its name, until it is opened here.
+    let i = row_of(&scene, "4");
+    assert_eq!(scene.file_buttons(i).len(), 1);
+    assert_eq!(
+        row(&scene, "4").stands(&row(&scene, "4").files()[0]),
+        crate::chat_ops::parts::Stands::Card
+    );
+}
+
+#[test]
+fn a_lock_takes_the_words_out_of_the_rows() {
+    let mut scene = chat();
+    scene.open_social();
+    scene.social_result(View::Conversation(state(), "dm".into(), page(false)));
+    scene.social_result(View::Unlocked("dm".into(), page(true)));
+    assert!(row(&scene, "3").body.starts_with("Znalaz"));
+    scene.social_result(View::AccountChanged);
+    let rows = scene.private_front().unwrap().messages;
+    assert!(rows.iter().all(|r| r.body.is_empty() && r.rich.is_none()));
+}
+
+#[test]
+fn a_press_in_one_world_never_reaches_the_other() {
+    let words = [
+        "[strona](https://example.org/a)",
+        "||tajne||",
+        "zwykłe słowa",
+        "x",
+    ];
+    let mut messages: Vec<_> = (words.iter().enumerate())
+        .map(|(i, words)| message(&format!("d{i}"), 10 * i, words))
+        .collect();
+    messages[3].attachments = vec![file("photo", "image/png"), file("plan", "text/plain")];
+    let mut scene = open(messages, None);
+    // The channel under it has as many rows, some of them your own.
+    let raw = std::sync::Arc::new(stellarr_client::Message::default());
+    let ids = ["c0", "c1", "c2", "c3", "c4"];
+    let rows = ids.map(|id| crate::Message {
+        raw: Some(&raw),
+        id,
+        name: "Ada",
+        created_at: "2026-12-19 18:02",
+        content: "||kanał|| https://example.org/b",
+        edited: false,
+        own: true,
+        author_id: "u",
+        reply: None,
+        likes: 1,
+        liked: false,
+    });
+    scene.snapshot(0, rows, false);
+    scene.take_action();
+    let channels = |a: &Action| {
+        !matches!(
+            a,
+            Action::Social(_) | Action::Copy(_) | Action::OpenWeb(_) | Action::Photo(_)
+        )
+    };
+    let revealed = |scene: &ChatScene| {
+        let rows = scene.channel_front().messages.iter();
+        rows.filter(|r| r.spoken_body().contains("kanał")).count()
+    };
+    assert_eq!(revealed(&scene), 0);
+    let mut pressed = 0;
+    for at in points(&scene) {
+        press_at(&mut scene, at);
+        scene.event(Event::Secondary, 0);
+        for key in [Key::Escape, Key::Up, Key::Enter, Key::Escape, Key::Escape] {
+            scene.event(Event::Key(key), 0);
+            if let Some(action) = scene.take_action() {
+                assert!(!channels(&action), "{action:?} at {at:?}");
+                pressed += 1;
+                scene.social_result(View::Error("x"));
+            }
+        }
+        scene.shell.card = None;
+    }
+    assert!(pressed > 0);
+    assert_eq!(revealed(&scene), 0, "a channel's hidden word opened");
+    // And back in the channel nothing of the conversation answers.
+    assert!(scene.leave_direct());
+    scene.take_action();
+    assert!(scene.private_front().is_none());
+    let mut controls = vec![];
+    scene.row_controls(&mut controls);
+    assert!(controls.is_empty());
+    assert!((scene.channel_front().messages.iter()).all(|r| r.private().is_none()));
+    for at in points(&scene) {
+        press_at(&mut scene, at);
+        if let Some(action) = scene.take_action() {
+            // A person's card and the server's emoji belong to the channel.
+            let private = matches!(&action, Action::Social(op)
+                if !matches!(op, Op::Profile(..) | Op::Emoji));
+            assert!(!private, "{action:?} at {at:?}");
+        }
+        scene.event(Event::Key(Key::Escape), 0);
+        scene.shell.card = None;
+    }
+}

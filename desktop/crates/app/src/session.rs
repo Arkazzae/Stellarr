@@ -1011,8 +1011,9 @@ impl Session {
                 client.command(Command::MarkDirect(id));
             }
             Action::Social(op) => {
+                let refused = op.refused(busy());
                 if !client.command(Command::Social(op)) {
-                    chat.social_result(stellarr_client::social::View::Error(busy()));
+                    chat.social_result(refused);
                 }
             }
             Action::ImportTheme | Action::ExportTheme => {

@@ -27,6 +27,10 @@ pub(super) enum Target {
     Message(String),
     /// A line over a message: the day, the unread mark, what it answers.
     MessageLine(String, transcript::access::Line),
+    /// The same two in a private conversation, whose messages a channel's
+    /// operation must never find.
+    Private(social::PrivateId),
+    PrivateLine(social::PrivateId, transcript::access::Line),
     /// A line that speaks for itself.
     Live(live::Line),
     /// The member menu, and a stop in it by position.

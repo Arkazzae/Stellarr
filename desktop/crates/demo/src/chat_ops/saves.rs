@@ -116,7 +116,7 @@ impl ChatScene {
     }
     /// The download button of `file`, whose card is `r`.
     fn save_button(&self, file: &Attachment, r: Rect) -> Option<Rect> {
-        if parts::is_card(file) {
+        if !parts::is_picture(file) && plays(file).is_none() {
             return Some(cards::download_button(r, self.shell.coarse));
         }
         let mut parts = self.clip_parts(file, r).into_iter();

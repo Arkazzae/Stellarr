@@ -36,6 +36,9 @@ pub(super) struct Meta {
     pub name: String,
     pub own: bool,
     pub author_id: String,
+    /// Set on a conversation's row, whose `id` is empty and which has no
+    /// `raw`: no channel's operation finds a message in it.
+    pub private: Option<Box<social::Private>>,
 }
 impl Row {
     // Grouping and day headings need local time immediately. Only visible
@@ -139,6 +142,7 @@ impl Row {
                 name: m.name.into(),
                 own: m.own,
                 author_id: m.author_id.into(),
+                private: None,
             })),
             author: m.name.bytes().fold(0usize, |a, b| a.wrapping_add(b.into())) % PEOPLE.len(),
             time,

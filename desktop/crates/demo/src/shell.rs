@@ -599,6 +599,9 @@ impl ChatScene {
     pub(super) fn hover_row(&self) -> Option<usize> {
         let (x, y) = self.pointer?;
         let front = self.front();
+        if front.private {
+            return self.private_row_at(x, y);
+        }
         if !front.strip().contains(x, y)
             || self.overlay()
             || self.shell.drawer
@@ -904,6 +907,11 @@ impl ChatScene {
         v.y + ((self.geometry.h as i32 - v.y - 112) / 2).max(0)
     }
     pub(super) fn hit(&self) -> Option<Control> {
+        // Everything here stands on the server's side, which the messages
+        // side covers whole.
+        if self.social.open {
+            return None;
+        }
         let (x, y) = self.pointer?;
         let g = &self.geometry;
         if self.latest_rect().is_some_and(|r| r.contains(x, y)) {

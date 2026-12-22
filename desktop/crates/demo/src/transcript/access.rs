@@ -3,7 +3,7 @@
 use super::*;
 use crate::accessibility::live::{Log, Place, TAIL};
 use crate::accessibility::{Snapshot, Target};
-use crate::chat_ops::{parts::is_picture, plays};
+use crate::chat_ops::{parts::Stands, plays};
 use crate::inline::access::headed;
 use accesskit::{Node, Role};
 use stellarr_client::chat_ops::Attachment;
@@ -35,6 +35,15 @@ fn settled(rows: &[Row]) -> usize {
 }
 
 impl Row {
+    /// What a reader's node for row `i`, or for a line over it, is known by.
+    fn target(&self, i: usize, line: Option<Line>) -> Target {
+        match (self.private(), line) {
+            (Some(p), None) => Target::Private(p.id().clone()),
+            (Some(p), Some(line)) => Target::PrivateLine(p.id().clone(), line),
+            (None, None) => Target::Message(self.id(i)),
+            (None, Some(line)) => Target::MessageLine(self.id(i), line),
+        }
+    }
     /// The message with `author`, whose it is. One that goes on a block says
     /// its words alone.
     fn spoken(&self, author: Option<&str>, body: &str) -> String {
@@ -55,22 +64,20 @@ impl Row {
     /// channel: the poll, the pictures and the players.
     fn whole(&self, apart: bool) -> String {
         let mut body = self.spoken_body();
-        if let Some(m) = self.wire() {
-            let poll = m.poll.iter().filter(|_| !apart).flat_map(|p| {
-                let answers = p.answers.iter().map(|a| a.text.clone());
-                std::iter::once(p.question.clone()).chain(answers)
-            });
-            let files = m
-                .attachments
-                .iter()
-                .filter(|f| !apart || plays(f).is_none() && !is_picture(f))
-                .map(attached);
-            for words in poll.chain(files) {
-                if !body.is_empty() {
-                    body.push('\n');
-                }
-                body.push_str(&words);
+        let poll = self.wire().and_then(|m| m.poll.as_ref());
+        let poll = poll.into_iter().filter(|_| !apart).flat_map(|p| {
+            let answers = p.answers.iter().map(|a| a.text.clone());
+            std::iter::once(p.question.clone()).chain(answers)
+        });
+        let files = self.files().iter();
+        let files = files
+            .filter(|f| !apart || self.stands(f) == Stands::Card)
+            .map(attached);
+        for words in poll.chain(files) {
+            if !body.is_empty() {
+                body.push('\n');
             }
+            body.push_str(&words);
         }
         body
     }
@@ -92,9 +99,9 @@ impl Row {
     }
     /// The day the message starts and the line where unread ones begin,
     /// drawn from `r`'s top.
-    fn accessible_dividers(&self, tree: &mut Snapshot, id: &str, mut r: Rect, clip: Rect) {
+    fn accessible_dividers(&self, tree: &mut Snapshot, i: usize, mut r: Rect, clip: Rect) {
         let Some(meta) = &self.remote else { return };
-        let line = |line| Target::MessageLine(id.to_owned(), line);
+        let line = |line| self.target(i, Some(line));
         if meta.day_start {
             r.height = 40;
             let day = self.time.get(..10).and_then(|iso| {
@@ -117,15 +124,19 @@ impl ChatScene {
     pub(crate) fn accessible_message(&self, tree: &mut Snapshot, i: usize, clip: Rect) {
         let front = self.front();
         let (row, style) = (&front.messages[i], front.style);
-        let id = row.id(i);
         let top = front.row_y(i);
         let strip =
             |from: u32, height: u32| Rect::new(clip.x, top + from as i32, clip.width, height);
-        row.accessible_dividers(tree, &id, strip(row.block_lead(style), 0), clip);
+        row.accessible_dividers(tree, i, strip(row.block_lead(style), 0), clip);
         let mut from = row.day_inset(style);
+        if let Some(height) = row.notice() {
+            let words = self.notice_words(i).unwrap_or_default();
+            say(tree, row.target(i, None), strip(from, height), clip, &words);
+            return;
+        }
         if !row.grouped {
             from = row.head_top(style);
-            let line = |line| Target::MessageLine(id.clone(), line);
+            let line = |line| row.target(i, Some(line));
             if let Some(words) = row.quoted() {
                 say(
                     tree,
@@ -151,7 +162,7 @@ impl ChatScene {
         let whose = whose.then(|| self.author_of(row));
         let words = row.spoken(whose, &row.whole(true));
         let height = front.timeline.height(i).saturating_sub(from);
-        say(tree, Target::Message(id), strip(from, height), clip, &words);
+        say(tree, row.target(i, None), strip(from, height), clip, &words);
     }
 
     /// The end of the open channel, as far as arrivals are told from it.
@@ -198,8 +209,7 @@ impl ChatScene {
     pub(crate) fn accessible_thread_messages(&self, tree: &mut Snapshot) {
         let clip = self.thread_body();
         for (i, top, height, row) in self.thread_rows_on_screen() {
-            let id = row.id(i);
-            row.accessible_dividers(tree, &id, Rect::new(clip.x, top, clip.width, 0), clip);
+            row.accessible_dividers(tree, i, Rect::new(clip.x, top, clip.width, 0), clip);
             let from = row.divider_inset();
             let r = Rect::new(
                 clip.x,
@@ -209,7 +219,7 @@ impl ChatScene {
             );
             say(
                 tree,
-                Target::Message(id),
+                row.target(i, None),
                 r,
                 clip,
                 &row.spoken(Some(self.author_of(row)), &row.whole(false)),

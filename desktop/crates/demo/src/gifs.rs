@@ -43,6 +43,20 @@ struct Shown {
     clip: Clip,
     item: Option<Item>,
 }
+#[cfg(test)]
+impl Browser {
+    /// One that shows GIFs, for tests outside of it.
+    pub(super) fn offering() -> Self {
+        Self {
+            provider: Some(stellarr_client::gifs::fixture().0),
+            enabled: true,
+            ..Default::default()
+        }
+    }
+    pub(super) fn asking(&self) -> bool {
+        self.pending.is_some()
+    }
+}
 /// A picture on show, an animated one at its present frame.
 #[derive(Default)]
 pub(crate) struct Clip {

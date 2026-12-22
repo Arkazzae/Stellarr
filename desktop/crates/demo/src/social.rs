@@ -26,13 +26,15 @@ mod person;
 mod profile;
 mod question;
 mod room;
+mod talk;
 use super::*;
 use drafts::{Outgoing, Parked};
 use home::{Home, Tab};
 use stellarr_client::chat_ops::uploads::{Source, Waiting};
 use stellarr_client::encryption::{Backup, NO_KEPT_KEY, Report, Task, Verification};
 use stellarr_client::social::{Conversation, Message, Op, Page, Secret, State, View};
-use stellarr_ui::text::{centred, centred_in, in_input};
+use stellarr_ui::text::{centred, in_input};
+pub(crate) use talk::{Private, PrivateId};
 use view::label;
 
 #[derive(Default)]
@@ -82,10 +84,8 @@ pub(super) struct Panel {
     /// The message that waits for the server's answer.
     out: Option<Outgoing>,
     notice: &'static str,
-    scroll: i32,
-    /// The newest message when the reader left the end; anything after it
-    /// arrived below them (`useArrivals`).
-    left_at: Option<String>,
+    /// The open conversation's messages as they are drawn.
+    talk: talk::Talk,
     pressed: Option<Button>,
     hover: Option<Button>,
     confirm: Option<Op>,
@@ -146,6 +146,11 @@ enum Security {
 }
 #[derive(Clone, PartialEq, Eq)]
 enum Button {
+    /// Part of a message in the open conversation.
+    Row(PrivateId, talk::RowPart),
+    /// The page before the oldest message.
+    Older,
+    /// The emoji the open picker shows large.
     Preview(String),
     Tab(Tab),
     Drawer,
@@ -384,7 +389,6 @@ impl Panel {
         self.conversation = None;
         self.extra = Default::default();
         self.later = Default::default();
-        self.scroll = 0;
         self.field = Draft::default();
         self.retry = None;
         self.files.clear();
@@ -451,125 +455,6 @@ impl Panel {
         if let Some(c) = self.list.conversations.iter_mut().find(|c| c.id == id) {
             c.unread = c.unread.saturating_add(1)
         }
-    }
-    fn lines(&self, w: u32) -> Vec<(String, Color, Option<&str>)> {
-        self.owned_lines(w)
-            .into_iter()
-            .map(|(text, color, user, _)| (text, color, user))
-            .collect()
-    }
-    /// The lines with the message each belongs to; notes belong to none.
-    fn owned_lines(&self, w: u32) -> Vec<OwnedLine<'_>> {
-        let mut rows = Vec::new();
-        if let Some((_, page)) = &self.conversation {
-            // The intro opens a history read to its beginning.
-            if page.next_cursor.is_none() {
-                rows.extend(
-                    self.note_rows(page, None, w)
-                        .unwrap_or_default()
-                        .into_iter()
-                        .map(unowned),
-                );
-            }
-            // The entry before, when it is a message another may join.
-            let mut before: Option<&Message> = None;
-            let mut day = String::new();
-            for (i, message) in page.messages.iter().enumerate() {
-                let note = self.note_rows(page, Some(i), w);
-                if note.as_ref().is_some_and(Vec::is_empty) {
-                    continue;
-                }
-                if let Some(first) = notices::new_day(&mut day, message) {
-                    rows.extend(first.into_iter().map(unowned));
-                    before = None;
-                }
-                if let Some(note) = note {
-                    rows.extend(note.into_iter().map(unowned));
-                    before = None;
-                    continue;
-                }
-                let mut own = Vec::new();
-                if before.is_some_and(|b| notices::same_block(b, message)) {
-                    // It goes on under the same name: no head, and no room
-                    // after the message before it.
-                    rows.pop();
-                } else {
-                    own.push((
-                        message.author.display_name.clone(),
-                        LILAC,
-                        Some(message.author.id.as_str()),
-                    ));
-                }
-                before = Some(message);
-                let body = if message.encrypted.is_some() && !message.decrypted {
-                    sealed_words()
-                } else {
-                    &message.content
-                };
-                for paragraph in body.split('\n') {
-                    own.extend(
-                        wrap(paragraph, 15, w.saturating_sub(notices::TEXT as u32)).map(|s| {
-                            (
-                                s.to_owned(),
-                                if message.encrypted.is_some() && !message.decrypted {
-                                    DIM
-                                } else {
-                                    INK
-                                },
-                                None,
-                            )
-                        }),
-                    );
-                }
-                if message.decrypted {
-                    for (name, _) in message.private_previews() {
-                        own.push((
-                            tr_fmt!(
-                                "Podgląd   ·   {name}",
-                                "Preview   ·   {name}",
-                                "Vorschau   ·   {name}"
-                            ),
-                            MINT,
-                            None,
-                        ))
-                    }
-                    for (name, _) in message.downloads() {
-                        own.push((
-                            tr_fmt!(
-                                "Pobierz   ·   {name}",
-                                "Download   ·   {name}",
-                                "Herunterladen   ·   {name}"
-                            ),
-                            MINT,
-                            None,
-                        ))
-                    }
-                } else if message.encrypted.is_none() {
-                    for file in message.plain_files() {
-                        if let Some(path) = Message::preview(&file) {
-                            own.push((path, SOFT, None));
-                            own.extend((0..4).map(|_| (String::new(), DIM, None)));
-                        }
-                        own.push((
-                            tr_fmt!(
-                                "Pobierz   ·   {}",
-                                "Download   ·   {}",
-                                "Herunterladen   ·   {}",
-                                file.name
-                            ),
-                            MINT,
-                            None,
-                        ))
-                    }
-                }
-                own.push((String::new(), DIM, None));
-                rows.extend(
-                    own.into_iter()
-                        .map(|(text, color, user)| (text, color, user, Some(i))),
-                );
-            }
-        }
-        rows
     }
 }
 
@@ -650,7 +535,6 @@ impl ChatScene {
         }
     }
     pub fn incoming(&mut self, message: Message) -> Option<String> {
-        let width = self.social_area().width;
         let shown = self.talk_shown();
         let p = &mut self.social;
         // What arrives in the open conversation is read at once, as the web
@@ -666,14 +550,10 @@ impl ChatScene {
             })
             && (message.encrypted.is_none() || message.decrypted);
         let id = message.channel_id.clone();
-        let before = (p.scroll > 0).then(|| p.lines(width).len());
         p.append(message, shown);
-        // A reader up in the history stays where they are; the web's list
-        // follows the end only for a reader at it.
-        if let Some(before) = before {
-            p.scroll += 22 * p.lines(width).len().saturating_sub(before) as i32;
-        }
+        p.talk_changed();
         self.settle_side();
+        self.follow_talk();
         mark.then_some(id)
     }
     pub fn social_result(&mut self, view: View) -> Option<String> {
@@ -689,7 +569,9 @@ impl ChatScene {
             return None;
         }
         let read = self.social_view(view);
+        self.social.talk_changed();
         self.settle_side();
+        self.follow_talk();
         // A security step that opens takes over from a person's card.
         if self.social.open && self.social.security.is_some() {
             self.shell.card = None;
@@ -710,6 +592,15 @@ impl ChatScene {
         // The card went when it was pressed. What is under way in the open
         // conversation goes on.
         if let View::Declined(_) = view {
+            return None;
+        }
+        // Older messages are asked for as the reader scrolls.
+        if let View::Older(id, cursor, page) = view {
+            self.social.older_landed(&id, &cursor, Some(page));
+            return None;
+        }
+        if let View::NoOlder(id, cursor) = view {
+            self.social.older_landed(&id, &cursor, None);
             return None;
         }
         if let View::BackupState(backup) = view {
@@ -1009,6 +900,8 @@ impl ChatScene {
             | View::Encryption(_)
             | View::BackupState(_)
             | View::Declined(_)
+            | View::Older(..)
+            | View::NoOlder(..)
             | View::Verification(..) => {
                 unreachable!()
             }
@@ -1120,7 +1013,7 @@ impl ChatScene {
                     p.history = true;
                     p.unlocked = false;
                     p.security = None;
-                    p.scroll = 0;
+                    p.show_newest();
                     p.notice = if changed {
                         p.friends.call = None;
                         p.wanted = None;
@@ -1217,7 +1110,7 @@ impl ChatScene {
                     p.history = false;
                     p.changed = false;
                     p.security = None;
-                    p.scroll = 0;
+                    p.show_newest();
                     let mark = page
                         .messages
                         .iter()
@@ -1275,7 +1168,7 @@ impl ChatScene {
                 p.retry = None;
                 p.files.clear();
                 p.list = list;
-                p.scroll = 0;
+                p.show_newest();
                 let mark = p
                     .list
                     .conversations
@@ -1306,18 +1199,10 @@ impl ChatScene {
                     return Some(id);
                 }
             }
-            View::Older(id, mut older) => {
-                if let Some((current, page)) = &mut p.conversation
-                    && *current == id
-                {
-                    older.messages.append(&mut page.messages);
-                    *page = older;
-                }
-            }
             View::Sent(message) => {
                 let here = p.conversation.as_ref().map(|(id, _)| id.as_str());
                 if here == Some(message.channel_id.as_str()) {
-                    p.scroll = 0;
+                    p.show_newest();
                 }
                 p.append(message, true);
             }
@@ -1397,6 +1282,10 @@ impl ChatScene {
             end,
             bottom,
         } = self.social_area();
+        if let Some(r) = self.dm_latest_rect() {
+            controls.push((Button::Latest, r, "caret"));
+        }
+        self.row_controls(controls);
         // The encryption controls live in the profile's rows; with the
         // profile off screen, the note in place of the composer keeps the
         // one action that unblocks writing.
@@ -1463,85 +1352,19 @@ impl ChatScene {
                 "send",
             ));
         }
-        if let Some((id, page)) = &p.conversation {
-            if let Some(r) = self.dm_latest_rect() {
-                controls.push((Button::Latest, r, "caret"));
-            }
-            {
-                let (columns, start, visible) = self.social_area().file_grid(p.files.len());
-                let cell = width / columns as u32;
-                for i in 0..p.files.len() {
-                    let left = x + (i % columns) as i32 * cell as i32;
-                    let top = start + (i / columns) as i32 * 22;
-                    controls.push((
-                        Button::RemoveFile(i),
-                        Rect::new(left, top, cell.saturating_sub(3), 20),
-                        "",
-                    ));
-                }
-                let lines = p.lines(width);
-                let top = room::TOP + visible - 22 * lines.len() as i32 + p.scroll;
-                for (i, (path, _, _)) in lines
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, (_, color, _))| *color == SOFT)
-                {
-                    let rect = Rect::new(x + notices::TEXT, top + i as i32 * 22 + 2, 104, 104);
-                    if let Some(r) =
-                        rect.intersection(Rect::new(x, room::TOP, width, visible as u32))
-                    {
-                        controls.push((
-                            Button::Preview(path.strip_suffix("/preview").unwrap_or(path).into()),
-                            r,
-                            "",
-                        ))
-                    }
-                }
-                let shown = Rect::new(x, room::TOP, width, (start - room::TOP).max(0) as u32);
-                for (i, (id, ..)) in lines
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, (_, color, _))| *color == notices::NOTE)
-                {
-                    for (b, r, t) in self.note_controls(id, x, width, top + i as i32 * 22) {
-                        if r.intersection(shown) == Some(r) {
-                            controls.push((b, r, t));
-                        }
-                    }
-                }
-                for ((i, _), op) in lines
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, (_, color, _))| *color == MINT)
-                    .zip(page.messages.iter().flat_map(|m| {
-                        m.private_previews()
-                            .chain(m.downloads())
-                            .map(|(_, op)| op)
-                            .chain(m.plain_files().map(|file| Op::SaveFile(Box::new(file))))
-                    }))
-                {
-                    let y = top + i as i32 * 22;
-                    if y >= room::TOP && y + 22 <= start {
-                        controls.push((
-                            Button::Run(op),
-                            Rect::new(
-                                x + notices::TEXT,
-                                y,
-                                width.saturating_sub(notices::TEXT as u32),
-                                22,
-                            ),
-                            "",
-                        ));
-                    }
-                }
-            }
-            if let Some(cursor) = &page.next_cursor {
-                controls.push((
-                    Button::Run(Op::Read(id.clone(), Some(cursor.clone()))),
-                    Rect::new(end - 36, room::TOP, 36, 28),
-                    "history",
-                ))
-            }
+        if p.conversation.is_none() {
+            return;
+        }
+        let (columns, start, _) = self.social_area().file_grid(p.files.len());
+        let cell = width / columns as u32;
+        for i in 0..p.files.len() {
+            let left = x + (i % columns) as i32 * cell as i32;
+            let top = start + (i / columns) as i32 * 22;
+            controls.push((
+                Button::RemoveFile(i),
+                Rect::new(left, top, cell.saturating_sub(3), 20),
+                "",
+            ));
         }
     }
     pub(super) fn social_event(&mut self, event: Event) {
@@ -1573,6 +1396,13 @@ impl ChatScene {
         if self.slide_event(&event) {
             return;
         }
+        // What lies under the pointer is looked up where it is now. A
+        // person's card hangs off it too, and closes on a press outside it.
+        match event {
+            Event::Move(x, y) => self.pointer = Some((x, y)),
+            Event::Leave => self.pointer = None,
+            _ => {}
+        }
         let area = self.social_area();
         let controls = self.social_buttons();
         let composing = self.dm_composing();
@@ -1590,9 +1420,6 @@ impl ChatScene {
         let p = &mut self.social;
         let action = match event {
             Event::Move(x, y) => {
-                // Kept for a person's card, which closes on a press outside
-                // what it hangs off.
-                self.pointer = Some((x, y));
                 p.hover = controls
                     .iter()
                     .find(|(_, r, _)| r.contains(x, y))
@@ -1631,23 +1458,18 @@ impl ChatScene {
                 .home
                 .focus
                 .clone()
-                .filter(|b| controls.iter().any(|(c, ..)| c == b))
+                // Scrolled out of sight, part of a message keeps the focus.
+                .filter(|b| {
+                    matches!(b, Button::Row(..) | Button::Older)
+                        || controls.iter().any(|(c, ..)| c == b)
+                })
                 .unwrap_or(Button::Submit),
             // The wheel turns the conversation where it is; over its call it
             // does nothing to it.
             Event::Scroll(_) if !over_talk => return,
             Event::Scroll(delta) => {
-                let visible = area.file_grid(p.files.len()).2;
-                if let Some((_, page)) = &p.conversation {
-                    let lines = p.lines(area.width).len() as i32;
-                    let was = p.scroll;
-                    p.scroll = (p.scroll - delta.clamp(-640, 640) as i32)
-                        .clamp(0, (22 * lines - visible).max(0));
-                    if was == 0 && p.scroll > 0 {
-                        p.left_at = page.messages.last().map(|m| m.id.clone());
-                    }
-                }
                 p.hover = None;
+                self.scroll_talk(delta);
                 return;
             }
             Event::Drop(path)
@@ -1734,6 +1556,18 @@ impl ChatScene {
             self.decline_call(id);
             return;
         }
+        // Reading goes on meanwhile; only a file waits its turn below.
+        let action = match action {
+            Button::Older => {
+                self.ask_older_page(true);
+                return;
+            }
+            Button::Row(id, part) => match self.press_row(&id, part) {
+                Some(op) => Button::Run(op),
+                None => return,
+            },
+            other => other,
+        };
         let p = &mut self.social;
         if p.busy() {
             if action == Button::Back && p.transferring {
@@ -1758,19 +1592,6 @@ impl ChatScene {
         }
         if self.social.extra.open() || matches!(action, Button::Queue | Button::Emoji) {
             self.composer_action(action);
-            return;
-        }
-        if let Button::Preview(source) = action {
-            if let Some((_, page)) = &self.social.conversation {
-                let items = page
-                    .messages
-                    .iter()
-                    .flat_map(Message::plain_files)
-                    .filter(|file| file.content_type.starts_with("image/"))
-                    .map(|file| (format!("/assets/{}", file.id), file.name))
-                    .collect();
-                self.gallery(items, &source);
-            }
             return;
         }
         if self.open_person_card(&action) || self.friends_nav(&action) || self.navigate(&action) {
@@ -1942,7 +1763,7 @@ impl ChatScene {
             }
             // Down to the end and back to the field, as the web's catch-up.
             Button::Latest => {
-                p.scroll = 0;
+                p.show_newest();
                 p.hover = None;
                 p.home.focus = None;
                 self.give_field_keys(true);
@@ -2152,12 +1973,10 @@ impl ChatScene {
         } = self.social_area();
         let place = self.talk_place();
         s.clear(ROOM);
-        if !p.code() && place == beside::Place::Room {
+        if p.conversation.is_none() {
             let top = room::TOP - 5;
-            self.wallpaper(
-                s,
-                Rect::new(x - 8, top, w + 16, (bottom - top).max(0) as u32),
-            );
+            let tall = (bottom - top).max(0) as u32;
+            self.wallpaper(s, Rect::new(x - 8, top, w + 16, tall));
         }
         if self.draw_home(s) {
             self.draw_dialog(s);
@@ -2192,95 +2011,45 @@ impl ChatScene {
             end,
             bottom,
         } = self.social_area();
-        let visible = self.social_area().file_grid(p.files.len()).2;
-        let clip = Rect::new(x, room::TOP, w, visible as u32);
-        s.with_clip(clip, |s| {
-            if p.conversation.is_some() {
-                let lines = p.owned_lines(w);
-                let top = room::TOP + visible - 22 * lines.len() as i32 + p.scroll;
-                for (i, (text, color, user, owner)) in lines.iter().enumerate() {
-                    let y = top + i as i32 * 22;
-                    if *color == notices::NOTE {
-                        self.draw_note(s, text, x, w, y);
-                        continue;
-                    }
-                    if *color == SOFT {
-                        if y + 108 > room::TOP && y < bottom - 22 {
-                            let rect = Rect::new(x + notices::TEXT, y + 2, 104, 104);
-                            if !self.draw_image(s, text, rect, false) {
-                                s.rounded(rect, 9, FIELD);
-                                stellarr_ui::icons::draw(s, "image", rect.x + 40, y + 42, 24, DIM)
-                            }
-                        }
-                        continue;
-                    }
-                    if y + 42 > room::TOP && y < bottom - 22 {
-                        if user.is_some() {
-                            self.draw_block_head(s, x, y, end, *owner);
-                            continue;
-                        }
-                        let line = y + centred_in(15, 2200, 22);
-                        label(s, x + notices::TEXT, line, end, text, 15, *color)
-                    }
-                }
-                if lines.is_empty() {
-                    draw(
-                        s,
-                        x,
-                        room::TOP + 11,
-                        tr!("Brak wiadomości", "No messages", "Keine Nachrichten"),
-                        15,
-                        DIM,
-                    )
-                }
-            }
-        });
+        self.draw_messages(s);
         self.paint_dm_latest(s);
         self.draw_refusal(s);
         self.draw_composer_off(s);
-        let filename = match p.hover.as_ref().or(p.home.focus.as_ref()) {
-            Some(Button::RemoveFile(i)) => p.files.get(*i).map(|p| {
-                tr_fmt!(
+        // An open card says its own errors.
+        let status = if p.security.is_some() {
+            ""
+        } else if p.transferring {
+            tr!(
+                "Transfer… Esc · przerwij",
+                "Transfer… Esc to cancel",
+                "Übertragung… Esc zum Abbruch"
+            )
+        } else if p.pending || p.kept.is_some() {
+            tr!("Łączenie…", "Connecting…", "Verbinde…")
+        } else {
+            p.notice
+        };
+        if !status.is_empty()
+            && let Some(front) = self.private_front()
+        {
+            // Where a channel says that a message is on its way.
+            let y = front.view.y + 2;
+            s.rounded(Rect::new(x, y, w, 26), 8, PANEL);
+            let line = y + centred(12, 26);
+            label(s, x + 10, line, end - 10, status, 12, LILAC);
+        }
+        if !p.files.is_empty() && p.security.is_none() {
+            let words = match p.hover.as_ref().or(p.home.focus.as_ref()) {
+                Some(Button::RemoveFile(i)) if *i < p.files.len() => tr_fmt!(
                     "Usuń · {}",
                     "Remove · {}",
                     "Entfernen · {}",
-                    p.source.name()
-                )
-            }),
-            _ if !p.files.is_empty() && p.security.is_none() => Some(tr_fmt!(
-                "Pliki {}/10",
-                "Files {}/10",
-                "Dateien {}/10",
-                p.files.len()
-            )),
-            _ => None,
-        };
-        label(
-            s,
-            x,
-            bottom - 17,
-            end,
-            // An open card says its own errors.
-            if p.security.is_some() {
-                ""
-            } else if p.transferring {
-                tr!(
-                    "Transfer… Esc · przerwij",
-                    "Transfer… Esc to cancel",
-                    "Übertragung… Esc zum Abbruch"
-                )
-            } else if p.pending || p.kept.is_some() {
-                tr!("Łączenie…", "Connecting…", "Verbinde…")
-            } else if p.notice.is_empty()
-                && let Some(file) = &filename
-            {
-                file
-            } else {
-                p.notice
-            },
-            13,
-            LILAC,
-        );
+                    p.files[*i].source.name()
+                ),
+                _ => tr_fmt!("Pliki {}/10", "Files {}/10", "Dateien {}/10", p.files.len()),
+            };
+            label(s, x, bottom - 17, end, &words, 13, LILAC);
+        }
         if self.row_shown() {
             self.paint_dm_row(s, &self.dm_row(x, w));
         }
@@ -2289,24 +2058,17 @@ impl ChatScene {
     /// The controls that no part of the panel has painted by itself.
     fn draw_layer(&self, s: &mut Surface, controls: Vec<(Button, Rect, &'static str)>) {
         let p = &self.social;
-        let area = self.social_area();
-        let (x, w) = (area.x, area.width);
-        let visible = area.file_grid(p.files.len()).2;
         let head = p.current().is_some();
         let off = self.composer_off_layout().and_then(|(_, b)| b);
-        let transcript = Rect::new(x, room::TOP + 1, w, (visible - 1).max(0) as u32);
+        let rows = self.private_front().map(|front| front.view);
         let composing = self.dm_composing();
         for (button, r, text) in controls {
             if r.x >= self.geometry.w as i32 - self.profile_width() {
                 continue;
             }
-            // The header, its notice, the notices in the history and the
-            // note under the transcript draw their own.
-            let painted = !matches!(
-                button,
-                Button::Preview(_)
-                    | Button::Run(Op::Preview(..) | Op::Download(..) | Op::SaveFile(_))
-            ) && r.intersection(transcript) == Some(r);
+            // The header, its notice, the rows of the history and the note
+            // under them draw their own.
+            let painted = rows.is_some_and(|rows| r.intersection(rows) == Some(r));
             // The message row paints its own controls.
             let row = composing
                 && matches!(
@@ -2346,16 +2108,6 @@ impl ChatScene {
                     INK,
                 );
                 stellarr_ui::icons::draw(s, "x", right - 18, r.y + 3, 14, LILAC);
-                continue;
-            }
-            if matches!(
-                button,
-                Button::Preview(_)
-                    | Button::Run(Op::Preview(..) | Op::Download(..) | Op::SaveFile(_))
-            ) {
-                if hovered {
-                    s.border(r, 4, 1, MINT)
-                }
                 continue;
             }
             s.rounded(
@@ -2620,12 +2372,6 @@ fn sealed_words() -> &'static str {
     )
 }
 /// Encryption is on in this conversation.
-/// A note's line, which belongs to no message.
-fn unowned((text, color, user): (String, Color, Option<&str>)) -> OwnedLine<'_> {
-    (text, color, user, None)
-}
-/// A conversation's line with the message it belongs to.
-type OwnedLine<'a> = (String, Color, Option<&'a str>, Option<usize>);
 fn encrypted(c: &Conversation) -> bool {
     c.encryption.as_ref().is_some_and(|e| e.state == "on")
 }
@@ -2729,6 +2475,18 @@ mod tests {
         scene.social.keyless = true;
         scene
     }
+    /// The row message `id` stands in; the intro has the empty one.
+    pub(super) fn row_of(scene: &ChatScene, id: &str) -> usize {
+        let front = scene.private_front().expect("messages on screen");
+        let mut ids = front.messages.iter().map(|r| r.private().unwrap().id());
+        ids.position(|i| i.text() == id).expect("a row")
+    }
+    /// On the first words of message `id`, or of the notice in its place.
+    pub(super) fn words_of(scene: &ChatScene, id: &str) -> (i32, i32) {
+        let (i, front) = (row_of(scene, id), scene.private_front().unwrap());
+        let top = front.messages[i].body_top(front.style) as i32;
+        (front.text() + 4, front.row_y(i) + top + 10)
+    }
     pub(super) fn click(scene: &mut ChatScene, rect: Rect) {
         for e in [Event::Move(rect.x + 3, rect.y + 4), Event::Down, Event::Up] {
             scene.event(e, 0);
@@ -2795,9 +2553,11 @@ mod tests {
             let mut messages = page(encrypted);
             messages.messages.truncate(1);
             let mut list = state();
+            let mut sizes = None;
             let message = &mut messages.messages[0];
             if !encrypted {
                 message.encrypted = None;
+                sizes = Some((96, 64));
                 list.conversations[0].encryption = Some(Encryption {
                     state: "off".into(),
                     requested_by_id: None,
@@ -2811,6 +2571,10 @@ mod tests {
             file["name"] = "morning.gif".into();
             file["contentType"] = "image/gif".into();
             file["size"] = 512.into();
+            if let Some((width, height)) = sizes {
+                file["width"] = width.into();
+                file["height"] = height.into();
+            }
             if encrypted {
                 scene.social_result(View::Conversation(list, "dm".into(), page(false)));
                 scene.social_result(View::Unlocked("dm".into(), messages));
@@ -2820,13 +2584,13 @@ mod tests {
             let hit = scene
                 .social_buttons()
                 .into_iter()
-                .find(|(b, ..)| matches!(b, Button::Preview(_)));
+                .find(|(b, ..)| matches!(b, Button::Row(_, talk::RowPart::Picture(0))));
             if encrypted {
                 assert!(hit.is_none());
                 let preview = scene
                     .social_buttons()
                     .into_iter()
-                    .find(|(b, ..)| matches!(b, Button::Run(Op::Preview(..))))
+                    .find(|(b, ..)| matches!(b, Button::Row(_, talk::RowPart::Open(0))))
                     .unwrap();
                 click(&mut scene, preview.1);
                 assert!(matches!(

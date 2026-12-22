@@ -1,5 +1,6 @@
 //! Shared dimensions for detached and channel rows. Keep pointer targets
 //! aligned with the preview cards and attachment controls.
+use super::parts::Stands;
 use super::*;
 use crate::accessibility::{Snapshot, Target as Access};
 use crate::chat_ops::saves::Save;
@@ -35,51 +36,50 @@ pub(crate) enum Hit {
 impl ChatScene {
     /// The download button of file `n` of row `i`.
     pub(crate) fn file_buttons(&self, i: usize) -> Vec<(Control, Rect)> {
-        let Some(m) = self.front().messages[i].wire() else {
-            return vec![];
-        };
-        if m.attachments.iter().all(parts::is_picture) {
+        let row = &self.front().messages[i];
+        let card = |f: &Attachment| row.stands(f) == Stands::Card;
+        if !row.files().iter().any(card) {
             return vec![];
         }
         self.placed_files(i)
-            .filter(|(n, _)| parts::is_card(&m.attachments[*n]))
+            .filter(|(n, _)| card(&row.files()[*n]))
             .map(|(n, r)| (Control::Fetch(i, n), download_button(r, self.shell.coarse)))
             .collect()
     }
     /// The picture or the download button of row `i` under the pointer.
     pub(crate) fn file_at(&self, i: usize, x: i32, y: i32) -> Option<Control> {
-        let m = self.front().messages[i].wire()?;
-        if m.attachments.is_empty() {
+        let row = &self.front().messages[i];
+        if row.files().is_empty() {
             return None;
         }
         let (n, r) = self.placed_files(i).find(|(_, r)| r.contains(x, y))?;
-        let f = &m.attachments[n];
-        if parts::is_picture(f) {
-            Some(Control::Picture(i, n))
-        } else {
-            let button = download_button(r, self.shell.coarse);
-            (parts::is_card(f) && button.contains(x, y)).then_some(Control::Fetch(i, n))
+        match row.stands(&row.files()[n]) {
+            Stands::Picture => Some(Control::Picture(i, n)),
+            Stands::Player => None,
+            Stands::Card => {
+                let button = download_button(r, self.shell.coarse);
+                button.contains(x, y).then_some(Control::Fetch(i, n))
+            }
         }
     }
     /// What a reader hears of the download button of file `n` of row `i`.
     pub(crate) fn fetch_name(&self, i: usize, n: usize) -> Option<String> {
-        let f = self.front().messages.get(i)?.wire()?.attachments.get(n)?;
+        let f = self.front().messages.get(i)?.files().get(n)?;
         Some(self.save_name(&f.id, &f.name))
     }
     /// The pictures of row `i` inside `area`, read by their names as the
     /// web's `alt` is. One that nobody measured takes no room until its file
     /// is in, and has its name all the same.
     pub(crate) fn accessible_pictures(&self, tree: &mut Snapshot, i: usize, area: Rect) {
-        let Some(m) = self.front().messages[i].wire() else {
-            return;
-        };
-        if !m.attachments.iter().any(parts::is_picture) {
+        let row = &self.front().messages[i];
+        let picture = |f: &Attachment| row.stands(f) == Stands::Picture;
+        if !row.files().iter().any(picture) {
             return;
         }
         for (n, r) in self.placed_files(i) {
-            let f = &m.attachments[n];
+            let f = &row.files()[n];
             let r = Rect::new(r.x, r.y, r.width.max(1), r.height.max(1));
-            let Some(r) = r.intersection(area).filter(|_| parts::is_picture(f)) else {
+            let Some(r) = r.intersection(area).filter(|_| picture(f)) else {
                 continue;
             };
             let mut node = Node::new(Role::Image);
@@ -103,6 +103,7 @@ impl ChatScene {
         f: &Attachment,
         key: Option<(usize, usize)>,
         r: Rect,
+        style: Type,
     ) {
         let tones = &self.appearance.tones;
         let pointer = self.pointed(key.is_some());
@@ -142,7 +143,7 @@ impl ChatScene {
         let bold = Face::new(13, 550);
         let name = crate::shell::ellipsize_face(&f.name, bold, room);
         // The size stands on a line of the message's own text.
-        let (size, leading) = self.appearance.style.measure();
+        let (size, leading) = style.measure();
         let lines = [13. * leading, size * leading];
         let top = f64::from(r.y) + (f64::from(r.height) - lines[0] - lines[1]) / 2.;
         let place = |top: f64, size: u32, line: f64| {
@@ -161,10 +162,7 @@ impl ChatScene {
             small.draw(s, left, y, &channel_panel::bytes(f.size), DIM);
         }
         let (hot, focused) = match key {
-            Some((i, n)) => {
-                let c = Some(Control::Fetch(i, n));
-                (self.focus.hovered == c, self.focus.focused == c)
-            }
+            Some((i, n)) => self.on_row(Control::Fetch(i, n)),
             None => (over(button), false),
         };
         let running = matches!(save, Some(Save::Running(_)));

@@ -10,6 +10,20 @@ use stellarr_client::social::User;
 type Controls = Vec<(Button, Rect, &'static str)>;
 /// `--roster-w`, the profile's and the activity column's width.
 pub(super) const COLUMN: i32 = 264;
+/// A person of the messages side as a card shows them.
+pub(super) fn person_of(u: &User) -> stellarr_client::Member {
+    stellarr_client::Member {
+        username: u.username.clone(),
+        id: u.id.clone(),
+        display_name: u.display_name.clone(),
+        presence: u.presence.clone(),
+        avatar_url: u.avatar_url.clone(),
+        banner_url: None,
+        custom_status: u.custom_status.clone(),
+        pronouns: u.pronouns.clone(),
+        bio: u.bio.clone(),
+    }
+}
 impl ChatScene {
     /// Friends keeps activity beside the lists from 1200 px. A conversation
     /// keeps the profile as a track from 1024 px, open by default from 1440.
@@ -288,17 +302,7 @@ impl ChatScene {
             _ => return false,
         };
         let Some(u) = p.user(id) else { return true };
-        let person = stellarr_client::Member {
-            username: u.username.clone(),
-            id: u.id.clone(),
-            display_name: u.display_name.clone(),
-            presence: u.presence.clone(),
-            avatar_url: u.avatar_url.clone(),
-            banner_url: None,
-            custom_status: u.custom_status.clone(),
-            pronouns: u.pronouns.clone(),
-            bio: u.bio.clone(),
-        };
+        let person = person_of(u);
         let anchor = self.social_buttons().into_iter().find(|(c, ..)| c == b);
         if let Some((_, anchor, _)) = anchor {
             self.social.hover = None;

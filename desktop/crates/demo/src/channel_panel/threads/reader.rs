@@ -638,7 +638,10 @@ impl ChatScene {
                             draw(s, left, end + 1, web!("message.edited"), 12, DIM)
                         }
                     }
-                    self.draw_row_extra(s, row, None, t.extra(b, n, self.appearance.style));
+                    {
+                        let style = self.appearance.style;
+                        self.draw_row_extra(s, row, None, t.extra(b, n, style), style);
+                    }
                     self.paint_thread_chips(s, b, t, n);
                 }
                 self.paint_thread_poll_tip(s, b, t);

@@ -235,7 +235,7 @@ impl ChatScene {
                     .full
                     .as_ref()
                     .is_some_and(|v| v.focus == Some(part)),
-                Some((i, n)) => self.focus.focused == Some(Control::Clip(i, n, part)),
+                Some((i, n)) => self.on_row(Control::Clip(i, n, part)).1,
                 None => false,
             }
     }
@@ -246,9 +246,8 @@ impl ChatScene {
     /// Whether the pointer is on `part`, drawn at `r`.
     fn clip_hot(&self, c: Shown, part: Part, r: Rect) -> bool {
         self.clip_pointer(c).is_some_and(|(x, y)| r.contains(x, y))
-            && c.key.is_none_or(|(i, n)| {
-                c.full || self.focus.hovered == Some(Control::Clip(i, n, part))
-            })
+            && c.key
+                .is_none_or(|(i, n)| c.full || self.on_row(Control::Clip(i, n, part)).0)
     }
     /// Where a slider the pointer holds would go.
     fn clip_held(&self, c: Shown, part: Part) -> Option<f64> {

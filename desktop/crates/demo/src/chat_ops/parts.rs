@@ -21,9 +21,21 @@ pub(crate) fn is_picture(f: &Attachment) -> bool {
     f.content_type.starts_with("image/")
 }
 
-/// A file shown as a card with its name: neither a picture nor played.
-pub(crate) fn is_card(f: &Attachment) -> bool {
-    !is_picture(f) && clips::plays(f).is_none()
+/// Starts what stands for an address on a file of an encrypted message. Its
+/// bytes are opened on this device and are nowhere to be fetched from.
+pub(crate) const SEALED: &str = "sealed:";
+pub(crate) fn sealed(f: &Attachment) -> bool {
+    let source = f.preview_url.as_deref();
+    source.is_some_and(|source| source.starts_with(SEALED))
+}
+
+/// How a file stands under its message.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Stands {
+    Picture,
+    Player,
+    /// A card with its name: neither a picture nor played.
+    Card,
 }
 
 /// What is known of a picture's shape.
@@ -116,6 +128,19 @@ impl Row {
         let (_, shape) = self.measured.iter().find(|(had, _)| had == id)?;
         Some(*shape)
     }
+    /// How a file under this message stands there.
+    pub(crate) fn stands(&self, f: &Attachment) -> Stands {
+        // An encrypted picture is a card until it is opened here, and stays
+        // one when it cannot be.
+        let shut = sealed(f) && !matches!(self.found(&f.id), Some(Shape::Known(..)));
+        if is_picture(f) && !shut {
+            Stands::Picture
+        } else if self.private().is_none() && clips::plays(f).is_some() {
+            Stands::Player
+        } else {
+            Stands::Card
+        }
+    }
     pub(crate) fn shape(&self, f: &Attachment) -> Shape {
         if let Some(shape) = self.found(&f.id) {
             return shape;
@@ -138,7 +163,8 @@ impl Row {
     }
     /// The files under the message in a column `column` wide.
     pub(crate) fn parts(&self, column: u32, style: Type) -> impl Iterator<Item = Part> + '_ {
-        let files = self.wire().map_or(&[][..], |m| m.attachments.as_slice());
+        let files = self.files();
+        let picture = |f: &Attachment| self.stands(f) == Stands::Picture;
         let mut first = 0;
         let mut y = if files.is_empty() {
             0
@@ -148,15 +174,17 @@ impl Row {
         std::iter::from_fn(move || {
             let f = files.get(first)?;
             let mut count = 1;
-            let (w, h) = if is_picture(f) {
-                count = files[first..].iter().take_while(|f| is_picture(f)).count();
+            let (w, h) = if picture(f) {
+                count = files[first..].iter().take_while(|f| picture(f)).count();
                 if count > 1 {
                     gallery(count, column, style)
                 } else {
                     lone(self.shape(f), &f.name, column)
                 }
             } else {
-                clips::card_size(f, column, style).unwrap_or_else(|| card(column, style))
+                let player = self.stands(f) == Stands::Player;
+                let player = player.then(|| clips::card_size(f, column, style)).flatten();
+                player.unwrap_or_else(|| card(column, style))
             };
             let part = Part {
                 first,

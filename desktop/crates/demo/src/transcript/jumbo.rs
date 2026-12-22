@@ -147,9 +147,9 @@ impl Row {
     /// emoji (`isJumbo`). The edited mark is not part of the text and keeps
     /// its own size.
     pub(crate) fn jumbo(&self) -> bool {
-        if let Some(m) = self.wire()
-            && (!m.attachments.is_empty() || !m.embeds.is_empty() || m.poll.is_some())
-        {
+        let more =
+            |m: &std::sync::Arc<stellarr_client::Message>| !m.embeds.is_empty() || m.poll.is_some();
+        if !self.files().is_empty() || self.wire().is_some_and(more) {
             return false;
         }
         match &self.rich {

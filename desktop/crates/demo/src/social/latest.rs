@@ -7,38 +7,23 @@ use super::*;
 impl ChatScene {
     /// Something arrived below a reader up in the history.
     pub(super) fn dm_missed(&self) -> bool {
-        let p = &self.social;
-        p.scroll > 0
-            && p.conversation
-                .as_ref()
-                .and_then(|(_, page)| page.messages.last())
-                .is_some_and(|m| p.left_at.as_deref() != Some(m.id.as_str()))
+        self.social.talk_missed()
     }
     /// The way down, 10 px over the transcript's bottom and in its middle,
     /// while the end is off screen. A picker, the send menu or the time
     /// popover over the field takes every press, so it waits under them.
     pub(super) fn dm_latest_rect(&self) -> Option<Rect> {
-        let p = &self.social;
-        if p.scroll <= 0
-            || p.conversation.is_none()
-            || p.security.is_some()
-            || p.extra.open()
-            || p.later.when.is_some()
-            || p.later.menu.is_some()
-            || self.rail_only()
-            || self.talk_covered()
-        {
+        if self.social.talk_at_end() || !self.talk_reachable() {
             return None;
         }
-        let area = self.social_area();
-        let visible = area.file_grid(p.files.len()).2;
+        let view = self.private_front()?.view;
         let (w, h) = self.jump_size(self.dm_missed());
-        if visible < h as i32 + 10 || area.width < w {
+        if view.height < h + 10 || view.width < w {
             return None;
         }
         Some(Rect::new(
-            area.x + (area.width as i32 - w as i32) / 2,
-            room::TOP + visible - 10 - h as i32,
+            view.x + (view.width - w) as i32 / 2,
+            view.y + (view.height - 10 - h) as i32,
             w,
             h,
         ))
@@ -57,7 +42,7 @@ impl ChatScene {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::social::tests::{chat, page, person, state};
+    use crate::social::tests::{chat, page, person, row_of, state};
     use stellarr_client::social::Encryption;
 
     /// A plain conversation long enough to scroll.
@@ -116,24 +101,28 @@ mod tests {
         let mut scene = open();
         assert_eq!(scene.dm_latest_rect(), None, "at the end");
         wheel(&mut scene, -200);
-        assert!(scene.social.scroll > 0);
+        assert!(!scene.social.talk_at_end());
         let arrow = scene.dm_latest_rect().unwrap();
         assert_eq!((arrow.width, arrow.height), (34, 34));
         assert!(!scene.dm_missed());
         // Something arrives below: the reader stays where they were and
         // the arrow becomes the named pill.
-        let scroll = scene.social.scroll;
+        let stands = |scene: &ChatScene| {
+            let front = scene.private_front().unwrap();
+            front.row_y(row_of(scene, "m20"))
+        };
+        let stood = stands(&scene);
         // It is read at once, as the web reads the open conversation
         // wherever its reader is.
         assert_eq!(scene.incoming(arrival("m30")), Some("dm".into()));
-        assert!(scene.social.scroll > scroll);
+        assert_eq!(stands(&scene), stood);
         assert!(scene.dm_missed());
         let pill = scene.dm_latest_rect().unwrap();
         assert_eq!(pill.height, 30);
         assert!(pill.width > 34);
         // The press goes down to the end and back to the field.
         press(&mut scene, pill);
-        assert_eq!(scene.social.scroll, 0);
+        assert!(scene.social.talk_at_end());
         assert_eq!(scene.dm_latest_rect(), None);
         assert!(scene.social.home.focus.is_none());
         // Up again later: nothing new is missed.
@@ -270,7 +259,7 @@ mod tests {
     fn a_reader_at_the_end_follows_it_and_sees_no_pill() {
         let mut scene = open();
         assert_eq!(scene.incoming(arrival("m30")), Some("dm".into()));
-        assert_eq!(scene.social.scroll, 0);
+        assert!(scene.social.talk_at_end());
         assert_eq!(scene.dm_latest_rect(), None);
         assert!(!scene.dm_missed());
     }

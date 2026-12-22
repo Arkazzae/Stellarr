@@ -13,9 +13,9 @@ use stellarr_ui::text::Face;
 
 /// Within this distance of the end the reader counts as reading the latest:
 /// new messages are followed and the way back down is not offered.
-const AT_BOTTOM: i64 = 48;
+pub(crate) const AT_BOTTOM: i64 = 48;
 /// Older history is asked for once the top is this close.
-const OLDER_MARGIN: u64 = 900;
+pub(crate) const OLDER_MARGIN: u64 = 900;
 /// Older pages one jump may load before the reader is asked to pick again.
 pub(super) const JUMP_PAGES: u8 = 5;
 /// `jumpFlash`: the wash on a jump's target holds, then fades out.

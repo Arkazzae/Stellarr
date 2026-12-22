@@ -128,6 +128,9 @@ impl Row {
     /// heading and the unread line follow. A message that goes on a block
     /// has none.
     fn block_lead(&self, style: Type) -> u32 {
+        if let Some(private) = self.private() {
+            return private.lead;
+        }
         let band = if self.band { transcript::OLDER_BAND } else { 0 };
         band + if self.grouped { 0 } else { style.block }
     }
@@ -140,6 +143,9 @@ impl Row {
     /// the block's padding, the reply line and the author line, then the
     /// line gap every message of a block has over it.
     fn head(&self, style: Type) -> u32 {
+        if self.notice().is_some() {
+            return self.day_inset(style);
+        }
         self.day_inset(style)
             + style.gap
             + if self.grouped {
@@ -221,14 +227,30 @@ impl Row {
             .map_or_else(|| i.to_string(), |m| m.id.clone())
     }
 
+    /// What a conversation's row is besides its words; none on a channel's.
+    fn private(&self) -> Option<&social::Private> {
+        self.remote.as_ref()?.private.as_deref()
+    }
+    /// How tall the notice is that stands here instead of a message.
+    fn notice(&self) -> Option<u32> {
+        self.private()?.notice
+    }
+    /// What ends a conversation under its last row.
+    fn tail(&self) -> u32 {
+        self.private().map_or(0, |p| p.tail)
+    }
+
     fn height(&self, column: u32, style: Type) -> u32 {
+        if let Some(notice) = self.notice() {
+            return self.day_inset(style) + notice + self.tail();
+        }
         let body = match &self.edit {
             Some(edit) => edit.height(),
             None => {
                 self.body_height(column, self.body_type(style)) + if self.edited { 18 } else { 0 }
             }
         };
-        self.body_top(style) + body + self.extra_height(column, style) + style.pad
+        self.body_top(style) + body + self.extra_height(column, style) + style.pad + self.tail()
     }
 }
 
@@ -494,6 +516,7 @@ impl ChatScene {
         self.reflow_panel();
 
         self.focus.pressed = None;
+        self.settle_talk();
         self.refresh();
     }
 
@@ -578,6 +601,7 @@ impl ChatScene {
         let redraw = self.activity_pointed(pressed) || redraw;
         self.follow_field();
         self.settle_side();
+        self.follow_talk();
         self.settle_call_view();
         let redraw = redraw || spot != self.row_spot();
         self.place_activity();
@@ -955,6 +979,7 @@ impl ChatScene {
         self.expire_typing(now_ms);
         self.animate_gallery(now_ms);
         self.tick_gifs(now_ms);
+        self.settle_talk();
         self.tick_stills(now_ms);
         self.follow_voice_pane();
         let checked = self.ask_checks(now_ms);

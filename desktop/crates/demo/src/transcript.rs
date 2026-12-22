@@ -27,12 +27,13 @@ use action_sheet::ActionSheet;
 pub(crate) use chips::{Pop, popped};
 pub(crate) use confirm::Deleting;
 pub(crate) use edit::{EditInput, EditPart, EditSave, Editing};
+pub(crate) use front::Front;
 pub(crate) use head::Spot;
 pub(crate) use jumbo::pictographic;
 #[cfg(test)]
 pub(crate) use menu::Item as MenuEntry;
 pub(crate) use menu::{DmTarget, MessageMenu};
-pub(crate) use older::OLDER_BAND;
+pub(crate) use older::{OLDER_BAND, older_button, older_words};
 pub(crate) use toolbar::{Button, bar_layout, bar_level, picker_area_of};
 
 /// Thumbs up, heart and tears of joy: what a toolbar offers before this
@@ -184,7 +185,11 @@ pub(crate) fn custom_code(emoji: &str) -> Option<&str> {
 
 impl Row {
     /// What moves on this message, row `i` of `room`'s `source`, is known by.
+    /// A private message, which is in no room, never shares a channel's.
     pub(crate) fn key(&self, source: Source, room: usize, i: usize) -> EntryKey<'_> {
+        if let Some(private) = self.private() {
+            return (source, usize::MAX, private.id().text(), 0);
+        }
         self.remote
             .as_ref()
             .map_or((source, room, "", i), |m| (source, room, m.id.as_str(), 0))
@@ -278,7 +283,11 @@ impl ChatScene {
     }
     /// The rows that take the pointer: nothing lies over the transcript.
     fn entries_open(&self) -> bool {
-        !self.overlay() && !self.shell.drawer && !self.no_text() && !self.room_in_call()
+        !self.social.open
+            && !self.overlay()
+            && !self.shell.drawer
+            && !self.no_text()
+            && !self.room_in_call()
     }
     /// The `.msg-entry` of the channel's row `i`.
     pub(crate) fn entry_rect(&self, i: usize) -> Rect {

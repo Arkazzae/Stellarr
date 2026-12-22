@@ -192,5 +192,6 @@ impl ChatScene {
             }
         }
         self.refresh_thread_emoji();
+        self.refresh_private_emoji();
     }
 }

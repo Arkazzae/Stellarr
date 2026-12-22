@@ -784,7 +784,6 @@ impl Chat<'_> {
                     } else {
                         self.vault.present_newest(&mut message);
                     }
-                    message.queue_previews(&self.images);
                     self.out.emit(Event::Direct(message)).await;
                 }
                 return Ok(());
@@ -1470,11 +1469,9 @@ impl Chat<'_> {
                             .await;
                     }
                 }
-                Some(Command::Social(_)) if self.offline => {
+                Some(Command::Social(op)) if self.offline => {
                     self.out
-                        .emit(Event::Social(View::Error(
-                            "Poczekaj na ponowne połączenie.",
-                        )))
+                        .emit(Event::Social(op.refused("Poczekaj na ponowne połączenie.")))
                         .await;
                 }
                 Some(Command::Social(op)) if op.is_transfer() => {

@@ -37,6 +37,9 @@ fn name_face() -> Face {
 impl ChatScene {
     /// The part of a row under the pointer.
     pub(crate) fn row_spot(&self) -> Option<Spot> {
+        if self.front().private {
+            return self.private_row_spot();
+        }
         if let Some(i) = self.pointed_entry() {
             return Some(Spot::Entry(i));
         }

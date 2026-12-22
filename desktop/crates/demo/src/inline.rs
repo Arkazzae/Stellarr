@@ -58,6 +58,9 @@ pub(crate) enum Hit {
     Copy(String),
 }
 
+fn erase(words: &mut String) {
+    drop(stellarr_client::social::Secret::new(std::mem::take(words)));
+}
 fn url(input: &str) -> bool {
     input.starts_with("https://") || input.starts_with("http://")
 }
@@ -628,8 +631,30 @@ impl Row {
         if let (Some(next), Some(old)) = (&mut rich, &self.rich) {
             next.revealed.clone_from(&old.revealed);
         }
+        if self.private().is_some() {
+            self.wipe_rich();
+        }
         self.rich = rich;
         true
+    }
+    /// Overwrites the row's words before it goes: a private message must not
+    /// stay behind in freed memory.
+    pub(crate) fn wipe(&mut self) {
+        erase(&mut self.body);
+        self.wipe_rich();
+    }
+    fn wipe_rich(&mut self) {
+        for block in self.rich.iter_mut().flat_map(|r| &mut r.blocks) {
+            match block {
+                Block::Text(p) => {
+                    erase(&mut p.text);
+                    let targets = p.runs.iter_mut().filter_map(|r| r.href.as_mut());
+                    targets.for_each(erase);
+                    p.runs.clear();
+                }
+                Block::Code { source, .. } => erase(source),
+            }
+        }
     }
     pub(crate) fn keep_revealed(&mut self, old: &Row) {
         if self.body == old.body
@@ -669,7 +694,7 @@ impl Row {
         if self.rich.is_none() {
             // A message that is a poll, a file or an event alone has no line
             // of text, as on the web.
-            if self.body.is_empty() && self.wire().is_some() {
+            if self.body.is_empty() && (self.wire().is_some() || self.private().is_some()) {
                 return 0;
             }
             return style.leading * style.face().line_count(&self.body, column);
@@ -737,20 +762,10 @@ impl Rich {
 
 impl ChatScene {
     pub(super) fn activate_text(&mut self, i: usize) -> bool {
-        let front = self.front();
-        let Some(row) = front.messages.get(i) else {
+        let Some(at) = self.pointer else {
             return false;
         };
-        if row.rich.is_none() || self.pointer.is_none() {
-            return false;
-        }
-        match row.text_hit(
-            front.text(),
-            front.row_y(i) + row.body_top(front.style) as i32,
-            front.column,
-            row.body_type(front.style),
-            self.pointer.unwrap(),
-        ) {
+        match self.channel_front().text_hit(i, at) {
             Some(Hit::Spoiler(index)) => self.rooms[self.active].messages[i].toggle_spoiler(index),
             Some(Hit::Copy(source)) => self.action = Some(Action::Copy(source)),
             Some(Hit::Link(url)) => self.confirm_link(url),

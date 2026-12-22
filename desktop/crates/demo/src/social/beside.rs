@@ -263,8 +263,7 @@ impl ChatScene {
         let was = std::mem::replace(&mut self.shell.beside.place, place);
         if place != was {
             let p = &mut self.social;
-            p.scroll = 0;
-            p.left_at = None;
+            p.show_newest();
             if place == Place::Away {
                 self.shell.beside.keys = false;
                 p.extra = Default::default();
@@ -286,7 +285,7 @@ impl ChatScene {
             self.social.read_local(&id);
         }
     }
-    fn chat_edge(&self) -> i32 {
+    pub(super) fn chat_edge(&self) -> i32 {
         i32::from(!self.side_is_drawer())
     }
     /// The space under the field, from its frame to the window's edge.

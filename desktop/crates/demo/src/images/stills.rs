@@ -49,7 +49,8 @@ fn path(f: &Attachment) -> Cow<'_, str> {
         .as_deref()
         .map_or_else(|| format!("/assets/{}", f.id).into(), Cow::from)
 }
-/// A picture of a message: a file, or what a card of its links shows.
+/// A picture of a message that the server has to be asked for: a file, or
+/// what a card of its links shows.
 struct Shown<'a> {
     path: Cow<'a, str>,
     /// What its shape is kept by.
@@ -58,8 +59,9 @@ struct Shown<'a> {
     blur: Option<&'a str>,
 }
 fn pictures(row: &Row) -> impl Iterator<Item = Shown<'_>> {
-    let files = row.wire().into_iter().flat_map(|m| &m.attachments);
-    let files = files.filter(|f| parts::is_picture(f)).map(move |f| Shown {
+    let files = row.files().iter();
+    let files = files.filter(|f| parts::is_picture(f) && !parts::sealed(f));
+    let files = files.map(move |f| Shown {
         path: path(f),
         id: &f.id,
         known: row.shape(f),
@@ -182,8 +184,11 @@ impl ChatScene {
     pub(crate) fn tick_stills(&mut self, now: u64) {
         let covered = self.gallery_open() || self.appearance.open || self.room_in_call();
         let running = !self.gifs.hidden() && !covered;
+        // The conversation's rows while the messages side is open, with no
+        // thread beside them; else the channel's.
+        let private = self.social.open;
         // A thread as wide as the room lies over its messages.
-        let room_runs = running && !self.room_covered();
+        let rows_run = running && (private || !self.room_covered());
         let panel = self.panel_body().height;
         let stills = &mut self.images.stills;
         stills.turn += 1;
@@ -200,19 +205,24 @@ impl ChatScene {
         };
         let mut found: Vec<(usize, String, parts::Shape)> = vec![];
         let mut thread = vec![];
-        if !self.social.open && !self.rooms.is_empty() {
-            let room = &self.rooms[self.active];
-            let view = room.timeline.visible();
-            let near =
-                view.start.saturating_sub(AHEAD)..(view.end + AHEAD).min(room.messages.len());
+        let shown = if private {
+            self.social.talk_rows()
+        } else {
+            let room = self.rooms.get(self.active);
+            room.map(|room| (room.messages.as_slice(), &room.timeline))
+        };
+        if let Some((messages, timeline)) = shown {
+            let view = timeline.visible();
+            let near = view.start.saturating_sub(AHEAD)..(view.end + AHEAD).min(messages.len());
+            let beside = (!private).then(|| self.panel.visible_thread_rows());
             // What is on the view first, then outwards from it.
             let rows = view
                 .clone()
                 .map(|i| (Some(i), true))
                 .chain((near.start..view.start).rev().map(|i| (Some(i), false)))
                 .chain((view.end..near.end).map(|i| (Some(i), false)))
-                .map(|(i, seen)| (i, &room.messages[i.unwrap()], seen))
-                .chain(self.panel.visible_thread_rows().map(|r| (None, r, true)));
+                .map(|(i, seen)| (i, &messages[i.unwrap()], seen))
+                .chain(beside.into_iter().flatten().map(|r| (None, r, true)));
             for (i, row, seen) in rows {
                 for Shown {
                     path,
@@ -221,7 +231,7 @@ impl ChatScene {
                     blur,
                 } in pictures(row)
                 {
-                    let runs = seen && if i.is_some() { room_runs } else { running };
+                    let runs = seen && if i.is_some() { rows_run } else { running };
                     let runs = runs.then_some(now);
                     let Some(kept) = stills.look(&path, runs) else {
                         if seen && !stills.blurs.contains_key(&*path) {
@@ -267,6 +277,10 @@ impl ChatScene {
         {
             wants.set(missing.clone());
             stills.asked = missing;
+        }
+        if private {
+            self.social.measured(found);
+            return;
         }
         let (column, style) = (self.geometry.column(), self.appearance.style);
         for (i, id, shape) in found {
