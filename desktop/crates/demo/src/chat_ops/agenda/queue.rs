@@ -1022,43 +1022,58 @@ impl ChatScene {
                 }
             }
         }
-        if let Some(qn) = &l.question {
-            let g = &self.geometry;
-            s.fill(Rect::new(0, 0, g.w, g.h), Color::rgba(0, 0, 0, 150));
-            s.rounded(qn.frame, 14, PANEL);
-            s.border(qn.frame, 14, 1, LINE);
-            let x = qn.frame.x + 24;
-            for (y, line) in &qn.title {
-                draw(s, x, *y, line, 16, INK);
-            }
-            for (y, line) in &qn.about {
-                draw(s, x, *y, line, 14, BODY);
-            }
-            let r = qn.subject;
-            s.rounded(r, 10, FIELD);
-            s.border(r, 10, 1, LINE);
-            crate::view::avatar(self, s, r.x + 12, r.y + 12, 20, &self.shell.me_id, None);
-            let me = self.live.as_ref().map_or("", |l| l.me.as_str());
-            draw(s, r.x + 40, r.y + 12 + centred(13, 20), me, 13, INK);
-            for (y, line) in &qn.words {
-                draw(s, r.x + 12, *y, line, 13, BODY);
-            }
-            for (y, line) in &qn.error {
-                draw(s, x, *y, line, 12, RED);
-            }
-            for spot in [Spot::Back, Spot::Confirm] {
-                if let Some(r) = l.rect(spot) {
-                    if spot == Spot::Back {
-                        button(s, r, web!("common.cancel"), 1, focus == Some(spot), busy);
-                    } else {
-                        let label = if busy {
-                            web!("confirm.deleting")
-                        } else {
-                            web!("scheduled.delete")
-                        };
-                        button(s, r, label, 2, focus == Some(spot), busy);
-                    }
-                }
+    }
+    /// The question before a message is deleted, over the list wherever it
+    /// stands.
+    pub(in crate::chat_ops) fn draw_queue_question(&self, s: &mut Surface) {
+        let layout = self.queue_layout();
+        let asked = layout
+            .as_ref()
+            .and_then(|l| Some((l, l.question.as_ref()?)));
+        crate::dialog::show(
+            s,
+            "scheduled question",
+            &crate::dialog::QUESTION,
+            self.appearance.tones.scrim_strong,
+            asked.map(|(l, question)| (question.frame, (l, question))),
+            |s, (l, question)| self.paint_queue_question(s, l, question),
+        );
+    }
+    fn paint_queue_question(&self, s: &mut Surface, l: &Layout, question: &Question) {
+        let busy = self.tools.busy;
+        let focus = self.queue().and_then(|q| q.focus);
+        s.rounded(question.frame, 14, PANEL);
+        s.border(question.frame, 14, 1, LINE);
+        let x = question.frame.x + 24;
+        for (y, line) in &question.title {
+            draw(s, x, *y, line, 16, INK);
+        }
+        for (y, line) in &question.about {
+            draw(s, x, *y, line, 14, BODY);
+        }
+        let r = question.subject;
+        s.rounded(r, 10, FIELD);
+        s.border(r, 10, 1, LINE);
+        crate::view::avatar(self, s, r.x + 12, r.y + 12, 20, &self.shell.me_id, None);
+        let me = self.live.as_ref().map_or("", |l| l.me.as_str());
+        draw(s, r.x + 40, r.y + 12 + centred(13, 20), me, 13, INK);
+        for (y, line) in &question.words {
+            draw(s, r.x + 12, *y, line, 13, BODY);
+        }
+        for (y, line) in &question.error {
+            draw(s, x, *y, line, 12, RED);
+        }
+        let confirm = if busy {
+            web!("confirm.deleting")
+        } else {
+            web!("scheduled.delete")
+        };
+        for (spot, label, style) in [
+            (Spot::Back, web!("common.cancel"), 1),
+            (Spot::Confirm, confirm, 2),
+        ] {
+            if let Some(r) = l.rect(spot) {
+                button(s, r, label, style, focus == Some(spot), busy);
             }
         }
     }

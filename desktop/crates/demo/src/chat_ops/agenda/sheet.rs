@@ -59,11 +59,13 @@ impl Sheet {
 }
 impl ChatScene {
     pub(in crate::chat_ops) fn draw_agenda(&self, s: &mut Surface) -> bool {
-        self.draw_event_sheet(s)
+        let open = self.draw_event_sheet(s)
             || self.draw_inbox(s)
             || self.draw_event_card(s)
             || self.draw_events_list(s)
-            || self.draw_queue(s)
+            || self.draw_queue(s);
+        self.draw_queue_question(s);
+        open
     }
     /// Input while a request runs. The event card keeps its own rules for
     /// that; the other cards still follow the pointer and close on Escape.
