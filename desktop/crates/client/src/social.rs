@@ -335,6 +335,8 @@ impl Op {
         match self {
             // Scrolling asks for it, so its failure stops nothing else.
             Self::Read(id, Some(cursor)) => View::NoOlder(id.clone(), cursor.clone()),
+            // Its chip offers to try again.
+            Self::Attach { file, .. } => View::Upload(file.id.clone(), Upload::Failed),
             Self::Play(file) => View::Media(crate::media::Fetched {
                 attachment: file.id.clone(),
                 result: Some(Err(why)),

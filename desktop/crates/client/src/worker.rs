@@ -1,5 +1,6 @@
 mod catchup;
 mod gate;
+mod held;
 mod navigation;
 mod presence;
 mod previews;
@@ -70,6 +71,8 @@ async fn session(
     let mut saves = crate::chat_ops::saves::Jobs::default();
     // Private keys that are only in memory, and whose they are.
     let mut keys = None;
+    // Another server's rooms take nothing from private messages.
+    let mut held = held::Held::default();
     loop {
         let layout = crate::chat_ops::admin::order::navigation(&data);
         // Keep the worker's initial subscription at index zero. The rail
@@ -194,6 +197,7 @@ async fn session(
             authorized: true,
             offline: false,
             recheck: recheck::Recheck::default(),
+            held: std::mem::take(&mut held),
             shown: None,
         };
         // This channel has just passed the bootstrap visibility check. Restored
@@ -253,6 +257,7 @@ async fn session(
                 }
                 let user = chat.cache.scope().user_id.clone();
                 keys = chat.vault.carried().map(|locker| (user, locker));
+                held = chat.held;
                 api.server.clone_from(&next.server.id);
                 data = next;
                 // A security change signs in again: keep the new session.
@@ -302,6 +307,7 @@ struct Chat<'a> {
     /// again yet.
     offline: bool,
     recheck: recheck::Recheck,
+    held: held::Held,
     /// The rail on screen while it holds less than `layout`.
     shown: Option<Arc<crate::chat_ops::admin::order::Layout>>,
 }
@@ -1067,6 +1073,7 @@ impl Chat<'_> {
         let socket::Mailbox {
             select,
             typing,
+            hurry,
             mut updates,
         } = socket::start(self.api.clone(), self.channel().into(), own.connect());
         let mut rehydrate = !self.cache.is_empty();
@@ -1245,6 +1252,9 @@ impl Chat<'_> {
                             rehydrate=true;
                             joined = false;
                             self.out.emit(Event::Status("Reconnecting")).await;
+                            for view in self.held.refused() {
+                                self.out.emit(Event::Social(view)).await;
+                            }
                         }
                         Update::End(error) => return Err(error),
                         Update::Event(name,data) if navigation::handles(&name) => {
@@ -1346,7 +1356,7 @@ impl Chat<'_> {
                     }
                     continue;
                 }
-                command = commands.recv() => command,
+                command = self.held.next(self.offline, commands) => command,
                 Some(answer) = self.catchup.answer() => {
                     if let Some(event) = self.catchup.take(&mut self.marks, answer)? {
                         if let Event::Running(all) = &event {
@@ -1563,15 +1573,24 @@ impl Chat<'_> {
                     }
                 }
                 Some(Command::Social(social::Op::CancelTransfer)) => {
-                    if direct.take().is_some() {
+                    if self.held.cancel() || direct.take().is_some() {
                         self.out
                             .emit(Event::Social(View::Error("Transfer przerwany.")))
                             .await;
                     }
                 }
                 Some(Command::Social(social::Op::Detach(file))) => {
+                    self.held.detach(&file);
                     private.cancel(&file);
                     self.vault.drop_upload(&file);
+                }
+                Some(Command::Social(op)) if self.offline => {
+                    self.held.add(op);
+                    if self.recheck.waiting() {
+                        self.recheck.hurry();
+                    } else if self.recheck.room.is_none() {
+                        hurry.notify_one();
+                    }
                 }
                 Some(Command::Social(social::Op::Attach {
                     conversation,
@@ -1581,19 +1600,10 @@ impl Chat<'_> {
                 })) => {
                     let id = file.id.clone();
                     let place = [conversation, peer];
-                    let told = if self.offline {
-                        Some(social::Upload::Failed)
-                    } else {
-                        private.start(self.api.clone(), &self.vault, place, file, sealed)
-                    };
-                    if let Some(told) = told {
+                    let api = self.api.clone();
+                    if let Some(told) = private.start(api, &self.vault, place, file, sealed) {
                         self.out.emit(Event::Social(View::Upload(id, told))).await;
                     }
-                }
-                Some(Command::Social(op)) if self.offline => {
-                    self.out
-                        .emit(Event::Social(op.refused("Poczekaj na ponowne połączenie.")))
-                        .await;
                 }
                 Some(Command::Social(social::Op::Play(file))) => {
                     // As many as are pressed at once, beside everything else.

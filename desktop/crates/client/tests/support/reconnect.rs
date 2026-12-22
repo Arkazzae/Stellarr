@@ -367,19 +367,57 @@ fn private_messages_wait_until_the_conversation_was_asked_for_again() {
     live.server.respond_nothing(asked, LISTS);
     live.reconnecting();
     send(&live);
-    assert!(matches!(
-        heard(&live),
-        View::Error("Poczekaj na ponowne połączenie.")
-    ));
     live.answer(seen(&["general", OTHER]));
     answer(&live, LISTS, social("on"));
     let view = heard(&live);
     assert!(matches!(&view, View::Back(list) if !list.conversations[0].plain()));
     live.read_again(quiet("1"));
     live.wait_live();
-    // They switched encryption on: plaintext no longer goes there.
+    // They switched encryption on: plaintext no longer goes there, neither
+    // what waited nor what comes after it.
+    let refused = |view| matches!(view, View::Error(stellarr_client::INVALID));
+    assert!(refused(heard(&live)));
     send(&live);
-    assert!(matches!(heard(&live), View::Error(_)));
+    assert!(refused(heard(&live)));
+}
+
+/// Nobody who writes waits for the time of the next attempt, and what was
+/// written is refused only while there is no server.
+#[test]
+fn a_private_message_calls_the_connection_back_and_goes_out_with_it() {
+    let mut live = Live::new();
+    open_plain(&live);
+    drop(live.ws.take());
+    live.reconnecting();
+    send(&live);
+    drop(live.server.accept());
+    live.reconnecting();
+    assert!(matches!(
+        heard(&live),
+        View::Error("Poczekaj na ponowne połączenie.")
+    ));
+    for _ in 0..2 {
+        drop(live.server.accept());
+        live.reconnecting();
+    }
+    // The next attempt has its time in eight seconds.
+    let asked = Instant::now();
+    let key = send(&live);
+    let hub = live.server.accept();
+    assert!(asked.elapsed() < Duration::from_secs(5));
+    live.ws = Some(live.server.join(hub));
+    live.answer(seen(&["general", OTHER]));
+    answer(&live, LISTS, social("off"));
+    assert!(matches!(heard(&live), View::Back(_)));
+    live.read_again(quiet("1"));
+    answer(&live, LISTS, social("off"));
+    let path = "POST /api/social/conversations/dm/messages";
+    let author = json!({"id":"user","username":"user","displayName":"Test"});
+    let sent = json!({"id":key,"channelId":"dm","author":author,"content":"tajne",
+        "createdAt":"2025-01-01T10:00:01Z","encrypted":null,"system":null,"attachments":[]});
+    let post = live.server.accept_foreground(path);
+    assert_eq!(live.server.reply(post, path, sent)["clientMessageId"], key);
+    assert!(matches!(heard(&live), View::Sent(message) if message.id == key));
 }
 
 /// A file on its way into the downloads folder needs no hub.

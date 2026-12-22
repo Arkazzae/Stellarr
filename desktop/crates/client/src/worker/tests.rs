@@ -120,6 +120,7 @@ fn session_of(api: Arc<Api>, out: &Output) -> Chat<'_> {
         authorized: true,
         offline: false,
         recheck: recheck::Recheck::default(),
+        held: held::Held::default(),
         shown: None,
     }
 }

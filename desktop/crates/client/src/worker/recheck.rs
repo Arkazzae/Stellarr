@@ -51,6 +51,14 @@ impl Recheck {
     pub fn waiting(&self) -> bool {
         self.at.is_some()
     }
+    /// Something waits for the answer: the attempt moves up to a second
+    /// after the last one, and the delay grows from there again.
+    pub fn hurry(&mut self) {
+        if let Some(at) = &mut self.at {
+            *at -= Duration::from_secs(self.delay.saturating_sub(1));
+            self.delay = 1;
+        }
+    }
 
     /// The answer did not come. The worker hears of it as of a lost connection.
     pub fn lost(&mut self) -> Update {
@@ -115,6 +123,14 @@ mod tests {
         for seconds in [1, 2, 4, 8, 16, 30, 30] {
             assert_eq!(wait(&mut recheck), seconds);
         }
+        let now = Instant::now();
+        recheck.hurry();
+        assert!(recheck.next().unwrap() - now <= Duration::from_secs(1));
+        // Asked for again it comes no sooner.
+        let at = recheck.next();
+        recheck.hurry();
+        assert_eq!(recheck.next(), at);
+        assert_eq!(wait(&mut recheck), 2);
         recheck.settled();
         assert_eq!(wait(&mut recheck), 1);
         // Without the hub there is nothing to repeat until it is back.

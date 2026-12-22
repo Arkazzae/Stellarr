@@ -7,7 +7,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::sync::Arc;
 use tokio::{
-    sync::{mpsc, watch},
+    sync::{Notify, mpsc, watch},
     time::{Duration, Instant, sleep, sleep_until, timeout},
 };
 use tokio_tungstenite::{
@@ -42,6 +42,9 @@ pub enum Update {
 pub struct Mailbox {
     pub select: watch::Sender<String>,
     pub typing: mpsc::Sender<(String, std::time::Instant)>,
+    /// Something waits for a lost connection: the next attempt comes a second
+    /// after the last one, however long its pause was to be.
+    pub hurry: Arc<Notify>,
     pub updates: mpsc::Receiver<Update>,
 }
 /// `own` is the account's availability: told at once and on every connection.
@@ -49,6 +52,8 @@ pub fn start(api: Arc<Api>, channel: String, mut own: watch::Receiver<Option<Str
     let (typing, mut notices) = mpsc::channel(1);
     let (select, mut selected) = watch::channel(channel);
     let (tx, rx) = mpsc::channel(64);
+    let hurry = Arc::new(Notify::new());
+    let hurried = hurry.clone();
     tokio::spawn(async move {
         let mut backoff = 1;
         loop {
@@ -67,6 +72,7 @@ pub fn start(api: Arc<Api>, channel: String, mut own: watch::Receiver<Option<Str
             tokio::select! {
                 _=tx.closed()=>break,
                 _=sleep(Duration::from_secs(backoff))=>{}
+                _=async{sleep(Duration::from_secs(1)).await;hurried.notified().await}=>{}
             }
             backoff = (backoff * 2).min(30);
         }
@@ -74,6 +80,7 @@ pub fn start(api: Arc<Api>, channel: String, mut own: watch::Receiver<Option<Str
     Mailbox {
         select,
         typing,
+        hurry,
         updates: rx,
     }
 }

@@ -60,7 +60,10 @@ impl Server {
                     let path = line.trim_end().trim_end_matches(" HTTP/1.1");
                     let unopened = path.starts_with("GET /api/channels/")
                         && (path.contains("/messages?limit=") || path.ends_with("/threads"));
-                    if !unopened && !BACKGROUND.contains(&path) {
+                    // Counted once already, and again after a lost hub.
+                    let recounted = path.ends_with("/messages/sync?after=0")
+                        && !path.starts_with("GET /api/channels/general/");
+                    if !unopened && !recounted && !BACKGROUND.contains(&path) {
                         return socket;
                     }
                     break path.to_owned();
@@ -76,6 +79,9 @@ impl Server {
             let data = match path.as_str() {
                 "GET /api/emoji" | "GET /api/activities/live?server=srv" => json!([]),
                 path if path.ends_with("/threads") => json!([]),
+                path if path.ends_with("/messages/sync?after=0") => {
+                    json!({"changes":[],"nextCursor":"0","hasMore":false,"resetRequired":false})
+                }
                 path if path.contains("/messages?limit=") => {
                     json!({"messages":[],"syncCursor":"0","nextCursor":null})
                 }
@@ -1268,14 +1274,10 @@ fn account_echo_timeout_and_reconnect_revalidation() {
     drop(ws);
     assert!(matches!(next(), Event::Status("Reconnecting")));
     assert!(client.command(Command::Social(Op::Prepare)));
-    assert!(matches!(next(), Event::Social(View::Error(_))));
     let _socket = server.join(server.accept());
     reply_bootstrap(&server);
-    server.reply(
-        server.accept(),
-        account,
-        json!({"accountKey":{"keyId":"replaced"},"recoveryVersion":2}),
-    );
+    let replaced = json!({"accountKey":{"keyId":"replaced"},"recoveryVersion":2});
+    server.reply(server.accept(), account, replaced.clone());
     // As the web's ensureDevice, an account with keys registers this
     // session; a full device list leaves it unregistered.
     let devices = "POST /api/me/encryption/devices";
@@ -1295,6 +1297,9 @@ fn account_echo_timeout_and_reconnect_revalidation() {
         }
     }
     assert_eq!(changed, 1);
+    // What was asked for meanwhile goes on then, with the account as it is.
+    server.reply(server.accept(), account, replaced);
+    while !matches!(next(), Event::Social(View::Prepared(None))) {}
 }
 
 #[test]
