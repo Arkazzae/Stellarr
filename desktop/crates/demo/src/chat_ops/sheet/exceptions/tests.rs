@@ -1,0 +1,152 @@
+use super::super::tests::{ADMIN, click, context, full, next, press, rules, scene, scoped, shown};
+use super::*;
+
+/// The exceptions of #ogólny as somebody with these permissions sees them.
+fn listed(perms: &[&str]) -> ChatScene {
+    let mut s = scoped(perms, |s| s.open_channel_settings("c1"));
+    click(&mut s, Hit::Nav(Pane::Access));
+    next(&mut s);
+    let read = Rules::Rules(
+        Target::Channel("c1".into()),
+        "ogólny".into(),
+        full(ADMIN).roles,
+        rules(),
+    );
+    s.chat_result(0, ResultView::Admin(Panel::Access(read)));
+    s
+}
+
+#[test]
+fn role_exceptions_save_inherit_allow_or_deny() {
+    let mut s = scoped(ADMIN, |s| s.open_channel_settings("c1"));
+    click(&mut s, Hit::Nav(Pane::Access));
+    let target = Target::Channel("c1".into());
+    assert!(matches!(
+        next(&mut s),
+        Some(Op::Admin(Request::Access(Access::List(t)))) if t == target
+    ));
+    s.chat_result(
+        0,
+        ResultView::Admin(Panel::Access(Rules::Rules(
+            target.clone(),
+            "ogólny".into(),
+            full(ADMIN).roles,
+            rules(),
+        ))),
+    );
+    // The owner's role takes no exceptions.
+    let (roles, _) = s.sheet.rules.as_ref().unwrap();
+    assert!(roles.iter().all(|r| !r.is_owner));
+    press(&mut s, |a| matches!(a, Act::Role(id) if id == "r-mod"));
+    assert_eq!(s.sheet.form.perms, vec!["sendMessages".to_owned()]);
+    assert_eq!(s.sheet.form.deny, vec!["attachFiles".to_owned()]);
+    click(&mut s, Hit::Act(Act::Grant("attachFiles", 0)));
+    click(&mut s, Hit::Act(Act::Grant("viewChannel", 2)));
+    assert!(s.sheet.dirty());
+    press(&mut s, |a| *a == Act::SaveGrants);
+    let Some(Action::Chat(0, Op::Admin(Request::Access(Access::Save(t, rule))))) = s.take_action()
+    else {
+        panic!("no exception write")
+    };
+    assert_eq!(t, target);
+    assert_eq!(
+        rule.subject,
+        Subject::Role {
+            role_id: "r-mod".into()
+        }
+    );
+    assert_eq!(
+        (rule.allow.clone(), rule.deny.clone()),
+        (
+            vec!["sendMessages".to_owned()],
+            vec!["viewChannel".to_owned()]
+        )
+    );
+    s.chat_result(
+        0,
+        ResultView::Admin(Panel::Access(Rules::Saved(target.clone(), rule.subject))),
+    );
+    assert!(s.sheet.saved && !s.sheet.dirty());
+    // The role is deleted elsewhere while its exceptions are edited.
+    click(&mut s, Hit::Act(Act::Grant("connect", 1)));
+    s.sheet.queue.push_back(Wait::List(Pane::Access));
+    let mut roles = full(ADMIN).roles;
+    roles.retain(|r| r.id != "r-mod");
+    s.chat_result(
+        0,
+        ResultView::Admin(Panel::Access(Rules::Rules(
+            target,
+            "ogólny".into(),
+            roles,
+            vec![],
+        ))),
+    );
+    assert_eq!(s.sheet.role, None);
+    assert!(!s.sheet.dirty() && !s.sheet.error.is_empty());
+}
+
+#[test]
+fn the_editor_stays_open_over_a_failed_save() {
+    let perms = &["manageChannels", "manageRoles"];
+    let mut s = scene(1280, 800, perms, "me");
+    assert!(s.open_channel_settings("c1"));
+    s.take_action();
+    s.chat_result(0, ResultView::Admin(Panel::Sheet(context(perms, &[]))));
+    click(&mut s, Hit::Nav(Pane::Access));
+    assert!(matches!(
+        next(&mut s),
+        Some(Op::Admin(Request::Access(Access::List(_))))
+    ));
+    s.chat_result(
+        0,
+        ResultView::Admin(Panel::Access(Rules::Rules(
+            Target::Channel("c1".into()),
+            "ogólny".into(),
+            full(ADMIN).roles,
+            rules(),
+        ))),
+    );
+    press(&mut s, |a| matches!(a, Act::Role(id) if id == "r-mod"));
+    click(&mut s, Hit::Act(Act::Grant("connect", 1)));
+    press(&mut s, |a| *a == Act::SaveGrants);
+    assert!(matches!(
+        s.take_action(),
+        Some(Action::Chat(
+            0,
+            Op::Admin(Request::Access(Access::Save(..)))
+        ))
+    ));
+    s.chat_result(0, ResultView::Error("Brak dostępu"));
+    assert!(matches!(next(&mut s), Some(Op::Admin(Request::Sheet))));
+    s.chat_result(0, ResultView::Admin(Panel::Sheet(context(perms, &[]))));
+    assert_eq!(s.sheet.role, Some("r-mod".into()));
+    assert!(s.sheet.dirty() && shown(&s).contains(&s.sheet.error));
+}
+
+#[test]
+fn a_role_opens_from_what_is_saved_and_unsaved_changes_hold_the_sheet() {
+    let role = |id: &str| Hit::Act(Act::Role(id.into()));
+    let mut s = listed(ADMIN);
+    click(&mut s, role("r-mod"));
+    click(&mut s, Hit::Act(Act::Grant("connect", 1)));
+    // Leaving would lose it: the pane stays and says why under the rows.
+    click(&mut s, Hit::Nav(Pane::Room));
+    assert_eq!(s.sheet.pane, Pane::Access);
+    assert!(shown(&s).contains(web!("settings.unsaved.blockedDetail")));
+    press(&mut s, |a| *a == Act::DropGrants);
+    assert!(!s.sheet.dirty() && s.sheet.role.is_some());
+    // Opening another role starts from what is saved for it.
+    click(&mut s, Hit::Act(Act::Grant("connect", 1)));
+    click(&mut s, role("r-member"));
+    assert!(!s.sheet.dirty() && s.sheet.form.perms.is_empty());
+    click(&mut s, role("r-member"));
+    assert!(s.sheet.role.is_none());
+}
+
+#[test]
+fn exceptions_are_only_read_without_a_say_over_roles() {
+    let mut s = listed(&["manageChannels"]);
+    assert!(shown(&s).contains(web!("settings.permissionOverridesUnsupported")));
+    click(&mut s, Hit::Act(Act::Role("r-mod".into())));
+    assert!(s.sheet.role.is_none());
+}

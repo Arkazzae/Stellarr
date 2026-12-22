@@ -1184,6 +1184,7 @@ macro_rules! web {
     ("settings.permission.sendMessages") => { tr!("Wysyłanie wiadomości", "Send messages", "Nachrichten senden") };
     ("settings.permission.viewAuditLog") => { tr!("Dziennik zdarzeń", "Audit log", "Auditprotokoll") };
     ("settings.permission.viewChannel") => { tr!("Wyświetlanie kanałów", "View channels", "Kanäle anzeigen") };
+    ("settings.permissionOverridesUnsupported") => { tr!("Nie masz uprawnienia do zarządzania rolami, więc wyjątki są tylko do odczytu.", "You do not have permission to manage roles, so overrides are read-only.", "Sie haben keine Berechtigung, Rollen zu verwalten, daher sind Overrides schreibgeschützt.") };
     ("settings.privacy.detail") => { tr!("Kto może się z Tobą skontaktować i co o Tobie widzi", "Who can contact you and what they can see", "Wer Sie kontaktieren darf und welche Informationen sichtbar sind") };
     ("settings.privacy.title") => { tr!("Prywatność", "Privacy", "Datenschutz") };
     ("settings.publicServer") => { tr!("Serwer publiczny", "Public server", "Öffentlicher Server") };
@@ -1786,6 +1787,10 @@ macro_rules! web_form {
     ("settings.copyInvite") => { tr!("Kopiuj zaproszenie {url}", "Copy invite {url}", "Einladungslink {url} kopieren") };
     ("settings.deleteEmoji") => { tr!("Usuń emoji {name}", "Delete emoji {name}", "Emoji {name} löschen") };
     ("settings.expires") => { tr!("wygasa {time}", "expires {time}", "läuft {time} ab") };
+    ("settings.permission.allowCount") => { tr!("+{count} zezwoleń", "+{count} allowed", "+ {count} erlaubt") };
+    ("settings.permission.denyCount") => { tr!("−{count} odmów", "−{count} denied", "− {count} verweigert") };
+    ("settings.permission.editForRole") => { tr!("Edytuj uprawnienia roli {name}", "Edit {name}'s permissions", "Berechtigungen für {name} bearbeiten") };
+    ("settings.permission.forRole") => { tr!("Wyjątki dla roli {name}", "Exceptions for {name}", "Ausnahmen für {name}") };
     ("settings.revokeInvite") => { tr!("Unieważnij zaproszenie {url}", "Revoke invite {url}", "Einladungslink {url} widerrufen") };
     ("srv.audit.a.bot.accept") => { tr!("{actor} przyjął(-ęła) nową wersję bota {target}", "{actor} accepted a new revision of the bot {target}", "{actor} hat eine neue Version des Bots {target} angenommen") };
     ("srv.audit.a.bot.channels") => { tr!("{actor} zmienił(a) kanały bota {target}", "{actor} changed the channels of the bot {target}", "{actor} hat die Kanäle des Bots {target} geändert") };

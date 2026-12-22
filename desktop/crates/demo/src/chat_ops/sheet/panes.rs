@@ -99,6 +99,9 @@ pub(super) enum Act {
     Mute(bool),
     /// A permission's exception: inherit, allow or deny.
     Grant(&'static str, u8),
+    /// Puts the open role's exceptions back as they are saved.
+    DropGrants,
+    SaveGrants,
     /// Switches the new channel between text and voice.
     Kind,
     /// Moves the new channel to a section, or out of sections for a kind.
@@ -183,9 +186,7 @@ pub(super) enum Mark {
     Avatar(String),
     /// A person's face with the web's status dot: their id and presence.
     Person(String, String),
-    Color(Color),
     Icon(&'static str),
-    Emoji(String),
     /// A server by its name and picture: the picture once it has loaded,
     /// the initials of its name until then or without one.
     Server(String, Option<String>),
@@ -197,11 +198,8 @@ pub(super) enum Control {
     Area(usize, &'static str),
     Switch(bool, Option<Act>),
     Buttons(Vec<Button>),
-    Value(String),
     /// A picked value shown as a field that opens its options.
     Choice(usize, String),
-    /// Inherit, allow or deny for one permission.
-    Tri(&'static str, u8),
     /// One choice of a group: picked or not, and what picks it.
     Radio(bool, Act),
 }
@@ -210,6 +208,8 @@ pub(super) enum Block {
     Section(String),
     /// One whose heading starts with an icon in a colour.
     Marked(&'static str, Color, String),
+    /// One with a button at the end of its heading.
+    Headed(String, Button),
     Row(String, String, Control),
     Item {
         mark: Mark,
@@ -290,7 +290,11 @@ impl ChatScene {
             return b;
         };
         // These say it in their list, once they have it.
-        let own = matches!(s.pane, Pane::Members | Pane::Invites | Pane::Bans);
+        let own = match s.pane {
+            Pane::Members | Pane::Invites | Pane::Bans => true,
+            Pane::Access => s.role.is_some(),
+            _ => false,
+        };
         if !own || s.missing(s.pane) {
             s.refused(&mut b);
         }
@@ -307,7 +311,8 @@ impl ChatScene {
             Pane::Invites => self.invites(&mut b),
             Pane::Bans => self.bans_pane(&mut b),
             Pane::Audit => self.audit_pane(&mut b),
-            Pane::Room | Pane::Alerts | Pane::Access => self.scope_blocks(c, &mut b),
+            Pane::Room | Pane::Alerts => self.scope_blocks(c, &mut b),
+            Pane::Access => self.exceptions_pane(&mut b),
             Pane::Webhooks => self.webhooks_pane(&mut b),
             Pane::Bots => self.bots_pane(&mut b),
         }
@@ -517,6 +522,7 @@ impl ChatScene {
                 Wait::Write,
                 Op::Board(Box::new(Board::Rules(everyone, limited))),
             ),
+            Act::Role(id) if self.sheet.pane == Pane::Access => self.open_exceptions(id),
             Act::Role(id) => {
                 self.sheet.role = Some(id);
                 self.sheet.scroll = 0;
@@ -612,6 +618,8 @@ impl ChatScene {
                     _ => {}
                 }
             }
+            Act::DropGrants => self.sheet_activate(Hit::Reset),
+            Act::SaveGrants if self.sheet.dirty() => self.save_sheet(),
             // What is being made keeps its kind and place until the answer.
             Act::Kind if !busy => {
                 self.sheet.kind = if self.sheet.kind == "voice" {

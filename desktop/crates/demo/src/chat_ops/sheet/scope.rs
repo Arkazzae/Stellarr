@@ -2,8 +2,7 @@
 //! same sheet as server settings. The rail, its menus and the channels pane
 //! open them through the entry points below.
 use super::*;
-use panes::{Block, Control, Mark, Tone, button, edit, hex};
-use roles::permission;
+use panes::{Block, Control};
 use stellarr_client::chat_ops::admin::{ChannelChange, Pace, Role, Room, access::Section};
 
 /// The slow mode steps, in seconds; 0 is off.
@@ -12,26 +11,6 @@ const SLOW: [u32; 8] = [0, 5, 10, 30, 60, 300, 900, 3600];
 const LIMITS: [u32; 9] = [0, 2, 4, 6, 8, 10, 16, 25, 50];
 /// Hours of silence before a channel leaves the rail; 0 means never.
 const HIDE: [u32; 5] = [0, 1, 24, 72, 168];
-/// What a channel or section can allow or deny, in the web's order. Server
-/// wide powers have no exceptions.
-pub(super) const OVERRIDABLE: [&str; 15] = [
-    "viewChannel",
-    "manageServer",
-    "manageChannels",
-    "manageRoles",
-    "manageMembers",
-    "manageMessages",
-    "moderateMembers",
-    "manageBans",
-    "viewAuditLog",
-    "sendMessages",
-    "attachFiles",
-    "addReactions",
-    "mentionEveryone",
-    "connect",
-    "createInvite",
-];
-
 /// A rail group of the create dialog: caption, section, kind outside
 /// sections, and its rows as voice flags and names.
 type Group = (String, Option<String>, &'static str, Vec<(bool, String)>);
@@ -89,34 +68,6 @@ pub(super) fn slug(typed: &str) -> String {
     }
     out
 }
-fn summary(rule: Option<&Rule>) -> String {
-    let (allow, deny) = rule.map_or((0, 0), |r| (r.allow.len(), r.deny.len()));
-    let mut parts = vec![];
-    if allow > 0 {
-        parts.push(tr_fmt!(
-            "+{allow} zezwoleń",
-            "+{allow} allowed",
-            "+{allow} erlaubt"
-        ));
-    }
-    if deny > 0 {
-        parts.push(tr_fmt!(
-            "−{deny} odmów",
-            "−{deny} denied",
-            "−{deny} verweigert"
-        ));
-    }
-    if parts.is_empty() {
-        web!("settings.permission.inheritsAll").into()
-    } else {
-        parts.join(" · ")
-    }
-}
-fn role_rule<'a>(rules: &'a [Rule], id: &str) -> Option<&'a Rule> {
-    rules
-        .iter()
-        .find(|r| matches!(&r.subject, Subject::Role { role_id } if role_id == id))
-}
 fn room<'a>(c: &'a Context, id: &str) -> Option<&'a Room> {
     c.menu.channels.iter().find(|r| r.id == id)
 }
@@ -149,7 +100,7 @@ pub(super) fn form(s: &Sheet) -> Form {
         },
         (_, Pane::Access, _) => match (&s.role, &s.rules) {
             (Some(id), Some((_, rules))) => {
-                let rule = role_rule(rules, id);
+                let rule = exceptions::role_rule(rules, id);
                 Form::new(
                     vec![],
                     rule.map_or_else(Vec::new, |r| r.allow.clone()),
@@ -426,74 +377,7 @@ impl ChatScene {
                     Control::Switch(muted, Some(Act::Mute(!muted))),
                 ));
             }
-            (scope, Pane::Access) => {
-                let Some((roles, rules)) = &s.rules else {
-                    return s.unread(web!("channel.channelPermissions"), b);
-                };
-                if let Some(id) = &s.role
-                    && let Some(r) = roles.iter().find(|r| &r.id == id)
-                {
-                    return self.grants(r, b);
-                }
-                b.push(Block::Note(
-                    if matches!(scope, Scope::Section(_)) {
-                        web!("section.permissionsDetailText")
-                    } else {
-                        web!("channel.permissionsDetailText")
-                    }
-                    .into(),
-                ));
-                if self.can("manageRoles") {
-                    b.push(Block::Head(vec![button(
-                        web!("channel.openServerRoles"),
-                        Act::ServerRoles,
-                        Tone::Plain,
-                    )]));
-                }
-                b.push(Block::Section(web!("channel.channelPermissions").into()));
-                if roles.is_empty() {
-                    b.push(Block::Note(web!("channel.noRoles").into()));
-                }
-                for r in roles {
-                    b.push(Block::Item {
-                        mark: Mark::Color(hex(&r.color).unwrap_or(BRAND)),
-                        title: r.name.clone(),
-                        detail: summary(role_rule(rules, &r.id)),
-                        tag: None,
-                        buttons: vec![button(edit(), Act::Role(r.id.clone()), Tone::Plain)],
-                    });
-                }
-            }
             _ => {}
-        }
-    }
-    /// One role's exceptions, inherit, allow or deny for each permission.
-    fn grants(&self, role: &Role, b: &mut Vec<Block>) {
-        let f = &self.sheet.form;
-        b.push(Block::Back(
-            tr!("Wszystkie role", "All roles", "Alle Rollen").into(),
-        ));
-        b.push(Block::Note(web!("settings.permission.legend").into()));
-        let name = &role.name;
-        b.push(Block::Section(tr_fmt!(
-            "Wyjątki dla roli {name}",
-            "Exceptions for {name}",
-            "Ausnahmen für {name}"
-        )));
-        for key in OVERRIDABLE {
-            let (label, detail) = permission(key);
-            let grant = if f.perms.iter().any(|p| p == key) {
-                1
-            } else if f.deny.iter().any(|p| p == key) {
-                2
-            } else {
-                0
-            };
-            b.push(Block::Row(
-                label.into(),
-                detail.into(),
-                Control::Tri(key, grant),
-            ));
         }
     }
     /// The rail as it is, with the new channel's row where it will sit.

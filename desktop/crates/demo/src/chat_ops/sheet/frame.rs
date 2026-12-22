@@ -224,12 +224,10 @@ pub(super) fn item_face(sort: Option<&Sort>) -> Face {
         _ => Face::new(14, 550),
     }
 }
-/// A row's label: `.sv-pane .frm-lab` is 14/500 and a permission row
-/// 14/550; the server dialog's field labels are 13/550 and its switch and
-/// option rows 14/550.
+/// A row's label: `.sv-pane .frm-lab` is 14/500; the server dialog's field
+/// labels are 13/550 and its switch and option rows 14/550.
 fn row_face(scope: &Scope, control: &Control) -> Face {
     match (scope, control) {
-        (_, Control::Tri(..)) => Face::new(14, 550),
         (Scope::NewServer, Control::Input(..) | Control::Area(..) | Control::Buttons(_)) => {
             Face::new(13, 550)
         }
@@ -408,7 +406,8 @@ impl ChatScene {
         let s = &self.sheet;
         if making {
             self.place_making_footer(&mut f);
-        } else if s.form.dirty() || s.saved || s.scope.creates() {
+        } else if (s.form.dirty() || s.saved || s.scope.creates()) && s.pane != Pane::Access {
+            // Exceptions have their own buttons under them.
             f.save = Some(if full {
                 Rect::new(
                     main.x + 12,
@@ -702,6 +701,27 @@ impl ChatScene {
                         .push(Paint::Own(r, Box::new(rows::Mark(mark, color))));
                     f.paint.push(Paint::Heading(r.x + 26, y + 6, title));
                     y += 38;
+                    card = Some((f.paint.len(), y));
+                    f.paint.push(Paint::Rule(Rect::default()));
+                    rows_in_card = 0;
+                }
+                Block::Headed(title, b) => {
+                    close(&mut f.paint, &mut card, &mut y);
+                    let (bw, bh) = (sized(&b, place), place.height(&b.control()));
+                    // The button goes under a heading that leaves it no room.
+                    let end = x0 + w as i32 - 4;
+                    let named = Face::new(14, 600).width(&title);
+                    if named + 8 + bw + 8 > w {
+                        f.paint.push(Paint::Heading(x0 + 4, y + 6, title));
+                        y += 38;
+                    } else {
+                        let lead = (bh as i32 - 18) / 2;
+                        f.paint.push(Paint::Heading(x0 + 4, y + lead, title));
+                    }
+                    let r = Rect::new(end - bw as i32, y, bw, bh);
+                    f.targets.push((r, Hit::Act(b.act.clone()), true));
+                    f.paint.push(Paint::Button(r, b));
+                    y += bh as i32 + 8;
                     card = Some((f.paint.len(), y));
                     f.paint.push(Paint::Rule(Rect::default()));
                     rows_in_card = 0;
@@ -1094,38 +1114,6 @@ impl ChatScene {
                             f.targets.push((r, Hit::Act(act.clone()), true));
                             lh
                         }
-                        Control::Tri(key, grant) => {
-                            let labels = [
-                                web!("settings.permission.inherit"),
-                                web!("settings.permission.allow"),
-                                web!("settings.permission.deny"),
-                            ];
-                            // `.perm-tri`: 228 px at the row's end, or the
-                            // whole row under its name.
-                            let tw = if wide { cw.min(228) } else { cw };
-                            let th = if f.full { 50 } else { 32 };
-                            let track = Rect::new(cx + (cw - tw) as i32, cy, tw, th);
-                            f.paint.push(Paint::Track(track));
-                            let cells = controls::cells(track, 3).zip(labels);
-                            for (n, (r, label)) in (0u8..).zip(cells) {
-                                let on = *grant == n;
-                                f.paint.push(Paint::Segment(r, label.into(), n, on));
-                                f.targets.push((r, Hit::Act(Act::Grant(key, n)), true));
-                            }
-                            th
-                        }
-                        Control::Value(text) => {
-                            let h = text_height(text, 14, cw, 20);
-                            if h > 0 {
-                                f.paint.push(Paint::Text(
-                                    Rect::new(cx, cy + 1, cw, h),
-                                    text.clone(),
-                                    14,
-                                    BODY,
-                                ));
-                            }
-                            h
-                        }
                     };
                     let content = if below {
                         label_h + 10 + control_h
@@ -1136,8 +1124,7 @@ impl ChatScene {
                         // `.frm-lab` at 1.6; a name alone is centred on its
                         // switch or segments.
                         let size = face.size();
-                        let centre = switch || matches!(control, Control::Tri(..));
-                        let lead = if centre && !below && detail.is_empty() {
+                        let lead = if switch && !below && detail.is_empty() {
                             centred(size, content)
                         } else {
                             centred(size, size * 8 / 5)
@@ -2004,7 +1991,6 @@ impl ChatScene {
                 let face = Rect::new(r.x + 2, r.y + 2, 32, 32);
                 self.person_face(s, face, id, Some(presence), PANEL);
             }
-            Mark::Color(color) => s.rounded(Rect::new(r.x + 8, r.y + 8, 20, 20), 10, *color),
             Mark::Icon(name) => {
                 s.rounded(r, 10, OVER);
                 icon(s, name, r.x + 9, r.y + 9, 18, BODY);
@@ -2028,17 +2014,6 @@ impl ChatScene {
                     &initials,
                     ON_BRAND,
                 );
-            }
-            Mark::Emoji(code) => {
-                if !images::draw_emoji(
-                    s,
-                    &self.images.emoji,
-                    code,
-                    Rect::new(r.x + 4, r.y + 4, 28, 28),
-                ) {
-                    s.rounded(r, 10, OVER);
-                    icon(s, "smiley", r.x + 9, r.y + 9, 18, BODY);
-                }
             }
         }
     }

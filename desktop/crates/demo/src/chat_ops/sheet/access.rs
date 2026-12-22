@@ -307,6 +307,9 @@ impl ChatScene {
                 }
                 _ => {}
             }
+            if let (Hit::Act(Act::Role(id)), Pane::Access) = (&hit, s.pane) {
+                node.set_expanded(s.role.as_ref() == Some(id));
+            }
             if matches!(hit, Hit::Act(Act::RoleMenu(_) | Act::MemberMenu(_))) {
                 node.set_has_popup(HasPopup::Menu);
             }

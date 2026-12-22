@@ -10,6 +10,7 @@ mod bans;
 mod bot_pane;
 mod directory;
 mod emoji;
+mod exceptions;
 mod frame;
 mod hooks;
 mod invite;
@@ -700,6 +701,9 @@ impl ChatScene {
         if self.sheet.dirty() {
             self.sheet.blocked = true;
             self.sheet.nudges += 1;
+            if self.sheet.pane == Pane::Access {
+                self.show_exceptions_foot();
+            }
             return;
         }
         then(self)
@@ -1200,7 +1204,7 @@ impl ChatScene {
             }
             return;
         }
-        if self.sheet.role.is_some() {
+        if self.sheet.role.is_some() && self.sheet.pane == Pane::Roles {
             self.guarded(|c| {
                 c.sheet.role = None;
                 c.sheet.form = Form::default();
