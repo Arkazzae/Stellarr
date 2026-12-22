@@ -8,7 +8,9 @@ use reqwest::multipart::{Form, Part};
 use std::{path::PathBuf, time::Duration};
 use tokio::sync::Semaphore;
 
-const PATIENCE: Duration = Duration::from_secs(10);
+/// How long a file is measured before it goes alone. In tests longer than
+/// any machine takes: there a slow one would only lose what they look for.
+const PATIENCE: Duration = Duration::from_secs(if cfg!(test) { 600 } else { 10 });
 /// Pictures larger than this are not read into memory to be measured.
 const LARGEST: u64 = 64 * 1024 * 1024;
 /// A message can hold ten photos, each a few hundred megabytes when open.
@@ -101,6 +103,9 @@ fn playable(held: Held, video: bool) -> Option<Extras> {
 
 /// What is known of a file of the type `mime`.
 pub(in crate::chat_ops) async fn of(mime: &str, held: Held) -> Extras {
+    within(mime, held, PATIENCE).await
+}
+async fn within(mime: &str, held: Held, patience: Duration) -> Extras {
     let work: fn(Held) -> Option<Extras> = match mime.split('/').next() {
         Some("image") => picture,
         Some("video") => |held| playable(held, true),
@@ -114,10 +119,43 @@ pub(in crate::chat_ops) async fn of(mime: &str, held: Held) -> Extras {
         let _turn = turn;
         work(held)
     });
-    tokio::time::timeout(PATIENCE, work)
+    tokio::time::timeout(patience, work)
         .await
         .ok()
         .and_then(Result::ok)
         .flatten()
         .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_not_measured_in_time_goes_alone() {
+        let mut png = std::io::Cursor::new(vec![]);
+        image::RgbImage::new(40, 20)
+            .write_to(&mut png, image::ImageFormat::Png)
+            .unwrap();
+        let png = Bytes::from(png.into_inner());
+        // The one thread that measures is busy, so the time always runs out
+        // first, however fast the machine is.
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .max_blocking_threads(1)
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let (free, busy) = std::sync::mpsc::channel::<()>();
+            tokio::task::spawn_blocking(move || busy.recv());
+            let alone = within("image/png", Held::Memory(png.clone()), Duration::ZERO).await;
+            assert!(alone.fields.is_empty() && alone.pictures.is_empty());
+            drop(free);
+            let measured = of("image/png", Held::Memory(png)).await;
+            assert_eq!(
+                measured.fields[..2],
+                [("width", "40".to_owned()), ("height", "20".to_owned())]
+            );
+        });
+    }
 }
