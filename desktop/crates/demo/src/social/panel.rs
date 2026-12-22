@@ -285,6 +285,7 @@ impl ChatScene {
         }
         // A question lies over the drawer it was asked from.
         if let Some(q) = self.ask_question() {
+            s.backdrop(whole, 0, crate::dialog::NEAR);
             s.fill(whole, self.appearance.tones.scrim_strong);
             self.draw_question(s, &q);
         }

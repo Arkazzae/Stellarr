@@ -620,7 +620,9 @@ impl ChatScene {
         if self.phone() {
             s.fill(f.card, ROOM);
         } else {
-            s.fill(Rect::new(0, 0, self.geometry.w, h), tones.scrim_strong);
+            let window = Rect::new(0, 0, self.geometry.w, h);
+            s.backdrop(window, 0, crate::dialog::FAR);
+            s.fill(window, tones.scrim_strong);
             self.modal_shadow(s, f.card, 16);
             s.rounded(f.card, 16, ROOM);
             s.border(f.card, 16, 1, tones.line_subtle);
