@@ -81,6 +81,12 @@ impl Face {
     pub const fn line(self, y: i32, height: u32) -> LineBox {
         self.line_in(80 * self.half as u32, y, height)
     }
+    /// [Face::line] in a box that begins `rest` 64ths of a pixel under `y`.
+    pub const fn line_from(self, y: i32, rest: i32, height: u32) -> LineBox {
+        let line = 80 * self.half as u32;
+        let below = 100 * height as i32 - line as i32 + rest * 25 / 8;
+        LineBox::laid(self.half as u32, line, y, below)
+    }
     /// [LineBox::centred_in] for text in this face, half pixels included.
     pub const fn line_in(self, line: u32, y: i32, height: u32) -> LineBox {
         LineBox::laid(self.half as u32, line, y, 100 * height as i32 - line as i32)
@@ -162,18 +168,29 @@ impl Face {
     /// See [wrap].
     pub fn wrap(self, value: &str, max_width: u32) -> impl Iterator<Item = &str> {
         let parts = None::<fn(usize) -> Self>;
-        wrap_inner(value, self.font_for(value), max_width, parts, true)
+        wrap_inner(value, self.font_for(value), max_width, parts, true, NEAREST)
     }
-    /// [Face::wrap] of text with parts in other faces, a bold word say:
+    /// [Face::wrap] in a room the window leaves, not one as wide as [width]
+    /// makes a box for its words: as in the browser, a line does not fit when
+    /// it is wider by any part of a pixel.
+    pub fn wrap_strictly(self, value: &str, room: u32) -> impl Iterator<Item = &str> {
+        let parts = None::<fn(usize) -> Self>;
+        wrap_inner(value, self.font_for(value), room, parts, true, UP)
+    }
+    /// How many lines [Face::wrap_strictly] makes.
+    pub fn strict_count(self, value: &str, room: u32) -> u32 {
+        self.wrap_strictly(value, room).count() as u32
+    }
+    /// [Face::wrap_strictly] of text with parts in other faces, a bold word say:
     /// `parts` names the face at a byte of `value`.
     pub fn wrap_parts(
         self,
         value: &str,
-        max_width: u32,
+        room: u32,
         parts: Option<impl Fn(usize) -> Self>,
     ) -> impl Iterator<Item = &str> {
         let simple = parts.is_none();
-        wrap_inner(value, self.font_for(value), max_width, parts, simple)
+        wrap_inner(value, self.font_for(value), room, parts, simple, UP)
     }
     /// See [line_count].
     pub fn line_count(self, value: &str, max_width: u32) -> u32 {
@@ -1029,20 +1046,20 @@ pub fn line_count(value: &str, size: u32, max_width: u32) -> u32 {
     Face::regular(size).line_count(value, max_width)
 }
 fn count_lines(value: &str, font: Font, max_width: u32) -> u32 {
-    if fits(value, font, max_width) == Some(value.len()) {
+    if fits(value, font, max_width, NEAREST) == Some(value.len()) {
         return 1;
     }
     let parts = None::<fn(usize) -> Face>;
-    wrap_inner(value, font, max_width, parts, true).count() as u32
+    wrap_inner(value, font, max_width, parts, true, NEAREST).count() as u32
 }
 /// Where the first line of `line` ends, at a line break or the end, when
 /// it fits however its pairs kern. None when it may not, or when it holds a
 /// character the cut's Latin table lacks. Stops at the width, so a long
 /// paragraph is read only as far as its first line.
-fn fits(line: &str, font: Font, max_width: u32) -> Option<usize> {
+fn fits(line: &str, font: Font, max_width: u32, round: u64) -> Option<usize> {
     let limit = (i64::from(max_width) + 1) * 64;
     let track = (font.track + 1023) >> 10;
-    let mut pen = 32_i64;
+    let mut pen = round as i64;
     for (i, c) in line.char_indices() {
         let latin = font.latin(c);
         if latin.advance == 0 {
@@ -1071,17 +1088,23 @@ pub fn wrap(value: &str, size: u32, max_width: u32) -> impl Iterator<Item = &str
     Face::regular(size).wrap(value, max_width)
 }
 
+/// What brings an advance in 1/64 pixels to a whole one: to the nearest, as
+/// [width] does, or up.
+const NEAREST: u64 = 32;
+const UP: u64 = 63;
+
 fn wrap_inner(
     value: &str,
     font: Font,
     max_width: u32,
     parts: Option<impl Fn(usize) -> Face>,
     mut simple: bool,
+    round: u64,
 ) -> impl Iterator<Item = &str> {
     let mut remaining = Some(value);
     std::iter::from_fn(move || {
         let line = remaining.take()?.trim_start_matches(' ');
-        let mut pen = 32_u64;
+        let mut pen = round;
         let mut last_space = None;
         let mut kern = Kerning::default();
         let scan = |i: usize, ch: char, n: i64, pen: &mut u64, last_space: &mut Option<usize>| {
@@ -1108,7 +1131,7 @@ fn wrap_inner(
             }
             None
         };
-        if simple && let Some(end) = fits(line, font, max_width) {
+        if simple && let Some(end) = fits(line, font, max_width, round) {
             // Most lines fit however their pairs kern, and need none read.
             let next = line[end..].chars().next();
             return match next.and_then(|c| scan(end, c, 0, &mut pen, &mut last_space)) {
@@ -1153,7 +1176,7 @@ fn wrap_inner(
                 return Some(head);
             }
             // Restart from the base of any extended grapheme cluster.
-            pen = 32;
+            pen = round;
             last_space = None;
             kern = Kerning::default();
             let from = line.as_ptr() as usize - value.as_ptr() as usize;
@@ -1472,17 +1495,20 @@ mod tests {
         let parts = |start: usize| move |i: usize| if i < start { face } else { bold };
         for width in 0..500 {
             let wrap = |start| face.wrap_parts(text, width, Some(parts(start)));
-            assert!(wrap(text.len()).eq(face.wrap(text, width)), "{width}");
-            assert!(wrap(0).eq(bold.wrap(text, width)), "{width}");
+            assert!(
+                wrap(text.len()).eq(face.wrap_strictly(text, width)),
+                "{width}"
+            );
+            assert!(wrap(0).eq(bold.wrap_strictly(text, width)), "{width}");
             assert!(
                 face.wrap_parts(text, width, None::<fn(usize) -> Face>)
-                    .eq(face.wrap(text, width))
+                    .eq(face.wrap_strictly(text, width))
             );
             for line in wrap(from).filter(|l| l.contains(' ')) {
                 let at = line.as_ptr() as usize - text.as_ptr() as usize;
                 let (plain, heavy) = line.split_at(from.saturating_sub(at).min(line.len()));
                 let wide = face.run_advance(plain) + bold.run_advance(heavy);
-                assert!((wide + 32) / 64 <= width.into(), "{line} at {width}");
+                assert!(wide <= 64 * u64::from(width), "{line} at {width}");
             }
         }
     }
@@ -1684,7 +1710,8 @@ mod tests {
                         Face::regular(15).font(),
                         limit,
                         None::<fn(usize) -> Face>,
-                        false
+                        false,
+                        NEAREST
                     )),
                     "{text} at {limit}"
                 );
@@ -1726,6 +1753,18 @@ mod tests {
         assert!(wrap("", 15, limit).eq([""]));
         assert!(wrap("  \n  ", 15, 0).eq(["", ""]));
         assert!(wrap("A  B", 15, limit - 1).eq(["A", "B"]));
+    }
+
+    #[test]
+    fn a_strict_room_takes_no_part_of_a_pixel_more() {
+        // The foot of the sign-in page at 420 px, which Chrome breaks: it is
+        // less than half a pixel wider than its 380.
+        let face = Face::regular(14);
+        let foot = "Nie masz konta? Na serwer Stellarr dołącza się z\u{a0}zaproszenia.";
+        assert_eq!((face.width(foot), face.wrap(foot, 380).count()), (380, 1));
+        let (first, rest) = foot.split_at(foot.find("z\u{a0}").unwrap());
+        assert!(face.wrap_strictly(foot, 380).eq([first.trim_end(), rest]));
+        assert_eq!(face.wrap_strictly(foot, 381).count(), 1);
     }
 
     #[test]

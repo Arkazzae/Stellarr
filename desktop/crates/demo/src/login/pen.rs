@@ -332,10 +332,12 @@ impl<'a> Pen<'a> {
 
     /// The mark and the name.
     pub fn lockup(&mut self) {
+        // The word's line stands in the middle of the 32 px, not of the
+        // pixels the mark is brought to.
+        let y = text_y(19, self.y + 650, 1900);
         let r = self.block(32);
         if let Some(p) = &mut self.paper {
             icons::draw(p.s, "brand", r.x, r.y, 32, p.tones.mark);
-            let y = LineBox::centred_in(19, 1900, r.y, 32);
             let face = Face::new(19, 600).tracking(-10);
             face.draw(p.s, r.x + 39, y, "Stellarr", INK);
         }
@@ -363,7 +365,7 @@ impl<'a> Pen<'a> {
     }
     fn paragraph(&mut self, text: &str, face: Face, (color, line): (Color, i32), kind: Kind) {
         let top = self.y;
-        let lines: Vec<&str> = face.wrap(text, self.w).collect();
+        let lines: Vec<&str> = face.wrap_strictly(text, self.w).collect();
         self.lines(&lines, face, color, line);
         self.say(top, kind, text);
     }
@@ -375,7 +377,12 @@ impl<'a> Pen<'a> {
             (28, 3304)
         };
         let (face, top) = (Face::new(size, 600).tracking(-15), self.y);
+        // The 6.5 px under the line of the smaller one round up at this
+        // weight, which lifts its words by a pixel.
+        let lift = if size == 25 { 100 } else { 0 };
+        self.y -= lift;
         self.lines(&balance(face, text, self.w), face, INK, line);
+        self.y += lift;
         self.say(top, Kind::Heading, text);
     }
     pub fn description(&mut self, text: &str) {

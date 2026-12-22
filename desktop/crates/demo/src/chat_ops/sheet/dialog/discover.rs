@@ -218,7 +218,7 @@ impl ChatScene {
         };
         let top = p.top();
         let text = web!("shell.serverDiscoveryFailed");
-        let lines = SMALL.line_count(text, words.max(1));
+        let lines = SMALL.strict_count(text, words.max(1));
         let tall = (lines * 1885).div_ceil(100);
         let (high, button) = if full {
             let y = top + 14 + tall as i32 + 12;
@@ -249,7 +249,7 @@ impl ChatScene {
     fn none_box(&self, p: &mut Pen<Hit>, title: &str, detail: &str) {
         p.skip(2);
         let words = p.w - 46;
-        let lines = SMALL.line_count(detail, words).max(1);
+        let lines = SMALL.strict_count(detail, words).max(1);
         let tall = 24. + 3. + 7. + 22.4 + 7. + 18.85 * lines as f32;
         let high = ((tall + 46.).ceil() as u32).max(152);
         let at = Rect::new(p.x, p.top(), p.w, high);

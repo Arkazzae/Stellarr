@@ -2058,3 +2058,40 @@ fn a_reader_hears_which_field_was_refused_and_why() {
     login.opening();
     assert!(named(&login, web!("auth.login.checking")).is_busy());
 }
+
+/// Chrome's last rows of ink under the name and the heading, and its lines of
+/// the sentence at the foot, which is half a pixel wider than a phone's page.
+#[test]
+fn the_page_puts_its_words_on_the_browsers_rows() {
+    language::sign_in(language::Locale::Pl);
+    for (w, h, name, heading, lines) in [
+        (
+            1280,
+            800,
+            (233, 156, 67, 34, 178),
+            (190, 200, 140, 45, 239),
+            1,
+        ),
+        (420, 720, (57, 56, 68, 34, 78), (18, 200, 122, 46, 239), 2),
+    ] {
+        let mut login = Login::new(w, h, "https://chat.example.test".into());
+        login.facts = Some(facts("Stellarr", false, false));
+        let mut s = Surface::new(w, h);
+        login.draw(&mut s, &DeviceTheme::default());
+        let at = |x: u32, y: u32| {
+            let i = 4 * (y * w + x) as usize;
+            [0, 1, 2].map(|k| i32::from(s.pixels()[i + k]))
+        };
+        for (x, y, wide, tall, last) in [name, heading] {
+            let ground = at(x, y);
+            let ink = |x, y| (0..3).any(|k| (at(x, y)[k] - ground[k]).abs() > 40);
+            let row = (y..y + tall)
+                .rev()
+                .find(|&y| (x..x + wide).any(|x| ink(x, y)));
+            assert_eq!(row, Some(last), "{w}");
+        }
+        let (_, said) = login.reading();
+        let foot = said.iter().find(|s| s.words.starts_with("Nie masz konta?"));
+        assert_eq!(foot.unwrap().rect.height, 21 * lines, "{w}");
+    }
+}

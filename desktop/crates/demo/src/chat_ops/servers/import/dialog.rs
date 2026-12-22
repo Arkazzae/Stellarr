@@ -124,15 +124,16 @@ fn dated(digits: &str) -> (String, usize) {
 /// `.summary`: names beside what they stand at, in a column as wide as the
 /// widest name.
 fn summary(p: &mut Pen<Hit>, rows: &[(&str, String)]) {
-    let names = rows.iter().map(|(name, _)| TEXT.width(name));
-    let wide = names.max().unwrap_or(0).min(p.w * 2 / 3);
-    let past = wide as i32 + 18;
+    // The column is as wide as its longest name, to a part of a pixel.
+    let names = rows.iter().map(|(name, _)| TEXT.run_advance(name));
+    let wide = names.max().unwrap_or(0).min(u64::from(p.w) * 128 / 3);
+    let past = (wide + 32) as i32 / 64 + 18;
     for (i, (name, value)) in rows.iter().enumerate() {
         if i > 0 {
             p.skip(8);
         }
         let (x, w, y) = (p.x, p.w, p.y);
-        p.w = wide;
+        p.w = wide.div_ceil(64) as u32;
         p.para(name, TEXT, 2240, BODY);
         let low = p.y;
         (p.x, p.w, p.y) = (x + past, w.saturating_sub(past as u32), y);
