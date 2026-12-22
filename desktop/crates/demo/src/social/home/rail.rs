@@ -473,13 +473,13 @@ impl ChatScene {
         }
     }
     /// Whether somebody is in a conversation's call, you among them.
-    pub(super) fn dm_in_call(&self, id: &str) -> bool {
+    pub(in crate::social) fn dm_in_call(&self, id: &str) -> bool {
         let here = self.voice.as_ref().and_then(|v| v.direct());
         here == Some(id) || self.social.calls.contains_key(id)
     }
     /// The second line: the call, the last message, or an invitation to
     /// write the first one.
-    fn preview(&self, c: &Conversation, call: bool) -> String {
+    pub(in crate::social) fn preview(&self, c: &Conversation, call: bool) -> String {
         let last = c.last_message.as_ref();
         let own = last.is_some_and(|m| m.author.id == self.shell.me_id);
         let said = match last {

@@ -238,6 +238,16 @@ impl ChatScene {
                 }
                 _ => {}
             }
+            if let Some(about) = self.social_about(b) {
+                node.set_description(about);
+            }
+            match b {
+                Button::Profile(_) if *label != "channelPanel" => {
+                    node.set_has_popup(HasPopup::Dialog)
+                }
+                Button::Near(_) | Button::Menu(_) => node.set_has_popup(HasPopup::Dialog),
+                _ => {}
+            }
             // A PIN or a recovery code goes into the same field and is left
             // out: only a message, a search and a name are read.
             let typed = match b {
@@ -467,6 +477,44 @@ impl ChatScene {
         })
     }
 
+    /// What a row says beside its name, in the order the web's page has it.
+    fn social_about(&self, b: &Button) -> Option<String> {
+        let p = &self.social;
+        let lock = |c: &Conversation| encrypted(c).then(|| web!("e2ee.lock").to_owned());
+        let words: Vec<String> = match b {
+            Button::Run(Op::Read(id, None)) => {
+                let c = p.list.conversations.iter().find(|c| c.id == *id)?;
+                let call = self.dm_in_call(id);
+                let state = friends::presence(p.user(&c.peer.id).unwrap_or(&c.peer));
+                let mark = if c.unread > 0 {
+                    Some(format!("{}{}", c.unread, web!("shell.unreadConversation")))
+                } else {
+                    call.then(|| web!("shell.activeCall").into())
+                };
+                let last = c.last_message.as_ref();
+                let ago = last.map(|m| stellarr_client::social::short_ago(&m.created_at));
+                let said = [Some(state.into()), ago, Some(self.preview(c, call)), mark];
+                lock(c)
+                    .into_iter()
+                    .chain(said.into_iter().flatten())
+                    .collect()
+            }
+            Button::Who => {
+                let c = p.current()?;
+                let state = friends::presence(p.user(&c.peer.id).unwrap_or(&c.peer));
+                [state.to_owned()].into_iter().chain(lock(c)).collect()
+            }
+            Button::Profile(id) if p.conversation.is_none() => {
+                let row = p.matches().into_iter().find(|row| row.user.id == *id)?;
+                vec![format!("@{}", row.user.username), self.state_line(&row)]
+            }
+            Button::Near(id) => vec![self.nearby_line(p.user(id)?)],
+            _ => return None,
+        };
+        let words: Vec<_> = words.into_iter().filter(|w| !w.is_empty()).collect();
+        (!words.is_empty()).then(|| words.join(", "))
+    }
+
     /// Moves the keyboard focus to the control at `i`, as Tab would. The
     /// field takes no focus of its own: typing reaches it while nothing else
     /// holds the focus.
@@ -579,6 +627,20 @@ mod tests {
             .filter(|l| l.contains("Maja Nowak"))
             .collect();
         assert!(maja.len() >= 4, "{maja:?}");
+        // Her conversation says what is drawn on its row, and her own row
+        // what stands under her name.
+        let row = format!(
+            "{}, {}, {}, 2{}",
+            web!("e2ee.lock"),
+            web!("presence.online"),
+            web!("dm.firstMessage"),
+            web!("shell.unreadConversation")
+        );
+        for about in [row.as_str(), "@maja, W górach"] {
+            let says = |i: &&Item| i.node.description() == Some(about);
+            let item = t.items.iter().find(says).expect(about);
+            assert_eq!(item.node.label(), Some("Maja Nowak"));
+        }
         press(&mut scene, web!("friends.tabAll"));
         assert!(scene.social.home.tab == Tab::All);
         let t = tree(&scene);

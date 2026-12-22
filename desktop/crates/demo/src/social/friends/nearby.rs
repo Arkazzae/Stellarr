@@ -106,7 +106,7 @@ impl ChatScene {
     }
     /// The line under a name: the call the person is in, else what they say
     /// about themselves, else their presence.
-    pub(super) fn nearby_line(&self, u: &User) -> String {
+    pub(in crate::social) fn nearby_line(&self, u: &User) -> String {
         if let Some(channel) = self.call_name(&u.id) {
             let server = self.live.as_ref().map_or("", |l| l.server.as_str());
             return tr_fmt!(

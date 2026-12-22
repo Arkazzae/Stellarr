@@ -384,7 +384,7 @@ impl ChatScene {
         label(s, at, y, at + handle_w, &handle, 13, DIM);
         label(s, x, under, end, &self.state_line(row), 12, DIM);
     }
-    fn state_line(&self, row: &home::Row) -> String {
+    pub(super) fn state_line(&self, row: &home::Row) -> String {
         use stellarr_client::chat_ops::agenda::clock;
         let what = match row.kind {
             Kind::Friend(since) => {

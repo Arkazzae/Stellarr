@@ -1639,6 +1639,7 @@ macro_rules! web {
     ("shell.stopSharing") => { tr!("Zakończ udostępnianie", "Stop sharing", "Freigabe beenden") };
     ("shell.textChannels") => { tr!("Tekstowe", "Text", "Text") };
     ("shell.unmuteSound") => { tr!("Włącz dźwięk", "Turn sound on", "Ton einschalten") };
+    ("shell.unreadConversation") => { tr!(" nieprzeczytane", " unread", " ungelesen") };
     ("shell.unreadMessages") => { tr!(" nieprzeczytanych wiadomości", " unread messages", " ungelesene Nachrichten") };
     ("shell.voiceChannels") => { tr!("Głosowe", "Voice", "Stimme") };
     ("shell.voiceConnecting") => { tr!("Łączenie…", "Connecting…", "Verbindung wird hergestellt…") };
