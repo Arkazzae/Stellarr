@@ -43,6 +43,7 @@ mod code;
 mod composer;
 mod context_menu;
 mod controls;
+mod crop;
 mod dialog;
 pub mod drafts;
 mod editor;
@@ -312,6 +313,8 @@ pub struct ChatScene {
     tools: chat_ops::Tools,
     activity: chat_ops::Activities,
     sheet: chat_ops::sheet::Sheet,
+    /// The card over either settings that frames a chosen picture.
+    crop: crop::Crop,
     gifs: gifs::Browser,
     /// The files waiting over the channels' fields.
     chips: composer::chips::Chips,
@@ -391,6 +394,7 @@ impl ChatScene {
             tools: Default::default(),
             activity: Default::default(),
             sheet: Default::default(),
+            crop: Default::default(),
             gifs: Default::default(),
             chips: Default::default(),
             timing: Default::default(),
@@ -518,6 +522,9 @@ impl ChatScene {
         if self.gifs.open() {
             return Cursor::Pointer;
         }
+        if let Some(cursor) = self.crop_cursor() {
+            return cursor;
+        }
         if let Some(cursor) = self.account_cursor() {
             return cursor;
         }
@@ -618,6 +625,9 @@ impl ChatScene {
             return true;
         }
         if self.gif_event(&event, now_ms) {
+            return true;
+        }
+        if self.crop_event(&event) {
             return true;
         }
         let Some(event) = self.account_event(event, now_ms) else {

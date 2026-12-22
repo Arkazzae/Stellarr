@@ -343,6 +343,17 @@ macro_rules! web {
     ("auth.strength.strong") => { tr!("Mocne", "Strong", "Stark") };
     ("auth.strength.tooShort") => { tr!("Za krótkie", "Too short", "Zu kurz") };
     ("auth.strength.weak") => { tr!("Słabe", "Weak", "Schwach") };
+    ("avatar.animated") => { tr!("Kadrowanie zapisuje nieruchomy obraz.", "Cropping saves a still image.", "Cropping speichert ein Standbild.") };
+    ("avatar.centre") => { tr!("Wycentruj obraz", "Centre image", "Bild zentrieren") };
+    ("avatar.crop") => { tr!("Ustaw kadr awatara", "Frame your avatar", "Bildausschnitt für den Avatar wählen") };
+    ("avatar.cropDetail") => { tr!("Przeciągnij obraz lub przesuń go strzałkami. Użyj suwaka, aby przybliżyć kadr.", "Drag the picture or use the arrow keys to move it. Zoom in to crop closer.", "Ziehen Sie das Bild oder verwenden Sie die Pfeiltasten, um es zu verschieben. Zoomen Sie hinein, um näher zu schneiden.") };
+    ("avatar.decodeFailed") => { tr!("Nie udało się otworzyć obrazu.", "This image could not be opened.", "Dieses Bild konnte nicht geöffnet werden.") };
+    ("avatar.format") => { tr!("Wybierz obraz JPEG, PNG, GIF lub WebP.", "Choose a JPEG, PNG, GIF or WebP image.", "Wählen Sie ein JPEG-, PNG-, GIF- oder WebP-Bild.") };
+    ("avatar.original") => { tr!("Zachowaj oryginalną animację", "Keep original animation", "Originalanimation beibehalten") };
+    ("avatar.position") => { tr!("Podgląd kadru awatara", "Avatar crop preview", "Vorschau des Bildausschnitts") };
+    ("avatar.saveFailed") => { tr!("Nie udało się zapisać awatara. Spróbuj ponownie.", "The avatar could not be saved. Try again.", "Der Avatar konnte nicht gerettet werden. Versuchen Sie es noch einmal.") };
+    ("avatar.size") => { tr!("Wybierz obraz o rozmiarze do 4 MB.", "Choose an image up to 4 MB.", "Wählen Sie ein Bild bis zu 4 MB.") };
+    ("avatar.zoom") => { tr!("Powiększenie", "Zoom", "Zoom") };
     ("channel.channel") => { tr!("Kanał", "Channel", "Kanal") };
     ("channel.channelPermissions") => { tr!("Uprawnienia kanału", "Channel permissions", "Kanalberechtigungen") };
     ("channel.create") => { tr!("Utwórz kanał", "Create channel", "Kanal erstellen") };

@@ -1144,35 +1144,32 @@ impl ChatScene {
         }
         None
     }
-    /// The image picker's answer, for an icon or an emoji being added.
-    pub(super) fn sheet_image(&mut self, path: PathBuf) -> bool {
+    /// The image picker's answer: an emoji goes to its editor, and the
+    /// server's icon is framed first.
+    pub(super) fn sheet_image(
+        &mut self,
+        path: PathBuf,
+        wake: impl FnOnce() + Send + 'static,
+    ) -> bool {
         if !self.sheet.open {
             return false;
         }
         if self.emoji_picked(&path) {
             return true;
         }
-        let Some(target) = self.sheet.picking.take() else {
+        if self.sheet.picking.take().is_none() {
             return false;
-        };
-        let name = path.file_name().unwrap_or_default().to_string_lossy();
-        let what = match &target {
-            Image::Icon(_) => tr!("Ikona serwera", "Server icon", "Serversymbol").to_owned(),
-            Image::Emoji(code) => format!(":{code}:"),
-        };
-        self.sheet.confirm = Some(Confirm {
-            title: tr!("Wysłać obraz?", "Upload image?", "Bild hochladen?").into(),
-            detail: tr_fmt!(
-                "{what} · {name}. Obraz zobaczą wszyscy członkowie serwera.",
-                "{what} · {name}. Everyone on the server will see this image.",
-                "{what} · {name}. Alle Mitglieder des Servers sehen dieses Bild."
-            ),
-            button: tr!("Wyślij obraz", "Upload image", "Bild hochladen").into(),
-            act: Act::Upload(target, path),
-            typed: None,
-            field: Draft::default(),
-        });
+        }
+        let refused = self.crop_picture(assets::Place::Icon, path, wake).err();
+        self.sheet.error = refused.unwrap_or_default().into();
         true
+    }
+    /// The server's icon, just replaced, shown before it is read again.
+    pub(crate) fn sheet_icon(&mut self, url: String) {
+        if let Some(c) = &mut self.sheet.context {
+            c.menu.server.icon_url = Some(url.clone());
+        }
+        self.server_icon(self.shell.server, Some(url));
     }
     pub(crate) fn sheet_close_requested(&mut self) {
         if self.sheet.confirm.take().is_some() || self.close_sheet_menu() {

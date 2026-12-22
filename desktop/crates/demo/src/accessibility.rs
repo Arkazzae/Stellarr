@@ -62,6 +62,9 @@ pub(super) enum Target {
     /// control of it by its place in the Tab order.
     ServerSheet,
     SheetStop(usize),
+    /// The card that frames a picture over either settings, and its controls.
+    CropCard,
+    CropStop(crop::Stop),
     /// The question before a message is deleted, and its buttons.
     DeleteQuestion(Option<crate::controls::Stop>),
     /// The question over the room, and its answers.
@@ -210,6 +213,7 @@ impl Item {
     pub fn focus(&self, login: Option<&mut Login>, chat: Option<&mut ChatScene>) -> bool {
         match (&self.target, login, chat) {
             (Target::Login(i), Some(login), _) => login.focus_login(*i),
+            (Target::CropStop(stop), None, Some(chat)) => return chat.crop_focus(*stop),
             (Target::SheetStop(k), None, Some(chat)) => return chat.server_sheet_focus(*k),
             // Nothing behind the sheet takes a reader's focus, or the click
             // that follows it, while the sheet holds the input.

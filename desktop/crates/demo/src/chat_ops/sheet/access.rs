@@ -54,6 +54,9 @@ impl ChatScene {
     }
 
     pub(crate) fn accessible_server_sheet(&self, tree: &mut Snapshot) {
+        if self.accessible_crop_card(tree) {
+            return;
+        }
         let f = self.sheet_frame();
         let s = &self.sheet;
         let mut dialog = Node::new(Role::Dialog);

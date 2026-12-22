@@ -698,6 +698,7 @@ impl ChatScene {
                 self.paint_security_step(s);
                 self.draw_tools(s);
             }
+            self.paint_crop_card(s);
             self.paint_share_question(s);
             self.paint_card(s);
             self.paint_activity_top(s);
@@ -766,6 +767,7 @@ impl ChatScene {
             self.paint_account_settings(s);
             self.paint_security_step(s);
         }
+        self.paint_crop_card(s);
         self.draw_tools(s);
         self.paint_share_question(s);
     }

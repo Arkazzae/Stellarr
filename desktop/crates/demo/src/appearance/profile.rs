@@ -2,7 +2,11 @@
 //! and bio, which save together from a bar at the foot of the pane.
 use super::pane::{Decor, Item, Layout, Pane, Target};
 use super::*;
-use stellarr_client::chat_ops::admin::{Account, Panel, Request, assets::Picture};
+use std::path::PathBuf;
+use stellarr_client::chat_ops::admin::{
+    Account, Panel, Request,
+    assets::{self, Picture},
+};
 use stellarr_client::chat_ops::{Op, ResultView};
 use stellarr_ui::icons::draw as icon;
 use stellarr_ui::text::{Face, centred};
@@ -194,7 +198,7 @@ impl ChatScene {
             self.know_account(a)
         }
     }
-    pub(super) fn take_account(&mut self, a: Account) {
+    pub(crate) fn take_account(&mut self, a: Account) {
         let p = &mut self.appearance.profile;
         // A change saved elsewhere, or this save coming back, resets the
         // fields; a picture or a preference does not touch what is typed.
@@ -284,6 +288,11 @@ impl ChatScene {
         let kind = p.browsing.take()?;
         let a = p.account.as_ref()?;
         Some((kind, kind.url(a).map(str::to_owned)))
+    }
+    /// Opens the crop card for a new avatar, or says why the file is none.
+    pub(crate) fn frame_avatar(&mut self, path: PathBuf, wake: impl FnOnce() + Send + 'static) {
+        let refused = self.crop_picture(assets::Place::Avatar, path, wake).err();
+        self.appearance.profile.error = refused;
     }
     pub(crate) fn settings_tick(&mut self, now: u64) -> bool {
         let p = &mut self.appearance.profile;
@@ -1475,7 +1484,7 @@ mod tests {
         let mut c = sheet(680, 680);
         click(&mut c, Target::Picture(Picture::Banner));
         assert_eq!(c.take_action(), Some(Action::BrowseImage));
-        c.image_selected("banner.png".into());
+        c.image_selected("banner.png".into(), || {});
         assert!(c.tools.is_open() && c.appearance.open);
         // The dialog ends with its send button, then Close.
         let last = c.tool_labels().0.len() - 2;
@@ -1525,8 +1534,34 @@ mod tests {
         rect(&c, Target::Picture(Picture::Wallpaper));
         c.activate_setting(Target::Picture(Picture::Wallpaper));
         assert_eq!(c.take_action(), Some(Action::BrowseImage));
-        c.image_selected("wall.jpg".into());
+        c.image_selected("wall.jpg".into(), || {});
         assert!(!c.tools.is_open() && c.take_action().is_some());
+    }
+    #[test]
+    fn an_avatar_is_framed_before_it_is_sent() {
+        use crate::crop::tests::{File, read};
+        let mut c = sheet(1280, 800);
+        click(&mut c, Target::Picture(Picture::Avatar));
+        assert_eq!(c.take_action(), Some(Action::BrowseImage));
+        c.image_selected("notes.txt".into(), || {});
+        let p = &c.appearance.profile;
+        assert_eq!(p.error, Some(web!("avatar.format")));
+        click(&mut c, Target::Picture(Picture::Avatar));
+        c.take_action();
+        let file = File::picture(90, 60);
+        let path = file.0.clone();
+        read(&mut c, |c, wake| c.image_selected(path, wake));
+        assert!(c.appearance.profile.error.is_none() && !c.tools.is_open());
+        c.event(Event::Tab { reverse: true }, 0);
+        c.event(Event::Key(Key::Enter), 0);
+        let Some(Action::Chat(0, Op::Tagged(tag, _))) = c.take_action() else {
+            panic!("nothing was sent")
+        };
+        let with = ada().with_picture(Picture::Avatar, Some("/assets/a"));
+        let view = ResultView::Admin(Panel::Account(with));
+        c.chat_result(0, ResultView::Tagged(tag, Box::new(view)));
+        let account = c.appearance.profile.account.as_ref().unwrap();
+        assert_eq!(Picture::Avatar.url(account), Some("/assets/a"));
     }
     #[test]
     fn bio_toolbar_wraps_the_selection_or_a_placeholder() {

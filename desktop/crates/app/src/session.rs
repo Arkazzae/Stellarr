@@ -1041,7 +1041,10 @@ impl Session {
                     )
                     .pick_file()
                 {
-                    chat.image_selected(path);
+                    let wake = self.wake.clone();
+                    chat.image_selected(path, move || {
+                        let _ = wake.send_event(crate::Wake::Client);
+                    });
                 }
             }
             Action::BrowseSound => {
@@ -1543,9 +1546,11 @@ impl Session {
     /// changed, None when nothing any window shows did.
     pub fn receive(&mut self, now: u64) -> Option<Cause> {
         // What the chat's own workers finished: a theme file, which colours
-        // every window, and an activity page, drawn in the main one.
+        // every window, a picture to frame, and an activity page, drawn in
+        // the main one.
         let (theme, page) = self.chat.as_mut().map_or((false, false), |chat| {
-            (chat.receive_theme_file(), chat.receive_activity(now))
+            let page = chat.receive_activity(now);
+            (chat.receive_theme_file(), page | chat.receive_crop())
         });
         let own = if theme {
             Some(Cause::Input)

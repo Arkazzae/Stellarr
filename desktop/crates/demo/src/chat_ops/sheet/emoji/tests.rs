@@ -24,14 +24,14 @@ fn a_picked_file_is_named_before_it_is_sent() {
     // What the server would not take is refused at once.
     let words = std::env::temp_dir().join(format!("stellarr-emoji-{}.png", std::process::id()));
     std::fs::write(&words, "no picture").unwrap();
-    s.image_selected(words.clone());
+    s.image_selected(words.clone(), || {});
     std::fs::remove_file(words).unwrap();
     assert!(!s.sheet.error.is_empty() && s.sheet.adding.file.is_none());
 
     click(&mut s, upload);
     assert_eq!(s.take_action(), Some(Action::BrowseImage));
     let path = picture("Żółta Żaba (2).gif");
-    s.image_selected(path.clone());
+    s.image_selected(path.clone(), || {});
     assert_eq!(code(&s), "zo_ta_zaba_2");
     assert!(s.sheet.adding.file.as_ref().unwrap().picture.is_some());
     // Only what a code may hold gets in.

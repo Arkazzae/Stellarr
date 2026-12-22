@@ -77,15 +77,18 @@ impl ChatScene {
     pub(crate) fn choose_tool(&mut self, i: usize) {
         self.choose(i)
     }
-    pub fn image_selected(&mut self, path: PathBuf) {
+    /// The file dialog's answer. A picture that is framed first is read
+    /// beside the window, and `wake` called once it is there.
+    pub fn image_selected(&mut self, path: PathBuf, wake: impl FnOnce() + Send + 'static) {
         if let Some((kind, expected)) = self.settings_picture() {
-            if kind == Picture::Wallpaper {
-                return self.wallpaper_picked(path);
+            match kind {
+                Picture::Avatar => self.frame_avatar(path, wake),
+                Picture::Wallpaper => self.wallpaper_picked(path),
+                Picture::Banner => self.confirm_picture(kind, expected, Some(path)),
             }
-            self.confirm_picture(kind, expected, Some(path));
             return;
         }
-        if !self.tools.is_open() && self.sheet_image(path.clone()) {
+        if !self.tools.is_open() && self.sheet_image(path.clone(), wake) {
             return;
         }
         let t = &self.tools;

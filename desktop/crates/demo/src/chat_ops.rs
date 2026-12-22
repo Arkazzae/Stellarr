@@ -511,6 +511,7 @@ impl ChatScene {
             if !self.rail_move_answer(tag, &view)
                 && let Some(view) = self.poll_answer(tag, *view)
                 && let Some(view) = self.event_answer(tag, view)
+                && let Some(view) = self.crop_answer(tag, view)
             {
                 self.channel_later_answer(tag, view)
             }

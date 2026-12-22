@@ -10,9 +10,12 @@ use accesskit::{Live, Role, Toggled};
 
 impl ChatScene {
     pub(crate) fn accessible_settings(&self, tree: &mut Snapshot) {
-        // A question or a step of a security change holds the sheet; only
-        // that is read.
-        if self.accessible_theme_question(tree) || self.accessible_security_step(tree) {
+        // A question, a step of a security change or a picture being framed
+        // holds the sheet; only that is read.
+        if self.accessible_theme_question(tree)
+            || self.accessible_security_step(tree)
+            || self.accessible_crop_card(tree)
+        {
             return;
         }
         let a = &self.appearance;

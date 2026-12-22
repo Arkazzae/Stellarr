@@ -141,7 +141,7 @@ mod tests {
         let mut c = scene(1280, 800);
         c.activate_setting(Target::Picture(Picture::Wallpaper));
         assert_eq!(c.take_action(), Some(Action::BrowseImage));
-        c.image_selected("/tmp/view.png".into());
+        c.image_selected("/tmp/view.png".into(), || {});
         let source = Source::File("/tmp/view.png".into());
         assert_eq!(picture(&mut c), Some(Request::Wallpaper(Some(source))));
         // One change at a time, and nothing is recorded before the answer.

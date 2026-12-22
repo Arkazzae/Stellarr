@@ -541,6 +541,43 @@ fn removals_wait_for_confirmation() {
 }
 
 #[test]
+fn a_servers_icon_is_framed_before_it_is_sent() {
+    use crate::crop::tests::{File, read};
+    let mut s = opened(1280, 800, ADMIN, "me", Pane::Overview);
+    let pick = |s: &mut ChatScene| {
+        press(s, |a| matches!(a, Act::PickIcon));
+        assert_eq!(s.take_action(), Some(Action::BrowseImage));
+    };
+    pick(&mut s);
+    s.image_selected("icon.svg".into(), || {});
+    assert_eq!(s.sheet.error, web!("avatar.format"));
+    pick(&mut s);
+    let file = File::picture(90, 60);
+    let path = file.0.clone();
+    read(&mut s, |s, wake| s.image_selected(path, wake));
+    assert!(s.sheet.error.is_empty() && s.sheet.confirm.is_none());
+    // The card holds the input over the sheet, for a reader too.
+    let names = |s: &ChatScene| {
+        let tree = crate::accessibility::Snapshot::new(1., None, Some(s));
+        let first = tree.items.first().and_then(|i| i.node.label());
+        first.map(str::to_owned)
+    };
+    assert_eq!(names(&s).as_deref(), Some(web!("avatar.crop")));
+    s.event(Event::Tab { reverse: true }, 0);
+    s.event(Event::Key(Key::Enter), 0);
+    let Some(Action::Chat(0, Op::Tagged(tag, op))) = s.take_action() else {
+        panic!("nothing was sent")
+    };
+    use assets::Place::Icon;
+    assert!(matches!(*op, Op::Admin(Request::Framed(Icon, _))));
+    let view = ResultView::Admin(Panel::Icon("/assets/new".into()));
+    s.chat_result(0, ResultView::Tagged(tag, Box::new(view)));
+    let menu = &s.sheet.context.as_ref().unwrap().menu;
+    assert_eq!(menu.server.icon_url.as_deref(), Some("/assets/new"));
+    assert!(s.sheet.open && names(&s).as_deref() != Some(web!("avatar.crop")));
+}
+
+#[test]
 fn requests_wait_for_a_free_action_slot() {
     let mut s = opened(1280, 800, ADMIN, "me", Pane::Invites);
     s.sheet_act(Act::Copy("x".into()));
