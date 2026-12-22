@@ -79,6 +79,8 @@ pub(crate) struct Button<'a> {
     pub small: bool,
     /// What it does is running: a spinner turns in the icon's place.
     pub busy: bool,
+    /// Set where the web gives this one a text size of its own.
+    pub face: Option<Face>,
 }
 impl<'a> Button<'a> {
     pub fn new(look: Look, label: &'a str) -> Self {
@@ -88,6 +90,13 @@ impl<'a> Button<'a> {
             icon: None,
             small: false,
             busy: false,
+            face: None,
+        }
+    }
+    pub fn face(self, face: Face) -> Self {
+        Self {
+            face: Some(face),
+            ..self
         }
     }
     pub fn small(self) -> Self {
@@ -138,8 +147,11 @@ pub(crate) struct State {
 }
 
 impl Place {
-    fn face(self, look: Look) -> Face {
-        match (self, look) {
+    fn face(self, b: &Button) -> Face {
+        if let Some(face) = b.face {
+            return face;
+        }
+        match (self, b.look) {
             (Place::Room, _) => Face::new(13, 600),
             (Place::Foot, _) => Face::new(14, 600),
             (Place::Sheet, _) => Face::new(13, 550),
@@ -185,7 +197,7 @@ impl Place {
         let words = if b.label.is_empty() {
             0
         } else {
-            self.face(b.look).width(b.label)
+            self.face(b).width(b.label)
         };
         let icon = b.lead().map_or(0, |(_, size)| size);
         icon + words + if icon > 0 && words > 0 { self.gap() } else { 0 }
@@ -422,7 +434,7 @@ impl<'a> Kit<'a> {
     }
     /// The icon and the label, centred together.
     fn words(&self, s: &mut Surface, r: Rect, b: &Button, ink: Color) {
-        let face = self.place.face(b.look);
+        let face = self.place.face(b);
         let wide = self.place.content(b) as i32;
         // A label too long for its button ends 8 px inside it.
         let least = if b.label.is_empty() { 0 } else { 16 };
@@ -438,7 +450,7 @@ impl<'a> Kit<'a> {
             }
             if !b.label.is_empty() {
                 let room = (r.x + r.width as i32 - 8 - x).max(0) as u32;
-                let y = r.y + centred(face.size(), r.height);
+                let y = face.line(r.y, r.height);
                 let label = crate::shell::ellipsize_face(b.label, face, room);
                 face.draw(s, x, y, &label, ink);
             }

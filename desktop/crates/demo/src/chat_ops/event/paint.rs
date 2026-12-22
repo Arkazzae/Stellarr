@@ -143,7 +143,7 @@ impl ChatScene {
         let (fill, line, ink, mark) = match act {
             Act::Look(look) => {
                 let kit = self.kit(controls::Place::Room, PANEL);
-                return kit.button(s, r, &Button::new(look, label), state);
+                return kit.button(s, r, &Button::new(look, label).face(ACTION), state);
             }
             Act::Signed => (
                 shell::fade(self.rail_tone(MINT), 41),

@@ -277,7 +277,7 @@ fn about(text: &str, w: u32) -> Vec<String> {
 fn button_width(label: &str, act: Act) -> u32 {
     let room = crate::controls::Place::Room;
     match act {
-        Act::Look(look) => room.width(&Button::new(look, label)),
+        Act::Look(look) => room.width(&Button::new(look, label).face(ACTION)),
         Act::Waiting => ACTION.width(label) + 38,
         Act::Signed => 15 + 6 + ACTION.width(label) + 38,
     }

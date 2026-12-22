@@ -228,6 +228,13 @@ fn only_the_chosen_radio_button_has_a_dot() {
 }
 
 #[test]
+fn a_text_of_its_own_makes_the_button_wider() {
+    let b = Button::new(Look::Primary, "Zapisz się");
+    let own = b.face(Face::new(13, 600).and_a_half());
+    assert!(Place::Room.width(&own) > Place::Room.width(&b));
+}
+
+#[test]
 fn a_held_button_sinks_onto_its_edge_only_under_the_pointer() {
     let r = Rect::new(20, 20, 200, 36);
     let kit = Kit::fresh(Place::Sheet, ROOM);
