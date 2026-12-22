@@ -154,7 +154,8 @@ fn tick(p: &mut Pen<Hit>, text: &'static str, on: bool, off: bool) {
     let from = (p.x, p.top());
     // The box, 13 px, and a space stand before the first word.
     let first = face.wrap(text, p.w.saturating_sub(17)).next().unwrap_or("");
-    p.text(p.x + 17, Row::at(p.y, 2400), first, face, INK);
+    let x = p.x + 13 + face.width(" ") as i32;
+    p.text(x, Row::at(p.y, 2400), first, face, INK);
     p.y += 24.;
     let rest = text[first.len()..].trim_start();
     if !rest.is_empty() {

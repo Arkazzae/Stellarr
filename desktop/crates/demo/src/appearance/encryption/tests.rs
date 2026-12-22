@@ -1,6 +1,6 @@
 use super::*;
 use crate::appearance::pane::Decor;
-use crate::chat_ops::card::{Card, foot};
+use crate::chat_ops::card::{Card, Piece, foot};
 use crate::settings_frame::Scroller;
 use stellarr_client::chat_ops::Op;
 use stellarr_client::chat_ops::admin::Request;
@@ -302,6 +302,30 @@ fn a_new_code_is_drawn_from_the_secret_and_never_laid_out() {
             }
         }
     }
+}
+
+/// In a label the web writes on one line, nothing but its space stands
+/// between the box and the words.
+#[test]
+fn a_space_stands_between_a_box_to_tick_and_its_words() {
+    let mut c = pane(status(false, false));
+    press(&mut c, SET);
+    assert!(sent(&mut c).is_some());
+    answer(&mut c, code(None, false));
+    let (mut tick, mut words) = (None, None);
+    let mut all = card(&c).pieces;
+    while let Some(p) = all.pop() {
+        match p {
+            Piece::Scroll(_, inner) => all.extend(inner),
+            Piece::Tick { at, .. } => tick = Some(at),
+            Piece::Text(x, _, t, face, _) if web!("e2ee.recovery.saved") == t => {
+                words = Some((x, face.width(" ")))
+            }
+            _ => {}
+        }
+    }
+    let (tick, (x, space)) = (tick.unwrap(), words.unwrap());
+    assert_eq!(x - tick.x, (tick.width + space) as i32);
 }
 
 #[test]
