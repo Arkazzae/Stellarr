@@ -1,18 +1,18 @@
 //! The rows of the lists of people, bans and links, the web's `.sec-row`:
 //! who or what at the start, its name over a line of detail, and what can
 //! be done with it at the end.
-use super::form::{self, boxed, field_face, field_tall};
+use super::form::{self, boxed, field_face, field_height};
 use super::frame::{Frame, Paint};
 use super::panes::{Block, Button};
 use super::piece::{Drawn, Piece, Said, flow};
 use super::typing::words_in;
 use super::*;
-use crate::appearance::rows::{self as set, SMALL, TITLE, px, snap};
+use crate::appearance::rows::{self as set, EMPTY, SMALL, TITLE, px, snap};
 use crate::chat_ops::card::Entry;
 use crate::controls::{Place, State, Well};
 use stellarr_ui::icons::draw as icon;
 use stellarr_ui::motion::{FAST, Pose};
-use stellarr_ui::text::{Face, LineBox, centred_in, mono};
+use stellarr_ui::text::{Face, LineBox, mono};
 
 /// What stands at a row's end.
 pub(super) enum End {
@@ -56,6 +56,8 @@ pub(super) const DETAIL: Face = Face::regular(12);
 /// detail under it.
 const CODE: set::Words = set::Words::new(13, 550, 160, INK);
 const BETWEEN: i32 = px(2);
+/// `.ss-none` and `.ss-log-end`.
+pub(super) const FAINT: set::Words = set::Words::new(13, 400, 160, DIM);
 const TAG: Face = Face::new(11, 650);
 /// A pill's name.
 const LABEL: Face = Face::new(13, 550);
@@ -100,8 +102,8 @@ struct Body {
     title: String,
     code: bool,
     detail: (String, Color),
-    /// How tall the field in the name's place is.
-    field: Option<u32>,
+    /// How tall the field in the name's place is, in 64ths of a pixel.
+    field: Option<i32>,
     /// Where the words are, their top in 64ths of a pixel, and that of the
     /// face beside them.
     copy: (i32, i32, u32),
@@ -111,7 +113,7 @@ impl Row {
     /// How tall the name is, in 64ths of a pixel.
     fn title_height(&self, f: &Frame, w: u32) -> i32 {
         if self.field.is_some() {
-            px(field_tall(f) as i32)
+            field_height(f.large())
         } else if self.code {
             CODE.line() * mono::wrap(&self.title, 13, w).count() as i32
         } else {
@@ -157,13 +159,13 @@ impl Piece for Row {
                 title: self.title,
                 code: self.code,
                 detail: (self.detail, if self.field.is_some() { RED } else { DIM }),
-                field: self.field.is_some().then(|| field_tall(f)),
+                field: self.field.is_some().then(|| field_height(f.large())),
                 copy: (x, middle(copy), copy_w),
                 head: snap(middle(px(SIDE as i32))),
             }),
         ));
         if let Some((slot, name)) = self.field {
-            let r = Rect::new(x, snap(middle(copy)), copy_w, field_tall(f));
+            let r = boxed(x, middle(copy), copy_w, field_height(f.large()));
             f.targets.push((r, Hit::Field(slot), true));
             f.paint.push(Paint::Own(r, Box::new(Typed { slot, name })));
         }
@@ -182,9 +184,7 @@ impl Piece for Row {
                 x += GAP + size.0 as i32;
             }
         }
-        let whole = snap(from + tall) - at.y;
-        f.spare = tall - px(whole);
-        whole as u32
+        f.ends(at.y, from + tall)
     }
     fn under_rule(&self) -> bool {
         true
@@ -208,7 +208,7 @@ impl Drawn for Body {
             c.bare_face(s, Rect::new(row.x, self.head, 32, 32), id, *here);
         }
         if let Some(tall) = self.field {
-            y += px(tall as i32);
+            y += tall;
         } else if self.code {
             for line in mono::wrap(&self.title, 13, w) {
                 let at = LineBox::below(13, 13 * 160, y >> 6, (y & 63) * 100 / 64);
@@ -366,9 +366,7 @@ impl Piece for Caption {
             + px(2)
             + form::say(f, (at.x, from + px(2), at.width), WORDS, self.0.into())
             + px(2);
-        let high = snap(end) - at.y;
-        f.spare = end - from - px(high);
-        high as u32
+        f.ends(at.y, end)
     }
     /// The last row of the group before it has no rule under it.
     fn ruled(&self) -> bool {
@@ -391,8 +389,11 @@ impl Drawn for Mark {
     }
 }
 /// `.ss-back`: the way from what a row opened back to the list.
-pub(super) struct Back(pub String);
+/// Its words, and how far under its whole pixel it begins, in 64ths.
+pub(super) struct Back(pub String, pub i32);
 impl Back {
+    /// A line of its words, 6 px over and under it.
+    pub const TALL: i32 = px(12) + EMPTY.line();
     pub fn width(&self) -> u32 {
         6 + 16 + 6 + LABEL.width(&self.0) + 10
     }
@@ -403,15 +404,9 @@ impl Drawn for Back {
         if at.hot {
             s.rounded(r, 8, c.appearance.tones.surface_hover);
         }
-        icon(
-            s,
-            "arrowLeft",
-            r.x + 6,
-            r.y + (r.height as i32 - 16) / 2,
-            16,
-            ink,
-        );
-        let y = r.y + centred_in(13, 13 * 160, r.height);
+        let mark = r.y + snap(self.1 + (Self::TALL - px(16)) / 2);
+        icon(s, "arrowLeft", r.x + 6, mark, 16, ink);
+        let y = LABEL.line_below(13 * 160, r.y, 600 + self.1 * 100 / 64);
         LABEL.draw(s, r.x + 28, y, &self.0, ink);
         if at.focus {
             c.kit(Place::Sheet, SHEET).ring(s, r, 8);
@@ -428,8 +423,8 @@ impl Drawn for Back {
 /// A line of words in a card in place of its rows.
 pub(super) struct Words {
     text: String,
-    pad: u32,
-    ink: Color,
+    words: set::Words,
+    pad: i32,
     ruled: bool,
 }
 impl Words {
@@ -438,8 +433,8 @@ impl Words {
     pub fn empty(text: impl Into<String>) -> Block {
         Block::Own(Box::new(Self {
             text: text.into(),
+            words: EMPTY,
             pad: 16,
-            ink: BODY,
             ruled: true,
         }))
     }
@@ -447,19 +442,17 @@ impl Words {
     pub fn none(text: &'static str) -> Block {
         Block::Own(Box::new(Self {
             text: text.into(),
+            words: FAINT,
             pad: 18,
-            ink: DIM,
             ruled: false,
         }))
     }
 }
 impl Piece for Words {
     fn place(self: Box<Self>, f: &mut Frame, at: Rect) -> u32 {
-        let face = Face::regular(13);
-        let h = 21 * face.line_count(&self.text, at.width.max(1));
-        let r = Rect::new(at.x, at.y + self.pad as i32, at.width, h);
-        f.paint.push(Paint::Faced(r, self.text, face, 21, self.ink));
-        h + 2 * self.pad
+        let from = px(at.y) + f.rest + px(self.pad);
+        let tall = form::say(f, (at.x, from, at.width.max(1)), self.words, self.text);
+        f.ends(at.y, from + tall + px(self.pad))
     }
     fn ruled(&self) -> bool {
         self.ruled

@@ -272,3 +272,21 @@ fn the_pane_begins_with_its_note_where_the_browser_has_it() {
         assert_eq!(list, wide, "{w}");
     }
 }
+
+/// Chrome's field of a new address is 44.8 px tall, and its note stands on
+/// lines of 19.5.
+#[test]
+fn an_address_hands_on_what_its_pixels_leave_out() {
+    let mut f = opened(1280, 800, ADMIN, "owner", Pane::Webhooks).sheet_frame();
+    f.rest = 0;
+    let address = Address {
+        url: masked(HOOK_URL),
+        note: "Tylko raz".into(),
+    };
+    let high = Box::new(address).place(&mut f, Rect::new(0, 0, 700, 0));
+    // 16 px over the field and under it, and 10 under the note.
+    assert_eq!(
+        px(high as i32) + f.spare,
+        px(16 + 24 + 16 + 10) + 51 + px(20 + 19) + 32
+    );
+}

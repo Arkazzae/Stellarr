@@ -1,7 +1,7 @@
 //! The server's own emoji, the web's `EmojiPane`: a grid of them, and the
 //! editor of the one being added, which starts from its picture and offers
 //! the file's name as its code.
-use super::form::{field_face, field_tall, say};
+use super::form::{boxed, field_face, field_height, say};
 use super::frame::{Frame, Paint};
 use super::panes::{Block, Tone, button};
 use super::piece::{Drawn, Piece, Said};
@@ -342,9 +342,9 @@ impl Piece for Editor {
         let right = at.x + at.width as i32;
         let from = px(at.y) + f.rest;
         let start = from + px(pad);
-        let tall = field_tall(f);
+        let tall = field_height(f.large());
         // The caption, 9 px, the field, 6 px and the file's name.
-        let beside = LABEL.line() + px(9 + tall as i32 + 6) + FILE.line();
+        let beside = LABEL.line() + px(9 + 6) + tall + FILE.line();
         // The picture is beside them, or over them where there is no room.
         let (look, x, y) = if f.narrow() {
             let look = Rect::new(at.x, snap(start), at.width, 104);
@@ -358,13 +358,13 @@ impl Piece for Editor {
         let w = (right - x).max(60) as u32;
         let caption = web!("settings.emojiName").to_uppercase();
         let under = y + say(f, (x, y, w), LABEL, caption) + px(9);
-        let row = Rect::new(x, snap(under), w, tall);
+        let row = boxed(x, under, w, tall);
         f.paint.push(Paint::Own(row, Box::new(Colons)));
-        let field = Rect::new(row.x + 13, row.y, w.saturating_sub(26), tall);
+        let field = Rect::new(row.x + 13, row.y, w.saturating_sub(26), row.height);
         f.targets.push((field, Hit::Field(LOOSE), true));
         f.paint.push(Paint::Own(field, Box::new(Code)));
         let file = crate::shell::ellipsize_face(&self.file, FILE.face(), w);
-        say(f, (x, under + px(tall as i32 + 6), w), FILE, file);
+        say(f, (x, under + tall + px(6), w), FILE, file);
         let y = y + beside + px(12);
         let x = if f.full { at.x } else { x };
         let w = (right - x).max(60) as u32;
@@ -384,9 +384,7 @@ impl Piece for Editor {
             x += size.0 as i32 + 8;
         }
         let end = y + px(sizes[0].1 as i32 + pad);
-        let high = snap(end - from);
-        f.spare = end - from - px(high);
-        high as u32
+        f.ends(at.y, end)
     }
     #[cfg(test)]
     fn words(&self) -> String {

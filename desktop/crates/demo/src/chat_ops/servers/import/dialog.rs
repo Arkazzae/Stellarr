@@ -152,9 +152,14 @@ fn notice(p: &mut Pen<Hit>, place: impl FnOnce(&mut Pen<Hit>)) {
     p.add(inner);
     p.y = end;
 }
+/// A box from the pen down, from pixel to pixel.
+fn boxed(p: &Pen<Hit>, w: u32, tall: f32) -> Rect {
+    let end = (p.y + tall).round() as i32;
+    Rect::new(p.x, p.top(), w, (end - p.top()) as u32)
+}
 /// One of a field's stops with its box and what is typed in it.
 fn field(p: &mut Pen<Hit>, w: u32, tall: f32, said: Said, entry: Typing<Hit>) -> Rect {
-    let at = Rect::new(p.x, p.top(), w, tall as u32);
+    let at = boxed(p, w, tall);
     let text = Rect::new(at.x + 15, at.y, w.saturating_sub(30), at.height);
     p.stop(at, entry.hit, false, said);
     p.pieces.push(Piece::Well(at, entry.hit, Well::Step, false));
@@ -363,8 +368,8 @@ impl Wizard {
         } else {
             let name = web!("discordImport.sourceLabel");
             label(p, name);
-            let high = select_height(form.phone);
-            let at = Rect::new(p.x, p.top(), p.w, high);
+            let high = select_height(form.phone) as f32 / 64.;
+            let at = boxed(p, p.w, high);
             let chosen = found.servers.iter().find(|s| s.id == self.source);
             // The first entry of the web's list asks for one, in the same ink.
             let value = chosen.map_or(web!("discordImport.chooseServer"), |s| s.name.as_str());
@@ -377,7 +382,7 @@ impl Wizard {
             let open = self.choices.is_open();
             let shown = value.to_owned();
             p.pieces.push(Piece::Select(at, Hit::Source, shown, open));
-            p.skip(high);
+            p.y += high;
         }
         p.skip(14);
         words(p, web!("discordImport.inviteHelp"));

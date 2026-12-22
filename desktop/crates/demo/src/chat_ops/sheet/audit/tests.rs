@@ -267,3 +267,15 @@ fn eight_lines_come_out_as_tall_as_in_the_browser() {
     let far = tops[8] - tops[0];
     assert!((517..=518).contains(&far), "{far}");
 }
+
+/// Chrome's lists over the log are 42.39 px tall, and the fraction goes to
+/// what is under them.
+#[test]
+fn the_filters_hand_on_what_their_pixels_leave_out() {
+    let mut f = log(vec![]).sheet_frame();
+    f.rest = 0;
+    let fields = [(WHO, String::new()), (WHAT, String::new())];
+    let high = Box::new(Filters { fields }).place(&mut f, Rect::new(0, 0, 700, 0));
+    // 42.39 and the 22 px under them.
+    assert_eq!((high, f.spare), (64, 25));
+}

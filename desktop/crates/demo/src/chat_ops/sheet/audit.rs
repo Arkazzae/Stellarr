@@ -2,7 +2,7 @@
 //! first, a card per day. A line says it in the reader's language and opens
 //! to what changed. An older one, written before the server kept its parts,
 //! stays the sentence it was written as.
-use super::form::{boxed, choice_height};
+use super::form::{boxed, say};
 use super::frame::{Frame, Paint};
 use super::panes::{Block, Tone, button, tint};
 use super::picks::Picked;
@@ -11,7 +11,7 @@ use super::prose::{Faces, Run, wrapped};
 use super::roles::permission_name;
 use super::*;
 use crate::appearance::rows::{Words, px, snap};
-use crate::controls::State;
+use crate::controls::{State, select_height};
 use crate::language::{Part, filled, parts};
 use stellarr_client::chat_ops::admin::access::Change;
 use stellarr_client::chat_ops::agenda::clock::{self, TimeZone, Timestamp};
@@ -644,9 +644,9 @@ struct Filters {
 }
 impl Piece for Filters {
     fn place(self: Box<Self>, f: &mut Frame, at: Rect) -> u32 {
-        let high = choice_height(f);
+        let high = select_height(f.large());
         let half = at.width.saturating_sub(10) / 2;
-        let (mut x, mut y) = (at.x, at.y);
+        let (mut x, mut y) = (at.x, px(at.y) + f.rest);
         for (slot, label) in self.fields {
             // As wide as its words between 190 and 260 px, or on a phone as
             // wide as they go, two in a row while each has 140 px.
@@ -659,14 +659,14 @@ impl Piece for Filters {
             };
             if x > at.x && x + w as i32 > at.x + at.width as i32 {
                 x = at.x;
-                y += high as i32 + 10;
+                y += high + px(10);
             }
-            let r = Rect::new(x, y, w, high);
+            let r = boxed(x, y, w, high);
             f.paint.push(Paint::Choice(r, label));
             f.targets.push((r, Hit::Act(Act::Pick(slot)), true));
             x += w as i32 + 10;
         }
-        (y - at.y) as u32 + high + 22
+        f.ends(at.y, y + high + px(22))
     }
 }
 
@@ -678,19 +678,19 @@ struct End {
 impl Piece for End {
     fn place(self: Box<Self>, f: &mut Frame, at: Rect) -> u32 {
         let middle = |w: u32| at.x + (at.width.saturating_sub(w) / 2) as i32;
+        let from = px(at.y + 2) + f.rest;
         if self.more {
-            let b = button(web!("srv.audit.older"), Act::Older, Tone::Plain).off(self.waiting);
+            let mut b = button(web!("srv.audit.older"), Act::Older, Tone::Plain).off(self.waiting);
             let (w, h) = f.button(&b);
-            let r = Rect::new(middle(w), at.y + 2, w, h);
+            let r = b.at(middle(w), from, (w, h));
             f.targets.push((r, Hit::Act(b.act.clone()), true));
             f.paint.push(Paint::Button(r, b));
-            return h + 12;
+            return f.ends(at.y, from + px(h as i32 + 8));
         }
         let text = web!("srv.audit.end");
         let w = VALUE.width(text).min(at.width);
-        let r = Rect::new(middle(w), at.y + 2, w, 21);
-        f.paint.push(Paint::Faced(r, text.into(), VALUE, 21, DIM));
-        31
+        let tall = say(f, (middle(w), from, w), rows::FAINT, text.into());
+        f.ends(at.y, from + tall + px(8))
     }
 }
 

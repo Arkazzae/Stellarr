@@ -18,19 +18,9 @@ pub(super) fn field_face(large: bool) -> Face {
 }
 /// How tall a text field is, in 64ths of a pixel: its line at 1.6 in 11 px of
 /// padding and the line round it.
-fn field_height(large: bool) -> i32 {
+pub(super) fn field_height(large: bool) -> i32 {
     px(24) + Words::new(field_face(large).size(), 400, 160, INK).line()
 }
-/// How tall the field of a dropdown is.
-pub(super) fn choice_height(f: &Frame) -> u32 {
-    select_height(f.large())
-}
-
-/// The same in whole pixels, for a field in a row of its own.
-pub(super) fn field_tall(f: &Frame) -> u32 {
-    if f.large() { 50 } else { 46 }
-}
-
 /// A box whose top and height are in 64ths of a pixel, on whole ones.
 pub(super) fn boxed(x: i32, y: i32, w: u32, tall: i32) -> Rect {
     let from = snap(y);
@@ -239,10 +229,10 @@ impl ChatScene {
                 area + px(6) + COUNT.line()
             }
             Control::Choice(slot, value) => {
-                let h = px(match self.sheet.scope {
-                    Scope::Channel(_) => native_height(large),
-                    _ => choice_height(f),
-                } as i32);
+                let h = match self.sheet.scope {
+                    Scope::Channel(_) => px(native_height(large) as i32),
+                    _ => select_height(large),
+                };
                 // `.ui-dropdown` is 320 px wide at most where there is room.
                 let most = match self.sheet.scope {
                     Scope::Server if !f.full => 320,

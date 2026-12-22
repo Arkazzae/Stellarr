@@ -171,3 +171,16 @@ fn a_group_of_permissions_begins_right_under_the_last() {
     let label = label.unwrap();
     assert_eq!(label.x + label.width as i32 + 10, talk.x);
 }
+
+/// Chrome's places under the way back, 32.8 px tall, and a note.
+#[test]
+fn a_roles_rows_stand_as_in_the_browser() {
+    let mut s = opened(1280, 800, ROLES, "me", Pane::Roles);
+    click(&mut s, Hit::Act(Act::Role("r-member".into())));
+    let f = s.sheet_frame();
+    let color = f.paint.iter().find_map(|p| match p {
+        Paint::Label(r, l) if l.title() == web!("srv.roles.color") => Some(r.y),
+        _ => None,
+    });
+    assert_eq!(color, Some(338));
+}

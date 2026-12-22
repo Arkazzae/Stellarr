@@ -1,14 +1,16 @@
 //! The server's webhooks, the web's `WebhooksPane`: their names, channels and
 //! dates, a new address the one time it is given, and the form of a new one.
+use super::form::{boxed, say};
 use super::frame::{Frame, Paint};
 use super::panes::{Block, Control, Tone, button};
 use super::piece::{Drawn, Piece};
 use super::rows::{End, Row, Words};
 use super::typing::words_in;
 use super::*;
+use crate::appearance::rows::{EMPTY, NOTE, px};
 use crate::controls::{Place, State, Well};
 use stellarr_client::chat_ops::agenda::clock;
-use stellarr_ui::text::{Face, in_input, mono};
+use stellarr_ui::text::{in_input, mono};
 
 /// The longest webhook name the server takes, in bytes.
 const HOOK_NAME_BYTES: usize = 64;
@@ -312,15 +314,16 @@ struct Address {
 }
 impl Piece for Address {
     fn place(self: Box<Self>, f: &mut Frame, at: Rect) -> u32 {
-        let field = Rect::new(at.x, at.y + 16, at.width, 45);
+        // A line of 13 px in 11 px of padding and the line round it.
+        const FIELD: i32 = px(24) + EMPTY.line();
+        let from = px(at.y + 16) + f.rest;
+        let field = boxed(at.x, from, at.width, FIELD);
         f.paint
             .push(Paint::Own(field, Box::new(Url(self.url.clone()))));
-        // `.fld-note`: 13 px at 1.5, 10 px over what follows.
-        let face = Face::regular(13);
-        let high = 20 * face.line_count(&self.note, at.width.max(1));
-        let note = Rect::new(at.x, field.y + 45 + 16, at.width, high);
-        f.paint.push(Paint::Faced(note, self.note, face, 20, DIM));
-        16 + 45 + 16 + high + 10
+        // `.fld-note`, 10 px over what follows.
+        let under = from + FIELD + px(16);
+        let note = say(f, (at.x, under, at.width), NOTE, self.note);
+        f.ends(at.y, under + note + px(10))
     }
     #[cfg(test)]
     fn words(&self) -> String {

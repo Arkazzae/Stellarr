@@ -272,9 +272,12 @@ impl Question<'_> {
             // The harmless one nearest the thumb.
             (row(x, tall + 8, room), Some(row(x, 0, room)))
         } else {
+            // They share the row equally but for the border, which the
+            // accent's button has not.
             let half = room.saturating_sub(10) / 2;
-            let yes = row(x + (room - half) as i32, 0, half);
-            (row(x, 0, half), Some(yes))
+            let more = u32::from(!self.danger);
+            let (no, yes) = (half + more, half - more.min(half));
+            (row(x, 0, no), Some(row(x + (room - yes) as i32, 0, yes)))
         };
         let led = self.about.is_some_and(|about| about.led());
         // A place on the body, from the pixel that the body begins on.
@@ -539,7 +542,7 @@ impl Line<'_> {
     /// 1.6, 11 px over and under it and its border.
     fn tall(&self, screen: Screen) -> u32 {
         match self.needs {
-            Needs::Pick(_) => 100 * select_height(screen.large()),
+            Needs::Pick(_) => (select_height(screen.large()) * 100 / 64) as u32,
             _ => 2400 + 160 * typed_face(screen).size(),
         }
     }
@@ -811,6 +814,28 @@ mod tests {
         assert_eq!((about.y, field.y, l.no.y), (338, 441, 511));
         let l = ask.laid(Screen::of(420, 720));
         assert_eq!((l.card.y, end(l.card), l.no.y), (301, 708, 645));
+    }
+
+    /// Handing a server over, whose field is a list. The answer in the
+    /// accent has no border, and is narrower by it.
+    #[test]
+    fn a_card_with_a_list_stands_as_in_the_browser() {
+        let hand_over = Question {
+            title: web!("srv.transfer.title"),
+            detail: web!("srv.transfer.detail"),
+            field: Some(Line {
+                label: web!("srv.transfer.pick"),
+                hint: "",
+                needs: Needs::Pick(false),
+            }),
+            danger: false,
+            ..ASK
+        };
+        let l = hand_over.laid(WIDE);
+        let (field, yes) = (l.field.unwrap(), l.yes.unwrap());
+        assert_eq!((l.card.y, end(l.card)), (263, 537));
+        assert_eq!((field.y, end(field), l.no.y), (405, 448, 472));
+        assert_eq!((l.no.width, yes.x, yes.width), (191, 646, 189));
     }
 
     #[test]

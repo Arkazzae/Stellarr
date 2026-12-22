@@ -146,6 +146,13 @@ impl Frame {
     pub fn narrow(&self) -> bool {
         self.full && self.dialog.width < 480
     }
+    /// Ends the piece that began at `y` at `end`, in 64ths of a pixel: what
+    /// its whole pixels leave out goes to the piece after it.
+    pub fn ends(&mut self, y: i32, end: i32) -> u32 {
+        let high = snap(end) - y;
+        self.spare = end - px(y + high) - self.rest;
+        high as u32
+    }
     /// Whether fields and lists are in the size a finger needs, which a phone
     /// has as well.
     pub fn large(&self) -> bool {
@@ -429,7 +436,8 @@ impl ChatScene {
                 Block::Marked(mark, color, title) => {
                     close(&mut f.paint, &mut card, &mut y);
                     // `.sc-h`: an 18 px mark and 8 px before the title.
-                    let r = Rect::new(x0 + lead, y + 2, 18, 18);
+                    let down = (HEADING.line() - px(18)) / 2;
+                    let r = Rect::new(x0 + lead, snap(px(y) + rest + down), 18, 18);
                     f.paint
                         .push(Paint::Own(r, Box::new(rows::Mark(mark, color))));
                     let at = HEADING.at(px(y) + rest);
@@ -492,11 +500,12 @@ impl ChatScene {
                     rest += self.place_foot(f, (ix, from, iw), note, buttons);
                 }
                 Block::Back(label) => {
-                    let back = rows::Back(label);
-                    let r = Rect::new(x0 - 6, y, back.width(), 33);
+                    let from = px(y) + rest;
+                    let back = rows::Back(label, rest);
+                    let r = form::boxed(x0 - 6, from, back.width(), rows::Back::TALL);
                     f.paint.push(Paint::Own(r, Box::new(back)));
                     f.targets.push((r, Hit::Back, true));
-                    y += 47;
+                    rest += rows::Back::TALL + px(14);
                 }
                 Block::Preview(mut p) => {
                     close(&mut f.paint, &mut card, &mut y);

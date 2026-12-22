@@ -1,23 +1,26 @@
 //! Everyone on the server with their role, the web's `MembersPane`. The
 //! role is a pill that opens the list of roles; kicking and banning are in
 //! the menu beside it.
-use super::form::field_tall;
+use super::form::{boxed, field_height};
 use super::frame::{Frame, Paint};
 use super::menu::Item;
 use super::panes::{Block, Tone, button, tint};
 use super::piece::Piece;
 use super::rows::{End, Role, Row, Words};
 use super::*;
+use crate::appearance::rows::px;
 use stellarr_client::chat_ops::agenda::clock;
 
 /// `.ss-search`: the field over the rows, in their card.
 struct Find;
 impl Piece for Find {
     fn place(self: Box<Self>, f: &mut Frame, at: Rect) -> u32 {
-        let r = Rect::new(at.x, at.y + 16, at.width, field_tall(f));
+        let from = px(at.y) + f.rest;
+        let tall = field_height(f.large());
+        let r = boxed(at.x, from + px(16), at.width, tall);
         f.paint.push(Paint::Search(r));
         f.targets.push((r, Hit::Query, true));
-        16 + r.height + 6
+        f.ends(at.y, from + px(16 + 6) + tall)
     }
     fn ruled(&self) -> bool {
         false

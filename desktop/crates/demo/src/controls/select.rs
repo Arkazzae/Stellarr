@@ -417,10 +417,16 @@ pub(super) const FROM_ABOVE: Keyframes<Pose> =
 pub(super) const FROM_BELOW: Keyframes<Pose> =
     coming(&[(0., Pose::faded(0.).moved(0., 4.)), (1., Pose::REST)]);
 
-/// The height of a [`Kit::select`] field; it is at most 320 px wide, or as
-/// wide as its column on a phone. `large` is [`Screen::large`].
-pub(crate) fn select_height(large: bool) -> u32 {
-    if large { 44 } else { 42 }
+/// The height of a [`Kit::select`] field, in 64ths of a pixel: a line of its
+/// words at 1.6 in 9 px of padding and its border, or a finger's room. It is
+/// at most 320 px wide, or as wide as its column on a phone. `large` is
+/// [`Screen::large`].
+pub(crate) const fn select_height(large: bool) -> i32 {
+    if large {
+        44 * 64
+    } else {
+        20 * 64 + 14 * 160 * 64 / 100
+    }
 }
 
 /// The height of a [`Kit::native`] field in the settings.

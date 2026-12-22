@@ -1668,3 +1668,34 @@ fn a_reader_in_a_delete_question_cannot_confirm_it_from_behind() {
     assert!(s.take_action().is_none() && s.sheet.confirm.is_some());
     assert_eq!(on(&s), Some(2));
 }
+
+/// Chrome's rows under a search 46.4 px tall, and the height of a line that
+/// stands where a list is empty.
+#[test]
+fn a_piece_hands_on_what_its_pixels_leave_out() {
+    let mut s = opened(1280, 800, ADMIN, "owner", Pane::Members);
+    let members = &mut s.sheet.context.as_mut().unwrap().members;
+    let kuba = members[2].clone();
+    *members = (["a", "b", "c", "d"].into_iter())
+        .map(|id| {
+            let mut member = kuba.clone();
+            member.user.id = id.into();
+            member.joined_at = "2026-12-21T10:00:00Z".into();
+            member
+        })
+        .collect();
+    let f = s.sheet_frame();
+    let search = f.rect(&Hit::Query).unwrap().0;
+    assert_eq!((search.y, search.height), (169, 46));
+    let role = |id: &str| f.rect(&Hit::Act(Act::RoleMenu(id.into()))).unwrap().0.y;
+    assert_eq!(["a", "b", "c", "d"].map(role), [242, 313, 384, 455]);
+
+    let mut f = s.sheet_frame();
+    f.rest = 0;
+    let Block::Own(nobody) = rows::Words::empty("Nikogo") else {
+        panic!("a line in the card");
+    };
+    let high = nobody.place(&mut f, Rect::new(0, 0, 700, 0));
+    // A line of 20.8 px between 16 and 16.
+    assert_eq!((high, f.spare), (53, -13));
+}
