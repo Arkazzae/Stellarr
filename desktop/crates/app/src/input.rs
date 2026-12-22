@@ -95,7 +95,7 @@ const PIXELS_PER_LINE: f64 = if cfg!(windows) {
 };
 
 /// A scroll in pixels, right and down as winit has them.
-fn across(delta: MouseScrollDelta, scale: f64) -> (f64, f64) {
+pub(super) fn across(delta: MouseScrollDelta, scale: f64) -> (f64, f64) {
     match delta {
         MouseScrollDelta::LineDelta(x, y) => {
             let step = |lines: f32| f64::from(lines) * PIXELS_PER_LINE;

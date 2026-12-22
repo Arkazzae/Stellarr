@@ -25,13 +25,25 @@ Run each binary in a fresh process. Alternate A then B and B then A for an even 
 
 ## Native window
 
-The application measures its own window. From the desktop workspace run `cargo run --release --locked -p stellarr-desktop --features stage-bench -- --benchmark`, or `--idle` or `--smoke-test` in place of `--benchmark`.
+The application measures its own window. From the desktop workspace run `cargo run --release --locked -p stellarr-desktop --features stage-bench -- --benchmark`, or `--idle`, `--pacing` or `--smoke-test` in place of `--benchmark`.
 
 - `--benchmark` scrolls the long fixture channel for 120 frames after 10 warmups. It reports percentiles for CPU recording, GPU submission and the queue wait, the bytes written to the GPU per frame and the pictures left out because the sprite space was full. `STELLARR_BENCH_STAGE=main`, `popout` or `pip` shows a call stage with eight cameras and a screen at 960 × 540 instead, and first compares each window's picture with the CPU's. `STELLARR_BENCH_RESIZE=1` moves the right edge by 40 px on every frame and adds the time each resize took.
 - `--idle` lets the window settle for 3 s and then counts wakeups, frames and process CPU time over three phases of `STELLARR_IDLE_SECONDS` (20 by default): without the focus, with it, and covered. With `STELLARR_BENCH_STAGE=main` it idles on the call stage, and with `popout` it also counts the frames of the stage's own window. `STELLARR_BENCH_TRAFFIC=n` then sends an update of a busy server every n ms through the worker's path, in turn a message in another channel, the same count again, that channel read elsewhere and a person's presence.
+- `--pacing` measures how evenly frames reach the display on the path a person's session takes, with the real clock, the event loop, and acquire and present included. A script on a thread of its own scrolls the fixture channel for 3 s with 125 touchpad reports a second at 900 px a second, lets it run on with momentum, turns eight wheel notches that ease, and changes the view twelve times between rooms and the settings. See [Pacing](#pacing) for what it prints. With `STELLARR_PACING=hand` it waits 2 s and then measures 15 s of your own scrolling.
 - `--smoke-test` compares the GPU's readback with the CPU's picture on eight frames and fails on a difference above 2 in any channel. `STELLARR_SMOKE_LOSE_GPU=n` destroys the device after frame n, as a driver reset does, and every later frame must match on the new device. `STELLARR_SMOKE_PANIC=n` panics while frame n is acquired; the run must report the panic and exit with code 1, not abort.
 
-On X11, `WINIT_X11_SCALE_FACTOR=1.5` draws at 150 %. A machine without a GPU can run all three under Xvfb with Mesa's lavapipe (`VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json WGPU_BACKEND=vulkan`). The queue wait then measures a CPU rasterizer rather than a GPU.
+On X11, `WINIT_X11_SCALE_FACTOR=1.5` draws at 150 %. A machine without a GPU can run all four under Xvfb with Mesa's lavapipe (`VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json WGPU_BACKEND=vulkan`). The queue wait then measures a CPU rasterizer rather than a GPU.
+
+### Pacing
+
+`--pacing` works from a package too, on macOS as `/Applications/Stellarr.app/Contents/MacOS/stellarr-desktop --pacing`. It fills the screen with the window and keeps it over all others for the 20 s it takes; leave the pointer alone meanwhile. A window that another one covers all the same draws nothing: the script waits up to 20 s for it to show, and a part it was covered in counts as not measured. The report begins with how many frames there were, when, and how long the window was covered or without the keyboard. Then it prints the 50th, 95th and 99th percentile and the largest value of the following for each part.
+
+- **Between frames:** the time from one frame to the next, and how many took more than one and a half refreshes. On macOS the display itself says when it showed each frame. Elsewhere it is the time the app presented them, which says less, because frames can wait in a queue.
+- **Waiting for a picture:** the time the event loop stood still in acquire until a picture to draw into was free.
+- **Drawing:** from there through submission.
+- **From the moment a frame shows to the display:** a motion is drawn as it stands at one moment. What matters is not how long ago that was but that it is the same for every frame, so the width that 90 % of them stay within is printed as well.
+- **Steps off the even ones:** how many pixels each step between two frames differs from what the scrolled distance or the easing curve gives for the time between them. Messages move by whole pixels, and a touchpad's reports do not come in step with the display, so a few pixels remain.
+- **Frames by reports in them:** how many touchpad reports each frame took in. A frame without one shows nothing new.
 
 ### Reference figures
 

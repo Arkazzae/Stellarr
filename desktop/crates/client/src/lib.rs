@@ -10,6 +10,8 @@ mod beside;
 pub mod chat_ops;
 #[cfg(windows)]
 pub mod cover;
+#[cfg(target_os = "macos")]
+pub mod display;
 pub mod drafts;
 mod e2ee;
 pub use e2ee::keep_on_device;

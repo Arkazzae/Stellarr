@@ -326,6 +326,20 @@ impl ChatScene {
             s.with_palette(self.appearance.colors, |s| self.paint_region(s, strip));
         }
     }
+    /// How far down the open room's messages are scrolled, for `--pacing`.
+    pub fn scrolled_to(&self) -> u64 {
+        self.room().timeline.offset()
+    }
+    /// The next of the views `--pacing` goes through, as a press brings it:
+    /// two rooms in turn, then the settings over the second and away again.
+    pub fn turn_view(&mut self, n: usize) {
+        match n % 4 {
+            2 => self.open_user_settings(),
+            3 => self.close_settings(),
+            room => self.go_to_channel(room + 1),
+        }
+        self.relayout();
+    }
     fn paint_region(&self, s: &mut Surface, region: Rect) {
         let front = self.front();
         let (view, v) = (front.view, front.strip());

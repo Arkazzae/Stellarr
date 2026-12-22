@@ -10,6 +10,7 @@ mod input;
 mod instance;
 mod journal;
 mod notices;
+mod pacing;
 mod place;
 mod pointer;
 mod quads;
@@ -34,7 +35,7 @@ use stellarr_ui::paint::Surface;
 use winit::{
     application::ApplicationHandler,
     dpi::{LogicalPosition, LogicalSize, PhysicalPosition},
-    event::{DeviceEvent, DeviceId, Touch, WindowEvent},
+    event::{DeviceEvent, DeviceId, MouseScrollDelta, Touch, TouchPhase, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy},
     window::{
         CursorIcon, ResizeDirection, UserAttentionType, Window, WindowAttributes, WindowId,
@@ -52,12 +53,15 @@ enum Mode {
     /// The sample chat left alone, drawing on demand as an interactive session
     /// does, while [Probe] counts what it costs.
     Idle,
+    /// The sample chat in motion on the same path, while [pacing] times its
+    /// frames.
+    Pacing,
 }
 
 impl Mode {
     /// Draws on demand and keeps time by the clock, as a person sees it.
     fn live(self) -> bool {
-        matches!(self, Mode::Interactive | Mode::Idle)
+        matches!(self, Mode::Interactive | Mode::Idle | Mode::Pacing)
     }
 }
 
@@ -148,6 +152,8 @@ enum Wake {
         expect(dead_code)
     )]
     Calm,
+    /// The next step of `--pacing`.
+    Pace(pacing::Step),
     /// A line of the picture harness's script.
     #[cfg(feature = "shots")]
     Shots(String),
@@ -161,6 +167,16 @@ fn gpu_waker(wake: EventLoopProxy<Wake>) -> gpu::Waker {
             let _ = wake.send_event(Wake::Gpu);
         }
     })
+}
+
+/// The address of the window's view, by which the client finds it.
+#[cfg(target_os = "macos")]
+fn address(window: &Window) -> Option<usize> {
+    use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    match window.window_handle().ok()?.as_raw() {
+        RawWindowHandle::AppKit(handle) => Some(handle.ns_view.as_ptr().addr()),
+        _ => None,
+    }
 }
 
 impl From<accesskit_winit::Event> for Wake {
@@ -665,6 +681,7 @@ struct State {
     ticked: Option<(u64, Advance)>,
     stage_bench: bool,
     probe: Option<Probe>,
+    pacing: Option<pacing::Pacing>,
     /// The idle run's busy server: how often it sends an update, when the
     /// next is due and how many it has sent.
     traffic: Option<(Duration, Instant, u64)>,
@@ -693,7 +710,7 @@ impl State {
         wake: EventLoopProxy<crate::Wake>,
     ) -> Result<Self> {
         let attributes = Window::default_attributes()
-            .with_active(mode == Mode::Interactive)
+            .with_active(matches!(mode, Mode::Interactive | Mode::Pacing))
             .with_inner_size(LogicalSize::new(1280, 800))
             .with_min_inner_size(LogicalSize::<u32>::from(place::SMALLEST));
         // A person's window comes back where it was; the scripted runs keep
@@ -717,10 +734,10 @@ impl State {
             wake.clone(),
             None,
         )?;
-        let sample = matches!(mode, Mode::Benchmark | Mode::Idle);
+        let sample = matches!(mode, Mode::Benchmark | Mode::Idle | Mode::Pacing);
         // A person's session eases a wheel's scroll; the scripted runs keep
         // theirs at once, so their frames stay the same.
-        stellarr_demo::smooth_scrolling(mode == Mode::Interactive);
+        stellarr_demo::smooth_scrolling(matches!(mode, Mode::Interactive | Mode::Pacing));
         let mut scene = Session::new(wake.clone(), sample, mode == Mode::Smoke);
         let stage_bench = sample && stage_bench::setup(&mut scene);
         let mut state = Self {
@@ -732,6 +749,7 @@ impl State {
             ticked: None,
             stage_bench,
             probe: None,
+            pacing: None,
             traffic: stage_bench::traffic()
                 .filter(|_| mode == Mode::Idle && stage_bench)
                 .map(|every| (every, Instant::now() + Duration::from_secs(3), 0)),
@@ -757,6 +775,10 @@ impl State {
             .scheme(state.main.window.theme() == Some(winit::window::Theme::Light));
         state.main.percent = state.place.zoom();
         state.main.resize(&mut state.scene)?;
+        if mode == Mode::Pacing {
+            let wake = state.wake.clone();
+            state.pacing = Some(pacing::Pacing::new(&state.main.window, wake));
+        }
         Ok(state)
     }
 
@@ -918,6 +940,9 @@ impl State {
         let Some(role) = self.role(id) else {
             return Ok(());
         };
+        if let Some(pacing) = self.pacing.as_mut().filter(|_| role == Role::Main) {
+            pacing.told(&event)
+        }
         match event {
             WindowEvent::Focused(true) => {
                 self.focused = Some(role);
@@ -947,6 +972,9 @@ impl State {
             _ => {}
         }
         let now = self.now();
+        if let (Some(pacing), WindowEvent::MouseWheel { .. }) = (&mut self.pacing, &event) {
+            pacing.reported()
+        }
         if mode == Mode::Interactive && self.pointed(role, &event, now) {
             return Ok(());
         }
@@ -1671,8 +1699,11 @@ impl State {
             scene,
             ticked,
             calm,
+            pacing,
+            start,
             ..
         } = self;
+        let mut pacing = pacing.as_mut().filter(|_| role == Role::Main);
         let win = match role {
             Role::Main => main,
             Role::Popout => match popout {
@@ -1689,6 +1720,7 @@ impl State {
         let Some(gpu) = win.gpu.as_mut().filter(|gpu| !gpu.lost()) else {
             return Ok(());
         };
+        let asked = Instant::now();
         let frame = match gpu.acquire() {
             gpu::Acquired::Frame(frame) => {
                 win.retry = None;
@@ -1708,6 +1740,7 @@ impl State {
             }
         };
         let started = Instant::now();
+        let number = pacing.as_ref().map_or(0, |pacing| pacing.number());
         if role == Role::Main {
             if mode == Mode::Smoke {
                 // `STELLARR_SMOKE_PANIC=n` panics while frame n is out, so
@@ -1741,6 +1774,15 @@ impl State {
         win.window.pre_present_notify();
         frame.present();
         win.frames += 1;
+        if let Some(pacing) = &mut pacing {
+            pacing.frame(
+                number,
+                *start + Duration::from_millis(now),
+                started - asked,
+                submitted - started,
+                scene.shortcut_scene().map(|chat| chat.scrolled_to()),
+            );
+        }
         if gpu.unfinished() {
             win.window.request_redraw();
         }
@@ -1771,7 +1813,7 @@ impl State {
         win.sync_access(scene);
         let mut done = false;
         match mode {
-            Mode::Interactive | Mode::Idle => {
+            Mode::Interactive | Mode::Idle | Mode::Pacing => {
                 if role == Role::Main {
                     let caret = scene.ime_position();
                     if win.ime_allowed != caret.is_some() {
@@ -1811,7 +1853,7 @@ impl State {
             }
             _ => win.window.request_redraw(),
         }
-        if matches!(mode, Mode::Interactive | Mode::Idle) && !held {
+        if mode.live() && !held {
             for (win, behind) in [Some(&self.main), self.popout.as_ref()]
                 .into_iter()
                 .zip(behind)
@@ -1889,6 +1931,61 @@ impl State {
             events.set_control_flow(ControlFlow::WaitUntil(at));
         }
         true
+    }
+
+    /// One step of the script of `--pacing`, taken as a person's input is.
+    fn pace(&mut self, events: &ActiveEventLoop, step: pacing::Step) -> Result<()> {
+        use pacing::Step;
+        let id = self.main.window.id();
+        let scale = self.main.scale();
+        let now = self.now();
+        let Some(pacing) = &mut self.pacing else {
+            return Ok(());
+        };
+        let turned = |delta| WindowEvent::MouseWheel {
+            device_id: DeviceId::dummy(),
+            delta,
+            phase: TouchPhase::Moved,
+        };
+        let event = match step {
+            Step::Raise => {
+                pacing.raise(&self.main.window);
+                return Ok(());
+            }
+            Step::Part(part) => {
+                pacing.begin(part);
+                // Over the messages, which a wheel then scrolls.
+                let size = self.main.window.inner_size();
+                let position = PhysicalPosition::new(size.width / 2, size.height / 2).cast();
+                WindowEvent::CursorMoved {
+                    device_id: DeviceId::dummy(),
+                    position,
+                }
+            }
+            Step::Pixels(by) => turned(MouseScrollDelta::PixelDelta(PhysicalPosition::new(
+                0.,
+                by * scale,
+            ))),
+            Step::Notch => {
+                let delta = pacing::notch();
+                pacing.begun(now, input::across(delta, scale).1);
+                turned(delta)
+            }
+            Step::View(n) => {
+                pacing.begun(now, 0.);
+                if let Some(chat) = self.scene.shortcut_scene() {
+                    chat.turn_view(n)
+                }
+                self.redraw(Cause::Input);
+                return Ok(());
+            }
+            Step::End => {
+                pacing.report(&self.main.window);
+                events.exit();
+                return Ok(());
+            }
+        };
+        self.handle(events, id, event, Mode::Interactive)
     }
 
     fn report(&mut self) {
@@ -2089,6 +2186,12 @@ impl ApplicationHandler<Wake> for App {
                 }
             }
             Wake::Calm => s.redraw(Cause::Input),
+            Wake::Pace(step) => {
+                if let Err(err) = s.pace(events, step) {
+                    self.error = Some(err);
+                    events.exit();
+                }
+            }
             #[cfg(feature = "shots")]
             Wake::Shots(line) => s.shots(events, &line),
         }
@@ -2116,9 +2219,13 @@ impl ApplicationHandler<Wake> for App {
         }
     }
     fn window_event(&mut self, events: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
-        if let Some(state) = &mut self.state
-            && let Err(err) = state.handle(events, id, event, self.mode)
-        {
+        let Some(state) = &mut self.state else { return };
+        let by_hand = |p: &pacing::Pacing| p.part() == Some(pacing::Part::Hand);
+        let mode = match self.mode {
+            Mode::Pacing if state.pacing.as_ref().is_some_and(by_hand) => Mode::Interactive,
+            mode => mode,
+        };
+        if let Err(err) = state.handle(events, id, event, mode) {
             self.error = Some(err);
             events.exit();
         }
@@ -2205,6 +2312,7 @@ fn main() -> std::process::ExitCode {
         [arg] if arg == "--smoke-test" => Mode::Smoke,
         [arg] if arg == "--benchmark" => Mode::Benchmark,
         [arg] if arg == "--idle" => Mode::Idle,
+        [arg] if arg == "--pacing" => Mode::Pacing,
         [arg] if arg == "--version" || arg == "-V" => {
             answer();
             let _ = writeln!(std::io::stdout(), "{}", version());
@@ -2212,7 +2320,9 @@ fn main() -> std::process::ExitCode {
         }
         _ => {
             answer();
-            eprintln!("Usage: stellarr-desktop [--smoke-test | --benchmark | --idle | --version]");
+            eprintln!(
+                "Usage: stellarr-desktop [--smoke-test | --benchmark | --idle | --pacing | --version]"
+            );
             return std::process::ExitCode::from(2);
         }
     };
@@ -2307,7 +2417,7 @@ fn run(mode: Mode) -> Result<()> {
         return Err(error);
     }
     let required = match mode {
-        Mode::Interactive | Mode::Idle => 0,
+        Mode::Interactive | Mode::Idle | Mode::Pacing => 0,
         Mode::Smoke => 8,
         Mode::Benchmark => 130,
     };
