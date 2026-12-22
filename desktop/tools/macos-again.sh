@@ -19,14 +19,14 @@ find_run() {
         -f event=push -f per_page=1 --jq '.workflow_runs[0].id // empty'
 }
 id=
-for _ in 1 2 3 4 5 6 7 8 9 10; do
+for _ in 1 2 3; do
     id=$(find_run) || id=
     [[ -z $id ]] || break
     sleep "$every"
 done
 if [[ -z $id ]]; then
-    echo "::error::$workflow began no run for $GITHUB_SHA."
-    exit 1
+    echo "$workflow began no run for $GITHUB_SHA, so there is none to follow."
+    exit 0
 fi
 
 # The attempt that was last asked to be repeated; GitHub shows it a while yet.
@@ -49,7 +49,7 @@ while :; do
                 echo "Attempt $attempt had its machines and failed, so it stays as it is: $url"
                 exit 0
             elif (( attempt >= attempts )); then
-                echo "::error::GitHub had no Mac in $attempt attempts, so nothing was checked on macOS. Ask again later: gh run rerun $id --failed"
+                echo "::error::GitHub had no Mac in $attempt attempts, so what needs one was not done. Ask again later: gh run rerun $id --failed"
                 exit 1
             elif gh api --silent -X POST "$repository/runs/$id/rerun-failed-jobs"; then
                 echo "GitHub had no Mac in attempt $attempt; asked again."

@@ -1,27 +1,14 @@
 name: Desktop on macOS, again
 
-# Asks for a Mac again when GitHub had none for desktop-macos.yml. A run cannot
-# start itself anew, so this one stands beside it, on the same pushes. It fails
-# only when no Mac was to be had at all: what the checks themselves found is
-# told by their own run.
+# Asks for a Mac again when GitHub had none for desktop-macos.yml or for the
+# disk image of desktop-release.yml. A run cannot start itself anew, so this
+# one stands beside it, on the same pushes; a push that began none ends it at
+# once. It fails only when no Mac was to be had at all: what the checks
+# themselves found is told by their own run.
 on:
   push:
-    branches: [main, dev]
-    # As in desktop-macos.yml.
-    paths:
-      - desktop/**
-      - media/**
-      - sdk/host/**
-      - sdk/media.js
-      - web/public/fonts/**
-      - web/public/mascot/**
-      - web/public/identity/**
-      - packages/stellarr-icons/**
-      - website/src/images/logo/**
-      - web/public/pwa/icon-512.png
-      - LICENSE
-      - .github/workflows/desktop-check.yml
-      - .github/workflows/desktop-macos*.yml
+    branches: [main, dev, desktop/release-rehearsal]
+    tags: ["desktop-v*.*.*"]
 
 permissions:
   actions: write
@@ -30,12 +17,14 @@ permissions:
 jobs:
   again:
     runs-on: ubuntu-latest
-    # Six waits of a quarter of an hour and the checks themselves.
-    timeout-minutes: 300
+    # The other packages of a release, six waits of a quarter of an hour for a
+    # Mac and the build on it.
+    timeout-minutes: 350
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - run: bash desktop/tools/macos-again.sh desktop-macos.yml
+      - run: bash desktop/tools/macos-again.sh "$WORKFLOW"
         env:
+          WORKFLOW: ${{ (github.ref_type == 'tag' || github.ref_name == 'desktop/release-rehearsal') && 'desktop-release.yml' || 'desktop-macos.yml' }}
           GH_TOKEN: ${{ github.token }}

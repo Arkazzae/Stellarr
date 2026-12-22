@@ -38,3 +38,7 @@ jobs:
     uses: ./.github/workflows/desktop-check.yml
     with:
       os: macos-26
+
+  # Builds, checks and uploads the disk image, beside the tests above.
+  package:
+    uses: ./.github/workflows/desktop-macos-package.yml
