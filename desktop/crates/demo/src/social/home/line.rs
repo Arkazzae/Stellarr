@@ -116,8 +116,9 @@ impl<'a> SideLine<'a> {
             .held(self.draft.held())
     }
     /// The words, or `hint` for none, and with the keyboard, `keys`, what is
-    /// selected of them, the caret, and a line under what a method composes.
-    pub fn paint(&self, s: &mut Surface, hint: &str, keys: bool) {
+    /// selected of them, the caret where it is `lit`, and a line under what
+    /// a method composes.
+    fn paint(&self, s: &mut Surface, hint: &str, keys: bool, lit: bool) {
         let (face, y) = (self.face, self.y);
         s.with_clip(self.clip, |s| {
             if self.shown.is_empty() {
@@ -128,14 +129,14 @@ impl<'a> SideLine<'a> {
                 band(s, face, &self.shown, picked, (self.start, y))
             }
             face.draw(s, self.start, y, &self.shown, INK);
-            if keys {
-                if !self.composed.is_empty() {
-                    let ends = [self.composed.start, self.composed.end];
-                    let [from, to] = ends.map(|at| face.caret_x(&self.shown, at));
-                    let x = self.start + from.min(to) as i32;
-                    let under = self.foot().1 - 1;
-                    s.fill(Rect::new(x, under, from.abs_diff(to), 1), INK)
-                }
+            if keys && !self.composed.is_empty() {
+                let ends = [self.composed.start, self.composed.end];
+                let [from, to] = ends.map(|at| face.caret_x(&self.shown, at));
+                let x = self.start + from.min(to) as i32;
+                let under = self.foot().1 - 1;
+                s.fill(Rect::new(x, under, from.abs_diff(to), 1), INK)
+            }
+            if lit {
                 s.fill(self.caret, INK)
             }
         })
@@ -143,6 +144,18 @@ impl<'a> SideLine<'a> {
 }
 
 impl ChatScene {
+    /// Draws the words of a field, and with the keyboard, `keys`, its caret,
+    /// which blinks and is not there beside what is selected.
+    pub(in crate::social) fn paint_side_line(
+        &self,
+        s: &mut Surface,
+        line: &SideLine,
+        hint: &str,
+        keys: bool,
+    ) {
+        let lit = keys && line.picked.is_empty() && self.caret_lit(s);
+        line.paint(s, hint, keys, lit)
+    }
     /// The words of the field `b` of this side, which stands in `r`. None for
     /// the message's own field and the boxes of a PIN.
     pub(in crate::social) fn side_line(&self, b: &Button, r: Rect) -> Option<SideLine<'_>> {

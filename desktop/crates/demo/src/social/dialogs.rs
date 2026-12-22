@@ -879,7 +879,7 @@ impl ChatScene {
         };
         self.kit(FOOT, ROOM).field(s, r, Well::Set, at, false);
         let line = home::SideLine::secret(&self.social.field, r, self.dm_step_letters());
-        line.paint(s, "", typing)
+        self.paint_side_line(s, &line, "", typing)
     }
     /// The two faces and "You and {name}" above a safety code.
     fn current_pair(&self) -> Option<(String, String, String)> {

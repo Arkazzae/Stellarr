@@ -199,6 +199,42 @@ fn a_press_in_a_field_of_this_side_puts_the_caret_there_and_a_drag_selects() {
 }
 
 #[test]
+fn the_caret_of_a_field_of_this_side_blinks_while_nothing_is_selected() {
+    use stellarr_ui::motion::Reduce;
+    let page = |tab, field| {
+        let mut scene = home(1280, 720);
+        press(&mut scene, |b| *b == Button::Tab(tab));
+        press(&mut scene, |b| *b == field);
+        scene
+    };
+    let mut code = dm(1280, 720, friends());
+    press(&mut code, |b| *b == Button::Unlock);
+    code.take_action();
+    let fields = [
+        page(Tab::Online, Button::Find),
+        page(Tab::All, Button::Input),
+        page(Tab::Add, Button::Input),
+        code,
+    ];
+    for (i, mut scene) in fields.into_iter().enumerate() {
+        let mut s = Surface::recorder(1280, 720);
+        let mut drawn = |scene: &ChatScene, now| {
+            s.frame(now, Reduce::Setting);
+            s.reset();
+            scene.draw(&mut s);
+            s.commands().len()
+        };
+        scene.event(Event::Text("leon".into()), 1000);
+        let lit = drawn(&scene, 1400);
+        let blinks = [1500, 2000].map(|now| drawn(&scene, now));
+        assert_eq!(blinks, [lit - 1, lit], "{i}");
+        scene.event(Event::Key(Key::SelectAll), 3000);
+        let still = [3000, 3500].map(|now| drawn(&scene, now));
+        assert_eq!(still[0], still[1], "{i}");
+    }
+}
+
+#[test]
 fn a_long_name_moves_under_the_caret_only_when_it_would_not_show() {
     let mut scene = home(960, 640);
     press(&mut scene, |b| *b == Button::Input);

@@ -259,7 +259,7 @@ impl ChatScene {
         if look.keys {
             self.rail_ring(s, r, 6, 2, false)
         }
-        line.paint(s, look.hint, look.keys)
+        self.paint_side_line(s, line, look.hint, look.keys)
     }
     /// `.fr-find` and `.dm-find`: no edge until the pointer is on it, `hot`
     /// out of 255.
