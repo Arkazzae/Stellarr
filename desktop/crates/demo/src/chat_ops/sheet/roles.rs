@@ -17,7 +17,7 @@ const NEW_COLOR: &str = "#8b7cf6";
 /// `ACCENT_SWATCHES`: the colours offered beside one's own, and their names.
 fn swatches() -> [(&'static str, &'static str); 9] {
     [
-        ("#8b7cf6", web!("theme.accent.indigo")),
+        ("#6f65d1", web!("theme.accent.indigo")),
         ("#9146ff", web!("theme.accent.violet")),
         ("#e93d82", web!("theme.accent.pink")),
         ("#e5484d", web!("theme.accent.red")),

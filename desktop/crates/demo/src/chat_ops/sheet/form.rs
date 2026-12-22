@@ -379,7 +379,7 @@ mod tests {
             let f = s.sheet_frame();
             let at = |hit: Hit| f.rect(&hit).unwrap().0;
             let (name, wheel) = (at(Hit::Field(0)), at(Hit::Act(Act::OwnColor)));
-            let first = at(Hit::Act(Act::Color("#8b7cf6")));
+            let first = at(Hit::Act(Act::Color("#6f65d1")));
             let named = f.paint.iter().find_map(|p| match p {
                 Paint::Label(r, l) if l.title() == web!("srv.roles.color") => Some(*r),
                 _ => None,

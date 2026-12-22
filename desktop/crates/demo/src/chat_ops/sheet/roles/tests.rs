@@ -109,6 +109,20 @@ fn any_colour_is_taken_from_the_card() {
     assert_ne!(s.sheet.form.perms.len(), before);
 }
 
+/// The app's own accent is offered, and a new role's colour is another one.
+#[test]
+fn a_new_roles_colour_is_none_of_those_offered() {
+    let mut s = editing("r-mod");
+    s.sheet.form.color = NEW_COLOR.into();
+    let chosen = |s: &ChatScene| {
+        let dots = s.role_colours(false);
+        dots.iter().position(|(_, dot)| dot.chosen)
+    };
+    assert_eq!(chosen(&s), Some(swatches().len()));
+    s.sheet.form.color = "#6f65d1".into();
+    assert_eq!(chosen(&s), Some(0));
+}
+
 #[test]
 fn a_new_servers_own_roles_show_their_colour() {
     let white = Some(rgb(255, 255, 255));
