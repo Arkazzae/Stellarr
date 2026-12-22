@@ -419,6 +419,7 @@ impl ChatScene {
         let leaving = matches!(target, Close | Logout) || matches!(target, Nav(p) if p != a.page);
         if leaving && a.profile.dirty() {
             a.profile.blocked = true;
+            a.profile.nudges += 1;
             return;
         }
         if leaving && (self.security_dirty() || self.encryption_dirty()) {

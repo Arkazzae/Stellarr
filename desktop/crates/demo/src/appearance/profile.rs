@@ -34,6 +34,8 @@ pub(super) struct Profile {
     saved_until: Option<u64>,
     /// A try to leave met unsaved changes.
     pub blocked: bool,
+    /// How many did, to shake the save bar at each.
+    pub nudges: u32,
     pub error: Option<&'static str>,
     /// The picture the file dialog was opened for.
     pub browsing: Option<Picture>,
@@ -68,6 +70,7 @@ impl Profile {
             d.insert(value);
         }
         self.blocked = false;
+        self.nudges = 0;
         self.error = None;
     }
     /// Starts the clean slate a newly opened sheet shows.
@@ -1452,10 +1455,11 @@ mod tests {
         }
         c.event(Event::Key(Key::Escape), 0);
         assert!(c.appearance.open && !c.social.open);
+        assert_eq!(c.appearance.profile.nudges, 4);
         c.draw(&mut Surface::recorder(1280, 800));
         click(&mut c, Target::Revert);
         let p = &c.appearance.profile;
-        assert!(!p.dirty() && !p.blocked && p.fields[2].body == BIO);
+        assert!(!p.dirty() && !p.blocked && p.nudges == 0 && p.fields[2].body == BIO);
         c.event(Event::Key(Key::Escape), 0);
         assert!(!c.appearance.open);
     }

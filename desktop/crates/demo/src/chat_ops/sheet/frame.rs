@@ -1551,67 +1551,75 @@ impl ChatScene {
         if let Some(r) = f.save
             && sheet.scope != Scope::NewServer
         {
-            let kit = self.kit(self.bar_place(), self.appearance.tones.surface_pop);
-            kit.bar(s, r, sheet.blocked);
-            let hint = sheet.scope.creates().then(|| self.create_footer().0);
-            let (title, detail, color) = if let Some(hint) = &hint {
-                (hint.as_str(), "", BODY)
-            } else if sheet.saved {
-                (web!("common.saved"), "", MINT)
-            } else if sheet.blocked {
-                (
-                    web!("settings.unsaved.blocked"),
-                    web!("settings.unsaved.blockedDetail"),
-                    RED,
-                )
+            // Making something, it is the sheet's foot and comes with it.
+            let pose = if sheet.scope.creates() {
+                Pose::REST
             } else {
-                (
-                    web!("settings.unsaved.title"),
-                    web!("settings.unsaved.detail"),
-                    INK,
-                )
+                crate::dialog::save_bar(s, "sheet", sheet.nudges)
             };
-            let text_w = if f.full {
-                r.width - 24
-            } else {
-                r.width.saturating_sub(320)
-            };
-            // `.sv-save-txt b` is 14/600; a create dialog's hint 13/400.
-            let face = if hint.is_some() {
-                Face::regular(13)
-            } else {
-                Face::new(14, 600)
-            };
-            s.with_clip(Rect::new(r.x + 18, r.y, text_w, r.height), |s| {
-                // Centred beside the buttons, or in the band over them.
-                let band = if f.full { 56 } else { r.height };
-                let y = if detail.is_empty() {
-                    r.y + centred(face.size(), band)
+            s.group(pose, r, |s| {
+                let kit = self.kit(self.bar_place(), self.appearance.tones.surface_pop);
+                kit.bar(s, r, sheet.blocked);
+                let hint = sheet.scope.creates().then(|| self.create_footer().0);
+                let (title, detail, color) = if let Some(hint) = &hint {
+                    (hint.as_str(), "", BODY)
+                } else if sheet.saved {
+                    (web!("common.saved"), "", MINT)
+                } else if sheet.blocked {
+                    (
+                        web!("settings.unsaved.blocked"),
+                        web!("settings.unsaved.blockedDetail"),
+                        RED,
+                    )
                 } else {
-                    r.y + band as i32 / 2 - 21
+                    (
+                        web!("settings.unsaved.title"),
+                        web!("settings.unsaved.detail"),
+                        INK,
+                    )
                 };
-                face.draw(s, r.x + 18, y, title, color);
-                draw(s, r.x + 18, y + 25, detail, 13, DIM);
-            });
-            let saving = sheet.waiting(Wait::Save);
-            let [reset, mut save] = self.bar_buttons();
-            if saving {
-                save.label = if hint.is_some() {
-                    web!("channel.creating")
+                let text_w = if f.full {
+                    r.width - 24
                 } else {
-                    web!("common.saving")
+                    r.width.saturating_sub(320)
                 };
-            }
-            // `canSubmit`: what is made has a name.
-            let unnamed = hint.is_some() && sheet.form.value(0).trim().is_empty();
-            for (hit, b, off) in [
-                (Hit::Reset, reset, saving),
-                (Hit::Save, save, saving || unnamed),
-            ] {
-                if let Some(r) = target(&hit) {
-                    kit.button(s, r, &b, State { off, ..bar_at(r) });
+                // `.sv-save-txt b` is 14/600; a create dialog's hint 13/400.
+                let face = if hint.is_some() {
+                    Face::regular(13)
+                } else {
+                    Face::new(14, 600)
+                };
+                s.with_clip(Rect::new(r.x + 18, r.y, text_w, r.height), |s| {
+                    // Centred beside the buttons, or in the band over them.
+                    let band = if f.full { 56 } else { r.height };
+                    let y = if detail.is_empty() {
+                        r.y + centred(face.size(), band)
+                    } else {
+                        r.y + band as i32 / 2 - 21
+                    };
+                    face.draw(s, r.x + 18, y, title, color);
+                    draw(s, r.x + 18, y + 25, detail, 13, DIM);
+                });
+                let saving = sheet.waiting(Wait::Save);
+                let [reset, mut save] = self.bar_buttons();
+                if saving {
+                    save.label = if hint.is_some() {
+                        web!("channel.creating")
+                    } else {
+                        web!("common.saving")
+                    };
                 }
-            }
+                // `canSubmit`: what is made has a name.
+                let unnamed = hint.is_some() && sheet.form.value(0).trim().is_empty();
+                for (hit, b, off) in [
+                    (Hit::Reset, reset, saving),
+                    (Hit::Save, save, saving || unnamed),
+                ] {
+                    if let Some(r) = target(&hit) {
+                        kit.button(s, r, &b, State { off, ..bar_at(r) });
+                    }
+                }
+            });
         }
         if !f.full && f.shell.is_none() {
             s.border(d, radius, 1, LINE);
@@ -2145,6 +2153,7 @@ impl ChatScene {
             Hit::Reset => {
                 self.sheet.form.reset();
                 self.sheet.blocked = false;
+                self.sheet.nudges = 0;
                 self.sheet.error.clear();
             }
             Hit::Delete => {

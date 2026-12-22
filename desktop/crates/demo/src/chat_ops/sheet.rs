@@ -704,6 +704,7 @@ impl ChatScene {
             _ => Form::default(),
         };
         s.blocked = false;
+        s.nudges = 0;
     }
     /// Runs `then` unless a draft would be lost; the save bar says why.
     fn guarded(&mut self, then: impl FnOnce(&mut Self)) {

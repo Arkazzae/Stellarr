@@ -185,6 +185,40 @@ pub(crate) fn settings(
     });
 }
 
+/// `set-save-in`: the save bar, once the form holds something unsaved.
+const SAVE_IN: Keyframes<Pose> = Keyframes::new(
+    200,
+    STANDARD,
+    Pose::REST,
+    &[(0., Pose::faded(0.).moved(0., 12.)), (1., Pose::REST)],
+)
+.calm(Calm::None);
+/// `set-nudge-a` and `-b`: its shake.
+const NUDGE: Keyframes<Pose> = Keyframes::new(
+    320,
+    STANDARD,
+    Pose::REST,
+    &[
+        (0., Pose::REST),
+        (0.25, Pose::REST.moved(-6., 0.)),
+        (0.6, Pose::REST.moved(5., 0.)),
+        (1., Pose::REST),
+    ],
+)
+.calm(Calm::None);
+
+/// How the save bar of settings stands, the web's `.sv-save`, for a group
+/// around all of it. It rises as it appears and shakes at every try to
+/// leave what is not saved, the last of them number `nudges`.
+pub(crate) fn save_bar(s: &mut Surface, name: &str, nudges: u32) -> Pose {
+    let rise = s.play("save bar", name, &SAVE_IN);
+    if nudges == 0 {
+        rise
+    } else {
+        s.play("save bar nudge", (name, nudges), &NUDGE)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -339,6 +373,29 @@ mod tests {
         // Another window's settings come in anew.
         assert_eq!(at(210, 1), (vec![], Some(210)));
         assert_eq!(at(280, 1).0.len(), 2);
+    }
+
+    #[test]
+    fn a_save_bar_rises_once_and_shakes_at_every_try_to_leave() {
+        let mut s = Surface::recorder(100, 80);
+        let mut at = |now, nudges| {
+            s.frame(now, Reduce::Off);
+            let pose = save_bar(&mut s, "test", nudges);
+            (pose, s.next_frame())
+        };
+        assert_eq!(at(0, 0), (Pose::faded(0.).moved(0., 12.), Some(0)));
+        assert_eq!(at(200, 0), (Pose::REST, None));
+        for (now, nudges) in [(1000, 1), (2000, 2)] {
+            assert_eq!(at(now, nudges), (Pose::REST, Some(now)));
+            assert_eq!(at(now + 80, nudges).0, Pose::REST.moved(-6., 0.));
+            assert_eq!(at(now + 192, nudges).0, Pose::REST.moved(5., 0.));
+            assert_eq!(at(now + 320, nudges), (Pose::REST, None));
+        }
+        // Saved: the bar says so and stays where it is.
+        assert_eq!(at(2400, 0), (Pose::REST, None));
+        s.frame(3000, Reduce::System);
+        assert_eq!(save_bar(&mut s, "calm", 1), Pose::REST);
+        assert_eq!(s.next_frame(), None);
     }
 
     #[test]

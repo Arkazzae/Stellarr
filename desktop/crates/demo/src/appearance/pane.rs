@@ -709,18 +709,22 @@ impl ChatScene {
                 self.paint_sample(s, &l);
             }
         });
-        // The save bar floats over the pane, and its buttons on it.
-        for scrolling in [true, false] {
-            if !scrolling {
-                self.paint_save_bar(s, &l);
-            }
-            for item in l.items.iter().filter(|i| i.scrolling == scrolling) {
-                let pose = if scrolling { pane } else { Pose::REST };
-                s.group_in(l.clip(item), pose, |s| self.paint_item(s, &l, item));
-            }
+        let saves = |i: &&Item| matches!(i.target, Target::Revert | Target::Commit);
+        for item in l.items.iter().filter(|i| !saves(i)) {
+            let pose = if item.scrolling { pane } else { Pose::REST };
+            s.group_in(l.clip(item), pose, |s| self.paint_item(s, &l, item));
         }
         for what in [Scroller::List, Scroller::Pane] {
             self.paint_settings_bar(s, l.scroll_bar(what), what, &a.grip);
+        }
+        if let Some(bar) = l.bar {
+            let pose = crate::dialog::save_bar(s, "account", a.profile.nudges);
+            s.group(pose, bar, |s| {
+                self.paint_save_bar(s, &l);
+                for item in l.items.iter().filter(saves) {
+                    s.with_clip(l.clip(item), |s| self.paint_item(s, &l, item));
+                }
+            });
         }
         if let Some(error) = if a.board.loading() {
             Some(tr!("Plik…", "File…", "Datei…"))

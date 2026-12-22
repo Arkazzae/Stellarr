@@ -343,6 +343,7 @@ fn unsaved_draft_holds_navigation_and_closing() {
     assert_eq!(s.sheet.nudges, 2);
     click(&mut s, Hit::Reset);
     assert!(!s.sheet.dirty() && !s.sheet.blocked);
+    assert_eq!(s.sheet.nudges, 0);
     assert_eq!(s.sheet.form.value(0), "Ognisko");
     s.event(Event::Key(Key::Escape), 0);
     assert!(!s.sheet.open);
