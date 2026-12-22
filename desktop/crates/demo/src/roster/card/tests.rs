@@ -580,6 +580,58 @@ fn a_card_s_field_and_its_words_take_turns() {
 }
 
 #[test]
+fn the_field_of_a_card_selects_with_the_pointer_and_takes_changes_back() {
+    let mut scene = fixture(1280, 800, "invite");
+    let l = scene.card_layout().unwrap();
+    let field = l.input().unwrap();
+    press(&mut scene, field);
+    let all = "raz dwa trzy";
+    scene.event(Event::Text(all.into()), 0);
+    // Where the letter at `k` begins.
+    let at = |k: usize| (field.x + l.hand.reach(all, k), field.y + 10);
+    let field_of = |scene: &ChatScene| {
+        let draft = &scene.shell.card.as_ref().unwrap().draft;
+        (draft.body.clone(), draft.selection())
+    };
+
+    drag(&mut scene, at(4), at(7));
+    assert_eq!(copied(&mut scene).as_deref(), Some("dwa"));
+    drag(&mut scene, at(7), at(4));
+    assert_eq!(copied(&mut scene).as_deref(), Some("dwa"));
+    // On past the card, which stays open where the button comes up.
+    let far = (scene.geometry.w as i32 - 2, 2);
+    assert!(!l.rect.contains(far.0, far.1));
+    drag(&mut scene, at(4), far);
+    assert_eq!(copied(&mut scene).as_deref(), Some("dwa trzy"));
+
+    clicks(&mut scene, at(5), 2);
+    assert_eq!(copied(&mut scene).as_deref(), Some("dwa"));
+    clicks(&mut scene, at(5), 3);
+    assert_eq!(copied(&mut scene).as_deref(), Some(all));
+    // From the second press on a drag goes by words.
+    let now = 60_000;
+    let (x, y) = at(5);
+    for e in [Event::Move(x, y), Event::Down, Event::Up, Event::Down] {
+        scene.event(e, now);
+    }
+    scene.event(Event::Move(at(9).0, far.1), now);
+    assert_eq!(scene.cursor(), Cursor::Text);
+    scene.event(Event::Up, now);
+    assert_eq!(field_of(&scene), (all.into(), 4..12));
+
+    scene.event(Event::Text("x".into()), now);
+    assert_eq!(field_of(&scene), ("raz x".into(), 5..5));
+    scene.event(Event::Key(Key::Undo), now);
+    assert_eq!(field_of(&scene), (all.into(), 4..12));
+    scene.event(Event::Key(Key::Undo), now);
+    assert_eq!(field_of(&scene), (String::new(), 0..0));
+    for _ in 0..2 {
+        scene.event(Event::Key(Key::Redo), now);
+    }
+    assert_eq!(field_of(&scene), ("raz x".into(), 5..5));
+}
+
+#[test]
 fn a_card_shows_a_text_beam_on_its_words_alone() {
     let mut scene = fixture(1280, 800, "emoji");
     let r = scene.card_rect().unwrap();

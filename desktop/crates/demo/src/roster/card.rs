@@ -697,6 +697,11 @@ impl ChatScene {
     pub(crate) fn card_cursor(&self) -> Option<Cursor> {
         let (x, y) = self.pointer?;
         let l = self.card_layout()?;
+        // A drag in the field stays its own wherever the pointer goes.
+        let c = self.shell.card.as_ref()?;
+        if c.pressed == Some(Button::Input) {
+            return Some(Cursor::Text);
+        }
         if !l.rect.contains(x, y) {
             return None;
         }
@@ -773,8 +778,12 @@ impl ChatScene {
                 if !inside(self.pointer) && c.pressed.is_none() {
                     return false;
                 }
+                let drags = c.pressed == Some(Button::Input);
                 self.focus.hovered = None;
                 self.social_unhover();
+                if drags {
+                    self.card_point(&l, true);
+                }
                 return true;
             }
             Event::Leave => return false,
@@ -788,8 +797,14 @@ impl ChatScene {
                 if words && c.active.take() == Some(Button::Input) {
                     self.preedit.clear();
                 }
+                let field = hit == Some(Button::Input);
                 c.pressed = hit;
-                if words {
+                if field {
+                    c.active = Some(Button::Input);
+                    self.preedit.clear();
+                    self.picked.clear();
+                    self.card_point(&l, false);
+                } else if words {
                     self.pick_press(List::Card);
                 }
                 return true;
@@ -802,6 +817,8 @@ impl ChatScene {
                 return own && matches!(event, Event::Down);
             }
             Event::Up => match c.pressed.take() {
+                // The press put the caret there.
+                Some(Button::Input) => return true,
                 Some(b) if Some(&b) == hit.as_ref() => b,
                 Some(_) => return true,
                 None => return over,
@@ -873,8 +890,18 @@ impl ChatScene {
             }
             Event::Text(_) | Event::Preedit(_) | Event::Extend(_) | Event::Key(_) => return true,
         };
-        self.answer_card(&l, press);
+        self.answer_card(press);
         true
+    }
+    /// Puts the caret of the field under the pointer, or selects as far.
+    fn card_point(&mut self, l: &Layout, extend: bool) {
+        if let Some(at) = self.pointer
+            && let Some(r) = l.input()
+            && let Some(c) = &mut self.shell.card
+        {
+            let to = self.clicks.point(&c.draft.under(r, l.hand, at), extend);
+            c.draft.pick(to);
+        }
     }
     /// Gives `b` the keyboard and brings it into view.
     fn card_reach(&mut self, l: &Layout, b: Button) {
@@ -894,19 +921,13 @@ impl ChatScene {
         c.active = Some(b);
         self.preedit.clear();
     }
-    fn answer_card(&mut self, l: &Layout, b: Button) {
+    fn answer_card(&mut self, b: Button) {
         let Some(c) = &mut self.shell.card else {
             return;
         };
         let id = c.id.clone();
         match b {
-            Button::Input => {
-                if let (Some((x, _)), Some(input)) = (self.pointer, l.input()) {
-                    c.draft.point(input, l.hand, x, input.y, false);
-                }
-                c.active = Some(Button::Input);
-                self.picked.clear();
-            }
+            Button::Input => {}
             Button::Send => {
                 let text = c.draft.body.trim().to_owned();
                 // Words that cannot leave now stay on the card.
@@ -1211,12 +1232,14 @@ impl ChatScene {
 }
 impl Card {
     fn new(id: String, banner: Option<Vec<u8>>, anchor: Anchor, posted: Option<Posted>) -> Self {
+        let mut draft = Draft::default();
+        draft.remember();
         Self {
             banner,
             facts: None,
             id,
             anchor,
-            draft: Draft::default(),
+            draft,
             active: None,
             pressed: None,
             scroll: 0,

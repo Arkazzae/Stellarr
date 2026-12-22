@@ -17,6 +17,15 @@ struct Step {
     before: Place,
     after: Place,
 }
+/// A private message is wiped with its field, and so is what was in it.
+impl Drop for Step {
+    fn drop(&mut self) {
+        use stellarr_client::social::Secret;
+        for words in [&mut self.was, &mut self.now] {
+            drop(Secret::new(std::mem::take(words)))
+        }
+    }
+}
 #[derive(Default)]
 pub(crate) struct Past {
     done: Vec<Step>,
