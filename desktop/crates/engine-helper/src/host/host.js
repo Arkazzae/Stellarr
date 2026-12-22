@@ -50,6 +50,22 @@ frame.title = config.title || "";
 frame.src = target.href;
 document.body.append(frame);
 
+// The app gives the activity the keyboard without a press. Given to a frame
+// whose page is not there yet, it does not go over to the page, so it is
+// given again once the page is.
+let loaded = false, early = false;
+function giveKeys() {
+  frame.focus();
+  early = !loaded;
+}
+frame.addEventListener("load", () => {
+  loaded = true;
+  if (!early) return;
+  early = false;
+  frame.blur();
+  frame.focus();
+});
+
 // The id this page gives the frame that connected, which the app's calls
 // for it carry, its shared files among them.
 let frameId;
@@ -195,6 +211,7 @@ window.__stellarrHost = {
       volume = Math.min(1, Math.max(0, message.volume));
       media?.setVolume(volume);
     }
+    if (message?.keys === true) giveKeys();
     deliverDevice(message);
     const stopped = message?.stop;
     if (stopped?.reason === "camera-off") media?.stopCamera();

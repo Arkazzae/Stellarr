@@ -55,6 +55,9 @@ const TILE_RADIUS: u32 = 8;
 /// the person last used it.
 const COPY_AFTER_INPUT: Duration = Duration::from_secs(5);
 
+/// Tells the host page to hand the keyboard to the activity's frame.
+const KEYS_PUSH: &str = r#"{"keys":true}"#;
+
 /// The system's pointer for the page's `requestPointerLock`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Lock {
@@ -364,6 +367,18 @@ impl PageBody {
         }
     }
 
+    /// The keyboard without a press or a Tab, which give it to the page's
+    /// frame themselves: the engine's focus alone stops at the host page
+    /// around the frame, which hands it on when told.
+    fn enter(&mut self) {
+        self.focus();
+        if self.loaded {
+            self.send(ToHelper::Push {
+                body: KEYS_PUSH.into(),
+            })
+        }
+    }
+
     /// A key as it is. A key comes up only if it went down here, and with
     /// what it typed going down.
     fn raw_key(&mut self, key: &RawKey) {
@@ -591,7 +606,7 @@ impl Body for PageBody {
     }
     fn take_keys(&mut self) {
         if self.live().is_some() {
-            self.focus()
+            self.enter()
         }
     }
     fn input(
@@ -734,7 +749,7 @@ impl Body for PageBody {
         if index != 0 || self.live().is_none() {
             return false;
         }
-        self.focus();
+        self.enter();
         true
     }
     fn reading(&self, area: Rect) -> Vec<(Rect, String)> {
@@ -832,6 +847,9 @@ impl Body for PageBody {
             self.send(ToHelper::Push {
                 body: volume_push(self.volume),
             });
+            if self.focused {
+                self.enter()
+            }
         }
         for note in notes {
             match note {

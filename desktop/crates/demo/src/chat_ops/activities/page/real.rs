@@ -470,6 +470,68 @@ fn the_microphones_level_reaches_a_page_the_person_lets_hear_it() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The keyboard given without a press reaches the page inside the host
+/// page: with Enter on the stage's stop, given before the page loaded, and
+/// by a screen reader.
+#[test]
+#[ignore = "needs the helper, the engine pack and STELLARR_API_BIN"]
+fn enter_and_a_screen_reader_give_a_page_the_keyboard() {
+    let instance = Instance::start();
+    let package = Path::new(env!("CARGO_MANIFEST_DIR")).join("../engine-helper/tests/input");
+    let install = instance.install(&package, "input");
+    for (way, reader) in [("enter", false), ("early", false), ("reader", true)] {
+        let dir = folder(way);
+        let launch = instance.launch(&install);
+        let (mut c, _) = scene(1280, 760, Some(engine(&dir, &instance)));
+        let watch = setup(&c).watch.clone();
+        in_call(&mut c);
+        let (handle, _rx, mut calls) = Handle::page_fixture("room-1", &install, "Input");
+        let page = View::Playing(CALL.into(), handle, playing(page_of(&launch, 0)));
+        deliver(&mut c, page);
+        assert_eq!(c.activity_mode(), Some(Mode::Stage));
+        let give = |c: &mut ChatScene| {
+            if reader {
+                let tree = crate::accessibility::Snapshot::new(1., None, Some(&*c));
+                let inside = |i: &&crate::accessibility::Item| {
+                    i.node.role() == accesskit::Role::Button && i.node.label() == Some("Input")
+                };
+                // The stage's own stop, before it, has the same name.
+                let item = tree.items.iter().rfind(inside).expect("the page's stop");
+                assert!(item.focus(None, Some(c)));
+            } else {
+                c.shell.media_focus = Some(Control::Slot);
+                c.event(Event::Key(Key::Enter), 0);
+            }
+            assert!(c.shell.stage.slot.keys && session(c).body.focused());
+        };
+        if way == "early" {
+            assert!(session(&c).state(0).is_some(), "still loading");
+            give(&mut c);
+        }
+        until_for(&mut c, "the page's picture", START, |c| {
+            answer(&instance, &launch, &mut calls);
+            session(c).state(0).is_none() && find(c, [0x33, 0x44, 0x55]).is_some()
+        });
+        let mut hears = |c: &mut ChatScene, start: &str| {
+            until_for(c, start, START, |_| {
+                answer(&instance, &launch, &mut calls);
+                watch.lines(1).iter().any(|l| l.starts_with(start))
+            })
+        };
+        if way != "early" {
+            give(&mut c)
+        }
+        // The page is drawn before it has loaded, which is when a keyboard
+        // given early comes to it.
+        hears(&mut c, r#"input focused "page""#);
+        c.event(Event::Text("w".into()), 0);
+        hears(&mut c, r#"input keydown ["w""#);
+        hears(&mut c, r#"input keyup ["w""#);
+        drop(c);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
 /// User plus system CPU time of a process, in clock ticks.
 fn ticks(pid: &str) -> u64 {
     let text = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();

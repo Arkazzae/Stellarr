@@ -321,6 +321,29 @@ fn held_keys_reach_the_page_with_their_place() {
     run.engine.close(Duration::from_secs(5));
 }
 
+/// Enter on an activity's stop, or a screen reader's focus, gives it the
+/// keyboard without a press. The engine's focus is then on the host page
+/// alone, and that page hands it on to the frame.
+#[test]
+#[ignore = "needs the engine pack and STELLARR_API_BIN"]
+fn a_page_given_the_keyboard_without_a_press_hears_keys() {
+    let instance = Instance::start();
+    let mut run = open(&instance, "input-given");
+    let soon = Duration::from_secs(5);
+    let push = r#"{"keys":true}"#.to_owned();
+    run.send(ToHelper::Push { body: push });
+    focused(&mut run, "page");
+    key(&run, KeyKind::Down, 0x57, place::W, 'w', 0);
+    key(&run, KeyKind::Up, 0x57, place::W, 'w', 0);
+    let up = r#"["w","KeyW"]"#;
+    assert_eq!(
+        expect(&mut run, "keyup", Some(up), soon).as_deref(),
+        Some(up)
+    );
+    assert_eq!(findings(&run, "keydown"), [r#"["w","KeyW",false]"#]);
+    run.engine.close(soon);
+}
+
 #[test]
 #[ignore = "needs the engine pack and STELLARR_API_BIN"]
 fn select_lists_are_drawn_into_the_picture() {
