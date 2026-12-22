@@ -298,6 +298,12 @@ impl ChatScene {
         Some(format!("{title}. {words}"))
     }
 
+    /// The same for as long as it is told somewhere.
+    pub(crate) fn trouble_said(&self) -> Option<String> {
+        let said = self.stage_anywhere() || !self.trouble_over();
+        said.then(|| self.call_trouble()).flatten()
+    }
+
     /// The same where the card is.
     fn trouble_on(&self, card: Rect) -> Option<(Rect, Node)> {
         let mut node = Node::new(Role::Label);

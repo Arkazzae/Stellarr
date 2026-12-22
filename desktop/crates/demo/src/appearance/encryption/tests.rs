@@ -555,7 +555,7 @@ fn a_shared_screen_never_shows_a_new_code() {
     press(&mut c, SET);
     assert_eq!(sent(&mut c), Some(Task::Prepare));
     let mut voice = stellarr_client::voice::fixture();
-    voice.connected = true;
+    voice.select(Some(0));
     voice.capture(Some(stellarr_client::voice::Source::Screen));
     c.voice = Some(voice);
     answer(&mut c, code(None, false));
@@ -579,7 +579,7 @@ fn a_shared_screen_never_shows_a_new_code() {
     assert!(field.node.is_read_only() && field.typed.is_some());
     assert_eq!(field.node.value(), Some(PHRASE));
     let mut voice = stellarr_client::voice::fixture();
-    voice.connected = true;
+    voice.select(Some(0));
     voice.capture(Some(stellarr_client::voice::Source::Screen));
     c.voice = Some(voice);
     assert!(c.visible_code().is_none());

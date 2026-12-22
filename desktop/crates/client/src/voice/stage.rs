@@ -84,7 +84,7 @@ impl Controller {
         self.settled();
         self.link = Default::default();
         (self.unsteady, self.media_lost, self.reconnecting) = (false, false, false);
-        (self.unheard, self.put_away) = (false, false);
+        self.unheard = false;
         self.activity = None;
         self.leave_activity();
         self.sources.clear();

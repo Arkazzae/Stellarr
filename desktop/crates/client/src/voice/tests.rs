@@ -1,3 +1,4 @@
+mod early;
 mod loopback;
 mod moved;
 mod open;
@@ -436,17 +437,8 @@ fn sound_that_does_not_arrive_is_told_until_it_does() {
     assert!(seat == Some(problem::Seat::Room("room".into())) && ui.unheard());
     ui.update(Update::Unheard(1, false));
     assert!(kind(&ui).is_none() && !ui.unheard());
-    // Put away, it stays away while it lasts, and comes for the next time.
-    ui.update(Update::Unheard(1, true));
-    ui.dismiss();
-    ui.update(Update::Unheard(1, true));
-    assert!(kind(&ui).is_none() && ui.unheard());
-    ui.update(Update::Unheard(1, false));
-    ui.update(Update::Unheard(1, true));
-    assert_eq!(kind(&ui), Some(Kind::Unheard));
-    ui.update(Update::Unheard(1, false));
-    // A camera's trouble keeps the notice until it is put away, and is not
-    // taken away with this one.
+    // A camera's trouble keeps the notice until it is tried again, and is
+    // not taken away with this one.
     let failed = Update::VideoError(1, ui.video_epoch, Source::Camera, video::ERROR);
     ui.update(failed);
     ui.update(Update::Unheard(1, true));
@@ -454,7 +446,7 @@ fn sound_that_does_not_arrive_is_told_until_it_does() {
     ui.update(Update::Unheard(1, false));
     assert_eq!(kind(&ui), Some(Kind::Camera));
     ui.update(Update::Unheard(1, true));
-    ui.dismiss();
+    ui.capture(Some(Source::Camera));
     ui.update(Update::Unheard(1, true));
     assert_eq!(kind(&ui), Some(Kind::Unheard));
     // Reconnecting takes the notice away, and it is told again should the

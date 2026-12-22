@@ -686,7 +686,6 @@ pub(super) mod tests {
             let toast = scene.live.as_ref().map(|l| l.notice.as_str());
             assert!(toast.is_none_or(str::is_empty), "{w}");
             let again = stage(&scene, Control::Call(Call::Fix(Fix::Reconnect)));
-            assert!(!scene.stage_has(Control::Call(Call::Fix(Fix::Close))));
             let r = scene.stage_rect();
             assert!(r.contains(again.x, again.y) && again.y < area(&scene).y);
             assert!(area(&scene).y > before.y, "{w}: the stage makes way");

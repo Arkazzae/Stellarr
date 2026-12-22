@@ -11,7 +11,7 @@ use crate::{
     shell::{Bar, Call, CallMenu, Hung, POP_RISE},
     view::label_face,
 };
-use stellarr_client::voice::Controller;
+use stellarr_client::voice::{Controller, problem::Seat};
 use stellarr_ui::{
     icons::draw as icon,
     motion::{FAST, Pose},
@@ -172,14 +172,14 @@ impl ChatScene {
             Some(_) => None,
         }
     }
-    /// Whether a press on a pad plays it: allowed here, in a call that is
-    /// up, and not right after another.
+    /// Whether a press on a pad plays it: allowed here, in a call from the
+    /// moment you join, and not right after another.
     fn board_ready(&self) -> bool {
         self.shell.board.sounds.as_ref().is_some_and(|b| b.can_play)
             && self
                 .voice
                 .as_ref()
-                .is_some_and(|v| v.connected && v.board_cooldown() == 0)
+                .is_some_and(|v| v.current.is_some() && v.board_cooldown() == 0)
     }
 
     /// The soundboard is open in the window in use.
@@ -202,10 +202,9 @@ impl ChatScene {
                     || self.gallery_open()
                     || self.clip_fullscreen());
         let channel = self.live.is_some()
-            && self
-                .voice
-                .as_ref()
-                .is_some_and(|v| v.current.is_some() && v.direct().is_none());
+            && self.kept_call().is_some_and(|v| {
+                v.direct().is_none() && !matches!(v.lost(), Some(Seat::Direct { .. }))
+            });
         self.pop_hung().filter(|_| channel && !covered)
     }
     pub(crate) fn board_panel(&self) -> Option<Rect> {
@@ -262,7 +261,7 @@ impl ChatScene {
         let call = || {
             self.voice
                 .as_ref()
-                .is_some_and(|v| v.connected && v.current.is_some() && v.direct().is_none())
+                .is_some_and(|v| v.current.is_some() && v.direct().is_none())
         };
         let open = self.shell.pop.menu == Some(CallMenu::Board);
         !b.asked && (open || b.sounds.is_none() && call())

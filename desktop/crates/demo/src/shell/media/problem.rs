@@ -5,7 +5,7 @@
 use super::*;
 use crate::lines::pretty;
 use stellarr_client::voice::{
-    Controller,
+    Controller, DeviceKind, Fallback, Update,
     problem::{Kind, Problem, Seat},
 };
 use stellarr_ui::icons::draw as icon;
@@ -32,9 +32,37 @@ pub(crate) enum Fix {
     Settings,
     /// Puts the call's diagnostics on the clipboard for whoever runs the server.
     Copy,
-    /// Puts the notice away in the dock, where it waits while the call's
-    /// room is not on screen. In the room it goes with the room, as the web's.
-    Close,
+}
+
+/// How long the dock says what is over, which the web says in the call's room
+/// alone.
+const TOLD: u64 = 12_000;
+/// How far the dock is with it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum Told {
+    #[default]
+    New,
+    Until(u64),
+    Over,
+}
+impl Told {
+    /// Whether an update may have something new to say, be it in the words of
+    /// the last.
+    pub(crate) fn anew(update: &Update) -> bool {
+        matches!(
+            update,
+            Update::Failed(..)
+                | Update::VideoError(..)
+                | Update::CameraChanged(_, _, Err(_))
+                | Update::Device(_, DeviceKind::Microphone, Fallback::Switched)
+        )
+    }
+    pub(super) fn due(self) -> Option<u64> {
+        match self {
+            Told::Until(at) => Some(at),
+            Told::New | Told::Over => None,
+        }
+    }
 }
 
 /// The notice laid out in a width: its card, the copy's lines and the buttons.
@@ -49,7 +77,7 @@ pub(crate) struct Notice {
 
 /// The actions for a problem, in the web's order.
 pub(crate) fn fixes(v: &Controller, p: &Problem) -> Vec<Fix> {
-    let mut list = match p.kind {
+    match p.kind {
         Kind::Camera if v.camera() => vec![Fix::Settings],
         Kind::Screen if v.sharing() => vec![Fix::Settings],
         Kind::Camera | Kind::Screen => vec![Fix::Retry, Fix::Settings],
@@ -60,9 +88,7 @@ pub(crate) fn fixes(v: &Controller, p: &Problem) -> Vec<Fix> {
         }
         Kind::Signaling | Kind::Transport | Kind::Unheard => vec![Fix::Copy],
         Kind::Replaced | Kind::Kicked | Kind::Revoked | Kind::Encryption => vec![],
-    };
-    list.push(Fix::Close);
-    list
+    }
 }
 
 pub(crate) fn title(kind: Kind) -> &'static str {
@@ -158,7 +184,6 @@ impl Fix {
             },
             Fix::Copy if copied => web!("voiceError.diagnosticsCopied"),
             Fix::Copy => web!("voiceError.copyDiagnostics"),
-            Fix::Close => web!("common.close"),
         }
     }
 }
@@ -167,29 +192,26 @@ impl ChatScene {
     /// The notice for `p` at `x, y` in `w`: 12 px padding, a 32 px glyph
     /// centred on the copy, then the buttons beside the copy or, when that
     /// would leave it under 180 px, below it from the copy's edge, wrapping
-    /// as the web's narrow rule does. `closes` gives it a cross.
+    /// as the web's narrow rule does.
     pub(crate) fn problem_layout(
         &self,
         v: &Controller,
         p: &Problem,
         (x, y): (i32, i32),
         w: u32,
-        closes: bool,
     ) -> Notice {
         let pad = 12;
         let tall: i32 = if self.shell.coarse { 44 } else { 32 };
         let copied = self.shell.pop.copied;
         let actions: Vec<(Fix, &'static str, i32)> = fixes(v, p)
             .into_iter()
-            .filter(|f| *f != Fix::Close)
             .map(|f| {
                 let text = f.label(p, copied);
                 (f, text, action_face().width(text) as i32 + 20)
             })
             .collect();
-        let close = 24;
         let left = x + pad + 32 + 12;
-        let end = x + w as i32 - pad - if closes { close + 6 } else { 0 };
+        let end = x + w as i32 - pad;
         let beside: i32 = actions.iter().map(|a| a.2 + 6).sum();
         let side = !actions.is_empty() && end - left - beside >= 180;
         let span = ((if side { end - beside } else { end }) - left).max(40) as u32;
@@ -213,11 +235,10 @@ impl ChatScene {
                 at -= 6;
             }
         } else {
-            let row_end = x + w as i32 - pad;
             let (mut at, mut top) = (left, y + pad + row + 12);
             for (f, text, bw) in actions {
-                let bw = bw.min(row_end - left);
-                if at > left && at + bw > row_end {
+                let bw = bw.min(end - left);
+                if at > left && at + bw > end {
                     at = left;
                     top += tall + 6;
                 }
@@ -228,18 +249,6 @@ impl ChatScene {
         let bottom = buttons.last().map_or(y + pad + row, |(_, b, _)| {
             (b.y + b.height as i32).max(y + pad + row)
         });
-        if closes {
-            buttons.push((
-                Fix::Close,
-                Rect::new(
-                    x + w as i32 - pad - close + 4,
-                    y + 8,
-                    close as u32,
-                    close as u32,
-                ),
-                Fix::Close.label(p, copied),
-            ));
-        }
         Notice {
             card: Rect::new(x, y, w, (bottom + pad - y) as u32),
             glyph: Rect::new(x + pad, y + pad + (row - 32) / 2, 32, 32),
@@ -259,7 +268,7 @@ impl ChatScene {
         let centred = p.kind == Kind::Replaced;
         let side = if phone { 12 } else { 20 };
         let w = r.width.checked_sub(2 * side).filter(|w| *w > 40)?;
-        let at = |y| self.problem_layout(v, p, (r.x + side as i32, y), w, false);
+        let at = |y| self.problem_layout(v, p, (r.x + side as i32, y), w);
         let top = r.y + if phone { 10 } else { 12 };
         let n = at(top);
         if !centred {
@@ -267,6 +276,51 @@ impl ChatScene {
         }
         let spare = r.height as i32 - n.card.height as i32;
         Some(at(r.y + (spare / 2).max(side as i32)))
+    }
+    /// The dock is done telling what went wrong: it has happened, rather than
+    /// lasts, or left nothing of its call to put right.
+    pub(super) fn trouble_over(&self) -> bool {
+        self.shell.told == Told::Over && self.trouble_passes()
+    }
+    fn trouble_passes(&self) -> bool {
+        let problem = self.voice.as_ref().and_then(|v| v.problem.as_ref());
+        problem.is_some_and(|p| p.passing() || self.kept_call().is_none())
+    }
+    /// Takes the dock's notice of what is over away in time. True when it
+    /// went.
+    pub(super) fn trouble_tick(&mut self, now: u64) -> bool {
+        if !self.trouble_passes() {
+            self.shell.told = Told::New;
+            return false;
+        }
+        let card = self.dock_problem(self.dock_rect().y).map(|n| n.card);
+        self.shell.told = match self.shell.told {
+            // Read in the call's room, it is not said again beside it.
+            Told::New if self.stage_anywhere() => Told::Over,
+            Told::New if card.is_some() => Told::Until(now + TOLD),
+            Told::Until(at) if at <= now => {
+                let pointed = card
+                    .zip(self.pointer)
+                    .is_some_and(|(r, (x, y))| r.contains(x, y));
+                let keys = matches!(self.shell_focus(), Some(Control::Call(Call::Fix(_))));
+                if card.is_some() && (pointed || keys) {
+                    Told::Until(now + 1_000)
+                } else {
+                    Told::Over
+                }
+            }
+            told => told,
+        };
+        if card.is_none() || self.shell.told != Told::Over {
+            return false;
+        }
+        if !self.stage_anywhere()
+            && let Some(v) = &mut self.voice
+        {
+            v.passed()
+        }
+        self.relayout();
+        true
     }
     /// How far down the notice pushes the stage.
     pub(super) fn problem_inset(&self, v: &Controller) -> u32 {
@@ -307,41 +361,32 @@ impl ChatScene {
             let hot = hover == control;
             // The dock and the room each have a notice of their own.
             let id = (super::bar::button(c), n.card.width);
-            let mut b = *b;
-            if *f == Fix::Close {
-                let fill = if hot { OVER } else { Color::default() };
-                let fill = s.ease("call notice fill", id, fill, FAST);
-                let ink = s.ease("call notice ink", id, if hot { INK } else { DIM }, FAST);
-                s.rounded(b, 6, fill);
-                icon(s, "x", b.x + 5, b.y + 5, 14, ink);
-            } else {
-                let held = hot && (self.voice_press == control || self.focus.pressed == control);
-                let line = match i {
-                    _ if hot => tones.line_strong,
-                    0 => tones.danger_line,
-                    _ => LINE,
-                };
-                let ink = if i == 0 || hot { INK } else { BODY };
-                let fill = if hot && !held { OVER } else { PANEL };
-                let fill = s.ease("call notice fill", id, fill, FAST);
-                let line = s.ease("call notice line", id, line, FAST);
-                let ink = s.ease("call notice ink", id, ink, FAST);
-                b = super::tiles::standing(s, id, held, (b, 2, 6), tones.neutral_edge);
-                s.rounded(b, 6, fill);
-                s.border(b, 6, 1, line);
-                let face = action_face();
-                let tw = face.width(text) as i32;
-                let text = super::dock::ellipsize_face(text, face, b.width.saturating_sub(20));
-                crate::view::label_face(
-                    s,
-                    b.x + ((b.width as i32 - tw) / 2).max(10),
-                    LineBox::centred(12, b.y, b.height),
-                    b.x + b.width as i32 - 8,
-                    &text,
-                    face,
-                    ink,
-                );
-            }
+            let held = hot && (self.voice_press == control || self.focus.pressed == control);
+            let line = match i {
+                _ if hot => tones.line_strong,
+                0 => tones.danger_line,
+                _ => LINE,
+            };
+            let ink = if i == 0 || hot { INK } else { BODY };
+            let fill = if hot && !held { OVER } else { PANEL };
+            let fill = s.ease("call notice fill", id, fill, FAST);
+            let line = s.ease("call notice line", id, line, FAST);
+            let ink = s.ease("call notice ink", id, ink, FAST);
+            let b = super::tiles::standing(s, id, held, (*b, 2, 6), tones.neutral_edge);
+            s.rounded(b, 6, fill);
+            s.border(b, 6, 1, line);
+            let face = action_face();
+            let tw = face.width(text) as i32;
+            let text = super::dock::ellipsize_face(text, face, b.width.saturating_sub(20));
+            crate::view::label_face(
+                s,
+                b.x + ((b.width as i32 - tw) / 2).max(10),
+                LineBox::centred(12, b.y, b.height),
+                b.x + b.width as i32 - 8,
+                &text,
+                face,
+                ink,
+            );
             if focus == control {
                 s.border(b, 6, 1, LILAC);
             }
@@ -353,7 +398,6 @@ impl ChatScene {
         let Some(p) = v.problem.clone() else { return };
         self.shell.pop.copied &= fix == Fix::Copy;
         match fix {
-            Fix::Close => v.dismiss(),
             // As the web's: a call that stands is repaired as it is, and a
             // private one that ended decides anew how it is protected.
             Fix::Rejoin | Fix::Reconnect => match &p.seat {
@@ -383,7 +427,6 @@ impl ChatScene {
 mod tests {
     use super::super::dock::tests::call;
     use super::*;
-    use stellarr_client::voice::Update;
 
     #[test]
     fn voice_problem_offers_the_web_actions_for_each_kind() {
@@ -393,19 +436,19 @@ mod tests {
         let v = scene.voice.as_ref().unwrap();
         let p = v.problem.clone().unwrap();
         assert_eq!(p.kind, Kind::Transport);
-        assert_eq!(fixes(v, &p), [Fix::Reconnect, Fix::Copy, Fix::Close]);
+        assert_eq!(fixes(v, &p), [Fix::Reconnect, Fix::Copy]);
         assert_eq!(message(&p), web!("voiceError.transport"));
         let kicked = Problem {
             kind: Kind::Kicked,
             ..p.clone()
         };
-        assert_eq!(fixes(v, &kicked), [Fix::Close]);
+        assert!(fixes(v, &kicked).is_empty());
         let camera = Problem {
             kind: Kind::Camera,
             seat: None,
             ..p.clone()
         };
-        assert_eq!(fixes(v, &camera), [Fix::Retry, Fix::Settings, Fix::Close]);
+        assert_eq!(fixes(v, &camera), [Fix::Retry, Fix::Settings]);
         let report = diagnostics(v, &p);
         assert!(report.contains("\"problem\": \"transport\"") && report.contains("failed"));
     }
@@ -420,7 +463,7 @@ mod tests {
         scene.voice_update(Update::RejoinFailed(1));
         let v = scene.voice.as_ref().unwrap();
         let p = v.problem.clone().unwrap();
-        assert_eq!(fixes(v, &p), [Fix::Reconnect, Fix::Copy, Fix::Close]);
+        assert_eq!(fixes(v, &p), [Fix::Reconnect, Fix::Copy]);
         assert!(diagnostics(v, &p).contains("\"connection\": \"reconnecting\""));
         let line = super::super::dock::headline(v).map(|(text, _)| text);
         assert_eq!(line, Some(web!("shell.voiceReconnecting")));
@@ -433,20 +476,17 @@ mod tests {
         scene.voice_update(Update::Unheard(1, true));
         let v = scene.voice.as_ref().unwrap();
         let p = v.problem.clone().unwrap();
-        assert_eq!(fixes(v, &p), [Fix::Reconnect, Fix::Copy, Fix::Close]);
+        assert_eq!(fixes(v, &p), [Fix::Reconnect, Fix::Copy]);
         assert_eq!(title(p.kind), web!("voiceError.titleTransport"));
         assert_eq!(message(&p), web!("voiceClient.incomingAudioMissing"));
         assert_eq!(glyph(p.kind), "wifi");
         assert!(diagnostics(v, &p).contains("\"problem\": \"incoming-audio\""));
-        // The dock says so too, and goes on once the notice is put away.
+        // The dock's line says so too, for as long as it lasts.
         let degraded = Some(web!("shell.voiceDegraded"));
         let said = |scene: &ChatScene| {
             super::super::dock::headline(scene.voice.as_ref().unwrap()).map(|(text, _)| text)
         };
         assert_eq!(said(&scene), degraded);
-        scene.problem_action(Fix::Close);
-        scene.voice_update(Update::Unheard(1, true));
-        assert!(scene.voice.as_ref().unwrap().problem.is_none() && said(&scene) == degraded);
         scene.voice_update(Update::Unheard(1, false));
         assert_eq!(said(&scene), None);
     }
@@ -462,7 +502,7 @@ mod tests {
         let v = scene.voice.as_ref().unwrap();
         let p = v.problem.clone().unwrap();
         for w in [216, 320, 760] {
-            let n = scene.problem_layout(v, &p, (10, 20), w, true);
+            let n = scene.problem_layout(v, &p, (10, 20), w);
             let inside = |b: Rect| {
                 b.x >= n.card.x
                     && b.y >= n.card.y
@@ -470,7 +510,7 @@ mod tests {
                     && b.y + b.height as i32 <= n.card.y + n.card.height as i32
             };
             assert!(n.buttons.iter().all(|(_, b, _)| inside(*b)), "{w}");
-            assert_eq!(n.buttons.len(), 3);
+            assert_eq!(n.buttons.len(), 2);
             // Wide, the actions sit beside the copy; narrow, under it.
             let reconnect = n.buttons[0].1;
             assert_eq!(reconnect.y < n.copy.1 + 18, w == 760, "{w}");
@@ -479,7 +519,5 @@ mod tests {
         scene.problem_action(Fix::Copy);
         assert!(matches!(scene.take_action(), Some(Action::Copy(_))));
         assert!(scene.shell.pop.copied);
-        scene.problem_action(Fix::Close);
-        assert!(scene.voice.as_ref().unwrap().problem.is_none());
     }
 }

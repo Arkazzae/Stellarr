@@ -289,7 +289,7 @@ impl ChatScene {
     }
     /// The call the dock and the bar are about: the one running, or the one
     /// a failure on this side ended, whose controls stay until you leave.
-    pub(super) fn kept_call(&self) -> Option<&Controller> {
+    pub(crate) fn kept_call(&self) -> Option<&Controller> {
         let kept = |v: &&Controller| v.current.is_some() || v.lost().is_some();
         self.voice.as_ref().filter(kept)
     }
@@ -345,12 +345,12 @@ impl ChatScene {
         // where the dock's line says that the call is down: the channel's row
         // in the rail leads there.
         let v = self.voice.as_ref().filter(|_| !self.stage_shown())?;
-        if v.media_lost() || matches!(v.lost(), Some(Seat::Room(_))) {
+        if v.media_lost() || matches!(v.lost(), Some(Seat::Room(_))) || self.trouble_over() {
             return None;
         }
         let p = v.problem.as_ref()?;
         let (x, width) = self.footer_span(dm);
-        (width > 40).then(|| self.problem_layout(v, p, (x + 8, y + 8), width - 16, true))
+        (width > 40).then(|| self.problem_layout(v, p, (x + 8, y + 8), width - 16))
     }
     fn problem_height_at(&self, dm: bool) -> u32 {
         self.dock_problem_at(dm, 0).map_or(0, |n| n.card.height + 8)
@@ -523,7 +523,7 @@ impl ChatScene {
             let (index, value) = super::menus::pick(id);
             return v.choose(index, value);
         }
-        if v.current.is_none() {
+        if v.current.is_none() && c != Call::Board {
             return;
         }
         match c {
@@ -540,7 +540,6 @@ impl ChatScene {
             Call::Mic => v.mute(),
             Call::Sound => v.deafen(),
             Call::Camera => v.toggle_camera(),
-            _ if !v.connected => {}
             Call::Screen if v.sharing() => v.stop(Source::Screen),
             // Only over the stage there; a panel in front waits.
             Call::Screen if self.parked() => {
@@ -563,6 +562,7 @@ impl ChatScene {
     /// Advances the call's clock; true when it is on screen and its second
     /// turned over.
     pub(crate) fn call_tick(&mut self, now: u64) -> bool {
+        let told = self.trouble_tick(now);
         let live = self
             .voice
             .as_ref()
@@ -570,12 +570,13 @@ impl ChatScene {
         let c = &mut self.shell.clock;
         if !live {
             *c = Clock::default();
-            return false;
+            return told;
         }
         let since = *c.since.get_or_insert(now);
         let seconds = now.saturating_sub(since) / 1000;
         c.next = Some(since + (seconds + 1) * 1000);
-        std::mem::replace(&mut c.seconds, seconds) != seconds && self.clock_rect().is_some()
+        told | (std::mem::replace(&mut c.seconds, seconds) != seconds
+            && self.clock_rect().is_some())
     }
     /// A moderator moved the call to another room, whose time and view start
     /// afresh, as on the web (voiceHolder.ts, RoomContainer.tsx `CallStage`).
@@ -593,7 +594,8 @@ impl ChatScene {
         }
     }
     pub(crate) fn call_frame(&self) -> Option<u64> {
-        self.shell.clock.next
+        let next = self.shell.clock.next.into_iter();
+        next.chain(self.shell.told.due()).min()
     }
     fn call_button(&self, s: &mut Surface, v: &Controller, c: Call, b: Rect) {
         let control = Control::Call(c);
@@ -632,12 +634,8 @@ impl ChatScene {
         } else {
             (Color::default(), BODY)
         };
-        // What has to wait for the call to come up steps back until then.
-        let answers = match c {
-            Call::Mic | Call::Sound | Call::Camera => v.current.is_some(),
-            Call::Menu(_) => true,
-            _ => v.connected,
-        };
+        // What a call that failed leaves nothing to do steps back.
+        let answers = v.current.is_some() || matches!(c, Call::Menu(_) | Call::Board);
         let fg = if answers { fg } else { DIM };
         let bg = s.ease("dock fill", c, bg, FAST);
         let fg = s.ease("dock ink", c, fg, FAST);
@@ -1208,10 +1206,10 @@ pub(super) mod tests {
         scene
     }
     /// The server ended it, so there is no seat to go back to: the notice
-    /// alone says why, until it is put away.
+    /// alone says why, for a while.
     #[test]
     fn a_call_the_server_ended_leaves_only_its_notice() {
-        use super::super::problem::{Fix, title};
+        use super::super::problem::title;
         use stellarr_client::voice::problem::Kind;
         const KICKED: &str = "Moderator rozłączył Cię z kanału głosowego.";
         let mut scene = call(1280, 800);
@@ -1223,8 +1221,81 @@ pub(super) mod tests {
                 .call_trouble()
                 .is_some_and(|t| t.starts_with(title(Kind::Kicked)))
         );
-        press(&mut scene, Call::Fix(Fix::Close));
-        assert_eq!(scene.dock_height(), 0);
+        let rail = scene.geometry.rail.height;
+        assert!(!scene.call_tick(1_000) && scene.dock_height() > 0);
+        assert_eq!(scene.call_frame(), Some(13_000));
+        assert!(!scene.call_tick(12_999) && scene.call_tick(13_000));
+        assert_eq!((scene.dock_height(), scene.call_frame()), (0, None));
+        assert!(scene.geometry.rail.height > rail);
+    }
+    /// The dock's own word on what went wrong has no cross, as no notice of
+    /// the web's has. What is over goes by itself, what lasts stays.
+    #[test]
+    fn the_docks_notice_of_what_is_over_goes_by_itself() {
+        use super::super::problem::Fix;
+        let mut scene = call(1280, 800);
+        let told = |s: &ChatScene| s.dock_problem(0).is_some();
+        let fail = |s: &mut ChatScene| {
+            press(s, Call::Camera);
+            // Only the capture under way can fail, whichever it is by now.
+            let failed = (0..99).any(|epoch| {
+                s.voice_update(Update::VideoError(1, epoch, Source::Camera, "x"));
+                !s.voice.as_ref().unwrap().camera()
+            });
+            assert!(failed);
+        };
+        fail(&mut scene);
+        scene.call_tick(0);
+        assert!(listed(&scene, Call::Fix(Fix::Retry)));
+        // Under the pointer it waits.
+        let card = scene.dock_problem(scene.dock_rect().y).unwrap().card;
+        scene.event(Event::Move(card.x + 20, card.y + 10), 0);
+        scene.call_tick(12_500);
+        assert!(told(&scene));
+        scene.event(Event::Move(700, 300), 0);
+        scene.call_tick(14_000);
+        assert!(!told(&scene));
+        assert_eq!(scene.dock_height(), DOCK);
+        assert!(scene.voice.as_ref().unwrap().problem.is_some());
+        // The same again is told again, and trying anew takes it away.
+        fail(&mut scene);
+        assert!(told(&scene));
+        press(&mut scene, Call::Fix(Fix::Retry));
+        assert!(!told(&scene));
+        scene.call_action(Call::Camera);
+        // Read in the call's room, it is not told beside it.
+        fail(&mut scene);
+        scene.open_call_view();
+        scene.call_tick(20_000);
+        scene.leave_call_view();
+        assert!(!told(&scene));
+        // Somebody's sound that does not arrive is told for as long.
+        scene.call_action(Call::Camera);
+        scene.voice_update(Update::Unheard(1, true));
+        scene.call_tick(21_000);
+        scene.call_tick(90_000);
+        assert!(told(&scene));
+    }
+    /// The web's dock answers from the moment you join: a screen asked for
+    /// then is shown once the call is up, and the soundboard opens.
+    #[test]
+    fn the_screen_and_the_soundboard_answer_while_the_call_connects() {
+        let mut scene = call(1280, 800);
+        let v = scene.voice.as_mut().unwrap();
+        v.select(None);
+        v.select(Some(0));
+        let g = 3;
+        scene.relayout();
+        assert!(!scene.voice.as_ref().unwrap().connected);
+        press(&mut scene, Call::Screen);
+        assert!(scene.shell.share_warning);
+        scene.media_action(ConfirmShare);
+        scene.leave_call_view();
+        let v = scene.voice.as_ref().unwrap();
+        assert!(v.sharing() && headline(v).unwrap().1 == Tone::Busy);
+        scene.voice_update(Update::Connected(g));
+        let v = scene.voice.as_ref().unwrap();
+        assert_eq!(headline(v), Some((web!("shell.voiceScreen"), Tone::Acc)));
     }
     /// The conversation does not show a private call that failed, so the
     /// dock says why itself, with the way back to the call.

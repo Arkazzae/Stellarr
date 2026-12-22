@@ -185,6 +185,13 @@ impl Controller {
     pub(super) fn settled(&mut self) {
         self.problem = self.silent.map(problem::Problem::device);
     }
+    /// The notice of something that is over was there to be read. One that
+    /// lasts takes its place.
+    pub fn passed(&mut self) {
+        if self.silent.is_some() {
+            self.settled()
+        }
+    }
 }
 #[test]
 fn changing_the_microphone_keeps_the_mute_as_on_the_web() {

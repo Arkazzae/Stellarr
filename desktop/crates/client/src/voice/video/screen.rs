@@ -67,7 +67,7 @@ impl Screen {
 
 impl Controller {
     pub fn prepare_share(&mut self) {
-        if !self.connected || self.sharing() {
+        if self.current.is_none() || self.sharing() {
             return;
         }
         self.share_audio = false;

@@ -145,7 +145,7 @@ impl ChatScene {
         if let Some(words) = self.call_words() {
             tree.live(Line::Call, words, Live::Polite);
         }
-        if let Some(words) = self.call_trouble() {
+        if let Some(words) = self.trouble_said() {
             tree.live(Line::Trouble, words, Live::Assertive);
         }
         if let Some(words) = self.stage_notes() {

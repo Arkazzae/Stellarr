@@ -19,6 +19,7 @@ pub(crate) use menus::{
 };
 pub use popout::{Edge, PIP_SIZE, POPOUT_SIZE, PipInput, Windows};
 pub(crate) use popout::{PipView, Popout};
+pub(crate) use problem::Told;
 pub(super) use room::ring_step;
 use stellarr_client::voice::Picture;
 use stellarr_client::voice::Source;
@@ -108,9 +109,9 @@ impl ChatScene {
         }
         let Some(v) = self.voice.as_mut() else { return };
         self.shell.media_focus = None;
-        // Muting and the camera answer from the moment you join; the rest
-        // waits for the call to come up.
-        if !v.connected && !matches!(c, Media | MicToggle | SoundToggle | Camera) {
+        // Everything answers from the moment you join, as on the web. A
+        // screen asked for early is shown once the call is up.
+        if v.current.is_none() && !matches!(c, Media | MicToggle | SoundToggle | Camera) {
             return;
         }
         match c {

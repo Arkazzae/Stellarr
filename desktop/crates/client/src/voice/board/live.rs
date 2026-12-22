@@ -86,7 +86,7 @@ impl Controller {
         })
     }
     pub fn board_play(&mut self, id: &str, b: &Board) -> ResultWire<()> {
-        if !self.connected
+        if self.current.is_none()
             || self.direct
             || !b.can_play
             || !b.sounds.iter().any(|s| s.id == id && s.valid())

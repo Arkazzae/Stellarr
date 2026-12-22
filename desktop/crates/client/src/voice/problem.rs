@@ -157,6 +157,13 @@ impl Problem {
         matches!(self.kind, Kind::Replaced | Kind::Kicked | Kind::Revoked)
             || self.message == UNFOLLOWED
     }
+    /// It has happened and is over, or was put right already, where the
+    /// others last for as long as their notice stands.
+    pub fn passing(&self) -> bool {
+        matches!(self.kind, Kind::Camera | Kind::Screen)
+            || self.message == SWITCHED
+            || self.server_ended()
+    }
     /// The system keeps the microphone from the app, as the web's
     /// `mic-denied`.
     pub fn denied(&self) -> bool {
@@ -209,6 +216,8 @@ fn failures_read_as_the_web_kinds() {
     assert_eq!(Problem::ended(CONNECT, direct).kind, Kind::Signaling);
     let camera = Problem::video(Source::Camera, "x");
     assert!(camera.kind == Kind::Camera && camera.seat.is_none() && camera.specific());
+    assert!(camera.passing() && Problem::device(SWITCHED).passing());
+    assert!(!Problem::device(DEVICE).passing() && !Problem::unheard(room()).passing());
     // A media server lost for good says so, and offers the seat back.
     let lost = Problem::media_lost(room());
     assert!(lost.kind == Kind::Transport && lost.specific() && !lost.server_ended());

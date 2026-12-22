@@ -227,6 +227,7 @@ pub(super) struct Shell {
     pub rail_quiet: Option<(usize, String, bool)>,
     pub media_open: bool,
     pub clock: media::Clock,
+    pub(crate) told: media::Told,
     /// Where the pointer is on something of the frame with a `title`.
     titled: Option<Rect>,
     hush: title::Hush,
@@ -1582,6 +1583,9 @@ impl ChatScene {
         let link = matches!(update, stellarr_client::voice::Update::Link(..));
         let told = link.then(|| self.dock_note());
         let moved = matches!(update, stellarr_client::voice::Update::Moved(..));
+        if media::Told::anew(&update) {
+            self.shell.told = Default::default();
+        }
         if let Some(v) = &mut self.voice {
             let private = v.direct().is_some();
             let room = v.current;

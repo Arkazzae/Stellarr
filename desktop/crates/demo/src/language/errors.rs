@@ -125,7 +125,6 @@ messages! {
     ("Sygnalizacja głosowa zawiodła. Sprawdź połączenie i dołącz ponownie.", "Voice signalling failed. Check your connection and join again.", "Die Sprachsignalisierung ist fehlgeschlagen. Überprüfen Sie Ihre Verbindung und treten Sie erneut bei."),
     ("Utracono połączenie z serwerem mediów. Połącz się ponownie.", "Lost the connection to the media server. Reconnect to continue.", "Die Verbindung zum Medienserver verloren. Verbinden Sie sich, um weiterzumachen."),
     ("Nie udało się połączyć z kanałem głosowym.", "Could not join voice channel.", "Beitritt zum Sprachkanal fehlgeschlagen."),
-    ("Nie można odtworzyć dźwięku na kanale.", "Cannot play sound in channel.", "Ton im Kanal nicht abspielbar."),
     ("Rozmowa została przeniesiona do innej karty lub urządzenia.", "The call moved to another tab or device.", "Der Anruf wurde auf eine andere Registerkarte oder ein anderes Gerät verschoben."),
     ("Moderator rozłączył Cię z kanału głosowego.", "A moderator disconnected you from the voice channel.", "Ein Moderator hat Sie vom Sprachkanal getrennt."),
     ("Nie masz już dostępu do tego kanału głosowego.", "You no longer have access to this voice channel.", "Sie haben keinen Zugriff mehr auf diesen Sprachkanal."),

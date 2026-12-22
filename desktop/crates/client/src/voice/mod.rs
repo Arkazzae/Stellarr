@@ -237,10 +237,8 @@ pub struct Controller {
     opening: bool,
     /// The call is on its way back to its seat.
     reconnecting: bool,
-    /// Somebody's sound is not arriving, and whether the notice of it was
-    /// put away since it began.
+    /// Somebody's sound is not arriving.
     unheard: bool,
-    put_away: bool,
     /// The talk key is down.
     pub held: bool,
     cut: bool,
@@ -331,7 +329,6 @@ fn fresh_controller(
             opening: false,
             reconnecting: false,
             unheard: false,
-            put_away: false,
             held: false,
             cut: false,
             activity: None,
@@ -502,7 +499,7 @@ impl Controller {
                 self.camera_opens = !self.tx.is_closed();
                 return self.send_stage();
             }
-            Some(Source::Screen) if self.connected && !self.sharing() => {
+            Some(Source::Screen) if self.current.is_some() && !self.sharing() => {
                 let system = self.share_audio && self.can_share_audio();
                 self.share_epoch += 1;
                 self.solved(problem::Kind::Screen);
@@ -607,7 +604,7 @@ impl Controller {
         self.media_lost = false;
         self.opening = false;
         self.reconnecting = false;
-        (self.unheard, self.put_away) = (false, false);
+        self.unheard = false;
         self.activity = None;
         self.playing.clear();
         self.plays.clear();
@@ -721,12 +718,6 @@ impl Controller {
             }) => self.call(&id, &name, &peer, encrypted),
             None => {}
         }
-    }
-    /// Puts the notice away. One about sound that is not arriving stays away
-    /// for as long as that lasts.
-    pub fn dismiss(&mut self) {
-        let problem = self.problem.take();
-        self.put_away |= problem.is_some_and(|p| p.kind == problem::Kind::Unheard);
     }
     /// Somebody's sound is not arriving, whether or not the notice says so.
     pub fn unheard(&self) -> bool {
@@ -899,9 +890,8 @@ impl Controller {
                 self.set_board_arrivals(account.arrivals)
             }
             Update::Sensitivity(level) => self.set_dial(Dial::Sensitivity, i32::from(level)),
-            Update::BoardError(g) if g == self.generation => {
-                return Some("Nie można odtworzyć dźwięku na kanale.");
-            }
+            // Refused, a sound may be tried again at once, as on the web.
+            Update::BoardError(g) if g == self.generation => self.board_next = None,
             Update::Activity(g, a) if g == self.generation && !self.direct => self.activity = a,
             Update::Sources(g, sources) if g == self.generation => {
                 let before = std::mem::replace(&mut self.sources, sources);
@@ -1033,11 +1023,8 @@ impl Controller {
                 use problem::{Kind, Problem};
                 self.unheard = unheard;
                 if !unheard {
-                    self.put_away = false;
                     self.solved(Kind::Unheard)
-                } else if !self.put_away
-                    && (self.problem.as_ref()).is_none_or(|p| p.kind == Kind::Transport)
-                {
+                } else if (self.problem.as_ref()).is_none_or(|p| p.kind == Kind::Transport) {
                     self.problem = Some(Problem::unheard(self.seat()))
                 }
             }
@@ -1585,6 +1572,13 @@ async fn join(
                 Err(CONNECT) if followed => return Err(UNFOLLOWED),
                 seat => seat?,
             };
+            // A sound asked for before the seat was given is refused, as the
+            // hub refuses it to the web.
+            let now = newest(target, settings);
+            if link.board.apply(&now.board, now.deaf).is_some() {
+                let refused = Update::BoardError(target.generation);
+                out.emit(Event::Voice(refused)).await;
+            }
             if !link.moved {
                 let opened = link.invoke("OpenMediaSession").await;
                 if !link.moved {

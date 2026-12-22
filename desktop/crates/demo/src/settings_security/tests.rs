@@ -1285,7 +1285,7 @@ fn a_step_is_read_as_a_dialog_without_the_key_and_with_new_codes() {
 /// Others see the screen from here on.
 fn share(c: &mut ChatScene) {
     let mut voice = stellarr_client::voice::fixture();
-    voice.connected = true;
+    voice.select(Some(0));
     voice.capture(Some(stellarr_client::voice::Source::Screen));
     c.voice = Some(voice);
 }
