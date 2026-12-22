@@ -1,7 +1,7 @@
 //! Videos, voice notes and sound files that play in their message, as the
-//! web's `VideoAttachment` and `AudioAttachment`. Nothing is fetched until
-//! play is pressed, as the web's `DeferredMediaAttachment` does; the file
-//! then plays at once. Several may play together, as on the web. A player
+//! web's `VideoAttachment` and `AudioAttachment`. The file is fetched when
+//! play is pressed, as the web's `DeferredMediaAttachment` does, and then
+//! plays at once. Several may play together, as on the web. A player
 //! lives as long as its message is in the open channel or thread.
 use super::*;
 use stellarr_client::chat_ops::Attachment;
@@ -10,6 +10,7 @@ use stellarr_ui::text::Face;
 mod paint;
 #[cfg(test)]
 pub(super) mod tests;
+mod waves;
 
 /// The web's card width, `--att-w`.
 const CARD: u32 = 420;
@@ -34,6 +35,8 @@ struct Player {
     clip: Clip,
     /// The room the player was started in.
     room: usize,
+    /// Whether the last look at it found anything new to show.
+    moved: bool,
 }
 
 /// A slider the pointer holds: where it was pressed and the point chosen
@@ -65,6 +68,7 @@ pub(crate) struct Clips {
     at: u64,
     /// The file asked for last, until the worker says it is on its way.
     asked: Option<String>,
+    waves: waves::Waves,
     /// Where sound goes in tests, which have no speaker.
     #[cfg(test)]
     pub(crate) route: Option<Route>,
@@ -415,6 +419,8 @@ impl ChatScene {
         }
         let route = self.clip_route();
         match part {
+            // The server finds a file by its message, which it has yet to get.
+            Part::Surface | Part::Play if crate::outgoing::is_outgoing(&m.id) => {}
             Part::Surface | Part::Play => self.clip_toggle(m, n),
             Part::Seek => {
                 if let Some(r) = ratio
@@ -448,6 +454,7 @@ impl ChatScene {
             .or_insert_with(|| Player {
                 clip: Clip::new(kind, f.duration()),
                 room,
+                moved: false,
             })
     }
     /// Play or pause. The first press asks for the file, which plays when
@@ -506,6 +513,7 @@ impl ChatScene {
     /// whose message left the screen stops and goes, as the web's unmount.
     pub(crate) fn clip_tick(&mut self, now: u64) -> bool {
         self.clips.at = now;
+        let measured = self.tick_waves();
         if self.clips.players.is_empty() {
             return false;
         }
@@ -516,7 +524,7 @@ impl ChatScene {
             .filter(|(id, p)| !self.clip_shown(id, p.room))
             .map(|(id, _)| id.clone())
             .collect();
-        let mut changed = !gone.is_empty();
+        let mut changed = measured || !gone.is_empty();
         for id in gone {
             self.clips.players.remove(&id);
             if self.clips.drag.as_ref().is_some_and(|d| d.id == id) {
@@ -528,11 +536,13 @@ impl ChatScene {
         }
         let route = self.clip_route();
         for p in self.clips.players.values_mut() {
-            changed |= p.clip.tick(route.clone());
+            p.moved = p.clip.tick(route.clone());
+            changed |= p.moved;
         }
         changed
     }
-    /// Whether a row on the view, or the whole window, shows a player.
+    /// Whether a row on the view, or the whole window, shows a player that
+    /// the last look moved on.
     pub(crate) fn clips_in_sight(&self) -> bool {
         if self.social.open || self.clip_viewer_open() {
             return true;
@@ -543,7 +553,7 @@ impl ChatScene {
             .chain(self.panel.visible_thread_rows())
             .filter_map(Row::wire)
             .flat_map(|m| &m.attachments)
-            .any(|f| self.clips.players.contains_key(&f.id))
+            .any(|f| self.clips.players.get(&f.id).is_some_and(|p| p.moved))
     }
     /// When to follow the players next: for a video's next picture, the next
     /// step of a sound's time, as often as a browser says it, or news of a

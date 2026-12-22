@@ -4,7 +4,10 @@ use std::{
     sync::Mutex,
     time::{Duration, Instant},
 };
-use stellarr_client::media::{Fetched, Picture, Source};
+use stellarr_client::{
+    images::Wants,
+    media::{Fetched, MAX_WAVE, Picture, Source, Wave},
+};
 
 type Queue = Arc<Mutex<VecDeque<[f32; 2]>>>;
 
@@ -45,20 +48,23 @@ fn video(id: &str, w: i64, h: i64, seconds: f64) -> Attachment {
 
 /// Puts one message per attachment list in the room, in order.
 pub(in crate::chat_ops) fn post(c: &mut ChatScene, files: Vec<Vec<Attachment>>) {
-    let raws: Vec<Arc<Wire>> = files
+    let messages = files.into_iter().enumerate().map(|(i, attachments)| Wire {
+        id: format!("m{i}"),
+        content: if i % 2 == 0 {
+            "Zobaczcie".into()
+        } else {
+            String::new()
+        },
+        attachments,
+        ..Default::default()
+    });
+    post_as(c, messages.collect())
+}
+/// Puts Ada's `messages` in the room.
+fn post_as(c: &mut ChatScene, messages: Vec<Wire>) {
+    let raws: Vec<Arc<Wire>> = messages
         .into_iter()
-        .enumerate()
-        .map(|(i, attachments)| {
-            let mut m = Wire {
-                id: format!("m{i}"),
-                content: if i % 2 == 0 {
-                    "Zobaczcie".into()
-                } else {
-                    String::new()
-                },
-                attachments,
-                ..Default::default()
-            };
+        .map(|mut m| {
             m.author.display_name = "Ada".into();
             Arc::new(m)
         })
@@ -356,6 +362,57 @@ fn nothing_is_fetched_until_play_and_then_the_note_plays_to_its_end() {
 }
 
 #[test]
+fn a_sounds_shape_and_length_are_known_before_it_plays() {
+    let mut c = scene(1280, 800);
+    let (wants, _kept) = Wants::new();
+    c.sound_wants(wants.clone());
+    let large = Attachment {
+        size: MAX_WAVE + 1,
+        ..upload("b", "audio/wav", false)
+    };
+    let files = [upload("a", "audio/wav", false), large];
+    post(&mut c, vec![files.into(), vec![video("v", 640, 360, 9.)]]);
+    c.tick(0);
+    assert_eq!(wants.list(), ["a"]);
+    let wave = Wave {
+        peaks: vec![0.5; 56],
+        seconds: 9.,
+    };
+    c.wave("a".into(), Some(wave.clone()));
+    c.tick(100);
+    assert!(wants.list().is_empty() && c.take_action().is_none());
+    let peaks = |c: &ChatScene| c.clips.players["a"].clip.peaks.clone();
+    assert_eq!(state(&c, "a").duration, 9.);
+    assert_eq!(peaks(&c), Some(wave.peaks.clone()));
+    // Back in the channel, it is not measured again.
+    c.clips.players.clear();
+    c.tick(200);
+    assert!(wants.list().is_empty());
+    assert_eq!(peaks(&c), Some(wave.peaks));
+}
+
+#[test]
+fn nothing_is_asked_about_a_sound_on_its_way() {
+    let mut c = scene(1280, 800);
+    let (wants, _kept) = Wants::new();
+    c.sound_wants(wants.clone());
+    let sent = |id: &str| Wire {
+        id: id.into(),
+        attachments: vec![upload("a", "audio/wav", false)],
+        ..Default::default()
+    };
+    post_as(&mut c, vec![sent("outgoing-1")]);
+    c.tick(0);
+    press(&mut c, 0, 0, Part::Play);
+    press(&mut c, 0, 0, Part::Download);
+    assert!(wants.list().is_empty() && c.take_action().is_none());
+    assert_eq!(c.save_of("a"), None);
+    post_as(&mut c, vec![sent("m1")]);
+    c.tick(100);
+    assert_eq!(wants.list(), ["a"]);
+}
+
+#[test]
 fn pause_seek_end_and_error_follow_the_web_controls() {
     let mut c = scene(1280, 800);
     let queue = held(&mut c);
@@ -481,7 +538,14 @@ fn a_sound_out_of_sight_plays_without_drawing() {
     let queue = held(&mut c);
     let mut files = vec![vec![]; 60];
     files[0].push(upload("a", "audio/wav", true));
+    files[59].push(upload("b", "audio/wav", true));
     post(&mut c, files);
+    // Measured, but not played.
+    let known = Wave {
+        peaks: vec![0.5; 56],
+        seconds: 2.,
+    };
+    c.wave("b".into(), Some(known));
     c.scroll_by(i64::MIN);
     press(&mut c, 0, 0, Part::Play);
     c.take_action();

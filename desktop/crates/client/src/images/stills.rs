@@ -6,9 +6,6 @@ use futures_util::{StreamExt, stream::FuturesUnordered};
 use std::collections::HashSet;
 use tokio::sync::watch;
 
-/// As many at a time as a browser asks one server for.
-const AT_ONCE: usize = 6;
-
 /// Where the scene says what it wants to show.
 #[derive(Clone, Debug)]
 pub struct Wants(watch::Sender<Vec<String>>);
@@ -28,39 +25,46 @@ impl Wants {
     }
 }
 
-async fn fetch(api: &Api, path: String) -> (String, Option<Picture>) {
-    let picture = async {
-        if !valid(&path) {
-            return None;
-        }
-        let bytes = download(api, &path, gallery::MAX_FILE).await?;
-        tokio::task::spawn_blocking(move || gallery::message_picture(&bytes))
-            .await
-            .ok()?
+async fn fetch(api: &Api, path: String) -> Option<Picture> {
+    if !valid(&path) {
+        return None;
     }
-    .await;
-    (path, picture)
+    let bytes = download(api, &path, gallery::MAX_FILE).await?;
+    let read = move || gallery::message_picture(&bytes);
+    tokio::task::spawn_blocking(read).await.ok()?
+}
+pub(crate) async fn serve(api: Api, wanted: watch::Receiver<Vec<String>>, out: &Output) {
+    // As many at a time as a browser asks one server for.
+    follow(wanted, 6, |path| fetch(&api, path), Event::Still, out).await
 }
 
-pub(crate) async fn serve(api: Api, mut wanted: watch::Receiver<Vec<String>>, out: &Output) {
+/// Fetches what the scene names, `most` at a time, and hands each over once.
+pub(crate) async fn follow<T, F: Future<Output = Option<T>>>(
+    mut wanted: watch::Receiver<Vec<String>>,
+    most: usize,
+    fetch: impl Fn(String) -> F,
+    event: impl Fn(String, Option<T>) -> Event,
+    out: &Output,
+) {
     let mut running = FuturesUnordered::new();
-    // Asked for and still wanted, so a picture just handed over is not
+    // Asked for and still wanted, so what was just handed over is not
     // fetched again before the scene says it has it.
     let mut asked: HashSet<String> = HashSet::new();
     loop {
         let list = wanted.borrow_and_update().clone();
-        asked.retain(|path| list.contains(path));
-        for path in list {
-            if running.len() >= AT_ONCE {
+        asked.retain(|name| list.contains(name));
+        for name in list {
+            if running.len() >= most {
                 break;
             }
-            if asked.insert(path.clone()) {
-                running.push(fetch(&api, path));
+            if asked.insert(name.clone()) {
+                let file = fetch(name.clone());
+                running.push(async move { (name, file.await) });
             }
         }
         tokio::select! {
-            Some((path, picture)) = running.next(), if !running.is_empty() => {
-                out.emit(Event::Still(path, picture)).await
+            Some((name, file)) = running.next(), if !running.is_empty() => {
+                out.emit(event(name, file)).await
             }
             changed = wanted.changed() => if changed.is_err() {
                 // The scene is gone and asks for nothing more.

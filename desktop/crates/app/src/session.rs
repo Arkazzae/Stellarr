@@ -89,6 +89,7 @@ fn reach(update: &Update) -> Option<Cause> {
         | Update::Presence(..)
         | Update::Direct(_)
         | Update::Still(..)
+        | Update::Wave(..)
         | Update::Saving(..)
         | Update::Error(_) => Cause::Room,
         Update::Voice(_)
@@ -110,7 +111,7 @@ fn reach(update: &Update) -> Option<Cause> {
         | Update::Social(_)
         | Update::EmojiImages(_)
         | Update::Image(..)
-        | Update::Wants(_)
+        | Update::Wants(..)
         | Update::Browser(_)
         | Update::Challenge(_)
         | Update::ChallengeWithKey(_)
@@ -2096,14 +2097,20 @@ impl Session {
                     chat.image(url, w, h, rgba);
                 }
             }
-            Update::Wants(wants) => {
+            Update::Wants(pictures, sounds) => {
                 if let Some(chat) = &mut self.chat {
-                    chat.picture_wants(wants);
+                    chat.picture_wants(pictures);
+                    chat.sound_wants(sounds);
                 }
             }
             Update::Still(path, picture) => {
                 if let Some(chat) = &mut self.chat {
                     chat.still(path, picture);
+                }
+            }
+            Update::Wave(file, wave) => {
+                if let Some(chat) = &mut self.chat {
+                    chat.wave(file, wave);
                 }
             }
             Update::SwitchFailed => {

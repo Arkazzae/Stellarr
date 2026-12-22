@@ -225,7 +225,7 @@ fn channel_event(client: &Client, rx: &mpsc::Receiver<()>, deadline: Instant) ->
             }
             // Every channel's threads arrive on their own, whatever is tested.
             Event::Threads(_, threads) => assert!(threads.is_empty()),
-            Event::Wants(_) | Event::Gif(stellarr_client::gifs::Update::Off) => {}
+            Event::Wants(..) | Event::Gif(stellarr_client::gifs::Update::Off) => {}
             event => return event,
         }
     }
@@ -1733,6 +1733,65 @@ fn the_directory_loads_the_pictures_of_listed_servers() {
             _ => {}
         }
     }
+    assert!(client.command(Command::Logout));
+    server.reply(server.accept(), "POST /api/auth/logout", json!({}));
+}
+
+#[test]
+fn a_named_sound_comes_back_measured_and_a_lost_one_empty() {
+    let server = Server::new();
+    let (client, rx) = server.client(None);
+    let (history, hub) = bootstrap(&server);
+    let deadline = Instant::now() + LIMIT;
+    let sounds = loop {
+        rx.recv_timeout(LIMIT).unwrap();
+        if let Event::Wants(_, sounds) = client.try_recv().unwrap() {
+            break sounds;
+        }
+    };
+    server.reply(
+        history,
+        "GET /api/channels/general/messages",
+        json!({"messages":[message("1")],"syncCursor":"1","nextCursor":null}),
+    );
+    let _ws = server.join(hub);
+    server.reply(
+        server.accept(),
+        "GET /api/channels/general/messages/sync?after=1",
+        json!({"changes":[],"nextCursor":"1","hasMore":false,"resetRequired":false}),
+    );
+    let next = || channel_event(&client, &rx, deadline);
+    while !matches!(next(), Event::Status("Live")) {}
+    sounds.set(vec!["sound".into()]);
+    let mut reader = BufReader::new(server.accept());
+    let mut headers = String::new();
+    while reader.read_line(&mut headers).unwrap() > 0 && !headers.ends_with("\r\n\r\n") {}
+    assert!(headers.starts_with("GET /assets/sound HTTP/1.1\r\n"));
+    // A tenth of a second, mono at 8 kHz, its second half silent.
+    let mut wav = b"RIFF\x64\x06\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0".to_vec();
+    wav.extend_from_slice(b"\x40\x1f\0\0\x80\x3e\0\0\x02\0\x10\0data\x40\x06\0\0");
+    wav.extend((0..800).flat_map(|i| if i < 400 { [0, 0x40] } else { [0, 0] }));
+    let mut stream = reader.into_inner();
+    let length = wav.len();
+    write!(
+        stream,
+        "HTTP/1.1 200 OK\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n"
+    )
+    .unwrap();
+    stream.write_all(&wav).unwrap();
+    let measured = || loop {
+        if let Event::Wave(file, wave) = next() {
+            break (file, wave);
+        }
+    };
+    let (file, wave) = measured();
+    let wave = wave.unwrap();
+    assert_eq!((file.as_str(), wave.seconds), ("sound", 0.1));
+    assert!(wave.peaks[0] > 0.99 && wave.peaks[55] == 0.);
+    sounds.set(vec!["gone".into()]);
+    let gone = server.accept();
+    server.answer(gone, "GET /assets/gone", "404 Not Found", Some(json!({})));
+    assert_eq!(measured(), ("gone".into(), None));
     assert!(client.command(Command::Logout));
     server.reply(server.accept(), "POST /api/auth/logout", json!({}));
 }

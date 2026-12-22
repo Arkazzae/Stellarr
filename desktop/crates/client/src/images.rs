@@ -108,7 +108,7 @@ async fn load(api: &Api, path: &str, fit: Fit) -> Option<Event> {
         .await
         .ok()?
 }
-async fn download(api: &Api, path: &str, limit: usize) -> Option<Vec<u8>> {
+pub(crate) async fn download(api: &Api, path: &str, limit: usize) -> Option<Vec<u8>> {
     let request =
         api.client
             .get(format!("{}{path}", api.origin))

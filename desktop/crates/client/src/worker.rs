@@ -208,9 +208,10 @@ pub async fn run(
         let (emoji, emoji_updates) = tokio::sync::watch::channel(());
         let emoji_api = chat.api.clone();
         let image_api = (*chat.api).clone();
-        let still_api = image_api.clone();
-        let (wants, wanted) = crate::images::Wants::new();
-        chat.out.emit(Event::Wants(wants)).await;
+        let (still_api, wave_api) = (image_api.clone(), image_api.clone());
+        let (pictures, wanted) = crate::images::Wants::new();
+        let (sounds, wanted_sounds) = crate::images::Wants::new();
+        chat.out.emit(Event::Wants(pictures, sounds)).await;
         let result = tokio::select! {
             _=async {crate::gifs::serve(gif_api,out).await; std::future::pending::<()>().await}=>unreachable!(),
             _=voice_thread.serve(voice_api,voice_rx,out,ends,key_requests)=>unreachable!(),
@@ -220,6 +221,7 @@ pub async fn run(
             _=crate::images::gallery::serve(gallery_api,requests,out)=>return Err(NETWORK),
             _=crate::images::serve(image_api,downloads,out)=>return Err(NETWORK),
             _=crate::images::stills::serve(still_api,wanted,out)=>return Err(NETWORK),
+            _=crate::media::waves::serve(wave_api,wanted_sounds,out)=>return Err(NETWORK),
         };
         // An ended session takes this device's encryption keys, its kept
         // session and its drafts with it.

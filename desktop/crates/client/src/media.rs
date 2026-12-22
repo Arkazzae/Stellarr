@@ -1,13 +1,15 @@
 //! Videos, voice notes and sound files that play where they sit in a
-//! message, as on the web. A press of play fetches the file; nothing is
-//! downloaded before. Sound decodes here, without FFmpeg, for Opus and
-//! Vorbis in Ogg or WebM, WAV, MP3, AAC and ALAC; a video plays through the
-//! FFmpeg shipped with the app, as the call's pictures do, or the system's
-//! for a codec only that one reads, and so does a sound nothing here reads.
-//! Several may play at once, as on the web.
+//! message, as on the web. A press of play fetches the file; before that a
+//! small sound is fetched once, for its waveform. Sound decodes here,
+//! without FFmpeg, for Opus and Vorbis in Ogg or WebM, WAV, MP3, AAC and
+//! ALAC; a video plays through the FFmpeg shipped with the app, as the
+//! call's pictures do, or the system's for a codec only that one reads, and
+//! so does a sound nothing here reads. Several may play at once, as on the
+//! web.
 pub mod fetch;
 pub mod peaks;
 pub mod playback;
+pub(crate) mod waves;
 
 pub use crate::voice::{
     clip::{Picture, Spool},
@@ -15,6 +17,7 @@ pub use crate::voice::{
 };
 pub use fetch::{Fetched, Source, playable};
 pub use playback::{Playback, Step, clock};
+pub use waves::{MAX as MAX_WAVE, Wave};
 
 use crate::voice::{clip, player};
 use std::{sync::Arc, thread::JoinHandle};
@@ -70,8 +73,8 @@ impl Engine {
     }
 }
 
-/// The measured waveform and length of a sound.
-type Measure = JoinHandle<Option<(Vec<f32>, f64)>>;
+/// A sound being measured.
+type Measure = JoinHandle<Option<Wave>>;
 
 /// One file's player: the controls' state, the fetched file and the engine
 /// that plays it.
@@ -122,8 +125,13 @@ impl Clip {
         }
         match result {
             Ok(source) => {
-                if let (Source::Sound(bytes), Kind::Sound) = (&source, self.kind) {
-                    self.measure = Some(measure(bytes.clone()));
+                if let Source::Sound(bytes) = &source
+                    && self.kind == Kind::Sound
+                    && self.peaks.is_none()
+                {
+                    let bytes = bytes.clone();
+                    let measure = std::thread::spawn(move || waves::measured(&bytes));
+                    self.measure = Some(measure);
                 }
                 self.source = Some(source);
                 let step = self.state.arrived();
@@ -132,6 +140,11 @@ impl Clip {
             Err(fetch::UNPLAYABLE) => self.state.error(),
             Err(_) => self.state.fetch_failed(),
         }
+    }
+    /// What was measured of the sound.
+    pub fn learn(&mut self, wave: Wave) {
+        self.state.learn_duration(wave.seconds);
+        self.peaks = Some(wave.peaks);
     }
     pub fn seek(&mut self, seconds: f64, route: Option<Route>) {
         let step = self.state.seek(seconds);
@@ -241,9 +254,8 @@ impl Clip {
     pub fn tick(&mut self, route: Option<Route>) -> bool {
         let mut changed = false;
         if let Some(job) = self.measure.take_if(|job| job.is_finished()) {
-            if let Ok(Some((peaks, seconds))) = job.join() {
-                self.peaks = Some(peaks);
-                self.state.learn_duration(seconds);
+            if let Ok(Some(wave)) = job.join() {
+                self.learn(wave);
             }
             changed = true;
         }
@@ -303,26 +315,6 @@ fn same_route(a: &Option<Route>, b: &Option<Route>) -> bool {
         (Some(Route::Held(a)), Some(Route::Held(b))) => Arc::ptr_eq(a, b),
         _ => false,
     }
-}
-
-/// Decodes the whole sound once, off the UI thread, for its bars and its
-/// exact length.
-fn measure(bytes: Arc<[u8]>) -> Measure {
-    std::thread::spawn(move || {
-        let mut meter = peaks::Meter::default();
-        let mut rate = 0;
-        player::survey(&bytes, |block, hz| {
-            meter.push(block);
-            rate = hz;
-        })
-        .ok()?;
-        (!meter.is_empty()).then(|| {
-            (
-                meter.peaks(peaks::BAR_COUNT),
-                meter.len() as f64 / f64::from(rate),
-            )
-        })
-    })
 }
 
 #[cfg(test)]
