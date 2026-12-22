@@ -292,11 +292,6 @@ impl ChatScene {
         self.invalidate_panel(removed);
         if let Some(reader) = &mut self.panel.reader {
             if removed == Some(reader.target.1.as_str()) {
-                self.notice(tr!(
-                    "Usunięto wątek.",
-                    "Thread deleted.",
-                    "Thread gelöscht."
-                ));
                 self.close_channel_panel();
                 return;
             }

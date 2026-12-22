@@ -733,7 +733,12 @@ impl ChatScene {
                 View::List(list) => self.social.list = list,
                 View::Invited(name, answer, list) => {
                     self.social.list = list;
-                    self.notice(&friends::invite_text(answer, &name));
+                    // What went well needs no words, as on the web.
+                    let said = match answer {
+                        stellarr_client::social::Invite::Sent => String::new(),
+                        other => friends::invite_text(other, &name),
+                    };
+                    self.notice(&said);
                 }
                 View::Error(e) => self.notice(language::worker_message(e)),
                 _ => {}

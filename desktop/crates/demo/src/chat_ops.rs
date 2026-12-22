@@ -593,11 +593,7 @@ impl ChatScene {
             }
             ResultView::Cancelled => {
                 self.tools = Tools::default();
-                self.notice(tr!(
-                    "Przerwano transfer pliku.",
-                    "File transfer stopped.",
-                    "Dateiübertragung abgebrochen."
-                ))
+                self.notice("")
             }
             ResultView::Moderated(view) => self.tools.moderation(view),
             ResultView::Servers(view) => {

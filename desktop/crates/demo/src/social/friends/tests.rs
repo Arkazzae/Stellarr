@@ -1317,6 +1317,10 @@ fn an_invite_from_the_member_menu_answers_quietly() {
         scene.live.as_ref().unwrap().notice,
         invite_text(Invite::AlreadySent, "nowy")
     );
+    // One that went out says nothing, and the red strip goes.
+    scene.shell.relation = Some(Op::Invite("nowy".into()));
+    scene.social_result(View::Invited("nowy".into(), Invite::Sent, friends()));
+    assert!(scene.live.as_ref().unwrap().notice.is_empty());
 }
 
 #[test]

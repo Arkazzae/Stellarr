@@ -394,10 +394,8 @@ impl ChatScene {
                             "Could not save GIPHY setting",
                             "GIPHY-Einstellung nicht gespeichert"
                         ),
-                        Some(true) => tr!("Włączono GIPHY", "GIPHY enabled", "GIPHY aktiviert"),
-                        Some(false) => {
-                            tr!("Wyłączono GIPHY", "GIPHY disabled", "GIPHY deaktiviert")
-                        }
+                        // Done as asked: the web says nothing either.
+                        Some(_) => "",
                     })
                 }
                 self.apply_gif_cards(self.active);
