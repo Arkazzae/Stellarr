@@ -9,6 +9,7 @@ use crate::controls::{
     Answer, Asked, Asking, Choice as Offer, Line, Needs, Place, Question, Reply, Screen, Stop,
     Subject, typed_face,
 };
+use crate::editor::Clicks;
 use stellarr_ui::icons::draw as icon;
 use stellarr_ui::text::{Face, LineBox};
 
@@ -402,15 +403,22 @@ impl<D> Confirm<D> {
         field: Rect,
         at: Option<(i32, i32)>,
         screen: Screen,
+        clicks: &mut Clicks,
     ) -> Option<String> {
         self.text.remember();
         if let Event::Text(text) = e {
             self.fill(text);
         }
-        let pointed = at.map(|(x, y)| {
+        if matches!(e, Event::Down | Event::Move(..))
+            && let Some(at) = at
+        {
             let (words, entry) = self.entry(field, screen);
-            entry.at(words, true, x, y)
-        });
+            let under = entry.under(words, true, at);
+            self.text.pick(match e {
+                Event::Down => clicks.press(&under),
+                _ => clicks.drag(&under),
+            });
+        }
         let d = &mut self.text;
         match e {
             Event::Key(Key::SelectAll) => (d.anchor, d.caret) = (Some(0), d.body.len()),
@@ -435,11 +443,6 @@ impl<D> Confirm<D> {
                 ) =>
             {
                 d.key_at(field, Hand::ONE, *k, matches!(e, Event::Extend(_)));
-            }
-            Event::Down => (d.anchor, d.caret) = (None, pointed.unwrap_or(d.caret)),
-            Event::Move(..) => {
-                d.anchor = Some(d.anchor.unwrap_or(d.caret));
-                d.caret = pointed.unwrap_or(d.caret);
             }
             _ => {}
         }
@@ -496,7 +499,7 @@ impl ChatScene {
             }
             Reply::Field => {
                 if let Some(field) = l.field
-                    && let Some(words) = c.write(e, field, self.pointer, screen)
+                    && let Some(words) = c.write(e, field, self.pointer, screen, &mut self.clicks)
                 {
                     self.action = Some(Action::Copy(words));
                 }
@@ -640,6 +643,22 @@ mod tests {
             c.hear_confirm(&mut asked, &enter),
             Heard::Answered(Answer::Yes)
         );
+    }
+
+    #[test]
+    fn a_second_press_takes_a_word_of_the_line() {
+        let mut c = scene();
+        let mut asked = Confirm::new(WORDS, ()).reason("za spam");
+        let field = asked.laid(Screen::of(1280, 800)).field.unwrap();
+        let (x, y) = (field.x + 17, field.y + 20);
+        c.hear_confirm(&mut asked, &Event::Move(x, y));
+        for _ in 0..2 {
+            c.clicks.hear(&Event::Down, Some((x, y)), 0);
+            c.hear_confirm(&mut asked, &Event::Down);
+            c.hear_confirm(&mut asked, &Event::Up);
+        }
+        c.hear_confirm(&mut asked, &Event::Key(Key::Copy));
+        assert_eq!(c.take_action(), Some(Action::Copy("za".into())));
     }
 
     #[test]

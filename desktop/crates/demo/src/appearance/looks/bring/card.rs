@@ -8,6 +8,7 @@ use crate::appearance::looks::css::{foot_answers, foot_height};
 use crate::appearance::rows::{Rows, Words, px, snap};
 use crate::controls::{Button, Look, Place, SWITCH, State, Well, spinner};
 use crate::dialog::{QUESTION, show};
+use crate::editor::Under;
 use crate::suggestions::people::scroll_mark;
 use accesskit::{Live, Node, Role, Toggled};
 use stellarr_client::chat_ops::appearance::better_discord::{
@@ -104,16 +105,13 @@ fn shift(address: &Draft, field: Rect) -> i32 {
 }
 
 impl Dialog {
-    /// Puts the caret of the address under the pointer, or selects as far.
-    pub(super) fn point(&mut self, laid: &Laid, x: i32, extend: bool) {
-        let Some(r) = laid.rect(Spot::Address) else {
-            return;
-        };
+    /// What of the address is at `x`.
+    pub(super) fn under(&self, laid: &Laid, x: i32) -> Option<Under<'_>> {
+        let r = laid.rect(Spot::Address)?;
         let x = (x - r.x - FIELD_PAD + self.shift(r)).max(0) as u32;
-        let words = &mut self.address;
-        let from = words.anchor.unwrap_or(words.caret);
-        words.anchor = extend.then_some(from);
-        words.caret = Face::regular(13).caret_at(&words.body, x);
+        let (face, body) = (Face::regular(13), &self.address.body);
+        let at = face.caret_at(body, x);
+        Some(Under::new(body, 0, at, face.caret_x(body, at) > x))
     }
     fn shift(&self, field: Rect) -> i32 {
         shift(&self.address, field)

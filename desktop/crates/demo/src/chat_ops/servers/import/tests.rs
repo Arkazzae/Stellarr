@@ -712,3 +712,14 @@ fn its_buttons_and_the_rows_they_stand_in_grow_for_a_finger() {
         assert!((18..=20).contains(&under), "{under}");
     }
 }
+
+#[test]
+fn a_second_press_takes_the_whole_token() {
+    let mut c = opened(1440, 900);
+    click(&mut c, Hit::Token);
+    write(&mut c, "dummy.secret");
+    click(&mut c, Hit::Token);
+    assert!(wizard(&c).picked);
+    write(&mut c, "x");
+    assert_eq!(wizard(&c).secret.len(), 1);
+}

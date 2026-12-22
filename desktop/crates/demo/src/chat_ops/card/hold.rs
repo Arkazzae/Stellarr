@@ -1,5 +1,6 @@
 //! How an open card hears the pointer and the keyboard, whatever it asks.
 use super::*;
+use crate::editor::Clicks;
 
 /// Where the keyboard and the press are on an open card, and how far down it
 /// is scrolled.
@@ -24,9 +25,9 @@ pub(crate) enum Heard<H> {
     Out,
     /// Enter in a field, which does what the form's own button does.
     Submit,
-    /// The caret goes before this byte of the focused field's [`Entry`]; a
-    /// new press, or else a drag that picks up to there.
-    Caret(usize, bool),
+    /// The pointer selects from one byte of the focused field's [`Entry`] to
+    /// another, which gets the caret.
+    Picks((usize, usize)),
     /// The keyboard came to a field by Tab, which picks what it holds.
     Picked,
     /// Typing or one of the caret's keys, for the focused field.
@@ -93,7 +94,13 @@ impl<H: Clone + PartialEq> Hold<H> {
     }
     /// Hears an input, all of which an open card takes. The scene moves its
     /// pointer first.
-    pub fn hear(&mut self, card: &Card<H>, pointer: Option<(i32, i32)>, e: &Event) -> Heard<H> {
+    pub fn hear(
+        &mut self,
+        card: &Card<H>,
+        pointer: Option<(i32, i32)>,
+        clicks: &mut Clicks,
+        e: &Event,
+    ) -> Heard<H> {
         let on = self.focus.as_ref().and_then(|hit| card.find(hit));
         let typed = on.is_some_and(Stop::typed);
         match e {
@@ -101,7 +108,7 @@ impl<H: Clone + PartialEq> Hold<H> {
                 if let Some(Under::Stop(hit)) = &self.pressed
                     && let Some((r, entry)) = card.entry(hit)
                 {
-                    return Heard::Caret(entry.at(r, true, *x, *y), false);
+                    return Heard::Picks(clicks.drag(&entry.under(r, true, (*x, *y))));
                 }
             }
             Event::Leave | Event::Blur => self.pressed = None,
@@ -111,8 +118,8 @@ impl<H: Clone + PartialEq> Hold<H> {
                     && card.find(hit).is_some_and(Stop::typed)
                 {
                     let had = self.focus.replace(hit.clone()).as_ref() == Some(hit);
-                    if let (Some((r, entry)), Some((x, y))) = (card.entry(hit), pointer) {
-                        return Heard::Caret(entry.at(r, had, x, y), true);
+                    if let (Some((r, entry)), Some(at)) = (card.entry(hit), pointer) {
+                        return Heard::Picks(clicks.press(&entry.under(r, had, at)));
                     }
                 }
             }

@@ -52,6 +52,39 @@ fn words_in_the_settings_are_picked_with_the_pointer_and_copied() {
 }
 
 #[test]
+fn a_second_press_takes_a_word_and_a_third_the_line() {
+    let mut s = opened(1280, 800, ADMIN, "owner", Pane::Overview);
+    let press = |s: &mut ChatScene| {
+        s.event(Event::Down, 0);
+        let picked = [0, 1].map(|i| draft(s, i).2.to_owned());
+        s.event(Event::Up, 0);
+        picked
+    };
+    for (field, words) in [(NAME, "Nasz klub"), (ABOUT, "Nasz klub\nw piątki")] {
+        click(&mut s, field.clone());
+        s.event(Event::Key(Key::SelectAll), 0);
+        s.event(Event::Text(words.into()), 0);
+        s.event(Event::Key(Key::Home), 0);
+        s.event(Event::Key(Key::Up), 0);
+        let i = usize::from(field == ABOUT);
+        at(&mut s, &field, 2, 20);
+        assert_eq!(press(&mut s)[i], "");
+        assert_eq!(press(&mut s)[i], "Nasz");
+        let line = words.split_inclusive('\n').next().unwrap();
+        assert_eq!(press(&mut s)[i], line);
+    }
+    // Held, the second one picks on by words.
+    s.event(Event::Move(5, 5), 0);
+    at(&mut s, &NAME, 2, 20);
+    press(&mut s);
+    s.event(Event::Down, 0);
+    let past = form::field_face(false).width("Nasz k") as i32;
+    at(&mut s, &NAME, past, 20);
+    s.event(Event::Up, 0);
+    assert_eq!(draft(&s, 0).2, "Nasz klub");
+}
+
+#[test]
 fn a_long_description_scrolls_in_its_own_box() {
     let mut s = opened(1280, 800, ADMIN, "owner", Pane::Overview);
     click(&mut s, ABOUT);

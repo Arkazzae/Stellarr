@@ -406,6 +406,7 @@ pub struct ChatScene {
     shell: Shell,
     action: Option<Action>,
     preedit: String,
+    clicks: editor::Clicks,
     /// A wheel's or a key's scroll easing to its target.
     smooth: smooth::Smooth,
     blink: editor::Blink,
@@ -496,6 +497,7 @@ impl ChatScene {
             shell: Shell::demo(),
             action: None,
             preedit: String::new(),
+            clicks: Default::default(),
             smooth: Default::default(),
             blink: Default::default(),
             field_menu: Default::default(),
@@ -683,6 +685,7 @@ impl ChatScene {
         // Files held over the window have landed, taken or not.
         let landed = matches!(event, Event::Drop(_)) && std::mem::take(&mut self.chips.hover);
         self.note_input(&event);
+        self.clicks.hear(&event, self.pointer, now_ms);
         self.note_caret(&event, now_ms);
         self.enter_field();
         if matches!(event, Event::Down) {

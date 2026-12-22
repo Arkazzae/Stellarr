@@ -6,6 +6,7 @@ use crate::accessibility::typed::Wrap;
 use crate::accessibility::{Snapshot, Target as Access};
 use crate::controls::{Button, Look, Place, State, Well};
 use crate::dialog::{QUESTION, show};
+use crate::editor::Under;
 use accesskit::{Live, Node, Role};
 use std::ops::Range as Span;
 use stellarr_client::chat_ops::appearance::Problem;
@@ -178,13 +179,16 @@ impl Editor {
         self.put(to, extend);
         true
     }
-    /// The place in the text under the pointer.
-    fn under(&self, card: &Card, (x, y): (i32, i32)) -> usize {
+    /// What of the text is under the pointer.
+    fn under(&self, card: &Card, (x, y): (i32, i32)) -> Under<'_> {
         let lines = self.lines(card.room().0);
         let row = (100 * (y - card.text.y - PAD.1 + self.scroll)).div_euclid(LINE);
         let line = lines[row.clamp(0, lines.len() as i32 - 1) as usize].clone();
         let x = (x - card.text.x - PAD.0).max(0) as u32;
-        line.start + mono::caret_at(&self.words.body[line], 14, x)
+        let text = &self.words.body[line.clone()];
+        let at = mono::caret_at(text, 14, x);
+        let past = mono::width(&text[..at], 14) > x;
+        Under::new(&self.words.body, line.start, line.start + at, past)
     }
     /// Keeps the caret in sight.
     fn follow(&mut self, (room, tall): (u32, i32)) {
@@ -339,8 +343,10 @@ impl ChatScene {
         let mut answer = None;
         match e {
             Event::Move(..) if editor.down == Some(Some(Spot::Text)) => {
-                let at = pointer.map(|p| editor.under(&card, p));
-                editor.put(at.unwrap_or(editor.words.caret), true);
+                if let Some(p) = pointer {
+                    let to = self.clicks.drag(&editor.under(&card, p));
+                    editor.words.pick(to);
+                }
                 editor.follow(card.room());
             }
             Event::Leave | Event::Blur => {
@@ -353,8 +359,8 @@ impl ChatScene {
                     editor.on = spot;
                 }
                 if let (Some(Spot::Text), Some(p)) = (over, pointer) {
-                    let at = editor.under(&card, p);
-                    editor.put(at, false);
+                    let to = self.clicks.press(&editor.under(&card, p));
+                    editor.words.pick(to);
                 }
             }
             // A press has to end where it began, beside the card too.

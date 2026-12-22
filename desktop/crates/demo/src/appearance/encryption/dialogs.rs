@@ -493,7 +493,7 @@ impl ChatScene {
                 return true;
             }
         }
-        match st.hold.hear(&card, self.pointer, e) {
+        match st.hold.hear(&card, self.pointer, &mut self.clicks, e) {
             Heard::Used => {}
             Heard::Did(hit) => self.encryption_press(hit),
             // An answer may never come once the server is out of reach, so
@@ -502,16 +502,7 @@ impl ChatScene {
             Heard::Out => self.encryption_step(Step::Status),
             Heard::Submit if st.hold.focus == Some(Hit::Input) => self.encryption_submit(),
             Heard::Submit => {}
-            Heard::Caret(at, fresh) => {
-                let d = &mut st.field;
-                let at = unmasked(d, at);
-                d.anchor = Some(if fresh {
-                    at
-                } else {
-                    d.anchor.unwrap_or(d.caret)
-                });
-                d.caret = at;
-            }
+            Heard::Picks(to) => st.field.pick(unmasked(&st.field, to)),
             Heard::Picked => {
                 st.field.anchor = Some(0);
                 st.field.caret = st.field.body.len();

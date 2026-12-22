@@ -205,18 +205,17 @@ impl ChatScene {
     /// caret there, and any other place takes it from the field.
     pub(super) fn point_in_sheet(&mut self, hit: Option<&Hit>) {
         let field = hit.and_then(|h| self.sheet_entry(h));
-        let Some(((r, entry), (x, y))) = field.zip(self.pointer) else {
+        let Some(((r, entry), at)) = field.zip(self.pointer) else {
             if hit.is_none_or(|h| *h == Hit::Out) {
                 self.sheet.focus = None;
             }
             return;
         };
         let on = self.sheet.focus.as_ref() == hit;
-        let at = entry.at(r, on, x, y);
+        let to = self.clicks.press(&entry.under(r, on, at));
         self.sheet.focus = hit.cloned();
         if let Some(d) = self.sheet_draft() {
-            d.caret = at.min(d.body.len());
-            d.anchor = Some(d.caret);
+            d.pick(to);
             self.follow_sheet_caret();
         }
     }
@@ -227,10 +226,10 @@ impl ChatScene {
             .pressed
             .as_ref()
             .and_then(|h| self.sheet_entry(h));
-        if let Some(((r, entry), (x, y))) = field.zip(self.pointer) {
-            let at = entry.at(r, true, x, y);
+        if let Some(((r, entry), at)) = field.zip(self.pointer) {
+            let to = self.clicks.drag(&entry.under(r, true, at));
             if let Some(d) = self.sheet_draft() {
-                d.caret = at.min(d.body.len());
+                d.pick(to);
                 self.follow_sheet_caret();
             }
         }

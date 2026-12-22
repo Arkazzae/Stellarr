@@ -758,12 +758,15 @@ impl ChatScene {
         true
     }
     /// Puts the caret of a field under the pointer, or selects as far.
-    pub(super) fn point_field(&mut self, item: &Item, (x, y): (i32, i32), extend: bool) {
+    pub(super) fn point_field(&mut self, item: &Item, at: (i32, i32), extend: bool) {
         let Target::Field(i) = item.target else {
             return;
         };
         let r = text_rect(item.target, item.rect);
-        self.appearance.profile.fields[i as usize].point(r, hand(i), x, y, extend)
+        let words = &mut self.appearance.profile.fields[i as usize];
+        let under = words.under(r, hand(i), at);
+        let to = self.clicks.point(&under, extend);
+        words.pick(to)
     }
     /// What the save bar says, while there is one.
     fn unsaved(&self) -> Option<SaveBar> {

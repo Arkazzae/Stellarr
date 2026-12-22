@@ -151,3 +151,38 @@ fn words_of_the_profile_are_picked_with_the_pointer() {
     key(&mut c, Key::Copy);
     assert_eq!(c.take_action(), Some(Action::Copy("Piotr".into())));
 }
+
+#[test]
+fn a_second_press_takes_a_word_in_every_field() {
+    use looks::Knob;
+    /// Writes in the field with the keyboard, and copies what two presses on
+    /// its last letter take.
+    fn last(c: &mut ChatScene, words: &str) -> Option<Action> {
+        key(c, Key::SelectAll);
+        c.event(Event::Text(words.into()), 0);
+        let (x, y) = c.ime_position().expect("the caret");
+        c.event(Event::Move(x - 3, y - 6), 0);
+        for e in [Event::Down, Event::Up, Event::Down, Event::Up] {
+            c.event(e, 0);
+        }
+        key(c, Key::Copy);
+        c.take_action()
+    }
+    let copied = |text: &str| Some(Action::Copy(text.into()));
+    let mut c = scene(1280, 800);
+    open(&mut c, Some(Page::Account));
+    press(&mut c, Target::Field(0));
+    assert_eq!(last(&mut c, "Piotr Nowak"), copied("Nowak"));
+
+    let mut c = scene(1280, 800);
+    c.receive_theme(Some(Theme {
+        own: true,
+        custom: Some(Custom::fork(3).into()),
+        ..Default::default()
+    }));
+    c.looks_action(Knob::Board);
+    press(&mut c, Target::Looks(Knob::Name));
+    assert_eq!(last(&mut c, "Zimowa noc"), copied("noc"));
+    c.looks_action(Knob::Css);
+    assert_eq!(last(&mut c, ":root {\n  --accent"), copied("accent"));
+}

@@ -1,4 +1,5 @@
 use super::*;
+use crate::editor::Clicks;
 
 fn typing(body: &str, area: Option<Area>) -> Entry<u8> {
     let draft = Draft {
@@ -40,6 +41,41 @@ fn a_press_puts_the_caret_where_it_lands() {
         ..typing("gry łącznie", None)
     };
     assert_eq!(caption.at(r, false, 500, 30), caption.body.len());
+}
+/// What a double click there takes.
+fn twice(e: &Entry<u8>, r: Rect, at: (i32, i32)) -> &str {
+    let mut clicks = Clicks::default();
+    for _ in 0..2 {
+        clicks.hear(&Event::Down, Some(at), 0);
+    }
+    let (from, to) = clicks.press(&e.under(r, false, at));
+    &e.body[from..to]
+}
+#[test]
+fn a_double_click_takes_the_word_of_the_letter_it_is_on() {
+    let r = Rect::new(100, 20, 120, 40);
+    let face = Face::regular(14);
+    // The caret would go after the word's last letter.
+    let on = |text: &str| (100 + face.width(text) as i32 - 1, 30);
+    assert_eq!(twice(&typing("gra w grze", None), r, on("gra")), "gra");
+    let caption = Entry {
+        upper: true,
+        ..typing("gra w grze", None)
+    };
+    assert_eq!(twice(&caption, r, on("GRA")), "gra");
+    // Beside a line that goes on in the next it is the line's last word, and
+    // not the space it breaks at.
+    let room = face.width("raz dwa") + 2;
+    let r = Rect::new(100, 20, room, 84);
+    let area = typing("raz dwa trzy", area(0));
+    assert_eq!(twice(&area, r, (99 + room as i32, 25)), "dwa");
+    assert_eq!(twice(&area, r, (102, 50)), "trzy");
+    // Dots tell nothing of the words behind them.
+    let draft = Draft::kept("dwa słowa");
+    let dots = Entry::masked(0, &draft, face);
+    assert_eq!(twice(&dots, r, (102, 30)), dots.body);
+    let all = unmasked(&draft, (0, dots.body.len()));
+    assert_eq!(all, (0, draft.body.len()));
 }
 #[test]
 fn a_textarea_breaks_after_spaces_and_where_it_was_told_to() {

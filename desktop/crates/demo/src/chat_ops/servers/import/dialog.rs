@@ -1109,9 +1109,9 @@ impl ChatScene {
                 if let Some(hit) = w.pressed
                     && let Some((r, entry)) = card.entry(&hit)
                 {
-                    let at = entry.at(r, true, *x, *y);
+                    let to = self.clicks.drag(&entry.under(r, true, (*x, *y)));
                     if let Some(d) = w.draft() {
-                        d.caret = at.min(d.body.len());
+                        d.pick(to);
                     }
                 }
             }
@@ -1298,16 +1298,16 @@ impl ChatScene {
         let Some(w) = &mut self.tools.import else {
             return;
         };
-        w.picked = false;
+        // The token's dots are one word.
+        w.picked = hit == Some(Hit::Token) && self.clicks.again();
         if let Some(hit) = hit
             && let Some((r, entry)) = card.entry(&hit)
-            && let Some((x, y)) = pointer
+            && let Some(at) = pointer
         {
-            let at = entry.at(r, w.focus == Some(hit), x, y);
+            let to = self.clicks.press(&entry.under(r, w.focus == Some(hit), at));
             w.focus = Some(hit);
             if let Some(d) = w.draft() {
-                d.caret = at.min(d.body.len());
-                d.anchor = Some(d.caret);
+                d.pick(to);
             }
         }
         w.pressed = hit;

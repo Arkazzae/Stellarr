@@ -5,6 +5,7 @@
 use super::*;
 use crate::accessibility::{Snapshot, Target, typed::Wrap, words::Word};
 use crate::controls::{Button, Look, Place, Screen, State, Well};
+use crate::editor::Under;
 use crate::settings_frame::{Dragged, Scroller};
 use crate::shell::{BAR, Bar};
 use accesskit::{Action as Request, Live, Node, Role, Toggled};
@@ -143,6 +144,8 @@ pub(crate) struct Entry<H> {
     pub upper: bool,
     /// In the code font, on its grid.
     pub code: bool,
+    /// A dot stands for every letter.
+    pub masked: bool,
     /// Set where it takes several lines.
     pub area: Option<Area>,
 }
@@ -160,6 +163,7 @@ impl<H> Entry<H> {
             ink: INK,
             upper: false,
             code: false,
+            masked: false,
             area: None,
         }
     }
@@ -171,6 +175,7 @@ impl<H> Entry<H> {
             body: DOT.repeat(d.body.chars().count()),
             caret: dots(d.caret),
             picked: dots(picked.start)..dots(picked.end),
+            masked: true,
             ..Self::new(hit, None, "", face)
         }
     }
@@ -235,28 +240,45 @@ impl<H> Entry<H> {
     fn shown_at(&self, at: usize) -> usize {
         self.shown(&self.body[..at.min(self.body.len())]).len()
     }
+    /// What is at `(x, y)` in `r`; the field had the keyboard before if `on`.
+    pub fn under(&self, r: Rect, on: bool, (x, y): (i32, i32)) -> Under<'_> {
+        let at = self.at(r, on, x, y);
+        let (lines, i, past) = self.line_at(r, on, x, y);
+        let line = lines[i].clone();
+        // The caret may be nearer to the far side of the letter, and never
+        // gets past the space a line breaks at.
+        let text = self.shown(&self.body[line.clone()]);
+        let stands = self.along_to(&text, self.shown_at(at) - self.shown_at(line.start));
+        let broken = at < line.end && at == self.last(&lines, i);
+        Under::new(&self.body, line.start, at, stands > past || broken).masked(self.masked)
+    }
+    /// The lines, which of them is at `y`, and how far into it `x` is.
+    fn line_at(&self, r: Rect, on: bool, x: i32, y: i32) -> (Vec<Range<usize>>, usize, u32) {
+        let Some(area) = self.area else {
+            let from = r.x - self.pushed(on, r.width);
+            let all = std::iter::once(0..self.body.len());
+            return (all.collect(), 0, (x - from).max(0) as u32);
+        };
+        let (lines, most) = self.laid(r, area);
+        let far = y - r.y - area.pad + area.down.clamp(0, most);
+        let row = (far.max(0) as u32 * 100 / area.pitch) as usize;
+        let row = row.min(lines.len() - 1);
+        (lines, row, (x - r.x).max(0) as u32)
+    }
     /// The byte of `body` a press at `x` and `y` puts the caret before.
     pub fn at(&self, r: Rect, on: bool, x: i32, y: i32) -> usize {
-        if let Some(area) = self.area {
-            let (lines, most) = self.laid(r, area);
-            let far = y - r.y - area.pad + area.down.clamp(0, most);
-            let row = (far.max(0) as u32 * 100 / area.pitch) as usize;
-            let past = (x - r.x).max(0) as u32;
-            return self.on_line(&lines, row.min(lines.len() - 1), past);
-        }
-        let from = r.x - self.pushed(on, r.width);
-        let past = (x - from).max(0) as u32;
+        let (lines, i, past) = self.line_at(r, on, x, y);
         if self.upper {
             // Case can change a letter's length, so the letters are walked.
-            let ends = self.body.char_indices().map(|(i, c)| i + c.len_utf8());
-            return ends
-                .take_while(|&i| {
-                    self.face.width(&self.shown(&self.body[..i])) <= past + self.face.size() / 3
-                })
+            let along = |i: usize| self.face.width(&self.shown(&self.body[..i]));
+            let letters = self.body.char_indices();
+            let sides = letters.map(|(i, c)| (i, i + c.len_utf8()));
+            return sides
+                .take_while(|&(from, to)| along(from) + along(to) <= 2 * past)
                 .last()
-                .unwrap_or(0);
+                .map_or(0, |(_, to)| to);
         }
-        self.byte_at(&self.body, past)
+        self.on_line(&lines, i, past)
     }
     /// The lines of a textarea with `width` for its words, as ranges of
     /// `body`: a written line break always breaks.
@@ -460,11 +482,13 @@ pub(crate) fn type_in(d: &mut Draft, text: &str, limit: usize) -> bool {
 
 /// What a masked field shows for a letter.
 const DOT: &str = "•";
-/// Where the caret goes in a masked field's own words for byte `at` of its
-/// dots.
-pub(crate) fn unmasked(d: &Draft, at: usize) -> usize {
-    let mut letters = d.body.char_indices();
-    letters.nth(at / DOT.len()).map_or(d.body.len(), |(i, _)| i)
+/// Where two places in a masked field's dots are in its own words.
+pub(crate) fn unmasked(d: &Draft, (from, to): (usize, usize)) -> (usize, usize) {
+    let own = |at: usize| {
+        let mut letters = d.body.char_indices();
+        letters.nth(at / DOT.len()).map_or(d.body.len(), |(i, _)| i)
+    };
+    (own(from), own(to))
 }
 
 /// What a tile holds.

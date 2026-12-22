@@ -272,7 +272,10 @@ impl ChatScene {
         let mut answer = None;
         match e {
             Event::Move(x, _) if dialog.down == Some(Some(Spot::Address)) => {
-                dialog.point(&laid, *x, true)
+                let to = dialog.under(&laid, *x).map(|u| self.clicks.drag(&u));
+                if let Some(to) = to {
+                    dialog.address.pick(to)
+                }
             }
             Event::Leave | Event::Blur => {
                 self.pointer = None;
@@ -284,7 +287,10 @@ impl ChatScene {
                     dialog.on = spot;
                 }
                 if let (Some(Spot::Address), Some((x, _))) = (over, pointer) {
-                    dialog.point(&laid, x, false);
+                    let to = dialog.under(&laid, x).map(|u| self.clicks.press(&u));
+                    if let Some(to) = to {
+                        dialog.address.pick(to)
+                    }
                 }
             }
             // A press has to end where it began, beside the card too.

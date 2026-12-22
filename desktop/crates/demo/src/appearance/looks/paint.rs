@@ -3,6 +3,7 @@
 use super::layout::{READING, choice_name, choice_width, lead, role_name, sample};
 use super::*;
 use crate::controls::{Kit, Place, State, Well};
+use crate::editor::Under;
 use stellarr_ui::icons::draw as icon;
 use stellarr_ui::motion::{BASE, FAST, Pose};
 use stellarr_ui::text::{Face, LineBox, in_input, mono};
@@ -89,9 +90,11 @@ impl ChatScene {
             .filter(|(k, _)| *k == knob)
             .unwrap_or_else(|| (knob, Draft::kept(&kept)));
         let x = (x - inside.x + hand.shift(&words, inside.width)).max(0) as u32;
-        let from = words.anchor.unwrap_or(words.caret);
-        words.anchor = extend.then_some(from);
-        words.caret = hand.at(&words.body, x);
+        let at = hand.at(&words.body, x);
+        let past = hand.x(&words.body, at) > x;
+        let under = Under::new(&words.body, 0, at, past);
+        let to = self.clicks.point(&under, extend);
+        words.pick(to);
         looks.typed = Some((knob, words));
     }
     pub(in crate::appearance) fn paint_looks_part(&self, s: &mut Surface, r: Rect, part: &Part) {

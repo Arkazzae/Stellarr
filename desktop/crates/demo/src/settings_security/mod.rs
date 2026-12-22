@@ -621,18 +621,16 @@ impl ChatScene {
     }
     /// Puts the caret of the box `r` with the keyboard under the pointer, or
     /// selects as far.
-    pub(crate) fn security_point(&mut self, r: Rect, (x, y): (i32, i32), extend: bool) {
+    pub(crate) fn security_point(&mut self, r: Rect, at: (i32, i32), extend: bool) {
         let Some(t) = self.sheet_focus() else { return };
         let a = &mut self.account;
         let Some((words, entry)) = a.entry(t, r) else {
             return;
         };
-        let at = entry.at(words, true, x, y);
+        let to = self.clicks.point(&entry.under(words, true, at), extend);
         let masked = a.masked(t);
         let Some(d) = a.draft_mut(t) else { return };
-        let at = if masked { unmasked(d, at) } else { at };
-        let from = d.anchor.unwrap_or(d.caret);
-        (d.anchor, d.caret) = (extend.then_some(from), at);
+        d.pick(if masked { unmasked(d, to) } else { to });
     }
     /// Typing in a form takes back what was said about it.
     fn unsay(&mut self) {
