@@ -197,7 +197,12 @@ impl ChatScene {
             return;
         }
         if let Some(wire) = &wire {
-            let mut row = Row::channel(line(wire), &self.gifs, &self.images.emoji);
+            let by = inline::Reading {
+                gifs: &self.gifs,
+                emoji: &self.images.emoji,
+                people: &self.people,
+            };
+            let mut row = Row::channel(line(wire), by);
             let (column, style) = (self.geometry.column(), self.appearance.style);
             let room = &mut self.rooms[room];
             row.group(room.messages.last());

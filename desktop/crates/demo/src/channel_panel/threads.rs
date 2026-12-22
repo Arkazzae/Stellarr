@@ -65,6 +65,12 @@ impl Reader {
     }
 }
 impl ChannelPanel {
+    /// The channel of the open thread and its messages, for their words to
+    /// change.
+    pub(crate) fn open_thread_rows(&mut self) -> Option<(usize, &mut [Row])> {
+        let reader = self.reader.as_mut()?;
+        Some((reader.target.0, &mut reader.rows))
+    }
     /// The channel and the first message of the open thread: where its
     /// field sends, and what the bar over that field counts.
     pub(crate) fn thread_place(&self) -> Option<(usize, &str)> {
@@ -294,6 +300,10 @@ impl ChatScene {
                     reader.selected = reader
                         .selected
                         .and_then(|n| (n != at).then_some(n - usize::from(n > at)));
+                    if let Some(Hit::Words(n, stop)) = self.panel.stop {
+                        self.panel.stop =
+                            (n != at).then_some(Hit::Words(n - usize::from(n > at), stop));
+                    }
                     self.retain_gallery();
                     self.reflow_thread();
                     if !following {
@@ -352,6 +362,11 @@ impl ChatScene {
             .filter(|_| r.timeline.row_y(r.rows.len()) > body.height as i64)
             .map(|n| (r.rows[n].id(n), r.timeline.row_y(n)));
         let selection = r.selected.take().map(|n| r.rows[n].id(n));
+        // The keyboard stays on the words it was on.
+        let words = match self.panel.stop {
+            Some(Hit::Words(n, stop)) => r.rows.get(n).map(|row| (row.id(n), stop)),
+            _ => None,
+        };
         // The pointer stays on the message it was on, and on its toolbar.
         let hovered = r
             .hover
@@ -378,11 +393,16 @@ impl ChatScene {
                     .map(|row| (row.wire().unwrap().id.as_str(), row))
                     .collect();
                 let outgoing = self.outgoing.in_thread(r.target.0, &id, &rows);
+                let by = inline::Reading {
+                    gifs: &self.gifs,
+                    emoji: &self.images.emoji,
+                    people: &self.people,
+                };
                 r.rows = rows
                     .into_iter()
                     .map(Arc::new)
                     .chain(outgoing)
-                    .map(|m| Row::threaded(&m, &self.shell.me_id, &self.gifs, &self.images.emoji))
+                    .map(|m| Row::threaded(&m, &self.shell.me_id, by))
                     .collect();
                 let reacted: HashMap<_, _> = previous
                     .iter()
@@ -398,7 +418,7 @@ impl ChatScene {
                         row.remote.as_mut().unwrap().pops = pops;
                     }
                     if let Some(old) = revealed.get(row.wire().unwrap().id.as_str()) {
-                        row.keep_revealed(old);
+                        row.keep_opened(old);
                     }
                     if let Some((edit, poll, event)) = kept.remove(row.wire().unwrap().id.as_str())
                     {
@@ -430,6 +450,9 @@ impl ChatScene {
                 .position(|row| row.wire().is_some_and(|m| m.id == id))
         };
         r.selected = selection.and_then(find);
+        if matches!(self.panel.stop, Some(Hit::Words(..))) {
+            self.panel.stop = words.and_then(|(id, stop)| Some(Hit::Words(find(id)?, stop)));
+        }
         r.hover = hovered.and_then(find).map(|n| (n, None));
         r.edit_keys &= r.rows.iter().any(|row| row.edit.is_some());
         r.timeline = Timeline::new(&[], 0);
@@ -445,32 +468,6 @@ impl ChatScene {
             r.timeline.scroll_by(r.timeline.row_y(i) - y)
         }
         self.rehover_thread();
-    }
-    pub(crate) fn refresh_thread_gifs(&mut self, index: usize) {
-        if let Some(t) = &mut self.panel.reader
-            && t.target.0 == index
-        {
-            for row in &mut t.rows {
-                if row.body.contains("https://") && !row.body.contains("||") {
-                    row.rich = inline::Rich::channel(
-                        &row.body,
-                        row.wire().map(AsRef::as_ref),
-                        &self.gifs,
-                        &self.images.emoji,
-                    )
-                }
-            }
-            t.down = None;
-            self.reflow_thread()
-        }
-    }
-    pub(crate) fn refresh_thread_emoji(&mut self) {
-        if let Some(reader) = &mut self.panel.reader {
-            for row in &mut reader.rows {
-                row.refresh_emoji(&self.gifs, &self.images.emoji);
-            }
-            self.reflow_thread();
-        }
     }
     /// Gives the thread's pictures the room their files turned out to need.
     pub(crate) fn measure_thread_pictures(&mut self, found: &[(String, chat_ops::parts::Shape)]) {

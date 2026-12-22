@@ -12,6 +12,7 @@ use super::notices::{self, Stands, Strip};
 use super::panel::person_of;
 use super::*;
 use crate::chat_ops::ClipPart;
+use crate::inline::stops::Stop;
 use crate::reading::{AT_BOTTOM, OLDER_MARGIN};
 use crate::shell::Bar;
 use crate::transcript::{Front, OLDER_BAND, Spot};
@@ -54,6 +55,9 @@ impl Private {
 pub(super) enum RowPart {
     /// A link, a hidden word or a block of code in its text.
     Text,
+    /// Where the keyboard stops in the text: a link, a covered spoiler, a
+    /// block of code and its buttons.
+    Word(Stop),
     Picture(usize),
     /// The card of an encrypted picture, which opens it.
     Open(usize),
@@ -71,6 +75,14 @@ impl RowPart {
     /// The keyboard stops here.
     pub(super) fn stop(self) -> bool {
         !matches!(self, Self::Text | Self::Author(true))
+    }
+    /// A press there may select words instead.
+    pub(super) fn words(self) -> bool {
+        matches!(self, Self::Text | Self::Word(_))
+    }
+    /// Only the keyboard has it: the words in code are the pointer's.
+    pub(super) fn keys_alone(self) -> bool {
+        matches!(self, Self::Word(Stop::View(_)))
     }
 }
 
@@ -271,6 +283,28 @@ impl Panel {
             if talk.rows[i].measure(&id, shape) {
                 let height = talk.rows[i].height(laid.column, laid.style);
                 talk.timeline.set_height(i, height);
+            }
+        }
+    }
+    /// The conversation's row `i`.
+    pub(crate) fn talk_row(&mut self, i: usize) -> Option<&mut Row> {
+        self.talk.rows.get_mut(i)
+    }
+    /// Fits row `i` to words that got taller or shorter.
+    pub(crate) fn refit_row(&mut self, i: usize) {
+        let talk = &mut self.talk;
+        if let (Some(laid), Some(row)) = (&talk.laid, talk.rows.get(i)) {
+            let height = row.height(laid.column, laid.style);
+            talk.timeline.set_height(i, height);
+        }
+    }
+    /// Reads the words of the messages `which` picks anew.
+    pub(crate) fn read_again(&mut self, by: inline::Reading, which: fn(&Row) -> bool) {
+        for i in 0..self.talk.rows.len() {
+            let row = &mut self.talk.rows[i];
+            if row.notice().is_none() && which(row) {
+                row.read_again(by);
+                self.refit_row(i);
             }
         }
     }
@@ -642,7 +676,7 @@ impl ChatScene {
                 (other, _) => {
                     let mut row = self.private_row(id, message, before.is_some());
                     if let Some((mut other, _)) = other {
-                        row.keep_revealed(&other);
+                        row.keep_opened(&other);
                         other.wipe();
                     }
                     (row, None)
@@ -669,6 +703,11 @@ impl ChatScene {
     fn private_row(&self, id: PrivateId, message: Option<&Message>, words: bool) -> Row {
         let author = message.map(|m| &m.author);
         let said = message.filter(|_| words).map_or("", |m| &m.content);
+        let by = inline::Reading {
+            gifs: &self.gifs,
+            emoji: &self.images.emoji,
+            people: &self.people,
+        };
         let mut row = Row::channel(
             crate::Message {
                 raw: None,
@@ -683,11 +722,10 @@ impl ChatScene {
                 likes: 0,
                 liked: false,
             },
-            &self.gifs,
-            &self.images.emoji,
+            by,
         );
         row.body = said.into();
-        row.rich = inline::Rich::private(said, &self.gifs, &self.images.emoji);
+        row.rich = inline::Rich::private(said, by);
         if let Some(meta) = &mut row.remote {
             meta.private = Some(Box::new(Private {
                 id,
@@ -699,30 +737,19 @@ impl ChatScene {
         }
         row
     }
-    /// Server emoji came or went.
-    pub(crate) fn refresh_private_emoji(&mut self) {
-        let (talk, emoji) = (&mut self.social.talk, &self.images.emoji);
-        let Some(laid) = &talk.laid else { return };
-        for (i, row) in talk.rows.iter_mut().enumerate() {
-            if row.refresh_emoji(&self.gifs, emoji) {
-                (talk.timeline).set_height(i, row.height(laid.column, laid.style));
-            }
-        }
-    }
     /// The GIFs' provider came or went, or was switched.
     pub(crate) fn refresh_private_gifs(&mut self) {
-        let talk = &mut self.social.talk;
-        let Some(laid) = &talk.laid else { return };
-        for (i, row) in talk.rows.iter_mut().enumerate() {
-            if row.body.trim_start().starts_with("https://") {
-                row.parse_again(&self.gifs, &self.images.emoji);
-                (talk.timeline).set_height(i, row.height(laid.column, laid.style));
-            }
-        }
+        let by = inline::Reading {
+            gifs: &self.gifs,
+            emoji: &self.images.emoji,
+            people: &self.people,
+        };
+        let page = |row: &Row| row.body.trim_start().starts_with("https://");
+        self.social.read_again(by, page);
     }
 
     /// Scrolls the conversation; positive deltas go toward newer messages.
-    pub(super) fn scroll_talk(&mut self, delta: i64) {
+    pub(crate) fn scroll_talk(&mut self, delta: i64) {
         let p = &mut self.social;
         let followed = p.talk.at_end();
         p.talk.end = false;
@@ -827,6 +854,11 @@ impl ChatScene {
                     let front = self.private_front();
                     front.and_then(|f| f.author(i)).map(|[_, name]| (name, 4))
                 }
+                // Words are ringed line by line.
+                RowPart::Word(stop) => {
+                    self.ring_word_boxes(s, stop, self.talk_words(i));
+                    None
+                }
                 // Cards and players draw those of their own parts.
                 RowPart::Fetch(_) | RowPart::Clip(..) | RowPart::Card(_) | RowPart::Text => None,
             };
@@ -836,7 +868,7 @@ impl ChatScene {
         }
     }
     /// Nothing lies over the conversation's messages.
-    pub(super) fn talk_reachable(&self) -> bool {
+    pub(crate) fn talk_reachable(&self) -> bool {
         let p = &self.social;
         !self.rail_only()
             && !self.talk_covered()
@@ -890,9 +922,40 @@ impl ChatScene {
             _ => None,
         }
     }
+    /// The stop in a message's words that has the keyboard, by its row.
+    pub(crate) fn talk_word_focused(&self) -> Option<(usize, Stop)> {
+        match &self.social.home.focus {
+            Some(Button::Row(id, RowPart::Word(stop))) => {
+                Some((self.social.talk.place(id)?, *stop))
+            }
+            _ => None,
+        }
+    }
+    /// The stops in the words of row `i`, where they stand in the window.
+    fn talk_words(&self, i: usize) -> Vec<(Stop, Vec<Rect>)> {
+        let Some(front) = self.private_front() else {
+            return vec![];
+        };
+        let row = &front.messages[i];
+        let held = self.talk_word_focused().filter(|&(at, _)| at == i);
+        row.word_stops(
+            front.text(),
+            front.row_y(i) + row.body_top(front.style) as i32,
+            front.column,
+            row.body_type(front.style),
+            held.map(|(_, stop)| stop),
+        )
+    }
+    /// A stop in the words of a message, for a reader of the screen: its
+    /// row and what the list it opened stands on.
+    pub(super) fn talk_word(&self, id: &PrivateId, stop: Stop) -> Option<(&Row, Option<&str>)> {
+        let i = self.social.talk.place(id)?;
+        let lit = self.lit_language(select::List::Private, i, stop);
+        Some((&self.social.talk.rows[i], lit))
+    }
     /// What the pointer and the keyboard reach among the rows on screen.
-    /// The words under the pointer come last: the keyboard has no stop for
-    /// them here.
+    /// The words under the pointer come last: the keyboard has its own
+    /// stops in them.
     pub(super) fn row_controls(&self, controls: &mut Vec<(Button, Rect, &'static str)>) {
         let Some(front) = self.private_front() else {
             return;
@@ -923,6 +986,11 @@ impl ChatScene {
             if let Some([face, name]) = front.author(i) {
                 push(RowPart::Author(false), name);
                 push(RowPart::Author(true), face);
+            }
+            for (stop, boxes) in self.talk_words(i) {
+                if let Some(r) = boxes.iter().find_map(|r| r.intersection(front.view)) {
+                    push(RowPart::Word(stop), r);
+                }
             }
             for (c, r) in self.file_buttons(i) {
                 if let Control::Fetch(_, n) = c {
@@ -968,11 +1036,12 @@ impl ChatScene {
         match part {
             RowPart::Text => {
                 let at = self.pointer?;
-                match self.private_front()?.text_hit(i, at)? {
-                    inline::Hit::Spoiler(n) => self.social.talk.rows[i].toggle_spoiler(n),
-                    inline::Hit::Copy(source) => self.action = Some(Action::Copy(source)),
-                    inline::Hit::Link(url) => self.confirm_link(url),
-                }
+                let hit = self.private_front()?.text_hit(i, at)?;
+                self.follow_text(select::List::Private, i, hit);
+            }
+            RowPart::Word(stop) => {
+                let hit = self.social.talk.rows[i].word_press(stop)?;
+                self.follow_text(select::List::Private, i, hit);
             }
             RowPart::Author(_) => {
                 let author = &self.social.private_message(id)?.author;
@@ -1029,6 +1098,7 @@ impl ChatScene {
             }
             // The words and the picture have nodes of their own.
             RowPart::Text | RowPart::Picture(_) | RowPart::Author(true) => None,
+            RowPart::Word(stop) => self.talk_word(id, stop)?.0.word_name(stop),
         }
     }
 }

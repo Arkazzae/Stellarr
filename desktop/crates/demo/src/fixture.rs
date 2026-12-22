@@ -101,7 +101,7 @@ fn row(author: usize, time: String, body: String, likes: u32) -> Row {
         remote: None,
         author,
         time,
-        rich: inline::Rich::parse(&body),
+        rich: inline::Rich::parse(&body, false),
         body,
         likes,
         liked: false,

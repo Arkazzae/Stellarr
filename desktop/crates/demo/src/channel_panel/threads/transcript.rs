@@ -1,5 +1,6 @@
 use super::*;
 use crate::chat_ops::{EventCard, EventHome, cards};
+use crate::select::{List, Words};
 use stellarr_client::chat_ops::Attachment;
 
 #[derive(PartialEq)]
@@ -30,10 +31,10 @@ impl Row {
     }
     pub(super) fn thread_height(&self, b: Rect, style: Type) -> u32 {
         let w = column(b);
-        // An editor takes the place of the words and the edited mark.
+        // An editor takes the place of the words.
         let words = match &self.edit {
             Some(edit) => edit.height(),
-            None => self.body_height(w, style) + 18 * u32::from(self.edited),
+            None => self.body_height(w, style),
         };
         self.divider_inset() + 50 + words + self.thread_extra(w, style)
     }
@@ -135,6 +136,33 @@ impl ChannelPanel {
     }
 }
 impl ChatScene {
+    /// The open thread as its words are found.
+    pub(crate) fn pick_thread_words(&self) -> Option<Words<'_>> {
+        let t = self.panel.reader.as_ref()?;
+        if !self.panel.open || t.target.0 != self.active || t.rows.is_empty() {
+            return None;
+        }
+        let b = self.thread_body();
+        Some(Words {
+            rows: &t.rows,
+            timeline: &t.timeline,
+            view: b,
+            top: t.at(b, 0) - t.timeline.row_y(0) as i32,
+            left: b.x + 68,
+            column: column(b),
+            style: self.appearance.style,
+            lead: |row, _| row.divider_inset() + 33,
+            size: |_, style| style,
+        })
+    }
+    pub(crate) fn pick_thread_pointer(&self) -> Option<(i32, i32)> {
+        self.panel.pointer
+    }
+    pub(crate) fn pick_scroll_thread(&mut self, delta: i64) {
+        if let Some(t) = &mut self.panel.reader {
+            t.timeline.scroll_by(delta);
+        }
+    }
     /// The thread's messages on screen, each with its place in the list, its
     /// top and its height.
     pub(crate) fn thread_rows_on_screen(&self) -> impl Iterator<Item = (usize, i32, u32, &Row)> {
@@ -338,9 +366,7 @@ impl ChatScene {
                     self.show_profile(i, anchor)
                 }
             }
-            Target::Text(inline::Hit::Spoiler(i)) => row.toggle_spoiler(i),
-            Target::Text(inline::Hit::Copy(text)) => self.action = Some(Action::Copy(text)),
-            Target::Text(inline::Hit::Link(url)) => self.thread_link(m, url),
+            Target::Text(hit) => self.follow_text(List::Thread, n, hit),
             Target::Card(k) => {
                 let Some(t) = &self.panel.reader else {
                     return;

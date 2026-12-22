@@ -1053,12 +1053,12 @@ fn spoiler_and_link_share_text_layout_across_refresh() {
     assert!(!c.tools.is_open());
     c.thread_result(ResultView::Thread("0".into(), list.clone()));
     click(&mut c, x, y);
-    assert!(c.tools.is_open() && c.take_action().is_none());
-    c.event(Event::Key(Key::Escape), 0);
+    let opened = Action::OpenWeb("https://mapy.example/noc".into());
+    assert_eq!(c.take_action(), Some(opened));
     list[0].content = "||https://mapy.example/new||".into();
     c.thread_result(ResultView::Thread("0".into(), list));
     click(&mut c, x, y);
-    assert!(!c.tools.is_open());
+    assert!(c.take_action().is_none());
 }
 
 #[test]
@@ -1298,6 +1298,73 @@ fn tab_walks_the_reader_in_the_web_order_and_keys_press_its_buttons() {
     c.event(Event::Tab { reverse: true }, 0);
     c.event(Event::Text(" ".into()), 0);
     assert!(!c.panel.reading());
+}
+
+#[test]
+fn links_and_covered_spoilers_in_a_thread_take_the_keyboard() {
+    use crate::accessibility::{Snapshot, Target};
+    use crate::inline::stops::Stop;
+    let words = |c: &ChatScene| -> Vec<(String, bool)> {
+        Snapshot::new(1., None, Some(c))
+            .items
+            .iter()
+            .filter(|i| matches!(i.target(), Target::ThreadWords(..)))
+            .map(|i| {
+                let name = i.node.label().or(i.node.value()).unwrap();
+                (name.to_owned(), i.focused)
+            })
+            .collect()
+    };
+    let shown = |c: &mut ChatScene, list: &[Wire]| {
+        c.thread_result(ResultView::Thread("0".into(), list.to_vec()))
+    };
+    let mut c = scene(1440, 900);
+    load(&mut c, false, 3);
+    let mut list = rows(3);
+    list[1].content = "[mapa](https://mapy.example/noc) i ||to tu||".into();
+    shown(&mut c, &list);
+    c.panel.focused = false;
+    assert!(c.tab_into_panel(false));
+    // Close leads into the messages, and they to the field's plus.
+    let tab = |c: &mut ChatScene| {
+        c.event(Event::Tab { reverse: false }, 0);
+        c.panel.stop
+    };
+    let (link, spoiler) = (Stop::Link(0), Stop::Spoiler(0));
+    assert_eq!(tab(&mut c), Some(Hit::Close));
+    assert_eq!(tab(&mut c), Some(Hit::Words(1, link)));
+    // A link takes Enter alone.
+    c.take_action();
+    c.event(Event::Text(" ".into()), 0);
+    assert!(c.take_action().is_none());
+    c.event(Event::Key(Key::Enter), 0);
+    let map = Action::OpenWeb("https://mapy.example/noc".into());
+    assert_eq!(c.take_action(), Some(map));
+    assert_eq!(tab(&mut c), Some(Hit::Words(1, spoiler)));
+    let label = web!("message.spoiler").to_owned();
+    assert_eq!(words(&c), [("mapa".to_owned(), false), (label, true)]);
+    // Uncovered, it keeps the keyboard while it is read, also when a reply
+    // comes in before it.
+    c.event(Event::Text(" ".into()), 0);
+    let hidden = ("to tu".to_owned(), true);
+    assert_eq!(words(&c)[1], hidden);
+    let mut earlier = rows(1).remove(0);
+    earlier.id = "z".into();
+    list.insert(1, earlier);
+    shown(&mut c, &list);
+    assert_eq!(c.panel.stop, Some(Hit::Words(2, spoiler)));
+    assert_eq!(words(&c)[1], hidden);
+    c.thread_changed(0, ThreadChange::Removed("z".into()));
+    assert_eq!(c.panel.stop, Some(Hit::Words(1, spoiler)));
+    assert_eq!(tab(&mut c), Some(Hit::Extras));
+    // A reader's own focus goes to the link and nowhere it is not.
+    let at = |c: &ChatScene, stop| {
+        let mut items = Snapshot::new(1., None, Some(c)).items.into_iter();
+        items.find(|i| *i.target() == Target::ThreadWords(1, stop))
+    };
+    assert!(at(&c, spoiler).is_none());
+    assert!(at(&c, link).unwrap().focus(None, Some(&mut c)));
+    assert_eq!(c.panel.stop, Some(Hit::Words(1, link)));
 }
 
 /// One of the author's messages for later on the first channel: a reply to
@@ -2300,4 +2367,29 @@ fn a_thread_below_1280_is_a_drawer_over_the_room() {
     c.resize(420, 720);
     assert_eq!((c.panel_rect().x, c.panel_rect().width), (0, 420));
     assert!(c.room_covered());
+}
+
+#[test]
+fn code_in_a_thread_scrolls_before_the_replies_do() {
+    use crate::select::List;
+    let mut c = scene(1440, 900);
+    load(&mut c, false, 3);
+    let mut list = rows(3);
+    for m in &mut list {
+        m.content = crate::code::fenced("rs", &["let a = 1;"; 40].join("\n"));
+    }
+    c.thread_result(ResultView::Thread("0".into(), list));
+    let timeline = |c: &mut ChatScene, by| {
+        let timeline = &mut c.panel.reader.as_mut().unwrap().timeline;
+        timeline.scroll_by(by);
+        timeline.offset()
+    };
+    assert_eq!(timeline(&mut c, i64::MIN), 0);
+    let words = c.pick_words(List::Thread).unwrap();
+    let (x, y) = (words.left + 60, words.row_top(0) + 100);
+    c.event(Event::Move(x, y), 0);
+    for (now, offset) in [(0, 0), (1000, 30)] {
+        c.event(Event::Scroll(if now == 0 { 100_000 } else { 30 }), now);
+        assert_eq!(timeline(&mut c, 0), offset, "at {now}");
+    }
 }

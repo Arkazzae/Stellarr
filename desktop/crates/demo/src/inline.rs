@@ -1,47 +1,84 @@
-//! Parse markup on content changes. Layout, hit testing and paint all wrap
-//! the same visible text. Plain rows keep the allocation-free wrapping path.
+//! A message's words: what the web's grammar makes of them, read again only
+//! when they change, and laid out only when the width or the letters do.
+//! Rows of nothing but words wrap without a layout of their own.
 pub(crate) mod access;
+mod blocks;
+mod canvas;
+mod grammar;
+mod layout;
+mod listing;
+mod nodes;
+mod notes;
 pub(crate) mod profile;
+pub(crate) mod select;
+pub(crate) mod stops;
 use super::*;
+use crate::select::List;
+pub(crate) use blocks::{CodeMenu, CodeThumb, Turning};
+use canvas::{Canvas, Fold};
+pub(crate) use canvas::{Look, Touch};
+use grammar::Kind;
+pub(crate) use grammar::space;
+use layout::Laid;
+pub(crate) use listing::Button;
+use listing::Listing;
+pub(crate) use nodes::People;
+use nodes::{Node, Segment, Words};
+use std::cell::RefCell;
+use std::collections::HashSet;
 use std::ops::Range;
 use std::sync::Arc;
+use stellarr_client::chat_ops::safe_link;
 use stellarr_client::images::emoji::{Catalog, Icon};
-use stellarr_ui::text::{Face, LineBox};
+use stellarr_ui::text::{Face, breaks};
 
-#[derive(Default, Clone, Copy)]
+#[derive(Default, Clone, Copy, PartialEq, Debug)]
 struct Style {
     strong: bool,
     italic: bool,
     strike: bool,
     code: bool,
     spoiler: Option<usize>,
+    /// A call on somebody: on you, or a group you are in, when true.
+    call: Option<bool>,
+    /// The edited mark, which nobody wrote.
+    mark: bool,
 }
 struct Run {
-    /// A server emoji and its name.
+    /// A server emoji and its name. One character stands for it in the text.
     icon: Option<(Arc<Icon>, Box<str>)>,
+    /// The name of the member called on.
+    shown: Option<Box<str>>,
     range: Range<usize>,
     style: Style,
     href: Option<String>,
 }
 impl Run {
-    /// Bold is 700 on the web, `<strong>` in text of 400.
-    fn face(&self, face: Face) -> Face {
-        if self.style.strong && self.icon.is_none() {
-            face.weight(700)
-        } else {
-            face
-        }
+    /// Whether it says something of itself under the pointer.
+    fn noted(&self) -> bool {
+        self.icon.is_some() || self.shown.is_some() || self.style.mark
     }
 }
+/// The character a server emoji stands for in the text, as a picture does in
+/// a browser's.
+const PICTURE: &str = "\u{fffc}";
+
 #[derive(Default)]
 struct Prose {
     text: String,
     runs: Vec<Run>,
+    laid: RefCell<Laid>,
+    /// The reader asked for all of a long text.
+    open: bool,
 }
 
 enum Block {
     Text(Prose),
-    Code { lang: String, source: String },
+    Code {
+        lang: String,
+        source: String,
+        listing: Listing,
+    },
 }
 
 #[derive(Default)]
@@ -54,15 +91,23 @@ pub(super) struct Rich {
 #[derive(PartialEq, Debug)]
 pub(crate) enum Hit {
     Spoiler(usize),
-    Link(String),
-    Copy(String),
+    /// An address and the words that lead to it.
+    Link(String, String),
+    /// Shows the rest of a long block of words, or hides it.
+    Fold(usize),
+    /// A button of a block of code.
+    Button(usize, Button),
 }
 
 pub(super) fn erase(words: &mut String) {
     drop(stellarr_client::social::Secret::new(std::mem::take(words)));
 }
-fn url(input: &str) -> bool {
-    input.starts_with("https://") || input.starts_with("http://")
+/// What messages are read with besides their own words.
+#[derive(Clone, Copy)]
+pub(crate) struct Reading<'a> {
+    pub gifs: &'a gifs::Browser,
+    pub emoji: &'a Catalog,
+    pub people: &'a People,
 }
 
 impl Prose {
@@ -74,362 +119,244 @@ impl Prose {
         self.text.push_str(text);
         self.runs.push(Run {
             icon: None,
+            shown: None,
             range: start..self.text.len(),
             style,
             href,
         });
     }
-    // Two neutral atlas advances approximate the web image cell. Never split
-    // the pair on a hard wrap. An authored pair remains ordinary text.
-    fn lines(&self, face: Face, column: u32) -> impl Iterator<Item = &str> {
-        let bold = self.runs.iter().any(|r| r.style.strong);
-        let wrap = move |from: usize| {
-            let part = move |i: usize| {
-                let index = self.runs.partition_point(|r| r.range.end <= from + i);
-                self.runs.get(index).map_or(face, |r| r.face(face))
-            };
-            face.wrap_parts(&self.text[from..], column, bold.then_some(part))
-        };
-        let mut lines = wrap(0);
-        let mut done = false;
-        std::iter::from_fn(move || {
-            if done {
-                return None;
-            }
-            let line = lines.next()?;
-            if !line.ends_with('—') {
-                return Some(line);
-            }
-            let start = line.as_ptr() as usize - self.text.as_ptr() as usize;
-            let end = start + line.len();
-            let index = self.runs.partition_point(|r| r.range.end <= end);
-            if let Some(run) = self.runs.get(index)
-                && run.icon.is_some()
-                && run.range.start < end
-            {
-                let split = if run.range.start == start {
-                    run.range.end
-                } else {
-                    run.range.start
-                };
-                done = split == self.text.len();
-                lines = wrap(split);
-                return Some(&self.text[start..split]);
-            }
-            Some(line)
-        })
-    }
-    fn replace_emoji(&mut self, icons: &Catalog, profile: bool) {
-        if icons.is_empty() || !self.text.contains(':') {
-            return;
-        }
-        let mut shown = Prose::default();
-        for run in &self.runs {
-            let text = &self.text[run.range.clone()];
-            let mut start = 0;
-            if !run.style.code
-                && run.href.is_none()
-                && !(profile && (run.style.strong || run.style.italic))
-            {
-                let mut pos = 0;
-                while let Some(i) = text[pos..].find(':') {
-                    let open = pos + i;
-                    pos = open + 1;
-                    let len = text[pos..]
-                        .bytes()
-                        .take(65)
-                        .take_while(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
-                        .count();
-                    if !(2..=64).contains(&len) || text.as_bytes().get(pos + len) != Some(&b':') {
-                        continue;
-                    }
-                    let code = &text[pos..pos + len];
-                    pos += len + 1;
-                    if let Some(icon) = icons.get(code) {
-                        shown.push(&text[start..open], run.style, None);
-                        shown.push("—•", run.style, None);
-                        shown.runs.last_mut().unwrap().icon = Some((icon.clone(), code.into()));
-                        start = pos;
+    /// Adds `nodes` as runs in `style`, with each spoiler counted in
+    /// `spoilers`.
+    fn write(&mut self, nodes: Vec<Node>, style: Style, spoilers: &mut Vec<bool>) {
+        for node in nodes {
+            match node {
+                Node::Text(text) => self.push(&text, style, None),
+                Node::Code(text) => self.push(
+                    &text,
+                    Style {
+                        code: true,
+                        ..style
+                    },
+                    None,
+                ),
+                Node::Link { href, text } => self.push(&text, style, safe_link(&href)),
+                Node::Mention { text, me, shown } => {
+                    let call = Some(me);
+                    self.push(&text, Style { call, ..style }, None);
+                    if let Some(run) = self.runs.last_mut() {
+                        run.shown = shown.map(Into::into);
                     }
                 }
+                Node::Emoji(icon, code) => {
+                    self.push(PICTURE, style, None);
+                    if let Some(run) = self.runs.last_mut() {
+                        run.icon = Some((icon, code.into()));
+                    }
+                }
+                Node::Styled(kind, inner) => {
+                    let mut style = style;
+                    match kind {
+                        Kind::Strong => style.strong = true,
+                        Kind::Emphasis => style.italic = true,
+                        Kind::Strike => style.strike = true,
+                        Kind::Spoiler if style.spoiler.is_none() => {
+                            style.spoiler = Some(spoilers.len());
+                            spoilers.push(false);
+                        }
+                        Kind::Spoiler => {}
+                    }
+                    self.write(inner, style, spoilers);
+                }
             }
-            shown.push(&text[start..], run.style, run.href.clone());
         }
-        *self = shown;
     }
-    fn parse(&mut self, text: &str, style: Style, depth: u8, spoilers: &mut Vec<bool>) {
-        if depth == 8 {
-            self.push(text, style, None);
-            return;
+    /// The text without the edited mark after it.
+    fn words(&self) -> &str {
+        match self.runs.last() {
+            Some(run) if run.style.mark => &self.text[..run.range.start],
+            _ => &self.text,
         }
-        let mut start = 0;
-        let mut i = 0;
-        while i < text.len() {
-            let tail = &text[i..];
-            let c = tail.chars().next().unwrap();
-            let step = c.len_utf8();
-            let before = &text[..i];
-            let mut next = style;
-            if c == '\\' && tail.as_bytes().get(1).is_some_and(u8::is_ascii_punctuation) {
-                self.push(&text[start..i], style, None);
-                self.push(&tail[1..2], style, None);
-                i += 2;
-                start = i;
-                continue;
-            }
-            if c == '[' && !before.ends_with('!') {
-                // A failed label cannot absorb a later opening bracket.
-                let label = &tail[1..];
-                if let Some(j) = label.find(['[', ']', '\n'])
-                    && j > 0
-                    && let Some(href) = label[j..].strip_prefix("](")
-                    && url(href)
-                    && let Some(k) = href.find(|c: char| c == ')' || c.is_whitespace())
-                    && href.as_bytes()[k] == b')'
-                    && let Some(target) = stellarr_client::chat_ops::safe_link(&href[..k])
-                {
-                    self.push(&text[start..i], style, None);
-                    self.push(&label[..j], style, Some(target));
-                    i += 1 + j + 2 + k + 1;
-                    start = i;
-                    continue;
-                }
-            }
-            if c == 'h' && url(tail) && (i == 0 || before.ends_with([' ', '\n', '\t', '('])) {
-                let raw = tail
-                    .split_whitespace()
-                    .next()
-                    .unwrap()
-                    .trim_end_matches(['.', ',', ';', ':', '!', ')', '?']);
-                if let Some(target) = stellarr_client::chat_ops::safe_link(raw) {
-                    self.push(&text[start..i], style, None);
-                    self.push(raw, style, Some(target));
-                    i += raw.len();
-                    start = i;
-                    continue;
-                }
-            }
-            let n = match c {
-                '*' if tail.starts_with("***") => {
-                    next.strong = true;
-                    next.italic = true;
-                    3
-                }
-                '*' if tail.starts_with("**") => {
-                    next.strong = true;
-                    2
-                }
-                '_' if before.ends_with(char::is_alphanumeric) => {
-                    i += 1;
-                    continue;
-                }
-                '_' if tail.starts_with("__") => {
-                    next.strong = true;
-                    2
-                }
-                '*' | '_' => {
-                    next.italic = true;
-                    1
-                }
-                '~' if tail.starts_with("~~") => {
-                    next.strike = true;
-                    2
-                }
-                '|' if tail.starts_with("||") => 2,
-                '\u{60}' => {
-                    next.code = true;
-                    tail.bytes().take_while(|&b| b == b'`').count()
-                }
-                _ => {
-                    i += step;
-                    continue;
-                }
-            };
-            let marker = &tail[..n];
-            let rest = &tail[n..];
-            if !next.code && rest.starts_with(char::is_whitespace) {
-                i += n;
-                continue;
-            }
-            let Some(end) = rest.find(marker) else {
-                i += n;
-                continue;
-            };
-            let body = &rest[..end];
-            if body.is_empty()
-                || (!next.code && body.ends_with(char::is_whitespace))
-                || (c == '_' && rest[end + n..].starts_with(char::is_alphanumeric))
-            {
-                i += n;
-                continue;
-            }
-            self.push(&text[start..i], style, None);
-            if c == '|' && next.spoiler.is_none() {
-                next.spoiler = Some(spoilers.len());
-                spoilers.push(false);
-            }
-            if next.code {
-                let body =
-                    if body.starts_with(' ') && body.ends_with(' ') && !body.trim().is_empty() {
-                        &body[1..body.len() - 1]
-                    } else {
-                        body
-                    };
-                self.push(body, next, None)
-            } else {
-                self.parse(body, next, depth + 1, spoilers);
-            }
-            i += n + end + n;
-            start = i;
-        }
-        self.push(&text[start..], style, None);
     }
 }
 
+/// Whether nothing in `text` needs more than wrapping at its spaces, by its
+/// bytes alone. A non-short-circuit reduction lets LLVM look at a vector of
+/// them at once.
+fn bare(text: &str) -> bool {
+    let marked = text.bytes().fold(false, |marked, b| {
+        marked
+            | (b == b'*')
+            | (b == b':')
+            | (b == b'|')
+            | (b == b'~')
+            | (b == b'\\')
+            | (b == b'`')
+            | (b == b'_')
+            | (b == b'@')
+            | (b == b'-')
+            | (b == b'?')
+            | (b == b'(')
+            | (b == b'[')
+            | (b == b'{')
+            | (b == b'<')
+            | ((b < b' ') & (b != b'\n'))
+            | (b == 0xc2)
+            | (b >= 0xe2)
+    });
+    !marked && !indented(text)
+}
+/// Whether a line of `text` starts with spaces, which the web keeps and
+/// [Face::wrap] leaves out.
+fn indented(text: &str) -> bool {
+    text.starts_with(' ') || text.contains("\n ")
+}
+/// Whether [Face::wrap] breaks `text` where the web does: at spaces alone.
+fn wraps_at_spaces(text: &str) -> bool {
+    !text.contains(['\t', '\r'])
+        && !indented(text)
+        && breaks(text).all(|at| text[..at].ends_with(' '))
+}
+
 impl Rich {
+    /// `body` with nothing in it to style.
+    fn plain(body: &str) -> Box<Self> {
+        let mut p = Prose::default();
+        p.push(body, Style::default(), None);
+        Box::new(Self {
+            blocks: vec![Block::Text(p)],
+            ..Self::default()
+        })
+    }
+    /// What the reader has done to these words, done to `next`, the same
+    /// `body` read anew: spoilers uncovered, long ones unfolded and code
+    /// opened, scrolled or coloured another way.
+    fn pass_on(&self, next: &mut Option<Box<Self>>, body: &str) {
+        let open = |block: &Block| matches!(block, Block::Text(p) if p.open);
+        if next.is_none() && self.blocks.iter().any(open) {
+            *next = Some(Self::plain(body));
+        }
+        let Some(next) = next else { return };
+        next.revealed.clone_from(&self.revealed);
+        for pair in self.blocks.iter().zip(&mut next.blocks) {
+            match pair {
+                (Block::Text(old), Block::Text(p)) => p.open = old.open,
+                (Block::Code { listing: old, .. }, Block::Code { listing, .. }) => {
+                    listing.follow(old)
+                }
+                _ => {}
+            }
+        }
+    }
+    /// The words and cards of a message, or None for words that need
+    /// nothing but wrapping.
     pub(super) fn channel(
         content: &str,
         raw: Option<&stellarr_client::Message>,
-        gifs: &gifs::Browser,
-        emoji: &Catalog,
+        edited: bool,
+        by: Reading,
     ) -> Option<Box<Self>> {
-        let Some(raw) = raw else {
-            return Self::parse_catalog(content, Some(emoji));
+        let mut words = Words {
+            emoji: Some(by.emoji).filter(|icons| !icons.is_empty()),
+            people: Some(by.people),
+            ..Words::default()
         };
+        let Some(raw) = raw else {
+            return Self::read(content, words, vec![], &HashSet::new(), edited);
+        };
+        words.everyone = raw.mentions_everyone;
+        words.here = raw.mentions_here;
+        words.marked = raw.integration.is_some();
         // A GIF is a member's message that is its page and nothing else: a
         // bot's words never make a reader's client fetch one.
-        let gif = raw.integration.is_none().then(|| gifs.card(content));
-        let cards = match gif.flatten() {
-            Some(gif) => vec![gif],
-            None => raw.embeds.iter().filter_map(embeds::Card::new).collect(),
-        };
-        Self::with_cards(content, cards, emoji)
+        if !words.marked
+            && let Some(gif) = by.gifs.card(content)
+        {
+            return Some(Self::gif(gif));
+        }
+        let covered = covered_links(content);
+        let shown = |url: &str| !covered.iter().any(|link| url.starts_with(link.as_str()));
+        let previews = raw.embeds.iter().filter(|e| shown(&e.url));
+        let previews = previews.filter_map(|e| Some((e.url.as_str(), embeds::Card::new(e)?)));
+        let (urls, cards): (HashSet<_>, Vec<_>) = previews.unzip();
+        Self::read(content, words, cards, &urls, edited)
     }
     /// A private message. None of its links gets a card, as on the web, and
-    /// one that is a GIF's page is that GIF.
-    pub(super) fn private(
+    /// one that is a GIF's page is that GIF. It calls on nobody.
+    pub(super) fn private(content: &str, by: Reading) -> Option<Box<Self>> {
+        if let Some(gif) = by.gifs.card(content) {
+            return Some(Self::gif(gif));
+        }
+        let words = Words {
+            emoji: Some(by.emoji).filter(|icons| !icons.is_empty()),
+            ..Words::default()
+        };
+        Self::read(content, words, vec![], &HashSet::new(), false)
+    }
+    fn gif(card: embeds::Card) -> Box<Self> {
+        Box::new(Self {
+            cards: vec![card],
+            ..Self::default()
+        })
+    }
+    /// Words that stand on their own: a draft just sent, or a sample.
+    pub(super) fn parse(text: &str, edited: bool) -> Option<Box<Self>> {
+        Self::read(text, Words::default(), vec![], &HashSet::new(), edited)
+    }
+    fn read(
         content: &str,
-        gifs: &gifs::Browser,
-        emoji: &Catalog,
+        words: Words,
+        cards: Vec<embeds::Card>,
+        urls: &HashSet<&str>,
+        edited: bool,
     ) -> Option<Box<Self>> {
-        Self::with_cards(content, gifs.card(content).into_iter().collect(), emoji)
-    }
-    /// `content` with `cards` in place of the links they stand for.
-    fn with_cards(content: &str, cards: Vec<embeds::Card>, emoji: &Catalog) -> Option<Box<Self>> {
-        let parsed = Self::parse_catalog(content, Some(emoji));
-        if cards.is_empty() || content.contains("||") {
-            return parsed;
-        }
-        let mut rich = parsed.unwrap_or_else(|| {
-            let mut r = Box::<Self>::default();
-            r.prose(content);
-            r
-        });
-        // Close only gaps left by rendered links. Never modify the authored
-        // text used for editing, copying or transcript search.
-        rich.blocks.retain_mut(|block| {
-            let Block::Text(p) = block else { return true };
-            let mut shown = Prose::default();
-            let mut gap = false;
-            for run in std::mem::take(&mut p.runs) {
-                if run
-                    .href
-                    .as_ref()
-                    .is_some_and(|url| cards.iter().any(|c| c.url == *url))
-                {
-                    gap = true;
-                    continue;
-                }
-                let mut part = &p.text[run.range];
-                if gap && (shown.text.is_empty() || shown.text.ends_with([' ', '\t'])) {
-                    part = part.trim_start_matches([' ', '\t']);
-                }
-                shown.push(part, run.style, run.href);
-                if let Some(icon) = run.icon {
-                    shown.runs.last_mut().unwrap().icon = Some(icon)
-                }
-                gap = false;
-            }
-            if gap {
-                shown.text.truncate(shown.text.trim_end().len());
-                shown.runs.retain_mut(|r| {
-                    r.range.end = r.range.end.min(shown.text.len());
-                    !r.range.is_empty()
-                });
-            }
-            *p = shown;
-            !p.text.is_empty()
-        });
-        rich.cards = cards;
-        Some(rich)
-    }
-    fn prose(&mut self, text: &str) {
-        if text.is_empty() {
-            return;
-        }
-        let mut p = Prose::default();
-        p.parse(text, Style::default(), 0, &mut self.revealed);
-        self.blocks.push(Block::Text(p))
-    }
-    pub(super) fn parse(text: &str) -> Option<Box<Self>> {
-        Self::parse_catalog(text, None)
-    }
-    fn parse_catalog(text: &str, emoji: Option<&Catalog>) -> Option<Box<Self>> {
-        // A non-short-circuit reduction lets LLVM inspect a vector of bytes
-        // at once. Most rows need none of the delimiter or URL work below.
-        let markup = text.bytes().fold(0u8, |flags, b| {
-            flags
-                | u8::from(b == b'*')
-                | u8::from(b == b':')
-                | u8::from(b == b'|')
-                | u8::from(b == b'~')
-                | u8::from(b == b'\\')
-                | u8::from(b == b'`')
-                | u8::from(b == b'_')
-        });
-        if markup == 0 {
+        let alone = !edited && cards.is_empty();
+        if alone && bare(content) {
             return None;
         }
-        let mut rich = Self::default();
-        let mut pos = 0;
-        let mut start = 0;
-        let mut lines = text.split_inclusive('\n');
-        while let Some(line) = lines.next() {
-            let header = pos;
-            pos += line.len();
-            let n = line.bytes().take_while(|&b| b == b'`').count();
-            if n < 3 || !line.ends_with('\n') {
-                continue;
-            }
-            let source_start = pos;
-            for close in lines.by_ref() {
-                let end = pos;
-                pos += close.len();
-                if close.trim_end_matches([' ', '\t', '\n', '\r']) != &line[..n] {
-                    continue;
+        let mut rich = Self {
+            cards,
+            ..Self::default()
+        };
+        for segment in nodes::segments(content) {
+            match segment {
+                Segment::Prose(text) => {
+                    let mut nodes = nodes::parse(text, words);
+                    if !urls.is_empty() {
+                        nodes = nodes::without_links(nodes, urls);
+                    }
+                    let mut p = Prose::default();
+                    p.text.reserve(text.len());
+                    p.write(nodes, Style::default(), &mut rich.revealed);
+                    if !p.text.is_empty() {
+                        rich.blocks.push(Block::Text(p));
+                    }
                 }
-                rich.prose(text[start..header].trim_end_matches(['\n', '\r']));
-                let source = &text[source_start..end];
-                let source = source.strip_suffix('\n').unwrap_or(source);
-                rich.blocks.push(Block::Code {
-                    lang: line[n..].trim().chars().take(32).collect(),
+                Segment::Code { info, source } => rich.blocks.push(Block::Code {
+                    lang: info.chars().take(32).collect(),
                     source: source.into(),
-                });
-                start = pos;
-                break;
+                    listing: Listing::default(),
+                }),
             }
         }
-        rich.prose(&text[start..]);
-        if let Some(icons) = emoji.filter(|e| !e.is_empty())
-            && text.matches(':').nth(1).is_some()
-        {
-            for block in &mut rich.blocks {
-                if let Block::Text(p) = block {
-                    p.replace_emoji(icons, false)
-                }
+        if edited {
+            // The mark goes on the last words. Code alone carries none.
+            let last = rich.blocks.iter_mut().rev().find_map(|block| match block {
+                Block::Text(p) => Some(p),
+                Block::Code { .. } => None,
+            });
+            if let Some(p) = last {
+                let mark = Style {
+                    mark: true,
+                    ..Style::default()
+                };
+                p.push(web!("message.edited"), mark, None);
             }
-        }
-        if matches!(&rich.blocks[..],[Block::Text(p)] if p.text==text && p.runs.iter().all(|r|r.href.is_none()))
+        } else if alone
+            && let [Block::Text(p)] = rich.blocks.as_slice()
+            && let [run] = p.runs.as_slice()
+            && (run.style, &run.href, p.text.as_str()) == (Style::default(), &None, content)
+            && run.icon.is_none()
+            && wraps_at_spaces(content)
         {
             return None;
         }
@@ -437,220 +364,49 @@ impl Rich {
     }
 }
 
+/// Destinations of the links under spoilers, whose cards would give them
+/// away. The server reads the bars after an address as a part of it.
+fn covered_links(text: &str) -> Vec<String> {
+    let rich = text.contains("||").then(|| Rich::parse(text, false));
+    let blocks = rich.flatten().map_or_else(Vec::new, |rich| rich.blocks);
+    let runs = blocks.into_iter().flat_map(|block| match block {
+        Block::Text(p) => p.runs,
+        Block::Code { .. } => vec![],
+    });
+    runs.filter(|run| run.style.spoiler.is_some())
+        .filter_map(|run| run.href)
+        .collect()
+}
+
 /// Destinations of the links a reader can see, in reading order. Spoilers
 /// and code never contribute one.
 pub(crate) fn visible_links(text: &str) -> Vec<String> {
-    let Some(rich) = Rich::parse(text) else {
+    let Some(rich) = Rich::parse(text, false) else {
         return vec![];
     };
-    rich.blocks
-        .iter()
-        .filter_map(|b| match b {
-            Block::Text(p) => Some(p),
-            Block::Code { .. } => None,
-        })
+    let prose = rich.blocks.iter().filter_map(|b| match b {
+        Block::Text(p) => Some(p),
+        Block::Code { .. } => None,
+    });
+    prose
         .flat_map(|p| &p.runs)
         .filter(|r| r.style.spoiler.is_none() && !r.style.code)
         .filter_map(|r| r.href.clone())
         .collect()
 }
 
-struct Canvas<'a> {
-    x: i32,
-    y: i32,
-    column: u32,
-    style: Type,
-    surface: Option<&'a mut Surface>,
-    pointer: Option<(i32, i32)>,
-    hit: Option<Hit>,
-}
-impl Canvas<'_> {
-    fn on(&self, r: Rect) -> bool {
-        self.pointer.is_some_and(|(x, y)| r.contains(x, y))
-    }
-    fn visible(&self) -> bool {
-        self.pointer
-            .is_some_and(|(_, y)| y >= self.y && y < self.y + self.style.leading as i32)
-            || self
-                .surface
-                .as_ref()
-                .is_some_and(|s| self.y + 24 >= 0 && self.y < s.height() as i32)
-    }
-    fn prose(&mut self, p: &Prose, revealed: &[bool]) {
-        let (face, leading) = (self.style.face(), self.style.leading);
-        let size = face.size();
-        let baseline = self.style.text() + stellarr_ui::text::baseline(size);
-        for line in p.lines(face, self.column) {
-            if self.visible() {
-                let offset = line.as_ptr() as usize - p.text.as_ptr() as usize;
-                let end = offset + line.len();
-                // Each run goes on from the unrounded end of the one before,
-                // as the browser lays out a line, so a space at a style
-                // change keeps its width.
-                let mut pen = i64::from(self.x) << 6;
-                let mut paint = |run: &Run, value: &str| {
-                    let face = run.face(face);
-                    let advance = face.run_advance(value) as i64;
-                    let x = ((pen + 32) >> 6) as i32;
-                    let w = (((pen + advance + 32) >> 6) as i32 - x) as u32;
-                    let r = Rect::new(x, self.y, w, leading);
-                    let (start, y) = (pen, self.y + self.style.text());
-                    let draw = |s: &mut Surface, dx: i64, color| {
-                        face.draw_run(s, start + 64 * dx, y, value, color)
-                    };
-                    let st = run.style;
-                    let hidden = st.spoiler.is_some_and(|i| !revealed[i]);
-                    if self.on(r) {
-                        self.hit = if !hidden && let Some(href) = &run.href {
-                            Some(Hit::Link(href.clone()))
-                        } else {
-                            st.spoiler.map(Hit::Spoiler)
-                        };
-                    }
-                    if let Some(s) = self.surface.as_deref_mut() {
-                        if hidden {
-                            s.rounded(r, 4, DIM)
-                        } else {
-                            let link = run.href.is_some();
-                            if st.code || st.spoiler.is_some() {
-                                s.rounded(r, 4, PANEL)
-                            }
-                            let color = if st.code || link { LILAC } else { INK };
-                            if let Some((icon, _)) = &run.icon {
-                                images::paint_icon(s, icon, r);
-                            } else if st.italic {
-                                // Four bands of 6 px down to 8 under the baseline.
-                                let top = self.y + baseline - 16;
-                                for j in 0..4 {
-                                    s.with_clip(Rect::new(x - 2, top + j * 6, w + 6, 6), |s| {
-                                        draw(s, 2 - i64::from(j), color)
-                                    });
-                                }
-                            } else {
-                                draw(s, 0, color)
-                            }
-                            if st.strike {
-                                let up = 2 * size as i32 / 5;
-                                s.fill(Rect::new(x, self.y + baseline - up, w, 1), BODY)
-                            }
-                            if link {
-                                s.fill(Rect::new(x, self.y + baseline + 1, w, 1), color)
-                            }
-                        }
-                    }
-                    pen += advance;
-                };
-                let mut segment = |range: Range<usize>, rtl: bool| {
-                    let first = p.runs.partition_point(|r| r.range.end <= range.start);
-                    let last = p.runs.partition_point(|r| r.range.start < range.end);
-                    let mut draw_run = |run: &Run| {
-                        // Never rasterize a whole styled line and clip a spoiler
-                        // afterwards. Only visible substrings reach the surface.
-                        let value =
-                            &p.text[run.range.start.max(range.start)..run.range.end.min(range.end)];
-                        paint(run, value);
-                    };
-                    let runs = &p.runs[first..last];
-                    if rtl {
-                        runs.iter().rev().for_each(&mut draw_run);
-                    } else {
-                        runs.iter().for_each(&mut draw_run);
-                    }
-                };
-                if p.runs.len() > 1 && stellarr_ui::text::bidi::directional(line) {
-                    for (r, rtl) in stellarr_ui::text::bidi::visual_runs(line, size) {
-                        segment(offset + r.start..offset + r.end, rtl);
-                    }
-                } else if offset < end {
-                    segment(offset..end, false);
-                }
-            }
-            self.y += leading as i32;
-        }
-    }
-    fn code(&mut self, lang: &str, source: &str) {
-        let Type { size, leading, .. } = self.style;
-        let header = Rect::new(self.x, self.y, self.column, 30);
-        let copy = Rect::new(self.x + self.column as i32 - 68, self.y, 68, 30);
-        if self.on(copy) {
-            self.hit = Some(Hit::Copy(source.into()))
-        }
-        if let Some(s) = self.surface.as_deref_mut() {
-            let y = self.y + stellarr_ui::text::centred(14, header.height);
-            s.fill(header, FIELD);
-            view::label(
-                s,
-                self.x + 10,
-                y,
-                copy.x - 8,
-                if lang.is_empty() {
-                    web!("composer.command.code.label")
-                } else {
-                    lang
-                },
-                14,
-                BODY,
-            );
-            draw(s, copy.x + 5, y, web!("common.copy"), 14, LILAC);
-        }
-        self.y += 30;
-        let max = self.column.saturating_sub(20);
-        for row in source.split('\n') {
-            for line in stellarr_ui::text::mono::wrap(row, size, max) {
-                if self.visible()
-                    && let Some(s) = self.surface.as_deref_mut()
-                {
-                    s.fill(Rect::new(self.x, self.y, self.column, leading), PANEL);
-                    let y = LineBox::centred_in(size, 100 * leading, self.y, leading);
-                    code::highlight(s, self.x + 10, y, line, size, lang);
-                }
-                self.y += leading as i32;
-            }
-        }
-        if let Some(s) = self.surface.as_deref_mut() {
-            s.fill(Rect::new(self.x, self.y, self.column, 8), PANEL)
-        }
-        self.y += 12;
-    }
-    fn layout(&mut self, row: &Row) {
-        if let Some(rich) = &row.rich {
-            for block in &rich.blocks {
-                match block {
-                    Block::Text(p) => self.prose(p, &rich.revealed),
-                    Block::Code { lang, source } => self.code(lang, source),
-                }
-            }
-        } else {
-            for line in self.style.face().wrap(&row.body, self.column) {
-                if self.visible()
-                    && let Some(s) = self.surface.as_deref_mut()
-                {
-                    let y = self.y + self.style.text();
-                    self.style.face().draw(s, self.x, y, line, INK)
-                }
-                self.y += self.style.leading as i32;
-            }
-        }
-    }
-}
-
 impl Row {
-    pub(crate) fn refresh_emoji(&mut self, gifs: &gifs::Browser, emoji: &Catalog) -> bool {
-        if !self.body.contains(':') {
-            return false;
-        }
-        self.parse_again(gifs, emoji);
-        true
-    }
-    /// The words anew, with what was revealed in them.
-    pub(crate) fn parse_again(&mut self, gifs: &gifs::Browser, emoji: &Catalog) {
+    /// Reads the words anew, by what the reader knows now. An uncovered
+    /// spoiler stays so.
+    pub(crate) fn read_again(&mut self, by: Reading) {
         let mut rich = if self.private().is_some() {
-            Rich::private(&self.body, gifs, emoji)
+            Rich::private(&self.body, by)
         } else {
-            Rich::channel(&self.body, self.wire().map(|m| m.as_ref()), gifs, emoji)
+            let raw = self.wire().map(|m| m.as_ref());
+            Rich::channel(&self.body, raw, self.edited, by)
         };
-        if let (Some(next), Some(old)) = (&mut rich, &self.rich) {
-            next.revealed.clone_from(&old.revealed);
+        if let Some(old) = &self.rich {
+            old.pass_on(&mut rich, &self.body);
         }
         if self.private().is_some() {
             self.wipe_rich();
@@ -678,17 +434,45 @@ impl Row {
             }
         }
     }
-    pub(crate) fn keep_revealed(&mut self, old: &Row) {
+    /// Goes on as `old`, the row of the same message, was left.
+    pub(crate) fn keep_opened(&mut self, old: &Row) {
         if self.body == old.body
-            && let (Some(next), Some(prev)) = (&mut self.rich, &old.rich)
+            && let Some(old) = &old.rich
         {
-            next.revealed.clone_from(&prev.revealed);
+            old.pass_on(&mut self.rich, &self.body);
+        }
+    }
+    /// Whether the long block `n` of words shows them all.
+    fn unfolded(&self, n: usize) -> bool {
+        let block = self.rich.as_ref().and_then(|rich| rich.blocks.get(n));
+        matches!(block, Some(Block::Text(p)) if p.open)
+    }
+    /// Shows all of the long block `n` of words, or folds it.
+    fn turn_fold(&mut self, n: usize) {
+        let body = &self.body;
+        let rich = self.rich.get_or_insert_with(|| Rich::plain(body));
+        if let Some(Block::Text(p)) = rich.blocks.get_mut(n) {
+            p.open = !p.open;
         }
     }
     pub(crate) fn toggle_spoiler(&mut self, n: usize) {
         if let Some(hidden) = self.rich.as_mut().and_then(|r| r.revealed.get_mut(n)) {
             *hidden = !*hidden
         }
+    }
+    /// What lies under the pointer in the words laid out from `x`, `y`: what
+    /// a press opens there, and what answers the pointer alone.
+    fn under(
+        &self,
+        (x, y): (i32, i32),
+        column: u32,
+        style: Type,
+        pointer: (i32, i32),
+    ) -> (Option<Hit>, Option<(Touch, Rect)>) {
+        let mut canvas = Canvas::new(x, y, column, style);
+        canvas.pointer = Some(pointer);
+        canvas.layout(self);
+        (canvas.hit, canvas.touch)
     }
     pub(crate) fn text_hit(
         &self,
@@ -698,18 +482,17 @@ impl Row {
         style: Type,
         pointer: (i32, i32),
     ) -> Option<Hit> {
-        self.rich.as_ref()?;
-        let mut canvas = Canvas {
-            x,
-            y,
-            column,
-            style,
-            surface: None,
-            pointer: Some(pointer),
-            hit: None,
-        };
-        canvas.layout(self);
-        canvas.hit
+        self.under((x, y), column, style, pointer).0
+    }
+    pub(crate) fn text_touch(
+        &self,
+        x: i32,
+        y: i32,
+        column: u32,
+        style: Type,
+        pointer: (i32, i32),
+    ) -> Option<(Touch, Rect)> {
+        self.under((x, y), column, style, pointer).1
     }
 
     pub(super) fn body_height(&self, column: u32, style: Type) -> u32 {
@@ -719,20 +502,15 @@ impl Row {
             if self.body.is_empty() && (self.wire().is_some() || self.private().is_some()) {
                 return 0;
             }
-            return style.leading * style.face().line_count(&self.body, column);
+            let lines = style.face().line_count(&self.body, column);
+            let fold = Fold::of(layout::Set::of(style, column), style, lines * style.leading);
+            return fold.map_or(lines * style.leading, |fold| fold.end(false) as u32);
         }
-        let mut c = Canvas {
-            x: 0,
-            y: 0,
-            column,
-            style,
-            surface: None,
-            pointer: None,
-            hit: None,
-        };
-        c.layout(self);
-        c.y as u32
+        let mut canvas = Canvas::new(0, 0, column, style);
+        canvas.layout(self);
+        canvas.y as u32
     }
+    /// Draws the words from `x`, `y` and says where they end.
     pub(super) fn paint_body(
         &self,
         s: &mut Surface,
@@ -740,18 +518,13 @@ impl Row {
         y: i32,
         column: u32,
         style: Type,
+        look: Look,
     ) -> i32 {
-        let mut c = Canvas {
-            x,
-            y,
-            column,
-            style,
-            surface: Some(s),
-            pointer: None,
-            hit: None,
-        };
-        c.layout(self);
-        c.y
+        let mut canvas = Canvas::new(x, y, column, style);
+        canvas.surface = Some(s);
+        canvas.look = Some(look);
+        canvas.layout(self);
+        canvas.y
     }
 }
 
@@ -765,11 +538,8 @@ impl Rich {
         let mut text = String::new();
         let mut custom = 0;
         for run in &p.runs {
-            let st = run.style;
-            if st.strong || st.italic || st.strike || st.code || st.spoiler.is_some() {
-                return false;
-            }
-            if run.href.is_some() {
+            // Words with a style, a link or the edited mark make no cheer.
+            if run.style != Style::default() || run.href.is_some() {
                 return false;
             }
             if run.icon.is_some() {
@@ -783,45 +553,112 @@ impl Rich {
 }
 
 impl ChatScene {
+    /// Reads the words of the messages `which` picks anew, in one channel or
+    /// in every one and in the open conversation, and in the open thread, and
+    /// keeps the reader's place.
+    pub(crate) fn read_words_again(&mut self, room: Option<usize>, which: fn(&Row) -> bool) {
+        let by = Reading {
+            gifs: &self.gifs,
+            emoji: &self.images.emoji,
+            people: &self.people,
+        };
+        let (column, style) = (self.geometry.column(), self.appearance.style);
+        for (index, shown) in self.rooms.iter_mut().enumerate() {
+            if room.is_some_and(|room| room != index) {
+                continue;
+            }
+            for (i, row) in shown.messages.iter_mut().enumerate() {
+                if which(row) {
+                    row.read_again(by);
+                    shown.timeline.set_height(i, row.height(column, style));
+                }
+            }
+        }
+        if room.is_none() {
+            self.social.read_again(by, which);
+        }
+        if let Some((channel, rows)) = self.panel.open_thread_rows()
+            && room.is_none_or(|room| room == channel)
+        {
+            let rows = rows.iter_mut().filter(|row| which(row));
+            rows.for_each(|row| row.read_again(by));
+            self.reflow_thread();
+        }
+    }
     pub(super) fn activate_text(&mut self, i: usize) -> bool {
         let Some(at) = self.pointer else {
             return false;
         };
-        match self.channel_front().text_hit(i, at) {
-            Some(Hit::Spoiler(index)) => self.rooms[self.active].messages[i].toggle_spoiler(index),
-            Some(Hit::Copy(source)) => self.action = Some(Action::Copy(source)),
-            Some(Hit::Link(url)) => self.confirm_link(url),
-            None => return false,
+        let hit = self.channel_front().text_hit(i, at);
+        let found = hit.is_some();
+        if let Some(hit) = hit {
+            self.follow_text(List::Front, i, hit);
         }
-        true
+        found
+    }
+    /// Does what a press on a part of the words of row `i` asks for.
+    pub(crate) fn follow_text(&mut self, list: List, i: usize, hit: Hit) {
+        let Some(row) = self.listed_row(list, i) else {
+            return;
+        };
+        match hit {
+            Hit::Spoiler(n) => return row.toggle_spoiler(n),
+            Hit::Link(url, shown) => return self.follow_link(url, &shown),
+            Hit::Fold(n) => row.turn_fold(n),
+            Hit::Button(n, button) => {
+                let id = row.word_key(i);
+                let rich = row.rich.as_mut();
+                let Some(Block::Code {
+                    lang,
+                    source,
+                    listing,
+                }) = rich.and_then(|rich| rich.blocks.get_mut(n))
+                else {
+                    return;
+                };
+                match button {
+                    Button::Copy => {
+                        listing.say_copied();
+                        self.action = Some(Action::Copy(source.clone()));
+                        return;
+                    }
+                    Button::Language => {
+                        let shown = listing.language(lang, source);
+                        return self.ask_code_language(list, id, n, shown);
+                    }
+                    Button::More => listing.turn(),
+                }
+            }
+        }
+        self.refit_words(list, i);
+    }
+    /// The row `i` of the open channel, of the open conversation or of the
+    /// thread beside the channel.
+    fn listed_row(&mut self, list: List, i: usize) -> Option<&mut Row> {
+        match list {
+            List::Front => self.rooms.get_mut(self.active)?.messages.get_mut(i),
+            List::Private => self.social.talk_row(i),
+            List::Thread => self.panel.open_thread_rows()?.1.get_mut(i),
+        }
+    }
+    /// Fits row `i` to words that got taller or shorter.
+    fn refit_words(&mut self, list: List, i: usize) {
+        match list {
+            List::Front => {}
+            List::Private => return self.social.refit_row(i),
+            List::Thread => return self.reflow_thread(),
+        }
+        let (column, style) = (self.geometry.column(), self.appearance.style);
+        let room = &mut self.rooms[self.active];
+        let height = room.messages[i].height(column, style);
+        room.timeline.set_height(i, height);
+        self.refresh();
     }
 }
 
-/// Resolve mentions against the same code, link and escaped runs as the transcript.
+/// Whether a message calls on `username`, read as the transcript shows it.
 pub fn mentions(content: &str, username: &str) -> bool {
-    fn name(c: char) -> bool {
-        c.is_alphanumeric() || matches!(c, '_' | '.' | '-')
-    }
-    if !content.contains('@')
-        || !(2..=32).contains(&username.chars().count())
-        || !username.chars().all(name)
-    {
-        return false;
-    }
-    let target = username.to_lowercase();
-    let matches = |s: &str| {
-        s.match_indices('@').any(|(i, _)| {
-            !s[..i].ends_with(name)
-                && s[i + 1..]
-                    .split(|c| !name(c))
-                    .next()
-                    .is_some_and(|word| word.to_lowercase() == target)
-        })
-    };
-    let Some(rich) = Rich::parse(content) else {
-        return matches(content);
-    };
-    rich.blocks.iter().any(|b|matches!(b,Block::Text(p) if p.runs.iter().any(|r|!r.style.code && r.href.is_none() && matches(&p.text[r.range.clone()]))))
+    nodes::calls(content, username)
 }
 
 #[test]
@@ -855,6 +692,17 @@ fn transcript_mentions() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use layout::Set;
+    pub(super) fn paint(row: &Row, s: &mut Surface, column: u32, style: Type) -> i32 {
+        let tones = crate::appearance::Tones::default();
+        let look = Look {
+            tones: &tones,
+            key: (transcript::Source::Channel, 0, "", 0),
+            lit: None,
+            asks: None,
+        };
+        row.paint_body(s, 0, 0, column, style, look)
+    }
     pub(super) fn scene(w: u32, h: u32, rows: &[&str]) -> ChatScene {
         let mut scene = ChatScene::connected(
             w,
@@ -904,12 +752,9 @@ mod tests {
         let style = scene.appearance.style;
         for column in [90, 170, 490] {
             let height = row.body_height(column, style);
+            assert_eq!(height, p.laid(Set::of(style, column)).height);
             assert_eq!(
-                height,
-                p.lines(style.face(), column).count() as u32 * style.leading
-            );
-            assert_eq!(
-                row.paint_body(&mut Surface::new(500, 500), 0, 0, column, style),
+                paint(row, &mut Surface::new(500, 500), column, style),
                 height as i32
             );
         }
@@ -928,7 +773,7 @@ mod tests {
         assert_eq!(row.body_height(wide - 1, style), 2 * style.leading);
         let size = (wide + 20, style.leading);
         let (mut shown, mut wanted) = (Surface::new(size.0, size.1), Surface::new(size.0, size.1));
-        row.paint_body(&mut shown, 0, 0, wide, style);
+        paint(row, &mut shown, wide, style);
         bold.draw(&mut wanted, 0, style.text(), words, INK);
         assert!(shown.pixels() == wanted.pixels());
     }
@@ -944,26 +789,16 @@ mod tests {
         let row = &c.room().messages[0];
         let style = c.appearance.style;
         let mut s = Surface::recorder(800, 60);
-        row.paint_body(&mut s, 0, 0, 800, style);
+        paint(row, &mut s, 800, style);
         let mut spoiler = None;
         let mut link = None;
         for x in 0..400 {
-            let mut canvas = Canvas {
-                x: 0,
-                y: 0,
-                column: 800,
-                style,
-                surface: None,
-                pointer: Some((x, 4)),
-                hit: None,
-            };
-            canvas.layout(row);
-            match canvas.hit {
+            match row.text_hit(0, 0, 800, style, (x, 4)) {
                 Some(Hit::Spoiler(0)) => {
                     spoiler.get_or_insert(x);
                 }
-                Some(Hit::Link(href)) => {
-                    assert_eq!(href, "https://example.org/b");
+                Some(Hit::Link(href, shown)) => {
+                    assert_eq!((&*href, &*shown), ("https://example.org/b", "رابط"));
                     link.get_or_insert(x);
                 }
                 _ => {}
@@ -1001,7 +836,7 @@ mod tests {
         let style = c.appearance.style;
         let places = |i: usize| {
             let mut s = Surface::recorder(800, 60);
-            c.room().messages[i].paint_body(&mut s, 0, 0, 800, style);
+            paint(&c.room().messages[i], &mut s, 800, style);
             let glyphs = s.commands().iter().filter(|c| c.mask.is_some());
             glyphs.map(|c| (c.rect.x, c.rect.width)).collect::<Vec<_>>()
         };
@@ -1010,7 +845,7 @@ mod tests {
     }
 
     #[test]
-    fn spoiler_click_reveals_link_only_then_requires_confirmation() {
+    fn a_click_on_a_spoiler_shows_its_link_and_the_next_opens_it() {
         let mut c = scene(320, 640, &["||[opis](https://example.org/a)||"]);
         let g = &c.geometry;
         c.pointer = Some((
@@ -1020,11 +855,10 @@ mod tests {
         assert!(c.activate_text(0));
         assert!(!c.tools.is_open());
         assert_eq!(c.room().messages[0].rich.as_ref().unwrap().revealed, [true]);
+        assert!(c.take_action().is_none());
         assert!(c.activate_text(0));
-        assert!(c.tools.is_open());
-        assert!(c.take_action().is_none());
-        c.event(Event::Key(Key::Enter), 0);
-        assert!(c.take_action().is_none());
+        let opened = Action::OpenWeb("https://example.org/a".into());
+        assert_eq!(c.take_action(), Some(opened));
     }
     #[test]
     fn code_layout_and_copy_preserve_indentation_and_nested_fences() {
@@ -1035,22 +869,127 @@ mod tests {
         let row = &c.room().messages[0];
         let top = c.row_y(0) + row.body_top(c.appearance.style) as i32;
         let height = row.body_height(g.column(), c.appearance.style);
-        assert_eq!(
-            row.paint_body(
-                &mut Surface::new(320, 640),
-                0,
-                0,
-                g.column(),
-                c.appearance.style
-            ),
-            height as i32
-        );
+        let mut s = Surface::new(320, 640);
+        let end = paint(row, &mut s, g.column(), c.appearance.style);
+        assert_eq!(end, height as i32);
+        // The copy button, in the head's right corner.
         c.pointer = Some((
-            g.viewport.x + g.padding() + 52 + g.column() as i32 - 32,
-            top + c.appearance.style.leading as i32 + 10,
+            g.viewport.x + g.padding() + 52 + g.column() as i32 - 20,
+            top + c.appearance.style.leading as i32 + 6 + 20,
         ));
         assert!(c.activate_text(0));
         assert_eq!(c.take_action(), Some(Action::Copy(source.into())));
+    }
+
+    #[test]
+    fn only_words_with_nothing_to_them_go_without_a_layout() {
+        let kept = |text| Rich::parse(text, false).is_some();
+        for plain in [
+            "Cześć wszystkim!",
+            "Co tam? Widzimy się o 8 — jak zawsze…",
+            "Raz,\ndwa i 100 %.",
+            "snake_case i 2 * 3 * 4",
+        ] {
+            assert!(!kept(plain), "{plain}");
+        }
+        for laid in [
+            "**raz**",
+            "wysoko-wydajny",
+            "raz\n  dwa",
+            "raz\tdwa",
+            " raz",
+            "漢字かな",
+            "https://a.example",
+        ] {
+            assert!(kept(laid), "{laid}");
+        }
+        assert!(Rich::parse("Cześć", true).is_some());
+    }
+    #[test]
+    fn the_edited_mark_follows_the_last_words_and_is_none_of_them() {
+        let mut c = scene(800, 600, &["Zmienione słowa"]);
+        let row = &mut c.rooms[0].messages[0];
+        row.edited = true;
+        row.rich = Rich::parse(&row.body, true);
+        let style = Type::default();
+        let set = Set::of(style, 400);
+        assert_eq!(row.body_height(400, style), style.leading);
+        assert_eq!(row.blocks().collect::<Vec<_>>(), ["Zmienione słowa"]);
+        assert_eq!(row.spoken_body(), "Zmienione słowa (edytowano)");
+        let Block::Text(p) = &row.rich.as_ref().unwrap().blocks[0] else {
+            panic!()
+        };
+        let laid = p.laid(set);
+        let [words, mark] = laid.pieces(&laid.lines[0]) else {
+            panic!()
+        };
+        assert_eq!(mark.x, words.x + words.width + 6 * 64);
+        drop(laid);
+        // Code has no words to carry it.
+        assert_eq!(Rich::parse("```\nx\n```", true).unwrap().blocks.len(), 1);
+        // Words after code carry it, those before it don't.
+        let rich = Rich::parse("raz\n```\nx\n```\ndwa", true).unwrap();
+        let marked = rich.blocks.iter().map(|block| match block {
+            Block::Text(p) => p.words().len() < p.text.len(),
+            Block::Code { .. } => false,
+        });
+        assert_eq!(marked.collect::<Vec<_>>(), [false, false, true]);
+    }
+    #[test]
+    fn a_name_lights_up_for_a_member_and_a_groups_word_with_the_servers_stamp() {
+        let wire = |everyone| {
+            Arc::new(stellarr_client::Message {
+                id: "m".into(),
+                content: "@Ada i @everyone".into(),
+                created_at: "2026-12-22T10:00:00Z".into(),
+                mentions_everyone: everyone,
+                ..Default::default()
+            })
+        };
+        let show = |c: &mut ChatScene, m: &Arc<stellarr_client::Message>| {
+            let row = Message {
+                raw: Some(m),
+                id: &m.id,
+                name: "Mira",
+                created_at: &m.created_at,
+                content: &m.content,
+                edited: false,
+                own: false,
+                author_id: "mira",
+                reply: None,
+                likes: 0,
+                liked: false,
+            };
+            c.snapshot(0, [row], false);
+        };
+        // Each call: its words, and whether it is on the reader.
+        let calls = |c: &ChatScene| -> Vec<(String, bool)> {
+            let rich = c.room().messages[0].rich.as_ref();
+            let blocks = rich.into_iter().flat_map(|rich| &rich.blocks);
+            blocks
+                .filter_map(|block| match block {
+                    Block::Text(p) => Some(p),
+                    Block::Code { .. } => None,
+                })
+                .flat_map(|p| p.runs.iter().map(|run| (&p.text[run.range.clone()], run)))
+                .filter_map(|(text, run)| Some((text.to_owned(), run.style.call?)))
+                .collect()
+        };
+        let call = |text: &str, me| (text.to_owned(), me);
+        let mut c = scene(800, 600, &[]);
+        show(&mut c, &wire(false));
+        assert_eq!(calls(&c), []);
+        c.mention_members(&[stellarr_client::Member {
+            id: "a".into(),
+            username: "ada".into(),
+            display_name: "Ada Nowak".into(),
+            ..Default::default()
+        }]);
+        assert_eq!(calls(&c), [call("@Ada", false)]);
+        show(&mut c, &wire(true));
+        assert_eq!(calls(&c), [call("@Ada", false), call("@everyone", true)]);
+        c.me_id("a".into());
+        assert_eq!(calls(&c), [call("@Ada", true), call("@everyone", true)]);
     }
 
     #[test]
@@ -1114,5 +1053,7 @@ mod tests {
     }
 }
 
+#[cfg(test)]
+mod block_tests;
 #[cfg(test)]
 mod catalog_tests;

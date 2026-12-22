@@ -131,7 +131,7 @@ impl ChatScene {
     /// Whether a thumb is held. The browser keeps the pointer on the bar
     /// until then: nothing lights under it.
     pub(crate) fn bar_held(&self) -> bool {
-        self.shell.bars.held.is_some()
+        self.shell.bars.held.is_some() || self.code_thumb.is_some()
     }
     /// The bar whose box is under the pointer, and whether that is its
     /// thumb.

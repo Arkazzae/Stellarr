@@ -29,6 +29,7 @@ impl ChatScene {
             || self.clips.held()
             || self.board_volume_held()
             || self.window_held()
+            || self.code_bar_held()
             || self.trim_held()
             || self.gallery_held()
     }
@@ -40,7 +41,7 @@ impl ChatScene {
     pub fn pointed_by_finger(&mut self, finger: bool) {
         self.shell.finger = finger;
     }
-    /// Words are typed or picked where the pointer is.
+    /// Words are typed or selected where the pointer is.
     pub fn field_under(&self) -> bool {
         self.cursor() == Cursor::Text
     }

@@ -369,7 +369,7 @@ impl ChatScene {
         let id = self.rooms[a].messages[i].id(i);
         let Some(l) = &mut self.live else {
             let row = &mut self.rooms[a].messages[i];
-            row.rich = inline::Rich::parse(&text);
+            row.rich = inline::Rich::parse(&text, true);
             row.body = text;
             row.edited = true;
             self.close_inline_edit(i);

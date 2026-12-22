@@ -30,6 +30,14 @@ pub(crate) struct Front<'a> {
 }
 
 impl Front<'_> {
+    /// The list its words are selected in and pressed by.
+    pub(crate) fn list(&self) -> select::List {
+        if self.private {
+            select::List::Private
+        } else {
+            select::List::Front
+        }
+    }
     /// The strip the rows lie in, beside the scrollbar.
     pub(crate) fn strip(&self) -> Rect {
         Rect {

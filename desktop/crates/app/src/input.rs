@@ -14,6 +14,8 @@ pub struct Input {
     remainder: f64,
     /// A wheel's pixels not yet sent, as `remainder` for a touchpad's.
     notches: f64,
+    /// Either's pixels to the right.
+    aside: f64,
     composing: bool,
     /// The talk key while it is held: its chord, for the release.
     talk: Option<Chord>,
@@ -91,6 +93,17 @@ const PIXELS_PER_LINE: f64 = if cfg!(windows) {
 } else {
     120.
 };
+
+/// A scroll in pixels, right and down as winit has them.
+fn across(delta: MouseScrollDelta, scale: f64) -> (f64, f64) {
+    match delta {
+        MouseScrollDelta::LineDelta(x, y) => {
+            let step = |lines: f32| f64::from(lines) * PIXELS_PER_LINE;
+            (step(x), step(y))
+        }
+        MouseScrollDelta::PixelDelta(p) => (p.x / scale, p.y / scale),
+    }
+}
 
 /// The web's `KeyboardEvent.code` for a physical key; winit says Super for Meta.
 fn web_code(code: winit::keyboard::KeyCode) -> String {
@@ -414,6 +427,10 @@ impl Input {
                         return Some(Event::Key(action));
                     }
                 }
+                // A held Space presses a button once, as in a browser.
+                if key.repeat && key.logical_key == WKey::Named(NamedKey::Space) && !chat.typing() {
+                    return None;
+                }
                 // Files copied in a file manager and copied pictures paste
                 // as files, as the web's field takes `clipboardData.files`;
                 // anything else pastes as text.
@@ -433,6 +450,28 @@ impl Input {
             }
         }
         self.translate(event, scale)
+    }
+    /// A wheel's notches ease, a touchpad's pixels scroll at once. What goes
+    /// to the side more than along goes there alone, as a wheel does while
+    /// Shift is held; macOS turns that one itself.
+    fn wheel(&mut self, delta: MouseScrollDelta, scale: f64) -> Option<Event> {
+        let notch = matches!(delta, MouseScrollDelta::LineDelta(..));
+        let (x, y) = across(delta, scale);
+        let aside = x.abs() > y.abs() || self.modifiers.shift_key() && x == 0.;
+        let (left, by) = match (aside, notch) {
+            (true, _) => (&mut self.aside, if x == 0. { y } else { x }),
+            (_, true) => (&mut self.notches, y),
+            _ => (&mut self.remainder, y),
+        };
+        *left -= by;
+        let whole = *left as i64;
+        *left -= whole as f64;
+        (whole != 0).then_some(match (aside, notch) {
+            (true, true) => Event::WheelAside(whole),
+            (true, _) => Event::Aside(whole),
+            (_, true) => Event::Wheel(whole),
+            _ => Event::Scroll(whole),
+        })
     }
     pub fn translate(&mut self, event: WindowEvent, scale: f64) -> Option<Event> {
         Some(match event {
@@ -463,31 +502,7 @@ impl Input {
                 state,
                 ..
             } if state.is_pressed() => Event::Secondary,
-            // A wheel's notches ease, a touchpad's pixels scroll at once.
-            WindowEvent::MouseWheel {
-                delta: MouseScrollDelta::LineDelta(_, y),
-                ..
-            } => {
-                self.notches -= f64::from(y) * PIXELS_PER_LINE;
-                let delta = self.notches as i64;
-                self.notches -= delta as f64;
-                if delta == 0 {
-                    return None;
-                }
-                Event::Wheel(delta)
-            }
-            WindowEvent::MouseWheel {
-                delta: MouseScrollDelta::PixelDelta(p),
-                ..
-            } => {
-                self.remainder -= p.y / scale;
-                let delta = self.remainder as i64;
-                self.remainder -= delta as f64;
-                if delta == 0 {
-                    return None;
-                }
-                Event::Scroll(delta)
-            }
+            WindowEvent::MouseWheel { delta, .. } => return self.wheel(delta, scale),
             WindowEvent::ModifiersChanged(mods) => {
                 self.modifiers = mods.state();
                 return None;
@@ -664,6 +679,20 @@ mod tests {
             phase: TouchPhase::Moved,
         };
         assert!(matches!(input.translate(half, 1.), Some(Event::Wheel(d)) if d == -step / 2));
+        // To the side it goes by itself, and so does a notch under Shift.
+        let turn = |x, y| WindowEvent::MouseWheel {
+            device_id,
+            delta: MouseScrollDelta::LineDelta(x, y),
+            phase: TouchPhase::Moved,
+        };
+        let aside = |event| match event {
+            Some(Event::WheelAside(by)) => by,
+            _ => 0,
+        };
+        assert_eq!(aside(input.translate(turn(-1., 0.), 1.)), step);
+        assert_eq!(aside(input.translate(turn(0., -1.), 1.)), 0);
+        input.modifiers = ModifiersState::SHIFT;
+        assert_eq!(aside(input.translate(turn(0., -1.), 1.)), step);
     }
 
     #[test]

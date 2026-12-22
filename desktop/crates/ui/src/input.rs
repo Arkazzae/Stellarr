@@ -10,9 +10,13 @@ pub enum Event {
     /// Pixels toward the end, to scroll at once: a touchpad's, or a
     /// scripted scroll.
     Scroll(i64),
+    /// Pixels to the right, for what is wider than its place.
+    Aside(i64),
     /// A mouse wheel's notches in pixels toward the end, which a scene may
     /// ease to as Chrome does, see `animation::ScrollCurve`.
     Wheel(i64),
+    /// The same to the right.
+    WheelAside(i64),
     /// A finger has held still for a moment: a row under the pointer that can
     /// be dragged comes along with it from now on, until `Up`.
     Lift,

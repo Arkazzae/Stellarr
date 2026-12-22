@@ -65,6 +65,8 @@ enum Does {
     Hold,
     /// Scrolls what it landed on: from this height, this far by now.
     Scroll(f64, i64),
+    /// The same to the side, in code whose lines go on there.
+    Slide(f64, i64),
     /// Nothing more until it lifts.
     Over,
 }
@@ -159,28 +161,26 @@ impl Fingers {
             if far <= SLOP {
                 return;
             }
-            finger.does = if take(finger.from, dx.abs() > dy.abs(), glass) {
+            let sideways = dx.abs() > dy.abs();
+            // It scrolls by what it goes past the slop, without a jump.
+            finger.does = if take(finger.from, sideways, glass) {
                 Does::Hold
             } else if glass.ask(&ChatScene::gallery_open) {
                 // Around the picture a wheel makes it larger, a finger nothing.
                 Does::Over
+            } else if sideways && slides(finger.from, glass) {
+                Does::Slide(finger.from.0 + dx * SLOP / far, 0)
             } else {
-                // It scrolls by what it goes past the slop, without a jump.
                 Does::Scroll(finger.from.1 + dy * SLOP / far, 0)
             };
         }
         match &mut finger.does {
             Does::Hold => glass.send(point(at)),
             Does::Scroll(start, gone) => {
-                let far = (*start - at.1).round() as i64;
-                let by = far - std::mem::replace(gone, far);
-                // What it landed on scrolls, wherever the finger is by now,
-                // and is not lit for it.
-                if by != 0 {
-                    glass.send(point(finger.from));
-                    glass.send(Event::Scroll(by));
-                    glass.send(Event::Leave);
-                }
+                scroll(finger.from, *start - at.1, gone, Event::Scroll, glass)
+            }
+            Does::Slide(start, gone) => {
+                scroll(finger.from, *start - at.0, gone, Event::Aside, glass)
             }
             Does::Rest | Does::Over => {}
         }
@@ -240,7 +240,7 @@ impl Fingers {
                 }
                 return;
             }
-            Does::Rest | Does::Over => return,
+            Does::Rest | Does::Slide(..) | Does::Over => return,
         }
         glass.send(Event::Up);
         glass.send(Event::Leave);
@@ -297,6 +297,32 @@ fn speed(trail: &[(u64, f64)]) -> f64 {
     let curve = (ty * tttt - tty * ttt) / spread;
     let bent = trail.len() > 2 && spread > 1e-6 && curve * line > 0.;
     if bent { curve * 1000. } else { line * 1000. }
+}
+
+/// Scrolls what lies at `from`, wherever the finger is by now, `far` from
+/// where it was, of which it has `gone` a part. Nothing is lit for it.
+fn scroll(
+    from: (f64, f64),
+    far: f64,
+    gone: &mut i64,
+    event: fn(i64) -> Event,
+    glass: &mut dyn Glass,
+) {
+    let far = far.round() as i64;
+    let by = far - std::mem::replace(gone, far);
+    if by != 0 {
+        glass.send(point(from));
+        glass.send(event(by));
+        glass.send(Event::Leave);
+    }
+}
+
+/// Whether what lies at `from` scrolls to the side.
+fn slides(from: (f64, f64), glass: &mut dyn Glass) -> bool {
+    glass.send(point(from));
+    let slides = glass.ask(&ChatScene::code_slides);
+    glass.send(Event::Leave);
+    slides
 }
 
 /// A finger set out from `from`: true once it holds what lies there. A handle
@@ -434,6 +460,39 @@ mod tests {
         s.told();
         s.follow(&mut fingers, touch(1, Ended, (x, y)), 90);
         assert!(s.told().is_empty() && !fingers.down());
+    }
+
+    #[test]
+    fn a_swipe_to_the_side_scrolls_code() {
+        let (mut fingers, mut s) = (Fingers::default(), screen());
+        let field = s.field();
+        for event in [point(field), Event::Down, Event::Up] {
+            s.send(event);
+        }
+        let code = format!("```\n{}\n```", "let a = 1; ".repeat(40));
+        for event in [Event::Text(code), Event::Key(stellarr_demo::Key::Enter)] {
+            s.send(event);
+        }
+        let x = 400;
+        let y = (0..800).find(|&y| {
+            s.send(Event::Move(x, y));
+            s.0.code_slides()
+        });
+        let y = y.expect("the code stands in the transcript") + 4;
+        s.told();
+        let mut swipe = |from: (i32, i32)| {
+            let at = (f64::from(from.0), f64::from(from.1));
+            s.follow(&mut fingers, touch(1, Started, at), 0);
+            for (now, aside) in [(10, 30.), (20, 50.)] {
+                s.follow(&mut fingers, touch(1, Moved, (at.0 - aside, at.1)), now);
+            }
+            s.follow(&mut fingers, touch(1, Ended, (at.0 - 50., at.1)), 25);
+            let mut told = s.told();
+            told.retain(|event| event.starts_with("Aside") || event.starts_with("Fling"));
+            told
+        };
+        assert_eq!(swipe((x, y)), ["Aside(24)", "Aside(20)"]);
+        assert!(swipe((x, 100)).is_empty(), "messages go up and down only");
     }
 
     #[test]

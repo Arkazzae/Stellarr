@@ -3,6 +3,7 @@
 //! the first. A third takes the whole field. The dots of a secret are one
 //! word.
 use super::*;
+use crate::editor::word_at;
 use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -17,26 +18,6 @@ pub(super) struct Press {
     count: u8,
     /// The bytes it took, which a drag adds to.
     took: Range<usize>,
-}
-
-/// The bytes of `text` a double click on the letter at byte `at` takes:
-/// Unicode's words, but a colon parts them, and so does a point unless it
-/// stands between digits. Past the last letter it takes the last word.
-fn word(text: &str, at: usize) -> Range<usize> {
-    let digit = |c: Option<char>| c.is_some_and(char::is_numeric);
-    let mut ends: Vec<usize> = text.split_word_bound_indices().map(|(i, _)| i).collect();
-    for (i, mark) in text.match_indices([':', '.']) {
-        let after = i + mark.len();
-        let number = digit(text[..i].chars().next_back()) && digit(text[after..].chars().next());
-        if mark == ":" || !number {
-            ends.extend([i, after]);
-        }
-    }
-    ends.push(text.len());
-    let end = ends.iter().copied().filter(|&i| i > at).min();
-    let end = end.unwrap_or(text.len());
-    let start = ends.into_iter().filter(|&i| i <= at && i < end).max();
-    start.unwrap_or(0)..end
 }
 
 impl Login {
@@ -113,7 +94,7 @@ impl Login {
         } else {
             at
         };
-        Some(word(&shown.0, on))
+        Some(word_at(&shown.0, on))
     }
     /// A press in `f`, which had the keyboard before it if `on`.
     pub(super) fn press_field(&mut self, f: Field, on: bool) {

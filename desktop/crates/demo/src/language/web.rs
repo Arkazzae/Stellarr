@@ -159,14 +159,20 @@ macro_rules! web {
     ("app.accessRevoked") => { tr!("Brak dostępu do serwera", "You no longer have access to this server", "Sie haben keinen Zugriff mehr auf diesen Server") };
     ("app.loadFailed") => { tr!("Nie udało się wczytać serwera", "The server could not be loaded", "Der Server konnte nicht geladen werden") };
     ("app.loading") => { tr!("Wczytywanie serwera…", "Loading server…", "Server wird geladen…") };
+    ("attachment.codeCopied") => { tr!("Skopiowano kod", "Code copied", "Code kopiert") };
+    ("attachment.codeCopiedShort") => { tr!("Skopiowano", "Copied", "Kopiert") };
+    ("attachment.copyCode") => { tr!("Kopiuj kod", "Copy code", "Code kopieren") };
     ("attachment.extFallback") => { tr!("PLIK", "FILE", "DATEI") };
     ("attachment.formatUnsupported") => { tr!("Aplikacja nie obsługuje formatu tego wideo. Pobierz plik, aby obejrzeć je w innym programie.", "The app does not support this video's format. Download the file to watch it in another player.", "Die App unterstützt das Format dieses Videos nicht. Laden Sie die Datei herunter, um es in einem anderen Programm anzusehen.") };
     ("attachment.gifUnavailable") => { tr!("GIF nie jest dostępny w podglądzie.", "GIF is not available in the preview.", "GIF ist in der Vorschau nicht verfügbar.") };
     ("attachment.giphyHeld") => { tr!("GIF z GIPHY. Wyświetlenie go łączy tę przeglądarkę z GIPHY.", "GIF from GIPHY. Showing it connects this browser to GIPHY.", "GIF von GIPHY. Es wird gezeigt, dass dieser Browser mit GIPHY verbunden ist.") };
     ("attachment.giphyShow") => { tr!("Pokaż GIF", "Show GIF", "GIF anzeigen") };
+    ("attachment.highlightLanguage") => { tr!("Podświetl jako", "Highlight as", "Syntaxhervorhebung für") };
     ("attachment.openGiphy") => { tr!("Otwórz w GIPHY", "Open in GIPHY", "Auf GIPHY öffnen") };
     ("attachment.playbackError") => { tr!("Błąd odtwarzania", "Playback error", "Wiedergabefehler") };
     ("attachment.retry") => { tr!("Ponów", "Retry", "Erneut versuchen") };
+    ("attachment.showLessCode") => { tr!("Zwiń", "Show less", "Weniger anzeigen") };
+    ("attachment.showWholeCode") => { tr!("Pokaż całość", "Show all", "Alle anzeigen") };
     ("attachment.uploadFailed") => { tr!("Nie udało się przesłać", "Upload failed", "Upload fehlgeschlagen") };
     ("attachment.uploading") => { tr!("Przesyłanie…", "Uploading…", "Hochladen...") };
     ("attachment.voiceMessage") => { tr!("wiadomość głosową", "voice message", "Sprachnachricht") };
@@ -428,6 +434,7 @@ macro_rules! web {
     ("channel.unlimited") => { tr!("Bez limitu", "No limit", "Keine Begrenzung") };
     ("channel.unmuteNotifications") => { tr!("Włącz powiadomienia kanału", "Enable channel notifications", "Kanalbenachrichtigungen aktivieren") };
     ("channel.voice") => { tr!("Kanał głosowy", "Voice channel", "Sprachkanal") };
+    ("code.plaintext") => { tr!("Zwykły tekst", "Plain text", "Klartext") };
     ("common.addFriend") => { tr!("Dodaj do znajomych", "Add friend", "Freund hinzufügen") };
     ("common.and") => { tr!("i", "and", "und") };
     ("common.ban") => { tr!("Zbanuj", "Ban", "Sperren") };
@@ -1082,6 +1089,8 @@ macro_rules! web {
     ("message.markRead") => { tr!("Oznacz jako przeczytane", "Mark as read", "Als gelesen markieren") };
     ("message.pinFailed") => { tr!("Nie udało się zmienić przypięcia. Spróbuj ponownie.", "The pin could not be changed. Try again.", "Die angeheftete Nachricht konnte nicht geändert werden. Versuchen Sie es erneut.") };
     ("message.pinned") => { tr!("Przypięte", "Pinned", "Angeheftet") };
+    ("message.showLess") => { tr!("Pokaż mniej", "Show less", "Weniger anzeigen") };
+    ("message.showMore") => { tr!("Zobacz więcej", "Show more", "Mehr anzeigen") };
     ("message.spoiler") => { tr!("Spoiler (kliknij, aby odsłonić)", "Spoiler (click to reveal)", "Spoiler (zum Enthüllen klicken)") };
     ("message.unread") => { tr!("Nowe wiadomości", "New messages", "Neue Nachrichten") };
     ("notifications.allRead") => { tr!("Wszystko przeczytane", "All read", "Alle gelesen") };
@@ -2251,6 +2260,7 @@ macro_rules! web_form {
     ("activities.fullDetail") => { tr!("Komplet, {count} z {seats}. Spróbuj, gdy ktoś wyjdzie.", "Full, {count} of {seats}. Try again when someone leaves.", "Voll, {count} von {seats}. Versuchen Sie es erneut, wenn jemand geht.") };
     ("activities.inActivity") => { tr!("W {name}", "In {name}", "In {name}") };
     ("activities.joinNamed") => { tr!("Dołącz do {name}", "Join {name}", "An {name} teilnehmen") };
+    ("attachment.codeLabel") => { tr!("Kod: {language}", "Code: {language}", "Code: {language}") };
     ("auth.forgot.sent") => { tr!("Jeśli adres {address} należy do konta, wysłaliśmy na niego link do zmiany hasła. Działa przez 60 minut i tylko raz.", "If {address} belongs to an account, we sent a link to set a new password there. It works for 60 minutes, and only once.", "Wenn {address} zu einem Konto gehört, haben wir dort einen Link geschickt, um ein neues Passwort festzulegen. Es funktioniert für 60 Minuten, und nur einmal.") };
     ("auth.forgot.sentNamed") => { tr!("Jeśli adres {address} należy do konta na serwerze {instance}, wysłaliśmy na niego link do zmiany hasła. Działa przez 60 minut i tylko raz.", "If {address} belongs to an account on {instance}, we sent a link to set a new password there. It works for 60 minutes, and only once.", "Wenn {address} zu einem Konto auf {instance} gehört, haben wir dort einen Link geschickt, um ein neues Passwort festzulegen. Es funktioniert für 60 Minuten, und nur einmal.") };
     ("auth.login.inviteOnlyNamed") => { tr!("Nie masz konta? Na serwer {instance} dołącza się z zaproszenia.", "No account? You join {instance} with an invite.", "Noch kein Konto? Für {instance} benötigen Sie eine Einladung.") };

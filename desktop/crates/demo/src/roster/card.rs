@@ -6,6 +6,7 @@
 use super::*;
 use crate::accessibility::{Snapshot, Target, typed::Wrap};
 use crate::controls::Place;
+use crate::inline::profile::{Leads, Profile};
 use crate::shell::{VEIL, VEIL_HOT};
 use accesskit::{Node, Role};
 use stellarr_client::chat_ops::agenda::clock::profile_date;
@@ -83,8 +84,7 @@ impl Drop for Card {
 enum Button {
     Edit,
     Relation(Op),
-    /// A link by its place among the card's, and where it leads.
-    Link(usize, String),
+    Link(Leads),
     Input,
     Send,
 }
@@ -105,13 +105,13 @@ struct Text {
 struct Sheet {
     texts: Vec<Text>,
     face: i32,
-    words: Option<(inline::profile::Profile, i32)>,
+    words: Option<(Profile, i32)>,
     /// The ground of the facts: where it starts and ends.
     facts: Option<(i32, i32)>,
     speaker: Option<i32>,
     role: Option<(Rect, String, Color)>,
     tools: Vec<(Button, Rect, &'static str)>,
-    links: Vec<(Rect, usize, String)>,
+    links: Vec<(Rect, Leads)>,
     field: Option<Rect>,
     send: Option<Rect>,
     height: i32,
@@ -277,7 +277,12 @@ impl Sheet {
                         if let Some(link) = link {
                             let wide = value.width(&link).min(room);
                             let r = Rect::new(x, px(y + VALUE), wide, 18);
-                            self.links.push((r, self.links.len(), link));
+                            let leads = Leads {
+                                n: self.links.len(),
+                                shown: link.clone(),
+                                url: link,
+                            };
+                            self.links.push((r, leads));
                         }
                         2 * VALUE
                     }
@@ -423,7 +428,7 @@ impl ChatScene {
         let mut t = 10 * (sheet.face + FACE as i32 + 12);
         sheet.paragraph(&mut t, &m.display_name, name_face(), 240, INK, room);
         self.card_handle(&mut sheet, &mut t, m, room);
-        let words = inline::profile::Profile::new(
+        let words = Profile::new(
             room,
             &self.images.emoji,
             m.custom_status.as_deref(),
@@ -658,7 +663,7 @@ impl ChatScene {
         };
         let s = &l.sheet;
         let tools = s.tools.iter().map(|(b, r, _)| (*r, b.clone()));
-        let links = (s.links.iter()).map(|(r, n, url)| (*r, Button::Link(*n, url.clone())));
+        let links = (s.links.iter()).map(|(r, leads)| (*r, Button::Link(leads.clone())));
         let field = s.field.map(|r| (r, Button::Input));
         // A button that sends nothing cannot be reached.
         let ready = !c.draft.body.trim().is_empty();
@@ -760,8 +765,12 @@ impl ChatScene {
                 return over;
             }
             // No row under it comes along with a finger.
-            Event::Lift => return over,
-            Event::Drop(_) | Event::Raw(_) | Event::Wheel(_) | Event::Fling { .. } => return false,
+            Event::Lift | Event::Aside(_) => return over,
+            Event::Drop(_)
+            | Event::Raw(_)
+            | Event::Wheel(_)
+            | Event::WheelAside(_)
+            | Event::Fling { .. } => return false,
             Event::Key(Key::Escape) => {
                 self.drop_card();
                 return true;
@@ -859,9 +868,9 @@ impl ChatScene {
                     self.quiet_relation(op);
                 }
             }
-            Button::Link(_, url) => {
+            Button::Link(Leads { url, shown, .. }) => {
                 self.leave_card();
-                self.confirm_link(url);
+                self.follow_link(url, &shown);
             }
             Button::Edit => {
                 self.leave_card();
@@ -1103,7 +1112,7 @@ impl ChatScene {
                     "Unblock {name}",
                     "Blockierung von {name} aufheben"
                 ),
-                Button::Link(_, url) => url.clone(),
+                Button::Link(leads) => leads.shown.clone(),
                 Button::Input => {
                     tr_fmt!("Napisz do {name}", "Write to {name}", "{name} schreiben")
                 }

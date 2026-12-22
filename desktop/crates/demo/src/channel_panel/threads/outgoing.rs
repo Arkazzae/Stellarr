@@ -2,17 +2,12 @@
 //! is a part of the channel's messages, so what stands in one stands in the
 //! other.
 use super::*;
-use stellarr_client::{Message as Wire, images::emoji::Catalog};
+use stellarr_client::Message as Wire;
 
 impl Row {
     /// A message as a thread's list takes it, without the line that says
     /// what it answers.
-    pub(super) fn threaded(
-        m: &Arc<Wire>,
-        me: &str,
-        gifs: &crate::gifs::Browser,
-        emoji: &Catalog,
-    ) -> Self {
+    pub(super) fn threaded(m: &Arc<Wire>, me: &str, by: inline::Reading) -> Self {
         let line = Message {
             raw: Some(m),
             id: &m.id,
@@ -26,7 +21,7 @@ impl Row {
             likes: 0,
             liked: false,
         };
-        Row::channel(line, gifs, emoji)
+        Row::channel(line, by)
     }
 }
 
@@ -59,12 +54,12 @@ impl ChatScene {
         {
             return;
         }
-        t.rows.push(Row::threaded(
-            wire,
-            &self.shell.me_id,
-            &self.gifs,
-            &self.images.emoji,
-        ));
+        let by = inline::Reading {
+            gifs: &self.gifs,
+            emoji: &self.images.emoji,
+            people: &self.people,
+        };
+        t.rows.push(Row::threaded(wire, &self.shell.me_id, by));
         let last = t.rows.len() - 1;
         start_day(&mut t.rows, last);
         // Longer than it was, it opens at its end.

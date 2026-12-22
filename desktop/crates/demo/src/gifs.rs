@@ -498,23 +498,10 @@ impl ChatScene {
     // Rebuild only on a provider or privacy transition. Live edits are
     // parsed with the provider as part of the ordinary row merge.
     pub(super) fn apply_gif_cards(&mut self, index: usize) {
-        self.refresh_thread_gifs(index);
         self.refresh_private_gifs();
-        let gifs = &self.gifs;
-        let room = &mut self.rooms[index];
-        for (i, row) in room.messages.iter_mut().enumerate() {
-            if !row.body.contains("https://") || row.body.contains("||") {
-                continue;
-            }
-            row.rich = inline::Rich::channel(
-                &row.body,
-                row.wire().map(|m| m.as_ref()),
-                gifs,
-                &self.images.emoji,
-            );
-            room.timeline
-                .set_height(i, row.height(self.geometry.column(), self.appearance.style))
-        }
+        self.read_words_again(Some(index), |row| {
+            row.body.trim_start().starts_with("https://")
+        });
     }
     /// Opens a message's GIF, once it is in, over the whole window.
     pub(super) fn open_gif(&mut self, id: &str, name: String, page: String) {

@@ -343,9 +343,42 @@ fn results(rows: Vec<Wire>) -> Vec<Choice> {
         })
         .collect()
 }
+/// Whether `shown` reads as an address, and `url` is not where it goes.
+fn misleads(shown: &str, url: &str) -> bool {
+    use stellarr_client::chat_ops::{preview_destination, safe_link};
+    let shown = shown.trim();
+    let Some((to, host)) = preview_destination(url) else {
+        return true;
+    };
+    let scheme = shown.split_once("://").map(|(scheme, _)| scheme);
+    if scheme.is_some_and(|s| s.eq_ignore_ascii_case("http") || s.eq_ignore_ascii_case("https")) {
+        return safe_link(shown) != Some(to);
+    }
+    // "klub.example/mapa" names a place as well as a whole address does.
+    let bare = |host: &str| host.strip_prefix("WWW.").unwrap_or(host).to_owned();
+    preview_destination(&format!("https://{shown}")).is_some_and(|(_, named)| {
+        let ends_in_a_name = named.rsplit_once('.').is_some_and(|(_, last)| {
+            !last.is_empty() && last.chars().all(|c| c.is_ascii_alphabetic())
+        });
+        ends_in_a_name && bare(&named) != bare(&host)
+    })
+}
 impl ChatScene {
     /// Follows a link someone wrote: an invite to this server into its join
-    /// card, any other address to the question before the browser.
+    /// card, any other address into the browser at once, as the web does.
+    /// Only words that are an address of their own that it does not go to
+    /// are asked about first.
+    pub(crate) fn follow_link(&mut self, url: String, shown: &str) {
+        if self.open_own_invite(&url) {
+            return;
+        }
+        if misleads(shown, &url) {
+            self.confirm_link(url)
+        } else {
+            self.action = Some(Action::OpenWeb(url))
+        }
+    }
+    /// Asks before the browser opens an address.
     pub(super) fn confirm_link(&mut self, url: String) {
         if self.open_own_invite(&url) {
             return;
@@ -382,10 +415,6 @@ impl ChatScene {
             .show(web!("notifications.title"), "", vec![run("", op)]);
         self.choose(0);
         self.tools.agenda = Some(Box::new(agenda::Sheet::loading_inbox()));
-    }
-    pub(crate) fn thread_link(&mut self, m: Arc<Wire>, url: String) {
-        self.confirm_link(url);
-        self.tools.thread_row = Some((self.active, m))
     }
     pub(crate) fn row_detail(
         &mut self,

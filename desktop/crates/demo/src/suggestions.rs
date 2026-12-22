@@ -154,6 +154,11 @@ impl ChatScene {
         self.recheck_sheet();
     }
     pub fn mention_members(&mut self, members: &[stellarr_client::Member]) {
+        let people = crate::inline::People::new(members, &self.shell.me_id);
+        if self.people != people {
+            self.people = people;
+            self.read_words_again(None, |row| row.body.contains('@'));
+        }
         self.suggestions.members = members
             .iter()
             .filter_map(|m| {

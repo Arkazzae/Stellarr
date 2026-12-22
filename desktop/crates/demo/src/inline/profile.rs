@@ -1,6 +1,9 @@
+//! What someone says of themselves, on their card and in the settings that
+//! show it.
+use super::layout::Set;
 use super::*;
 use crate::appearance::rows::{Words, px, snap};
-use stellarr_client::chat_ops::safe_link;
+use stellarr_ui::text::baseline;
 
 // ProfileBio consumes a single level of markup. Status accepts emoji only.
 /// What someone says of themselves on their card: the status and the bio.
@@ -10,9 +13,20 @@ pub(crate) struct Profile {
 }
 struct Part {
     words: Prose,
-    set: Words,
+    how: Words,
     /// The space over it.
     above: i32,
+}
+/// A link of the bio: its place among them, where it leads and the words
+/// that lead there.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(crate) struct Leads {
+    pub n: usize,
+    pub url: String,
+    pub shown: String,
+}
+fn address(text: &str) -> bool {
+    text.starts_with("https://") || text.starts_with("http://")
 }
 fn token(t: &str) -> Option<(&str, Style, Option<String>, usize)> {
     let mut st = Style::default();
@@ -33,13 +47,13 @@ fn token(t: &str) -> Option<(&str, Style, Option<String>, usize)> {
         && let Some(n) = rest.find([']', '\n'])
         && n > 0
         && let Some(href) = rest[n..].strip_prefix("](")
-        && url(href)
+        && address(href)
         && let Some(m) = href.find(|c: char| c.is_whitespace() || matches!(c, '<' | '>' | ')'))
         && href[m..].starts_with(')')
     {
         return Some((&rest[..n], st, Some(safe_link(&href[..m])?), n + m + 4));
     }
-    if url(t) {
+    if address(t) {
         let raw = t
             .split(|c: char| c.is_whitespace() || matches!(c, '<' | '>' | '"' | '\'' | '\u{60}'))
             .next()?;
@@ -67,10 +81,51 @@ fn token(t: &str) -> Option<(&str, Style, Option<String>, usize)> {
     }
     None
 }
+/// `text` as `white-space: pre-line` shows it: spaces side by side are one,
+/// and those round a line break none.
+fn collapsed(text: &str) -> String {
+    let lines = text.lines().map(|line| {
+        let words = line.split([' ', '\t']).filter(|word| !word.is_empty());
+        words.collect::<Vec<_>>().join(" ")
+    });
+    lines.collect::<Vec<_>>().join("\n")
+}
 /// `.mp-status` and `.mp-bio`.
 const STATUS: Words = Words::new(14, 550, 150, INK);
 const BIO: Words = Words::new(14, 400, 150, BODY);
 
+impl Part {
+    fn set(&self, column: u32) -> Set {
+        let face = self.how.face();
+        Set {
+            face,
+            strong: 650,
+            em: i64::from(face.size()) << 6,
+            picture: [1300, 60, 280],
+            leading: snap(self.how.line()) as u32,
+            base: self.how.at(0) + baseline(face.size()),
+            column,
+        }
+    }
+    /// In 64ths of a pixel, as all heights here.
+    fn tall(&self, column: u32) -> i32 {
+        self.how.line() * self.words.laid(self.set(column)).lines.len() as i32
+    }
+    fn canvas<'a>(&self, x: i32, column: u32) -> Canvas<'a> {
+        let mut canvas = Canvas::set_in(x, 0, self.set(column), Type::default());
+        canvas.ink = self.how.color();
+        canvas.underlines = true;
+        canvas
+    }
+    /// Takes `canvas` along its lines, from `top` down.
+    fn walk(&self, canvas: &mut Canvas, column: u32, top: i32) {
+        let laid = self.words.laid(self.set(column));
+        for (i, line) in laid.lines.iter().enumerate() {
+            canvas.y = snap(top + self.how.line() * i as i32) - line.y;
+            canvas.line(&self.words, &laid, line, &[]);
+        }
+    }
+}
 impl Profile {
     pub(crate) fn new(
         column: u32,
@@ -83,25 +138,28 @@ impl Profile {
             let Some(text) = text.filter(|s| !s.trim().is_empty()) else {
                 continue;
             };
-            let text = &text[..text.floor_char_boundary(4096)];
+            let text = &collapsed(&text[..text.floor_char_boundary(4096)]);
             let mut p = Prose::default();
+            let plain = |p: &mut Prose, text: &str| {
+                let nodes = nodes::with_emoji(text, icons);
+                p.write(nodes, Style::default(), &mut vec![]);
+            };
             let mut start = 0;
             if bio {
                 for (j, _) in text.match_indices(['*', '[', 'h']) {
                     if j >= start
                         && let Some((label, style, href, n)) = token(&text[j..])
                     {
-                        p.push(&text[start..j], Style::default(), None);
+                        plain(&mut p, &text[start..j]);
                         p.push(label, style, href);
                         start = j + n;
                     }
                 }
             }
-            p.push(&text[start..], Style::default(), None);
-            p.replace_emoji(icons, bio);
+            plain(&mut p, &text[start..]);
             parts.push(Part {
                 words: p,
-                set: if bio { BIO } else { STATUS },
+                how: if bio { BIO } else { STATUS },
                 above: if parts.is_empty() { 8 } else { 4 },
             });
         }
@@ -110,112 +168,56 @@ impl Profile {
     /// Set as `how` in a box that has its own space over the words.
     pub(crate) fn boxed(mut self, how: Words) -> Self {
         for part in &mut self.parts {
-            part.set = how;
+            part.how = how;
             part.above = 0;
         }
         self
     }
     /// In 64ths of a pixel, with the space over each part.
     pub(crate) fn tall(&self) -> i32 {
-        let tall = |p: &Part| {
-            let lines = p.words.lines(p.set.face(), self.column).count();
-            px(p.above) + p.set.line() * lines as i32
-        };
+        let tall = |p: &Part| px(p.above) + p.tall(self.column);
         self.parts.iter().map(tall).sum()
     }
     pub(crate) fn height(&self) -> u32 {
         snap(self.tall()) as u32
     }
-    /// Every run of every line, in the order it is read: the run, where it
-    /// lies, its text and its face with the pen's place in 64ths.
-    fn runs(&self, x: i32, y: i32, mut each: impl FnMut(&Part, &Run, Rect, &str, (Face, i64))) {
-        let mut y = px(y);
-        for part in &self.parts {
-            y += px(part.above);
-            let (p, set) = (&part.words, part.set);
-            let high = snap(set.line()) as u32;
-            for line in p.lines(set.face(), self.column) {
-                let from = line.as_ptr() as usize - p.text.as_ptr() as usize;
-                let mut pen = i64::from(x) << 6;
-                let mut segment = |range: Range<usize>, rtl: bool| {
-                    let first = p.runs.partition_point(|r| r.range.end <= range.start);
-                    let last = p.runs.partition_point(|r| r.range.start < range.end);
-                    let mut put = |run: &Run| {
-                        let start = run.range.start.max(range.start);
-                        let value = &p.text[start..run.range.end.min(range.end)];
-                        let face = if run.style.strong {
-                            Face::new(set.face().size(), 650)
-                        } else {
-                            set.face()
-                        };
-                        let after = pen + face.run_advance(value) as i64;
-                        let left = ((pen + 32) >> 6) as i32;
-                        let wide = ((after + 32) >> 6) as i32 - left;
-                        let r = Rect::new(left, snap(y), wide.max(0) as u32, high);
-                        each(part, run, r, value, (face, pen));
-                        pen = after;
-                    };
-                    let runs = &p.runs[first..last];
-                    if rtl {
-                        runs.iter().rev().for_each(&mut put);
-                    } else {
-                        runs.iter().for_each(&mut put);
-                    }
-                };
-                if p.runs.len() > 1 && stellarr_ui::text::bidi::directional(line) {
-                    for (r, rtl) in stellarr_ui::text::bidi::visual_runs(line, set.face().size()) {
-                        segment(from + r.start..from + r.end, rtl);
-                    }
-                } else if !line.is_empty() {
-                    segment(from..from + line.len(), false);
-                }
-                y += set.line();
-            }
-        }
+    /// Each part and its top in 64ths, from `y` down.
+    fn tops(&self, y: i32) -> impl Iterator<Item = (&Part, i32)> {
+        let mut end = px(y);
+        self.parts.iter().map(move |part| {
+            let top = end + px(part.above);
+            end = top + part.tall(self.column);
+            (part, top)
+        })
     }
     pub(crate) fn paint(&self, s: &mut Surface, x: i32, y: i32) {
-        self.runs(x, y, |part, run, r, value, (face, pen)| {
-            if let Some((icon, _)) = &run.icon {
-                return images::paint_icon(s, icon, r);
-            }
-            let over = part.set.at(px(r.y));
-            let baseline = over + stellarr_ui::text::baseline(face.size());
-            let ink = match (&run.href, run.style.strong) {
-                (Some(_), _) => LILAC,
-                (_, true) => INK,
-                _ => part.set.color(),
-            };
-            if run.style.italic {
-                // Four bands of 6 px down to 8 under the baseline.
-                let top = baseline - 16;
-                for j in 0..4 {
-                    let band = Rect::new(r.x - 2, top + j * 6, r.width + 6, 6);
-                    s.with_clip(band, |s| {
-                        let lean = 64 * (2 - i64::from(j));
-                        face.draw_run(s, pen + lean, over, value, ink)
-                    });
-                }
-            } else {
-                face.draw_run(s, pen, over, value, ink)
-            }
-            if run.href.is_some() {
-                // `text-underline-offset: 2px`.
-                s.fill(Rect::new(r.x, baseline + 2, r.width, 1), ink);
-            }
-        });
+        for (part, top) in self.tops(y) {
+            let mut canvas = part.canvas(x, self.column);
+            canvas.surface = Some(&mut *s);
+            part.walk(&mut canvas, self.column, top);
+        }
     }
-    /// Where the links lie, a rectangle for each line of one, and which one
-    /// of them it is.
-    pub(crate) fn links(&self, x: i32, y: i32) -> Vec<(Rect, usize, String)> {
-        let mut links: Vec<(Rect, usize, String)> = vec![];
-        let mut last: *const Run = std::ptr::null();
-        self.runs(x, y, |_, run, r, _, _| {
-            let Some(href) = &run.href else { return };
-            let n = links.last().map_or(0, |(_, n, _)| *n);
-            let more = !links.is_empty() && !std::ptr::eq(last, run);
-            last = run;
-            links.push((r, n + usize::from(more), href.clone()));
-        });
+    /// The links and where they lie, a box for each line of one.
+    pub(crate) fn links(&self, x: i32, y: i32) -> Vec<(Rect, Leads)> {
+        let mut links = vec![];
+        let mut n = 0;
+        for (part, top) in self.tops(y) {
+            let mut canvas = part.canvas(x, self.column);
+            canvas.stops = Some(stops::Laid::default());
+            part.walk(&mut canvas, self.column, top);
+            let boxes = canvas.stops.unwrap_or_default().boxes;
+            for run in &part.words.runs {
+                let Some(url) = &run.href else { continue };
+                let leads = Leads {
+                    n,
+                    url: url.clone(),
+                    shown: part.words.text[run.range.clone()].to_owned(),
+                };
+                let own = boxes.iter().filter(|(_, at, _)| *at == run.range.start);
+                links.extend(own.map(|&(.., r)| (r, leads.clone())));
+                n += 1;
+            }
+        }
         links
     }
 }

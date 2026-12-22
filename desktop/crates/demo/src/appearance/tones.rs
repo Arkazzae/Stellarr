@@ -4,6 +4,7 @@
 //! both schemes and at high contrast. The see-through ones carry their
 //! opacity, so they are painted straight over what they lie on.
 use super::*;
+use crate::code::tokens::Kind;
 use stellarr_client::chat_ops::appearance::color::{mixed, neutral};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -74,6 +75,9 @@ pub(crate) struct Tones {
     pub hang_hover: Color,
     pub hang_edge: Color,
     pub on_hang: Color,
+    /// `--syntax-string`, `--syntax-number`, `--syntax-type` and
+    /// `--syntax-function`: what stands out in code.
+    pub syntax: [Color; 4],
 }
 /// A colour written with its opacity in the lowest byte.
 fn rgba(n: u32) -> Color {
@@ -207,6 +211,42 @@ impl Tones {
             hang_hover: color(hang_hover),
             hang_edge: color(mixed(hang, 55, 0)),
             on_hang: color(on_hang),
+            syntax: match (light, ramp) {
+                (true, _) => [
+                    color(mixed(success, 64, 0)),
+                    color(mixed(warning, 62, 0)),
+                    color(mixed(info, 66, 0)),
+                    color(mixed(accent, 58, 0)),
+                ],
+                (false, None) => [
+                    color(mixed(success, 62, 0xffffff)),
+                    color(mixed(warning, 70, 0xffffff)),
+                    color(mixed(info, 62, 0xffffff)),
+                    color(mixed(accent, 42, 0xffffff)),
+                ],
+                (false, Some(r)) => {
+                    let ink = lettering(r[0]);
+                    [
+                        color(mixed(success, 72, ink)),
+                        color(mixed(warning, 72, ink)),
+                        color(mixed(info, 66, ink)),
+                        color(mixed(accent, 55, ink)),
+                    ]
+                }
+            },
+        }
+    }
+    /// The colour of a part of code, or of what is none.
+    pub fn syntax(&self, kind: Option<Kind>) -> Color {
+        let [text, number, type_, function] = self.syntax;
+        match kind {
+            None => BODY,
+            Some(Kind::Keyword) => LILAC,
+            Some(Kind::Comment) => DIM,
+            Some(Kind::Text) => text,
+            Some(Kind::Number) => number,
+            Some(Kind::Type) => type_,
+            Some(Kind::Function) => function,
         }
     }
 }

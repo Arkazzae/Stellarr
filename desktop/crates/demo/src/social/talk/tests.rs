@@ -121,19 +121,25 @@ fn a_hidden_word_shows_once_it_is_pressed_and_stays_open() {
     scene.resize(700, 640);
     assert!(!covered(&scene));
     press_words(&mut scene, "1");
-    assert!(covered(&scene));
+    assert!(!covered(&scene), "uncovered for good, as on the web");
 }
 
 #[test]
-fn a_link_is_asked_about_and_opens_where_it_says() {
+fn a_link_opens_at_once_and_asks_only_when_its_words_name_another_place() {
     let words = "[strona](https://example.org/a)";
+    let mut scene = open(vec![message("1", 0, words)], None);
+    press_words(&mut scene, "1");
+    let there = Action::OpenWeb("https://example.org/a".into());
+    assert_eq!(scene.take_action(), Some(there));
+
+    let words = "[bank.example](https://example.org/a)";
     let mut scene = open(vec![message("1", 0, words)], None);
     press_words(&mut scene, "1");
     assert!(scene.tools.is_open() && scene.take_action().is_none());
     // Nothing behind the question is read, and its answer opens the page.
     let tree = Snapshot::new(1., None, Some(&scene));
     let named = |i: &crate::accessibility::Item| {
-        i.node.label() == Some("strona") || i.node.value() == Some("strona")
+        i.node.label() == Some("bank.example") || i.node.value() == Some("bank.example")
     };
     assert!(!tree.items.iter().any(named));
     let choices = scene.choice_labels();
@@ -195,11 +201,39 @@ fn code_is_copied_whole_from_its_button() {
     let fence = "`".repeat(3);
     let words = format!("{fence}rust\n{source}\n{fence}");
     let mut scene = open(vec![message("1", 0, &words)], None);
-    let front = scene.private_front().unwrap();
-    let wide = front.column as i32;
-    let (x, y) = words_of(&scene, "1");
-    press_at(&mut scene, (x + wide - 40, y));
+    let words = scene.talk_words(row_of(&scene, "1"));
+    let copy = Stop::Code(0, crate::inline::Button::Copy);
+    let (_, boxes) = words.iter().find(|(stop, _)| *stop == copy).unwrap();
+    press_at(&mut scene, (boxes[0].x + 9, boxes[0].y + 9));
     assert_eq!(scene.take_action(), Some(Action::Copy(source.into())));
+}
+
+#[test]
+fn the_keyboard_stops_in_the_words_of_a_message() {
+    let words = "||tajne|| i [strona](https://example.org/a)";
+    let mut scene = open(vec![message("1", 0, words)], None);
+    let on = |scene: &ChatScene| match &scene.social.home.focus {
+        Some(Button::Row(_, RowPart::Word(stop))) => Some(*stop),
+        _ => None,
+    };
+    let tab = |scene: &mut ChatScene| {
+        for _ in 0..40 {
+            scene.event(Event::Tab { reverse: false }, 0);
+            if on(scene).is_some() {
+                return;
+            }
+        }
+        panic!("no stop in the words");
+    };
+    tab(&mut scene);
+    assert_eq!(on(&scene), Some(Stop::Spoiler(0)));
+    scene.event(Event::Key(Key::Enter), 0);
+    assert!(row(&scene, "1").spoken_body().contains("tajne"));
+    tab(&mut scene);
+    assert_eq!(on(&scene), Some(Stop::Link(0)));
+    scene.event(Event::Key(Key::Enter), 0);
+    let there = Action::OpenWeb("https://example.org/a".into());
+    assert_eq!(scene.take_action(), Some(there));
 }
 
 #[test]

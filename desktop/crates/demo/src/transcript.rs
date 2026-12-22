@@ -92,8 +92,9 @@ pub(crate) struct Entries {
     pub(crate) deleting: Option<Deleting>,
     /// The phone's sheet of one message's actions.
     sheet: Option<ActionSheet>,
-    /// What the last frame showed under the pointer.
+    /// What the last frame showed under the pointer, and what of the words.
     spot: std::cell::Cell<Option<Spot>>,
+    touch: std::cell::Cell<Option<(usize, inline::Touch)>>,
 }
 
 /// Who may do what to one message (`Viewer` in `MessageToolbar.tsx`).
@@ -146,7 +147,8 @@ pub(crate) fn entry_of(c: Control) -> Option<usize> {
         | Control::EditCancel(i)
         | Control::EditSave(i)
         | Control::Poll(i, _)
-        | Control::Meeting(i, _) => Some(i),
+        | Control::Meeting(i, _)
+        | Control::Words(i, _) => Some(i),
         _ => None,
     }
 }
@@ -169,6 +171,7 @@ pub(crate) fn entry_moved(c: Control, j: usize) -> Control {
         EditSave(_) => EditSave(j),
         Poll(_, part) => Poll(j, part),
         Meeting(_, part) => Meeting(j, part),
+        Words(_, stop) => Words(j, stop),
         other => other,
     }
 }
@@ -295,7 +298,7 @@ impl ChatScene {
     }
     /// Whether the channel panel lies over the transcript at `(x, y)`, as a
     /// thread reader covering the channel does, or a list of the composer's.
-    fn under_panel(&self, x: i32, y: i32) -> bool {
+    pub(crate) fn under_panel(&self, x: i32, y: i32) -> bool {
         self.panel.open && self.panel_rect().contains(x, y)
             || self.under_list(x, y)
             || self.emoji_covers(x, y)
@@ -341,6 +344,7 @@ impl ChatScene {
                 .reaction_picker_rect()
                 .is_some_and(|r| r.contains(x, y))
             || self.message_menu_card().is_some_and(|r| r.contains(x, y))
+            || self.code_menu_card().is_some_and(|r| r.contains(x, y))
             || self.menu_raised_at(x, y)
     }
     /// Where a message's actions start from the pointer: an entry, or the
@@ -630,8 +634,8 @@ impl ChatScene {
     }
     /// Keyboard stops of the visible messages, in the web's DOM order: the
     /// toolbar's buttons, which its stand-in hands focus to, the editor,
-    /// the previews, the players and the chips. A phone keeps its
-    /// disclosure.
+    /// the links and spoilers in the words, the previews, the players and
+    /// the chips. A phone keeps its disclosure.
     pub(crate) fn entry_stops(&self, list: &mut Vec<(Control, Rect)>) {
         if !self.entries_open() {
             return;
@@ -651,6 +655,10 @@ impl ChatScene {
                 list.extend(self.toolbar_buttons(i));
             }
             list.extend(self.inline_edit_controls(i));
+            list.extend(self.row_words(i).into_iter().filter_map(|(stop, boxes)| {
+                let r = boxes.into_iter().find(seen)?;
+                Some((Control::Words(i, stop), r))
+            }));
             let cards = self.preview_rects(i).filter(|(_, r)| seen(r));
             list.extend(cards.filter(|(c, _)| !self.preview_rests(*c)));
             list.extend(self.clip_controls(i).into_iter().filter(|(_, r)| seen(r)));
@@ -673,12 +681,14 @@ impl ChatScene {
             Control::More(_) => Some(web!("message.actions").into()),
             Control::Preview(i, n) => self.preview_name(i, n),
             Control::Fetch(i, n) => self.fetch_name(i, n),
+            Control::Words(i, stop) => self.front().messages.get(i)?.word_name(stop),
             c => self.toolbar_label(c),
         }
     }
     /// Everything that hangs over the transcript's rows.
     pub(crate) fn paint_entries_over(&self, s: &mut Surface) {
         self.paint_poll_tips(s);
+        self.paint_words_ring(s);
         self.paint_toolbar(s);
     }
     /// The phone's dots over row `i` at `r`, which takes presses around
@@ -705,14 +715,16 @@ impl ChatScene {
     pub(crate) fn paint_entry_layers(&self, s: &mut Surface) {
         self.paint_reaction_picker(s);
         self.paint_message_menu(s);
+        self.paint_code_menu(s);
         self.paint_action_sheet(s);
         self.paint_delete_question(s);
     }
     /// The layers that take every input while they are open.
-    pub(crate) fn entry_layer_event(&mut self, e: &Event) -> bool {
+    pub(crate) fn entry_layer_event(&mut self, e: &Event, now_ms: u64) -> bool {
         self.delete_question_event(e)
             || self.action_sheet_event(e)
             || self.reaction_picker_event(e)
             || self.message_menu_event(e)
+            || self.code_menu_event(e, now_ms)
     }
 }

@@ -137,11 +137,16 @@ impl Curve {
 enum By {
     /// A wheel scrolls what was under the pointer at its notch, as the
     /// browser keeps a wheel on the box it began over.
-    Wheel(Option<(i32, i32)>),
+    Wheel {
+        at: Option<(i32, i32)>,
+        across: bool,
+    },
     /// A finger let go of what was under it.
     Finger((i32, i32)),
     /// Keys scroll the open room's messages.
     Keys,
+    /// Keys scroll the code that has the keyboard.
+    Code { across: bool },
 }
 
 type Context = (usize, [bool; 6], Option<shell::CallMenu>);
@@ -245,14 +250,17 @@ impl ChatScene {
         !landed
     }
 
-    /// A wheel's `delta` pixels toward newer messages.
-    pub(crate) fn wheel(&mut self, delta: i64, now: u64) -> bool {
+    /// A wheel's `delta` pixels toward newer messages or, `across`, to the
+    /// right.
+    pub(crate) fn wheel(&mut self, delta: i64, across: bool, now: u64) -> bool {
+        let at = self.pointer;
+        let by = By::Wheel { at, across };
         if !self.eased() {
-            return self.handle_event(Event::Scroll(delta), now);
+            return self.scroll_step(by, delta, now);
         }
         let context = self.scroll_context();
         if let Some(run) = &mut self.smooth.run
-            && matches!(run.by, By::Wheel(_))
+            && matches!(run.by, By::Wheel { across: way, .. } if way == across)
             && run.context == context
             && let Curve::Eased(curve) = &mut run.curve
         {
@@ -268,7 +276,7 @@ impl ChatScene {
                 now,
             )),
             done: 0,
-            by: By::Wheel(self.pointer),
+            by,
             context,
         });
         true
@@ -296,12 +304,9 @@ impl ChatScene {
     /// history as Chromium keeps a key's target within the page.
     pub(crate) fn key_scroll(&mut self, delta: i64, now: u64) {
         self.stop_glide();
-        if !self.eased() {
-            return self.scroll_by(delta);
-        }
         let timeline = &self.room().timeline;
         let place = (timeline.offset() as f64, timeline.max_offset() as f64);
-        self.ease_keys(By::Keys, place, delta, now);
+        self.key_run(By::Keys, place, delta, now);
     }
 
     /// The same in the pane of an open window, which stands at `offset` of
@@ -313,17 +318,31 @@ impl ChatScene {
         delta: i64,
         now: u64,
     ) {
-        let by = By::Wheel(Some(over));
-        if self.eased() {
-            let place = (f64::from(offset), f64::from(max));
-            return self.ease_keys(by, place, delta, now);
-        }
-        let from = i64::from(offset);
-        let to = from.saturating_add(delta).clamp(0, i64::from(max));
-        self.scroll_step(by, to - from, now);
+        let by = By::Wheel {
+            at: Some(over),
+            across: false,
+        };
+        self.key_run(by, (offset.into(), max.into()), delta, now);
     }
 
-    fn ease_keys(&mut self, by: By, (offset, max): (f64, f64), delta: i64, now: u64) {
+    /// The same in the code that has the keyboard, scrolled to `at` of
+    /// `most` pixels.
+    pub(crate) fn key_scroll_code(
+        &mut self,
+        across: bool,
+        (at, most): (i32, i32),
+        delta: i64,
+        now: u64,
+    ) {
+        self.key_run(By::Code { across }, (at.into(), most.into()), delta, now);
+    }
+
+    fn key_run(&mut self, by: By, (offset, max): (f64, f64), delta: i64, now: u64) {
+        if !self.eased() {
+            let to = (offset + delta as f64).clamp(0.0, max) - offset;
+            self.scroll_step(by, to as i64, now);
+            return;
+        }
         let context = self.scroll_context();
         if let Some(run) = &mut self.smooth.run
             && run.by == by
@@ -415,12 +434,18 @@ impl ChatScene {
                 );
                 moved
             }
-            By::Wheel(at) => {
+            By::Code { across } => self.step_code(across, step),
+            By::Wheel { at, across } => {
                 let here = self.pointer;
                 if at.is_some() {
                     self.pointer = at;
                 }
-                let moved = self.handle_event(Event::Scroll(step), now);
+                let event = match across {
+                    true => Event::Aside(step),
+                    false => Event::Scroll(step),
+                };
+                let moved = self.handle_event(event, now);
+                self.wheel_turned(now);
                 if self.pointer == at {
                     self.pointer = here;
                 }

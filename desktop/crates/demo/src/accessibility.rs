@@ -41,6 +41,8 @@ pub(super) enum Target {
     PanelStatus,
     /// A stop of the thread reader, by its place in the reader's order.
     Thread(usize),
+    /// A stop in the words of one of the thread's messages, by its row.
+    ThreadWords(usize, crate::inline::stops::Stop),
     /// A name on the call stage that takes no click.
     Stage,
     /// The settings sheet, and a control of its open pane by position.
@@ -312,6 +314,12 @@ impl Item {
             {
                 chat.blur_activity();
                 return chat.focus_thread_stop(*i);
+            }
+            (Target::ThreadWords(i, stop), None, Some(chat))
+                if chat.preedit.is_empty() && chat.shell.menu.is_none() =>
+            {
+                chat.blur_activity();
+                return chat.focus_thread_words(*i, *stop);
             }
             (Target::Activity(stop), None, Some(chat))
                 if chat.preedit.is_empty() && chat.shell.menu.is_none() =>
@@ -1037,6 +1045,10 @@ impl ChatScene {
         let mut stops = vec![];
         self.entry_stops(&mut stops);
         for (c, r) in stops {
+            // What stands in a message's words was read with them.
+            if matches!(c, Words(..)) {
+                continue;
+            }
             let Some(name) = self.entry_control_name(c) else {
                 continue;
             };

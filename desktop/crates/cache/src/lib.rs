@@ -98,6 +98,12 @@ pub struct Message {
     )]
     pub event: Option<Box<Meeting>>,
     pub pinned_at: Option<String>,
+    /// The server says that the message calls on everybody, or on whoever is
+    /// online. The word alone calls nobody.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mentions_everyone: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mentions_here: bool,
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -339,7 +339,8 @@ fn emoji_profile_link_requires_matching_press_and_a_fresh_server_starts_empty() 
     scene.event(Event::Down, 0);
     scene.event(Event::Up, 0);
     assert!(scene.shell.card.is_none());
-    assert!(scene.take_action().is_none());
+    let opened = Action::OpenWeb("https://example.org/".into());
+    assert_eq!(scene.take_action(), Some(opened));
     let next = ChatScene::connected(
         320,
         700,

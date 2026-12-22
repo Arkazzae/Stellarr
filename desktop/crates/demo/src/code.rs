@@ -1,4 +1,6 @@
 //! Markdown fences follow web's fencedCode. Never execute or load language code.
+pub(crate) mod languages;
+pub(crate) mod tokens;
 use super::*;
 use std::ops::Range;
 use stellarr_ui::text::{Face, LineBox, centred};

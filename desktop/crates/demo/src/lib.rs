@@ -69,6 +69,7 @@ use shell::*;
 mod live;
 mod outgoing;
 mod reading;
+mod select;
 mod settings_frame;
 mod settings_security;
 mod smooth;
@@ -254,9 +255,7 @@ impl Row {
         }
         let body = match &self.edit {
             Some(edit) => edit.height(),
-            None => {
-                self.body_height(column, self.body_type(style)) + if self.edited { 18 } else { 0 }
-            }
+            None => self.body_height(column, self.body_type(style)),
         };
         self.body_top(style) + body + self.extra_height(column, style) + style.pad + self.tail()
     }
@@ -412,6 +411,11 @@ pub struct ChatScene {
     field_menu: field_menu::FieldMenu,
     /// Its paste was chosen, which the app carries out.
     pastes: bool,
+    code_menu: Option<inline::CodeMenu>,
+    code_thumb: Option<inline::CodeThumb>,
+    code_turning: Option<inline::Turning>,
+    /// Whom an `@name` in a message calls on.
+    people: inline::People,
 }
 
 impl ChatScene {
@@ -496,6 +500,10 @@ impl ChatScene {
             blink: Default::default(),
             field_menu: Default::default(),
             pastes: false,
+            code_menu: None,
+            code_thumb: None,
+            code_turning: None,
+            people: Default::default(),
         };
         // Account for toolbar space and wrapped placeholders on the first frame.
         scene.resize(width, height);
@@ -642,7 +650,8 @@ impl ChatScene {
             let question = self.private_question_cursor();
             let over = question.or_else(|| self.command_cursor());
             let over = over.or_else(|| self.chip_cursor());
-            return over.unwrap_or_else(|| self.social.cursor());
+            let over = over.or_else(|| self.social.cursor());
+            return over.unwrap_or_else(|| self.pick_cursor(select::List::Private));
         }
         let over = self.command_cursor().or_else(|| self.chip_cursor());
         if let Some(cursor) = over.or_else(|| self.panel_cursor()) {
@@ -651,7 +660,7 @@ impl ChatScene {
         match self.focus.hovered {
             Some(Control::Input | Control::Query | Control::EditField(_)) => Cursor::Text,
             Some(Control::Picture(..)) => Cursor::ZoomIn,
-            Some(Control::RowAt(_)) if !self.head_opens() => Cursor::Default,
+            Some(Control::RowAt(_)) if !self.head_opens() => self.pick_cursor(select::List::Front),
             Some(c) if self.carriable(c) => match self.focus.pressed {
                 Some(pressed) if pressed == c => Cursor::Grabbing,
                 _ => Cursor::Grab,
@@ -721,11 +730,11 @@ impl ChatScene {
         if self.pointer_event(&event) || self.consent_event(&event) {
             return true;
         }
-        if let Event::Wheel(delta) = event {
-            return self.wheel(delta, now_ms);
-        }
-        if let Event::Fling { at, velocity } = event {
-            return self.fling(at, velocity, now_ms);
+        match event {
+            Event::Wheel(delta) => return self.wheel(delta, false, now_ms),
+            Event::WheelAside(delta) => return self.wheel(delta, true, now_ms),
+            Event::Fling { at, velocity } => return self.fling(at, velocity, now_ms),
+            _ => {}
         }
         if self.menu_event(&event) {
             return true;
@@ -762,6 +771,9 @@ impl ChatScene {
             return true;
         }
         if self.direct_in_front() {
+            if self.code_bar_drag(&event) || self.code_menu_event(&event, now_ms) {
+                return true;
+            }
             // A dialog this side opened lies over it and takes its input:
             // the scheduled list, the inbox.
             if self.tools.is_open() {
@@ -777,7 +789,11 @@ impl ChatScene {
             }
             // A person's card takes the keyboard until it closes, and the
             // pointer where it is.
-            if !self.card_event(&event) && !self.call_view_event(&event, now_ms) {
+            if !self.card_event(&event)
+                && !self.call_view_event(&event, now_ms)
+                && !self.code_turn(&event, now_ms)
+                && !self.code_key(&event, now_ms)
+            {
                 self.social_event(event);
             }
             return true;
@@ -799,7 +815,7 @@ impl ChatScene {
         if self.field_emoji_event(&event) {
             return true;
         }
-        if self.entry_layer_event(&event) {
+        if self.entry_layer_event(&event, now_ms) {
             return true;
         }
         if self.dialog_event(&event, now_ms)
@@ -831,7 +847,10 @@ impl ChatScene {
             }
             return true;
         }
-        if self.clip_event(&event) {
+        if self.clip_event(&event)
+            || self.code_turn(&event, now_ms)
+            || self.code_key(&event, now_ms)
+        {
             return true;
         }
         if self.channel_panel_event(&event, now_ms) {
@@ -933,6 +952,11 @@ impl ChatScene {
                 if self.focus.pressed.is_some_and(Control::rests) {
                     (self.focus.focused, self.focus.pressed) = (None, None);
                 }
+                if matches!(self.focus.pressed, Some(RowAt(_)))
+                    && self.code_bar_press(select::List::Front)
+                {
+                    self.focus.pressed = None;
+                }
                 if matches!(self.focus.focused, Some(Input | Query))
                     && let Some((x, y)) = self.pointer
                 {
@@ -1010,6 +1034,15 @@ impl ChatScene {
                     }
                 }
             }
+            // Space presses what has the keyboard, as in a browser; a link
+            // takes Enter alone.
+            Event::Text(t) if t == " " => match focused {
+                Some(Control::Preview(..) | Control::Words(_, inline::stops::Stop::Link(_)))
+                | None => {
+                    return false;
+                }
+                Some(c) => self.activate(c),
+            },
             Event::Extend(key) if editing => self.edit_key(key, true),
             Event::Key(Key::Escape) => {
                 self.escape_shell();

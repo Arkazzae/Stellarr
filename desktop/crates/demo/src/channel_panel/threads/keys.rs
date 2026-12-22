@@ -1,7 +1,8 @@
 //! The reader's keyboard, as the web's thread panel has it: Tab walks the
-//! header's buttons, the chips' buttons, **Pokaż** on the bar of scheduled
-//! replies, the plus, the field, the field's buttons and Send, and Enter or
-//! Space presses the button with the ring as a click would.
+//! header's buttons, the links and spoilers in the messages, the chips'
+//! buttons, **Pokaż** on the bar of scheduled replies, the plus, the field,
+//! the field's buttons and Send, and Enter or Space presses the button with
+//! the ring as a click would.
 use super::reader::ThreadBox;
 use super::*;
 use crate::accessibility::live::Line;
@@ -9,6 +10,8 @@ use crate::accessibility::typed::Wrap;
 use crate::accessibility::{Snapshot, Target as Access};
 use crate::chat_ops::cards;
 use crate::composer::{self, voice::Knob};
+use crate::inline::stops::Stop;
+use crate::select::List;
 use crate::transcript::EditPart;
 use accesskit::{Node, Role};
 
@@ -17,6 +20,16 @@ impl ChatScene {
     /// which takes the typing.
     fn thread_stops(&self, laid: &ThreadBox) -> Vec<Option<Hit>> {
         let mut stops = vec![Some(Hit::Expand), Some(Hit::Close)];
+        let b = self.thread_body();
+        for (n, ..) in self.thread_rows_on_screen() {
+            let seen = |boxes: &[Rect]| boxes.iter().any(|r| r.intersection(b).is_some());
+            let words = self.thread_row_words(n).into_iter();
+            stops.extend(
+                words
+                    .filter(|(_, boxes)| seen(boxes))
+                    .map(|(stop, _)| Some(Hit::Words(n, stop))),
+            );
+        }
         // The chips stand over the bar, and the bar over the field, before
         // the plus, as on the web.
         stops.extend(laid.chips.stops().map(|(n, part)| Some(Hit::Chip(n, part))));
@@ -63,7 +76,8 @@ impl ChatScene {
             Some(Hit::ShowScheduled) => self.thread_waiting_show(laid.base()),
             Some(Hit::Chip(n, part)) => laid.chips.at(n, part),
             Some(Hit::DropTime) => laid.time.map(|(_, remove)| remove),
-            Some(Hit::Discard | Hit::Style(_)) => None,
+            // The words of a message have rings of their own.
+            Some(Hit::Discard | Hit::Style(_) | Hit::Words(..)) => None,
         }
     }
     /// The cursor over the reader, at a place inside it.
@@ -83,6 +97,7 @@ impl ChatScene {
             None | Some(RowTarget::Entry(Part::Bar)) => {}
             Some(RowTarget::Entry(Part::Edit(EditPart::Field))) => return Cursor::Text,
             Some(RowTarget::CardAction(cards::Hit::Image(_))) => return Cursor::ZoomIn,
+            Some(RowTarget::Root) => return self.pick_cursor(List::Thread),
             Some(_) => return Cursor::Pointer,
         }
         let mut stops = self.thread_stops(&laid).into_iter();
@@ -90,7 +105,7 @@ impl ChatScene {
         match stops.find(|&stop| at(stop).is_some_and(|r| r.contains(x, y))) {
             Some(Some(_)) => Cursor::Pointer,
             Some(None) => Cursor::Text,
-            None => Cursor::Default,
+            None => self.pick_cursor(List::Thread),
         }
     }
     /// The keys the reader's buttons take before the field does. `Some`
@@ -119,13 +134,21 @@ impl ChatScene {
             return Some(true);
         }
         let stop = self.panel.stop?;
-        let press = matches!(e, Event::Key(Key::Enter)) || matches!(e, Event::Text(t) if t == " ");
+        let space = matches!(e, Event::Text(t) if t == " ");
+        let press = matches!(e, Event::Key(Key::Enter)) || space;
         if !press {
             // Typing goes back to the field; Escape and the rest act as ever.
             if matches!(e, Event::Text(_) | Event::Preedit(_)) {
                 self.panel.stop = None;
             }
             return None;
+        }
+        if let Hit::Words(n, stop) = stop {
+            // A link takes Enter alone, as in a browser.
+            if !(space && matches!(stop, Stop::Link(_))) {
+                self.press_thread_words(n, stop);
+            }
+            return Some(true);
         }
         // The press takes the reader's own pointer path at the stop's
         // middle, so a key does exactly what a click does.
@@ -177,9 +200,59 @@ impl ChatScene {
         {
             return;
         }
+        if let Some((n, stop)) = self.thread_word_focused() {
+            s.with_clip(self.thread_body(), |s| {
+                self.ring_word_boxes(s, stop, self.thread_row_words(n))
+            });
+        }
         if let Some(at) = self.thread_stop_rect(r, laid, self.panel.stop) {
             self.ring(s, at)
         }
+    }
+    /// The stop in a message's words that has the keyboard, by its row.
+    pub(crate) fn thread_word_focused(&self) -> Option<(usize, Stop)> {
+        match self.panel.stop {
+            Some(Hit::Words(n, stop)) if self.panel.focused => Some((n, stop)),
+            _ => None,
+        }
+    }
+    /// The stops in the words of the thread's message `n`, where they stand
+    /// in the window.
+    pub(crate) fn thread_row_words(&self, n: usize) -> Vec<(Stop, Vec<Rect>)> {
+        let b = self.thread_body();
+        let Some((t, row)) = self
+            .panel
+            .reader
+            .as_ref()
+            .and_then(|t| Some((t, t.rows.get(n)?)))
+        else {
+            return vec![];
+        };
+        let held = self.thread_word_focused().filter(|&(at, _)| at == n);
+        row.word_stops(
+            b.x + 68,
+            t.at(b, n) + row.divider_inset() as i32 + 33,
+            super::reader::column(b),
+            self.appearance.style,
+            held.map(|(_, stop)| stop),
+        )
+    }
+    fn press_thread_words(&mut self, n: usize, stop: Stop) {
+        let b = self.thread_body();
+        let rows = self.panel.reader.as_ref().map(|t| &t.rows);
+        if let Some(hit) = rows.and_then(|rows| rows.get(n)?.word_press(stop)) {
+            self.activate_thread_row(n, super::transcript::Target::Text(hit), b);
+        }
+    }
+    /// A reader moved the focus to a stop in a message's words.
+    pub(crate) fn focus_thread_words(&mut self, n: usize, stop: Stop) -> bool {
+        if !self.thread_row_words(n).iter().any(|(s, _)| *s == stop) {
+            return false;
+        }
+        self.focus = Focus::default();
+        self.panel.focused = true;
+        self.panel.stop = Some(Hit::Words(n, stop));
+        true
     }
     /// Tab from the page lands on the reader's first stop, Shift+Tab on
     /// its last.

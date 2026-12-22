@@ -104,7 +104,7 @@ fn a_second_press_takes_a_word_and_a_third_the_field() {
 
 #[test]
 fn words_part_as_in_chrome() {
-    let at = |text: &'static str, at| &text[word(text, at)];
+    let at = |text: &'static str, at| &text[word_at(text, at)];
     assert_eq!(at("192.168.1.5:3000", 4), "192.168.1.5");
     assert_eq!(at("192.168.1.5:3000", 12), "3000");
     assert_eq!(at("192.168.1.5:3000", 11), ":");

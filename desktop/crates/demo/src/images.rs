@@ -148,15 +148,6 @@ impl ChatScene {
             return;
         }
         self.images.emoji = icons;
-        for room in &mut self.rooms {
-            for (i, row) in room.messages.iter_mut().enumerate() {
-                if row.refresh_emoji(&self.gifs, &self.images.emoji) {
-                    room.timeline
-                        .set_height(i, row.height(self.geometry.column(), self.appearance.style));
-                }
-            }
-        }
-        self.refresh_thread_emoji();
-        self.refresh_private_emoji();
+        self.read_words_again(None, |row| row.body.contains(':'));
     }
 }

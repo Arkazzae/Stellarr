@@ -80,6 +80,8 @@ impl ChatScene {
                 }
             }
         }
+        // The edited mark stands among the words.
+        self.read_words_again(None, |row| row.edited);
         self.relayout();
     }
     pub(super) fn pick_locale(&mut self, locale: Locale) {

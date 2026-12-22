@@ -20,7 +20,7 @@ fn emoji_catalog_changes_leave_source_code_and_spoiler_targets_intact() {
     assert_eq!(row.body, text);
     let hit = |x| row.text_hit(0, 0, 800, Type::default(), (x, 4));
     assert!((0..500).any(|x| matches!(hit(x), Some(Hit::Spoiler(0)))));
-    assert!((0..500).any(|x| matches!(hit(x), Some(Hit::Link(_)))));
+    assert!((0..500).any(|x| matches!(hit(x), Some(Hit::Link(..)))));
     c.rooms[0].messages[0].toggle_spoiler(0);
     c.emoji_images(Catalog::new());
     let rich = c.room().messages[0].rich.as_ref().unwrap();
@@ -47,7 +47,7 @@ fn emoji_bench() {
             let start = std::time::Instant::now();
             for _ in 0..16 {
                 s.reset();
-                row.paint_body(&mut s, 0, 0, 500, Type::default());
+                tests::paint(row, &mut s, 500, Type::default());
                 std::hint::black_box(s.commands());
             }
             if i >= 20 {
@@ -60,20 +60,8 @@ fn emoji_bench() {
 }
 
 #[test]
-fn emoji_cells_survive_hard_wrap_and_profile_links_exclude_status() {
+fn a_profiles_bio_has_links_and_its_status_none() {
     let icons = catalog();
-    let mut p = Prose::default();
-    p.push("a:cat::cat:b", Style::default(), None);
-    p.replace_emoji(&icons, false);
-    for column in 0..60 {
-        let lines = p.lines(Face::regular(14), column).collect::<Vec<_>>();
-        assert_eq!(lines.concat(), p.text);
-        assert!(
-            lines
-                .iter()
-                .all(|l| !l.ends_with('—') && !l.starts_with('•'))
-        );
-    }
     let bio = profile::Profile::new(
         280,
         &icons,
@@ -82,8 +70,10 @@ fn emoji_cells_survive_hard_wrap_and_profile_links_exclude_status() {
     );
     // A status is words only; the bio under it has the one link.
     let links = bio.links(0, 0);
-    let [(at, 0, url)] = &links[..] else {
+    let [(at, leads)] = &links[..] else {
         panic!("{links:?}")
     };
-    assert_eq!((at.y, url.as_str()), (33, "https://example.org/"));
+    assert_eq!((at.y, at.height), (34, 18));
+    let (url, shown) = (leads.url.as_str(), leads.shown.as_str());
+    assert_eq!((url, shown), ("https://example.org/", "Album"));
 }

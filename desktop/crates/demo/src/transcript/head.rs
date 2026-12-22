@@ -68,13 +68,18 @@ impl ChatScene {
     /// the row draws again only when that changes.
     pub(crate) fn note_spot(&self) {
         self.entries.spot.set(self.row_spot());
+        self.entries.touch.set(self.touch());
+    }
+    fn touch(&self) -> Option<(usize, inline::Touch)> {
+        let (i, touch, _) = self.words_touch(self.front().list())?;
+        Some((i, touch))
     }
     /// What this frame shows under the pointer.
     pub(crate) fn shown_spot(&self) -> Option<Spot> {
         self.entries.spot.get()
     }
     pub(crate) fn spot_moved(&self) -> bool {
-        self.entries.spot.get() != self.row_spot()
+        self.entries.spot.get() != self.row_spot() || self.entries.touch.get() != self.touch()
     }
 
     /// The answered message over row `i` and the room it takes.

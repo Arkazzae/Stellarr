@@ -2,6 +2,7 @@ use super::*;
 use crate::chat_ops::agenda::when;
 use crate::composer::chips::{self, Strip};
 use crate::composer::{self, Go, Look, Site};
+use crate::select::List;
 use crate::transcript::EditPart;
 use stellarr_client::chat_ops::agenda::clock::Timestamp;
 
@@ -426,8 +427,14 @@ impl ChatScene {
                     Some((n, RowTarget::Entry(Part::Edit(EditPart::Field)))) => Some(*n),
                     _ => None,
                 };
+                let words = matches!(
+                    current.down,
+                    None | Some((_, RowTarget::Text(_) | RowTarget::Root))
+                );
                 if let Some(n) = field {
                     self.point_thread_edit(n, b, false)
+                } else if hit.is_none() && !on_bar && words {
+                    self.code_bar_press(List::Thread);
                 }
             }
             Event::Down => {
@@ -700,6 +707,8 @@ impl ChatScene {
                     BODY,
                 )
             }
+            let lit = self.lit_words(List::Thread);
+            let asks = self.asked_code(List::Thread);
             s.with_clip(b, |s| {
                 for n in t.timeline.visible() {
                     let row = &t.rows[n];
@@ -740,10 +749,13 @@ impl ChatScene {
                         self.paint_thread_edit(s, b, t, n);
                     } else {
                         let style = self.appearance.style;
-                        let end = row.paint_body(s, left, top + 23, column(b), style);
-                        if row.edited {
-                            draw(s, left, end + 1, web!("message.edited"), 12, DIM)
-                        }
+                        let look = crate::inline::Look {
+                            tones: &self.appearance.tones,
+                            key: row.key(crate::transcript::Source::Thread, t.target.0, n),
+                            lit: lit.and_then(|(at, touch)| (at == n).then_some(touch)),
+                            asks: asks.and_then(|(at, block)| (at == n).then_some(block)),
+                        };
+                        row.paint_body(s, left, top + 23, column(b), style, look);
                     }
                     {
                         let style = self.appearance.style;

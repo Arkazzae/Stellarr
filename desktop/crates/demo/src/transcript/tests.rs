@@ -189,6 +189,108 @@ fn a_reader_finds_what_a_message_carries_by_name() {
     }
 }
 
+/// The stops in the messages' words, as they are read: what each is, what it
+/// is called and whether it has the keyboard, and the item it follows.
+fn word_nodes(c: &ChatScene) -> Vec<(accesskit::Role, String, bool)> {
+    use crate::accessibility::Target;
+    crate::accessibility::Snapshot::new(1., None, Some(c))
+        .items
+        .iter()
+        .filter(|i| matches!(i.target(), Target::Shell(Words(..))))
+        .map(|i| {
+            let name = i.node.label().or(i.node.value()).unwrap();
+            (i.node.role(), name.to_owned(), i.focused)
+        })
+        .collect()
+}
+
+#[test]
+fn links_and_covered_spoilers_in_a_message_take_the_keyboard() {
+    use crate::inline::Button;
+    use crate::inline::stops::Stop;
+    use accesskit::Role;
+    let tab = |c: &mut ChatScene, reverse| {
+        c.event(Event::Tab { reverse }, 0);
+        c.focus.focused
+    };
+    let mut c = scene(1280, 800);
+    let words = "Zobacz [mapę nocy](https://mapy.example/noc) i \
+                 ||to *tu* https://tajne.example/x||";
+    let rows = [
+        wire("a", "emil", words),
+        wire("b", "mira", "```rs\nlet a = 1;\n```"),
+    ];
+    sync(&mut c, &rows);
+    // One stop for a link whatever its styles, one for a spoiler, which
+    // keeps the link under it to itself, the code's buttons and the code.
+    let mut walk = vec![];
+    for _ in 0..80 {
+        if let Some(stop @ Words(..)) = tab(&mut c, false)
+            && !walk.contains(&stop)
+        {
+            walk.push(stop);
+        }
+    }
+    let (link, spoiler) = (Words(0, Stop::Link(0)), Words(0, Stop::Spoiler(0)));
+    let code = |button| Words(1, Stop::Code(0, button));
+    let (language, copy) = (code(Button::Language), code(Button::Copy));
+    let view = Words(1, Stop::View(0));
+    assert_eq!(walk, [link, spoiler, language, copy, view]);
+    // Read as the web's page has them, each after its message's words.
+    let label = web!("message.spoiler");
+    c.focus.focused = Some(link);
+    assert_eq!(
+        word_nodes(&c),
+        [
+            (Role::Link, "mapę nocy".to_owned(), true),
+            (Role::Button, label.to_owned(), false),
+            (
+                Role::Button,
+                format!("{}: Rust", web!("attachment.highlightLanguage")),
+                false
+            ),
+            (Role::Button, web!("attachment.copyCode").to_owned(), false),
+            (Role::Group, "Kod: Rust".to_owned(), false),
+        ]
+    );
+    let tree = crate::accessibility::Snapshot::new(1., None, Some(&c));
+    let said = |i: &crate::accessibility::Item| {
+        i.node
+            .value()
+            .is_some_and(|w| w.ends_with(&format!(": Zobacz mapę nocy i {label}")))
+    };
+    let message = tree.items.iter().position(said).unwrap();
+    assert_eq!(tree.items[message + 1].node.label(), Some("mapę nocy"));
+    // A link takes Enter alone.
+    c.take_action();
+    c.event(Event::Text(" ".into()), 0);
+    assert!(c.take_action().is_none());
+    c.event(Event::Key(Key::Enter), 0);
+    let map = Action::OpenWeb("https://mapy.example/noc".into());
+    assert_eq!(c.take_action(), Some(map));
+    // Space uncovers the spoiler for good. The keyboard stays there, on the
+    // words it hid, and goes on to the link among them.
+    c.focus.focused = Some(spoiler);
+    for _ in 0..2 {
+        c.event(Event::Text(" ".into()), 0);
+        let hidden = "to tu https://tajne.example/x".to_owned();
+        assert_eq!(word_nodes(&c)[1], (Role::Label, hidden, true));
+    }
+    let under = Words(0, Stop::Link(1));
+    assert_eq!(tab(&mut c, false), Some(under));
+    assert_eq!(tab(&mut c, true), Some(link));
+    assert_eq!(word_nodes(&c).len(), 5);
+    // An older message coming in over it leaves the keyboard on the link.
+    c.focus.focused = Some(under);
+    let [a, b] = rows;
+    sync(&mut c, &[wire("0", "emil", "Wcześniej"), a, b]);
+    assert_eq!(c.focus.focused, Some(Words(1, Stop::Link(1))));
+    c.focus.focused = Some(Words(2, Stop::Code(0, Button::Copy)));
+    c.event(Event::Text(" ".into()), 0);
+    let copied = c.take_action();
+    assert!(matches!(copied, Some(Action::Copy(code)) if code.trim_end() == "let a = 1;"));
+}
+
 #[test]
 fn a_message_being_rewritten_reads_whose_it_is_and_leaves_the_words_to_its_field() {
     let mut c = scene(1280, 800);
@@ -937,7 +1039,8 @@ fn a_cheer_of_one_to_three_emoji_is_drawn_large() {
         Arc::new(Icon::new(48, 48, vec![255; 48 * 48 * 4])),
     )]));
     let big: Vec<_> = c.room().messages.iter().map(Row::jumbo).collect();
-    assert_eq!(big, [true, true, false, false, false, true, false]);
+    // The edited mark is a part of the words, which ends the cheer.
+    assert_eq!(big, [true, false, false, false, false, true, false]);
     let style = c.appearance.style;
     let row = &c.room().messages[0];
     assert_eq!(row.body_type(style).size, jumbo::SIZE);

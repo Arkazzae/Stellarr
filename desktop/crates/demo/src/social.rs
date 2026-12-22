@@ -247,6 +247,12 @@ enum Button {
     /// The way back to the newest message (`.tr-jump`).
     Latest,
 }
+impl Button {
+    /// The pointer can be on it.
+    fn pointed(&self) -> bool {
+        !matches!(self, Self::Row(_, part) if part.keys_alone())
+    }
+}
 struct BoxArea {
     x: i32,
     width: u32,
@@ -394,14 +400,14 @@ impl Panel {
         self.friends.call = None;
         stellarr_ui::text::clear_cache();
     }
-    pub fn cursor(&self) -> Cursor {
-        match self.hover {
-            Some(Button::Input | Button::Find) => Cursor::Text,
-            Some(Button::Scrim | Button::Card) => Cursor::Default,
-            Some(Button::Footer(c)) if c.rests() => Cursor::Default,
-            Some(_) => Cursor::Pointer,
-            None => Cursor::Default,
-        }
+    /// The pointer over a control, None where there is none.
+    pub fn cursor(&self) -> Option<Cursor> {
+        Some(match self.hover.as_ref()? {
+            Button::Input | Button::Find => Cursor::Text,
+            Button::Scrim | Button::Card => Cursor::Default,
+            Button::Footer(c) if c.rests() => Cursor::Default,
+            _ => Cursor::Pointer,
+        })
     }
     fn read_local(&mut self, id: &str) {
         if let Some(c) = self.list.conversations.iter_mut().find(|c| c.id == id) {
@@ -1449,14 +1455,21 @@ impl ChatScene {
                 return;
             }
             Event::Down => {
+                let words = match &p.hover {
+                    None => true,
+                    Some(Button::Row(_, part)) => part.words(),
+                    Some(_) => false,
+                };
                 p.pressed = p
                     .hover
                     .clone()
                     .filter(|b| controls.iter().any(|(c, ..)| c == b));
-                if p.pressed == Some(Button::Input)
+                if words && self.code_bar_press(select::List::Private) {
+                    self.social.pressed = None;
+                } else if self.social.pressed == Some(Button::Input)
                     && let (Some((r, hand)), Some((x, y))) = (text, self.pointer)
                 {
-                    p.field.point(r, hand, x, y, false);
+                    self.social.field.point(r, hand, x, y, false);
                 }
                 return;
             }

@@ -75,7 +75,7 @@ impl ChatScene {
     }
     /// Whether what the field has open lies over the messages at `(x, y)`: a
     /// list, a command's hint or the formatting bar.
-    pub(super) fn under_writing(&self, x: i32, y: i32) -> bool {
+    pub(crate) fn under_writing(&self, x: i32, y: i32) -> bool {
         self.under_list(x, y) || self.on_format_bar(x, y)
     }
     fn on_format_bar(&self, x: i32, y: i32) -> bool {
@@ -94,7 +94,9 @@ impl ChatScene {
         (x, y): (i32, i32),
     ) -> Option<Button> {
         let over = self.talk_pointer().is_some() && self.under_writing(x, y);
-        let mut here = controls.iter().filter(|(_, r, _)| r.contains(x, y));
+        let mut here = controls
+            .iter()
+            .filter(|(b, r, _)| r.contains(x, y) && b.pointed());
         let hit = here.find(|(b, ..)| !over || matches!(b, Button::Write(_)));
         hit.map(|(b, ..)| b.clone())
     }

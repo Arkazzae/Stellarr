@@ -7,7 +7,8 @@ impl Prose {
     /// the web's label for it, once however many styles it holds.
     fn speak(&self, revealed: &[bool], out: &mut String) {
         let mut before = None;
-        for run in &self.runs {
+        // The mark is said after the whole message.
+        for run in self.runs.iter().filter(|run| !run.style.mark) {
             let covered = run.style.spoiler.filter(|&n| !revealed[n]);
             match (&run.icon, covered) {
                 (_, Some(n)) if before == Some(n) => {}
@@ -33,7 +34,7 @@ impl Rich {
             }
             match block {
                 Block::Text(p) => p.speak(&self.revealed, out),
-                Block::Code { lang, source } => {
+                Block::Code { lang, source, .. } => {
                     if lang.is_empty() {
                         out.push_str(web!("composer.command.code.label"));
                     } else {
@@ -49,7 +50,7 @@ impl Rich {
 
 /// Markup as a reader hears it, every spoiler covered.
 pub(crate) fn spoken(text: &str) -> String {
-    let Some(rich) = Rich::parse(text) else {
+    let Some(rich) = Rich::parse(text, false) else {
         return text.to_owned();
     };
     let mut out = String::new();

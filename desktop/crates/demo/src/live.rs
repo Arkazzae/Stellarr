@@ -61,8 +61,7 @@ impl Row {
         msg: Message<'_>,
         column: u32,
         style: Type,
-        gifs: &gifs::Browser,
-        emoji: &stellarr_client::images::emoji::Catalog,
+        by: inline::Reading,
     ) -> Option<u32> {
         let meta = self.remote.as_mut()?;
         let rich_changed = match (&meta.raw, msg.raw) {
@@ -84,9 +83,12 @@ impl Row {
             return None;
         }
         meta.wire_text = msg.wire_text();
-        let previews_changed = rich_changed
-            && meta.raw.as_ref().map_or(&[][..], |m| m.embeds.as_slice())
-                != msg.raw.map_or(&[][..], |m| m.embeds.as_slice());
+        // The words are read with the previews and the groups called on.
+        let read_anew = rich_changed
+            && !matches!((&meta.raw, msg.raw), (Some(a), Some(b))
+                if a.embeds == b.embeds
+                    && a.mentions_everyone == b.mentions_everyone
+                    && a.mentions_here == b.mentions_here);
         if rich_changed {
             if let (Some(old), Some(new)) = (&meta.raw, msg.raw) {
                 let pops = transcript::popped(&old.reactions, &new.reactions);
@@ -115,20 +117,19 @@ impl Row {
         if !rich_changed && !changed && self.body == msg.content {
             return None;
         }
-        if self.body != msg.content || previews_changed {
-            self.rich =
-                inline::Rich::channel(msg.content, msg.raw.map(|m| m.as_ref()), gifs, emoji);
+        if self.body != msg.content {
+            // Other words have spoilers of their own.
+            self.rich = None;
             self.body = msg.content.into();
+            self.read_again(by);
+        } else if edited || read_anew {
+            self.read_again(by);
         }
         Some(self.height(column, style))
     }
 }
 impl Row {
-    pub(super) fn channel(
-        m: Message<'_>,
-        gifs: &gifs::Browser,
-        emoji: &stellarr_client::images::emoji::Catalog,
-    ) -> Self {
+    pub(super) fn channel(m: Message<'_>, by: inline::Reading) -> Self {
         let time = stellarr_client::chat_ops::agenda::clock::stamp(m.created_at);
         let mut row = Self {
             remote: Some(Box::new(Meta {
@@ -146,7 +147,7 @@ impl Row {
             })),
             author: m.name.bytes().fold(0usize, |a, b| a.wrapping_add(b.into())) % PEOPLE.len(),
             time,
-            rich: inline::Rich::channel(m.content, m.raw.map(|m| m.as_ref()), gifs, emoji),
+            rich: inline::Rich::channel(m.content, m.raw.map(|m| m.as_ref()), m.edited, by),
             body: m.content.into(),
             likes: m.likes,
             liked: m.liked,
@@ -559,8 +560,11 @@ impl ChatScene {
         let style = self.appearance.style;
         let older = self.live.as_ref().is_some_and(|l| l.older);
         let room = &mut self.rooms[index];
-        let gifs = &self.gifs;
-        let emoji = &self.images.emoji;
+        let by = inline::Reading {
+            gifs: &self.gifs,
+            emoji: &self.images.emoji,
+            people: &self.people,
+        };
         let mut rows = rows.into_iter().fuse();
         let had = room.messages.len();
         let mut i = 0;
@@ -575,7 +579,7 @@ impl ChatScene {
                 first_mismatch = Some(m);
                 break;
             }
-            if let Some(height) = row.update(m, column, style, gifs, emoji) {
+            if let Some(height) = row.update(m, column, style, by) {
                 room.timeline.set_height(i, height);
                 popped |= row.pops();
             }
@@ -590,7 +594,7 @@ impl ChatScene {
                     .reserve(incoming + incoming.div_ceil(16).min(256));
             }
             for m in rows {
-                let mut row = Row::channel(m, gifs, emoji);
+                let mut row = Row::channel(m, by);
                 row.group(room.messages.last());
                 room.timeline.append(&[row.height(column, style)]);
                 room.messages.push(row);
@@ -630,11 +634,11 @@ impl ChatScene {
                     }
                     row.remote.as_mut().unwrap().id = id;
                     shared |= !row.outgoing();
-                    let h = row.update(m, column, style, gifs, emoji).unwrap_or(height);
+                    let h = row.update(m, column, style, by).unwrap_or(height);
                     popped |= row.pops();
                     (row, h)
                 } else {
-                    let row = Row::channel(m, gifs, emoji);
+                    let row = Row::channel(m, by);
                     let h = row.height(column, style);
                     (row, h)
                 };

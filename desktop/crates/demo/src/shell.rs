@@ -122,6 +122,9 @@ pub(super) enum Control {
     LaterRow(u8),
     RowAt(usize),
     Preview(usize, usize),
+    /// A link, a covered spoiler or a code block's copy button in a row's
+    /// words, as a keyboard stop.
+    Words(usize, inline::stops::Stop),
     /// A part of the player of a row's attachment.
     Clip(usize, usize, chat_ops::ClipPart),
     /// A picture of a row's attachments, for the pointer.
@@ -441,6 +444,9 @@ impl Geometry {
 
 impl ChatScene {
     pub fn me_id(&mut self, id: String) {
+        if self.people.meet(&id) {
+            self.read_words_again(None, |row| row.body.contains('@'));
+        }
         self.shell.me_id = id
     }
     pub fn members(&mut self, m: Vec<(String, String, bool)>) {
@@ -1386,6 +1392,7 @@ impl ChatScene {
                 room.cancel();
                 self.focus.focused = Some(Input)
             }
+            Words(i, stop) => self.press_words(i, stop),
             Preview(i, k) => self.press_channel_card(i, k),
             RowAt(i) => {
                 if !self.follow_reply(i) && !self.author_card(i) && !self.activate_text(i) {
@@ -1418,7 +1425,7 @@ impl ChatScene {
                         _ => None,
                     };
                     let mut row = Row {
-                        rich: inline::Rich::parse(&body),
+                        rich: inline::Rich::parse(&body, false),
                         author: 4,
                         remote: None,
                         time: "lokalnie".into(),

@@ -4641,6 +4641,7 @@ dependencies = [
  "reqwest",
  "ring",
  "rusqlite",
+ "serde",
  "serde_json",
  "stellarr-client",
  "stellarr-engine",
@@ -4648,6 +4649,7 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tokio-tungstenite",
+ "unicode-properties",
  "unicode-segmentation",
 ]
 

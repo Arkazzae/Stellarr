@@ -596,7 +596,11 @@ impl ChatScene {
     }
 
     pub(crate) fn rail_drag(&mut self, e: &Event, now: u64) -> bool {
-        if self.channel_menu_event(e) || self.launcher_event(e) || self.bar_event(e) {
+        if self.channel_menu_event(e)
+            || self.launcher_event(e)
+            || self.bar_event(e)
+            || self.code_bar_drag(e)
+        {
             return true;
         }
         let Some(nav) = &self.shell.navigation else {

@@ -9,7 +9,7 @@ use crate::accessibility::{Snapshot, Target};
 use crate::chat_ops::ActivityLayer;
 use crate::chat_ops::agenda::picker::Part;
 use crate::inline::access::{headed, spoken};
-use crate::transcript::access::{attached, file_words};
+use crate::transcript::access::{attached, file_words, word};
 use accesskit::{HasPopup, Live, Node, Role, Toggled};
 
 /// Icon buttons carry a glyph name where a label would be; it is never read.
@@ -164,6 +164,12 @@ impl ChatScene {
                 }
                 _ => p.home.focus.as_ref() == Some(b),
             };
+            if let Button::Row(id, talk::RowPart::Word(stop)) = b {
+                if let Some((row, lit)) = self.talk_word(id, *stop) {
+                    word(tree, Target::Social(i), r, row, *stop, focused, lit);
+                }
+                continue;
+            }
             let node = tree.control(Target::Social(i), r, role, &name, focused);
             match b {
                 Button::Tab(t) if *t != Tab::Add => {

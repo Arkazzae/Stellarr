@@ -5,7 +5,9 @@ use crate::accessibility::live::{Log, Place, TAIL};
 use crate::accessibility::{Snapshot, Target};
 use crate::chat_ops::{parts::Stands, plays};
 use crate::inline::access::headed;
-use accesskit::{Node, Role};
+use crate::inline::stops::Stop;
+use crate::select::List;
+use accesskit::{Action as Request, Node, Role};
 use stellarr_client::chat_ops::Attachment;
 
 /// A line over a message, read on its own as the web's page has it.
@@ -32,6 +34,41 @@ fn say(tree: &mut Snapshot, at: Target, r: Rect, clip: Rect, words: &str) {
 fn settled(rows: &[Row]) -> usize {
     let last = rows.iter().rposition(|row| !row.outgoing());
     last.map_or(0, |i| i + 1)
+}
+
+/// A stop in a message's words, after them. An uncovered spoiler is plain
+/// words that have the keyboard until it goes on. `lit` is what the arrows
+/// are on in the list the stop has opened.
+pub(crate) fn word(
+    tree: &mut Snapshot,
+    at: Target,
+    r: Rect,
+    row: &Row,
+    stop: Stop,
+    focused: bool,
+    lit: Option<&str>,
+) {
+    let Some(name) = row.word_name(stop) else {
+        return;
+    };
+    let role = match stop {
+        Stop::Link(_) => Role::Link,
+        Stop::Spoiler(_) if row.word_press(stop).is_none() => Role::Label,
+        Stop::View(_) => Role::Group,
+        _ => Role::Button,
+    };
+    let node = tree.control(at, r, role, &name, focused);
+    match role {
+        Role::Link => node.add_action(Request::Click),
+        Role::Label => node.set_value(name),
+        _ => {}
+    }
+    if let Some(open) = row.word_open(stop) {
+        node.set_expanded(open || lit.is_some());
+    }
+    if let Some(lit) = lit {
+        node.set_value(lit);
+    }
 }
 
 impl Row {
@@ -163,6 +200,18 @@ impl ChatScene {
         let words = row.spoken(whose, &row.whole(true));
         let height = front.timeline.height(i).saturating_sub(from);
         say(tree, row.target(i, None), strip(from, height), clip, &words);
+        // A conversation's own controls bring the words of its rows.
+        if front.private {
+            return;
+        }
+        for (stop, boxes) in self.row_words(i) {
+            if let Some(r) = boxes.iter().find_map(|r| r.intersection(clip)) {
+                let c = Control::Words(i, stop);
+                let focused = self.focus.focused == Some(c) && !self.panel_has_focus();
+                let lit = self.lit_language(List::Front, i, stop);
+                word(tree, Target::Shell(c), r, row, stop, focused, lit);
+            }
+        }
     }
 
     /// The end of the open channel, as far as arrivals are told from it.
@@ -224,6 +273,14 @@ impl ChatScene {
                 clip,
                 &row.spoken(Some(self.author_of(row)), &row.whole(false)),
             );
+            for (stop, boxes) in self.thread_row_words(i) {
+                if let Some(r) = boxes.iter().find_map(|r| r.intersection(clip)) {
+                    let focused = self.thread_word_focused() == Some((i, stop));
+                    let lit = self.lit_language(List::Thread, i, stop);
+                    let at = Target::ThreadWords(i, stop);
+                    word(tree, at, r, row, stop, focused, lit);
+                }
+            }
         }
     }
 }

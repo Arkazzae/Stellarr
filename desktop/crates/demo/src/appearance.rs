@@ -68,6 +68,9 @@ pub(super) struct Type {
     pub video_tall: u32,
     /// The most a GIF from a link may be tall, `min(400px, 50vh)`.
     pub gif_tall: u32,
+    /// The most an opened block of code may be tall, `min(70vh, 52em)` in
+    /// its 13 px.
+    pub code_tall: u32,
 }
 impl Default for Type {
     fn default() -> Self {
@@ -90,6 +93,7 @@ impl From<Theme> for Type {
             touch: false,
             video_tall: 400,
             gif_tall: 400,
+            code_tall: 676,
         }
     }
 }
@@ -103,6 +107,7 @@ impl Type {
             touch: w < 768 || coarse,
             video_tall: (h * 62 / 100).min(400),
             gif_tall: (h / 2).min(400),
+            code_tall: (h * 70 / 100).min(676),
             ..self
         }
     }
@@ -116,7 +121,8 @@ impl Type {
     pub fn line(self) -> u32 {
         (72 * self.face().run_advance("0") / 64) as u32
     }
-    /// The web's `--msg-size` at weight 400: 13.5, 15 and 16.5 px.
+    /// The web's `--msg-size` at weight 400: 13.5, 15 and 16.5 px, and a
+    /// cheer's 40 px with its `letter-spacing`.
     pub fn face(self) -> stellarr_ui::text::Face {
         self.weighing(400)
     }
@@ -125,6 +131,7 @@ impl Type {
         match self.size {
             14 => face(13).and_a_half(),
             16 => face(16).and_a_half(),
+            crate::transcript::jumbo::SIZE => face(self.size).tracking(20),
             size => face(size),
         }
     }

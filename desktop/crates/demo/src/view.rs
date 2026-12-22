@@ -308,6 +308,9 @@ impl ChatScene {
         // over its rows, has no place over a conversation's.
         let channel = !front.private;
         let wash = channel.then(|| self.wash(s)).flatten();
+        let list = front.list();
+        let lit = self.lit_words(list);
+        let asks = self.asked_code(list);
         s.with_clip(region, |s| {
             // The ground is behind the whole app once there is a wallpaper.
             if channel && !self.wallpapered() {
@@ -349,10 +352,13 @@ impl ChatScene {
                     self.paint_inline_edit(s, i);
                 } else {
                     let top = y + msg.body_top(style) as i32;
-                    let end = msg.paint_body(s, x, top, front.column, msg.body_type(style));
-                    if msg.edited {
-                        draw(s, x, end + 1, web!("message.edited"), 11, DIM)
-                    }
+                    let look = inline::Look {
+                        tones,
+                        key: msg.key(transcript::Source::Channel, self.active, i),
+                        lit: lit.and_then(|(row, touch)| (row == i).then_some(touch)),
+                        asks: asks.and_then(|(row, block)| (row == i).then_some(block)),
+                    };
+                    msg.paint_body(s, x, top, front.column, msg.body_type(style), look);
                 }
                 self.draw_extra(s, i);
                 if !channel {
@@ -713,6 +719,8 @@ impl ChatScene {
         }
         if self.social.open {
             self.draw_social(s);
+            self.paint_words_note(s, select::List::Private);
+            self.paint_code_menu(s);
             // The dock in the messages rail opens its panels as the server
             // rail's does.
             self.paint_dock_note(s);
@@ -793,6 +801,8 @@ impl ChatScene {
         }
         self.paint_suggestions(s);
         self.paint_save_note(s);
+        self.paint_words_note(s, select::List::Front);
+        self.paint_words_note(s, select::List::Thread);
         self.paint_card(s);
         // The bio's and a sound's grid are drawn by their own dialogs.
         if self.emoji.field().is_some() {
