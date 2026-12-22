@@ -116,7 +116,7 @@ impl ChatScene {
             return;
         }
         let sounds = &self.appearance.voice.sounds;
-        let mut c = Column::new(p.x, p.width, 100 * p.y, self.geometry.w);
+        let mut c = Column::new(p.x, p.width, p.fine() * 100 / 64, self.geometry.w);
         // First, because it is the one sound here that others hear.
         c.heading(web!("voice.joinSound"));
         c.open();

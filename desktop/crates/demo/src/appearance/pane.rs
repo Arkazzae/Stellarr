@@ -1,7 +1,10 @@
+use super::rows::{Words, px, snap};
 use super::wallpaper::WALLPAPER;
 use super::*;
 use crate::controls::{Button, Look, Place, State};
 use crate::dialog::VIEW_IN;
+use crate::settings_frame::{Danger, PaneList, PaneTab, Scroller, SettingsShell};
+use crate::shell::Bar;
 use std::borrow::Cow;
 use stellarr_client::chat_ops::admin::assets::Picture;
 use stellarr_ui::icons::draw as icon;
@@ -9,7 +12,6 @@ use stellarr_ui::motion::Pose;
 use stellarr_ui::text::{Face, centred, centred_in};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Target {
-    Rail,
     Nav(Page),
     Logout,
     Close,
@@ -122,7 +124,12 @@ pub(super) struct Pinned {
 pub(super) struct Pane {
     pub x: i32,
     pub width: u32,
+    /// The whole pixel the next section begins nearest to.
     pub y: i32,
+    /// What that leaves out, in 64ths of a pixel.
+    rest: i32,
+    /// A phone's stylesheet, whose sections stand closer.
+    pub phone: bool,
     pub items: Vec<Item>,
     pub decor: Vec<Decor>,
     pub pinned: Option<Pinned>,
@@ -134,6 +141,8 @@ impl Pane {
             x,
             width,
             y,
+            rest: 0,
+            phone: false,
             items: vec![],
             decor: vec![],
             pinned: None,
@@ -143,18 +152,26 @@ impl Pane {
     pub fn end(&self) -> i32 {
         self.x + self.width as i32
     }
-    /// A section's `.sc-h`, 14 px at 600.
+    /// Where the next section begins, in 64ths of a pixel.
+    pub fn fine(&self) -> i32 {
+        px(self.y) + self.rest
+    }
+    pub fn set_fine(&mut self, y: i32) {
+        self.y = snap(y);
+        self.rest = y - px(self.y);
+    }
+    /// A section's `.sc-h`: its line, and 8 px down to the box.
     pub fn heading(&mut self, text: &'static str) {
-        let end = self.end();
+        const HEADING: Words = Words::new(14, 600, 160, INK);
         self.decor.push(Decor::Text(
-            self.x + 4,
-            self.y + 6,
-            end,
+            self.x + if self.phone { 2 } else { 4 },
+            HEADING.at(self.fine()),
+            self.end(),
             text.into(),
-            Face::new(14, 600),
+            HEADING.face(),
             INK,
         ));
-        self.y += 38;
+        self.set_fine(self.fine() + HEADING.line() + px(8));
     }
     pub fn open(&mut self) {
         self.group = Some(self.decor.len());
@@ -166,7 +183,15 @@ impl Pane {
         if let Some(Decor::Group(r)) = self.group.take().and_then(|i| self.decor.get_mut(i)) {
             r.height = (y - r.y).max(0) as u32;
         }
-        self.y += 30;
+        self.y += self.gap();
+    }
+    /// `.sc`'s margin: what stands between a box and the next section.
+    fn gap(&self) -> i32 {
+        if self.phone { 24 } else { 30 }
+    }
+    /// What follows stands `by` under the box that was just closed.
+    pub fn near(&mut self, by: i32) {
+        self.y += by - self.gap();
     }
     /// A hairline between two rows of a group.
     pub fn rule(&mut self) {
@@ -204,33 +229,48 @@ impl Pane {
     }
 }
 pub(super) struct Layout {
+    pub shell: SettingsShell,
+    pub list: PaneList,
+    /// The sheet.
     pub dialog: Rect,
-    pub nav: Rect,
-    pub nav_max: i32,
-    pub nav_offset: i32,
-    pub rail: u32,
-    pub title: i32,
+    /// What the pane scrolls in.
+    pub view: Rect,
+    /// The part of the pane's column that nothing floats over.
     pub body: Rect,
     pub items: Vec<Item>,
     pub decor: Vec<Decor>,
     pub max: i32,
     pub offset: i32,
-    /// The profile's save bar under the pane column.
+    /// The save bar floating over the foot of the pane.
     pub bar: Option<Rect>,
     /// The decorations that stay in view, and how far down they moved.
     pinned: Option<(std::ops::Range<usize>, i32)>,
     sample: i32,
     titles: Vec<(&'static str, i32, Face)>,
-    captions: Vec<(&'static str, i32)>,
 }
 impl Layout {
     pub fn clip(&self, i: &Item) -> Rect {
         if i.scrolling {
-            self.body
+            self.view
         } else if matches!(i.target, Target::Nav(_)) {
-            self.nav
+            self.shell.nav
         } else {
             self.dialog
+        }
+    }
+    /// Whether a press at `x`, `y` is one on this control: what scrolled out
+    /// of view or lies under the save bar takes none.
+    pub fn hits(&self, i: &Item, x: i32, y: i32) -> bool {
+        let covered = i.scrolling && self.bar.is_some_and(|bar| bar.contains(x, y));
+        i.rect.contains(x, y) && self.clip(i).contains(x, y) && !covered
+    }
+    pub fn under(&self, (x, y): (i32, i32)) -> Option<&Item> {
+        self.items.iter().find(|i| self.hits(i, x, y))
+    }
+    pub fn scroll_bar(&self, what: Scroller) -> Option<Bar> {
+        match what {
+            Scroller::List => self.shell.list_bar(&self.list),
+            Scroller::Pane => self.shell.pane_bar(self.max, self.offset),
         }
     }
     /// How far up a decoration is drawn from where it was laid out.
@@ -239,18 +279,7 @@ impl Layout {
         self.offset - pinned.map_or(0, |(_, down)| *down)
     }
     pub fn reveal(&self, r: Rect) -> i32 {
-        let (start, end) = if self.rail == 0 {
-            (
-                r.x - self.nav.x,
-                r.x - self.nav.x + r.width as i32 - self.nav.width as i32,
-            )
-        } else {
-            (
-                r.y - self.nav.y,
-                r.y - self.nav.y + r.height as i32 - self.nav.height as i32,
-            )
-        };
-        (self.nav_offset + start.min(0) + end.max(0)).clamp(0, self.nav_max)
+        self.shell.reveal(&self.list, r)
     }
     /// The scroll offset that brings a scrolling item fully into view.
     pub fn bring(&self, r: Rect) -> i32 {
@@ -292,192 +321,70 @@ impl ChatScene {
         let g = &self.geometry;
         let a = &self.appearance;
         let live = self.live.is_some();
-        // The web's three frames: a full-window sheet with tabs below 768 px,
-        // a 220 px rail below 1024 px and the 1120 × 800 dialog above.
-        let narrow = g.w < 768 || g.h < 396;
-        let medium = !narrow && g.w < 1024;
-        let margin = if narrow {
-            0
-        } else if medium {
-            32
-        } else {
-            48
+        let shell = SettingsShell::of(g.w, g.h, live);
+        let still = |rect, target, label, icon| Item {
+            rect,
+            target,
+            scrolling: false,
+            label,
+            icon,
         };
-        let w = g.w.saturating_sub(margin).min(1120);
-        let h = g.h.saturating_sub(margin);
-        let h = if narrow || medium { h } else { h.min(800) };
-        let r = Rect::new(
-            ((g.w - w) / 2) as i32,
-            (g.h.saturating_sub(h) / 2) as i32,
-            w,
-            h,
-        );
-        let rail = if narrow {
-            0
-        } else if a.collapsed {
-            62
-        } else if medium {
-            220
-        } else {
-            252
-        };
-        let padding = if narrow {
-            16
-        } else if medium {
-            24
-        } else {
-            40
-        };
-        let x = r.x + (rail + padding) as i32;
-        let content = w.saturating_sub(rail + 2 * padding);
-        let mut items = vec![];
-        let mut add = |rect, target, label, icon| {
-            items.push(Item {
-                rect,
-                target,
-                label,
-                icon,
-                scrolling: false,
-            })
-        };
-        let out = if live { 57 } else { 0 };
-        let nav = if narrow {
-            Rect::new(r.x, r.y + 68, w.saturating_sub(out), 57)
-        } else {
-            Rect::new(
-                r.x + 12,
-                r.y + 64,
-                rail - 24,
-                h.saturating_sub(if live { 119 } else { 76 }),
-            )
-        };
-        if !narrow {
-            add(Rect::new(r.x + 20, r.y + 20, 36, 36), Rail, "", "sidebar");
-        }
-        let mut pos = if narrow { 8 } else { 0 };
-        let mut tabs = vec![];
-        let mut captions = vec![];
-        for (account, pages) in Page::GROUPS {
-            let pages: Vec<_> = pages.iter().filter(|p| live || p.offline()).collect();
-            if pages.is_empty() {
-                continue;
-            }
-            if !narrow {
-                pos += if captions.is_empty() { 10 } else { 18 };
-                captions.push((Page::caption(account), pos));
-                pos += 22;
-            }
-            for &page in pages {
-                let (title, _, icon) = page.labels();
-                let rect = if narrow {
-                    // `.sv-item` is 13 px here, 550 on the open pane.
-                    let weight = if page == a.page { 550 } else { 450 };
-                    let len = Face::new(13, weight).width(title) + 52;
-                    let tab = Rect::new(nav.x + pos, nav.y + 5, len, 44);
-                    pos += len as i32 + 4;
-                    tab
-                } else {
-                    let row = Rect::new(nav.x, nav.y + pos, nav.width, 34);
-                    pos += 34;
-                    row
-                };
-                tabs.push((rect, page, title, icon));
-            }
-        }
-        let end = if narrow { pos + 4 } else { pos + 16 };
-        let nav_max = (end - if narrow { nav.width } else { nav.height } as i32).max(0);
-        let nav_offset = a.nav_scroll.clamp(0, nav_max);
-        for (mut rect, page, title, icon) in tabs {
-            if narrow {
-                rect.x -= nav_offset
+        // First for the keyboard, as in the web's document.
+        let mut items = vec![still(shell.cross, Close, "", "x")];
+        let groups = Page::GROUPS.map(|(account, pages)| {
+            let pages: Vec<_> = (pages.iter().copied())
+                .filter(|p| live || p.offline())
+                .collect();
+            (Page::caption(account), pages)
+        });
+        let shown = || groups.iter().filter(|(_, pages)| !pages.is_empty());
+        let open = a.page;
+        let names = shown().map(|(caption, pages)| {
+            let name = move |page: &Page| (page.labels().0, *page == open);
+            (*caption, pages.iter().map(name))
+        });
+        let list = shell.list(names, a.nav_scroll);
+        let pages = shown().flat_map(|(_, pages)| pages);
+        items.extend(list.rows.iter().zip(pages).map(|(rect, page)| {
+            let (title, _, icon) = page.labels();
+            still(*rect, Nav(*page), title, icon)
+        }));
+        if let Some(foot) = shell.foot {
+            let label = if shell.phone() {
+                ""
             } else {
-                rect.y -= nav_offset
-            }
-            add(
-                rect,
-                Nav(page),
-                if !narrow && rail < 100 { "" } else { title },
-                icon,
-            )
+                web!("settings.logout")
+            };
+            items.push(still(foot, Logout, label, "signout"));
         }
-        for c in &mut captions {
-            c.1 -= nav_offset;
-        }
-        if live {
-            add(
-                if narrow {
-                    Rect::new(r.x + w as i32 - 52, nav.y + 5, 44, 44)
-                } else {
-                    Rect::new(nav.x, r.y + h as i32 - 46, nav.width, 34)
-                },
-                Logout,
-                if rail > 100 {
-                    web!("settings.logout")
-                } else {
-                    ""
-                },
-                "signout",
-            );
-        }
-        add(
-            if narrow {
-                Rect::new(r.x + w as i32 - 52, r.y + 12, 44, 44)
-            } else {
-                Rect::new(r.x + w as i32 - 54, r.y + 16, 36, 36)
-            },
-            Close,
-            "",
-            "x",
-        );
-        let title = if narrow {
-            r.x + 16
-        } else {
-            r.x + rail as i32 + 40
-        };
-        let top = if narrow { 126 } else { 90 };
-        let bar = self.save_bar(r, x, content, narrow);
-        let foot = match bar {
-            Some(b) => (r.y + h as i32 - b.y) as u32 + 8,
-            None => 0,
-        };
-        let body = Rect::new(x, r.y + top as i32, content, h.saturating_sub(top + foot));
-        let lead = if narrow {
-            18
-        } else if medium {
-            20
-        } else {
-            6
-        };
-        let tail = if narrow {
-            36
-        } else if medium {
-            48
-        } else {
-            56
-        };
+        let view = shell.view;
+        let bar = self.save_bar(&shell);
+        let free = bar.map_or(view.height, |b| (b.y - 8 - view.y).max(0) as u32);
+        let (x, content) = (shell.x, shell.width);
         let mut layout = Layout {
-            dialog: r,
-            rail,
-            title,
-            body,
+            dialog: shell.sheet,
+            view,
+            body: Rect::new(x, view.y, content, free),
+            list,
             items,
             decor: vec![],
-            nav,
-            nav_offset,
-            nav_max,
             max: 0,
             offset: 0,
             bar,
             pinned: None,
             sample: 0,
             titles: vec![],
-            captions,
+            shell,
         };
         if a.page == Page::Appearance {
             self.appearance_pane(&mut layout);
             return layout;
         }
-        let mut pane = Pane::new(x, body.y + lead, content);
+        let shell = &layout.shell;
+        let narrow = shell.phone();
+        let mut pane = Pane::new(x, 0, content);
+        pane.phone = narrow;
+        pane.set_fine(shell.top());
         match a.page {
             Page::Account => self.profile_pane(&mut pane, narrow),
             Page::Security => self.security_pane(&mut pane, narrow),
@@ -492,10 +399,10 @@ impl ChatScene {
             Page::Advanced => self.advanced_pane(&mut pane),
             Page::Appearance => {}
         }
-        layout.max = (pane.y + tail - body.y - body.height as i32).max(0);
+        layout.max = shell.most(pane.fine(), bar.is_some());
         layout.offset = a.scroll.clamp(0, layout.max);
         if let Some(pin) = pane.pinned {
-            let down = (layout.offset + body.y + 6 - pin.top).clamp(0, pin.room);
+            let down = (layout.offset + view.y + 6 - pin.top).clamp(0, pin.room);
             for item in &mut pane.items[pin.items] {
                 item.rect.y += down;
             }
@@ -521,7 +428,7 @@ impl ChatScene {
             p.row(Target::Language(i), locale.name(), 56);
         }
         p.close();
-        p.y -= 20;
+        p.near(10);
         p.note(web!("language.interface.description"));
     }
     fn appearance_pane(&self, l: &mut Layout) {
@@ -661,7 +568,7 @@ impl ChatScene {
                 ),
                 &[""],
                 1,
-                if body.height < 190 { 104 } else { 188 },
+                body.height.saturating_sub(8).clamp(60, 188),
                 |_| Css,
             );
             group(
@@ -785,115 +692,35 @@ impl ChatScene {
     }
     pub(crate) fn draw_appearance(&self, s: &mut Surface) {
         let l = self.settings_layout();
-        let r = l.dialog;
-        let b = l.body;
+        let (b, shell) = (l.body, &l.shell);
         let a = &self.appearance;
-        let narrow = l.rail == 0;
-        let nav = l.nav;
-        let live = self.live.is_some();
-        if narrow {
-            s.fill(r, PANEL);
-            s.fill(Rect::new(r.x, nav.y + 57, r.width, 1), LINE);
-            if live {
-                s.fill(Rect::new(nav.x + nav.width as i32, nav.y, 1, 57), LINE);
-            }
-        } else {
-            s.rounded(r, 18, PANEL);
-            // The web mixes the canvas into the sheet for a deeper nav column.
-            let side = Rect::new(r.x, r.y, l.rail, r.height);
-            s.with_clip(side, |s| {
-                s.rounded(
-                    Rect::new(r.x, r.y, l.rail + 18, r.height),
-                    18,
-                    Color::rgba(0, 0, 0, if a.light() { 14 } else { 85 }),
-                )
-            });
-            s.fill(Rect::new(r.x + l.rail as i32 - 1, r.y, 1, r.height), LINE);
-            if l.rail > 100 {
-                let name = self.live.as_ref().map_or("", |live| live.me.as_str());
-                view::label_face(
-                    s,
-                    r.x + 66,
-                    r.y + 19,
-                    r.x + l.rail as i32 - 12,
-                    name,
-                    Face::new(15, 600),
-                    INK,
-                );
-                draw(
-                    s,
-                    r.x + 66,
-                    r.y + 40,
-                    web!("settings.userSettings"),
-                    12,
-                    DIM,
-                );
-                s.with_clip(nav, |s| {
-                    for &(caption, y) in &l.captions {
-                        Face::new(12, 600).draw(s, nav.x + 10, nav.y + y, caption, DIM);
-                    }
-                });
-            }
-            if live {
-                s.fill(
-                    Rect::new(r.x, r.y + r.height as i32 - 55, l.rail - 1, 1),
-                    LINE,
-                );
-            }
-            s.border(r, 18, 1, LINE);
-        }
         let (title, detail, _) = a.page.labels();
-        let end = r.x + r.width as i32 - if narrow { 60 } else { 64 };
-        view::label(
-            s,
-            l.title,
-            r.y + if narrow { 14 } else { 27 },
-            end,
-            title,
-            if narrow { 18 } else { 20 },
-            INK,
-        );
-        view::label(
-            s,
-            l.title,
-            r.y + if narrow { 39 } else { 54 },
-            end,
-            detail,
-            if narrow { 12 } else { 13 },
-            DIM,
-        );
-        if !narrow && l.offset > 0 {
-            let x = r.x + l.rail as i32;
-            s.fill(
-                Rect::new(x, b.y - 1, (r.x + r.width as i32 - x) as u32, 1),
-                LINE,
-            );
+        self.paint_settings_sheet(s, shell, (title, detail), l.offset);
+        if let Some(face) = shell.owner() {
+            self.person_face(s, face, &self.shell.me_id, Some("online"), PANEL);
+            let name = self.live.as_ref().map_or("", |live| live.me.as_str());
+            self.paint_settings_owner(s, shell, name, web!("settings.userSettings"));
         }
+        self.paint_settings_captions(s, shell, &l.list);
         let pane = s.play("account pane", a.page as u8, &VIEW_IN);
-        s.group_in(b, pane, |s| {
+        s.group_in(l.view, pane, |s| {
             self.paint_decor(s, &l);
             if a.page == Page::Appearance {
                 self.paint_sample(s, &l);
             }
         });
-        self.paint_save_bar(s, &l);
-        for item in &l.items {
-            let pose = if item.scrolling { pane } else { Pose::REST };
-            s.group_in(l.clip(item), pose, |s| self.paint_item(s, &l, item));
+        // The save bar floats over the pane, and its buttons on it.
+        for scrolling in [true, false] {
+            if !scrolling {
+                self.paint_save_bar(s, &l);
+            }
+            for item in l.items.iter().filter(|i| i.scrolling == scrolling) {
+                let pose = if scrolling { pane } else { Pose::REST };
+                s.group_in(l.clip(item), pose, |s| self.paint_item(s, &l, item));
+            }
         }
-        if l.max > 0 {
-            let h = b.height as i32;
-            let track = (h * h / (h + l.max)).max(12);
-            s.rounded(
-                Rect::new(
-                    b.x + b.width as i32 + 5,
-                    b.y + l.offset * (h - track) / l.max,
-                    3,
-                    track as u32,
-                ),
-                1,
-                DIM,
-            );
+        for what in [Scroller::List, Scroller::Pane] {
+            self.paint_settings_bar(s, l.scroll_bar(what), what, &a.grip);
         }
         if let Some(error) = if a.board.loading() {
             Some(tr!("Plik…", "File…", "Datei…"))
@@ -911,15 +738,16 @@ impl ChatScene {
         self.paint_theme_question(s);
     }
     fn paint_decor(&self, s: &mut Surface, l: &Layout) {
+        let rule = self.appearance.tones.line_subtle;
         for (i, d) in l.decor.iter().enumerate() {
             let dy = l.lift(i);
             match d {
                 Decor::Group(r) => {
                     let r = Rect::new(r.x, r.y - dy, r.width, r.height);
-                    s.rounded(r, 12, ROOM);
-                    s.border(r, 12, 1, LINE);
+                    s.rounded(r, 14, ROOM);
+                    s.border(r, 14, 1, rule);
                 }
-                Decor::Rule(r) => s.fill(Rect::new(r.x, r.y - dy, r.width, r.height), LINE),
+                Decor::Rule(r) => s.fill(Rect::new(r.x, r.y - dy, r.width, r.height), rule),
                 Decor::Text(x, y, end, text, face, color) => {
                     view::label_face(s, *x, y - dy, *end, text, *face, *color)
                 }
@@ -1082,10 +910,8 @@ impl ChatScene {
         let t = &a.current;
         let rect = item.rect;
         let (x, y) = (rect.x, rect.y);
-        let narrow = l.rail == 0;
         let focus = a.focus == Some(item.target);
-        let hover = |rect: Rect| self.pointer.is_some_and(|(x, y)| rect.contains(x, y));
-        let hot = hover(rect) && hover(l.clip(item));
+        let hot = self.pointer.is_some_and(|(x, y)| l.hits(item, x, y));
         let active = self.setting_active(item.target);
         let fill = if active {
             SOFT
@@ -1121,65 +947,25 @@ impl ChatScene {
             return;
         }
         match item.target {
-            Rail | Nav(_) | Logout => {
-                if active {
-                    s.rounded(rect, 8, self.tint(23));
-                } else if hot {
-                    s.rounded(rect, 8, self.tint(13));
-                }
-                let danger = item.target == Logout && (hot || focus);
-                let lead = if narrow && matches!(item.target, Nav(_)) {
-                    13
-                } else if item.label.is_empty() {
-                    (rect.width as i32 - 18) / 2
+            Nav(_) | Logout => {
+                let danger = if item.target == Logout {
+                    Danger::Pointed
                 } else {
-                    10
+                    Danger::No
                 };
-                let iy = y + (rect.height as i32 - 18) / 2;
-                if item.target == Rail && l.rail > 100 && !hot {
-                    view::avatar(self, s, x, y, 36, &self.shell.me_id, None);
-                } else {
-                    icon(
-                        s,
-                        item.icon,
-                        x + lead,
-                        iy,
-                        18,
-                        if danger {
-                            RED
-                        } else if active {
-                            LILAC
-                        } else {
-                            DIM
-                        },
-                    );
-                }
-                if !item.label.is_empty() {
-                    // `.sv-item`: 14 px at 450, 13 px narrow, 550 when open.
-                    let face =
-                        Face::new(if narrow { 13 } else { 14 }, if active { 550 } else { 450 });
-                    view::label_face(
-                        s,
-                        x + 39,
-                        y + centred(face.size(), rect.height),
-                        x + rect.width as i32 - 4,
-                        item.label,
-                        face,
-                        if danger {
-                            RED
-                        } else if active || hot {
-                            INK
-                        } else {
-                            BODY
-                        },
-                    )
-                }
+                let tab = PaneTab {
+                    label: item.label,
+                    icon: item.icon,
+                    on: active,
+                    danger,
+                };
+                return self.paint_settings_tab(s, &l.shell, rect, tab, state);
             }
             Language(i) => {
                 if hot {
                     s.rounded(
                         Rect::new(x + 1, y + 1, rect.width - 2, rect.height - 2),
-                        11,
+                        13,
                         self.tint(13),
                     );
                 }
@@ -1322,6 +1108,26 @@ impl ChatScene {
         }
     }
 }
+/// Every heading leaves a fraction of a pixel, which adds up down the pane
+/// as in the browser. Rounded one by one the third box would stand at 262.
+#[test]
+fn sections_stand_as_far_apart_as_in_the_browser() {
+    for (phone, tops) in [(false, [30, 147, 263]), (true, [30, 141, 251])] {
+        let mut p = Pane::new(0, 0, 350);
+        p.phone = phone;
+        for _ in tops {
+            p.heading("Język");
+            p.open();
+            p.y += 56;
+            p.close();
+        }
+        let boxes = p.decor.iter().filter_map(|d| match d {
+            Decor::Group(r) => Some(r.y),
+            _ => None,
+        });
+        assert!(boxes.eq(tops), "{phone}");
+    }
+}
 #[test]
 fn actions_fit_the_panel_and_keyboard_navigation_scrolls() {
     for (w, h) in [
@@ -1352,55 +1158,52 @@ fn actions_fit_the_panel_and_keyboard_navigation_scrolls() {
                 .iter()
                 .any(|i| i.target == Target::Unpicture(Picture::Wallpaper))
         );
-        for _ in 0..2 {
-            let l = scene.settings_layout();
-            for i in &l.items {
-                let size = if let Target::Size(index) = i.target {
-                    (15 + index) as u32
-                } else if !i.icon.is_empty() {
-                    15
-                } else {
-                    14
-                };
-                let lead = if i.icon.is_empty() { 10 } else { 39 };
-                // A switch names itself for the keyboard but draws no text.
-                if !i.label.is_empty()
-                    && !matches!(
-                        i.target,
-                        Target::Nav(_) | Target::Switch(_) | Target::Cell(_) | Target::Fact(_)
-                    )
-                {
-                    assert!(
-                        width(i.label, size) + lead <= i.rect.width,
-                        "{} at {}",
-                        i.label,
-                        w
-                    )
-                }
-                if !i.scrolling && !matches!(i.target, Target::Nav(_)) {
-                    assert_eq!(i.rect.intersection(l.dialog), Some(i.rect))
-                }
+        let l = scene.settings_layout();
+        for i in &l.items {
+            let size = if let Target::Size(index) = i.target {
+                (15 + index) as u32
+            } else if !i.icon.is_empty() {
+                15
+            } else {
+                14
+            };
+            let lead = if i.icon.is_empty() { 10 } else { 39 };
+            // A switch names itself for the keyboard but draws no text.
+            if !i.label.is_empty()
+                && !matches!(
+                    i.target,
+                    Target::Nav(_) | Target::Switch(_) | Target::Cell(_) | Target::Fact(_)
+                )
+            {
+                assert!(
+                    width(i.label, size) + lead <= i.rect.width,
+                    "{} at {}",
+                    i.label,
+                    w
+                )
             }
-            for _ in 0..l.items.len() {
-                scene.event(Event::Tab { reverse: false }, 0);
-                let layout = scene.settings_layout();
-                let i = layout
-                    .items
-                    .iter()
-                    .find(|i| Some(i.target) == scene.appearance.focus)
-                    .unwrap();
-                if matches!(i.target, Target::Nav(_)) {
-                    assert_eq!(i.rect.intersection(layout.nav), Some(i.rect));
-                }
-                if i.scrolling {
-                    assert_eq!(i.rect.intersection(layout.body), Some(i.rect));
-                }
+            if !i.scrolling && !matches!(i.target, Target::Nav(_)) {
+                assert_eq!(i.rect.intersection(l.dialog), Some(i.rect))
             }
-            let mut recorder = Surface::recorder(w, h);
-            scene.draw(&mut recorder);
-            assert!(!recorder.commands().is_empty());
-            scene.activate_setting(Target::Rail);
         }
+        for _ in 0..l.items.len() {
+            scene.event(Event::Tab { reverse: false }, 0);
+            let layout = scene.settings_layout();
+            let i = layout
+                .items
+                .iter()
+                .find(|i| Some(i.target) == scene.appearance.focus)
+                .unwrap();
+            if matches!(i.target, Target::Nav(_)) {
+                assert_eq!(i.rect.intersection(layout.shell.nav), Some(i.rect));
+            }
+            if i.scrolling {
+                assert_eq!(i.rect.intersection(layout.body), Some(i.rect));
+            }
+        }
+        let mut recorder = Surface::recorder(w, h);
+        scene.draw(&mut recorder);
+        assert!(!recorder.commands().is_empty());
     }
 }
 

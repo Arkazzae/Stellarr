@@ -271,7 +271,7 @@ impl ChatScene {
             return;
         };
         let window = self.geometry.w;
-        let top = 100 * p.y;
+        let top = p.fine() * 100 / 64;
         // Beside the settings where there is room, before them otherwise.
         let beside = window > 1000;
         let width = if beside {

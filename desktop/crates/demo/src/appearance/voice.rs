@@ -375,10 +375,9 @@ impl ChatScene {
     }
     fn knob_event(&mut self, e: &Event, l: &Layout) -> bool {
         if matches!(e, Event::Down) {
-            let hit = self.pointer.and_then(|(x, y)| {
-                let under = |i: &&Item| i.rect.contains(x, y) && l.clip(i).contains(x, y);
-                Some((l.items.iter().find(under)?.target, x))
-            });
+            let hit = self
+                .pointer
+                .and_then(|(x, y)| Some((l.under((x, y))?.target, x)));
             let a = &mut self.appearance;
             if !matches!(hit, Some((Target::Voice(Knob::Record), _))) {
                 a.voice.recording = false;

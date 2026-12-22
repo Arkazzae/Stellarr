@@ -64,6 +64,7 @@ use shell::*;
 mod live;
 mod outgoing;
 mod reading;
+mod settings_frame;
 mod settings_security;
 mod smooth;
 pub use settings_security::{Ceremony, Page as SecurityPage};

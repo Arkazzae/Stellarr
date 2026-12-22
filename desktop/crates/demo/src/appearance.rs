@@ -1,6 +1,7 @@
 //! Shared transcript metrics and scene-scoped colours, rebuilt only on change.
 use super::*;
 use crate::controls::{Button, Look, Place, State};
+use crate::settings_frame::{Dragged, Grip, Scroller, SettingsShell};
 mod access;
 mod board;
 use std::sync::Arc;
@@ -283,9 +284,10 @@ pub(super) struct Appearance {
     picture: Option<wallpaper::Task>,
     picture_sent: bool,
     system_light: bool,
-    collapsed: bool,
     page: Page,
     nav_scroll: i32,
+    /// The scrollbar the pointer holds.
+    grip: Grip,
     focus: Option<Target>,
     pressed: Option<Target>,
     scroll: i32,
@@ -381,6 +383,7 @@ impl ChatScene {
         let a = &mut self.appearance;
         a.nav_scroll = 0;
         a.scroll = 0;
+        a.grip = Grip::default();
         a.focus = None;
         a.pressed = None;
         a.error = None;
@@ -533,10 +536,6 @@ impl ChatScene {
                 self.pick_locale(language::Locale::ALL[i]);
                 return;
             }
-            Rail => {
-                self.appearance.collapsed = !self.appearance.collapsed;
-                return;
-            }
             Preset(i) => {
                 a.board.cancel();
                 t.own = false;
@@ -636,15 +635,23 @@ impl ChatScene {
             return;
         }
         let layout = self.settings_layout();
+        let a = &mut self.appearance;
+        let dragged = a
+            .grip
+            .hear(&e, self.pointer, |what| layout.scroll_bar(what));
+        if dragged != Dragged::No {
+            match dragged {
+                Dragged::To(Scroller::List, at) => a.nav_scroll = at,
+                Dragged::To(Scroller::Pane, at) => a.scroll = at,
+                _ => {}
+            }
+            if let Event::Move(x, y) = e {
+                self.pointer = Some((x, y))
+            }
+            return;
+        }
         let items = &layout.items;
-        let hit = |pos: Option<(i32, i32)>| {
-            pos.and_then(|(x, y)| {
-                items
-                    .iter()
-                    .find(|it| it.rect.contains(x, y) && layout.clip(it).contains(x, y))
-                    .map(|it| it.target)
-            })
-        };
+        let hit = |pos: Option<(i32, i32)>| pos.and_then(|at| layout.under(at)).map(|i| i.target);
         let a = &mut self.appearance;
         let mut activate = None;
         match e {
@@ -681,10 +688,11 @@ impl ChatScene {
             }
             Event::Key(Key::Enter) => activate = a.focus,
             Event::Scroll(delta) => {
-                if self.pointer.is_some_and(|(x, y)| layout.nav.contains(x, y)) {
-                    a.nav_scroll = i64::from(layout.nav_offset)
+                let (nav, list) = (layout.shell.nav, &layout.list);
+                if self.pointer.is_some_and(|(x, y)| nav.contains(x, y)) {
+                    a.nav_scroll = i64::from(list.at)
                         .saturating_add(delta)
-                        .clamp(0, layout.nav_max as i64) as i32;
+                        .clamp(0, i64::from(list.most)) as i32;
                     a.pressed = None;
                     return;
                 }
@@ -1081,7 +1089,7 @@ mod tests {
             let mut c = scene(w, h);
             assert_eq!(navs(&c), order);
             let l = c.settings_layout();
-            assert_eq!(l.rail, rail);
+            assert_eq!(l.shell.side, rail);
             assert!(l.items.iter().any(|i| i.target == Target::Logout));
             match w {
                 1280 => assert_eq!((l.dialog.width, l.dialog.height), (1120, 752)),
@@ -1105,7 +1113,7 @@ mod tests {
                     .find(|i| i.target == Target::Nav(page))
                     .unwrap();
                 assert_eq!(
-                    tab.rect.intersection(l.nav),
+                    tab.rect.intersection(l.shell.nav),
                     Some(tab.rect),
                     "{page:?} at {w}"
                 );
@@ -1120,7 +1128,7 @@ mod tests {
                 .iter()
                 .find(|i| i.target == Target::Nav(Page::Shortcuts))
                 .unwrap();
-            assert_eq!(tab.rect.intersection(l.nav), Some(tab.rect));
+            assert_eq!(tab.rect.intersection(l.shell.nav), Some(tab.rect));
         }
         let mut demo = ChatScene::new(1280, 800, 10);
         demo.open_settings(None);

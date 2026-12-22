@@ -359,7 +359,7 @@ impl ChatScene {
             p.item(row, Target::Shortcut(i as u8), title);
         }
         p.close();
-        p.y -= 20;
+        p.near(10);
         p.note(if self.voice.is_some() {
             tr!(
                 "Kliknij skrót, żeby go zmienić. Zmiany zapisują się na Twoim koncie.",

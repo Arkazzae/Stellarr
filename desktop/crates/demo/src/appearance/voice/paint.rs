@@ -307,11 +307,8 @@ impl ChatScene {
             self.kit(Place::Sheet, ROOM).list(s, &voice.list, &at);
             return;
         }
-        let Some((x, y)) = self.pointer.filter(|_| self.appearance.pressed.is_none()) else {
-            return;
-        };
-        let under = |i: &&Item| i.rect.contains(x, y) && l.clip(i).contains(x, y);
-        let Some(item) = l.items.iter().find(under) else {
+        let pointer = self.pointer.filter(|_| self.appearance.pressed.is_none());
+        let Some(item) = pointer.and_then(|at| l.under(at)) else {
             return;
         };
         let Target::Voice(knob @ (Knob::Talk(_) | Knob::Noise(_) | Knob::Profile(_))) = item.target

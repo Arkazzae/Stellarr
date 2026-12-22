@@ -643,31 +643,21 @@ impl ChatScene {
             d.point_single(r, x)
         }
     }
-    /// The floating bar at the foot of the pane column, while it has
-    /// something to say.
-    pub(super) fn save_bar(&self, r: Rect, x: i32, content: u32, narrow: bool) -> Option<Rect> {
+    /// The bar floating over the foot of the pane, while it has something
+    /// to say.
+    pub(super) fn save_bar(&self, shell: &SettingsShell) -> Option<Rect> {
         let p = &self.appearance.profile;
         if self.appearance.page != Page::Account || !(p.saved || p.dirty()) {
             return None;
         }
         let h = if p.saved {
             48
-        } else if narrow {
+        } else if shell.phone() {
             112
         } else {
             60
         };
-        let bottom = r.y + r.height as i32;
-        Some(if narrow {
-            Rect::new(
-                r.x + 12,
-                bottom - 12 - h as i32,
-                r.width.saturating_sub(24),
-                h,
-            )
-        } else {
-            Rect::new(x, bottom - 16 - h as i32, content, h)
-        })
+        Some(shell.save_bar(h))
     }
     pub(super) fn bar_items(&self, bar: Rect, narrow: bool) -> Vec<Item> {
         if self.appearance.profile.saved {
@@ -808,7 +798,7 @@ impl ChatScene {
             p.y = top + 186 + h as i32;
         }
         p.close();
-        p.y -= 20;
+        p.near(10);
         // Removing a picture is rarer than changing one: a quiet row under
         // the card, right-aligned like the web's.
         let mut right = end;
@@ -899,7 +889,7 @@ impl ChatScene {
         }
         p.close();
         if let Some(error) = pr.error {
-            p.y -= 16;
+            p.near(14);
             let width = p.width.saturating_sub(8);
             let lines = wrap(error, 13, width).count().max(1) as u32;
             p.decor.push(Decor::Wrap(
@@ -986,7 +976,7 @@ impl ChatScene {
             .items
             .iter()
             .find(|i| i.target == Target::Revert)
-            .filter(|_| l.rail > 0)
+            .filter(|_| !l.shell.phone())
             .map_or(bar.x + bar.width as i32 - 12, |i| i.rect.x - 8);
         let (title, detail) = if p.blocked {
             (
@@ -1343,6 +1333,25 @@ mod tests {
         assert_eq!(c.appearance.profile.fields[2].caret, 2);
         c.event(Event::Key(Key::Down), 0);
         assert_eq!(c.appearance.profile.fields[2].caret, 5);
+        assert_eq!(c.appearance.focus, Some(Target::Field(2)));
+    }
+    #[test]
+    fn a_press_on_the_save_bar_is_none_on_the_field_under_it() {
+        let mut c = sheet(1280, 480);
+        click(&mut c, Target::Field(0));
+        c.event(Event::Text("a".into()), 0);
+        let bar = c.settings_layout().bar.unwrap();
+        let bio = rect(&c, Target::Field(2));
+        c.appearance.scroll += bio.y + 10 - bar.y;
+        let bio = rect(&c, Target::Field(2));
+        let (x, y) = (bio.x + 10, bar.y + 4);
+        assert!(bio.contains(x, y));
+        c.event(Event::Move(x, y), 0);
+        c.event(Event::Down, 0);
+        assert_eq!(c.appearance.focus, None);
+        // Between the bar and the sheet's end the pane shows and works.
+        c.event(Event::Move(x, bar.y + bar.height as i32 + 4), 0);
+        c.event(Event::Down, 0);
         assert_eq!(c.appearance.focus, Some(Target::Field(2)));
     }
     #[test]

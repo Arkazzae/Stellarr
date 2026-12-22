@@ -190,14 +190,6 @@ impl ChatScene {
                 Role::MultilineTextInput,
                 named(tr!("Kolory CSS", "CSS colors", "CSS-Farben")),
             ),
-            Target::Rail => (
-                Role::Button,
-                named(if self.appearance.collapsed {
-                    tr!("Rozwiń listę", "Expand the list", "Liste ausklappen")
-                } else {
-                    tr!("Zwiń listę", "Collapse the list", "Liste einklappen")
-                }),
-            ),
             Target::Logout => (Role::Button, named(web!("settings.logout"))),
             Target::Close => (Role::Button, named(tr!("Zamknij", "Close", "Schließen"))),
             Target::Edit

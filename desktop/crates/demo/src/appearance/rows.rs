@@ -54,6 +54,13 @@ impl Words {
     pub const fn within(self, ch: u32) -> Self {
         Self { ch, ..self }
     }
+    /// `letter-spacing`, in thousandths of the size.
+    pub const fn tight(self, by: i16) -> Self {
+        Self {
+            face: self.face.tracking(by),
+            ..self
+        }
+    }
     /// Leaves room for a mark that stands before the words.
     pub const fn after(self, indent: u32) -> Self {
         Self { indent, ..self }
@@ -70,6 +77,10 @@ impl Words {
         let line = self.face.size() * self.leading;
         centred_in(self.face.size(), line, (line + 50) / 100)
     }
+    /// Where a line that begins at `y`, a place in 64ths, is drawn.
+    pub fn at(self, y: i32) -> i32 {
+        snap(y) + self.lead()
+    }
     fn width(self, room: u32) -> u32 {
         let room = room.saturating_sub(self.indent);
         match self.ch {
@@ -82,11 +93,11 @@ impl Words {
     }
     /// The words line by line from `y`, a place in 64ths, down.
     pub fn lines(self, text: &str, y: i32, room: u32) -> impl Iterator<Item = (i32, &str)> {
-        let (line, lead) = (self.line(), self.lead());
+        let line = self.line();
         self.face
             .wrap(text, self.width(room))
             .enumerate()
-            .map(move |(i, words)| (snap(y + line * i as i32) + lead, words))
+            .map(move |(i, words)| (self.at(y + line * i as i32), words))
     }
 }
 
@@ -119,7 +130,7 @@ impl<'a> Rows<'a> {
         Self {
             x: p.x + pad,
             w: p.width.saturating_sub(2 * pad as u32),
-            y: px(p.y),
+            y: p.fine(),
             window,
             p,
         }
@@ -161,25 +172,26 @@ impl<'a> Rows<'a> {
     }
     /// Ends the pane where the last of its rows does.
     pub(super) fn done(self) {
-        self.p.y = snap(self.y);
+        self.p.set_fine(self.y);
     }
 
     /// `.sc`: a heading on the sheet over one box of rows.
     pub fn group(&mut self, heading: &'static str, rows: impl FnOnce(&mut Self)) {
-        self.p.y = snap(self.y);
+        self.p.set_fine(self.y);
         self.p.heading(heading);
-        self.y = px(self.p.y);
+        self.y = self.p.fine();
         self.boxed(rows)
     }
     /// The box alone, whose first row names it.
     pub fn boxed(&mut self, rows: impl FnOnce(&mut Self)) {
-        self.p.y = snap(self.y);
+        self.p.set_fine(self.y);
         self.p.open();
-        self.y = px(self.p.y + 1);
+        self.skip(1);
         rows(self);
-        self.p.y = snap(self.y) + 1;
+        self.skip(1);
+        self.p.set_fine(self.y);
         self.p.close();
-        self.y = px(self.p.y);
+        self.y = self.p.fine();
     }
     /// The line between two rows.
     pub fn rule(&mut self) {
