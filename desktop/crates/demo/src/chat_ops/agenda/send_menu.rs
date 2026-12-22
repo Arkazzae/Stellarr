@@ -86,6 +86,7 @@ pub(crate) struct SendMenu {
 /// The card, its title and each row; `None` stands for the rule before
 /// **Wybierz termin…**.
 pub(crate) struct Layout {
+    place: Place,
     pub card: Rect,
     pub title: Rect,
     pub rows: Vec<(Rect, Option<usize>)>,
@@ -146,7 +147,8 @@ impl SendMenu {
         Layout {
             card: place.card,
             title: place.rows[0],
-            rows: place.rows.into_iter().skip(1).zip(slots).collect(),
+            rows: place.rows[1..].iter().copied().zip(slots).collect(),
+            place,
         }
     }
     fn row_at(layout: &Layout, x: i32, y: i32) -> Option<usize> {
@@ -211,13 +213,15 @@ impl ChatScene {
     pub(crate) fn paint_send_menu(&self, s: &mut Surface, menu: &SendMenu, layout: &Layout) {
         self.paint_context_menu(s, "send menu", menu.at, layout.card, |s| {
             self.paint_context_title(s, layout.title, web!("composer.schedule.menu"));
-            for &(r, i) in &layout.rows {
+            for (k, &(r, i)) in layout.rows.iter().enumerate() {
                 let Some(i) = i else {
                     self.paint_context_rule(s, r);
                     continue;
                 };
                 let (id, on) = (("send menu", menu.at, i), menu.cursor == i);
-                self.paint_context_entry(s, id, r, &menu.rows[i].entry(), on);
+                // The title is a row of the place too.
+                let entry = layout.place.entry(k + 1, menu.rows[i].entry());
+                self.paint_context_entry(s, id, r, &entry, on);
             }
         });
     }

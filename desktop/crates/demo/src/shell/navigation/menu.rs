@@ -445,7 +445,8 @@ impl ChatScene {
                 };
                 let label = self.channel_item_label(item);
                 let id = ("channel menu", at, k);
-                self.paint_context_entry(s, id, r, &item.entry(&label), lit == Some(k));
+                let entry = place.entry(k, item.entry(&label));
+                self.paint_context_entry(s, id, r, &entry, lit == Some(k));
             }
         });
     }

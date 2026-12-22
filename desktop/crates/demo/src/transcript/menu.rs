@@ -7,8 +7,6 @@ use super::*;
 use crate::chat_ops::parts::is_picture;
 use crate::context_menu::{Entry, Part, Place};
 use stellarr_client::images::{Photo, Want};
-use stellarr_ui::motion::{Calm, FAST, Keyframes, Pose, STANDARD};
-use stellarr_ui::text::LineBox;
 
 pub(crate) struct MessageMenu {
     pub(crate) id: String,
@@ -92,21 +90,6 @@ impl Item {
         }
     }
 }
-/// `ctxIn` and, for the sheet, `ctxMobileIn`.
-const IN: Keyframes<Pose> = Keyframes::new(
-    110,
-    STANDARD,
-    Pose::REST,
-    &[(0., Pose::faded(0.).scaled(0.97)), (1., Pose::REST)],
-)
-.calm(Calm::None);
-const SHEET_IN: Keyframes<Pose> = Keyframes::new(
-    110,
-    STANDARD,
-    Pose::REST,
-    &[(0., Pose::faded(0.).moved(0., 8.)), (1., Pose::REST)],
-)
-.calm(Calm::None);
 /// Each entry's row in the card; `None` rows are the rules.
 type MenuRows = Vec<(Rect, Option<Item>)>;
 /// An entry for readers: its place in the list, where it is, its name and
@@ -232,10 +215,6 @@ impl ChatScene {
         let window = (self.geometry.w, self.geometry.h);
         let place = Place::new(window, self.shell.coarse, menu.at, wide, parts);
         Some((place.scrolled(menu.scroll), entries))
-    }
-    /// Under 768 px the menu lies at the window's foot, as a sheet.
-    fn menu_is_sheet(&self) -> bool {
-        self.geometry.w < 768
     }
     /// The open menu's card.
     pub(super) fn message_menu_card(&self) -> Option<Rect> {
@@ -661,52 +640,22 @@ impl ChatScene {
         m.cursor = Some(usize::from(k));
         true
     }
-    /// `.ctx`: the raised card on the pop shadow; the lit entry is washed,
-    /// the delete entry in the danger tint.
     pub(super) fn paint_message_menu(&self, s: &mut Surface) {
-        let (Some((card, rows)), Some(menu)) = (self.message_menu_layout(), &self.entries.menu)
+        let (Some((place, entries)), Some(menu)) = (self.message_menu_place(), &self.entries.menu)
         else {
             return;
         };
         let id = (menu.id.as_str(), menu.at);
-        let frames = if self.menu_is_sheet() { &SHEET_IN } else { &IN };
-        let pose = s.play("msg-menu", id, frames);
-        let tones = &self.appearance.tones;
-        s.group(pose, card, |s| {
-            s.shadow(card, 10, 4, 14, tones.elev_pop);
-            s.rounded(card, 10, PANEL);
-            s.with_clip(card, |s| {
-                for (k, (row, entry)) in rows.into_iter().enumerate() {
-                    let Some(item) = entry else {
-                        let rule = Rect::new(row.x + 4, row.y + 5, row.width - 8, 1);
-                        s.fill(rule, tones.line_subtle);
-                        continue;
-                    };
-                    let on = menu.cursor == Some(k);
-                    let (wash, ink, mark) = match (item == Item::Delete, on) {
-                        (true, true) => (tones.danger_soft, RED, RED),
-                        (true, false) => (Color::default(), RED, RED),
-                        (false, true) => (OVER, INK, BODY),
-                        (false, false) => (Color::default(), BODY, DIM),
-                    };
-                    let wash = s.ease("msg-menu-ground", (id, k), wash, FAST);
-                    let ink = s.ease("msg-menu-ink", (id, k), ink, FAST);
-                    s.rounded(row, 6, wash);
-                    // A finger's row is 44 px, which leaves half a pixel more.
-                    let half = i32::from(row.height == 44);
-                    let mid = row.y + (row.height as i32 + half - 15) / 2;
-                    icon(s, item.icon(), row.x + 9, mid, 15, mark);
-                    view::label(
-                        s,
-                        row.x + 34,
-                        LineBox::centred(14, row.y, row.height),
-                        row.x + row.width as i32 - 9,
-                        item.label(),
-                        14,
-                        ink,
-                    );
-                }
-            })
+        self.paint_context_menu(s, "message menu", id, place.card, |s| {
+            for (k, (&r, item)) in place.rows.iter().zip(entries).enumerate() {
+                let Some(item) = item else {
+                    self.paint_context_rule(s, r);
+                    continue;
+                };
+                let id = ("message menu", id, k);
+                let entry = place.entry(k, item.entry());
+                self.paint_context_entry(s, id, r, &entry, menu.cursor == Some(k));
+            }
         });
     }
 }

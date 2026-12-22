@@ -132,6 +132,7 @@ pub(crate) struct Menu {
 
 pub(crate) struct Layout {
     pub rect: Rect,
+    place: Place,
     /// Rows in paint order; `None` is a rule between groups.
     pub rows: Vec<(Rect, Option<Slot>)>,
     pub track: Option<Rect>,
@@ -328,7 +329,8 @@ impl ChatScene {
         });
         Some(Layout {
             rect: place.card,
-            rows: place.rows.into_iter().zip(slots).collect(),
+            rows: place.rows.iter().copied().zip(slots).collect(),
+            place,
             track,
         })
     }
@@ -857,7 +859,8 @@ impl ChatScene {
                 }
                 Some(Slot::Item(item)) => {
                     let id = ("person menu", &menu.id, menu.at, k);
-                    self.paint_context_entry(s, id, *row, &item.entry(), *slot == menu.lit);
+                    let entry = l.place.entry(k, item.entry());
+                    self.paint_context_entry(s, id, *row, &entry, *slot == menu.lit);
                 }
             }
         }

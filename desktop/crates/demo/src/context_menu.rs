@@ -99,6 +99,8 @@ pub(crate) struct Place {
     pub card: Rect,
     /// Each part's row. One that is scrolled away lies past the card.
     pub rows: Vec<Rect>,
+    /// What each row is laid past the pixel its top is drawn on, in 1/64 px.
+    rests: Vec<i32>,
     /// How far the rows are scrolled up, and how far they can be.
     scroll: i32,
     most: i32,
@@ -144,12 +146,17 @@ impl Place {
             Rect::new(x, top, w.max(0) as u32, (snap(end) - top) as u32)
         };
         let (left, inner) = (snap(x), w - 2 * pad);
-        let rows = edges.into_iter();
+        let (rows, rests) = edges
+            .into_iter()
+            .map(|(top, end)| {
+                let row = across(y + top, y + end, left + pad, inner);
+                (row, y + top - px(row.y))
+            })
+            .unzip();
         Self {
             card: across(y, y + h, left, w),
-            rows: rows
-                .map(|(top, end)| across(y + top, y + end, left + pad, inner))
-                .collect(),
+            rows,
+            rests,
             scroll: 0,
             most: snap(whole - h),
         }
@@ -176,6 +183,13 @@ impl Place {
             None => self.scroll,
         }
     }
+    /// `entry` as it stands in row `k`.
+    pub fn entry<'a>(&self, k: usize, entry: Entry<'a>) -> Entry<'a> {
+        Entry {
+            rest: self.rests[k],
+            ..entry
+        }
+    }
     /// The row at a point of the card.
     pub fn row_at(&self, x: i32, y: i32) -> Option<usize> {
         let inside = self.card.contains(x, y);
@@ -196,6 +210,9 @@ pub(crate) struct Entry<'a> {
     pub danger: bool,
     /// It has nothing to act on now, so it is grey and takes no press.
     pub off: bool,
+    /// What its row is laid past the pixel it is drawn from, in 1/64 px, see
+    /// [Place::entry].
+    pub rest: i32,
 }
 impl Entry<'_> {
     /// How much room it takes.
@@ -204,6 +221,12 @@ impl Entry<'_> {
         let detail = self.detail.map_or(0, |d| 12 + width(d, 12));
         let more = self.more.map_or(0, |_| 12 + ICON);
         18 + front + width(self.label, 14) + detail + more
+    }
+    /// The pixel its icons begin on in its row `r`: they lie in the middle of
+    /// what the row is laid out as, not of what is drawn.
+    fn icons(&self, r: Rect) -> i32 {
+        let tall = Part::Item.height(r.height == 44);
+        snap(px(r.y) + self.rest + (tall - px(ICON as i32)) / 2)
     }
 }
 
@@ -254,17 +277,15 @@ pub(crate) fn paint_entry(
     let wash = s.ease("menu entry wash", id, wash, FAST);
     let ink = s.ease("menu entry ink", id, ink, FAST);
     s.rounded(r, 6, wash);
-    // A finger's row is 44 px, where an odd icon is half a pixel lower.
-    let half = i32::from(r.height == 44);
-    let middle = |size: u32| r.y + (r.height as i32 + half - size as i32) / 2;
+    let top = entry.icons(r);
     let (mut x, mut end) = (r.x + 9, r.x + r.width as i32 - 9);
     if let Some(name) = entry.icon {
-        icon(s, name, x, middle(ICON), ICON, mark);
+        icon(s, name, x, top, ICON, mark);
         x += ICON as i32 + 10;
     }
     if let Some(name) = entry.more {
         end -= ICON as i32;
-        icon(s, name, end, middle(ICON), ICON, DIM);
+        icon(s, name, end, top, ICON, DIM);
         end -= 12;
     }
     if let Some(detail) = entry.detail {
@@ -348,6 +369,9 @@ mod tests {
         assert_eq!(p.card, Rect::new(468, 384, 188, 214));
         let rows: Vec<_> = p.rows.iter().map(|r| r.y).collect();
         assert_eq!(rows, [389, 426, 462, 499, 510, 546, 557]);
+        // Its icons at 400.141, 436.531, 472.922, 520.313 and 567.703.
+        let icons = [0, 1, 2, 4, 6].map(|k| p.entry(k, Entry::default()).icons(p.rows[k]));
+        assert_eq!(icons, [400, 437, 473, 520, 568]);
         let p = Place::new((1280, 800), false, (1145, 195), 162, parts);
         assert_eq!((p.card.x, p.card.y), (963, 195));
     }
@@ -358,6 +382,8 @@ mod tests {
         // 3 × 44 + 11 + 2 × 8, 12 px from the edges.
         assert_eq!(p.card, Rect::new(12, 629, 743, 159));
         assert_eq!(p.rows[0], Rect::new(20, 637, 727, 44));
+        // The odd pixel of a finger's row is over the icon.
+        assert_eq!(p.entry(0, Entry::default()).icons(p.rows[0]), 652);
         assert_eq!(place((768, 800), (300, 200)).card.x, 300);
     }
 

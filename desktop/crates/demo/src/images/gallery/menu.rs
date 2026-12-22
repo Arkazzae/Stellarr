@@ -181,9 +181,9 @@ impl ChatScene {
         let (place, entries) = self.gallery_menu_place(menu, g);
         let id = (g.opening, menu.at);
         self.paint_context_menu(s, "picture menu", id, place.card, |s| {
-            for (k, (item, r)) in entries.into_iter().zip(place.rows).enumerate() {
+            for (k, (item, &r)) in entries.into_iter().zip(&place.rows).enumerate() {
                 let id = ("picture menu", id, k);
-                let entry = item.entry(g.video.is_some());
+                let entry = place.entry(k, item.entry(g.video.is_some()));
                 self.paint_context_entry(s, id, r, &entry, menu.cursor == k);
             }
         });
