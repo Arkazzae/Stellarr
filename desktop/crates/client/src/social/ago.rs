@@ -8,14 +8,14 @@ const PL_MONTHS: [&str; 12] = [
     "sty", "lut", "mar", "kwi", "maj", "cze", "lip", "sie", "wrz", "paź", "lis", "gru",
 ];
 const EN_MONTHS: [&str; 12] = [
-    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sept", "Oct", "Nov", "Dec",
 ];
 const DE_MONTHS: [&str; 12] = [
     "Jan.", "Feb.", "März", "Apr.", "Mai", "Juni", "Juli", "Aug.", "Sept.", "Okt.", "Nov.", "Dez.",
 ];
 const PL_DAYS: [&str; 7] = ["pon.", "wt.", "śr.", "czw.", "pt.", "sob.", "niedz."];
 const EN_DAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-const DE_DAYS: [&str; 7] = ["Mo.", "Di.", "Mi.", "Do.", "Fr.", "Sa.", "So."];
+const DE_DAYS: [&str; 7] = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
 
 /// The rail's time for an ISO 8601 instant, in the system time zone and the
 /// interface language. Empty when the instant does not parse.
@@ -39,15 +39,18 @@ fn ago(sent: Timestamp, now: Timestamp, zone: &TimeZone, locale: Locale) -> Stri
     }
     if minutes < 60 {
         return match locale {
+            Pl => format!("{minutes} min"),
+            En if minutes == 1 => "1 min".into(),
+            En => format!("{minutes} mins"),
             De => format!("{minutes} Min."),
-            _ => format!("{minutes} min"),
         };
     }
     if minutes < 24 * 60 {
         let hours = minutes / 60;
         return match locale {
             Pl => format!("{hours} godz."),
-            En => format!("{hours} hr"),
+            En if hours == 1 => "1 hr".into(),
+            En => format!("{hours} hrs"),
             De => format!("{hours} Std."),
         };
     }
@@ -76,8 +79,9 @@ fn ago(sent: Timestamp, now: Timestamp, zone: &TimeZone, locale: Locale) -> Stri
     match (locale, year) {
         (Pl, None) => format!("{d} {}", PL_MONTHS[m]),
         (Pl, Some(y)) => format!("{d} {} {y}", PL_MONTHS[m]),
-        (En, None) => format!("{} {d}", EN_MONTHS[m]),
-        (En, Some(y)) => format!("{} {d}, {y}", EN_MONTHS[m]),
+        // British order, as the web's `en-GB` writes it.
+        (En, None) => format!("{d} {}", EN_MONTHS[m]),
+        (En, Some(y)) => format!("{d} {} {y}", EN_MONTHS[m]),
         (De, None) => format!("{d}. {}", DE_MONTHS[m]),
         (De, Some(y)) => format!("{d}. {} {y}", DE_MONTHS[m]),
     }
@@ -98,15 +102,18 @@ mod tests {
         let now = "2026-12-21T11:00:00Z";
         let cases = [
             ("2026-12-21T10:59:30Z", ["teraz", "now", "jetzt"]),
-            ("2026-12-21T10:55:00Z", ["5 min", "5 min", "5 Min."]),
-            ("2026-12-21T08:00:00Z", ["3 godz.", "3 hr", "3 Std."]),
+            ("2026-12-21T10:55:00Z", ["5 min", "5 mins", "5 Min."]),
+            ("2026-12-21T10:59:00Z", ["1 min", "1 min", "1 Min."]),
+            ("2026-12-21T08:00:00Z", ["3 godz.", "3 hrs", "3 Std."]),
+            ("2026-12-21T09:30:00Z", ["1 godz.", "1 hr", "1 Std."]),
             ("2026-12-20T09:00:00Z", ["wczoraj", "yesterday", "gestern"]),
-            ("2026-12-16T09:00:00Z", ["śr.", "Wed", "Mi."]),
-            ("2026-12-10T09:00:00Z", ["10 gru", "Dec 10", "10. Dez."]),
+            ("2026-12-16T09:00:00Z", ["śr.", "Wed", "Mi"]),
+            ("2026-12-10T09:00:00Z", ["10 gru", "10 Dec", "10. Dez."]),
             (
                 "2025-03-02T09:00:00Z",
-                ["2 mar 2025", "Mar 2, 2025", "2. März 2025"],
+                ["2 mar 2025", "2 Mar 2025", "2. März 2025"],
             ),
+            ("2026-09-12T09:00:00Z", ["12 wrz", "12 Sept", "12. Sept."]),
         ];
         for (sent, words) in cases {
             for (locale, word) in Locale::ALL.into_iter().zip(words) {
