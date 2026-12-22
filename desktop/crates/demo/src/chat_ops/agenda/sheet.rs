@@ -26,6 +26,14 @@ pub(in crate::chat_ops) struct Sheet {
     pub queue: Option<Box<Queue>>,
 }
 impl Sheet {
+    /// None of its own cards is open.
+    pub(in crate::chat_ops) fn is_empty(&self) -> bool {
+        self.event.is_none()
+            && self.inbox.is_none()
+            && self.card.is_none()
+            && self.list.is_none()
+            && self.queue.is_none()
+    }
     pub(in crate::chat_ops) fn inbox(inbox: Inbox) -> Self {
         Self {
             inbox: Some(Box::new(inbox)),

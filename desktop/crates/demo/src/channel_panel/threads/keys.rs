@@ -369,6 +369,10 @@ impl ChatScene {
                 node.set_has_popup(accesskit::HasPopup::Listbox);
                 node.set_expanded(self.plus_open());
             }
+            if matches!(stop, Some(Hit::Emoji | Hit::Tool(Control::Gif))) {
+                node.set_has_popup(accesskit::HasPopup::Dialog);
+                node.set_expanded(false);
+            }
             // The send button's menu, closed while the reader reads it.
             if stop == Some(Hit::Send) && schedules {
                 node.set_has_popup(accesskit::HasPopup::Menu);

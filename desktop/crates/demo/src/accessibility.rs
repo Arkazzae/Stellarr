@@ -63,6 +63,10 @@ pub(super) enum Target {
     /// of the sheet the phone's plus opens.
     Argument(suggestions::Part),
     CommandSheet(suggestions::Stop),
+    /// A row of the list dialog.
+    Tool(usize),
+    /// A place in the panel of GIFs.
+    Gif(gifs::GifStop),
     /// A step of a security change over the sheet, and its control by position.
     SecurityStep,
     SecurityStepControl(usize),
@@ -260,6 +264,8 @@ impl Item {
             (Target::CommandSheet(stop), None, Some(chat)) => {
                 return chat.focus_command_sheet(*stop);
             }
+            (Target::Tool(i), None, Some(chat)) => return chat.focus_tool(*i),
+            (Target::Gif(stop), None, Some(chat)) => return chat.focus_gif(*stop),
             (Target::Setting(k), None, Some(chat)) => return chat.settings_focus(*k),
             (Target::SecurityStepControl(k), None, Some(chat)) => {
                 return chat.security_step_focus(*k);
@@ -695,16 +701,22 @@ impl ChatScene {
             return self.accessible_call(tree);
         }
         if self.shell.share_warning
-            || self.appearance.open
             || self.gallery_open()
             || self.shell.card.is_some()
             || self.reaction_picker_open()
-            || self.gifs.open()
             || self.banner().is_some()
         {
             return;
         }
+        // The panel of GIFs and the list dialog take every key, so either is
+        // all there is, over the settings too.
+        if self.gifs.open() {
+            return self.accessible_gifs(tree);
+        }
         if self.tools.is_open() {
+            return self.accessible_tools(tree);
+        }
+        if self.appearance.open {
             return;
         }
         // The schedule popover and the send-later menu are modal.
@@ -911,7 +923,7 @@ impl ChatScene {
                 Record => web!("composer.recordVoice"),
                 Tape(knob) => self.tape_name(knob),
                 Emoji => web!("emoji.open"),
-                Gif => "GIF",
+                Gif => web!("gif.browse"),
                 Cancel if matches!(self.room().mode, Some(Mode::Reply(..))) => {
                     web!("composer.cancelReply")
                 }
@@ -978,6 +990,12 @@ impl ChatScene {
                     node.set_has_popup(HasPopup::Dialog);
                     node.set_expanded(self.popover_open(c) == Some(true));
                 }
+                // Open, each is all a reader is given.
+                Gif | Emoji => {
+                    node.set_has_popup(HasPopup::Dialog);
+                    node.set_expanded(false);
+                }
+                CodeMode => node.set_toggled(Toggled::from(self.room().language().is_some())),
                 History => node.set_toggled(Toggled::from(self.panel_pressed())),
                 Roster if !self.roster_shown() => node.set_toggled(Toggled::False),
                 Directory => node.set_expanded(self.launcher_open()),

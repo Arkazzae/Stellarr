@@ -7,6 +7,8 @@ use stellarr_ui::icons::draw as icon;
 use stellarr_ui::motion::{Calm, FAST, Pose};
 use stellarr_ui::text::{Face, centred, centred_in, in_input};
 
+pub(crate) mod access;
+
 /// `--veil`, `--veil-strong` and `--on-hang`, the same on every theme.
 const VEIL: Color = Color::rgba(10, 10, 10, 191);
 const VEIL_STRONG: Color = Color::rgba(6, 6, 6, 235);
@@ -356,6 +358,10 @@ impl ChatScene {
                 p.ring = true;
                 g.reveal(p)
             }
+            // Space presses a button, as Enter does. The credit is a link.
+            Event::Text(s) if s == " " && p.focus != Target::Search => {
+                fire = Some(p.focus).filter(|&t| t != Target::Credit)
+            }
             Event::Text(s) => {
                 p.focus = Target::Search;
                 let remaining = 50usize.saturating_sub(
@@ -547,18 +553,8 @@ impl ChatScene {
             face.draw(s, end, top + centred(11, 19), hint, DIM);
             end -= 12;
         }
-        let term = p.query.body.trim();
-        let title: String = if term.is_empty() {
-            web!("gif.popular").into()
-        } else {
-            tr_fmt!(
-                "Wyniki dla „{term}”",
-                "Results for “{term}”",
-                "Ergebnisse für “ {term} ”"
-            )
-        };
         let face = Face::new(12, 550);
-        let title = ellipsize_face(&title, face, (end - left).max(0) as u32);
+        let title = ellipsize_face(&p.title(), face, (end - left).max(0) as u32);
         face.draw(s, left, top + centred(12, 19), &title, BODY);
 
         s.with_clip(g.rows(), |s| {
@@ -662,17 +658,7 @@ impl ChatScene {
         s.with_clip(input, |s| {
             let y = input.y + in_input(face.size(), input.height);
             if p.query.body.is_empty() && p.preedit.is_empty() {
-                let name = &provider.name;
-                let hint: std::borrow::Cow<str> = if provider.template.is_none() {
-                    web!("gif.searchPlaceholder").into()
-                } else {
-                    tr_fmt!(
-                        "Szukaj w serwisie {name}",
-                        "Search {name}",
-                        "In {name} suchen"
-                    )
-                    .into()
-                };
+                let hint = access::search_name(provider);
                 face.draw(s, input.x, y, &hint, DIM);
                 if typing {
                     s.fill(Rect::new(input.x, y, 1, high), INK)
@@ -1024,4 +1010,61 @@ fn a_search_that_failed_offers_to_try_again() {
     c.tick_gifs(300);
     let p = c.gifs.picker.as_ref().unwrap();
     assert!(p.loading && !p.failed);
+}
+
+#[test]
+fn a_reader_has_the_panel_as_the_keyboard_walks_it() {
+    use crate::accessibility::{Item as Node, Snapshot};
+    use accesskit::Role;
+    let read = |c: &ChatScene| Snapshot::new(1., None, Some(c)).items;
+    let button = |i: &&Node| i.node.role() == Role::Button;
+    let mut c = opened(1280, 800);
+    let tree = read(&c);
+    // The dialog, its field with the keyboard, the way out, then the words.
+    let names: Vec<_> = tree[..5]
+        .iter()
+        .map(|i| i.node.label().or(i.node.value()).unwrap())
+        .collect();
+    let panel = [
+        web!("gif.browser"),
+        "Szukaj w serwisie Orbit",
+        web!("gif.close"),
+        web!("gif.popular"),
+        web!("gif.sendImmediately"),
+    ];
+    assert_eq!(names, panel);
+    assert!(tree[1].node.role() == Role::SearchInput && tree[1].focused);
+    // Each GIF by its words, or by where it is from; the last of them, which
+    // is out of view, comes into it when a reader goes there.
+    let tiles: Vec<_> = tree.iter().filter(button).skip(1).collect();
+    assert_eq!(tiles.len(), 24);
+    let last = tiles[23];
+    assert_eq!(last.node.label(), Some("Wyślij GIF: GIF z serwisu Orbit"));
+    assert!(last.focus(None, Some(&mut c)));
+    assert!(c.gifs.picker.as_ref().unwrap().scroll > 0);
+    assert!(read(&c).iter().rfind(button).unwrap().focused);
+    // Space sends it, and until it has gone nothing else takes a press.
+    c.event(Event::Text(" ".into()), 0);
+    let page = "https://orbit.example/g/star-23".to_owned();
+    assert_eq!(c.take_action(), Some(Action::Send(0, page)));
+    assert!(read(&c).iter().filter(button).all(|i| i.node.is_disabled()));
+    assert!(!tiles[0].focus(None, Some(&mut c)));
+    // One that did not go is told at once, and a search that found nothing
+    // in time offers to be tried again.
+    c.finish_send(0, Some("offline"));
+    let told = |c: &ChatScene, words: &str| {
+        let live = Some(accesskit::Live::Assertive);
+        let said = |i: &Node| i.node.live() == live && i.node.label() == Some(words);
+        read(c).iter().any(said)
+    };
+    assert!(told(&c, web!("gif.sendFailed")));
+    c.event(Event::Text("kot".into()), 0);
+    c.tick_gifs(280);
+    c.gif_update(Update::Results(c.gifs.serial, None));
+    assert!(!told(&c, web!("gif.sendFailed")) && told(&c, web!("gif.fetchFailed")));
+    let again = read(&c).into_iter().rev().find(|i| button(&i)).unwrap();
+    assert_eq!(again.node.label(), Some(web!("gif.retry")));
+    assert!(again.focus(None, Some(&mut c)));
+    c.event(Event::Key(Key::Enter), 300);
+    assert!(!c.gifs.picker.as_ref().unwrap().failed);
 }

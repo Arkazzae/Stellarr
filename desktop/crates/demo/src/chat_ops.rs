@@ -1,5 +1,6 @@
 //! Channel dialogs operate on immutable message IDs, never row positions.
 use super::*;
+mod access;
 mod activities;
 pub(crate) use activities::{
     Activities, ActivityPart, Layer as ActivityLayer, Stop as ActivityStop, initials, oklch,
@@ -1074,6 +1075,12 @@ impl ChatScene {
                 return true;
             }
             Event::Key(Key::Enter) => {
+                let i = t.selected;
+                self.choose(i);
+                return true;
+            }
+            // Space presses a row as Enter does, where nothing is typed.
+            Event::Text(v) if v == " " && t.hint.is_empty() => {
                 let i = t.selected;
                 self.choose(i);
                 return true;

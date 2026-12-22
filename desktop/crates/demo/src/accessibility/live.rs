@@ -34,6 +34,12 @@ pub(crate) enum Line {
     Invite,
     /// More than one command has the name typed.
     Commands,
+    /// The GIFs did not come, and the one chosen did not go.
+    Gifs,
+    GifUnsent,
+    /// What the list dialog is doing, and why it could not.
+    Dialog,
+    Refused,
 }
 
 /// What words of a sign-in page are.

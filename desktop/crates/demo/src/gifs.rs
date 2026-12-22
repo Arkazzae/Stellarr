@@ -11,6 +11,7 @@ use stellarr_client::{
     images::{Frame, Picture, Reel},
 };
 mod picker;
+pub(super) use picker::access::Stop as GifStop;
 
 #[derive(Default)]
 pub(super) struct Browser {
