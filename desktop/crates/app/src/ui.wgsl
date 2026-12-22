@@ -69,29 +69,65 @@ fn shadow(p: vec2f, size: vec2f, radius: f32, sigma: f32, reach: f32) -> f32 {
     return round(share * 255.0) / 255.0;
 }
 
+// A texel of the picture `source`, its first texel and its size. The artwork
+// is one image; a sprite's rows follow one another with no gap.
+fn texel(baked: bool, source: vec4i, at: vec2i) -> vec4f {
+    if baked { return textureLoad(art, source.xy + at, 0); }
+    let i = source.x + source.y * 2048 + at.x + at.y * source.z;
+    return textureLoad(sprites, vec2i(i % 2048, i / 2048), 0);
+}
+
+// Pixel `p` of a picture drawn `size` large, as paint/sample.rs has it: the
+// mean of one to eight bilinear taps a side, and at its own size the texel
+// itself. One texel a turn: a renderer without a GPU runs the first turn for
+// every pixel of the window, picture or not.
+fn picture(baked: bool, source: vec4i, p: vec2f, size: vec2f) -> vec4f {
+    let d = vec2u(size);
+    let same = all(vec2u(source.zw) == d);
+    let n = clamp((vec2u(source.zw) + 2u * d - 1u) / (2u * d), vec2u(1u), vec2u(8u));
+    let s = vec2f(source.zw) / size;
+    var sum = vec4f(0.0);
+    var tap = vec2u(0u);
+    var corner = 0u;
+    loop {
+        let t = (p + (vec2f(tap) + 0.5) / vec2f(n)) * s - 0.5;
+        let first = floor(t);
+        let next = vec2u(corner & 1u, corner >> 1u);
+        let beside = clamp(vec2i(first) + vec2i(next), vec2i(0), source.zw - 1);
+        let c = texel(baked, source, select(beside, vec2i(p), same));
+        if same { return c; }
+        let f = t - first;
+        let share = select(1.0 - f, f, next == vec2u(1u));
+        // Colours count by their alpha.
+        let a = share.x * share.y * c.a;
+        sum += vec4f(c.rgb * a, a);
+        continuing {
+            corner = (corner + 1u) & 3u;
+            if corner == 0u {
+                tap.x += 1u;
+                if tap.x == n.x { tap = vec2u(0u, tap.y + 1u); }
+            }
+            break if tap.y == n.y;
+        }
+    }
+    if sum.a <= 0.0 { return vec4f(0.0); }
+    return vec4f(sum.rgb / sum.a, sum.a / f32(n.x * n.y));
+}
+
 @fragment
 fn fragment(q: Quad) -> @location(0) vec4f {
     let p = floor(q.position.xy) - q.rect.xy;
     if q.shape.x < 0.0 {
-        if q.shape.x < -1.0 {
-            let uv = (p + 0.5) / q.rect.zw;
-            let d = uv * 2.0 - 1.0;
-            if q.shape.x < -2.0 && dot(d,d)>1.0 {return vec4f(0.0);}
-            // In integers, as Surface::cover samples on the CPU: a float
-            // product can land just under a whole texel and take its
-            // neighbour.
-            let offset = (2 * vec2i(p) + 1) * vec2i(q.color.zw) / (2 * vec2i(q.rect.zw));
-            let idx = i32(q.color.x) + i32(q.color.y) * 2048 + offset.x + offset.y * i32(q.color.z);
-            let texel = textureLoad(sprites,vec2i(idx%2048,idx/2048),0);
-            // A picture in a rounded rectangle: shape.y is its radius.
-            if q.shape.y > 0.0 {
-                let edge = coverage(min(p, q.rect.zw - p - 1.0), q.shape.y);
-                return vec4f(texel.rgb, texel.a * edge);
-            }
-            return texel;
+        // From -2 a sprite, under it cut to a circle.
+        let d = (p + 0.5) / q.rect.zw * 2.0 - 1.0;
+        if q.shape.x < -2.0 && dot(d, d) > 1.0 { return vec4f(0.0); }
+        let color = picture(q.shape.x >= -1.0, vec4i(q.color), p, q.rect.zw);
+        // A picture in a rounded rectangle: shape.y is its radius.
+        if q.shape.y > 0.0 {
+            let edge = coverage(min(p, q.rect.zw - p - 1.0), q.shape.y);
+            return vec4f(color.rgb, color.a * edge);
         }
-        let source = q.color.xy + floor((p + 0.5) * q.color.zw / q.rect.zw);
-        return textureLoad(art, vec2i(source), 0);
+        return color;
     }
     var alpha = 1.0;
     if q.shape.z >= 0.0 {

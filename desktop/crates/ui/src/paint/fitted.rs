@@ -1,7 +1,8 @@
-//! Pictures scaled to the display's pixels before they are drawn. The GPU
-//! and [Surface::bitmap] take the nearest pixel of a picture, which serves
-//! one near its own size. A face goes from 256 px down to 20 and up again to
-//! twice that, and would lose lines on the way or come out in blocks.
+//! Faces scaled to the display's pixels before they are drawn. Every other
+//! picture is sampled as it is drawn (see sample.rs), with one tap a side
+//! until it shrinks by more than two. Most faces shrink by a little less, to
+//! a few lines of an eye or a mouth: here every pixel counts by how much of
+//! it is covered, and the GPU keeps a face at the size it has, not its file.
 use super::{Edge, Picture, Rect, SPRITE_SIDE, Surface};
 
 /// For each of `to` pixels in a line, the first of the `from` pixels it is

@@ -1344,6 +1344,8 @@ mod tests {
         version: u64,
         avatar: Vec<u8>,
         banner: Vec<u8>,
+        /// One that fades out towards its foot.
+        sticker: Vec<u8>,
         /// A picture of a million pixels, once the kept space must grow.
         huge: Option<Vec<u8>>,
     }
@@ -1359,6 +1361,7 @@ mod tests {
         let large = picture(1, shown.version, 300, 200, &shown.large);
         let avatar = picture(2, 1, 64, 64, &shown.avatar);
         let banner = picture(3, 1, 400, 100, &shown.banner);
+        let sticker = picture(5, 1, 48, 48, &shown.sticker);
         s.clear(Color::rgb(24, 26, 33));
         // At its own size and at half.
         assert!(s.kept_bitmap(Rect::new(10, 10, 300, 200), large, false));
@@ -1367,6 +1370,10 @@ mod tests {
         for (i, side) in [32, 40, 64].into_iter().enumerate() {
             let at = Rect::new(320 + 80 * i as i32, 130, side, side);
             assert!(s.kept_bitmap(at, avatar, true));
+        }
+        // One with clear parts, shrunk and grown.
+        for (x, side) in [(400, 20), (430, 70)] {
+            assert!(s.kept_bitmap(Rect::new(x, 390, side, side), sticker, false));
         }
         // Covers with rounded corners, one cut by a clip.
         assert!(s.kept_cover(Rect::new(10, 230, 200, 200), banner, 16));
@@ -1555,8 +1562,12 @@ mod tests {
             version: 1,
             avatar: photo(64, 64, 40),
             banner: photo(400, 100, 90),
+            sticker: photo(48, 48, 7),
             huge: None,
         };
+        for (i, texel) in shown.sticker.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            texel[3] = 255 - (i / 48 * 5) as u8;
+        }
         assert_eq!(frame(&mut quads, &mut list, &shown, "first"), whole(&list));
         assert_eq!(list.sprites().len(), 64 * 64 * 4);
         // The same pictures again: nothing of theirs is uploaded.
@@ -1910,6 +1921,81 @@ mod tests {
         dialogs(&mut list, &shown);
         render((&device, &queue), &mut Quads::new(&device), &sealed, &list);
         assert!(refused == read(&device, &queue, &sealed));
+    }
+
+    /// The shaders are compiled as a window opens, and the tests that draw
+    /// with them need a GPU: this one tells a broken shader without.
+    #[test]
+    fn every_shader_compiles() {
+        use w::naga::front::wgsl::parse_str;
+        use w::naga::valid::{Capabilities, ValidationFlags, Validator};
+        for (name, source) in [
+            ("ui", include_str!("ui.wgsl")),
+            ("video", include_str!("video.wgsl")),
+            ("layer", include_str!("layer.wgsl")),
+            ("blur", include_str!("blur.wgsl")),
+        ] {
+            let module = parse_str(source).unwrap_or_else(|e| panic!("{name}.wgsl: {e:?}"));
+            let mut validator = Validator::new(ValidationFlags::all(), Capabilities::empty());
+            let checked = validator.validate(&module);
+            assert!(checked.is_ok(), "{name}.wgsl: {:?}", checked.err());
+        }
+    }
+
+    #[test]
+    #[ignore = "a measurement; needs a GPU, or lavapipe through VK_ICD_FILENAMES and WGPU_BACKEND=vulkan"]
+    fn time_pictures() {
+        let (device, queue, name) = headless();
+        println!("adapter: {name}");
+        let (still, large, small) = (photo(800, 600, 0), photo(2048, 1536, 7), photo(384, 256, 9));
+        let of = |id, width, height, rgba| Picture {
+            id,
+            version: 1,
+            width,
+            height,
+            rgba,
+        };
+        for scale in [1., 2.] {
+            let mut list = Surface::scaled_recorder(1280, 800, scale, 8192);
+            let target = canvas(&device, list.device_width(), list.device_height());
+            let mut quads = Quads::new(&device);
+            let mut run = |label: &str, draw: &dyn Fn(&mut Surface)| {
+                let mut times = Vec::new();
+                for _ in 0..60 {
+                    list.reset();
+                    list.clear(Color::rgb(24, 26, 33));
+                    draw(&mut list);
+                    let start = Instant::now();
+                    render((&device, &queue), &mut quads, &target, &list);
+                    device.poll(w::PollType::Wait).expect("poll");
+                    times.push(start.elapsed().as_secs_f64() * 1000.);
+                }
+                let first = times[0];
+                times.sort_by(f64::total_cmp);
+                println!(
+                    "{scale}x {label}: {:.2} ms median, {:.2} least, {first:.2} the first",
+                    times[times.len() / 2],
+                    times[0],
+                );
+            };
+            run("an empty window", &|_| ());
+            run("six pictures of messages", &|s| {
+                for i in 0..6 {
+                    let at = Rect::new(20 + i % 3 * 410, 20 + i / 3 * 310, 398, 298);
+                    assert!(s.kept_cover(at, of(i as u64, 800, 600, &still), 9));
+                }
+            });
+            run("sixty links' pictures", &|s| {
+                for i in 0..60 {
+                    let at = Rect::new(20 + i % 12 * 100, 20 + i / 12 * 100, 38, 38);
+                    assert!(s.kept_cover(at, of(6, 384, 256, &small), 6));
+                }
+            });
+            run("the viewer's picture", &|s| {
+                let at = Rect::new(160, 40, 960, 720);
+                assert!(s.kept_cover(at, of(7, 2048, 1536, &large), 10));
+            });
+        }
     }
 
     #[test]

@@ -436,11 +436,13 @@ fn cover_crops_about_the_middle_and_rounds_the_corners() {
     assert_eq!(pixel(&s, 20, 10), [0, 200, 0, 255]);
     assert_eq!(pixel(&s, 10, 0), [0, 200, 0, 255]);
     assert_eq!(pixel(&s, 9, 10), [255, 255, 255, 255]);
-    // Wide, it keeps the middle two columns at full height.
+    // Wide, it keeps the middle two columns at full height, and one goes
+    // over into the other between their middles.
     s.clear(WHITE);
     assert!(s.cover(Rect::new(0, 0, 40, 20), 4, 1, &rgba, 8));
-    assert_eq!(pixel(&s, 12, 10), [0, 200, 0, 255]);
-    assert_eq!(pixel(&s, 28, 10), [0, 0, 200, 255]);
+    assert_eq!(pixel(&s, 9, 10), [0, 200, 0, 255]);
+    assert_eq!(pixel(&s, 30, 10), [0, 0, 200, 255]);
+    assert_eq!(pixel(&s, 20, 10), [0, 95, 105, 255]);
     // The corners are cut as a rounded rectangle cuts them.
     let mut shape = Surface::new(40, 20);
     shape.clear(WHITE);

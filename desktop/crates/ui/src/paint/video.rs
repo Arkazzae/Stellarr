@@ -3,8 +3,13 @@
 //! picture for the GPU, which samples and converts it exactly as this CPU
 //! path does, step for step in f32 (see app/src/video.wgsl).
 
+use super::sample::{Axis, Tap, lerp};
 use super::{Color, Edge, Rect, Surface, blend};
 use std::sync::Arc;
+
+/// The most taps a side: every texel row of a screen shared into a small tile
+/// still counts towards one.
+const MOST: u32 = 3;
 
 /// One video picture: 8-bit I420 at the stream's own size, BT.601 studio range.
 #[derive(Clone)]
@@ -120,8 +125,8 @@ impl Surface {
         };
         let left = i64::from(area.x) - i64::from(dest.x);
         let top = i64::from(area.y) - i64::from(dest.y);
-        let columns = sizes.map(|(w, _)| Axis::new(w, dest.width, left, area.width));
-        let lines = sizes.map(|(_, h)| Axis::new(h, dest.height, top, area.height));
+        let columns = sizes.map(|(w, _)| Axis::new(w, dest.width, left, area.width, MOST));
+        let lines = sizes.map(|(_, h)| Axis::new(h, dest.height, top, area.height, MOST));
         let (first_x, first_y) = (
             (i64::from(area.x) - i64::from(rect.x)) as usize,
             (i64::from(area.y) - i64::from(rect.y)) as usize,
@@ -189,56 +194,6 @@ fn place(rect: Rect, w: u32, h: u32, fit: Fit) -> Rect {
         dw as u32,
         dh as u32,
     )
-}
-
-/// One bilinear tap along an axis: the two neighbouring texels, already
-/// held to the plane, and the weight of the second.
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct Tap {
-    a: usize,
-    b: usize,
-    f: f32,
-}
-
-/// The taps of one plane along one axis for a run of drawn pixels: as many
-/// to a pixel as the picture shrinks by half, from one to three, spread
-/// evenly across it. Shrunk, every texel row of a screen shared into a
-/// small tile still counts towards one.
-struct Axis {
-    n: usize,
-    taps: Vec<Tap>,
-}
-
-impl Axis {
-    /// `size` texels drawn over `drawn` pixels, for the pixels `from` to
-    /// `from + count` counted from the picture's first.
-    fn new(size: u32, drawn: u32, from: i64, count: u32) -> Self {
-        let n = u64::from(size).div_ceil(2 * u64::from(drawn)).clamp(1, 3) as usize;
-        let s = size as f32 / drawn as f32;
-        let last = i64::from(size) - 1;
-        let mut taps = Vec::with_capacity(n * count as usize);
-        for l in from..from + i64::from(count) {
-            for i in 0..n {
-                let t = (l as f32 + (i as f32 + 0.5) / n as f32) * s - 0.5;
-                let t0 = t.floor();
-                let at = t0 as i64;
-                taps.push(Tap {
-                    a: at.clamp(0, last) as usize,
-                    b: (at + 1).clamp(0, last) as usize,
-                    f: t - t0,
-                });
-            }
-        }
-        Self { n, taps }
-    }
-
-    fn at(&self, k: usize) -> &[Tap] {
-        &self.taps[k * self.n..(k + 1) * self.n]
-    }
-}
-
-fn lerp(a: f32, b: f32, t: f32) -> f32 {
-    a + (b - a) * t
 }
 
 /// The mean of the bilinear taps, rows outermost, in 0..255.
@@ -527,8 +482,8 @@ mod tests {
         }
         // One texel lines on a sixth: three taps a side still see them all.
         let lines = frame(12, 12, |x, _| if x % 2 == 0 { 16 } else { 235 }, (128, 128));
-        let columns = Axis::new(12, 2, 0, 2);
-        assert_eq!(columns.n, 3);
+        let columns = Axis::new(12, 2, 0, 2, MOST);
+        assert_eq!(columns.at(0).len(), 3);
         let mut sixth = Surface::new(2, 2);
         assert!(sixth.video(Rect::new(0, 0, 2, 2), &lines, Fit::Cover, 0));
         for (got, want) in pixel(&sixth, 1, 1).into_iter().zip(mid) {
@@ -555,12 +510,7 @@ mod tests {
             }
         }
         // And each tap lands on a whole texel with nothing of the next.
-        let axis = Axis::new(48, 48, 0, 48);
-        assert!(
-            axis.taps
-                .iter()
-                .enumerate()
-                .all(|(i, t)| t.a == i && t.f == 0.0)
-        );
+        let axis = Axis::new(48, 48, 0, 48, MOST);
+        assert!((0..48).all(|i| matches!(axis.at(i), [t] if t.a == i && t.f == 0.0)));
     }
 }

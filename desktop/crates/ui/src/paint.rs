@@ -12,6 +12,7 @@ mod kept;
 mod layer;
 mod print;
 mod record;
+mod sample;
 pub use backdrop::{Backdrop, Behind, Shrunk};
 pub(crate) use cast::artwork;
 pub use kept::{Picture, SPRITE_ROWS, SPRITE_SIDE};
@@ -19,6 +20,7 @@ pub use layer::Layer;
 pub(crate) use print::Print;
 pub use record::Command;
 pub(crate) use record::ICON_SLOT;
+use sample::Texels;
 mod shadow;
 mod video;
 pub use video::{Fit, Video, Yuv};
@@ -246,19 +248,14 @@ impl Surface {
         if self.recording.is_some() {
             return self.record_picture(rect, source);
         }
-        let sample = |p: usize, n: u32, d: u32| (2 * p + 1) * n as usize / (2 * d as usize);
-        self.rows(rect, |x, y, row| {
-            let sy = source.y as usize + sample(y, source.height, rect.height);
-            for (dx, pixel) in row.iter_mut().enumerate() {
-                let sx = source.x as usize + sample(x + dx, source.width, rect.width);
-                let i = 4 * (sy * ART_WIDTH as usize + sx);
-                blend(
-                    pixel,
-                    Color::rgba(ART[i], ART[i + 1], ART[i + 2], ART[i + 3]),
-                    255,
-                );
-            }
-        });
+        let stride = ART_WIDTH as usize;
+        let from = Texels {
+            rgba: &ART[4 * (source.y as usize * stride + source.x as usize)..],
+            stride,
+            width: source.width,
+            height: source.height,
+        };
+        self.draw_texels(rect, &from, 0, false);
     }
 
     /// Dynamic RGBA sprites packed consecutively into the transient GPU texture.
@@ -309,22 +306,13 @@ impl Surface {
                 1 + u32::from(round),
             );
         } else {
-            self.rows(r, |x, y, row| {
-                let sample = |v: usize, n: u32, d: u32| (2 * v + 1) * n as usize / (2 * d as usize);
-                let sy = sample(y, h, r.height);
-                for (i, pixel) in row.iter_mut().enumerate() {
-                    if round {
-                        let dx = (2 * (x + i) + 1) as f32 / r.width as f32 - 1.;
-                        let dy = (2 * y + 1) as f32 / r.height as f32 - 1.;
-                        if dx * dx + dy * dy > 1. {
-                            continue;
-                        }
-                    }
-                    let offset = 4 * (sy * w as usize + sample(x + i, w, r.width));
-                    let c = &rgba[offset..offset + 4];
-                    blend(pixel, Color::rgba(c[0], c[1], c[2], c[3]), 255);
-                }
-            });
+            let from = Texels {
+                rgba,
+                stride: w as usize,
+                width: w,
+                height: h,
+            };
+            self.draw_texels(r, &from, 0, round);
         }
         true
     }
@@ -422,24 +410,13 @@ impl Surface {
             self.record_rounded_image(r, source, radius);
             return true;
         }
-        let radius = radius as usize;
-        let width = r.width as usize;
-        self.rows(r, |x, y, pixels| {
-            let sample = |v: usize, n: u32, d: u32| (2 * v + 1) * n as usize / (2 * d as usize);
-            let source = row(sample(y, ch, r.height) as u32);
-            let depth = y.min(r.height as usize - 1 - y);
-            let edge = Edge::new(depth, radius, 0);
-            for (i, pixel) in pixels.iter_mut().enumerate() {
-                let d = (x + i).min(width - 1 - (x + i));
-                let coverage = edge.coverage(d);
-                if coverage == 0 {
-                    continue;
-                }
-                let offset = 4 * sample(x + i, cw, r.width);
-                let c = &source[offset..offset + 4];
-                blend(pixel, Color::rgba(c[0], c[1], c[2], c[3]), coverage);
-            }
-        });
+        let from = Texels {
+            rgba: &rgba[4 * (cy * w + cx) as usize..],
+            stride: w as usize,
+            width: cw,
+            height: ch,
+        };
+        self.draw_texels(r, &from, radius, false);
         true
     }
 
