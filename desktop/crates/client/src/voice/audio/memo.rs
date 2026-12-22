@@ -367,7 +367,18 @@ impl Controller {
         pcm: crate::voice::board::Pcm,
         level: u8,
     ) -> ResultWire<Playback> {
-        if self.current.is_some() || self.tx.is_closed() {
+        if self.current.is_some() {
+            return Err(DEVICE);
+        }
+        self.play_beside(pcm, level)
+    }
+    /// The same in a call as well, which mixes it into its own.
+    pub(in crate::voice) fn play_beside(
+        &self,
+        pcm: crate::voice::board::Pcm,
+        level: u8,
+    ) -> ResultWire<Playback> {
+        if self.tx.is_closed() {
             return Err(DEVICE);
         }
         let gain = self.routes.tuning.output_volume as f32 * level as f32 / 10000.;

@@ -299,6 +299,7 @@ fn device(name: Option<&str>, failed: Flag) -> Option<Device> {
         device: name.map(str::to_owned),
         ticket: 0,
         failed,
+        denied: Flag::default(),
         wanted: Arc::new(true.into()),
     };
     let ask = Ask {

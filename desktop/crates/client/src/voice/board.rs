@@ -82,6 +82,13 @@ pub struct Board {
 pub struct Library {
     pub servers: Vec<Group>,
     pub selected_id: Option<String>,
+    /// The longest a join sound may be.
+    #[serde(default = "join_seconds")]
+    pub max_seconds: f64,
+}
+/// The web's own limit, for a server that does not name one.
+fn join_seconds() -> f64 {
+    5.
 }
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -124,7 +131,6 @@ pub enum Request {
     Change(String, Edit),
     Preview(String, bool),
     Bindings(keys::Bindings),
-    Volume(u8),
     Audible(bool),
 }
 #[derive(Debug)]
@@ -133,7 +139,6 @@ pub enum View {
     Library(Library),
     Preview(Pcm),
     Keys(keys::Bindings),
-    Volume(u8),
     Audible(bool),
 }
 #[derive(Debug)]
@@ -141,8 +146,12 @@ pub struct Account {
     /// The account's own id, so the call's sounds know your arrival from others'.
     pub me: String,
     pub keys: keys::Bindings,
-    pub volume: u8,
     pub arrivals: bool,
+    /// The voice section as the account keeps it, null when it never had
+    /// one; none when it could not be read.
+    pub voice: Option<Value>,
+    /// The sensitivity, which the account keeps with its preferences.
+    pub sensitivity: Option<u8>,
 }
 impl Account {
     /// The account's id and its settings for the voice, with the defaults
@@ -150,6 +159,7 @@ impl Account {
     pub(super) async fn load(api: &Api) -> (Self, bool) {
         let (me, settings) = tokio::join!(get(api, "/api/me"), get(api, "/api/me/settings"));
         let whole = me.is_ok() && settings.is_ok();
+        let voice = settings.as_ref().ok().map(|s| s["voice"].clone());
         let settings = settings.unwrap_or_default();
         let me = me.unwrap_or_default();
         let account = Self {
@@ -159,10 +169,10 @@ impl Account {
                 .unwrap_or_default()
                 .into(),
             keys: keys::Bindings::parse(&settings["keybinds"]),
-            volume: settings["voice"]["soundboardVolume"]
+            voice,
+            sensitivity: me["preferences"]["vadSensitivity"]
                 .as_u64()
-                .unwrap_or(100)
-                .min(100) as u8,
+                .map(|v| v.min(100) as u8),
             arrivals: me["preferences"]["joinLeaveSound"]
                 .as_bool()
                 .unwrap_or(false),
@@ -314,18 +324,6 @@ pub(crate) async fn execute(api: &Api, req: Request) -> ResultWire<View> {
             )
             .await?;
             return Ok(View::Keys(keys));
-        }
-        Volume(level) if level <= 100 => {
-            let mut voice = get(api, "/api/me/settings").await?["voice"].take();
-            if voice.is_null() {
-                voice = json!({})
-            }
-            if !voice.is_object() {
-                return Err(INVALID);
-            }
-            voice["soundboardVolume"] = json!(level);
-            send(api.client.put(format!("{settings}/voice")).json(&voice)).await?;
-            return Ok(View::Volume(level));
         }
         Preview(id, arrival) => {
             let sound = if arrival {

@@ -5,7 +5,7 @@
 //! call.
 use super::{
     super::media::{downmix::Downmix, resample::Resampler},
-    DEVICE, Flag, ResultWire,
+    DEVICE, Flag, ResultWire, failing,
     opener::Held,
     ring::{Reader, Writer, ring},
 };
@@ -31,6 +31,7 @@ impl Source {
         dev: Device,
         config: cpal::SupportedStreamConfig,
         failed: Flag,
+        denied: &Flag,
         held: Held,
     ) -> ResultWire<(Stream, Self)> {
         let rate = config.sample_rate().0;
@@ -44,8 +45,8 @@ impl Source {
             SampleFormat::U16 => build::<u16>,
             SampleFormat::I32 => build::<i32>,
             _ => return Err(DEVICE),
-        }(&dev, config.config(), into, failed)?;
-        stream.play().map_err(|_| DEVICE)?;
+        }(&dev, config.config(), into, failed, denied)?;
+        stream.play().map_err(failing(denied))?;
         Ok((stream, Self { _held: held, ring }))
     }
     /// What the device has recorded and the call has not read yet.
@@ -59,6 +60,7 @@ fn build<T>(
     config: StreamConfig,
     mut into: Writer,
     failed: Flag,
+    denied: &Flag,
 ) -> ResultWire<Stream>
 where
     T: cpal::SizedSample,
@@ -98,5 +100,5 @@ where
         err,
         None,
     )
-    .map_err(|_| DEVICE)
+    .map_err(failing(denied))
 }

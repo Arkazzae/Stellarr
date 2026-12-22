@@ -831,8 +831,9 @@ fn the_signed_in_account_reads_its_own_people() {
         Update::Account(Box::new(board::Account {
             me: me.into(),
             keys: Default::default(),
-            volume: 100,
             arrivals: true,
+            voice: None,
+            sensitivity: None,
         }))
     };
     ui.update(account("ada"));

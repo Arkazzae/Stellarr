@@ -116,7 +116,6 @@ async fn soundboard() {
         matches!(v, View::Audible(false))
     })
     .await;
-    op(reader, Volume(35), |v| matches!(v, View::Volume(35))).await;
     let mut keys = Keys::default();
     keys.assign(4, None).unwrap();
     op(
@@ -133,7 +132,6 @@ async fn soundboard() {
         .json()
         .await
         .unwrap();
-    assert_eq!(settings["voice"]["soundboardVolume"], 35);
     assert_eq!(
         settings["keybinds"]["bindings"]["toggleMute"]["code"],
         "KeyM"

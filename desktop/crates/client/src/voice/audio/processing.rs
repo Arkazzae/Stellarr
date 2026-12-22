@@ -7,7 +7,7 @@ use sonora::{
     config::{NoiseSuppression, NoiseSuppressionLevel},
 };
 use std::collections::VecDeque;
-use stellarr_denoise::detector::{self, Detector, Options, QUANTUM};
+use stellarr_denoise::detector::{self, Detector, Options, Post, QUANTUM};
 use stellarr_denoise::{Gtcrn, Rnnoise, Speex};
 
 /// Noise suppression, as the web names and stores its modes.
@@ -131,6 +131,8 @@ pub(super) struct Failed;
 struct Quanta {
     speex: Option<Speex>,
     detector: Detector,
+    /// What the detector last posted.
+    heard: Option<Post>,
     quantum: [f32; QUANTUM],
     cleaned: [f32; QUANTUM],
     filled: usize,
@@ -145,6 +147,7 @@ impl Quanta {
         Self {
             speex: speex.then(|| Speex::new(48000)),
             detector,
+            heard: None,
             quantum: [0.; QUANTUM],
             cleaned: [0.; QUANTUM],
             filled: 0,
@@ -160,7 +163,8 @@ impl Quanta {
                     speex.process(&mut self.quantum);
                 }
                 // Without a gate or a leveller the detector only listens.
-                self.detector.process(&self.quantum, &mut self.cleaned);
+                let post = self.detector.process(&self.quantum, &mut self.cleaned);
+                self.heard = post.or(self.heard);
                 if self.detector.shapes() {
                     self.output.extend(self.cleaned);
                 } else {
@@ -244,11 +248,12 @@ fn run(p: &mut AudioProcessing, frame: &mut [f32; N]) -> Result<(), Failed> {
 }
 /// The detector the web builds into the capture graph (gateNode.ts): the
 /// gate when the speech gate or push to talk wants one, the leveller for
-/// automatic gain, at the dial's thresholds.
-fn detector(t: Tuning, ptt: bool) -> Detector {
+/// automatic gain, at the dial's thresholds. `meter` posts the level while
+/// nobody speaks too, as the web's microphone check asks for.
+fn detector(t: Tuning, ptt: bool, meter: bool) -> Detector {
     Detector::new(Options {
         thresholds: Some(detector::thresholds(f64::from(t.vad_sensitivity))),
-        publish_silent_levels: false,
+        publish_silent_levels: meter,
         gate: t.input_gate || ptt,
         leveller: t.auto_gain_control,
     })
@@ -256,6 +261,18 @@ fn detector(t: Tuning, ptt: bool) -> Detector {
 impl Capture {
     /// The chain for `t`; `ptt` builds the gate push to talk holds.
     pub fn new(t: Tuning, ptt: bool) -> Self {
+        Self::made(t, ptt, false)
+    }
+    /// The chain for the settings' microphone check, whose detector also
+    /// says how loud a silence is.
+    pub fn listening(t: Tuning) -> Self {
+        Self::made(t, false, true)
+    }
+    /// What the detector last made of the sound before its gate.
+    pub fn heard(&self) -> Option<Post> {
+        self.quanta.heard
+    }
+    fn made(t: Tuning, ptt: bool, meter: bool) -> Self {
         let front = (t.echo_cancellation || t.noise.built_in()).then(|| {
             processor(Config {
                 echo_canceller: t.echo_cancellation.then(Default::default),
@@ -266,7 +283,7 @@ impl Capture {
                 ..Default::default()
             })
         });
-        let mut detector = detector(t, ptt);
+        let mut detector = detector(t, ptt, meter);
         // Made for push to talk, the gate starts shut until the key opens it.
         if ptt {
             detector.hold(Some(false));

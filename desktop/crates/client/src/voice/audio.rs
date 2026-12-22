@@ -1,10 +1,10 @@
 //! CPAL streams for negotiated calls and explicit local capture. Audio callbacks
 //! never wait on the network and queues are bounded even during stalls.
+pub(super) mod check;
 pub mod level;
 pub mod memo;
 mod opener;
 pub mod player;
-pub(super) mod probe;
 mod processing;
 mod ring;
 mod share;
@@ -214,15 +214,35 @@ impl Devices {
 /// A stream outside a call, as a voice message's or the device test's, fed
 /// from or into `samples` at 48 kHz.
 fn start(name: Option<&str>, input: bool, samples: Samples, failed: Flag) -> ResultWire<Stream> {
-    let (dev, config) = device(name, input)?;
+    let (dev, config) = device(name, input, &Flag::default())?;
     if input {
         capture(dev, config, samples, failed)
     } else {
         playback(dev, config, samples, failed)
     }
 }
+/// Whether the system refused the device, as Windows does while its privacy
+/// settings keep the microphone from apps, rather than failed to open it.
+fn refused(error: &impl std::fmt::Display) -> bool {
+    let text = error.to_string();
+    text.contains("0x80070005") || text.contains("Permission denied")
+}
+/// Marks a refusal on its way to the one error the calls tell.
+fn failing<E: std::fmt::Display>(denied: &Flag) -> impl Fn(E) -> &'static str {
+    move |error| {
+        if refused(&error) {
+            denied.store(true, Ordering::Release);
+        }
+        DEVICE
+    }
+}
 /// A device by name, or the system's, with its default configuration.
-fn device(name: Option<&str>, input: bool) -> ResultWire<(Device, cpal::SupportedStreamConfig)> {
+/// `denied` is raised when the system keeps it from the app.
+fn device(
+    name: Option<&str>,
+    input: bool,
+    denied: &Flag,
+) -> ResultWire<(Device, cpal::SupportedStreamConfig)> {
     let host = cpal::default_host();
     let dev = if let Some(name) = name {
         if input {
@@ -245,7 +265,7 @@ fn device(name: Option<&str>, input: bool) -> ResultWire<(Device, cpal::Supporte
     } else {
         dev.default_output_config()
     }
-    .map_err(|_| DEVICE)?;
+    .map_err(failing(denied))?;
     Ok((dev, config))
 }
 fn capture(

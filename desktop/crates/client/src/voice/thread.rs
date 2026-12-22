@@ -5,7 +5,8 @@
 //! and the last one has ended, its devices closed, before the next begins.
 
 use super::{
-    Api, Ends, Event, KeyRequests, LOST, Output, Receiver, Update, board, outbox::Outbox, run_calls,
+    Api, Ends, Event, KeyRequests, LOST, Output, Receiver, Update, board, outbox::Outbox,
+    preferences::Keeper, run_calls,
 };
 use std::{
     future::Future,
@@ -78,7 +79,7 @@ impl VoiceThread {
     pub(crate) async fn serve(
         &self,
         api: Arc<Api>,
-        rx: Receiver,
+        (rx, keeper): (Receiver, Arc<Keeper>),
         out: &Output,
         keys: Ends,
         requests: KeyRequests,
@@ -91,9 +92,10 @@ impl VoiceThread {
         let read = Arc::new(AtomicBool::new(false));
         loop {
             let job = {
-                let (api, mut rx, keys, requests, mail, read) = (
+                let (api, mut rx, keeper, keys, requests, mail, read) = (
                     api.clone(),
                     rx.clone(),
+                    keeper.clone(),
                     keys.clone(),
                     requests.clone(),
                     mail.clone(),
@@ -107,6 +109,7 @@ impl VoiceThread {
                                 account(&api, &mail).await;
                                 read.store(true, Ordering::Relaxed);
                             }
+                            keeper.follow(&api, &mail).await
                         }
                     };
                     let calls = async move {
@@ -167,7 +170,7 @@ const ACCOUNT_TRIES: u32 = 5;
 /// The account's settings for the voice. Ones that cannot be read are not
 /// taken at their defaults, as the web keeps what the device has when its
 /// read fails (ClientSettingsSync.tsx): a server that has not answered yet
-/// says nothing of the account's volume or keys. They are read again a
+/// says nothing of the account's voice or keys. They are read again a
 /// while later, and only the last try goes on with what it could read, the
 /// rest at the defaults the voice starts with anyway.
 async fn account(api: &Api, mail: &Outbox) {
@@ -260,7 +263,10 @@ mod tests {
                     if settings <= failing {
                         ("503 Service Unavailable", json!({}))
                     } else {
-                        ("200 OK", json!({"voice":{"soundboardVolume":72}}))
+                        (
+                            "200 OK",
+                            json!({"voice":{"version":1,"soundboardVolume":72}}),
+                        )
                     }
                 } else {
                     assert!(request.starts_with("GET /api/me "), "{request}");
@@ -314,7 +320,8 @@ mod tests {
         let [Event::Voice(Update::Account(account))] = &delivered[..] else {
             panic!("not one account")
         };
-        assert!(account.volume == 72 && account.arrivals);
+        let voice = account.voice.as_ref().unwrap();
+        assert!(voice["soundboardVolume"] == 72 && account.arrivals);
     }
 
     // The calls decide when a voice ends: settings the server keeps

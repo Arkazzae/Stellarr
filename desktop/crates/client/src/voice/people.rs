@@ -100,9 +100,8 @@ impl People {
     }
 }
 
-/// The account's file beside the voice settings, named after its id as the
-/// web's key is.
-pub(super) fn location(settings: &Path, owner: &str) -> Option<PathBuf> {
+/// An account's file name, after its id as the web's keys are.
+pub(super) fn file_name(owner: &str) -> Option<String> {
     if owner.is_empty() || owner.len() > 128 {
         return None;
     }
@@ -114,12 +113,12 @@ pub(super) fn location(settings: &Path, owner: &str) -> Option<PathBuf> {
             name.push_str(&format!("%{b:02X}"));
         }
     }
-    Some(
-        settings
-            .parent()?
-            .join("voice-participants")
-            .join(name + ".json"),
-    )
+    Some(name + ".json")
+}
+/// The account's file beside the voice settings.
+pub(super) fn location(settings: &Path, owner: &str) -> Option<PathBuf> {
+    let name = file_name(owner)?;
+    Some(settings.parent()?.join("voice-participants").join(name))
 }
 
 fn now() -> u64 {

@@ -26,6 +26,12 @@ pub struct Picture {
     serial: u64,
 }
 
+/// By its serial: every picture made is its own.
+impl PartialEq for Picture {
+    fn eq(&self, other: &Self) -> bool {
+        self.serial == other.serial
+    }
+}
 impl fmt::Debug for Picture {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Picture")

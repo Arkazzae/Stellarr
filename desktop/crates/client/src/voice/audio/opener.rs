@@ -36,6 +36,9 @@ pub(in crate::voice) struct Request {
     pub ticket: u64,
     /// Raised by the stream's error callback once it is open.
     pub failed: Flag,
+    /// Raised when the system keeps the device from the app, before the
+    /// answer that it did not open.
+    pub denied: Flag,
     /// Lowered when the call stops waiting for it: an open given up on
     /// before its turn is not made at all.
     pub wanted: Flag,
@@ -338,10 +341,11 @@ impl Backend for Cpal {
     type Opened = Opened;
     fn open(&mut self, ask: &Ask, held: Held) -> Option<(cpal::Stream, Opened)> {
         let request = &ask.request;
-        let (dev, config) = super::device(request.device.as_deref(), ask.input).ok()?;
+        let (dev, config) =
+            super::device(request.device.as_deref(), ask.input, &request.denied).ok()?;
         let failed = request.failed.clone();
         if ask.input {
-            let (stream, source) = Source::open(dev, config, failed, held).ok()?;
+            let (stream, source) = Source::open(dev, config, failed, &request.denied, held).ok()?;
             Some((stream, Opened::Microphone(source)))
         } else {
             let (stream, sink) = Sink::open(dev, config, failed, held, ask.everywhere).ok()?;
@@ -446,6 +450,7 @@ mod tests {
                 device: device.map(str::to_string),
                 ticket,
                 failed: Flag::default(),
+                denied: Flag::default(),
                 wanted: Arc::new(AtomicBool::new(true)),
             },
         }

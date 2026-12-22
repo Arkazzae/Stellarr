@@ -161,6 +161,7 @@ impl<S> Side<S> {
                 device: open.device,
                 ticket: open.ticket,
                 failed: asked.failed.clone(),
+                denied: Flag::default(),
                 wanted: asked.wanted.clone(),
             });
             self.asked = Some(asked);

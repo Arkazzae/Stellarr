@@ -193,7 +193,7 @@ fn channel_event(client: &Client, rx: &mpsc::Receiver<()>, deadline: Instant) ->
         match client.try_recv().unwrap() {
             Event::Voice(stellarr_client::voice::Update::Account(account)) => {
                 assert!(account.arrivals);
-                assert_eq!(account.volume, 72);
+                assert_eq!(account.voice.unwrap()["soundboardVolume"], 72);
             }
             Event::Social(stellarr_client::social::View::Sync(list)) => {
                 assert!(

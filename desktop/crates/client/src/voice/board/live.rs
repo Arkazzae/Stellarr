@@ -44,12 +44,18 @@ impl Controller {
     pub fn board_arrivals(&self) -> bool {
         self.board.arrivals
     }
-    pub fn board_settings(&mut self, volume: u8, arrivals: bool) {
+    /// The soundboard's level, kept like every other voice setting.
+    pub fn set_board_volume(&mut self, volume: u8) {
         if volume == 0 {
             self.playing.clear()
         }
-        self.board.volume = volume.min(100);
-        self.board.arrivals = arrivals;
+        self.board_level = volume.min(100);
+        self.board.volume = self.board_level;
+        self.send();
+    }
+    /// Whether people's arrivals and leaves are heard.
+    pub fn set_board_arrivals(&mut self, on: bool) {
+        self.board.arrivals = on;
         self.send();
     }
     pub fn board_progress(&self, id: &str) -> Option<f32> {
@@ -112,6 +118,11 @@ impl Controller {
         }
         self.board_command(Action::Preview(pcm));
         Ok(None)
+    }
+    /// Plays a join sound for its chooser alone, in a call as well as
+    /// outside one, on the chosen speaker.
+    pub fn join_preview(&self, pcm: Pcm) -> ResultWire<memo::Playback> {
+        self.play_beside(pcm, self.board_level)
     }
 }
 pub(in crate::voice) fn now_ms() -> i64 {

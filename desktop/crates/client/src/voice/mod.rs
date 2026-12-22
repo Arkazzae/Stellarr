@@ -1,17 +1,20 @@
 //! Server voice and private calls. Each join owns an independent hub socket. Dropping the
 //! future closes that seat, RTP transport, and both devices together.
 pub mod board;
+pub mod check;
 mod devices;
 mod fx;
 pub mod keys;
 mod people;
 mod preferences;
 pub mod problem;
+mod settings;
 mod stage;
 mod talk;
 mod video;
 pub use devices::{DeviceKind, Fallback};
 pub use fx::Fx;
+pub use settings::{Dial, Switch};
 pub use stage::Tile;
 pub use video::{Picture, Source};
 mod audio;
@@ -96,8 +99,9 @@ pub enum Update {
     Activity(u64, Option<Activity>),
     RoomClip(u64, String, Instant, Duration),
     Account(Box<board::Account>),
+    /// The account did not take the sensitivity, and holds this one.
+    Sensitivity(u8),
     BoardError(u64),
-    Devices(u64, devices::Choices),
     Sources(u64, Vec<Track>),
     Streams(u64, Streams),
     /// A track's newest picture, at the stream's own size.
@@ -186,18 +190,19 @@ pub struct Controller {
     talk_open: bool,
     cut: bool,
     board: board::Controls,
+    /// The soundboard's level as set; `board` starts silent until it is known.
+    board_level: u8,
     board_next: Option<Instant>,
     playing: Vec<(String, Instant, Duration)>,
     pub save_notice: &'static str,
     choices: Option<devices::Choices>,
-    probe: Option<audio::probe::Probe>,
     /// The microphone's level for an activity, and the microphone open for
     /// it while there is no call.
     meter: Option<Arc<level::Meter>>,
     gauge: Option<level::Gauge>,
     /// What an activity wants of the cameras.
     cameras: Option<cameras::Order>,
-    scan: Option<std::thread::JoinHandle<devices::Choices>>,
+    checks: check::Checks,
     screens: Vec<video::Screen>,
     share_audio: bool,
     pub sources: Vec<Track>,
@@ -229,21 +234,23 @@ pub struct Controller {
     watching: Option<Track>,
     video_epoch: u64,
     routes: devices::Routes,
-    /// Where the settings are kept; none for a detached controller.
+    /// Where the voice keeps its files; none for a detached controller.
     file: Option<std::path::PathBuf>,
+    keeper: Arc<preferences::Keeper>,
 }
+/// The voice for `owner`, and what its thread serves it with.
 pub(super) fn controller(
     rooms: Vec<Channel>,
     members: HashMap<String, Vec<Member>>,
-) -> (Controller, Receiver) {
+    owner: &str,
+) -> (Controller, (Receiver, Arc<preferences::Keeper>)) {
     let (mut ui, rx) = fresh_controller(rooms, members);
     ui.file = preferences::location();
-    ui.load_voice_settings();
+    let keeper = preferences::Keeper::of(ui.file.as_deref(), owner);
+    ui.kept_by(keeper.clone());
     audio::tap::choose_speaker(ui.routes.selected[1].as_deref());
     ui.load_stage_memory();
-    // Never start at full volume while account preferences are in flight.
-    ui.board.volume = 0;
-    (ui, rx)
+    (ui, (rx, keeper))
 }
 fn fresh_controller(
     rooms: Vec<Channel>,
@@ -264,6 +271,7 @@ fn fresh_controller(
             cut: false,
             activity: None,
             board: Default::default(),
+            board_level: 100,
             board_next: None,
             playing: Vec::new(),
             tx,
@@ -293,13 +301,13 @@ fn fresh_controller(
             video_epoch: 0,
             routes: Default::default(),
             file: None,
+            keeper: Default::default(),
             choices: None,
             save_notice: "",
-            probe: None,
             meter: None,
             gauge: None,
             cameras: None,
-            scan: None,
+            checks: Default::default(),
             screens: Vec::new(),
             share_audio: false,
         },
@@ -327,6 +335,7 @@ impl Drop for Controller {
         {
             permit.stop();
         }
+        self.keeper.write();
     }
 }
 impl Controller {
@@ -363,6 +372,7 @@ impl Controller {
             self.routes.monitor = true;
             self.video_epoch += 1;
             self.solved(problem::Kind::Camera);
+            self.checks.lend_camera();
             self.capture = Some(Arc::new(video::Permit::preview()));
             self.send();
         }
@@ -422,6 +432,7 @@ impl Controller {
             Some(Source::Camera) if self.connected => {
                 self.revoke(Source::Camera);
                 self.solved(problem::Kind::Camera);
+                self.checks.lend_camera();
                 self.capture = Some(Arc::new(video::Permit::publish(false)));
             }
             Some(Source::Screen) if self.connected && !self.sharing() => {
@@ -477,7 +488,7 @@ impl Controller {
         }
     }
     fn reset(&mut self, room: Option<usize>) {
-        self.stop_probe();
+        self.end_checks();
         self.problem = None;
         for permit in [self.capture.take(), self.sharing.take()]
             .into_iter()
@@ -698,6 +709,8 @@ impl Controller {
             audio::tap::choose_speaker(self.routes.selected[1].as_deref());
         }
         self.hold_camera();
+        self.note_settings();
+        self.checks.follow(&self.routes);
         let target = self.current.map(|i| Target {
             me: self.me.clone(),
             fx: self.fx.iter().copied().collect(),
@@ -733,7 +746,7 @@ impl Controller {
             },
             video_epoch: self.video_epoch,
             routes: devices::Routes {
-                monitor: self.routes.monitor && !self.stage.hidden,
+                monitor: self.sees_camera(),
                 ..self.routes.clone()
             },
             meter: self.meter.clone(),
@@ -756,18 +769,20 @@ impl Controller {
             }
             Update::Account(account) => {
                 self.stop_talking();
-                self.me = account.me;
+                self.me.clone_from(&account.me);
                 let kept = self.file.as_deref();
                 self.people
                     .open(kept.and_then(|f| people::location(f, &self.me)));
+                let settings = self.keeper.arrived(&account);
                 self.keys = account.keys;
-                self.board_settings(account.volume, account.arrivals)
+                self.adopt(settings);
+                self.set_board_arrivals(account.arrivals)
             }
+            Update::Sensitivity(level) => self.set_dial(Dial::Sensitivity, i32::from(level)),
             Update::BoardError(g) if g == self.generation => {
                 return Some("Nie można odtworzyć dźwięku na kanale.");
             }
             Update::Activity(g, a) if g == self.generation && !self.direct => self.activity = a,
-            Update::Devices(g, choices) if g == self.generation => self.choices = Some(choices),
             Update::Sources(g, sources) if g == self.generation => {
                 let before = std::mem::replace(&mut self.sources, sources);
                 self.sources_changed(&before);
@@ -776,8 +791,7 @@ impl Controller {
             Update::Preview(g, epoch, p)
                 if g == self.generation
                     && epoch == self.video_epoch
-                    && self.routes.monitor
-                    && !self.stage.hidden
+                    && self.sees_camera()
                     && self.camera() =>
             {
                 self.preview = Some(p)
@@ -1335,12 +1349,11 @@ pub fn fixture() -> Controller {
     fresh_controller(channels, HashMap::from([("Przy ognisku".into(), members)])).0
 }
 /// A detached controller that keeps its settings in `file` and starts from
-/// what is kept there, for tests of what is saved. It saves while the
-/// returned guard lives.
+/// what is kept there, for tests of what is saved. It writes what changed
+/// when asked to and when it goes; the returned guard keeps it connected.
 #[cfg(feature = "fixtures")]
 pub fn fixture_kept(file: std::path::PathBuf) -> (Controller, Box<dyn std::any::Any>) {
     let (mut ui, rx) = fresh_controller(vec![], HashMap::new());
-    ui.file = Some(file);
-    ui.load_voice_settings();
+    ui.kept_by(Arc::new(preferences::Keeper::open(Some(file))));
     (ui, Box::new(rx))
 }

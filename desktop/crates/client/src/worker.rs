@@ -109,6 +109,7 @@ pub async fn run(
                 .map(|room| room.channel.clone())
                 .collect(),
             data.voice,
+            &data.user.id,
         );
         let channels: Vec<_> = data
             .channels

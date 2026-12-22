@@ -43,7 +43,7 @@ impl Outbox {
         }
     }
     #[cfg(test)]
-    fn queued(&self) -> Vec<Event> {
+    pub fn queued(&self) -> Vec<Event> {
         self.0.queue.lock().unwrap().drain(..).collect()
     }
 }

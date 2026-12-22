@@ -517,7 +517,6 @@ pub(super) async fn run(
     let mut devices = audio::Devices::default();
     devices.route(&target.routes);
     peer.mixer.configure(&target.routes)?;
-    let mut scan: Option<tokio::task::JoinHandle<devices::Choices>> = None;
     let mut tick = interval(Duration::from_millis(20));
     tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
     // The speaker is fed more often than the media tick, so the ring it
@@ -833,16 +832,12 @@ pub(super) async fn run(
             result=settings.changed()=>{
                 result.map_err(|_|LOST)?;
                 let old=[current.capture.clone(),current.sharing.clone()];
-                let requested=current.routes.scan;
                 let was_muted=current.muted;
                 current=settings.borrow_and_update().clone().ok_or(LOST)?;
                 if target.generation!=current.generation{return Ok(())}
                 shown.order(current.cameras.as_ref());
                 devices.route(&current.routes);
                 peer.mixer.configure(&current.routes)?;
-                if requested!=current.routes.scan && scan.is_none(){
-                    scan=Some(tokio::task::spawn_blocking(devices::Choices::scan));
-                }
                 let mut changed=muted!=talk::Talk::signalled(&current);
                 for (i,next) in [current.capture.as_ref(),current.sharing.as_ref()].into_iter().enumerate(){
                     if old[i].as_ref().is_some_and(|p|next.is_none_or(|q|!Arc::ptr_eq(p,q))){
@@ -1003,9 +998,6 @@ pub(super) async fn run(
                 if let Some((at,sequence))=switch && Instant::now()>=at{
                     switch=None;
                     if let Some(session)=&mut peer.crypto{session.switch(sequence)?;}
-                }
-                if scan.as_ref().is_some_and(|job|job.is_finished()) && let Ok(list)=scan.take().unwrap().await{
-                    out.emit(Event::Voice(Update::Devices(target.generation,list))).await;
                 }
                 if last_message.elapsed()>Duration::from_secs(45){return Err(LOST)}
                 // The activity's own camera, which the settings' preview shows
