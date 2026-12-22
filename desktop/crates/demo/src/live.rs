@@ -387,6 +387,9 @@ impl ChatScene {
             if std::mem::take(&mut self.shell.reselect) {
                 return Some(Action::Select(self.active));
             }
+            self.answer_waiting();
+        }
+        if self.action.is_none() {
             self.flush_sheet();
             if self.action.is_none() {
                 self.post_tape()

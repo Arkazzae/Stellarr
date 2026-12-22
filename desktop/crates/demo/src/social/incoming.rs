@@ -4,7 +4,7 @@
 //! over. Only a card asking for keys lies over it. Answering joins straight
 //! away only where the conversation's own checks allow a call: a plain
 //! conversation, or an encrypted one open and unlocked. A locked one is
-//! opened and unlocked first, even when the OS activates our window.
+//! opened and unlocked first, once what is on its way has its answer.
 use super::*;
 use accessibility::{Snapshot, Target};
 use accesskit::{Node, Role};
@@ -192,41 +192,62 @@ impl ChatScene {
     /// Joins the call, or opens and unlocks the conversation whose keys it
     /// needs and joins it then.
     pub(super) fn answer_call(&mut self) {
-        let Some(c) = self.ringing_conversation() else {
+        let call = self.ringing_conversation();
+        let Some(c) = call.filter(|c| !self.unanswerable(c)) else {
             return;
         };
-        if self.unanswerable(c) {
-            return;
-        }
-        if self.answerable(c) {
-            let (id, encrypted) = (c.id.clone(), encrypted(c));
-            let (name, peer) = (c.peer.display_name.clone(), c.peer.id.clone());
+        let (id, encrypted) = (c.id.clone(), encrypted(c));
+        let (name, peer) = (c.peer.display_name.clone(), c.peer.id.clone());
+        let (ready, open) = (self.answerable(c), self.is_open(c));
+        // The last one answered is the one to join.
+        self.social.answer = None;
+        if ready {
             if let Some(v) = self.voice.as_mut() {
                 v.call(&id, &name, &peer, encrypted);
                 self.relayout();
             }
-        } else if self.is_open(c) {
+        } else if open {
             self.call_here(Some(Wanted::Answer));
-        } else if self.social.open && self.social.conversation.is_some() {
-            // What is written in the open one waits there, as when the rail
-            // opens another.
-            if self.social.pending || self.action.is_some() {
-                return;
-            }
-            let (id, peer) = (c.id.clone(), c.peer.id.clone());
-            let p = &mut self.social;
-            p.friends.call = Some(peer);
-            p.wanted = Some(Wanted::Answer);
-            p.pending = true;
-            self.action = Some(Action::Social(Op::Read(id, None)));
         } else {
-            let peer = c.peer.id.clone();
-            self.action = self.follow_alert(None);
-            if self.action.is_some() {
-                self.social.friends.call = Some(peer);
-                self.social.wanted = Some(Wanted::Answer);
-            }
+            self.social.answer = Some(id);
+            self.answer_waiting();
         }
+    }
+    /// Goes on with an answer whose conversation has to open first, over
+    /// whatever else is there. One thing is on its way at a time: a message,
+    /// a file or a step of the encryption in the open conversation has its
+    /// answer first, and what is written there waits, as when the rail opens
+    /// another one.
+    pub(crate) fn answer_waiting(&mut self) {
+        let Some(id) = self.social.answer.take() else {
+            return;
+        };
+        let rings = self.ringing_conversation().filter(|c| c.id == id);
+        let Some(c) = rings else {
+            // They hung up, or it was declined.
+            return;
+        };
+        let (peer, open) = (c.peer.id.clone(), self.is_open(c));
+        let p = &self.social;
+        let under_way = p.busy() || p.transferring || p.security.is_some();
+        if self.action.is_some() || p.open && under_way {
+            self.social.answer = Some(id);
+            return;
+        }
+        if open {
+            return self.call_here(Some(Wanted::Answer));
+        }
+        let read = Op::Read(id, None);
+        if self.social.open {
+            self.send_private(read);
+        } else {
+            self.open_social();
+            self.social.friends.asked = vec![read.clone()];
+            self.action = Some(Action::Social(read));
+        }
+        self.social.friends.call = Some(peer);
+        self.social.wanted = Some(Wanted::Answer);
+        self.relayout();
     }
     /// Declines the call: its card goes at once and stays away until the
     /// caller has hung up.
@@ -500,6 +521,64 @@ mod tests {
         unlocked(&mut scene);
         let voice = scene.voice.as_ref().unwrap();
         assert!(voice.direct() == Some("dm") && voice.encrypted());
+    }
+
+    /// The answer opens another conversation, and one thing is on its way at
+    /// a time: it waits for that instead of being lost.
+    #[test]
+    fn an_answer_pressed_while_something_is_on_its_way_follows_it() {
+        let busy = || {
+            let mut scene = ringing_over(set("on"), set("off"));
+            scene.social.field.body = "szkic".into();
+            (scene.social.keyless, scene.social.pending) = (false, true);
+            let (_, answer, _) = scene.banner().unwrap();
+            press(&mut scene, answer);
+            assert!(scene.take_action().is_none());
+            scene
+        };
+        let read = Some(Action::Social(Op::Read("dm".into(), None)));
+        let mut scene = busy();
+        scene.social_result(View::Error("x"));
+        assert_eq!(scene.take_action(), read);
+        let list = std::mem::take(&mut scene.social.list);
+        let page = crate::social::tests::page(false);
+        scene.social_result(View::Conversation(list, "dm".into(), page));
+        assert!(matches!(
+            scene.take_action(),
+            Some(Action::Social(Op::Unlock(id, ..))) if id == "dm"
+        ));
+        scene.social_result(View::Unlocked(
+            "dm".into(),
+            crate::social::tests::page(true),
+        ));
+        assert_eq!(scene.voice.as_ref().unwrap().direct(), Some("dm"));
+
+        // They hung up before that: their next call is not answered by it.
+        let mut scene = busy();
+        ring(&mut scene, 2, false);
+        assert!(scene.take_action().is_none());
+        ring(&mut scene, 3, true);
+        scene.social_result(View::Error("x"));
+        assert!(scene.take_action().is_none());
+        assert_eq!(scene.social.field.body, "szkic");
+    }
+
+    /// The conversation opens under what lies over the page, as on the web.
+    #[test]
+    fn an_encrypted_call_is_answered_over_the_settings() {
+        for direct in [false, true] {
+            let mut scene = ringing_over(set("on"), set("off"));
+            if !direct {
+                assert!(scene.show_server_side());
+            }
+            scene.open_appearance();
+            scene.take_action();
+            let (_, answer, _) = scene.banner().unwrap();
+            press(&mut scene, answer);
+            let read = Some(Action::Social(Op::Read("dm".into(), None)));
+            assert_eq!(scene.take_action(), read, "{direct}");
+            assert!(scene.social.open && scene.appearance.open);
+        }
     }
 
     #[test]

@@ -59,6 +59,9 @@ pub(super) struct Panel {
     ring: Option<incoming::Held>,
     /// The conversation whose call was declined, until its caller hangs up.
     declined: Option<String>,
+    /// The conversation whose call was answered and which opens for it once
+    /// nothing else is on its way.
+    answer: Option<String>,
     ringing: std::collections::HashMap<String, (i64, Option<String>)>,
     /// Who is in each private call that has anyone in it, by conversation.
     calls: std::collections::HashMap<String, Vec<String>>,
@@ -380,6 +383,7 @@ impl Panel {
             ringing: std::mem::take(&mut self.ringing),
             calls: std::mem::take(&mut self.calls),
             declined: self.declined.take(),
+            answer: self.answer.take(),
             parked: std::mem::take(&mut self.parked),
             uploads: std::mem::take(&mut self.uploads),
             out: self.out.take(),
