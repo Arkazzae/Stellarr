@@ -902,6 +902,18 @@ mod tests {
         assert_eq!(c.settings_layout().offset, page);
     }
     #[test]
+    fn the_languages_stand_between_two_pixels_as_in_the_browser() {
+        let mut c = scene(1280, 800);
+        open(&mut c, Some(Page::Language));
+        let l = c.settings_layout();
+        let rows = l.items.iter().filter_map(|i| match i.target {
+            Target::Language(_) => Some((i.rect.y, i.rest)),
+            _ => None,
+        });
+        // 152.94, 214.125 and 275.31 px.
+        assert_eq!(rows.collect::<Vec<_>>(), [(153, -4), (214, 8), (275, 20)]);
+    }
+    #[test]
     fn language_pane_picks_by_pointer_and_keyboard() {
         let mut c = scene(680, 680);
         c.activate_setting(Target::Nav(Page::Language));

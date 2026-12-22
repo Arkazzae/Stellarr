@@ -1,7 +1,7 @@
 //! "Język", after the web's `LanguagePane.tsx`: a row for each language the
 //! app speaks. The chosen one shows what it changes, a date written its way.
 use super::pane::{Decor, Item, Layout, Pane, Target};
-use super::rows::{NAME, Rows, SENTENCE, Words, px, snap};
+use super::rows::{NAME, Rows, SENTENCE, Seat, Words, px, snap};
 use super::*;
 use crate::controls::State;
 use crate::language::Locale;
@@ -46,7 +46,7 @@ impl ChatScene {
                 let words = NAME.line() + px(1) + UNDER.line();
                 r.resume(top + words + px(16));
                 let high = (r.y() - snap(top)) as u32;
-                let at = Rect::new(x, snap(top), w, high);
+                let at = Seat::new(x, top, (w, high));
                 r.control(at, Target::Language(i), locale.name());
             }
         });
@@ -112,7 +112,7 @@ impl ChatScene {
             called(locale)
         };
         let (x, end) = (r.x + 20, mark.x - 32);
-        let mut y = px(r.y + 8);
+        let mut y = px(r.y + 8) + item.rest;
         for (text, how) in [(locale.name(), NAME), (under, UNDER)] {
             let room = (end - x).max(0) as u32;
             if let Some((at, line)) = how.lines(text, y, room).next() {
