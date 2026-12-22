@@ -82,16 +82,13 @@ impl ChatScene {
         tree.plain(Access::Settings, l.dialog, dialog);
         tree.enter();
         let sheet = tree.enter();
-        let mut words = Words::on(sheet, words(&l));
-        let mut head = Some(a.page.labels());
+        // The pane's own title stands over what scrolls.
+        let (title, about, _) = a.page.labels();
+        let top = (l.view.y - l.dialog.y).max(0) as u32;
+        let head = Rect::new(l.view.x, l.dialog.y, l.view.width, top);
+        let mut words = Words::on(sheet, Some((head, title, about)), words(&l));
         for (k, item) in l.items.iter().enumerate() {
             if item.scrolling {
-                // The pane's own title stands over what scrolls.
-                if let Some((title, about, _)) = head.take() {
-                    let top = (l.view.y - l.dialog.y).max(0) as u32;
-                    let r = Rect::new(l.view.x, l.dialog.y, l.view.width, top);
-                    Words::head(tree, r, title, about);
-                }
                 let end = item.rect.y + item.rect.height as i32;
                 words.over(tree, end);
             } else if matches!(item.target, Target::Revert | Target::Commit) {
@@ -400,6 +397,22 @@ mod tests {
             words.contains(&web!("preference.directMessagesDetail")),
             "{words:?}"
         );
+    }
+
+    #[test]
+    fn a_pane_with_nothing_to_press_is_read_with_its_title() {
+        // The devices are not here yet.
+        let c = sheet(Page::Sessions, &[]);
+        assert!(!c.settings_layout().items.iter().any(|i| i.scrolling));
+        let t = tree(&c);
+        let (title, about, _) = Page::Sessions.labels();
+        let head = t.items.iter().position(|i| i.node.role() == Role::Heading);
+        let head = head.unwrap();
+        assert_eq!(t.items[head].node.label(), Some(title));
+        assert_eq!(t.items[head + 1].node.value(), Some(about));
+        // It comes after the panes' tabs, where the pane begins.
+        let tab = t.items.iter().rposition(|i| i.node.role() == Role::Tab);
+        assert!(tab.unwrap() < head);
     }
 
     #[test]

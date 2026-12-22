@@ -10,19 +10,22 @@ pub(crate) struct Word {
     /// It names what follows it, up to the next one.
     pub title: bool,
 }
+/// The place, the title and the sentence of a page.
+pub(crate) type Head = (Rect, &'static str, &'static str);
 pub(crate) struct Words {
+    /// What stands over the page, until it is read.
+    head: Option<Head>,
     left: Peekable<IntoIter<Word>>,
     /// Where the sections stand.
     sheet: Option<usize>,
 }
 impl Words {
     /// `words` from the top down, on the sheet the tree has just entered.
-    pub fn on(sheet: Option<usize>, words: Vec<Word>) -> Self {
+    pub fn on(sheet: Option<usize>, head: Option<Head>, words: Vec<Word>) -> Self {
         let left = words.into_iter().peekable();
-        Self { left, sheet }
+        Self { head, left, sheet }
     }
-    /// The title of a page and the sentence under it.
-    pub fn head(tree: &mut Snapshot, r: Rect, title: &str, about: &str) {
+    fn head(tree: &mut Snapshot, (r, title, about): Head) {
         let mut node = Node::new(Role::Heading);
         node.set_level(2);
         node.set_label(title);
@@ -31,9 +34,13 @@ impl Words {
         node.set_value(about);
         tree.plain(Target::Read, r, node);
     }
-    /// Reads those that begin over `y`. A title opens its section, as the
+    /// Reads those that begin over `y`, and the page's own title before the
+    /// first of them. A title opens its section, as the
     /// web's named one.
     pub fn over(&mut self, tree: &mut Snapshot, y: i32) {
+        if let Some(head) = self.head.take() {
+            Self::head(tree, head);
+        }
         while let Some(word) = self.left.next_if(|word| word.r.y < y) {
             let role = if word.title {
                 Role::Region

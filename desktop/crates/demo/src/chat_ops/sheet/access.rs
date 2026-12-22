@@ -100,13 +100,11 @@ impl ChatScene {
         let inside = tree.enter();
         // An open menu is all there is to read.
         let beside = f.menu.is_none().then(|| Self::frame_words(&f));
-        let mut words = Words::on(inside, beside.unwrap_or_default());
-        let mut head = f.menu.is_none().then(|| self.bar_words());
+        let (title, about) = self.bar_words();
+        let head = beside.is_some().then_some((f.bar, title, about));
+        let mut words = Words::on(inside, head, beside.unwrap_or_default());
         for (k, (r, hit, scrolls)) in Self::sheet_stops(&f).into_iter().enumerate() {
             if scrolls {
-                if let Some((title, about)) = head.take() {
-                    Words::head(tree, f.bar, title, about);
-                }
                 words.over(tree, r.y + r.height as i32);
             } else if matches!(hit, Hit::Save | Hit::Reset) {
                 words.rest(tree);

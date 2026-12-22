@@ -1616,6 +1616,22 @@ fn a_reader_hears_what_a_pane_writes_beside_its_controls() {
     let said = tree[..more.unwrap()].iter().rev();
     let mut said = said.filter_map(|i| i.node.value()).take(2);
     assert!(said.any(|words| words == "Kuba"));
+    // A pane with nothing to press in it still has its title and its words.
+    let mut s = opened(1280, 800, ADMIN, "me", Pane::Bans);
+    s.sheet.bans = Some(vec![]);
+    assert!(
+        !s.sheet_frame()
+            .targets
+            .iter()
+            .any(|(_, _, scrolls)| *scrolls)
+    );
+    let tree = read(&s);
+    let head = tree.iter().position(|i| i.node.role() == Role::Heading);
+    let said = &tree[head.unwrap()..];
+    assert_eq!(said[0].node.label(), Some(s.bar_words().0));
+    assert_eq!(said[1].node.value(), Some(s.bar_words().1));
+    let empty = Some(web!("srv.bans.empty"));
+    assert!(said[2..].iter().any(|i| i.node.value() == empty));
 }
 
 #[test]
