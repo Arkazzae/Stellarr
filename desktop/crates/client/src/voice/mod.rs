@@ -117,6 +117,9 @@ pub enum Update {
     SharePreview(u64, u64, Arc<Picture>),
     /// The camera asked for gives pictures.
     CameraOpen(u64, u64),
+    /// The camera chosen while another was on took its place, or why it did
+    /// not and the other goes on.
+    CameraChanged(u64, u64, Result<(), &'static str>),
     /// The camera or share stopped, and why.
     VideoError(u64, u64, Source, &'static str),
     /// The system ended a capture, as a cancelled screen picker does.
@@ -928,6 +931,14 @@ impl Controller {
             Update::Unsteady(g, broken) if g == self.generation => self.unsteady = broken,
             Update::CameraOpen(g, epoch) if g == self.generation && epoch == self.video_epoch => {
                 self.camera_opens = false
+            }
+            Update::CameraChanged(g, epoch, became)
+                if g == self.generation && epoch == self.video_epoch =>
+            {
+                match became {
+                    Ok(()) => self.solved(problem::Kind::Camera),
+                    Err(why) => self.problem = Some(problem::Problem::video(Source::Camera, why)),
+                }
             }
             Update::VideoError(g, epoch, kind, why)
                 if g == self.generation

@@ -17,13 +17,11 @@
 //!
 //! Nothing here blocks the call's tick: listing a camera's modes, starting
 //! processes and stopping them happen on the capture's own thread, which
-//! takes orders through a channel.
+//! takes orders through a channel. Another camera opens on a thread beside
+//! it, and the one in use goes on until that one shows something.
 use super::profile::{self, Profile};
 use super::*;
-use std::sync::{
-    Condvar,
-    atomic::{AtomicBool, AtomicU64, Ordering},
-};
+use std::sync::{Condvar, atomic::AtomicU64};
 
 /// The encoders' clock: ticks a second.
 const CLOCK: u64 = 2_000_000;
@@ -156,6 +154,7 @@ enum Order {
     Key(Option<Layer>),
     Limit(Layer, Limit),
     Plan(Plan),
+    Camera(Input),
 }
 
 /// What the capture thread tells the capture.
@@ -174,6 +173,8 @@ struct Shared {
     opening: AtomicBool,
     /// The camera being read hangs and is to be left for the system's.
     leave: AtomicBool,
+    /// What became of another camera asked for, told once.
+    changed: Mutex<Option<ResultWire<()>>>,
     /// The generation of each layer's encoder; packets of an older one are
     /// dropped.
     live: [AtomicU64; 2],
@@ -184,6 +185,17 @@ struct Shared {
 impl Shared {
     fn fail(&self, error: &'static str) {
         self.failure.lock().unwrap().get_or_insert(error);
+    }
+    /// Another camera is on, or why it is not.
+    fn change(&self, became: ResultWire<()>) {
+        let named = |why: &'static str| {
+            if why == ERROR {
+                CAMERA_UNAVAILABLE
+            } else {
+                why
+            }
+        };
+        *self.changed.lock().unwrap() = Some(became.map_err(named));
     }
 }
 
@@ -210,6 +222,8 @@ pub(in crate::voice) struct Capture {
     gives_way: bool,
     chosen: bool,
     left: bool,
+    /// The person's choice of a camera that it follows.
+    choice: Option<String>,
 }
 
 impl Capture {
@@ -245,7 +259,8 @@ impl Capture {
         // A choice that names no camera of this system gives way at once.
         let gave_way = input.is_err();
         let input = input.unwrap_or(Input::Camera(None));
-        let capture = Self::with_input(source, permit, None, input, plan, epoch, true)?;
+        let mut capture = Self::with_input(source, permit, None, input, plan, epoch, true)?;
+        capture.choice.clone_from(&routes.selected[2]);
         if gave_way {
             capture.shared.gave_way.store(true, Ordering::Release);
         }
@@ -309,7 +324,28 @@ impl Capture {
             gives_way,
             chosen,
             left: false,
+            choice: None,
         })
+    }
+    /// Goes over to the camera chosen now. The one in use goes on until the
+    /// other shows something, and stays when that one will not open, as on
+    /// the web (webrtcLocalVideo.ts `replace`).
+    pub fn choose(&mut self, routes: &devices::Routes) {
+        if !self.gives_way || self.choice == routes.selected[2] {
+            return;
+        }
+        self.choice.clone_from(&routes.selected[2]);
+        match Input::of(Source::Camera, routes) {
+            Ok(input) => {
+                let _ = self.orders.send(Order::Camera(input));
+            }
+            Err(why) => self.shared.change(Err(why)),
+        }
+    }
+    /// What became of another camera asked for since the last call: it is
+    /// on, or why it is not.
+    pub fn changed(&self) -> Option<ResultWire<()>> {
+        self.shared.changed.lock().unwrap().take()
     }
     /// Sends from now on by `plan`. A new preset size or rate reopens the
     /// device; a new bitrate or codec only restarts the encoders.
@@ -416,6 +452,7 @@ impl Capture {
 }
 
 /// Where the pictures come from.
+#[derive(Clone)]
 enum Input {
     /// A camera by its DirectShow name or V4L2 device; without a name, the
     /// first the system lists.
@@ -495,9 +532,13 @@ struct Frames {
     framed: bool,
     width: u32,
     height: u32,
+    /// The preset the source was opened for.
+    main: Profile,
+    /// The camera they come from, by the name it was opened with.
+    device: Option<String>,
 }
 impl Frames {
-    fn y4m(stdout: std::process::ChildStdout) -> ResultWire<Self> {
+    fn y4m(stdout: std::process::ChildStdout, main: Profile) -> ResultWire<Self> {
         let mut reader = std::io::BufReader::with_capacity(1 << 16, stdout);
         let header = line(&mut reader).ok_or(ERROR)?;
         let (width, height) = y4m_size(&header).ok_or(ERROR)?;
@@ -506,15 +547,19 @@ impl Frames {
             framed: true,
             width,
             height,
+            main,
+            device: None,
         })
     }
     #[cfg(target_os = "linux")]
-    fn raw(stdout: std::process::ChildStdout, width: u32, height: u32) -> Self {
+    fn raw(stdout: std::process::ChildStdout, width: u32, height: u32, main: Profile) -> Self {
         Self {
             reader: std::io::BufReader::with_capacity(1 << 16, stdout),
             framed: false,
             width,
             height,
+            main,
+            device: None,
         }
     }
     fn next(&mut self) -> Option<Arc<[u8]>> {
@@ -623,6 +668,35 @@ struct Encoder {
     due: Instant,
 }
 
+/// A camera that opened beside the one in use, with its first picture;
+/// nothing when it is the one in use.
+type Opened = Option<(Frames, Arc<[u8]>)>;
+
+/// Another camera on its way, while the one in use goes on.
+struct Swap {
+    input: Input,
+    given_up: Arc<AtomicBool>,
+    since: Instant,
+    opened: Receiver<ResultWire<Opened>>,
+}
+impl Swap {
+    /// What became of it, once that is known.
+    fn poll(&self) -> Option<ResultWire<Opened>> {
+        use mpsc::TryRecvError::{Disconnected, Empty};
+        match self.opened.try_recv() {
+            Ok(opened) => Some(opened),
+            Err(Empty) if self.since.elapsed() < FIRST => None,
+            Err(Empty) => Some(Err(NO_PICTURE)),
+            Err(Disconnected) => Some(Err(ERROR)),
+        }
+    }
+    /// The same, waiting for it.
+    fn wait(&self) -> ResultWire<Opened> {
+        let left = FIRST.saturating_sub(self.since.elapsed());
+        self.opened.recv_timeout(left).unwrap_or(Err(NO_PICTURE))
+    }
+}
+
 struct Job {
     source: Source,
     gives_way: bool,
@@ -634,6 +708,142 @@ struct Job {
     epoch: Instant,
     /// The preview's pictures, one stream for the capture.
     stream: u64,
+}
+
+/// Opens what a capture reads: its source or, with the flag that says it
+/// was given up, a camera beside the one in use.
+struct Opener {
+    permit: Arc<Permit>,
+    shared: Arc<Shared>,
+    beside: Option<Arc<AtomicBool>>,
+}
+impl Opener {
+    /// Whether the device is not to be waited for any longer.
+    fn left(&self) -> bool {
+        let left = self.beside.as_deref().unwrap_or(&self.shared.leave);
+        left.load(Ordering::Acquire)
+    }
+    fn launch(&self, cmd: Command) -> ResultWire<std::process::ChildStdout> {
+        match &self.beside {
+            Some(given_up) => self.permit.launch_beside(cmd, given_up),
+            None => self.permit.launch(cmd, true).map(|(stdout, _)| stdout),
+        }
+    }
+    fn end(&self) {
+        match &self.beside {
+            Some(given_up) => self.permit.end_beside(given_up),
+            None => self.permit.end_producer(),
+        }
+    }
+
+    /// Opens the device for the preset `p` and reads the first header.
+    fn open(&self, input: &Input, p: Profile) -> ResultWire<Frames> {
+        if self.permit.revoked() {
+            return Err("");
+        }
+        match input {
+            #[cfg(target_os = "linux")]
+            Input::Portal => {
+                let (stdout, width, height) = portal::open(self.permit.clone(), p)?;
+                Ok(Frames::raw(stdout, width, height, p))
+            }
+            #[cfg(test)]
+            Input::Lavfi(spec) => {
+                let mut cmd = command()?;
+                cmd.args(["-re", "-f", "lavfi", "-i", &spec[0]]);
+                let mut frames = self.produce(cmd, p)?;
+                frames.device = Some(spec[0].clone());
+                Ok(frames)
+            }
+            Input::Screen(input) => {
+                let mut cmd = command()?;
+                let fps = p.fps.to_string();
+                if cfg!(windows) {
+                    cmd.args(["-f", "gdigrab", "-framerate", &fps, "-i", input]);
+                } else {
+                    cmd.args(["-f", "x11grab", "-framerate", &fps, "-i", input]);
+                }
+                self.produce(cmd, p)
+            }
+            Input::Camera(name) => {
+                let (name, modes) = find(name.as_deref(), None).ok_or(ERROR)?;
+                self.camera(name, &modes, p)
+            }
+        }
+    }
+
+    /// Opens another camera than the one in use, `used`, and waits for its
+    /// first picture. One device is never opened twice: when it is the one
+    /// in use, that one goes on as it is.
+    fn beside(&self, input: &Input, used: Option<&str>, p: Profile) -> ResultWire<Opened> {
+        let mut frames = match input {
+            Input::Camera(name) => {
+                let (name, modes) = find(name.as_deref(), used).ok_or(ERROR)?;
+                if used == Some(name.as_str()) {
+                    return Ok(None);
+                }
+                self.camera(name, &modes, p)?
+            }
+            #[cfg(test)]
+            Input::Lavfi(spec) if used == Some(spec[0].as_str()) => return Ok(None),
+            input => self.open(input, p)?,
+        };
+        let first = frames.next().ok_or(ERROR)?;
+        Ok(Some((frames, first)))
+    }
+
+    fn camera(&self, name: String, modes: &[profile::Mode], p: Profile) -> ResultWire<Frames> {
+        let mut opened = None;
+        if !self.left()
+            && let Some(mode) = profile::choose(modes, p)
+        {
+            opened = self.produce(camera(&name, Some(mode), p)?, p).ok();
+            if opened.is_none() {
+                self.end();
+            }
+        }
+        let mut frames = match opened {
+            Some(frames) => frames,
+            None if self.left() => return Err(ERROR),
+            // A mode the driver lists but will not open: its default.
+            None => self.produce(camera(&name, None, p)?, p)?,
+        };
+        frames.device = Some(name);
+        Ok(frames)
+    }
+
+    /// Starts the source at the preset's size, as YUV4MPEG2 on its output.
+    /// Pictures keep the source's pace, never repeated; the device is
+    /// opened at no more than the preset's rate, and the pump thins a
+    /// faster one.
+    fn produce(&self, mut cmd: Command, p: Profile) -> ResultWire<Frames> {
+        cmd.args([
+            "-an",
+            "-sn",
+            "-vf",
+            &p.scale(),
+            "-fps_mode",
+            "vfr",
+            "-pix_fmt",
+            "yuv420p",
+            "-f",
+            "yuv4mpegpipe",
+            "-flush_packets",
+            "1",
+            "pipe:1",
+        ]);
+        Frames::y4m(self.launch(cmd)?, p)
+    }
+}
+
+/// The camera of a name, or the system's, with the modes it lists. The one
+/// in use, `used`, is not asked for them.
+fn find(name: Option<&str>, used: Option<&str>) -> Option<(String, Vec<profile::Mode>)> {
+    match name {
+        Some(name) if used == Some(name) => Some((name.to_owned(), vec![])),
+        Some(name) => Some((name.to_owned(), modes(name))),
+        None => system_camera(cameras(), used, modes),
+    }
 }
 
 impl Job {
@@ -653,8 +863,10 @@ impl Job {
         };
         // Whether the camera being read has given a picture.
         let mut works = false;
+        // Another camera on its way, and the first picture of one that came.
+        let mut swap: Option<Swap> = None;
+        let mut first: Option<Arc<[u8]>> = None;
         loop {
-            let mut reopen = false;
             while let Ok(order) = self.inbox.try_recv() {
                 match order {
                     Order::Key(layer) => {
@@ -677,19 +889,43 @@ impl Job {
                         }
                         limits[i] = limit;
                     }
-                    Order::Plan(plan) => {
-                        // A portal's pictures keep the box it was opened
-                        // with; only the encoders follow.
-                        reopen |= plan.main != self.plan.main && !fixed;
-                        self.plan = plan;
+                    Order::Plan(plan) => self.plan = plan,
+                    Order::Camera(input) => {
+                        if let Some(old) = swap.take() {
+                            self.permit.give_up(&old.given_up);
+                        }
+                        swap = Some(self.swap(input, frames.device.clone()));
                     }
                 }
             }
-            if reopen {
+            if let Some(opened) = swap.as_ref().and_then(Swap::poll)
+                && let Some(next) = swap.take()
+            {
+                match opened {
+                    Ok(other) => {
+                        input = next.input;
+                        if let Some((camera, picture)) = other {
+                            self.permit.adopt();
+                            (frames, first) = (camera, Some(picture));
+                        }
+                        self.shared.change(Ok(()));
+                    }
+                    Err(why) => {
+                        self.permit.give_up(&next.given_up);
+                        self.shared.change(Err(why));
+                    }
+                }
+            }
+            // A portal's pictures keep the box it was opened with; only the
+            // encoders follow. While another camera is on its way, the new
+            // preset waits for whichever stays.
+            if frames.main != self.plan.main && !fixed && swap.is_none() {
+                first = None;
                 for encoder in &mut encoders {
                     self.retire(encoder);
                 }
                 self.permit.end_producer();
+                self.shared.opening.store(true, Ordering::Release);
                 frames = match self.open(&input) {
                     Err(_) if self.gives_way => {
                         works = false;
@@ -698,12 +934,26 @@ impl Job {
                     frames => frames?,
                 };
             }
-            let Some(data) = frames.next() else {
+            let Some(data) = first.take().or_else(|| frames.next()) else {
                 if self.permit.revoked() {
                     return Ok(());
                 }
                 if !self.gives_way {
                     return Err(ERROR);
+                }
+                // One on its way takes the place of the one that went.
+                if let Some(next) = swap.take() {
+                    self.permit.end_producer();
+                    self.shared.leave.store(false, Ordering::Release);
+                    self.shared.opening.store(true, Ordering::Release);
+                    if let Ok(Some((camera, picture))) = next.wait() {
+                        self.permit.adopt();
+                        input = next.input;
+                        (frames, first) = (camera, Some(picture));
+                        self.shared.change(Ok(()));
+                        continue;
+                    }
+                    self.permit.give_up(&next.given_up);
                 }
                 // The system's camera is not opened again and again when it
                 // opens but shows nothing.
@@ -805,80 +1055,38 @@ impl Job {
         self.open(input)
     }
 
-    /// Opens the device for the plan and reads the first header.
-    fn open(&self, input: &Input) -> ResultWire<Frames> {
-        if self.permit.revoked() {
-            return Err("");
-        }
-        let p = self.plan.main;
-        match input {
-            #[cfg(target_os = "linux")]
-            Input::Portal => {
-                let (stdout, width, height) = portal::open(self.permit.clone(), p)?;
-                Ok(Frames::raw(stdout, width, height))
-            }
-            #[cfg(test)]
-            Input::Lavfi(spec) => {
-                let mut cmd = command()?;
-                cmd.args(["-re", "-f", "lavfi", "-i", &spec[0]]);
-                self.produce(cmd, p)
-            }
-            Input::Screen(input) => {
-                let mut cmd = command()?;
-                let fps = p.fps.to_string();
-                if cfg!(windows) {
-                    cmd.args(["-f", "gdigrab", "-framerate", &fps, "-i", input]);
-                } else {
-                    cmd.args(["-f", "x11grab", "-framerate", &fps, "-i", input]);
-                }
-                self.produce(cmd, p)
-            }
-            Input::Camera(name) => {
-                let (name, modes) = match name {
-                    Some(name) => (name.clone(), modes(name)),
-                    None => system_camera(cameras(), modes).ok_or(ERROR)?,
-                };
-                let left = || self.shared.leave.load(Ordering::Acquire);
-                if !left()
-                    && let Some(mode) = profile::choose(&modes, p)
-                {
-                    let cmd = camera(&name, Some(mode), p)?;
-                    if let Ok(frames) = self.produce(cmd, p) {
-                        return Ok(frames);
-                    }
-                    self.permit.end_producer();
-                }
-                if left() {
-                    return Err(ERROR);
-                }
-                // A mode the driver lists but will not open: its default.
-                self.produce(camera(&name, None, p)?, p)
-            }
+    /// Opens another camera on a thread of its own while the one in use,
+    /// `used`, goes on.
+    fn swap(&self, input: Input, used: Option<String>) -> Swap {
+        let given_up = Arc::new(AtomicBool::new(false));
+        let opener = self.opener(Some(given_up.clone()));
+        let (wanted, main) = (input.clone(), self.plan.main);
+        let (tx, opened) = mpsc::channel();
+        // Without a thread nobody answers, which reads as one that failed.
+        let _ = thread::Builder::new()
+            .name("video-camera".into())
+            .spawn(move || {
+                let _ = tx.send(opener.beside(&wanted, used.as_deref(), main));
+            });
+        Swap {
+            input,
+            given_up,
+            since: Instant::now(),
+            opened,
         }
     }
 
-    /// Starts the producer at the plan's size, as YUV4MPEG2 on its output.
-    /// Pictures keep the source's pace, never repeated; the device is
-    /// opened at no more than the plan's rate, and the pump thins a faster
-    /// one.
-    fn produce(&self, mut cmd: Command, p: Profile) -> ResultWire<Frames> {
-        cmd.args([
-            "-an",
-            "-sn",
-            "-vf",
-            &p.scale(),
-            "-fps_mode",
-            "vfr",
-            "-pix_fmt",
-            "yuv420p",
-            "-f",
-            "yuv4mpegpipe",
-            "-flush_packets",
-            "1",
-            "pipe:1",
-        ]);
-        let (stdout, _) = self.permit.launch(cmd, true)?;
-        Frames::y4m(stdout)
+    fn opener(&self, beside: Option<Arc<AtomicBool>>) -> Opener {
+        Opener {
+            permit: self.permit.clone(),
+            shared: self.shared.clone(),
+            beside,
+        }
+    }
+
+    /// Opens the device for the plan and reads the first header.
+    fn open(&self, input: &Input) -> ResultWire<Frames> {
+        self.opener(None).open(input, self.plan.main)
     }
 
     /// Starts an encoder for a layer: its writer feeds it pictures from
@@ -1106,10 +1314,14 @@ pub(in crate::voice) fn keyframe(codec: Codec, data: &[u8]) -> bool {
 /// one that does, and its modes are how they differ.
 fn system_camera(
     listed: Vec<String>,
+    used: Option<&str>,
     modes: impl Fn(&str) -> Vec<profile::Mode>,
 ) -> Option<(String, Vec<profile::Mode>)> {
     let mut first = None;
     for name in listed {
+        if used == Some(name.as_str()) {
+            return Some((name, vec![]));
+        }
         let modes = modes(&name);
         if !modes.is_empty() {
             return Some((name, modes));
@@ -1333,7 +1545,7 @@ mod tests {
             "-i",
             &format!("testsrc2=s={size}:r={fps}"),
         ]);
-        job.produce(cmd, job.plan.main).unwrap()
+        job.opener(None).produce(cmd, job.plan.main).unwrap()
     }
 
     fn job(permit: Arc<Permit>, plan: Plan) -> (Job, mpsc::Sender<Order>, Receiver<Tagged>) {
@@ -1362,11 +1574,14 @@ mod tests {
         assert_eq!(mode().len(), 1);
         let listed = |names: &[&str]| names.iter().map(|n| n.to_string()).collect();
         let modes = |name: &str| if name == "b" { mode() } else { vec![] };
-        let found = |names: &[&str]| system_camera(listed(names), modes);
-        assert_eq!(found(&["a", "b", "c"]), Some(("b".into(), mode())));
+        let found = |names: &[&str], used| system_camera(listed(names), used, modes);
+        assert_eq!(found(&["a", "b", "c"], None), Some(("b".into(), mode())));
         // One whose modes cannot be read may still open as it is.
-        assert_eq!(found(&["a", "c"]), Some(("a".into(), vec![])));
-        assert_eq!(found(&[]), None);
+        assert_eq!(found(&["a", "c"], None), Some(("a".into(), vec![])));
+        assert_eq!(found(&[], None), None);
+        // One that is giving pictures takes them, and is not asked.
+        assert_eq!(found(&["a", "c"], Some("c")), Some(("c".into(), vec![])));
+        assert_eq!(found(&["b", "c"], Some("c")), Some(("b".into(), mode())));
     }
 
     /// A camera of a call whose sources go one after another; what the call
@@ -1435,6 +1650,95 @@ mod tests {
         // FIRST, and says so.
         let dark = "testsrc2=s=320x240:r=24,trim=start=1000000";
         assert_eq!(swapped(&[dark]), (vec![], 0, NO_PICTURE));
+    }
+
+    /// Another camera chosen while one is on: the first goes on until the
+    /// other shows something, and stays when it does not.
+    #[test]
+    #[ignore = "needs FFmpeg"]
+    fn another_camera_takes_over_once_it_shows_something() {
+        if !bundled() || !cameras().is_empty() {
+            return;
+        }
+        let routes = |source: &str| devices::Routes {
+            selected: [None, None, Some(format!("lavfi:{source}"))],
+            ..Default::default()
+        };
+        let camera = |source: &str| {
+            let permit = Arc::new(Permit::publish(false));
+            let plan = Plan {
+                main: profile::preset(Source::Camera, 0),
+                thumb: None,
+                codec: Codec::Vp8,
+            };
+            let start = Instant::now();
+            Capture::in_call(Source::Camera, permit, &routes(source), plan, start).unwrap()
+        };
+        // Pictures and what is told, for as long as `on` says; the last one
+        // shown and how many were sent.
+        fn watch(
+            capture: &mut Capture,
+            mut on: impl FnMut(u64, Option<&ResultWire<()>>) -> bool,
+        ) -> (Arc<Picture>, u64) {
+            let since = Instant::now();
+            let (mut sent, mut shown, mut done) = (0, None, false);
+            loop {
+                assert_eq!(capture.failure(), None);
+                sent += capture.packets().len() as u64;
+                shown = capture.preview().or(shown);
+                let told = capture.changed();
+                done = done || !on(sent, told.as_ref());
+                if done && let Some(picture) = shown.take() {
+                    return (picture, sent);
+                }
+                assert!(since.elapsed() < Duration::from_secs(40));
+                thread::sleep(Duration::from_millis(10));
+            }
+        }
+        let red = |picture: &Picture| {
+            let [y, _, v] = picture.planes();
+            y.iter().all(|y| y.abs_diff(81) < 8) && v.iter().all(|v| *v > 230)
+        };
+        let flowing = |sent: u64, told: Option<&ResultWire<()>>| {
+            assert!(told.is_none(), "{told:?}");
+            sent < 12
+        };
+        let becomes = |wanted: ResultWire<()>| {
+            move |_: u64, told: Option<&ResultWire<()>>| {
+                assert!(told.is_none_or(|t| *t == wanted), "{told:?}");
+                told.is_none()
+            }
+        };
+        let producer =
+            |c: &Capture| (c.process.0.children.lock().unwrap().producer.as_ref()).map(Child::id);
+        let (one, two) = ("testsrc2=s=320x240:r=24", "color=red:s=640x480:r=24");
+        let mut capture = camera(one);
+        assert!(!red(&watch(&mut capture, flowing).0));
+        let first = producer(&capture);
+        // One that will not open changes nothing, and neither does the one
+        // that is on: its device is not opened again.
+        capture.choose(&routes("nothing_like_it"));
+        watch(&mut capture, becomes(Err(CAMERA_UNAVAILABLE)));
+        capture.choose(&routes(one));
+        watch(&mut capture, becomes(Ok(())));
+        assert!(!red(&watch(&mut capture, flowing).0) && producer(&capture) == first);
+        // One that shows nothing is waited for, and the pictures go on.
+        let dark = "testsrc2=s=320x240:r=24,trim=start=1000000";
+        capture.choose(&routes(dark));
+        let (_, sent) = watch(&mut capture, becomes(Err(NO_PICTURE)));
+        assert!(sent > 100, "{sent} pictures beside a dark camera");
+        assert!(capture.process.0.children.lock().unwrap().beside.is_none());
+        // One chosen while another is on its way takes that one's place.
+        capture.choose(&routes(dark));
+        watch(&mut capture, flowing);
+        let asked = Instant::now();
+        capture.choose(&routes(two));
+        watch(&mut capture, becomes(Ok(())));
+        assert!(asked.elapsed() < FIRST);
+        // From then on they are the other's, whose process is the only one.
+        assert!(red(&watch(&mut capture, flowing).0));
+        assert!(producer(&capture).is_some_and(|p| Some(p) != first));
+        assert!(capture.process.0.children.lock().unwrap().beside.is_none());
     }
 
     /// Needs FFmpeg with libvpx; the bundled one has it.

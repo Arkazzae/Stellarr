@@ -921,18 +921,29 @@ fn the_cameras_button_turns_it_on_for_everybody_and_off() {
     let epoch = ui.video_epoch;
     ui.update(Update::Preview(1, epoch, stage::solid(640, 360)));
     assert!(ui.preview.is_some());
-    // Another device takes over the camera that is on.
+    // Another device takes over the camera that is on, which goes on with
+    // its picture until then, and for good when the other will not open.
     ui.choose_device(DeviceKind::Camera, Some("/dev/video7"));
-    let next = asked(&rx).unwrap();
-    assert!(first.revoked() && !next.revoked() && ui.camera());
-    ui.update(Update::Preview(1, epoch, stage::solid(640, 360)));
-    assert!(ui.preview.is_none(), "the last one's picture is late");
-    ui.update(Update::Preview(1, ui.video_epoch, stage::solid(640, 360)));
+    let sent = rx.borrow().clone().unwrap();
+    assert_eq!(sent.routes.selected[2].as_deref(), Some("/dev/video7"));
+    assert!(Arc::ptr_eq(&first, &sent.capture.unwrap()) && !first.revoked());
+    assert!(ui.camera() && ui.preview.is_some());
+    let changed = |became| Update::CameraChanged(1, epoch, became);
+    ui.update(changed(Err(video::CAMERA_UNAVAILABLE)));
+    let why = ui.problem.as_ref().map(|p| (p.kind, p.message));
+    let kind = problem::Kind::Camera;
+    assert_eq!(why, Some((kind, video::CAMERA_UNAVAILABLE)));
+    assert!(ui.camera() && !first.revoked() && ui.preview.is_some());
+    // The one that opens takes the notice away.
+    ui.update(changed(Ok(())));
+    assert!(ui.problem.is_none() && ui.camera());
     // Leaving the stage hides the picture and leaves the camera on.
     ui.monitor(false);
-    assert!(ui.preview.is_none() && ui.camera() && !next.revoked());
+    assert!(ui.preview.is_none() && ui.camera() && !first.revoked());
     ui.toggle_camera();
-    assert!(next.revoked() && asked(&rx).is_none() && !ui.camera());
+    assert!(first.revoked() && asked(&rx).is_none() && !ui.camera());
+    ui.update(changed(Err(video::CAMERA_UNAVAILABLE)));
+    assert!(ui.problem.is_none(), "it is off already");
     // One that would not open is off again and says why.
     ui.toggle_camera();
     let late = Update::CameraOpen(1, ui.video_epoch);

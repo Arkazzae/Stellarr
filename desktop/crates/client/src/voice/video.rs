@@ -25,6 +25,7 @@ use std::{
     process::{Child, Command, Stdio},
     sync::{
         Mutex,
+        atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, SyncSender},
     },
     thread,
@@ -145,6 +146,8 @@ pub(super) struct Permit {
 #[derive(Debug, Default)]
 struct Children {
     producer: Option<Child>,
+    /// A camera opening beside the producer, to take its place.
+    beside: Option<Child>,
     codec: Option<Child>,
     audio: Option<Child>,
     /// A capture's encoders, one a layer, by number.
@@ -220,6 +223,7 @@ impl Permit {
         for mut child in [
             guard.audio.take(),
             guard.producer.take(),
+            guard.beside.take(),
             guard.codec.take(),
         ]
         .into_iter()
@@ -233,6 +237,57 @@ impl Permit {
     /// Stops the producer, so another may open the device.
     fn end_producer(&self) {
         let child = self.children.lock().unwrap().producer.take();
+        Self::end(child)
+    }
+    /// Starts a camera beside the producer in use, unless it was given up
+    /// meanwhile.
+    fn launch_beside(
+        &self,
+        mut cmd: Command,
+        given_up: &AtomicBool,
+    ) -> ResultWire<std::process::ChildStdout> {
+        let mut guard = self.children.lock().unwrap();
+        if self.revoked() || given_up.load(Ordering::Acquire) || guard.beside.is_some() {
+            return Err(ERROR);
+        }
+        let mut child = cmd.spawn().map_err(|_| ERROR)?;
+        let stdout = child.stdout.take().unwrap();
+        guard.beside = Some(child);
+        Ok(stdout)
+    }
+    /// Stops the camera opening beside the producer, so that its device is
+    /// free. One given up was stopped then, and the child is another's.
+    fn end_beside(&self, given_up: &AtomicBool) {
+        let child = {
+            let mut guard = self.children.lock().unwrap();
+            if given_up.load(Ordering::Acquire) {
+                return;
+            }
+            guard.beside.take()
+        };
+        Self::end(child)
+    }
+    /// The same for good: it starts nothing any more.
+    fn give_up(&self, given_up: &AtomicBool) {
+        let child = {
+            let mut guard = self.children.lock().unwrap();
+            if given_up.swap(true, Ordering::AcqRel) {
+                return;
+            }
+            guard.beside.take()
+        };
+        Self::end(child)
+    }
+    /// The camera opened beside the producer takes its place.
+    fn adopt(&self) {
+        let child = {
+            let mut guard = self.children.lock().unwrap();
+            let next = guard.beside.take();
+            std::mem::replace(&mut guard.producer, next)
+        };
+        Self::end(child)
+    }
+    fn end(child: Option<Child>) {
         if let Some(mut child) = child {
             let _ = child.kill();
             let _ = child.wait();
@@ -265,10 +320,7 @@ impl Permit {
             let at = guard.encoders.iter().position(|(n, _)| *n == id);
             at.map(|at| guard.encoders.swap_remove(at).1)
         };
-        if let Some(mut child) = child {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
+        Self::end(child)
     }
     pub fn revoked(&self) -> bool {
         *self.stopped.borrow()

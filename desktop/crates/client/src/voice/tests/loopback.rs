@@ -289,3 +289,58 @@ async fn synthetic_video_of_the_calls_camera() {
 async fn synthetic_video_that_never_comes() {
     camera("lavfi:testsrc2=s=320x240:r=24,trim=start=1000000", false).await
 }
+/// Another camera chosen in the call: the one that is on goes on for the
+/// others, under the name they know, until the other gives pictures, and
+/// stays when that one will not open.
+#[tokio::test]
+#[ignore = "needs FFmpeg"]
+async fn synthetic_video_of_another_camera_chosen_in_the_call() {
+    let join = |ui: &mut Controller| {
+        ui.choose_device(DeviceKind::Camera, Some("lavfi:testsrc2=s=320x240:r=24"));
+        ui.select(Some(0));
+        ui.mute();
+        ui.toggle_camera();
+    };
+    against(join, no_keys, |mut call, _ends, _| async move {
+        let mut ws = call.greet().await;
+        let [_, offer] = seat_with_offer(&mut ws).await;
+        let mut far = Far::answer(&offer).await;
+        // Those still to be chosen, each with what comes of it.
+        let mut next = vec![
+            ("lavfi:color=red:s=320x240:r=24", Ok(())),
+            ("lavfi:nothing_like_it", Err(video::CAMERA_UNAVAILABLE)),
+        ];
+        let (mut sent, mut on, mut waits) = (0, false, None);
+        while waits.is_some() || !next.is_empty() || sent < 50 {
+            match far.next(&mut ws, &mut call).await {
+                Did::Nothing => {}
+                Did::Sent => sent += 1,
+                Did::Stands(state) => {
+                    on |= !state["cameraStreamId"].is_null();
+                    assert!(!on || state["cameraStreamId"] == "camera-1");
+                }
+                Did::Told(Update::CameraChanged(g, epoch, became)) => {
+                    assert_eq!(Some(became), waits.take());
+                    call.ui.update(Update::CameraChanged(g, epoch, became));
+                    let why = call.ui.problem.as_ref().map(|p| p.message);
+                    assert_eq!(why, became.err());
+                    // It goes on from here.
+                    sent = 0;
+                }
+                Did::Told(update) => _ = call.ui.update(update),
+            }
+            if on
+                && call.ui.camera()
+                && sent > 50
+                && waits.is_none()
+                && let Some((camera, became)) = next.pop()
+            {
+                call.ui.choose_device(DeviceKind::Camera, Some(camera));
+                waits = Some(became);
+            }
+            assert!(!on || call.ui.camera());
+        }
+        assert!(call.ui.problem.is_none() && call.ui.connected);
+    })
+    .await
+}

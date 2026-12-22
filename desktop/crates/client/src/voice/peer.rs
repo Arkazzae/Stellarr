@@ -1437,20 +1437,27 @@ pub(super) async fn run(
                         // share goes on.
                         let plan=video::Plan::new(kind,&current.routes,peer.crypto.is_some(),peer.simulcast);
                         match captures[i].as_mut(){
-                            Some(capture)=>capture.retune(plan),
+                            Some(capture)=>{
+                                capture.retune(plan);
+                                if i==0{capture.choose(&current.routes);}
+                            }
                             None=>{
                                 starts[i]+=1;
                                 captures[i]=video::Capture::in_call(kind,permit.clone(),&current.routes,plan,clock).ok();
                             }
                         }
                         let trouble=captures[i].as_mut().map_or(Some(video::ERROR),|capture|capture.failure());
-                        // The camera's switch is only remembered, as on the web.
-                        if i==0 && captures[0].as_ref().is_some_and(|capture|capture.gave_way()) && current.routes.selected[2].take().is_some(){
+                        // The camera's switch is only remembered, as on the
+                        // web. The window's word on it takes the choice away.
+                        if i==0 && captures[0].as_ref().is_some_and(|capture|capture.gave_way()) && current.routes.selected[2].is_some(){
                             out.emit(Event::Voice(Update::Device(target.generation,devices::DeviceKind::Camera,devices::Fallback::Switched))).await;
                         }
                         if i==0 && opened!=starts[0] && captures[0].as_ref().is_some_and(|capture|capture.opened()){
                             opened=starts[0];
                             out.emit(Event::Voice(Update::CameraOpen(target.generation,epoch))).await;
+                        }
+                        if i==0 && let Some(became)=captures[0].as_ref().and_then(|capture|capture.changed()){
+                            out.emit(Event::Voice(Update::CameraChanged(target.generation,epoch,became))).await;
                         }
                         // Whoever takes them starts from a whole picture.
                         let took=std::mem::replace(&mut taken[i],peer.carries(kind));

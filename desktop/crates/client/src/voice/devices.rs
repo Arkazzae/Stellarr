@@ -102,14 +102,15 @@ impl Controller {
     }
     /// Takes a device by name, or the system's for none, in a call as well
     /// as outside one. Another microphone carries the mute as it was, as on
-    /// the web (webrtcMicrophone.ts replace keeps the store's muted state),
-    /// and a camera in use goes on with the new one.
+    /// the web (webrtcMicrophone.ts replace keeps the store's muted state).
+    /// A camera that is on goes on until the new one shows something
+    /// (`Update::CameraChanged`); one still opening is let go of.
     pub fn choose_device(&mut self, kind: DeviceKind, name: Option<&str>) {
         if self.chosen_device(kind) == name {
             return;
         }
         self.routes.selected[kind as usize] = name.map(str::to_owned);
-        if kind == DeviceKind::Camera && self.capture.is_some() {
+        if kind == DeviceKind::Camera && self.camera_pending() {
             self.revoke(Source::Camera);
             self.capture = Some(Arc::new(video::Permit::publish(false)));
         }
@@ -172,7 +173,8 @@ impl Controller {
 }
 #[test]
 fn changing_the_microphone_keeps_the_mute_as_on_the_web() {
-    let (mut v, _) = fresh_controller(
+    // With nobody at the other end no camera would have to open first.
+    let (mut v, _calls) = fresh_controller(
         vec![Channel {
             id: "1".into(),
             name: "r".into(),
@@ -198,11 +200,18 @@ fn changing_the_microphone_keeps_the_mute_as_on_the_web() {
     v.choose_device(DeviceKind::Microphone, Some("USB"));
     assert!(v.muted);
     assert_eq!(v.chosen_device(DeviceKind::Microphone), Some("USB"));
-    // A camera in use goes on with the one chosen now, under a new permit.
-    let before = v.capture.clone().unwrap();
+    // A camera still opening is let go of for the one chosen now, and one
+    // that is on goes on until the other is.
+    let first = v.capture.clone().unwrap();
     v.choose_device(DeviceKind::Camera, Some("Camera"));
     assert_eq!(v.chosen_device(DeviceKind::Camera), Some("Camera"));
-    assert!(before.revoked() && v.source() == Some(Source::Camera));
+    let next = v.capture.clone().unwrap();
+    assert!(first.revoked() && !next.revoked() && v.camera_pending());
+    v.update(Update::CameraOpen(1, v.video_epoch));
+    v.choose_device(DeviceKind::Camera, None);
+    assert!(v.camera() && Arc::ptr_eq(&next, v.capture.as_ref().unwrap()));
+    assert!(!next.revoked());
+    v.choose_device(DeviceKind::Camera, Some("Camera"));
     v.choose_device(DeviceKind::Microphone, None);
     assert_eq!(v.chosen_device(DeviceKind::Microphone), None);
     // Outside a call, one that goes away gives way to the system's.
