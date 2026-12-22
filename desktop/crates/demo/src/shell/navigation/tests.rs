@@ -1368,3 +1368,50 @@ fn rail_motion_preview() {
         shot(&s, &dir, name);
     }
 }
+
+#[test]
+fn withheld_rooms_leave_the_screen_and_come_back_as_they_were() {
+    let ids = ["one".to_owned(), "two".to_owned()];
+    let mut s = scene();
+    let all = s.shell.navigation.as_ref().unwrap().layout.clone();
+    let none = Arc::new(Layout {
+        rooms: vec![],
+        sections: vec![],
+    });
+    s.voice.as_mut().unwrap().current = Some(1);
+    s.rooms[0].draft.body = "piszę".into();
+    s.live.as_mut().unwrap().pending[0] = Some("w drodze".into());
+    s.open_channel_panel(1);
+    let list = shown(&s);
+    // A change may have taken any room. The call's stays, and so does what
+    // the viewer wrote.
+    s.withhold(none.clone(), &ids);
+    assert!(s.shell.order.is_empty() && !s.panel.open);
+    assert!(s.rooms[0].messages.is_empty());
+    let nav = s.shell.navigation.as_ref().unwrap();
+    assert!(nav.layout.rooms.iter().map(|r| &r.id).eq(["Planowanie"]));
+    let voice = s.voice.as_ref().unwrap();
+    assert_eq!(voice.rooms[voice.current.unwrap()].id, "Planowanie");
+    s.withhold(none, &ids);
+    // The server says that nothing was taken.
+    s.navigation(all.clone(), &ids);
+    assert_eq!(shown(&s), list);
+    assert_eq!(s.active, 0);
+    assert_eq!(s.rooms[0].draft.body, "piszę");
+    let pending = |s: &ChatScene| s.live.as_ref().unwrap().pending[0].clone();
+    assert_eq!(pending(&s).as_deref(), Some("w drodze"));
+    // Or that the open room was: the scene moves off it only then.
+    let mut left = (*all).clone();
+    left.rooms.retain(|r| r.id != "one");
+    s.withhold(
+        Arc::new(Layout {
+            rooms: vec![],
+            sections: vec![],
+        }),
+        &ids,
+    );
+    assert_eq!(s.active, 0);
+    s.navigation(Arc::new(left), &ids);
+    assert_eq!(s.active, 1);
+    assert_eq!(pending(&s), None);
+}

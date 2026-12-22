@@ -19,6 +19,8 @@ pub(super) struct Navigation {
     groups: Vec<Section>,
     layout: Arc<Layout>,
     drag: Option<drag::Drag>,
+    /// The channels listed before some were withheld, while they are.
+    withheld: Option<Vec<usize>>,
 }
 struct Section {
     title: String,
@@ -85,18 +87,39 @@ impl ChatScene {
 
     /// The server's channels in its order.
     pub fn navigation(&mut self, layout: Arc<Layout>, ids: &[String]) {
-        if !self.moved_past(&layout) {
-            self.arrange(layout, ids);
+        let nav = self.shell.navigation.as_ref();
+        if nav.is_some_and(|nav| nav.withheld.is_some()) || !self.moved_past(&layout) {
+            self.arrange(layout, ids, false);
         }
     }
-    fn arrange(&mut self, layout: Arc<Layout>, ids: &[String]) {
+    /// Shows only the rooms of `layout` while the server cannot say what the
+    /// viewer sees now. What was written or is being sent in the others
+    /// stays. So does the call's room: the server itself takes out whoever
+    /// may not sit there.
+    pub fn withhold(&mut self, mut layout: Arc<Layout>, ids: &[String]) {
+        let call = self.voice.as_ref().and_then(|v| v.rooms.get(v.current?));
+        if let Some(call) = call
+            && let Some(nav) = &self.shell.navigation
+            && let Some(room) = nav.layout.rooms.iter().find(|r| r.id == call.id)
+            && !layout.rooms.contains(room)
+        {
+            Arc::make_mut(&mut layout).rooms.push(room.clone());
+        }
+        self.arrange(layout, ids, true);
+    }
+    fn arrange(&mut self, layout: Arc<Layout>, ids: &[String], withhold: bool) {
         self.shell.access_scope = crate::accessibility::fresh_scope();
         // Rooms listed before and missing now were deleted or hidden.
-        let listed = if self.shell.navigation.is_some() {
-            self.shell.order.clone()
-        } else {
-            vec![]
-        };
+        let (mut listed, mut withheld) = (vec![], None);
+        if let Some(nav) = &mut self.shell.navigation {
+            listed.clone_from(&self.shell.order);
+            withheld = nav.withheld.take();
+            if withhold {
+                withheld.get_or_insert_with(|| listed.clone());
+            } else if let Some(all) = withheld.take() {
+                listed = all;
+            }
+        }
         self.recheck_sheet_scope(&layout);
         let mut groups = vec![
             Section {
@@ -187,6 +210,7 @@ impl ChatScene {
             groups,
             layout,
             drag,
+            withheld,
         });
         self.channel_order(order, voice);
         self.retain_threads();
@@ -194,7 +218,7 @@ impl ChatScene {
             .into_iter()
             .filter(|i| !self.shell.order.contains(i))
             .collect();
-        self.forget_lost_rooms(&lost);
+        self.forget_lost_rooms(&lost, withhold);
         self.shell.collapsed = folded;
         self.shell.rail_y =
             offset.min((self.nav(|_, _| {}) - self.geometry.rail.height as i32).max(0));
@@ -208,8 +232,8 @@ impl ChatScene {
     /// call, open dialogs and every draft stay: their rows and unsent
     /// messages go. What was written in them waits for the room to come
     /// back, as on the web. Losing the open room moves to the first one left
-    /// in the rail.
-    fn forget_lost_rooms(&mut self, lost: &[usize]) {
+    /// in the rail. A message on its way from a withheld room stays.
+    fn forget_lost_rooms(&mut self, lost: &[usize], withheld: bool) {
         let height = self.geometry.viewport.height;
         for &i in lost {
             if let Some(room) = self.rooms.get_mut(i) {
@@ -217,7 +241,8 @@ impl ChatScene {
                 room.timeline = Timeline::new(&[], height);
                 room.cancel();
             }
-            if let Some(l) = &mut self.live
+            if !withheld
+                && let Some(l) = &mut self.live
                 && let Some(pending) = l.pending.get_mut(i)
             {
                 *pending = None;
@@ -229,7 +254,11 @@ impl ChatScene {
         if !lost.contains(&self.active) {
             return;
         }
+        self.typing.clear();
+        self.gifs.close();
+        self.close_tools_of_lost_room();
         let Some(&next) = self.shell.order.first() else {
+            self.relayout();
             return;
         };
         if let Some(l) = &mut self.live {
@@ -238,9 +267,6 @@ impl ChatScene {
             l.notice.clear();
             l.status = "Synchronizacja…".into();
         }
-        self.typing.clear();
-        self.gifs.close();
-        self.close_tools_of_lost_room();
         self.move_sheet_off_lost_room(self.active, next);
         self.active = next;
         if matches!(self.focus.focused, Some(Channel(i)) if lost.contains(&i)) {

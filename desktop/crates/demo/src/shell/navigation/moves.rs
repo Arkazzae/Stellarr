@@ -61,7 +61,7 @@ impl ChatScene {
                 id.clone_from(&nav.layout.rooms[j].id);
             }
         }
-        self.arrange(layout, &ids);
+        self.arrange(layout, &ids, false);
     }
     /// The rail already shows an order that comes after this one.
     pub(super) fn moved_past(&self, layout: &Layout) -> bool {
