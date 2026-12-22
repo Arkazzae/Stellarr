@@ -635,6 +635,8 @@ impl Job {
             Err(_) if self.gives_way && input.chosen() => self.instead(&mut input)?,
             frames => frames?,
         };
+        // Whether the camera being read has given a picture.
+        let mut works = false;
         loop {
             let mut reopen = false;
             while let Ok(order) = self.inbox.try_recv() {
@@ -674,7 +676,8 @@ impl Job {
                 self.permit.end_producer();
                 frames = match self.open(&input) {
                     Err(_) if self.gives_way => {
-                        self.instead(&mut input).map_err(|_| CAMERA_LOST)?
+                        works = false;
+                        self.instead(&mut input).map_err(|_| self.lost())?
                     }
                     frames => frames?,
                 };
@@ -686,15 +689,22 @@ impl Job {
                 if !self.gives_way {
                     return Err(ERROR);
                 }
+                // The system's camera is not opened again and again when it
+                // opens but shows nothing.
+                if !works && !input.chosen() {
+                    return Err(self.lost());
+                }
                 for encoder in &mut encoders {
                     self.retire(encoder);
                 }
-                frames = self.instead(&mut input).map_err(|_| CAMERA_LOST)?;
+                works = false;
+                frames = self.instead(&mut input).map_err(|_| self.lost())?;
                 continue;
             };
             if self.permit.revoked() {
                 return Ok(());
             }
+            works = true;
             self.shared.pictures.fetch_add(1, Ordering::Relaxed);
             let at = Instant::now();
             let ms = self.epoch.elapsed().as_millis() as u64;
@@ -753,6 +763,15 @@ impl Job {
                 e.slot.put(tick | u64::from(key), data.clone());
                 self.shared.handed[i].fetch_add(1, Ordering::Relaxed);
             }
+        }
+    }
+
+    /// Why no camera is left: the one that worked went away, or none did.
+    fn lost(&self) -> &'static str {
+        if self.shared.pictures.load(Ordering::Relaxed) > 0 {
+            CAMERA_LOST
+        } else {
+            ERROR
         }
     }
 
@@ -1381,6 +1400,16 @@ mod tests {
         // A chosen one that will not open gives way with nothing sent yet.
         let (swaps, sent, _) = swapped(&[broken, short]);
         assert!(swaps == [false, true] && sent > 20, "{swaps:?} {sent}");
+        // One that opens and ends without a picture gives way once, and the
+        // one that takes over is not opened again when it does the same.
+        let empty = "testsrc2=s=320x240:r=24:d=1,select=0";
+        let (swaps, sent, _) = swapped(&[empty, short]);
+        assert!(swaps == [false, true] && sent > 20, "{swaps:?} {sent}");
+        let (swaps, sent, why) = swapped(&[short, empty]);
+        assert_eq!((swaps, why), (vec![true], CAMERA_LOST));
+        assert!(sent > 20, "{sent}");
+        assert_eq!(swapped(&[empty, empty]), (vec![false], 0, ERROR));
+        assert_eq!(swapped(&[empty]), (vec![], 0, ERROR));
         // Neither opens: it never worked, so it is not lost.
         assert_eq!(swapped(&[broken, broken]), (vec![false], 0, ERROR));
         // The system's own that will not open is not tried twice.
