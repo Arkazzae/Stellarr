@@ -697,6 +697,44 @@ fn readers_hear_the_web_names_and_slider_values() {
     assert_eq!(slider.value(), Some("0:00 z 0:19"));
 }
 
+/// A reader hears why nothing plays as it happens: of a sound at once, of a
+/// video when it is done with what it reads.
+#[test]
+fn what_does_not_play_is_announced() {
+    use crate::accessibility::{Snapshot, Target, live::Line};
+    use accesskit::Live;
+    let mut c = scene(1280, 800);
+    held(&mut c);
+    post(
+        &mut c,
+        vec![
+            vec![upload("a", "audio/ogg", true)],
+            vec![video("v", 1920, 1080, 12.)],
+        ],
+    );
+    let told = |c: &ChatScene, line: Line| {
+        let mut all = Snapshot::new(1., None, Some(c)).items.into_iter();
+        let node = all.find(|i| *i.target() == Target::Live(line))?.node;
+        let words = node.label().or(node.value()).map(str::to_owned);
+        node.live().zip(words)
+    };
+    press(&mut c, 0, 0, Part::Play);
+    press(&mut c, 1, 0, Part::Play);
+    assert!(told(&c, Line::NoSound).is_none() && told(&c, Line::NoVideo).is_none());
+    arrive(&mut c, "a", Err("Brak połączenia."));
+    let lost = web!("attachment.playbackError").to_owned();
+    assert_eq!(
+        told(&c, Line::NoSound),
+        Some((Live::Assertive, lost.clone()))
+    );
+    arrive(&mut c, "v", Err("Brak połączenia."));
+    assert_eq!(told(&c, Line::NoVideo), Some((Live::Polite, lost)));
+    let players = &mut c.clips.players;
+    players.get_mut("v").unwrap().clip.state.unsupported();
+    let why = web!("attachment.formatUnsupported").to_owned();
+    assert_eq!(told(&c, Line::NoVideo), Some((Live::Polite, why)));
+}
+
 #[test]
 fn a_video_no_ffmpeg_here_reads_says_so_and_keeps_the_download() {
     let mut c = scene(1280, 800);

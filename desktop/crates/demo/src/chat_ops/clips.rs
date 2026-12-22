@@ -1220,6 +1220,30 @@ mod access {
                 self.save_node(node, &f.id);
             }
         }
+        /// Why something that was to play does not, as the web says it as it
+        /// happens: a video politely, a sound at once.
+        pub(crate) fn unplayed(&self) -> (String, &'static str) {
+            let (mut videos, mut sound) = (vec![], "");
+            for (id, player) in &self.clips.players {
+                let (clip, state) = (&player.clip, &player.clip.state);
+                if clip.kind == Kind::Sound && (state.failed || state.fetch_failed) {
+                    sound = web!("attachment.playbackError");
+                } else if state.failed
+                    && let Some(f) = self.clip_attachment(id)
+                {
+                    let why = if state.unsupported {
+                        web!("attachment.formatUnsupported").into()
+                    } else {
+                        play_label(Some(clip), &spoken_name(&f))
+                    };
+                    videos.push(why);
+                } else if state.fetch_failed {
+                    videos.push(web!("attachment.playbackError").into());
+                }
+            }
+            videos.sort();
+            (videos.join("\n"), sound)
+        }
         /// The video over the whole window: a dialog named for it and its
         /// controls, the one the keyboard is on marked.
         pub(crate) fn accessible_clip_viewer(&self, tree: &mut Snapshot) {

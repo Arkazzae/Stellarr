@@ -31,6 +31,9 @@ pub(crate) enum Line {
     NotUploaded,
     Saved,
     NotSaved,
+    /// Why a video, or a sound, does not play.
+    NoVideo,
+    NoSound,
     Invite,
     /// Somebody calls.
     Ring,
@@ -151,6 +154,13 @@ impl ChatScene {
         }
         if !not_saved.is_empty() {
             tree.live(Line::NotSaved, not_saved, Live::Assertive);
+        }
+        let (video, sound) = self.unplayed();
+        if !video.is_empty() {
+            tree.live(Line::NoVideo, video, Live::Polite);
+        }
+        if !sound.is_empty() {
+            tree.live(Line::NoSound, sound, Live::Assertive);
         }
         if self.stage_anywhere() {
             if let Some(words) = self.call_activity_ended() {
