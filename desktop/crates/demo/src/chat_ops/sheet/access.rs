@@ -12,8 +12,7 @@ impl ChatScene {
     /// Whether the sheet takes the input: open, and nothing drawn over it
     /// takes the events first, in `handle_event`'s order.
     pub(crate) fn server_sheet_in_front(&self) -> bool {
-        self.sheet.open
-            && !self.tools.is_open()
+        (self.sheet.open && !self.tools.is_open() || self.importing())
             && !self.appearance.open
             && !self.shell.share_warning
             && !self.menu_here()
@@ -40,6 +39,9 @@ impl ChatScene {
         if !self.server_sheet_in_front() {
             return false;
         }
+        if self.importing() {
+            return self.import_focus(k);
+        }
         if self.dialog_here() {
             return self.dialog_focus(k);
         }
@@ -59,6 +61,9 @@ impl ChatScene {
     pub(crate) fn accessible_server_sheet(&self, tree: &mut Snapshot) {
         if self.accessible_crop_card(tree) {
             return;
+        }
+        if self.importing() {
+            return self.accessible_import(tree);
         }
         if self.dialog_here() {
             return self.accessible_dialog(tree);

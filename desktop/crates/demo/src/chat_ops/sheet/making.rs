@@ -396,14 +396,8 @@ impl ChatScene {
                 self.action = Some(Action::Copy(text));
             }
             Act::ImportDiscord => {
-                // The import keeps its own steps in the list dialog.
                 self.close_server_settings();
-                self.tools.show(
-                    web!("discordImport.title"),
-                    "",
-                    vec![crate::chat_ops::servers::import_entry()],
-                );
-                self.choose(0);
+                self.open_discord_import();
             }
             _ => {}
         }

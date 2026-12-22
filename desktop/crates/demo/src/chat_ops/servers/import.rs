@@ -1,580 +1,338 @@
-//! The shared tools dialog owns the entire wizard. Only the mask ever reaches Draft.
-mod sheet;
-use super::{Action, ChatScene, Choice, Event, Key, Op, Pick, ResultView, Tools, new_message_id};
-use std::collections::{HashMap, HashSet};
+//! Bringing a server over from Discord, after the web's `DiscordImportModal`:
+//! what its steps hold and ask for. How they look and answer to input is in
+//! [`dialog`]. The bot's token stays in a [`Token`]; only a mask as long as
+//! it reaches the screen.
+mod dialog;
+use super::{Action, ChatScene, Event, Key, Op, ResultView, Tools, new_message_id};
+use crate::Draft;
+use crate::chat_ops::agenda::picker::{self, Part, Picker};
+use crate::chat_ops::card;
+use crate::controls::Select;
+use dialog::Hit;
+use std::collections::HashSet;
+use stellarr_client::chat_ops::agenda::clock::Date;
 use stellarr_client::chat_ops::servers::{
     self, Request,
     import::{
-        Entry, History as Mode, Kind, Options as Plan, Preview, Reply, Sources as Catalog, State,
-        Status, Task, Token, View, cutoff,
+        Entry, History, Kind, Options as Plan, Preview, Sources as Catalog, State, Status, Task,
+        Token, View, cutoff,
     },
 };
 use stellarr_client::tr;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(in crate::chat_ops) enum Step {
-    Latest,
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Step {
     Connect,
-    Fetch,
-    Sources,
-    Source(usize),
-    Load,
-    Install,
-    Refresh,
+    Source,
     Channels,
-    Toggle(usize),
-    Section(usize),
-    All,
-    Search,
-    Portal,
-    TokenField,
-    Rename,
-
-    Structure,
-    History,
-    Since,
-    Date,
-    Threads,
     Review,
-    Start,
+    /// A job's state, and the wait for the last one.
+    #[default]
     Progress,
-    Poll,
-    Resume,
-    Retry,
-    Discard,
-    Delete,
-    Open,
 }
-use Step::*;
+/// How much of the messages comes along.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kept {
+    Structure,
+    All,
+    Since,
+}
+/// A request on its way.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Ask {
+    /// The last import, when none is known, and the state of the known one.
+    Latest,
+    Status,
+    /// Whether the list of servers was open already.
+    Sources(bool),
+    Preview,
+    /// The same server again, for what the bot may read by now.
+    Access,
+    Start,
+    Resume,
+    Discard,
+}
 #[derive(Default)]
 pub(in crate::chat_ops) struct Wizard {
+    step: Step,
+    asked: Option<Ask>,
+    error: Option<&'static str>,
     secret: Token,
-    masked: bool,
+    /// The whole token is selected, and the next letter replaces it.
+    picked: bool,
     sources: Option<Catalog>,
     source: String,
     preview: Option<Preview>,
-    name: crate::Draft,
-    search: crate::Draft,
-    filter: String,
-    page: Option<Step>,
-    scroll: u32,
-    list_start: usize,
-    channel_count: usize,
+    name: Draft,
+    search: Draft,
     selected: HashSet<String>,
-    history: Option<Mode>,
+    kept: Option<Kept>,
+    /// The digits typed into the date: its day, month and year.
+    day: String,
     threads: bool,
-    date: String,
     job: Option<Status>,
+    /// The job that is asked about, sent or found.
     tracking: Option<String>,
+    /// The last question about the job went unanswered.
+    lost: bool,
+    misses: u8,
+    /// The token is asked for once more, for the files still missing.
+    restoring: bool,
+    /// Where the server list has the job's server.
     destination: Option<usize>,
     now: u64,
     next: Option<u64>,
-    pending: Option<Step>,
+    focus: Option<Hit>,
+    pressed: Option<Hit>,
+    scroll: i32,
+    /// How far the channel list is scrolled.
+    list: i32,
+    choices: Select,
+    /// The date's calendar while it is open, the part of it the keyboard is
+    /// on and where the button went down.
+    calendar: Option<Picker>,
+    part: Part,
+    month_down: Option<picker::Hit>,
 }
-fn row(label: impl Into<String>, step: Step) -> Choice {
-    (label.into(), Pick::Import(step))
-}
-fn back(step: Step) -> Choice {
-    row(web!("activities.back"), step)
-}
-fn title() -> &'static str {
-    tr!(
-        "Importuj z Discorda",
-        "Import from Discord",
-        "Aus Discord importieren"
-    )
-}
-pub(super) fn menu() -> Choice {
-    row(title(), Latest)
-}
+
 fn problem(code: &str) -> &'static str {
     match code {
-        "discord-invalid-token" => tr!(
-            "Nieprawidłowy token",
-            "Invalid bot token",
-            "Ungültiger Bot-Token"
-        ),
-        "discord-bot-access" | "access" => {
-            tr!("Brak dostępu", "Access denied", "Zugriff verweigert")
-        }
-        "discord-message-content" => tr!(
-            "Włącz Message Content",
-            "Enable Message Content",
-            "Message Content aktivieren"
-        ),
-        "discord-history-restricted" => tr!(
-            "Brak dostępu do historii",
-            "History access denied",
-            "Kein Zugriff auf Verlauf"
-        ),
-        "discord-no-history-channels" => tr!(
-            "Brak kanałów z historią",
-            "No channels with history",
-            "Keine Kanäle mit Verlauf"
-        ),
-        "discord-selection-changed" => tr!(
-            "Odśwież listę kanałów",
-            "Refresh channel list",
-            "Kanalliste aktualisieren"
-        ),
-        "discord-rate-limited" | "discord-import-busy" => tr!(
-            "Spróbuj później",
-            "Try again later",
-            "Später erneut versuchen"
-        ),
-        "discord-interrupted" => tr!(
-            "Przerwano import",
-            "Import interrupted",
-            "Import unterbrochen"
-        ),
-        "discord-write-failed" => tr!("Błąd zapisu", "Write failed", "Schreibfehler"),
-        "discord-media-storage-limit" | "discord-media-user-quota" => tr!(
-            "Brak miejsca na pliki",
-            "Storage limit reached",
-            "Speicherlimit erreicht"
-        ),
-        "missing" => tr!(
-            "Nie znaleziono importu",
-            "Import unavailable",
-            "Import nicht gefunden"
-        ),
-        "discord-invalid-selection" => {
-            tr!("Sprawdź wybór", "Check your selection", "Auswahl prüfen")
-        }
-        _ => tr!(
-            "Błąd importu. Spróbuj ponownie.",
-            "Import error. Try again.",
-            "Importfehler. Erneut versuchen."
-        ),
+        "discord-invalid-token" => web!("discordImport.invalidToken"),
+        "discord-bot-access" => web!("discordImport.botAccess"),
+        "discord-message-content" => web!("discordImport.messageContent"),
+        "discord-history-restricted" => web!("discordImport.historyRestricted"),
+        "discord-selection-changed" => web!("discordImport.selectionChanged"),
+        "discord-no-history-channels" => web!("discordImport.noHistory"),
+        "discord-invalid-selection" => web!("discordImport.invalidSelection"),
+        "discord-rate-limited" => web!("discordImport.rateLimited"),
+        "discord-import-busy" => web!("discordImport.busy"),
+        "discord-interrupted" => web!("discordImport.interrupted"),
+        "discord-write-failed" => web!("discordImport.writeFailed"),
+        "discord-media-storage-limit" => web!("discordImport.mediaStorageLimit"),
+        "discord-media-user-quota" => web!("discordImport.mediaUserQuota"),
+        _ => web!("discordImport.requestFailed"),
     }
 }
+
 impl Wizard {
-    fn send(&mut self, t: &mut Tools, step: Step, task: Task) -> Op {
-        self.next = None;
-        self.pending = Some(step);
-        t.nonce = new_message_id();
-        Op::Servers(Request::Import(Box::new(
-            self.secret.request(t.nonce.clone(), task),
-        )))
+    fn go(&mut self, step: Step) {
+        self.error = None;
+        if self.step != step {
+            self.scroll = 0;
+        }
+        self.step = step;
+        // The heading takes the focus, which nothing shows.
+        self.focus = None;
+        self.choices.close();
+        self.calendar = None;
     }
+    /// The files still missing are what the job is about.
+    fn repairs(&self) -> bool {
+        let of = |j: &Status| j.report.is_some() && j.state != State::Completed;
+        self.job.as_ref().is_some_and(of)
+    }
+    fn repairable(&self) -> bool {
+        let of = |j: &Status| j.state == State::Completed && j.pending_attachments > 0;
+        self.job.as_ref().is_some_and(of)
+    }
+
+    /// The channels the search leaves, by their places in the preview.
     fn visible(&self) -> impl Iterator<Item = (usize, &Entry)> {
-        self.preview
-            .iter()
-            .flat_map(|p| p.channels.iter())
-            .enumerate()
-            .filter(|(_, c)| self.filter.is_empty() || c.name.to_lowercase().contains(&self.filter))
+        let needle = self.search.body.trim().to_lowercase();
+        let all = self.preview.iter().flat_map(|p| &p.channels).enumerate();
+        all.filter(move |(_, c)| c.name.to_lowercase().contains(&needle))
     }
-    fn options(&self) -> Result<Plan, &'static str> {
-        let invalid = problem("discord-invalid-selection");
-        let p = self.preview.as_ref().ok_or(invalid)?;
-        let history = self.history.clone().ok_or(invalid)?;
-        let copy = !matches!(history, Mode::Structure);
-        let name = self.name.body.trim();
-        if name.is_empty() || name.chars().count() > 80 || self.selected.is_empty() {
-            return Err(invalid);
-        }
-        if copy && !p.message_content {
-            return Err(problem("discord-message-content"));
-        }
-        let mut ids = Vec::new();
+    /// Whether everything the search leaves is chosen.
+    fn whole(&self) -> bool {
         let mut any = false;
-        for c in p.channels.iter().filter(|c| self.selected.contains(&c.id)) {
-            ids.push(c.id.clone());
-            if copy && (c.has_own_messages || (self.threads && c.kind == Kind::Text)) {
-                if !c.can_copy_history {
-                    return Err(problem("discord-history-restricted"));
-                }
-                any = true;
+        for (_, c) in self.visible() {
+            if !self.selected.contains(&c.id) {
+                return false;
             }
+            any = true;
         }
-        if ids.len() != self.selected.len() {
-            return Err(invalid);
+        any
+    }
+    fn checked(&self) -> impl Iterator<Item = &Entry> {
+        let all = self.preview.iter().flat_map(|p| &p.channels);
+        all.filter(|c| self.selected.contains(&c.id))
+    }
+    fn copies(&self) -> bool {
+        matches!(self.kept, Some(Kept::All | Kept::Since))
+    }
+    /// The chosen channels that have messages to bring.
+    fn with_history(&self) -> impl Iterator<Item = &Entry> {
+        self.checked()
+            .filter(|c| c.has_own_messages || self.threads && c.kind == Kind::Text)
+    }
+    fn restricted(&self) -> impl Iterator<Item = &Entry> {
+        self.with_history().filter(|c| !c.can_copy_history)
+    }
+    /// The typed day, once it is one.
+    fn date(&self) -> Option<Date> {
+        let part = |from: usize, to: usize| self.day.get(from..to)?.parse::<i16>().ok();
+        let (day, month, year) = (part(0, 2)?, part(2, 4)?, part(4, 8)?);
+        Date::new(year, month as i8, day as i8).ok()
+    }
+    fn history(&self) -> Option<History> {
+        match self.kept? {
+            Kept::Structure => Some(History::Structure),
+            Kept::All => Some(History::All),
+            Kept::Since => cutoff(&self.date()?.to_string()),
         }
-        if copy && !any {
-            return Err(problem("discord-no-history-channels"));
+    }
+    /// What the import is to bring, once everything it needs is chosen.
+    fn plan(&self) -> Option<Plan> {
+        let name = self.name.body.trim();
+        let history = self.history()?;
+        let copies = self.copies();
+        let reads = self.preview.as_ref()?.message_content
+            && self.with_history().next().is_some()
+            && self.restricted().next().is_none();
+        if name.is_empty() || self.checked().next().is_none() || copies && !reads {
+            return None;
         }
-        Ok(Plan {
+        Some(Plan {
             source_id: self.source.clone(),
             name: name.into(),
-            channel_ids: ids,
+            channel_ids: self.checked().map(|c| c.id.clone()).collect(),
             history,
-            include_threads: copy && self.threads,
+            include_threads: copies && self.threads,
         })
     }
-    fn channel_rows(&self, p: &Preview) -> Vec<Choice> {
-        let mut rows = vec![row("", Rename), row("", Search), row("", All)];
-        let mut groups = HashMap::<_, Vec<_>>::new();
-        let sections: HashSet<_> = p.sections.iter().map(|s| s.id.as_str()).collect();
-        for (i, c) in self.visible() {
-            let section = c.section_id.as_deref().filter(|id| sections.contains(id));
-            groups
-                .entry(section)
-                .or_default()
-                .push(row(&c.name, Toggle(i)));
-        }
-        if let Some(channels) = groups.remove(&None) {
-            rows.extend(channels)
-        }
-        for (i, s) in p.sections.iter().enumerate() {
-            if let Some(channels) = groups.remove(&Some(s.id.as_str())) {
-                rows.push(row(&s.name, Section(i)));
-                rows.extend(channels)
+    /// Whether the main button does anything.
+    fn ready(&self) -> bool {
+        match self.step {
+            Step::Connect => !self.secret.is_empty(),
+            Step::Source => !self.source.is_empty(),
+            Step::Channels | Step::Review => self.plan().is_some(),
+            Step::Progress => {
+                let failed = self.job.as_ref().is_some_and(|j| j.state == State::Failed);
+                (failed || self.restoring) && !self.secret.is_empty()
             }
         }
-        rows
     }
-    fn show_channels(&mut self, t: &mut Tools) {
-        let p = self.preview.as_ref().unwrap();
-        let mut rows = self.channel_rows(p);
-        self.channel_count = rows.len() - 3;
-        rows.push(row("", Structure));
-        if p.message_content {
-            rows.extend([row("", History), row("", Since)]);
-            if matches!(self.history, Some(Mode::All | Mode::Since { .. })) {
-                rows.push(row("", Threads))
-            }
-        }
-        rows.extend([row("", Refresh), back(Sources), row("", Review)]);
-        t.show(title(), "", rows);
-    }
-    fn screen(&mut self, t: &mut Tools, step: Step) {
-        if step != Channels {
-            self.channel_count = 0;
-            self.list_start = 0;
-        }
-        if self.page != Some(step) {
-            self.scroll = 0
-        }
-        self.page = Some(step);
-        self.masked = matches!(step, Connect | Resume);
-        let token = tr!(
-            "Token bota Discord",
-            "Discord bot token",
-            "Discord-Bot-Token"
-        );
-        let refresh = tr!("Odśwież", "Refresh", "Aktualisieren");
-        let since = tr!("Historia od", "History since", "Verlauf ab");
-        let next = tr!("Dalej", "Next", "Weiter");
-
-        let retry = tr!("Wznów import", "Resume import", "Import fortsetzen");
-        let repair = tr!(
-            "Przywróć pliki",
-            "Restore attachments",
-            "Anhänge wiederherstellen"
-        );
-        let discard = tr!("Odrzuć import", "Discard import", "Import verwerfen");
-        match step {
-            Latest => t.show(title(), "", vec![menu()]),
-            Connect => {
-                *self = Self {
-                    page: Some(Connect),
-                    threads: true,
-                    masked: true,
-                    ..Default::default()
-                };
-                t.show(
-                    title(),
-                    token,
-                    vec![
-                        row("", TokenField),
-                        row("", Portal),
-                        super::creation(),
-                        row("", Fetch),
-                    ],
-                )
-            }
-            Portal => t.show(
-                "Discord Developer Portal",
-                "",
-                vec![
-                    back(Connect),
-                    (
-                        tr!(
-                            "Otwórz discord.com",
-                            "Open discord.com",
-                            "discord.com öffnen"
-                        )
-                        .into(),
-                        Pick::OpenWeb("https://discord.com/developers/applications".into()),
-                    ),
-                ],
-            ),
-            Sources => {
-                let s = self.sources.as_ref().unwrap();
-                let mut rows: Vec<_> = s
-                    .servers
-                    .iter()
-                    .enumerate()
-                    .map(|(i, c)| row(&c.name, Source(i)))
-                    .collect();
-                rows.extend([
-                    row(refresh, Fetch),
-                    row(
-                        tr!(
-                            "Dodaj bota · discord.com",
-                            "Add bot · discord.com",
-                            "Bot hinzufügen · discord.com"
-                        ),
-                        Install,
-                    ),
-                    back(Connect),
-                    row(next, Load),
-                ]);
-                t.show(
-                    tr!("Wybierz serwer", "Select a server", "Server auswählen"),
-                    "",
-                    rows,
-                )
-            }
-            Install => t.show(
-                "discord.com",
-                "",
-                vec![
-                    back(Sources),
-                    (
-                        tr!(
-                            "Otwórz w przeglądarce",
-                            "Open in browser",
-                            "Im Browser öffnen"
-                        )
-                        .into(),
-                        Pick::OpenWeb(self.sources.as_ref().unwrap().install_url.clone()),
-                    ),
-                ],
-            ),
-            Channels => self.show_channels(t),
-            Since => {
-                t.show(since, "YYYY-MM-DD", vec![row(next, Date), back(Channels)]);
-                t.edit.insert(&self.date)
-            }
-            Review => t.show(
-                tr!("Potwierdź import", "Confirm import", "Import bestätigen"),
-                "",
-                vec![
-                    back(Channels),
-                    row(
-                        tr!("Rozpocznij import", "Start import", "Import starten"),
-                        Start,
-                    ),
-                ],
-            ),
-            Progress => {
-                let Some(j) = self.job.as_ref() else {
-                    t.show(
-                        title(),
-                        "",
-                        vec![
-                            row(refresh, Poll),
-                            row(
-                                tr!("Ostatni import", "Latest import", "Letzter Import"),
-                                Latest,
-                            ),
-                        ],
-                    );
-                    return;
-                };
-                let state = match j.state {
-                    State::Running => tr!("Import trwa", "Import running", "Import läuft"),
-                    State::Completed => tr!("Gotowe", "Completed", "Abgeschlossen"),
-                    State::Failed => tr!("Błąd importu", "Import failed", "Import fehlgeschlagen"),
-                };
-                let mut rows = Vec::new();
-                if self.destination.is_some() {
-                    rows.push(row(
-                        tr!("Otwórz serwer", "Open server", "Server öffnen"),
-                        Open,
-                    ))
-                }
-                match j.state {
-                    State::Completed => {
-                        if j.pending_attachments > 0 {
-                            rows.push(row(repair, Resume))
-                        }
-                        rows.push(row(
-                            tr!("Nowy import", "New import", "Neuer Import"),
-                            Connect,
-                        ))
-                    }
-                    State::Failed => {
-                        rows.push(row(if j.report.is_some() { repair } else { retry }, Resume));
-                        if j.report.is_none() && j.server_id.is_none() {
-                            rows.push(row(discard, Discard))
-                        }
-                    }
-                    State::Running => rows.push(row(refresh, Poll)),
-                }
-                t.show(state, "", rows)
-            }
-            Resume => {
-                self.secret = Token::default();
-                let action = if self.job.as_ref().unwrap().report.is_some() {
-                    repair
-                } else {
-                    retry
-                };
-                t.show(
-                    action,
-                    token,
-                    vec![row("", TokenField), back(Progress), row(action, Retry)],
-                )
-            }
-            Discard => t.show(
-                tr!(
-                    "Usunąć niepełny serwer?",
-                    "Delete incomplete server?",
-                    "Unfertigen Server löschen?"
-                ),
-                "",
-                vec![back(Progress), row(discard, Delete)],
-            ),
-            _ => unreachable!(),
-        }
+    fn forget_job(&mut self) {
+        self.tracking = None;
+        self.job = None;
+        self.secret = Token::default();
+        self.restoring = false;
+        self.lost = false;
+        self.next = None;
     }
 }
-impl ChatScene {
-    pub(in crate::chat_ops) fn import_pick(&mut self, step: Step) -> Option<Op> {
-        let t = &mut self.tools;
-        let mut w = t.import.take().unwrap_or_default();
-        let selected = t.selected;
-        let mut keep = false;
-        let mut request = None;
-        let mut error = "";
-        let mut screen = None;
-        match step {
-            Latest => {
-                screen = Some(Latest);
-                request = Some(Task::Latest)
-            }
-            Fetch | Retry if w.secret.is_empty() => error = problem("discord-invalid-token"),
-            Fetch => request = Some(Task::Servers),
-            Source(i) => {
-                w.source = w.sources.as_ref()?.servers.get(i)?.id.clone();
-            }
-            Load => {
-                if w.source.is_empty() {
-                    error = problem("discord-invalid-selection")
-                } else {
-                    request = Some(Task::Preview(w.source.clone()))
-                }
-            }
-            Refresh => request = Some(Task::Preview(w.source.clone())),
-            Toggle(_) | Section(_) | All => {
-                let ids: Vec<_> = w
-                    .visible()
-                    .filter(|(i, c)| match step {
-                        Toggle(n) => *i == n,
-                        Section(n) => w
-                            .preview
-                            .as_ref()
-                            .and_then(|p| p.sections.get(n))
-                            .is_some_and(|s| Some(&s.id) == c.section_id.as_ref()),
-                        _ => true,
-                    })
-                    .map(|(_, c)| c.id.clone())
-                    .collect();
-                if ids.iter().all(|id| w.selected.contains(id)) {
-                    for id in ids {
-                        w.selected.remove(&id);
-                    }
-                } else {
-                    w.selected.extend(ids)
-                }
-                screen = Some(Channels);
-                keep = true;
-            }
-            Rename | Search | TokenField => {}
-            Date => {
-                if let Some(mode) = cutoff(t.edit.body.trim()) {
-                    w.date = t.edit.body.trim().into();
-                    w.history = Some(mode);
-                    screen = Some(Channels)
-                } else {
-                    error = tr!("Sprawdź datę", "Check the date", "Datum prüfen")
-                }
-            }
-            Structure | History | Threads => {
-                match step {
-                    Structure => w.history = Some(Mode::Structure),
-                    History => w.history = Some(Mode::All),
-                    _ => w.threads = !w.threads,
-                }
-                screen = Some(Channels);
-                keep = true
-            }
-            Review | Start => match w.options() {
-                Ok(plan) if step == Start => {
-                    let id = new_message_id();
-                    w.tracking = Some(id.clone());
-                    request = Some(Task::Start(id, plan))
-                }
-                Ok(_) => screen = Some(Review),
-                Err(e) => error = e,
-            },
-            Poll => request = Some(Task::Status(w.tracking.clone()?)),
-            Retry => request = Some(Task::Resume(w.tracking.clone()?)),
-            Delete => request = Some(Task::Discard(w.tracking.clone()?)),
-            Open => {
-                let i = w.destination?;
-                *t = Tools::default();
-                self.show_server_side();
-                self.action = Some(Action::Server(i));
-                return None;
-            }
 
-            Progress => {
-                w.secret = Token::default();
-                screen = Some(Progress)
-            }
-            other => screen = Some(other),
-        }
-        if let Some(page) = screen {
-            w.screen(t, page);
-            if keep {
-                t.selected = selected.min(t.choices.len() - 1)
-            }
-        }
-        t.error = error.into();
-        let op = request.map(|task| w.send(t, step, task));
-        t.import = Some(w);
-        op
+impl ChatScene {
+    /// Opens the import: on the job it was left with, or else on whatever the
+    /// last one came to.
+    pub(in crate::chat_ops) fn open_discord_import(&mut self) {
+        let import = Wizard {
+            threads: true,
+            tracking: self.discord_job.clone(),
+            ..Wizard::default()
+        };
+        self.tools = Tools {
+            import: Some(Box::new(import)),
+            ..Tools::default()
+        };
+        self.import_ask(if self.discord_job.is_some() {
+            Ask::Status
+        } else {
+            Ask::Latest
+        });
     }
-    pub(in crate::chat_ops) fn import_event(&mut self, e: &Event) -> bool {
-        if self.sheet_event(e) {
-            return true;
-        }
-        self.masked_event(e)
+    pub(crate) fn importing(&self) -> bool {
+        self.tools.import.is_some()
     }
-    fn masked_event(&mut self, e: &Event) -> bool {
+    /// Whether a request the person made is on its way. The questions about a
+    /// job's state leave everything usable.
+    fn import_busy(&self) -> bool {
+        let asked = self.tools.import.as_ref().and_then(|w| w.asked);
+        self.tools.busy && !matches!(asked, Some(Ask::Latest | Ask::Status))
+    }
+    fn import_ask(&mut self, ask: Ask) {
+        if let Some(op) = self.import_request(ask) {
+            self.tools.busy = true;
+            self.action = Some(Action::Chat(self.active, op));
+        }
+    }
+    fn import_request(&mut self, ask: Ask) -> Option<Op> {
         let t = &mut self.tools;
-        let Some(w) = &mut t.import else { return false };
-        if matches!(e, Event::Key(Key::Escape)) {
-            *t = Tools::default();
-            return true;
-        }
-        if matches!(e, Event::Drop(_)) {
-            return true;
-        }
-        if t.busy || !w.masked {
-            return false;
-        }
-        if matches!(e, Event::Text(_) | Event::Key(Key::Backspace | Key::Delete)) {
-            t.error.clear()
-        }
-        match e {
-            Event::Text(v) => {
-                if !w.secret.append(v) {
-                    w.secret = Token::default();
-                    t.error = problem("discord-invalid-token").into()
-                }
+        let w = t.import.as_mut()?;
+        let task = match ask {
+            Ask::Latest => Task::Latest,
+            Ask::Status => Task::Status(w.tracking.clone()?),
+            Ask::Sources(_) => Task::Servers,
+            Ask::Preview | Ask::Access => Task::Preview(w.source.clone()),
+            Ask::Start => {
+                // The key stays the same until the server answers, so that a
+                // repeated press cannot make a second server.
+                let id = w.tracking.get_or_insert_with(new_message_id).clone();
+                self.discord_job = Some(id.clone());
+                Task::Start(id, w.plan()?)
             }
-            Event::Key(Key::Backspace) => w.secret.pop(),
-            Event::Key(Key::Delete) => w.secret = Token::default(),
-            _ => return false,
+            Ask::Resume => Task::Resume(w.tracking.clone()?),
+            Ask::Discard => Task::Discard(w.tracking.clone()?),
+        };
+        w.next = None;
+        w.asked = Some(ask);
+        if !matches!(ask, Ask::Latest | Ask::Status) {
+            w.error = None;
         }
-        t.edit.body = "•".repeat(w.secret.len().min(24));
-        t.edit.caret = t.edit.body.len();
-        true
+        t.nonce = new_message_id();
+        let request = w.secret.request(t.nonce.clone(), task);
+        Some(Op::Servers(Request::Import(Box::new(request))))
     }
+    /// The main button, or Enter in a field.
+    fn import_submit(&mut self) {
+        if self.import_busy() {
+            return;
+        }
+        let Some(w) = self.tools.import.as_mut().filter(|w| w.ready()) else {
+            return;
+        };
+        let ask = match w.step {
+            Step::Connect => Ask::Sources(false),
+            Step::Source => Ask::Preview,
+            Step::Channels => return w.go(Step::Review),
+            Step::Review => Ask::Start,
+            Step::Progress => Ask::Resume,
+        };
+        self.import_ask(ask)
+    }
+    fn import_back(&mut self) {
+        let Some(w) = &mut self.tools.import else {
+            return;
+        };
+        match w.step {
+            Step::Connect => {
+                self.tools = Tools::default();
+                self.open_server_create();
+            }
+            Step::Source => w.go(Step::Connect),
+            Step::Channels => w.go(Step::Source),
+            Step::Review => w.go(Step::Channels),
+            Step::Progress => {
+                w.restoring = false;
+                w.secret = Token::default();
+                w.error = None;
+                w.focus = None;
+            }
+        }
+    }
+    fn import_close(&mut self) {
+        if !self.import_busy() {
+            self.tools = Tools::default();
+        }
+    }
+    fn import_anew(&mut self) {
+        self.discord_job = None;
+        if let Some(w) = &mut self.tools.import {
+            w.forget_job();
+            w.go(Step::Connect);
+        }
+    }
+
     pub(in crate::chat_ops) fn matches_import(&self, result: &ResultView) -> bool {
         match result {
             ResultView::Servers(servers::View::Import(reply)) => {
@@ -613,83 +371,98 @@ impl ChatScene {
         if self.tools.busy || now < self.import_deadline()? {
             return None;
         }
-        let op = self.import_pick(Poll)?;
+        let known = self.tools.import.as_ref()?.tracking.is_some();
+        let ask = if known { Ask::Status } else { Ask::Latest };
+        let op = self.import_request(ask)?;
         self.tools.busy = true;
         Some((self.active, op))
     }
-}
-pub(super) fn receive(t: &mut Tools, reply: Reply) {
-    let Some(mut w) = t.import.take() else { return };
-    let pending = w.pending.take();
-    match reply.result {
-        Ok(View::Sources(s)) => {
-            if !s.servers.iter().any(|server| server.id == w.source) {
-                w.source = match s.servers.as_slice() {
-                    [one] => one.id.clone(),
-                    _ => String::new(),
-                };
-            }
-            w.sources = Some(s);
-            w.screen(t, Sources)
-        }
-        Ok(View::Preview(p)) => {
-            if pending == Some(Refresh) {
-                let available: HashSet<_> = p.channels.iter().map(|c| &c.id).collect();
-                w.selected.retain(|id| available.contains(id));
-                if !p.message_content {
-                    w.history = None
+    /// The answer to the last request; an empty code when none came.
+    pub(in crate::chat_ops) fn import_answer(&mut self, result: Result<View, String>) {
+        let Some(w) = &mut self.tools.import else {
+            return;
+        };
+        let asked = w.asked.take();
+        match result {
+            Ok(View::Sources(found)) => {
+                let has = |id: &str| found.servers.iter().any(|s| s.id == id);
+                if asked != Some(Ask::Sources(true)) || !has(&w.source) {
+                    w.source = match found.servers.as_slice() {
+                        [only] => only.id.clone(),
+                        _ => String::new(),
+                    };
                 }
-            } else {
+                w.sources = Some(found);
+                if w.step != Step::Source {
+                    w.go(Step::Source)
+                }
+            }
+            Ok(View::Preview(found)) if asked == Some(Ask::Access) => {
+                let there = |id: &String| found.channels.iter().any(|c| c.id == *id);
+                w.selected.retain(there);
+                w.preview = Some(found);
+            }
+            Ok(View::Preview(found)) => {
+                w.name = Draft::default();
+                card::type_in(&mut w.name, &found.name, 80);
+                w.search = Draft::default();
                 w.selected.clear();
-                w.history = None;
-                w.search = Default::default();
-                w.filter.clear();
-                w.list_start = 0;
-                w.date.clear();
-                w.name = Default::default();
-                w.name.insert(&p.name.chars().take(80).collect::<String>());
-                w.threads = true;
+                w.kept = None;
+                w.day.clear();
+                w.list = 0;
+                w.preview = Some(found);
+                w.go(Step::Channels)
             }
-            w.preview = Some(p);
-            w.screen(t, Channels)
-        }
-        Ok(View::Job(None) | View::Discarded) => w.screen(t, Connect),
-        Ok(View::Job(Some(j))) => {
-            w.secret = Token::default();
-            w.sources = None;
-            w.preview = None;
-            w.tracking = Some(j.id.clone());
-            if j.state == State::Running {
-                w.next = Some(w.now.saturating_add(1500))
+            Ok(View::Discarded) => self.import_anew(),
+            Ok(View::Job(None)) => w.go(Step::Connect),
+            Ok(View::Job(Some(job))) => {
+                self.discord_job = Some(job.id.clone());
+                w.tracking = self.discord_job.clone();
+                w.lost = false;
+                w.misses = 0;
+                let running = job.state == State::Running;
+                w.next = running.then(|| w.now.saturating_add(1500));
+                let stood = w.job.replace(job).map(|j| j.state);
+                let sent = matches!(asked, Some(Ask::Start | Ask::Resume));
+                if sent {
+                    w.secret = Token::default();
+                    w.restoring = false;
+                }
+                if sent || stood.as_ref() != w.job.as_ref().map(|j| &j.state) {
+                    w.go(Step::Progress)
+                }
             }
-            w.job = Some(j);
-            w.screen(t, Progress)
-        }
-        Err(code) => {
-            if matches!(code.as_str(), "access" | "missing") {
-                w = Box::default();
-                w.screen(t, Latest)
-            } else if matches!(pending, Some(Start | Retry | Poll | Delete)) && code.is_empty() {
+            Err(code) if matches!(asked, Some(Ask::Latest | Ask::Status)) => {
+                let missing = code == "missing";
+                w.misses += u8::from(missing);
+                if w.misses >= 4 {
+                    self.discord_job = None;
+                    w.forget_job();
+                    w.go(Step::Connect);
+                    w.error = Some(web!("discordImport.jobMissing"));
+                    return;
+                }
+                w.lost |= !missing;
+                let wait = if missing { 1500 } else { 4000 };
+                w.next = Some(w.now.saturating_add(wait));
+            }
+            // It may have begun all the same, which its state will tell.
+            Err(code) if asked == Some(Ask::Start) && code.is_empty() => {
                 w.secret = Token::default();
                 w.job = None;
-                w.screen(t, Progress);
-                w.next = Some(w.now.saturating_add(4000))
-            } else if code == "discord-invalid-token" {
-                w.screen(
-                    t,
-                    if pending == Some(Retry) {
-                        Resume
-                    } else {
-                        Connect
-                    },
-                )
-            } else if pending == Some(Poll) {
-                w.screen(t, Progress)
+                w.misses = 0;
+                w.go(Step::Progress);
+                w.next = Some(w.now);
             }
-            t.error = problem(&code).into();
+            Err(code) => {
+                if asked == Some(Ask::Start) {
+                    self.discord_job = None;
+                    w.tracking = None;
+                }
+                w.error = Some(problem(&code));
+            }
         }
     }
-    t.import = Some(w)
 }
 
 #[cfg(test)]

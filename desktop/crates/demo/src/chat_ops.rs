@@ -105,7 +105,6 @@ enum Pick {
     Board(Box<board::Step>),
     Asset(Box<admin::assets::Step>),
     Info,
-    Import(servers::import::Step),
     Agenda(Box<agenda::Step>),
     Confirm(String, Task),
     Apply(Task),
@@ -124,8 +123,6 @@ enum Pick {
     Custom(Arc<Wire>),
     Copy(String),
     Close,
-    /// The dialog that creates a server.
-    NewServer,
 }
 type Choice = (String, Pick);
 
@@ -193,7 +190,7 @@ pub(super) struct Tools {
 }
 impl Tools {
     pub(super) fn is_open(&self) -> bool {
-        !self.choices.is_empty()
+        !self.choices.is_empty() || self.import.is_some()
     }
     fn show(&mut self, title: impl Into<String>, hint: &str, mut choices: Vec<Choice>) {
         choices.push((web!("e2ee.safety.close").into(), Pick::Close));
@@ -633,7 +630,12 @@ impl ChatScene {
                 ))
             }
             ResultView::Moderated(view) => self.tools.moderation(view),
-            ResultView::Servers(view) => servers::show(&mut self.tools, view),
+            ResultView::Servers(view) => {
+                if let servers::View::Import(reply) = view {
+                    self.import_answer(reply.result)
+                }
+            }
+            ResultView::Error(_) if self.importing() => self.import_answer(Err(String::new())),
             ResultView::Security(_) => {}
             ResultView::Activity(_) => unreachable!(),
             ResultView::Agenda(view) => {
@@ -834,11 +836,6 @@ impl ChatScene {
                 Some(op) => op,
                 None => return,
             },
-            Pick::NewServer => {
-                self.tools = Tools::default();
-                self.open_server_create();
-                return;
-            }
             Pick::Close => {
                 self.tools = Tools::default();
                 return;
@@ -868,12 +865,6 @@ impl ChatScene {
             }
             Pick::Agenda(step) => {
                 let Some(op) = agenda::choose(&mut self.tools, *step, self.geometry.w) else {
-                    return;
-                };
-                op
-            }
-            Pick::Import(step) => {
-                let Some(op) = self.import_pick(step) else {
                     return;
                 };
                 op
@@ -1065,7 +1056,7 @@ impl ChatScene {
         if self.live.is_none() {
             return false;
         }
-        if self.import_event(e) || self.ask_event(e) {
+        if self.ask_event(e) {
             return true;
         }
         if !self.tools.busy && self.board_event(e) {
@@ -1145,8 +1136,7 @@ impl ChatScene {
         match e {
             Event::Move(x, y) => {
                 self.pointer = Some((*x, *y));
-                if t.import.is_none()
-                    && t.form.fields.is_empty()
+                if t.form.fields.is_empty()
                     && !t.choices.iter().any(|(_, p)| matches!(p, Pick::Apply(_)))
                     && let Some(i) = hit(self.pointer)
                 {
@@ -1222,7 +1212,7 @@ impl ChatScene {
         self.paint_ask(s);
     }
     fn draw_tools_under(&self, s: &mut Surface) {
-        if self.draw_import_sheet(s) || self.draw_agenda(s) {
+        if self.draw_import(s) || self.draw_agenda(s) {
             return;
         }
         let t = &self.tools;

@@ -336,6 +336,7 @@ fn a_call_leaves_the_dialogs_the_whole_window() {
     for open in [
         ChatScene::open_server_discovery,
         ChatScene::open_server_create,
+        ChatScene::open_discord_import,
     ] {
         let mut s = scene(1280, 800, MEMBER, "me");
         open(&mut s);

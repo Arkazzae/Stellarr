@@ -324,6 +324,9 @@ pub struct ChatScene {
     /// While the author's list is wanted or being read, what the hub said
     /// meanwhile, applied again over the answer so the read cannot undo it.
     scheduled_heard: Option<Vec<stellarr_client::live::Queued>>,
+    /// The Discord import the person left running or unread, for the dialog
+    /// to return to.
+    discord_job: Option<String>,
     locale_choice: Option<language::Locale>,
     appearance: Appearance,
     account: settings_security::Pane,
@@ -406,6 +409,7 @@ impl ChatScene {
             scheduled: None,
             scheduled_stale: false,
             scheduled_heard: None,
+            discord_job: None,
             locale_choice: None,
             appearance: Appearance::initial(),
             account: Default::default(),
@@ -558,6 +562,9 @@ impl ChatScene {
         if self.appearance.open && !self.tools.is_open() {
             return self.security_cursor().unwrap_or(self.appearance.cursor());
         }
+        if self.importing() {
+            return self.import_cursor();
+        }
         if self.sheet.open && !self.tools.is_open() {
             return self.server_sheet_cursor();
         }
@@ -671,6 +678,9 @@ impl ChatScene {
         };
         if self.appearance.open && !self.tools.is_open() {
             self.settings_event(event, now_ms);
+            return true;
+        }
+        if self.import_event(&event, now_ms) {
             return true;
         }
         if !self.tools.is_open() && !self.appearance.open && self.server_sheet_event(&event, now_ms)

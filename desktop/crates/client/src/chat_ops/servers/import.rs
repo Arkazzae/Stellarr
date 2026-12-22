@@ -42,7 +42,7 @@ impl Token {
 #[derive(Clone)]
 pub struct Request {
     pub nonce: String,
-    task: Task,
+    pub task: Task,
     token: Weak<Zeroizing<String>>,
 }
 impl std::fmt::Debug for Request {
