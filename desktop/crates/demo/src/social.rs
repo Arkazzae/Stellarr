@@ -36,7 +36,9 @@ use drafts::{Outgoing, Parked};
 use home::{Home, Tab};
 pub(super) use person::draw_thumb;
 use stellarr_client::chat_ops::uploads::{Source, Waiting};
-use stellarr_client::encryption::{Backup, NO_KEPT_KEY, Report, Task, Verification};
+use stellarr_client::encryption::{
+    BACKUP_DELETED, BACKUP_MISSING, Backup, NO_KEPT_KEY, Report, Task, Verification,
+};
 use stellarr_client::social::{Conversation, Message, Op, Page, Secret, State, View};
 use stellarr_ui::text::{centred, in_input};
 pub(crate) use talk::{Private, PrivateId};
@@ -1107,7 +1109,7 @@ impl ChatScene {
                         b.remaining = None;
                     }
                     self.quietly(Op::BackupState);
-                } else if msg == stellarr_client::encryption::BACKUP_DELETED {
+                } else if [BACKUP_DELETED, BACKUP_MISSING].contains(&msg) {
                     p.gone = true;
                 } else if msg == stellarr_client::encryption::CODE_CHANGED {
                     // An unlock or a send refused because the code changed:

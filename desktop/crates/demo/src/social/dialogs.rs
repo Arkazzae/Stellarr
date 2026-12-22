@@ -111,7 +111,9 @@ impl Panel {
     }
     /// The backup cannot be opened any more: only new account keys help.
     fn dead(&self) -> bool {
-        self.gone && matches!(self.security, Some(Security::Unlock | Security::History))
+        let unusable = language::worker_message(stellarr_client::encryption::BACKUP_UNUSABLE);
+        matches!(self.security, Some(Security::Unlock | Security::History))
+            && (self.gone || self.notice == unusable)
     }
     /// A new code was said to be saved, with the password beside it if the
     /// account has one.
@@ -1376,6 +1378,25 @@ mod tests {
         // A recovery code backup keeps the one field.
         scene.social_result(backup(false, 10));
         assert!(!scene.social.pin());
+    }
+
+    #[test]
+    fn a_backup_that_cannot_be_opened_offers_only_new_keys() {
+        use stellarr_client::encryption::{BACKUP_DELETED, BACKUP_MISSING, BACKUP_UNUSABLE};
+        for why in [BACKUP_DELETED, BACKUP_MISSING, BACKUP_UNUSABLE] {
+            let mut scene = locked(960, 640);
+            press(&mut scene, Button::Unlock);
+            scene.take_action();
+            scene.social_result(backup(false, 10));
+            scene.event(Event::Text(typed()), 0);
+            scene.event(Event::Key(Key::Enter), 0);
+            scene.take_action();
+            scene.social_result(View::Error(why));
+            assert_eq!(scene.social.refusal(), language::worker_message(why));
+            assert!(at(&scene, &Button::Forgot).is_some(), "{why}");
+            assert!(at(&scene, &Button::Submit).is_none(), "{why}");
+            paint(&scene);
+        }
     }
 
     #[test]
