@@ -219,7 +219,7 @@ macro_rules! web {
     ("auth.forgot.resend") => { tr!("Wyślij ponownie", "Send again", "Erneut senden") };
     ("auth.forgot.return") => { tr!("Wróć do logowania", "Back to login", "Zurück zur Anmeldung") };
     ("auth.forgot.sentTitle") => { tr!("Sprawdź skrzynkę", "Check your inbox", "Posteingang prüfen") };
-    ("auth.forgot.submit") => { tr!("Wyślij link do zmiany hasła", "Send password reset link", "Passwort zurücksetzen Link senden") };
+    ("auth.forgot.submit") => { tr!("Wyślij link do zmiany hasła", "Send password reset link", "Link zum Zurücksetzen senden") };
     ("auth.forgot.title") => { tr!("Odzyskaj dostęp", "Recover access", "Zugriff wiederherstellen") };
     ("auth.invite.backToLogin") => { tr!("Wróć do logowania", "Back to login", "Zurück zur Anmeldung") };
     ("auth.invite.checking") => { tr!("Sprawdzamy, dokąd prowadzi ten link…", "Checking where this link leads…", "Überprüfen, wohin dieser Link führt...") };
@@ -402,7 +402,7 @@ macro_rules! web {
     ("channel.muteNotifications") => { tr!("Wycisz powiadomienia kanału", "Mute channel notifications", "Kanalbenachrichtigungen stummschalten") };
     ("channel.muteNotificationsDetail") => { tr!("Kanał i licznik nieprzeczytanych pozostaną widoczne, ale nowe wiadomości nie odtworzą dźwięku.", "The channel and unread count stay visible, but new messages will not play a sound.", "Der Kanal und die ungelesene Zählung bleiben sichtbar, aber neue Nachrichten werden keinen Ton abspielen.") };
     ("channel.name") => { tr!("Nazwa", "Name", "Name") };
-    ("channel.nameDetail") => { tr!("Bez spacji i wielkich liter, tak jak w reszcie railu.", "No spaces or capitals, like the rest of the rail.", "Keine Räume oder Großbuchstaben, wie der Rest der Schiene.") };
+    ("channel.nameDetail") => { tr!("Bez spacji i wielkich liter, tak jak w reszcie railu.", "No spaces or capitals, like the rest of the rail.", "Keine Leerzeichen oder Großbuchstaben, wie der Rest der Schiene.") };
     ("channel.nameLimitVisibility") => { tr!("Nazwa, limit osób i ustawienia widoczności", "Name, person limit and visibility settings", "Name, Personenlimit und Sichtbarkeitseinstellungen") };
     ("channel.nameTopicVisibility") => { tr!("Nazwa, temat i ustawienia widoczności", "Name, topic and visibility settings", "Name, Thema und Sichtbarkeitseinstellungen") };
     ("channel.new") => { tr!("Nowy kanał", "New channel", "Neuer Kanal") };
@@ -828,7 +828,7 @@ macro_rules! web {
     ("discordImport.uncategorized") => { tr!("Bez kategorii", "Uncategorized", "Ohne Kategorie") };
     ("discordImport.waiting") => { tr!("Chwila…", "Please wait…", "Bitte warten...") };
     ("discordImport.writeFailed") => { tr!("Stellarr nie dokończył zapisywania importu.", "Stellarr couldn’t finish saving the import.", "Stellarr konnte den Import nicht fertig ersparen.") };
-    ("dm.answer") => { tr!("Odbierz", "Answer", "Antwort") };
+    ("dm.answer") => { tr!("Odbierz", "Answer", "Annehmen") };
     ("dm.attachment") => { tr!("Załącznik", "Attachment", "Anhang") };
     ("dm.callEncrypted") => { tr!("Szyfrowane end-to-end", "End-to-end encrypted", "Ende-zu-Ende verschlüsselt") };
     ("dm.callPreview") => { tr!("Trwa rozmowa. Kliknij, aby dołączyć", "Call in progress. Click to join", "Call in progress. Klicken Sie, um beizutreten") };
@@ -848,7 +848,7 @@ macro_rules! web {
     ("dm.newConversation") => { tr!("Nowa rozmowa", "New conversation", "Neue Unterhaltung") };
     ("dm.showConversations") => { tr!("Pokaż rozmowy", "Show conversations", "Gespräche anzeigen") };
     ("dm.startCall") => { tr!("Rozpocznij rozmowę głosową", "Start a voice call", "Starten Sie einen Sprachanruf") };
-    ("dm.systemIncomingCall") => { tr!("Dzwoni do Ciebie. Odbierz w Stellarr.", "Calling you. Answer in Stellarr.", "Sie anrufen. Antwort in Stellarr.") };
+    ("dm.systemIncomingCall") => { tr!("Dzwoni do Ciebie. Odbierz w Stellarr.", "Calling you. Answer in Stellarr.", "Ruft Sie an. In Stellarr annehmen.") };
     ("dm.toolbar") => { tr!("Rozmowa", "Conversation", "Gespräch") };
     ("dm.you") => { tr!("Ty", "You", "Sie") };
     ("drop.limits") => { tr!("Obrazy do 10 MB, audio do 25 MB, wideo do 100 MB", "Images up to 10 MB, audio up to 25 MB, video up to 100 MB", "Bilder bis zu 10 MB, Audio bis 25 MB, Video bis 100 MB") };
@@ -1089,9 +1089,9 @@ macro_rules! web {
     ("keybinds.sendMessage") => { tr!("Wysyła wiadomość", "Sends a message", "Sendet eine Nachricht") };
     ("keybinds.toggleCamera") => { tr!("Włącz lub wyłącz kamerę", "Turn camera on or off", "Kamera ein- oder ausschalten") };
     ("keybinds.toggleCameraDetail") => { tr!("Przełącza obraz z wybranej kamery.", "Toggles video from the selected camera.", "Schaltet Video von der ausgewählten Kamera aus.") };
-    ("keybinds.toggleDeafen") => { tr!("Wycisz lub włącz odsłuch", "Mute or unmute call audio", "Stummschalten oder Unstummschaltung von Anruf-Audio") };
+    ("keybinds.toggleDeafen") => { tr!("Wycisz lub włącz odsłuch", "Mute or unmute call audio", "Ton des Anrufs ein- oder ausschalten") };
     ("keybinds.toggleDeafenDetail") => { tr!("Przełącza dźwięk rozmowy i soundboardu.", "Toggles call and soundboard playback.", "Schaltet den Ton für Anrufe und Soundboard ein oder aus.") };
-    ("keybinds.toggleMute") => { tr!("Wycisz lub włącz mikrofon", "Mute or unmute microphone", "Stummschalten oder unstummes Mikrofon") };
+    ("keybinds.toggleMute") => { tr!("Wycisz lub włącz mikrofon", "Mute or unmute microphone", "Mikrofon ein- oder ausschalten") };
     ("keybinds.toggleMuteDetail") => { tr!("Przełącza wysyłanie dźwięku z mikrofonu podczas rozmowy.", "Toggles microphone audio sent during a call.", "Schaltet Mikrofon-Audio ein, das während eines Anrufs gesendet wird.") };
     ("keybinds.typing") => { tr!("Pisanie", "Typing", "Tippen") };
     ("keybinds.unassigned") => { tr!("Nieprzypisany", "Unassigned", "Nicht zugewiesen") };
@@ -1127,7 +1127,7 @@ macro_rules! web {
     ("message.delete.description") => { tr!("Tego nie da się cofnąć.", "This cannot be undone.", "Das kann nicht rückgängig gemacht werden.") };
     ("message.delete.title") => { tr!("Usunąć tę wiadomość?", "Delete this message?", "Diese Nachricht löschen?") };
     ("message.edit.failed") => { tr!("Nie udało się zapisać zmiany. Spróbuj ponownie.", "The change could not be saved. Try again.", "Die Änderung konnte nicht gerettet werden. Versuchen Sie es noch einmal.") };
-    ("message.edit.hint") => { tr!("Esc anuluje · Enter zapisuje", "Esc cancels · Enter saves", "Esc storniert · Speichern eingeben") };
+    ("message.edit.hint") => { tr!("Esc anuluje · Enter zapisuje", "Esc cancels · Enter saves", "Esc bricht ab · Enter speichert") };
     ("message.edit.label") => { tr!("Edytuj wiadomość", "Edit message", "Nachricht bearbeiten") };
     ("message.edited") => { tr!("(edytowano)", "(edited)", "(bearbeitet)") };
     ("message.goLatest") => { tr!("Przejdź do najnowszych wiadomości", "Go to the latest messages", "Gehen Sie zu den neuesten Nachrichten") };
@@ -1220,7 +1220,7 @@ macro_rules! web {
     ("preference.friendRequestsDetail") => { tr!("Gdy wyłączone, nikt nie może wysłać Ci zaproszenia.", "When off, nobody can send you a request.", "Wenn Sie aus sind, kann Ihnen niemand eine Anfrage senden.") };
     ("preference.gifs") => { tr!("GIF-y", "GIFs", "GIFs") };
     ("preference.giphy") => { tr!("GIF-y z GIPHY", "GIFs from GIPHY", "GIFs von GIPHY") };
-    ("preference.joinLeaveSound") => { tr!("Dźwięk wejścia i wyjścia", "Join and leave sound", "Mitmachen und Sound verlassen") };
+    ("preference.joinLeaveSound") => { tr!("Dźwięk wejścia i wyjścia", "Join and leave sound", "Ton beim Beitreten und Verlassen") };
     ("preference.joinLeaveSoundDetail") => { tr!("Słyszysz, gdy ktoś dołącza do rozmowy głosowej albo z niej wychodzi, razem z jego własnym dźwiękiem wejścia.", "You hear when someone joins or leaves a voice call, including their own arrival sound.", "Sie hören, wenn jemand mitmacht oder einen Sprachanruf hinterlässt, einschließlich seines eigenen Ankunftsgeräusches.") };
     ("preference.messageSoundPlayLabel") => { tr!("Odtwórz dźwięk wiadomości", "Play the message sound", "Spielen Sie den Nachrichtensound ab") };
     ("preference.muted") => { tr!("Wyciszone kanały", "Muted channels", "Stummgeschaltete Kanäle") };
@@ -1431,7 +1431,7 @@ macro_rules! web {
     ("security.provider.none") => { tr!("Żaden z dostawców, przez których loguje się to konto, nie jest tu już skonfigurowany, więc nie potwierdzisz w ten sposób, że to Ty. Poproś o pomoc administratora albo ustaw hasło przez e-mail, wybierając „Nie pamiętam hasła” na stronie logowania.", "None of the providers this account logs in with is set up here any more, so it cannot confirm it is you this way. Ask an administrator, or set a password by email with “Forgot password” on the login page.", "Keiner der Anbieter, bei denen sich dieses Konto anmeldet, ist hier mehr eingerichtet, so dass es nicht bestätigen kann, dass Sie es auf diese Weise sind. Fragen Sie einen Administrator oder legen Sie ein Passwort per E-Mail mit „Passwort vergessen“ auf der Anmeldeseite fest.") };
     ("security.provider.title") => { tr!("Potwierdź, że to Ty", "Confirm it is you", "Bestätigen Sie, dass Sie es sind") };
     ("security.sessions.signOut") => { tr!("Wyloguj", "Sign out", "Abmelden") };
-    ("security.sessions.signOutOthers") => { tr!("Wyloguj pozostałe", "Sign out the others", "Die anderen abzeichnen") };
+    ("security.sessions.signOutOthers") => { tr!("Wyloguj pozostałe", "Sign out the others", "Alle anderen abmelden") };
     ("security.sessions.signOutOthersTitle") => { tr!("Wylogować wszystkie inne urządzenia?", "Sign out every other device?", "Jedes andere Gerät abmelden?") };
     ("security.sessions.title") => { tr!("Aktywne sesje", "Active sessions", "Aktive Sitzungen") };
     ("security.twoStep.addAnother") => { tr!("Dodaj kolejną metodę:", "Add another method:", "Fügen Sie eine weitere Methode hinzu:") };
@@ -1631,7 +1631,7 @@ macro_rules! web {
     ("shell.findServers") => { tr!("Znajdź serwery", "Find servers", "Server finden") };
     ("shell.findServersDetail") => { tr!("Dołącz z zaproszenia albo wybierz publiczny serwer", "Join with an invite, or pick a public server", "Schließen Sie sich einer Einladung an oder wählen Sie einen öffentlichen Server") };
     ("shell.friendsAndMessages") => { tr!("Znajomi i wiadomości prywatne", "Friends and direct messages", "Freunde und direkte Nachrichten") };
-    ("shell.inviteCode") => { tr!("Kod lub link zaproszenia", "Invite code or link", "Einladen Sie Code oder Link") };
+    ("shell.inviteCode") => { tr!("Kod lub link zaproszenia", "Invite code or link", "Einladungscode oder -link") };
     ("shell.inviteCodeDetail") => { tr!("Dołącz do serwera prywatnego z otrzymanego zaproszenia.", "Join a private server with an invitation you received.", "Treten Sie einem privaten Server mit einer Einladung bei, die Sie erhalten haben.") };
     ("shell.inviteCodePlaceholder") => { tr!("stellarr.example/invite/abc123", "stellarr.example/invite/abc123", "stellarr.example/invite/abc123") };
     ("shell.inviteInvalidDetail") => { tr!("Link wygasł, osiągnął limit użyć albo nie masz dostępu do tego serwera.", "The link expired, reached its usage limit, or you cannot access this server.", "Der Link ist abgelaufen, hat sein Nutzungslimit erreicht oder Sie können nicht auf diesen Server zugreifen.") };
@@ -1701,7 +1701,7 @@ macro_rules! web {
     ("soundboard.loadFailed") => { tr!("Nie udało się pobrać dźwięków serwera.", "Could not load the server's sounds.", "Die Sounds des Servers konnten nicht geladen werden.") };
     ("soundboard.playFailed") => { tr!("Nie udało się odtworzyć dźwięku.", "Could not play the sound.", "Ich konnte den Sound nicht spielen.") };
     ("sounds.inCall") => { tr!("W rozmowie", "In a call", "In einem Anruf") };
-    ("sounds.soundboardVolumeDetail") => { tr!("Jak głośno grają klipy z soundboardu, Twoje i cudze. Głośności rozmowy nie zmienia.", "How loud soundboard clips play, yours and others'. The call volume stays as it is.", "Wie laute Tantantantrinschen spielen, Ihre und andere. Das Anrufvolumen bleibt so, wie es ist.") };
+    ("sounds.soundboardVolumeDetail") => { tr!("Jak głośno grają klipy z soundboardu, Twoje i cudze. Głośności rozmowy nie zmienia.", "How loud soundboard clips play, yours and others'. The call volume stays as it is.", "Wie laut Soundboard-Clips abgespielt werden, Ihre und die der anderen. Die Lautstärke des Anrufs bleibt, wie sie ist.") };
     ("srv.audit.all") => { tr!("Wszystkie akcje", "All actions", "Alle Aktionen") };
     ("srv.audit.changedTo") => { tr!("zmienione na", "changed to", "geändert zu") };
     ("srv.audit.clear") => { tr!("Wyczyść filtry", "Clear filters", "Filter zurücksetzen") };
@@ -1825,7 +1825,7 @@ macro_rules! web {
     ("srv.delete.field") => { tr!("Wpisz nazwę serwera, aby potwierdzić", "Type the server's name to confirm", "Geben Sie den Namen des Servers ein, um dies zu bestätigen") };
     ("srv.delete.title") => { tr!("Usunąć ten serwer?", "Delete this server?", "Diesen Server löschen?") };
     ("srv.descriptionDetail") => { tr!("Widoczny w Odkrywaniu i na stronach zaproszeń. Opcjonalny.", "Shown in Discover and on invite pages. Optional.", "Gezeigt in Discover und auf Einladungsseiten. Optional.") };
-    ("srv.detail.audit") => { tr!("Kto co zmienił na serwerze, od najnowszych", "Who changed what on the server, newest first", "Wer hat was auf dem Server geändert, zuletzt zuletzt") };
+    ("srv.detail.audit") => { tr!("Kto co zmienił na serwerze, od najnowszych", "Who changed what on the server, newest first", "Wer hat was auf dem Server geändert, Neuestes zuerst") };
     ("srv.detail.bans") => { tr!("Osoby, które nie mogą wrócić", "People who cannot come back", "Menschen, die nicht zurückkommen können") };
     ("srv.detail.bots") => { tr!("Programy, które odpowiadają na polecenia na Twoich kanałach", "Programs that answer commands in your channels", "Programme, die in Ihren Kanälen auf Befehle antworten") };
     ("srv.detail.channels") => { tr!("Sekcje i ich kanały", "Sections and the channels in them", "Bereiche und die zugehörigen Kanäle") };
@@ -2266,7 +2266,7 @@ macro_rules! web {
     ("voiceBar.cameraQuality") => { tr!("Jakość obrazu", "Video quality", "Videoqualität") };
     ("voiceBar.cameraQualityMenu") => { tr!("Jakość i ustawienia kamery", "Camera quality and settings", "Kameraqualität und Einstellungen") };
     ("voiceBar.cameraStart") => { tr!("Włącz kamerę", "Turn camera on", "Kamera einschalten") };
-    ("voiceBar.cameraStarting") => { tr!("Włączam kamerę", "Turning camera on", "Kamera einschalten") };
+    ("voiceBar.cameraStarting") => { tr!("Włączam kamerę", "Turning camera on", "Kamera wird eingeschaltet") };
     ("voiceBar.cameraStop") => { tr!("Wyłącz kamerę", "Turn camera off", "Kamera ausschalten") };
     ("voiceBar.channelSettings") => { tr!("Ustawienia kanału", "Channel settings", "Kanaleinstellungen") };
     ("voiceBar.cinema") => { tr!("Tryb kinowy", "Cinema mode", "Kinomodus") };

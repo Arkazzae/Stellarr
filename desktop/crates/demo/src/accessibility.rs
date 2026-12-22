@@ -505,7 +505,7 @@ impl ChatScene {
             n => tr_fmt!(
                 "Otwórz powiadomienia (nieprzeczytane: {n})",
                 "Open notifications (unread: {n})",
-                "Offene Benachrichtigungen (ungelesen: {n})"
+                "Benachrichtigungen öffnen (ungelesen: {n})"
             ),
         }
     }
