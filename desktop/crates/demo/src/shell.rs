@@ -575,7 +575,8 @@ impl ChatScene {
     /// The phone's disclosure (`.msg-mobile-more`): 32 px in the entry's
     /// top-right corner, taking presses 6 px around it.
     pub(super) fn more_rect(&self, i: usize) -> Option<Rect> {
-        if !self.geometry.compact_actions || self.room().messages[i].wire().is_none() {
+        let row = &self.room().messages[i];
+        if !self.geometry.compact_actions || row.wire().is_none() || row.outgoing() {
             return None;
         }
         let e = self.entry_rect(i);

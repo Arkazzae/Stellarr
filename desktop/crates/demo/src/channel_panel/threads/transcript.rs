@@ -221,7 +221,7 @@ impl ChatScene {
             return hit(Target::Profile);
         }
         // A phone keeps the dots in the toolbar's place.
-        if self.geometry.compact_actions && t.more(b, n).contains(x, y) {
+        if self.geometry.compact_actions && !row.outgoing() && t.more(b, n).contains(x, y) {
             return hit(Target::More);
         }
         let mut area = t.extra(b, n, self.appearance.style);

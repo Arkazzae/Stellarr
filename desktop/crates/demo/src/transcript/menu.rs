@@ -89,6 +89,10 @@ impl ChatScene {
         if row.system() {
             return vec![];
         }
+        // Yours on its way: the server has nothing yet to act on.
+        if row.outgoing() {
+            return vec![Some(Item::CopyText)];
+        }
         let v = self.viewer_of(row);
         let mut actions = vec![Item::Reply];
         if row.wire().is_some() && source == Source::Channel {

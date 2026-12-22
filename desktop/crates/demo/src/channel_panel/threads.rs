@@ -8,6 +8,7 @@ mod entries;
 mod head;
 mod keys;
 mod later;
+mod outgoing;
 mod reader;
 mod transcript;
 use super::*;
@@ -437,24 +438,15 @@ impl ChatScene {
                     .filter(|row| row.body.contains("||"))
                     .map(|row| (row.wire().unwrap().id.as_str(), row))
                     .collect();
+                let outgoing = self.outgoing.in_thread(r.target.0, &id, &rows);
                 r.rows = rows
                     .into_iter()
+                    .map(Arc::new)
+                    .chain(outgoing)
                     .map(|m| {
-                        let m = Arc::new(m);
-                        Row::channel(
-                            Message {
-                                raw: Some(&m),
-                                id: &m.id,
-                                name: &m.author.display_name,
-                                created_at: &m.created_at,
-                                content: &m.content,
-                                edited: m.edited_at.is_some(),
-                                own: m.author.id == self.shell.me_id,
-                                author_id: &m.author.id,
-                                reply: None,
-                                likes: 0,
-                                liked: false,
-                            },
+                        Row::threaded(
+                            &m,
+                            &self.shell.me_id,
                             self.gifs.active_provider(),
                             &self.images.emoji,
                         )
@@ -630,9 +622,6 @@ impl ChatScene {
             && r.target == key
         {
             r.error = error.map(String::from);
-            if error.is_none() {
-                r.timeline.scroll_to_end()
-            }
         } else if let Some(msg) = error {
             self.notice(msg)
         }

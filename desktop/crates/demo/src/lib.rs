@@ -62,6 +62,7 @@ mod suggestions;
 mod transcript;
 use shell::*;
 mod live;
+mod outgoing;
 mod reading;
 mod settings_security;
 mod smooth;
@@ -197,6 +198,9 @@ impl Row {
     fn own(&self) -> bool {
         self.remote.as_ref().map_or(self.author == 4, |m| m.own)
     }
+    fn has_id(&self, id: &str) -> bool {
+        self.remote.as_ref().is_some_and(|m| m.id == id)
+    }
     fn id(&self, i: usize) -> String {
         self.remote
             .as_ref()
@@ -260,6 +264,8 @@ pub struct ChatScene {
     entries: transcript::Entries,
     panel: channel_panel::ChannelPanel,
     threads: channel_panel::Threads,
+    /// Your own messages the server has not confirmed yet.
+    outgoing: outgoing::Outgoing,
     typing: typing::Typing,
     emoji: social::EmojiPicker,
     pub voice: Option<stellarr_client::voice::Controller>,
@@ -334,6 +340,7 @@ impl ChatScene {
             entries: Default::default(),
             panel: Default::default(),
             threads: Default::default(),
+            outgoing: Default::default(),
             typing: Default::default(),
             emoji: Default::default(),
             live: None,

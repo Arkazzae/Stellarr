@@ -227,7 +227,7 @@ impl ChatScene {
         if self.geometry.compact_actions {
             return None;
         }
-        let row = self.room().messages.get(i)?;
+        let row = (self.room().messages.get(i)).filter(|row| !row.outgoing())?;
         let slots = self.toolbar_slots_for(row, Source::Channel);
         Some(bar_layout(self.entry_rect(i), &slots))
     }

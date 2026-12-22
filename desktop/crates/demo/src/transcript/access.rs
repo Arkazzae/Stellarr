@@ -27,6 +27,13 @@ fn say(tree: &mut Snapshot, at: Target, r: Rect, clip: Rect, words: &str) {
     }
 }
 
+/// How many of `rows` the server has. Yours on its way comes after them and
+/// is told once, when it is real.
+fn settled(rows: &[Row]) -> usize {
+    let last = rows.iter().rposition(|row| !row.outgoing());
+    last.map_or(0, |i| i + 1)
+}
+
 impl Row {
     /// The message with `author`, whose it is. One that goes on a block says
     /// its words alone.
@@ -150,10 +157,11 @@ impl ChatScene {
     /// The end of the open channel, as far as arrivals are told from it.
     pub(crate) fn channel_log(&self) -> Log {
         let rows = &self.room().messages;
-        let from = rows.len().saturating_sub(TAIL);
+        let end = settled(rows);
+        let from = end.saturating_sub(TAIL);
         Log {
             place: Place::Channel,
-            rows: (from..rows.len())
+            rows: (from..end)
                 .map(|i| (rows[i].id(i), rows[i].told(self.author_of(&rows[i]))))
                 .collect(),
         }
@@ -161,10 +169,11 @@ impl ChatScene {
     /// The same of the open thread, whose messages always say whose they are.
     pub(crate) fn thread_log(&self) -> Option<Log> {
         let (root, rows) = self.thread_history()?;
-        let from = rows.len().saturating_sub(TAIL);
+        let end = settled(rows);
+        let from = end.saturating_sub(TAIL);
         Some(Log {
             place: Place::Thread(root.to_owned()),
-            rows: (from..rows.len())
+            rows: (from..end)
                 .map(|i| {
                     (
                         rows[i].id(i),

@@ -111,7 +111,7 @@ impl ChatScene {
     /// Message `n`'s pill and its buttons, over its entry in `b`.
     pub(super) fn thread_bar(&self, b: Rect, n: usize) -> Option<(Rect, Vec<(Button, Rect)>)> {
         let t = self.panel.reader.as_ref()?;
-        let row = t.rows.get(n)?;
+        let row = t.rows.get(n).filter(|row| !row.outgoing())?;
         let slots = self.toolbar_slots_for(row, Source::Thread);
         Some(bar_layout(t.entry(b, n), &slots))
     }

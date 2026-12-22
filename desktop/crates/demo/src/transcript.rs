@@ -243,6 +243,10 @@ impl ChatScene {
     }
     /// What this reader may do to `row`, in either transcript.
     pub(crate) fn viewer_of(&self, row: &Row) -> Viewer {
+        // The server has yet to hear of it.
+        if row.outgoing() {
+            return Viewer::default();
+        }
         let live = self.live.is_some();
         let marker = row.wire().and_then(|m| m.integration.as_ref());
         Viewer {

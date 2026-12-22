@@ -410,7 +410,7 @@ impl ChatScene {
     /// toolbar's actions with their names. It is already in its thread.
     pub(crate) fn open_thread_more(&mut self, id: &str) {
         use crate::transcript::Button;
-        let Some(row) = self.thread_message(id) else {
+        let Some(row) = (self.thread_message(id)).filter(|row| !row.outgoing()) else {
             return;
         };
         let v = self.viewer_of(row);
@@ -459,6 +459,9 @@ impl ChatScene {
         thread: bool,
     ) {
         use channel_panel::RowTarget::*;
+        if outgoing::is_outgoing(&m.id) {
+            return;
+        }
         self.tools.detail(m.clone(), &self.shell);
         if thread {
             self.tools.thread_row = Some((self.active, m.clone()));

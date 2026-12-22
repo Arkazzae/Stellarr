@@ -741,6 +741,7 @@ macro_rules! web {
     ("event.waitingNoPosition") => { tr!("Jesteś na liście rezerwowej", "You are on the waitlist", "Du bist auf der Warteliste") };
     ("format.agoJustNow") => { tr!("przed chwilą", "just now", "gerade eben") };
     ("format.agoYesterday") => { tr!("wczoraj", "yesterday", "gestern") };
+    ("format.attachmentPreview") => { tr!("Kliknij, aby zobaczyć załącznik", "Open to view the attachment", "Öffnen Sie, um den Anhang anzuzeigen") };
     ("friends.activeNow") => { tr!("Aktywni teraz", "Active now", "Jetzt aktiv") };
     ("friends.activityEmpty") => { tr!("Gdy znajomi pojawią się w sieci, zobaczysz ich tutaj.", "When friends come online, they will appear here.", "Wenn Freunde online gehen, werden sie hier erscheinen.") };
     ("friends.addFriend") => { tr!("Dodaj znajomego", "Add friend", "Freund hinzufügen") };

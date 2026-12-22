@@ -339,7 +339,11 @@ impl ChatScene {
         if self.action.is_none() {
             self.flush_polls();
         }
-        self.action.take()
+        let action = self.action.take();
+        if let Some(action) = &action {
+            self.show_outgoing(action);
+        }
+        action
     }
     pub fn status(&mut self, status: &str) {
         if let Some(l) = &mut self.live {
@@ -359,6 +363,7 @@ impl ChatScene {
         if std::mem::take(&mut l.edits[index]) {
             return self.finish_inline_edit(index, error);
         }
+        self.outgoing_answered(index, error.is_none());
         // Only a confirmed send uses up its files, in the channel's field or
         // a thread's; after a refusal they wait.
         self.chips.sent(index, error.is_none());
@@ -380,7 +385,6 @@ impl ChatScene {
                 room.code = None;
             }
         }
-        room.timeline.scroll_to_end();
         room.cancel();
         if index == self.active {
             if gif {
@@ -406,7 +410,7 @@ impl ChatScene {
     /// Inactive histories live only in the worker cache. Retain their draft
     /// without duplicating all channels' message bodies here. A channel
     /// always opens at its newest message, as on the web.
-    pub fn snapshot<'a>(
+    pub(super) fn show_snapshot<'a>(
         &mut self,
         index: usize,
         rows: impl IntoIterator<Item = Message<'a>>,

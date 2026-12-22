@@ -278,8 +278,9 @@ fn server_ack_only_clears_the_submitted_text() {
     assert_eq!(scene.take_action(), Some(Action::Send(0, "żółć".into())));
     scene.event(Event::Key(Key::Enter), 0);
     assert_eq!(scene.take_action(), None);
-    assert!(scene.room().messages.is_empty());
+    assert_eq!(scene.room().messages.len(), 1);
     scene.finish_send(0, Some("Błąd"));
+    assert!(scene.room().messages.is_empty());
     assert_eq!(scene.room().draft.body, "żółć");
     scene.event(Event::Key(Key::Enter), 0);
     scene.event(Event::Text(" !".into()), 0);

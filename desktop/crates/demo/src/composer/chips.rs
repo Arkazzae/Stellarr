@@ -7,7 +7,7 @@
 use super::*;
 use std::collections::HashMap;
 use stellarr_client::chat_ops::{
-    MAX_ATTACHMENTS, Op, ResultView,
+    Attachment, MAX_ATTACHMENTS, Op, ResultView,
     uploads::{Refusal, Source, Waiting},
 };
 use stellarr_ui::text::centred;
@@ -175,9 +175,28 @@ pub(crate) struct Chips {
     /// Files are held over the window.
     pub(crate) hover: bool,
     carry: Option<Carry>,
+    /// What the server said of the files it took, by their IDs there, for
+    /// the message that takes them along.
+    taken: HashMap<String, Attachment>,
 }
 
 impl Chips {
+    /// The files as a message shows them before the server has it.
+    pub(crate) fn described(&self, files: &[String]) -> Vec<Attachment> {
+        let file = |id: &String| {
+            self.taken.get(id).cloned().unwrap_or_else(|| Attachment {
+                id: id.clone(),
+                ..Attachment::default()
+            })
+        };
+        files.iter().map(file).collect()
+    }
+    /// The files that went out with a message.
+    pub(crate) fn forget(&mut self, files: &[Attachment]) {
+        for file in files {
+            self.taken.remove(&file.id);
+        }
+    }
     pub(crate) fn list(&self, place: impl Into<Place>) -> &[Chip] {
         self.rooms.get(&place.into()).map_or(&[], Vec::as_slice)
     }
@@ -208,6 +227,7 @@ impl Chips {
     /// Takes over the chips of the scene this one replaces. Files that are
     /// on the server stay ready; an upload that was under way is not.
     pub(crate) fn adopt(&mut self, old: Self, at: impl Fn(usize) -> Option<usize>) {
+        self.taken.extend(old.taken);
         for (mut place, list) in old.rooms {
             let Some(room) = at(place.room) else { continue };
             place.room = room;
@@ -683,6 +703,10 @@ impl ChatScene {
     }
     /// The worker's word on a chip's upload. False when the view is not one.
     pub(crate) fn chip_result(&mut self, view: &ResultView) -> bool {
+        if let ResultView::ChipReady { file, .. } = view {
+            let known = (file.id.clone(), file.as_ref().clone());
+            self.chips.taken.extend([known]);
+        }
         if !self.chips.result(view) {
             return false;
         }

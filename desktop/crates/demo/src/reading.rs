@@ -122,6 +122,11 @@ fn block(rows: &[Row], i: usize) -> std::ops::Range<usize> {
     head..end
 }
 
+/// The last row that is not your own message still on its way.
+fn newest(rows: &[Row]) -> Option<&Row> {
+    rows.iter().rev().find(|row| !row.outgoing())
+}
+
 fn find(rows: &[Row], id: &str) -> Option<usize> {
     rows.iter()
         .rposition(|row| row.remote.as_ref().is_some_and(|m| m.id == id))
@@ -146,8 +151,10 @@ impl ChatScene {
     pub(super) fn at_bottom(&self) -> bool {
         self.below() <= AT_BOTTOM
     }
+    /// The newest message the server has.
     pub(super) fn last_id(&self) -> Option<String> {
-        Some(self.room().messages.last()?.remote.as_ref()?.id.clone())
+        let row = newest(&self.room().messages)?;
+        Some(row.remote.as_ref()?.id.clone())
     }
 
     /// After a snapshot: stay at the end if the reader was within reach of it,
@@ -164,7 +171,7 @@ impl ChatScene {
         if near {
             room.timeline.scroll_to_end();
         } else if let Some(last) = last.as_deref()
-            && room.messages.last().and_then(id) != Some(last)
+            && newest(&room.messages).and_then(id) != Some(last)
             && room.messages.iter().rev().any(|row| id(row) == Some(last))
             && let Some(l) = &mut self.live
         {
@@ -174,6 +181,19 @@ impl ChatScene {
         self.follow_flash();
         self.continue_jump();
         self.check_older(false);
+        self.reach_end();
+    }
+
+    /// Your own message takes the list to its end wherever the reader was,
+    /// and leaves nothing above it unread.
+    pub(super) fn follow_outgoing(&mut self) {
+        self.rooms[self.active].timeline.scroll_to_end();
+        self.outgoing_gone();
+    }
+    /// After a row went that the server never had.
+    pub(super) fn outgoing_gone(&mut self) {
+        self.place_unread_line();
+        self.follow_flash();
         self.reach_end();
     }
 
@@ -554,7 +574,7 @@ impl ChatScene {
         self.live.as_ref().is_some_and(|l| l.reading.loading)
     }
     #[cfg(test)]
-    fn missed(&self) -> bool {
+    pub(crate) fn missed(&self) -> bool {
         self.live.as_ref().is_some_and(|l| l.reading.missed)
     }
 }

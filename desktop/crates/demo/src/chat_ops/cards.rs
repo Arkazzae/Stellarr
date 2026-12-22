@@ -182,7 +182,8 @@ impl ChatScene {
     }
     /// Saves file `n` of `m` to the downloads folder.
     pub(crate) fn save_file(&mut self, m: &Wire, n: usize) {
-        if let Some(f) = m.attachments.get(n) {
+        // The server finds a file by its message, which it has yet to get.
+        if let Some(f) = (m.attachments.get(n)).filter(|_| !outgoing::is_outgoing(&m.id)) {
             self.entries.saving = true;
             self.action = Some(Action::Chat(
                 self.active,

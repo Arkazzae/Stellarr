@@ -627,7 +627,7 @@ impl ChatScene {
                         DIM,
                     );
                     // A phone keeps the dots in the toolbar's place.
-                    if self.geometry.compact_actions {
+                    if self.geometry.compact_actions && !row.outgoing() {
                         if t.selected == Some(n) {
                             s.border(Rect::new(end - 40, top - 5, 32, 32), 7, 2, LILAC)
                         }
