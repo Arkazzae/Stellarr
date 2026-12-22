@@ -421,13 +421,13 @@ impl Link {
         payload: &Value,
         quiet: &mut Option<Instant>,
     ) -> ResultWire<()> {
-        let sdp = payload["sdp"].as_str().unwrap_or_default();
+        let sdp = unnamed(&self.rtc, payload["sdp"].as_str().unwrap_or_default());
         match kind {
             "answer" => {
                 let Some(pending) = self.pending.take() else {
                     return Ok(());
                 };
-                let answer = SdpAnswer::from_sdp_string(sdp).map_err(|_| INVALID)?;
+                let answer = SdpAnswer::from_sdp_string(&sdp).map_err(|_| INVALID)?;
                 let api = self.rtc.sdp_api();
                 api.accept_answer(pending, answer).map_err(|_| CONNECT)?;
                 self.settle(room);
@@ -449,7 +449,7 @@ impl Link {
                     self.listed = None
                 }
                 self.list(room, quiet);
-                let offer = SdpOffer::from_sdp_string(sdp).map_err(|_| INVALID)?;
+                let offer = SdpOffer::from_sdp_string(&sdp).map_err(|_| INVALID)?;
                 let answer = self.rtc.sdp_api().accept_offer(offer);
                 let sdp = answer.map_err(|_| CONNECT)?.to_sdp_string();
                 room.signal(

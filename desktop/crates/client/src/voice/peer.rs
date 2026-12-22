@@ -227,8 +227,8 @@ impl Peer {
     ) -> ResultWire<Vec<(&'static str, Value)>> {
         let mut replies = Vec::new();
         if kind == "answer" {
-            let answer = SdpAnswer::from_sdp_string(payload["sdp"].as_str().ok_or(INVALID)?)
-                .map_err(|_| INVALID)?;
+            let sdp = unnamed(&self.rtc, payload["sdp"].as_str().ok_or(INVALID)?);
+            let answer = SdpAnswer::from_sdp_string(&sdp).map_err(|_| INVALID)?;
             self.rtc
                 .sdp_api()
                 .accept_answer(self.pending.take().ok_or(INVALID)?, answer)
@@ -241,8 +241,8 @@ impl Peer {
             self.refresh(directory);
             replies.push(("subscriptions", self.subscriptions()));
             if kind == "offer" && self.pending.is_none() {
-                let offer = SdpOffer::from_sdp_string(payload["sdp"].as_str().ok_or(INVALID)?)
-                    .map_err(|_| INVALID)?;
+                let sdp = unnamed(&self.rtc, payload["sdp"].as_str().ok_or(INVALID)?);
+                let offer = SdpOffer::from_sdp_string(&sdp).map_err(|_| INVALID)?;
                 let answer = self
                     .rtc
                     .sdp_api()
@@ -433,6 +433,27 @@ fn candidates(rtc: &mut Rtc, local: SocketAddr) -> ResultWire<()> {
         rtc.add_local_candidate(tcp::candidate(local.ip())?);
     }
     Ok(())
+}
+/// An offer or an answer of the media server's, which leaves out the streams
+/// it names for the sections this connection already has. One a picture left
+/// goes to the next with a stream of its own, whose packets are counted from
+/// anywhere. Named here, str0m 0.25 sorts them behind the last stream's and
+/// drops all that count lower, which can take minutes. Each packet names its
+/// section, of a voice until this side reports that it arrives and of a picture
+/// always, so the new stream is known by that and begins afresh, and its
+/// resends find it the same way. A new section keeps its names: padding may
+/// come there before any picture.
+fn unnamed(rtc: &Rtc, sdp: &str) -> String {
+    let lines: Vec<_> = sdp.split_inclusive('\n').collect();
+    let sections = lines.chunk_by(|_, next| !next.starts_with("m="));
+    sections
+        .flat_map(|section| {
+            let mid = section.iter().find_map(|line| line.strip_prefix("a=mid:"));
+            let known = mid.is_some_and(|mid| rtc.media(mid.trim_end().into()).is_some());
+            let kept = move |line: &&&str| !(known && line.starts_with("a=ssrc"));
+            section.iter().filter(kept).copied()
+        })
+        .collect()
 }
 /// A new connection to the media server: what this side sends on it, in
 /// order, and the offer that describes it.
@@ -2148,5 +2169,7 @@ mod tests {
 
 #[cfg(test)]
 mod browser;
+#[cfg(test)]
+mod handed;
 #[cfg(test)]
 mod shaped;
