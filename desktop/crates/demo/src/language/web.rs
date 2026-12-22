@@ -1088,11 +1088,11 @@ macro_rules! web {
     ("keybinds.seekMedia") => { tr!("Przewija odtwarzanie dźwięku i wideo", "Seeks through audio and video playback", "Suchen Sie durch Audio- und Videowiedergabe") };
     ("keybinds.sendMessage") => { tr!("Wysyła wiadomość", "Sends a message", "Sendet eine Nachricht") };
     ("keybinds.toggleCamera") => { tr!("Włącz lub wyłącz kamerę", "Turn camera on or off", "Kamera ein- oder ausschalten") };
-    ("keybinds.toggleCameraDetail") => { tr!("Przełącza obraz z wybranej kamery.", "Toggles video from the selected camera.", "Schaltet Video von der ausgewählten Kamera aus.") };
+    ("keybinds.toggleCameraDetail") => { tr!("Przełącza obraz z wybranej kamery.", "Toggles video from the selected camera.", "Schaltet das Bild der ausgewählten Kamera ein oder aus.") };
     ("keybinds.toggleDeafen") => { tr!("Wycisz lub włącz odsłuch", "Mute or unmute call audio", "Ton des Anrufs ein- oder ausschalten") };
     ("keybinds.toggleDeafenDetail") => { tr!("Przełącza dźwięk rozmowy i soundboardu.", "Toggles call and soundboard playback.", "Schaltet den Ton für Anrufe und Soundboard ein oder aus.") };
     ("keybinds.toggleMute") => { tr!("Wycisz lub włącz mikrofon", "Mute or unmute microphone", "Mikrofon ein- oder ausschalten") };
-    ("keybinds.toggleMuteDetail") => { tr!("Przełącza wysyłanie dźwięku z mikrofonu podczas rozmowy.", "Toggles microphone audio sent during a call.", "Schaltet Mikrofon-Audio ein, das während eines Anrufs gesendet wird.") };
+    ("keybinds.toggleMuteDetail") => { tr!("Przełącza wysyłanie dźwięku z mikrofonu podczas rozmowy.", "Toggles microphone audio sent during a call.", "Schaltet den Ton des Mikrofons im Anruf ein oder aus.") };
     ("keybinds.typing") => { tr!("Pisanie", "Typing", "Tippen") };
     ("keybinds.unassigned") => { tr!("Nieprzypisany", "Unassigned", "Nicht zugewiesen") };
     ("keybinds.voiceControls") => { tr!("Sterowanie rozmową", "Voice controls", "Sprachsteuerung") };
