@@ -21,6 +21,9 @@ const MATERIAL_PAGE: u8 = 60;
 /// two of 12 px at 1.4.
 const FILE_ROW: i32 = 1600 + META[0] + 2 * META[1];
 const META: [i32; 2] = [1755, 1680];
+/// The square at the head of such a row, and the round sign of a video.
+const SQUARE: i32 = 38;
+const PLAY: i32 = 28;
 /// Over and under a sound's card: its own margin, then `.cp-audio-origin`
 /// with one line, in hundredths of a pixel.
 const SOUND_TOP: i32 = 6;
@@ -99,6 +102,9 @@ pub(super) enum Kind {
 pub(super) struct Slot {
     pub(super) kind: Kind,
     pub(super) rect: Rect,
+    /// From its corner to the square of a file or a link, or to the sign of a
+    /// video.
+    pub(super) mark: (i32, i32),
     pub(super) lines: Vec<Range<usize>>,
 }
 
@@ -171,6 +177,7 @@ impl Flow {
         self.slots.push(Slot {
             kind,
             rect: Rect::new(x, top, w.max(0) as u32, (end - top) as u32),
+            mark: (8, px(self.y + (h - 100 * SQUARE) / 2) - top),
             lines,
         });
         self.y += h;
@@ -451,9 +458,11 @@ impl ChatScene {
                     let (left, top) = (100 * x + at(tiles % 3), flow.y + at(tiles / 3));
                     let (l, t) = (px(left), px(top));
                     let (r, b) = (px(left + side), px(top + side));
+                    let mark = |edge: i32| px(edge + (side - 100 * PLAY) / 2) - px(edge);
                     flow.slots.push(Slot {
                         kind: Kind::Item(i),
                         rect: Rect::new(l, t, (r - l).max(0) as u32, (b - t).max(0) as u32),
+                        mark: (mark(left), mark(top)),
                         lines: vec![],
                     });
                     tiles += 1;
@@ -1534,7 +1543,7 @@ impl ChatScene {
                 }
             }
             Kind::Row(i) => self.paint_list_entry(s, slot, at, i, hover),
-            Kind::Item(i) => self.paint_panel_item(s, at, i, hover),
+            Kind::Item(i) => self.paint_panel_item(s, slot, at, i, hover),
         }
     }
     fn paint_list_entry(
@@ -1621,8 +1630,19 @@ impl ChatScene {
             s.border(at, 6, 2, LILAC)
         }
     }
-    fn paint_panel_item(&self, s: &mut Surface, at: Rect, i: usize, hover: Option<Target>) {
+    fn paint_panel_item(
+        &self,
+        s: &mut Surface,
+        slot: &Slot,
+        at: Rect,
+        i: usize,
+        hover: Option<Target>,
+    ) {
         let p = &self.panel;
+        let mark = |side: i32| {
+            let (x, y) = slot.mark;
+            Rect::new(at.x + x, at.y + y, side as u32, side as u32)
+        };
         let Some(item) = p.items.get(i) else { return };
         let hot = hover == Some(Target::Item(i));
         let focused = p.keyboard && p.focused && p.focus == Some(Target::Item(i));
@@ -1630,6 +1650,7 @@ impl ChatScene {
             Item::Tile {
                 message,
                 file,
+                name,
                 preview,
                 video,
                 length,
@@ -1639,7 +1660,9 @@ impl ChatScene {
                 let id = (message.as_str(), *file);
                 s.rounded(at, 6, OVER);
                 if let Some(path) = preview {
-                    self.paint_listed_picture(s, path, at)
+                    // The web has the name of a picture there, none of a film.
+                    let name: &str = if *video { "" } else { name };
+                    self.paint_listed_picture(s, path, at, name)
                 }
                 if *video {
                     let scrim = if hot {
@@ -1649,12 +1672,7 @@ impl ChatScene {
                     };
                     let scrim = s.ease("panel.tile.scrim", id, scrim, BASE);
                     s.rounded(at, 6, scrim);
-                    let c = Rect::new(
-                        at.x + (at.width as i32 - 28) / 2,
-                        at.y + (at.height as i32 - 28) / 2,
-                        28,
-                        28,
-                    );
+                    let c = mark(PLAY);
                     let disc = if hot {
                         BRAND
                     } else {
@@ -1700,12 +1718,12 @@ impl ChatScene {
                 asset,
             } => {
                 wash(s, "panel.file", (message.as_str(), *file), at, 10, hot);
-                let b = Rect::new(at.x + 8, at.y + (at.height as i32 - 38) / 2, 38, 38);
+                let b = mark(SQUARE);
                 s.rounded(b, 6, OVER);
                 s.border(b, 6, 1, self.appearance.tones.line_subtle);
                 // The letter's own space follows the last one too.
                 let face = Face::new(10, 700).tracking(40);
-                let x = b.x + (38 - face.width(ext) as i32) / 2;
+                let x = b.x + (SQUARE - face.width(ext) as i32) / 2;
                 face.draw(s, x, face.line_in(1600, b.y, b.height), ext, BODY);
                 let (last, ink) = self.save_words(asset).unwrap_or((when.clone(), DIM));
                 self.paint_meta(s, at, name, size, (last.as_str(), ink));
@@ -1736,11 +1754,10 @@ impl ChatScene {
                 when,
             } => {
                 wash(s, "panel.link", href.as_str(), at, 10, hot);
-                let b = Rect::new(at.x + 8, at.y + (at.height as i32 - 38) / 2, 38, 38);
+                let b = mark(SQUARE);
                 s.rounded(b, 6, OVER);
-                // One that cannot be shown leaves the bare ground, as on the web.
                 if let Some(path) = thumb {
-                    self.paint_listed_picture(s, path, b)
+                    self.paint_listed_picture(s, path, b, "")
                 } else {
                     icon(s, "link", b.x + 12, b.y + 12, 14, DIM)
                 }
@@ -1753,14 +1770,17 @@ impl ChatScene {
         }
     }
     /// The picture at `path`, or what stands in for it, inside the line round
-    /// the tile or the link's square `at`.
-    fn paint_listed_picture(&self, s: &mut Surface, path: &str, at: Rect) {
+    /// the tile or the link's square `at`. `name` is what the web calls it.
+    fn paint_listed_picture(&self, s: &mut Surface, path: &str, at: Rect, name: &str) {
         let (w, h) = (at.width.saturating_sub(2), at.height.saturating_sub(2));
         let r = Rect::new(at.x + 1, at.y + 1, w, h);
-        if !self.paint_kept(s, path, r, 5)
-            && let Some(poster) = self.kept_picture(path)
-        {
+        if self.paint_kept(s, path, r, 5) {
+            return;
+        }
+        if let Some(poster) = self.kept_picture(path) {
             s.kept_cover(r, poster, 5);
+        } else if self.images.stills.absent(path) {
+            crate::images::absent::paint(s, r, 5, name);
         }
     }
     fn paint_meta(
@@ -1771,7 +1791,7 @@ impl ChatScene {
         second: &str,
         (third, ink): (&str, Color),
     ) {
-        let x = at.x + 8 + 38 + 10;
+        let x = at.x + 8 + SQUARE + 10;
         let end = right(at) - 8;
         let [name, line] = META;
         let bold = Face::new(13, 550);

@@ -100,6 +100,11 @@ impl Stills {
     pub(crate) fn file(&self, path: &str) -> Option<(stellarr_ui::paint::Picture<'_>, (u32, u32))> {
         self.kept.get(path)?.clip.as_ref()?.still()
     }
+    /// Whether the server did not give the file at `path`, or no picture could
+    /// be read from it.
+    pub(crate) fn absent(&self, path: &str) -> bool {
+        self.kept.get(path).is_some_and(|kept| kept.clip.is_none())
+    }
     /// The shape the file at `path` turned out to have.
     fn shape(&self, path: &str) -> Option<parts::Shape> {
         let kept = self.kept.get(path)?;

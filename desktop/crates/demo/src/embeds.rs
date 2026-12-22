@@ -817,6 +817,10 @@ impl ChatScene {
     fn thumb_picture(&self, card: &Card) -> Option<Picture<'_>> {
         self.message_picture(card.thumb()?)
     }
+    fn thumb_absent(&self, card: &Card) -> bool {
+        let stills = &self.images.stills;
+        card.thumb().is_some_and(|path| stills.absent(path))
+    }
     fn paint_page_card(&self, s: &mut Surface, v: Shown, full: bool) {
         let tones = &self.appearance.tones;
         let hot = v.hot.is_some();
@@ -838,6 +842,8 @@ impl ChatScene {
                 s.rounded(art, radius, OVER);
                 if let Some(picture) = self.thumb_picture(v.card) {
                     s.kept_cover(art, picture, radius);
+                } else if self.thumb_absent(v.card) {
+                    crate::images::absent::paint(s, art, radius, "");
                 }
             });
         }
@@ -874,6 +880,8 @@ impl ChatScene {
                 s.rounded(stage, radius, CANVAS);
                 if let Some(picture) = self.thumb_picture(v.card) {
                     s.kept_cover(stage, picture, radius);
+                } else if self.thumb_absent(v.card) {
+                    crate::images::absent::paint(s, stage, radius, "");
                 }
                 s.rounded(stage, radius, shade);
             });

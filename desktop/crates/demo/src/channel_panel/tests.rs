@@ -684,14 +684,17 @@ fn a_links_picture_is_asked_for_near_the_view_and_drawn() {
     c.tick(3);
     assert!(has("/assets/t3") && has("/assets/t10") && !has("/assets/t42"));
 
+    // The rows are 67.15 px and their squares stand in the middle, as the
+    // browser rounds it.
+    let slots = c.panel.layout.slots.iter().take(5);
+    let tops: Vec<_> = slots.map(|s| s.rect.y + s.mark.1).collect();
+    assert_eq!(tops, [27, 96, 165, 234, 303]);
     let square = |c: &ChatScene, i: usize| {
         let mut s = Surface::new(1280, 720);
         c.draw(&mut s);
         let r = c.panel_target_rect(Target::Item(i)).unwrap();
-        let (x, y) = (
-            r.x as usize + 8,
-            r.y as usize + (r.height as usize - 38) / 2,
-        );
+        let mark = c.panel.layout.slots[i].mark;
+        let (x, y) = ((r.x + mark.0) as usize, (r.y + mark.1) as usize);
         let line = |y: usize| &s.pixels()[4 * (y * 1280 + x)..][..4 * 38];
         (y..y + 38).flat_map(line).copied().collect::<Vec<u8>>()
     };
@@ -712,10 +715,11 @@ fn a_links_picture_is_asked_for_near_the_view_and_drawn() {
         c.tick(4);
         assert!(square(&c, i) != bare && !has(path), "{path}");
     }
-    // The server does not give this one: the ground stays bare.
+    // The server does not give this one: a sign of its own says so.
     c.still("/assets/t4".into(), None);
     c.tick(5);
-    assert!(square(&c, 4) == bare && !has("/assets/t4"));
+    assert!(!has("/assets/t4") && square(&c, 5) == bare);
+    assert!(square(&c, 4) != bare && square(&c, 4) != square(&c, 2));
     c.close_channel_panel();
     c.tick(6);
     assert!(!has("/assets/t10"));

@@ -1,3 +1,4 @@
+pub(crate) mod absent;
 mod faces;
 mod gallery;
 pub(crate) mod stills;
