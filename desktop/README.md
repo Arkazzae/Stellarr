@@ -14,7 +14,7 @@ To run it from this folder, use stable Rust with a C/C++ toolchain and CMake, th
 cargo run --release --locked -p stellarr-desktop
 ```
 
-[DEVELOPMENT.md](DEVELOPMENT.md#set-up) lists the other packages a build needs. Without a server of your own, choose **Otwórz demo** on the first screen.
+[DEVELOPMENT.md](DEVELOPMENT.md#set-up) lists the other packages a build needs.
 
 ## Read more
 

@@ -2,7 +2,7 @@
 
 This guide goes through the app screen by screen. It uses the Polish button names. The interface is also in English and German: use the language button at the foot of the sign-in window, or **Język** in the user settings. Server and channel names, messages and what people type keep their own wording.
 
-## Sign in or try Demo
+## Before the app opens
 
 The account screens follow the web client: one column with the Stellarr mark, a heading and the form, and the page's mascot scene beside it in windows at least 960 px wide. Narrower windows show the page's sticker above the heading, and a page that reports a problem shows its sticker at every width. A page taller than the window scrolls with the wheel, with Tab or by the thin bar at its edge. The screens wear the theme this device last showed, or the system's scheme when that theme follows it.
 
@@ -60,10 +60,6 @@ An empty instance opens the owner setup in three steps.
 
 - **Nie pamiętam hasła** requests a password reset email. Delivery depends on the server's configuration. **Wyślij ponownie** sends it again after 60 seconds and **Wpisz inny adres** goes back. The link opens in the browser. To finish here instead, choose **Wklej link z wiadomości**, paste the same-instance link or the code at its end, enter a new password and choose **Ustaw nowe hasło**. Sign in again after resetting.
 - If an administrator reset your account's security, sign-in asks for the **Kod odzyskiwania** they gave you. It stays readable as you type. After it, set up a second step as above, under the heading **Ustaw nowe zabezpieczenie**.
-
-### Demo
-
-**Otwórz demo** opens four local channels with sample members and history. Demo does not exercise server features. Escape closes an open panel or message action, then returns to sign-in.
 
 ## The window, the keyboard and touch
 

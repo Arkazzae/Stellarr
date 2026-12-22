@@ -28,7 +28,7 @@ node tools/bake-labels.mjs --check
 cargo run --release --locked -p stellarr-desktop -- --smoke-test
 ```
 
-The smoke test presents eight frames, starting at sign-in and going into the demo, and compares each with the CPU's picture of the same frame. Without a display, the `chat` example draws the demo on the CPU into a binary PPM. Its arguments are the output path, the scroll distance from the end, the width and the height. The default size is 1280 × 800, and a negative distance shows older messages.
+The smoke test presents eight frames, starting at sign-in and going on to a sample chat, and compares each with the CPU's picture of the same frame. Without a display, the `chat` example draws the sample chat on the CPU into a binary PPM. Its arguments are the output path, the scroll distance from the end, the width and the height. The default size is 1280 × 800, and a negative distance shows older messages.
 
 ```sh
 cargo run --release --locked --example chat -- target/chat.ppm
@@ -93,7 +93,7 @@ Use disposable accounts.
 | Crate | What it holds |
 | --- | --- |
 | [`ui`](crates/ui/src/lib.rs) | Drawing, text, icons, layout, input and motion. Knows nothing of Stellarr. |
-| [`demo`](crates/demo/src/lib.rs) | Every screen of the app as one scene, `ChatScene`, shared by the window, the snapshots and the benchmarks. The demo account is the same scene on made-up data. |
+| [`demo`](crates/demo/src/lib.rs) | Every screen of the app as one scene, `ChatScene`, shared by the window, the snapshots and the benchmarks. The scripted runs show the same scene on made-up data. |
 | [`app`](crates/app/src/main.rs) | The `stellarr-desktop` program: windows, the GPU, system input, notifications, the log. |
 | [`client`](crates/client/src/lib.rs) | The account's session, requests, live updates, encryption, files, calls. |
 | [`cache`](crates/cache/src/lib.rs) | The bounded history of one text channel. |

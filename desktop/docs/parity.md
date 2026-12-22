@@ -33,7 +33,7 @@ Known differences:
 
 Known differences:
 
-- The pages that ask for the instance's address and to trust a certificate have no web counterpart: a browser has an address bar and keeps certificates itself. See [servers the client accepts](../packaging/README.md#servers-the-client-accepts). The demo is the app's own too.
+- The pages that ask for the instance's address and to trust a certificate have no web counterpart: a browser has an address bar and keeps certificates itself. See [servers the client accepts](../packaging/README.md#servers-the-client-accepts).
 - An identity provider signs in through the system browser and the instance's approval page for the desktop, since the API has no return to a loopback address for native clients. Registration through a provider is finished in the browser, which asks for the invite link again.
 - On Linux without a Secret Service, and on macOS when the app is refused its key in the keychain, neither the session nor the mark of a remembered device is kept after the app quits. macOS asks about that key again after each update.
 - On macOS there are no passkeys, neither to sign in with nor to add: the system gives them only to an app signed with an Apple certificate.
