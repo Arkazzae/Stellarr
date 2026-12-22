@@ -461,7 +461,7 @@ impl ChatScene {
             .activity
             .session
             .as_mut()
-            .filter(|s| s.voice() && !s.confirm && s.consent.is_none())
+            .filter(|s| s.voice() && s.end.is_none() && s.consent.is_none())
         else {
             return;
         };

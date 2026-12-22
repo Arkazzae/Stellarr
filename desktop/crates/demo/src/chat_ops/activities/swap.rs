@@ -1,25 +1,26 @@
 //! The host's question before swapping the channel's activity for another,
 //! as the web client asks it: what ends for whom, and who is inside.
 use super::picker::Target;
-use super::question::{Answering, Card, Choice, Words};
+use super::question::{About, Words};
 use super::*;
+use crate::controls::Asking;
 use crate::dialog::QUESTION;
 
 pub(super) struct Swap {
     pub(super) entry: Box<Entry>,
-    pub(super) answer: Answering,
+    pub(super) asking: Asking,
 }
 impl Swap {
     pub(super) fn new(entry: Entry) -> Self {
         Self {
             entry: Box::new(entry),
-            answer: Answering::new(),
+            asking: Asking::new(false),
         }
     }
 }
 
 impl ChatScene {
-    pub(super) fn swap_card(&self) -> Option<Card> {
+    pub(super) fn swap_asked(&self) -> Option<(Words, Asking)> {
         let p = self.activity.picker.as_deref()?;
         let swap = p.swap.as_ref()?;
         let s = self
@@ -57,42 +58,42 @@ impl ChatScene {
         let words = Words {
             title,
             detail,
-            install: s.handle.install.clone(),
-            name: current.clone(),
-            line: inside,
-            cancel: web!("common.cancel"),
-            confirm: web!("activities.swap"),
+            about: Some(About {
+                install: s.handle.install.clone(),
+                name: current.clone(),
+                line: inside,
+            }),
+            yes: web!("activities.swap"),
+            no: web!("common.cancel"),
+            danger: false,
+            busy: false,
+            failed: None,
         };
-        Some(Card::new(words, (self.geometry.w, self.geometry.h)))
+        Some((words, swap.asking))
     }
     /// The question takes every event while it is open.
     pub(super) fn swap_event(&mut self, event: &Event) {
-        let Some(card) = self.swap_card() else {
-            // Nothing runs here any more: there is nothing to swap.
-            if let Some(p) = self.activity.picker.as_deref_mut() {
-                p.swap = None;
-            }
-            return;
-        };
         match event {
             Event::Move(x, y) => self.pointer = Some((*x, *y)),
             Event::Leave => self.pointer = None,
             _ => {}
         }
-        let hit = self.pointer.and_then(|xy| card.hit(xy));
-        let Some(swap) = self
-            .activity
-            .picker
-            .as_deref_mut()
-            .and_then(|p| p.swap.as_mut())
-        else {
+        let (window, at) = (self.window_size(), self.pointer);
+        let asked = self.swap_asked();
+        let Some(p) = self.activity.picker.as_deref_mut() else {
             return;
         };
-        if let Some(c) = swap.answer.event(event, hit) {
-            self.swap_fire(c)
+        let Some((words, _)) = asked else {
+            // Nothing runs here any more: there is nothing to swap.
+            p.swap = None;
+            return;
+        };
+        let Some(swap) = p.swap.as_mut() else { return };
+        if let Some(yes) = words.hear(&mut swap.asking, window, at, event) {
+            self.swap_fire(yes)
         }
     }
-    fn swap_fire(&mut self, choice: Choice) {
+    fn swap_fire(&mut self, yes: bool) {
         let Some(p) = self.activity.picker.as_deref_mut() else {
             return;
         };
@@ -105,14 +106,12 @@ impl ChatScene {
             .iter()
             .position(|e| e.install == swap.entry.install)
             .map(Target::Card);
-        if choice == Choice::Confirm {
+        if yes {
             let place = p.place.clone();
             self.request_launch(place, &swap.entry, true);
         }
     }
     pub(super) fn paint_swap(&self, s: &mut Surface) {
-        let swap = self.activity.picker.as_ref().and_then(|p| p.swap.as_ref());
-        let asked = swap.and_then(|w| Some((self.swap_card()?, w.answer.focus)));
-        self.paint_question(s, "activity swap", &QUESTION, asked);
+        self.paint_question(s, "activity swap", &QUESTION, self.swap_asked());
     }
 }

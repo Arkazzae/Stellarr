@@ -14,6 +14,7 @@ mod access;
 mod body;
 mod call;
 mod consent;
+mod end;
 mod foot;
 mod full;
 mod hint;
@@ -199,8 +200,8 @@ pub(super) struct Session {
     /// The window's own box.
     pub(super) frame: Rect,
     pub(super) menu: bool,
-    pub(super) confirm: bool,
-    pub(super) ending: bool,
+    /// The question before it ends for everyone, while it is open.
+    end: Option<end::End>,
     /// It asks for a device and waits for the person's word.
     consent: Option<consent::Consent>,
     /// Keys go to the activity.
@@ -352,19 +353,19 @@ impl ChatScene {
         y: i32,
         size: u32,
     ) {
-        let picture = self
-            .activity
-            .icons
-            .get(&install.to_ascii_lowercase())
-            .and_then(|url| self.kept_picture(url));
         // `.act-icon`: covered, its corners rounded by 0.28 of its side.
         let radius = (size * 28 + 50) / 100;
-        if let Some(picture) = picture
+        if let Some(picture) = self.activity_icon(install)
             && s.kept_cover(Rect::new(x, y, size, size), picture, radius)
         {
             return;
         }
         mark(s, install, name, x, y, size)
+    }
+    /// An activity's icon, once it has arrived.
+    fn activity_icon(&self, install: &str) -> Option<stellarr_ui::paint::Picture<'_>> {
+        let url = self.activity.icons.get(&install.to_ascii_lowercase())?;
+        self.kept_picture(url)
     }
     /// A picture cropped to cover `r`, as the web's `object-fit: cover`.
     /// False when it has not arrived or did not fit this frame.
@@ -514,11 +515,10 @@ impl ChatScene {
                 }
             }
             View::Playing(place, handle, state) => self.play(place, handle, *state),
-            View::Update(id, state) => {
+            View::Update(id, mut state) => {
                 if let Some(s) = self.activity.session.as_mut().filter(|s| s.handle.id == id) {
-                    if state.presence.warning.is_some() {
-                        s.ending = false;
-                        s.confirm = false;
+                    if let Some(end) = &mut s.end {
+                        end.heard(&mut state.presence);
                     }
                     if s.presence != state.presence {
                         s.body.presence(&state.presence);
@@ -587,8 +587,7 @@ impl ChatScene {
             before: mode,
             frame,
             menu: false,
-            confirm: false,
-            ending: false,
+            end: None,
             consent: None,
             focused: true,
             focus: None,
@@ -1196,7 +1195,7 @@ impl ChatScene {
         }
         self.paint_picker(s);
         self.paint_swap(s);
-        self.paint_confirm(s);
+        self.paint_end(s);
         self.paint_activity_hint(s);
     }
     /// An enlarged activity has the room, and the column beside it.

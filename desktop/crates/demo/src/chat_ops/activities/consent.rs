@@ -3,8 +3,9 @@
 //! opens, over everything and in full screen too, and what the voice side
 //! gives or takes away meanwhile. The Stop beside the activity's tools and
 //! the list in its settings are the bar's (`window.rs`).
-use super::question::{Answering, Card, Choice, Words};
+use super::question::{About, Words};
 use super::*;
+use crate::controls::Asking;
 use crate::dialog::QUESTION;
 use stellarr_client::chat_ops::activities::Device;
 
@@ -12,7 +13,7 @@ use stellarr_client::chat_ops::activities::Device;
 pub(super) struct Consent {
     device: Device,
     id: u32,
-    pub(super) answer: Answering,
+    pub(super) asking: Asking,
     /// The activity had the keyboard, which it gets back after.
     keys: bool,
 }
@@ -78,7 +79,7 @@ impl ChatScene {
                 s.consent = Some(Consent {
                     device,
                     id,
-                    answer: Answering::new(),
+                    asking: Asking::new(false),
                     keys,
                 })
             }
@@ -97,14 +98,15 @@ impl ChatScene {
     }
     /// The pointer's shape while the question is open.
     pub(super) fn consent_cursor(&self) -> Option<Cursor> {
-        let card = self.consent_card()?;
-        (!self.over_incoming(self.pointer)).then(|| card.cursor(self.pointer))
+        let (words, asking) = self.consent_asked()?;
+        let (window, at) = (self.window_size(), self.pointer);
+        (!self.over_incoming(at)).then(|| words.cursor(&asking, window, at))
     }
-    pub(super) fn consent_card(&self) -> Option<Card> {
+    pub(super) fn consent_asked(&self) -> Option<(Words, Asking)> {
         let s = self.activity.session.as_ref()?;
         let consent = s.consent.as_ref()?;
         let name = &s.handle.title;
-        let (title, detail, line, confirm, cancel) = match consent.device {
+        let (title, detail, line, yes, no) = match consent.device {
             Device::CameraTile => (
                 tr_fmt!(
                     "Pokazać kamerę w {}?",
@@ -133,18 +135,23 @@ impl ChatScene {
         let words = Words {
             title,
             detail: detail.into(),
-            install: s.handle.install.clone(),
-            name: name.clone(),
-            line: line.into(),
-            cancel,
-            confirm,
+            about: Some(About {
+                install: s.handle.install.clone(),
+                name: name.clone(),
+                line: line.into(),
+            }),
+            yes,
+            no,
+            danger: false,
+            busy: false,
+            failed: None,
         };
-        Some(Card::new(words, (self.geometry.w, self.geometry.h)))
+        Some((words, consent.asking))
     }
     /// The question takes every event while it is open, but for the pointer
     /// over an incoming call, which is drawn over it.
     pub(crate) fn consent_event(&mut self, event: &Event) -> bool {
-        let Some(card) = self.consent_card() else {
+        let Some((words, _)) = self.consent_asked() else {
             return false;
         };
         let at = match event {
@@ -157,7 +164,7 @@ impl ChatScene {
             return false;
         }
         self.pointer = at;
-        let hit = at.and_then(|xy| card.hit(xy));
+        let window = self.window_size();
         let Some(s) = self.activity.session.as_mut() else {
             return false;
         };
@@ -165,18 +172,15 @@ impl ChatScene {
             return false;
         };
         let device = consent.device;
-        if let Some(choice) = consent.answer.event(event, hit) {
-            s.body.answer(device, choice == Choice::Confirm);
+        if let Some(yes) = words.hear(&mut consent.asking, window, at, event) {
+            s.body.answer(device, yes);
             self.sync_body();
         }
         // The window losing the keyboard concerns the rest of it too.
         !matches!(event, Event::Blur)
     }
     pub(crate) fn paint_consent(&self, s: &mut Surface) {
-        let session = self.activity.session.as_ref();
-        let consent = session.and_then(|s| s.consent.as_ref());
-        let asked = consent.and_then(|c| Some((self.consent_card()?, c.answer.focus)));
         let how = QUESTION.gone_at_once();
-        self.paint_question(s, "activity consent", &how, asked);
+        self.paint_question(s, "activity consent", &how, self.consent_asked());
     }
 }

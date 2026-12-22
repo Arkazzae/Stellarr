@@ -375,7 +375,7 @@ fn the_microphones_level_reaches_a_page_the_person_lets_hear_it() {
         r#"media refused ["microphoneLevel","Permission denied."]"#,
     );
     asks(&mut c);
-    let allow = c.consent_card().unwrap().confirm;
+    let allow = c.activity_question_card().unwrap().yes.unwrap();
     click(&mut c, allow);
     hears(&mut c, r#"media open "microphoneLevel""#);
     // What the call's microphone hears, and nothing of it while muted.
@@ -427,7 +427,7 @@ fn the_microphones_level_reaches_a_page_the_person_lets_hear_it() {
     });
     click(&mut c, button(190));
     until_for(&mut c, "the question", START, |c| c.consent_open());
-    let allow = c.consent_card().unwrap().confirm;
+    let allow = c.activity_question_card().unwrap().yes.unwrap();
     click(&mut c, allow);
     until_for(&mut c, "the camera", START, |c| wanted(c).sending);
     let picture = |color| crate::shell::fixture_picture(320, 240, |s| s.clear(color));

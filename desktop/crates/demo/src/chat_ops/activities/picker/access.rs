@@ -10,8 +10,8 @@ use accesskit::{Live, Role, Toggled};
 
 impl ChatScene {
     pub(in crate::chat_ops::activities) fn accessible_picker(&self, tree: &mut Snapshot) {
-        if let Some(card) = self.swap_card() {
-            return self.accessible_swap(tree, card);
+        if self.swap_asked().is_some() {
+            return self.accessible_activity_question(tree);
         }
         let p = self.activity.picker.as_deref().unwrap();
         let l = self.picker_layout();
@@ -207,19 +207,6 @@ impl ChatScene {
             )
         } else {
             web!("activities.launchSolo").to_owned()
-        }
-    }
-    fn accessible_swap(&self, tree: &mut Snapshot, card: question::Card) {
-        let p = self.activity.picker.as_deref().unwrap();
-        let Some(swap) = &p.swap else { return };
-        let title = card.title.join(" ");
-        let about = format!("{} {}", card.detail.join(" "), card.words.line);
-        let question = holder(tree, At::Question, card.rect, Role::AlertDialog, &title);
-        question.set_description(about);
-        question.set_modal();
-        for (c, r, label) in card.answers() {
-            let focused = swap.answer.focus == c;
-            stop(tree, At::Swap(c), r, Role::Button, label, focused);
         }
     }
     /// Moves the keyboard to a target of the picker and scrolls it in.

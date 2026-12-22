@@ -479,12 +479,15 @@ fn the_host_ends_for_everyone_and_others_see_who_hosts() {
     shot(&c, "stage-voice-menu-1280");
     let end = session_target(&c, window::Target::End).unwrap();
     click(&mut c, end);
-    assert!(c.activity.session.as_ref().unwrap().confirm);
     shot(&c, "confirm-1280");
-    let (_, _, _, _, confirm) = c.confirm_box();
-    click(&mut c, confirm);
+    let card = c.activity_question_card().unwrap();
+    click(&mut c, card.yes.unwrap());
     assert!(matches!(rx.try_recv(), Ok(Input::End)));
-    assert!(c.activity.session.as_ref().unwrap().ending);
+    // It stays until the server has said, whatever is pressed meanwhile.
+    shot(&c, "confirm-busy-1280");
+    click(&mut c, card.no);
+    c.event(Event::Key(Key::Escape), 0);
+    assert!(c.activity_question_card().is_some() && rx.try_recv().is_err());
     // The server says somebody else hosts by now: nothing ended.
     deliver(
         &mut c,
@@ -501,8 +504,16 @@ fn the_host_ends_for_everyone_and_others_see_who_hosts() {
             ),
         ),
     );
+    // The card says it did not work, and can be asked again or closed.
+    let failure = web!("activities.error.generic");
+    let (words, _) = c.end_asked().unwrap();
+    assert!(!words.busy && words.failed == Some(failure));
+    assert!(named(&c, failure));
+    shot(&c, "confirm-failed-1280");
+    c.event(Event::Key(Key::Escape), 0);
+    assert!(c.activity_question_card().is_none());
     let s = c.activity.session.as_ref().unwrap();
-    assert!(!s.ending && !s.confirm);
+    assert!(ChatScene::status_line(s).is_none());
     assert!(session_target(&c, window::Target::More).is_none());
     assert!(ChatScene::identity_line(s).contains("Ola"));
     // The host left mid-round: whoever was inside longest hosts now.
@@ -861,18 +872,18 @@ fn the_host_swaps_the_activity_after_a_question() {
     // Another asks first, and Cancel keeps everything as it was.
     let kometa = picker_target(&c, picker::Target::Card(1)).unwrap();
     click(&mut c, kometa);
-    let card = c.swap_card().unwrap();
-    assert!(card.title.join(" ").contains("Orbita"));
-    assert!(card.detail.join(" ").contains("Kometa"));
-    assert!(card.words.line.contains("Iga"));
+    let (words, _) = c.swap_asked().unwrap();
+    assert!(words.title.contains("Orbita") && words.detail.contains("Kometa"));
+    assert!(words.about.unwrap().line.contains("Iga"));
     shot(&c, "swap-1280");
-    click(&mut c, card.cancel);
-    assert!(c.swap_card().is_none());
+    let card = c.activity_question_card().unwrap();
+    click(&mut c, card.no);
+    assert!(c.activity_question_card().is_none());
     assert!(c.take_action().is_none());
     let swap = |c: &mut ChatScene| {
         click(c, kometa);
-        let card = c.swap_card().unwrap();
-        click(c, card.confirm);
+        let card = c.activity_question_card().unwrap();
+        click(c, card.yes.unwrap());
         assert!(matches!(
             c.take_action(),
             Some(Action::Chat(_, Op::Activity(Request::Replace(p, e))))
@@ -1825,7 +1836,7 @@ fn roles(tree: &crate::accessibility::Snapshot) -> Vec<accesskit::Role> {
 /// A question and its two answers are all there is, beside the line that
 /// tells how the call goes.
 const QUESTION: [accesskit::Role; 4] = [
-    accesskit::Role::AlertDialog,
+    accesskit::Role::Dialog,
     accesskit::Role::Button,
     accesskit::Role::Button,
     accesskit::Role::Status,
@@ -1985,7 +1996,7 @@ fn screen_readers_read_and_press_a_call_activity_and_its_bar() {
     assert_eq!(roles(&tree), QUESTION);
     assert_eq!(focused(&c).as_deref(), Some("Anuluj"));
     press(&mut c, "Anuluj");
-    assert!(!c.activity.session.as_ref().unwrap().confirm);
+    assert!(c.activity_question_card().is_none());
     // Settings: the game's sound as a slider and a switch, the call's
     // volume, the dock's rule and the voice settings.
     press(&mut c, "Ustawienia aktywności");

@@ -3,7 +3,6 @@
 //! the pictures come from the test where a microphone and a call would give
 //! them.
 use super::super::access;
-use super::super::question::Choice;
 use super::super::window::Target as Bar;
 use super::pump::Msg;
 use super::tests::*;
@@ -67,8 +66,8 @@ fn meter(c: &mut ChatScene) -> Arc<Meter> {
 /// Asked, allowed with the card's button and opened, as question `id`.
 fn allowed(c: &mut ChatScene, start: usize, id: u32) -> Arc<Meter> {
     asks(c, id);
-    let card = c.consent_card().unwrap();
-    click(c, card.confirm);
+    let card = c.activity_question_card().unwrap();
+    click(c, card.yes.unwrap());
     answered(c, start, id, true);
     says(c, "open", "microphoneLevel", id);
     told(c, start, &[&format!(r#""id":{id}"#), r#""opened":true"#]);
@@ -104,11 +103,12 @@ fn a_page_hears_the_level_the_person_lets_it_until_they_stop_it() {
     assert_eq!(c.activity_layer(), access::Layer::Alone);
     assert!(!session(&c).body.focused() && !c.wants_raw_keys());
     let consent = session(&c).consent.as_ref().unwrap();
-    assert_eq!(consent.answer.focus, Choice::Cancel);
+    assert_eq!(consent.asking.at, crate::controls::Stop::No);
     assert!(target(&c, Bar::Stop(LEVEL)).is_none());
     shot(&c, "consent-room");
-    // A press beside the card does nothing, nor reaches what is under it.
-    click(&mut c, Rect::new(area.x + 5, area.y + 5, 1, 1));
+    // A press on the card does nothing, nor reaches what is under it.
+    let card = c.activity_question_card().unwrap().card;
+    click(&mut c, Rect::new(card.x + 5, card.y + 5, 1, 1));
     assert!(c.consent_open() && !session(&c).body.focused());
     c.event(Event::Text("a".into()), 0);
     assert!(c.consent_open());
@@ -355,8 +355,8 @@ fn camera_allowed(c: &mut ChatScene, start: usize, id: u32) {
     says(c, "ask", "cameraTile", id);
     until(c, "the question", |c| c.consent_open());
     assert!(!wanted(c).sending);
-    let card = c.consent_card().unwrap();
-    click(c, card.confirm);
+    let card = c.activity_question_card().unwrap();
+    click(c, card.yes.unwrap());
     answered(c, start, id, true);
     // Its Stop is there from the yes on; the camera opens when the page says.
     assert!(target(c, Bar::Stop(CAMERA)).is_some() && !wanted(c).sending);

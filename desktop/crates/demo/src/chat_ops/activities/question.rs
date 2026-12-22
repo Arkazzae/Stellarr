@@ -1,195 +1,139 @@
-//! A question about an activity, as the web's `ConfirmDialog` asks it: what
-//! it is, what it means, the activity it is about, and two answers. The
-//! harmless one has the keyboard first, so a stray Enter costs nothing.
-use super::window::{confirm_button, confirm_title};
+//! A question about an activity on the app's own card: before the host ends
+//! it or puts another in its place, and before it gets a device. Of the
+//! three only one is open at a time.
 use super::*;
+use crate::controls::{Answer, Asking, Place, Question, Reply, Stop, Subject};
 use crate::dialog::{self, Entrance};
-use stellarr_ui::text::{Face, centred};
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(super) enum Choice {
-    Cancel,
-    Confirm,
-}
-/// The answer the keyboard is on, and the one the pointer holds.
-pub(super) struct Answering {
-    pub(super) focus: Choice,
-    pressed: Option<Choice>,
-}
-impl Answering {
-    pub(super) fn new() -> Self {
-        Self {
-            focus: Choice::Cancel,
-            pressed: None,
-        }
-    }
-    /// An event while the question is open, with the answer under the
-    /// pointer; the answer it gives, if it gives one.
-    pub(super) fn event(&mut self, event: &Event, hit: Option<Choice>) -> Option<Choice> {
-        match event {
-            Event::Blur => self.pressed = None,
-            Event::Down => self.pressed = hit,
-            Event::Up => return self.pressed.take().filter(|c| hit == Some(*c)),
-            Event::Key(Key::Escape) => return Some(Choice::Cancel),
-            Event::Tab { .. } | Event::Key(Key::Left | Key::Right) => {
-                self.focus = match self.focus {
-                    Choice::Cancel => Choice::Confirm,
-                    Choice::Confirm => Choice::Cancel,
-                }
-            }
-            Event::Key(Key::Enter | Key::Submit) => return Some(self.focus),
-            Event::Text(t) if t == " " => return Some(self.focus),
-            _ => {}
-        }
-        None
-    }
-}
 /// What a question says.
 pub(super) struct Words {
     pub(super) title: String,
     pub(super) detail: String,
-    /// The activity it is about, and a line on what of it.
+    pub(super) about: Option<About>,
+    pub(super) yes: &'static str,
+    pub(super) no: &'static str,
+    pub(super) danger: bool,
+    /// The answer was given and the server has not said yet.
+    pub(super) busy: bool,
+    pub(super) failed: Option<&'static str>,
+}
+/// The activity a question is about, and a line on what of it.
+pub(super) struct About {
     pub(super) install: String,
     pub(super) name: String,
     pub(super) line: String,
-    pub(super) cancel: &'static str,
-    pub(super) confirm: &'static str,
 }
-/// The question's card, laid out in the window.
-pub(super) struct Card {
-    pub(super) rect: Rect,
-    pub(super) title: Vec<String>,
-    pub(super) detail: Vec<String>,
-    pub(super) subject: Rect,
-    pub(super) cancel: Rect,
-    pub(super) confirm: Rect,
-    pub(super) words: Words,
-}
-impl Card {
-    pub(super) fn new(words: Words, (gw, gh): (u32, u32)) -> Self {
-        let w = 440.min(gw.saturating_sub(32));
-        let lines = |text: &str, face: Face| -> Vec<String> {
-            face.wrap(text, w.saturating_sub(40))
-                .filter(|l| !l.is_empty())
-                .map(str::to_owned)
-                .collect()
-        };
-        let (title, detail) = (
-            lines(&words.title, confirm_title()),
-            lines(&words.detail, Face::regular(13)),
-        );
-        let h =
-            20 + title.len() as u32 * 22 + 8 + detail.len() as u32 * 19 + 16 + 56 + 20 + 36 + 20;
-        let rect = Rect::new(
-            (gw.saturating_sub(w) / 2) as i32,
-            (gh.saturating_sub(h) / 2) as i32,
-            w,
-            h,
-        );
-        let sy = rect.y + 20 + title.len() as i32 * 22 + 8 + detail.len() as i32 * 19 + 16;
-        let subject = Rect::new(rect.x + 20, sy, w.saturating_sub(40), 56);
-        let sw = confirm_button().width(words.confirm) + 28;
-        let cw = confirm_button().width(words.cancel) + 28;
-        let by = rect.y + h as i32 - 20 - 36;
-        let confirm = Rect::new(rect.x + w as i32 - 20 - sw as i32, by, sw, 36);
-        let cancel = Rect::new(confirm.x - 8 - cw as i32, by, cw, 36);
-        Self {
-            rect,
-            title,
-            detail,
-            subject,
-            cancel,
-            confirm,
-            words,
+impl Words {
+    pub(super) fn question(&self) -> Question<'_> {
+        Question {
+            title: &self.title,
+            detail: &self.detail,
+            about: self.about.as_ref().map(|a| Subject::Row {
+                name: &a.name,
+                detail: &a.line,
+            }),
+            field: None,
+            failed: self.failed,
+            yes: self.yes,
+            no: self.no,
+            danger: self.danger,
+            busy: self.busy,
         }
     }
-    pub(super) fn hit(&self, (x, y): (i32, i32)) -> Option<Choice> {
-        if self.cancel.contains(x, y) {
-            Some(Choice::Cancel)
-        } else if self.confirm.contains(x, y) {
-            Some(Choice::Confirm)
-        } else {
-            None
+    /// Hears an input, and what it answered if it did.
+    pub(super) fn hear(
+        &self,
+        asking: &mut Asking,
+        window: (u32, u32),
+        at: Option<(i32, i32)>,
+        event: &Event,
+    ) -> Option<bool> {
+        let question = self.question();
+        let card = asking.laid(&question, window);
+        match asking.hear(&question, &card, at, event) {
+            Reply::Answered(answer) => Some(answer == Answer::Yes),
+            Reply::Used | Reply::Field => None,
         }
     }
-    pub(super) fn cursor(&self, pointer: Option<(i32, i32)>) -> Cursor {
-        if pointer.and_then(|xy| self.hit(xy)).is_some() {
+    pub(super) fn cursor(
+        &self,
+        asking: &Asking,
+        window: (u32, u32),
+        at: Option<(i32, i32)>,
+    ) -> Cursor {
+        let card = asking.laid(&self.question(), window);
+        let on = |stop| asking.state(&card, stop, at, false).hot;
+        if !self.busy && (on(Stop::No) || on(Stop::Yes)) {
             Cursor::Pointer
         } else {
             Cursor::Default
         }
     }
-    /// The answers with their places and names, in their order.
-    pub(super) fn answers(&self) -> [(Choice, Rect, &'static str); 2] {
-        [
-            (Choice::Cancel, self.cancel, self.words.cancel),
-            (Choice::Confirm, self.confirm, self.words.confirm),
-        ]
-    }
 }
 
 impl ChatScene {
-    /// The question `name` over the window, with the answer the keyboard is
-    /// on. Drawn every frame, open or not, so that it can leave.
+    pub(super) fn window_size(&self) -> (u32, u32) {
+        (self.geometry.w, self.geometry.h)
+    }
+    /// The question that is open, and where the keyboard is in it.
+    pub(super) fn open_question(&self) -> Option<(Words, Asking)> {
+        let (consent, swap) = (self.consent_asked(), self.swap_asked());
+        consent.or(swap).or_else(|| self.end_asked())
+    }
+    /// The keyboard and the press in that question.
+    pub(super) fn asking(&mut self) -> Option<&mut Asking> {
+        let a = &mut self.activity;
+        let session = a.session.as_deref_mut();
+        let (consent, end) = session.map_or((None, None), |s| (s.consent.as_mut(), s.end.as_mut()));
+        let swap = a.picker.as_deref_mut().and_then(|p| p.swap.as_mut());
+        let swap = swap.map(|w| &mut w.asking);
+        let consent = consent.map(|c| &mut c.asking);
+        consent.or(swap).or(end.map(|e| &mut e.asking))
+    }
+    /// The question `name` over the window. Drawn every frame, open or not,
+    /// so that it can leave.
     pub(super) fn paint_question(
         &self,
         s: &mut Surface,
         name: &str,
         how: &Entrance,
-        asked: Option<(Card, Choice)>,
+        asked: Option<(Words, Asking)>,
     ) {
-        dialog::show(
-            s,
-            name,
-            how,
-            self.appearance.tones.scrim_strong,
-            asked.map(|(card, focus)| (card.rect, (card, focus))),
-            |s, (card, focus)| self.paint_question_card(s, &card, focus),
-        );
+        let asked = asked.map(|(words, asking)| {
+            let card = asking.laid(&words.question(), self.window_size());
+            (card.card, (words, asking, card))
+        });
+        let scrim = self.appearance.tones.scrim_strong;
+        dialog::show(s, name, how, scrim, asked, |s, (words, asking, card)| {
+            let kit = self.kit(Place::Dialog, ROOM);
+            let keyed = self.keyboard_led();
+            let state = |stop| asking.state(&card, stop, self.pointer, keyed);
+            kit.question(s, &words.question(), &card, state, |s, r| {
+                let Some(about) = &words.about else { return };
+                // `.tile`: its icon 26 px in it, or the mark of any activity.
+                match self.activity_icon(&about.install) {
+                    Some(icon) => {
+                        s.rounded(r, 10, OVER);
+                        s.kept_bitmap(within(r, 26, (icon.width, icon.height)), icon, false);
+                    }
+                    None => kit.tile(s, r, "game"),
+                }
+            })
+        });
     }
-    fn paint_question_card(&self, s: &mut Surface, card: &Card, focus: Choice) {
-        let hover = |b: Rect| self.pointer.is_some_and(|(x, y)| b.contains(x, y));
-        let r = card.rect;
-        s.rounded(
-            Rect::new(r.x - 1, r.y + 2, r.width + 2, r.height + 4),
-            15,
-            Color::rgba(0, 0, 0, 80),
-        );
-        s.rounded(r, 14, ROOM);
-        s.border(r, 14, 1, LINE);
-        let mut y = r.y + 20;
-        for line in &card.title {
-            confirm_title().draw(s, r.x + 20, y + 1, line, INK);
-            y += 22;
-        }
-        y += 8;
-        for line in &card.detail {
-            draw(s, r.x + 20, y + 1, line, 13, BODY);
-            y += 19;
-        }
-        let (b, words) = (card.subject, &card.words);
-        s.rounded(b, 10, FIELD);
-        s.border(b, 10, 1, LINE);
-        self.activity_mark(s, &words.install, &words.name, b.x + 12, b.y + 12, 32);
-        let end = b.x + b.width as i32 - 12;
-        // ConfirmDialog's `.text b` is 14 px at 600, its `.detail` 13.
-        let name = Face::new(14, 600);
-        view::label_face(s, b.x + 56, b.y + 8, end, &words.name, name, INK);
-        view::label(s, b.x + 56, b.y + 29, end, &words.line, 13, DIM);
-        let button = confirm_button();
-        for (choice, b, label) in card.answers() {
-            let (bg, ink) = match (choice, hover(b)) {
-                (Choice::Cancel, true) => (SOFT, INK),
-                (Choice::Cancel, false) => (OVER, INK),
-                (Choice::Confirm, true) => (rgb(127, 118, 222), ON_BRAND),
-                (Choice::Confirm, false) => (BRAND, ON_BRAND),
-            };
-            s.rounded(b, 10, bg);
-            let y = b.y + centred(button.size(), b.height);
-            button.draw(s, b.x + 14, y, label, ink);
-            if focus == choice {
-                s.border(b, 10, 2, LILAC)
-            }
-        }
+}
+/// A picture's place in the middle of `r`, whole and `side` px at its longest.
+fn within(r: Rect, side: u32, (w, h): (u32, u32)) -> Rect {
+    let long = w.max(h).max(1);
+    let (w, h) = ((w * side / long).max(1), (h * side / long).max(1));
+    let x = r.x + (r.width as i32 - w as i32) / 2;
+    Rect::new(x, r.y + (r.height as i32 - h as i32) / 2, w, h)
+}
+#[cfg(test)]
+impl ChatScene {
+    /// Where the open question's card and answers are.
+    pub(super) fn activity_question_card(&self) -> Option<crate::controls::Asked> {
+        let (words, asking) = self.open_question()?;
+        Some(asking.laid(&words.question(), self.window_size()))
     }
 }

@@ -1021,6 +1021,9 @@ async fn host_leaving_mid_round_and_a_dropped_connection_keep_the_seat() {
     // A dropped connection: the seat waits, then the round goes on.
     script.lock().unwrap().down = true;
     state_of(until(&mut rx, update(|s| s.presence.offline)).await);
+    // An end asked for meanwhile is answered too, not waited for in vain.
+    assert!(handle.submit(Input::End));
+    state_of(until(&mut rx, update(|s| s.presence.offline)).await);
     script.lock().unwrap().down = false;
     state_of(until(&mut rx, update(|s| !s.presence.offline)).await);
     assert!(handle.submit(Input::Probe(2)));

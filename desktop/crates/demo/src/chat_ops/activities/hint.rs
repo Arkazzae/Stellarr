@@ -25,7 +25,7 @@ impl ChatScene {
         }
         let mode = self.activity_mode()?;
         let s = self.activity.session.as_deref()?;
-        if s.confirm
+        if s.end.is_some()
             || s.consent.is_some()
             || s.drag.is_some()
             || mode == Mode::Stage

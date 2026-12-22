@@ -46,8 +46,6 @@ pub(super) enum Target {
     /// The host's menu: swap the activity for another, or end it.
     Change,
     End,
-    Cancel,
-    Confirm,
     /// Back from the background, from the rail's row.
     Show,
     /// The bar's game sound switch and the activity's settings.
@@ -82,7 +80,7 @@ impl Session {
     }
     /// The keyboard is on this control, which shows its ring.
     pub(super) fn rings(&self, t: Target) -> bool {
-        (self.focused || self.full) && self.focus == Some(t)
+        (self.focused || self.full) && self.end.is_none() && self.focus == Some(t)
     }
 }
 impl Target {
@@ -185,14 +183,6 @@ pub(super) fn fit_box(r: Rect, area: Rect) -> Rect {
     let x = r.x.clamp(area.x, area.x + (area.width - w) as i32);
     let y = r.y.clamp(area.y, area.y + (area.height - h) as i32);
     Rect::new(x, y, w, h)
-}
-/// ConfirmDialog's `.body h2` is 20 px at 700; the card's 22 px lines keep
-/// it at 16 for now. Its buttons are 14 px at 550.
-pub(super) fn confirm_title() -> Face {
-    Face::new(16, 700)
-}
-pub(super) fn confirm_button() -> Face {
-    Face::new(14, 550)
 }
 /// `.act-id-text b` at 14/600 and `.act-leave-btn` at 13/600.
 pub(super) fn id_face() -> Face {
@@ -393,65 +383,12 @@ impl ChatScene {
                 .map(|w| ("warning", language::worker_message(w)))
         }
     }
-    pub(super) fn confirm_box(&self) -> (Rect, Vec<String>, Vec<String>, Rect, Rect) {
-        let g = &self.geometry;
-        let s = self.activity.session.as_ref().unwrap();
-        let w = 440.min(g.w.saturating_sub(32));
-        let title = tr_fmt!(
-            "Zakończyć {} dla wszystkich?",
-            "End {} for everyone?",
-            "{} für alle beenden?",
-            s.handle.title
-        );
-        let people = s.presence.inside.max(1);
-        let detail = if s.channel.is_empty() {
-            tr_fmt!(
-                "Aktywność zamknie się u {} os.",
-                "The activity closes for {} people.",
-                "Die Aktivität endet für {} Personen.",
-                people
-            )
-        } else {
-            tr_fmt!(
-                "Aktywność zamknie się u {} os. na kanale {}.",
-                "The activity closes for {} people in {}.",
-                "Die Aktivität endet für {} Personen in {}.",
-                people,
-                s.channel
-            )
-        };
-        let lines = |text: &str, face: Face| -> Vec<String> {
-            face.wrap(text, w.saturating_sub(40))
-                .filter(|l| !l.is_empty())
-                .map(str::to_owned)
-                .collect()
-        };
-        let (title, detail) = (
-            lines(&title, confirm_title()),
-            lines(&detail, Face::regular(13)),
-        );
-        let h = 20 + title.len() as u32 * 22 + 8 + detail.len() as u32 * 19 + 20 + 36 + 20;
-        let r = Rect::new(
-            (g.w.saturating_sub(w) / 2) as i32,
-            (g.h.saturating_sub(h) / 2) as i32,
-            w,
-            h,
-        );
-        let end = if s.ending {
-            web!("activities.ending")
-        } else {
-            web!("activities.end")
-        };
-        let ew = confirm_button().width(end) + 28;
-        let cw = confirm_button().width(web!("common.cancel")) + 28;
-        let by = r.y + h as i32 - 20 - 36;
-        let confirm = Rect::new(r.x + w as i32 - 20 - ew as i32, by, ew, 36);
-        let cancel = Rect::new(confirm.x - 8 - cw as i32, by, cw, 36);
-        (r, title, detail, cancel, confirm)
-    }
     pub(super) fn session_cursor(&self) -> Option<Cursor> {
         let s = self.activity.session.as_ref()?;
-        if !s.confirm && self.activity_covered(self.activity_mode()?) {
+        if let Some((words, asking)) = self.end_asked() {
+            return Some(words.cursor(&asking, self.window_size(), self.pointer));
+        }
+        if self.activity_covered(self.activity_mode()?) {
             return None;
         }
         if let Some((t, ..)) = s.drag {
@@ -462,16 +399,6 @@ impl ChatScene {
             });
         }
         let xy = self.pointer?;
-        if s.confirm {
-            let (_, _, _, cancel, confirm) = self.confirm_box();
-            return Some(
-                if cancel.contains(xy.0, xy.1) || confirm.contains(xy.0, xy.1) {
-                    Cursor::Pointer
-                } else {
-                    Cursor::Default
-                },
-            );
-        }
         let parts = self.session_parts()?;
         let hit = self.session_hit(&parts, xy);
         let inside = parts.frame.contains(xy.0, xy.1) || Self::activity_popup(&parts, xy);
@@ -526,8 +453,13 @@ impl ChatScene {
         let Some(mode) = self.activity_mode() else {
             return false;
         };
-        if self.activity.session.as_ref().is_some_and(|s| s.confirm) {
-            self.confirm_event(event);
+        if self
+            .activity
+            .session
+            .as_ref()
+            .is_some_and(|s| s.end.is_some())
+        {
+            self.end_event(event);
             return true;
         }
         if self.activity_covered(mode) {
@@ -791,43 +723,6 @@ impl ChatScene {
         }
         true
     }
-    fn confirm_event(&mut self, event: &Event) {
-        let (_, _, _, cancel, confirm) = self.confirm_box();
-        let pointer = match event {
-            Event::Move(x, y) => Some((*x, *y)),
-            _ => self.pointer,
-        };
-        let hit = pointer.and_then(|(x, y)| {
-            if cancel.contains(x, y) {
-                Some(Target::Cancel)
-            } else if confirm.contains(x, y) {
-                Some(Target::Confirm)
-            } else {
-                None
-            }
-        });
-        let s = self.activity.session.as_mut().unwrap();
-        let mut fire = None;
-        match event {
-            Event::Move(x, y) => self.pointer = Some((*x, *y)),
-            Event::Down => s.pressed = hit,
-            Event::Up => fire = s.pressed.take().filter(|t| hit == Some(*t)),
-            Event::Key(Key::Escape) if !s.ending => s.confirm = false,
-            Event::Tab { .. } | Event::Key(Key::Left | Key::Right) => {
-                s.focus = Some(if s.focus == Some(Target::Cancel) {
-                    Target::Confirm
-                } else {
-                    Target::Cancel
-                })
-            }
-            Event::Key(Key::Enter | Key::Submit) => fire = s.focus,
-            Event::Text(t) if t == " " => fire = s.focus,
-            _ => {}
-        }
-        if let Some(t) = fire {
-            self.session_fire(t)
-        }
-    }
     pub(super) fn session_fire(&mut self, t: Target) {
         if t == Target::Change {
             self.change_activity();
@@ -887,11 +782,6 @@ impl ChatScene {
             | Target::CallVolume
             | Target::Change
             | Target::VoiceSettings => {}
-            Target::Cancel => {
-                if !s.ending {
-                    s.confirm = false
-                }
-            }
             Target::Minimize => {
                 s.mode = Mode::Hidden;
                 s.windowed = false;
@@ -948,13 +838,9 @@ impl ChatScene {
             }
             Target::End => {
                 s.menu = false;
-                s.confirm = true;
-                s.focus = Some(Target::Cancel);
-            }
-            Target::Confirm => {
-                if !s.ending && s.handle.submit(Input::End) {
-                    s.ending = true;
-                }
+                s.end = Some(super::end::End::new());
+                // The keyboard comes back to what opened the menu.
+                s.focus = Some(Target::More);
             }
         }
     }
@@ -1170,64 +1056,6 @@ impl ChatScene {
                 off: false,
             };
             kit.button(s, *b, &button, state);
-        }
-    }
-    pub(super) fn paint_confirm(&self, s: &mut Surface) {
-        let session = self.activity.session.as_ref();
-        let asked = session.filter(|s| s.confirm);
-        let card = asked.map(|session| (self.confirm_box(), session));
-        crate::dialog::show(
-            s,
-            "activity question",
-            &crate::dialog::QUESTION,
-            self.appearance.tones.scrim_strong,
-            card.map(|(card, session)| (card.0, (card, session))),
-            |s, (card, session)| self.paint_end_question(s, session, &card),
-        );
-    }
-    fn paint_end_question(
-        &self,
-        s: &mut Surface,
-        session: &Session,
-        (r, title, detail, cancel, confirm): &(Rect, Vec<String>, Vec<String>, Rect, Rect),
-    ) {
-        let (r, cancel, confirm) = (*r, *cancel, *confirm);
-        let hover = |b: Rect| self.pointer.is_some_and(|(x, y)| b.contains(x, y));
-        s.rounded(r, 14, ROOM);
-        s.border(r, 14, 1, LINE);
-        let mut y = r.y + 20;
-        for line in title {
-            confirm_title().draw(s, r.x + 20, y + 1, line, INK);
-            y += 22;
-        }
-        y += 8;
-        for line in detail {
-            draw(s, r.x + 20, y + 1, line, 13, BODY);
-            y += 19;
-        }
-        s.rounded(cancel, 10, if hover(cancel) { SOFT } else { OVER });
-        let button = confirm_button();
-        let y = cancel.y + centred(button.size(), cancel.height);
-        button.draw(s, cancel.x + 14, y, web!("common.cancel"), INK);
-        s.rounded(
-            confirm,
-            10,
-            if hover(confirm) && !session.ending {
-                rgb(230, 96, 102)
-            } else {
-                rgb(214, 76, 83)
-            },
-        );
-        let end = if session.ending {
-            web!("activities.ending")
-        } else {
-            web!("activities.end")
-        };
-        button.draw(s, confirm.x + 14, y, end, WHITE);
-        for (t, b) in [(Target::Cancel, cancel), (Target::Confirm, confirm)] {
-            if session.focus == Some(t) {
-                s.border(b, 10, 2, LILAC)
-            }
         }
     }
 }

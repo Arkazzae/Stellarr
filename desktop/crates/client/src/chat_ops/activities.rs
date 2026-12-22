@@ -1051,6 +1051,7 @@ impl Room {
                 };
             }
             let mut warning = None;
+            let ends = matches!(cmd, Some(Input::End));
             match self.cycle(&mut kind, &mut round, cmd, &mut warning).await {
                 Ok(Pass::Ended) => {
                     let _ = send(View::Closed(id, FINISHED)).await;
@@ -1075,7 +1076,8 @@ impl Room {
                     if since.elapsed() >= GRACE {
                         break (LOST, false);
                     }
-                    if reloaded || !round.presence.offline {
+                    // The host waits to hear whether it ended.
+                    if reloaded || ends || !round.presence.offline {
                         round.presence.offline = true;
                         if send(View::Update(id.clone(), Box::new(round.state(&kind))))
                             .await

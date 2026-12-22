@@ -29,8 +29,8 @@ pub(super) enum At {
     /// Words that are read, by their place among them.
     Text(usize),
     Picker(picker::Target),
-    Swap(question::Choice),
-    Consent(question::Choice),
+    /// An answer of the question that is open.
+    Answer(crate::controls::Stop),
     Bar(Bar),
     /// A stop inside the body, by its place in its Tab order.
     Inside(usize),
@@ -119,7 +119,7 @@ impl ChatScene {
         let (Some(mode), Some(s)) = (self.activity_mode(), self.activity.session.as_ref()) else {
             return Layer::Off;
         };
-        if s.confirm || mode == Mode::Full {
+        if s.end.is_some() || mode == Mode::Full {
             Layer::Alone
         } else if mode == Mode::Hidden || self.activity_covered(mode) {
             // In the background nothing of it is on screen.
@@ -139,7 +139,7 @@ impl ChatScene {
     }
     pub(crate) fn accessible_activity(&self, tree: &mut Snapshot) {
         if self.consent_open() {
-            return self.accessible_consent(tree);
+            return self.accessible_activity_question(tree);
         }
         if self.picker_shown() {
             return self.accessible_picker(tree);
@@ -147,8 +147,8 @@ impl ChatScene {
         let Some(s) = self.activity.session.as_deref() else {
             return;
         };
-        if s.confirm {
-            return self.accessible_confirm(tree, s);
+        if s.end.is_some() {
+            return self.accessible_activity_question(tree);
         }
         if let (Some(mode), Some(parts)) = (self.activity_mode(), self.session_parts()) {
             self.accessible_session(tree, s, mode, &parts)
@@ -160,35 +160,20 @@ impl ChatScene {
         if self.activity_layer() == Layer::Off {
             return false;
         }
-        let shown = self.picker_shown();
-        let consent = self.activity.session.as_mut();
-        let consent = consent.and_then(|s| s.consent.as_mut());
-        if let Some(open) = consent {
-            let At::Consent(c) = at else {
-                return false;
-            };
-            open.answer.focus = c;
-            return true;
-        }
+        let consent = self.consent_open();
         let moved = match at {
+            At::Answer(stop) => {
+                let asking = self.asking();
+                asking.map(|asking| asking.at = stop).is_some()
+            }
+            _ if consent => false,
             At::Picker(t) => self.focus_picker(t),
-            At::Swap(c) => match self
-                .activity
-                .picker
-                .as_deref_mut()
-                .and_then(|p| p.swap.as_mut())
-            {
-                Some(swap) if shown => {
-                    swap.answer.focus = c;
-                    true
-                }
-                _ => false,
-            },
             At::Bar(t) => self.focus_bar(t),
             At::Inside(k) => self.focus_inside(k),
             _ => false,
         };
-        if moved {
+        // The question about a device leaves the keyboard's place as it was.
+        if moved && !consent {
             self.focus.focused = None;
             self.focus.pressed = None;
             self.blur_panel();
@@ -212,25 +197,19 @@ impl ChatScene {
         };
         let docked = mode == Mode::Full && self.dock_box().1.iter().any(|(k, _)| *k == t);
         let s = self.activity.session.as_mut().unwrap();
-        let there = if s.confirm {
-            matches!(t, Bar::Cancel | Bar::Confirm)
-        } else {
-            // Full screen's dock comes up for the keyboard, as it does for Tab.
-            !matches!(t, Bar::Body | Bar::Size)
-                && (docked || parts.targets.iter().any(|(k, _)| *k == t))
-        };
+        // Full screen's dock comes up for the keyboard, as it does for Tab.
+        let there = s.end.is_none()
+            && !matches!(t, Bar::Body | Bar::Size)
+            && (docked || parts.targets.iter().any(|(k, _)| *k == t));
         if !there {
             return false;
         }
         s.focused = true;
         s.focus = Some(t);
-        if !s.confirm {
-            s.body.blur();
-        }
+        s.body.blur();
         s.dock |= docked;
-        // On the stage the stage's keyboard is on the control's stop; the
-        // question before ending keeps its own.
-        if mode == Mode::Stage && !s.confirm {
+        // On the stage the stage's keyboard is on the control's stop.
+        if mode == Mode::Stage {
             self.shell.media_focus = Some(Control::Act(super::ActivityPart(t)));
             self.shell.stage.slot.keys = false;
         }
@@ -244,7 +223,7 @@ impl ChatScene {
             return false;
         };
         let s = self.activity.session.as_mut().unwrap();
-        if s.confirm || !parts.open() || !s.body.focus_stop(k) {
+        if s.end.is_some() || !parts.open() || !s.body.focus_stop(k) {
             return false;
         }
         s.focused = true;
@@ -367,39 +346,17 @@ impl ChatScene {
         }
     }
 
-    fn accessible_consent(&self, tree: &mut Snapshot) {
-        let session = self.activity.session.as_ref();
-        let consent = session.and_then(|s| s.consent.as_ref());
-        let (Some(card), Some(consent)) = (self.consent_card(), consent) else {
+    /// The question that is open, alone.
+    pub(super) fn accessible_activity_question(&self, tree: &mut Snapshot) {
+        let Some((words, asking)) = self.open_question() else {
             return;
         };
-        let title = card.title.join(" ");
-        let about = format!("{} {}", card.detail.join(" "), card.words.line);
-        let question = holder(tree, At::Question, card.rect, Role::AlertDialog, &title);
-        question.set_description(about);
-        question.set_modal();
-        for (c, r, label) in card.answers() {
-            let focused = consent.answer.focus == c;
-            stop(tree, At::Consent(c), r, Role::Button, label, focused);
-        }
-    }
-
-    fn accessible_confirm(&self, tree: &mut Snapshot, s: &Session) {
-        let (r, title, detail, cancel, confirm) = self.confirm_box();
-        let question = holder(tree, At::Question, r, Role::AlertDialog, &title.join(" "));
-        question.set_description(detail.join(" "));
-        question.set_modal();
-        let end = if s.ending {
-            web!("activities.ending")
-        } else {
-            web!("activities.end")
+        let question = words.question();
+        let card = asking.laid(&question, self.window_size());
+        let place = |stop: Option<crate::controls::Stop>| {
+            Access::Activity(Stop(stop.map_or(At::Question, At::Answer)))
         };
-        for (t, r, label) in [
-            (Bar::Cancel, cancel, web!("common.cancel")),
-            (Bar::Confirm, confirm, end),
-        ] {
-            stop(tree, At::Bar(t), r, Role::Button, label, s.focus == Some(t));
-        }
+        question.read(tree, &card, asking.at, place, |_| {});
     }
 }
 
@@ -413,7 +370,7 @@ pub(super) fn bar_label(
 ) -> Option<(Role, String)> {
     let button = |label: &str| Some((Role::Button, label.to_owned()));
     match t {
-        Bar::Body | Bar::Size | Bar::Cancel | Bar::Confirm => None,
+        Bar::Body | Bar::Size => None,
         Bar::Grab => Some((
             Role::Group,
             tr_fmt!(
