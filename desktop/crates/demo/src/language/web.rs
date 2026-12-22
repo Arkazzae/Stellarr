@@ -613,6 +613,7 @@ macro_rules! web {
     ("confirm.kickTitle") => { tr!("Wyrzucić tę osobę?", "Kick this person?", "Diese Person vom Server entfernen?") };
     ("confirm.messageDeleteFailed") => { tr!("Nie udało się usunąć wiadomości. Spróbuj jeszcze raz.", "The message could not be deleted. Try again.", "Die Nachricht konnte nicht gelöscht werden. Versuchen Sie es noch einmal.") };
     ("confirm.messageNoText") => { tr!("Wiadomość bez tekstu", "A message without text", "Eine Nachricht ohne Text") };
+    ("confirm.optional") => { tr!("opcjonalnie", "optional", "optional") };
     ("confirm.reasonLabel") => { tr!("Powód", "Reason", "Grund") };
     ("confirm.reasonPlaceholder") => { tr!("Bez podanego powodu", "No reason given", "Kein Grund genannt") };
     ("confirm.removeFriendDescription") => { tr!("Zaproszenie możesz wysłać ponownie w każdej chwili.", "You can send another invite at any time.", "Sie können jederzeit eine weitere Einladung senden.") };

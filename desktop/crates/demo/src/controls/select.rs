@@ -101,10 +101,6 @@ impl Laid<'_> {
         inside.then(|| self.rows.iter().position(hit)).flatten()
     }
 }
-/// Hundredths of a pixel, rounded.
-fn px(hundredths: u32) -> i32 {
-    ((hundredths + 50) / 100) as i32
-}
 
 impl<'a> Spot<'a> {
     fn phone(&self) -> bool {

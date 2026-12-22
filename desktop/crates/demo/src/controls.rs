@@ -13,6 +13,11 @@ use stellarr_ui::icons::draw as icon;
 use stellarr_ui::motion::{BASE, Curve, FAST, Keyframes, Pose, STANDARD, Timing};
 use stellarr_ui::text::{Face, baseline, centred, centred_in};
 mod colour;
+#[allow(
+    dead_code,
+    reason = "the settings' questions with a field take it next"
+)]
+mod question;
 #[allow(dead_code, reason = "the panes with a list of choices take it next")]
 mod select;
 #[allow(dead_code, reason = "the voice and wallpaper panes take it next")]
@@ -24,6 +29,7 @@ mod tip;
 pub(crate) use colour::{Anchor, Colour, Tint};
 #[allow(unused_imports, reason = "as the modules above")]
 pub(crate) use {
+    question::{Answer, Asked, Asking, Line, Needs, Question, Reply, Stop, Subject},
     select::{Choice, Pick, Select, Spot, select_height},
     slider::Range,
 };
@@ -205,6 +211,10 @@ fn over(below: Color, top: Color) -> Color {
 /// `c` with an alpha of its own, where what is below shows through.
 fn glass(c: Color, a: u8) -> Color {
     Color::rgba(c.r, c.g, c.b, a)
+}
+/// Hundredths of a pixel, rounded.
+fn px(hundredths: u32) -> i32 {
+    ((hundredths + 50) / 100) as i32
 }
 fn foot(r: Rect) -> i32 {
     r.y + r.height as i32
