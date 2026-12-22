@@ -815,6 +815,28 @@ fn a_change_fails_in_the_webs_words() {
 }
 
 #[test]
+fn the_steps_are_gone_once_the_change_goes_through_on_them() {
+    let mut c = scene(1280, 800, Page::Login);
+    click(&mut c, Target::Regenerate);
+    c.answer_security(true);
+    c.take_action();
+    let ways = vec![way(WayKind::App, "Telefon")];
+    c.security_told(Told::Ways(ways, false));
+    c.event(Event::Text("123456".into()), 0);
+    let sent = c.take_action();
+    assert!(matches!(
+        sent,
+        Some(Action::Ceremony(Ceremony::Verify(0, ..)))
+    ));
+    c.security_cancelled();
+    // The pane is back and still waits for the change.
+    assert!(c.account.steps.is_none() && c.security_waiting());
+    assert!(c.security_off(Target::Regenerate));
+    c.chat_result(0, ResultView::Security(Box::new(view())));
+    assert!(!c.security_waiting());
+}
+
+#[test]
 fn only_other_sessions_can_be_signed_out() {
     let mut c = scene(1280, 800, Page::Sessions);
     let t = targets(&c);

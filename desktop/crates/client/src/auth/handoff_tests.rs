@@ -439,6 +439,8 @@ async fn a_passwordless_change_is_confirmed_by_signing_in_at_its_provider_again(
         .collect();
     assert_eq!(opened.len(), 1);
     assert!(opened[0].starts_with(&format!("{}{WORK}?returnUrl=", api.origin)));
+    // Nothing more is asked, so the steps are off the screen.
+    assert!(matches!(events.last(), Some(Event::EnrollmentCancelled)));
     // The session it replaced is signed out; the change went through on the
     // fresh one.
     assert_eq!(

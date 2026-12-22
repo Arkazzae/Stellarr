@@ -224,6 +224,8 @@ pub enum Event {
     /// Enroll::Acknowledge.
     Founded(Option<String>),
     Enrollment(Enrollment),
+    /// A change has no more steps for the person: it was given up, or goes
+    /// through on the proof it was given.
     EnrollmentCancelled,
     /// A change in the security settings needs the account's password; the
     /// text says why it is asked again. Answered with `Enroll::Password`.

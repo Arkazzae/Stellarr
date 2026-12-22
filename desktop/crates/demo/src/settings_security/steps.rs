@@ -164,7 +164,7 @@ impl ChatScene {
         a.steps = None;
         a.leaving = on && !waits;
     }
-    /// The change on the worker is over without its answer.
+    /// The change on the worker asks no more, whatever becomes of it.
     pub fn security_cancelled(&mut self) {
         self.account.steps = None;
     }

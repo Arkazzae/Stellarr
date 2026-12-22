@@ -631,6 +631,9 @@ pub(crate) async fn change_security(
     let mut proof: Option<Secret> = None;
     let mut reverified = false;
     let mut signed_in_again = false;
+    // The web's dialog closes on the proof, before the change goes through.
+    // A change with steps of its own goes on in the same dialog here.
+    let closes = !matches!(action, Op::Enroll | Op::Regenerate);
     loop {
         let result = match attempt(&action, proof.as_ref(), &api, rx, out).await {
             Ok(Some(session)) => {
@@ -680,6 +683,9 @@ pub(crate) async fn change_security(
                     };
                 }
             }
+            if closes {
+                out.emit(Event::EnrollmentCancelled).await;
+            }
         } else if page.has_password {
             let wrong = proof.is_some() || action.password().is_some();
             out.emit(Event::PasswordProof(wrong.then_some(say::WRONG_PASSWORD)))
@@ -706,6 +712,9 @@ pub(crate) async fn change_security(
                         result: Err(error),
                     };
                 }
+            }
+            if closes {
+                out.emit(Event::EnrollmentCancelled).await;
             }
         } else {
             return Outcome { cookie, result };
