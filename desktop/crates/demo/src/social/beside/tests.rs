@@ -260,7 +260,9 @@ fn the_drawer_slides_and_a_column_does_not() {
     assert_eq!(paint(&scene, &mut s, 2140), None);
     let mut scene = call(1280, 800);
     let mut s = Surface::new(1280, 800);
-    assert_eq!(paint(&scene, &mut s, 1000), None);
+    // The dock comes in with the rail.
+    paint(&scene, &mut s, 1000);
+    assert_eq!(paint(&scene, &mut s, 1200), None);
     press(&mut scene, Button::Chat);
     // The pointer has left the header, whose buttons fade by themselves.
     send(&mut scene, Event::Leave);

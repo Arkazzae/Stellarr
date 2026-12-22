@@ -195,6 +195,8 @@ pub struct Controller {
     /// The current seat's media link.
     link: link::Link,
     unsteady: bool,
+    /// The call gave up its media session; see [Update::MediaLost].
+    media_lost: bool,
     opened_mic: bool,
     /// The person muted themselves; a call and voice activity start muted
     /// without them.
@@ -281,6 +283,7 @@ fn fresh_controller(
             problem: None,
             link: Default::default(),
             unsteady: false,
+            media_lost: false,
             opened_mic: false,
             chose_mute: false,
             held: false,
@@ -535,6 +538,7 @@ impl Controller {
         self.generation += 1;
         self.link = Default::default();
         self.unsteady = false;
+        self.media_lost = false;
         self.activity = None;
         self.playing.clear();
         self.fx.clear();
@@ -667,6 +671,10 @@ impl Controller {
     /// Whether the call's connection broke and does not work again yet.
     pub fn unsteady(&self) -> bool {
         self.unsteady
+    }
+    /// Whether the seat stands without sound, until the call is joined again.
+    pub fn media_lost(&self) -> bool {
+        self.media_lost
     }
     /// Classified like the web client's link quality, from readings every two seconds.
     pub fn link_quality(&self) -> Quality {
@@ -863,6 +871,7 @@ impl Controller {
             }
             Update::Connected(g) if g == self.generation => {
                 self.connected = true;
+                self.media_lost = false;
                 if self
                     .problem
                     .as_ref()
@@ -874,6 +883,7 @@ impl Controller {
             // As the web's: the seat stays, and joining again from the
             // notice starts over.
             Update::MediaLost(g) if g == self.generation => {
+                self.media_lost = true;
                 self.problem = Some(problem::Problem::media_lost(self.seat()))
             }
             Update::Encrypted(g) if g == self.generation && self.direct => self.encrypted = true,

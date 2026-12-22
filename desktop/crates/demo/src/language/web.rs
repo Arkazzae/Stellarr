@@ -1373,6 +1373,7 @@ macro_rules! web {
     ("shell.voiceChannels") => { tr!("Głosowe", "Voice", "Stimme") };
     ("shell.voiceConnecting") => { tr!("Łączenie…", "Connecting…", "Verbindung wird hergestellt…") };
     ("shell.voiceDegraded") => { tr!("Połączenie niestabilne", "Unstable connection", "Instabile Verbindung") };
+    ("shell.voiceFailed") => { tr!("Brak połączenia audio", "No audio connection", "Keine Audio-Verbindung") };
     ("shell.voiceJoinSound") => { tr!("Dźwięk dołączenia", "Join sound", "Beitrittston") };
     ("shell.voiceJoinSoundDetail") => { tr!("Krótki sygnał, gdy ktoś wchodzi na kanał głosowy.", "A short cue when someone enters a voice channel.", "Ein kurzer Hinweis, wenn jemand einen Sprachkanal betritt.") };
     ("shell.voiceQualityFair") => { tr!("średnia", "fair", "mäßig") };

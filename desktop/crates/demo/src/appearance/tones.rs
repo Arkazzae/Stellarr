@@ -60,6 +60,12 @@ pub(crate) struct Tones {
     pub accent_edge: Color,
     pub neutral_edge: Color,
     pub danger_edge: Color,
+    /// `--hang`, `--hang-hover` and `--hang-edge`: the button that ends a
+    /// call, and `--on-hang`, its glyph.
+    pub hang: Color,
+    pub hang_hover: Color,
+    pub hang_edge: Color,
+    pub on_hang: Color,
 }
 /// A colour written with its opacity in the lowest byte.
 fn rgba(n: u32) -> Color {
@@ -126,6 +132,20 @@ impl Tones {
                 (mixed(accent, 82, r[0]), mixed(accent, 82, on))
             }
         };
+        // Hanging up is loud in every theme; colours of one's own bring
+        // their danger to it.
+        let red = |l| neutral((25, 10), l, 200);
+        let [hang, hang_hover, on_hang] = match ramp {
+            None => [
+                neutral((25, 10), 550, 190),
+                red(if light { 480 } else { 600 }),
+                neutral((25, 10), 990, 10),
+            ],
+            Some(_) => {
+                let on = lettering(danger);
+                [danger, mixed(danger, 88, on), on]
+            }
+        };
         // `--shadow-color` is black, or a dark grey of the theme's hue. Its
         // tint is the recipe's own, whatever the theme's.
         let shadow = if light {
@@ -172,6 +192,10 @@ impl Tones {
             )),
             neutral_edge: blend(surface_active, 55, rgb(0, 0, 0)),
             danger_edge: color(mixed(danger, 55, 0)),
+            hang: color(hang),
+            hang_hover: color(hang_hover),
+            hang_edge: color(mixed(hang, 55, 0)),
+            on_hang: color(on_hang),
         }
     }
 }

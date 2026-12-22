@@ -584,7 +584,7 @@ fn the_dock_and_your_activity_stand_over_the_rails_own_footer() {
     s.activate(Control::Social);
     s.take_action();
     s.social_result(View::List(list()));
-    assert_eq!(s.rail_view().height, view.height - 47 - 96);
+    assert_eq!(s.rail_view().height, view.height - 47 - 97);
     let row = footer(&s, Control::RailActivity).unwrap();
     let status = footer(&s, Control::Call(Call::Status)).unwrap();
     let hang = footer(&s, Control::Call(Call::Hang)).unwrap();

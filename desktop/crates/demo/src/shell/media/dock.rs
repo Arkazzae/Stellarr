@@ -8,7 +8,7 @@ use super::menus::Menu;
 use super::*;
 use stellarr_client::voice::{Controller, Quality};
 use stellarr_ui::icons::draw as icon;
-use stellarr_ui::motion::FAST;
+use stellarr_ui::motion::{BASE, Calm, FAST, Keyframes, Pose, STANDARD, Timing};
 use stellarr_ui::text::{Face, LineBox};
 
 /// One control of the dock or the call's bar.
@@ -37,16 +37,25 @@ pub(crate) enum Call {
     /// The web's invite button, first at the bar's right end.
     Invite,
 }
-const HANG: Color = rgb(171, 48, 62);
-const WARN: Color = rgb(232, 179, 76);
 /// `.ds-time`, but for its accent tone.
 const CLOCK: Face = Face::new(12, 400).tabular();
-/// The dock while the call's view is up, which has its controls: the status
-/// line alone.
-const LINE_ONLY: u32 = 52;
-const LINE_ONLY_COARSE: u32 = 64;
-const DOCK: u32 = 96;
-const DOCK_COARSE: u32 = 176;
+/// The dock while the call's view is up, which has its controls: its top
+/// line and the status line in 10 px of padding.
+const LINE_ONLY: u32 = 53;
+const LINE_ONLY_COARSE: u32 = 65;
+/// With the groups 10 px below the status line: 34 px tall, or for a finger
+/// two of 50 with 8 px between them.
+const DOCK: u32 = 97;
+const DOCK_COARSE: u32 = 183;
+/// How the hang-up button sinks onto its edge.
+const SINK: Timing = Timing::new(100, STANDARD);
+/// `viewIn var(--dur-slow) var(--ease-standard)`: the dock as a call starts.
+const DOCK_IN: Keyframes<Pose> = Keyframes::new(
+    200,
+    STANDARD,
+    Pose::REST,
+    &[(0., Pose::faded(0.).moved(0., 6.)), (1., Pose::REST)],
+);
 
 /// The call's clock, read once per tick so painting never asks the time.
 #[derive(Default)]
@@ -62,6 +71,7 @@ pub(crate) struct Clock {
 pub(crate) enum Tone {
     Busy,
     Warn,
+    Bad,
     Acc,
 }
 
@@ -128,10 +138,12 @@ fn mic_title(v: &Controller) -> String {
 
 /// What the status says in place of the clock, if anything.
 pub(crate) fn headline(v: &Controller) -> Option<(&'static str, Tone)> {
-    if !v.connected {
-        Some((web!("shell.voiceConnecting"), Tone::Busy))
-    } else if v.sharing() {
+    if v.connected && v.sharing() {
         Some((web!("shell.voiceScreen"), Tone::Acc))
+    } else if v.media_lost() {
+        Some((web!("shell.voiceFailed"), Tone::Bad))
+    } else if !v.connected {
+        Some((web!("shell.voiceConnecting"), Tone::Busy))
     } else if v.unsteady() {
         Some((web!("shell.voiceDegraded"), Tone::Warn))
     } else if v.direct().is_some() && v.participants().len() < 2 {
@@ -145,7 +157,7 @@ pub(crate) fn headline(v: &Controller) -> Option<(&'static str, Tone)> {
 /// screen reader: the line itself says words only when something is wrong.
 /// None while it says that the call is not up, or that your screen is out.
 pub(crate) fn link_words(v: &Controller) -> Option<String> {
-    if !v.connected || v.sharing() {
+    if !v.connected || v.sharing() || v.media_lost() {
         return None;
     }
     let quality = match v.link_quality() {
@@ -306,51 +318,60 @@ impl ChatScene {
         d.height = d.height.saturating_sub(notice);
         let coarse = self.shell.coarse;
         let side: i32 = if coarse { 44 } else { 32 };
-        let (x, end) = (d.x + 12, d.x + d.width as i32 - 12);
-        list.push((
-            Call::Status,
-            Rect::new(
-                x - 6,
-                d.y + 5,
-                (end - side - 2 - x) as u32,
-                side as u32 + 10,
-            ),
-        ));
-        list.push((
-            Call::Hang,
-            Rect::new(end - side, d.y + 10, side as u32, side as u32),
-        ));
+        let (x, end) = (d.x + 12, d.x + self.dock_inside(d) as i32 - 12);
+        let y = d.y + 11;
+        // The line reaches 6 px past its faces and stops 8 px short of the
+        // hang-up button.
+        let line = (end - side - 8 - (x - 6)).max(0) as u32;
+        list.push((Call::Status, Rect::new(x - 6, y, line, side as u32)));
+        let hang = Rect::new(end - side, y, side as u32, side as u32);
+        list.push((Call::Hang, hang));
         if self.stage_shown() {
             return (list, pills);
         }
-        let y = d.y + 20 + side;
+        let y = y + side + 10;
         for (row, group) in self.dock_groups(v).into_iter().enumerate() {
-            let n = group.len() as i32;
-            // The caret is narrow beside its button, as the web's `dock-caret`.
-            let wide = |c: &Call| if matches!(c, Call::Menu(_)) { 16 } else { 34 };
-            let total: i32 = group.iter().map(wide).sum();
-            let (h, left, top, unit) = if coarse {
-                (44, x + 2, y + 2 + row as i32 * 54, (end - x - 4) / n)
-            } else if row == 0 {
-                (30, x + 3, y + 2, 0)
+            let caret = |c: &Call| matches!(c, Call::Menu(_));
+            // For a mouse the caret is narrow and laps 4 px over its button.
+            // A finger's group takes the whole line, which its buttons share.
+            let carets = group.iter().filter(|c| caret(c)).count() as i32;
+            let plain = group.len() as i32 - carets;
+            let wide = if coarse {
+                end - x
             } else {
-                (30, end - 3 - total, y + 2, 0)
+                34 * plain + 12 * carets + 6
             };
-            let span = if coarse { unit * n } else { total };
-            pills.push(Rect::new(
-                left - 3 + i32::from(coarse),
-                top - 2,
-                (span + 6 - 2 * i32::from(coarse)) as u32,
-                h + 4,
-            ));
-            let mut at = left;
+            let left = if coarse || row == 0 { x } else { end - wide };
+            let (top, tall) = if coarse {
+                (y + 58 * row as i32, 50)
+            } else {
+                (y, 34)
+            };
+            pills.push(Rect::new(left, top, wide.max(0) as u32, tall));
+            let mut at = left + 3;
+            let (mut room, mut rest) = (wide - 6 - 44 * carets, plain);
             for c in group {
-                let w = if coarse { unit } else { wide(&c) };
-                list.push((c, Rect::new(at, top, w as u32, h)));
-                at += w;
+                let (from, w) = match (caret(&c), coarse) {
+                    (true, true) => (at, 44),
+                    (true, false) => (at - 4, 16),
+                    (false, false) => (at, 34),
+                    (false, true) => {
+                        let w = (room / rest).max(0);
+                        (room, rest) = (room - w, rest - 1);
+                        (at, w)
+                    }
+                };
+                let (inset, h) = if coarse { (3, 44) } else { (2, 30) };
+                list.push((c, Rect::new(from, top + inset, w as u32, h)));
+                at = from + w;
             }
         }
         (list, pills)
+    }
+    /// The dock's width inside the rail's edge, which has a line beside the
+    /// room and none as a drawer.
+    fn dock_inside(&self, d: Rect) -> u32 {
+        d.width.saturating_sub(u32::from(self.geometry.w >= 768))
     }
     pub(crate) fn dock_controls(&self, list: &mut Vec<(Control, Rect)>) {
         let d = self.dock_rect();
@@ -363,12 +384,15 @@ impl ChatScene {
                     .map(|(f, r, _)| (Control::Call(Call::Fix(*f)), *r)),
             );
         }
-        list.extend(
-            self.dock_layout()
-                .0
-                .into_iter()
-                .map(|(c, r)| (Control::Call(c), r)),
-        );
+        let mut dock = self.dock_layout().0;
+        // Where a caret laps over its button the pointer is on the caret.
+        for i in 1..dock.len() {
+            let (next, r) = (dock[i].1, &mut dock[i - 1].1);
+            if next.y == r.y && next.x < r.x + r.width as i32 {
+                r.width = (next.x - r.x).max(0) as u32;
+            }
+        }
+        list.extend(dock.into_iter().map(|(c, r)| (Control::Call(c), r)));
     }
     /// Pressing a control of the dock or the bar.
     pub(crate) fn call_action(&mut self, c: Call) {
@@ -457,7 +481,7 @@ impl ChatScene {
     pub(crate) fn call_frame(&self) -> Option<u64> {
         self.shell.clock.next
     }
-    fn call_button(&self, s: &mut Surface, v: &Controller, c: Call, b: Rect, size: u32) {
+    fn call_button(&self, s: &mut Surface, v: &Controller, c: Call, b: Rect) {
         let control = Control::Call(c);
         let (glyph, pressed, muted) = match c {
             Call::Mic => (if v.muted { "micSlash" } else { "mic" }, false, v.muted),
@@ -472,11 +496,10 @@ impl ChatScene {
             ),
             Call::Camera => ("camera", v.camera(), false),
             Call::Screen => ("screencast", v.sharing(), false),
-            Call::Menu(m) if self.shell.pop.menu == Some(m) => ("caretUp", false, false),
             Call::Menu(_) => ("caret", false, false),
             _ => ("board", false, false),
         };
-        let size = if matches!(c, Call::Menu(_)) { 12 } else { size };
+        let size = if matches!(c, Call::Menu(_)) { 12 } else { 16 };
         // An open panel keeps the button it hangs from lit.
         let open = match c {
             Call::Menu(m) => self.shell.pop.menu == Some(m),
@@ -501,20 +524,26 @@ impl ChatScene {
         if bg.a > 0 {
             s.rounded(b, 9, bg);
         }
-        icon(
-            s,
-            glyph,
+        let at = Rect::new(
             b.x + (b.width as i32 - size as i32) / 2,
             b.y + (b.height as i32 - size as i32) / 2,
             size,
-            fg,
+            size,
         );
-        if self.shell_focus() == Some(control) {
-            s.border(b, 9, 1, LILAC);
-        }
+        // The caret turns over while its panel is open.
+        let turn = if matches!(c, Call::Menu(_)) {
+            let to = if open { 180. } else { 0. };
+            s.ease("dock caret", c, to, BASE.calm(Calm::None))
+        } else {
+            0.
+        };
+        s.group(Pose::REST.turned(turn), at, |s| {
+            icon(s, glyph, at.x, at.y, size, fg)
+        });
+        self.rail_focus_in(s, control, b, 9);
     }
     /// The faces of the others in the call, three at most, speakers first.
-    fn paint_faces(&self, s: &mut Surface, v: &Controller, x: i32, y: i32, faded: bool) -> i32 {
+    fn paint_faces(&self, s: &mut Surface, v: &Controller, x: i32, y: i32) -> i32 {
         let others: Vec<_> = v
             .participants()
             .iter()
@@ -525,27 +554,37 @@ impl ChatScene {
         }
         let mut ordered: Vec<_> = others.iter().filter(|m| v.speaking(&m.user_id)).collect();
         ordered.extend(others.iter().filter(|m| !v.speaking(&m.user_id)));
+        // The web's faces are positioned, so they lie over every ring and
+        // over the end of "+N".
         let mut cx = x;
         for m in ordered.iter().take(3) {
-            s.rounded(Rect::new(cx - 2, y - 2, 26, 26), 13, PANEL);
-            crate::view::avatar(self, s, cx, y, 22, &m.user_id, None);
-            if faded {
-                s.rounded(Rect::new(cx, y, 22, 22), 11, Color::rgba(24, 24, 27, 140));
-            }
             if v.speaking(&m.user_id) && !m.muted {
-                s.border(Rect::new(cx - 4, y - 4, 30, 30), 15, 2, BRAND);
+                // `0 0 0 3.5px var(--accent)`, under the ground's 2 px: a
+                // ring of a pixel and a half.
+                let ring = Rect::new(cx - 4, y - 4, 30, 30);
+                s.group(Pose::REST.scaled(29. / 30.), ring, |s| {
+                    s.rounded(ring, 15, BRAND)
+                });
             }
+            s.rounded(Rect::new(cx - 2, y - 2, 26, 26), 13, PANEL);
             cx += 16;
         }
         if others.len() > 3 {
             // `.ds-more`: 10 px at 650 with tabular figures.
             let face = Face::new(10, 650).tabular();
             let more = format!("+{}", others.len() - 3);
-            let w = (face.width(&more) + 10).max(22);
+            let tw = face.width(&more);
+            let w = (tw + 10).max(22);
             s.rounded(Rect::new(cx - 2, y - 2, w + 4, 26), 13, PANEL);
-            s.rounded(Rect::new(cx, y, w, 22), 11, SOFT);
-            crate::view::label_face(s, cx + 5, y + 4, cx + w as i32, &more, face, INK);
+            let ground = self.appearance.tones.surface_active;
+            s.rounded(Rect::new(cx, y, w, 22), 11, ground);
+            let from = cx + (w - tw) as i32 / 2;
+            let line = LineBox::centred(10, y, 22);
+            crate::view::label_face(s, from, line, cx + w as i32, &more, face, INK);
             cx += w as i32 - 6;
+        }
+        for (i, m) in ordered.iter().take(3).enumerate() {
+            crate::view::avatar(self, s, x + 16 * i as i32, y, 22, &m.user_id, None);
         }
         cx + 14
     }
@@ -558,7 +597,7 @@ impl ChatScene {
         let (list, _) = self.dock_layout();
         let (_, r) = list.into_iter().find(|(c, _)| *c == Call::Status)?;
         let w = CLOCK.width(&clock(self.shell.clock.seconds));
-        let x = r.x + r.width as i32 - 6 - w as i32;
+        let x = r.x + r.width as i32 - w as i32;
         Some(Rect::new(x, r.y + (r.height as i32 - 18) / 2, w, 18))
     }
     /// Whether the pointer came onto the clock or left it.
@@ -610,27 +649,36 @@ impl ChatScene {
         // back to it, as your screen does.
         let away = self.activity_away();
         let live = !self.stage_shown() && v.sharing() || away.is_some();
-        if live || self.shell_hover() == Some(control) {
-            s.rounded(r, 10, if live { OVER } else { ROOM });
+        let tones = &self.appearance.tones;
+        // `.ds-link` has a ground while it is the way back. Otherwise the
+        // line still leads to the call here, which only a pointer is told.
+        let fill = match (live, self.shell_hover() == Some(control)) {
+            (true, true) => OVER,
+            (true, false) | (false, true) => tones.surface_hover,
+            (false, false) => Color::default(),
+        };
+        let fill = s.ease("dock link", live, fill, FAST);
+        // A finger's line is taller than its ground.
+        let ground = Rect::new(r.x, r.y + (r.height as i32 - 32) / 2, r.width, 32);
+        if fill.a > 0 {
+            s.rounded(ground, 10, fill);
         }
-        if self.shell_focus() == Some(control) {
-            s.border(r, 10, 1, LILAC);
-        }
+        self.rail_focus_in(s, control, ground, 10);
         let mid = r.y + r.height as i32 / 2;
-        let end = r.x + r.width as i32 - if live { 26 } else { 6 };
-        let x = self.paint_faces(
-            s,
-            v,
-            r.x + 6,
-            mid - 11,
-            status.is_some_and(|(_, t)| t != Tone::Acc),
-        );
+        let end = r.x + r.width as i32 - if live { 28 } else { 0 };
+        // While the call is not up, the faces step back with it.
+        let up = status.is_none_or(|(_, t)| t == Tone::Acc);
+        let faces = Rect::new(r.x + 2, mid - 15, r.width, 30);
+        let x = s.group(Pose::faded(if up { 1. } else { 0.45 }), faces, |s| {
+            self.paint_faces(s, v, r.x + 6, mid - 11)
+        });
         let (words, color) = match status {
             Some((w, t)) => (
                 w.to_string(),
                 match t {
                     Tone::Busy => BODY,
-                    Tone::Warn => WARN,
+                    Tone::Warn => tones.warn_text,
+                    Tone::Bad => RED,
                     Tone::Acc => LILAC,
                 },
             ),
@@ -654,16 +702,16 @@ impl ChatScene {
         } else {
             CLOCK
         };
-        let title = Face::new(13, 600);
+        let title = Face::new(13, 600).and_a_half();
         let tw = time.width(&words) as i32;
         let name = v.current.map_or("", |i| v.rooms[i].name.as_str());
         let name = ellipsize_face(name, title, (end - tw - 8 - x).max(0) as u32);
-        // At 13.5 px flex sets the name on the same baseline as the time.
-        let y = LineBox::centred(12, r.y, r.height);
+        let y = title.line(r.y, r.height);
         crate::view::label_face(s, x, y, end - tw - 8, &name, title, INK);
+        let y = LineBox::centred(12, r.y, r.height);
         crate::view::label_face(s, end - tw, y, end, &words, time, color);
         if live {
-            icon(s, "arrowRight", end + 6, mid - 7, 14, LILAC);
+            icon(s, "arrowRight", end + 8, mid - 7, 14, LILAC);
         }
     }
     pub(crate) fn paint_dock(&self, s: &mut Surface) {
@@ -671,55 +719,62 @@ impl ChatScene {
         if d.height == 0 {
             return;
         }
-        s.fill(Rect::new(d.x, d.y, d.width, 1), LINE);
-        if let Some(n) = self.dock_problem(d.y)
+        let tones = &self.appearance.tones;
+        let top = Rect::new(d.x, d.y, self.dock_inside(d), 1);
+        let notice = self.dock_problem(d.y);
+        if let Some(n) = &notice
             && let Some(p) = self.voice.as_ref().and_then(|v| v.problem.as_ref())
         {
-            self.paint_problem(s, p, &n, self.shell_hover(), self.shell_focus());
+            s.fill(top, tones.line_subtle);
+            self.paint_problem(s, p, n, self.shell_hover(), self.shell_focus());
         }
         let Some(v) = self.live_call() else { return };
-        let (list, pills) = self.dock_layout();
-        for pill in pills {
-            s.rounded(pill, 12, FIELD);
-            s.border(pill, 12, 1, LINE);
-        }
-        let size = if self.shell.coarse { 20 } else { 16 };
-        for (c, b) in list {
-            match c {
-                Call::Status => self.paint_status(s, v, b),
-                Call::Hang => self.paint_hang(s, b, size),
-                _ => self.call_button(s, v, c, b, size),
+        // It comes in with the call and with a rail that takes its place. A
+        // drawer brings its own along.
+        let pose = if self.geometry.w >= 768 {
+            s.play("dock", self.social.open, &DOCK_IN)
+        } else {
+            Pose::REST
+        };
+        s.group(pose, d, |s| {
+            if notice.is_none() {
+                s.fill(top, tones.line_subtle);
             }
-        }
+            let (list, pills) = self.dock_layout();
+            for pill in pills {
+                s.rounded(pill, 12, tones.surface_pop);
+                s.border(pill, 12, 1, LINE);
+            }
+            for (c, b) in list {
+                match c {
+                    Call::Status => self.paint_status(s, v, b),
+                    Call::Hang => self.paint_hang(s, b),
+                    _ => self.call_button(s, v, c, b),
+                }
+            }
+        });
     }
-    /// The one button that ends something: the bar's red face on a darker edge.
-    fn paint_hang(&self, s: &mut Surface, b: Rect, size: u32) {
+    /// The one button that ends something: the bar's red face on a darker
+    /// edge, onto which it sinks while it is held.
+    fn paint_hang(&self, s: &mut Surface, b: Rect) {
         let control = Control::Call(Call::Hang);
+        let tones = &self.appearance.tones;
+        let hot = self.shell_hover() == Some(control);
+        let held = self.shell_held() == Some(control);
+        let sunk = s.ease("dock hang", (), if held { 2f32 } else { 0. }, SINK);
+        let fill = if hot { tones.hang_hover } else { tones.hang };
+        let fill = s.ease("dock hang fill", (), fill, FAST);
         s.rounded(
             Rect::new(b.x, b.y + 2, b.width, b.height),
             10,
-            rgb(110, 30, 40),
+            tones.hang_edge,
         );
-        s.rounded(
-            b,
-            10,
-            if self.shell_hover() == Some(control) {
-                rgb(190, 58, 72)
-            } else {
-                HANG
-            },
-        );
-        icon(
-            s,
-            "phoneX",
-            b.x + (b.width as i32 - size as i32) / 2,
-            b.y + (b.height as i32 - size as i32) / 2,
-            size,
-            WHITE,
-        );
-        if self.shell_focus() == Some(control) {
-            s.border(b, 10, 1, LILAC);
-        }
+        s.group(Pose::REST.moved(0., sunk), b, |s| {
+            s.rounded(b, 10, fill);
+            let inset = (b.width as i32 - 16) / 2;
+            icon(s, "phoneX", b.x + inset, b.y + inset, 16, tones.on_hang);
+            self.rail_focus_in(s, control, b, 10);
+        });
     }
 }
 
@@ -923,6 +978,97 @@ pub(super) mod tests {
         scene.voice.as_mut().unwrap().capture(None);
         scene.voice_update(Update::Unsteady(2, false));
         assert_eq!(headline(scene.voice.as_ref().unwrap()), None);
+    }
+    /// The places read off the web's `.voice-dock` in a 268 px rail.
+    #[test]
+    fn the_dock_has_the_webs_measures() {
+        let mut scene = call(1280, 800);
+        let d = scene.dock_rect();
+        let end = d.x + d.width as i32 - 1 - 12;
+        let place = |list: &[(Call, Rect)], c| list.iter().find(|b| b.0 == c).unwrap().1;
+        let (list, pills) = scene.dock_layout();
+        let show = 34 * (list.len() as i32 - 5) + 6;
+        assert_eq!(d.height, 97);
+        assert_eq!(
+            place(&list, Call::Hang),
+            Rect::new(end - 32, d.y + 11, 32, 32)
+        );
+        assert_eq!(
+            pills,
+            [
+                Rect::new(d.x + 12, d.y + 53, 86, 34),
+                Rect::new(end - show, d.y + 53, show as u32, 34)
+            ]
+        );
+        // The caret laps over the microphone's button and has the pointer there.
+        let (mic, caret) = (place(&list, Call::Mic), place(&list, Call::Menu(Menu::Mic)));
+        assert_eq!((mic.width, caret.x - mic.x, caret.width), (34, 30, 16));
+        let lap = (caret.x + 1, caret.y + 15);
+        for event in [Event::Move(lap.0, lap.1), Event::Down, Event::Up] {
+            scene.event(event, 0);
+        }
+        assert_eq!(scene.shell.pop.menu, Some(Menu::Mic));
+        // A finger has a line for each group.
+        let mut scene = call(1280, 800);
+        scene.shell.coarse = true;
+        scene.relayout();
+        let d = scene.dock_rect();
+        let (list, pills) = scene.dock_layout();
+        assert_eq!(d.height, 183);
+        let tops: Vec<_> = pills.iter().map(|p| (p.y - d.y, p.height)).collect();
+        assert_eq!(tops, [(65, 50), (123, 50)]);
+        assert!(pills.iter().all(|p| p.width == d.width - 25));
+        assert_eq!(place(&list, Call::Menu(Menu::Mic)).width, 44);
+        for (c, r) in &list {
+            assert!(r.width >= 44 && r.height == 44, "{c:?} {r:?}");
+        }
+        let last = list.last().unwrap().1;
+        assert_eq!(last.x + last.width as i32, end - 3);
+    }
+    #[test]
+    fn the_dock_says_that_the_sound_is_gone_until_the_call_is_up_again() {
+        let mut scene = call(1280, 800);
+        scene.voice_update(Update::MediaLost(1));
+        let failed = Some((web!("shell.voiceFailed"), Tone::Bad));
+        assert_eq!(headline(scene.voice.as_ref().unwrap()), failed);
+        assert!(link_words(scene.voice.as_ref().unwrap()).is_none());
+        // Putting the notice away brings no sound back.
+        press(&mut scene, Call::Fix(super::super::problem::Fix::Close));
+        assert_eq!(headline(scene.voice.as_ref().unwrap()), failed);
+        scene.voice_update(Update::Connected(1));
+        assert_eq!(headline(scene.voice.as_ref().unwrap()), None);
+    }
+    #[test]
+    fn the_dock_comes_in_once_and_its_buttons_come_to_rest() {
+        use stellarr_ui::motion::Reduce;
+        let mut scene = call(1280, 800);
+        let mut s = Surface::recorder(1280, 800);
+        let mut draw = |scene: &ChatScene, now| {
+            s.frame(now, Reduce::Off);
+            s.group(Pose::REST, Rect::new(0, 0, 1280, 800), |s| {
+                scene.paint_dock(s)
+            });
+            s.next_frame()
+        };
+        assert!(draw(&scene, 1000).is_some());
+        assert!(draw(&scene, 1100).is_some());
+        assert_eq!(draw(&scene, 1300), None);
+        // Held, the button that hangs up sinks, and it comes back up.
+        let list = scene.dock_layout().0;
+        let r = list.iter().find(|b| b.0 == Call::Hang).unwrap().1;
+        scene.event(Event::Move(r.x + 5, r.y + 5), 0);
+        scene.event(Event::Down, 0);
+        assert_eq!(scene.shell_held(), Some(Control::Call(Call::Hang)));
+        assert!(draw(&scene, 2000).is_some());
+        assert_eq!(draw(&scene, 2200), None);
+        scene.event(Event::Leave, 0);
+        assert_eq!(scene.shell_held(), None);
+        assert!(draw(&scene, 3000).is_some());
+        assert_eq!(draw(&scene, 3200), None);
+        // The caret turns with its panel.
+        scene.shell.pop.open(Menu::Mic, false);
+        assert!(draw(&scene, 4000).is_some());
+        assert_eq!(draw(&scene, 4200), None);
     }
     #[test]
     fn a_resting_pointer_learns_what_the_docks_buttons_do() {
