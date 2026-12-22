@@ -59,6 +59,10 @@ impl Face {
             ..self
         }
     }
+    /// The same face at another CSS `font-weight`.
+    pub const fn weight(self, weight: u16) -> Self {
+        Self { weight, ..self }
+    }
     /// CSS `letter-spacing` in thousandths of an em, added after every
     /// character as the browser does: -10 is `-0.01em`.
     pub const fn tracking(self, thousandths: i16) -> Self {
@@ -144,7 +148,19 @@ impl Face {
     }
     /// See [wrap].
     pub fn wrap(self, value: &str, max_width: u32) -> impl Iterator<Item = &str> {
-        wrap_inner(value, self.font_for(value), max_width, true)
+        let parts = None::<fn(usize) -> Self>;
+        wrap_inner(value, self.font_for(value), max_width, parts, true)
+    }
+    /// [Face::wrap] of text with parts in other faces, a bold word say:
+    /// `parts` names the face at a byte of `value`.
+    pub fn wrap_parts(
+        self,
+        value: &str,
+        max_width: u32,
+        parts: Option<impl Fn(usize) -> Self>,
+    ) -> impl Iterator<Item = &str> {
+        let simple = parts.is_none();
+        wrap_inner(value, self.font_for(value), max_width, parts, simple)
     }
     /// See [line_count].
     pub fn line_count(self, value: &str, max_width: u32) -> u32 {
@@ -901,7 +917,8 @@ fn count_lines(value: &str, font: Font, max_width: u32) -> u32 {
     if fits(value, font, max_width) == Some(value.len()) {
         return 1;
     }
-    wrap_inner(value, font, max_width, true).count() as u32
+    let parts = None::<fn(usize) -> Face>;
+    wrap_inner(value, font, max_width, parts, true).count() as u32
 }
 /// Where the first line of `line` ends, at a line break or the end, when
 /// it fits however its pairs kern. None when it may not, or when it holds a
@@ -943,6 +960,7 @@ fn wrap_inner(
     value: &str,
     font: Font,
     max_width: u32,
+    parts: Option<impl Fn(usize) -> Face>,
     mut simple: bool,
 ) -> impl Iterator<Item = &str> {
     let mut remaining = Some(value);
@@ -1023,7 +1041,16 @@ fn wrap_inner(
             pen = 32;
             last_space = None;
             kern = Kerning::default();
+            let from = line.as_ptr() as usize - value.as_ptr() as usize;
+            let mut font = font;
             for (i, u) in units(line) {
+                if let Some(parts) = &parts {
+                    let next = parts(from + i).font();
+                    if next.source != font.source {
+                        kern = Kerning::default();
+                    }
+                    font = next;
+                }
                 if let Some((head, tail)) = scan(
                     i,
                     u.chars().next().unwrap(),
@@ -1299,6 +1326,28 @@ mod tests {
     }
 
     #[test]
+    fn a_bold_part_wraps_at_its_own_width() {
+        let (face, bold) = (Face::regular(15), Face::new(15, 700));
+        let text = "Zażółć gęślą jaźń, pchnij w tę łódź jeża lub ośm skrzyń fig";
+        let from = text.find("pchnij").unwrap();
+        let parts = |start: usize| move |i: usize| if i < start { face } else { bold };
+        for width in 0..500 {
+            let wrap = |start| face.wrap_parts(text, width, Some(parts(start)));
+            assert!(wrap(text.len()).eq(face.wrap(text, width)), "{width}");
+            assert!(wrap(0).eq(bold.wrap(text, width)), "{width}");
+            assert!(
+                face.wrap_parts(text, width, None::<fn(usize) -> Face>)
+                    .eq(face.wrap(text, width))
+            );
+            for line in wrap(from).filter(|l| l.contains(' ')) {
+                let at = line.as_ptr() as usize - text.as_ptr() as usize;
+                let (plain, heavy) = line.split_at(from.saturating_sub(at).min(line.len()));
+                let wide = face.run_advance(plain) + bold.run_advance(heavy);
+                assert!((wide + 32) / 64 <= width.into(), "{line} at {width}");
+            }
+        }
+    }
+    #[test]
     fn tracking_follows_every_character() {
         let face = Face::new(11, 600);
         // 0.06 em at 11 px is 42.24/64 px, which adds up unrounded.
@@ -1470,6 +1519,7 @@ mod tests {
                         text,
                         Face::regular(15).font(),
                         limit,
+                        None::<fn(usize) -> Face>,
                         false
                     )),
                     "{text} at {limit}"

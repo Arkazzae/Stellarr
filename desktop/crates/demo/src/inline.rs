@@ -23,6 +23,16 @@ struct Run {
     style: Style,
     href: Option<String>,
 }
+impl Run {
+    /// Bold is 700 on the web, `<strong>` in text of 400.
+    fn face(&self, face: Face) -> Face {
+        if self.style.strong && self.icon.is_none() {
+            face.weight(700)
+        } else {
+            face
+        }
+    }
+}
 #[derive(Default)]
 struct Prose {
     text: String,
@@ -69,7 +79,15 @@ impl Prose {
     // Two neutral atlas advances approximate the web image cell. Never split
     // the pair on a hard wrap. An authored pair remains ordinary text.
     fn lines(&self, face: Face, column: u32) -> impl Iterator<Item = &str> {
-        let mut lines = face.wrap(&self.text, column);
+        let bold = self.runs.iter().any(|r| r.style.strong);
+        let wrap = move |from: usize| {
+            let part = move |i: usize| {
+                let index = self.runs.partition_point(|r| r.range.end <= from + i);
+                self.runs.get(index).map_or(face, |r| r.face(face))
+            };
+            face.wrap_parts(&self.text[from..], column, bold.then_some(part))
+        };
+        let mut lines = wrap(0);
         let mut done = false;
         std::iter::from_fn(move || {
             if done {
@@ -92,7 +110,7 @@ impl Prose {
                     run.range.start
                 };
                 done = split == self.text.len();
-                lines = face.wrap(&self.text[split..], column);
+                lines = wrap(split);
                 return Some(&self.text[start..split]);
             }
             Some(line)
@@ -477,6 +495,7 @@ impl Canvas<'_> {
                 // change keeps its width.
                 let mut pen = i64::from(self.x) << 6;
                 let mut paint = |run: &Run, value: &str| {
+                    let face = run.face(face);
                     let advance = face.run_advance(value) as i64;
                     let x = ((pen + 32) >> 6) as i32;
                     let w = (((pen + advance + 32) >> 6) as i32 - x) as u32;
@@ -515,9 +534,6 @@ impl Canvas<'_> {
                                 }
                             } else {
                                 draw(s, 0, color)
-                            }
-                            if st.strong && run.icon.is_none() {
-                                draw(s, 1, color)
                             }
                             if st.strike {
                                 let up = 2 * size as i32 / 5;
@@ -878,7 +894,7 @@ mod tests {
             let height = row.body_height(column, style);
             assert_eq!(
                 height,
-                style.face().wrap(&p.text, column).count() as u32 * style.leading
+                p.lines(style.face(), column).count() as u32 * style.leading
             );
             assert_eq!(
                 row.paint_body(&mut Surface::new(500, 500), 0, 0, column, style),
@@ -886,6 +902,23 @@ mod tests {
             );
         }
         assert_eq!(rich.revealed, [false]);
+    }
+    #[test]
+    fn bold_is_drawn_once_in_the_bold_cut_and_wraps_at_its_width() {
+        let words = "Zażółć gęślą jaźń i pchnij w tę łódź jeża";
+        let scene = scene(320, 680, &[&format!("**{words}**")]);
+        let row = &scene.room().messages[0];
+        let style = scene.appearance.style;
+        let bold = style.face().weight(700);
+        let wide = bold.width(words);
+        assert!(wide > style.face().width(words));
+        assert_eq!(row.body_height(wide, style), style.leading);
+        assert_eq!(row.body_height(wide - 1, style), 2 * style.leading);
+        let size = (wide + 20, style.leading);
+        let (mut shown, mut wanted) = (Surface::new(size.0, size.1), Surface::new(size.0, size.1));
+        row.paint_body(&mut shown, 0, 0, wide, style);
+        bold.draw(&mut wanted, 0, style.text(), words, INK);
+        assert!(shown.pixels() == wanted.pixels());
     }
     #[test]
     fn mixed_rtl_spoilers_use_the_painted_target_without_recording_hidden_text() {
