@@ -308,6 +308,8 @@ pub(super) struct Geometry {
     /// Round actions between the field and send, in web order.
     pub slots: Vec<(Control, Rect)>,
     pub query: Rect,
+    /// The members beside the room, or under 1024 px their drawer's box
+    /// whether it is open or not.
     pub roster: Rect,
     pub rail: Rect,
     pub servers: Rect,
@@ -323,10 +325,11 @@ impl Geometry {
     pub fn new(w: u32, h: u32, members: Members, search: bool, mode: bool) -> Self {
         let x = if w >= 768 { SIDE } else { 0 };
         let roster = match members {
-            Members::Open if w < 768 => (w * 3 / 5).clamp(232.min(w), w),
-            Members::Open => 264,
+            Members::Gone => 0,
+            // A drawer's own box, which it leaves and comes back to.
+            _ if w < 768 => (w * 3 / 5).clamp(232.min(w), w),
             Members::Folded if w >= 1024 => 60,
-            Members::Folded | Members::Gone => 0,
+            _ => 264,
         };
         let width = w.saturating_sub(x as u32 + if w >= 1024 { roster } else { 0 });
         let pad = if w >= 768 {
@@ -454,6 +457,16 @@ impl ChatScene {
     }
     pub(super) fn overlay(&self) -> bool {
         self.geometry.w < 1024 && self.expanded(self.geometry.w)
+    }
+    /// The members, whole or as faces: beside the room from 1024 px, in an
+    /// open drawer below.
+    pub(super) fn roster_shown(&self) -> bool {
+        self.overlay() || self.geometry.w >= 1024 && self.geometry.roster.width > 0
+    }
+    /// The channels, and unless the members' drawer dims those the servers:
+    /// beside the room from 768 px, in an open drawer below.
+    pub(super) fn rail_shown(&self) -> bool {
+        self.shell.drawer || self.geometry.viewport.x > 0
     }
     /// Keeps the panels' arrangement in `file` from now on, starting from
     /// the one it holds.
@@ -777,7 +790,6 @@ impl ChatScene {
     }
     pub(super) fn controls(&self) -> Vec<(Control, Rect)> {
         let g = &self.geometry;
-        let v = g.viewport;
         let mut list = Vec::new();
         let covered = self.shell.drawer || self.overlay();
         if covered {
@@ -785,7 +797,7 @@ impl ChatScene {
         } else {
             self.room_top_controls(&mut list);
         }
-        if !self.shell.drawer && g.roster.width > 0 {
+        if !self.shell.drawer && self.roster_shown() {
             list.push((Roster, self.roster_toggle()));
             self.roster_rows(|i, r| {
                 list.push((Person(i), r));
@@ -794,8 +806,11 @@ impl ChatScene {
                 }
             });
         }
-        if !self.overlay() && (self.shell.drawer || v.x > 0) {
+        if self.rail_shown() {
             self.frame_controls(&mut list);
+            if self.overlay() {
+                list.retain(|(c, _)| !matches!(c, Server(_) | Social | Directory | Launch(_)));
+            }
             self.rail_activity_controls(&mut list);
             self.dock_controls(&mut list);
             if self.live.is_some() {
@@ -887,7 +902,7 @@ impl ChatScene {
                 Person(_) | PersonMore(_) => y >= self.roster_top(),
                 Server(_) => self.server_clip().contains(x, y),
                 Close if self.shell.drawer => x >= g.rail.x + g.rail.width as i32,
-                Close if self.overlay() => x < g.roster.x,
+                Close if self.overlay() => x < g.roster.x && !(g.rail.x..g.viewport.x).contains(&x),
                 _ => true,
             };
             (ok && r.contains(x, y)).then_some(c)
@@ -931,9 +946,14 @@ impl ChatScene {
         let g = &self.geometry;
         let server_height = self.server_clip().height;
         let roster_max = self.roster_most();
-        let (y, max) = if self.overlay() || (!self.shell.drawer && x >= g.end()) {
+        let covered = self.shell.drawer || self.overlay();
+        let people = if self.overlay() { g.roster.x } else { g.end() };
+        let (y, max) = if !self.shell.drawer && x >= people {
             (&mut self.shell.roster_y, roster_max)
-        } else if x < g.viewport.x || self.shell.drawer {
+        } else if self.rail_shown()
+            && x < g.rail.x + g.rail.width as i32
+            && !(self.overlay() && x < g.rail.x)
+        {
             if x < g.rail.x {
                 (
                     &mut self.shell.server_y,
@@ -944,7 +964,8 @@ impl ChatScene {
                 (&mut self.shell.rail_y, max)
             }
         } else {
-            return false;
+            // The dimmer keeps the wheel from the room under it.
+            return covered;
         };
         *y = i64::from(*y)
             .saturating_add(d)
@@ -1398,7 +1419,7 @@ impl ChatScene {
             g.h.saturating_sub(h)
         } else if self.appearance.open || self.tools.is_open() {
             0
-        } else if self.overlay() {
+        } else if self.overlay() && !self.rail_shown() {
             g.h.saturating_sub(h)
         } else {
             return None;

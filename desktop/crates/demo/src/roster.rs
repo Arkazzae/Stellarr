@@ -70,10 +70,14 @@ impl ChatScene {
         self.account_heard();
         self.shell.roster_y = self.shell.roster_y.min(self.roster_most());
     }
+    /// The list is a drawer over the room, open or not.
+    fn over_room(&self) -> bool {
+        self.geometry.w < 1024
+    }
     /// Where the list's own box starts: past the line beside the room,
     /// which a drawer has no need of.
     fn roster_left(&self) -> i32 {
-        self.geometry.roster.x + i32::from(!self.overlay())
+        self.geometry.roster.x + i32::from(!self.over_room())
     }
     pub(super) fn roster_toggle(&self) -> Rect {
         let r = self.geometry.roster;
@@ -127,9 +131,10 @@ impl ChatScene {
         let tall = 12. + groups as f32 * (CAPTION + 16.) + (44 * n) as f32;
         (tall.ceil() as i32 + self.roster_top() - h).max(0)
     }
-    /// How far the list scrolls: as a drawer, clear of the call's strip too.
+    /// How far the list scrolls: clear of the call's strip too, where that
+    /// lies over the drawer.
     pub(super) fn roster_most(&self) -> i32 {
-        let strip = if self.overlay() {
+        let strip = if self.overlay() && !self.rail_shown() {
             self.voice_inset()
         } else {
             0
@@ -143,10 +148,11 @@ impl ChatScene {
     }
     /// The pointer is over the open list.
     pub(super) fn over_people(&self) -> bool {
-        self.pointer.is_some_and(|(x, y)| {
-            let view = self.roster_view();
-            view.width > 60 && view.contains(x, y)
-        })
+        self.roster_shown()
+            && self.pointer.is_some_and(|(x, y)| {
+                let view = self.roster_view();
+                view.width > 60 && view.contains(x, y)
+            })
     }
     fn roster_layout(&self, mut visit: impl FnMut(Option<usize>, Rect, &str, usize)) {
         let r = self.geometry.roster;
@@ -213,11 +219,11 @@ impl ChatScene {
     pub(super) fn paint_roster(&self, s: &mut Surface) {
         let g = &self.geometry;
         let r = g.roster;
-        if self.overlay() {
+        if self.over_room() {
             self.drawer_shadow(s, r);
         }
         s.fill(r, PANEL);
-        if !self.overlay() {
+        if !self.over_room() {
             s.fill(Rect::new(r.x, 0, 1, g.h), LINE);
         }
         if r.width == 60 {

@@ -113,10 +113,10 @@ impl ChatScene {
     }
     /// The bar under the pointer, and whether that is its thumb.
     fn pointed_bar(&self) -> Option<(Scrolled, bool)> {
-        let shown = !self.overlay() && (self.shell.drawer || self.geometry.viewport.x > 0);
-        let (x, y) = self.pointer.filter(|_| shown)?;
+        let (x, y) = self.pointer.filter(|_| self.rail_shown())?;
         [Scrolled::Rail, Scrolled::Servers]
             .into_iter()
+            .filter(|&what| what == Scrolled::Rail || !self.overlay())
             .find_map(|what| {
                 let bar = self.scroll_bar(what)?;
                 bar.view

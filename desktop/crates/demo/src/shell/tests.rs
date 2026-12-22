@@ -55,7 +55,10 @@ fn a_view_without_the_members_has_no_header_and_a_lone_one_no_columns() {
 #[test]
 fn the_members_column_and_the_drawers_keep_apart() {
     let mut c = scene(1440);
-    let width = |c: &ChatScene| c.geometry.roster.width;
+    let width = |c: &ChatScene| {
+        let r = c.geometry.roster;
+        if c.roster_shown() { r.width } else { 0 }
+    };
     assert_eq!(width(&c), 264);
     c.activate(Control::Roster);
     // The choice holds at every width beside the room, and the drawer
@@ -118,29 +121,75 @@ fn the_members_choice_outlives_the_app() {
 #[test]
 fn drawers_and_the_room_come_and_go_as_long_as_the_web_has_them() {
     use stellarr_ui::motion::Reduce;
-    let mut c = ChatScene::connected(600, 800, "Test".into(), "Ja".into(), vec!["a".into()]);
-    let mut s = Surface::new(600, 800);
-    let mut shot = |c: &ChatScene, now| {
-        s.frame(now, Reduce::Off);
-        c.draw(&mut s);
-        (s.pixels().to_vec(), s.next_frame().is_some())
-    };
-    // The room fades up when it is first there.
-    let (first, moving) = shot(&c, 1000);
-    assert!(moving);
-    let (shut, moving) = shot(&c, 1200);
-    assert!(first != shut && !moving);
+    let rail: fn(&mut ChatScene, bool) = |c, open| c.shell.drawer = open;
+    let people: fn(&mut ChatScene, bool) = |c, open| c.show_roster(open);
+    for (w, slide) in [(600, rail), (600, people), (900, people)] {
+        let mut c = ChatScene::connected(w, 800, "Test".into(), "Ja".into(), vec!["a".into()]);
+        let mut s = Surface::new(w, 800);
+        let mut shot = |c: &ChatScene, now| {
+            s.frame(now, Reduce::Off);
+            c.draw(&mut s);
+            (s.pixels().to_vec(), s.next_frame().is_some())
+        };
+        // The room fades up when it is first there.
+        let (first, moving) = shot(&c, 1000);
+        assert!(moving);
+        let (shut, moving) = shot(&c, 1200);
+        assert!(first != shut && !moving);
 
-    c.shell.drawer = true;
-    assert!(shot(&c, 2000).0 == shut);
-    let (half, moving) = shot(&c, 2070);
-    assert!(half != shut && moving);
-    let (open, moving) = shot(&c, 2140);
-    assert!(open != half && !moving);
-    c.shell.drawer = false;
-    assert!(shot(&c, 3000).0 == open, "it leaves from where it stands");
-    assert!(shot(&c, 3070).1);
-    assert!(shot(&c, 3140) == (shut, false));
+        slide(&mut c, true);
+        assert!(shot(&c, 2000).0 == shut, "{w}");
+        let (half, moving) = shot(&c, 2070);
+        assert!(half != shut && moving);
+        let (open, moving) = shot(&c, 2140);
+        assert!(open != half && !moving);
+        slide(&mut c, false);
+        assert!(shot(&c, 3000).0 == open, "it leaves from where it stands");
+        assert!(shot(&c, 3070).1);
+        assert!(shot(&c, 3140) == (shut, false));
+    }
+}
+
+/// From 768 to 1023 px the web's channels stand over the dimmer of the
+/// members' drawer, and its servers under it.
+#[test]
+fn the_members_drawer_leaves_the_rail_lit_and_at_hand() {
+    let mut c = ChatScene::connected(900, 800, "Test".into(), "Ja".into(), vec!["a".into()]);
+    let mut s = Surface::new(900, 800);
+    let mut at = |c: &ChatScene, x: usize, y: usize| {
+        c.draw(&mut s);
+        s.pixels()[(y * 900 + x) * 4..][..3].to_vec()
+    };
+    let places = [(200, 600), (6, 400), (450, 300)];
+    let lit = places.map(|(x, y)| at(&c, x, y));
+    c.activate(Control::Roster);
+    assert!(c.overlay());
+    let now = places.map(|(x, y)| at(&c, x, y));
+    assert_eq!(now[0], lit[0]);
+    assert!(now[1] != lit[1] && now[2] != lit[2]);
+
+    let mut under = |x, y| {
+        c.event(Event::Move(x, y), 0);
+        c.hit()
+    };
+    for (x, y) in [(450, 300), (6, 400), (34, 35)] {
+        assert_eq!(under(x, y), Some(Control::Close), "{x}");
+    }
+    assert_eq!(
+        under(200, 600),
+        None,
+        "the rail's own ground closes nothing"
+    );
+    assert!(c.rail_shown());
+    let reached = c.controls();
+    let (_, row) = reached
+        .iter()
+        .find(|(b, _)| *b == Control::Channel(0))
+        .expect("the channels are at hand");
+    c.event(Event::Move(row.x + 20, row.y + 8), 0);
+    c.event(Event::Down, 0);
+    c.event(Event::Up, 0);
+    assert!(!c.overlay(), "opening a channel puts the drawer away");
 }
 
 /// As the web's inert room behind its dimmer.
@@ -151,7 +200,13 @@ fn a_covered_room_keeps_its_buttons_and_gives_none_of_them_away() {
     for wanted in [Control::Menu, Control::Notifications, Control::Input] {
         assert!(bare.iter().any(|(b, _)| *b == wanted), "{wanted:?}");
     }
-    for cover in [Control::Menu, Control::Roster] {
+    for (w, cover) in [
+        (600, Control::Menu),
+        (600, Control::Roster),
+        (900, Control::Roster),
+    ] {
+        c.resize(w, 800);
+        let bare = c.room_controls();
         c.activate(cover);
         assert!(c.shell.drawer || c.overlay());
         assert!(c.room_controls() == bare, "{cover:?}");

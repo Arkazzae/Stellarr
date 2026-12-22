@@ -464,11 +464,10 @@ impl ChatScene {
                     self.focus.focused,
                     Some(Channel(_) | Group(_) | Voice(_) | Occupant(..))
                 )
-        }) && !self.overlay()
+        }) && self.rail_shown()
             && !self.tools.is_open()
             && !self.appearance.open
             && !self.social.open
-            && (self.geometry.viewport.x > 0 || self.shell.drawer)
     }
 
     /// How the focused row is carried with the keyboard, if it can be.

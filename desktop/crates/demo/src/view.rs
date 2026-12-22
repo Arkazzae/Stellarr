@@ -497,6 +497,18 @@ impl ChatScene {
             s.group(pose, part, |s| s.with_clip(part, |s| self.paint_rail(s)));
         }
     }
+    /// The members' drawer under 1024 px, which comes in from the right.
+    fn paint_roster_drawer(&self, s: &mut Surface) {
+        let away = if self.overlay() { 0. } else { 1. };
+        let away = s.ease("roster.away", (), away, BASE);
+        if away <= 0. {
+            self.paint_roster(s)
+        } else if away < 1. {
+            let g = &self.geometry;
+            let pose = Pose::REST.moved(away * g.roster.width as f32, 0.);
+            s.group(pose, Rect::new(0, 0, g.w, g.h), |s| self.paint_roster(s));
+        }
+    }
     pub fn draw(&self, s: &mut Surface) {
         s.with_palette(self.appearance.colors, |s| {
             self.paint_scene(s);
@@ -689,8 +701,16 @@ impl ChatScene {
         }
         if compact {
             self.paint_rail_drawer(s)
+        } else if dim > 0. {
+            // From 768 px the channels stand over the dimmer, lit and at hand
+            // while the members' drawer is open; the servers lie under it.
+            let x = g.rail.x;
+            let channels = Rect::new(x, 0, g.w - x as u32, g.h);
+            s.with_clip(channels, |s| self.paint_rail(s))
         }
-        if g.roster.width > 0 {
+        if g.w < 1024 {
+            self.paint_roster_drawer(s)
+        } else if g.roster.width > 0 {
             self.paint_roster(s)
         }
         self.paint_suggestions(s);

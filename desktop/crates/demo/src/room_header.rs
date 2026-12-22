@@ -137,7 +137,7 @@ impl ChatScene {
                     continue;
                 }
                 History => self.pill(s, c, r, "channelPanel", 16, self.panel_pressed()),
-                Roster if g.roster.width == 0 => self.pill(s, c, r, "users", 16, self.overlay()),
+                Roster => self.pill(s, c, r, "users", 16, self.overlay()),
                 Notifications => {
                     self.pill(s, c, r, "bell", 17, false);
                     if self.inbox_unread > 0 {

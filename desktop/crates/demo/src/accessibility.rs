@@ -818,7 +818,7 @@ impl ChatScene {
                     node.set_expanded(self.account_open());
                 }
                 History => node.set_toggled(Toggled::from(self.panel_pressed())),
-                Roster if g.roster.width == 0 => node.set_toggled(Toggled::from(self.overlay())),
+                Roster if !self.roster_shown() => node.set_toggled(Toggled::False),
                 Directory => node.set_expanded(self.launcher_open()),
                 Social if self.direct_unread() > 0 => node.set_description(format!(
                     "{}{}",
@@ -861,7 +861,7 @@ impl ChatScene {
                 _ => {}
             }
         }
-        if !self.overlay() && (g.viewport.x > 0 || self.shell.drawer) {
+        if self.rail_shown() {
             self.accessible_drag(tree);
         }
         self.accessible_panel(tree);
