@@ -151,11 +151,11 @@ fn the_words_being_changed_take_the_pointer_and_the_arrows() {
     c.event(Event::Key(Key::Down), 0);
     assert_eq!(caret(&c).0, 4);
     // A drag from the first line's start into the second marks both.
-    let r = edit_words(c.queue_layout().unwrap().rect(Spot::Field).unwrap());
-    c.event(Event::Move(r.x, r.y + 5), 0);
+    let (r, ..) = c.queue_words().unwrap();
+    c.event(Event::Move(r.x + 10, r.y + 13), 0);
     assert_eq!(c.cursor(), Cursor::Text);
     c.event(Event::Down, 0);
-    c.event(Event::Move(r.x + 200, r.y + 30), 0);
+    c.event(Event::Move(r.x + 210, r.y + 38), 0);
     c.event(Event::Up, 0);
     assert_eq!(caret(&c), (7, 0..7));
     c.event(Event::Key(Key::Copy), 0);
@@ -165,6 +165,59 @@ fn the_words_being_changed_take_the_pointer_and_the_arrows() {
     assert!(c.ime_position().is_some_and(|(x, _)| x > r.x));
     c.event(Event::Text("ą".into()), 0);
     assert_eq!(caret(&c), (2, 2..2));
+}
+
+#[test]
+fn the_words_being_changed_make_room_for_their_bar() {
+    let mut c = sized(1280, 800);
+    let mut long = row("a", TOMORROW);
+    let said = "Podsumowanie tygodnia: zamknęliśmy głosowanie, nowy serwer stoi, a w \
+                piątek spotykamy się u Oli. Kto może, niech weźmie planszówki, picie i \
+                coś do jedzenia, bo ostatnio zabrakło.\n\nSzczegóły w przypiętej wiadomości.";
+    long.content = Some(said.into());
+    opened(&mut c, vec![long]);
+    press(&mut c, Spot::Edit(0));
+    // Every line and how far under the field's top it begins.
+    let lines = |c: &ChatScene| -> Vec<(String, i32)> {
+        let (r, hand, d, _) = c.queue_words().unwrap();
+        let lines = d.drawn(r, hand).into_iter();
+        lines
+            .map(|(line, _, y)| (d.body[line].trim_end().to_owned(), y - r.y))
+            .collect()
+    };
+    // As Chrome breaks them in a field of this width.
+    let (r, ..) = c.queue_words().unwrap();
+    assert_eq!((r.width, r.height), (388, 83));
+    let (words, tops): (Vec<_>, Vec<_>) = lines(&c).into_iter().unzip();
+    let chrome = [
+        "Podsumowanie tygodnia: zamknęliśmy głosowanie, nowy",
+        "serwer stoi, a w piątek spotykamy się u Oli. Kto może,",
+        "niech weźmie planszówki, picie i coś do jedzenia, bo",
+        "ostatnio zabrakło.",
+        "",
+        "Szczegóły w przypiętej wiadomości.",
+    ];
+    assert_eq!(words, chrome);
+    assert_eq!(tops, [8, 30, 53, 75, 98, 120]);
+    // The wheel over them is theirs, and so is their bar, not the words'.
+    c.event(Event::Move(r.x + 50, r.y + 40), 0);
+    c.event(Event::Scroll(30), 0);
+    assert_eq!(lines(&c)[0].1, 8 - 30);
+    assert_eq!(c.queue().unwrap().scroll, 0);
+    let bar = r.x + r.width as i32 - 4;
+    c.event(Event::Move(bar, r.y + 30), 0);
+    assert_eq!(c.cursor(), Cursor::Default);
+    c.event(Event::Down, 0);
+    c.event(Event::Move(bar, r.y - 20), 0);
+    c.event(Event::Up, 0);
+    assert_eq!(lines(&c)[0].1, 8);
+    let (_, d) = c.queue().unwrap().editing.as_ref().unwrap();
+    assert_eq!((d.caret, d.selection()), (0, 0..0));
+    // Three lines need no bar.
+    c.event(Event::Key(Key::SelectAll), 0);
+    c.event(Event::Text("a\nb\nc".into()), 0);
+    c.event(Event::Move(bar, r.y + 30), 0);
+    assert_eq!(c.cursor(), Cursor::Text);
 }
 
 #[test]

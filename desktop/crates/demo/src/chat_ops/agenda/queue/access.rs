@@ -128,7 +128,7 @@ impl ChatScene {
                             let focused = q.focus == Some(spot);
                             let role = Role::MultilineTextInput;
                             tree.control(listed(spot), seen(r), role, spot.name(), focused);
-                            tree.typed(draft, Wrap::Paragraphs);
+                            tree.typed(draft, Wrap::Message(inside(r, 1, 1), EDIT_HAND));
                         }
                         _ => stop(tree, spot, seen(r), spot.name()),
                     }

@@ -9,8 +9,9 @@
 //! sends change the lists in place, keeping scroll, focus and an open edit.
 use super::*;
 use crate::controls::{Button, Look, Place, State as Held};
+use crate::editor::Written;
 use crate::suggestions::people::scroll_mark;
-use fields::{Area, Column, Words, edit, paint_words, put, px};
+use fields::{Column, Words, edit, inside, paint_words, put, px};
 use picker::{Hit, Part};
 use stellarr_client::chat_ops::agenda::{
     Scheduled,
@@ -136,7 +137,8 @@ const SMALL_LINE: u32 = 2080;
 const DAY_LINE: u32 = 1920;
 const SAID_LINE: u32 = 2030;
 const META_LINE: u32 = 1920;
-const EDIT_LINE: u32 = 2240;
+/// `.edit textarea`.
+const EDIT_HAND: Hand = Hand::area(2240, 10, 8);
 /// `.time`.
 const TIME_W: u32 = 56;
 /// Where a row's words begin: 20 px, the time and 12 px.
@@ -521,15 +523,6 @@ impl Layout {
     fn rect(&self, spot: Spot) -> Option<Rect> {
         self.spots.iter().find(|(s, _)| *s == spot).map(|(_, r)| *r)
     }
-}
-/// The lines in the box of the words being changed.
-fn edit_words(r: Rect) -> Rect {
-    Rect::new(
-        r.x + 11,
-        r.y + 9,
-        r.width.saturating_sub(22),
-        r.height.saturating_sub(18),
-    )
 }
 /// How the rows of a list are laid out.
 #[derive(Clone, Copy)]
@@ -958,9 +951,27 @@ impl ChatScene {
         if focused {
             self.kit(Place::Room, ROOM).ring(s, r, 10);
         }
-        let ime = if focused { self.preedit.as_str() } else { "" };
-        let lit = focused && self.caret_lit(s);
-        Area::new(d, ime, edit_words(r), EDIT_LINE).paint(s, focused, lit);
+        self.paint_draft(s, inside(r, 1, 1), d, EDIT_HAND, "", focused);
+    }
+    /// The words being changed, and their field inside its line.
+    pub(super) fn queue_words(&self) -> Option<Written<'_>> {
+        let (_, d) = self.queue()?.editing.as_ref()?;
+        let r = self.queue_layout()?.rect(Spot::Field)?;
+        Some((inside(r, 1, 1), EDIT_HAND, d, self.pointer))
+    }
+    /// The wheel over them while they do not all show.
+    fn roll_queue_words(&self, by: i64) -> bool {
+        self.queue_words().is_some_and(|(r, hand, d, at)| {
+            at.is_some_and(|(x, y)| r.contains(x, y)) && d.roll(r, hand, by, false)
+        })
+    }
+    /// The button goes down at `at` in them, or is held on there.
+    fn point_queue(&mut self, r: Rect, at: (i32, i32), drag: bool) {
+        let mut clicks = std::mem::take(&mut self.clicks);
+        if let Some((_, d)) = self.queue_mut().and_then(|q| q.editing.as_mut()) {
+            d.point(&mut clicks, (inside(r, 1, 1), EDIT_HAND), at, drag);
+        }
+        self.clicks = clicks;
     }
     /// Sends a change to a row as it was seen.
     fn queue_change(&mut self, i: usize, change: Change) {
@@ -1096,7 +1107,7 @@ impl ChatScene {
     }
     /// What is typed in the words being changed.
     fn queue_typing(&mut self, e: &Event, l: &Layout) -> bool {
-        let Some(r) = l.rect(Spot::Field).map(edit_words) else {
+        let Some(r) = l.rect(Spot::Field) else {
             return false;
         };
         let composing = !self.preedit.is_empty();
@@ -1120,8 +1131,7 @@ impl ChatScene {
             // The pointer is the list's to follow as well.
             Event::Move(x, y) => {
                 if marking {
-                    let to = Area::new(d, "", r, EDIT_LINE).at(*x, *y);
-                    d.jump(to, true);
+                    self.point_queue(r, (*x, *y), true)
                 }
                 return false;
             }
@@ -1129,8 +1139,8 @@ impl ChatScene {
             Event::Key(Key::Enter) => put(d, "\n", MAX_TEXT),
             Event::Key(Key::Submit) => self.press_queue(Spot::Save),
             Event::Key(k) | Event::Extend(k) if k.by_line() => {
-                let to = Area::new(d, "", r, EDIT_LINE).step(*k);
-                d.go(*k, to, matches!(e, Event::Extend(_)));
+                let extend = matches!(e, Event::Extend(_));
+                d.key_at(inside(r, 1, 1), EDIT_HAND, *k, extend);
             }
             e => match edit(d, e) {
                 None => return false,
@@ -1171,11 +1181,9 @@ impl ChatScene {
     }
     /// Where an input method puts its window.
     pub(super) fn queue_ime(&self) -> Option<(i32, i32)> {
-        let q = self.queue()?;
-        let (_, d) = q.editing.as_ref()?;
-        (q.focus == Some(Spot::Field)).then_some(())?;
-        let r = edit_words(self.queue_layout()?.rect(Spot::Field)?);
-        Some(Area::new(d, &self.preedit, r, EDIT_LINE).place())
+        (self.queue()?.focus == Some(Spot::Field)).then_some(())?;
+        let (r, hand, d, _) = self.queue_words()?;
+        Some(self.draft_foot(r, d, hand))
     }
     /// Keys and pointer for the list, wherever it stands.
     pub(in crate::chat_ops) fn queue_event(&mut self, e: &Event) -> bool {
@@ -1187,6 +1195,11 @@ impl ChatScene {
         }
         let focus = self.queue().and_then(|q| q.focus);
         if focus == Some(Spot::Field) && self.queue_typing(e, &l) {
+            return true;
+        }
+        if let Event::Scroll(by) = e
+            && self.roll_queue_words(*by)
+        {
             return true;
         }
         let pointer = self.pointer;
@@ -1214,9 +1227,8 @@ impl ChatScene {
                 if q.down == Some(Spot::Field) {
                     q.focus = Some(Spot::Field);
                     q.marking = true;
-                    if let (Some(r), Some((_, d))) = (l.rect(Spot::Field), &mut q.editing) {
-                        let to = Area::new(d, "", edit_words(r), EDIT_LINE).at(x, y);
-                        d.jump(to, false);
+                    if let Some(r) = l.rect(Spot::Field) {
+                        self.point_queue(r, (x, y), false)
                     }
                     self.preedit.clear();
                 }

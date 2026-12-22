@@ -34,8 +34,10 @@ impl Lines {
             let view = Rect::new(r.y, r.x, r.height, room.max(0) as u32);
             (view, self.wide, self.aside)
         } else {
-            let view = Rect::new(r.x, r.y, r.width, port.max(0) as u32);
-            (view, self.high, self.scroll)
+            // The grip in the corner takes the bar's end.
+            let grip = if self.hand.side > 0 { BAR as i32 } else { 0 };
+            let view = Rect::new(r.x, r.y, r.width, (port - grip).max(0) as u32);
+            (view, self.high - grip, self.scroll)
         };
         let bar = Bar { view, tall, at };
         if self.hand.one { None } else { bar.over() }
@@ -102,15 +104,19 @@ pub(crate) struct FieldBar {
 }
 
 /// A field with its place, how its words are set, and the pointer.
-type Written<'a> = (Rect, Hand, &'a Draft, Option<(i32, i32)>);
+pub(crate) type Written<'a> = (Rect, Hand, &'a Draft, Option<(i32, i32)>);
 
 impl ChatScene {
     /// The fields a message is written or rewritten in that are on screen,
-    /// each with where the pointer is for it.
+    /// or the one of a sheet, each with where the pointer is for it.
     fn message_fields(&self) -> Vec<Written<'_>> {
         let w = self.geometry.w;
         if self.in_popout() {
             return vec![];
+        }
+        // A sheet's lies over all the others.
+        if let Some(field) = self.agenda_words() {
+            return vec![field];
         }
         if self.direct_in_front() {
             let field = self.dm_words();
@@ -184,6 +190,7 @@ impl ChatScene {
     pub(crate) fn field_bar_let_go(&mut self) {
         self.rooms[self.active].draft.let_go();
         self.social.field.let_go();
+        self.agenda_let_go();
         if let Some((room, root)) = self.panel.thread_place()
             && self.threads.has_draft(room, root)
         {
@@ -211,6 +218,26 @@ impl ChatScene {
             };
             let tones = &self.appearance.tones;
             s.fill(mark, if lit { tones.line_strong } else { LINE })
+        }
+        if l.hand.side > 0 {
+            paint_grip(s, r, l.bar(r, false).is_some())
+        }
+    }
+}
+/// Chrome's mark on a field that can be dragged higher: two slanting lines,
+/// each dark with a light one along it, 3 px from the field's corner `r`. A
+/// bar at its side leaves the long one less room.
+pub(crate) fn paint_grip(s: &mut Surface, r: Rect, barred: bool) {
+    const DARK: Color = Color::rgba(0, 0, 0, 153);
+    const LIGHT: Color = Color::rgba(255, 255, 255, 153);
+    let (right, foot) = (r.x + r.width as i32, r.y + r.height as i32);
+    let mut dot = |x: i32, y: i32, c| s.fill(Rect::new(right - x, foot - y, 1, 1), c);
+    for long in [if barred { 6 } else { 7 }, 3] {
+        for i in 0..long {
+            dot(3 + i, long + 2 - i, DARK);
+            if i + 1 < long {
+                dot(3 + i, long + 1 - i, LIGHT);
+            }
         }
     }
 }

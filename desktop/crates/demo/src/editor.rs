@@ -13,7 +13,7 @@ mod history;
 mod markers;
 mod source;
 mod words;
-pub(crate) use bars::FieldBar;
+pub(crate) use bars::{FieldBar, Written, paint_grip};
 pub(crate) use clicks::{Clicks, Under};
 pub(crate) use hand::Hand;
 pub(crate) use history::Past;
@@ -284,13 +284,14 @@ impl Draft {
         at
     }
     fn layout(&self, r: Rect, hand: Hand) -> Lines {
+        let inner = r.width.saturating_sub(2 * hand.side);
         let mut lines = if hand.one {
             std::iter::once(0..self.body.len()).collect()
         } else {
-            self.lines(r.width, hand)
+            self.lines(inner, hand)
         };
         let mut high = hand.tall(lines.len()) as i32;
-        let (mut room, mut port) = (r.width as i32, r.height as i32);
+        let (mut room, mut port) = (inner as i32, r.height as i32);
         let mut wide = 0;
         if hand.code.is_some() {
             wide = hand.widest(&self.read()) as i32;
@@ -432,7 +433,7 @@ impl Lines {
         if self.hand.one && i == self.current {
             r.x - (caret + 2 - r.width as i32).max(0)
         } else {
-            r.x - self.aside
+            r.x + self.hand.side as i32 - self.aside
         }
     }
     // Shape the entire composition so joining letters on either side of
@@ -745,13 +746,18 @@ impl ChatScene {
         let lit = focused && sel.is_empty() && self.caret_lit(s);
         s.with_clip(r, |s| {
             if draft.body.is_empty() && ime.is_empty() {
-                let wide = if hand.one { u32::MAX } else { r.width };
+                let wide = if hand.one {
+                    u32::MAX
+                } else {
+                    l.port.0.max(0) as u32
+                };
                 for (i, line) in hand.hinted(hint, wide).into_iter().enumerate() {
                     if i > 0 && first + hand.top(i + 1) > end {
                         break;
                     }
+                    let x = l.left(r, i, 0);
                     hand.face
-                        .draw(s, r.x, hand.line_box(first, i), &hint[line], DIM)
+                        .draw(s, x, hand.line_box(first, i), &hint[line], DIM)
                 }
             }
             for (i, range) in l.lines.iter().enumerate() {

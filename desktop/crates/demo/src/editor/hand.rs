@@ -15,6 +15,9 @@ pub(crate) struct Hand {
     line: u32,
     /// What the field leaves over its first line and under its last.
     pad: u32,
+    /// What it leaves on either side of its words, in a dialog, where its bar
+    /// stands past them and ends over the grip in the corner.
+    pub(super) side: u32,
     /// The field holds one line, which moves under the caret.
     pub one: bool,
     /// Written as code: how far right of the field's edge its letters begin,
@@ -35,6 +38,7 @@ impl Hand {
         own: 15,
         line: 2200,
         pad: 0,
+        side: 0,
         one: false,
         code: None,
     };
@@ -60,6 +64,18 @@ impl Hand {
             face: Face::new(own, 400),
             own,
             line,
+            ..Self::PLAIN
+        }
+    }
+    /// A dialog's field of several lines at 14 px, each `line` high, with the
+    /// padding inside its box: `side` px and, over and under them, `pad`.
+    pub const fn area(line: u32, side: u32, pad: u32) -> Self {
+        Self {
+            face: Face::new(14, 400),
+            own: 14,
+            line,
+            pad,
+            side,
             ..Self::PLAIN
         }
     }

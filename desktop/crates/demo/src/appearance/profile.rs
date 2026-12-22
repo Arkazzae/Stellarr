@@ -4,6 +4,7 @@ use super::pane::{Decor, Item, Layout, Pane, Target};
 use super::rows::{LABEL, NOTE, Rows, SENTENCE, Seat, Words, px, snap};
 use super::*;
 use crate::controls::{State, Well};
+use crate::editor::paint_grip;
 use crate::settings_frame::{SaveBar, SavePlace, flashed};
 use crate::settings_security::in_line;
 use std::path::PathBuf;
@@ -1102,7 +1103,7 @@ impl ChatScene {
                     _ => "",
                 };
                 if i == 2 {
-                    paint_corner(s, r);
+                    paint_grip(s, r, false);
                 } else {
                     let at = State {
                         focus,
@@ -1255,22 +1256,6 @@ fn paint_banner_words(s: &mut Surface, r: Rect, label: &str) {
 fn tool_top(side: u32) -> i32 {
     let tools = TOOLS.max(side as i32 + 7);
     px(1) + px(tools - 1 - side as i32) / 2
-}
-/// Chrome's mark on a field that can be dragged higher: two slanting lines,
-/// each dark with a light one along it, 3 px from the field's corner `r`.
-fn paint_corner(s: &mut Surface, r: Rect) {
-    const DARK: Color = Color::rgba(0, 0, 0, 153);
-    const LIGHT: Color = Color::rgba(255, 255, 255, 153);
-    let (right, foot) = (r.x + r.width as i32, r.y + r.height as i32);
-    let mut dot = |x: i32, y: i32, c| s.fill(Rect::new(right - x, foot - y, 1, 1), c);
-    for long in [7, 3] {
-        for i in 0..long {
-            dot(3 + i, long + 2 - i, DARK);
-            if i + 1 < long {
-                dot(3 + i, long + 1 - i, LIGHT);
-            }
-        }
-    }
 }
 
 #[cfg(test)]
