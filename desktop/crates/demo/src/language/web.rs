@@ -888,10 +888,12 @@ macro_rules! web {
     ("poll.end") => { tr!("Zakończ", "End", "Beenden") };
     ("poll.endDescription") => { tr!("Nikt już nie zagłosuje, a wyniki zostaną takie jak teraz.", "Nobody can vote after this, and the results stay as they are now.", "Danach kann niemand mehr abstimmen, und die Ergebnisse bleiben, wie sie jetzt sind.") };
     ("poll.endTitle") => { tr!("Zakończyć ankietę?", "End the poll?", "Umfrage beenden?") };
+    ("poll.ending") => { tr!("Kończenie…", "Ending…", "Wird beendet …") };
     ("poll.kind.ended") => { tr!("Ankieta · zakończona", "Poll · ended", "Umfrage · beendet") };
     ("poll.kind.multiple") => { tr!("Ankieta · kilka odpowiedzi", "Poll · several answers", "Umfrage · mehrere Antworten") };
     ("poll.kind.single") => { tr!("Ankieta · jedna odpowiedź", "Poll · one answer", "Umfrage · eine Antwort") };
     ("poll.mine") => { tr!("Twój wybór", "Your choice", "Deine Wahl") };
+    ("poll.refused.other") => { tr!("Nie udało się. Spróbuj jeszcze raz.", "That did not work. Try again.", "Das hat nicht geklappt. Versuch es noch einmal.") };
     ("poll.showResults") => { tr!("Pokaż wyniki", "Show results", "Ergebnisse zeigen") };
     ("poll.vote") => { tr!("Zagłosuj", "Vote", "Abstimmen") };
     ("poll.voters.loading") => { tr!("Wczytywanie…", "Loading…", "Wird geladen …") };

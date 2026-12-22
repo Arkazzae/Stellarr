@@ -65,6 +65,8 @@ pub(super) enum Target {
     /// The question before a message is deleted, and its buttons.
     DeleteQuestion,
     DeleteStop(u8),
+    /// The question over the room, and its answers.
+    Question(Option<crate::controls::Stop>),
 }
 
 #[derive(PartialEq)]
@@ -221,6 +223,7 @@ impl Item {
                 return chat.security_step_focus(*k);
             }
             (Target::DeleteStop(k), None, Some(chat)) => return chat.delete_question_focus(*k),
+            (Target::Question(Some(stop)), None, Some(chat)) => return chat.ask_focus(*stop),
             (Target::Account(part), None, Some(chat)) => return chat.account_focus(*part),
             (Target::Shell(Control::EntryMenu(k)), None, Some(chat))
                 if chat.entries.menu.is_some() =>
@@ -568,6 +571,9 @@ impl ChatScene {
         // there is while their events reach them.
         if self.server_sheet_in_front() {
             return self.accessible_server_sheet(tree);
+        }
+        if self.banner().is_none() && self.accessible_ask(tree) {
+            return;
         }
         if matches!(layer, ActivityLayer::Room | ActivityLayer::Beside) {
             self.accessible_activity(tree);

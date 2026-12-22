@@ -1160,11 +1160,20 @@ fn poll_end_requires_the_author_and_confirmation() {
     let (b, style) = (c.thread_body(), c.appearance.style);
     let a = c.panel.reader.as_ref().unwrap().extra(b, 0, style);
     click_poll(&mut c, PollPart::End);
-    assert!(c.tools.is_open() && c.take_action().is_none());
-    select(&mut c, 0);
+    let [no, _] = c.ask_answers().unwrap();
+    assert!(c.take_action().is_none());
+    click(&mut c, no.x + 9, no.y + 9);
     assert!(!c.tools.is_open() && c.take_action().is_none());
     click_poll(&mut c, PollPart::End);
-    select(&mut c, 1);
+    // A reader hears the question alone, and moves to its "yes".
+    let tree = crate::accessibility::Snapshot::new(1., None, Some(&c));
+    assert_eq!(tree.items[0].node.role(), accesskit::Role::Dialog);
+    assert_eq!(tree.items.iter().filter(|i| i.focused).count(), 1);
+    let end = tree.items.iter().find(|i| {
+        i.node.role() == accesskit::Role::Button && i.node.label() == Some(web!("poll.end"))
+    });
+    assert!(end.unwrap().focus(None, Some(&mut c)));
+    c.event(Event::Key(Key::Enter), 0);
     assert!(matches!(c.take_action(),Some(Action::Chat(0,Op::End(id))) if id=="0"));
     c.chat_result(0, ResultView::Done);
     list[0].author.id = "viewer".into();

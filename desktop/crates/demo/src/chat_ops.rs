@@ -6,6 +6,7 @@ pub(crate) use activities::{
 };
 mod admin;
 pub(crate) mod agenda;
+mod ask;
 mod attachments;
 mod board;
 pub(crate) mod cards;
@@ -148,6 +149,7 @@ pub(super) struct Tools {
     page: Option<stellarr_client::live::Target>,
     import: Option<Box<servers::import::Wizard>>,
     agenda: Option<Box<agenda::Sheet>>,
+    ask: Option<Box<ask::Ask>>,
     memo: memo::Memo,
     board: board::State,
     thread: Option<(usize, String)>,
@@ -905,20 +907,7 @@ impl ChatScene {
         let text = self.tools.edit.body.trim();
         let nonce = self.tools.nonce.clone();
         let op = match pick {
-            Pick::ConfirmEnd(id) => {
-                self.tools.show(
-                    tr!("Zakończyć ankietę?", "End poll?", "Umfrage beenden?"),
-                    "",
-                    vec![
-                        (web!("friends.cancel").into(), Pick::Close),
-                        run(
-                            tr!("Zakończ ankietę", "End poll", "Umfrage beenden"),
-                            Op::End(id),
-                        ),
-                    ],
-                );
-                return;
-            }
+            Pick::ConfirmEnd(id) => return self.ask_poll_end(id, None),
             Pick::ThreadCode(n) => {
                 self.tools = Tools::default();
                 self.thread_code(n);
@@ -1199,7 +1188,7 @@ impl ChatScene {
         if self.live.is_none() {
             return false;
         }
-        if self.import_event(e) {
+        if self.import_event(e) || self.ask_event(e) {
             return true;
         }
         if !self.tools.busy && self.pads_event(e) {
@@ -1344,11 +1333,15 @@ impl ChatScene {
         true
     }
     pub(super) fn draw_tools(&self, s: &mut Surface) {
+        self.draw_tools_under(s);
+        self.paint_ask(s);
+    }
+    fn draw_tools_under(&self, s: &mut Surface) {
         if self.draw_import_sheet(s) || self.draw_pads(s) || self.draw_agenda(s) {
             return;
         }
         let t = &self.tools;
-        if !t.is_open() {
+        if !t.is_open() || t.ask.is_some() {
             return;
         }
         let (r, top, count) = self.tools_rect();

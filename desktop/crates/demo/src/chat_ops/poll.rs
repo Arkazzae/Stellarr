@@ -744,7 +744,7 @@ impl ChatScene {
                 let op = Op::Vote(m.id.clone(), c.picked.clone());
                 self.poll_ask(thread, &m.id, None, op);
             }
-            Part::End => return self.ask_poll_end(&m, thread),
+            Part::End => return self.ask_poll_end(m.id.clone(), thread.then(|| m.clone())),
         }
         self.poll_refit(room, thread, id);
     }
@@ -902,17 +902,19 @@ impl ChatScene {
     pub(crate) fn poll_deadline(&self) -> Option<u64> {
         self.polls.due
     }
-    fn ask_poll_end(&mut self, m: &Arc<Wire>, thread: bool) {
-        self.tools.show(
-            web!("poll.endTitle"),
-            web!("poll.endDescription"),
-            vec![
-                (web!("friends.cancel").into(), Pick::Close),
-                run(web!("poll.end"), Op::End(m.id.clone())),
-            ],
-        );
-        if thread {
-            self.tools.thread_row = Some((self.active, m.clone()));
-        }
+    /// The question before poll `id` ends for everyone; `row` is its message
+    /// when the open thread shows it.
+    pub(in crate::chat_ops) fn ask_poll_end(&mut self, id: String, row: Option<Arc<Wire>>) {
+        self.tools.show(web!("poll.endTitle"), "", vec![]);
+        self.tools.thread_row = row.map(|m| (self.active, m));
+        let words = ask::Words {
+            title: web!("poll.endTitle"),
+            detail: web!("poll.endDescription"),
+            yes: web!("poll.end"),
+            busy: web!("poll.ending"),
+            failure: web!("poll.refused.other"),
+            danger: false,
+        };
+        self.tools.ask(words, Op::End(id));
     }
 }
