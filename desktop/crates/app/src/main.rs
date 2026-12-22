@@ -310,6 +310,8 @@ struct App {
     wake: EventLoopProxy<crate::Wake>,
     mode: Mode,
     state: Option<State>,
+    /// What tells other starts of the app that this copy runs.
+    served: Option<instance::Served>,
     error: Option<Box<dyn std::error::Error>>,
 }
 
@@ -1728,6 +1730,10 @@ impl ApplicationHandler<Wake> for App {
     }
 
     fn exiting(&mut self, _: &ActiveEventLoop) {
+        // Someone who starts the app again from here on gets a new copy.
+        if let Some(served) = &self.served {
+            served.quit()
+        }
         // An activity's helper closes with the app rather than being cut off.
         if let Some(s) = &mut self.state {
             let now = s.start.elapsed().as_millis() as u64;
@@ -1909,18 +1915,17 @@ fn run(mode: Mode) -> Result<()> {
             let _ = wake.send_event(Wake::Client);
         });
     }
-    if let Some(claim) = claim {
+    let served = claim.map(|claim| {
         let wake = events.create_proxy();
-        claim.serve(move || {
-            let _ = wake.send_event(Wake::Raise);
-        });
-    }
+        claim.serve(move || wake.send_event(Wake::Raise).is_ok())
+    });
     #[cfg(feature = "shots")]
     shots::listen(events.create_proxy());
     let mut app = App {
         wake: events.create_proxy(),
         mode,
         state: None,
+        served,
         error: None,
     };
     events.run_app(&mut app)?;

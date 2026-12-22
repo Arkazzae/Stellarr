@@ -139,50 +139,148 @@ pub fn ui_language() -> u16 {
     unsafe { windows_sys::Win32::Globalization::GetUserDefaultUILanguage() }
 }
 
-/// Claims the one running copy of the app for this person's session:
-/// true for the first start. A later start finds the running copy's main
-/// window by its class, brings it to the front and gets false. The claim is
-/// a named mutex never closed, so it lasts until the process ends.
+/// The claim of the one running copy: a named mutex, there as long as a
+/// process holds it. None when there was none to be had, and the app runs
+/// unguarded rather than not at all.
 #[cfg(windows)]
-pub fn claim_instance(name: &str, class: &str) -> bool {
+pub struct Instance {
+    _mutex: Option<std::os::windows::io::OwnedHandle>,
+}
+
+#[cfg(windows)]
+fn wide(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain([0]).collect()
+}
+
+/// Opens this session's mutex of that name, and tells whether there was one
+/// already.
+#[cfg(windows)]
+fn mutex(name: &str) -> (Option<std::os::windows::io::OwnedHandle>, bool) {
+    use std::os::windows::io::{FromRawHandle, OwnedHandle};
     use windows_sys::Win32::{
-        Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError},
+        Foundation::{ERROR_ALREADY_EXISTS, GetLastError},
         System::Threading::CreateMutexW,
-        UI::WindowsAndMessaging::{
-            FindWindowW, IsIconic, SW_RESTORE, SetForegroundWindow, ShowWindow,
-        },
     };
-    let wide = |text: &str| -> Vec<u16> { text.encode_utf16().chain([0]).collect() };
-    let mutex = wide(&format!("Local\\{name}"));
+    let name = wide(&format!("Local\\{name}"));
     // SAFETY: a NUL-terminated name and no security attributes.
-    let handle = unsafe { CreateMutexW(std::ptr::null(), 0, mutex.as_ptr()) };
+    let handle = unsafe { CreateMutexW(std::ptr::null(), 0, name.as_ptr()) };
     // SAFETY: reads this thread's last error, which CreateMutexW just set.
     let taken = unsafe { GetLastError() } == ERROR_ALREADY_EXISTS;
-    // Without a mutex to be had, run unguarded rather than not at all.
-    if handle.is_null() || !taken {
-        return true;
-    }
     // SAFETY: a handle CreateMutexW returned and nothing else holds.
-    unsafe { CloseHandle(handle) };
+    let held = (!handle.is_null()).then(|| unsafe { OwnedHandle::from_raw_handle(handle) });
+    (held, taken)
+}
+
+/// The name of the mutex a quitting copy holds beside its claim.
+#[cfg(windows)]
+fn leaving(name: &str) -> String {
+    format!("{name}.leaving")
+}
+
+/// How long a start waits for a copy that quits, which has a few seconds of
+/// its own to close an activity and the session, or that has no window yet.
+#[cfg(windows)]
+const PATIENCE: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Claims the one running copy of the app for this person's session, for as
+/// long as the claim is held. A later start finds the running copy's main
+/// window by its class, brings it to the front and gets None. While the
+/// running copy quits, a start waits for its end and claims then.
+#[cfg(windows)]
+pub fn claim_instance(name: &str, class: &str) -> Option<Instance> {
+    use std::time::{Duration, Instant};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        FindWindowW, IsIconic, SW_RESTORE, SetForegroundWindow, ShowWindow,
+    };
     let class = wide(class);
-    // The running copy may still be opening its window.
-    for _ in 0..20 {
-        // SAFETY: a NUL-terminated class name and no title.
-        let window = unsafe { FindWindowW(class.as_ptr(), std::ptr::null()) };
-        if !window.is_null() {
-            // SAFETY: a window handle FindWindowW returned; a closed one
-            // makes these calls fail and nothing more.
-            unsafe {
-                if IsIconic(window) != 0 {
-                    ShowWindow(window, SW_RESTORE);
-                }
-                SetForegroundWindow(window);
-            }
-            break;
+    let end = Instant::now() + PATIENCE;
+    loop {
+        let (held, taken) = mutex(name);
+        if held.is_none() || !taken {
+            return Some(Instance { _mutex: held });
         }
-        std::thread::sleep(std::time::Duration::from_millis(100));
+        // Held open here, it would outlive the copy that made it.
+        drop(held);
+        let quitting = mutex(&leaving(name)).1;
+        if !quitting {
+            // SAFETY: a NUL-terminated class name and no title.
+            let window = unsafe { FindWindowW(class.as_ptr(), std::ptr::null()) };
+            if !window.is_null() {
+                // SAFETY: a window handle FindWindowW returned; a closed one
+                // makes these calls fail and nothing more.
+                unsafe {
+                    if IsIconic(window) != 0 {
+                        ShowWindow(window, SW_RESTORE);
+                    }
+                    SetForegroundWindow(window);
+                }
+                return None;
+            }
+        }
+        if Instant::now() >= end {
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(50));
     }
-    false
+}
+
+/// Tells later starts that the copy holding the claim is quitting, until
+/// this process ends.
+#[cfg(windows)]
+pub fn leave_instance(name: &str) {
+    std::mem::forget(mutex(&leaving(name)))
+}
+
+#[cfg(all(test, windows))]
+mod instance_tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow};
+
+    // A window nobody sees, of a class every Windows has.
+    const CLASS: &str = "STATIC";
+
+    #[test]
+    fn a_start_hands_over_to_a_running_copy_and_waits_for_a_quitting_one() {
+        let class = wide(CLASS);
+        // SAFETY: a NUL-terminated class name; the rest may be null.
+        let window = unsafe {
+            let none = std::ptr::null_mut;
+            CreateWindowExW(
+                0,
+                class.as_ptr(),
+                std::ptr::null(),
+                0,
+                0,
+                0,
+                1,
+                1,
+                none(),
+                none(),
+                none(),
+                std::ptr::null(),
+            )
+        };
+        assert!(!window.is_null());
+        let name = format!("online.stellarr.test-{}", std::process::id());
+        let first = claim_instance(&name, CLASS).expect("the first start claims");
+        // It runs and has its window: a start hands over and waits for
+        // nothing, or it would come back only once its patience is over.
+        let at = Instant::now();
+        assert!(claim_instance(&name, CLASS).is_none());
+        assert!(at.elapsed() < PATIENCE);
+        // It quits, and its window is there to the end.
+        leave_instance(&name);
+        let ended = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(500));
+            drop(first);
+        });
+        let next = claim_instance(&name, CLASS);
+        assert!(next.is_some(), "nobody took the start over, and it gave up");
+        ended.join().unwrap();
+        // SAFETY: the window this thread made above.
+        unsafe { DestroyWindow(window) };
+    }
 }
 
 // Unix paths: Windows takes its folder from the system instead.
