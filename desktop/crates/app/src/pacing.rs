@@ -216,9 +216,6 @@ impl Pacing {
                 }
             }
         });
-        let rate = window
-            .current_monitor()
-            .and_then(|m| m.refresh_rate_millihertz());
         let start = Instant::now();
         Self {
             start,
@@ -233,7 +230,7 @@ impl Pacing {
             begun: Vec::new(),
             frames: Vec::new(),
             reports: 0,
-            refresh: Duration::from_secs_f64(1000. / f64::from(rate.unwrap_or(60_000).max(1000))),
+            refresh: crate::beat::refresh(window),
             #[cfg(target_os = "macos")]
             active: false,
             #[cfg(target_os = "macos")]

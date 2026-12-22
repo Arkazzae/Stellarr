@@ -4,9 +4,13 @@ use std::sync::{
 };
 use stellarr_ui::paint::Surface;
 use wgpu::{self as w, util::TextureBlitterBuilder};
-use winit::{dpi::PhysicalSize, window::Window};
+use winit::{
+    dpi::PhysicalSize,
+    raw_window_handle::{HasWindowHandle, RawWindowHandle},
+    window::Window,
+};
 
-use crate::Result;
+use crate::{Result, journal};
 
 /// Wakes the event loop from the thread a GPU callback runs on.
 pub type Waker = Arc<dyn Fn() + Send + Sync>;
@@ -44,6 +48,37 @@ pub struct Gpu {
     view: w::TextureView,
 }
 
+/// The window system of a desktop that has more than one.
+pub fn server(window: &Window) -> Option<&'static str> {
+    match window.window_handle().ok()?.as_raw() {
+        RawWindowHandle::Wayland(_) => Some("Wayland"),
+        RawWindowHandle::Xlib(_) | RawWindowHandle::Xcb(_) => {
+            let within = std::env::var_os("WAYLAND_DISPLAY").is_some();
+            Some(if within { "X11 within Wayland" } else { "X11" })
+        }
+        _ => None,
+    }
+}
+
+/// How the frames of a window take turns on the display. The first mode a
+/// driver offers says nothing: Mesa's on X11 and Direct3D 12's wait for no
+/// refresh, so that a motion drew as often as the machine could, and on X11
+/// tore. In turn, which every surface has, each frame gets a refresh of its
+/// own.
+///
+/// On Wayland winit draws only once the compositor asks for a frame, so the
+/// latest one is always due. Drivers that queue frames there wait for the
+/// compositor a second time, inside present, and it asks nothing of a window
+/// nobody sees: the app would stand still with it.
+fn turns(offered: &[w::PresentMode], window: &Window) -> w::PresentMode {
+    let latest = w::PresentMode::Mailbox;
+    if server(window) == Some("Wayland") && offered.contains(&latest) {
+        latest
+    } else {
+        w::PresentMode::Fifo
+    }
+}
+
 impl Gpu {
     /// The first window, on a device of its own. `wake` runs when the
     /// device is lost.
@@ -60,14 +95,21 @@ impl Gpu {
             })
             .await?;
         let info = adapter.get_info();
-        println!(
-            "{} {} • {} {:?} {:?}",
+        let offered = surface.get_capabilities(&adapter).present_modes;
+        let mut told = format!(
+            "{} {} • {} {:?} {:?} {} {}",
             std::env::consts::OS,
             std::env::consts::ARCH,
             info.name,
             info.backend,
-            info.device_type
+            info.device_type,
+            info.driver,
+            info.driver_info
         );
+        let on = server(&window).map_or(String::new(), |server| format!("{server}, "));
+        told += &format!(" • {on}{:?} of {offered:?}", turns(&offered, &window));
+        println!("{told}");
+        journal::note(&told);
         let (device, queue) = adapter
             .request_device(&w::DeviceDescriptor {
                 required_limits: w::Limits::downlevel_webgl2_defaults()
@@ -164,6 +206,7 @@ impl Gpu {
                 })
                 .ok_or("Adapter lacks compatible RGBA8 display views")?;
         }
+        config.present_mode = turns(&surface.get_capabilities(adapter).present_modes, &window);
         // The canvas has the surface's size: a copy, pixel for pixel.
         let blitter = TextureBlitterBuilder::new(device, config.format)
             .sample_type(w::FilterMode::Nearest)

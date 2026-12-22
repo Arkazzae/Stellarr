@@ -11,10 +11,15 @@
 //! display is not listened to for it.
 //!
 //! The display takes a refresh or two to begin to tell. Until then frames
-//! go by the clock, one a step, so that a motion has no hole at its start.
+//! go by a clock of their own at the display's rate, so that a motion has no
+//! hole at its start. Where the system does not tell at all, on Windows and
+//! X11, they always do: a frame that comes less than a refresh after its
+//! turn is taken to be on time, so the turns stay even and the queue short.
 //!
-//! Elsewhere every frame is drawn when it is asked for.
+//! On Wayland every frame is drawn when it is asked for. The compositor
+//! says when it takes the next one, and winit does not ask before.
 use std::time::{Duration, Instant};
+use winit::window::Window;
 
 /// A frame this long after the last one comes alone: one and a half
 /// refreshes at 60 Hz.
@@ -24,9 +29,6 @@ const ALONE: Duration = Duration::from_millis(25);
 const QUIET: Duration = Duration::from_millis(100);
 /// How long before a refresh a frame has to begin to be shown by it.
 const READY: Duration = Duration::from_millis(8);
-/// How long after the last frame the next one goes while the display, just
-/// listened to again, has not told a refresh yet: one at 60 Hz.
-const STEP: Duration = Duration::from_millis(17);
 /// How long a frame waits for a refresh before it goes without one, and how
 /// many in a row do before the display is not asked again.
 const LATE: Duration = Duration::from_millis(100);
@@ -42,6 +44,16 @@ pub enum Turn {
     Wait,
 }
 
+/// How long the display a window is on shows one picture: a 60th of a second
+/// where the system names no rate, or one that stands for none.
+pub fn refresh(window: &Window) -> Duration {
+    let rate = window
+        .current_monitor()
+        .and_then(|m| m.refresh_rate_millihertz())
+        .filter(|rate| *rate >= 20_000);
+    Duration::from_secs_f64(1000. / f64::from(rate.unwrap_or(60_000)))
+}
+
 #[derive(Default)]
 pub struct Beat {
     /// Listens to the display, or stops; None where it does not tell.
@@ -49,6 +61,10 @@ pub struct Beat {
     listening: bool,
     /// Since when, while it has not told any refresh.
     asked: Option<Instant>,
+    /// From one frame to the next by the clock; zero for no clock.
+    step: Duration,
+    /// When it has the next one go.
+    due: Option<Instant>,
     /// When the frame that waits for a refresh was asked for.
     wanted: Option<Instant>,
     /// The refresh that has come for it.
@@ -62,28 +78,41 @@ pub struct Beat {
 }
 
 impl Beat {
-    #[cfg(any(target_os = "macos", test))]
-    pub fn new(listen: Option<Box<dyn Fn(bool)>>) -> Self {
+    /// Of a display that shows a picture for `step`, and tells its refreshes
+    /// to who has it `listen`.
+    pub fn new(listen: Option<Box<dyn Fn(bool)>>, step: Duration) -> Self {
         Self {
             listen,
+            step,
             ..Default::default()
+        }
+    }
+
+    /// The window may be on another display.
+    pub fn moved(&mut self, step: impl FnOnce() -> Duration) {
+        if !self.step.is_zero() {
+            self.step = step()
         }
     }
 
     /// The window is asked for a frame.
     pub fn turn(&mut self, now: Instant) -> Turn {
-        if self.listen.is_none() {
-            return Turn::Now;
-        }
         let come = self.come.take();
-        let alone = !self.listening && self.last.is_none_or(|last| now - last > ALONE);
-        if std::mem::take(&mut self.at_once) || come.is_some() || alone {
+        let free = if self.listen.is_some() {
+            !self.listening && self.last.is_none_or(|last| now - last > ALONE)
+        } else {
+            self.due.is_none_or(|due| due <= now)
+        };
+        if std::mem::take(&mut self.at_once) || come.is_some() || free {
             self.wanted = None;
             self.last = Some(now);
             self.early = come.is_none().then_some(now);
+            let turn = come.or(self.due).filter(|turn| *turn <= now);
+            let even = turn.filter(|turn| now - *turn < self.step);
+            self.due = Some(even.unwrap_or(now) + self.step);
             return come.map_or(Turn::Now, Turn::At);
         }
-        if !self.listening {
+        if self.listen.is_some() && !self.listening {
             self.asked = Some(now)
         }
         self.listen(true);
@@ -120,16 +149,18 @@ impl Beat {
     /// When the frame that waits goes without its refresh.
     pub fn late(&self) -> Option<Instant> {
         let wanted = self.wanted?;
-        Some(match self.last.filter(|_| self.asked.is_some()) {
-            Some(last) => wanted.max(last + STEP),
-            None => wanted + LATE,
+        Some(if self.listen.is_none() || self.asked.is_some() {
+            self.due.map_or(wanted, |due| due.max(wanted))
+        } else {
+            wanted + LATE
         })
     }
 
     /// It does. A display that says nothing any more is left alone.
     pub fn missed(&mut self, now: Instant) {
         // It takes a refresh or two to begin.
-        if self.asked.is_some_and(|asked| now - asked < LATE) {
+        let begins = self.asked.is_some_and(|asked| now - asked < LATE);
+        if begins || self.listen.is_none() {
             return self.at_once();
         }
         self.listen(false);
@@ -167,19 +198,55 @@ mod tests {
     use super::*;
     use std::{cell::Cell, rc::Rc};
 
+    const STEP: Duration = Duration::from_millis(17);
+
     fn heard() -> (Beat, Rc<Cell<bool>>) {
         let on = Rc::new(Cell::new(false));
         let told = on.clone();
-        (Beat::new(Some(Box::new(move |on| told.set(on)))), on)
+        (Beat::new(Some(Box::new(move |on| told.set(on))), STEP), on)
     }
 
     #[test]
-    fn a_display_that_does_not_tell_leaves_every_frame_as_it_comes() {
+    fn a_display_that_does_not_tell_has_frames_go_by_the_clock() {
+        let mut beat = Beat::new(None, STEP);
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        assert_eq!(beat.turn(at(0)), Turn::Now);
+        // The loop wakes a little late, and the turns stay where they are.
+        for n in 1..100 {
+            assert_eq!(beat.turn(at(n * 17 - 10)), Turn::Wait);
+            assert_eq!(beat.turn(at(n * 17 - 5)), Turn::Wait);
+            assert_eq!(beat.late(), Some(at(n * 17)));
+            let woken = at(n * 17 + n % 3);
+            beat.missed(woken);
+            assert_eq!(beat.turn(woken), Turn::Now);
+            assert!(!beat.waits());
+        }
+        // So they do for a frame wanted a little after its turn.
+        assert_eq!(beat.turn(at(1705)), Turn::Now);
+        assert_eq!(beat.turn(at(1706)), Turn::Wait);
+        assert_eq!(beat.late(), Some(at(1717)));
+        // One after a rest goes at once, and the turns begin with it.
+        beat.rest();
+        assert_eq!(beat.turn(at(3000)), Turn::Now);
+        assert_eq!(beat.turn(at(3001)), Turn::Wait);
+        assert_eq!(beat.late(), Some(at(3017)));
+        // A display with another rate has turns of its own.
+        beat.missed(at(3017));
+        beat.moved(|| Duration::from_millis(8));
+        assert_eq!(beat.turn(at(3017)), Turn::Now);
+        assert_eq!(beat.turn(at(3018)), Turn::Wait);
+        assert_eq!(beat.late(), Some(at(3025)));
+    }
+
+    #[test]
+    fn a_system_that_asks_for_frames_gets_every_one() {
         let mut beat = Beat::default();
         let now = Instant::now();
         for _ in 0..3 {
             assert_eq!(beat.turn(now), Turn::Now);
             assert!(!beat.waits() && beat.late().is_none());
+            beat.moved(|| STEP);
         }
     }
 
@@ -290,7 +357,10 @@ mod tests {
             }
             assert!(!on.get());
         }
-        assert_eq!(beat.turn(now), Turn::Now);
+        // From then on they go by the clock alone.
+        assert_eq!(beat.turn(now), Turn::Wait);
+        assert_eq!(beat.late(), Some(now + STEP));
+        assert!(!on.get());
         // One that tells in between is heard again.
         let (mut beat, _) = heard();
         beat.turn(now);

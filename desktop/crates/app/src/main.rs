@@ -185,19 +185,23 @@ fn address(window: &Window) -> Option<usize> {
 }
 
 /// Follows the refreshes of the display a window is on, where the system
-/// tells them.
-#[cfg(target_os = "macos")]
+/// tells them, and its rate where it does not.
+#[cfg_attr(not(target_os = "macos"), expect(unused_variables))]
 fn beat(window: &Window, role: Role, wake: EventLoopProxy<Wake>) -> beat::Beat {
-    let link = address(window).and_then(|view| {
-        stellarr_client::display::Link::new(view, move |at| {
-            let _ = wake.send_event(Wake::Beat(role, at));
+    if gpu::server(window) == Some("Wayland") {
+        return Default::default();
+    }
+    #[cfg(target_os = "macos")]
+    let listen = address(window)
+        .and_then(|view| {
+            stellarr_client::display::Link::new(view, move |at| {
+                let _ = wake.send_event(Wake::Beat(role, at));
+            })
         })
-    });
-    beat::Beat::new(link.map(|link| Box::new(move |on| link.run(on)) as Box<dyn Fn(bool)>))
-}
-#[cfg(not(target_os = "macos"))]
-fn beat(_: &Window, _: Role, _: EventLoopProxy<Wake>) -> beat::Beat {
-    Default::default()
+        .map(|link| Box::new(move |on| link.run(on)) as Box<dyn Fn(bool)>);
+    #[cfg(not(target_os = "macos"))]
+    let listen = None;
+    beat::Beat::new(listen, beat::refresh(window))
 }
 
 impl From<accesskit_winit::Event> for Wake {
@@ -988,6 +992,11 @@ impl State {
         };
         if let Some(pacing) = self.pacing.as_mut().filter(|_| role == Role::Main) {
             pacing.told(&event)
+        }
+        if let WindowEvent::Moved(_) = event
+            && let Some(win) = self.win(role)
+        {
+            win.beat.moved(|| beat::refresh(&win.window))
         }
         match event {
             WindowEvent::Focused(true) => {
