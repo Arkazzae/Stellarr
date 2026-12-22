@@ -270,6 +270,7 @@ Known differences:
 - The 29 letters Outfit lacks and other scripts come from the system's fonts, and so can look different on each system. On a system with no fonts at all the app still draws Outfit.
 - A soft hyphen lets a line end but is not drawn there. The web shows it as a hyphen.
 - A line that is within a few 64ths of a pixel of its room may end a word earlier or later than on the web, as each letter's width is rounded to 1/64 px.
+- At 125 % and above small text in some rows sits 1, seldom 2 to 4, device pixels above or below the web's.
 
 ## Motion
 
