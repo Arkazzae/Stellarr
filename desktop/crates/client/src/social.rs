@@ -683,6 +683,7 @@ pub(crate) async fn run(
     vault: &mut crate::e2ee::Vault,
     me: &str,
 ) -> ResultWire<View> {
+    let back = matches!(op, Op::Refresh);
     let mut result = execute(api, op, vault, me).await?;
     // Navigation stops neither a transfer nor a call, as on the web: only
     // history read with the recovery code closes. Unlocking another
@@ -692,9 +693,14 @@ pub(crate) async fn run(
             vault.leave();
             vault.opened = Some(id.clone())
         }
-        View::List(_) | View::Invited(..) => {
-            vault.leave();
-            vault.opened = None
+        // A friendship changed from the open conversation leaves it open,
+        // while the server still has it.
+        View::List(list) | View::Invited(_, _, list) => {
+            let there = |id: &String| list.conversations.iter().any(|c| c.id == *id);
+            if back || !vault.opened.as_ref().is_some_and(there) {
+                vault.leave();
+                vault.opened = None
+            }
         }
         _ => {}
     }

@@ -1547,6 +1547,46 @@ fn preview_friends() {
     }
 }
 
+/// As on the web, only a block takes the conversation of the two away.
+#[test]
+fn a_friendship_changed_in_a_conversation_leaves_it_open() {
+    // From the profile beside it, or from the person's card and menu.
+    for card in [false, true] {
+        for op in [Op::Remove("maja".into()), Op::Block("maja".into())] {
+            let mut scene = home(1280, 720);
+            let open = View::Conversation(plain(friends()), "dm".into(), page(false));
+            scene.social_result(open);
+            scene.take_action();
+            scene.social.field.body = "szkic".into();
+            if card {
+                scene.quiet_relation(op.clone())
+            } else {
+                scene.send_private(op.clone())
+            }
+            assert_eq!(scene.take_action(), Some(Action::Social(op.clone())));
+            let blocked = matches!(op, Op::Block(_));
+            let mut list = plain(friends());
+            list.friends.retain(|f| f.user.id != "maja");
+            if blocked {
+                list.conversations.clear();
+            }
+            scene.social_result(View::List(list));
+            let p = &scene.social;
+            assert_eq!(p.conversation.is_none(), blocked, "{op:?}");
+            assert_eq!(p.field.body, if blocked { "" } else { "szkic" });
+            assert!(!p.pending && p.notice.is_empty() && p.list.friends.len() == 6);
+        }
+    }
+    // The way back to the lists still leads there.
+    let mut scene = home(1280, 720);
+    let open = View::Conversation(plain(friends()), "dm".into(), page(false));
+    scene.social_result(open);
+    scene.take_action();
+    scene.send_private(Op::Refresh);
+    scene.social_result(View::List(plain(friends())));
+    assert!(scene.social.conversation.is_none());
+}
+
 #[test]
 fn an_invite_from_the_member_menu_answers_quietly() {
     use stellarr_client::social::Invite;

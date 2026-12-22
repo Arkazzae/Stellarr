@@ -777,8 +777,11 @@ impl ChatScene {
     }
     /// Sends a friendship change without opening the conversations panel,
     /// which would also mute the microphone. The result updates the list or
-    /// shows its error as a notice.
+    /// shows its error as a notice. The open panel takes it itself.
     pub(crate) fn quiet_relation(&mut self, op: SocialOp) {
+        if self.social.open {
+            return self.send_befriending(op);
+        }
         self.shell.relation = Some(op.clone());
         self.action = Some(Action::Social(op));
     }

@@ -967,7 +967,12 @@ impl ChatScene {
             return None;
         }
         let preview_allowed = p.pending && p.transferring && (p.unlocked || p.history);
-        let asked = p.friends.answered(&view);
+        // A refused message is no answer to what the lists wait for.
+        let asked = if unsent {
+            None
+        } else {
+            p.friends.answered(&view)
+        };
         let under_way = p.switching == Some(Switching::UnderWay);
         p.switching = match (&view, p.switching) {
             (View::Error(_), Some(_)) => Some(Switching::Failed),
@@ -1009,9 +1014,11 @@ impl ChatScene {
                         p.friends.add = Draft::default();
                     }
                     p.friends.answer = Some((answer, name));
+                    p.list = list;
+                    self.friends_synced();
+                } else {
+                    return self.social_view(View::Sync(list));
                 }
-                p.list = list;
-                self.friends_synced();
             }
             View::Queued(id) => {
                 // The bar over the field counts it: no words, as on the web.
@@ -1209,9 +1216,14 @@ impl ChatScene {
                 }
             }
             View::List(list) => {
-                // News for the lists change nothing else; an answer to what
-                // was pressed in a conversation leaves it.
-                if asked.is_none() && p.conversation.is_some() {
+                // As on the web, a friendship that changes leaves the open
+                // conversation as it is; only a block takes it away, and the
+                // way back to the lists.
+                if let Some((id, _)) = &p.conversation {
+                    let there = list.conversations.iter().any(|c| c.id == *id);
+                    if asked.is_some() && there {
+                        return self.social_view(View::Sync(list));
+                    }
                     p.leave_conversation();
                 }
                 p.list = list;
@@ -2057,10 +2069,20 @@ impl ChatScene {
         };
         self.send_private(op);
     }
+    /// Sends a friendship's change asked for on a person's card or in their
+    /// menu while this side is open. What else is on its way goes on.
+    pub(crate) fn send_befriending(&mut self, op: Op) {
+        let p = &mut self.social;
+        if !p.friends.asked.contains(&op) {
+            p.friends.asked.push(op.clone());
+            p.pending = true;
+            self.action = Some(Action::Social(op));
+        }
+    }
     /// Sends `op`, and shows that it is on its way.
     fn send_private(&mut self, op: Op) {
         let p = &mut self.social;
-        if p.conversation.is_none() && p.security.is_none() {
+        if p.conversation.is_none() && p.security.is_none() || befriends(&op) {
             // The lists stay live while they wait: each press goes on in its
             // turn, the same one only once.
             if p.friends.asked.contains(&op) {
@@ -2474,6 +2496,14 @@ fn sealed_words() -> &'static str {
 /// Encryption is on in this conversation.
 fn encrypted(c: &Conversation) -> bool {
     c.encryption.as_ref().is_some_and(|e| e.state == "on")
+}
+/// It changes who is a friend or blocked, and nothing that is open.
+fn befriends(op: &Op) -> bool {
+    use Op::*;
+    matches!(
+        op,
+        Invite(_) | Accept(_) | Dismiss(_) | Remove(_) | Block(_) | Unblock(_)
+    )
 }
 /// Switching encryption off in `c`, or agreeing here to go on without it
 /// where the server says it is off already.

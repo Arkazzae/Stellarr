@@ -271,6 +271,7 @@ impl Stand {
             {
                 (200, json!({"messages":[],"nextCursor":null}))
             }
+            ("DELETE", p) if p.starts_with("/api/social/friends/") => (200, json!({})),
             ("GET", "/api/me/encryption/backup") => (200, self.params.clone()),
             // As `register_device` (api/crates/server/src/encryption/account.rs):
             // the same key again is the same device; a new one is listed
@@ -1100,6 +1101,22 @@ async fn a_call_takes_the_epoch_for_new_keys_and_goes_on() {
     let sequence = next.give_to(&mut session, &id, &peer).unwrap();
     assert_eq!(session.switch(sequence), Ok(true));
     assert!(!ends.has_changed().unwrap());
+}
+
+#[tokio::test]
+async fn a_friend_removed_from_the_open_conversation_leaves_it_open() {
+    let mut chat = Chat::new(false).await;
+    let (api, me, id) = (chat.api.clone(), chat.me.clone(), chat.id.clone());
+    for (op, open) in [
+        (Op::Read(id.clone(), None), true),
+        (Op::Remove(chat.peer.clone()), true),
+        (Op::Refresh, false),
+        // Nothing is open on the Friends page, and nothing opens.
+        (Op::Remove(chat.peer.clone()), false),
+    ] {
+        assert!(social::run(&api, op, &mut chat.vault, &me).await.is_ok());
+        assert_eq!(chat.vault.opened, open.then(|| id.clone()));
+    }
 }
 
 #[tokio::test]
