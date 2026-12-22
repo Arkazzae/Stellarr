@@ -800,6 +800,7 @@ impl Vault {
     /// Everything that may have changed during an outage was read again.
     pub(crate) fn back(&mut self) {
         self.away = false;
+        self.newest.again();
     }
     /// After an outage. The hub does not repeat what it said meanwhile, so
     /// the account and this device are read again, as on the web

@@ -10,7 +10,8 @@ pub(crate) struct Newest {
     sealed: HashMap<String, Message>,
     // The epoch the newest message of each conversation was read under.
     epochs: HashMap<String, Epoch>,
-    // The epochs asked for with the key now kept here, each once.
+    // The epochs asked for with the key now kept here, each once a
+    // connection.
     asked: HashSet<String>,
     // The kept key that was, by its count, and whether it was of no use.
     kept: u32,
@@ -29,6 +30,13 @@ pub(crate) struct Found {
     epoch: Value,
 }
 
+impl Newest {
+    /// The connection is back: what it took with it is asked for once more,
+    /// and so is every other message still sealed. What was read stays read.
+    pub(super) fn again(&mut self) {
+        self.asked.clear()
+    }
+}
 impl Wanted {
     pub(crate) async fn fetch(self, api: std::sync::Arc<Api>) -> ResultWire<Found> {
         let id = &self.conversation;
@@ -89,9 +97,13 @@ impl Vault {
             .filter(|e| self.retired_readable(e))
             .ok_or(LOCKED)
     }
-    /// The next epoch to ask for. None while the kept key is of no use, or
-    /// there is none: another one starts over.
+    /// The next epoch to ask for. None while the connection is away, or
+    /// while the kept key is of no use or there is none: another one starts
+    /// over.
     pub(crate) fn next_newest(&mut self) -> Option<Wanted> {
+        if self.away {
+            return None;
+        }
         let kept = self.locker.kept();
         let n = &mut self.newest;
         if n.kept != kept {
@@ -146,4 +158,45 @@ impl Vault {
         self.present_newest(&mut message);
         message.decrypted.then_some(message)
     }
+}
+
+#[test]
+fn an_outage_leaves_what_was_read_and_asks_once_more_for_the_rest() {
+    let directory = json!({"currentEpoch":{"id":"now","sequence":1}});
+    let mut epoch = Epoch::sample("dm", "me", "peer", directory);
+    epoch.codes = vec!["code".into()];
+    let sealed = epoch.encrypt("m", "hi", &[]).unwrap();
+    let last = |conversation: &str, id: &str, epoch: &str| -> Message {
+        let mut sealed = sealed.clone();
+        sealed["epochId"] = json!(epoch);
+        serde_json::from_value(json!({
+            "id":id,"channelId":conversation,"content":"","createdAt":"now",
+            "author":{"id":"me","username":"me","displayName":"Me"},
+            "encrypted":sealed,"system":null,"attachments":[],
+        }))
+        .unwrap()
+    };
+    let reads = |vault: &mut Vault| {
+        let mut message = last("dm", "m", "now");
+        vault.present_newest(&mut message);
+        message.decrypted && message.content == "hi"
+    };
+    let asks = |vault: &mut Vault| vault.next_newest().map(|w| (w.conversation, w.epoch));
+    let mut vault = Vault::default();
+    vault.newest.epochs.insert("dm".into(), epoch);
+    assert!(reads(&mut vault));
+    vault.present_newest(&mut last("other", "n", "unknown"));
+    let other = Some(("other".to_owned(), "unknown".to_owned()));
+    // The answer to the only question is lost with the connection.
+    assert_eq!(asks(&mut vault), other);
+    assert_eq!(asks(&mut vault), None);
+    vault.away();
+    assert_eq!(asks(&mut vault), None);
+    assert!(reads(&mut vault));
+    vault.back();
+    assert_eq!(asks(&mut vault), other);
+    assert_eq!(asks(&mut vault), None);
+    // Signing out leaves nothing to read.
+    vault.lock();
+    assert!(!reads(&mut vault));
 }
