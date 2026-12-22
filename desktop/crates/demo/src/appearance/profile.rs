@@ -15,7 +15,7 @@ use stellarr_client::chat_ops::admin::{
 use stellarr_client::chat_ops::{Op, ResultView};
 use stellarr_ui::icons::draw as icon;
 use stellarr_ui::motion::{Calm, FAST, Pose};
-use stellarr_ui::text::{Face, centred};
+use stellarr_ui::text::{Face, breaks, centred};
 
 /// The API's limits in UTF-16 units, the unit the web's fields count in.
 const LIMITS: [usize; 3] = [64, 32, 2000];
@@ -212,15 +212,15 @@ fn handle(name: &str, pronouns: &str, room: u32) -> Vec<(usize, i32, String)> {
     let from = dot + face.width("·") + 8;
     // As many words as fit after the dot; the first one never leaves it.
     let mut cut = pronouns.len();
-    while from + face.width(&pronouns[..cut]) > room
-        && let Some(i) = pronouns[..cut].rfind(' ')
+    while from + face.width(pronouns[..cut].trim_end()) > room
+        && let Some(i) = breaks(&pronouns[..cut]).last()
     {
         cut = i;
     }
     let mut lines = vec![
         (0, 0, name),
         (0, dot as i32, "·".to_owned()),
-        (0, from as i32, pronouns[..cut].to_owned()),
+        (0, from as i32, pronouns[..cut].trim_end().to_owned()),
     ];
     let rest = pronouns[cut..].trim_start();
     if !rest.is_empty() {
@@ -929,7 +929,8 @@ impl ChatScene {
             // and the sentence no further than its longest word.
             let both = wide + name;
             let over = (both + GAP as u32).saturating_sub(free);
-            let word = text.split_whitespace().map(|w| REFUSED.fit(w)).max();
+            let word = crate::lines::words(text);
+            let word = word.map(|w| REFUSED.fit(w.trim_end())).max();
             let wide = wide.saturating_sub(over * wide / both);
             let wide = wide.max(word.unwrap_or(0));
             said = REFUSED.tall(text, wide);
@@ -2101,6 +2102,9 @@ mod tests {
         assert_eq!(lines[2].2, "ona/jej lub");
         assert_eq!(lines[3], (1, 0, "on/jego".to_owned()));
         assert_eq!(parts(10)[2].2, "ona/jej");
+        let room = from as u32 + face.width("oni-") + 2;
+        let lines = handle("ada", "oni-ich", room);
+        assert_eq!((&*lines[2].2, &*lines[3].2), ("oni-", "ich"));
     }
     #[test]
     fn a_previewed_bio_takes_its_lines_and_the_space_of_its_own_box() {
