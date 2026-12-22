@@ -17,6 +17,7 @@ mod session;
 #[cfg(feature = "shots")]
 mod shots;
 mod touch;
+mod zoom;
 use session::Session;
 
 use std::{
@@ -339,6 +340,10 @@ struct Win {
     full: bool,
     /// F11 filled the screen, whatever the view asks for besides.
     wide: bool,
+    /// How large the view is over the screen's scale, in percent, and what
+    /// that comes to in this window.
+    percent: u32,
+    zoom: f64,
     ime_allowed: bool,
     title: String,
     frames: usize,
@@ -450,6 +455,8 @@ impl Win {
             retry: None,
             full: false,
             wide: false,
+            percent: 100,
+            zoom: 1.,
             ime_allowed: false,
             title,
             frames: 0,
@@ -459,8 +466,13 @@ impl Win {
         })
     }
 
+    /// Device pixels to one of the view's.
+    fn scale(&self) -> f64 {
+        self.window.scale_factor() * self.zoom
+    }
+
     fn sync_access(&mut self, scene: &mut Session) {
-        let scale = self.window.scale_factor();
+        let scale = self.scale();
         let visible = self.drawable && !self.hidden;
         let role = self.role;
         if let Some(update) = self.access.update(|| match role {
@@ -482,10 +494,13 @@ impl Win {
             // one. A window under the view's smallest size, which a tiling
             // window manager may make, shows the top left part undistorted
             // and the pointer still lands where it points.
-            let scale = self.window.scale_factor();
+            let inside: LogicalSize<f64> = size.to_logical(self.window.scale_factor());
+            let floor = self.role.floor();
+            self.zoom = zoom::factor(self.percent, inside.into(), floor);
+            let scale = self.scale();
             let shown = self.gpu.as_ref().map_or(size, |gpu| gpu.fit(size));
             let cover = |device: u32| (f64::from(device) / scale - 1e-6).ceil().max(1.) as u32;
-            let (fw, fh) = self.role.floor();
+            let (fw, fh) = floor;
             let (w, h) = (cover(shown.width).max(fw), cover(shown.height).max(fh));
             if let Some(gpu) = &mut self.gpu {
                 gpu.resize(size);
@@ -715,6 +730,7 @@ impl State {
         state
             .scene
             .scheme(state.main.window.theme() == Some(winit::window::Theme::Light));
+        state.main.percent = state.place.zoom();
         state.main.resize(&mut state.scene)?;
         Ok(state)
     }
@@ -966,7 +982,7 @@ impl State {
         };
         match told {
             Some(t) => {
-                let scale = win.window.scale_factor();
+                let scale = win.scale();
                 win.fingers.touch(t, scale, now, &mut shown);
             }
             None => win.fingers.hold(now, &mut shown),
@@ -1062,13 +1078,15 @@ impl State {
                 }
             }
             _ if mode == Mode::Interactive => {
-                let actions = main.input.route(
-                    event,
-                    main.window.scale_factor(),
-                    self.scene.shortcut_scene(),
-                );
+                let actions = main
+                    .input
+                    .route(event, main.scale(), self.scene.shortcut_scene());
+                let zoom = main.input.zoom.take();
                 if std::mem::take(&mut main.input.full) {
                     self.toggle_full(Role::Main);
+                }
+                if let Some(by) = zoom {
+                    self.zoom(by)?;
                 }
                 self.take_pasted(now);
                 for action in actions {
@@ -1149,7 +1167,7 @@ impl State {
             }
             _ if mode != Mode::Interactive => {}
             _ if role == Role::Popout => {
-                let scale = win.window.scale_factor();
+                let scale = win.scale();
                 let input = &mut win.input;
                 // The talk key and the call's shortcuts work here as well.
                 let actions = self
@@ -1160,8 +1178,12 @@ impl State {
                 // The stage's window has no field to take pasted files.
                 input.pasted.clear();
                 input.picture = None;
+                let zoom = input.zoom.take();
                 if std::mem::take(&mut input.full) {
                     self.toggle_full(Role::Popout);
+                }
+                if let Some(by) = zoom {
+                    self.zoom(by)?;
                 }
                 for action in actions {
                     // The call's own window has no eased scrolling.
@@ -1191,7 +1213,7 @@ impl State {
                 }
             }
             _ => {
-                let Some(action) = win.input.translate(event, win.window.scale_factor()) else {
+                let Some(action) = win.input.translate(event, win.scale()) else {
                     return Ok(());
                 };
                 let Some(chat) = self.scene.shortcut_scene() else {
@@ -1284,8 +1306,10 @@ impl State {
                     wake.clone(),
                     self.main.gpu.as_ref(),
                 )
-                .and_then(|mut win| win.resize(&mut self.scene).map(|()| win))
-                {
+                .and_then(|mut win| {
+                    win.percent = self.main.percent;
+                    win.resize(&mut self.scene).map(|()| win)
+                }) {
                     Ok(win) => self.popout = Some(win),
                     Err(err) => {
                         journal::write(&format!("Could not open the call's window: {err}"));
@@ -1391,6 +1415,23 @@ impl State {
         attributes.with_position(PhysicalPosition::new(x, y))
     }
 
+    /// Makes everything larger or smaller, in the call's window as well: they
+    /// are one page's to a browser. The picture in picture stays as it is.
+    fn zoom(&mut self, by: zoom::Zoom) -> Result<()> {
+        // A window too small for the whole of it shows less.
+        let shown = (self.main.zoom * 100.).round() as u32;
+        let percent = by.of(shown.min(self.main.percent));
+        self.place.zoomed(percent);
+        for win in [Some(&mut self.main), self.popout.as_mut()]
+            .into_iter()
+            .flatten()
+        {
+            win.percent = percent;
+            win.resize(&mut self.scene)?;
+        }
+        Ok(())
+    }
+
     /// F11, as in a browser: the window fills the screen, or leaves it along
     /// with the stage or the video that filled it. Escape takes back only
     /// what those asked for.
@@ -1422,10 +1463,10 @@ impl State {
         } = self;
         let (mut full, mut popout_full) = (false, false);
         if let Some(chat) = scene.shortcut_scene() {
-            chat.stage_visibility(main.hidden || !main.drawable, main.window.scale_factor());
+            chat.stage_visibility(main.hidden || !main.drawable, main.scale());
             chat.gif_visibility(!main.hidden && main.drawable && main.window.has_focus());
             if let Some(win) = popout.as_ref() {
-                chat.popout_visibility(win.hidden || !win.drawable, win.window.scale_factor());
+                chat.popout_visibility(win.hidden || !win.drawable, win.scale());
             }
             full = chat.stage_fullscreen() || chat.clip_fullscreen();
             popout_full = chat.popout_fullscreen();
@@ -1548,6 +1589,7 @@ impl State {
                 None => return Ok(()),
             },
         };
+        let scale = win.scale();
         // A lost device waits for its replacement, which redraws.
         let Some(gpu) = win.gpu.as_mut().filter(|gpu| !gpu.lost()) else {
             return Ok(());
@@ -1588,7 +1630,7 @@ impl State {
             } else if mode == Mode::Benchmark && !stage_bench {
                 scene.event(Event::Scroll(-17), now);
             }
-            scene.rescale(win.window.scale_factor());
+            scene.rescale(scale);
         }
         let reduce = scene.reduced_motion(calm.on());
         let behind = tick(scene, ticked, now, role);
@@ -1643,7 +1685,7 @@ impl State {
                     }
                     if let Some((x, y)) = caret {
                         win.window.set_ime_cursor_area(
-                            LogicalPosition::new(x, y),
+                            LogicalPosition::new(f64::from(x) * win.zoom, f64::from(y) * win.zoom),
                             LogicalSize::new(1, 1),
                         );
                     }
@@ -1864,7 +1906,7 @@ impl State {
             }) else {
                 return;
             };
-            let scale = win.window.scale_factor();
+            let scale = win.scale();
             // The picture in picture has nothing to act on.
             if let Some(request) = win.access.event(event.window_event)
                 && role != Role::Pip

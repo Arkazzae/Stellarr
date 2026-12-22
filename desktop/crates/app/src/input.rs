@@ -1,3 +1,4 @@
+use crate::zoom::{Turned, Zoom};
 use std::time::{Duration, Instant};
 use stellarr_client::voice::keys::{Bindings, Chord, TALK};
 use stellarr_demo::{ChatScene, Event, Key};
@@ -28,6 +29,9 @@ pub struct Input {
     held: Vec<String>,
     /// F11 was pressed: the window is to fill the screen, or to leave it.
     pub full: bool,
+    /// How much larger or smaller everything is to be.
+    pub zoom: Option<Zoom>,
+    turned: Turned,
 }
 
 /// Web `DropOverlay` `MAX_FILES`: a drop adds its first five files.
@@ -220,6 +224,12 @@ impl Input {
             out.extend(self.translate(event, scale));
             return out;
         }
+        if let WindowEvent::MouseWheel { delta, .. } = event
+            && self.modifiers == ModifiersState::CONTROL
+        {
+            self.zoom = self.turned.by(delta, scale);
+            return Vec::new();
+        }
         let wants = press.is_some() && chat.as_deref().is_some_and(|chat| chat.wants_raw_keys());
         let composing = self.composing;
         self.claimed = false;
@@ -234,16 +244,20 @@ impl Input {
         raw.into_iter().chain(meaning).collect()
     }
 
-    /// Whether a press is the window's own, as a browser keeps F11: neither
-    /// a field nor an activity's page gets it, but a shortcut of the
-    /// person's own on it goes first.
+    /// Whether a press is the window's own, as a browser keeps F11 and the
+    /// zoom: neither a field nor an activity's page gets it, but a shortcut
+    /// of the person's own on it goes first.
     fn window_key(&mut self, press: &Press) -> bool {
-        let f11 = press.code.as_deref() == Some("F11") && self.modifiers.is_empty();
-        if !f11 || !press.down || press.synthetic || self.claimed {
+        let code = press.code.as_deref().unwrap_or_default();
+        if !press.down || press.synthetic || self.claimed || self.composing {
             return false;
         }
-        self.full |= !press.repeat;
-        true
+        if code == "F11" && self.modifiers.is_empty() {
+            self.full |= !press.repeat;
+            return true;
+        }
+        self.zoom = Zoom::key(&press.key, code, self.modifiers);
+        self.zoom.is_some()
     }
 
     /// A key as it is, when it goes raw: a press the target wants that is

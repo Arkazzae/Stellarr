@@ -157,9 +157,13 @@ pub fn device_rect(r: Rect, scale: f32) -> Rect {
     let edge =
         |v: i64| ((v as f64 * scale + 0.5).floor() as i64).clamp(i32::MIN.into(), i32::MAX.into());
     let (x, y) = (edge(r.x.into()), edge(r.y.into()));
-    let right = edge(i64::from(r.x) + i64::from(r.width));
-    let bottom = edge(i64::from(r.y) + i64::from(r.height));
-    Rect::new(x as i32, y as i32, (right - x) as u32, (bottom - y) as u32)
+    // A line drawn smaller than it is keeps a pixel, as a browser's border.
+    let end = |from: i64, at: i32, long: u32| {
+        let end = edge(i64::from(at) + i64::from(long));
+        (end - from).max(i64::from(long > 0)) as u32
+    };
+    let (width, height) = (end(x, r.x, r.width), end(y, r.y, r.height));
+    Rect::new(x as i32, y as i32, width, height)
 }
 
 /// A logical length in whole device pixels, the nearest.

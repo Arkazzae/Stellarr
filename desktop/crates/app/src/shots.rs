@@ -137,8 +137,7 @@ impl State {
                 let touch = Touch {
                     device_id: DeviceId::dummy(),
                     phase,
-                    location: LogicalPosition::new(x, y)
-                        .to_physical(self.main.window.scale_factor()),
+                    location: LogicalPosition::new(x, y).to_physical(self.main.scale()),
                     force: None,
                     id: 0,
                 };

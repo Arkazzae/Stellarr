@@ -15,6 +15,8 @@ pub struct Place {
     pub at: Option<(i32, i32)>,
     /// It fills its screen; the rest is where it goes back to.
     pub maximized: bool,
+    /// How large everything in it is, in percent.
+    pub zoom: u32,
 }
 impl Default for Place {
     fn default() -> Self {
@@ -23,6 +25,7 @@ impl Default for Place {
             height: 800,
             at: None,
             maximized: false,
+            zoom: 100,
         }
     }
 }
@@ -47,6 +50,7 @@ mod tests {
             height: 700,
             at: Some((-1200, 40)),
             maximized: true,
+            zoom: 125,
         };
         keep(&file, left).unwrap();
         assert_eq!(read::<Option<Place>>(&file), Some(left));

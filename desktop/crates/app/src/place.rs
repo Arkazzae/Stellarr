@@ -156,6 +156,16 @@ impl Keeper {
         };
         (keeper, attributes)
     }
+    /// How large everything in it is, in percent.
+    pub fn zoom(&self) -> u32 {
+        self.place.zoom
+    }
+    pub fn zoomed(&mut self, percent: u32) {
+        self.place.zoom = percent;
+        if let Some(file) = &self.file {
+            let _ = layout::keep(file, self.place);
+        }
+    }
     /// The window moved or changed its size.
     pub fn moved(&mut self) {
         if self.file.is_some() {
@@ -231,7 +241,7 @@ mod tests {
             width,
             height,
             at: Some(at),
-            maximized: false,
+            ..Place::default()
         })
     }
 
