@@ -841,12 +841,17 @@ impl ChatScene {
     }
     /// When to [ChatScene::recheck] next.
     pub fn next_check(&self) -> Option<u64> {
-        self.shell.probe_due
+        let due = [self.shell.probe_due, self.clip_deadline()];
+        due.into_iter().flatten().min()
     }
-    /// Asks what is due to be asked again and mostly brings nothing, so no
-    /// frame is spent on it. True when the main window has something to show.
+    /// Follows what is due to be looked at again and often brings nothing to
+    /// see, so no frame is spent on it. True when the main window has
+    /// something to show.
     pub fn recheck(&mut self, now_ms: u64) -> bool {
-        self.next_check().is_some_and(|at| at <= now_ms) && self.ask_checks(now_ms)
+        let due = |at: Option<u64>| at.is_some_and(|at| at <= now_ms);
+        let checked = due(self.shell.probe_due) && self.ask_checks(now_ms);
+        let played = due(self.clip_deadline()) && self.clip_tick(now_ms) && self.clips_in_sight();
+        checked || played
     }
     /// [ChatScene::advance]; true when it did anything.
     pub fn tick(&mut self, now_ms: u64) -> bool {

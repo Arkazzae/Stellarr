@@ -446,15 +446,29 @@ impl ChatScene {
         }
         changed
     }
-    /// When the players want the next frame: a video's next picture, the
-    /// next step of a sound's time, or news of a file under way.
+    /// Whether a row on the view, or the whole window, shows a player.
+    pub(crate) fn clips_in_sight(&self) -> bool {
+        if self.social.open || self.clip_viewer_open() {
+            return true;
+        }
+        let room = self.rooms.get(self.active);
+        room.into_iter()
+            .flat_map(|r| &r.messages[r.timeline.visible()])
+            .chain(self.panel.visible_thread_rows())
+            .filter_map(Row::wire)
+            .flat_map(|m| &m.attachments)
+            .any(|f| self.clips.players.contains_key(&f.id))
+    }
+    /// When to follow the players next: for a video's next picture, the next
+    /// step of a sound's time, as often as a browser says it, or news of a
+    /// file under way.
     pub(crate) fn clip_deadline(&self) -> Option<u64> {
         let clips = self.clips.players.values().map(|p| &p.clip);
         let step = clips
             .filter(|c| c.busy())
             .map(|c| match (c.kind, c.state.playing) {
                 (Kind::Video, true) => 33,
-                (_, true) => 100,
+                (_, true) => 250,
                 _ => 50,
             })
             .min()?;

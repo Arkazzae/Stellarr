@@ -160,7 +160,6 @@ impl ChatScene {
             .chain(self.settings_deadline())
             .chain(self.activity_deadline())
             .chain(self.stage_deadline())
-            .chain(self.clip_deadline())
             .chain(self.poll_deadline())
             .chain(self.invite_deadline())
             .chain(self.sound_deadline())

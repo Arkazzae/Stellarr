@@ -411,6 +411,43 @@ fn two_files_play_at_once_as_on_the_web() {
 }
 
 #[test]
+fn a_sound_out_of_sight_plays_without_drawing() {
+    let mut c = scene(1280, 800);
+    let queue = held(&mut c);
+    let mut files = vec![vec![]; 60];
+    files[0].push(upload("a", "audio/wav", true));
+    post(&mut c, files);
+    c.scroll_by(i64::MIN);
+    press(&mut c, 0, 0, Part::Play);
+    c.take_action();
+    arrive(&mut c, "a", Ok(Source::Sound(wave(2.))));
+    run(&mut c, &queue, |c| state(c, "a").position > 0.05);
+    // Whether the next steps of the sound's time ask for a frame.
+    let draws = |c: &mut ChatScene| {
+        let (from, started) = (state(c, "a").position, Instant::now());
+        let mut asked = false;
+        while state(c, "a").position < from + 0.05 {
+            assert!(started.elapsed() < Duration::from_secs(10), "timed out");
+            {
+                let mut q = queue.lock().unwrap();
+                let n = q.len().min(960);
+                q.drain(..n);
+            }
+            let at = c.next_check().unwrap();
+            assert!(c.next_frame().is_none() && !c.recheck(at - 1));
+            asked |= c.recheck(at);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        asked
+    };
+    assert!(draws(&mut c));
+    c.scroll_by(i64::MAX);
+    assert!(!draws(&mut c));
+    c.scroll_by(i64::MIN);
+    assert!(draws(&mut c));
+}
+
+#[test]
 fn leaving_the_channel_stops_its_players() {
     let mut c = ChatScene::connected(
         1280,
