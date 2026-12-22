@@ -606,7 +606,7 @@ impl ChatScene {
     /// What a row says beside its name, in the order the web's page has it.
     fn social_about(&self, b: &Button) -> Option<String> {
         let p = &self.social;
-        let lock = |c: &Conversation| encrypted(c).then(|| web!("e2ee.lock").to_owned());
+        let lock = |c: &Conversation| self.wears_lock(c).then(|| web!("e2ee.lock").to_owned());
         let words: Vec<String> = match b {
             Button::Run(Op::Read(id, None)) => {
                 let c = p.list.conversations.iter().find(|c| c.id == *id)?;
