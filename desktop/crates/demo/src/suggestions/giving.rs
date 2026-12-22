@@ -87,9 +87,9 @@ impl ChatScene {
         };
         let request = match command.invoke(given, stellarr_client::new_message_id()) {
             Ok(request) => request,
-            Err(why) => return self.notice(language::worker_message(why)),
+            Err(why) => return self.refuse(self.active, language::worker_message(why)),
         };
-        self.notice("");
+        self.refuse(self.active, "");
         let tag = self.next_tag();
         let op = Op::Tagged(tag, Box::new(Op::Admin(request)));
         self.action = Some(Action::Chat(self.active, op));
@@ -131,7 +131,7 @@ impl ChatScene {
                 if !here {
                     return None;
                 }
-                self.notice(&refused(&why, &order.command));
+                self.refuse(order.room, &refused(&why, &order.command));
                 if let Some(n) = why.option(&order.command.options)
                     && self.commanding()
                 {

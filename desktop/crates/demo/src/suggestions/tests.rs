@@ -489,12 +489,13 @@ fn a_name_two_commands_share_waits_for_a_choice() {
     let refused = Refusal::Wait(Some(Limit::SlowMode), Some(12));
     answer(&mut c, tag, Panel::Refused(refused));
     assert!(c.commanding());
-    let said = c.live.as_ref().unwrap().notice.clone();
-    assert_eq!(said, "Na tym kanale działa tryb powolny. Spróbuj za 12 s.");
+    let why = "Na tym kanale działa tryb powolny. Spróbuj za 12 s.";
+    assert_eq!(c.field_told(), why);
     key(&mut c, Key::Enter);
     let Some(Action::Chat(0, Op::Tagged(tag, _))) = c.take_action() else {
         panic!("it can be sent again")
     };
+    assert!(c.field_told().is_empty(), "it is given again");
     let says = |outcome| Interaction {
         id: "i".into(),
         outcome,

@@ -467,6 +467,10 @@ impl ChatScene {
         let Some(desk) = self.open_desk() else {
             return;
         };
+        // What was refused before is done with.
+        if let Desk::Room(Place { room, thread: None }) = desk {
+            self.refuse(room, "");
+        }
         self.write_draft(&base);
         let fields = entry.args.iter().map(|_| Field::default()).collect();
         self.suggestions.active = Some(Active {
