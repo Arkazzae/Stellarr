@@ -754,4 +754,26 @@ mod tests {
         scene.event(Event::Secondary, 0);
         assert!(scene.shell.menu.is_none());
     }
+
+    /// On a phone the same menu comes up at the foot of the window.
+    #[test]
+    fn on_a_phone_a_tiles_menu_is_a_sheet_at_the_foot() {
+        let mut scene = crate::roster::tests::people(420, 800);
+        // The people's drawer gives the window back to the stage.
+        scene.activate(Control::Roster);
+        scene.activate(Voice(0));
+        scene.voice_update(Update::Connected(1));
+        scene.media_action(Media);
+        let i = index(&scene, "Mira Lis", false);
+        let tiles = layout(&scene).tiles;
+        let r = tiles.into_iter().find(|t| t.0 == i).unwrap().1;
+        let (x, y) = (r.x + r.width as i32 / 2, r.y + r.height as i32 / 2);
+        scene.event(Event::Move(x, y), 0);
+        scene.event(Event::Secondary, 0);
+        let menu = scene.shell.menu.as_ref().unwrap();
+        assert_eq!(menu.id, "Mira Lis");
+        let card = scene.menu_layout(menu).unwrap().rect;
+        assert_eq!((card.x, card.width), (12, 396));
+        assert_eq!(card.y + card.height as i32, 788);
+    }
 }
