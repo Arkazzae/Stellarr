@@ -268,21 +268,17 @@ impl ChatScene {
                 if self.call_invites() {
                     rows.push(Row::Action(5, "userAdd", action_label(5), false));
                 }
-                // Cinema while an activity has the stage; the web offers it
-                // always, as it also hides the room's header and members.
-                if self.activity_rect().is_some() {
-                    let on = self.shell.stage.activity.as_ref().is_some_and(|a| a.cinema);
-                    rows.push(Row::Action(
-                        4,
-                        if on { "cinemaOff" } else { "cinema" },
-                        if on {
-                            web!("voiceBar.cinemaOff")
-                        } else {
-                            web!("voiceBar.cinema")
-                        },
-                        on,
-                    ));
-                }
+                let on = self.cinema();
+                rows.push(Row::Action(
+                    4,
+                    if on { "cinemaOff" } else { "cinema" },
+                    if on {
+                        web!("voiceBar.cinemaOff")
+                    } else {
+                        web!("voiceBar.cinema")
+                    },
+                    on,
+                ));
                 let full = self.shell.stage_full;
                 rows.push(Row::Action(
                     1,

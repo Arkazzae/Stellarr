@@ -111,9 +111,7 @@ impl ChatScene {
         if now.is_some_and(|a| a.key == key && a.name == name) {
             return;
         }
-        // Cinema is the call's, so the next activity in the call keeps it.
-        let cinema = now.is_some_and(|a| a.cinema);
-        self.shell.stage.activity = Some(StageActivity { key, name, cinema });
+        self.shell.stage.activity = Some(StageActivity { key, name });
         self.activity.staged = true;
         self.sync_stage_tiles();
     }

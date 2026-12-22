@@ -213,6 +213,27 @@ fn a_private_call_has_its_room_until_it_ends() {
     assert!(!scene.stage_shown() && at(&scene, &Button::Input).is_some());
 }
 
+/// Cinema gives a private call the header's room and what stands beside it.
+/// A shared screen reaches the edges, and the small tiles step aside.
+#[test]
+fn cinema_gives_a_private_call_the_room() {
+    let mut scene = call(1280, 800);
+    press(&mut scene, Button::Chat);
+    assert!(scene.chat_open());
+    scene.media_action(Control::Cinema);
+    let room = Rect::new(316, 0, 964, 800);
+    assert_eq!(scene.stage_rect(), room);
+    assert!(!scene.chat_open() && at(&scene, &Button::Chat).is_none());
+    // What arrives now is not read.
+    let before = unread(&scene);
+    scene.incoming(arrival("a"));
+    assert_eq!(unread(&scene), before + 1);
+    scene.draw(&mut Surface::recorder(1280, 800));
+    send(&mut scene, Event::Key(Key::Escape));
+    assert!(!scene.cinema() && scene.stage_panel());
+    assert!(scene.chat_open(), "the chat comes back");
+}
+
 /// The drawer comes and goes in the web's 140 ms and the window rests
 /// before and after; a column stands at once.
 #[test]

@@ -73,8 +73,6 @@ pub(crate) struct StageActivity {
     /// Its session: a new one takes the stage, whatever had it before.
     pub key: String,
     pub name: String,
-    /// Cinema: the activity alone, edge to edge, nobody under it.
-    pub cinema: bool,
 }
 
 #[derive(Default)]
@@ -87,6 +85,8 @@ pub(crate) struct StageView {
     /// When this side saw the call connect, for the clock.
     pub since: Option<u64>,
     pub activity: Option<StageActivity>,
+    /// The call cinema was turned on in; see `ChatScene::cinema`.
+    pub cinema: Option<String>,
     session: Option<String>,
     /// The whole second the call's clock last showed.
     second: Option<u64>,
@@ -345,7 +345,7 @@ impl ChatScene {
                 out.push((f, [0., 0., w, h]));
                 h
             }
-            (None, Some(a)) if a.cinema => {
+            (None, Some(_)) if self.cinema() => {
                 activity = Some([0., 0., w, h]);
                 h
             }
@@ -378,7 +378,7 @@ impl ChatScene {
                 end.max(h)
             }
             (Some(f), _) => {
-                let hidden = v.strip_hidden() || act.is_some_and(|a| a.cinema);
+                let hidden = v.strip_hidden() || self.cinema();
                 if area.width < NARROW {
                     let top = w * 9. / 16.;
                     out.push((f, [0., 0., w, top]));
@@ -471,8 +471,7 @@ impl ChatScene {
                 row.push((ShareStop, web!("voiceBar.stopSharing")));
             }
             let strip = tiles.len() - 1 + usize::from(act.is_some());
-            let cinema = act.is_some_and(|a| a.cinema);
-            let room = !full && !cinema && !layout.direct && area.width >= NARROW;
+            let room = !full && !self.cinema() && !layout.direct && area.width >= NARROW;
             let handle = (room && strip > 0).then(|| {
                 if v.strip_hidden() {
                     web!("stage.showPeople")
@@ -1034,7 +1033,12 @@ impl ChatScene {
             member.is_none_or(|m| m.muted)
         };
         let speaking = !muted && v.speaking(&t.user);
-        let radius = if look == Look::Strip { 10 } else { 14 };
+        let bare = look == Look::Stage && self.edge_to_edge(v);
+        let radius = match look {
+            Look::Strip => 10,
+            _ if bare => 0,
+            _ => 14,
+        };
         let picture = v.frame(t);
         let note = self.tile_note(v, t);
         let frame = look == Look::Frame;
@@ -1139,7 +1143,7 @@ impl ChatScene {
         }
         if speaking {
             s.border(r, radius, 2, BRAND);
-        } else {
+        } else if !bare {
             s.border(r, radius, 1, LINE);
         }
     }
@@ -1157,8 +1161,8 @@ impl ChatScene {
         let me = t.user == self.shell.me_id;
         let ended = v.ended(t);
         let watched = v.watching().is_some_and(|w| w.user == t.user);
-        let full = focus && self.screen_full();
-        let radius = if full {
+        let bare = focus && (self.screen_full() || self.edge_to_edge(v));
+        let radius = if bare {
             0
         } else if small {
             10
@@ -1310,7 +1314,7 @@ impl ChatScene {
                 }
             }
         }
-        if !full {
+        if !bare {
             s.border(r, radius, 1, LINE);
         }
     }
@@ -2097,7 +2101,6 @@ mod tests {
         scene.shell.stage.activity = Some(StageActivity {
             key: "quiz-1".into(),
             name: "Quiz".into(),
-            cinema: false,
         });
         scene.sync_stage_tiles();
         let n = scene.voice.as_ref().unwrap().tiles().len();
@@ -2122,7 +2125,7 @@ mod tests {
         scene.shell.stage.activity.as_mut().unwrap().key = "quiz-2".into();
         scene.sync_stage_tiles();
         assert!(layout(&scene).activity.is_some());
-        scene.shell.stage.activity.as_mut().unwrap().cinema = true;
+        scene.media_action(Cinema);
         let l = layout(&scene);
         assert!(l.tiles.is_empty() && l.activity == Some(l.area));
     }
@@ -2169,7 +2172,6 @@ mod tests {
             scene.shell.stage.activity = Some(StageActivity {
                 key: "quiz".into(),
                 name: "Quiz".into(),
-                cinema: false,
             });
             scene.sync_stage_tiles();
             feed(&mut scene);

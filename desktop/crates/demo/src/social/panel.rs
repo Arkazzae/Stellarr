@@ -29,7 +29,7 @@ impl ChatScene {
     pub(super) fn column_open(&self) -> bool {
         let p = &self.social;
         let w = self.geometry.w;
-        if p.security.is_some() {
+        if p.security.is_some() || self.cinema_here() {
             return false;
         }
         if self.call_has_room() {

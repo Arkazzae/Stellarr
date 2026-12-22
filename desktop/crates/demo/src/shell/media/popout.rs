@@ -239,6 +239,7 @@ impl ChatScene {
         self.shell.media_open = false;
         self.voice_press = None;
         self.sync_stage_tiles();
+        self.settle_call_view();
     }
     fn drop_tile_menu(&mut self) {
         if self
@@ -666,7 +667,6 @@ mod tests {
         scene.shell.stage.activity = Some(StageActivity {
             key: "a".into(),
             name: "Quiz".into(),
-            cinema: false,
         });
         assert!(!scene.windows().popout && scene.stage_panel());
         assert!(has(&scene, PopOut).is_none());

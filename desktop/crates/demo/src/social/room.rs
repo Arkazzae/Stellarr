@@ -33,7 +33,9 @@ impl ChatScene {
     /// and the pill bar.
     pub(super) fn room_head_controls(&self, out: &mut Controls) {
         let p = &self.social;
-        let Some(c) = p.current() else { return };
+        let Some(c) = p.current().filter(|_| !self.header_gone()) else {
+            return;
+        };
         let (mut left, right) = self.head_span();
         if self.side_width() == 0 {
             out.push((Button::Drawer, Rect::new(left, 10, 32, 32), "list"));
@@ -200,7 +202,9 @@ impl ChatScene {
     }
     pub(super) fn draw_room_head(&self, s: &mut Surface) {
         let p = &self.social;
-        let Some(c) = p.current() else { return };
+        let Some(c) = p.current().filter(|_| !self.header_gone()) else {
+            return;
+        };
         let (x, end) = self.room_span();
         s.fill(Rect::new(x, HEAD - 1, (end - x).max(0) as u32, 1), LINE);
         let controls = self.social_layer();

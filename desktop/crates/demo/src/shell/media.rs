@@ -64,11 +64,7 @@ impl ChatScene {
             return;
         }
         if c == Cinema {
-            if let Some(a) = self.shell.stage.activity.as_mut() {
-                a.cinema = !a.cinema;
-            }
-            self.sync_stage_tiles();
-            return;
+            return self.toggle_cinema();
         }
         if c == Tune(26, true) && self.stage_panel() {
             self.stage_activities();

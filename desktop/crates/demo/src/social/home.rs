@@ -217,7 +217,7 @@ impl ChatScene {
         } else {
             self.social.home.profile.is_some()
         };
-        self.profile_width() == 0 && shown && self.social.security.is_none()
+        self.profile_width() == 0 && shown && !self.cinema_here() && self.social.security.is_none()
     }
     pub(super) fn social_avatar(&self, s: &mut Surface, x: i32, y: i32, size: u32, u: &User) {
         let at = Rect::new(x, y, size, size);

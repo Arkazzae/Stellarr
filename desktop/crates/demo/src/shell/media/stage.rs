@@ -69,6 +69,16 @@ impl ChatScene {
             return Rect::new(0, 0, self.geometry.w, self.geometry.h);
         }
         let r = self.stage_rect();
+        if self.edge_to_edge(v) {
+            let above = self.problem_inset(v);
+            let below = 20 + self.call_bar_height(r) + self.activity_row(v);
+            return Rect::new(
+                r.x,
+                r.y + above as i32,
+                r.width,
+                r.height.saturating_sub(above + below),
+            );
+        }
         // A notice on top, the bar 10 px over the edge, the activity's own
         // row over it when it has one, and the hint over that.
         let above = 10 + self.problem_inset(v);
@@ -115,7 +125,7 @@ impl ChatScene {
             .map(|b| b.1.x - 4)
             .min()
             .unwrap_or(r.x + r.width as i32 - 16);
-        buttons.extend(self.bar_side(r, layout.activity.is_some(), end));
+        buttons.extend(self.bar_side(r, end));
         buttons.extend(last);
         buttons
     }
@@ -188,15 +198,17 @@ impl ChatScene {
             + self.activity_row(v)
             + if r.width > 540 { 18 } else { 16 };
         let top = r.y + r.height as i32 - over as i32;
-        label(
-            s,
-            r.x + (r.width.saturating_sub(width(&hint, 12)) / 2) as i32,
-            top + 1,
-            r.x + r.width as i32 - 5,
-            &hint,
-            12,
-            BODY,
-        );
+        if !self.edge_to_edge(v) {
+            label(
+                s,
+                r.x + (r.width.saturating_sub(width(&hint, 12)) / 2) as i32,
+                top + 1,
+                r.x + r.width as i32 - 5,
+                &hint,
+                12,
+                BODY,
+            );
+        }
         self.paint_call_bar(s, v);
         if let (Some(p), Some(n)) = (&v.problem, self.room_problem(v)) {
             self.paint_problem(s, p, &n, hover, self.shell.media_focus);

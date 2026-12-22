@@ -2311,7 +2311,7 @@ fn full_screen_and_cinema_give_the_activity_the_stage() {
     let (next, _next_rx) = Handle::fixture("room-2", QUIZ, "Kometa");
     deliver(&mut c, View::Playing(VOICE.into(), next, playing()));
     let a = c.shell.stage.activity.as_ref().unwrap();
-    assert!(a.cinema && a.name == "Kometa");
+    assert!(c.cinema() && a.name == "Kometa");
     stage(&mut c, Control::Cinema);
     // Full screen is the activity's alone with its dock; the window
     // follows the stage.

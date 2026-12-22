@@ -69,19 +69,25 @@ impl ChatScene {
     /// beside it.
     pub(crate) fn dm_call_room(&self) -> Rect {
         let (x, end) = self.room_span();
-        let h = self.geometry.h.saturating_sub(room::HEAD as u32);
-        Rect::new(x, room::HEAD, (end - x).max(0) as u32, h)
+        let head = if self.header_gone() { 0 } else { room::HEAD };
+        let h = self.geometry.h.saturating_sub(head as u32);
+        Rect::new(x, head, (end - x).max(0) as u32, h)
     }
     /// Something of this side lies over the call and takes the input first.
     pub(crate) fn dm_call_covered(&self) -> bool {
+        self.dm_dialog_open() || self.overlay_open() || self.rail_only()
+    }
+    /// Something of this side that Escape closes before cinema: a step's
+    /// card, a question, a picker or a menu.
+    pub(crate) fn dm_dialog_open(&self) -> bool {
         let p = &self.social;
         p.security.is_some()
             || p.extra.open()
             || p.later.when.is_some()
             || p.later.menu.is_some()
+            || p.friends.ask.is_some()
+            || p.friends.menu.is_some()
             || self.dm_menu_open()
-            || self.overlay_open()
-            || self.rail_only()
     }
     /// The conversation on this side whose call is on opens, as its row in
     /// the rail opens it. False while something here has to end first.
@@ -119,6 +125,7 @@ impl ChatScene {
         let c = self.shell.beside.choice.as_ref()?;
         (self.call_has_room()
             && !self.shell.stage_full
+            && !self.cinema_here()
             && c.drawer == self.side_is_drawer()
             && self.social.current().is_some_and(|d| d.id == c.room))
         .then_some(c.side)

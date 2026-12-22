@@ -286,7 +286,7 @@ pub(super) enum Members {
     Open,
     /// The faces alone where the window has the room for them, else nothing.
     Folded,
-    /// Nothing at any width, as while the call has the room to itself.
+    /// Nothing at any width, as in cinema.
     Gone,
 }
 
@@ -363,15 +363,13 @@ impl Geometry {
         let over = if w >= 768 { 4 } else { 2 };
         let foot = 66 + over + if mode { 42 } else { 0 };
         let viewport = Rect::new(x, top, width, h.saturating_sub((top + foot) as u32));
-        // Without the members the header steps aside too.
-        let head = if members == Members::Gone { 0 } else { TOP };
         let (srv, rail) = if w < 360 { (60, 216) } else { (68, 248) };
         Self {
             compact_actions: false,
             measure: Type::default().line(),
             w,
             h,
-            view: Rect::new(x, head, width, h.saturating_sub(head as u32)),
+            view: Rect::new(x, TOP, width, h.saturating_sub(TOP as u32)),
             viewport,
             // Most histories are longer than their room.
             bar: scroll_bar::WIDTH,
@@ -385,6 +383,11 @@ impl Geometry {
             rail: Rect::new(srv, TOP, rail, h.saturating_sub(130)),
             servers: Rect::new(0, 79, srv as u32, h.saturating_sub(79)),
         }
+    }
+    /// The view takes the room of its header, as in cinema.
+    pub fn without_header(&mut self) {
+        self.view.height += self.view.y as u32;
+        self.view.y = 0;
     }
     pub fn padding(&self) -> i32 {
         if self.viewport.x == 0 { 16 } else { 20 }
@@ -464,6 +467,9 @@ impl ChatScene {
             .map_or_else(|| CHANNELS[i], |l| l.names[i].as_str())
     }
     pub(super) fn expanded(&self, w: u32) -> bool {
+        if self.cinema_here() {
+            return false;
+        }
         if w < 1024 {
             return self.shell.roster_drawer;
         }
@@ -472,7 +478,9 @@ impl ChatScene {
         !(w < 1280 && self.list_panel_open()) && self.shell.layout.roster.unwrap_or(w >= 1440)
     }
     pub(super) fn members_at(&self, w: u32) -> Members {
-        if self.expanded(w) {
+        if self.cinema_here() {
+            Members::Gone
+        } else if self.expanded(w) {
             Members::Open
         } else {
             Members::Folded

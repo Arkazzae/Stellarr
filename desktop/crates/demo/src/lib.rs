@@ -445,6 +445,9 @@ impl ChatScene {
         next.compact_actions = self.live.is_some() && width < 768;
         next.measure = self.appearance.style.line();
         next.bar = self.geometry.bar;
+        if self.header_gone() {
+            next.without_header();
+        }
         if !self.room_in_call() {
             self.panel.constrain(&mut next);
         }

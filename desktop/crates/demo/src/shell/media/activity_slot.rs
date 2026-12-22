@@ -173,7 +173,7 @@ pub(crate) struct SlotState {
 impl ChatScene {
     /// Where the activity is now, or None without one on the stage.
     pub(crate) fn activity_slot(&self) -> Option<ActivitySlot> {
-        let a = self.shell.stage.activity.as_ref()?;
+        self.shell.stage.activity.as_ref()?;
         let st = &self.shell.stage.slot;
         let r = self.activity_rect();
         let at = r.unwrap_or_default();
@@ -185,7 +185,7 @@ impl ChatScene {
             scale: if st.scale > 0. { st.scale } else { 1. },
             hidden: r.is_none() || st.window_hidden,
             full: self.stage_shown() && self.shell.stage_full,
-            cinema: a.cinema,
+            cinema: self.cinema(),
         })
     }
 
@@ -246,12 +246,6 @@ impl ChatScene {
         } else {
             0
         }
-    }
-
-    /// Cinema is on and the activity has the stage, so Escape leaves it.
-    pub(crate) fn cinema_shown(&self) -> bool {
-        self.shell.stage.activity.as_ref().is_some_and(|a| a.cinema)
-            && self.activity_rect().is_some()
     }
 
     /// The pointer went onto something drawn over the slot: the activity
@@ -440,7 +434,6 @@ mod tests {
         scene.shell.stage.activity = Some(StageActivity {
             key: "quiz-1".into(),
             name: "Quiz".into(),
-            cinema: false,
         });
         scene.sync_stage_tiles();
         scene
@@ -474,10 +467,14 @@ mod tests {
         scene.stage_visibility(true, 2.);
         assert!(scene.activity_slot().unwrap().hidden);
         scene.stage_visibility(false, 1.5);
-        // Cinema is the whole stage; full screen is the stage's.
-        scene.shell.stage.activity.as_mut().unwrap().cinema = true;
+        // Cinema gives it the room from edge to edge, over the bar; full
+        // screen is the stage's.
+        scene.media_action(Cinema);
         let slot = scene.activity_slot().unwrap();
-        assert!(slot.cinema && slot.scale == 1.5 && rect(slot) == area);
+        assert!(slot.cinema && slot.scale == 1.5);
+        let room = scene.stage_rect();
+        assert_eq!((slot.x, slot.y, slot.width), (room.x, room.y, room.width));
+        assert!(room.y == 0 && slot.height > area.height);
         scene.activity_full_screen(true);
         assert!(scene.stage_fullscreen() && scene.activity_slot().unwrap().full);
         scene.activity_full_screen(false);

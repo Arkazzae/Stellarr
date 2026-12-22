@@ -64,13 +64,24 @@ impl ChatScene {
         if let Some(me) = person(&self.shell.me_id) {
             corner.push(me)
         }
+        // Cinema: the screen keeps the room, and the tiles step aside.
+        let bare = self.edge_to_edge(v);
+        if bare {
+            corner.clear()
+        }
         let (cw, gap, inset): (u32, i32, i32) = if narrow { (112, 8, 16) } else { (192, 12, 20) };
         let ch = cw * 10 / 16;
         // The stage's padding. Wide, room is kept for the corner beside a
         // screen; narrow, the corner lies over the middle, as on the web,
         // and the middle's controls stay over the corner.
-        let (top, side, bottom): (u32, u32, u32) = if narrow { (16, 16, 16) } else { (24, 20, 16) };
-        let right = if sharing && !narrow {
+        let (top, side, bottom): (u32, u32, u32) = if bare {
+            (0, 0, 0)
+        } else if narrow {
+            (16, 16, 16)
+        } else {
+            (24, 20, 16)
+        };
+        let right = if sharing && !narrow && !bare {
             cw + 2 * inset as u32
         } else {
             side
@@ -396,6 +407,25 @@ mod tests {
         assert_eq!(f.width * 9 / 16, f.height);
         let mut s = Surface::new(1280, 800);
         scene.draw(&mut s);
+    }
+
+    /// Cinema takes the header with nobody sharing, and the padding and the
+    /// corner once a screen has the middle.
+    #[test]
+    fn voice_direct_call_cinema_is_for_the_screen() {
+        let mut scene = direct(1280, 800);
+        scene.media_action(Cinema);
+        let room = scene.stage_rect();
+        assert_eq!(room.y, 0);
+        assert_eq!(layout(&scene).tiles.len(), 1, "you keep your tile");
+        scene.voice.as_mut().unwrap().fixture_crowd(1, 1);
+        let l = layout(&scene);
+        let screen = l.focused.unwrap();
+        assert!(l.seats[screen].screen && l.tiles.len() == 1);
+        assert_eq!((l.area.x, l.area.y, l.area.width), (room.x, 0, room.width));
+        assert_eq!(l.focus.unwrap().width, room.width);
+        scene.media_action(Cinema);
+        assert_eq!(layout(&scene).tiles.len(), 3);
     }
 
     /// Their camera is on but held back, with no picture yet: their face

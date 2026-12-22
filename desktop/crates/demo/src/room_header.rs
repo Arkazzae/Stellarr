@@ -81,6 +81,9 @@ impl ChatScene {
     /// The burger below 768 px, then from the right: people below 1024 px,
     /// the channel panel, the inbox bell and the history pager.
     pub(super) fn header_controls(&self, list: &mut Vec<(Control, Rect)>) {
+        if self.header_gone() {
+            return;
+        }
         let v = self.geometry.viewport;
         let compact = v.x == 0;
         if compact {
@@ -136,6 +139,9 @@ impl ChatScene {
         Some((&v.rooms[i].name, topic))
     }
     pub(super) fn paint_header(&self, s: &mut Surface, list: &[(Control, Rect)]) {
+        if self.header_gone() {
+            return;
+        }
         let g = &self.geometry;
         let v = g.viewport;
         let compact = v.x == 0;

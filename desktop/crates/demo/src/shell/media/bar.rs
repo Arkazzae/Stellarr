@@ -16,11 +16,10 @@ const COMPACT: u32 = 920;
 
 impl ChatScene {
     /// The view's own controls at the bar's right end, ending at `end`, as
-    /// the web's `vc-side`: the invite for whoever may invite, cinema while
-    /// an activity has the stage, full screen, and the call's own window
-    /// where the call can have one. None at 920 px and below, where the web
-    /// keeps them in More.
-    pub(super) fn bar_side(&self, r: Rect, cinema: bool, end: i32) -> Vec<Button> {
+    /// the web's `vc-side`: the invite for whoever may invite, cinema, full
+    /// screen, and the call's own window where the call can have one. None at
+    /// 920 px and below, where the web keeps them in More.
+    pub(super) fn bar_side(&self, r: Rect, end: i32) -> Vec<Button> {
         if r.width <= COMPACT {
             return vec![];
         }
@@ -28,17 +27,14 @@ impl ChatScene {
         if self.call_invites() {
             side.push((Control::Call(Call::Invite), web!("voiceBar.inviteChannel")));
         }
-        if cinema {
-            let on = self.shell.stage.activity.as_ref().is_some_and(|a| a.cinema);
-            side.push((
-                Cinema,
-                if on {
-                    web!("voiceBar.cinemaExit")
-                } else {
-                    web!("voiceBar.cinema")
-                },
-            ));
-        }
+        side.push((
+            Cinema,
+            if self.cinema() {
+                web!("voiceBar.cinemaExit")
+            } else {
+                web!("voiceBar.cinema")
+            },
+        ));
         side.push((
             FullStage,
             if self.shell.stage_full {
@@ -66,7 +62,7 @@ impl ChatScene {
     /// the pointer is over it, lit while it is on.
     pub(super) fn paint_side(&self, s: &mut Surface, c: Control, b: Rect, hot: bool) {
         let on = match c {
-            Cinema => self.shell.stage.activity.as_ref().is_some_and(|a| a.cinema),
+            Cinema => self.cinema(),
             FullStage => self.shell.stage_full,
             _ => false,
         };
@@ -592,12 +588,14 @@ mod tests {
         assert!(
             at(Hangup) < at(INVITE) && at(INVITE) < at(FullStage) && at(FullStage) < at(PopOut)
         );
-        let (invite, full, hang) = (
+        let (invite, cinema, full, hang) = (
             find(&scene, INVITE),
+            find(&scene, Cinema),
             find(&scene, FullStage),
             find(&scene, Hangup),
         );
-        assert_eq!(invite.x + invite.width as i32 + 4, full.x);
+        assert_eq!(invite.x + invite.width as i32 + 4, cinema.x);
+        assert_eq!(cinema.x + cinema.width as i32 + 4, full.x);
         assert_eq!((invite.width, invite.height), (40, 40));
         assert!(hang.x + hang.width as i32 <= invite.x);
         let title = scene
@@ -623,8 +621,8 @@ mod tests {
                 .map(|b| b.1.x + b.1.width as i32)
                 .max()
                 .unwrap();
-            let side = scene.bar_side(r, false, r.x + r.width as i32 - 16);
-            assert_eq!(side.len(), 3, "{w}");
+            let side = scene.bar_side(r, r.x + r.width as i32 - 16);
+            assert_eq!(side.len(), 4, "{w}");
             assert!(right < side[0].1.x, "{w}: {right} overlaps {:?}", side[0].1);
         }
         // At 920 px and below it waits in More, under the web's other words,
@@ -636,10 +634,11 @@ mod tests {
             let more = more_actions(&scene);
             let ids: Vec<Control> = more.iter().map(|m| m.0).collect();
             assert_eq!(
-                ids[..3],
+                ids[..4],
                 [
                     Control::Call(Call::More(0)),
                     Control::Call(Call::More(5)),
+                    Control::Call(Call::More(4)),
                     Control::Call(Call::More(1)),
                 ],
                 "{w}"

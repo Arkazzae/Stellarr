@@ -158,11 +158,57 @@ impl ChatScene {
         self.shell.stage_full = false;
         self.shell.stage.screen_full = false;
     }
+    /// Cinema, in whichever window the stage is. It belongs to the call it
+    /// was turned on in, so it ends with that call however the call ends, and
+    /// goes on while you look at a channel meanwhile.
+    pub(crate) fn cinema(&self) -> bool {
+        let room = self
+            .voice
+            .as_ref()
+            .and_then(|v| Some(&v.rooms[v.current?].id));
+        self.shell.stage.cinema.is_some() && self.shell.stage.cinema.as_ref() == room
+    }
+    /// Cinema in this window: the members, or what stands beside a
+    /// conversation, step aside in every room, and nothing else moves.
+    pub(crate) fn cinema_here(&self) -> bool {
+        self.cinema() && !self.popped()
+    }
+    /// The call's room gives its header up too. A channel keeps its own.
+    pub(crate) fn header_gone(&self) -> bool {
+        self.cinema_here() && self.stage_shown()
+    }
+    /// What has the stage reaches its edges in cinema: the focused tile, a
+    /// call's activity, or a shared screen in a private call.
+    pub(super) fn edge_to_edge(&self, v: &stellarr_client::voice::Controller) -> bool {
+        self.cinema()
+            && if v.direct().is_some() {
+                let tiles = v.tiles();
+                self.focus_index(v, &tiles).is_some_and(|i| tiles[i].screen)
+            } else {
+                self.shell.stage.activity.is_some() || self.stage_focus(v).is_some()
+            }
+    }
+    pub(crate) fn toggle_cinema(&mut self) {
+        let on = !self.cinema();
+        let room = self.voice.as_ref().filter(|_| on);
+        self.shell.stage.cinema = room.and_then(|v| Some(v.rooms[v.current?].id.clone()));
+        self.cinema_changed()
+    }
+    fn cinema_changed(&mut self) {
+        if !self.in_popout() {
+            self.relayout();
+        }
+        self.sync_stage_tiles();
+    }
     /// After an input, or once the call comes or goes: the room takes in what
     /// the call's view put aside, or puts it aside.
     pub(crate) fn settle_call_view(&mut self) {
         if self.in_popout() {
             return;
+        }
+        if self.shell.stage.cinema.is_some() && !self.cinema() {
+            self.shell.stage.cinema = None;
+            self.cinema_changed();
         }
         if !self.shell.media_open && self.private_call() && !self.popped() {
             self.show_call()
@@ -185,6 +231,17 @@ impl ChatScene {
     /// draws over the room has had it already. False leaves it to the rest of
     /// the window.
     pub(crate) fn call_view_event(&mut self, event: &Event, now: u64) -> bool {
+        // Escape goes through what lies over the window, cinema, then the
+        // drawers, as on the web, whichever room is on screen.
+        if matches!(event, Event::Key(Key::Escape))
+            && self.cinema()
+            && !self.parked()
+            && !self.stage_fullscreen()
+            && !(self.social.open && self.dm_dialog_open())
+        {
+            self.toggle_cinema();
+            return true;
+        }
         if self.parked() || !self.stage_panel() {
             return false;
         }
@@ -266,8 +323,6 @@ impl ChatScene {
             Event::Up => return alone,
             Event::Leave | Event::Blur => return false,
             Event::Key(Key::Escape) if self.shell.stage_full => FullStage,
-            // Cinema goes first, as on the web.
-            Event::Key(Key::Escape) if self.cinema_shown() => Cinema,
             // Nothing of the call closes on it, as on the web: what is left
             // is the rest of the window's.
             Event::Key(Key::Escape) => return alone,
@@ -434,8 +489,9 @@ pub(super) mod tests {
             scene
                 .media_buttons()
                 .into_iter()
-                // Only the app's window has the button that takes it out.
-                .filter(|b| !matches!(b.0, FullStage | PopOut))
+                // Only the app's window has the button that takes it out,
+                // and cinema's stands beside it.
+                .filter(|b| !matches!(b.0, FullStage | PopOut | Cinema))
                 .map(|(c, b, _)| (c, Rect::new(b.x - r.x, b.y - r.y, b.width, b.height)))
                 .collect()
         };
@@ -639,6 +695,83 @@ pub(super) mod tests {
             let v = scene.voice.as_ref().unwrap();
             assert!(v.focused().is_some() && v.listening(), "{name}");
         }
+    }
+
+    /// Cinema gives the call the header's and the members' room, and what has
+    /// the stage reaches its edges, nobody under it.
+    #[test]
+    fn cinema_leaves_the_rail_and_the_call_alone() {
+        for w in [1440, 1280, 900, 700] {
+            let mut scene = call(w, 900, 5);
+            if w >= 1024 {
+                scene.show_roster(true);
+                scene.relayout();
+            }
+            let before = (scene.geometry.view, scene.geometry.roster);
+            let left = before.0.x;
+            // The grid has no other tile, only more room.
+            let tiles = |s: &ChatScene| {
+                let v = s.voice.as_ref().unwrap();
+                s.stage_layout(v, s.stage_area(v)).tiles.len()
+            };
+            let all = tiles(&scene);
+            scene.media_action(Cinema);
+            let room = Rect::new(left, 0, w - left as u32, 900);
+            assert_eq!(scene.stage_rect(), room, "{w}");
+            assert!(tiles(&scene) == all && !scene.roster_shown(), "{w}");
+            for c in [Roster, Menu, Notifications, Person(0)] {
+                assert!(!scene.controls().iter().any(|b| b.0 == c), "{w} {c:?}");
+            }
+            // The focused tile has the room over the bar.
+            scene.media_action(Tile(1));
+            let v = scene.voice.as_ref().unwrap();
+            let l = scene.stage_layout(v, scene.stage_area(v));
+            let focus = l.focus.unwrap();
+            assert_eq!((focus.x, focus.y, focus.width), (left, 0, room.width));
+            assert!(!scene.stage_has(Strip), "{w}");
+            if room.width >= 600 {
+                assert_eq!(l.tiles.len(), 1, "{w}");
+                let bar = scene.bar_layout(v, room).1[0];
+                let end = focus.y + focus.height as i32;
+                assert!(end < bar.y && bar.y - end <= 12, "{w}");
+            }
+            scene.draw(&mut Surface::recorder(w, 900));
+            // Escape is cinema's before anything else of the window's.
+            scene.event(Event::Key(Key::Escape), 0);
+            assert!(!scene.cinema() && scene.stage_panel(), "{w}");
+            assert!((scene.geometry.view, scene.geometry.roster) == before);
+        }
+    }
+
+    /// Cinema is the call's: a channel meanwhile has its header and no
+    /// members, and the next call starts without it.
+    #[test]
+    fn cinema_goes_on_at_a_channel_and_ends_with_its_call() {
+        let mut scene = call(1440, 900, 3);
+        scene.media_action(Cinema);
+        let place = row(&scene, Channel(1));
+        press(&mut scene, place);
+        assert!(!scene.stage_shown() && scene.cinema());
+        assert!(!scene.roster_shown() && scene.geometry.view.y == TOP);
+        assert!(scene.controls().iter().any(|b| b.0 == Input));
+        scene.event(Event::Key(Key::Escape), 0);
+        assert!(!scene.cinema() && scene.roster_shown());
+        scene.activate(Voice(0));
+        scene.media_action(Cinema);
+        // However it ends.
+        scene.voice_update(Update::Failed(1, "lost"));
+        assert!(!scene.cinema() && scene.roster_shown());
+        assert!(scene.stage_shown() && scene.geometry.view.y == TOP);
+        scene.activate(Voice(0));
+        assert!(!scene.cinema());
+        // In a window of its own it is that window's alone.
+        let mut scene = call(1440, 900, 3);
+        scene.media_action(PopOut);
+        scene.with_popout(|c| c.media_action(Cinema));
+        assert!(scene.cinema() && scene.roster_shown());
+        assert_eq!(scene.geometry.view.y, TOP);
+        scene.popout_closed();
+        assert!(scene.stage_rect().y == 0 && !scene.roster_shown());
     }
 
     /// Back at a channel, the screen you watch plays on, and the call's room
