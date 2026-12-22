@@ -12,6 +12,8 @@ pub mod chat_ops;
 pub mod cover;
 #[cfg(target_os = "macos")]
 pub mod display;
+#[cfg(target_os = "macos")]
+pub mod dock;
 pub mod drafts;
 mod e2ee;
 pub use e2ee::keep_on_device;

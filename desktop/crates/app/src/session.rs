@@ -1490,21 +1490,27 @@ impl Session {
         }
     }
 
-    pub fn notifications(&mut self, window: &winit::window::Window, hidden: bool, now: u64) {
+    /// Tells the person what came. True when a click on it wants the window.
+    pub fn notifications(
+        &mut self,
+        window: &winit::window::Window,
+        hidden: bool,
+        now: u64,
+    ) -> bool {
         if self.signing_out {
             self.notices = Default::default();
             self.icon.set(0);
         }
         self.icon.show(window);
         if self.signing_out {
-            return;
+            return false;
         }
         if self.switching {
             self.notices.pause();
-            return;
+            return false;
         }
         let Some(chat) = &mut self.chat else {
-            return;
+            return false;
         };
         self.notices.hidden = hidden || window.is_minimized() == Some(true);
         let away = self.notices.hidden || !window.has_focus();
@@ -1516,7 +1522,7 @@ impl Session {
             client.command(Command::Badge);
         }
         if self.login.is_some() {
-            return;
+            return false;
         }
         self.notices.sync(chat, &self.wake);
         if let Some(ask) = chat.take_popup_ask() {
@@ -1525,14 +1531,15 @@ impl Session {
         if chat.set_popups(self.notices.popups()) {
             window.request_redraw();
         }
-        if let Some(place) = self.notices.take_click() {
-            window.set_minimized(false);
-            window.focus_window();
+        let clicked = self.notices.take_click();
+        let wanted = clicked.is_some();
+        if let Some(place) = clicked {
             window.request_redraw();
             self.follow(place, now, true);
         } else if let Some(place) = self.follow_after.take() {
             self.follow(place, now, false);
         }
+        wanted
     }
     /// Goes to a notice's place, by way of its server when that is another
     /// one and `travel` allows it.

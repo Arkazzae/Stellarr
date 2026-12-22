@@ -4,6 +4,7 @@ mod accessibility;
 mod beat;
 mod blur;
 mod calm;
+mod dock;
 mod drafts;
 mod fatal;
 mod gpu;
@@ -159,6 +160,9 @@ enum Wake {
     Beat(Role, Instant),
     /// The next step of `--pacing`.
     Pace(pacing::Step),
+    /// What macOS tells the app itself.
+    #[cfg(target_os = "macos")]
+    Dock(stellarr_client::dock::Told),
     /// A line of the picture harness's script.
     #[cfg(feature = "shots")]
     Shots(String),
@@ -736,6 +740,7 @@ struct State {
     /// Whether a finger was the main pointer when last looked.
     coarse: bool,
     place: place::Keeper,
+    shelf: dock::Shelf,
     /// What keeps the computer and its display on.
     awake: Awake,
     wake: EventLoopProxy<crate::Wake>,
@@ -813,6 +818,7 @@ impl State {
             },
             coarse: mode.live() && stellarr_client::system::coarse_pointer(),
             place,
+            shelf: Default::default(),
             awake: Awake::default(),
             #[cfg(feature = "shots")]
             shots: Default::default(),
@@ -1169,6 +1175,11 @@ impl State {
                 }
             }
             WindowEvent::Focused(true) => main.window.request_redraw(),
+            WindowEvent::CloseRequested
+                if cfg!(target_os = "macos") && mode == Mode::Interactive =>
+            {
+                self.close_main(events, mode)
+            }
             WindowEvent::CloseRequested | WindowEvent::Destroyed => events.exit(),
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
                 main.resize(&mut self.scene)?;
@@ -1436,12 +1447,7 @@ impl State {
         }
         // Settings asked for in the call's window open in the main one.
         if want.front {
-            let window = &self.main.window;
-            window.set_minimized(false);
-            window.focus_window();
-            if wayland(events) {
-                window.request_user_attention(Some(UserAttentionType::Informational));
-            }
+            self.raise(events, mode);
         }
         match want.pip {
             Some(title) if self.pip.is_none() => {
@@ -2278,6 +2284,13 @@ impl ApplicationHandler<Wake> for App {
                     ));
                 }
                 self.state = Some(state);
+                #[cfg(target_os = "macos")]
+                if self.mode.live() {
+                    let wake = self.wake.clone();
+                    stellarr_client::dock::watch(move |told| {
+                        let _ = wake.send_event(Wake::Dock(told));
+                    });
+                }
             }
             Err(err) => {
                 self.error = Some(err);
@@ -2317,14 +2330,7 @@ impl ApplicationHandler<Wake> for App {
             Wake::Accessibility(e) => s.access_event(e, self.mode, now),
             // The next turn sees the loss and recovers.
             Wake::Gpu => {}
-            Wake::Raise => {
-                let window = &s.main.window;
-                window.set_minimized(false);
-                window.focus_window();
-                if wayland(events) {
-                    window.request_user_attention(Some(UserAttentionType::Informational));
-                }
-            }
+            Wake::Raise => s.raise(events, self.mode),
             Wake::Calm => s.redraw(Cause::Input),
             Wake::Pace(step) => {
                 let (name, from) = (step.name(), Instant::now());
@@ -2335,6 +2341,8 @@ impl ApplicationHandler<Wake> for App {
                     pacing.took(name, from.elapsed())
                 }
             }
+            #[cfg(target_os = "macos")]
+            Wake::Dock(told) => s.told(events, told, self.mode),
             #[cfg(feature = "shots")]
             Wake::Shots(line) => s.shots(events, &line),
         }
@@ -2383,8 +2391,10 @@ impl ApplicationHandler<Wake> for App {
             s.recover(&self.wake);
             if interactive {
                 let now = s.start.elapsed().as_millis() as u64;
-                s.scene
-                    .notifications(&s.main.window, s.main.hidden || !s.main.drawable, now);
+                let hidden = s.main.hidden || !s.main.drawable;
+                if s.scene.notifications(&s.main.window, hidden, now) {
+                    s.front(events, self.mode);
+                }
             }
             s.place.settle(&s.main.window, false);
             s.sync_windows(events, &self.wake, self.mode);
@@ -2396,6 +2406,7 @@ impl ApplicationHandler<Wake> for App {
                 s.schedule(events);
                 // Last, as what played may have ended just now.
                 s.keep_awake(events);
+                s.follow_close(events, false, self.mode);
             }
             if self.mode == Mode::Idle && !s.idle(events, self.mode) {
                 events.exit();

@@ -72,6 +72,7 @@ An empty instance opens the owner setup in three steps.
 - One copy runs per person. Starting the app again brings the open window forward, or on Wayland asks for attention.
 - The app's icon counts unread private messages and mentions: on the Windows taskbar button, on the app's icon in the Dock on macOS, and on Linux in docks that read the launcher entry signal, such as KDE Plasma, Ubuntu's dock and Dash to Dock.
 - On macOS the menu bar has the usual entries for the app, editing, zoom, full screen and the window, with their Command keys.
+- On macOS the red button and ⌘W close the window and leave the app in the Dock: you stay signed in, notifications and the count keep coming, and a call goes on. A click on the app in the Dock or on a notification brings the window back as it was, and so does **Główne okno** in the **Okno** menu. ⌘Q ends the app. On Windows and Linux closing the window ends it.
 
 ## Use text channels
 
@@ -488,7 +489,7 @@ Channel history stays in memory unless you set `STELLARR_CACHE_DIR`, which keeps
 
 ### Sign out
 
-Choose **Wyloguj się** in the panel over your account row, or at the bottom of the user settings, and wait for confirmation. Signing out deletes the kept session, the sealed keys and the drafts, and clears the channel cache. The settings files, the mark of a remembered device and the safety-code record stay. Check for errors before leaving a shared device. Closing the window does not sign out: a session kept on this device stays for the next start, and any other is dropped from memory without a sign-out request. Downloaded files and clipboard contents stay.
+Choose **Wyloguj się** in the panel over your account row, or at the bottom of the user settings, and wait for confirmation. Signing out deletes the kept session, the sealed keys and the drafts, and clears the channel cache. The settings files, the mark of a remembered device and the safety-code record stay. Check for errors before leaving a shared device. Closing the window or quitting does not sign out: once the app has ended, a session kept on this device stays for the next start, and any other is dropped from memory without a sign-out request. Downloaded files and clipboard contents stay.
 
 ### Environment variables
 

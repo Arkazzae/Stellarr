@@ -2,6 +2,7 @@
 //! the rest are keys, and choosing one presses it in the window in front, so
 //! the menu does what the key does there, also in an activity.
 use crate::{
+    dock,
     language::{Locale, current},
     tr,
 };
@@ -151,6 +152,14 @@ fn install(main: MainThreadMarker, keys: &Keys) {
         "",
     );
     line(&menu);
+    // The system lists the windows that are up; this one also comes back
+    // after it was closed.
+    let main_window = tr!("Główne okno", "Main Window", "Hauptfenster");
+    let action = Some(sel!(front:));
+    let main_window = item(&menu, main_window, action, "", Held::Command);
+    // SAFETY: as above.
+    unsafe { main_window.setTarget(Some(keys)) };
+    line(&menu);
     let front = tr!(
         "Umieść wszystko na wierzchu",
         "Bring All to Front",
@@ -176,6 +185,22 @@ define_class!(
         #[unsafe(method(press:))]
         fn press(&self, item: &NSMenuItem) {
             press(self.mtm(), item);
+        }
+
+        // SAFETY: as above.
+        #[unsafe(method(front:))]
+        fn front(&self, _: &NSMenuItem) {
+            dock::tell(dock::Told::Front)
+        }
+
+        // SAFETY: NSMenuItemValidation's method, with its signature. A key
+        // needs a window to be pressed in.
+        #[unsafe(method(validateMenuItem:))]
+        fn holds(&self, item: &NSMenuItem) -> bool {
+            item.action() != Some(sel!(press:))
+                || NSApplication::sharedApplication(self.mtm())
+                    .keyWindow()
+                    .is_some()
         }
     }
 );
