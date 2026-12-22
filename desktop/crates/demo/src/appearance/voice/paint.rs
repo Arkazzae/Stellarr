@@ -1,6 +1,7 @@
 //! The panes' parts painted: the shared controls where there is one, and
 //! what only these panes have beside them. The shortcuts' are in `keys.rs`.
 use super::checks::{ACTION, check_button};
+use super::rows::{COUNT, laid, px};
 use super::*;
 use crate::appearance::rows::Seat;
 use crate::controls::{Button, Place, State};
@@ -8,7 +9,7 @@ use crate::shell::video;
 use stellarr_ui::icons::draw as icon;
 use stellarr_ui::motion::{Calm, Curve, FAST, Pose, STANDARD, Timing};
 use stellarr_ui::paint::Fit;
-use stellarr_ui::text::{Face, centred, centred_in};
+use stellarr_ui::text::{Face, LineBox, centred};
 
 /// What a pane draws that is not a control.
 pub(in crate::appearance) enum Part {
@@ -21,6 +22,33 @@ pub(in crate::appearance) enum Part {
     /// Keys of a keyboard, and how far under their whole pixel they begin,
     /// in 64ths.
     Keys(keys::Keys, i32),
+}
+
+const IDLE: Face = Face::regular(12);
+/// `.camera-empty`: where the icon and each line of `text` stand in the
+/// camera's frame, 6 px between them. Words too long for one line fill the
+/// frame from its edge, and the icon gives up what they need.
+pub(super) fn idle(r: Rect, text: &str) -> (Rect, Vec<(i32, LineBox, &str)>) {
+    let room = r.width.saturating_sub(2);
+    let lines: Vec<_> = IDLE.wrap_strictly(text, room).collect();
+    // In hundredths of a pixel.
+    let inside = 100 * (r.height as i32 - 2);
+    let words = 600 + lines.len() as i32 * laid(COUNT);
+    let size = (inside - words).clamp(0, 2400);
+    let top = 100 + (inside - words - size) / 2;
+    let wide = px(size) as u32;
+    let (x, _) = middle(r, wide, 0);
+    let sign = Rect::new(x, r.y + px(top), wide, wide);
+    let left = match *lines {
+        [one] => middle(r, IDLE.width(one), 0).0,
+        _ => r.x + 1,
+    };
+    let first = top + size + 600;
+    let lines = (0..).zip(lines).map(|(i, words)| {
+        let line = IDLE.line_below(COUNT, r.y, first + i * laid(COUNT));
+        (left, line, words)
+    });
+    (sign, lines.collect())
 }
 
 fn middle(r: Rect, w: u32, h: u32) -> (i32, i32) {
@@ -100,12 +128,13 @@ impl ChatScene {
             } else {
                 web!("voice.previewOff")
             };
-            let face = Face::regular(12);
-            // The icon, 6 px and a line of 19.2.
-            let (x, y) = middle(r, 24, 49);
-            icon(s, "camera", x, y, 24, BODY);
-            let (x, _) = middle(r, face.width(text), 0);
-            face.draw(s, x, y + 30 + centred_in(12, 1920, 19), text, DIM);
+            let (sign, lines) = idle(r, text);
+            s.with_clip(r, |s| {
+                icon(s, "camera", sign.x, sign.y, sign.width, BODY);
+                for (x, line, words) in lines {
+                    IDLE.draw(s, x, line, words, DIM);
+                }
+            });
         }
         s.border(r, 10, 1, self.appearance.tones.line_subtle);
     }

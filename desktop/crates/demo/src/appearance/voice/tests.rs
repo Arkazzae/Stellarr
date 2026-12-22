@@ -91,6 +91,25 @@ fn chord(code: &str, ctrl: bool) -> Chord {
     }
 }
 
+/// Chrome's camera frame at 420 and at 768 px, where the sentence takes two
+/// lines, both from the frame's edge, and the icon shrinks for them.
+#[test]
+fn what_a_dark_camera_says_stays_in_its_frame() {
+    let stand = |r| {
+        let (sign, lines) = paint::idle(r, "Podgląd jest wyłączony");
+        let lines = lines
+            .into_iter()
+            .map(|(x, y, text)| (x, y.top(12, 1.), text));
+        ((sign.x, sign.y, sign.width), lines.collect::<Vec<_>>())
+    };
+    let (sign, lines) = stand(Rect::new(33, 468, 346, 194));
+    assert_eq!(sign, (194, 540, 24));
+    assert_eq!(lines, [(143, 572, "Podgląd jest wyłączony")]);
+    let (sign, lines) = stand(Rect::new(583, 177, 119, 67));
+    assert_eq!(sign, (632, 178, 21));
+    assert_eq!(lines, [(584, 207, "Podgląd jest"), (584, 226, "wyłączony")]);
+}
+
 #[test]
 fn a_device_is_picked_from_the_list_by_pointer_and_by_keyboard() {
     let mut c = sheet(Page::Voice, 1280);
