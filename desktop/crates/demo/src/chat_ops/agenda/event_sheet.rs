@@ -22,8 +22,9 @@ const MAX_PLACE: usize = 200;
 const MAX_ABOUT: usize = 1000;
 const MAX_SEATS: u32 = 999;
 const DAYS_AHEAD: i64 = 365;
-/// Three rows of the description with their padding, `.area`.
-const AREA: u32 = 83;
+/// Three rows of the description with their padding, `.area`, in hundredths
+/// of a pixel.
+const AREA: u32 = 8290;
 const ABOUT_HAND: Hand = Hand::area(2030, 14, 10);
 /// The month's card under the day.
 const MONTH: u32 = 300;
@@ -561,7 +562,7 @@ impl EventSheet {
                 x = 0;
                 c.y += 100 * (tall + 6);
             }
-            c.part(field, x, wide, tall);
+            c.part(field, x, wide, 100 * tall);
             x += wide as i32 + 6;
         }
         x
@@ -597,7 +598,7 @@ impl EventSheet {
             // 8 px after the chips, where a further chip would be 6 away.
             let y = c.y;
             c.y += 50 * (row - SEATS.1);
-            c.part(Field::Count, x + 2, SEATS.0, SEATS.1);
+            c.part(Field::Count, x + 2, SEATS.0, 100 * SEATS.1);
             c.y = y + 50 * row - HINT_LINE / 2;
             let unit = web!("composer.event.seatsUnit");
             let x = x + 2 + SEATS.0 as i32 + 8;
@@ -637,20 +638,15 @@ impl EventSheet {
         };
         let (first, second) = (tall(true), tall(false));
         if phone {
-            c.part(Field::Kind(true), 0, wide, px(first) as u32);
+            c.part(Field::Kind(true), 0, wide, first);
             c.y += first + 800;
-            c.part(Field::Kind(false), 0, wide, px(second) as u32);
+            c.part(Field::Kind(false), 0, wide, second);
             c.y += second;
         } else {
             // One is as tall as the other.
             let both = first.max(second);
-            c.part(Field::Kind(true), 0, wide, px(both) as u32);
-            c.part(
-                Field::Kind(false),
-                (c.wide - wide) as i32,
-                wide,
-                px(both) as u32,
-            );
+            c.part(Field::Kind(true), 0, wide, both);
+            c.part(Field::Kind(false), (c.wide - wide) as i32, wide, both);
             c.y += both;
         }
         if self.voice && self.voices.is_empty() {
@@ -668,30 +664,35 @@ impl EventSheet {
     /// The day, then the start and the end, which take a little more.
     fn write_when(&self, c: &mut Column<Field>, phone: bool) {
         c.label(web!("composer.event.when"));
+        // Across too they are fractions of a pixel, each side on its own.
+        let wide = 100 * c.wide;
         let day = if phone {
-            c.wide
+            wide
         } else {
-            (c.wide.saturating_sub(10) * 100 + 117) / 235
+            wide.saturating_sub(1000) * 100 / 235
         };
-        c.part(Field::Day, 0, day, INPUT);
+        let across = |c: &mut Column<Field>, field, from, to| {
+            let x = px(from);
+            c.part(field, x, (px(to) - x) as u32, INPUT);
+        };
+        across(c, Field::Day, 0, day);
         let x = if phone {
-            c.y += 5200;
+            c.y += INPUT + 1000;
             0
         } else {
-            day as i32 + 10
+            day + 1000
         };
-        let times = (c.wide as i32 - x).max(0) as u32;
-        let half = times.saturating_sub(8) / 2;
-        c.part(Field::Start, x, half, INPUT);
-        c.part(Field::End, x + (times - half) as i32, half, INPUT);
-        c.y += 100 * INPUT;
+        let half = wide.saturating_sub(x + 800) / 2;
+        across(c, Field::Start, x, x + half);
+        across(c, Field::End, x + half + 800, x + 2 * half + 800);
+        c.y += INPUT;
         if self.open {
             // It hangs off the row, over whatever lies below.
             let wide = MONTH.min(c.wide);
             let tall = self.calendar.height(wide.saturating_sub(30)) + 30;
             let y = c.y;
             c.y += 600;
-            let r = c.part(Field::Month, 0, wide, tall);
+            let r = c.part(Field::Month, 0, wide, 100 * tall);
             c.reach = r.y + tall as i32;
             c.y = y;
         }
@@ -818,6 +819,7 @@ impl ChatScene {
         };
         for &(field, r) in &l.paper.parts {
             let focused = sheet.focus == field;
+            let rest = l.paper.rest(field);
             let ime = if focused { &self.preedit } else { "" };
             match field {
                 Field::Name | Field::Place | Field::Start | Field::End | Field::Count => {
@@ -856,7 +858,7 @@ impl ChatScene {
                     let ground = if on { tones.accent_soft } else { FIELD };
                     s.rounded(r, 10, ground);
                     s.border(r, 10, 1, if on { BRAND } else { tones.line_subtle });
-                    self.paint_event_kind(s, r, voice, on);
+                    self.paint_event_kind(s, (r, rest), voice, on);
                     if state(field).focus {
                         kit.ring(s, r, 10);
                     }
@@ -882,7 +884,8 @@ impl ChatScene {
                     let room = r.width.saturating_sub(15 + 8 + 16 + 15);
                     let day = day_label(sheet.day);
                     let day = crate::shell::ellipsize_face(&day, TEXT, room);
-                    TEXT.draw(s, r.x + 15, TEXT.line(r.y, r.height), &day, INK);
+                    let line = TEXT.line_from(r.y, rest, r.height);
+                    TEXT.draw(s, r.x + 15, line, &day, INK);
                     let y = r.y + (r.height as i32 - 16) / 2;
                     icon(s, "calendar", r.x + r.width as i32 - 31, y, 16, DIM);
                 }
@@ -896,13 +899,13 @@ impl ChatScene {
                     s.rounded(r, 8, if on { tones.accent_soft } else { FIELD });
                     s.border(r, 8, 1, if on { BRAND } else { tones.line_subtle });
                     let ink = if on { INK } else { BODY };
-                    CHIP.draw(s, r.x + 13, CHIP.line(r.y, r.height), name, ink);
+                    CHIP.draw(s, r.x + 13, CHIP.line_from(r.y, rest, r.height), name, ink);
                     if state(field).focus {
                         kit.ring(s, r, 8);
                     }
                 }
                 Field::Cancel => {
-                    self.paint_sheet_foot(s, r, web!("common.cancel"), false, state(field));
+                    self.paint_sheet_foot(s, (r, rest), web!("common.cancel"), false, state(field));
                 }
                 Field::Save => {
                     let name = self.tools.choices.first().map_or("", |(name, _)| name);
@@ -911,7 +914,7 @@ impl ChatScene {
                         off,
                         ..state(field)
                     };
-                    self.paint_sheet_foot(s, r, name, true, state);
+                    self.paint_sheet_foot(s, (r, rest), name, true, state);
                 }
                 Field::Month | Field::Calendar(_) => {}
             }
@@ -928,7 +931,7 @@ impl ChatScene {
         }
     }
     /// The mark and the words of one of the two places.
-    fn paint_event_kind(&self, s: &mut Surface, r: Rect, voice: bool, on: bool) {
+    fn paint_event_kind(&self, s: &mut Surface, (r, rest): (Rect, i32), voice: bool, on: bool) {
         let dot = Rect::new(r.x + 13, r.y + 13, 16, 16);
         if on {
             s.rounded(dot, 8, BRAND);
@@ -939,12 +942,12 @@ impl ChatScene {
         }
         let (name, detail) = kind_words(voice);
         let x = r.x + 39;
-        let line = KIND.line_below(2240, r.y + 11, 0);
+        let line = KIND.line_below(2240, r.y + 11, 0).lowered(rest);
         KIND.draw(s, x, line, name, INK);
         let lines = DETAIL.wrap(detail, kind_room(r.width));
         for (i, words) in lines.enumerate() {
             let under = 2240 + 200 + 2000 * i as i32;
-            let line = DETAIL.line_below(2000, r.y + 11, under);
+            let line = DETAIL.line_below(2000, r.y + 11, under).lowered(rest);
             DETAIL.draw(s, x, line, words, DIM);
         }
     }

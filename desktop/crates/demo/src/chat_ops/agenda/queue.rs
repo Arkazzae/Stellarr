@@ -143,10 +143,10 @@ const EDIT_HAND: Hand = Hand::area(2240, 10, 8);
 const TIME_W: u32 = 56;
 /// Where a row's words begin: 20 px, the time and 12 px.
 const BODY_X: i32 = 88;
-/// Three lines to write in, 8 px over and under them and the line around.
-const EDIT: u32 = 85;
-/// The shared button.
-const BUTTON: u32 = 36;
+/// Three lines to write in, 8 px over and under them and the line around, in
+/// hundredths of a pixel, as is the shared button.
+const EDIT: u32 = 8520;
+const BUTTON: u32 = 3600;
 /// The page's scroll bar.
 const BAR: u32 = 8;
 /// A list narrower than this has a row's buttons under its words.
@@ -560,7 +560,12 @@ impl ChatScene {
         } else {
             let side = if self.shell.coarse { 44 } else { 32 };
             c.y += 2000;
-            c.part(Spot::Close, c.wide as i32 - 20 - side as i32, side, side);
+            c.part(
+                Spot::Close,
+                c.wide as i32 - 20 - side as i32,
+                side,
+                100 * side,
+            );
             let room = c.wide.saturating_sub(40 + 12 + side);
             c.text((20, room), web!("scheduled.title"), TITLE, TITLE_LINE, INK);
             c.y += 300;
@@ -627,14 +632,14 @@ impl ChatScene {
         c.y = top;
         if q.editing_row() == Some(i) {
             c.part(Spot::Field, BODY_X, room, EDIT);
-            c.y += 100 * EDIT + 800;
+            c.y += EDIT + 800;
             let wide = |look, name| Place::Room.width(&Button::new(look, name));
             let no = wide(Look::Plain, web!("common.cancel"));
             let yes = wide(Look::Primary, web!("common.save"));
             let x = BODY_X + room as i32 - yes as i32;
             c.part(Spot::Discard, x - 8 - no as i32, no, BUTTON);
             c.part(Spot::Save, x, yes, BUTTON);
-            c.y += 100 * BUTTON;
+            c.y += BUTTON;
         } else {
             for line in two_lines(&words(row), room) {
                 c.text((BODY_X, room), &line, SAID, SAID_LINE, BODY);

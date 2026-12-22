@@ -4,7 +4,7 @@
 //! which [`laid`] puts on a card: over the middle of the window, or along a
 //! phone's foot, scrolling where the window is too short for it.
 use super::*;
-use crate::controls::{Button, Look, Place, State};
+use crate::controls::{Button, Look, Place, State, select_height};
 use crate::suggestions::{Typed, people::scroll_mark};
 use stellarr_ui::text::Face;
 
@@ -23,14 +23,14 @@ pub(super) const SMALL_LINE: u32 = 2080;
 const COUNT_LINE: u32 = 1920;
 pub(super) const PROBLEM_LINE: u32 = 2000;
 
-/// `.input` and its corners.
-pub(super) const INPUT: u32 = 42;
+/// `.input`, in hundredths of a pixel, and its corners.
+pub(super) const INPUT: u32 = 4200;
 pub(super) const ROUND: u32 = 10;
-/// The field of a [`crate::controls::Select`] is taller on a phone.
-pub(super) fn select_tall(phone: bool) -> u32 {
-    if phone { 44 } else { 42 }
+/// [`select_height`] in hundredths of a pixel, as a column adds it up.
+pub(super) const fn select_tall(phone: bool) -> u32 {
+    (select_height(phone) * 100 / 64) as u32
 }
-const BUTTON: u32 = 36;
+const BUTTON: u32 = 3600;
 /// The page's scroll bar.
 const BAR: u32 = 8;
 
@@ -97,6 +97,8 @@ pub(super) struct Column<P> {
     pub reach: i32,
     pub words: Vec<Words>,
     pub parts: Vec<(P, Rect)>,
+    /// How far under its whole pixel a part begins, in hundredths of one.
+    rests: Vec<(P, i32)>,
 }
 impl<P: Copy + PartialEq> Column<P> {
     /// An empty one. A card in the middle of the window may stand between
@@ -109,6 +111,7 @@ impl<P: Copy + PartialEq> Column<P> {
             reach: 0,
             words: vec![],
             parts: vec![],
+            rests: vec![],
         }
     }
     /// The sheet's title and the line under it.
@@ -157,17 +160,20 @@ impl<P: Copy + PartialEq> Column<P> {
             text: note.to_owned(),
         });
     }
-    /// A part `tall` px high from `x` on, level with the column's end, which
-    /// stays where it is.
+    /// A part from `x` on, `tall` hundredths of a pixel high and level with
+    /// the column's end, which stays where it is. It is painted from pixel to
+    /// pixel, so it may take one more further down.
     pub fn part(&mut self, part: P, x: i32, wide: u32, tall: u32) -> Rect {
-        let r = Rect::new(x, px(self.y), wide, tall);
+        let y = px(self.y);
+        let r = Rect::new(x, y, wide, (px(self.y + tall) - y) as u32);
         self.parts.push((part, r));
+        self.rests.push((part, self.y as i32 - 100 * y));
         r
     }
     /// A part as wide as the sheet, and the column goes on under it.
     pub fn field(&mut self, part: P, tall: u32) {
         self.part(part, 0, self.wide, tall);
-        self.y += 100 * tall;
+        self.y += tall;
     }
     /// What the server or the sheet will not take, `over` px under the
     /// column.
@@ -183,7 +189,7 @@ impl<P: Copy + PartialEq> Column<P> {
         let x = self.wide as i32 - right as i32;
         self.part(no.0, x - 8 - left as i32, left, BUTTON);
         self.part(yes.0, x, right, BUTTON);
-        self.y += 100 * BUTTON;
+        self.y += BUTTON;
     }
 }
 
@@ -202,6 +208,7 @@ pub(super) struct Paper<P> {
     words: Vec<Words>,
     /// From top to bottom, in the order of Tab.
     pub parts: Vec<(P, Rect)>,
+    rests: Vec<(P, i32)>,
 }
 
 /// Puts the sheet `write` lays out for a width on its card, scrolled by at
@@ -264,6 +271,7 @@ pub(super) fn laid<P: Copy + PartialEq>(
         phone,
         words: column.words,
         parts: column.parts,
+        rests: column.rests,
     };
     for (_, r) in &mut paper.parts {
         (r.x, r.y) = (r.x + x, r.y + y);
@@ -274,6 +282,12 @@ pub(super) fn laid<P: Copy + PartialEq>(
 impl<P: Copy + PartialEq> Paper<P> {
     pub fn rect(&self, part: P) -> Option<Rect> {
         self.parts.iter().find(|(p, _)| *p == part).map(|(_, r)| *r)
+    }
+    /// How far under its whole pixel a part begins, in 64ths of one: the
+    /// words on it round from there.
+    pub fn rest(&self, part: P) -> i32 {
+        let found = self.rests.iter().find(|(p, _)| *p == part);
+        found.map_or(0, |(_, rest)| rest * 16 / 25)
     }
     /// The part under a point of the card, the last laid one first.
     pub fn at(&self, (x, y): (i32, i32)) -> Option<P> {
@@ -353,18 +367,22 @@ impl ChatScene {
         s.rounded(r, ROUND, FIELD);
         s.border(r, ROUND, 1, line);
     }
-    /// One of the two buttons at the foot.
+    /// One of the two buttons at the foot, `rest` 64ths of a pixel under its
+    /// whole one.
     pub(super) fn paint_sheet_foot(
         &self,
         s: &mut Surface,
-        r: Rect,
+        (r, rest): (Rect, i32),
         name: &str,
         primary: bool,
         state: State,
     ) {
         let look = if primary { Look::Primary } else { Look::Plain };
-        let kit = self.kit(Place::Room, ROOM);
-        kit.button(s, r, &Button::new(look, name), state);
+        let button = Button {
+            rest,
+            ..Button::new(look, name)
+        };
+        self.kit(Place::Room, ROOM).button(s, r, &button, state);
     }
 }
 

@@ -293,7 +293,7 @@ impl PollSheet {
         if count < MOST {
             c.y += 800;
             let wide = 8 + 16 + 8 + ADD.width(web!("composer.poll.addAnswer")) + 8;
-            c.part(Part::Add, 0, wide, 34);
+            c.part(Part::Add, 0, wide, 3400);
             c.y += 3400;
         }
         if self.refused.answers {
@@ -308,8 +308,10 @@ impl PollSheet {
         } else {
             let half = c.wide.saturating_sub(12) / 2;
             c.part(Part::Duration, 0, half, tall);
+            // `align-items: end`.
+            c.y += tall - INPUT;
             c.part(Part::Multiple, (c.wide - half) as i32, half, INPUT);
-            c.y += 100 * tall;
+            c.y += INPUT;
         }
         if self.refused.duration {
             c.problem(6, web!("composer.poll.problem.duration"));
@@ -909,6 +911,7 @@ impl ChatScene {
             off: false,
         };
         for &(part, r) in &paper.parts {
+            let rest = paper.rest(part);
             match part {
                 Part::Question => {
                     let lit = sheet.focus == part;
@@ -934,7 +937,7 @@ impl ChatScene {
                         s.rounded(r, 8, tones.accent_soft);
                     }
                     icon(s, "plus", r.x + 8, r.y + 9, 16, LILAC);
-                    let line = ADD.line(r.y, r.height);
+                    let line = ADD.line_from(r.y, rest, r.height);
                     ADD.draw(s, r.x + 32, line, web!("composer.poll.addAnswer"), LILAC);
                     if state.focus {
                         kit.ring(s, r, 8);
@@ -950,7 +953,7 @@ impl ChatScene {
                 }
                 Part::Multiple => {
                     s.border(r, 10, 1, tones.line_subtle);
-                    let line = TEXT.line(r.y, r.height);
+                    let line = TEXT.line_from(r.y, rest, r.height);
                     TEXT.draw(s, r.x + 13, line, web!("composer.poll.multiple"), INK);
                     let (wide, tall) = crate::controls::SWITCH;
                     let x = r.x + r.width as i32 - 13 - wide as i32;
@@ -959,12 +962,14 @@ impl ChatScene {
                     kit.switch(s, at, sheet.multiple, state(part));
                 }
                 Part::Cancel => {
-                    self.paint_sheet_foot(s, r, web!("common.cancel"), false, state(part))
+                    let name = web!("common.cancel");
+                    self.paint_sheet_foot(s, (r, rest), name, false, state(part))
                 }
                 Part::Send => {
                     let off = !sheet.ready() || self.tools.busy;
                     let state = State { off, ..state(part) };
-                    self.paint_sheet_foot(s, r, web!("composer.poll.send"), true, state);
+                    let name = web!("composer.poll.send");
+                    self.paint_sheet_foot(s, (r, rest), name, true, state);
                 }
             }
         }
