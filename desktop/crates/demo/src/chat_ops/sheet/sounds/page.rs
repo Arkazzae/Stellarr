@@ -180,7 +180,7 @@ impl Piece for Page {
         y = r.y + hear.1 as i32 + 20 + 4;
 
         // The ways on share the row on a narrow phone.
-        let sizes = self.buttons.each_ref().map(|b| sized(b));
+        let sizes = self.buttons.each_ref().map(sized);
         let tall = Place::Sheet.height(&self.buttons[0].control());
         let (sizes, tall) = if narrow {
             ([(w - 8) / 2; 2], 44)

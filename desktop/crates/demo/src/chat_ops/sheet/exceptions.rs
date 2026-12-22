@@ -399,7 +399,7 @@ impl Piece for Foot {
     fn place(self: Box<Self>, f: &mut Frame, at: Rect) -> u32 {
         // The last row's gap is part of the 14 px over it.
         let y = at.y + 12;
-        let sizes = self.buttons.each_ref().map(|b| sized(b));
+        let sizes = self.buttons.each_ref().map(sized);
         let tall = Place::Sheet.height(&self.buttons[0].control());
         let mut x = at.x + at.width as i32 - (sizes[0] + 8 + sizes[1]) as i32;
         let mut high = tall;
