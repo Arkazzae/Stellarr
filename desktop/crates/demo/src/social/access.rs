@@ -228,6 +228,7 @@ impl ChatScene {
                     if let Some((_, Some(about))) = self.footer_words(*c) {
                         node.set_description(about)
                     }
+                    self.call_state(*c, node);
                     if let Some(open) = self.popover_open(*c) {
                         node.set_has_popup(HasPopup::Dialog);
                         node.set_expanded(open);

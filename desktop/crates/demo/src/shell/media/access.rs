@@ -261,10 +261,11 @@ impl ChatScene {
     /// place of the clock.
     pub(crate) fn call_words(&self) -> Option<String> {
         let v = self.kept_call()?;
-        let state = super::dock::headline(v).map_or_else(
-            || tr!("Połączono", "Connected", "Verbunden"),
-            |(words, _)| words,
-        );
+        let away = self.away_words();
+        let state = super::dock::headline(v).map(|(words, _)| words);
+        let state = state
+            .or(away.as_deref())
+            .unwrap_or_else(|| tr!("Połączono", "Connected", "Verbunden"));
         Some(format!("{}, {state}", super::dock::call_name(v)))
     }
     /// The dock's line while it is no button, before the one beside it that
@@ -278,7 +279,7 @@ impl ChatScene {
         let line = list.iter().find(|(c, _)| *c == Call::Status)?.1;
         list.contains(&(hang, r)).then_some(())?;
         let mut node = Node::new(Role::Label);
-        node.set_label(self.call_words()?);
+        node.set_value(self.call_words()?);
         if let Some(words) = super::dock::link_words(self.kept_call()?) {
             node.set_description(words);
         }

@@ -120,6 +120,22 @@ impl Call {
             _ => return None,
         })
     }
+    /// What a reader hears after the name: the `title` where it says more.
+    pub(crate) fn about(self, v: &Controller) -> Option<String> {
+        self.title(v).filter(|title| title != self.label(v))
+    }
+    /// Whether it is pressed, or the choice in force. `Mic` and `Sound` are
+    /// pressed while they are off, as on the web.
+    pub(crate) fn pressed(self, v: &Controller) -> Option<bool> {
+        Some(match self {
+            Call::Mic => v.muted,
+            Call::Sound => v.deaf,
+            Call::Camera => v.camera(),
+            Call::Screen => v.sharing(),
+            Call::Pick(id) => super::menus::picked(v, id),
+            _ => return None,
+        })
+    }
 }
 /// What pressing the microphone does, and how it is held open by a key.
 fn mic_title(v: &Controller) -> String {
@@ -678,6 +694,30 @@ impl ChatScene {
         let sharing = self.live_call().is_some_and(screen_out);
         sharing && !self.stage_shown() || self.activity_away().is_some()
     }
+    /// The status line's words while the call's activity runs on out of view.
+    pub(super) fn away_words(&self) -> Option<String> {
+        self.activity_away().map(|name| {
+            tr_fmt!(
+                "{} w tle",
+                "{} in the background",
+                "{} im Hintergrund",
+                name
+            )
+        })
+    }
+    /// Where the status line leads.
+    fn line_title(&self) -> String {
+        match self.activity_away() {
+            Some(name) => tr_fmt!("Wróć do {}", "Back to {}", "Zurück zu {}", name),
+            None => web!("shell.returnToChannel").into(),
+        }
+    }
+    /// What a reader hears after the status line: how the link is and where
+    /// it leads.
+    pub(crate) fn line_about(&self, v: &Controller) -> String {
+        let back = self.line_title();
+        link_words(v).map_or(back.clone(), |link| format!("{link} {back}"))
+    }
     /// Where the clock stands in the status line, unless words are there.
     fn clock_rect(&self) -> Option<Rect> {
         let v = self.live_call()?;
@@ -702,12 +742,9 @@ impl ChatScene {
             return None;
         };
         let (x, y) = self.pointer?;
-        let words = match (c, self.activity_away()) {
-            (Call::Clock, _) => link_words(v)?,
-            (Call::Status, Some(name)) => {
-                tr_fmt!("Wróć do {}", "Back to {}", "Zurück zu {}", name)
-            }
-            (Call::Status, None) => web!("shell.returnToChannel").into(),
+        let words = match c {
+            Call::Clock => link_words(v)?,
+            Call::Status => self.line_title(),
             _ => c.title(v)?,
         };
         let at = if c == Call::Clock {
@@ -730,7 +767,6 @@ impl ChatScene {
         let status = headline(v);
         // The call's activity running on out of view makes the line a way
         // back to it, as your screen does.
-        let away = self.activity_away();
         let live = self.line_leads();
         let tones = &self.appearance.tones;
         // `.ds-link` has a ground while it is the way back.
@@ -766,16 +802,8 @@ impl ChatScene {
                     Tone::Acc => LILAC,
                 },
             ),
-            None => match away {
-                Some(name) => (
-                    tr_fmt!(
-                        "{} w tle",
-                        "{} in the background",
-                        "{} im Hintergrund",
-                        name
-                    ),
-                    LILAC,
-                ),
+            None => match self.away_words() {
+                Some(words) => (words, LILAC),
                 None => (clock(self.shell.clock.seconds), DIM),
             },
         };
@@ -1394,15 +1422,17 @@ pub(super) mod tests {
         };
         let read = |scene: &ChatScene| {
             let tree = Snapshot::new(1., None, Some(scene));
-            let has = |label: &str, clicks: bool| {
+            let has = |words: &str, clicks: bool| {
                 tree.items.iter().any(|item| {
-                    item.node.label() == Some(label)
+                    let node = &item.node;
+                    let read = if clicks { node.label() } else { node.value() };
+                    read == Some(words)
                         && item.node.supports_action(accesskit::Action::Click) == clicks
                         && item.node.bounds().is_some()
                 })
             };
             let words = scene.call_words().unwrap();
-            (has(&words, false), has(web!("shell.returnToChannel"), true))
+            (has(&words, false), has(&words, true))
         };
         press(&mut scene);
         assert!(!scene.stage_shown() && scene.focus.focused.is_none());

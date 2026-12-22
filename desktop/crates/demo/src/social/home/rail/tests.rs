@@ -728,7 +728,7 @@ fn a_failed_call_keeps_its_line_in_the_rail() {
     assert!(words.ends_with(web!("shell.voiceFailed")), "{words}");
     let tree = crate::accessibility::Snapshot::new(1., None, Some(&s));
     let line = (tree.items.iter())
-        .find(|item| item.node.label() == Some(&*words) && item.node.bounds().is_some());
+        .find(|item| item.node.value() == Some(&*words) && item.node.bounds().is_some());
     assert!(line.is_some(), "a reader finds it in its place");
     press(&mut s, Control::Call(Call::Hang));
     assert!(s.social.open && s.dock_height() == 0);

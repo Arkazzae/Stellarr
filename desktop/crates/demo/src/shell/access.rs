@@ -1,6 +1,7 @@
 //! What a row of the rail or of the people list says beside its name: the
-//! marks drawn on it, in the web's words.
+//! marks drawn on it, in the web's words. And how the call's controls stand.
 use super::*;
+use accesskit::{HasPopup, Node, Role, Toggled};
 
 impl ChatScene {
     pub(crate) fn row_state(&self, c: Control) -> Option<String> {
@@ -63,6 +64,23 @@ impl ChatScene {
         }
         (!words.is_empty()).then(|| words.join(", "))
     }
+    /// A control of the call as the web has it: pressed or not, one choice
+    /// of several, or the way to a panel, open or not.
+    pub(crate) fn call_state(&self, c: Control, node: &mut Node) {
+        let (Control::Call(call), Some(v)) = (c, &self.voice) else {
+            return;
+        };
+        if let Some(on) = call.pressed(v) {
+            node.set_toggled(Toggled::from(on));
+        }
+        if matches!(call, media::Call::Pick(_)) {
+            node.set_role(Role::RadioButton)
+        }
+        if let Some(open) = self.popover_open(c) {
+            node.set_has_popup(HasPopup::Dialog);
+            node.set_expanded(open);
+        }
+    }
 }
 fn heard(speaking: bool) -> &'static str {
     if speaking {
@@ -101,4 +119,34 @@ fn rows_say_the_marks_drawn_on_them() {
     assert_eq!(said("Piotr"), Some("Na żywo, Wyciszony"));
     assert_eq!(said("Planowanie"), Some("2 osób w rozmowie"));
     assert_eq!(said(c.channel(0)), Some("Nieprzeczytane: 7"));
+}
+
+#[test]
+fn the_calls_controls_say_how_they_stand() {
+    use stellarr_client::voice::{Update, fixture};
+    let mut c = ChatScene::new(1280, 800, 4);
+    c.voice = Some(fixture());
+    c.activate(Voice(0));
+    c.voice_update(Update::Connected(1));
+    c.leave_call_view();
+    c.voice.as_mut().unwrap().muted = false;
+    let read = |c: &ChatScene| crate::accessibility::Snapshot::new(1., None, Some(c)).items;
+    let mic = |c: &ChatScene| {
+        let named =
+            |i: &crate::accessibility::Item| i.node.label() == Some(web!("voice.microphone"));
+        let node = read(c).into_iter().find(named).unwrap().node;
+        (node.toggled(), node.description().map(str::to_owned))
+    };
+    let hears = |on: bool, does: &str| (Some(Toggled::from(on)), Some(does.to_owned()));
+    assert_eq!(mic(&c), hears(false, web!("voiceBar.mute")));
+    c.activate(Control::Call(media::Call::Mic));
+    assert_eq!(mic(&c), hears(true, web!("voiceBar.unmute")));
+    // The microphone's panel: one quality and one noise mode in force.
+    let caret = |x: &Control| matches!(x, Control::Call(media::Call::Menu(_)));
+    let caret = c.controls().into_iter().map(|x| x.0).find(caret).unwrap();
+    c.activate(caret);
+    let radios = read(&c);
+    let radios = radios.iter().map(|i| &i.node);
+    let on = radios.filter(|n| n.role() == Role::RadioButton && n.toggled() == Some(Toggled::True));
+    assert_eq!(on.count(), 2);
 }

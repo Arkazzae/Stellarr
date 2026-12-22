@@ -217,6 +217,17 @@ pub(crate) struct Hung {
 pub(crate) fn pick(id: u8) -> (u8, u8) {
     ([3, 4, 11, 16][(id / 10).min(3) as usize], id % 10)
 }
+/// The choice is the one in force. A stored one past the list's end is its
+/// last, as the panel shows it.
+pub(super) fn picked(v: &Controller, id: u8) -> bool {
+    let (index, value) = pick(id);
+    let last = match index {
+        3 => 5,
+        4 => 4,
+        _ => u8::MAX,
+    };
+    v.choice(index).min(last) == value
+}
 /// What each quality aims for, as the web's menu prints it.
 fn opus_detail(i: u8) -> &'static str {
     match i {

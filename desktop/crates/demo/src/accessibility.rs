@@ -375,7 +375,11 @@ impl ChatScene {
             c if c.rests() => None,
             Control::Call(call) => {
                 let v = self.voice.as_ref()?;
-                Some((call.label(v).to_owned(), None))
+                Some(match call {
+                    // The line itself names the room and says how the call is.
+                    shell::Call::Status => (self.call_words()?, Some(self.line_about(v))),
+                    _ => (call.label(v).to_owned(), call.about(v)),
+                })
             }
             Control::Admin => Some((web!("common.openSettings").to_owned(), None)),
             Control::Notifications => Some((self.bell_words(), None)),
@@ -409,6 +413,7 @@ impl ChatScene {
             Control::AccountMenu => Some(self.account_open()),
             Control::Notifications => Some(self.inbox_open()),
             Control::Call(shell::Call::Board) | Control::Tune(24, _) => Some(self.board_open()),
+            Control::Call(shell::Call::Menu(m)) => Some(self.shell.pop.menu == Some(m)),
             _ => None,
         }
     }
@@ -593,6 +598,7 @@ impl ChatScene {
                         node.set_max_numeric_value(200.);
                         node.set_numeric_value_step(5.);
                     }
+                    self.call_state(c, node);
                     node
                 }
                 None => {
@@ -1005,16 +1011,15 @@ impl ChatScene {
                     node.set_expanded(self.plus_open());
                 }
                 Attach | CodeMode | Language => self.code_state(c, node),
-                AccountMenu | Call(shell::Call::Board) => {
+                AccountMenu => {
                     node.set_has_popup(HasPopup::Dialog);
-                    node.set_expanded(self.popover_open(c) == Some(true));
+                    node.set_expanded(self.account_open());
                 }
                 // Open, each is all a reader is given.
                 Gif | Emoji => {
                     node.set_has_popup(HasPopup::Dialog);
                     node.set_expanded(false);
                 }
-                CodeMode => node.set_toggled(Toggled::from(self.room().language().is_some())),
                 History => node.set_toggled(Toggled::from(self.panel_pressed())),
                 Roster => node.set_toggled(Toggled::from(self.roster_shown())),
                 Person(_) => node.set_has_popup(HasPopup::Dialog),
@@ -1023,6 +1028,7 @@ impl ChatScene {
                     node.set_expanded(false);
                 }
                 Directory => node.set_expanded(self.launcher_open()),
+                Call(_) => self.call_state(c, node),
                 Social if self.direct_unread() > 0 => node.set_description(format!(
                     "{}{}",
                     self.direct_unread(),
