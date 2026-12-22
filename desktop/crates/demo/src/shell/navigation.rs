@@ -240,11 +240,11 @@ impl ChatScene {
                 room.timeline.refill(&[]);
                 room.cancel();
             }
-            if !withheld
-                && let Some(l) = &mut self.live
-                && let Some(pending) = l.pending.get_mut(i)
-            {
-                *pending = None;
+            if !withheld {
+                self.outgoing.forget(i);
+                if let Some(pending) = self.live.as_mut().and_then(|l| l.pending.get_mut(i)) {
+                    *pending = None;
+                }
             }
             if let Some(n) = self.shell.unread.get_mut(i) {
                 *n = 0;

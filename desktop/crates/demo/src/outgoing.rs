@@ -70,6 +70,10 @@ impl Sent {
     }
 }
 impl Outgoing {
+    /// The room is not the viewer's any more, and no answer is waited for.
+    pub(crate) fn forget(&mut self, room: usize) {
+        self.rooms.remove(&room);
+    }
     /// The message of `room` that stands in the list with no copy there yet.
     fn shown(&self, room: usize) -> Option<&Sent> {
         self.rooms.get(&room).filter(|s| s.out && !s.real)

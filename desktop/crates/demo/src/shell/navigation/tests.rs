@@ -1415,3 +1415,66 @@ fn withheld_rooms_leave_the_screen_and_come_back_as_they_were() {
     assert_eq!(s.active, 1);
     assert_eq!(pending(&s), None);
 }
+
+#[test]
+fn a_message_on_its_way_returns_with_its_room_and_goes_with_a_lost_one() {
+    use crate::outgoing::tests::{go, has, read, send, tail};
+    let ids = ["one".to_owned(), "two".to_owned()];
+    let none = Arc::new(Layout {
+        rooms: vec![],
+        sections: vec![],
+    });
+    let rows = |landed: bool| {
+        let mut rows = vec![Arc::new(has("m0", "emil", 0, "Cześć"))];
+        rows.extend(landed.then(|| Arc::new(has("m1", "ja", 1, "Idę!"))));
+        rows
+    };
+    let sending = || {
+        let mut s = scene();
+        s.status("Połączono");
+        read(&mut s, 0, &rows(false));
+        assert!(matches!(send(&mut s, "Idę!"), Some(Action::Send(0, _))));
+        assert_eq!(tail(&s, 3), ["Cześć", "Idę!"]);
+        s
+    };
+    let before = scene();
+    let all = before.shell.navigation.as_ref().unwrap().layout.clone();
+    // The answer comes after the room did, or while it is withheld: the
+    // message landed, or it was refused.
+    for answer in [None, Some(None), Some(Some("Nie"))] {
+        let mut s = sending();
+        s.withhold(none.clone(), &ids);
+        assert!(s.rooms[0].messages.is_empty());
+        if let Some(error) = answer {
+            s.finish_send(0, error);
+            assert!(s.rooms[0].messages.is_empty());
+        }
+        s.navigation(all.clone(), &ids);
+        read(&mut s, 0, &rows(answer == Some(None)));
+        if answer == Some(Some("Nie")) {
+            assert_eq!(tail(&s, 3), ["Cześć"]);
+            assert_eq!(s.rooms[0].draft.body, "Idę!");
+            continue;
+        }
+        assert_eq!(tail(&s, 3), ["Cześć", "Idę!"]);
+        if answer.is_none() {
+            assert_eq!(s.rooms[0].draft.body, "Idę!");
+            read(&mut s, 0, &rows(true));
+            s.finish_send(0, None);
+        }
+        assert_eq!(tail(&s, 3), ["Cześć", "Idę!"]);
+        assert!(s.rooms[0].messages[1].has_id("m1"));
+        assert!(s.rooms[0].draft.body.is_empty());
+    }
+    // The room is lost for good and given back later: nobody waits for the
+    // answer any more, so nothing stands there as if it was sent.
+    let mut s = sending();
+    let mut left = (*all).clone();
+    left.rooms.retain(|r| r.id != "one");
+    s.navigation(Arc::new(left), &ids);
+    s.finish_send(0, Some("Nie"));
+    s.navigation(all, &ids);
+    go(&mut s, 0);
+    read(&mut s, 0, &rows(false));
+    assert_eq!(tail(&s, 3), ["Cześć"]);
+}

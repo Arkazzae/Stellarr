@@ -54,7 +54,7 @@ pub(crate) fn send(c: &mut ChatScene, words: &str) -> Option<Action> {
     c.take_action()
 }
 /// Opens channel `n` from the rail.
-fn go(c: &mut ChatScene, n: usize) {
+pub(crate) fn go(c: &mut ChatScene, n: usize) {
     c.focus.focused = Some(Control::Channel(n));
     c.activate(Control::Channel(n));
     assert_eq!(c.take_action(), Some(Action::Select(n)));
