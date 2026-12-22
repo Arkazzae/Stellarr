@@ -46,8 +46,9 @@ const TEXT_LINE: i32 = 1950;
 const HEAD_LINE: i32 = 2080;
 const TAG: Face = Face::new(15, 400);
 const TAG_LINE: i32 = 2400;
-/// Rows of tiles over and under the view whose pictures are fetched ahead.
-const TILES_AHEAD: i32 = 3;
+/// How far over and under the view the pictures of tiles and links are
+/// fetched ahead.
+const PICTURES_AHEAD: i32 = 300;
 
 /// Hundredths of a pixel, as the browser puts a box on whole ones.
 const fn px(hundredths: i32) -> i32 {
@@ -252,27 +253,27 @@ impl ChannelPanel {
         let items = tab.then_some(&self.items).into_iter().flatten();
         items.filter_map(Item::sound)
     }
-    /// The pictures of the media's tiles near a view `tall` high, by path,
-    /// what stands in for each and whether it is on the view. A video's
-    /// poster comes with its message.
-    pub(crate) fn tile_pictures(
+    /// The pictures of the media's tiles and of the links near a view `tall`
+    /// high, by path, what stands in for each and whether it is on the view.
+    pub(crate) fn listed_pictures(
         &self,
         tall: u32,
     ) -> impl Iterator<Item = (&str, Option<&str>, bool)> {
-        let tab = self.open && !self.reading() && self.tab == 2;
+        let tab = self.open && !self.reading() && matches!(self.tab, 2 | 3);
         let slots = tab.then_some(&self.layout.slots).into_iter().flatten();
         let (top, end) = (self.scroll as i32, (self.scroll + tall) as i32);
         slots.filter_map(move |slot| {
             let Kind::Item(i) = slot.kind else {
                 return None;
             };
-            let Some(Item::Tile { preview, blur, .. }) = self.items.get(i) else {
-                return None;
+            let (path, blur) = match self.items.get(i)? {
+                Item::Tile { preview, blur, .. } => (preview.as_deref()?, blur.as_deref()),
+                Item::Link { thumb, .. } => (thumb.as_deref()?, None),
+                _ => return None,
             };
-            let path = preview.as_deref().filter(|p| !p.ends_with("/poster"))?;
             let r = slot.rect;
             let within = |by: i32| bottom(r) > top - by && r.y < end + by;
-            within(TILES_AHEAD * r.height as i32).then(|| (path, blur.as_deref(), within(0)))
+            within(PICTURES_AHEAD).then(|| (path, blur, within(0)))
         })
     }
 }
@@ -1637,10 +1638,8 @@ impl ChatScene {
             } => {
                 let id = (message.as_str(), *file);
                 s.rounded(at, 6, OVER);
-                if let Some(path) = preview
-                    && !self.paint_kept(s, path, at, 6)
-                {
-                    self.draw_preview_image(s, path, at, false)
+                if let Some(path) = preview {
+                    self.paint_listed_picture(s, path, at)
                 }
                 if *video {
                     let scrim = if hot {
@@ -1739,10 +1738,9 @@ impl ChatScene {
                 wash(s, "panel.link", href.as_str(), at, 10, hot);
                 let b = Rect::new(at.x + 8, at.y + (at.height as i32 - 38) / 2, 38, 38);
                 s.rounded(b, 6, OVER);
+                // One that cannot be shown leaves the bare ground, as on the web.
                 if let Some(path) = thumb {
-                    if let Some(picture) = self.kept_picture(path) {
-                        s.kept_cover(b, picture, 6);
-                    }
+                    self.paint_listed_picture(s, path, b)
                 } else {
                     icon(s, "link", b.x + 12, b.y + 12, 14, DIM)
                 }
@@ -1752,6 +1750,17 @@ impl ChatScene {
                     s.border(at, 10, 2, LILAC)
                 }
             }
+        }
+    }
+    /// The picture at `path`, or what stands in for it, inside the line round
+    /// the tile or the link's square `at`.
+    fn paint_listed_picture(&self, s: &mut Surface, path: &str, at: Rect) {
+        let (w, h) = (at.width.saturating_sub(2), at.height.saturating_sub(2));
+        let r = Rect::new(at.x + 1, at.y + 1, w, h);
+        if !self.paint_kept(s, path, r, 5)
+            && let Some(poster) = self.kept_picture(path)
+        {
+            s.kept_cover(r, poster, 5);
         }
     }
     fn paint_meta(

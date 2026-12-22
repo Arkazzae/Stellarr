@@ -1,5 +1,5 @@
-//! The pictures of messages, in the room, in an open thread and on the
-//! tiles of the panel's media. Those on the view and a few rows around it
+//! The pictures of messages, in the room, in an open thread and in the
+//! panel's media and links. Those on the view and a few rows around it
 //! are asked for as they come near, as the web's `loading="lazy"`, and are
 //! let go the longest unseen first once they take too much.
 use super::*;
@@ -237,11 +237,13 @@ impl ChatScene {
     }
     /// The still of a message's video, once it is in.
     pub(crate) fn clip_poster(&self, f: &Attachment) -> Option<stellarr_ui::paint::Picture<'_>> {
-        let path = poster(f)?;
-        if self.social.open {
-            return self.images.stills.file(path).map(|(picture, _)| picture);
-        }
-        self.kept_picture(path)
+        self.message_picture(poster(f)?)
+    }
+    /// The picture at `path` of a message, once it is in: one asked for near
+    /// the view, or a video's poster that came with its message.
+    pub(crate) fn message_picture(&self, path: &str) -> Option<stellarr_ui::paint::Picture<'_>> {
+        let still = self.images.stills.file(path).map(|(picture, _)| picture);
+        still.or_else(|| self.kept_picture(path))
     }
     /// Asks for the pictures near the view, runs the animated ones on it
     /// and gives a picture nobody measured its room.
@@ -254,6 +256,7 @@ impl ChatScene {
         // A thread as wide as the room lies over its messages.
         let rows_run = running && (private || !self.room_covered());
         let panel = self.panel_body().height;
+        let came = &self.images.entries;
         let stills = &mut self.images.stills;
         stills.turn += 1;
         stills.films = 0;
@@ -324,7 +327,11 @@ impl ChatScene {
             }
         }
         if !self.social.open {
-            for (path, blur, seen) in self.panel.tile_pictures(panel) {
+            for (path, blur, seen) in self.panel.listed_pictures(panel) {
+                // The poster of a video the room has too.
+                if came.iter().any(|(url, ..)| url == path) {
+                    continue;
+                }
                 let runs = (seen && running).then_some(now);
                 if stills.look(path, runs).is_none() {
                     if seen {

@@ -555,7 +555,7 @@ fn a_tiles_picture_is_asked_for_near_the_view_and_drawn() {
         ..Default::default()
     };
     // Messages the room has not loaded: sixty pictures, and before them two
-    // videos, one with a poster, which comes with its message.
+    // videos, one with a poster.
     let mut old = hit("old", "");
     old.attachments = (0..60)
         .map(|n| file(&format!("p{n}"), "image/png"))
@@ -577,9 +577,10 @@ fn a_tiles_picture_is_asked_for_near_the_view_and_drawn() {
     c.lookup_result(0, t, ResultView::Rows(vec![old, films], None));
     c.tick(1);
     let asked = wants.list();
-    assert_eq!(asked[..2], ["/assets/w/preview", "/assets/p0"]);
+    let first = ["/assets/w/preview", "/assets/v/poster", "/assets/p0"];
+    assert_eq!(asked[..3], first);
     let has = |list: &[String], path: &str| list.iter().any(|p| p == path);
-    assert!(!has(&asked, "/assets/v/poster") && !has(&asked, "/assets/p59"));
+    assert!(!has(&asked, "/assets/p59"));
 
     let tile = c.panel_target_rect(Target::Item(2)).unwrap();
     let under = c.panel_target_rect(Target::Item(5)).unwrap();
@@ -604,6 +605,12 @@ fn a_tiles_picture_is_asked_for_near_the_view_and_drawn() {
     c.still("/assets/p0".into(), Some(picture));
     c.tick(2);
     assert!(middle(&c, tile) != blurred && !has(&wants.list(), "/assets/p0"));
+    // The poster of a video the room has too came with its message.
+    let film = c.panel_target_rect(Target::Item(1)).unwrap();
+    let bare = middle(&c, film);
+    c.image("/assets/v/poster".into(), 8, 8, vec![200; 256]);
+    c.tick(2);
+    assert!(middle(&c, film) != bare && !has(&wants.list(), "/assets/v/poster"));
 
     // The scrollbar takes 8 px from the tiles, and its thumb drags them.
     let over = tile.x + tile.width as i32 - (c.panel_body().x + c.panel_body().width as i32);
@@ -624,6 +631,94 @@ fn a_tiles_picture_is_asked_for_near_the_view_and_drawn() {
     c.close_channel_panel();
     c.tick(4);
     assert!(wants.list().is_empty());
+}
+
+#[test]
+fn a_links_picture_is_asked_for_near_the_view_and_drawn() {
+    use stellarr_client::{
+        chat_ops::Embed,
+        images::{Frame, Picture, Wants},
+    };
+    let mut c = scene(1280, 720);
+    let (wants, _kept) = Wants::new();
+    c.picture_wants(wants.clone());
+    // The tab opens before the room's messages are read.
+    c.open_channel_panel(3);
+    let t = token(&mut c);
+    c.tick(1);
+    assert!(wants.list().is_empty());
+    let link = |n: usize| Embed {
+        url: format!("https://example.org/{n}"),
+        domain: "example.org".into(),
+        title: Some(format!("Strona {n}")),
+        thumbnail_url: (n > 0).then(|| format!("/assets/t{n}")),
+        ..Default::default()
+    };
+    let mut newest = hit("loaded", "");
+    newest.created_at = "2026-01-05T10:00:00Z".into();
+    // The last one of a message comes first: 2, 1, and 0 without a picture.
+    newest.embeds = (0..3).map(link).collect();
+    let raw = Arc::new(newest);
+    let row = Message {
+        raw: Some(&raw),
+        id: "loaded",
+        name: "Mira Lis",
+        author_id: "mira",
+        created_at: "2026-01-05 10:00",
+        content: "",
+        edited: false,
+        own: false,
+        reply: None,
+        likes: 0,
+        liked: false,
+    };
+    c.snapshot(0, [row], false);
+    c.tick(2);
+    let has = |path: &str| wants.list().iter().any(|p| p == path);
+    assert!(has("/assets/t1") && has("/assets/t2"));
+
+    // Links of messages the room has not loaded, down to some out of view.
+    let mut old = hit("old", "");
+    old.embeds = (3..43).rev().map(link).collect();
+    c.lookup_result(0, t, ResultView::Rows(vec![old], None));
+    c.tick(3);
+    assert!(has("/assets/t3") && has("/assets/t10") && !has("/assets/t42"));
+
+    let square = |c: &ChatScene, i: usize| {
+        let mut s = Surface::new(1280, 720);
+        c.draw(&mut s);
+        let r = c.panel_target_rect(Target::Item(i)).unwrap();
+        let (x, y) = (
+            r.x as usize + 8,
+            r.y as usize + (r.height as usize - 38) / 2,
+        );
+        let line = |y: usize| &s.pixels()[4 * (y * 1280 + x)..][..4 * 38];
+        (y..y + 38).flat_map(line).copied().collect::<Vec<u8>>()
+    };
+    let bare = square(&c, 3);
+    assert_ne!(bare, square(&c, 2), "a link without a picture has a sign");
+    let picture = || Picture {
+        frames: vec![Frame {
+            width: 8,
+            height: 8,
+            rgba: vec![200; 256],
+            delay_ms: 0,
+        }],
+        ..Default::default()
+    };
+    // One of a message the room has, and one of the list's own.
+    for (i, path) in [(1, "/assets/t1"), (3, "/assets/t3")] {
+        c.still(path.into(), Some(picture()));
+        c.tick(4);
+        assert!(square(&c, i) != bare && !has(path), "{path}");
+    }
+    // The server does not give this one: the ground stays bare.
+    c.still("/assets/t4".into(), None);
+    c.tick(5);
+    assert!(square(&c, 4) == bare && !has("/assets/t4"));
+    c.close_channel_panel();
+    c.tick(6);
+    assert!(!has("/assets/t10"));
 }
 
 #[test]

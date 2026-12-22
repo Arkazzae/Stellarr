@@ -815,9 +815,7 @@ impl ChatScene {
     }
     /// The server's copy of a page's picture, once it is in.
     fn thumb_picture(&self, card: &Card) -> Option<Picture<'_>> {
-        let path = card.thumb()?;
-        let still = self.images.stills.file(path).map(|(picture, _)| picture);
-        still.or_else(|| self.kept_picture(path))
+        self.message_picture(card.thumb()?)
     }
     fn paint_page_card(&self, s: &mut Surface, v: Shown, full: bool) {
         let tones = &self.appearance.tones;
