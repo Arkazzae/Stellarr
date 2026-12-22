@@ -547,7 +547,7 @@ impl ChatScene {
     }
     fn play(&mut self, place: String, handle: Handle, state: State) {
         let window = place == PERSONAL && self.geometry.w >= 768;
-        let frame = self.activity.frame.unwrap_or_else(|| self.default_window());
+        let frame = self.own_window_box();
         let channel = self
             .voice_place()
             .filter(|(id, _)| *id == place)
@@ -1025,7 +1025,11 @@ impl ChatScene {
     /// the room where the rail is a drawer.
     pub(super) fn show_window(&mut self) {
         let fits = self.geometry.w >= WINDOWS_FIT;
+        let place = self.own_window_box();
         if let Some(s) = self.activity.session.as_mut() {
+            if fits && s.mode != Mode::Window {
+                s.frame = place;
+            }
             s.windowed = fits;
             s.mode = if fits { Mode::Window } else { Mode::Room };
         }
@@ -1047,6 +1051,7 @@ impl ChatScene {
     /// gives the room back, to its window if it had one.
     pub(crate) fn activity_gives_way(&mut self) {
         let fits = self.geometry.w >= WINDOWS_FIT;
+        let place = self.own_window_box();
         let own = self.activity.session.as_mut().filter(|s| !s.voice());
         let Some(s) = own else {
             return;
@@ -1060,6 +1065,7 @@ impl ChatScene {
             s.before = behind;
         }
         if s.mode == Mode::Room {
+            s.frame = place;
             s.mode = behind;
             s.settings = false;
             s.focused = false;
@@ -1089,8 +1095,16 @@ impl ChatScene {
         let Some(mode) = own.map(|s| s.mode) else {
             return;
         };
-        if mode == Mode::Window && self.geometry.w < WINDOWS_FIT {
-            return self.show_window();
+        if mode == Mode::Window {
+            if self.geometry.w < WINDOWS_FIT {
+                return self.show_window();
+            }
+            // A column that narrowed moves the window in, and it stays there
+            // when the column widens; only a hand's move is remembered.
+            let area = self.window_area();
+            if let Some(s) = self.activity.session.as_mut() {
+                s.frame = window::fit_box(s.frame, area);
+            }
         }
         let shown = self.room_shown();
         if std::mem::replace(&mut self.activity.shown, shown) != shown {
@@ -1108,6 +1122,11 @@ impl ChatScene {
             // A refused write keeps it until the app closes.
             let _ = kept_window::keep(path, [r.x, r.y, r.width as i32, r.height as i32]);
         }
+    }
+    /// Where a window that opens stands: where it was left, or in the middle
+    /// of the room the first time.
+    fn own_window_box(&self) -> Rect {
+        self.activity.frame.unwrap_or_else(|| self.default_window())
     }
     fn default_window(&self) -> Rect {
         let r = self.room_column();

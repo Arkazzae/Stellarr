@@ -211,7 +211,7 @@ pub(super) fn leave_label(s: &Session) -> &'static str {
 impl ChatScene {
     /// The room's column less 8 px: the rails and the people beside it stay
     /// clear of the window.
-    fn window_area(&self) -> Rect {
+    pub(super) fn window_area(&self) -> Rect {
         let r = self.room_column();
         let (w, h) = (r.width.saturating_sub(16), r.height.saturating_sub(16));
         Rect::new(r.x + 8, r.y + 8, w, h)

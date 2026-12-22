@@ -1067,6 +1067,29 @@ fn a_window_that_no_longer_fits_moves_into_the_room_for_good() {
 }
 
 #[test]
+fn a_window_moved_in_by_its_column_stays_until_it_opens_again() {
+    use window::Target as T;
+    let mut c = own(1280);
+    let first = c.session_parts().unwrap().frame;
+    let resize = |c: &mut ChatScene, w: u32| {
+        c.resize(w, 760);
+        c.sync_body();
+        c.session_parts().unwrap().frame
+    };
+    let moved_in = resize(&mut c, 900);
+    assert!(moved_in.width < first.width);
+    assert_eq!(resize(&mut c, 1280), moved_in);
+    // Only a hand's move is remembered, so it opens where it was before.
+    for (away, back) in [(T::Minimize, T::Show), (T::Maximize, T::Restore)] {
+        resize(&mut c, 900);
+        resize(&mut c, 1280);
+        c.session_fire(away);
+        c.session_fire(back);
+        assert_eq!(c.session_parts().unwrap().frame, first, "{away:?}");
+    }
+}
+
+#[test]
 fn your_window_stays_on_the_messages_side() {
     let mut c = own(1280);
     c.social.open = true;
