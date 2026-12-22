@@ -1356,9 +1356,9 @@ fn a_call_that_cannot_be_made_says_why_under_the_header() {
         press(&mut scene, |b| *b == Button::Refused("camera"));
         assert!(scene.take_action().is_none());
         assert!(scene.voice.as_ref().unwrap().current.is_none());
-        let (card, close, lines) = scene.refusal_layout().expect("reason shown");
+        let (card, close) = scene.refusal_layout().expect("reason shown");
         assert!(card.y >= room::HEAD && close.x + close.width as i32 <= w as i32);
-        assert!(lines.concat().contains("szyfrowania"));
+        assert!(scene.call_refused().unwrap().contains("szyfrowania"));
         paint(&scene);
         // It stands in the flow: the history starts under it.
         let rows = |scene: &ChatScene| scene.private_front().unwrap().view.y;

@@ -8,7 +8,6 @@ use crate::{
     controls::Screen,
     lines::{pretty, px, tall, text_y},
 };
-use stellarr_client::chat_ops::appearance::color::mixed;
 use stellarr_ui::{
     icons,
     motion::{Calm, FAST, STANDARD, Timing},
@@ -117,16 +116,7 @@ impl<'a> ErrorNotice<'a> {
     }
 
     pub fn paint(&self, s: &mut Surface, laid: &Laid, tones: &Tones, hands: Hands) {
-        // `--danger-line` and `--neutral-edge`.
-        let danger = tones.presence_dnd;
-        let deep = tones.surface_active;
-        let deep = mixed(
-            u32::from_be_bytes([0, deep.r, deep.g, deep.b]),
-            55,
-            0x000000,
-        );
-        let [_, r, g, b] = deep.to_be_bytes();
-        let edge = rgb(r, g, b);
+        let danger = tones.danger_line;
         s.rounded(laid.card, 10, tones.danger_soft);
         s.border(laid.card, 10, 1, danger);
         s.rounded(laid.glyph, 6, PANEL);
@@ -162,7 +152,7 @@ impl<'a> ErrorNotice<'a> {
                 y: r.y + sunk.round() as i32,
                 ..r
             };
-            s.rounded(Rect { y: r.y + 2, ..r }, 6, edge);
+            s.rounded(Rect { y: r.y + 2, ..r }, 6, tones.neutral_edge);
             s.rounded(b, 6, face);
             s.border(b, 6, 1, line);
             let tw = ACTION.width(label) as i32;

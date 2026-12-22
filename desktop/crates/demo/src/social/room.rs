@@ -5,9 +5,10 @@
 //! profile's actions.
 use super::*;
 use crate::controls::{Look, Place, State};
+use crate::error_notice::{ErrorNotice, Hands, Laid};
 use friends::{custom, presence};
 use stellarr_ui::icons::draw as icon;
-use stellarr_ui::text::{Face, baseline, centred_in};
+use stellarr_ui::text::{Face, baseline};
 
 type Controls = Vec<(Button, Rect, &'static str)>;
 /// The header's height, as `--header-h` on web.
@@ -17,16 +18,10 @@ pub(super) const HEAD: i32 = 52;
 const LOCK: i32 = 26;
 /// The inbox's bell, which is also on the header of the Friends page.
 pub(super) const BELL: Button = Button::Footer(Control::Notifications);
-/// A line of the refusal's words, 13 px at 1.5.
-const NOTICE_LINE: i32 = 19;
 
 /// `.room-header h2`.
 fn name_face() -> Face {
     Face::new(16, 550)
-}
-/// `.error-notice-action`.
-fn action_face() -> Face {
-    Face::new(12, 550)
 }
 /// A conversation that is not encrypted takes no call before the person here
 /// agrees to go on that way, where that is still to be asked.
@@ -97,7 +92,7 @@ impl ChatScene {
             out.push((b, Rect::new(x, mid(side), side, side), glyph));
             x += pitch;
         }
-        if let Some((_, close, _)) = self.refusal_layout() {
+        if let Some((_, close)) = self.refusal_layout() {
             out.push((Button::CloseNotice, close, web!("common.close")));
         }
     }
@@ -272,99 +267,36 @@ impl ChatScene {
         self.call_blocked()
             .or_else(|| self.call_locked().then(|| web!("voiceError.encryption")))
     }
-    /// The refusal under the header and its close button.
-    pub(super) fn refusal_layout(&self) -> Option<(Rect, Rect, Vec<String>)> {
-        let why = self.call_refused()?;
-        // `.voice-problem-slot` and `.error-notice`: a tile, the words and
-        // the button, 12 px apart on 12 px of padding inside the edge.
+    /// The refusal under the header, laid out, for `then`.
+    fn refusal<T>(&self, then: impl FnOnce(&ErrorNotice, &Laid) -> T) -> Option<T> {
+        let notice = ErrorNotice {
+            title: web!("voiceError.titleEncryption"),
+            message: self.call_refused()?,
+            icon: "lock",
+            actions: &[web!("common.close")],
+        };
+        // `.voice-problem-slot`.
         let (x, end) = self.head_span();
         let top = HEAD + if self.phone() { 10 } else { 12 };
-        let close_w = action_face().width(web!("common.close")) as i32 + 22;
-        let close_h = if self.shell.coarse { 44 } else { 32 };
-        // Under 620 px the button goes under the words.
-        let narrow = self.geometry.w <= 620;
-        let side = if narrow { 0 } else { close_w + 12 };
-        let text_w = (end - x - 13 - 44 - side - 13).max(80) as u32;
-        let face = Face::new(13, 600);
-        let mut lines: Vec<String> = face
-            .wrap(web!("voiceError.titleEncryption"), text_w)
-            .map(str::to_owned)
-            .collect();
-        // An empty line parts the title from the reason.
-        lines.push(String::new());
-        lines.extend(wrap(why, 13, text_w).map(str::to_owned));
-        let copy = NOTICE_LINE * (lines.len() as i32 - 1) + 2;
-        let row = if narrow {
-            copy.max(32)
-        } else {
-            copy.max(close_h)
-        };
-        let height = 26 + row + if narrow { 12 + close_h } else { 0 };
-        let card = Rect::new(x, top, (end - x).max(0) as u32, height as u32);
-        let close = if narrow {
-            Rect::new(x + 57, top + 13 + row + 12, close_w as u32, close_h as u32)
-        } else {
-            Rect::new(
-                end - 13 - close_w,
-                top + (height - close_h) / 2,
-                close_w as u32,
-                close_h as u32,
-            )
-        };
-        Some((card, close, lines))
+        let laid = notice.laid(x, 100 * top, (end - x).max(0) as u32, self.screen());
+        Some(then(&notice, &laid))
+    }
+    /// The refusal's card and its close button.
+    pub(super) fn refusal_layout(&self) -> Option<(Rect, Rect)> {
+        self.refusal(|_, laid| (laid.card, laid.actions[0]))
     }
     pub(super) fn draw_refusal(&self, s: &mut Surface) {
-        let Some((card, close, lines)) = self.refusal_layout() else {
-            return;
+        let at = self.held(&Button::CloseNotice);
+        let hands = Hands {
+            hover: at.hot.then_some(0),
+            press: at.down.then_some(0),
+            focus: at.focus.then_some(0),
         };
-        let (p, tones) = (&self.social, &self.appearance.tones);
-        // A call's view goes on under it, so its own ground comes first.
-        s.rounded(card, 10, ROOM);
-        s.rounded(card, 10, tones.danger_soft);
-        s.border(card, 10, 1, self.appearance.tones.danger_line);
-        let copy = NOTICE_LINE * (lines.len() as i32 - 1) + 2;
-        let narrow = close.y > card.y + 13 + copy.max(32);
-        let row = if narrow {
-            copy.max(32)
-        } else {
-            card.height as i32 - 26
-        };
-        let tile = Rect::new(card.x + 13, card.y + 13 + (row - 32) / 2, 32, 32);
-        s.rounded(tile, 6, PANEL);
-        icon(s, "lock", tile.x + 6, tile.y + 6, 19, RED);
-        let split = lines.iter().position(String::is_empty).unwrap_or(0);
-        let mut y = card.y + 13 + (row - copy) / 2;
-        let down = centred_in(13, 1950, 20);
-        for (i, line) in lines.iter().enumerate() {
-            if i < split {
-                Face::new(13, 600).draw(s, card.x + 57, y + down, line, RED);
-                y += NOTICE_LINE;
-            } else if i > split {
-                draw(s, card.x + 57, y + down, line, 13, INK);
-                y += NOTICE_LINE;
-            } else {
-                y += 2;
-            }
-        }
-        let hot = p.hover.as_ref() == Some(&Button::CloseNotice);
-        s.rounded(close, 6, if hot { OVER } else { PANEL });
-        let edge = if hot {
-            tones.line_strong
-        } else {
-            self.appearance.tones.danger_line
-        };
-        s.border(close, 6, 1, edge);
-        if p.home.focus.as_ref() == Some(&Button::CloseNotice) {
-            self.focus_ring(s, close, 6);
-        }
-        let (face, text) = (action_face(), web!("common.close"));
-        face.draw(
-            s,
-            close.x + (close.width - face.width(text)) as i32 / 2,
-            close.y + centred(13, close.height),
-            text,
-            INK,
-        );
+        self.refusal(|notice, laid| {
+            // A call's view goes on under it, so its own ground comes first.
+            s.rounded(laid.card, 10, ROOM);
+            notice.paint(s, laid, &self.appearance.tones, hands);
+        });
     }
     /// What the pointer and the keyboard are doing to `b`.
     pub(super) fn held(&self, b: &Button) -> State {

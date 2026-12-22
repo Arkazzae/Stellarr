@@ -524,7 +524,7 @@ impl ChatScene {
         // Why a call was refused stands over the rows and pushes them down.
         let refused = self.refusal_layout().filter(|_| !beside);
         let top = match refused {
-            Some((card, ..)) => card.y + card.height as i32,
+            Some((card, _)) => card.y + card.height as i32,
             None if beside && phone => 56,
             None => room::HEAD,
         };
