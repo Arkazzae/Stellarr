@@ -1416,12 +1416,7 @@ mod tests {
         click(&mut c, Target::Field(2));
         c.event(Event::Key(Key::End), 0);
         c.event(Event::Text(" Też góry.".into()), 0);
-        for target in [
-            Target::Nav(Page::Language),
-            Target::Logout,
-            Target::Close,
-            Target::Launch(Link::Keys),
-        ] {
+        for target in [Target::Nav(Page::Language), Target::Logout, Target::Close] {
             c.activate_setting(target);
             assert!(c.appearance.open && c.appearance.page == Page::Account);
             assert!(c.appearance.profile.blocked && c.take_action().is_none());
@@ -1441,7 +1436,7 @@ mod tests {
         c.open_user_settings();
         assert!(c.take_action().is_some());
         c.activate_setting(Target::Close);
-        c.setting_request(2);
+        c.waiting_dialog();
         assert!(matches!(c.take_action(), Some(Action::Chat(..))));
         let before = c.tool_labels();
         assert!(before.1);

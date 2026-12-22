@@ -10,7 +10,6 @@ use stellarr_ui::text::{Face, centred, centred_in};
 pub(super) enum Target {
     Rail,
     Nav(Page),
-    Launch(Link),
     Logout,
     Close,
     Language(usize),
@@ -201,19 +200,6 @@ impl Pane {
             .push(Decor::Wrap(r, text, Face::regular(13), 19, DIM));
         self.y += r.height as i32;
     }
-}
-/// A launch row's name, as `.frm-lab` sets a setting's.
-pub(super) const LAUNCH: Face = Face::new(14, 500);
-/// The text column of a launch row, between its padding and the caret.
-pub(super) fn launch_text(row: u32) -> u32 {
-    row.saturating_sub(68)
-}
-/// A launch row is as tall as its name and sentence once they wrap.
-pub(super) fn launch_height(label: &str, detail: &str, row: u32) -> u32 {
-    let w = launch_text(row);
-    let names = LAUNCH.wrap(label, w).count().max(1) as u32;
-    let lines = wrap(detail, 13, w).count().max(1) as u32;
-    64 + (names - 1) * 20 + (lines - 1) * 19
 }
 pub(super) struct Layout {
     pub dialog: Rect,
@@ -1218,35 +1204,6 @@ impl ChatScene {
                         },
                     )
                 }
-            }
-            Launch(link) => {
-                if hot {
-                    s.rounded(
-                        Rect::new(x + 1, y + 1, rect.width - 2, rect.height - 2),
-                        11,
-                        self.tint(13),
-                    );
-                }
-                // The same column `launch_height` measured, so nothing is cut.
-                let w = launch_text(rect.width);
-                let mut top = y + 14;
-                for row in LAUNCH.wrap(item.label, w) {
-                    LAUNCH.draw(s, x + 20, top, row, INK);
-                    top += 20;
-                }
-                top += 2;
-                for row in wrap(link.detail_in(self.voice.is_some()), 13, w) {
-                    draw(s, x + 20, top, row, 13, DIM);
-                    top += 19;
-                }
-                icon(
-                    s,
-                    "caretR",
-                    x + rect.width as i32 - 38,
-                    y + (rect.height as i32 - 18) / 2,
-                    18,
-                    DIM,
-                );
             }
             Language(i) => {
                 if hot {

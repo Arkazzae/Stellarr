@@ -74,7 +74,6 @@ impl ChatScene {
                     }
                 }
                 Target::Voice(knob) => self.accessible_knob(node, knob),
-                Target::Launch(link) => node.set_description(link.detail_in(self.voice.is_some())),
                 // Formatting waits while the bio shows as the card will.
                 Target::Format(k) if k < 4 && a.profile.preview => node.set_disabled(),
                 Target::Format(3) => node.set_expanded(a.profile.emoji),
@@ -198,8 +197,7 @@ impl ChatScene {
             ),
             Target::Logout => (Role::Button, named(web!("settings.logout"))),
             Target::Close => (Role::Button, named(tr!("Zamknij", "Close", "Schließen"))),
-            Target::Launch(_)
-            | Target::Edit
+            Target::Edit
             | Target::Import
             | Target::Export
             | Target::Apply

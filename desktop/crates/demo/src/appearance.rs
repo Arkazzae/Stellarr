@@ -22,7 +22,7 @@ pub(crate) mod rows;
 mod security;
 mod switches;
 mod voice;
-use pages::{Link, Page};
+use pages::Page;
 use pane::Target;
 pub use switches::describe_app;
 pub(crate) use voice::{modifier_alone, refusal};
@@ -436,8 +436,7 @@ impl ChatScene {
         }
         // Typed profile changes hold the sheet, as the web's save bar does,
         // until they are saved or put back.
-        let leaving =
-            matches!(target, Close | Logout | Launch(_)) || matches!(target, Nav(p) if p != a.page);
+        let leaving = matches!(target, Close | Logout) || matches!(target, Nav(p) if p != a.page);
         if leaving && a.profile.dirty() {
             a.profile.blocked = true;
             return;
@@ -532,17 +531,12 @@ impl ChatScene {
             Nav(page) if a.page == page => return,
             // An unsaved preview keeps the pane until it is saved, or until
             // Escape throws it away together with the sheet.
-            Nav(_) | Logout | Launch(_) if a.dirty() || a.hex.len() != 6 => {
+            Nav(_) | Logout if a.dirty() || a.hex.len() != 6 => {
                 a.error = Some(tr!(
                     "Najpierw zapisz albo naciśnij Esc",
                     "Save first or press Escape",
                     "Erst speichern oder Esc drücken"
                 ));
-                return;
-            }
-            Launch(link) => {
-                a.error = None;
-                self.open_link(link);
                 return;
             }
             Nav(page) => {
@@ -1231,7 +1225,7 @@ mod tests {
     fn launched_dialogs_sit_above_the_sheet() {
         let mut c = scene(1280, 800);
         c.activate_setting(Target::Nav(Page::Notifications));
-        c.setting_request(2);
+        c.waiting_dialog();
         assert!(c.tools.is_open() && c.appearance.open);
         assert!(matches!(c.take_action(), Some(Action::Chat(..))));
         c.chat_result(c.active, stellarr_client::chat_ops::ResultView::Error("x"));

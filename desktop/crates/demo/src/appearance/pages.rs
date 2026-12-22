@@ -117,49 +117,11 @@ impl Page {
         }
     }
 }
-/// A native dialog that holds a pane's function until it is drawn inline.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Link {
-    Keys,
-}
-impl Link {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Keys => tr!("Skróty głosowe", "Voice shortcuts", "Sprachtasten"),
-        }
-    }
-    /// One sentence on what the dialog does, so the row is not a bare name.
-    pub fn detail(self) -> &'static str {
-        match self {
-            Self::Keys => tr!(
-                "Mikrofon, odsłuch, rozłączenie i mówienie z klawisza",
-                "Microphone, deafen, leave and push to talk",
-                "Mikrofon, Ton aus, Verlassen und Push-to-Talk"
-            ),
-        }
-    }
-    /// Voice dialogs work only during a call; the row says so instead of failing.
-    pub fn needs_call(self) -> bool {
-        self == Self::Keys
-    }
-    /// The sentence under the row's name, or that it waits for a call.
-    pub fn detail_in(self, call: bool) -> &'static str {
-        if self.needs_call() && !call {
-            tr!(
-                "Dostępne po dołączeniu do kanału głosowego",
-                "Available after joining a voice channel",
-                "Verfügbar nach dem Beitritt zu einem Sprachkanal"
-            )
-        } else {
-            self.detail()
-        }
-    }
-}
 impl ChatScene {
-    /// Opens a dialog above the sheet. Conversations replace the scene, so
-    /// the sheet closes first instead of waiting invisibly underneath.
-    pub(super) fn open_link(&mut self, link: Link) {
-        if link.needs_call() && self.voice.is_none() {
+    /// Opens the voice shortcuts' dialog above the sheet. They live in the
+    /// call, so without one the sheet says so instead.
+    pub(super) fn open_shortcuts(&mut self) {
+        if self.voice.is_none() {
             self.appearance.error = Some(tr!(
                 "Najpierw dołącz do kanału głosowego",
                 "Join a voice channel first",
@@ -167,8 +129,6 @@ impl ChatScene {
             ));
             return;
         }
-        match link {
-            Link::Keys => self.sound_menu(true),
-        }
+        self.sound_menu(true)
     }
 }

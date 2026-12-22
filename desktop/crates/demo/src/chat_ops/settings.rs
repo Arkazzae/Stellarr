@@ -1,17 +1,10 @@
 use super::*;
-use stellarr_client::chat_ops::{admin::Request, appearance::Change};
+use stellarr_client::chat_ops::appearance::Change;
 impl ChatScene {
-    pub(crate) fn setting_request(&mut self, index: usize) {
-        let pick = match index {
-            0 => admin::request(web!("settings.group.account"), Request::Account),
-            1 => return self.open_security(crate::settings_security::Page::Login),
-            2 => admin::notices::personal(),
-            5 => run(
-                web!("settings.sessions.title"),
-                Op::Security(stellarr_client::chat_ops::security::Op::Activity),
-            ),
-            _ => return self.open_admin(),
-        };
+    /// Opens a dialog that waits for an answer, over whatever is open.
+    #[cfg(test)]
+    pub(crate) fn waiting_dialog(&mut self) {
+        let pick = admin::notices::personal();
         self.tools.show(pick.0.clone(), "", vec![pick]);
         self.choose(0);
     }

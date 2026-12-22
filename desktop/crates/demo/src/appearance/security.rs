@@ -89,6 +89,7 @@ impl ChatScene {
     }
 
     /// Opens the sheet on one of the panes.
+    #[cfg(test)]
     pub(crate) fn open_security(&mut self, page: account::Page) {
         self.tools = Default::default();
         self.open_settings(Some(sheet_page(page)));

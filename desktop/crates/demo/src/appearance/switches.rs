@@ -1,7 +1,7 @@
 //! The switch panes: privacy and advanced, and the voice shortcuts drawn from
 //! the call's own. Each row is a setting with a sentence saying what it
 //! changes, like the web's `frm-row`.
-use super::pane::{Decor, Item, Pane, Target, launch_height};
+use super::pane::{Decor, Item, Pane, Target};
 use super::rows::{EMPTY, Rows};
 use super::*;
 use std::borrow::Cow;
@@ -152,22 +152,6 @@ impl Pane {
         }
         self.y += height as i32;
         Rect::new(self.x, y, self.width, height)
-    }
-    /// Rows that each open a native dialog, in a group of their own. `call`
-    /// says whether the voice dialogs can open now.
-    pub fn links(&mut self, links: &[Link], call: bool) {
-        if links.is_empty() {
-            return;
-        }
-        self.open();
-        for (i, &link) in links.iter().enumerate() {
-            if i > 0 {
-                self.rule();
-            }
-            let height = launch_height(link.label(), link.detail_in(call), self.width);
-            self.row(Target::Launch(link), link.label(), height);
-        }
-        self.close();
     }
 }
 /// Where a row's switch answers: the track and 9 px above and below it, as
@@ -515,7 +499,7 @@ impl ChatScene {
                     self.action = Some(Action::Social(stellarr_client::social::Op::Unblock(id)))
                 }
             }
-            Target::Shortcut(_) => self.open_link(Link::Keys),
+            Target::Shortcut(_) => self.open_shortcuts(),
             _ => {}
         }
     }
@@ -682,7 +666,6 @@ mod tests {
     fn notifications_draw_the_account_switches() {
         let c = sheet(Page::Notifications, &["messageSound"]);
         assert_eq!(count(&c, |t| matches!(t, Target::Switch(_))), 2);
-        assert_eq!(count(&c, |t| matches!(t, Target::Launch(_))), 0);
         assert_eq!(c.preference("messageSound"), Some(true));
         assert_eq!(c.preference("mentionsOnly"), Some(false));
     }
@@ -825,46 +808,5 @@ mod tests {
         c.voice = Some(stellarr_client::voice::fixture());
         c.activate_setting(Target::Shortcut(0));
         assert!(c.tools.is_open());
-        // Security and sessions are drawn in the sheet, without launch rows.
-        for page in [Page::Security, Page::Sessions] {
-            let c = sheet(page, &[]);
-            assert_eq!(count(&c, |t| matches!(t, Target::Launch(_))), 0);
-        }
-    }
-    #[test]
-    fn launch_rows_wrap_their_text_down_to_the_narrowest_window() {
-        use stellarr_client::language::{Locale, activate};
-        let before = activate(Locale::Pl);
-        for locale in Locale::ALL {
-            activate(locale);
-            for page in [
-                Page::Security,
-                Page::Sessions,
-                Page::Encryption,
-                Page::Notifications,
-            ] {
-                let mut c = sheet(page, &[]);
-                c.resize(320, 660);
-                let l = c.settings_layout();
-                for i in &l.items {
-                    let Target::Launch(link) = i.target else {
-                        continue;
-                    };
-                    let column = super::super::pane::launch_text(i.rect.width);
-                    let detail = link.detail_in(false);
-                    let (name, small) = (super::super::pane::LAUNCH, Face::regular(13));
-                    // Every line fits beside the caret: no word is cut off.
-                    for (text, face) in [(link.label(), name), (detail, small)] {
-                        for row in face.wrap(text, column) {
-                            assert!(face.width(row) <= column, "{row:?} in {locale:?}");
-                        }
-                    }
-                    let lines = |text, face: Face| face.wrap(text, column).count() as u32;
-                    let text = 13 + lines(link.label(), name) * 20 + 2 + lines(detail, small) * 19;
-                    assert!(text <= i.rect.height, "{} in {locale:?}", link.label());
-                }
-            }
-        }
-        activate(before);
     }
 }
