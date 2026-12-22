@@ -1,7 +1,7 @@
 use super::*;
 use crate::motion::{Pose, Reduce};
 use crate::paint::tests::{block, crowd, replayed};
-use crate::paint::{Fit, Picture, Yuv};
+use crate::paint::{Backdrop, Fit, Picture, Yuv};
 
 const CARD: Rect = Rect::new(20, 10, 60, 50);
 
@@ -10,8 +10,14 @@ fn sprite(seed: u8) -> Vec<u8> {
     (0..8 * 8 * 4).map(|i| i as u8 ^ seed).collect()
 }
 
-/// Text, a sprite, a kept picture, a video and groups in a group.
+const BLUR: Backdrop = Backdrop {
+    blur: 2.,
+    saturate: 0.9,
+};
+
+/// Text, a sprite, a kept picture, a video, groups in a group and blurs.
 fn card(s: &mut Surface) {
+    s.backdrop(CARD, 8, BLUR);
     s.rounded(CARD, 8, Color::rgb(40, 44, 52));
     crate::text::draw(s, 26, 18, "Kanał", 14, Color::rgb(230, 231, 235));
     s.bitmap(Rect::new(24, 34, 8, 8), 8, 8, &sprite(3), false);
@@ -26,6 +32,7 @@ fn card(s: &mut Surface) {
     s.group(Pose::faded(0.5), CARD, |s| {
         s.cover(Rect::new(44, 34, 8, 8), 8, 8, &sprite(9), 2);
         s.group(Pose::REST.moved(1., 2.), CARD, |s| {
+            s.backdrop(Rect::new(30, 20, 20, 20), 4, BLUR);
             s.fill(CARD, Color::rgb(9, 9, 9))
         });
     });
@@ -79,6 +86,18 @@ fn same(a: &Surface, b: &Surface) {
         s.videos().iter().map(of).collect()
     };
     assert_eq!(videos(a), videos(b));
+    // How far the sprites under one reach is only known roughly again.
+    let behinds = |s: &Surface| -> Vec<_> {
+        let of = |b: &Behind| Behind {
+            sprites: 0,
+            ..b.clone()
+        };
+        s.backdrops().iter().map(of).collect()
+    };
+    assert_eq!(behinds(a), behinds(b));
+    for (a, b) in a.backdrops().iter().zip(b.backdrops()) {
+        assert!(a.sprites >= b.sprites);
+    }
 }
 
 #[test]
@@ -94,6 +113,7 @@ fn a_closed_overlay_goes_out_as_it_was_drawn_last() {
             frame(&mut s, now, false, faded);
             frame(&mut still, now, true, faded);
             assert!(s.commands().len() > 15 && s.videos().len() == 1);
+            assert_eq!(s.backdrops().len(), 2);
             same(&s, &still);
         }
         // Opened again it is drawn anew, and leaves anew.

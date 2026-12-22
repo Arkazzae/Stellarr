@@ -39,6 +39,20 @@ pub struct Behind {
     pub sprites: usize,
 }
 
+impl Behind {
+    /// As it is outside a group, on a target with pixels in `bounds`; one
+    /// that closes around it says where it goes instead.
+    pub(super) fn resting(self, bounds: Rect) -> Self {
+        Self {
+            within: None,
+            region: self.rect.intersection(bounds).unwrap_or_default(),
+            there: [1., 0., 0., 1.],
+            moved: [0.; 2],
+            ..self
+        }
+    }
+}
+
 /// How a blur is made, for the CPU and the GPU alike.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Shrunk {
@@ -233,20 +247,21 @@ impl Surface {
         let radius = radius.min(rect.width.min(rect.height) / 2);
         let sigma = how.blur.max(0.) * self.scale;
         if self.recording.is_some() {
-            let region = rect.intersection(self.bounds).unwrap_or_default();
+            let bounds = self.bounds;
             let rec = self.recording.as_mut().expect("just seen");
-            rec.behinds.push(Behind {
+            let behind = Behind {
                 command: rec.commands().len(),
                 within: None,
                 rect,
                 radius,
                 sigma,
                 saturate: how.saturate,
-                region,
+                region: rect,
                 there: [1., 0., 0., 1.],
                 moved: [0.; 2],
                 sprites: rec.images.len(),
-            });
+            };
+            rec.behinds.push(behind.resting(bounds));
             // A transparent placeholder holds its place in painter's order.
             return self.record(rect, super::Color::default(), 0, None, None);
         }

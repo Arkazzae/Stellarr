@@ -1,7 +1,7 @@
 //! What an overlay drew last, for its way out: once it is closed the scene
 //! no longer has what it showed, but it still has to fade.
 use super::record::Recorder;
-use super::{Color, Command, Layer, Rect, SPRITE_ROWS, SPRITE_SIDE, Surface, Video};
+use super::{Behind, Color, Command, Layer, Rect, SPRITE_ROWS, SPRITE_SIDE, Surface, Video};
 use std::hash::Hash;
 use std::ops::Range;
 
@@ -26,6 +26,7 @@ pub(super) struct Last {
     layers: Vec<Layer>,
     images: Vec<u8>,
     videos: Vec<Video>,
+    behinds: Vec<Behind>,
     marks: Vec<Mark>,
     epoch: Epoch,
 }
@@ -40,6 +41,7 @@ pub(crate) struct Print {
     layers: Vec<Layer>,
     sprites: Vec<u8>,
     videos: Vec<Video>,
+    behinds: Vec<Behind>,
     epoch: Epoch,
 }
 
@@ -100,6 +102,7 @@ impl Recorder {
         std::mem::swap(&mut self.layers, &mut last.layers);
         std::mem::swap(&mut self.images, &mut last.images);
         std::mem::swap(&mut self.videos, &mut last.videos);
+        std::mem::swap(&mut self.behinds, &mut last.behinds);
         std::mem::swap(&mut self.marks, &mut last.marks);
         self.marks.clear();
     }
@@ -115,16 +118,20 @@ impl Recorder {
         let mut commands = last.commands[mark.commands.clone()].to_vec();
         let mut sprites = Vec::new();
         bring(&mut commands, &last.images, &mut sprites);
+        // The groups around it are not a part of it.
+        let within = |group: Option<usize>| {
+            let own = group.filter(|w| mark.layers.contains(w));
+            own.map(|w| w - mark.layers.start)
+        };
         let layers = last.layers[mark.layers.clone()].iter().map(|l| Layer {
             commands: l.commands.start - from..l.commands.end - from,
-            within: l
-                .within
-                .filter(|w| mark.layers.contains(w))
-                .map(|w| w - mark.layers.start),
+            within: within(l.within),
             ..l.clone()
         });
         let videos = last.videos.iter();
         let videos = videos.filter(|v| mark.commands.contains(&v.command));
+        let behinds = last.behinds.iter();
+        let behinds = behinds.filter(|b| mark.commands.contains(&b.command));
         Some(Print {
             layers: layers.collect(),
             videos: videos
@@ -133,13 +140,21 @@ impl Recorder {
                     ..v.clone()
                 })
                 .collect(),
+            behinds: behinds
+                .map(|b| Behind {
+                    command: b.command - from,
+                    within: within(b.within),
+                    ..b.clone()
+                })
+                .collect(),
             commands,
             sprites,
             epoch: last.epoch,
         })
     }
 
-    fn replay(&mut self, print: &Print) {
+    /// Draws `print` once more, on a target with pixels in `bounds`.
+    fn replay(&mut self, print: &Print, bounds: Rect) {
         if print.epoch != self.epoch() {
             return;
         }
@@ -155,6 +170,22 @@ impl Recorder {
         self.videos.extend(print.videos.iter().map(|v| Video {
             command: from + v.command,
             ..v.clone()
+        }));
+        let sprites = self.images.len();
+        self.behinds.extend(print.behinds.iter().map(|b| {
+            let command = from + b.command;
+            let b = Behind {
+                command,
+                sprites,
+                ..b.clone()
+            };
+            match b.within {
+                Some(w) => Behind {
+                    within: Some(under + w),
+                    ..b
+                },
+                None => b.resting(bounds),
+            }
         }));
     }
 }
@@ -192,7 +223,7 @@ impl Surface {
             rec.leaving |= print.epoch == rec.epoch();
             // In a group that does not show there is nothing to draw on.
             if self.clip.width > 0 && self.clip.height > 0 {
-                rec.replay(&print);
+                rec.replay(&print, self.bounds);
             }
         }
     }
