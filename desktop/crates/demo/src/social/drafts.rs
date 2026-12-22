@@ -19,6 +19,13 @@ pub(super) struct Parked {
     at: Option<Timestamp>,
 }
 
+/// A message on its way: what the draft it came from held when it left.
+pub(super) struct Outgoing {
+    conversation: String,
+    text: Secret,
+    files: Vec<String>,
+}
+
 /// Puts the files of `kept` that are not among `files` before them.
 fn put_before(files: &mut Vec<Waiting>, kept: Vec<Waiting>) {
     let new = |f: &Waiting| !files.iter().any(|there| there.id == f.id);
@@ -76,20 +83,52 @@ impl Panel {
             self.later.at = parked.at;
         }
     }
-    /// A send that went out after its conversation was left or locked: what
-    /// was put aside there, with the send's key, was that message.
-    pub(super) fn sent_from_parked(&mut self, conversation: &str) {
-        self.used_from_parked(conversation, |d| d.retry.is_some())
+    /// The open conversation's draft goes out as it stands. It stays in the
+    /// field until the answer, and may be written on meanwhile.
+    pub(super) fn draft_leaves(&mut self) {
+        self.out = self.conversation.as_ref().map(|(id, _)| Outgoing {
+            conversation: id.clone(),
+            text: Secret::new(self.field.body.clone()),
+            files: self.files.iter().map(|f| f.id.clone()).collect(),
+        });
     }
-    /// The same for a message kept by the server for later: what was put
-    /// aside with a time.
-    pub(super) fn queued_from_parked(&mut self, conversation: &str) {
-        self.used_from_parked(conversation, |d| d.at.is_some())
-    }
-    fn used_from_parked(&mut self, conversation: &str, went: impl Fn(&Parked) -> bool) {
-        if self.parked.get(conversation).is_some_and(went) {
-            self.parked.remove(conversation);
+    /// The server has the message of `conversation`: what it was made of
+    /// leaves the draft, in the field or put aside since, and what was
+    /// written after it stays.
+    pub(super) fn draft_arrived(&mut self, conversation: &str) {
+        let own = |out: &mut Outgoing| out.conversation == conversation;
+        let Some(out) = self.out.take_if(own) else {
+            return;
+        };
+        let more = |file: &Waiting| !out.files.contains(&file.id);
+        if self
+            .conversation
+            .as_ref()
+            .is_some_and(|c| c.0 == conversation)
+        {
+            self.files.retain(more);
+            // A security card's code is in the field, not the draft.
+            if !self.backup_input() {
+                self.field.consume(out.text.reveal());
+                self.retry = None;
+                self.later.at = None;
+            }
         }
+        if let Some(d) = self.parked.get_mut(conversation) {
+            d.files.retain(more);
+            d.field.consume(out.text.reveal());
+            d.retry = None;
+            d.at = None;
+            if d.files.is_empty() && d.field.body.is_empty() {
+                self.parked.remove(conversation);
+            }
+        }
+    }
+    /// Whether the field takes what is typed: a message being written also
+    /// while an answer is awaited, but no code while one is checked.
+    pub(super) fn takes_words(&self) -> bool {
+        let message = self.conversation.is_some() && !self.backup_input();
+        self.editable() && (message || !self.pending)
     }
 
     /// What waits in every conversation, the open one's field included
@@ -156,6 +195,7 @@ impl Panel {
     pub(crate) fn adopt_drafts(&mut self, old: &mut Self) {
         old.park_dm_draft();
         self.parked.extend(old.parked.drain());
+        self.out = old.out.take();
     }
     /// Says `msg` in the open conversation, if it is `id`.
     pub(crate) fn draft_notice(&mut self, id: &str, msg: &'static str) {
@@ -170,7 +210,7 @@ impl Panel {
     }
     /// Whether a message of the open conversation waits for its answer.
     pub(crate) fn sending(&self) -> bool {
-        self.pending && self.retry.is_some()
+        self.pending && self.out.is_some()
     }
 }
 
@@ -288,6 +328,109 @@ mod tests {
         open(&mut scene, "a");
         open(&mut scene, "b");
         assert!(scene.social.field.body.is_empty());
+    }
+
+    /// The web's composer keeps what is typed while a send waits, and a
+    /// refused message's own words with it.
+    #[test]
+    fn words_typed_during_a_send_stay_after_its_answer() {
+        #[derive(Clone, Copy, PartialEq, Debug)]
+        enum Way {
+            Plain,
+            File,
+            Sealed,
+            Planned,
+        }
+        // Where the answer finds the reader: there, in another conversation,
+        // back on the server's side, or in the lists with something pressed.
+        for (way, at) in [Way::Plain, Way::File, Way::Sealed, Way::Planned]
+            .into_iter()
+            .flat_map(|way| (0..4).map(move |at| (way, at)))
+        {
+            for went in [true, false] {
+                let id = if way == Way::Sealed { "dm" } else { "a" };
+                let back = |scene: &mut ChatScene| {
+                    if way == Way::Sealed {
+                        scene.social_result(View::Conversation(three(), id.into(), page(false)));
+                        scene.social_result(View::Unlocked(id.into(), page(true)));
+                    } else {
+                        open(scene, id);
+                    }
+                    scene.take_action();
+                };
+                let mut scene = chat();
+                social(&mut scene);
+                back(&mut scene);
+                scene.event(Event::Text("pierwsza".into()), 0);
+                if way == Way::File {
+                    scene.event(Event::Drop("mapa.png".into()), 0);
+                }
+                if way == Way::Planned {
+                    let hour = std::time::Duration::from_secs(3600);
+                    scene.social.later.at = Some(Timestamp::now() + hour);
+                }
+                scene.event(Event::Key(Key::Enter), 0);
+                let sent = scene.take_action();
+                assert!(matches!(
+                    (way, sent),
+                    (Way::Plain, Some(Action::Social(Op::Send { .. })))
+                        | (Way::File, Some(Action::Social(Op::SendFile { .. })))
+                        | (Way::Sealed, Some(Action::Social(Op::Sealed { .. })))
+                        | (Way::Planned, Some(Action::Social(Op::Plan(..))))
+                ));
+                assert!(scene.sending());
+                scene.event(Event::Text(" drugax".into()), 0);
+                scene.event(Event::Key(Key::Backspace), 0);
+                assert_eq!(scene.social.field.body, "pierwsza druga");
+                // One message at a time: Enter waits for the answer.
+                scene.event(Event::Key(Key::Enter), 0);
+                assert!(scene.take_action().is_none() && scene.sending());
+                match at {
+                    0 => {}
+                    1 => open(&mut scene, "b"),
+                    _ => {
+                        assert!(scene.leave_direct());
+                    }
+                }
+                if at == 3 {
+                    social(&mut scene);
+                    scene.social.home.tab = Tab::Add;
+                    let mut controls = scene.social_buttons().into_iter();
+                    let field = controls.find(|(b, ..)| *b == Button::Input);
+                    click(&mut scene, field.unwrap().1);
+                    scene.event(Event::Text("nowy".into()), 0);
+                    scene.event(Event::Key(Key::Enter), 0);
+                    let asked = scene.take_action();
+                    assert_eq!(asked, Some(Action::Social(Op::Invite("nowy".into()))));
+                }
+                scene.social_result(match (went, way) {
+                    (false, _) => View::Error("offline"),
+                    (_, Way::Planned) => View::Queued(id.into()),
+                    _ => {
+                        let mut sent = page(true).messages.remove(0);
+                        sent.channel_id = id.into();
+                        View::Sent(sent)
+                    }
+                });
+                if at == 2 {
+                    social(&mut scene);
+                }
+                if at > 0 {
+                    back(&mut scene);
+                }
+                let (words, files) = match (went, way) {
+                    (true, _) => ("druga", 0),
+                    (_, Way::File) => ("pierwsza druga", 1),
+                    _ => ("pierwsza druga", 0),
+                };
+                let p = &scene.social;
+                assert_eq!(p.field.body, words, "{way:?} {at} {went}");
+                assert_eq!(p.field.caret, words.len());
+                assert_eq!(p.files.len(), files, "{way:?} {at} {went}");
+                assert_eq!(p.later.at.is_some(), !went && way == Way::Planned);
+                assert!(!scene.sending());
+            }
+        }
     }
 
     #[test]

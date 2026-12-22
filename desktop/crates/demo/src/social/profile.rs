@@ -134,6 +134,7 @@ impl Panel {
         if !unlocked {
             let key = stellarr_client::new_message_id();
             self.retry = Some(key.clone());
+            self.draft_leaves();
             self.pending = true;
             self.profile_send = Some(Op::Send {
                 conversation,

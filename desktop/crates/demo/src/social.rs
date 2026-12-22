@@ -26,7 +26,7 @@ mod profile;
 mod question;
 mod room;
 use super::*;
-use drafts::Parked;
+use drafts::{Outgoing, Parked};
 use home::{Home, Tab};
 use stellarr_client::chat_ops::uploads::{Source, Waiting};
 use stellarr_client::encryption::{Backup, NO_KEPT_KEY, Report, Task, Verification};
@@ -78,6 +78,8 @@ pub(super) struct Panel {
     pending: bool,
     transferring: bool,
     retry: Option<String>,
+    /// The message that waits for the server's answer.
+    out: Option<Outgoing>,
     notice: &'static str,
     scroll: i32,
     /// The newest message when the reader left the end; anything after it
@@ -358,6 +360,7 @@ impl Panel {
             calls: std::mem::take(&mut self.calls),
             declined: self.declined.take(),
             parked: std::mem::take(&mut self.parked),
+            out: self.out.take(),
             keyless: self.keyless,
             home: Home::on(self.home.tab),
             ..Default::default()
@@ -898,9 +901,9 @@ impl ChatScene {
             return None;
         }
         match &view {
-            // What was put aside there went out, wherever the reader is now.
-            View::Sent(message) => p.sent_from_parked(&message.channel_id),
-            View::Queued(id) => p.queued_from_parked(id),
+            // What went out leaves its draft, wherever the reader is now.
+            View::Sent(message) => p.draft_arrived(&message.channel_id),
+            View::Queued(id) => p.draft_arrived(id),
             _ => {}
         }
         if let View::Changed(id, _) = &view
@@ -1011,9 +1014,6 @@ impl ChatScene {
                 if p.current().is_some_and(|c| c.id == id && c.plain()) {
                     p.extra = Default::default();
                     p.later = Default::default();
-                    p.field = Draft::default();
-                    p.retry = None;
-                    p.files.clear();
                     p.notice = tr!(
                         "Wiadomość zaplanowana.",
                         "Message scheduled.",
@@ -1305,9 +1305,6 @@ impl ChatScene {
             View::Sent(message) => {
                 let here = p.conversation.as_ref().map(|(id, _)| id.as_str());
                 if here == Some(message.channel_id.as_str()) {
-                    p.field = Draft::default();
-                    p.retry = None;
-                    p.files.clear();
                     p.scroll = 0;
                 }
                 p.append(message, true);
@@ -1653,7 +1650,7 @@ impl ChatScene {
                 p.add_file(Source::Path(path));
                 return;
             }
-            Event::Text(text) if p.editable() && !p.pending => {
+            Event::Text(text) if p.takes_words() => {
                 let text = if p.pin() {
                     let room = 6usize.saturating_sub(p.field.body.len());
                     text.chars()
@@ -1674,7 +1671,7 @@ impl ChatScene {
                 p.notice = "";
                 return;
             }
-            Event::Key(key) if p.editable() && !p.pending => {
+            Event::Key(key) if p.takes_words() => {
                 // The message row moves by visual line like the channel field.
                 if let Some(r) = text {
                     if let Some(data) = p.field.key_at(r, true, false, key, false) {
@@ -2117,6 +2114,12 @@ impl ChatScene {
             p.differed = false;
         }
         p.resetting = matches!(op, Op::Encryption(_));
+        if matches!(
+            op,
+            Op::Send { .. } | Op::SendFile { .. } | Op::Sealed { .. }
+        ) {
+            p.draft_leaves();
+        }
         p.pending = true;
         p.transferring =
             op.is_transfer() && !matches!(&op,Op::Sealed{files,..} if files.is_empty());

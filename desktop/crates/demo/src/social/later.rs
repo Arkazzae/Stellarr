@@ -228,6 +228,7 @@ impl ChatScene {
             },
         );
         p.notice = "";
+        p.draft_leaves();
         p.pending = true;
         p.transferring = op.is_transfer();
         p.hover = None;
