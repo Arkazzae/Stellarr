@@ -1210,20 +1210,20 @@ impl ChatScene {
         tree.inside = log.or_else(|| Some(self.accessible_part(tree, Part::Log, g.viewport)));
         let (front, v) = (self.channel_front(), g.viewport);
         let mut rows = front.timeline.visible().peekable();
+        // The older-history button, the toolbars, the editor and the chips,
+        // in the order Tab visits them, each after its own message.
+        let mut stops = vec![];
+        self.entry_stops(&mut stops);
         let mut read = |tree: &mut Snapshot, last: usize| {
             while let Some(i) = rows.next_if(|i| *i <= last) {
-                self.accessible_message(tree, &front, i);
+                self.accessible_message(tree, &front, i, &stops);
                 self.accessible_clips(tree, i, v);
                 self.accessible_pictures(tree, i, v);
                 self.accessible_poll(tree, i, v);
                 self.accessible_event(tree, i, v);
             }
         };
-        // The older-history button, the toolbars, the editor and the chips,
-        // in the order Tab visits them, each after its own message.
-        let mut stops = vec![];
-        self.entry_stops(&mut stops);
-        for (c, r) in stops {
+        for &(c, r) in &stops {
             match c {
                 More(i) | Preview(i, _) | Clip(i, ..) | Fetch(i, _) => read(tree, i),
                 c => {

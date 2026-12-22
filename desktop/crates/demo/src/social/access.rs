@@ -140,7 +140,7 @@ impl ChatScene {
                     }
                     tree.leave(log);
                     if let Some(front) = &front {
-                        self.accessible_message(tree, front, i);
+                        self.accessible_message(tree, front, i, &[]);
                     }
                     self.accessible_pictures(tree, i, clip);
                     continue;

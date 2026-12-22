@@ -159,19 +159,25 @@ impl Row {
 impl ChatScene {
     /// Message `i` of `front` on screen, as far as it shows. The first one on
     /// screen says whose it is even deep in a block: the line that names the
-    /// author is not on screen to be read.
-    pub(crate) fn accessible_message(&self, tree: &mut Snapshot, front: &Front, i: usize) {
+    /// author is not on screen to be read. The channel hands the stops of its
+    /// rows, as Tab has them, and those over and in this one stand here.
+    pub(crate) fn accessible_message(
+        &self,
+        tree: &mut Snapshot,
+        front: &Front,
+        i: usize,
+        stops: &[(Control, Rect)],
+    ) {
         let clip = front.view;
         let (row, style) = (&front.messages[i], front.style);
         let top = front.row_y(i);
         let strip =
             |from: u32, height: u32| Rect::new(clip.x, top + from as i32, clip.width, height);
         row.accessible_dividers(tree, i, strip(row.block_lead(style), 0), clip);
-        let thread = front.thread();
-        let head = match front.origin {
-            Origin::Channel => self.head_stops(i),
-            _ => vec![],
-        };
+        let head = stops.iter().filter_map(|&(c, r)| match c {
+            Control::Head(n, stop) if n == i => Some((stop, r)),
+            _ => None,
+        });
         let aside = self.panel_has_focus();
         let button = |tree: &mut Snapshot, stop: HeadStop, r: Rect, name: &str| {
             let Some(r) = r.intersection(clip) else {
@@ -196,8 +202,9 @@ impl ChatScene {
             let line = |line| row.target(i, Some(line));
             if let Some(words) = row.quoted() {
                 // It leads to the message it quotes, where it is known.
-                if let Some((stop, r)) = head.first().filter(|(s, _)| *s == HeadStop::Reply) {
-                    button(tree, *stop, *r, &words);
+                let mut head = head.clone();
+                if let Some((stop, r)) = head.find(|(s, _)| *s == HeadStop::Reply) {
+                    button(tree, stop, r, &words);
                 } else {
                     let r = strip(from, row.reply_line(style));
                     say(tree, line(Line::Reply), r, clip, &words);
@@ -219,13 +226,10 @@ impl ChatScene {
         let whose = !row.grouped || front.timeline.visible().next() == Some(i);
         let whose = whose.then_some(author);
         // A thread's polls, pictures and players have no nodes of their own.
+        let thread = front.thread();
         let words = row.spoken(whose, &row.whole(!thread));
         let height = front.timeline.height(i).saturating_sub(from);
         say(tree, row.target(i, None), strip(from, height), clip, &words);
-        // A conversation's own controls bring the words of its rows.
-        if front.private() {
-            return;
-        }
         for (stop, r) in head {
             match stop {
                 HeadStop::Reply => {}
@@ -236,23 +240,32 @@ impl ChatScene {
                 HeadStop::Name => button(tree, stop, r, author),
             }
         }
-        let stops = if thread {
-            self.thread_row_words(i)
-        } else {
-            self.row_words(i)
-        };
-        for (stop, boxes) in stops {
-            if let Some(r) = boxes.iter().find_map(|r| r.intersection(clip)) {
-                let c = Control::Words(i, stop);
-                let (at, focused) = if thread {
-                    let held = self.thread_word_focused() == Some((i, stop));
-                    (Target::ThreadWords(i, stop), held)
-                } else {
-                    let held = self.focus.focused == Some(c) && !aside;
-                    (Target::Shell(c), held)
-                };
+        for &(c, r) in stops {
+            if let Control::Words(n, stop) = c
+                && n == i
+                && let Some(r) = r.intersection(clip)
+            {
+                let focused = self.focus.focused == Some(c) && !aside;
                 let lit = self.lit_language(front.list(), i, stop);
-                word(tree, at, r, row, stop, focused, lit);
+                word(tree, Target::Shell(c), r, row, stop, focused, lit);
+            }
+        }
+        if !thread {
+            return;
+        }
+        for (stop, boxes) in self.thread_row_words(i) {
+            if let Some(r) = boxes.iter().find_map(|r| r.intersection(clip)) {
+                let focused = self.thread_word_focused() == Some((i, stop));
+                let lit = self.lit_language(front.list(), i, stop);
+                word(
+                    tree,
+                    Target::ThreadWords(i, stop),
+                    r,
+                    row,
+                    stop,
+                    focused,
+                    lit,
+                );
             }
         }
     }
@@ -319,7 +332,7 @@ impl ChatScene {
             return;
         };
         for i in front.timeline.visible() {
-            self.accessible_message(tree, &front, i);
+            self.accessible_message(tree, &front, i, &[]);
         }
     }
 }
