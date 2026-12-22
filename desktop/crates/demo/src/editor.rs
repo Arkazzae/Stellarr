@@ -273,6 +273,16 @@ impl Draft {
         self.view.put(aside, to.clamp(0, i64::from(most)) as i32);
         true
     }
+    /// How far to the left a field of one line has its words, which take
+    /// `wide` of its `room`: no further than shows the caret, which stands
+    /// `caret` into them, and no less while it still does.
+    pub(crate) fn aside(&self, caret: i32, wide: i32, room: i32) -> i32 {
+        let now = (self.caret, self.body.len());
+        let [_, at] = (self.view).settle(now, [0..0, caret..caret + 1], [0, room]);
+        let at = at.clamp(0, (wide + 1 - room).max(0));
+        self.view.put(true, at);
+        at
+    }
     fn layout(&self, r: Rect, hand: Hand) -> Lines {
         let mut lines = if hand.one {
             std::iter::once(0..self.body.len()).collect()

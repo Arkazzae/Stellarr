@@ -327,7 +327,7 @@ fn code_lines(code: &str, size: u32, room: u32) -> Vec<String> {
 
 impl ChatScene {
     /// How large the letters of a step's fields are.
-    fn dm_step_letters(&self) -> u32 {
+    pub(super) fn dm_step_letters(&self) -> u32 {
         if self.screen().large() { 16 } else { 14 }
     }
     /// The open step's controls, its close button first, with the card and
@@ -836,30 +836,13 @@ impl ChatScene {
     /// `.set-input` of the password kind: the value is drawn as dots
     /// whatever it holds.
     fn draw_masked(&self, s: &mut Surface, r: Rect, typing: bool) {
-        let p = &self.social;
-        let size = self.dm_step_letters();
         let at = State {
             focus: typing,
             ..State::default()
         };
         self.kit(FOOT, ROOM).field(s, r, Well::Set, at, false);
-        let dots = "•".repeat(p.field.body.chars().count());
-        let dot = |at: usize| p.field.body[..at].chars().count() * '•'.len_utf8();
-        let offset = caret_x(&dots, size, dot(p.field.caret)) as i32;
-        let start = r.x + 15 - (offset + 30 - r.width as i32).max(0);
-        let y = r.y + in_input(size, r.height);
-        let inside = Rect::new(r.x + 14, r.y, r.width.saturating_sub(28), r.height);
-        s.with_clip(inside, |s| {
-            if typing {
-                let picked = p.field.selection();
-                let picked = dot(picked.start)..dot(picked.end);
-                band(s, Face::regular(size), &dots, picked, (start, y));
-            }
-            draw(s, start, y, &dots, size, INK);
-            if typing {
-                s.fill(Rect::new(start + offset, y, 1, size + 4), INK);
-            }
-        });
+        let line = home::SideLine::secret(&self.social.field, r, self.dm_step_letters());
+        line.paint(s, "", typing)
     }
     /// The two faces and "You and {name}" above a safety code.
     fn current_pair(&self) -> Option<(String, String, String)> {
@@ -917,6 +900,27 @@ mod tests {
     fn paint(scene: &ChatScene) {
         let mut s = Surface::new(scene.geometry.w, scene.geometry.h);
         scene.draw(&mut s);
+    }
+
+    #[test]
+    fn a_press_among_the_dots_puts_the_caret_there_and_two_take_them_all() {
+        let mut scene = locked(1280, 800);
+        press(&mut scene, Button::Unlock);
+        scene.event(Event::Text(typed()), 0);
+        let r = at(&scene, &Button::Input).unwrap();
+        let line = scene.side_line(&Button::Input, r).unwrap();
+        assert!(line.shown.chars().all(|c| c == '•'));
+        let dot = |n: usize| line.face.caret_x(&line.shown, n * '•'.len_utf8()) as i32;
+        // From the end back: a long code has moved for its caret to show.
+        let n = typed().len() - 9;
+        let x = line.start + dot(n);
+        scene.event(Event::Move(x, r.y + 12), 1000);
+        for (now, taken) in [(1000, n..n), (1100, 0..typed().len())] {
+            scene.event(Event::Down, now);
+            scene.event(Event::Up, now);
+            assert_eq!(scene.social.field.selection(), taken);
+        }
+        paint(&scene);
     }
 
     #[test]

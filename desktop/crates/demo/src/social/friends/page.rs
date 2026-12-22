@@ -449,12 +449,11 @@ impl ChatScene {
                 };
                 let look = home::Look {
                     hint: web!("friends.usernameExample"),
-                    size: if self.phone() { 16 } else { 14 },
-                    pad: 13,
                     edge: Some(s.ease("friends.add.edge", (), edge, FAST)),
                     keys: p.home.typing,
                 };
-                self.side_field(s, r, &p.friends.add, &look);
+                let line = home::SideLine::name(&p.friends.add, r, self.phone());
+                self.side_field(s, r, &line, &look);
             }
             Button::Input => {
                 let lit = glow(s, "friends.find", (), hot);

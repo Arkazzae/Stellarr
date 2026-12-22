@@ -4,9 +4,11 @@ use stellarr_ui::icons::draw as icon;
 use stellarr_ui::motion::{BASE, FAST, Pose};
 use stellarr_ui::text::Face;
 mod bars;
+mod line;
 mod rail;
 mod title;
 pub(super) use bars::List;
+pub(super) use line::SideLine;
 
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Tab {
@@ -65,9 +67,6 @@ impl Home {
 /// What a field of the lists shows besides its text.
 pub(super) struct Look<'a> {
     pub hint: &'a str,
-    pub size: u32,
-    /// From the field's edge to its text.
-    pub pad: i32,
     pub edge: Option<Color>,
     /// It has the keyboard.
     pub keys: bool,
@@ -252,7 +251,7 @@ impl ChatScene {
     }
     /// A field's box and text, in the page's outline while it has the
     /// keyboard.
-    pub(super) fn side_field(&self, s: &mut Surface, r: Rect, d: &Draft, look: &Look) {
+    pub(super) fn side_field(&self, s: &mut Surface, r: Rect, line: &SideLine, look: &Look) {
         s.rounded(r, 6, FIELD);
         if let Some(edge) = look.edge {
             s.border(r, 6, 1, edge)
@@ -260,30 +259,7 @@ impl ChatScene {
         if look.keys {
             self.rail_ring(s, r, 6, 2, false)
         }
-        let size = look.size;
-        let x = r.x + look.pad;
-        let y = r.y + in_input(size, r.height);
-        let right = r.x + r.width as i32 - 9;
-        let face = Face::new(size, 400);
-        let at = face.caret_x(&d.body, d.caret) as i32;
-        // A long text moves under the caret at the field's end.
-        let start = x - (x + at + 1 - right).max(0);
-        let clip = Rect::new(x, r.y, (right - x).max(0) as u32, r.height);
-        s.with_clip(clip, |s| {
-            if d.body.is_empty() {
-                face.draw(s, x, y, look.hint, DIM)
-            } else {
-                if look.keys {
-                    band(s, face, &d.body, d.selection(), (start, y));
-                }
-                face.draw(s, start, y, &d.body, INK)
-            }
-            if look.keys {
-                // As tall as the font: its descent is 0.26 em.
-                let tall = size + (26 * size + 49) / 100;
-                s.fill(Rect::new(start + at, y, 1, tall), INK)
-            }
-        });
+        line.paint(s, look.hint, look.keys)
     }
     /// `.fr-find` and `.dm-find`: no edge until the pointer is on it, `hot`
     /// out of 255.
@@ -298,13 +274,10 @@ impl ChatScene {
     ) {
         let look = Look {
             hint,
-            // The taller field of a phone has larger type.
-            size: if r.height > 32 { 16 } else { 13 },
-            pad: 33,
             edge: (hot > 0).then(|| crate::shell::fade(self.rail_tone(LINE), hot)),
             keys,
         };
-        self.side_field(s, r, d, &look);
+        self.side_field(s, r, &SideLine::search(d, r), &look);
         let y = r.y + (r.height as i32 - 15) / 2;
         icon(s, "search", r.x + 8, y, 15, DIM);
     }

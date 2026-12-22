@@ -117,6 +117,89 @@ fn the_search_of_friends_selects_and_erases_as_any_field() {
 }
 
 #[test]
+fn a_press_in_a_field_of_this_side_puts_the_caret_there_and_a_drag_selects() {
+    for (field, tab) in [
+        (Button::Find, Tab::Online),
+        (Button::Input, Tab::All),
+        (Button::Input, Tab::Add),
+    ] {
+        let mut scene = home(1280, 720);
+        press(&mut scene, |b| *b == Button::Tab(tab));
+        press(&mut scene, |b| *b == field);
+        scene.event(Event::Text("leon nowy".into()), 0);
+        let line = |c: &ChatScene| {
+            let r = at(c, |b| *b == field).unwrap();
+            let line = c.side_line(&field, r).unwrap();
+            [0, 2, 5, 7, 9].map(|n| line.start + line.face.caret_x(&line.shown, n) as i32)
+        };
+        let [start, le, leon, no, end] = line(&scene);
+        let y = at(&scene, |b| *b == field).unwrap().y + 12;
+        let picked = |c: &ChatScene| {
+            let home = &c.social.home;
+            let draft = match tab {
+                Tab::Online => &home.recent,
+                Tab::Add => &c.social.friends.add,
+                _ => &home.query,
+            };
+            (draft.selection(), draft.caret)
+        };
+        let press = |c: &mut ChatScene, x, now| {
+            c.event(Event::Move(x, y), now);
+            c.event(Event::Down, now);
+            c.event(Event::Up, now);
+        };
+        press(&mut scene, le, 1000);
+        assert_eq!(picked(&scene), (2..2, 2));
+        press(&mut scene, le, 1100);
+        assert_eq!(picked(&scene).0, 0..4, "the word");
+        // With Shift from there, by words as it was made.
+        scene.hold_shift(true);
+        press(&mut scene, no, 3000);
+        scene.hold_shift(false);
+        assert_eq!(picked(&scene).0, 0..9);
+        // Held on from a press, beyond the field too, it selects.
+        scene.event(Event::Move(leon, y), 5000);
+        scene.event(Event::Down, 5000);
+        scene.event(Event::Move(end + 400, y + 90), 5000);
+        assert_eq!(picked(&scene), (5..9, 9));
+        scene.event(Event::Move(start - 9, y), 5000);
+        assert_eq!(picked(&scene), (0..5, 0));
+        scene.event(Event::Up, 5000);
+        scene.event(Event::Key(Key::Copy), 5000);
+        let copied = scene.take_action();
+        assert_eq!(copied, Some(Action::Copy("leon ".into())));
+    }
+}
+
+#[test]
+fn a_long_name_moves_under_the_caret_only_when_it_would_not_show() {
+    let mut scene = home(960, 640);
+    press(&mut scene, |b| *b == Button::Input);
+    scene.event(Event::Text("szukana osoba ".repeat(9)), 0);
+    let line = |c: &ChatScene| {
+        let r = at(c, |b| *b == Button::Input).unwrap();
+        let line = c.side_line(&Button::Input, r).unwrap();
+        assert!(line.clip.contains(line.caret.x, line.y + 4));
+        (line.start, line.clip)
+    };
+    let (start, clip) = line(&scene);
+    assert!(start < clip.x);
+    // Two presses in its middle are on one word, which stays where it was.
+    scene.event(
+        Event::Move(clip.x + clip.width as i32 / 2, clip.y + 12),
+        1000,
+    );
+    for now in [1000, 1100] {
+        scene.event(Event::Down, now);
+        scene.event(Event::Up, now);
+        assert_eq!(line(&scene).0, start);
+    }
+    assert!(!scene.social.home.query.selection().is_empty());
+    scene.event(Event::Key(Key::Home), 0);
+    assert_eq!(line(&scene).0, clip.x);
+}
+
+#[test]
 fn search_narrows_lists_but_not_requests_and_offers_a_way_back() {
     let mut scene = home(960, 640);
     scene.event(Event::Text("zzz".into()), 0);

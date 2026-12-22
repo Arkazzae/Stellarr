@@ -1503,9 +1503,9 @@ impl ChatScene {
                     && let Some(field) = text
                 {
                     p.field.point(&mut self.clicks, field, (x, y), true);
-                    return;
+                } else if !self.point_side_line(&controls, true) {
+                    self.social.hover = hit
                 }
-                p.hover = hit;
                 return;
             }
             Event::Down => {
@@ -1529,6 +1529,8 @@ impl ChatScene {
                     {
                         let draft = &mut self.social.field;
                         draft.point(&mut self.clicks, field, at, false);
+                    } else {
+                        self.point_side_line(&controls, false);
                     }
                 }
                 return;
