@@ -327,7 +327,8 @@ pub(crate) async fn answer_call(
     if vault.is_away() {
         // The call goes on with what it has and asks again.
         match ask {
-            CallKeys::Epoch(_, _, reply)
+            CallKeys::Start(_, _, reply)
+            | CallKeys::Epoch(_, _, reply)
             | CallKeys::Follow(_, _, reply)
             | CallKeys::Lookup(.., reply) => _ = reply.send(Err(NETWORK)),
             CallKeys::Plain(_, _, reply) => _ = reply.send(Err(NETWORK)),
@@ -335,7 +336,9 @@ pub(crate) async fn answer_call(
         return Ok(None);
     }
     let (id, peer, reply, follow) = match ask {
-        CallKeys::Epoch(id, peer, reply) => (id, peer, reply, false),
+        CallKeys::Start(id, peer, reply) | CallKeys::Epoch(id, peer, reply) => {
+            (id, peer, reply, false)
+        }
         CallKeys::Follow(id, peer, reply) => (id, peer, reply, true),
         CallKeys::Lookup(id, peer, named, reply) => {
             let result = vault.call_epoch(api, &id, &peer, named).await;
@@ -374,6 +377,23 @@ pub(crate) async fn answer_call(
 impl Chat<'_> {
     fn channel(&self) -> &str {
         &self.cache.scope().channel_id
+    }
+
+    async fn tell_call(&mut self, ask: crate::e2ee::CallKeys) -> ResultWire<()> {
+        if let Some(locked) = answer_call(&mut self.vault, &self.api, ask).await? {
+            self.out.emit(Event::Social(locked)).await;
+        }
+        Ok(())
+    }
+
+    /// Something waits for the lost connection: the next attempt is not put
+    /// off any longer.
+    fn hurry(&mut self, hub: &tokio::sync::Notify) {
+        if self.recheck.waiting() {
+            self.recheck.hurry();
+        } else if self.recheck.room.is_none() {
+            hub.notify_one();
+        }
     }
 
     fn queue_media<'a>(
@@ -1090,6 +1110,11 @@ impl Chat<'_> {
         repair.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         self.reconcile(false).await?;
         loop {
+            if !self.offline {
+                for ask in self.held.calls() {
+                    self.tell_call(ask).await?;
+                }
+            }
             if social_dirty && snapshot.is_none() {
                 social_dirty = false;
                 snapshot = Some(Box::pin(async {
@@ -1255,6 +1280,9 @@ impl Chat<'_> {
                             for view in self.held.refused() {
                                 self.out.emit(Event::Social(view)).await;
                             }
+                            for ask in self.held.calls() {
+                                self.tell_call(ask).await?;
+                            }
                         }
                         Update::End(error) => return Err(error),
                         Update::Event(name,data) if navigation::handles(&name) => {
@@ -1351,8 +1379,11 @@ impl Chat<'_> {
                     continue;
                 }
                 Some(ask) = call_keys.recv() => {
-                    if let Some(locked) = answer_call(&mut self.vault, &self.api, ask).await? {
-                        self.out.emit(Event::Social(locked)).await;
+                    if self.offline && ask.starts() {
+                        self.held.call(ask);
+                        self.hurry(&hurry);
+                    } else {
+                        self.tell_call(ask).await?;
                     }
                     continue;
                 }
@@ -1586,11 +1617,7 @@ impl Chat<'_> {
                 }
                 Some(Command::Social(op)) if self.offline => {
                     self.held.add(op);
-                    if self.recheck.waiting() {
-                        self.recheck.hurry();
-                    } else if self.recheck.room.is_none() {
-                        hurry.notify_one();
-                    }
+                    self.hurry(&hurry);
                 }
                 Some(Command::Social(social::Op::Attach {
                     conversation,

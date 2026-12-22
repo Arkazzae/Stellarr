@@ -114,7 +114,7 @@ pub(in crate::voice) async fn against<S: Future<Output = ()>>(
         let mut n = 0;
         while let Some(ask) = asked.recv().await {
             let reply = match ask {
-                CallKeys::Epoch(_, _, reply) => reply,
+                CallKeys::Start(_, _, reply) | CallKeys::Epoch(_, _, reply) => reply,
                 CallKeys::Plain(_, _, reply) => {
                     reply.send(Ok(())).unwrap();
                     continue;

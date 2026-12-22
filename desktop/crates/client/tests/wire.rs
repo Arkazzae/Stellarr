@@ -171,8 +171,9 @@ impl Server {
         assert!(head.starts_with(&format!("{path} HTTP/1.1\r\n")));
     }
 
+    /// Takes a connection to the hub and says that it is ready.
     #[allow(clippy::result_large_err)]
-    fn join(&self, socket: TcpStream) -> WebSocket<TcpStream> {
+    fn greet(&self, socket: TcpStream) -> WebSocket<TcpStream> {
         let mut ws = accept_hdr(socket, |request: &Request, mut response: Response| {
             assert_eq!(request.uri(), "/hubs/app?serverId=srv");
             assert_eq!(request.headers()["origin"], self.origin);
@@ -185,6 +186,10 @@ impl Server {
         })
         .unwrap();
         ws.send(Message::text(r#"{"type":"ready"}"#)).unwrap();
+        ws
+    }
+    fn join(&self, socket: TcpStream) -> WebSocket<TcpStream> {
+        let mut ws = self.greet(socket);
         let call: Value = serde_json::from_str(ws.read().unwrap().to_text().unwrap()).unwrap();
         assert_eq!(
             call,

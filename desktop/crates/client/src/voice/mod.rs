@@ -1038,7 +1038,7 @@ type KeyRequests = tokio::sync::mpsc::Sender<crate::e2ee::CallKeys>;
 async fn call_keys(requests: &KeyRequests, target: &Target) -> ResultWire<Arc<crate::e2ee::Epoch>> {
     let (reply, answer) = tokio::sync::oneshot::channel();
     let (id, peer) = (target.id.clone(), target.peer_id.clone());
-    let ask = crate::e2ee::CallKeys::Epoch(id, peer, reply);
+    let ask = crate::e2ee::CallKeys::Start(id, peer, reply);
     requests.send(ask).await.map_err(|_| LOST)?;
     answer.await.map_err(|_| LOST)?
 }
@@ -1340,6 +1340,28 @@ impl Link {
             }
         }
     }
+    /// Waits for what the chat task decides before a private call starts,
+    /// which takes until its own connection is back. When the other side
+    /// called and hangs up meanwhile, there is nothing to answer any more,
+    /// and a seat taken now would call them.
+    async fn decided<T>(&mut self, answer: impl Future<Output = ResultWire<T>>) -> ResultWire<T> {
+        let mut answer = std::pin::pin!(answer);
+        let mut called = false;
+        loop {
+            tokio::select! {
+                biased;
+                frame = self.read() => {
+                    frame?;
+                    let here = self.directory.peer_here();
+                    if called && !here {
+                        return Err(LOST);
+                    }
+                    called = here;
+                }
+                answer = &mut answer => return answer,
+            }
+        }
+    }
     async fn invoke(&mut self, method: &str) -> ResultWire<Value> {
         self.call(method, json!([self.channel])).await?;
         loop {
@@ -1440,12 +1462,12 @@ async fn join(
         }
         let crypto = match (target.direct, target.encrypted) {
             (true, true) => {
-                let epoch = call_keys(requests, target).await?;
+                let epoch = link.decided(call_keys(requests, target)).await?;
                 link.epochs.push(epoch.id().to_owned());
                 Some(epoch.call(api, &target.id, &target.peer_id).await?)
             }
             (true, false) => {
-                plain(requests, target).await?;
+                link.decided(plain(requests, target)).await?;
                 None
             }
             (false, false) => None,

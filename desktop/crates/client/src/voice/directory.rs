@@ -51,9 +51,13 @@ impl Directory {
     pub fn unseat(&mut self) {
         (self.seq, self.roster) = (None, None)
     }
+    /// The person called has a seat.
+    pub fn peer_here(&self) -> bool {
+        self.seated.contains_key(&self.peer_id)
+    }
     pub fn paired(&self) -> bool {
         self.seated.len() == 2
-            && self.seated.contains_key(&self.peer_id)
+            && self.peer_here()
             && self
                 .local_id
                 .as_ref()

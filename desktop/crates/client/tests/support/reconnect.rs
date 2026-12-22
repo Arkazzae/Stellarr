@@ -2,7 +2,10 @@
 //! after a lost connection, and after a change it could not look at.
 use super::*;
 use stellarr_cache::{Cache, HistoryPage, Scope};
-use stellarr_client::social::{Op as Private, View};
+use stellarr_client::{
+    social::{Op as Private, View},
+    voice::{Controller, Update},
+};
 
 const OTHER: &str = "other";
 
@@ -14,6 +17,7 @@ struct Live {
     rx: mpsc::Receiver<()>,
     ws: Option<WebSocket<TcpStream>>,
     dir: std::path::PathBuf,
+    voice: Option<Controller>,
 }
 impl Drop for Live {
     fn drop(&mut self) {
@@ -65,13 +69,18 @@ impl Live {
             rx,
             ws: None,
             dir,
+            voice: None,
         };
         live.answer(seen(&["general", OTHER]));
         let (sync, hub) = history_and_hub(&live.server);
         live.server.reply(sync, SYNC, quiet("1"));
         live.ws = Some(live.server.join(hub));
         live.read_again(quiet("1"));
-        while !matches!(live.next(), Event::Bootstrap { .. }) {}
+        while live.voice.is_none() {
+            if let Event::Bootstrap { voice, .. } = live.next() {
+                live.voice = Some(*voice);
+            }
+        }
         live.wait_live();
         live
     }
@@ -104,6 +113,43 @@ impl Live {
         drop(self.ws.take());
         self.reconnecting();
         self.ws = Some(self.server.join(self.server.accept()));
+    }
+    /// The hub goes away for so long that the next attempt has its time in
+    /// eight seconds.
+    fn away(&mut self) {
+        drop(self.ws.take());
+        self.reconnecting();
+        for _ in 0..3 {
+            self.still_away();
+        }
+    }
+    /// The next attempt finds no hub.
+    fn still_away(&self) {
+        drop(self.server.accept());
+        self.reconnecting();
+    }
+    /// The next attempt comes at once, and the hub is there.
+    fn called_back(&mut self) {
+        let asked = Instant::now();
+        let hub = self.server.accept();
+        assert!(asked.elapsed() < Duration::from_secs(5));
+        self.ws = Some(self.server.join(hub));
+        self.answer(seen(&["general", OTHER]));
+    }
+    /// Calls the person of the conversation and returns the call's own
+    /// connection to the hub.
+    fn call(&mut self, encrypted: bool) -> WebSocket<TcpStream> {
+        let voice = self.voice.as_mut().unwrap();
+        voice.call("dm", "Them", "them", encrypted);
+        self.server.greet(self.server.accept())
+    }
+    /// The words the call ended with.
+    fn call_failed(&self) -> &'static str {
+        loop {
+            if let Event::Voice(Update::Failed(_, why)) = self.next() {
+                return why;
+            }
+        }
     }
     fn reconnecting(&self) {
         let event = self.next();
@@ -387,26 +433,15 @@ fn private_messages_wait_until_the_conversation_was_asked_for_again() {
 fn a_private_message_calls_the_connection_back_and_goes_out_with_it() {
     let mut live = Live::new();
     open_plain(&live);
-    drop(live.ws.take());
-    live.reconnecting();
+    live.away();
     send(&live);
-    drop(live.server.accept());
-    live.reconnecting();
+    live.still_away();
     assert!(matches!(
         heard(&live),
         View::Error("Poczekaj na ponowne połączenie.")
     ));
-    for _ in 0..2 {
-        drop(live.server.accept());
-        live.reconnecting();
-    }
-    // The next attempt has its time in eight seconds.
-    let asked = Instant::now();
     let key = send(&live);
-    let hub = live.server.accept();
-    assert!(asked.elapsed() < Duration::from_secs(5));
-    live.ws = Some(live.server.join(hub));
-    live.answer(seen(&["general", OTHER]));
+    live.called_back();
     answer(&live, LISTS, social("off"));
     assert!(matches!(heard(&live), View::Back(_)));
     live.read_again(quiet("1"));
@@ -418,6 +453,74 @@ fn a_private_message_calls_the_connection_back_and_goes_out_with_it() {
     let post = live.server.accept_foreground(path);
     assert_eq!(live.server.reply(post, path, sent)["clientMessageId"], key);
     assert!(matches!(heard(&live), View::Sent(message) if message.id == key));
+}
+
+/// The next frame of the call's own connection, if it says anything more.
+fn said(call: &mut WebSocket<TcpStream>) -> Option<Value> {
+    match call.read() {
+        Ok(Message::Text(text)) => Some(serde_json::from_str(&text).unwrap()),
+        _ => None,
+    }
+}
+
+/// A private call waits for the connection as a message does.
+#[test]
+fn a_private_call_starts_once_the_connection_is_back() {
+    let mut live = Live::new();
+    open_plain(&live);
+    live.away();
+    let mut call = live.call(false);
+    live.called_back();
+    answer(&live, LISTS, social("off"));
+    // Whether the conversation is still plain is asked right before it.
+    answer(&live, LISTS, social("off"));
+    let joins = said(&mut call).unwrap();
+    assert_eq!(
+        (&joins["method"], &joins["args"]),
+        (&json!("JoinVoice"), &json!(["dm"]))
+    );
+}
+
+/// Nor does one start without a server, or before the keys were read again.
+#[test]
+fn a_private_call_fails_while_there_is_no_server() {
+    let mut live = Live::new();
+    open_plain(&live);
+    live.away();
+    let mut call = live.call(false);
+    live.still_away();
+    assert_eq!(live.call_failed(), stellarr_client::NETWORK);
+    assert_eq!(said(&mut call), None);
+    // Encryption was switched on meanwhile, and nothing is unlocked here.
+    let mut call = live.call(true);
+    live.called_back();
+    answer(&live, LISTS, social("on"));
+    assert_ne!(live.call_failed(), stellarr_client::NETWORK);
+    assert_eq!(said(&mut call), None);
+}
+
+/// Whoever hangs up meanwhile, this side or the one that called: no seat is
+/// taken any more, which would call the other one.
+#[test]
+fn a_private_call_that_ends_while_it_waits_never_starts() {
+    let mut live = Live::new();
+    open_plain(&live);
+    live.away();
+    let mut call = live.call(false);
+    // The attempt it asked for, which gets no answer yet.
+    let _hub = live.server.accept();
+    live.voice.as_mut().unwrap().select(None);
+    assert_eq!(said(&mut call), None);
+
+    let mut call = live.call(false);
+    let them = json!({"userId":"them","displayName":"Them","muted":false});
+    for (sequence, seated) in [(1, vec![them]), (2, vec![])] {
+        let event = json!({"type":"event","name":"VoiceParticipantChanged","data":
+            {"channelId":"dm","sequence":sequence,"participants":seated}});
+        call.send(Message::text(event.to_string())).unwrap();
+    }
+    live.call_failed();
+    assert_eq!(said(&mut call), None);
 }
 
 /// A file on its way into the downloads folder needs no hub.

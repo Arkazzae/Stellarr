@@ -685,15 +685,33 @@ pub(crate) const PLAIN_REFUSED: &str = "Połączenie wymaga rozmowy bez E2EE.";
 /// has no key of it before it is opened here.
 pub(crate) const NOT_OPEN: &str = "Rozmowa nie jest tu jeszcze otwarta.";
 /// What a direct call asks the chat task, with the conversation, the person
-/// and where the answer goes: the epoch an encrypted call starts or goes on
-/// with, or whether a plain one may start, as the web's callKeys decides
+/// and where the answer goes: the epoch an encrypted call starts with, the
+/// one it goes on with, or whether a plain one may start, as the web's
+/// callKeys decides
 /// (client.ts); the epoch a plain call follows into encryption with; or
 /// the epoch a frame names by its 16 bits (see `calls`).
 pub(crate) enum CallKeys {
+    Start(String, String, CallEpoch),
     Epoch(String, String, CallEpoch),
     Plain(String, String, tokio::sync::oneshot::Sender<ResultWire<()>>),
     Follow(String, String, CallEpoch),
     Lookup(String, String, u16, CallEpoch),
+}
+impl CallKeys {
+    /// A call asks that nobody is in yet, rather than one that goes on.
+    pub(crate) fn starts(&self) -> bool {
+        matches!(self, Self::Start(..) | Self::Plain(..))
+    }
+    /// The call was left before it was answered.
+    pub(crate) fn given_up(&self) -> bool {
+        match self {
+            Self::Plain(_, _, reply) => reply.is_closed(),
+            Self::Start(_, _, reply)
+            | Self::Epoch(_, _, reply)
+            | Self::Follow(_, _, reply)
+            | Self::Lookup(.., reply) => reply.is_closed(),
+        }
+    }
 }
 /// Where the epoch a call asked for goes.
 pub(crate) type CallEpoch = tokio::sync::oneshot::Sender<ResultWire<std::sync::Arc<Epoch>>>;
