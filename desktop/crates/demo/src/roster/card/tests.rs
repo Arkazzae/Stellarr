@@ -415,6 +415,27 @@ fn a_card_stands_beside_what_it_hangs_off() {
 }
 
 #[test]
+fn a_role_has_the_colour_the_server_gave_it() {
+    let mut scene = fixture(1280, 800, "invite");
+    let id = scene.shell.members[1].id.clone();
+    for (color, want) in [
+        ("oklch(0.70 0.02 277)", rgb(155, 158, 171)),
+        ("#93abbc", rgb(147, 171, 188)),
+        ("#777", rgb(119, 119, 119)),
+        ("grey-ish", INK),
+    ] {
+        let facts = Membership {
+            role: "Fotograf".into(),
+            color: color.into(),
+            joined_at: "2026-03-19".into(),
+        };
+        scene.profile_facts(&id, Some(facts));
+        let (_, _, ink) = scene.card_layout().unwrap().sheet.role.unwrap();
+        assert_eq!(ink, want, "{color}");
+    }
+}
+
+#[test]
 fn a_press_beside_the_card_lands_where_it_was_made() {
     let mut scene = fixture(1280, 800, "invite");
     let room = |scene: &ChatScene| {

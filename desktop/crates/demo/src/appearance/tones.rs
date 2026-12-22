@@ -28,6 +28,8 @@ pub(crate) struct Tones {
     pub face_away: Color,
     /// `--surface-pop`: under menus, tooltips and floating toolbars.
     pub surface_pop: Color,
+    /// `--surface-dark`: under a role's name. The light scheme keeps it dark.
+    pub surface_dark: Color,
     /// `--surface-stage`: the ground behind a call, a video and an activity.
     pub surface_stage: Color,
     /// `--surface-hover`: under what the pointer rests on. See-through on
@@ -179,6 +181,8 @@ impl Tones {
             presence_offline: if light { grey(680, 12) } else { color(faint) },
             face_away: color(neutral((hue.0, 10), 420, 15)),
             surface_pop,
+            // Every preset has its sidebar in the same colour.
+            surface_dark: color(own.map_or(preset.dark[1], |c| c.dark())),
             surface_stage,
             surface_hover,
             surface_active,
@@ -448,6 +452,18 @@ mod tests {
                 [128, 140, 128, 115, 158]
             };
             assert_eq!(casts.map(|c| c.a), want);
+        }
+    }
+    #[test]
+    fn a_roles_ground_is_the_palettes_dark_one_on_both_schemes() {
+        for row in 0..CHROME.len() {
+            let (theme, light) = themed(row);
+            let want = match row / 4 {
+                6 => 0xefe9e0,
+                preset => Custom::fork(preset).dark(),
+            };
+            let got = Tones::of(&theme, light).surface_dark;
+            assert_eq!(got, color(want), "row {row}");
         }
     }
     /// The same for `--warn-text`, dark and light: high contrast leaves it.

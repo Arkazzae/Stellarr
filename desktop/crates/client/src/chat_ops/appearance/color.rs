@@ -144,6 +144,10 @@ impl Custom {
         let canvas = blend(self.roles[0], [0.; 3]);
         [7, 6].map(|i| pack(blend(self.roles[i], canvas)))
     }
+    /// `--surface-dark`, the same on both schemes.
+    pub fn dark(&self) -> u32 {
+        pack(blend(self.roles[1], blend(self.roles[0], [0.; 3])))
+    }
     /// The hue and tint its light surfaces take, as [neutral] reads them.
     pub fn hue(&self) -> (u16, u16) {
         let (_, hue, tint) = self.derived();

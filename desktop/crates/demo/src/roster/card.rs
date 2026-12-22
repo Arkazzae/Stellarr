@@ -11,6 +11,7 @@ use crate::select::{CardWords, List, Page};
 use crate::shell::{VEIL, VEIL_HOT};
 use accesskit::{Live, Node, Role};
 use stellarr_client::chat_ops::agenda::clock::profile_date;
+use stellarr_client::chat_ops::appearance::color::css;
 use stellarr_client::chat_ops::integration::{Card as Details, Integration};
 use stellarr_client::chat_ops::safe_link;
 use stellarr_client::social::{Membership, Op, Secret};
@@ -495,11 +496,7 @@ impl ChatScene {
         if let Some(facts) = &c.facts {
             let mut row = vec![];
             if !facts.role.is_empty() {
-                let ink = facts
-                    .color
-                    .strip_prefix('#')
-                    .filter(|v| v.len() == 6)
-                    .and_then(|v| u32::from_str_radix(v, 16).ok())
+                let ink = css(&facts.color)
                     .map_or(INK, |v| rgb((v >> 16) as u8, (v >> 8) as u8, v as u8));
                 row.push(Fact {
                     caption: web!("profile.roles"),
@@ -1028,7 +1025,7 @@ impl ChatScene {
             }
             if let Some((r, name, ink)) = &sheet.role {
                 let r = l.put(*r);
-                s.rounded(r, 9, CANVAS);
+                s.rounded(r, 9, tones.surface_dark);
                 let end = r.x + r.width as i32 - 5;
                 let y = LineBox::centred(10, r.y, r.height);
                 label_face(s, r.x + 6, y, end, name, role_face(), *ink);
