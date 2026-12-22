@@ -744,11 +744,9 @@ impl Controller {
                 && (!self.stage.hidden || self.pinned_own()),
             wanted: self.wanted(),
             large: self.focused().is_none() && self.tiles().len() <= 2,
-            watching: if self.stage.hidden {
-                self.pinned_remote().cloned()
-            } else {
-                self.watching.clone()
-            },
+            // With the stage out of sight its sound goes on; `wanted` lets
+            // its picture rest.
+            watching: self.watching.clone(),
             focus: if self.stage.hidden {
                 self.pinned_remote().cloned()
             } else {

@@ -13,9 +13,9 @@
 //!   the window's top left, the scene's own units; `scale` turns them into
 //!   device pixels.
 //! - Hidden. When nothing of the activity shows, `hidden` is set: the stage
-//!   is closed or replaced by its settings, the window is hidden or
-//!   minimised, or a screen has the stage. The activity keeps running out of
-//!   sight; it stops drawing and takes no input until `hidden` clears.
+//!   is closed, the window is hidden or minimised, or a screen has the
+//!   stage. The activity keeps running out of sight; it stops drawing and
+//!   takes no input until `hidden` clears.
 //! - Pointer. A move over the slot arrives as `Move`, relative to the slot's
 //!   top left. The first move off it arrives as `Leave`. A press the
 //!   activity takes holds the pointer for it until the release, which
@@ -482,7 +482,7 @@ mod tests {
         assert!(scene.stage_fullscreen() && scene.activity_slot().unwrap().full);
         scene.activity_full_screen(false);
         assert!(!scene.stage_fullscreen());
-        scene.media_action(Media);
+        scene.leave_call_view();
         let slot = scene.activity_slot().unwrap();
         assert!(slot.hidden && !slot.full);
         scene.activity_full_screen(true);

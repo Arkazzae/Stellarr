@@ -579,7 +579,11 @@ fn the_dock_and_your_activity_stand_over_the_rails_own_footer() {
     s.voice = Some(stellarr_client::voice::fixture());
     s.activate(Control::Voice(0));
     s.voice_update(stellarr_client::voice::Update::Connected(1));
-    assert!(s.social.open);
+    // Joining leads to the call's room on the server side.
+    assert!(!s.social.open);
+    s.activate(Control::Social);
+    s.take_action();
+    s.social_result(View::List(list()));
     assert_eq!(s.rail_view().height, view.height - 47 - 96);
     let row = footer(&s, Control::RailActivity).unwrap();
     let status = footer(&s, Control::Call(Call::Status)).unwrap();
@@ -632,7 +636,7 @@ fn every_dock_control_works_from_the_messages_rail() {
     // The camera and the screen keep their consent on the call's stage,
     // which is in the server's room.
     let back = |s: &mut ChatScene| {
-        s.media_action(Control::Media);
+        s.leave_call_view();
         assert!(!s.shell.media_open && call(s).source().is_none());
         s.activate(Control::Social);
         s.take_action();
@@ -827,6 +831,8 @@ fn the_footer_reads_and_tabs_as_on_the_server_rail() {
     s.voice = Some(stellarr_client::voice::fixture());
     s.activate(Control::Voice(0));
     s.voice_update(stellarr_client::voice::Update::Connected(1));
+    // Beside the call's own room the dock would be its line alone.
+    s.leave_call_view();
     let _rx = s.run_own_activity("Orbita");
     // In the background, where both rails word the row alike.
     s.activate(Control::RailActivity);

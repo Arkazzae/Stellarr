@@ -40,6 +40,8 @@ pub(crate) struct Popout {
     pub(crate) relayout: bool,
     /// The settings were asked for here. They open in the main window.
     pub(crate) settings: bool,
+    /// So was the server's invite.
+    pub(crate) invite: bool,
 }
 
 impl Popout {
@@ -57,6 +59,7 @@ impl Popout {
             closing: false,
             relayout: false,
             settings: false,
+            invite: false,
         }
     }
     /// The stage and its panels close, as an error closes them in the
@@ -167,6 +170,7 @@ impl ChatScene {
         let p = self.shell.popout.as_mut()?;
         let (closing, relayout) = (p.closing, std::mem::take(&mut p.relayout));
         let settings = std::mem::take(&mut p.settings);
+        let invite = std::mem::take(&mut p.invite);
         if closing {
             self.finish_close();
         }
@@ -175,6 +179,10 @@ impl ChatScene {
         }
         if settings {
             self.more_settings();
+            self.shell.front = true;
+        }
+        if invite {
+            self.invite_from_call();
             self.shell.front = true;
         }
         Some(result)
@@ -271,6 +279,13 @@ impl ChatScene {
         self.settle_call_view();
         // An activity that took the stage back shows in its slot at once.
         self.place_activity();
+    }
+    /// The call it held gave way to another, which starts in the room.
+    pub(crate) fn drop_popout(&mut self) {
+        if let Some(p) = self.shell.popout.as_mut() {
+            p.shut();
+            self.finish_close();
+        }
     }
     /// Its window holds the stage while the channel call goes on with
     /// the stage open and no activity on it.
@@ -627,10 +642,10 @@ mod tests {
         // The main window's way to the stage brings its window forward.
         scene.media_action(Media);
         assert!(scene.windows().raise && !scene.stage_panel());
-        // Escape there, its close or the window's own close gives it back.
+        // Escape there closes nothing of the call. Its close or the window's
+        // own gives it back.
         scene.popout_event(Event::Key(Key::Escape), 0);
-        assert!(!scene.windows().popout && scene.stage_panel());
-        scene.media_action(PopOut);
+        assert!(scene.windows().popout && !scene.stage_panel());
         scene.with_popout(|c| c.media_action(Media));
         assert!(!scene.windows().popout && scene.stage_panel());
         scene.media_action(PopOut);
@@ -656,10 +671,12 @@ mod tests {
         assert!(!scene.windows().popout && scene.stage_panel());
         assert!(has(&scene, PopOut).is_none());
         scene.shell.stage.activity = None;
-        // A call that ends takes the window with it.
+        // A call that ends takes the window with it. The main window stays at
+        // its channel, and the dock says why.
         scene.media_action(PopOut);
         scene.voice_update(Update::Failed(1, "lost"));
-        assert!(!scene.windows().popout && !scene.stage_panel());
+        assert!(!scene.windows().popout && !scene.stage_shown());
+        assert!(scene.dock_height() > 0);
         // A direct call has no window of its own, as on the web.
         let dm = crate::social::in_call(1600, 900);
         assert!(dm.stage_panel() && has(&dm, PopOut).is_none());
@@ -701,9 +718,10 @@ mod tests {
         one_stage(&mut scene);
         assert!(!scene.appearance.open && !scene.windows().front);
         assert!(scene.stage_anywhere() && scene.windows().popout);
-        // An error that closes the stage in the main window closes this one.
-        scene.shell.popout.as_mut().unwrap().shut();
-        assert!(!scene.windows().popout && !scene.stage_panel());
+        // Another call closes it, and starts in the room.
+        scene.join_voice(1);
+        assert!(!scene.windows().popout && scene.stage_panel());
+        assert_eq!(scene.voice.as_ref().unwrap().current, Some(1));
     }
 
     #[test]

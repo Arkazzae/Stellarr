@@ -413,14 +413,14 @@ fn nothing_overlaps_or_leaves_the_column_at_any_width() {
 }
 
 #[test]
-fn settings_opened_from_the_stage_give_it_back_only_while_the_call_goes_on() {
+fn settings_open_over_the_stage_which_ends_with_the_call_alone() {
     let mut c = sheet(Page::Voice, 1280);
     c.close_settings();
     c.activate(Control::Voice(0));
     c.voice_update(Update::Connected(1));
     c.media_action(Control::Media);
     c.more_settings();
-    assert!(c.appearance.open && !c.stage_panel());
+    assert!(c.appearance.open && c.stage_shown() && c.call_covered());
     c.event(Event::Key(Key::Escape), 0);
     assert!(!c.appearance.open && c.stage_panel());
     c.more_settings();

@@ -33,8 +33,8 @@ pub(crate) enum Fix {
     Settings,
     /// Puts the call's diagnostics on the clipboard for whoever runs the server.
     Copy,
-    /// Puts the notice away. The web's notice lives in the room and goes
-    /// with it; here it waits in the dock, so it can be put away.
+    /// Puts the notice away in the dock, where it waits while the call's
+    /// room is not on screen. In the room it goes with the room, as the web's.
     Close,
 }
 
@@ -161,14 +161,14 @@ impl ChatScene {
     /// The notice for `p` at `x, y` in `w`: 12 px padding, a 32 px glyph
     /// centred on the copy, then the buttons beside the copy or, when that
     /// would leave it under 180 px, below it from the copy's edge, wrapping
-    /// as the web's narrow rule does.
+    /// as the web's narrow rule does. `closes` gives it a cross.
     pub(crate) fn problem_layout(
         &self,
         v: &Controller,
         p: &Problem,
-        x: i32,
-        y: i32,
+        (x, y): (i32, i32),
         w: u32,
+        closes: bool,
     ) -> Notice {
         let pad = 12;
         let tall: i32 = if self.shell.coarse { 44 } else { 32 };
@@ -183,7 +183,7 @@ impl ChatScene {
             .collect();
         let close = 24;
         let left = x + pad + 32 + 12;
-        let end = x + w as i32 - pad - close - 6;
+        let end = x + w as i32 - pad - if closes { close + 6 } else { 0 };
         let beside: i32 = actions.iter().map(|a| a.2 + 6).sum();
         let side = !actions.is_empty() && end - left - beside >= 180;
         let span = ((if side { end - beside } else { end }) - left).max(40) as u32;
@@ -220,16 +220,18 @@ impl ChatScene {
         let bottom = buttons.last().map_or(y + pad + row, |(_, b, _)| {
             (b.y + b.height as i32).max(y + pad + row)
         });
-        buttons.push((
-            Fix::Close,
-            Rect::new(
-                x + w as i32 - pad - close + 4,
-                y + 8,
-                close as u32,
-                close as u32,
-            ),
-            Fix::Close.label(p, copied),
-        ));
+        if closes {
+            buttons.push((
+                Fix::Close,
+                Rect::new(
+                    x + w as i32 - pad - close + 4,
+                    y + 8,
+                    close as u32,
+                    close as u32,
+                ),
+                Fix::Close.label(p, copied),
+            ));
+        }
         Notice {
             card: Rect::new(x, y, w, (bottom + pad - y) as u32),
             glyph: Rect::new(x + pad, y + pad + (row - 32) / 2, 32, 32),
@@ -239,7 +241,42 @@ impl ChatScene {
             buttons,
         }
     }
-    pub(crate) fn paint_problem(&self, s: &mut Surface, p: &Problem, n: &Notice) {
+    /// The notice in the call's room, over the stage and the bar's width:
+    /// `.voice-problem-slot`. One about a call taken over on another device
+    /// stands in the middle of the room, and the stage does not make way.
+    pub(super) fn room_problem(&self, v: &Controller) -> Option<Notice> {
+        let p = v.problem.as_ref().filter(|_| !self.screen_full())?;
+        let r = self.stage_rect();
+        let phone = self.geometry.w < 768;
+        let centred = p.kind == Kind::Replaced;
+        let side = if phone { 12 } else { 20 };
+        let w = r.width.checked_sub(2 * side).filter(|w| *w > 40)?;
+        let at = |y| self.problem_layout(v, p, (r.x + side as i32, y), w, false);
+        let top = r.y + if phone { 10 } else { 12 };
+        let n = at(top);
+        if !centred {
+            return Some(n);
+        }
+        let spare = r.height as i32 - n.card.height as i32;
+        Some(at(r.y + (spare / 2).max(side as i32)))
+    }
+    /// How far down the notice pushes the stage.
+    pub(super) fn problem_inset(&self, v: &Controller) -> u32 {
+        match (&v.problem, self.room_problem(v)) {
+            (Some(p), Some(n)) if p.kind != Kind::Replaced => {
+                (n.card.y - self.stage_rect().y) as u32 + n.card.height
+            }
+            _ => 0,
+        }
+    }
+    pub(crate) fn paint_problem(
+        &self,
+        s: &mut Surface,
+        p: &Problem,
+        n: &Notice,
+        hover: Option<Control>,
+        focus: Option<Control>,
+    ) {
         s.rounded(n.card, 10, DANGER_SOFT);
         s.border(n.card, 10, 1, DANGER_LINE);
         s.rounded(n.glyph, 8, OVER);
@@ -257,7 +294,7 @@ impl ChatScene {
         }
         for (i, (f, b, text)) in n.buttons.iter().enumerate() {
             let control = Some(Control::Call(Call::Fix(*f)));
-            let hot = self.shell_hover() == control;
+            let hot = hover == control;
             if *f == Fix::Close {
                 if hot {
                     s.rounded(*b, 6, OVER);
@@ -280,7 +317,7 @@ impl ChatScene {
                     if i == 0 || hot { INK } else { BODY },
                 );
             }
-            if self.shell_focus() == control {
+            if focus == control {
                 s.border(*b, 6, 1, LILAC);
             }
         }
@@ -292,7 +329,10 @@ impl ChatScene {
         self.shell.pop.copied &= fix == Fix::Copy;
         match fix {
             Fix::Close => v.problem = None,
-            Fix::Rejoin | Fix::Reconnect => v.rejoin(),
+            Fix::Rejoin | Fix::Reconnect => {
+                v.rejoin();
+                self.open_call_view();
+            }
             Fix::Retry => self.call_action(if p.kind == Kind::Camera {
                 Call::Camera
             } else {
@@ -351,7 +391,7 @@ mod tests {
         let v = scene.voice.as_ref().unwrap();
         let p = v.problem.clone().unwrap();
         for w in [216, 320, 760] {
-            let n = scene.problem_layout(v, &p, 10, 20, w);
+            let n = scene.problem_layout(v, &p, (10, 20), w, true);
             let inside = |b: Rect| {
                 b.x >= n.card.x
                     && b.y >= n.card.y

@@ -107,22 +107,17 @@ impl ChatScene {
             && self.may("manageServer")
     }
     /// The bar's invite and More's: the server's invite dialog, which the
-    /// rail opens too. The dialog draws over the room, so the stage gives way
-    /// to it as it does to the soundboard's sheet, and the stage's own window
-    /// closes for it; the call goes on in the dock.
+    /// rail opens too, over the stage. From the stage's own window it opens
+    /// in the main one.
     pub(crate) fn invite_from_call(&mut self) {
         if !self.call_invites() {
             return;
         }
         if let Some(p) = self.shell.popout.as_mut().filter(|p| p.active) {
-            p.closing = true;
+            p.invite = true;
+            return;
         }
-        if let Some(v) = self.voice.as_mut() {
-            v.monitor(false);
-        }
-        self.shell.media_open = false;
-        self.shell.stage_full = false;
-        self.shell.media_focus = None;
+        self.leave_full_screen();
         self.open_server_invites();
     }
     fn bar_groups(&self, v: &Controller, compact: bool) -> Vec<Vec<(Control, &'static str)>> {
@@ -499,15 +494,15 @@ mod tests {
         }
         scene.event(Event::Key(Key::Enter), 0);
         assert_eq!(scene.voice.as_ref().unwrap().choice(16), 2);
-        // The way out to the settings closes the panel, and closing the
-        // settings brings the stage back, with the camera as it was.
+        // The way out to the settings closes the panel. They open over the
+        // stage, which is there after them with the camera as it was.
         scene.media_action(Camera);
         scene.voice.as_mut().unwrap().preview = Some(fixture_picture(64, 36, |_| {}));
         scene.media_action(PublishCamera);
         click(&mut scene, MIC);
         click(&mut scene, Control::Call(Call::Footer));
-        assert!(scene.shell.pop.menu.is_none() && !scene.shell.media_open);
-        assert!(scene.appearance.open);
+        assert!(scene.shell.pop.menu.is_none() && scene.appearance.open);
+        assert!(scene.stage_shown() && scene.call_covered());
         scene.event(Event::Key(Key::Escape), 0);
         assert!(!scene.appearance.open && scene.stage_panel());
         assert!(scene.voice.as_ref().unwrap().camera());
@@ -681,22 +676,24 @@ mod tests {
                 scene.take_action(),
                 Some(crate::Action::Chat(_, Op::Moderate(Task::Invites)))
             ));
-            // The dialog draws over the room, so the stage gave way to it,
-            // and the call goes on.
-            assert!(!scene.stage_panel());
+            // Over the stage, which waits for it wherever it is.
+            assert!(scene.stage_anywhere());
             assert!(scene.voice.as_ref().unwrap().connected);
         };
         let mut scene = inviting(1600, 900);
         click(&mut scene, INVITE);
         opened(&mut scene);
+        scene.event(Event::Key(Key::Escape), 0);
+        assert!(scene.sheet_target().is_none());
+        assert!(scene.stage_panel() && !scene.call_covered());
         // The same from More on a narrow bar.
         let mut scene = inviting(680, 680);
         click(&mut scene, Control::Call(Call::Menu(Menu::More)));
         click(&mut scene, Control::Call(Call::More(5)));
         opened(&mut scene);
         assert!(scene.shell.pop.menu.is_none());
-        // From the stage's own window, which closes; the dialog opens in
-        // the main window.
+        // From the stage's own window the dialog opens in the main window,
+        // which comes to the front, and the stage stays where it is.
         let mut scene = inviting(1280, 800);
         scene.media_action(PopOut);
         assert!(scene.parked());
@@ -709,7 +706,7 @@ mod tests {
                 .1;
             click_at(c, b.x + 4, b.y + 4);
         });
-        assert!(!scene.popped());
+        assert!(scene.parked() && scene.windows().front);
         opened(&mut scene);
     }
     #[test]
@@ -719,7 +716,7 @@ mod tests {
         click(&mut scene, Control::Call(Call::More(1)));
         assert!(scene.stage_fullscreen() && scene.shell.pop.menu.is_none());
         let mut scene = stage(1280, 800);
-        scene.media_action(Media);
+        scene.leave_call_view();
         click(&mut scene, MIC);
         assert_eq!(scene.shell.pop.menu, Some(Menu::Mic));
         let panel = find(&scene, Control::Call(Call::Pop));
@@ -776,7 +773,7 @@ mod tests {
             }
         }
         let mut scene = stage(1280, 800);
-        scene.media_action(Media);
+        scene.leave_call_view();
         click(&mut scene, MIC);
         shot(&scene, "dock-mic");
     }

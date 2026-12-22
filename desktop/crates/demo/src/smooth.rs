@@ -77,7 +77,7 @@ enum By {
     Keys,
 }
 
-type Context = (usize, bool, bool, bool, bool);
+type Context = (usize, bool, bool, bool, bool, bool);
 
 impl ChatScene {
     fn scroll_context(&self) -> Context {
@@ -87,6 +87,7 @@ impl ChatScene {
             self.appearance.open,
             self.sheet.open,
             self.tools.is_open(),
+            self.stage_shown(),
         )
     }
 

@@ -131,7 +131,7 @@ impl ChatScene {
     /// The call's channel and its topic, while the call has the room.
     fn call_title(&self) -> Option<(&str, &str)> {
         let v = self.voice.as_ref().filter(|_| self.room_in_call())?;
-        let i = v.current?;
+        let i = v.place()?;
         let topic = self.rail_topic(Voice(i)).unwrap_or_default();
         Some((&v.rooms[i].name, topic))
     }

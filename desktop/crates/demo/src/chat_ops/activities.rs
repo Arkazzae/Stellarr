@@ -466,9 +466,8 @@ impl ChatScene {
         }
         if let Some(v) = self.voice.as_mut() {
             v.stop_talking();
-            v.monitor(false);
         }
-        self.shell.stage_full = false;
+        self.leave_full_screen();
         self.open_activities(room, name);
     }
     /// A worker result for any activity request, whichever channel is open.

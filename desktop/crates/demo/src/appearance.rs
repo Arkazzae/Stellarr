@@ -356,7 +356,6 @@ impl ChatScene {
         });
         a.profile.open(&self.shell.me_id);
         a.switches.open();
-        a.voice.stage = false;
         a.popups.open();
         a.encryption.open();
         // The sheet covers the composer, so its grid does not wait underneath.

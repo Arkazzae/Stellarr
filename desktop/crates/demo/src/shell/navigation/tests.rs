@@ -1133,10 +1133,10 @@ fn channel_menu_closes_on_a_press_outside_and_leaves_occupants_alone() {
 fn a_row_is_lit_for_what_the_room_shows() {
     let mut s = scene();
     s.activate(Voice(0));
-    // Sitting in the call leaves the channel on screen the current one.
-    assert!(s.channel_shown(0) && !s.call_shown(0));
-    s.shell.media_open = true;
     assert!(!s.channel_shown(0) && s.call_shown(0) && !s.call_shown(1));
+    // Back at the channel you still sit in the call.
+    s.leave_call_view();
+    assert!(s.channel_shown(0) && !s.call_shown(0));
 }
 
 #[test]

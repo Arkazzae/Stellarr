@@ -47,9 +47,8 @@ impl ChatScene {
         self.shell.pop.board = false;
         let Some(v) = self.voice.as_mut() else { return };
         v.stop_talking();
-        v.monitor(false);
         let keys = keys.then(|| v.keys.clone());
-        self.leave_call_view();
+        self.leave_full_screen();
         if let Some(keys) = keys {
             self.tools.bindings(keys)
         } else {

@@ -453,27 +453,19 @@ impl ChatScene {
             _ => {}
         }
     }
-    /// The account's voice settings, in the main window. They take the
-    /// stage's place there, which comes back when they close.
+    /// The account's voice settings, in the main window, over the stage.
     pub(crate) fn more_settings(&mut self) {
         if let Some(p) = self.shell.popout.as_mut().filter(|p| p.active) {
             p.settings = true;
             return;
         }
-        let stage = std::mem::take(&mut self.shell.media_open);
-        if stage {
-            if let Some(v) = self.voice.as_mut() {
-                if self.shell.share_warning {
-                    v.cancel_share();
-                }
-                v.monitor(false);
-            }
-            self.shell.stage_full = false;
-            self.shell.share_warning = false;
-            self.shell.media_focus = None;
-            self.sync_stage_tiles();
+        if std::mem::take(&mut self.shell.share_warning)
+            && let Some(v) = self.voice.as_mut()
+        {
+            v.cancel_share();
         }
-        self.open_voice_settings(stage);
+        self.leave_full_screen();
+        self.open_voice_settings();
     }
     pub(crate) fn paint_pop(&self, s: &mut Surface) {
         let Some(l) = self.pop_layout() else { return };

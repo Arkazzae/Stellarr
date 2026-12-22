@@ -1317,7 +1317,7 @@ impl ChatScene {
 
     /// Before the panel's own handling: wakes the chrome, hands the activity
     /// its input, scrolls the tiles, and on Escape steps out of a screen's
-    /// full screen, then out of a focus.
+    /// full screen. A focus stays on Escape, as on the web.
     pub(crate) fn stage_event(&mut self, event: &Event, now: u64) -> bool {
         // The stage is in its own window, which takes its input.
         if self.parked() {
@@ -1355,8 +1355,6 @@ impl ChatScene {
             return false;
         };
         let layout = self.stage_layout(v, self.stage_area(v));
-        // A direct call has no grid to go back to.
-        let focus = self.stage_focus(v).is_some() && v.direct().is_none();
         if self.shell.stage.activity.is_some() && self.slot_event(event, layout.activity) {
             return true;
         }
@@ -1373,19 +1371,6 @@ impl ChatScene {
             }
             Event::Key(Key::Escape) if self.screen_full() => {
                 self.shell.stage.screen_full = false;
-                true
-            }
-            Event::Key(Key::Escape) if !self.shell.stage_full && focus => {
-                // The keyboard, if it was in use, lands on the tile that had
-                // the stage.
-                let had = self.stage_had();
-                if let Some(v) = self.voice.as_mut() {
-                    v.show_grid()
-                }
-                self.sync_stage_tiles();
-                if self.shell.media_focus.is_some() {
-                    self.stage_keyboard(Grid, had);
-                }
                 true
             }
             Event::Tab { reverse } => self.stage_tab(*reverse),
@@ -1684,8 +1669,8 @@ mod tests {
         assert_eq!(handle.map(|b| b.2), Some(web!("stage.showPeople")));
         scene.media_action(Grid);
         assert!(layout(&scene).focus.is_none());
-        // The choice outlives the stage: closed, opened, another focus.
-        scene.media_action(Media);
+        // The choice outlives the stage: left, opened, another focus.
+        scene.leave_call_view();
         scene.media_action(Media);
         scene.media_action(Tile(person));
         assert_eq!(layout(&scene).tiles.len(), 1);
@@ -2059,19 +2044,20 @@ mod tests {
         assert!(v.focused().is_none() && v.tiles().iter().all(|t| !t.screen));
     }
 
-    /// Escape leaves a screen's full screen, then the focus, then the stage.
+    /// Escape leaves a screen's full screen. The focus and the call's view
+    /// stay on it, as on the web.
     #[test]
-    fn voice_escape_steps_back_one_level_at_a_time() {
+    fn voice_escape_leaves_full_screen_and_nothing_of_the_call() {
         let mut scene = crowd(1280, 800, 2, 0);
         scene.media_action(Tile(0));
         feed(&mut scene);
         scene.media_action(ScreenFull);
         scene.event(Event::Key(Key::Escape), 0);
         assert!(!scene.screen_full() && scene.voice.as_ref().unwrap().focused().is_some());
-        scene.event(Event::Key(Key::Escape), 0);
-        assert!(scene.voice.as_ref().unwrap().focused().is_none() && scene.stage_panel());
-        scene.event(Event::Key(Key::Escape), 0);
-        assert!(!scene.stage_panel());
+        for _ in 0..2 {
+            scene.event(Event::Key(Key::Escape), 0);
+            assert!(scene.voice.as_ref().unwrap().focused().is_some() && scene.stage_panel());
+        }
     }
 
     /// The chrome fades 2.5 s after the pointer rests, and the tick says when.

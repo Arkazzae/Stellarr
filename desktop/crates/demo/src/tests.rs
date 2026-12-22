@@ -597,7 +597,11 @@ fn voice_pointer_controls_and_compact_drawer() {
     let viewport = scene.geometry.viewport;
     press(&mut scene, Voice(0));
     assert_eq!(scene.voice.as_ref().unwrap().current, Some(0));
-    // The dock takes the rail's foot; the conversation keeps its height.
+    // The dock takes the rail's foot: its line alone beside the call's room,
+    // and its controls too once the room is back at a channel, which keeps
+    // its height.
+    assert_eq!(scene.geometry.rail.height + 52, original.height);
+    scene.leave_call_view();
     assert_eq!(scene.geometry.viewport, viewport);
     assert_eq!(scene.geometry.rail.height + 96, original.height);
     press(&mut scene, Call(shell::Call::Mic));

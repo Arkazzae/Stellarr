@@ -43,6 +43,8 @@ impl ChatScene {
             return;
         }
         if !self.in_popout() {
+            // A private call may have begun without an input here.
+            self.settle_call_view();
             let slot = &self.shell.stage.slot;
             let changed = slot.window_hidden != hidden || slot.scale != scale as f32;
             self.shell.stage.slot.window_hidden = hidden;
@@ -67,17 +69,18 @@ impl ChatScene {
             return Rect::new(0, 0, self.geometry.w, self.geometry.h);
         }
         let r = self.stage_rect();
-        // The bar 10 px over the edge, the activity's own row over it when
-        // it has one, and the hint over that.
+        // A notice on top, the bar 10 px over the edge, the activity's own
+        // row over it when it has one, and the hint over that.
+        let above = 10 + self.problem_inset(v);
         let below = 10
             + self.call_bar_height(r)
             + self.activity_row(v)
             + if r.width > 540 { 28 } else { 26 };
         Rect::new(
             r.x + 10,
-            r.y + 10,
+            r.y + above as i32,
             r.width.saturating_sub(20),
-            r.height.saturating_sub(10 + below),
+            r.height.saturating_sub(above + below),
         )
     }
     pub(super) fn stage_buttons(&self, v: &Controller) -> Vec<Button> {
@@ -90,6 +93,13 @@ impl ChatScene {
         }
         let r = self.stage_rect();
         let (panel, bar) = self.call_bar(v, r);
+        if let Some(n) = self.room_problem(v) {
+            let fixes = n.buttons.into_iter();
+            buttons.splice(
+                0..0,
+                fixes.map(|(f, r, words)| (Control::Call(Call::Fix(f)), r, words)),
+            );
+        }
         buttons.splice(0..0, panel);
         // The activity's own controls, in the bar's order on the web: what
         // it is and its tools before the call's, the way out after them.
@@ -188,6 +198,9 @@ impl ChatScene {
             BODY,
         );
         self.paint_call_bar(s, v);
+        if let (Some(p), Some(n)) = (&v.problem, self.room_problem(v)) {
+            self.paint_problem(s, p, &n, hover, self.shell.media_focus);
+        }
     }
 }
 
@@ -269,7 +282,7 @@ mod tests {
             scene.event(Event::Key(Key::Escape), 0);
             assert!(!scene.stage_fullscreen() && scene.stage_panel());
             scene.event(Event::Key(Key::Escape), 0);
-            assert!(!scene.stage_panel());
+            assert!(scene.stage_panel(), "nothing left to close");
         }
     }
 

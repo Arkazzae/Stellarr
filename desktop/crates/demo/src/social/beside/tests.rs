@@ -191,8 +191,26 @@ fn a_drawer_shuts_with_the_rail_the_scrim_and_escape() {
     // Escape leaves a column where it is.
     let mut scene = call(1280, 800);
     press(&mut scene, Button::Chat);
-    scene.social_event(Event::Key(Key::Escape));
-    assert!(scene.chat_open());
+    send(&mut scene, Event::Key(Key::Escape));
+    assert!(scene.chat_open() && scene.stage_panel());
+}
+
+/// The conversation's room is the call's for as long as it lasts, from the
+/// ringing on.
+#[test]
+fn a_private_call_has_its_room_until_it_ends() {
+    let mut scene = dm_plain(1280, 800);
+    let mut voice = fixture();
+    voice.call("dm", "Maja Nowak", "maja", false);
+    scene.voice = Some(voice);
+    scene.settle_call_view();
+    assert!(scene.stage_panel(), "while it rings");
+    scene.voice_update(Update::Connected(1));
+    send(&mut scene, Event::Key(Key::Escape));
+    scene.leave_call_view();
+    assert!(scene.stage_panel());
+    scene.leave_voice();
+    assert!(!scene.stage_shown() && at(&scene, &Button::Input).is_some());
 }
 
 /// The drawer comes and goes in the web's 140 ms and the window rests

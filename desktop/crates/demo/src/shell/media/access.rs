@@ -530,7 +530,8 @@ mod tests {
     }
 
     /// Enter puts a tile on the stage and the keyboard on Grid; Enter on
-    /// Grid, or Escape, gives the grid back with the keyboard on that tile.
+    /// Grid gives the grid back with the keyboard on that tile. Escape leaves
+    /// both as they are, as on the web.
     #[test]
     fn voice_keyboard_follows_the_tile_on_and_off_the_stage() {
         let mut scene = crowd(1280, 800, 3, 0);
@@ -545,11 +546,10 @@ mod tests {
         assert_eq!(scene.shell.media_focus, Some(Tile(person)));
         scene.event(Event::Key(Key::Enter), 0);
         scene.event(Event::Key(Key::Escape), 0);
-        assert!(scene.voice.as_ref().unwrap().focused().is_none());
-        assert_eq!(scene.shell.media_focus, Some(Tile(person)));
+        assert!(scene.voice.as_ref().unwrap().focused().is_some());
+        assert_eq!(scene.shell.media_focus, Some(Grid));
         assert!(scene.stage_panel());
         // A switch over the picture keeps the keyboard.
-        scene.event(Event::Key(Key::Enter), 0);
         tab_to(&mut scene, Strip, false);
         scene.event(Event::Key(Key::Enter), 0);
         assert!(scene.voice.as_ref().unwrap().strip_hidden());
@@ -623,8 +623,8 @@ mod tests {
                 .iter()
                 .any(|l| l.contains("kot/pies.example"))
         );
-        // Closing the stage hands the reader back to the room.
-        scene.media_action(Media);
+        // Leaving the stage hands the reader back to the room.
+        scene.leave_call_view();
         assert!(!labels(&scene).iter().any(|l| l == web!("stage.grid")));
     }
 
@@ -688,7 +688,7 @@ mod tests {
             scene.stage_member(None).map(|m| m.0),
             Some("Osoba 2".into())
         );
-        scene.media_action(Media);
+        scene.leave_call_view();
         assert_eq!(scene.stage_member(Some(middle)), None);
     }
 
@@ -751,12 +751,12 @@ mod tests {
             participants: people,
         }));
         assert!(scene.shell.menu.is_none());
-        // Closing the stage closes the menu.
+        // Leaving the stage closes the menu.
         let (x, y) = center(&scene, "Mira Lis");
         scene.event(Event::Move(x, y), 0);
         scene.event(Event::Secondary, 0);
         assert!(scene.shell.menu.is_some());
-        scene.media_action(Media);
+        scene.leave_call_view();
         assert!(scene.shell.menu.is_none());
         // Nobody's menu off the tiles, over the stage's title.
         scene.media_action(Media);

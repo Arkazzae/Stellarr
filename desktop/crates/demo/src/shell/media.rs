@@ -85,10 +85,10 @@ impl ChatScene {
             self.sound_menu(false);
             return;
         }
-        let Some(connected) = self.voice.as_ref().map(|v| v.connected) else {
+        let Some(v) = self.voice.as_ref() else {
             return;
         };
-        if c == Media && !connected && !self.shell.media_open {
+        if c == Media && v.current.is_none() && !self.stage_shown() {
             return self.more_settings();
         }
         let had = self.stage_had();
@@ -96,13 +96,8 @@ impl ChatScene {
         let Some(v) = self.voice.as_mut() else { return };
         v.save_notice = "";
         self.shell.media_focus = None;
-        match c {
-            Media if !v.connected => {
-                self.shell.media_open = false;
-                return;
-            }
-            _ if !v.connected => return,
-            _ => {}
+        if c != Media && !v.connected {
+            return;
         }
         match c {
             Media => {
@@ -121,11 +116,7 @@ impl ChatScene {
                     }
                     return;
                 }
-                if self.stage_shown() {
-                    self.leave_call_view()
-                } else {
-                    self.open_call_view()
-                }
+                self.open_call_view()
             }
             StopVideo => {
                 self.shell.share_warning = false;
@@ -330,12 +321,7 @@ mod tests {
     fn enter(scene: &mut ChatScene, control: Control) {
         for _ in 0..200 {
             scene.event(Event::Tab { reverse: false }, 0);
-            let focused = if scene.shell.media_open {
-                scene.shell.media_focus
-            } else {
-                scene.focus.focused
-            };
-            if focused == Some(control) {
+            if scene.shell.media_focus.or(scene.focus.focused) == Some(control) {
                 scene.event(Event::Key(Key::Enter), 0);
                 return;
             }
@@ -374,6 +360,7 @@ mod tests {
     #[test]
     fn voice_consent_keyboard_and_stop() {
         let mut scene = call(320, 300);
+        scene.leave_call_view();
         // The line leads to the call's view, over which the drawer it is in
         // stays until it is put away, as on the web.
         scene.activate(Menu);
@@ -404,7 +391,7 @@ mod tests {
         enter(&mut scene, ConfirmShare);
         assert!(scene.voice.as_ref().unwrap().sharing_audio());
         assert_eq!(scene.voice.as_ref().unwrap().source(), Some(Source::Screen));
-        scene.event(Event::Key(Key::Escape), 0);
+        scene.leave_call_view();
         // The drawer's dock stops the share, its system sound with it.
         scene.activate(Menu);
         let stop = scene
@@ -433,7 +420,7 @@ mod tests {
         assert!(scene.voice.as_ref().unwrap().preview_only());
         scene.media_action(PublishCamera);
         assert!(scene.voice.as_ref().unwrap().preview_only());
-        scene.event(Event::Key(Key::Escape), 0);
+        scene.leave_call_view();
         assert!(scene.voice.as_ref().unwrap().source().is_none());
         scene.media_action(Media);
         enter(&mut scene, Camera);
@@ -452,6 +439,7 @@ mod tests {
         use std::time::Instant;
         for (w, h) in [(1280, 800), (680, 680), (320, 700)] {
             let mut scene = call(w, h);
+            scene.leave_call_view();
             scene.voice.as_mut().unwrap().mute();
             scene.voice_update(Update::Speakers(1, vec!["Mira Lis".into()]));
             let mut rec = Surface::recorder(w, h);
@@ -482,7 +470,6 @@ mod tests {
                 ("panel", Media),
                 ("warning", Share),
                 ("sharing", ConfirmShare),
-                ("status", Media),
                 ("stopped", StopVideo),
             ] {
                 scene.media_action(action);

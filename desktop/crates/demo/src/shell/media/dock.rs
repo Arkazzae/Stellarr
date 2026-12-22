@@ -254,10 +254,11 @@ impl ChatScene {
         self.dock_problem_at(self.social.open, y)
     }
     fn dock_problem_at(&self, dm: bool, y: i32) -> Option<super::problem::Notice> {
-        let v = self.voice.as_ref()?;
+        // The call's room has it while it is on screen.
+        let v = self.voice.as_ref().filter(|_| !self.stage_shown())?;
         let p = v.problem.as_ref()?;
         let (x, width) = self.footer_span(dm);
-        (width > 40).then(|| self.problem_layout(v, p, x + 8, y + 8, width - 16))
+        (width > 40).then(|| self.problem_layout(v, p, (x + 8, y + 8), width - 16, true))
     }
     fn problem_height_at(&self, dm: bool) -> u32 {
         self.dock_problem_at(dm, 0).map_or(0, |n| n.card.height + 8)
@@ -392,6 +393,10 @@ impl ChatScene {
                 _ => {}
             }
         }
+        // The bar stays under a call that failed, and leaves its room.
+        if c == Call::Hang {
+            return self.leave_voice();
+        }
         let Some(v) = self.voice.as_mut().filter(|v| v.current.is_some()) else {
             return;
         };
@@ -405,10 +410,9 @@ impl ChatScene {
             | Call::Footer
             | Call::Pop
             | Call::Fix(_)
+            | Call::Hang
             | Call::Invite => {}
-            Call::Hang => self.leave_voice(),
-            Call::Status if v.connected => self.open_call_view(),
-            Call::Status => {}
+            Call::Status => self.open_call_view(),
             _ if !v.connected => {}
             Call::Mic => v.mute(),
             Call::Sound => v.deafen(),
@@ -683,7 +687,7 @@ impl ChatScene {
         if let Some(n) = self.dock_problem(d.y)
             && let Some(p) = self.voice.as_ref().and_then(|v| v.problem.as_ref())
         {
-            self.paint_problem(s, p, &n);
+            self.paint_problem(s, p, &n, self.shell_hover(), self.shell_focus());
         }
         let Some(v) = self.live_call() else { return };
         let (list, pills) = self.dock_layout();
@@ -735,11 +739,13 @@ impl ChatScene {
 pub(super) mod tests {
     use super::*;
     use stellarr_client::voice::{Update, fixture, keys::TALK};
+    /// In a call, with the room back at its channel.
     pub(crate) fn call(w: u32, h: u32) -> ChatScene {
         let mut scene = ChatScene::new(w, h, 12);
         scene.voice = Some(fixture());
         scene.activate(Voice(0));
         scene.voice_update(Update::Connected(1));
+        scene.leave_call_view();
         scene
     }
     fn press(scene: &mut ChatScene, c: Call) {
@@ -813,13 +819,13 @@ pub(super) mod tests {
         press(&mut scene, Call::Camera);
         let v = scene.voice.as_ref().unwrap();
         assert!(scene.stage_panel() && v.preview_only());
-        scene.event(Event::Key(Key::Escape), 0);
+        scene.leave_call_view();
         assert!(scene.voice.as_ref().unwrap().source().is_none());
         press(&mut scene, Call::Screen);
         assert!(scene.shell.share_warning);
         assert!(scene.voice.as_ref().unwrap().source().is_none());
         scene.media_action(ConfirmShare);
-        scene.event(Event::Key(Key::Escape), 0);
+        scene.leave_call_view();
         assert!(scene.voice.as_ref().unwrap().sharing());
         assert_eq!(
             headline(scene.voice.as_ref().unwrap()),
@@ -829,9 +835,10 @@ pub(super) mod tests {
         assert!(!scene.voice.as_ref().unwrap().sharing());
         press(&mut scene, Call::Status);
         assert!(scene.stage_panel());
-        scene.event(Event::Key(Key::Escape), 0);
+        // The dock stands beside the call's room and ends the call there too.
         press(&mut scene, Call::Hang);
         assert!(scene.voice.as_ref().unwrap().current.is_none());
+        assert!(!scene.stage_shown());
     }
     #[test]
     fn voice_phone_window_reaches_mute_sound_and_hang_up_in_the_drawer() {
@@ -886,6 +893,9 @@ pub(super) mod tests {
         press(&mut scene, Call::Fix(Fix::Reconnect));
         let v = scene.voice.as_ref().unwrap();
         assert!(v.current.is_some() && v.problem.is_none());
+        assert!(scene.stage_panel(), "back in the call's room");
+        assert_eq!(scene.dock_height(), LINE_ONLY);
+        scene.leave_call_view();
         assert_eq!(scene.dock_height(), DOCK);
         // Put away, the notice gives its room back to the rail.
         scene.voice_update(Update::Failed(3, lost));

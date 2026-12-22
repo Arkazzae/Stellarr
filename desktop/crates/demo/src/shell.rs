@@ -1161,26 +1161,17 @@ impl ChatScene {
             Social => self.open_social(),
             Occupant(..) => {}
             Voice(i) => {
-                if let Some(voice) = &mut self.voice
-                    && voice.current != Some(i)
-                {
-                    voice.select(Some(i));
-                    self.notice("");
-                } else if self.voice.as_ref().is_some_and(|v| v.connected) {
-                    // As on the web, the joined room's row leads to its call view.
-                    self.close_drawers();
-                    self.open_call_view();
-                    return self.relayout();
-                }
+                self.join_voice(i);
                 self.close_drawers();
-                self.focus.focused = Some(Input);
+                return self.relayout();
             }
             Mute | Deafen | Hangup => {
-                if let Some(voice) = &mut self.voice {
+                if c == Hangup {
+                    self.leave_voice()
+                } else if let Some(voice) = &mut self.voice {
                     match c {
                         Mute => voice.mute(),
-                        Deafen => voice.deafen(),
-                        _ => voice.select(None),
+                        _ => voice.deafen(),
                     }
                 }
                 self.focus.focused = Some(Input);
@@ -1397,6 +1388,17 @@ impl ChatScene {
 }
 
 impl ChatScene {
+    /// Joins a voice channel, or goes back to its call. The room follows at
+    /// once: a join that fails leaves the call's view up and says why there.
+    pub(crate) fn join_voice(&mut self, i: usize) {
+        let Some(v) = self.voice.as_mut() else { return };
+        if v.current != Some(i) {
+            v.select(Some(i));
+            self.notice("");
+            self.drop_popout();
+        }
+        self.open_call_view();
+    }
     pub fn leave_voice(&mut self) {
         self.shell.media_open = false;
         self.shell.share_warning = false;
@@ -1423,12 +1425,14 @@ impl ChatScene {
         let link = matches!(update, stellarr_client::voice::Update::Link(..));
         let told = link.then(|| self.dock_note());
         if let Some(v) = &mut self.voice {
+            let private = v.direct().is_some();
             let error = v.update(update);
             if frame {
                 return told.is_none_or(|told| told != self.dock_note());
             }
-            if (!v.connected && v.current.is_some()) || error.is_some() {
-                self.shell.media_open = false;
+            if error.is_some() {
+                // A channel's call keeps its room, which says what happened.
+                self.shell.media_open &= !private;
                 self.shell.share_warning = false;
                 self.shell.media_focus = None;
                 self.voice_press = None;
@@ -1436,9 +1440,12 @@ impl ChatScene {
                     p.shut()
                 }
             }
-            // The dock tells why the call stopped; a toast only where it is hidden.
+            self.settle_call_view();
+            // The room or the dock tells why the call stopped; a toast only
+            // where neither shows.
             if let Some(msg) = error
                 && self.dock_height() == 0
+                && !self.stage_shown()
             {
                 self.notice(language::worker_message(msg));
             }
@@ -1622,7 +1629,7 @@ impl ChatScene {
     /// A control of the call was pressed.
     pub(super) fn call_press(&mut self, action: Control) {
         if self.voice.as_ref().is_some_and(|v| v.current.is_none())
-            && matches!(action, Media | Tune(..))
+            && matches!(action, Media | Tune(..) | Call(_))
         {
             return self.media_action(action);
         }

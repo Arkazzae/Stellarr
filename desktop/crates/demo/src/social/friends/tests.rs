@@ -827,25 +827,19 @@ fn a_locked_chat_keeps_its_call_pills_and_says_why_they_do_nothing() {
 }
 
 #[test]
-fn the_camera_pill_calls_and_opens_the_camera_page_once_connected() {
+fn the_camera_pill_calls_and_previews_the_camera_once_connected() {
     let mut scene = dm(1280, 720, with("off", None, None));
     press(&mut scene, |b| *b == Button::Camera);
     assert_eq!(scene.voice.as_ref().unwrap().direct(), Some("dm"));
-    assert!(
-        !scene.shell.media_open,
-        "nothing to show before the call connects"
-    );
+    assert!(scene.stage_panel(), "the call has the room while it rings");
     for generation in 0..8 {
         scene.voice_update(stellarr_client::voice::Update::Connected(generation));
     }
-    assert!(scene.voice.as_ref().unwrap().connected);
-    assert!(scene.shell.media_open && scene.social.friends.camera.is_none());
+    let v = scene.voice.as_ref().unwrap();
+    assert!(v.connected && v.preview_only());
+    assert!(scene.stage_panel() && scene.social.friends.camera.is_none());
     // In the call the pills stay, the call one pressed.
-    scene.media_action(Control::Media);
-    assert!(!scene.shell.media_open);
     assert!(scene.in_this_call() && has(&scene, |b| *b == Button::Call));
-    press(&mut scene, |b| *b == Button::Camera);
-    assert!(scene.shell.media_open);
     paint(&scene);
 }
 

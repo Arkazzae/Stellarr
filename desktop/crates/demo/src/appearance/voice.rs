@@ -111,8 +111,6 @@ pub(super) struct Voice {
     recording: bool,
     /// Why the last key recorded was not taken.
     refused: Option<Cow<'static, str>>,
-    /// The call's stage opened the settings, and comes back after them.
-    pub stage: bool,
     /// The keys still to be saved, and the ones the account has.
     keys: Option<Bindings>,
     saved: Option<Bindings>,
@@ -287,16 +285,6 @@ impl ChatScene {
     pub(crate) fn settings_event(&mut self, e: Event, now_ms: u64) {
         if !self.voice_pane_event(&e, now_ms) {
             self.appearance_event(e);
-        }
-        if self.appearance.open || !std::mem::take(&mut self.appearance.voice.stage) {
-            return;
-        }
-        let call = self.voice.as_ref().is_some_and(|v| v.connected);
-        let free = !self.stage_shown() && !self.popped() && !self.tools.is_open();
-        // The sheet's own reads may still wait to be sent; only signing out
-        // leaves nothing to come back to.
-        if call && free && !matches!(self.action, Some(Action::Logout)) {
-            self.open_call_view();
         }
     }
     fn voice_pane_event(&mut self, e: &Event, now_ms: u64) -> bool {
@@ -617,15 +605,13 @@ impl ChatScene {
 
 /// What the panes have open, and what they ask the server for.
 impl ChatScene {
-    /// Opens the voice settings, or turns the open settings to them. After
-    /// `stage`, the call's stage comes back when they close.
-    pub(crate) fn open_voice_settings(&mut self, stage: bool) {
+    /// Opens the voice settings, or turns the open settings to them.
+    pub(crate) fn open_voice_settings(&mut self) {
         if self.appearance.open {
             self.activate_setting(Target::Nav(Page::Voice))
         } else {
             self.open_settings(Some(Page::Voice))
         }
-        self.appearance.voice.stage = stage;
     }
     /// Opens and closes what the pane on screen needs. Called after every
     /// event and tick, so no way out of the pane is missed.

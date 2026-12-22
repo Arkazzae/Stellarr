@@ -127,6 +127,11 @@ fn stage(c: &mut ChatScene, k: Control) {
     c.media_action(k);
     c.sync_body();
 }
+/// The room back at its channel, the call going on.
+fn away(c: &mut ChatScene) {
+    c.leave_call_view();
+    c.sync_body();
+}
 /// Your own activity enlarged into the room column.
 fn enlarge(c: &mut ChatScene) {
     c.activity.session.as_mut().unwrap().mode = Mode::Room;
@@ -922,7 +927,7 @@ fn surfaces_over_the_activity_take_the_input_first() {
     assert!(matches!(rx.try_recv(), Ok(Input::Quiz(Move::Answer(3, 1)))));
     // A call's stage takes the room itself.
     c.voice = Some(stellarr_client::voice::fixture());
-    c.shell.media_open = true;
+    c.join_voice(0);
     assert_eq!(c.activity_mode(), None);
     c.event(Event::Text("2".into()), 0);
     assert!(rx.try_recv().is_err());
@@ -1530,15 +1535,15 @@ fn settings_hold_the_call_volume_the_dock_rule_and_the_voice_settings() {
     assert!(c.activity.dock_always && c.activity.session.as_ref().unwrap().settings);
     press(&mut c, "Zawsze wysuwaj dok przy krawędzi");
     assert!(!c.activity.dock_always);
-    // The voice settings take the stage's place, as from the call's own
-    // panels; the activity runs on out of sight until they close.
+    // The voice settings open over the call's room, as from the call's own
+    // panels, and the activity runs on under them.
     let voice = session_target(&c, T::VoiceSettings).unwrap();
     click(&mut c, voice);
     assert!(c.appearance.open && !c.activity.session.as_ref().unwrap().settings);
-    assert!(c.activity_slot().unwrap().hidden && c.activity.session.is_some());
+    assert!(c.call_covered() && !c.activity_slot().unwrap().hidden);
     c.event(Event::Key(Key::Escape), 0);
     c.sync_body();
-    assert!(c.stage_panel() && !c.appearance.open);
+    assert!(c.stage_panel() && !c.appearance.open && !c.call_covered());
     assert!(!c.activity_slot().unwrap().hidden);
     // Your own window has no call: only the game's sound and the rest.
     let mut c = scene(1280);
@@ -1967,7 +1972,7 @@ fn screen_readers_read_and_press_a_call_activity_and_its_bar() {
     assert!(named(&c, "Ustawienia głosu i wideo"));
     assert!(named(&c, "Głośność rozmowy"));
     // Out of view it is not read; the dock's line names the way back.
-    stage(&mut c, Control::Media);
+    away(&mut c);
     assert!(!named(&c, "Wyjdź z aktywności"));
     assert!(named(&c, "Wróć do Orbita"));
 }
@@ -2151,7 +2156,7 @@ fn a_call_activity_runs_on_out_of_sight_and_leaves_with_the_call() {
     c.stage_visibility(false, 2.);
     assert_eq!(log.last("shown"), Some("shown true".into()));
     // Off the call's view it goes on, and the dock's line leads back.
-    stage(&mut c, Control::Media);
+    away(&mut c);
     assert!(!c.stage_panel() && c.activity.session.is_some());
     assert_eq!(log.last("shown"), Some("shown false".into()));
     assert_eq!(c.activity_away(), Some("Orbita"));
@@ -2438,15 +2443,18 @@ fn your_own_activity_has_a_row_in_the_rail_footer() {
 fn the_rail_row_stands_over_the_call_dock_and_only_for_your_own_activity() {
     // A call's activity has no row: the call's dock leads to it.
     let mut c = in_call(1280);
+    away(&mut c);
     let footer = c.footer_height();
+    stage(&mut c, Control::Media);
     let (handle, _rx) = Handle::fixture("room-1", QUIZ, "Orbita");
     deliver(&mut c, View::Playing(VOICE.into(), handle, playing()));
-    stage(&mut c, Control::Media);
+    away(&mut c);
     assert!(!c.stage_panel() && c.activity.session.is_some());
     assert!(rail_control(&c, Control::RailActivity).is_none());
     assert_eq!(c.footer_height(), footer);
     // Your own activity in a call: its row over the call's dock.
     let mut c = in_call(1280);
+    let footer = c.footer_height();
     let (handle, _rx) = Handle::fixture("room-1", QUIZ, "Orbita");
     deliver(&mut c, View::Playing(PERSONAL.into(), handle, playing()));
     let hide = session_target(&c, window::Target::Minimize).unwrap();

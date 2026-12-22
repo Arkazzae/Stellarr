@@ -877,14 +877,9 @@ impl ChatScene {
     }
     /// Enters the event's voice channel, as the rail does.
     fn join_event(&mut self, channel: &str) {
-        if let Some((i, ..)) = self.voice_room(channel)
-            && let Some(voice) = &mut self.voice
-        {
-            if voice.current != Some(i) {
-                voice.select(Some(i));
-            }
+        if let Some((i, ..)) = self.voice_room(channel) {
             self.tools = Tools::default();
-            self.notice("");
+            self.join_voice(i);
         }
     }
 }

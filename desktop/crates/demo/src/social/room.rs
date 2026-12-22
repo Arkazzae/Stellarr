@@ -158,16 +158,16 @@ impl ChatScene {
         friends::button(s, close, web!("common.close"), OVER, hot);
     }
     /// The camera pill: in this conversation's call it stops the camera or
-    /// opens the camera page, where the picture is previewed before it is
-    /// sent; otherwise it starts the call and opens that page once connected.
+    /// previews it before it is sent; otherwise it starts the call and
+    /// previews the camera once connected.
     pub(super) fn camera_pill(&mut self) {
         if self.in_this_call() {
             let on = self.voice.as_ref().is_some_and(|v| v.camera());
-            if on {
-                self.media_action(Control::StopCamera)
+            self.media_action(if on {
+                Control::StopCamera
             } else {
-                self.open_call_view()
-            }
+                Control::Camera
+            });
             return;
         }
         let p = &self.social;
@@ -183,7 +183,7 @@ impl ChatScene {
             self.social.friends.camera = started;
         }
     }
-    /// A call started from the camera pill opens the camera page once it is
+    /// A call started from the camera pill previews the camera once it is
     /// connected, or forgets the wish when the call ends first.
     pub(crate) fn camera_after_join(&mut self) {
         let Some(wanted) = self.social.friends.camera.clone() else {
@@ -195,6 +195,7 @@ impl ChatScene {
         } else if v.connected {
             self.social.friends.camera = None;
             self.open_call_view();
+            self.media_action(Control::Camera);
         }
     }
     pub(super) fn draw_room_head(&self, s: &mut Surface) {

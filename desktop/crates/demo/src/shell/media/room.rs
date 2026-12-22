@@ -11,13 +11,16 @@ use super::*;
 
 impl ChatScene {
     /// The room on screen is the call's: its conversation, or on the server
-    /// side any channel's call.
+    /// side any channel's call, and one that just failed, to say why.
     fn at_call(&self) -> bool {
         if self.social.open {
             return self.in_this_call();
         }
-        // Without a session there is no conversation to go to.
-        self.live.is_none() || self.voice.as_ref().is_some_and(|v| v.direct().is_none())
+        self.voice.as_ref().is_some_and(|v| {
+            // Without a session there is no conversation to go to.
+            (v.current.is_some() || v.problem.is_some())
+                && (self.live.is_none() || v.direct().is_none())
+        })
     }
     /// The stage is on screen, the question before a share over it or not.
     pub(crate) fn stage_shown(&self) -> bool {
@@ -98,12 +101,18 @@ impl ChatScene {
         if !self.go_to_call() {
             return;
         }
-        if let Some(v) = self.voice.as_mut().filter(|_| !self.shell.media_open) {
-            v.open_stage(&self.shell.me_id)
+        if !self.shell.media_open {
+            self.show_call()
         }
-        self.shell.media_open = true;
         self.shell.stage_full = false;
         self.settle_call_view();
+    }
+    fn show_call(&mut self) {
+        if let Some(v) = self.voice.as_mut() {
+            v.open_stage(&self.shell.me_id);
+            v.stage_hidden(false);
+        }
+        self.shell.media_open = true;
     }
     /// Leads to the call's room. False while that has to wait.
     fn go_to_call(&mut self) -> bool {
@@ -118,9 +127,14 @@ impl ChatScene {
             Some(room) => self.go_to_conversation(room),
         }
     }
-    /// The room goes back to its channel or its messages; the call goes on.
+    fn private_call(&self) -> bool {
+        self.voice.as_ref().is_some_and(|v| v.direct().is_some())
+    }
+    /// The room goes back to its channel. The call goes on, with the screen
+    /// you watch and its sound, and comes back as it was. A private call has
+    /// its conversation's room for as long as it lasts.
     pub(crate) fn leave_call_view(&mut self) {
-        if !self.shell.media_open {
+        if !self.shell.media_open || self.private_call() {
             return;
         }
         self.shell.media_open = false;
@@ -130,15 +144,28 @@ impl ChatScene {
             self.shell.pop.menu = None;
         }
         if let Some(v) = &mut self.voice {
-            v.monitor(false)
+            // A camera nobody but you sees does not run on unseen.
+            if v.preview_only() {
+                v.stop(Source::Camera)
+            }
+            v.stage_hidden(true)
         }
         self.settle_call_view();
+    }
+    /// Full screen ends, the stage's and a screen's on it, for what opens
+    /// over the room.
+    pub(crate) fn leave_full_screen(&mut self) {
+        self.shell.stage_full = false;
+        self.shell.stage.screen_full = false;
     }
     /// After an input, or once the call comes or goes: the room takes in what
     /// the call's view put aside, or puts it aside.
     pub(crate) fn settle_call_view(&mut self) {
         if self.in_popout() {
             return;
+        }
+        if !self.shell.media_open && self.private_call() && !self.popped() {
+            self.show_call()
         }
         if self.room_in_call() {
             self.blur_panel();
@@ -241,7 +268,9 @@ impl ChatScene {
             Event::Key(Key::Escape) if self.shell.stage_full => FullStage,
             // Cinema goes first, as on the web.
             Event::Key(Key::Escape) if self.cinema_shown() => Cinema,
-            Event::Key(Key::Escape) => Media,
+            // Nothing of the call closes on it, as on the web: what is left
+            // is the rest of the window's.
+            Event::Key(Key::Escape) => return alone,
             // An open panel keeps the keyboard until it closes.
             Event::Tab { reverse } => {
                 self.shell.media_focus =
@@ -364,6 +393,8 @@ pub(in crate::shell) fn ring_step(
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
+    use stellarr_client::chat_ops::ResultView;
+    use stellarr_client::voice::board::{Board, Rules, View};
     use stellarr_client::voice::{Update, fixture};
     use stellarr_ui::motion::Reduce;
 
@@ -508,6 +539,129 @@ pub(super) mod tests {
         assert!(!scene.stage_shown() && scene.active == 0);
     }
 
+    /// A channel's call has the room from the first moment. A join that fails
+    /// leaves it there and says why over it; hanging up leaves the room.
+    #[test]
+    fn joining_opens_the_room_which_says_why_a_call_failed() {
+        use super::super::problem::Fix;
+        for w in [1280, 700] {
+            let mut scene = ChatScene::new(w, 800, 12);
+            scene.voice = Some(fixture());
+            if w < 768 {
+                scene.activate(Menu);
+            }
+            let place = row(&scene, Voice(0));
+            press_at(&mut scene, place.x + 40, place.y + 16);
+            let v = scene.voice.as_ref().unwrap();
+            assert!(v.current == Some(0) && !v.connected, "{w}");
+            assert!(scene.stage_panel() && !scene.shell.drawer, "{w}");
+            assert!(scene.stage_has(Hangup));
+            let hang = |scene: &mut ChatScene| {
+                let hang = stage(scene, Hangup);
+                press(scene, hang);
+                assert!(!scene.stage_shown() && scene.dock_height() == 0, "{w}");
+                assert!(scene.controls().iter().any(|b| b.0 == Input), "{w}");
+            };
+            let mut called_off = scene;
+            hang(&mut called_off);
+            let mut scene = called_off;
+            scene.activate(Voice(0));
+            let area = |s: &ChatScene| s.stage_area(s.voice.as_ref().unwrap());
+            let before = area(&scene);
+            let generation = 3;
+            scene.voice_update(Update::Failed(generation, "lost"));
+            let v = scene.voice.as_ref().unwrap();
+            assert!(v.current.is_none() && v.problem.is_some(), "{w}");
+            assert!(scene.stage_panel(), "{w}");
+            // Said once: neither the dock nor a toast repeats it.
+            assert_eq!(scene.dock_height(), 0, "{w}");
+            let toast = scene.live.as_ref().map(|l| l.notice.as_str());
+            assert!(toast.is_none_or(str::is_empty), "{w}");
+            let again = stage(&scene, Control::Call(Call::Fix(Fix::Reconnect)));
+            assert!(!scene.stage_has(Control::Call(Call::Fix(Fix::Close))));
+            let r = scene.stage_rect();
+            assert!(r.contains(again.x, again.y) && again.y < area(&scene).y);
+            assert!(area(&scene).y > before.y, "{w}: the stage makes way");
+            scene.draw(&mut Surface::recorder(w, 800));
+            press(&mut scene, again);
+            let v = scene.voice.as_ref().unwrap();
+            assert!(v.current == Some(0) && v.problem.is_none(), "{w}");
+            assert!(scene.stage_panel() && area(&scene) == before, "{w}");
+            // The same from a call that failed: its bar still leaves.
+            scene.voice_update(Update::Failed(generation + 1, "lost"));
+            hang(&mut scene);
+            assert!(scene.voice.as_ref().unwrap().problem.is_none());
+        }
+    }
+
+    /// What opens over the call leaves it there, and Escape puts away what
+    /// is over it and nothing of the call.
+    #[test]
+    fn nothing_opened_over_the_call_closes_it() {
+        type Open = fn(&mut ChatScene);
+        let opens: [(&str, Open); 3] = [
+            ("settings", ChatScene::more_settings),
+            ("soundboard", |s| {
+                s.sound_menu(false);
+                let sounds = View::Board(Board {
+                    can_play: true,
+                    can_manage: false,
+                    settings: Rules {
+                        everyone_can_play: true,
+                        rate_limited: true,
+                    },
+                    sounds: vec![],
+                });
+                s.chat_result(0, ResultView::Board(Box::new(sounds)));
+            }),
+            ("shortcuts", |s| s.sound_menu(true)),
+        ];
+        for (name, open) in opens {
+            let names = vec!["Ognisko".into()];
+            let mut scene = ChatScene::connected(1280, 800, "S".into(), "QA".into(), names);
+            let mut v = fixture();
+            v.select(Some(0));
+            v.update(Update::Connected(1));
+            v.fixture_crowd(3, 3);
+            scene.voice = Some(v);
+            scene.media_action(Media);
+            let v = scene.voice.as_ref().unwrap();
+            let screen = v.tiles().iter().position(|t| t.screen).unwrap();
+            scene.media_action(Tile(screen));
+            scene.media_action(ScreenFull);
+            open(&mut scene);
+            assert!(scene.stage_shown() && scene.call_covered(), "{name}");
+            assert!(!scene.stage_fullscreen(), "{name}: not over a full screen");
+            for _ in 0..3 {
+                scene.event(Event::Key(Key::Escape), 0);
+            }
+            assert!(scene.stage_panel() && !scene.call_covered(), "{name}");
+            let v = scene.voice.as_ref().unwrap();
+            assert!(v.focused().is_some() && v.listening(), "{name}");
+        }
+    }
+
+    /// Back at a channel, the screen you watch plays on, and the call's room
+    /// comes back as you left it.
+    #[test]
+    fn a_channel_leaves_the_watched_screen_playing() {
+        let mut scene = call(1280, 800, 3);
+        let v = scene.voice.as_ref().unwrap();
+        let screen = v.tiles().iter().position(|t| t.screen).unwrap();
+        scene.media_action(Tile(screen));
+        let place = row(&scene, Channel(1));
+        press(&mut scene, place);
+        assert!(!scene.stage_shown() && scene.active == 1);
+        let watched = |s: &ChatScene| {
+            let v = s.voice.as_ref().unwrap();
+            v.listening() && v.focused().is_some_and(|t| t.screen)
+        };
+        assert!(watched(&scene));
+        let voice = row(&scene, Voice(0));
+        press_at(&mut scene, voice.x + 40, voice.y + 16);
+        assert!(scene.stage_panel() && watched(&scene));
+    }
+
     /// The channel under the call takes no words, no files and no menu, and
     /// has them all back afterwards.
     #[test]
@@ -523,9 +677,11 @@ pub(super) mod tests {
         scene.event(Event::Drop("/tmp/zdjecie.jpg".into()), 0);
         assert_eq!(scene.room().draft.body, draft);
         assert!(!scene.typing());
-        scene.event(Event::Key(Key::Escape), 0);
+        let place = row(&scene, Channel(0));
+        press(&mut scene, place);
         assert!(!scene.stage_shown());
         assert!(scene.controls().iter().any(|b| b.0 == Input));
+        assert_eq!(scene.room().draft.body, draft);
     }
 
     /// Tab goes through the stage and through the rest of the window in one

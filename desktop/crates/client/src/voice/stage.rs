@@ -64,8 +64,19 @@ impl Controller {
                 }
             })
     }
+    /// The call's room, or the one a failure on this side's took the call
+    /// from: the room keeps its people until you leave it or join again.
+    pub fn place(&self) -> Option<usize> {
+        self.current.or_else(|| {
+            let lost = self.problem.as_ref().filter(|p| !p.server_ended())?;
+            match lost.seat.as_ref()? {
+                problem::Seat::Room(id) => self.rooms.iter().position(|r| &r.id == id),
+                problem::Seat::Direct { .. } => None,
+            }
+        })
+    }
     pub fn participants(&self) -> &[Member] {
-        self.current
+        self.place()
             .and_then(|i| self.members.get(&self.rooms[i].id))
             .map_or(&[], Vec::as_slice)
     }
@@ -92,7 +103,7 @@ impl Controller {
             user: m.user_id.clone(),
             screen: false,
         }));
-        if !people.iter().any(|m| &m.user_id == me) {
+        if self.current.is_some() && !people.iter().any(|m| &m.user_id == me) {
             tiles.push(Tile {
                 user: me.clone(),
                 screen: false,
@@ -212,9 +223,10 @@ impl Controller {
             .as_ref()
             .is_some_and(|t| t.user == self.stage.me)
     }
-    /// The watched screen plays while the stage shows, or while it is pinned.
+    /// The watched screen's sound plays wherever you are in the app, as on
+    /// the web, until you stop watching.
     fn hearing(&self) -> bool {
-        self.watching.is_some() && (!self.stage.hidden || self.pinned_remote().is_some())
+        self.watching.is_some()
     }
     pub(super) fn wanted(&self) -> Vec<Track> {
         if !self.routes.monitor {
@@ -501,9 +513,9 @@ fn shown_tiles_watch_focus_and_leave_revoke_video_and_share_audio() {
     // Its sound comes with it, as on the web.
     assert!(c.listening());
     c.stage_hidden(true);
-    assert!(!c.listening());
+    assert!(c.listening() && c.wanted().is_empty());
     c.stage_hidden(false);
-    assert!(c.listening());
+    assert_eq!(c.wanted()[0], tracks[9]);
     let screen_of_1 = Tile {
         user: "1".into(),
         screen: true,
@@ -671,8 +683,8 @@ fn a_pinned_screen_stays_while_the_stage_is_hidden_and_goes_with_its_watch() {
     c.focus_tile(at(&c, "1").unwrap());
     c.pin(Some(theirs.clone()));
     assert_eq!(c.pinned(), Some(&theirs));
-    // Hidden, the stage asks only for the pinned screen, at full size and
-    // with its sound.
+    // Hidden, the stage asks only for the pinned screen's picture, at full
+    // size.
     c.stage_hidden(true);
     assert_eq!(c.wanted(), std::slice::from_ref(&screen));
     assert!(c.listening());
@@ -687,9 +699,10 @@ fn a_pinned_screen_stays_while_the_stage_is_hidden_and_goes_with_its_watch() {
     );
     c.picture(screen.clone(), solid(1920, 1080));
     assert!(c.frame(&theirs).is_some());
+    // Without the pin it is still watched, by its sound alone.
     c.pin(None);
-    assert!(c.wanted().is_empty() && !c.listening());
-    assert_eq!(sent(&rx), Some((None, None)));
+    assert!(c.wanted().is_empty() && c.listening());
+    assert_eq!(sent(&rx), Some((Some(screen.clone()), None)));
     c.stage_hidden(false);
     c.pin(Some(theirs.clone()));
     // A screen that stops decrypting has nothing to show in its window.
@@ -722,7 +735,7 @@ fn a_pinned_screen_stays_while_the_stage_is_hidden_and_goes_with_its_watch() {
     assert_eq!(c.pinned(), Some(&mine));
     c.stage_hidden(true);
     let monitor = |rx: &Receiver| rx.borrow().as_ref().is_some_and(|t| t.share_monitor);
-    assert!(monitor(&rx) && c.wanted().is_empty() && !c.listening());
+    assert!(monitor(&rx) && c.wanted().is_empty());
     c.update(Update::SharePreview(1, c.share_epoch, solid(1920, 1080)));
     assert!(c.frame(&mine).is_some());
     c.hide_share_preview(true);
@@ -868,4 +881,37 @@ impl Controller {
         self.members.insert(self.rooms[i].id.clone(), members);
         self.fixture_sources(tracks);
     }
+}
+
+#[test]
+fn a_room_keeps_its_people_after_a_call_that_failed_here() {
+    let room = |id: &str| Channel {
+        id: id.into(),
+        name: id.into(),
+    };
+    let (mut c, _rx) = fresh_controller(vec![room("a"), room("room")], HashMap::new());
+    c.select(Some(1));
+    // From the first moment, connected or not.
+    assert_eq!(c.place(), Some(1));
+    c.update(Update::Connected(1));
+    c.open_stage("0");
+    c.update(Update::Roster(Roster {
+        channel_id: "room".into(),
+        sequence: 1,
+        participants: vec![Member {
+            user_id: "1".into(),
+            display_name: "Mira".into(),
+            ..Default::default()
+        }],
+    }));
+    assert_eq!(c.tiles().len(), 2);
+    c.update(Update::Failed(1, "lost"));
+    assert!(c.current.is_none() && c.place() == Some(1));
+    // They are still there; you are not.
+    assert_eq!(c.participants().len(), 1);
+    c.open_stage("0");
+    assert_eq!(c.tiles().len(), 1);
+    // Left for good, there is no room to show.
+    c.select(None);
+    assert!(c.place().is_none() && c.participants().is_empty());
 }
