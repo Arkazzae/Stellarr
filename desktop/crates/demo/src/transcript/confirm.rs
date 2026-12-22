@@ -1,56 +1,41 @@
-//! The question before a message is deleted (`deleteMessageConfirmation`):
-//! the question, that it cannot be undone, the message itself, Cancel
-//! first and focused, and Delete in the danger colour. The card stays while
+//! The question before a message is deleted (`deleteMessageConfirmation`),
+//! on the web's question card with the message itself. The card stays while
 //! the server answers and says so when it refuses.
 use super::*;
-use crate::controls::{Button, Look, Place, State};
-use stellarr_ui::text::wrap;
+use crate::accessibility::{Snapshot, Target};
+use crate::controls::{Answer, Asked, Asking, Place, Question, Reply, Stop, Subject};
 
 pub(crate) struct Deleting {
     id: String,
     author: String,
     author_id: String,
+    /// Its words, or that it has none.
     text: String,
     busy: bool,
     failed: bool,
-    /// 0 is Cancel, 1 is Delete.
-    focus: u8,
-    hover: Option<u8>,
-    down: Option<u8>,
+    asking: Asking,
 }
-
-struct Card {
-    frame: Rect,
-    title: Vec<(i32, String)>,
-    about: Vec<(i32, String)>,
-    subject: Rect,
-    words: Vec<(i32, String)>,
-    error: Option<i32>,
-    buttons: [Rect; 2],
-}
-
-/// A button for readers: where it is, its name and whether it has the
-/// keyboard.
-type ReaderStop = (Rect, &'static str, bool);
-
-/// Cancel, then Delete or the word for a deletion under way.
-fn delete_labels(d: &Deleting) -> [&'static str; 2] {
-    [
-        web!("common.cancel"),
-        if d.busy {
-            web!("confirm.deleting")
-        } else {
-            web!("message.action.delete")
-        },
-    ]
-}
-/// Back and delete, as painted.
-fn answers(d: &Deleting) -> [Button<'static>; 2] {
-    let [back, delete] = delete_labels(d);
-    [
-        Button::new(Look::Plain, back),
-        Button::new(Look::Destroy, delete),
-    ]
+impl Deleting {
+    fn question(&self) -> Question<'_> {
+        Question {
+            title: web!("message.delete.title"),
+            detail: web!("message.delete.description"),
+            about: Some(Subject::Quote {
+                name: &self.author,
+                text: &self.text,
+            }),
+            field: None,
+            failed: (self.failed).then_some(web!("confirm.messageDeleteFailed")),
+            yes: if self.busy {
+                web!("confirm.deleting")
+            } else {
+                web!("message.action.delete")
+            },
+            no: web!("common.cancel"),
+            danger: true,
+            busy: self.busy,
+        }
+    }
 }
 
 impl ChatScene {
@@ -79,16 +64,19 @@ impl ChatScene {
             .remote
             .as_ref()
             .map_or_else(|| row.name().to_owned(), |m| m.author_id.clone());
+        let words = row.body.trim();
         Some(Deleting {
             id,
             author: row.name().to_owned(),
             author_id,
-            text: row.body.clone(),
+            text: if words.is_empty() {
+                web!("confirm.messageNoText").to_owned()
+            } else {
+                words.replace('\n', " ")
+            },
             busy: false,
             failed: false,
-            focus: 0,
-            hover: None,
-            down: None,
+            asking: Asking::new(false),
         })
     }
     fn raise_delete_question(&mut self, question: Option<Deleting>) {
@@ -100,72 +88,18 @@ impl ChatScene {
         self.close_reaction_picker(false);
         self.focus.hovered = None;
     }
-    fn delete_card(&self) -> Option<Card> {
+    /// The open question as it stands, and where its card is.
+    fn asked_to_delete(&self) -> Option<(&Deleting, Question<'_>, Asked)> {
         let d = self.entries.deleting.as_ref()?;
-        let g = &self.geometry;
-        let w = g.w.saturating_sub(32).min(400);
-        let x = (g.w as i32 - w as i32) / 2;
-        let inner = w.saturating_sub(48).max(1);
-        let mut y = 22;
-        let mut title = vec![];
-        for line in wrap(web!("message.delete.title"), 16, inner) {
-            title.push((y, line.to_owned()));
-            y += 24;
-        }
-        y += 4;
-        let mut about = vec![];
-        for line in wrap(web!("message.delete.description"), 14, inner) {
-            about.push((y, line.to_owned()));
-            y += 21;
-        }
-        y += 12;
-        let text = if d.text.trim().is_empty() {
-            web!("confirm.messageNoText").to_owned()
-        } else {
-            d.text.replace('\n', " ")
-        };
-        let mut words = vec![];
-        let all: Vec<&str> = wrap(&text, 13, inner.saturating_sub(24).max(1)).collect();
-        for (n, line) in all.iter().take(3).enumerate() {
-            let line = if n == 2 && all.len() > 3 {
-                format!("{line}…")
-            } else {
-                (*line).to_owned()
-            };
-            words.push((y + 40 + n as i32 * 19, line));
-        }
-        let subject = Rect::new(x + 24, y, inner, 40 + words.len() as u32 * 19 + 10);
-        y += subject.height as i32 + 16;
-        let error = d.failed.then(|| {
-            let at = y;
-            y += 22;
-            at
-        });
-        let [bw, cw] = answers(d).map(|b| Place::Dialog.width(&b));
-        let c = Rect::new(x + w as i32 - 24 - cw as i32, y, cw, 34);
-        let b = Rect::new(c.x - 8 - bw as i32, y, bw, 34);
-        y += 34 + 22;
-        let top = ((g.h as i32 - y) / 2).max(24);
-        let down = |v: Vec<(i32, String)>| v.into_iter().map(|(y, l)| (y + top, l)).collect();
-        let shift = |r: Rect| Rect::new(r.x, r.y + top, r.width, r.height);
-        Some(Card {
-            frame: Rect::new(x, top, w, y as u32),
-            title: down(title),
-            about: down(about),
-            subject: shift(subject),
-            words: down(words),
-            error: error.map(|e| e + top),
-            buttons: [shift(b), shift(c)],
-        })
+        let q = d.question();
+        let laid = d.asking.laid(&q, (self.geometry.w, self.geometry.h));
+        Some((d, q, laid))
     }
-    fn answer_delete(&mut self, k: u8) {
+    fn answer_delete(&mut self, answer: Answer) {
         let Some(d) = &mut self.entries.deleting else {
             return;
         };
-        if d.busy {
-            return;
-        }
-        if k == 0 {
+        if answer == Answer::No {
             self.entries.deleting = None;
             return;
         }
@@ -215,170 +149,73 @@ impl ChatScene {
         }
         true
     }
-    /// While the card is open it takes every input. Escape and a press
-    /// beside it answer Cancel unless the deletion is under way.
+    /// While the card is open it takes every input.
     pub(super) fn delete_question_event(&mut self, e: &Event) -> bool {
-        if self.entries.deleting.is_none() {
+        let pointer = match e {
+            Event::Move(x, y) => Some((*x, *y)),
+            Event::Leave | Event::Blur => None,
+            _ => self.pointer,
+        };
+        let Some((d, q, l)) = self.asked_to_delete() else {
             return false;
+        };
+        let mut asking = d.asking;
+        let reply = asking.hear(&q, &l, pointer, e);
+        self.pointer = pointer;
+        if let Some(d) = &mut self.entries.deleting {
+            d.asking = asking;
         }
-        let Some(card) = self.delete_card() else {
-            return false;
-        };
-        let at = |p: Option<(i32, i32)>| {
-            p.and_then(|(x, y)| card.buttons.iter().position(|r| r.contains(x, y)))
-                .map(|k| k as u8)
-        };
-        let busy = self.entries.deleting.as_ref().is_some_and(|d| d.busy);
-        match e {
-            Event::Move(x, y) => {
-                self.pointer = Some((*x, *y));
-                let hover = at(self.pointer);
-                if let Some(d) = &mut self.entries.deleting {
-                    d.hover = hover;
-                }
-            }
-            Event::Leave => {
-                if let Some(d) = &mut self.entries.deleting {
-                    d.hover = None;
-                }
-            }
-            Event::Down => {
-                let k = at(self.pointer);
-                let outside = self
-                    .pointer
-                    .is_some_and(|(x, y)| !card.frame.contains(x, y));
-                if let Some(d) = &mut self.entries.deleting {
-                    d.down = k;
-                    if let Some(k) = k {
-                        d.focus = k;
-                    }
-                }
-                if outside && !busy {
-                    self.entries.deleting = None;
-                }
-            }
-            Event::Up => {
-                let k = at(self.pointer);
-                let down = self.entries.deleting.as_mut().and_then(|d| d.down.take());
-                if let Some(k) = k
-                    && down == Some(k)
-                {
-                    self.answer_delete(k);
-                }
-            }
-            Event::Tab { .. } => {
-                if let Some(d) = &mut self.entries.deleting {
-                    d.focus = 1 - d.focus.min(1);
-                }
-            }
-            Event::Key(Key::Left | Key::Right) => {
-                if let Some(d) = &mut self.entries.deleting {
-                    d.focus = 1 - d.focus.min(1);
-                }
-            }
-            Event::Key(Key::Enter) => {
-                let k = self.entries.deleting.as_ref().map_or(0, |d| d.focus);
-                self.answer_delete(k);
-            }
-            Event::Text(t) if t == " " => {
-                let k = self.entries.deleting.as_ref().map_or(0, |d| d.focus);
-                self.answer_delete(k);
-            }
-            Event::Key(Key::Escape) if !busy => self.entries.deleting = None,
-            _ => {}
+        if let Reply::Answered(answer) = reply {
+            self.answer_delete(answer)
         }
         true
     }
-    /// The card over a dimmed scene, as the web's confirm dialog.
+    /// Asked for every frame, so that a closed question leaves as it came.
     pub(super) fn paint_delete_question(&self, s: &mut Surface) {
-        let asked = self.delete_card().zip(self.entries.deleting.as_ref());
         crate::dialog::show(
             s,
             "delete message",
             &crate::dialog::QUESTION,
             self.appearance.tones.scrim_strong,
-            asked.map(|(card, d)| (card.frame, (card, d))),
-            |s, (card, d)| self.paint_delete_card(s, card, d),
+            self.asked_to_delete().map(|asked| (asked.2.card, asked)),
+            |s, (d, q, l)| {
+                let (pointer, keyed) = (self.pointer, self.keyboard_led());
+                let state = |stop| d.asking.state(&l, stop, pointer, keyed);
+                self.kit(Place::Dialog, ROOM)
+                    .question(s, &q, &l, state, |s, r| {
+                        view::avatar(self, s, r.x, r.y, r.width, &d.author_id, None)
+                    })
+            },
         );
     }
-    fn paint_delete_card(&self, s: &mut Surface, card: Card, d: &Deleting) {
-        s.rounded(card.frame, 14, PANEL);
-        s.border(card.frame, 14, 1, LINE);
-        let x = card.frame.x + 24;
-        for (y, line) in &card.title {
-            stellarr_ui::text::draw_weighted(s, x, *y, line, 16, 600, INK);
-        }
-        for (y, line) in &card.about {
-            draw(s, x, *y + 1, line, 14, BODY);
-        }
-        let r = card.subject;
-        s.rounded(r, 10, FIELD);
-        s.border(r, 10, 1, LINE);
-        view::avatar(self, s, r.x + 12, r.y + 12, 20, &d.author_id, None);
-        view::label(
-            s,
-            r.x + 40,
-            r.y + 14,
-            r.x + r.width as i32 - 12,
-            &d.author,
-            13,
-            INK,
-        );
-        for (y, line) in &card.words {
-            let end = r.x + r.width as i32 - 12;
-            view::label(s, r.x + 12, *y + 1, end, line, 13, BODY);
-        }
-        if let Some(y) = card.error {
-            view::label(
-                s,
-                x,
-                y + 1,
-                card.frame.x + card.frame.width as i32 - 24,
-                web!("confirm.messageDeleteFailed"),
-                12,
-                RED,
-            );
-        }
-        let kit = self.kit(Place::Dialog, PANEL);
-        for (k, (r, b)) in card.buttons.into_iter().zip(answers(d)).enumerate() {
-            let state = State {
-                hot: d.hover == Some(k as u8),
-                focus: self.keyed(d.focus == k as u8),
-                off: d.busy,
-                down: false,
-            };
-            kit.button(s, r, &b, state);
-        }
-    }
-    /// Why the deletion did not happen, read as soon as it is known.
-    pub(crate) fn entry_layer_notice(&self) -> Option<&'static str> {
-        let d = self.entries.deleting.as_ref()?;
-        d.failed.then(|| web!("confirm.messageDeleteFailed"))
-    }
-    /// The card for readers: its frame and each button with its name and
-    /// whether it has the keyboard.
-    pub(crate) fn delete_question_nodes(&self) -> Option<(Rect, [ReaderStop; 2])> {
-        let d = self.entries.deleting.as_ref()?;
-        let card = self.delete_card()?;
-        let labels = delete_labels(d);
-        Some((
-            card.frame,
-            [0, 1].map(|k| (card.buttons[k], labels[k], usize::from(d.focus) == k)),
-        ))
-    }
-    /// A reader moving to button `k`.
-    pub(crate) fn delete_question_focus(&mut self, k: u8) -> bool {
-        let Some(d) = &mut self.entries.deleting else {
+    /// The open question for a reader. False without one.
+    pub(crate) fn accessible_delete_question(&self, tree: &mut Snapshot) -> bool {
+        let Some((d, q, l)) = self.asked_to_delete() else {
             return false;
         };
-        if k > 1 {
+        q.read(tree, &l, d.asking.at, Target::DeleteQuestion, |_| {});
+        true
+    }
+    /// A reader moved to an answer.
+    pub(crate) fn delete_question_focus(&mut self, stop: Stop) -> bool {
+        let Some(d) = (self.entries.deleting.as_mut()).filter(|d| !d.busy) else {
             return false;
-        }
-        d.focus = k;
+        };
+        d.asking.at = stop;
         true
     }
     #[cfg(test)]
     pub(crate) fn delete_question_open(&self) -> bool {
         self.entries.deleting.is_some()
+    }
+    /// Why the card says the deletion failed.
+    #[cfg(test)]
+    pub(crate) fn delete_refusal(&self) -> Option<&str> {
+        self.asked_to_delete()?.1.failed
+    }
+    /// The box that deletes.
+    #[cfg(test)]
+    pub(crate) fn delete_answer(&self) -> Option<Rect> {
+        self.asked_to_delete()?.2.yes
     }
 }

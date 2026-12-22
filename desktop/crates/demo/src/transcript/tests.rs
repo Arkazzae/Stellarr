@@ -1018,7 +1018,7 @@ fn deleting_waits_for_the_server_and_says_when_it_failed() {
     c.event(Event::Key(Key::Enter), 0);
     assert!(!c.delete_question_open());
     c.activate(Delete(0));
-    c.event(Event::Key(Key::Right), 0);
+    c.event(Event::Tab { reverse: false }, 0);
     c.event(Event::Key(Key::Enter), 0);
     assert_eq!(
         c.take_action(),
@@ -1031,7 +1031,7 @@ fn deleting_waits_for_the_server_and_says_when_it_failed() {
     assert_eq!(c.take_action(), None);
     c.chat_result(0, ResultView::Error("refused"));
     assert_eq!(
-        c.entry_layer_notice(),
+        c.delete_refusal(),
         Some(web!("confirm.messageDeleteFailed"))
     );
     c.event(Event::Key(Key::Enter), 0);
@@ -1056,7 +1056,7 @@ fn the_button_that_deletes_is_red_in_both_schemes() {
         c.system_scheme(light);
         sync(&mut c, &[wire("a", ME, "Hej")]);
         c.activate(Delete(0));
-        let r = c.delete_question_nodes().unwrap().1[1].0;
+        let r = c.delete_answer().unwrap();
         let mut s = Surface::new(1280, 800);
         c.draw(&mut s);
         let i = ((r.y + r.height as i32 / 2) * 1280 + r.x + 6) as usize * 4;
@@ -1076,7 +1076,7 @@ fn a_refused_reaction_does_not_answer_for_the_deletion() {
         Some(Action::Chat(0, Op::React(..)))
     ));
     c.activate(Delete(0));
-    c.event(Event::Key(Key::Right), 0);
+    c.event(Event::Tab { reverse: false }, 0);
     c.event(Event::Key(Key::Enter), 0);
     assert!(matches!(
         c.take_action(),
@@ -1085,7 +1085,7 @@ fn a_refused_reaction_does_not_answer_for_the_deletion() {
     // The reaction's answer comes first and leaves the card waiting.
     c.chat_result(0, ResultView::Error("refused"));
     assert!(c.delete_question_open());
-    assert_eq!(c.entry_layer_notice(), None);
+    assert_eq!(c.delete_refusal(), None);
     c.chat_result(0, ResultView::Done);
     assert!(!c.delete_question_open());
 }
@@ -1169,11 +1169,11 @@ fn readers_get_the_delete_question_and_the_message_menu() {
     sync(&mut c, &[wire("a", ME, "Hej")]);
     c.activate(Delete(0));
     let tree = Snapshot::new(1., None, Some(&c));
-    assert_eq!(tree.items[0].node.role(), Role::AlertDialog);
+    assert_eq!(tree.items[0].node.role(), Role::Dialog);
     let stops: Vec<_> = tree
         .items
         .iter()
-        .filter(|i| matches!(i.target(), Target::DeleteStop(_)))
+        .filter(|i| matches!(i.target(), Target::DeleteQuestion(Some(_))))
         .collect();
     assert_eq!(stops.len(), 2);
     assert!(stops[0].focused, "Cancel first");

@@ -63,8 +63,7 @@ pub(super) enum Target {
     ServerSheet,
     SheetStop(usize),
     /// The question before a message is deleted, and its buttons.
-    DeleteQuestion,
-    DeleteStop(u8),
+    DeleteQuestion(Option<crate::controls::Stop>),
     /// The question over the room, and its answers.
     Question(Option<crate::controls::Stop>),
     /// The phone's sheet of a message's actions, and its stops.
@@ -225,7 +224,9 @@ impl Item {
             (Target::SecurityStepControl(k), None, Some(chat)) => {
                 return chat.security_step_focus(*k);
             }
-            (Target::DeleteStop(k), None, Some(chat)) => return chat.delete_question_focus(*k),
+            (Target::DeleteQuestion(Some(stop)), None, Some(chat)) => {
+                return chat.delete_question_focus(*stop);
+            }
             (Target::Question(Some(stop)), None, Some(chat)) => return chat.ask_focus(*stop),
             (Target::Account(part), None, Some(chat)) => return chat.account_focus(*part),
             (Target::ActionStop(k), None, Some(chat)) => return chat.action_sheet_focus(*k),
@@ -376,21 +377,7 @@ impl ChatScene {
     /// The delete question, the phone's action sheet or the message menu,
     /// when one is open.
     fn accessible_entry_layers(&self, tree: &mut Snapshot) -> bool {
-        if let Some((frame, buttons)) = self.delete_question_nodes() {
-            let mut node = Node::new(Role::AlertDialog);
-            node.set_label(web!("message.delete.title"));
-            node.set_description(web!("message.delete.description"));
-            tree.push(Target::DeleteQuestion, frame, node, false);
-            for (k, (r, name, focused)) in buttons.into_iter().enumerate() {
-                let mut node = Node::new(Role::Button);
-                node.set_label(name);
-                node.add_action(Request::Focus);
-                node.add_action(Request::Click);
-                tree.push(Target::DeleteStop(k as u8), r, node, focused);
-            }
-            if let Some(notice) = self.entry_layer_notice() {
-                tree.notice(frame, notice, Live::Assertive);
-            }
+        if self.accessible_delete_question(tree) {
             return true;
         }
         if let Some((card, stops)) = self.action_sheet_nodes() {
