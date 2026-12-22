@@ -354,14 +354,17 @@ fn a_frame_names_only_the_atlas_rows_it_wrote() {
     let first = s.atlas_rows();
     assert_eq!(first.0, 0);
     let end = first.1.last().unwrap().end;
-    assert_eq!(first.1, [0..end], "shelves side by side are one piece");
+    assert_eq!(first.1.len(), 1, "shelves side by side are one piece");
+    assert_eq!(first.1[0], 0..end);
     s.reset();
     crate::text::draw(&mut s, 0, 0, "Ab", 16, WHITE);
     assert!(s.atlas_rows().1.is_empty());
     let revision = s.atlas_revision();
     s.reset();
     s.mask(Rect::new(0, 0, 2048, 3), &[9; 2048 * 3], WHITE);
-    assert_eq!(s.atlas_rows(), (revision, vec![end..end + 4]));
+    let (over, rows) = s.atlas_rows();
+    assert_eq!((over, rows.len()), (revision, 1));
+    assert_eq!(rows[0], end..end + 4);
 }
 
 #[test]
