@@ -7,21 +7,27 @@ use crate::controls::{Place, SWITCH};
 use friends::custom;
 use stellarr_client::social::User;
 use stellarr_ui::icons::draw as icon;
-use stellarr_ui::text::{Face, centred, centred_in};
+use stellarr_ui::text::{Face, LineBox, centred};
 
 type Controls = Vec<(Button, Rect, &'static str)>;
 
 const FACE: i32 = 64;
-/// A line of 13 px text at the page's 1.6.
-const LINE_13: i32 = 21;
+/// A line of 13 px text at the page's 1.6, in tenths of a pixel like all
+/// that stands under one: the fractions add up on the way down.
+const LINE_13: i32 = 208;
 /// `.pp-facts` with its one fact: the rule, the padding and the two lines.
-const FACTS: i32 = 75;
+const FACTS: i32 = 750;
+/// `.pp-status`: 13 px at 1.5.
+const STATUS: i32 = 195;
+/// The second line of a row: 12 px at 1.4.
+const DETAIL: i32 = 168;
 
 fn name_face() -> Face {
     Face::new(20, 600)
 }
 
-/// Where everything stands, from the top of the scrolled body.
+/// Where everything stands, in tenths of a pixel from the top of the
+/// scrolled body. Its height is whole.
 struct Sheet {
     name: Vec<String>,
     handle: i32,
@@ -31,6 +37,22 @@ struct Sheet {
     rule: i32,
     rows: Vec<(room::Row, i32, i32)>,
     height: i32,
+}
+/// Rounds tenths of a pixel, a half down: a browser cuts every line to 64ths
+/// and so stands a little over what the tenths add up to.
+fn px(tenths: i32) -> i32 {
+    (tenths + 4).div_euclid(10)
+}
+/// Where a box `h` tall from `y` starts, and its height: a browser rounds
+/// both its edges.
+fn snapped(y: i32, h: i32) -> (i32, u32) {
+    (px(y), (px(y + h) - px(y)) as u32)
+}
+/// A `line` of `size` px text that starts at `y`, all in tenths but the size.
+fn line_at(size: u32, line: i32, y: i32) -> LineBox {
+    // Less a hundredth, for the same reason as in [px].
+    let below = 10 * y.rem_euclid(10) - 1;
+    LineBox::below(size, 10 * line as u32, y.div_euclid(10), below)
 }
 
 impl Panel {
@@ -63,12 +85,13 @@ impl ChatScene {
         Rect::new(r.x, r.y + head, r.width, height)
     }
     fn person_row_height(&self, row: &room::Row, w: i32) -> i32 {
-        let least = if self.shell.coarse { 44 } else { 32 };
+        let least = if self.shell.coarse { 440 } else { 320 };
         if row.detail.is_empty() {
             return least;
         }
         let name = LINE_13 * name_lines(row, w).len() as i32;
-        (8 + name + 2 + detail_height(&detail_lines(row, w)) + 8).max(least)
+        let detail = DETAIL * detail_lines(row, w).len() as i32;
+        (80 + name + 20 + detail + 80).max(least)
     }
     fn person_sheet(&self, u: &User) -> Sheet {
         let w = self.person_span().1;
@@ -78,26 +101,26 @@ impl ChatScene {
             .wrap(&u.display_name, room)
             .map(str::to_owned)
             .collect();
-        let handle = 20 + FACE + 12 + 2 + 28 * name.len() as i32 + 2;
+        let handle = 10 * (20 + FACE + 12 + 2 + 28 * name.len() as i32 + 2);
         let mut y = handle + LINE_13;
         let status: Vec<String> = custom(u)
             .map(|t| wrap(t, 13, room).map(str::to_owned).collect())
             .unwrap_or_default();
         if !status.is_empty() {
-            y += 10 + half_lines(status.len());
+            y += 100 + STATUS * status.len() as i32;
         }
-        y += 16;
+        y += 160;
         let since = self.friends_since(u).map(|date| (date, y));
         if since.is_some() {
             y += FACTS;
         }
         let rule = y;
-        y += 9;
+        y += 90;
         let mut rows = vec![];
         for row in self.profile_rows(u) {
             let h = self.person_row_height(&row, w - 16);
             rows.push((row, y, h));
-            y += h + 2;
+            y += h + 20;
         }
         Sheet {
             name,
@@ -106,7 +129,7 @@ impl ChatScene {
             since,
             rule,
             rows,
-            height: y - 2 + 16,
+            height: px(y - 20 + 160),
         }
     }
     fn person_key(u: &User) -> String {
@@ -131,7 +154,8 @@ impl ChatScene {
         let (body, sheet, at) = self.person_view(u);
         let bottom = body.y + body.height as i32;
         for (row, y, h) in sheet.rows {
-            let r = Rect::new(x + 8, body.y + y - at, (w - 16) as u32, h as u32);
+            let (y, h) = snapped(y, h);
+            let r = Rect::new(x + 8, body.y + y - at, (w - 16) as u32, h);
             let r = if row.switch.is_some() {
                 // Only the switch answers; a finger gets 44 px of it.
                 let track = switch_track(r);
@@ -181,7 +205,7 @@ impl ChatScene {
             let (body, sheet, at) = self.person_view(u);
             let (_, y, h) = sheet.rows.iter().find(|(row, ..)| row.button == *focus)?;
             // The ring stands 4 px out of the row.
-            let (from, to) = (y - 4, y + h + 4);
+            let (from, to) = (px(*y) - 4, px(y + h) + 4);
             let limit = sheet.height - body.height as i32;
             let at = at.min(from).max(to - body.height as i32);
             Some((Self::person_key(u), at.clamp(0, limit.max(0))))
@@ -232,7 +256,8 @@ impl ChatScene {
             (_, true) => INK,
             _ => DIM,
         };
-        icon(s, "x", close.x + 8, close.y + 8, 17, ink);
+        // The head's rule leaves it half a pixel less.
+        icon(s, "x", close.x + 8, close.y + 7, 17, ink);
 
         let (body, sheet, at) = self.person_view(u);
         s.with_clip(body, |s| {
@@ -243,35 +268,37 @@ impl ChatScene {
             self.person_face(s, face, &u.id, Some(&u.presence), PANEL);
             let mut y = top + 20 + FACE + 14;
             for line in &sheet.name {
-                name_face().draw(s, left, y + centred_in(20, 2800, 28), line, INK);
+                name_face().draw(s, left, name_face().line_in(2800, y, 28), line, INK);
                 y += 28;
             }
+            let top = 10 * top;
             let handle = format!("@{}", u.username);
             let room = (end - left).max(0) as u32;
             let handle = crate::shell::ellipsize(&handle, 13, room);
-            let y = top + sheet.handle + centred(13, LINE_13 as u32);
-            label(s, left, y, end, &handle, 13, DIM);
-            let status = top + sheet.handle + LINE_13 + 10;
+            let y = top + sheet.handle;
+            label(s, left, line_at(13, LINE_13, y), end, &handle, 13, DIM);
+            let status = y + LINE_13 + 100;
             for (i, line) in sheet.status.iter().enumerate() {
-                let y = status + half_lines(i) + centred_in(13, 1950, 20);
+                let y = line_at(13, STATUS, status + STATUS * i as i32);
                 draw(s, left, y, line, 13, BODY);
             }
             let rule = |s: &mut Surface, y: i32| {
-                let across = Rect::new(x + 8, y, (w - 16) as u32, 1);
+                let across = Rect::new(x + 8, px(y), (w - 16) as u32, 1);
                 s.fill(across, tones.line_subtle);
             };
             if let Some((date, y)) = &sheet.since {
                 let y = top + y;
                 rule(s, y);
-                let since = y + 17 + centred(12, 19);
+                let since = line_at(12, 192, y + 170);
                 draw(s, left, since, web!("dm.friendsSince"), 12, DIM);
-                let day = y + 38 + centred(13, LINE_13 as u32);
+                let day = line_at(13, LINE_13, y + 170 + 192 + 20);
                 label(s, left, day, end, date, 13, INK);
             }
             rule(s, top + sheet.rule);
             for (row, y, h) in &sheet.rows {
-                let r = Rect::new(x + 8, top + y, (w - 16) as u32, *h as u32);
-                self.draw_person_row(s, row, r);
+                let (from, h) = snapped(top + y, *h);
+                let r = Rect::new(x + 8, from, (w - 16) as u32, h);
+                self.draw_person_row(s, row, r, top + y);
             }
         });
         let limit = sheet.height - body.height as i32;
@@ -279,7 +306,8 @@ impl ChatScene {
             draw_thumb(s, body, at, limit);
         }
     }
-    fn draw_person_row(&self, s: &mut Surface, row: &room::Row, r: Rect) {
+    /// `row` in `r`, whose top is at `top` in tenths.
+    fn draw_person_row(&self, s: &mut Surface, row: &room::Row, r: Rect, top: i32) {
         let b = &row.button;
         let at = self.held(b);
         let glyph = match b {
@@ -313,28 +341,21 @@ impl ChatScene {
         if !two {
             let mid = r.y + r.height as i32 / 2;
             icon(s, glyph, r.x + 8, mid - 8, 16, mark);
-            label(
-                s,
-                left,
-                r.y + centred(13, r.height),
-                end,
-                row.label,
-                13,
-                ink,
-            );
+            let tall = self.person_row_height(row, r.width as i32);
+            let y = line_at(13, LINE_13, top + (tall - LINE_13) / 2);
+            label(s, left, y, end, row.label, 13, ink);
         } else {
-            icon(s, glyph, r.x + 8, r.y + 9, 16, mark);
-            let mut top = r.y + 8;
+            icon(s, glyph, r.x + 8, px(top + 90), 16, mark);
+            let mut top = top + 80;
             for line in name_lines(row, r.width as i32) {
-                let y = top + centred(13, LINE_13 as u32);
-                NAME.draw(s, left, y, line, ink);
+                NAME.draw(s, left, line_at(13, LINE_13, top), line, ink);
                 top += LINE_13;
             }
             let tone = self.said(row.tone);
-            top += 2;
-            for (i, line) in detail_lines(row, r.width as i32).iter().enumerate() {
-                let y = top + detail_offset(i) + centred_in(12, 1680, 17);
-                draw(s, left, y, line, 12, tone);
+            top += 20;
+            for line in detail_lines(row, r.width as i32) {
+                draw(s, left, line_at(12, DETAIL, top), &line, 12, tone);
+                top += DETAIL;
             }
         }
         if let Some(on) = row.switch {
@@ -369,17 +390,11 @@ fn row_text(row: &room::Row, w: i32) -> u32 {
     let taken = 40 + row.switch.map_or(0, |_| SWITCH.0 as i32 + 8);
     (w - taken).max(40) as u32
 }
-/// The second line of a row `w` wide: 12 px at 1.4.
+/// The second line of a row `w` wide.
 fn detail_lines(row: &room::Row, w: i32) -> Vec<String> {
     wrap(&row.detail, 12, row_text(row, w))
         .map(str::to_owned)
         .collect()
-}
-fn detail_offset(line: usize) -> i32 {
-    (168 * line as i32 + 5) / 10
-}
-fn detail_height(lines: &[String]) -> i32 {
-    detail_offset(lines.len())
 }
 /// `n` lines of 13 px at 1.5.
 pub(super) fn half_lines(n: usize) -> i32 {
@@ -514,6 +529,36 @@ mod tests {
                 assert!(rect(&scene, &block).unwrap().height >= 32);
             }
         }
+    }
+
+    /// Chrome's places on the page at 1280×800: 246.3 for the first rule,
+    /// 321.3 for the second, 330.3 for the first row, and 438.3 for the one
+    /// under it.
+    #[test]
+    fn the_fractions_of_the_lines_add_up_as_in_chrome() {
+        let mut scene = dm(1280, 800, "off");
+        let list = &mut scene.social.list;
+        list.friends[0].since = Some("2026-11-29T10:00:00Z".into());
+        let peers = list.conversations.iter_mut().map(|c| &mut c.peer);
+        for u in peers.chain(list.friends.iter_mut().map(|f| &mut f.user)) {
+            u.profile.custom_status = Some("Designing the rail polish".into());
+        }
+        let u = scene.shown_person().unwrap();
+        let sheet = scene.person_sheet(u);
+        let head = 10 * scene.person_head();
+        let on_page = |y: i32| px(head + y);
+        assert_eq!(on_page(sheet.since.unwrap().1), 246);
+        assert_eq!(on_page(sheet.rule), 321);
+        let lines = detail_lines(&sheet.rows[0].0, 248).len();
+        assert_eq!((on_page(sheet.rows[0].1), lines), (330, 4));
+        assert_eq!(snapped(head + sheet.rows[1].1, sheet.rows[1].2), (438, 32));
+        // Letters stand on the nearest whole pixel, and from a half on the
+        // one over it: the date is at 284.48 there.
+        let top = |y| line_at(13, LINE_13, y).top(13, 1.);
+        assert_eq!(
+            [4430, 4434, 4435, 4436].map(top).map(|y| y - top(4430)),
+            [0, 0, 0, 1]
+        );
     }
 
     #[test]
