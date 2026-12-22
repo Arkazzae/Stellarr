@@ -360,6 +360,24 @@ fn press(scene: &mut ChatScene, r: Rect) {
 }
 
 #[test]
+fn a_card_is_written_on_in_larger_words_under_a_finger() {
+    for (w, coarse, size) in [(1280, false, 13), (1280, true, 16), (680, false, 16)] {
+        let mut scene = fixture(w, 800, "invite");
+        scene.shell.coarse = coarse;
+        let field = scene.card_layout().unwrap().input().unwrap();
+        press(&mut scene, field);
+        scene.event(Event::Text("raz dwa".into()), 0);
+        let after = |words| field.x + Face::new(size, 400).width(words) as i32;
+        assert_eq!(scene.profile_ime().unwrap().0, after("raz dwa"));
+        // A press puts the caret between the letters drawn there.
+        scene.event(Event::Move(after("raz "), field.y + 5), 0);
+        scene.event(Event::Down, 0);
+        scene.event(Event::Up, 0);
+        assert_eq!(scene.profile_ime().unwrap().0, after("raz "));
+    }
+}
+
+#[test]
 fn what_is_written_on_a_card_is_copied_from_the_field_s_menu() {
     let mut scene = fixture(1280, 800, "invite");
     let field = scene.card_layout().unwrap().input().unwrap();

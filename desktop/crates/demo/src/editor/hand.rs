@@ -37,12 +37,16 @@ impl Hand {
         one: true,
         ..Self::PLAIN
     };
-    /// The same with smaller words: `.mp-send input`.
-    pub const SMALL: Self = Self {
-        face: Face::new(13, 400),
-        own: 13,
-        ..Self::ONE
-    };
+    /// `.mp-send input`: smaller words, and at 16 px on a phone or under a
+    /// finger.
+    pub const fn card(touch: bool) -> Self {
+        let own = if touch { 16 } else { 13 };
+        Self {
+            face: Face::new(own, 400),
+            own,
+            ..Self::ONE
+        }
+    }
     /// `.msg-edit-field`: a message being rewritten, at one size whatever the
     /// density, and at 16 px under a finger.
     pub const fn rewriting(touch: bool) -> Self {

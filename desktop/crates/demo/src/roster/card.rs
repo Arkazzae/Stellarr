@@ -120,6 +120,8 @@ struct Layout {
     rect: Rect,
     anchor: Rect,
     sheet: Sheet,
+    /// How the field is written.
+    hand: Hand,
     /// How far it is scrolled, and how far it can be.
     at: i32,
     limit: i32,
@@ -643,12 +645,10 @@ impl ChatScene {
         let anchor = self.card_anchor(c)?;
         let (gw, gh) = (self.geometry.w as i32, self.geometry.h as i32);
         let w = (gw - 2 * EDGE).max(1).min(WIDTH as i32);
+        let touch = self.geometry.w < 768 || self.shell.coarse;
         let sheet = match &c.posted {
             Some(p) => self.posted_sheet(p, w),
-            None => {
-                let touch = self.geometry.w < 768 || self.shell.coarse;
-                self.member_sheet(c, self.card_person(c)?, w, touch)
-            }
+            None => self.member_sheet(c, self.card_person(c)?, w, touch),
         };
         let h = sheet.height.min((gh - 2 * EDGE).max(1));
         let (x, y) = place(anchor, w, h, (gw, gh));
@@ -657,6 +657,7 @@ impl ChatScene {
             rect: Rect::new(x, y, w as u32, h as u32),
             anchor,
             sheet,
+            hand: Hand::card(touch),
             at: c.scroll.clamp(0, limit),
             limit,
             buttons: vec![],
@@ -688,9 +689,11 @@ impl ChatScene {
     }
     pub(crate) fn profile_ime(&self) -> Option<(i32, i32)> {
         let c = self.shell.card.as_ref()?;
-        let r = self.card_layout()?.input()?;
+        let l = self.card_layout()?;
+        let r = l.input()?;
         (c.active == Some(Button::Input)).then_some((
-            r.x + Hand::SMALL
+            r.x + l
+                .hand
                 .reach(&c.draft.body, c.draft.caret)
                 .min(r.width as i32),
             r.y + 22,
@@ -812,7 +815,7 @@ impl ChatScene {
             Event::Extend(key) | Event::Key(key) if editing => {
                 let extend = matches!(event, Event::Extend(_));
                 if let Some(r) = l.input()
-                    && let Some(text) = c.draft.key_at(r, Hand::SMALL, *key, extend)
+                    && let Some(text) = c.draft.key_at(r, l.hand, *key, extend)
                 {
                     self.action = Some(Action::Copy(text));
                 }
@@ -846,7 +849,7 @@ impl ChatScene {
         match b {
             Button::Input => {
                 if let (Some((x, _)), Some(input)) = (self.pointer, l.input()) {
-                    c.draft.point(input, Hand::SMALL, x, input.y, false);
+                    c.draft.point(input, l.hand, x, input.y, false);
                 }
                 c.active = Some(Button::Input);
             }
@@ -1005,7 +1008,7 @@ impl ChatScene {
         let name = self.card_person(c).map_or("", |m| m.username.as_str());
         let hint = tr_fmt!("Napisz do @{}", "Write to @{}", "@{} schreiben", name);
         let typing = c.active == Some(Button::Input);
-        self.paint_draft(s, input, &c.draft, Hand::SMALL, &hint, typing);
+        self.paint_draft(s, input, &c.draft, l.hand, &hint, typing);
         let send = l.put(send);
         let ready = !c.draft.body.trim().is_empty();
         let hot = l.hit(self.pointer) == Some(&Button::Send);
