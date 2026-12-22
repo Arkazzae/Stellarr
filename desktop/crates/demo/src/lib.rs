@@ -121,7 +121,8 @@ impl Row {
     /// The day heading and the unread line over the message.
     fn divider_inset(&self) -> u32 {
         self.remote.as_ref().map_or(0, |meta| {
-            40 * u32::from(meta.day_start) + reading::UNREAD_LINE * u32::from(meta.unread)
+            reading::DAY_LINE * u32::from(meta.day_start)
+                + reading::UNREAD_LINE * u32::from(meta.unread)
         })
     }
     /// The padding that ends the block before this one, which the day

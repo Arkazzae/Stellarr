@@ -49,15 +49,11 @@ pub(super) fn day_divider(s: &mut Surface, msg: &Row, v: Rect, y: i32, pad: i32,
         let x1 = center - len / 2;
         let x2 = x1 + len;
 
-        s.fill(
-            Rect::new(left, y + 19, (x1 - left - 12).max(0) as u32, 1),
-            rule,
-        );
-        s.fill(
-            Rect::new(x2 + 12, y + 19, (right - x2 - 12).max(0) as u32, 1),
-            rule,
-        );
-        label(s, x1.max(left), y + 12, right, &day, 12, DIM);
+        let side = |x: i32, end: i32| Rect::new(x, y + 27, (end - x).max(0) as u32, 1);
+        s.fill(side(left, x1 - 12), rule);
+        s.fill(side(x2 + 12, right), rule);
+        let line = LineBox::below(12, 1920, y + 18, 0);
+        label(s, x1.max(left), line, right, &day, 12, DIM);
     }
 }
 /// `OFFLINE_AVATAR` of identity.ts: the disc behind an offline person.

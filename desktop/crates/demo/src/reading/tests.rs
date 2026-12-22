@@ -91,7 +91,7 @@ fn unread_line_goes_above_the_first_block_after_the_mark() {
     c.snapshot(0, h.rows(0..8), false);
     assert_eq!(line(&c), Some("4"));
     assert_eq!(heights(&c)[4], plain[4] + UNREAD_LINE);
-    assert_eq!(c.room().messages[4].divider_inset() % 40, UNREAD_LINE);
+    assert_eq!(c.room().messages[4].divider_inset() % DAY_LINE, UNREAD_LINE);
     // Server notices do not count.
     c.unread_from(0, Some("5".into()));
     c.snapshot(0, h.rows(0..8), false);

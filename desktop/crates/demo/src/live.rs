@@ -797,7 +797,7 @@ fn prepending_history_moves_the_day_heading_without_changing_message_layout() {
     };
     scene.snapshot(0, [previous, row, tomorrow], false);
     let room = scene.room();
-    assert_eq!(room.timeline.height(1) + 40, height);
+    assert_eq!(room.timeline.height(1) + reading::DAY_LINE, height);
     assert_eq!(room.timeline.height(2), height);
     assert_eq!(room.messages[1].stamp(), "3 sty 2026, 14:01");
     scene.snapshot(0, [row], false);

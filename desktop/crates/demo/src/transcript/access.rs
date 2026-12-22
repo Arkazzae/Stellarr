@@ -103,12 +103,12 @@ impl Row {
         let Some(meta) = &self.remote else { return };
         let line = |line| self.target(i, Some(line));
         if meta.day_start {
-            r.height = 40;
+            r.height = reading::DAY_LINE;
             let day = self.time.get(..10).and_then(|iso| {
                 stellarr_client::chat_ops::agenda::clock::day_heading(iso, language::current())
             });
             say(tree, line(Line::Day), r, clip, &day.unwrap_or_default());
-            r.y += 40;
+            r.y += r.height as i32;
         }
         if meta.unread {
             r.height = reading::UNREAD_LINE;

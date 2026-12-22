@@ -9,7 +9,7 @@ use std::cell::Cell;
 use stellarr_client::chat_ops::ResultView;
 use stellarr_ui::icons::draw as icon;
 use stellarr_ui::motion::{Keyframes, Pose, STANDARD};
-use stellarr_ui::text::Face;
+use stellarr_ui::text::{Face, LineBox};
 
 /// Within this distance of the end the reader counts as reading the latest:
 /// new messages are followed and the way back down is not offered.
@@ -29,8 +29,11 @@ const JUMP_IN: Keyframes<Pose> = Keyframes::new(
 );
 /// Lookup tokens for older pages, apart from the panel's and the rail's.
 const PAGE_TOKEN: u64 = 1 << 62;
-/// The "Nowe wiadomości" line above the first unread block.
-pub(super) const UNREAD_LINE: u32 = 32;
+/// `.day-sep`: 12 px on 1.6 with 18 px over it and 12 under.
+pub(super) const DAY_LINE: u32 = 49;
+/// `.unread-sep`, the "Nowe wiadomości" line above the first unread block:
+/// 11 px on 1.6 with 10 px over it and 6 under.
+pub(super) const UNREAD_LINE: u32 = 34;
 
 #[derive(Default)]
 pub(super) struct Reading {
@@ -91,7 +94,8 @@ pub(super) fn outside() -> &'static str {
 #[inline]
 pub(super) fn unread_line(s: &mut Surface, msg: &Row, v: Rect, y: i32, pad: i32, rule: Color) {
     if let Some(meta) = msg.remote.as_deref().filter(|m| m.unread) {
-        paint_unread_line(s, v, y + if meta.day_start { 40 } else { 0 }, pad, rule)
+        let day = if meta.day_start { DAY_LINE } else { 0 };
+        paint_unread_line(s, v, y + day as i32, pad, rule)
     }
 }
 fn paint_unread_line(s: &mut Surface, v: Rect, y: i32, pad: i32, rule: Color) {
@@ -102,7 +106,8 @@ fn paint_unread_line(s: &mut Surface, v: Rect, y: i32, pad: i32, rule: Color) {
     let start = left + 22;
     let end = start + face.width(&text) as i32 + 10;
     s.fill(Rect::new(left, y + 18, 12, 1), rule);
-    view::label_face(s, start, y + 11, right, &text, face, LILAC);
+    let line = LineBox::below(11, 1760, y + 10, 0);
+    view::label_face(s, start, line, right, &text, face, LILAC);
     s.fill(Rect::new(end, y + 18, (right - end).max(0) as u32, 1), rule);
 }
 
