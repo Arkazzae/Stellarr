@@ -7,10 +7,13 @@
 use super::*;
 use accesskit::{Action as Request, HasPopup, Live, Node, Role, Toggled};
 use chat_ops::ActivityLayer;
+use groups::Groups;
 use parts::Part;
 
+pub(crate) mod groups;
 pub(crate) mod live;
 pub(crate) mod parts;
+pub(crate) mod states;
 pub(crate) mod typed;
 pub(crate) mod words;
 
@@ -199,15 +202,23 @@ impl Snapshot {
         mut node: Node,
         focused: bool,
     ) -> &mut Node {
+        node.set_bounds(self.bounds(r));
+        self.add(target, node, focused);
+        &mut self.items.last_mut().unwrap().node
+    }
+    fn bounds(&self, r: Rect) -> accesskit::Rect {
         let k = self.scale;
-        node.set_bounds(accesskit::Rect::new(
+        accesskit::Rect::new(
             r.x as f64 * k,
             r.y as f64 * k,
             (r.x as f64 + r.width as f64) * k,
             (r.y as f64 + r.height as f64) * k,
-        ));
-        self.add(target, node, focused);
-        &mut self.items.last_mut().unwrap().node
+        )
+    }
+    /// The item at `place` covers `r`, as what it holds goes on.
+    fn stretch(&mut self, place: usize, r: Rect) {
+        let r = self.bounds(r);
+        self.items[place].node.set_bounds(r);
     }
     fn add(&mut self, target: Target, node: Node, focused: bool) {
         self.items.push(Item {
@@ -869,8 +880,11 @@ impl ChatScene {
         }
         let heads = self.roster_heads();
         let (mut log, mut picked, mut listed) = (None, None, false);
+        let mut groups = Groups::default();
         for &(c, mut r) in list {
             let part = Part::of(c, members);
+            let tools = groups::toolbar(c, self.code_box().is_some());
+            groups.turn(tree, tools.filter(|_| part == Part::Room));
             // The messages stand under the header, before the field and the
             // list over it.
             if talk
@@ -1120,6 +1134,7 @@ impl ChatScene {
                 Some(k) => c == RailMenu(k as u8),
                 None => self.focus.focused == Some(c) && !aside,
             };
+            groups.hold(tree, r);
             let node = tree.control(Target::Shell(c), r, role, name, focused);
             match c {
                 Input if self.room().draft.body.is_empty() => {
@@ -1132,13 +1147,13 @@ impl ChatScene {
                     node.set_expanded(self.events_listed());
                 }
                 VoiceMark(_) if role == Role::Image => node.remove_action(Request::Focus),
-                Server(i) => node.set_selected(self.shell.server == i),
-                Channel(i) => node.set_selected(self.channel_shown(i)),
+                Server(i) => states::current(node, self.shell.server == i),
+                Channel(i) => states::current(node, self.channel_shown(i)),
                 ThreadList(i) => node.set_expanded(self.listed_threads(i) > 0),
                 ThreadRow(i, n) => {
                     let root = self.thread_root(i, n);
                     let shown = root.and_then(|id| self.shows_thread(i, id));
-                    node.set_selected(shown == Some(true));
+                    states::current(node, shown == Some(true));
                     if shown == Some(false) {
                         node.set_busy()
                     }
@@ -1224,6 +1239,7 @@ impl ChatScene {
                 _ => {}
             }
         }
+        groups.turn(tree, None);
         if self.rail_shown() {
             tree.inside = parts.at(Part::Rail);
             self.accessible_drag(tree);

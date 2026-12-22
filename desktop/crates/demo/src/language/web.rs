@@ -31,6 +31,7 @@ macro_rules! web {
     ("account.emailSecondStep") => { tr!("Zmiana adresu wymaga potwierdzenia drugim krokiem. Spróbuj ponownie i potwierdź.", "Changing the address needs a second step. Try again and confirm it.", "Das Ändern der Adresse erfordert einen zweiten Schritt. Versuchen Sie es noch einmal und bestätigen Sie es.") };
     ("account.emailTaken") => { tr!("Ten adres należy do innego konta.", "That address belongs to another account.", "Diese Adresse gehört einem anderen Konto.") };
     ("account.emptyBio") => { tr!("Twój opis jest pusty.", "Your bio is empty.", "Ihre Profilbeschreibung ist noch leer.") };
+    ("account.formatting") => { tr!("Formatowanie opisu", "Bio formatting", "Profilbeschreibung formatieren") };
     ("account.imageRemoveFailed") => { tr!("Nie udało się usunąć obrazu. Spróbuj ponownie.", "The image could not be removed. Try again.", "Das Bild konnte nicht entfernt werden. Versuchen Sie es noch einmal.") };
     ("account.imageUploadFailed") => { tr!("Nie udało się przesłać obrazu. Sprawdź format i rozmiar pliku.", "The image could not be uploaded. Check the file format and size.", "Das Bild konnte nicht hochgeladen werden. Überprüfen Sie das Dateiformat und die Größe.") };
     ("account.italic") => { tr!("Kursywa", "Italic", "Kursiv") };
@@ -95,6 +96,7 @@ macro_rules! web {
     ("activities.device.microphoneLevel") => { tr!("Poziom mikrofonu", "Microphone level", "Mikrofonpegel") };
     ("activities.deviceIdle") => { tr!("Nie używa", "Not in use", "Nicht in Gebrauch") };
     ("activities.devicesUsed") => { tr!("Gra może korzystać z", "The game may use", "Das Spiel darf nutzen") };
+    ("activities.dock") => { tr!("Dok aktywności", "Activity dock", "Aktivitäts-Dock") };
     ("activities.dock.background") => { tr!("W tle", "In the background", "Im Hintergrund") };
     ("activities.dock.enlarged") => { tr!("Powiększona", "Enlarged", "Vergrößert") };
     ("activities.dock.window") => { tr!("W oknie", "In a window", "Im Fenster") };
@@ -417,8 +419,10 @@ macro_rules! web {
     ("channel.personLimitDetail") => { tr!("Po zapełnieniu kanał nie wpuszcza nikogo więcej.", "Once full, the channel lets nobody else in.", "Sobald der Kanal voll ist, lässt er niemanden mehr rein.") };
     ("channel.placeHint") => { tr!("Nazwij go tam, gdzie stanie.", "Name it where it will sit.", "Nennen Sie es, wo es sitzen wird.") };
     ("channel.placeHow") => { tr!("Znak przełącza tekstowy i głosowy, a + przenosi go do innej grupy.", "The mark switches text and voice, and + moves it to another group.", "Die Markierung schaltet Text und Stimme und + bewegt sie in eine andere Gruppe.") };
+    ("channel.placement") => { tr!("Miejsce nowego kanału", "Where the new channel goes", "Wohin der neue Kanal geht") };
     ("channel.settings") => { tr!("Ustawienia kanału", "Channel settings", "Kanaleinstellungen") };
     ("channel.settingsSaveFailed") => { tr!("Nie udało się zapisać zmian kanału.", "The channel changes could not be saved.", "Die Kanalwechsel konnten nicht gespeichert werden.") };
+    ("channel.settingsSections") => { tr!("Sekcje ustawień kanału", "Channel settings sections", "Abschnitte der Kanaleinstellungen") };
     ("channel.slowMode") => { tr!("Tryb powolny", "Slow mode", "Langsamer Modus") };
     ("channel.slowMode.10") => { tr!("10 sekund", "10 seconds", "10 Sekunden") };
     ("channel.slowMode.30") => { tr!("30 sekund", "30 seconds", "30 Sekunden") };
@@ -650,6 +654,7 @@ macro_rules! web {
     ("composer.groupMention.everyone") => { tr!("Powiadom wszystkich na kanale", "Notify everyone in this channel", "Alle in diesem Kanal benachrichtigen") };
     ("composer.groupMention.here") => { tr!("Powiadom osoby online na kanale", "Notify everyone online in this channel", "Alle benachrichtigen, die in diesem Kanal gerade online sind") };
     ("composer.mentionPeople") => { tr!("Oznacz osobę lub bota", "Mention a person or bot", "Erwähnen Sie eine Person oder einen Bot") };
+    ("composer.moreActions") => { tr!("Więcej opcji wiadomości", "More message options", "Weitere Nachrichtenoptionen") };
     ("composer.noPrivateAttachments") => { tr!("Załączniki w wiadomościach prywatnych nie są jeszcze dostępne", "Attachments in private messages are not available yet", "Anhänge in privaten Nachrichten sind noch nicht verfügbar") };
     ("composer.poll.addAnswer") => { tr!("Dodaj odpowiedź", "Add answer", "Antwort hinzufügen") };
     ("composer.poll.addEmoji") => { tr!("Dodaj emoji", "Add emoji", "Emoji hinzufügen") };
@@ -844,6 +849,7 @@ macro_rules! web {
     ("dm.showConversations") => { tr!("Pokaż rozmowy", "Show conversations", "Gespräche anzeigen") };
     ("dm.startCall") => { tr!("Rozpocznij rozmowę głosową", "Start a voice call", "Starten Sie einen Sprachanruf") };
     ("dm.systemIncomingCall") => { tr!("Dzwoni do Ciebie. Odbierz w Stellarr.", "Calling you. Answer in Stellarr.", "Sie anrufen. Antwort in Stellarr.") };
+    ("dm.toolbar") => { tr!("Rozmowa", "Conversation", "Gespräch") };
     ("dm.you") => { tr!("Ty", "You", "Sie") };
     ("drop.limits") => { tr!("Obrazy do 10 MB, audio do 25 MB, wideo do 100 MB", "Images up to 10 MB, audio up to 25 MB, video up to 100 MB", "Bilder bis zu 10 MB, Audio bis 25 MB, Video bis 100 MB") };
     ("e2ee.card.body") => { tr!("Po potwierdzeniu nowe wiadomości i pliki odczytacie tylko Wy. Wcześniejsze wiadomości zostaną, jakie są.", "Once you confirm, only the two of you can read new messages and files. Earlier messages stay as they are.", "Sobald Sie zustimmen, können nur Sie beide neue Nachrichten und Dateien lesen. Frühere Nachrichten bleiben unverändert.") };
@@ -1273,6 +1279,7 @@ macro_rules! web {
     ("room.cameraSettings") => { tr!("Ustawienia kamery", "Camera settings", "Kameraeinstellungen") };
     ("room.channelMaterials") => { tr!("Materiały z kanału", "Channel materials", "Inhalte des Kanals") };
     ("room.channelPanel") => { tr!("Panel kanału", "Channel panel", "Kanalleiste") };
+    ("room.channelTools") => { tr!("Narzędzia kanału", "Channel tools", "Kanalwerkzeuge") };
     ("room.closePanel") => { tr!("Zamknij panel", "Close panel", "Seitenleiste schließen") };
     ("room.closeThread") => { tr!("Zamknij wątek", "Close thread", "Thread schließen") };
     ("room.emptyMessage") => { tr!("Wiadomość bez tekstu", "Message without text", "Nachricht ohne Text") };
@@ -1366,10 +1373,12 @@ macro_rules! web {
     ("section.overviewDetail") => { tr!("Nazwa i miejsce w szynie", "Name and place in the rail", "Name und Ort in der Schiene") };
     ("section.permissionsDetail") => { tr!("Role, które mają dostęp do kanałów w tej sekcji", "Roles that have access to the channels in this section", "Rollen, die Zugriff auf die Kanäle in diesem Abschnitt haben") };
     ("section.permissionsDetailText") => { tr!("Kanały w tej sekcji dziedziczą to ustawienie, chyba że kanał ma własny wyjątek. Wyjątek kanału zawsze wygrywa.", "Channels in this section inherit this setting unless the channel has its own exception. The channel's exception always wins.", "Kanäle in diesem Abschnitt erben diese Einstellung, es sei denn, der Kanal hat eine eigene Ausnahme. Die Ausnahme des Kanals gewinnt immer.") };
+    ("section.placement") => { tr!("Miejsce nowej sekcji", "Where the new section goes", "Wo der neue Abschnitt hingeht") };
     ("section.previewDetail") => { tr!("Kanały przenosisz z menu kanału albo przeciągając je w szynie. Usunąć można tylko pustą sekcję.", "Move channels from a channel's menu, or by dragging them in the rail. Only an empty section can be deleted.", "Verschieben Sie Kanäle aus dem Menü eines Kanals oder ziehen Sie sie in die Schiene. Nur ein leerer Abschnitt kann gelöscht werden.") };
     ("section.removeFromSection") => { tr!("Usuń z sekcji", "Remove from section", "Aus dem Bereich entfernen") };
     ("section.saveFailed") => { tr!("Nie udało się zapisać zmian sekcji.", "The section changes could not be saved.", "Die Abschnittsänderungen konnten nicht gespeichert werden.") };
     ("section.settings") => { tr!("Ustawienia sekcji", "Section settings", "Bereichseinstellungen") };
+    ("section.settingsSections") => { tr!("Sekcje ustawień sekcji", "Section settings sections", "Kategorien der Bereichseinstellungen") };
     ("section.title") => { tr!("Sekcja", "Section", "Bereich") };
     ("security.actionFailed") => { tr!("Nie udało się. Spróbuj ponownie.", "That didn't work. Try again.", "Das hat nicht funktioniert. Versuchen Sie es noch einmal.") };
     ("security.codes.none") => { tr!("Nie masz już kodów zapasowych. Gdy stracisz drugi krok, nic innego Cię nie wpuści.", "None left. If you lose your second step, nothing else gets you in.", "Keine Codes mehr übrig. Geht Ihr zweiter Faktor verloren, können Sie sich nicht mehr anmelden.") };
@@ -1444,6 +1453,7 @@ macro_rules! web {
     ("server.notifications") => { tr!("Powiadomienia", "Notifications", "Benachrichtigungen") };
     ("server.overview") => { tr!("Przegląd", "Overview", "Übersicht") };
     ("server.roles") => { tr!("Role", "Roles", "Rollen") };
+    ("server.sections") => { tr!("Sekcje ustawień", "Settings sections", "Einstellungsbereiche") };
     ("server.settings") => { tr!("Ustawienia serwera", "Server settings", "Servereinstellungen") };
     ("session.accessRevoked") => { tr!("To konto nie ma już dostępu do tego serwera.", "This account no longer has access to this server.", "Dieses Konto hat keinen Zugriff mehr auf diesen Server.") };
     ("session.banned") => { tr!("Twoje konto zostało zbanowane na tym serwerze.", "Your account was banned from this server.", "Ihr Konto wurde von diesem Server gesperrt.") };
@@ -1530,6 +1540,7 @@ macro_rules! web {
     ("settings.roleName") => { tr!("Nazwa", "Name", "Name") };
     ("settings.save") => { tr!("Zapisz", "Save", "Speichern") };
     ("settings.sectionSettings") => { tr!("Ustawienia sekcji", "Section settings", "Bereichseinstellungen") };
+    ("settings.sections") => { tr!("Sekcje ustawień", "Settings sections", "Einstellungsbereiche") };
     ("settings.security.detail") => { tr!("E-mail, hasło, logowanie dwuetapowe i dostawcy logowania", "Email, password, two-step login and sign-in providers", "E-Mail, Passwort, Zwei-Faktor-Anmeldung und Anmeldedienste") };
     ("settings.security.title") => { tr!("Logowanie i bezpieczeństwo", "Login and security", "Anmeldung und Sicherheit") };
     ("settings.serverDescriptionPlaceholder") => { tr!("O czym jest ten serwer?", "What is this server about?", "Worum geht es bei diesem Server?") };
@@ -2353,6 +2364,7 @@ macro_rules! web_form {
     ("settings.soundMoved") => { tr!("{name}: miejsce {position} z {count}", "{name}: place {position} of {count}", "{name}: Platz {position} von {count}") };
     ("settings.soundSource") => { tr!("Źródło: {seconds}", "Source: {seconds}", "Quelle: {seconds}") };
     ("settings.stopSound") => { tr!("Zatrzymaj: {name}", "Stop: {name}", "Stopp: {name}") };
+    ("share.screenLabel") => { tr!("Udostępniany ekran: {name}", "Shared screen: {name}", "Freigegebener Bildschirm: {name}") };
     ("share.watchedBy") => { tr!("Oglądają: {names}", "Watching: {names}", "Sehen zu: {names}") };
     ("shell.hideChannelThreads") => { tr!("Ukryj wątki kanału {name}", "Hide threads in {name}", "Threads in {name} ausblenden") };
     ("shell.reorderDropped") => { tr!("Upuszczono kanał {name} na pozycji {position} z {count} w grupie {group}.", "Dropped channel {name} at position {position} of {count} in {group}.", "Fallenkanal {name} auf Position {position} von {count} in {group}.") };
