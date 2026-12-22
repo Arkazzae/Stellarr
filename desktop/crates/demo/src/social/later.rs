@@ -9,7 +9,7 @@ use crate::chat_ops::agenda::picker::{Hit, Part};
 use crate::chat_ops::agenda::send_menu::{self, Item, SendMenu};
 use crate::chat_ops::agenda::when::Card;
 pub(super) use crate::chat_ops::agenda::when::Spot;
-use crate::chat_ops::agenda::when::{Outcome, When};
+use crate::chat_ops::agenda::when::{Outcome, Over, When};
 #[cfg(test)]
 use crate::chat_ops::agenda::when::{ROOM_FOR_TIME, STRIP};
 use stellarr_client::chat_ops::agenda::clock::{self, Timestamp};
@@ -34,7 +34,7 @@ impl ChatScene {
             .at
             .filter(|_| self.dm_schedule_place().is_some())
     }
-    pub(super) fn dm_when(&self) -> Option<&When> {
+    pub(crate) fn dm_when(&self) -> Option<&When> {
         self.dm_schedule_place()?;
         self.social.later.when.as_deref()
     }
@@ -44,7 +44,8 @@ impl ChatScene {
             return;
         }
         let p = &mut self.social;
-        p.later.when = Some(Box::new(When::new(p.later.at)));
+        let when = When::new(p.later.at, self.shell.coarse);
+        p.later.when = Some(Box::new(when));
         p.hover = None;
         p.pressed = None;
         p.notice = "";
@@ -56,7 +57,7 @@ impl ChatScene {
         let a = self.social_area();
         let row = self.dm_row(a.x, a.width);
         let over = row.frame.y - row.strip - self.dm_waiting_reserve();
-        Some(when.card(row.frame, over, self.geometry.w))
+        Some(when.card(row.frame, over, self.geometry.w, Over::Page))
     }
     /// The popover's controls for the accessibility tree, in Tab's order.
     pub(super) fn dm_when_controls(&self) -> Option<Vec<(Button, Rect, &'static str)>> {
@@ -81,8 +82,10 @@ impl ChatScene {
             self.social.later.when = None;
             return false;
         };
-        if let Event::Move(x, y) = e {
-            self.pointer = Some((*x, *y));
+        match e {
+            Event::Move(x, y) => self.pointer = Some((*x, *y)),
+            Event::Leave => self.pointer = None,
+            _ => {}
         }
         let pointer = self.pointer;
         let Some(when) = self.social.later.when.as_deref_mut() else {
@@ -112,7 +115,7 @@ impl ChatScene {
         self.dm_schedule_place()?;
         Some(menu.layout((self.geometry.w, self.geometry.h), self.shell.coarse))
     }
-    pub(super) fn dm_menu(&self) -> Option<&SendMenu> {
+    pub(crate) fn dm_menu(&self) -> Option<&SendMenu> {
         self.dm_schedule_place()?;
         self.social.later.menu.as_deref()
     }
@@ -153,8 +156,10 @@ impl ChatScene {
             self.social.later.menu = None;
             return false;
         };
-        if let Event::Move(x, y) = e {
-            self.pointer = Some((*x, *y));
+        match e {
+            Event::Move(x, y) => self.pointer = Some((*x, *y)),
+            Event::Leave => self.pointer = None,
+            _ => {}
         }
         let pointer = self.pointer;
         let Some(menu) = self.social.later.menu.as_deref_mut() else {
@@ -243,7 +248,7 @@ impl ChatScene {
     }
     pub(super) fn paint_dm_when(&self, s: &mut Surface) {
         if let (Some(when), Some(card)) = (self.dm_when(), self.dm_when_card()) {
-            when.paint(s, &card)
+            self.paint_when(s, when, &card)
         }
     }
 }
@@ -286,9 +291,10 @@ mod tests {
             let mut scene = opened(w, h);
             let field = row(&scene).frame;
             let card = scene.dm_when_card().expect("the popover's card");
-            // Over the field, 12 px above it, as the web's stands over its form:
+            // Over the field, 8 px above its form, as the web's stands:
             // right-aligned and 320 wide, or the field's width on a phone.
-            assert_eq!(card.frame.y + card.frame.height as i32, field.y - 12);
+            let gap = if w >= 768 { 12 } else { 10 };
+            assert_eq!(card.frame.y + card.frame.height as i32, field.y - gap);
             if w >= 768 {
                 assert_eq!(card.frame.width, 320);
                 assert_eq!(
@@ -296,8 +302,8 @@ mod tests {
                     field.x + field.width as i32
                 );
             } else {
-                assert_eq!(card.frame.x, field.x - 4);
-                assert_eq!(card.frame.width, field.width + 8);
+                assert_eq!(card.frame.x, field.x);
+                assert_eq!(card.frame.width, field.width);
             }
             assert!(card.cancel.x < card.confirm.x);
             // Tomorrow at 9:00, the keyboard on the chosen day.

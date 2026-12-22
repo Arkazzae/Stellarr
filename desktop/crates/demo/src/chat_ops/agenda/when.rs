@@ -9,9 +9,10 @@
 //! **Zaplanuj** gives the draft its time; nothing is sent until the draft is.
 use super::picker::{self, Hit, Part, Picker};
 use super::*;
-use crate::composer::Look;
+use crate::composer::{Look, POP_IN};
+use crate::controls::{self, Place, State};
 use stellarr_client::chat_ops::agenda::clock::{self, Timestamp};
-use stellarr_ui::text::centred;
+use stellarr_ui::text::{Face, LineBox};
 
 /// The popover's controls, in the web's Tab order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,7 +37,6 @@ pub(crate) struct When {
     /// Where the keyboard is; it opens on the chosen day.
     pub focus: Spot,
     down: Option<Spot>,
-    hover: Option<Spot>,
 }
 
 /// Where the popover stands: its card, the month and time inside it, and
@@ -48,9 +48,19 @@ pub(crate) struct Card {
     pub confirm: Rect,
 }
 
-/// Over the field the popover keeps this far from what stands on the box:
-/// the web's 8 px under the form and the form's 4 px above the box.
-const GAP: i32 = 12;
+/// The field a popover stands over: the page's, or a thread's, whose panel
+/// has padding of its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Over {
+    Page,
+    Thread,
+}
+
+/// The card's padding and its line.
+const PAD: i32 = 15;
+/// What its two buttons keep from the note, and from each other.
+const FOOT_GAP: i32 = 12;
+const BETWEEN: i32 = 8;
 /// Under this width the popover spans the field, as on a phone.
 const NARROW: u32 = 768;
 /// A field narrower than this keeps the chip over the box, as the web's
@@ -59,35 +69,79 @@ pub(crate) const ROOM_FOR_TIME: u32 = 640;
 /// The chip's strip over the box: 28 px and the 6 px under it.
 pub(crate) const STRIP: i32 = 34;
 
-/// The chip: 10 px, the clock, 6 px, the label, 6 px and the 22 px ×, 4 px.
-pub(crate) fn chip_width(label: &str) -> u32 {
-    10 + 14 + 6 + width(label, 13) + 6 + 22 + 4
+/// The chip's words.
+const CHIP: Face = Face::new(13, 550);
+/// The chip's own margin and the row's gap, before the words beside it.
+pub(crate) const BESIDE_CHIP: u32 = 10;
+/// **Zaplanuj** on the send button.
+const LATER: Face = Face::new(13, 600);
+
+/// The ×, for a mouse and for a finger, whose × is taller than the chip.
+fn remove_size(coarse: bool) -> u32 {
+    if coarse { 36 } else { 22 }
+}
+/// The chip: 10 px, the clock, 6 px, the label, 6 px, the × and 4 px.
+pub(crate) fn chip_width(label: &str, coarse: bool) -> u32 {
+    10 + 14 + 6 + CHIP.width(label) + 6 + remove_size(coarse) + 4
 }
 /// **Zaplanuj** on the send button: the clock and the word, 12 px either side.
 pub(crate) fn later_width() -> u32 {
-    12 + 15 + 6 + width(web!("composer.schedule.send"), 13) + 12
+    12 + 15 + 6 + LATER.width(web!("composer.schedule.send")) + 12
 }
-/// The chip for a field whose words start at `words` in `frame`: in the
-/// row, before the words, where the field is at least 640 px wide, else
-/// over the box. Returns the chip and its ×.
-pub(crate) fn chip_rects(frame: Rect, words: i32, label: &str) -> (Rect, Rect) {
-    let w = chip_width(label);
-    let chip = if frame.width >= ROOM_FOR_TIME {
-        Rect::new(words, frame.y + (frame.height as i32 - 28) / 2, w, 28)
-    } else {
-        Rect::new(frame.x, frame.y - STRIP, w, 28)
+/// The chip and its ×: in the row of `frame`, before the words that would
+/// start at `words`, or over the box where they have no room beside it.
+pub(crate) fn chip_rects(
+    frame: Rect,
+    words: Option<i32>,
+    label: &str,
+    coarse: bool,
+) -> (Rect, Rect) {
+    let w = chip_width(label, coarse);
+    let chip = match words {
+        Some(x) => Rect::new(x, frame.y + (frame.height as i32 - 28) / 2, w, 28),
+        None => Rect::new(frame.x, frame.y - STRIP, w, 28),
     };
-    let remove = Rect::new(chip.x + chip.width as i32 - 26, chip.y + 3, 22, 22);
-    (chip, remove)
+    let size = remove_size(coarse);
+    let x = chip.x + chip.width as i32 - 4 - size as i32;
+    let y = chip.y + (28 - size as i32) / 2;
+    (chip, Rect::new(x, y, size, size))
+}
+
+fn confirms() -> controls::Button<'static> {
+    controls::Button::new(controls::Look::Primary, web!("composer.schedule.confirm"))
+}
+fn cancels() -> controls::Button<'static> {
+    controls::Button::new(controls::Look::Plain, web!("common.cancel"))
+}
+
+impl Card {
+    /// The card for `picker` from `x`, `width` wide; `top` puts a card as
+    /// tall as it is told.
+    pub(crate) fn new(picker: &Picker, x: i32, width: u32, top: impl FnOnce(u32) -> i32) -> Self {
+        let inner = width.saturating_sub(2 * PAD as u32).max(1);
+        let tall = picker.height(inner);
+        let high = Place::Room.height(&confirms());
+        let height = tall + high + (2 * PAD + FOOT_GAP) as u32;
+        let y = top(height);
+        let foot = y + PAD + tall as i32 + FOOT_GAP;
+        let wide = Place::Room.width(&confirms());
+        let confirm = Rect::new(x + width as i32 - PAD - wide as i32, foot, wide, high);
+        let wide = Place::Room.width(&cancels());
+        Self {
+            frame: Rect::new(x, y, width, height),
+            area: Rect::new(x + PAD, y + PAD, inner, tall),
+            cancel: Rect::new(confirm.x - BETWEEN - wide as i32, foot, wide, high),
+            confirm,
+        }
+    }
 }
 
 impl When {
-    pub(crate) fn new(initial: Option<Timestamp>) -> Self {
+    pub(crate) fn new(initial: Option<Timestamp>, coarse: bool) -> Self {
         Self {
-            picker: Picker::schedule(clock::zone(), None, initial),
+            picker: Picker::schedule(clock::zone(), None, initial).touch(coarse),
             focus: Spot::Pick(Part::Grid),
             down: None,
-            hover: None,
         }
     }
     /// Tab's stops: the month's arrows while they can move, the grid, the
@@ -107,48 +161,35 @@ impl When {
         }
         list
     }
-    /// Right-aligned with the box `field`, 320 px wide, standing 12 px over
-    /// `over`, the top of what stands on the box; in a window under 768 px
-    /// the width of the field.
-    pub(crate) fn card(&self, field: Rect, over: i32, window: u32) -> Card {
-        let f = field;
-        let (x, width) = if window < NARROW {
-            (f.x - 4, f.width + 8)
-        } else {
-            let width = window.saturating_sub(32).min(320);
-            (f.x + f.width as i32 - width as i32, width)
+    /// Right-aligned with the box `field` and 320 px wide, over `top`, the
+    /// top of what stands on the box: 8 px off its form, whose own padding
+    /// is between them. In a window under 768 px it is as wide as the box.
+    pub(crate) fn card(&self, field: Rect, top: i32, window: u32, over: Over) -> Card {
+        let narrow = window < NARROW;
+        let gap = match over {
+            Over::Thread => 16,
+            Over::Page if narrow => 10,
+            Over::Page => 12,
         };
-        let inner = width.saturating_sub(28).max(1);
-        let tall = self.picker.height(inner);
-        let height = 14 + tall + 12 + 34 + 14;
-        let y = (over - GAP - height as i32).max(8);
-        let foot = y + 14 + tall as i32 + 12;
-        let right = x + width as i32 - 14;
-        let confirm = picker::button_width(web!("composer.schedule.confirm"));
-        let cancel = picker::button_width(web!("common.cancel"));
-        let confirm = Rect::new(right - confirm as i32, foot, confirm, 34);
-        Card {
-            frame: Rect::new(x, y, width, height),
-            area: Rect::new(x + 14, y + 14, inner, tall),
-            cancel: Rect::new(confirm.x - 8 - cancel as i32, foot, cancel, 34),
-            confirm,
-        }
+        let (x, width) = if narrow {
+            (field.x, field.width)
+        } else {
+            // It stands 20 px off the edge; a thread's box only 16.
+            let inset = if over == Over::Thread { 4 } else { 0 };
+            let width = window.saturating_sub(32).min(320);
+            (field.x + field.width as i32 - inset - width as i32, width)
+        };
+        Card::new(&self.picker, x, width, |tall| {
+            (top - gap - tall as i32).max(8)
+        })
     }
     /// The controls for the accessibility tree, in Tab's order, with the
     /// web's names; the grid's name is its focused day's, `day_name`.
     pub(crate) fn controls(&self, card: &Card) -> Vec<(Spot, Rect, &'static str)> {
         let p = &self.picker;
         let area = card.area;
-        let prev = Rect::new(area.x + area.width as i32 - 62, area.y, 30, picker::HEAD);
-        let next = Rect::new(area.x + area.width as i32 - 30, area.y, 30, picker::HEAD);
-        let grid_top = area.y + picker::HEAD as i32 + 12;
-        let time = p.time_rect(area);
-        let grid = Rect::new(
-            area.x,
-            grid_top,
-            area.width,
-            (time.y - 12 - grid_top).max(0) as u32,
-        );
+        let (prev, next) = (Picker::prev_rect(area), Picker::next_rect(area));
+        let (grid, time) = (p.grid_rect(area), p.time_rect(area));
         self.order()
             .into_iter()
             .map(|spot| {
@@ -195,11 +236,7 @@ impl When {
     pub(crate) fn event(&mut self, e: &Event, card: &Card, pointer: Option<(i32, i32)>) -> Outcome {
         let focus = self.focus;
         match e {
-            Event::Move(x, y) => self.hover = self.spot_at(card, *x, *y),
-            Event::Leave | Event::Blur => {
-                self.hover = None;
-                self.down = None;
-            }
+            Event::Leave | Event::Blur => self.down = None,
             Event::Down => {
                 let Some((x, y)) = pointer else {
                     return Outcome::Open;
@@ -280,32 +317,52 @@ impl When {
         }
         Outcome::Open
     }
-    pub(crate) fn paint(&self, s: &mut Surface, card: &Card) {
-        s.rounded(card.frame, 12, PANEL);
-        s.border(card.frame, 12, 1, LINE);
-        let part = match self.focus {
-            Spot::Pick(part) => Some(part),
-            _ => None,
-        };
-        self.picker.draw(s, card.area, part);
-        let blocked = self.picker.checked().is_err();
-        for (spot, r, label, style) in [
-            (Spot::Cancel, card.cancel, web!("common.cancel"), 1),
-            (
-                Spot::Confirm,
-                card.confirm,
-                web!("composer.schedule.confirm"),
-                0,
-            ),
-        ] {
-            let lit = self.focus == spot || self.hover == Some(spot);
-            let dim = spot == Spot::Confirm && blocked;
-            picker::button(s, r, label, style, lit && !dim, dim);
-        }
-    }
 }
 
 impl ChatScene {
+    pub(crate) fn paint_when(&self, s: &mut Surface, when: &When, card: &Card) {
+        let (focus, down) = (Some(when.focus), when.down);
+        self.paint_schedule_card(s, "composer.schedule", &when.picker, card, focus, down);
+    }
+    /// The card that picks a time, over a field or over the list of
+    /// scheduled messages, each under a `name` of its own: it rises as it
+    /// opens. `focus` has the keyboard, and the press on `down` is held.
+    pub(crate) fn paint_schedule_card(
+        &self,
+        s: &mut Surface,
+        name: &'static str,
+        picker: &Picker,
+        card: &Card,
+        focus: Option<Spot>,
+        down: Option<Spot>,
+    ) {
+        let pose = s.play(name, (), &POP_IN);
+        s.group(pose, card.frame, |s| {
+            self.rail_pop_shadow(s, card.frame, 14, 255);
+            s.rounded(card.frame, 14, PANEL);
+            s.border(card.frame, 14, 1, self.appearance.tones.line_subtle);
+            let part = match focus {
+                Some(Spot::Pick(part)) => Some(part),
+                _ => None,
+            };
+            self.paint_day_picker(s, picker, card.area, part);
+            let kit = self.kit(Place::Room, PANEL);
+            let blocked = picker.checked().is_err();
+            for (spot, r, button, off) in [
+                (Spot::Cancel, card.cancel, cancels(), false),
+                (Spot::Confirm, card.confirm, confirms(), blocked),
+            ] {
+                let hot = !off && self.pointer.is_some_and(|(x, y)| r.contains(x, y));
+                let state = State {
+                    hot,
+                    down: hot && down == Some(spot),
+                    focus: self.keyed(focus == Some(spot)),
+                    off,
+                };
+                kit.button(s, r, &button, state);
+            }
+        });
+    }
     /// The draft's time, with the × that drops it; red once the time has
     /// passed or lies too far, until it is changed.
     pub(crate) fn paint_time_chip(
@@ -315,72 +372,45 @@ impl ChatScene {
         at: Timestamp,
         look: Look,
     ) {
+        let tones = &self.appearance.tones;
         let now = Timestamp::now();
-        let (bg, ink) = if clock::problem(at, now).is_some() {
-            (self.role_tint(12, 40), RED)
+        let (bg, ink, role) = if clock::problem(at, now).is_some() {
+            (tones.danger_soft, RED, 12)
         } else {
-            (SOFT, LILAC)
+            (tones.accent_soft, LILAC, 8)
         };
         s.rounded(chip, 6, bg);
         stellarr_ui::icons::draw(s, "clock", chip.x + 10, chip.y + 7, 14, ink);
         let words = picker::when_label(at, now, &clock::zone());
-        let y = chip.y + centred(13, chip.height);
-        draw(s, chip.x + 30, y, &words, 13, ink);
-        if look.hover || look.focus {
-            s.rounded(remove, 6, Color::rgba(ink.r, ink.g, ink.b, 36));
+        let line = LineBox::centred(13, chip.y, chip.height);
+        CHIP.draw(s, chip.x + 30, line, &words, ink);
+        if look.hover {
+            s.rounded(remove, 6, self.role_tint(role, 36));
         }
         if look.focus {
-            s.border(
-                Rect::new(
-                    remove.x - 2,
-                    remove.y - 2,
-                    remove.width + 4,
-                    remove.height + 4,
-                ),
-                8,
-                2,
-                LILAC,
-            );
+            self.rail_ring(s, remove, 6, 2, false);
         }
-        stellarr_ui::icons::draw(s, "x", remove.x + 4, remove.y + 4, 14, ink);
+        let inset = (remove.width as i32 - 14) / 2;
+        stellarr_ui::icons::draw(s, "x", remove.x + inset, remove.y + inset, 14, ink);
     }
-    /// The send button while the draft has a time: the clock and
-    /// **Zaplanuj**, as the web's `.later`.
-    pub(crate) fn paint_later_send(&self, s: &mut Surface, r: Rect, look: Look, busy: bool) {
-        s.rounded(r, 8, BRAND);
+    /// What the send button says while the draft has a time: the clock and
+    /// **Zaplanuj**, on the box `r`.
+    pub(crate) fn paint_later_words(&self, s: &mut Surface, r: Rect) {
         let y = r.y + (r.height as i32 - 15) / 2;
         stellarr_ui::icons::draw(s, "clock", r.x + 12, y, 15, ON_BRAND);
-        let words = web!("composer.schedule.send");
-        draw(
-            s,
-            r.x + 33,
-            r.y + centred(13, r.height),
-            words,
-            13,
-            ON_BRAND,
-        );
-        if busy {
-            s.rounded(r, 8, self.role_tint(2, 115))
-        }
-        if look.focus {
-            s.border(
-                Rect::new(r.x - 2, r.y - 2, r.width + 4, r.height + 4),
-                10,
-                2,
-                LILAC,
-            );
-        }
+        let line = LineBox::centred(13, r.y, r.height);
+        LATER.draw(s, r.x + 33, line, web!("composer.schedule.send"), ON_BRAND);
     }
-}
-
-/// A box that will schedule rather than send says so at its edge: the
-/// accent border and the 3 px accent-soft ring of the web's `.scheduled`.
-pub(crate) fn paint_scheduled_edge(s: &mut Surface, f: Rect) {
-    s.border(
-        Rect::new(f.x - 3, f.y - 3, f.width + 6, f.height + 6),
-        19,
-        3,
-        SOFT,
-    );
-    s.border(f, 16, 1, BRAND);
+    /// A box that will schedule rather than send says so at its edge: the
+    /// accent border and the 3 px accent-soft ring of the web's `.scheduled`.
+    pub(crate) fn paint_scheduled_edge(&self, s: &mut Surface, f: Rect) {
+        self.paint_soft_ring(s, f, 16);
+        s.border(f, 16, 1, BRAND);
+    }
+    /// 3 px of the soft accent round a box of `radius`: `0 0 0 3px
+    /// var(--accent-soft)`.
+    pub(crate) fn paint_soft_ring(&self, s: &mut Surface, r: Rect, radius: u32) {
+        let ring = Rect::new(r.x - 3, r.y - 3, r.width + 6, r.height + 6);
+        s.border(ring, radius + 3, 3, self.appearance.tones.accent_soft);
+    }
 }

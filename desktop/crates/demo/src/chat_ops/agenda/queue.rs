@@ -930,7 +930,7 @@ impl ChatScene {
                 Some(Spot::Pick(part)) => Some(part),
                 _ => None,
             };
-            p.draw(s, area, part);
+            self.paint_day_picker(s, p, area, part);
             for spot in [Spot::Keep, Spot::Reschedule] {
                 if let Some(r) = l.rect(spot) {
                     let (label, style) = if spot == Spot::Keep {

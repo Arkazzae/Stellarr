@@ -1012,8 +1012,7 @@ impl ChatScene {
             s.shadow(at, 12, 4, 14, self.appearance.tones.elev_pop);
             s.rounded(at, 12, PANEL);
             s.border(at, 12, 1, LINE);
-            let part = self.keyed(true).then_some(w.part);
-            picker.draw(s, Self::month_grid(at), part);
+            self.paint_day_picker(s, picker, Self::month_grid(at), Some(w.part));
         }
     }
     pub(crate) fn import_cursor(&self) -> Cursor {

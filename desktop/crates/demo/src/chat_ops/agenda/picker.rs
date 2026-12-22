@@ -5,7 +5,7 @@
 //! The note says when a message goes out or why it cannot.
 use super::*;
 use stellarr_client::chat_ops::agenda::clock::{self, Date, Problem, TimeZone, Timestamp};
-use stellarr_ui::text::centred;
+use stellarr_ui::text::{Face, LineBox, centred, in_input};
 
 /// How far ahead a day may be picked.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,13 +39,22 @@ pub(crate) struct Picker {
     pub day: Date,
     /// Absent where only a day is picked.
     pub time: Option<Draft>,
+    /// A finger works it (`pointer: coarse`): taller days and time.
+    coarse: bool,
 }
-pub(crate) const HEAD: u32 = 30;
+/// The month's name between its arrows, and an arrow.
+const HEAD: u32 = 30;
+/// What the head, the grid, the time and the note stand apart.
 const GAP: u32 = 12;
-const CELL: u32 = 32;
-const LABELS: u32 = 22;
-const TIME: u32 = 38;
-const LINE_H: u32 = 19;
+/// Between two days, both ways.
+const SPACE: u32 = 2;
+/// The weekdays, 25.6 px, and the space under them.
+const LABELS: u32 = 28;
+/// The time zone's distance from the time.
+const BESIDE: u32 = 8;
+/// The note is 13 px at 1.45, in hundredths of a pixel.
+const NOTE: Face = Face::regular(13);
+const NOTE_LINE: u32 = 1885;
 
 fn first_of(day: Date) -> Date {
     clock::add_days(day, 1 - i64::from(day.day()))
@@ -199,6 +208,7 @@ impl Picker {
             view: first_of(day),
             day,
             time: Some(draft(time)),
+            coarse: false,
         }
     }
     pub(crate) fn days(zone: TimeZone, fixed: Option<Timestamp>, day: Date, reach: i64) -> Self {
@@ -209,6 +219,7 @@ impl Picker {
             view: first_of(day),
             day,
             time: None,
+            coarse: false,
         }
     }
     /// Opens on `day`, or today when there is none or it is yet to come.
@@ -219,6 +230,16 @@ impl Picker {
         it.day = day.filter(|day| it.allowed(*day)).unwrap_or(today);
         it.view = first_of(it.day);
         it
+    }
+    /// The picker for a finger, or for a mouse.
+    pub(crate) fn touch(self, coarse: bool) -> Self {
+        Self { coarse, ..self }
+    }
+    fn cell(&self) -> u32 {
+        if self.coarse { 40 } else { 32 }
+    }
+    fn time_height(&self) -> u32 {
+        if self.coarse { 44 } else { 38 }
     }
     /// "Grudzień 2026": the month on show, which names the dialog around it.
     pub(crate) fn month(&self) -> String {
@@ -358,7 +379,7 @@ impl Picker {
         ((lead + month_length(self.view) + 6) / 7) as u32
     }
     fn grid_height(&self) -> u32 {
-        LABELS + self.rows() * (CELL + 2)
+        LABELS + self.rows() * (self.cell() + SPACE) - SPACE
     }
     /// Height of the head and the grid, and with a time its row and note.
     pub(crate) fn height(&self, w: u32) -> u32 {
@@ -366,37 +387,47 @@ impl Picker {
         if self.time.is_none() {
             return base;
         }
-        let lines = wrap(&self.note().0, 13, w.max(1)).count() as u32;
-        base + GAP + TIME + GAP + lines.max(1) * LINE_H
+        let lines = NOTE.line_count(&self.note().0, w.max(1)).max(1);
+        base + GAP + self.time_height() + GAP + (lines * NOTE_LINE).div_ceil(100)
+    }
+    /// Column `i` of the seven that share `r`: its left edge and its width,
+    /// on whole pixels.
+    fn column(r: Rect, i: i64) -> (i32, u32) {
+        let (wide, space) = (i64::from(r.width), i64::from(SPACE));
+        let step = wide + space;
+        let left = (2 * i * step + 7) / 14;
+        let right = (2 * (i + 1) * step + 7) / 14 - space;
+        (r.x + left as i32, (right - left).max(0) as u32)
     }
     fn cells(&self, r: Rect) -> impl Iterator<Item = (Date, Rect)> + '_ {
-        let col = r.width.saturating_sub(12) / 7;
         let top = r.y + (HEAD + GAP + LABELS) as i32;
         let lead = clock::weekday(self.view) as i64;
+        let high = self.cell();
         (0..month_length(self.view)).map(move |i| {
             let n = lead + i;
-            let rect = Rect::new(
-                r.x + (n % 7) as i32 * (col + 2) as i32,
-                top + (n / 7) as i32 * (CELL + 2) as i32,
-                col,
-                CELL,
-            );
-            (clock::add_days(self.view, i), rect)
+            let (x, w) = Self::column(r, n % 7);
+            let y = top + (n / 7) as i32 * (high + SPACE) as i32;
+            (clock::add_days(self.view, i), Rect::new(x, y, w, high))
         })
     }
-    fn prev_rect(r: Rect) -> Rect {
+    pub(crate) fn prev_rect(r: Rect) -> Rect {
         Rect::new(r.x + r.width as i32 - 62, r.y, 30, HEAD)
     }
-    fn next_rect(r: Rect) -> Rect {
+    pub(crate) fn next_rect(r: Rect) -> Rect {
         Rect::new(r.x + r.width as i32 - 30, r.y, 30, HEAD)
     }
+    /// The weekdays and the days under them.
+    pub(crate) fn grid_rect(&self, r: Rect) -> Rect {
+        let top = r.y + (HEAD + GAP) as i32;
+        Rect::new(r.x, top, r.width, self.grid_height())
+    }
     pub(crate) fn time_rect(&self, r: Rect) -> Rect {
-        let zone = width(&self.zone_name(), 12) + 8;
+        let zone = width(&self.zone_name(), 12) + BESIDE;
         Rect::new(
             r.x,
             r.y + (HEAD + GAP + self.grid_height() + GAP) as i32,
             r.width.saturating_sub(zone),
-            TIME,
+            self.time_height(),
         )
     }
     fn zone_name(&self) -> String {
@@ -416,88 +447,111 @@ impl Picker {
             .find(|(_, cell)| cell.contains(x, y))
             .map(|(day, _)| Hit::Day(day))
     }
-    pub(crate) fn draw(&self, s: &mut Surface, r: Rect, focus: Option<Part>) {
-        draw(s, r.x, r.y + centred(15, HEAD), &self.month(), 15, INK);
-        for (part, rect, icon, on) in [
-            (Part::Prev, Self::prev_rect(r), "caretL", self.can_back()),
-            (Part::Next, Self::next_rect(r), "caretR", self.can_on()),
+}
+
+impl ChatScene {
+    /// The month with its days in `r`, and with a time its field and the
+    /// note under it. `focus` is the part that has the keyboard.
+    pub(crate) fn paint_day_picker(
+        &self,
+        s: &mut Surface,
+        p: &Picker,
+        r: Rect,
+        focus: Option<Part>,
+    ) {
+        let tones = &self.appearance.tones;
+        let hot = |r: Rect| self.pointer.is_some_and(|(x, y)| r.contains(x, y));
+        let head = LineBox::centred(14, r.y, HEAD);
+        Face::new(14, 600).draw(s, r.x, head, &p.month(), INK);
+        for (part, at, icon, on) in [
+            (Part::Prev, Picker::prev_rect(r), "caretL", p.can_back()),
+            (Part::Next, Picker::next_rect(r), "caretR", p.can_on()),
         ] {
-            if focus == Some(part) {
-                s.rounded(rect, 6, OVER);
-                s.border(rect, 6, 1, LILAC);
+            let lit = on && hot(at);
+            if lit {
+                s.rounded(at, 6, OVER);
             }
-            let color = if !on {
-                LINE
-            } else if focus == Some(part) {
-                INK
-            } else {
-                DIM
+            if self.keyed(focus == Some(part)) {
+                self.rail_ring(s, at, 6, 2, false);
+            }
+            let color = match (on, lit) {
+                (false, _) => self.role_tint(6, 89),
+                (_, true) => INK,
+                _ => DIM,
             };
-            stellarr_ui::icons::draw(s, icon, rect.x + 7, rect.y + 7, 16, color);
+            stellarr_ui::icons::draw(s, icon, at.x + 7, at.y + 7, 16, color);
         }
-        let col = r.width.saturating_sub(12) / 7;
-        let labels = r.y + (HEAD + GAP) as i32;
+        let grid = p.grid_rect(r);
         for i in 0..7 {
-            let name = weekday_short(i);
-            let x = r.x
-                + i as i32 * (col + 2) as i32
-                + (col.saturating_sub(width(name, 11)) / 2) as i32;
-            draw(s, x, labels + 5, name, 11, DIM);
+            let (x, w) = Picker::column(r, i);
+            let name = weekday_short(i as usize);
+            let x = x + (w as i32 - width(name, 11) as i32) / 2;
+            draw(s, x, LineBox::centred(11, grid.y, 26), name, 11, DIM);
         }
-        let today = self.today();
-        for (day, cell) in self.cells(r) {
-            let chosen = day == self.day;
+        let today = p.today();
+        for (day, cell) in p.cells(r) {
+            let (chosen, open) = (day == p.day, p.allowed(day));
             if chosen {
                 s.rounded(cell, 6, BRAND);
-                if focus == Some(Part::Grid) {
-                    s.border(cell, 6, 1, LILAC);
-                }
-            } else if day == today {
-                s.border(cell, 6, 1, DIM);
+            } else if open && hot(cell) {
+                s.rounded(cell, 6, OVER);
             }
-            let label = day.day().to_string();
-            let color = if chosen {
-                ON_BRAND
-            } else if self.allowed(day) {
-                INK
-            } else {
-                LINE
+            if day == today {
+                s.border(cell, 6, 1, tones.line_strong);
+            }
+            if chosen && self.keyed(focus == Some(Part::Grid)) {
+                self.rail_ring(s, cell, 6, 2, false);
+            }
+            let (face, color) = match (chosen, open) {
+                (true, _) => (Face::new(13, 600), ON_BRAND),
+                (_, true) => (Face::regular(13), INK),
+                _ => (Face::regular(13), self.role_tint(6, 115)),
             };
-            let x = cell.x + (cell.width.saturating_sub(width(&label, 13)) / 2) as i32;
-            draw(s, x, cell.y + 8, &label, 13, color);
+            let (face, label) = (face.tabular(), day.day().to_string());
+            let x = cell.x + (cell.width as i32 - face.width(&label) as i32) / 2;
+            let line = LineBox::centred(13, cell.y, cell.height);
+            face.draw(s, x, line, &label, color);
         }
-        let Some(time) = &self.time else { return };
-        let field = self.time_rect(r);
+        let Some(time) = &p.time else { return };
+        let field = p.time_rect(r);
         let focused = focus == Some(Part::Time);
-        s.rounded(field, 8, FIELD);
-        s.border(field, 8, 1, if focused { LILAC } else { LINE });
+        let edge = if focused {
+            tones.line_strong
+        } else {
+            tones.line_subtle
+        };
+        s.rounded(field, 10, FIELD);
+        s.border(field, 10, 1, edge);
+        let size = if p.coarse { 16 } else { 14 };
+        let face = Face::new(size, 400);
+        let (x, y) = (field.x + 13, field.y + in_input(size, field.height));
+        let bar = Rect::new(
+            x,
+            field.y + (field.height as i32 - size as i32 - 6) / 2,
+            1,
+            size + 6,
+        );
         s.with_clip(field, |s| {
             if focused && time.anchor.is_some() && !time.body.is_empty() {
-                s.fill(
-                    Rect::new(field.x + 12, field.y + 9, width(&time.body, 14), 20),
-                    BRAND,
-                );
+                let all = Rect::new(bar.x, bar.y, face.width(&time.body), bar.height);
+                s.fill(all, BRAND);
             }
-            draw(s, field.x + 12, field.y + 10, &time.body, 14, INK);
+            face.draw(s, x, y, &time.body, INK);
             if focused {
-                let caret = caret_x(&time.body, 14, time.caret) as i32;
-                s.fill(Rect::new(field.x + 12 + caret, field.y + 9, 1, 20), LILAC);
+                let caret = face.caret_x(&time.body, time.caret) as i32;
+                s.fill(Rect::new(x + caret, bar.y, bar.width, bar.height), INK);
             }
         });
-        let zone = self.zone_name();
-        draw(
-            s,
-            r.x + r.width as i32 - width(&zone, 12) as i32,
-            field.y + centred(12, TIME),
-            &zone,
-            12,
-            DIM,
-        );
-        let (note, problem) = self.note();
-        let mut y = field.y + (TIME + GAP) as i32;
-        for line in wrap(&note, 13, r.width.max(1)) {
-            draw(s, r.x, y + 1, line, 13, if problem { RED } else { DIM });
-            y += LINE_H as i32;
+        let zone = p.zone_name();
+        let line = LineBox::centred(12, field.y, field.height);
+        let x = r.x + r.width as i32 - width(&zone, 12) as i32;
+        draw(s, x, line, &zone, 12, DIM);
+        let (note, problem) = p.note();
+        let color = if problem { tones.warn_text } else { DIM };
+        let top = field.y + (field.height + GAP) as i32;
+        for (i, line) in NOTE.wrap(&note, r.width.max(1)).enumerate() {
+            let at = LineBox::below(13, NOTE_LINE, top, (i as u32 * NOTE_LINE) as i32);
+            NOTE.draw(s, r.x, at, line, color);
         }
     }
 }
@@ -620,7 +674,22 @@ mod tests {
         assert_eq!(first, jiff_date(2026, 11, 1));
         assert_eq!(p.hit(r, cell.x + 3, cell.y + 3), Some(Hit::Day(first)));
         assert!(cell.x > r.x + 200);
-        assert_eq!(p.height(292), HEAD + GAP + LABELS + 6 * (CELL + 2));
+        assert_eq!(p.height(292), 30 + 12 + 28 + 6 * 34 - 2);
+        // The seven columns fill the width, whatever is left over by seven.
+        for wide in 280..=294 {
+            let r = Rect::new(10, 20, wide, 400);
+            let (x, w) = Picker::column(r, 6);
+            assert_eq!(Picker::column(r, 0).0, r.x);
+            assert_eq!(x + w as i32, r.x + wide as i32);
+            for i in 0..6 {
+                let ((x, w), next) = (Picker::column(r, i), Picker::column(r, i + 1));
+                assert_eq!(x + w as i32 + 2, next.0);
+            }
+        }
+        // A finger gets days of 40 px.
+        let tall = Picker::days(warsaw(), Some(now), jiff_date(2026, 11, 28), 365).touch(true);
+        assert_eq!(tall.cells(r).next().unwrap().1.height, 40);
+        assert_eq!(tall.height(292), 30 + 12 + 28 + 6 * 42 - 2);
         assert_eq!(
             p.hit(r, r.x + r.width as i32 - 10, r.y + 10),
             Some(Hit::Part(Part::Next))

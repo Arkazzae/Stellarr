@@ -127,7 +127,9 @@ impl ChatScene {
         let time = self.thread_time_label();
         let inline = width >= when::ROOM_FOR_TIME;
         let shift = match &time {
-            Some((_, label)) if inline => when::chip_width(label) + 8,
+            Some((_, label)) if inline => {
+                when::chip_width(label, self.shell.coarse) + when::BESIDE_CHIP
+            }
             _ => 0,
         };
         let grow = if time.is_some() && payload {
@@ -168,8 +170,8 @@ impl ChatScene {
         let mut row = composer::row(frame, field, fit, true, slots.len(), payload);
         let shown = time.as_ref().filter(|_| command.is_none() || !inline);
         let chip = shown.map(|(_, label)| {
-            let words = if inline { row.text.x } else { frame.x };
-            when::chip_rects(frame, words, label)
+            let words = inline.then_some(row.text.x);
+            when::chip_rects(frame, words, label, self.shell.coarse)
         });
         row.text = narrowed(row.text);
         // The send button widens to the left to say it schedules.
@@ -771,7 +773,7 @@ impl ChatScene {
         };
         self.paint_lead(s, laid.lead, lead, focused);
         if self.commanding() {
-            self.paint_thread_time(s, laid, false);
+            self.paint_thread_time(s, laid);
             return self.paint_arguments(s);
         }
         let go = if t.rows.is_empty() || laid.send.is_none() {
@@ -783,10 +785,17 @@ impl ChatScene {
         } else {
             Go::Ready
         };
-        let slide = if laid.at.is_some() {
+        let timed = laid.at.is_some();
+        self.paint_thread_time(s, laid);
+        let send = Look {
+            active: self.later_menu_layout().is_some(),
+            focus: timed && focused && self.panel.stop == Some(Hit::Send),
+            ..look(laid.go)
+        };
+        self.paint_send_as(s, laid.go, send, go, timed);
+        let slide = if timed {
             0
         } else {
-            self.paint_send(s, laid.go, look(laid.go), go);
             self.send_slide(s, Site::Thread, go != Go::Away)
         };
         for &(c, r) in &laid.slots {
@@ -833,12 +842,10 @@ impl ChatScene {
                 _ => {}
             }
         }
-        let busy = !t.rows.is_empty() && (pending || blocked);
         let hand = self.message_hand(self.geometry.w);
         let hint = web!("room.threadPlaceholder");
         let typing = typing && !self.keys_over_field();
         self.paint_draft(s, laid.text, draft, hand, hint, typing);
-        self.paint_thread_time(s, laid, busy);
         if t.format {
             let bar = self.thread_format(laid);
             self.paint_format_bar(s, &bar, |c| {

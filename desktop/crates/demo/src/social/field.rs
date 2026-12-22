@@ -110,11 +110,10 @@ impl ChatScene {
         let label = later
             .filter(|_| !(alone && inline))
             .map(|at| picker::when_label(at, Timestamp::now(), &clock::zone()));
-        let chip_w = label.as_deref().map_or(0, when::chip_width);
-        let shift = if inline && label.is_some() {
-            chip_w + 8
-        } else {
-            0
+        let coarse = self.shell.coarse;
+        let shift = match &label {
+            Some(label) if inline => when::chip_width(label, coarse) + when::BESIDE_CHIP,
+            _ => 0,
         };
         let narrowed = |t: Rect| {
             Rect::new(
@@ -152,16 +151,8 @@ impl ChatScene {
         } else {
             0
         };
-        let chip = label.map(|label| {
-            // The strip is what a box too narrow for the time has.
-            let most = if inline {
-                width
-            } else {
-                when::ROOM_FOR_TIME - 1
-            };
-            let at = Rect::new(x, frame.y, width.min(most), height);
-            when::chip_rects(at, words.x, &label)
-        });
+        let beside = inline.then_some(words.x);
+        let chip = label.map(|label| when::chip_rects(frame, beside, &label, coarse));
         Row {
             frame,
             lead: row.lead,
@@ -195,7 +186,7 @@ impl ChatScene {
         self.paint_box(s, row.frame, Site::Private, within);
         // A box that will schedule rather than send says so at its edge.
         if self.dm_later_at().is_some() {
-            when::paint_scheduled_edge(s, row.frame);
+            self.paint_scheduled_edge(s, row.frame);
         }
         if let (Some(chip), Some(at)) = (row.chip, self.dm_later_at()) {
             self.paint_time_chip(s, chip, at, look(&Button::DropTime));
@@ -221,10 +212,15 @@ impl ChatScene {
             Some(_) if busy => Go::Sending,
             Some(_) => Go::Ready,
         };
-        let slide = if row.chip.is_some() {
+        let timed = row.chip.is_some();
+        let send = Look {
+            active: self.dm_menu().is_some(),
+            ..look(&Button::Submit)
+        };
+        self.paint_send_as(s, row.go, send, go, timed);
+        let slide = if timed {
             0
         } else {
-            self.paint_send(s, row.go, look(&Button::Submit), go);
             self.send_slide(s, Site::Private, go != Go::Away)
         };
         for (button, r) in &row.slots {
@@ -261,9 +257,6 @@ impl ChatScene {
                     },
                 ),
             }
-        }
-        if let (Some(r), Some(_)) = (row.send, row.chip) {
-            self.paint_later_send(s, r, look(&Button::Submit), busy);
         }
         let keys = keys && !self.keys_over_field();
         self.paint_draft(s, row.text, &p.field, self.dm_hand(), &self.dm_hint(), keys);

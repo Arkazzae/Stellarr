@@ -234,7 +234,7 @@ impl ChatScene {
     /// The field: `line-subtle` at rest, `line` and the hover surface while
     /// anything inside it has focus. There is no separate ring.
     pub(crate) fn paint_box(&self, s: &mut Surface, r: Rect, site: Site, focused: bool) {
-        let (back, edge) = if focused {
+        let (back, edge) = if focused && !self.choosing_time() {
             (OVER, LINE)
         } else {
             (FIELD, self.appearance.tones.line_subtle)
@@ -324,6 +324,11 @@ impl ChatScene {
     /// Send: an accent disc that grows in once there is something to send
     /// and shrinks away with it, and stands back while it waits.
     pub(crate) fn paint_send(&self, s: &mut Surface, r: Rect, look: Look, go: Go) {
+        self.paint_send_as(s, r, look, go, false)
+    }
+    /// Send, or while the draft is `timed` a wider button that says that it
+    /// schedules, and goes at once with what there was to send.
+    pub(crate) fn paint_send_as(&self, s: &mut Surface, r: Rect, look: Look, go: Go, timed: bool) {
         let site = look.site;
         let (level, size, wide) = match go {
             Go::Away => (0., 0.6, 0.),
@@ -341,21 +346,29 @@ impl ChatScene {
         let size = s.ease("composer.send.size", site, size, BASE);
         let wide = s.ease("composer.send.wide", site, wide, BASE);
         let back = s.ease("composer.send.back", site, back, FAST);
-        if level <= 0. {
+        if level <= 0. || timed && go == Go::Away {
             return;
         }
         let d = r.width.min(r.height);
-        let aside = if self.fit().coarse {
+        let radius = if timed { 10 } else { d / 2 };
+        let aside = if timed || self.fit().coarse {
             0.
         } else {
             d as f32 / 2. * (1. - wide)
         };
         s.group(Pose::faded(level).scaled(size).moved(aside, 0.), r, |s| {
-            s.rounded(r, d / 2, back);
-            let inset = (d as i32 + 1 - 15) / 2;
-            icon(s, "send", r.x + inset, r.y + inset, 15, ON_BRAND);
+            if look.active {
+                self.paint_soft_ring(s, r, radius);
+            }
+            s.rounded(r, radius, back);
+            if timed {
+                self.paint_later_words(s, r);
+            } else {
+                let inset = (d as i32 + 1 - 15) / 2;
+                icon(s, "send", r.x + inset, r.y + inset, 15, ON_BRAND);
+            }
             if look.focus {
-                self.ring(s, r)
+                self.rail_ring(s, r, radius, 2, false);
             }
         });
     }
@@ -799,7 +812,7 @@ impl ChatScene {
         self.paint_box(s, g.field, Site::Channel, self.composer_focused());
         self.paint_refusal(s, g.field, self.field_told());
         if self.commanding() {
-            self.paint_channel_time(s, None, false);
+            self.paint_channel_time(s);
             if let Some(r) = control(Attach) {
                 self.paint_lead(s, r, self.look(Attach), self.composer_focused());
             }
@@ -820,11 +833,7 @@ impl ChatScene {
         // A draft with a time: the accent edge, its chip and Zaplanuj.
         let timed = self.channel_later_at().is_some();
         let scheduling = self.channel_sending_later(self.active);
-        self.paint_channel_time(
-            s,
-            control(Send),
-            pending || scheduling || self.chips_go() && self.chips.blocked(self.active),
-        );
+        self.paint_channel_time(s);
         let empty = self.live.is_some() && self.room().draft.body.trim().is_empty();
         let go = if pending || scheduling {
             Go::Sending
@@ -835,10 +844,14 @@ impl ChatScene {
         } else {
             Go::Ready
         };
+        let send = Look {
+            active: self.later_menu_layout().is_some(),
+            ..self.look(Send)
+        };
+        self.paint_send_as(s, g.send, send, go, timed);
         let slide = if timed {
             0
         } else {
-            self.paint_send(s, g.send, self.look(Send), go);
             self.send_slide(s, Site::Channel, go != Go::Away)
         };
         for &(c, r) in list {

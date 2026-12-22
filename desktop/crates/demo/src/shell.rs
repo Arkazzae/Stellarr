@@ -940,6 +940,7 @@ impl ChatScene {
     pub(super) fn keys_over_field(&self) -> bool {
         self.gifs.open()
             || self.emoji.is_open() && !self.emoji.away()
+            || self.timing_open()
             || self.shell.channel_menu.is_some()
             || self.entries.menu.is_some()
             || self.delete_question_open()

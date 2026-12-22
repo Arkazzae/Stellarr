@@ -914,7 +914,7 @@ impl ChatScene {
                 Field::Calendar(part) => Some(part),
                 _ => None,
             };
-            sheet.calendar.draw(s, r, focus);
+            self.paint_day_picker(s, &sheet.calendar, r, focus);
         }
     }
     /// The mark and the words of one of the two places.

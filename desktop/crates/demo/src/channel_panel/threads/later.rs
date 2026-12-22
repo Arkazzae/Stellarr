@@ -4,7 +4,7 @@
 //! kept per thread.
 use super::reader::ThreadBox;
 use super::*;
-use crate::chat_ops::agenda::{picker, when};
+use crate::chat_ops::agenda::picker;
 use stellarr_client::chat_ops::agenda::clock::{self, Timestamp};
 
 impl ChatScene {
@@ -74,16 +74,15 @@ impl ChatScene {
         let laid = self.thread_box(self.panel_rect());
         Some((laid.frame, self.thread_field_top(&laid)))
     }
-    /// The accent edge, the chip and **Zaplanuj**, over what the box
-    /// painted, as the channel's field shows its time.
-    pub(super) fn paint_thread_time(&self, s: &mut Surface, laid: &ThreadBox, busy: bool) {
+    /// The accent edge and the chip, as the channel's field shows its time.
+    pub(super) fn paint_thread_time(&self, s: &mut Surface, laid: &ThreadBox) {
         let Some(at) = laid.at else {
             return;
         };
         let pointer = self.panel.pointer;
         let hover = |r: Rect| pointer.is_some_and(|(x, y)| r.contains(x, y));
         let ring = |hit| self.panel.focused && self.panel.stop == Some(hit);
-        when::paint_scheduled_edge(s, laid.frame);
+        self.paint_scheduled_edge(s, laid.frame);
         if let Some((chip, remove)) = laid.time {
             let look = crate::composer::Look {
                 hover: hover(remove),
@@ -91,14 +90,6 @@ impl ChatScene {
                 ..Default::default()
             };
             self.paint_time_chip(s, (chip, remove), at, look);
-        }
-        if let Some(r) = laid.send {
-            let look = crate::composer::Look {
-                hover: hover(r),
-                focus: ring(Hit::Send),
-                ..Default::default()
-            };
-            self.paint_later_send(s, r, look, busy);
         }
     }
 }

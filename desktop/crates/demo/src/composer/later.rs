@@ -12,7 +12,7 @@ use crate::accessibility::typed::Wrap;
 use crate::accessibility::{Snapshot, Target};
 use crate::chat_ops::agenda::picker;
 use crate::chat_ops::agenda::send_menu::{self, Item, SendMenu};
-use crate::chat_ops::agenda::when::{self, Card, Outcome, Spot, When};
+use crate::chat_ops::agenda::when::{self, Card, Outcome, Over, Spot, When};
 use crate::composer::chips::{Chip, Place};
 use accesskit::{Node, Role};
 use stellarr_client::chat_ops::agenda::clock::{self, Timestamp};
@@ -68,10 +68,14 @@ impl ChatScene {
         let at = self.channel_later_at()?;
         Some(picker::when_label(at, Timestamp::now(), &clock::zone()))
     }
-    /// The chip's strip over a box `field`, while the field is too narrow to
-    /// hold the time beside the words.
+    /// Whether the time stands in the row of a box `wide`, before the words:
+    /// not in a narrow one, and never beside code.
+    fn channel_time_inline(&self, wide: u32) -> bool {
+        wide >= when::ROOM_FOR_TIME && self.room().language().is_none()
+    }
+    /// The chip's strip over a box `field`, while the time is not in it.
     pub(crate) fn channel_time_strip_at(&self, field: Rect) -> u32 {
-        if self.channel_later_at().is_some() && field.width < when::ROOM_FOR_TIME {
+        if self.channel_later_at().is_some() && !self.channel_time_inline(field.width) {
             when::STRIP as u32
         } else {
             0
@@ -89,8 +93,8 @@ impl ChatScene {
         let Some(label) = self.channel_time_label() else {
             return (0, 0);
         };
-        let shift = if field.width >= when::ROOM_FOR_TIME {
-            when::chip_width(&label) + 8
+        let shift = if self.channel_time_inline(field.width) {
+            when::chip_width(&label, self.shell.coarse) + when::BESIDE_CHIP
         } else {
             0
         };
@@ -100,27 +104,17 @@ impl ChatScene {
     /// The chip and its ×: before the words in the row, or over the box.
     pub(crate) fn channel_time_chip(&self) -> Option<(Rect, Rect)> {
         let label = self.channel_time_label()?;
-        let g = &self.geometry;
-        if g.field.width < when::ROOM_FOR_TIME {
-            return Some(when::chip_rects(g.field, g.field.x, &label));
+        let (g, coarse) = (&self.geometry, self.shell.coarse);
+        if !self.channel_time_inline(g.field.width) {
+            return Some(when::chip_rects(g.field, None, &label, coarse));
         }
         // A command in the row has the words' room to itself.
         if self.commanding() {
             return None;
         }
-        let tray = if self.room().language().is_some() {
-            32
-        } else {
-            0
-        };
-        let inner = Rect::new(
-            g.field.x,
-            g.field.y + tray,
-            g.field.width,
-            g.field.height.saturating_sub(tray as u32),
-        );
-        let words = g.text.x - when::chip_width(&label) as i32 - 8;
-        Some(when::chip_rects(inner, words, &label))
+        let wide = when::chip_width(&label, coarse) + when::BESIDE_CHIP;
+        let words = g.text.x - wide as i32;
+        Some(when::chip_rects(g.field, Some(words), &label, coarse))
     }
     /// The chip's ×, after the plus and before the field.
     pub(crate) fn channel_time_controls(&self, list: &mut Vec<(Control, Rect)>) {
@@ -177,7 +171,8 @@ impl ChatScene {
             return;
         };
         self.timing.place = Some(place);
-        self.timing.when = Some(Box::new(When::new(self.later_at())));
+        let when = When::new(self.later_at(), self.shell.coarse);
+        self.timing.when = Some(Box::new(when));
         self.timing.menu = None;
         self.focus.hovered = None;
         self.focus.pressed = None;
@@ -186,6 +181,15 @@ impl ChatScene {
     /// open one: a thread that closed under them takes them along.
     fn timing_here(&self) -> bool {
         self.timing.place.is_some() && self.later_place() == self.timing.place
+    }
+    /// The month stands over a message field: the keys are in it, and the
+    /// box has lost its light with them.
+    pub(crate) fn choosing_time(&self) -> bool {
+        self.later_when().is_some() || self.dm_when().is_some()
+    }
+    /// The month or the menu of times took the keys from the field.
+    pub(crate) fn timing_open(&self) -> bool {
+        self.choosing_time() || self.later_menu().is_some() || self.dm_menu().is_some()
     }
     pub(crate) fn later_when(&self) -> Option<&When> {
         let when = self.timing.when.as_deref()?;
@@ -197,9 +201,10 @@ impl ChatScene {
         let when = self.later_when()?;
         if self.panel.reading() {
             let (field, over) = self.thread_when_place()?;
-            return Some(when.card(field, over, self.geometry.w));
+            return Some(when.card(field, over, self.geometry.w, Over::Thread));
         }
-        Some(when.card(self.geometry.field, self.over_bar(), self.geometry.w))
+        let (g, top) = (&self.geometry, self.over_bar());
+        Some(when.card(g.field, top, g.w, Over::Page))
     }
     fn later_menu(&self) -> Option<&SendMenu> {
         let menu = self.timing.menu.as_deref()?;
@@ -261,8 +266,10 @@ impl ChatScene {
                 self.timing.close();
                 return false;
             };
-            if let Event::Move(x, y) = e {
-                self.pointer = Some((*x, *y));
+            match e {
+                Event::Move(x, y) => self.pointer = Some((*x, *y)),
+                Event::Leave => self.pointer = None,
+                _ => {}
             }
             let pointer = self.pointer;
             let Some(when) = self.timing.when.as_deref_mut() else {
@@ -280,8 +287,10 @@ impl ChatScene {
                 self.timing.close();
                 return false;
             };
-            if let Event::Move(x, y) = e {
-                self.pointer = Some((*x, *y));
+            match e {
+                Event::Move(x, y) => self.pointer = Some((*x, *y)),
+                Event::Leave => self.pointer = None,
+                _ => {}
             }
             let pointer = self.pointer;
             let Some(menu) = self.timing.menu.as_deref_mut() else {
@@ -532,23 +541,20 @@ impl ChatScene {
     }
     pub(crate) fn paint_channel_timing(&self, s: &mut Surface) {
         if let (Some(when), Some(card)) = (self.later_when(), self.later_when_card()) {
-            when.paint(s, &card);
+            self.paint_when(s, when, &card);
         }
         if let (Some(menu), Some(layout)) = (self.later_menu(), self.later_menu_layout()) {
             self.paint_send_menu(s, menu, &layout);
         }
     }
-    /// The chip, the accent edge and **Zaplanuj** on the send button.
-    pub(crate) fn paint_channel_time(&self, s: &mut Surface, send: Option<Rect>, busy: bool) {
+    /// The accent edge and the chip.
+    pub(crate) fn paint_channel_time(&self, s: &mut Surface) {
         let Some(at) = self.channel_later_at() else {
             return;
         };
-        when::paint_scheduled_edge(s, self.geometry.field);
+        self.paint_scheduled_edge(s, self.geometry.field);
         if let Some(chip) = self.channel_time_chip() {
             self.paint_time_chip(s, chip, at, self.look(Control::DropTime));
-        }
-        if let Some(r) = send {
-            self.paint_later_send(s, r, self.look(Control::Send), busy);
         }
     }
 }
@@ -625,11 +631,14 @@ mod tests {
             let mut scene = scene(w);
             scene.run_named("schedule");
             let card = scene.later_when_card().expect("the popover");
+            assert!(scene.keys_over_field(), "no caret under the month");
             let field = scene.geometry.field;
             // Over the field, right-aligned with it or as wide on a phone.
-            assert!(card.frame.y + card.frame.height as i32 <= field.y - 12);
-            let right = field.x + field.width as i32 + if w < 768 { 4 } else { 0 };
+            let gap = if w < 768 { 10 } else { 12 };
+            assert_eq!(card.frame.y + card.frame.height as i32, field.y - gap);
+            let right = field.x + field.width as i32;
             assert_eq!(card.frame.x + card.frame.width as i32, right);
+            assert_eq!(card.frame.width, if w < 768 { field.width } else { 320 });
             // A modal dialog named by its month, the chosen day focused and
             // the page under it out of reach.
             let popover = scene.later_when().unwrap();
@@ -867,6 +876,7 @@ mod tests {
             scene.event(Event::Move(send.x + 4, send.y + 4), 0);
             scene.event(Event::Secondary, 0);
             assert!(scene.later_menu_layout().is_some());
+            assert!(scene.keys_over_field(), "no caret under the menu");
             scene.event(Event::Move(2, 2), 0);
             scene.event(close, 0);
             assert!(scene.later_menu_layout().is_none());
@@ -910,6 +920,66 @@ mod tests {
             assert_eq!(scene.room().send_at, None);
             assert_eq!(scene.room().draft.body, "Lunch");
             assert_eq!(scene.focus.focused, Some(Control::Input));
+        }
+    }
+
+    /// The web's `timeOverBox`: code has the whole row to itself.
+    #[test]
+    fn beside_code_the_time_waits_over_the_box() {
+        let mut scene = scene(1280);
+        scene.rooms[0].send_at = Some(tomorrow_at_nine());
+        scene.relayout();
+        let (text, over) = (scene.geometry.text, scene.over_field());
+        assert_eq!(over, scene.geometry.field.y);
+        scene.activate(Control::CodeMode);
+        let g = &scene.geometry;
+        assert!(scene.room().language().is_some());
+        let (chip, _) = scene.channel_time_chip().expect("the chip");
+        assert_eq!((chip.x, chip.y), (g.field.x, g.field.y - when::STRIP));
+        assert_eq!(scene.over_field(), chip.y);
+        assert!(g.text.x < text.x, "the words have the chip's room again");
+    }
+
+    /// A day lights up under the pointer, and so does an arrow, but only
+    /// what can be pressed.
+    #[test]
+    fn only_a_day_within_reach_lights_up() {
+        let mut scene = scene(1280);
+        scene.run_named("schedule");
+        let card = scene.later_when_card().unwrap();
+        let picker = &scene.later_when().unwrap().picker;
+        let area = card.area;
+        let day = |far: i64| {
+            let wanted = Some(picker::Hit::Day(clock::add_days(picker.today(), far)));
+            let across = || (area.x..area.x + area.width as i32).step_by(8);
+            (area.y..area.y + area.height as i32)
+                .step_by(8)
+                .flat_map(|y| across().map(move |x| (x, y)))
+                .find(|&(x, y)| picker.hit(area, x, y) == wanted)
+        };
+        let (open, shut) = (day(2).or(day(0)), day(-1).or(day(31)));
+        let arrow = |r: Rect| Some((r.x + 15, r.y + 15));
+        let (prev, next) = (
+            picker::Picker::prev_rect(area),
+            picker::Picker::next_rect(area),
+        );
+        let cases = [
+            (open, true),
+            (shut, false),
+            (arrow(prev), picker.can_back()),
+            (arrow(next), picker.can_on()),
+        ];
+        let mut shot = |at: Option<(i32, i32)>| {
+            scene.pointer = at;
+            let mut s = Surface::new(1280, 800);
+            scene.draw(&mut s);
+            s.pixels().to_vec()
+        };
+        let rest = shot(None);
+        for (at, lights) in cases {
+            if at.is_some() {
+                assert_eq!(shot(at) != rest, lights, "{at:?}");
+            }
         }
     }
 

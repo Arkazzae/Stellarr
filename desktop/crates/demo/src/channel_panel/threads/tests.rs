@@ -1564,15 +1564,18 @@ fn a_command_gives_the_reply_a_time_that_its_send_schedules() {
         load(&mut c, expanded, 3);
         c.event(Event::Text("Lunch".into()), 0);
         c.run_named("schedule");
-        // The popover stands over the thread's field, right-aligned with
-        // it, and the reader under it is out of reach.
+        // The popover stands over the thread's field, 20 px off the panel's
+        // edge, and the reader under it is out of reach.
         assert!(!c.tools.is_open());
         let card = c.later_when_card().expect("the popover");
         let laid = c.thread_box(c.panel_rect());
-        assert!(card.frame.y + card.frame.height as i32 <= c.thread_field_top(&laid));
+        assert_eq!(
+            card.frame.y + card.frame.height as i32,
+            c.thread_field_top(&laid) - 16
+        );
         assert_eq!(
             card.frame.x + card.frame.width as i32,
-            laid.frame.x + laid.frame.width as i32
+            laid.frame.x + laid.frame.width as i32 - 4
         );
         assert!(thread_nodes(&c).is_empty());
         // Zaplanuj gives the reply its time; nothing goes, the words stay
