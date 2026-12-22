@@ -590,7 +590,8 @@ impl ChatScene {
             return cursor;
         }
         if self.appearance.open && !self.tools.is_open() {
-            let own = self.security_cursor().or_else(|| self.profile_cursor());
+            let step = self.security_cursor().or_else(|| self.encryption_cursor());
+            let own = step.or_else(|| self.profile_cursor());
             return own.unwrap_or(self.appearance.cursor());
         }
         if self.importing() {

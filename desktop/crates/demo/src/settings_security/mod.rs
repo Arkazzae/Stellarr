@@ -117,7 +117,13 @@ pub(crate) struct Confirm {
     action: String,
     /// Whether it takes something away, which a red answer says.
     removes: bool,
-    task: Task,
+    deed: Deed,
+}
+/// What a yes sets going.
+pub(crate) enum Deed {
+    Security(Task),
+    /// The device with this id loses its encryption keys.
+    Device(String),
 }
 /// Where the pane says how a change went, as the web keeps each answer by
 /// the thing it is about.
@@ -1005,6 +1011,22 @@ impl ChatScene {
             .set_step(Some(Step::Confirm(Box::new(confirm))));
         self.account.focus = Some(Target::Secondary);
     }
+    /// Asks before the device `id`, called `name`, loses its keys.
+    pub(crate) fn ask_device_removal(&mut self, id: String, name: String, detail: String) {
+        self.confirm(Confirm {
+            title: web!("e2ee.settings.removeTitle").into(),
+            detail: tr!(
+                "To urządzenie zostanie wylogowane i nie odczyta już nowych zaszyfrowanych wiadomości.",
+                "That device is signed out and can no longer read new encrypted messages.",
+                "Dieses Gerät wird abgemeldet und kann keine neuen verschlüsselten Nachrichten mehr lesen."
+            )
+            .into(),
+            subject: Some((name, detail, "key")),
+            action: web!("e2ee.settings.remove").into(),
+            removes: true,
+            deed: Deed::Device(id),
+        });
+    }
 
     /// A control of a pane or of its step dialog was pressed.
     pub(crate) fn security_activate(&mut self, target: Target) {
@@ -1018,6 +1040,11 @@ impl ChatScene {
             _ => {}
         }
         let a = &mut self.account;
+        // A step can stand over another pane, before the account's own list
+        // was ever asked for.
+        if a.step.is_some() && !matches!(target, Target::Way(_)) {
+            return self.step_activate(target);
+        }
         let Some(view) = &a.view else { return };
         let acc = &view.account;
         let has_password = acc.has_password;
@@ -1047,7 +1074,7 @@ impl ChatScene {
                     )),
                     action: web!("security.method.remove").into(),
                     removes: true,
-                    task: Task::RemoveMethod(m.id.clone()),
+                    deed: Deed::Security(Task::RemoveMethod(m.id.clone())),
                 };
                 self.confirm(confirm);
             }
@@ -1057,7 +1084,7 @@ impl ChatScene {
                 subject: None,
                 action: web!("security.codes.regenerate").into(),
                 removes: false,
-                task: Task::Regenerate,
+                deed: Deed::Security(Task::Regenerate),
             }),
             Target::Unlink(i) => {
                 let Some(identity) = acc.identities.get(i) else {
@@ -1069,7 +1096,7 @@ impl ChatScene {
                     subject: Some((identity.name.clone(), pages::linked(identity), "link")),
                     action: web!("security.identities.unlink").into(),
                     removes: true,
-                    task: Task::Unlink(identity.id.clone(), None),
+                    deed: Deed::Security(Task::Unlink(identity.id.clone(), None)),
                 };
                 self.confirm(confirm);
             }
@@ -1106,7 +1133,7 @@ impl ChatScene {
                 subject: None,
                 action: web!("security.sessions.signOutOthers").into(),
                 removes: false,
-                task: Task::RevokeOthers,
+                deed: Deed::Security(Task::RevokeOthers),
             }),
             Target::Untrust(i) => {
                 let Some(device) = acc.trusted_devices.get(i) else {
@@ -1177,7 +1204,10 @@ impl ChatScene {
                     return;
                 };
                 a.set_step(None);
-                self.security_send(confirm.task);
+                match confirm.deed {
+                    Deed::Security(task) => self.security_send(task),
+                    Deed::Device(id) => self.remove_encryption_device(id),
+                }
             }
             (Step::Confirm(_), Target::Secondary) => a.set_step(None),
             (Step::Waiting | Step::Codes(_), Target::Secondary) => {}

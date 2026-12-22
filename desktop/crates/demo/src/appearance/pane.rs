@@ -331,7 +331,7 @@ impl ChatScene {
             Page::Account => self.profile_pane(&mut pane),
             Page::Security => self.security_pane(&mut pane, narrow),
             Page::Sessions => self.sessions_pane(&mut pane, narrow),
-            Page::Encryption => self.encryption_pane(&mut pane, narrow),
+            Page::Encryption => self.encryption_pane(&mut pane),
             Page::Privacy => self.privacy_pane(&mut pane),
             Page::Language => self.language_pane(&mut pane),
             Page::Notifications => self.notifications_pane(&mut pane),
@@ -458,7 +458,9 @@ impl ChatScene {
         use Target::*;
         let button = |look| Button::new(look, item.label);
         let sheet = match item.target {
-            Slot(Page::Encryption, id) => return self.encryption_button(id, item.label),
+            Slot(Page::Encryption, id) => {
+                return Some((encryption::control(id, item.label), false));
+            }
             Slot(Page::Notifications, _) => button(Look::Plain),
             TestPopup => return Some((self.popup_button(item.label), false)),
             Sound => button(Look::Quiet).icon("play", 15),
@@ -469,8 +471,9 @@ impl ChatScene {
     }
     fn paint_slot_item(&self, s: &mut Surface, item: &Item, state: State) -> bool {
         match item.target {
-            Target::Slot(Page::Encryption, _) => self.paint_encryption_item(s, item, state.hot),
-            Target::Slot(..) => self.paint_security_item(s, item, state),
+            Target::Slot(page, _) if page != Page::Encryption => {
+                self.paint_security_item(s, item, state)
+            }
             _ => false,
         }
     }

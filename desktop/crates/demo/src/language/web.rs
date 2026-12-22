@@ -864,12 +864,14 @@ macro_rules! web {
     ("e2ee.settings.pinNoBackup") => { tr!("Wygeneruj kod na tym urządzeniu, żeby ponownie zapisać kopię klucza konta.", "Generate a recovery code on this device to back up your account key again.", "Erstellen Sie auf diesem Gerät einen Wiederherstellungscode, um den Kontoschlüssel erneut zu sichern.") };
     ("e2ee.settings.pinNone") => { tr!("Jeszcze go nie masz. Ustawisz go, gdy pierwszy raz włączysz szyfrowanie rozmowy, albo teraz.", "You do not have one yet. You set it the first time you turn on encryption in a conversation, or now.", "Sie haben noch keine PIN. Legen Sie jetzt eine fest oder beim ersten Aktivieren der Verschlüsselung in einem Gespräch.") };
     ("e2ee.settings.remove") => { tr!("Usuń klucze", "Remove keys", "Schlüssel entfernen") };
+    ("e2ee.settings.removeFailed") => { tr!("Nie udało się usunąć kluczy.", "The keys could not be removed.", "Die Schlüssel konnten nicht entfernt werden.") };
     ("e2ee.settings.removeTitle") => { tr!("Usunąć klucze z tego urządzenia?", "Remove the keys from this device?", "Entfernen Sie die Schlüssel von diesem Gerät?") };
     ("e2ee.settings.section") => { tr!("Szyfrowanie end-to-end", "End-to-end encryption", "Ende-zu-Ende-Verschlüsselung") };
     ("e2ee.settings.set") => { tr!("Wygeneruj kod odzyskiwania", "Generate recovery code", "Wiederherstellungscode erstellen") };
     ("e2ee.settings.unlock") => { tr!("Odblokuj", "Unlock", "Entsperren") };
     ("e2ee.setup.detail") => { tr!("Zapisz ten kod w menedżerze haseł lub na papierze. Na nowym urządzeniu posłuży do odzyskania zaszyfrowanej historii.", "Save this code in your password manager or on paper. You will need it to recover your encrypted history on a new device.", "Bewahren Sie diesen Code im Passwortmanager oder auf Papier auf. Sie brauchen ihn auf einem neuen Gerät für Ihren verschlüsselten Verlauf.") };
     ("e2ee.setup.done") => { tr!("Aktywuj kod", "Activate code", "Code aktivieren") };
+    ("e2ee.setup.failed") => { tr!("Nie udało się utworzyć kopii. Sprawdź stan kopii w ustawieniach szyfrowania.", "The backup could not be created. Check your encryption settings before trying again.", "Die Sicherung konnte nicht erstellt werden. Prüfen Sie Ihre Verschlüsselungseinstellungen.") };
     ("e2ee.setup.title") => { tr!("Zapisz kod odzyskiwania", "Save your recovery code", "Wiederherstellungscode sichern") };
     ("e2ee.setup.working") => { tr!("Szyfruję klucze…", "Encrypting the keys…", "Die Schlüssel verschlüsseln...") };
     ("e2ee.switch.failed") => { tr!("Nie udało się zmienić szyfrowania. Spróbuj ponownie.", "Encryption could not be changed. Try again.", "Die Verschlüsselung konnte nicht geändert werden. Versuchen Sie es noch einmal.") };

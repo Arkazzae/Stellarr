@@ -1,67 +1,56 @@
 //! The encryption pane, as the web's encryption settings show it: the
 //! recovery code that protects the key backup, the encrypted conversations
-//! and every device holding keys. The steps the web opens as dialogs
-//! (unlocking, a new code, a lost code, removing a device) take the pane's
-//! place until they finish or are cancelled.
+//! and every device holding keys. Unlocking, a new code and a lost one open
+//! dialogs over it, in [`dialogs`]; removing a device asks with the question
+//! card the account's security has.
 //!
-//! A control is a `Target::Slot(Page::Encryption, n)`: pressing it calls
-//! `encryption_action` and drawing it calls `paint_encryption_item`. Keys
-//! reach `encryption_key` before the sheet's own handling, worker answers
-//! arrive through `encryption_report` from `social_result`, and
-//! `encryption_dirty` holds the sheet open while a code is on screen or
-//! something is typed.
+//! A control is a `Target::Slot(Page::Encryption, n)`, and pressing it calls
+//! `encryption_action`. Worker answers arrive through `encryption_report`
+//! from `social_result`, and `encryption_dirty` holds the sheet open while a
+//! code is on screen or something is typed.
 //!
-//! Secrets never become labels or decor. The recovery code is drawn from its
-//! `Secret` in `paint_encryption_item`, a typed code or password is drawn as
-//! dots, and both are zeroized when the step ends.
-use super::pane::{Decor, Item, Pane, Target};
+//! Secrets never become labels or decor: they are zeroized when the step
+//! that needs them ends.
+use super::pane::{Pane, Target};
 use super::rows::{DETAIL, EMPTY, NAME, NOTE, Rows};
 use super::*;
+use crate::chat_ops::card::Hold;
 use crate::controls::Well;
 use std::borrow::Cow;
 use stellarr_client::chat_ops::agenda::clock;
-use stellarr_client::encryption::{Device, Keeping, Report, Status, Task};
+use stellarr_client::encryption::{
+    BACKUP_DELETED, BACKUP_MISSING, BACKUP_UNUSABLE, Device, KEY_CHANGED, Keeping, NOT_A_CODE,
+    NOT_REPLACED, Report, SECOND_STEP, Status, TOO_MANY, Task, UNREADABLE, WRONG_PASSWORD,
+};
 use stellarr_client::social::{Op as Social, Secret};
-use stellarr_ui::text::{Face, LineBox, centred, in_input, mono};
+use stellarr_ui::text::Face;
+mod dialogs;
+use dialogs::Hit;
 
 const SET: u16 = 0;
 const CHANGE: u16 = 1;
 const UNLOCK: u16 = 2;
 const FORGOT: u16 = 3;
 const RETRY: u16 = 4;
-const INPUT: u16 = 10;
-const SUBMIT: u16 = 11;
-const CANCEL: u16 = 12;
-const SAVED: u16 = 13;
-const RESET: u16 = 14;
-const REMOVE: u16 = 15;
-const CODE: u16 = 16;
 /// The removal button of device row `n` is `DEVICE + n`.
 const DEVICE: u16 = 100;
 /// The longest code or password the field takes, in bytes. Its buffer is
 /// reserved up front, so typing never moves it and leaves no copy behind.
 const LIMIT: usize = 256;
-const BUTTON: u32 = 32;
-const LINE_HEIGHT: u32 = 24;
+/// The digits of an old backup's PIN.
+const PIN: usize = 6;
 
 fn slot(id: u16) -> Target {
     Target::Slot(Page::Encryption, id)
 }
 
-#[derive(Default)]
 enum Step {
-    #[default]
+    /// The pane alone.
     Status,
     /// The recovery code, or the six-digit PIN of a legacy backup.
     Unlock { pin: bool },
     /// What new keys cost, before asking for them.
     Forgot,
-    /// Confirms removing the keys of the device with this id.
-    Remove {
-        id: String,
-        name: String,
-        detail: String,
-    },
     /// A new code to save. With a ticket it replaces the backup, or the keys
     /// after a reset, once the account password confirms it.
     Code {
@@ -75,22 +64,102 @@ enum Step {
     },
 }
 
-#[derive(Default)]
+/// What the worker was asked for, as far as its answer needs to know.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Run {
+    Status,
+    Unlock,
+    /// A first code, to show or to save.
+    Setup,
+    /// A code in place of another, to show or to save.
+    Replace,
+    Remove,
+}
+impl Run {
+    fn of(task: &Task) -> Self {
+        match task {
+            Task::Status => Self::Status,
+            Task::Unlock(_) => Self::Unlock,
+            Task::Prepare | Task::Setup(_) => Self::Setup,
+            Task::Change(_) | Task::Replace(..) | Task::PrepareReset | Task::Reset(..) => {
+                Self::Replace
+            }
+            Task::RemoveDevice(_) => Self::Remove,
+        }
+    }
+    /// The web's sentence for a refusal: its own where there is one, else
+    /// what this task says of any other trouble.
+    fn trouble(self, error: &'static str) -> &'static str {
+        const TOLD: [&str; 8] = [
+            BACKUP_DELETED,
+            BACKUP_MISSING,
+            BACKUP_UNUSABLE,
+            NOT_A_CODE,
+            TOO_MANY,
+            WRONG_PASSWORD,
+            SECOND_STEP,
+            KEY_CHANGED,
+        ];
+        match self {
+            _ if TOLD.contains(&error) => error,
+            Self::Status => error,
+            Self::Unlock => UNREADABLE,
+            Self::Setup => web!("e2ee.setup.failed"),
+            Self::Replace => NOT_REPLACED,
+            Self::Remove => web!("e2ee.settings.removeFailed"),
+        }
+    }
+}
+
+/// Why the last task failed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Trouble {
+    /// In the worker's words, or in words already in the person's language.
+    Said(&'static str),
+    /// The code or PIN was wrong, and this many attempts are left.
+    Wrong(u32),
+}
+impl Trouble {
+    fn words(self) -> Cow<'static, str> {
+        match self {
+            Self::Said(text) => language::worker_message(text).into(),
+            Self::Wrong(left) => crate::social::wrong_code(left).into(),
+        }
+    }
+}
+
 pub(super) struct Encryption {
     status: Option<Status>,
+    /// The dialog that is open, if any.
     step: Step,
     field: Draft,
-    /// A task is with the worker; presses wait for its answer.
-    waiting: bool,
+    /// The dialog's own keyboard, press and scroll.
+    hold: Hold<Hit>,
+    /// What is with the worker; presses wait for its answer.
+    running: Option<Run>,
     /// The status goes out once the action slot is free.
     wanted: bool,
-    error: Option<&'static str>,
+    /// Said in the open dialog, or on the pane when there is none.
+    error: Option<Trouble>,
+}
+impl Default for Encryption {
+    fn default() -> Self {
+        Self {
+            status: None,
+            step: Step::Status,
+            field: Draft::default(),
+            hold: Hold::new(None),
+            running: None,
+            wanted: false,
+            error: None,
+        }
+    }
 }
 
 impl Encryption {
     /// The sheet was opened: the status is worth a fresh look.
     pub(super) fn open(&mut self) {
-        self.wanted = !self.waiting;
+        self.wanted = self.running.is_none();
     }
     /// Takes what was typed, leaving an empty field with room reserved.
     fn take(&mut self) -> Secret {
@@ -110,17 +179,33 @@ impl Encryption {
     fn typed(&self) -> bool {
         !self.field.body.is_empty()
     }
-    /// The field takes keys in this step.
-    fn typing(&self) -> bool {
-        matches!(
-            self.step,
-            Step::Unlock { .. }
-                | Step::Code {
-                    ticket: Some(_),
-                    password: true,
-                    ..
-                }
-        )
+    /// What the open dialog asked for is with the worker. Reading the status
+    /// holds nothing.
+    fn waiting(&self) -> bool {
+        self.running.is_some_and(|run| run != Run::Status)
+    }
+    /// A key or typed text for the dialog's field.
+    fn edit(&mut self, e: &Event) {
+        let pin = matches!(self.step, Step::Unlock { pin: true });
+        let d = &mut self.field;
+        match e {
+            Event::Text(text) if pin => {
+                let room = PIN.saturating_sub(d.body.len() - d.selection().len());
+                let digits = text.chars().filter(char::is_ascii_digit).take(room);
+                d.insert_limited(Secret::new(digits.collect()).reveal(), PIN);
+            }
+            Event::Text(text) => {
+                let clean = Secret::new(text.chars().filter(|c| !c.is_control()).collect());
+                d.insert_limited(clean.reveal(), LIMIT);
+            }
+            Event::Key(Key::SelectAll) => {
+                d.anchor = Some(0);
+                d.caret = d.body.len();
+            }
+            // Nothing typed here is copied out.
+            Event::Key(k) | Event::Extend(k) => d.move_key(*k, matches!(e, Event::Extend(_))),
+            _ => {}
+        }
     }
 }
 
@@ -230,280 +315,32 @@ fn recovery(s: &Status) -> (&'static str, Vec<(u16, &'static str)>) {
     (detail, controls)
 }
 
-/// The shared control a button of the pane is. The recovery row's and the
-/// devices' are the web's `size="sm"`; a step's are its dialog's answers.
-fn control(id: u16, label: &'static str, step: &Step) -> Button<'static> {
-    let reset = matches!(step, Step::Code { reset: true, .. });
+/// The shared control a button of the pane is, the web's `size="sm"`.
+pub(super) fn control(id: u16, label: &'static str) -> Button<'static> {
     let look = match id {
         FORGOT => Look::Quiet,
-        SUBMIT if !reset => Look::Primary,
-        SUBMIT | RESET | REMOVE => Look::Destroy,
         id if id >= DEVICE => Look::Danger,
         _ => Look::Plain,
     };
     Button::new(look, label).small()
 }
 
-/// Buttons in one line, at the end of the column or its start, or one under
-/// another where the line does not fit.
-fn controls(p: &mut Pane, list: &[(u16, &'static str)], end: bool, step: &Step) {
-    let room = p.width.saturating_sub(40);
-    let widths: Vec<u32> = list
-        .iter()
-        .map(|b| Place::Sheet.width(&control(b.0, b.1, step)))
-        .collect();
-    let total = widths.iter().sum::<u32>() + 8 * list.len().saturating_sub(1) as u32;
-    if total <= room {
-        let mut x = if end {
-            p.end() - 20 - total as i32
-        } else {
-            p.x + 20
-        };
-        for (&(id, label), &w) in list.iter().zip(&widths) {
-            p.item(Rect::new(x, p.y, w, BUTTON), slot(id), label);
-            x += w as i32 + 8;
-        }
-        p.y += BUTTON as i32;
-        return;
-    }
-    for (i, (&(id, label), &w)) in list.iter().zip(&widths).enumerate() {
-        if i > 0 {
-            p.y += 8;
-        }
-        p.item(
-            Rect::new(p.x + 20, p.y, w.min(room), BUTTON),
-            slot(id),
-            label,
-        );
-        p.y += BUTTON as i32;
-    }
-}
-
-/// A paragraph inside a group: 14 px for a step's lead, as the dialog's
-/// head says it, 13 px otherwise.
-fn paragraph(p: &mut Pane, text: impl Into<Cow<'static, str>>, size: u32, color: Color) {
-    let text = text.into();
-    let w = p.width.saturating_sub(40);
-    let line = size + 6;
-    let lines = wrap(&text, size, w).count().max(1) as u32;
-    p.decor.push(Decor::Wrap(
-        Rect::new(p.x + 20, p.y, w, lines * line),
-        text,
-        Face::regular(size),
-        line,
-        color,
-    ));
-    p.y += (lines * line) as i32;
-}
-
-/// A field's name above it, the web's `.fld-lab`: 11 px at 700, 0.09 em.
-fn caption(p: &mut Pane, text: &'static str) {
-    let end = p.end() - 20;
-    let face = Face::new(11, 700).tracking(90);
-    p.decor
-        .push(Decor::Text(p.x + 20, p.y + 1, end, text.into(), face, BODY));
-    p.y += 22;
-}
-
-/// The masked field.
-fn field(p: &mut Pane, label: &'static str) {
-    let w = p.width.saturating_sub(40);
-    p.item(Rect::new(p.x + 20, p.y, w, 40), slot(INPUT), label);
-    p.y += 40 + 16;
-}
-
-/// The step's error inside its group.
-fn failure(p: &mut Pane, e: &Encryption) {
-    if let Some(error) = e.error {
-        paragraph(p, language::worker_message(error), 13, RED);
-        p.y += 12;
-    }
-}
-
-/// How many groups of the code fit on one line of `room` pixels.
-fn per_line(room: u32) -> usize {
-    [4, 2, 1]
-        .into_iter()
-        .find(|&n| mono::width(&"0".repeat(9 * n), 15) <= room)
-        .unwrap_or(1)
-}
-
-/// The code in lines of `per` groups, each a slice of the secret. A line
-/// keeps its trailing dash, so the lines joined are the code.
-fn code_lines(code: &str, per: usize) -> Vec<&str> {
-    let mut lines = vec![];
-    let (mut start, mut groups) = (0, 0);
-    for (i, c) in code.char_indices() {
-        if c == '-' {
-            groups += 1;
-            if groups == per {
-                lines.push(&code[start..=i]);
-                start = i + 1;
-                groups = 0;
-            }
-        }
-    }
-    if start < code.len() {
-        lines.push(&code[start..]);
-    }
-    lines
-}
-
-/// What the main button of a step sends.
-enum Plan {
-    Unlock(bool),
-    Setup(Secret),
-    Confirm(String, bool),
-}
-
 impl ChatScene {
-    pub(super) fn encryption_pane(&self, p: &mut Pane, _narrow: bool) {
-        let e = &self.appearance.encryption;
-        match &e.step {
-            Step::Status => self.status_pane(p),
-            Step::Unlock { pin } => unlock_pane(p, *pin, e),
-            Step::Forgot => {
-                p.heading(web!("e2ee.forgot.title"));
-                p.open();
-                p.y += 16;
-                paragraph(p, web!("e2ee.forgot.detail"), 14, DIM);
-                p.y += 20;
-                failure(p, e);
-                controls(
-                    p,
-                    &[
-                        (CANCEL, web!("common.cancel")),
-                        (RESET, web!("e2ee.forgot.submit")),
-                    ],
-                    true,
-                    &e.step,
-                );
-                p.y += 20;
-                p.close();
-            }
-            Step::Remove { name, detail, .. } => {
-                p.heading(web!("e2ee.settings.removeTitle"));
-                p.open();
-                let end = p.end() - 20;
-                p.decor.push(Decor::Text(
-                    p.x + 20,
-                    p.y + 17,
-                    end,
-                    name.clone().into(),
-                    Face::new(14, 600),
-                    INK,
-                ));
-                p.decor.push(Decor::Text(
-                    p.x + 20,
-                    p.y + 39,
-                    end,
-                    detail.clone().into(),
-                    Face::regular(13),
-                    DIM,
-                ));
-                p.y += 70;
-                paragraph(
-                    p,
-                    tr!(
-                        "To urządzenie zostanie wylogowane i nie odczyta już nowych zaszyfrowanych wiadomości.",
-                        "That device is signed out and can no longer read new encrypted messages.",
-                        "Dieses Gerät wird abgemeldet und kann keine neuen verschlüsselten Nachrichten mehr lesen."
-                    ),
-                    14,
-                    DIM,
-                );
-                p.y += 20;
-                failure(p, e);
-                controls(
-                    p,
-                    &[
-                        (CANCEL, web!("common.cancel")),
-                        (REMOVE, web!("e2ee.settings.remove")),
-                    ],
-                    true,
-                    &e.step,
-                );
-                p.y += 20;
-                p.close();
-            }
-            Step::Code {
-                code,
-                ticket,
-                legacy,
-                reset,
-                password,
-                ..
-            } => {
-                p.heading(if *reset {
-                    web!("e2ee.reset.title")
-                } else {
-                    web!("e2ee.setup.title")
-                });
-                p.open();
-                p.y += 16;
-                paragraph(
-                    p,
-                    if *legacy {
-                        web!("e2ee.migrate.detail")
-                    } else if *reset {
-                        web!("e2ee.forgot.note")
-                    } else {
-                        web!("e2ee.setup.detail")
-                    },
-                    14,
-                    DIM,
-                );
-                p.y += 16;
-                caption(p, web!("e2ee.recovery.label"));
-                let w = p.width.saturating_sub(40);
-                // Only the number of groups is read here; the text is drawn
-                // from the secret when painting.
-                let groups = code.reveal().split('-').count();
-                let lines = groups.div_ceil(per_line(w.saturating_sub(32))) as u32;
-                let height = lines * LINE_HEIGHT + 20;
-                p.item(Rect::new(p.x + 20, p.y, w, height), slot(CODE), "");
-                p.y += height as i32 + 16;
-                p.item(
-                    Rect::new(p.x + 20, p.y, w, 24),
-                    slot(SAVED),
-                    web!("e2ee.recovery.saved"),
-                );
-                p.y += 24 + 16;
-                if ticket.is_some() && *password {
-                    caption(p, web!("e2ee.password.label"));
-                    field(p, web!("e2ee.password.label"));
-                }
-                failure(p, e);
-                let submit = if e.waiting {
-                    web!("e2ee.setup.working")
-                } else {
-                    web!("e2ee.setup.done")
-                };
-                controls(
-                    p,
-                    &[(CANCEL, web!("common.cancel")), (SUBMIT, submit)],
-                    true,
-                    &e.step,
-                );
-                p.y += 20;
-                p.close();
-            }
-        }
-    }
-
     /// The rows stand from the start; what an answer brings fills them in.
-    fn status_pane(&self, p: &mut Pane) {
+    pub(super) fn encryption_pane(&self, p: &mut Pane) {
         let e = &self.appearance.encryption;
         let mut rows = Rows::new(p, self.geometry.w);
         let status = e.status.as_ref();
         let unread = status.is_some_and(|s| s.has_key && s.devices.is_none());
-        let failed = match e.error {
-            Some(error) => Some(language::worker_message(error)),
-            None => unread.then(|| web!("e2ee.settings.loadFailed")),
+        // An open dialog says itself what went wrong.
+        let error = e.error.filter(|_| matches!(e.step, Step::Status));
+        let failed = match error {
+            Some(error) => Some(error.words()),
+            None => unread.then(|| web!("e2ee.settings.loadFailed").into()),
         };
         if let Some(text) = failed {
             rows.skip(8);
-            rows.loose(text, NOTE.tint(RED));
+            rows.loose(&text, NOTE.tint(RED));
         }
         rows.group(web!("e2ee.settings.section"), |rows| {
             self.recovery_row(rows);
@@ -568,7 +405,7 @@ impl ChatScene {
                 vec![],
             ),
             // Which of the sentences is true is not known yet.
-            None if e.waiting || e.wanted => ("", vec![]),
+            None if e.running.is_some() || e.wanted => ("", vec![]),
             None => (
                 tr!(
                     "Nie wczytano ustawień szyfrowania.",
@@ -595,7 +432,7 @@ impl ChatScene {
     /// Whether the status waits for a free moment to be asked for.
     pub fn encryption_deadline(&self) -> Option<u64> {
         let e = &self.appearance.encryption;
-        (e.wanted && !e.waiting && self.live.is_some()).then_some(0)
+        (e.wanted && e.running.is_none() && self.live.is_some()).then_some(0)
     }
     /// The status as the sheet wants it, once: asked for as the sheet opens,
     /// it has mostly come by the time the pane is looked at.
@@ -603,7 +440,7 @@ impl ChatScene {
         self.encryption_deadline()?;
         let e = &mut self.appearance.encryption;
         e.wanted = false;
-        e.waiting = true;
+        e.running = Some(Run::Status);
         Some(Social::Encryption(Task::Status))
     }
 
@@ -615,119 +452,39 @@ impl ChatScene {
             .items
             .iter()
             .any(|i| i.target == slot(id));
-        if !shown || self.appearance.encryption.waiting {
+        if !shown || self.appearance.encryption.waiting() {
             return;
         }
         let e = &mut self.appearance.encryption;
-        if id != INPUT {
-            e.error = None;
-        }
+        e.error = None;
+        let pin = e.status.as_ref().is_some_and(|s| s.migration);
         match id {
             SET => self.encryption_task(Task::Prepare),
             // A PIN backup moves with its PIN: the kept key cannot open it.
-            CHANGE if e.status.as_ref().is_some_and(|s| s.migration) => {
-                self.encryption_step(Step::Unlock { pin: true })
-            }
+            CHANGE if pin => self.encryption_step(Step::Unlock { pin }),
             CHANGE => self.encryption_task(Task::Change(Secret::new(String::new()))),
-            UNLOCK => {
-                let pin = e.status.as_ref().is_some_and(|s| s.migration);
-                self.encryption_step(Step::Unlock { pin })
-            }
+            UNLOCK => self.encryption_step(Step::Unlock { pin }),
             FORGOT => self.encryption_step(Step::Forgot),
             RETRY => self.encryption_status(),
-            INPUT => self.appearance.focus = Some(slot(INPUT)),
-            SUBMIT => self.encryption_submit(),
-            CANCEL => self.encryption_step(Step::Status),
-            SAVED => {
-                if let Step::Code { saved, .. } = &mut e.step {
-                    *saved = !*saved;
-                }
-            }
-            RESET => self.encryption_task(Task::PrepareReset),
-            REMOVE => {
-                let device = match &e.step {
-                    Step::Remove { id, .. } => id.clone(),
-                    _ => return,
-                };
-                self.encryption_task(Task::RemoveDevice(device))
-            }
-            CODE => {}
             n => {
-                // The id is taken now: the list can change before the
-                // removal is confirmed.
-                let step = n
-                    .checked_sub(DEVICE)
-                    .and_then(|i| e.status.as_ref()?.devices.as_ref()?.get(usize::from(i)))
-                    .filter(|d| !d.current)
-                    .map(|d| Step::Remove {
-                        id: d.id.clone(),
-                        name: d.label.clone(),
-                        detail: device_detail(d),
-                    });
-                if let Some(step) = step {
-                    self.encryption_step(step)
+                let list = e.status.as_ref().and_then(|s| s.devices.as_ref());
+                let device = list
+                    .zip(n.checked_sub(DEVICE))
+                    .and_then(|(list, i)| list.get(usize::from(i)))
+                    .filter(|d| !d.current);
+                if let Some(d) = device {
+                    // The id is taken now: the list can change before the
+                    // removal is confirmed.
+                    let (id, name) = (d.id.clone(), d.label.clone());
+                    let detail = device_detail(d);
+                    self.ask_device_removal(id, name, detail)
                 }
             }
         }
     }
-
-    /// Draws a `Target::Slot` of the encryption pane; false leaves it to the
-    /// sheet's own painting.
-    pub(super) fn paint_encryption_item(&self, s: &mut Surface, item: &Item, hot: bool) -> bool {
-        let Target::Slot(_, id) = item.target else {
-            return false;
-        };
-        let focus = self.appearance.focus == Some(item.target);
-        match id {
-            INPUT => self.paint_field(s, item.rect, focus),
-            CODE => self.paint_code(s, item.rect),
-            SAVED => self.paint_saved(s, item, hot, focus),
-            _ => return false,
-        }
-        true
-    }
-
-    /// A key or typed text while the sheet is open; true when it was used.
-    pub(super) fn encryption_key(&mut self, e: &Event) -> bool {
-        if self.appearance.page != Page::Encryption {
-            return false;
-        }
-        let st = &self.appearance.encryption;
-        // Escape leaves a step first, as it closes the web's dialog first.
-        // It also stops waiting, so an answer that never comes cannot hold
-        // the sheet.
-        if matches!(e, Event::Key(Key::Escape)) && !matches!(st.step, Step::Status) {
-            self.appearance.encryption.waiting = false;
-            self.encryption_step(Step::Status);
-            return true;
-        }
-        if !st.typing() || st.waiting || self.appearance.focus != Some(slot(INPUT)) {
-            return false;
-        }
-        let d = &mut self.appearance.encryption.field;
-        match e {
-            Event::Text(text) => {
-                let clean = Secret::new(text.chars().filter(|c| !c.is_control()).collect());
-                d.insert_limited(clean.reveal(), LIMIT);
-            }
-            // Nothing typed here is composed on screen or copied out.
-            Event::Preedit(_) | Event::Key(Key::Copy | Key::Cut) => {}
-            Event::Key(Key::SelectAll) => {
-                d.anchor = Some(0);
-                d.caret = d.body.len();
-            }
-            Event::Key(Key::Enter | Key::Submit) => self.encryption_action(SUBMIT),
-            Event::Key(k) | Event::Extend(k)
-                if matches!(
-                    k,
-                    Key::Home | Key::End | Key::Left | Key::Right | Key::Delete | Key::Backspace
-                ) =>
-            {
-                d.move_key(*k, matches!(e, Event::Extend(_)))
-            }
-            _ => return false,
-        }
-        true
+    /// The question card's answer: the device loses its keys.
+    pub(crate) fn remove_encryption_device(&mut self, id: String) {
+        self.encryption_task(Task::RemoveDevice(id))
     }
 
     /// A code on screen or anything typed keeps the sheet open, as the web's
@@ -757,30 +514,40 @@ impl ChatScene {
         let shown = self.appearance.open && self.appearance.page == Page::Encryption;
         let sharing = self.sharing_screen();
         let e = &mut self.appearance.encryption;
-        let waiting = std::mem::take(&mut e.waiting);
+        let Some(run) = e.running.take() else {
+            if let Report::Status(status) = report {
+                e.status = Some(*status);
+            }
+            return;
+        };
         match report {
             Report::Status(status) => {
-                if waiting {
+                // The task is done, and its dialog with it.
+                if run != Run::Status {
                     e.back();
+                    e.error = None;
                 }
                 e.status = Some(*status);
             }
-            _ if !waiting => {}
-            Report::WrongCode(_) => {
-                e.error = Some(stellarr_client::encryption::WRONG_CODE);
+            Report::WrongCode(left) => {
+                e.error = Some(Trouble::Wrong(left));
                 drop(e.take());
             }
             Report::Error(error) => {
-                e.error = Some(error);
-                drop(e.take());
+                e.error = Some(Trouble::Said(run.trouble(error)));
+                // The next attempt starts empty; a password stays for
+                // another try.
+                if matches!(e.step, Step::Unlock { .. }) {
+                    drop(e.take());
+                }
             }
             Report::Code { .. } if !shown => {}
             Report::Code { .. } if sharing => {
-                e.error = Some(tr!(
+                e.error = Some(Trouble::Said(tr!(
                     "Zakończ udostępnianie ekranu, żeby zobaczyć nowy kod.",
                     "Stop sharing your screen to see the new code.",
                     "Bildschirmfreigabe beenden, um den neuen Code zu sehen."
-                ))
+                )))
             }
             Report::Code {
                 code,
@@ -811,187 +578,54 @@ impl ChatScene {
             .is_some_and(|v| v.source() == Some(stellarr_client::voice::Source::Screen))
     }
 
+    /// Opens another dialog, or the pane alone.
     fn encryption_step(&mut self, step: Step) {
-        let unlock = matches!(step, Step::Unlock { .. });
         let e = &mut self.appearance.encryption;
         e.back();
+        e.error = None;
+        // Escape stops waiting for an answer that may never come.
+        e.running = e.running.filter(|run| *run == Run::Status);
         e.step = step;
-        self.appearance.scroll = 0;
-        self.appearance.focus = unlock.then_some(slot(INPUT));
+        // The keyboard starts in the field, or else on the way out, so that
+        // a stray Enter costs nothing.
+        let field = e.typing();
+        e.hold = Hold::new(Some(if field { Hit::Input } else { Hit::Close }));
     }
 
     fn encryption_status(&mut self) {
         let e = &mut self.appearance.encryption;
         e.wanted = false;
-        if self.live.is_none() || e.waiting {
+        if self.live.is_none() || e.running.is_some() {
             return;
         }
         if self.action.is_some() {
             e.wanted = true;
             return;
         }
-        e.waiting = true;
+        e.running = Some(Run::Status);
         self.action = Some(Action::Social(Social::Encryption(Task::Status)));
     }
 
     /// Sends a task unless it would change keys during a call.
     fn encryption_task(&mut self, task: Task) {
         if changes_keys(&task) && self.in_call() {
-            self.appearance.encryption.error = Some(call_first());
-            return;
-        }
-        if self.live.is_none() {
+            self.appearance.encryption.error = Some(Trouble::Said(call_first()));
             return;
         }
         let e = &mut self.appearance.encryption;
-        e.waiting = true;
+        if self.live.is_none() || e.running.is_some() {
+            return;
+        }
+        e.error = None;
+        e.running = Some(Run::of(&task));
         e.wanted = false;
         self.action = Some(Action::Social(Social::Encryption(task)));
-    }
-
-    /// Whether the step's main button can be pressed, as the web enables it.
-    fn encryption_ready(&self) -> bool {
-        let e = &self.appearance.encryption;
-        match &e.step {
-            Step::Code {
-                saved,
-                ticket,
-                password,
-                ..
-            } => *saved && (ticket.is_none() || !*password || e.typed()),
-            _ => true,
-        }
-    }
-
-    fn encryption_submit(&mut self) {
-        if !self.encryption_ready() {
-            return;
-        }
-        let in_call = self.in_call();
-        let e = &mut self.appearance.encryption;
-        let plan = match &e.step {
-            Step::Unlock { pin } => Plan::Unlock(*pin),
-            Step::Code {
-                code, ticket: None, ..
-            } => Plan::Setup(code.clone()),
-            Step::Code {
-                ticket: Some(ticket),
-                reset,
-                ..
-            } => Plan::Confirm(ticket.clone(), *reset),
-            _ => return,
-        };
-        // A change refused during a call keeps what was typed for after it.
-        if in_call && !matches!(plan, Plan::Unlock(false)) {
-            e.error = Some(call_first());
-            return;
-        }
-        let task = match plan {
-            Plan::Unlock(_) if !e.typed() => {
-                e.error = Some("Wpisz kod odzyskiwania.");
-                return;
-            }
-            Plan::Unlock(true) => Task::Change(e.take()),
-            Plan::Unlock(false) => Task::Unlock(e.take()),
-            Plan::Setup(code) => Task::Setup(code),
-            Plan::Confirm(ticket, true) => Task::Reset(ticket, e.take()),
-            Plan::Confirm(ticket, false) => Task::Replace(ticket, e.take()),
-        };
-        self.encryption_task(task)
-    }
-
-    /// The pane's button `id`, and whether it cannot be used yet; none for
-    /// what is not a button.
-    pub(super) fn encryption_button(
-        &self,
-        id: u16,
-        label: &'static str,
-    ) -> Option<(Button<'static>, bool)> {
-        if matches!(id, INPUT | CODE | SAVED) {
-            return None;
-        }
-        let e = &self.appearance.encryption;
-        let off = e.waiting || id == SUBMIT && !self.encryption_ready();
-        Some((control(id, label, &e.step), off))
-    }
-
-    fn paint_saved(&self, s: &mut Surface, item: &Item, hot: bool, focus: bool) {
-        let saved = matches!(
-            self.appearance.encryption.step,
-            Step::Code { saved: true, .. }
-        );
-        let r = item.rect;
-        let mark = Rect::new(r.x, r.y + (r.height as i32 - 17) / 2, 17, 17);
-        let state = State {
-            hot,
-            focus: self.keyed(focus),
-            ..State::default()
-        };
-        self.kit(Place::Sheet, ROOM).check(s, mark, saved, state);
-        let y = r.y + centred(15, r.height);
-        s.with_clip(r, |s| draw(s, r.x + 28, y, item.label, 15, INK));
-    }
-
-    /// The typed code or password as dots, with the caret.
-    fn paint_field(&self, s: &mut Surface, r: Rect, focus: bool) {
-        let d = &self.appearance.encryption.field;
-        let at = State {
-            focus,
-            ..State::default()
-        };
-        self.kit(Place::Sheet, ROOM)
-            .field(s, r, Well::Set, at, false);
-        let dots = "•".repeat(d.body.chars().count());
-        let at = d.body[..d.caret].chars().count() * '•'.len_utf8();
-        let caret = caret_x(&dots, 14, at) as i32;
-        let inner = Rect::new(r.x + 12, r.y, r.width.saturating_sub(24), r.height);
-        let x = inner.x - (caret + 2 - inner.width as i32).max(0);
-        let y = r.y + in_input(14, r.height);
-        s.with_clip(inner, |s| {
-            draw(s, x, y, &dots, 14, INK);
-            if focus {
-                s.fill(Rect::new(x + caret, y, 2, 18), LILAC);
-            }
-        });
-    }
-
-    /// The code to draw: none outside its step or while the screen is shared.
-    fn visible_code(&self) -> Option<&Secret> {
-        match &self.appearance.encryption.step {
-            Step::Code { code, .. } if !self.sharing_screen() => Some(code),
-            _ => None,
-        }
-    }
-
-    /// The new code, drawn from the secret; hidden while the screen is shared.
-    fn paint_code(&self, s: &mut Surface, r: Rect) {
-        s.rounded(r, 8, FIELD);
-        s.border(r, 8, 1, LINE);
-        let code = self.visible_code();
-        s.with_clip(r, |s| {
-            let Some(code) = code else {
-                let hidden = tr!(
-                    "Ukryto podczas udostępniania ekranu.",
-                    "Hidden while sharing your screen.",
-                    "Während der Bildschirmfreigabe verborgen."
-                );
-                let y = r.y + 10 + centred(13, LINE_HEIGHT);
-                draw(s, r.x + 16, y, hidden, 13, DIM);
-                return;
-            };
-            let per = per_line(r.width.saturating_sub(32));
-            for (i, line) in code_lines(code.reveal(), per).into_iter().enumerate() {
-                let y = r.y + 10 + (LINE_HEIGHT * i as u32) as i32;
-                let y = LineBox::centred_in(15, 100 * LINE_HEIGHT, y, LINE_HEIGHT);
-                mono::draw(s, r.x + 16, y, line, 15, INK);
-            }
-        });
     }
 }
 
 /// How wide a small button of the status rows is.
 fn sheet_width(id: u16, label: &'static str) -> u32 {
-    Place::Sheet.width(&control(id, label, &Step::Status))
+    Place::Sheet.width(&control(id, label))
 }
 
 fn device_row(rows: &mut Rows, i: usize, d: &Device) {
@@ -1001,46 +635,6 @@ fn device_row(rows: &mut Rows, i: usize, d: &Device) {
     if let Some(r) = rows.item(&copy, (!d.current).then(|| sheet_width(id, label))) {
         rows.control(r, slot(id), label);
     }
-}
-
-fn unlock_pane(p: &mut Pane, pin: bool, e: &Encryption) {
-    p.heading(web!("e2ee.unlock.title"));
-    p.open();
-    p.y += 16;
-    paragraph(
-        p,
-        if pin {
-            web!("e2ee.migrate.unlock")
-        } else {
-            web!("e2ee.unlock.detail")
-        },
-        14,
-        DIM,
-    );
-    p.y += 16;
-    let label = if pin {
-        web!("e2ee.pin.label")
-    } else {
-        web!("e2ee.recovery.label")
-    };
-    caption(p, label);
-    field(p, label);
-    failure(p, e);
-    let submit = if e.waiting {
-        web!("e2ee.unlock.working")
-    } else {
-        web!("e2ee.unlock.submit")
-    };
-    controls(
-        p,
-        &[(CANCEL, web!("common.cancel")), (SUBMIT, submit)],
-        true,
-        &e.step,
-    );
-    p.y += 12;
-    controls(p, &[(FORGOT, web!("e2ee.unlock.forgot"))], false, &e.step);
-    p.y += 20;
-    p.close();
 }
 
 #[cfg(test)]

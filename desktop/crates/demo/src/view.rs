@@ -724,6 +724,7 @@ impl ChatScene {
             self.paint_dm_menu(s);
             if self.appearance.open {
                 self.paint_account_settings(s);
+                self.paint_encryption_dialog(s);
                 self.paint_security_step(s);
                 self.draw_tools(s);
             }
@@ -806,6 +807,7 @@ impl ChatScene {
         }
         if self.appearance.open {
             self.paint_account_settings(s);
+            self.paint_encryption_dialog(s);
             self.paint_security_step(s);
         }
         self.paint_crop_card(s);

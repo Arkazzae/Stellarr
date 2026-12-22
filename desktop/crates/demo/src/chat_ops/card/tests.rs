@@ -109,3 +109,51 @@ fn dashes_go_round_the_box_and_leave_gaps() {
         assert!(arc.filter(|&(x, y)| red(x, y)).count() > 2, "{x0} {y0}");
     }
 }
+#[test]
+fn a_short_dialog_is_as_tall_as_what_it_holds_and_scrolls_in_a_short_window() {
+    let lay = |(w, h): (u32, u32), tall: u32, answers: bool, scroll: i32| {
+        let full = w < 768;
+        let fit = Fit {
+            full,
+            window: Rect::new(0, 0, w, h),
+            wide: if full { w } else { 448 },
+            spare: 64,
+        };
+        let deed = |label: &str| Deed::new(Place::Foot, Look::Plain, label);
+        let foot = [(1, deed("Nie")), (2, deed("Tak"))];
+        let short = Short {
+            title: "Tytuł",
+            detail: "Zdanie",
+            close: (0, false),
+            foot: foot.into_iter().filter(|_| answers).collect(),
+            scroll,
+        };
+        fit.short(short, |p| {
+            let r = Rect::new(p.x, p.top(), p.w, tall);
+            p.stop(r, 3, false, Said::button("Treść"));
+            p.skip(tall)
+        })
+    };
+    let at = |card: &Card<u8>, hit: u8| card.find(&hit).unwrap().at;
+    // The edge, 24 px, lines of 25 and 20.3 with 6 between them, 20 px, the
+    // body and the answers' 90.
+    let card = lay((1440, 900), 100, true, 0);
+    assert_eq!(card.at, Rect::new(496, 307, 448, 287));
+    assert_eq!(card.max, 0);
+    assert_eq!(at(&card, 3), Rect::new(521, 403, 398, 100));
+    assert_eq!(at(&card, 1), Rect::new(521, 527, 193, 42));
+    assert_eq!(at(&card, 2), Rect::new(726, 527, 193, 42));
+    // Without answers the body keeps their air to the edge.
+    let card = lay((1440, 900), 100, false, 0);
+    assert_eq!(foot(card.at) - foot(at(&card, 3)), 25);
+    // A phone's fills the window, its answers at the foot.
+    let card = lay((390, 844), 100, true, 0);
+    assert_eq!(card.at, Rect::new(0, 0, 390, 844));
+    assert_eq!(at(&card, 2), Rect::new(201, 784, 173, 44));
+    // Scrolled to its end, the body stands over the answers.
+    let card = lay((1440, 300), 400, true, 1000);
+    assert_eq!(card.at.height, 236);
+    assert!(card.max > 0 && card.stops[1].scrolls);
+    assert_eq!(foot(at(&card, 3)) + 8, foot(card.view));
+    assert!(foot(card.view) < at(&card, 1).y);
+}

@@ -2406,7 +2406,7 @@ fn encrypted(c: &Conversation) -> bool {
     c.encryption.as_ref().is_some_and(|e| e.state == "on")
 }
 /// A wrong recovery code and the attempts left, as web words it.
-fn wrong_code(count: u32) -> String {
+pub(crate) fn wrong_code(count: u32) -> String {
     match count {
         1 => tr_fmt!(
             "Błędny kod. Została {count} próba, potem kopia kluczy zostanie usunięta.",

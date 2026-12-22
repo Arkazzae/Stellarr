@@ -485,7 +485,7 @@ impl ChatScene {
         }
     }
     pub(super) fn appearance_event(&mut self, e: Event) {
-        if self.theme_question_event(&e) || self.looks_event(&e) {
+        if self.theme_question_event(&e) || self.encryption_event(&e) || self.looks_event(&e) {
             return;
         }
         let before = self.appearance.focus;
@@ -499,7 +499,6 @@ impl ChatScene {
         if self.bio_emoji_event(&e)
             || self.profile_key(&e)
             || self.security_key(&e)
-            || self.encryption_key(&e)
             || self.language_event(&e)
         {
             return;

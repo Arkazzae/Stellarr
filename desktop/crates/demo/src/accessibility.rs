@@ -64,6 +64,10 @@ pub(super) enum Target {
     /// A step of a security change over the sheet, and its control by position.
     SecurityStep,
     SecurityStepControl(usize),
+    /// A dialog of the encryption pane, and its control by its place in the
+    /// Tab order.
+    EncryptionDialog,
+    EncryptionStop(usize),
     /// Server, channel or section settings or one of their dialogs, and a
     /// control of it by its place in the Tab order.
     ServerSheet,
@@ -246,6 +250,7 @@ impl Item {
             (Target::SecurityStepControl(k), None, Some(chat)) => {
                 return chat.security_step_focus(*k);
             }
+            (Target::EncryptionStop(k), None, Some(chat)) => return chat.encryption_focus(*k),
             (Target::DeleteQuestion(Some(stop)), None, Some(chat)) => {
                 return chat.delete_question_focus(*stop);
             }

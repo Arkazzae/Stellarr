@@ -12,6 +12,8 @@ use std::ops::Range;
 use stellarr_ui::icons::draw as icon;
 use stellarr_ui::motion::{BASE, FAST, Keyframes, Pose, SLOW, STANDARD};
 use stellarr_ui::text::{Face, LineBox, centred_in, in_input};
+mod hold;
+pub(crate) use hold::{Heard, Hold};
 
 /// What a phone's fields are typed in, as light as the text around them.
 pub(crate) const BIG: Face = Face::new(16, 400);
@@ -100,6 +102,17 @@ impl<H> Entry<H> {
             hint_face: face,
             upper: false,
             area: None,
+        }
+    }
+    /// A field whose words are never shown: a dot stands for every letter.
+    pub fn masked(hit: H, d: &Draft, face: Face) -> Self {
+        let dots = |at: usize| d.body[..at].chars().count() * DOT.len();
+        let picked = d.selection();
+        Self {
+            body: DOT.repeat(d.body.chars().count()),
+            caret: dots(d.caret),
+            picked: dots(picked.start)..dots(picked.end),
+            ..Self::new(hit, None, "", face)
         }
     }
     /// How far what is typed is pushed left to keep the caret in `width`.
@@ -283,6 +296,15 @@ pub(crate) fn type_in(d: &mut Draft, text: &str, limit: usize) -> bool {
     !text.is_empty()
 }
 
+/// What a masked field shows for a letter.
+const DOT: &str = "•";
+/// Where the caret goes in a masked field's own words for byte `at` of its
+/// dots.
+pub(crate) fn unmasked(d: &Draft, at: usize) -> usize {
+    let mut letters = d.body.char_indices();
+    letters.nth(at / DOT.len()).map_or(d.body.len(), |(i, _)| i)
+}
+
 /// What a tile holds.
 #[derive(Clone)]
 pub(crate) enum Mark {
@@ -327,7 +349,7 @@ impl Row {
             line,
         }
     }
-    fn on(self, face: Face) -> LineBox {
+    pub fn on(self, face: Face) -> LineBox {
         LineBox::below(face.size(), self.line, self.y, self.below)
     }
 }
@@ -510,6 +532,15 @@ pub(crate) struct Stop<H> {
     /// only at the chosen one.
     pub group: &'static str,
     pub said: Said,
+}
+impl<H> Stop<H> {
+    /// It takes typing, and says so with the caret's pointer.
+    pub fn typed(&self) -> bool {
+        matches!(
+            self.said.role,
+            Role::TextInput | Role::MultilineTextInput | Role::SearchInput | Role::PasswordInput
+        )
+    }
 }
 
 /// A placed dialog. Its stops are in the order Tab walks them.
@@ -806,6 +837,17 @@ pub(crate) struct Fit {
     /// What it leaves of the window's width and height.
     pub spare: u32,
 }
+/// A short dialog: its head, its answers and how it is used now. What it
+/// holds between them is placed apart.
+pub(crate) struct Short<'a, H> {
+    pub title: &'a str,
+    pub detail: &'a str,
+    /// The cross, and whether nothing closes the dialog now.
+    pub close: (H, bool),
+    /// `.dlg-foot`: answers of the same width.
+    pub foot: Vec<(H, Deed)>,
+    pub scroll: i32,
+}
 impl Fit {
     /// `.act-modal .am-card`, `most` wide.
     pub fn of(chat: &ChatScene, most: u32) -> Self {
@@ -918,6 +960,68 @@ impl Fit {
             p.para(detail, words, small * 145, BODY);
         }
         p
+    }
+    /// Lays out a short dialog as tall as what `body` places in it. Where
+    /// the window has no room for that, the body scrolls between the head
+    /// and the answers.
+    pub fn short<H: Clone + PartialEq>(&self, d: Short<H>, body: impl Fn(&mut Pen<H>)) -> Card<H> {
+        let (side, gap, tall) = if self.full {
+            (16, 16, 44)
+        } else {
+            (24, 20, 42)
+        };
+        let edge = self.edge();
+        let room = self.wide.saturating_sub(2 * (edge + side) as u32);
+        // The body's own foot: a dialog without answers ends on its body,
+        // and one with them lends it 8 px, so that no ring is cut.
+        let (own, answers) = if d.foot.is_empty() {
+            (side, 0)
+        } else {
+            (8, 2 * side - 8 + tall)
+        };
+        let place = |p: &mut Pen<H>| {
+            body(p);
+            p.skip(own as u32)
+        };
+        let head = |at| self.head(at, d.title, d.detail, false, d.close.clone());
+        let mut probe = Pen::new(0, 0, room);
+        probe.y = head(Rect::new(0, 0, self.wide, 0)).y + gap as f32;
+        place(&mut probe);
+        // A hair more than it wants, so that hundredths added from another top
+        // never round to a pixel to scroll.
+        let tall_enough = (probe.y + 0.05).round() as i32;
+        let at = self.card((tall_enough + answers + edge) as u32);
+        let mut p = head(at);
+        let bottom = foot(at) - edge - answers;
+        let view = Rect::new(
+            at.x + edge,
+            p.top(),
+            at.width - 2 * edge as u32,
+            (bottom - p.top()).max(0) as u32,
+        );
+        (p.x, p.w) = (at.x + edge + side, room);
+        let first = p.stops.len();
+        let max = p.scroll(view, p.y + gap as f32, d.scroll, place);
+        for stop in &mut p.stops[first..] {
+            stop.scrolls = true;
+        }
+        let count = d.foot.len() as u32;
+        let each = (room + 12) / count.max(1);
+        for (i, (hit, deed)) in d.foot.into_iter().enumerate() {
+            let i = i as u32;
+            // The last one takes what the division left.
+            let wide = if i + 1 == count {
+                room - i * each
+            } else {
+                each - 12
+            };
+            let x = p.x + (i * each) as i32;
+            let r = Rect::new(x, foot(at) - edge - side - tall, wide, tall as u32);
+            p.button(r, hit, deed);
+        }
+        let mut card = self.finish(at, p, d.title, d.detail);
+        (card.view, card.wheel, card.max) = (view, view, max);
+        card
     }
 }
 

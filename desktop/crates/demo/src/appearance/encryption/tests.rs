@@ -1,4 +1,8 @@
 use super::*;
+use crate::appearance::pane::Decor;
+use crate::chat_ops::card::{Card, foot};
+use crate::settings_frame::Scroller;
+use crate::settings_security::Target as Answer;
 use stellarr_client::chat_ops::Op;
 use stellarr_client::chat_ops::admin::Request;
 use stellarr_client::social::View;
@@ -90,6 +94,31 @@ fn press(c: &mut ChatScene, id: u16) {
     c.activate_setting(slot(id));
 }
 
+/// The open dialog.
+fn card(c: &ChatScene) -> Card<Hit> {
+    c.encryption_card().expect("no dialog is open")
+}
+/// All the words on it, a wrapped sentence whole.
+fn told(c: &ChatScene) -> String {
+    let words = card(c).words().into_iter().map(|(_, t)| t);
+    words.collect::<Vec<_>>().join(" ")
+}
+fn off(c: &ChatScene, hit: Hit) -> bool {
+    card(c).find(&hit).expect("no such control").off
+}
+/// Clicks the middle of a dialog's control, after scrolling to it.
+fn tap(c: &mut ChatScene, hit: Hit) {
+    let k = card(c).stops.iter().position(|t| t.hit == hit);
+    assert!(c.encryption_focus(k.expect("no such control")));
+    let at = card(c).find(&hit).unwrap().at;
+    click(c, at.x + at.width as i32 / 2, at.y + at.height as i32 / 2);
+}
+fn click(c: &mut ChatScene, x: i32, y: i32) {
+    for e in [Event::Move(x, y), Event::Down, Event::Up] {
+        c.appearance_event(e)
+    }
+}
+
 fn type_in(c: &mut ChatScene, text: &str) {
     c.appearance_event(Event::Text(text.into()));
 }
@@ -123,8 +152,10 @@ fn removing_another_device_needs_its_own_confirmation() {
     // The current device has no removal button.
     assert!(!ids(&c).contains(&DEVICE) && ids(&c).contains(&(DEVICE + 1)));
     press(&mut c, DEVICE + 1);
+    c.security_activate(Answer::Secondary);
     assert_eq!(sent(&mut c), None);
-    assert!(text(&c).contains(web!("e2ee.settings.removeTitle")));
+    press(&mut c, DEVICE + 1);
+    assert_eq!(sent(&mut c), None);
     // The confirmation removes the device pressed, whatever the list does.
     let e = &mut c.appearance.encryption;
     e.status
@@ -134,26 +165,33 @@ fn removing_another_device_needs_its_own_confirmation() {
         .as_mut()
         .unwrap()
         .reverse();
-    press(&mut c, REMOVE);
+    c.security_activate(Answer::Primary);
     assert_eq!(sent(&mut c), Some(Task::RemoveDevice("old-laptop".into())));
-    // Presses wait for the answer.
-    press(&mut c, CANCEL);
-    assert!(matches!(step(&c), Step::Remove { .. }));
-    answer(&mut c, Report::Status(Box::new(status(true, false))));
+    // Presses wait for the answer, and a refusal is said on the pane.
+    press(&mut c, UNLOCK);
     assert!(matches!(step(&c), Step::Status));
+    answer(&mut c, Report::Error("Brak połączenia z serwerem."));
+    assert!(text(&c).contains(web!("e2ee.settings.removeFailed")));
+    press(&mut c, UNLOCK);
+    assert!(!text(&c).contains(web!("e2ee.settings.removeFailed")));
 }
 
 #[test]
-fn unlocking_takes_a_masked_code_and_refuses_a_blank_one() {
+fn unlocking_takes_a_masked_code_once_it_is_whole() {
     let mut c = pane(status(true, false));
     assert!(ids(&c).contains(&FORGOT));
     press(&mut c, UNLOCK);
-    assert_eq!(c.appearance.focus, Some(slot(INPUT)));
-    press(&mut c, SUBMIT);
+    // The keyboard is in the field; a part of a code cannot be sent.
+    type_in(&mut c, "0011 2233-");
+    assert!(off(&c, Hit::Submit));
+    c.appearance_event(Event::Key(Key::Enter));
     assert_eq!(sent(&mut c), None);
-    assert!(c.appearance.encryption.error.is_some());
+    c.appearance_event(Event::Key(Key::SelectAll));
     type_in(&mut c, PHRASE);
-    assert!(!text(&c).contains("8899AABB"));
+    assert!(!off(&c, Hit::Submit));
+    let shown = card(&c).words();
+    assert!(!shown.iter().any(|(_, t)| t.contains("8899AABB")));
+    assert!(shown.iter().any(|(_, t)| *t == "•".repeat(PHRASE.len())));
     c.draw(&mut Surface::recorder(1280, 800));
     // What is typed is neither composed on screen nor copied out.
     c.appearance_event(Event::Key(Key::SelectAll));
@@ -164,8 +202,44 @@ fn unlocking_takes_a_masked_code_and_refuses_a_blank_one() {
     c.appearance_event(Event::Key(Key::End));
     c.appearance_event(Event::Key(Key::Enter));
     assert_eq!(sent(&mut c), Some(Task::Unlock(Secret::new(PHRASE.into()))));
+    // Nothing closes it now, and it says that it is checking.
+    assert!(card(&c).says(web!("e2ee.unlock.working")));
+    assert!(off(&c, Hit::Close) && off(&c, Hit::Cancel) && off(&c, Hit::Input));
+    click(&mut c, 2, 2);
+    assert!(matches!(step(&c), Step::Unlock { pin: false }));
+    // A wrong code says how many attempts are left and starts empty again.
+    answer(&mut c, Report::WrongCode(3));
+    assert!(told(&c).contains("Zostały 3 próby"));
     assert!(c.appearance.encryption.field.body.is_empty());
     assert!(c.appearance.encryption.field.body.capacity() >= LIMIT);
+    // Any other trouble is told in the web's words.
+    type_in(&mut c, PHRASE);
+    tap(&mut c, Hit::Submit);
+    assert!(sent(&mut c).is_some());
+    answer(&mut c, Report::Error("Brak połączenia z serwerem."));
+    assert!(told(&c).contains(UNREADABLE));
+    // Beside the card is the way out.
+    click(&mut c, 2, 2);
+    assert!(matches!(step(&c), Step::Status) && c.appearance.open);
+    assert!(!text(&c).contains(UNREADABLE));
+}
+
+#[test]
+fn a_backup_that_cannot_be_opened_offers_only_new_keys() {
+    for gone in [BACKUP_DELETED, BACKUP_MISSING, BACKUP_UNUSABLE] {
+        let mut c = pane(status(true, false));
+        press(&mut c, UNLOCK);
+        type_in(&mut c, PHRASE);
+        tap(&mut c, Hit::Submit);
+        assert!(sent(&mut c).is_some());
+        answer(&mut c, Report::Error(gone));
+        let card = card(&c);
+        assert!(card.find(&Hit::Input).is_none() && card.find(&Hit::Forgot).is_none());
+        assert!(card.says(web!("e2ee.forgot.submit")));
+        tap(&mut c, Hit::Submit);
+        assert!(matches!(step(&c), Step::Forgot));
+        assert_eq!(sent(&mut c), None);
+    }
 }
 
 #[test]
@@ -192,68 +266,91 @@ fn a_new_code_is_drawn_from_the_secret_and_never_laid_out() {
         press(&mut c, if ticket.is_some() { CHANGE } else { SET });
         assert!(sent(&mut c).is_some());
         answer(&mut c, code(ticket, false));
-        let t = text(&c);
-        assert!(!t.contains("8899AABB") && !t.contains("44556677"));
-        let Step::Code { code, .. } = step(&c) else {
-            panic!("no code step")
-        };
-        for per in [1, 2, 4] {
-            assert_eq!(code_lines(code.reveal(), per).concat(), PHRASE);
-        }
+        let shown = card(&c).words();
+        let leaks = |t: &String| t.contains("8899AABB") || t.contains("44556677");
+        assert!(!shown.iter().any(|(_, t)| leaks(t)));
         c.draw(&mut Surface::recorder(1280, 800));
         assert!(c.encryption_dirty());
         // Saving waits for the box saying the code is kept.
-        press(&mut c, SUBMIT);
-        assert_eq!(sent(&mut c), None);
-        press(&mut c, SAVED);
+        assert!(off(&c, Hit::Submit));
+        tap(&mut c, Hit::Saved);
         match ticket {
             None => {
-                assert!(!ids(&c).contains(&INPUT));
-                press(&mut c, SUBMIT);
+                assert!(card(&c).find(&Hit::Input).is_none());
+                tap(&mut c, Hit::Submit);
                 assert_eq!(sent(&mut c), Some(Task::Setup(Secret::new(PHRASE.into()))));
+                assert!(card(&c).says(web!("e2ee.setup.working")));
                 answer(&mut c, Report::Status(Box::new(status(true, true))));
                 assert!(matches!(step(&c), Step::Status) && !c.encryption_dirty());
                 assert!(ids(&c).contains(&CHANGE));
             }
             Some(ticket) => {
                 // A replacement also needs the account password.
-                press(&mut c, SUBMIT);
-                assert_eq!(sent(&mut c), None);
-                press(&mut c, INPUT);
+                assert!(off(&c, Hit::Submit));
+                tap(&mut c, Hit::Input);
                 type_in(&mut c, "hunter2");
-                press(&mut c, SUBMIT);
-                assert_eq!(
-                    sent(&mut c),
-                    Some(Task::Replace(ticket.into(), Secret::new("hunter2".into())))
-                );
-                // A refused password keeps the code for another try.
-                answer(
-                    &mut c,
-                    Report::Error(stellarr_client::encryption::WRONG_PASSWORD),
-                );
+                tap(&mut c, Hit::Submit);
+                let task = Task::Replace(ticket.into(), Secret::new("hunter2".into()));
+                assert_eq!(sent(&mut c), Some(task.clone()));
+                // A refused password stays with the code for another try.
+                answer(&mut c, Report::Error(WRONG_PASSWORD));
                 assert!(matches!(step(&c), Step::Code { saved: true, .. }));
-                assert!(c.appearance.encryption.field.body.is_empty());
-                assert!(c.appearance.encryption.error.is_some());
+                assert!(card(&c).says(WRONG_PASSWORD));
+                tap(&mut c, Hit::Submit);
+                assert_eq!(sent(&mut c), Some(task));
             }
         }
     }
 }
 
 #[test]
+fn the_code_breaks_after_its_dashes_and_is_copied_as_a_secret() {
+    let face = Face::regular(14);
+    for room in [90, 200, 368, 2000] {
+        let lines = dialogs::code_lines(PHRASE, face, room);
+        assert_eq!(lines.concat(), PHRASE);
+        let (last, rest) = lines.split_last().unwrap();
+        assert!(rest.iter().all(|l| l.ends_with('-')) && !last.ends_with('-'));
+        assert!(lines.iter().all(|l| face.width(l) <= room), "{room}");
+    }
+    assert_eq!(dialogs::code_lines(PHRASE, face, 2000).len(), 1);
+    let mut c = pane(status(false, false));
+    press(&mut c, SET);
+    assert!(sent(&mut c).is_some());
+    answer(&mut c, code(None, false));
+    tap(&mut c, Hit::Code);
+    // It is only there to be read.
+    type_in(&mut c, "x");
+    c.appearance_event(Event::Key(Key::Enter));
+    c.appearance_event(Event::Key(Key::Copy));
+    let Some(Action::CopySecret(copied)) = c.take_action() else {
+        panic!("the code was not copied")
+    };
+    assert_eq!(copied.reveal(), PHRASE);
+}
+
+#[test]
 fn forgetting_the_code_explains_the_cost_before_new_keys() {
     let mut c = pane(status(true, false));
+    press(&mut c, UNLOCK);
+    tap(&mut c, Hit::Forgot);
+    assert!(matches!(step(&c), Step::Forgot));
+    c.appearance_event(Event::Key(Key::Escape));
     press(&mut c, FORGOT);
     assert_eq!(sent(&mut c), None);
-    assert!(text(&c).contains(web!("e2ee.forgot.detail")));
-    press(&mut c, RESET);
+    assert_eq!(card(&c).detail, web!("e2ee.forgot.detail"));
+    // A stray Enter is on the way out, never on the new keys.
+    assert_eq!(c.appearance.encryption.hold.focus, Some(Hit::Close));
+    tap(&mut c, Hit::Submit);
     assert_eq!(sent(&mut c), Some(Task::PrepareReset));
     answer(&mut c, code(Some("ticket-2"), true));
-    let t = text(&c);
-    assert!(t.contains(web!("e2ee.reset.title")) && t.contains(web!("e2ee.forgot.note")));
-    press(&mut c, SAVED);
-    press(&mut c, INPUT);
+    let shown = card(&c);
+    assert_eq!(shown.title, web!("e2ee.reset.title"));
+    assert_eq!(shown.detail, web!("e2ee.forgot.note"));
+    tap(&mut c, Hit::Saved);
+    tap(&mut c, Hit::Input);
     type_in(&mut c, "pw");
-    press(&mut c, SUBMIT);
+    c.appearance_event(Event::Key(Key::Enter));
     assert_eq!(
         sent(&mut c),
         Some(Task::Reset("ticket-2".into(), Secret::new("pw".into())))
@@ -269,10 +366,10 @@ fn codes_and_key_changes_wait_for_the_call_to_end() {
     press(&mut c, CHANGE);
     assert_eq!(sent(&mut c), None);
     let e = &c.appearance.encryption;
-    assert!(e.error.is_some() && !e.waiting);
+    assert!(e.error.is_some() && !e.waiting());
     // Removing a device stays available.
     press(&mut c, DEVICE + 1);
-    press(&mut c, REMOVE);
+    c.security_activate(Answer::Primary);
     assert_eq!(sent(&mut c), Some(Task::RemoveDevice("old-laptop".into())));
     answer(&mut c, Report::Status(Box::new(status(true, true))));
     c.voice.as_mut().unwrap().current = None;
@@ -287,17 +384,22 @@ fn a_legacy_pin_moves_to_a_recovery_code() {
     let mut c = pane(s.clone());
     assert!(text(&c).contains(web!("e2ee.migrate.unlock")));
     press(&mut c, UNLOCK);
-    assert!(text(&c).contains(web!("e2ee.pin.label")));
-    type_in(&mut c, "123456");
+    // Six digits and nothing else, however much is pasted.
+    type_in(&mut c, "12 34x");
+    assert!(off(&c, Hit::Submit));
+    type_in(&mut c, "56789");
+    assert_eq!(c.appearance.encryption.field.body, "123456");
+    c.draw(&mut Surface::recorder(1280, 800));
     // During a call the PIN waits; what was typed stays.
     let mut voice = stellarr_client::voice::fixture();
     voice.current = Some(0);
     c.voice = Some(voice);
-    press(&mut c, SUBMIT);
+    tap(&mut c, Hit::Submit);
     assert_eq!(sent(&mut c), None);
+    assert!(told(&c).contains(call_first()));
     assert_eq!(c.appearance.encryption.field.body, "123456");
     c.voice = None;
-    press(&mut c, SUBMIT);
+    tap(&mut c, Hit::Submit);
     assert_eq!(
         sent(&mut c),
         Some(Task::Change(Secret::new("123456".into())))
@@ -312,7 +414,7 @@ fn a_legacy_pin_moves_to_a_recovery_code() {
 }
 
 #[test]
-fn escape_leaves_a_step_before_closing_the_sheet() {
+fn escape_closes_the_dialog_before_the_sheet() {
     let mut c = pane(status(true, false));
     press(&mut c, UNLOCK);
     type_in(&mut c, "abc");
@@ -328,11 +430,50 @@ fn escape_leaves_a_step_before_closing_the_sheet() {
 }
 
 #[test]
+fn an_open_dialog_takes_the_keys_the_pointer_and_the_reader() {
+    let mut c = pane(status(true, false));
+    let at = {
+        let l = c.settings_layout();
+        l.items
+            .iter()
+            .find(|i| i.target == slot(FORGOT))
+            .unwrap()
+            .rect
+    };
+    press(&mut c, UNLOCK);
+    // Tab goes round the dialog alone.
+    let mut seen = vec![];
+    for _ in 0..5 {
+        seen.push(c.appearance.encryption.hold.focus.unwrap());
+        c.appearance_event(Event::Tab { reverse: false });
+    }
+    assert_eq!(
+        seen,
+        [Hit::Input, Hit::Forgot, Hit::Cancel, Hit::Close, Hit::Input]
+    );
+    // A press where the pane's button stands does nothing to the pane.
+    click(&mut c, at.x + 4, at.y + 4);
+    assert!(!matches!(step(&c), Step::Forgot));
+    // The scrim, the pointer's shape and the reader know of one dialog.
+    press(&mut c, UNLOCK);
+    let field = card(&c).find(&Hit::Input).unwrap().at;
+    c.appearance_event(Event::Move(field.x + 20, field.y + 20));
+    assert_eq!(c.cursor(), Cursor::Text);
+    let tree = crate::accessibility::Snapshot::new(1., None, Some(&c));
+    let dialogs = tree
+        .items
+        .iter()
+        .filter(|i| i.node.role() == accesskit::Role::Dialog);
+    let names: Vec<_> = dialogs.filter_map(|i| i.node.label()).collect();
+    assert_eq!(names, [web!("e2ee.unlock.title")]);
+}
+
+#[test]
 fn leaving_the_page_drops_a_step_and_coming_back_asks_again() {
     let mut c = pane(status(true, false));
     press(&mut c, FORGOT);
     c.activate_setting(Target::Nav(Page::Language));
-    assert!(matches!(step(&c), Step::Status));
+    assert!(matches!(step(&c), Step::Status) && c.encryption_card().is_none());
     c.activate_setting(Target::Nav(Page::Encryption));
     assert_eq!(sent(&mut c), Some(Task::Status));
     answer(&mut c, Report::Status(Box::new(status(false, false))));
@@ -354,7 +495,7 @@ fn answers_the_pane_did_not_wait_for_are_dropped() {
     c.activate_setting(Target::Close);
     assert!(!c.appearance.open);
     answer(&mut c, code(Some("ticket-3"), false));
-    assert!(matches!(step(&c), Step::Status) && !c.appearance.encryption.waiting);
+    assert!(matches!(step(&c), Step::Status) && !c.appearance.encryption.waiting());
 }
 
 #[test]
@@ -399,9 +540,9 @@ fn an_account_without_a_password_confirms_without_one() {
             password: false,
         },
     );
-    assert!(!ids(&c).contains(&INPUT));
-    press(&mut c, SAVED);
-    press(&mut c, SUBMIT);
+    assert!(card(&c).find(&Hit::Input).is_none());
+    tap(&mut c, Hit::Saved);
+    tap(&mut c, Hit::Submit);
     assert_eq!(
         sent(&mut c),
         Some(Task::Replace("ticket-5".into(), Secret::new(String::new())))
@@ -414,12 +555,12 @@ fn escape_stops_waiting_for_an_answer_that_may_not_come() {
     press(&mut c, SET);
     assert!(sent(&mut c).is_some());
     answer(&mut c, code(None, false));
-    press(&mut c, SAVED);
-    press(&mut c, SUBMIT);
-    assert!(sent(&mut c).is_some() && c.appearance.encryption.waiting);
+    tap(&mut c, Hit::Saved);
+    tap(&mut c, Hit::Submit);
+    assert!(sent(&mut c).is_some() && c.appearance.encryption.waiting());
     c.appearance_event(Event::Key(Key::Escape));
     let e = &c.appearance.encryption;
-    assert!(!e.waiting && matches!(e.step, Step::Status) && !c.encryption_dirty());
+    assert!(!e.waiting() && matches!(e.step, Step::Status) && !c.encryption_dirty());
     // A late status still refreshes the rows; the sheet closes as usual.
     answer(&mut c, Report::Status(Box::new(status(true, true))));
     assert!(c.appearance.encryption.status.as_ref().unwrap().has_key);
@@ -428,23 +569,94 @@ fn escape_stops_waiting_for_an_answer_that_may_not_come() {
 }
 
 #[test]
-fn every_step_fits_the_column() {
-    for (w, h) in [(320, 700), (680, 680), (900, 700), (1280, 800)] {
+fn a_short_windows_scrollbar_is_dragged() {
+    let mut c = scene(1280, 400);
+    answer(&mut c, Report::Status(Box::new(status(false, false))));
+    press(&mut c, SET);
+    answer(&mut c, code(None, false));
+    let bar = |c: &ChatScene| card(c).bar(Scroller::Pane).expect("the dialog scrolls");
+    c.appearance_event(Event::Scroll(-10_000));
+    let r = bar(&c).thumb();
+    let (x, y) = (r.x + 4, r.y + 2);
+    for e in [Event::Move(x, y), Event::Down, Event::Move(x - 300, y + 10)] {
+        c.appearance_event(e)
+    }
+    let after = bar(&c);
+    assert!(after.at > 5 && (after.thumb().y - r.y - 10).abs() <= 1);
+    // Let go beside the card, it is still the bar's.
+    c.appearance_event(Event::Move(4, y + 10));
+    c.appearance_event(Event::Up);
+    assert!(c.encryption_card().is_some());
+}
+
+#[test]
+fn every_dialog_fits_its_window() {
+    for (w, h) in [(320, 700), (680, 400), (900, 700), (1280, 480), (1280, 800)] {
         let mut c = scene(w, h);
         answer(&mut c, Report::Status(Box::new(status(true, false))));
         fits(&c);
-        for id in [UNLOCK, FORGOT, DEVICE + 1] {
+        for id in [UNLOCK, FORGOT] {
             press(&mut c, id);
-            fits(&c);
-            press(&mut c, CANCEL);
+            dialog_fits(&mut c, (w, h));
+            c.appearance_event(Event::Key(Key::Escape));
         }
         press(&mut c, FORGOT);
-        press(&mut c, RESET);
+        tap(&mut c, Hit::Submit);
         assert!(sent(&mut c).is_some());
         answer(&mut c, code(Some("ticket-4"), true));
-        fits(&c);
+        dialog_fits(&mut c, (w, h));
         c.draw(&mut Surface::recorder(w, h));
     }
+}
+/// The card is in the window, and every control of it can be reached whole
+/// and apart from the others.
+fn dialog_fits(c: &mut ChatScene, (w, h): (u32, u32)) {
+    let whole = card(c);
+    assert!(whole.at.x >= 0 && whole.at.y >= 0);
+    assert!(
+        whole.at.width <= w && whole.at.height <= h,
+        "{:?}",
+        whole.at
+    );
+    for k in 0..whole.stops.len() {
+        assert!(c.encryption_focus(k));
+        let card = card(c);
+        let room = |scrolls| if scrolls { card.view } else { card.at };
+        let stop = &card.stops[k];
+        let (r, room_here) = (stop.at, room(stop.scrolls));
+        assert!(
+            r.y >= room_here.y && foot(r) <= foot(room_here),
+            "{r:?} leaves {room_here:?}"
+        );
+        for other in card.stops.iter().filter(|o| o.hit != stop.hit) {
+            let seen = other.at.intersection(room(other.scrolls));
+            let both = seen.and_then(|seen| seen.intersection(r));
+            assert!(both.is_none(), "{:?} overlaps {:?}", stop.hit, other.hit);
+        }
+    }
+}
+
+/// The boxes of the web's dialogs, from its style sheets.
+#[test]
+fn the_dialogs_have_the_webs_measures() {
+    let mut c = pane(status(true, false));
+    c.resize(1440, 900);
+    press(&mut c, UNLOCK);
+    let shown = card(&c);
+    // The head with two lines of detail, a field of 26.6 and 46.4 px, the
+    // link of 20.8 and the answers' 90.
+    assert_eq!((shown.at.width, shown.at.height), (448, 317));
+    assert_eq!(shown.find(&Hit::Input).unwrap().at.width, 398);
+    assert_eq!(shown.find(&Hit::Submit).unwrap().at.width, 193);
+    let mut old = status(true, false);
+    old.migration = true;
+    let mut c = pane(old);
+    press(&mut c, UNLOCK);
+    let pin = |c: &ChatScene| card(c).find(&Hit::Input).unwrap().at;
+    assert_eq!((pin(&c).width, pin(&c).height), (312, 52));
+    c.resize(390, 844);
+    assert_eq!((pin(&c).width, pin(&c).height), (288, 48));
+    assert_eq!(card(&c).at, Rect::new(0, 0, 390, 844));
 }
 
 /// The pane's controls stay inside the column and apart from each other.
@@ -487,10 +699,11 @@ fn preview_encryption() {
         shots.push(("unlock", picture(&c, w, h)));
         c.appearance_event(Event::Key(Key::Escape));
         press(&mut c, FORGOT);
-        press(&mut c, RESET);
+        shots.push(("forgot", picture(&c, w, h)));
+        tap(&mut c, Hit::Submit);
         sent(&mut c);
         answer(&mut c, code(Some("ticket-6"), true));
-        press(&mut c, SAVED);
+        tap(&mut c, Hit::Saved);
         shots.push(("reset", picture(&c, w, h)));
         for (name, s) in shots {
             let path = dir.join(format!("encryption-{name}-{w}.ppm"));
@@ -517,7 +730,7 @@ fn the_rows_stand_where_the_browser_has_them() {
         let mut c = pane(status(false, false));
         c.resize(window, 900);
         let mut p = Pane::new(0, 0, width);
-        c.status_pane(&mut p);
+        c.encryption_pane(&mut p);
         let heading = p.decor.iter().find_map(|d| match d {
             Decor::Group(r) => Some(r.y - 30),
             _ => None,
