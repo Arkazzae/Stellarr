@@ -1,16 +1,19 @@
 //! The scroll bars of this side, the server side's: beside the servers, the
-//! rail's list, the Friends page and the people around. A thumb can be held
-//! and dragged, and a press past it turns a page.
+//! rail's list, the Friends page, the people around and a conversation's
+//! messages. A thumb can be held and dragged, and a press past it turns a
+//! page.
 use super::*;
 use crate::shell::{Bar, Scrolled};
 
-/// What scrolls on this side, apart from a conversation.
+/// What scrolls on this side.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::social) enum List {
     Servers,
     Rail,
     Page,
     Nearby,
+    /// The open conversation's messages.
+    Talk,
 }
 use List::*;
 
@@ -26,6 +29,7 @@ impl ChatScene {
                 self.dm_rail_scroll(),
             ),
             Page if page => (self.page_view(), self.page_max(), self.page_scroll()),
+            Talk => return self.talk_bar(),
             Nearby if page => (self.nearby_view()?, self.nearby_max(), self.nearby_scroll()),
             _ => return None,
         };
@@ -39,14 +43,25 @@ impl ChatScene {
             Rail => home.rail_scroll = at,
             Page => home.page = at,
             Nearby => home.nearby = at,
+            Talk => self.scroll_talk_to(at),
         }
         self.settle()
     }
     /// The bar whose list is under the pointer.
     fn side_pointed(&self) -> Option<(List, Bar)> {
-        let bars = [Servers, Rail, Page, Nearby].into_iter();
+        let bars = [Servers, Rail, Page, Nearby, Talk].into_iter();
         bars.filter_map(|list| Some((list, self.side_bar(list)?)))
-            .find(|(_, bar)| self.over(bar.view))
+            .find(|(list, bar)| self.over_list(*list, bar.view))
+    }
+    fn over_list(&self, list: List, view: Rect) -> bool {
+        if list != Talk {
+            return self.over(view);
+        }
+        // A drawer may hold the messages themselves.
+        let home = &self.social.home;
+        home.held.is_none()
+            && self.talk_reachable()
+            && home.mouse.is_some_and(|(x, y)| view.contains(x, y))
     }
     /// Takes the pointer while it holds a thumb, and a press on a bar.
     pub(super) fn side_bar_event(&mut self, e: &Event) -> bool {
@@ -101,17 +116,19 @@ impl ChatScene {
         let held = home.held.is_some_and(|(held, _)| held == list);
         let inside = |b: &Button| match list {
             Rail => self.rail_place(b).is_some(),
+            Talk => matches!(b, Button::Row(..) | Button::Older),
             _ => self.nearby_place(b).is_some(),
         };
         let shown = matches!(list, Servers | Page)
             || held
-            || self.over(bar.view)
+            || self.over_list(list, bar.view)
             || home.focus.as_ref().is_some_and(inside)
             || list == Rail && home.find;
         if !shown {
             return;
         }
-        let ink = if held || self.rests_on(bar.thumb(), bar.view) {
+        let on_thumb = (home.mouse).is_some_and(|(x, y)| bar.thumb().contains(x, y));
+        let ink = if held || on_thumb && self.over_list(list, bar.view) {
             self.appearance.tones.line_strong
         } else {
             LINE

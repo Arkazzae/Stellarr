@@ -7,11 +7,13 @@
 //! channel takes, and its row carries neither the id nor the message in the
 //! fields a channel's operation reads them from.
 use super::beside::Place;
+use super::home::List;
 use super::notices::{self, Stands, Strip};
 use super::panel::person_of;
 use super::*;
 use crate::chat_ops::ClipPart;
 use crate::reading::{AT_BOTTOM, OLDER_MARGIN};
+use crate::shell::Bar;
 use crate::transcript::{Front, OLDER_BAND, Spot};
 use std::collections::HashMap;
 use stellarr_client::chat_ops::Attachment;
@@ -76,6 +78,8 @@ impl RowPart {
 #[derive(Clone, PartialEq)]
 struct Laid {
     view: Rect,
+    /// The scrollbar's width while the rows overflow, else 0.
+    bar: u32,
     pad: i32,
     column: u32,
     style: Type,
@@ -85,9 +89,9 @@ struct Laid {
 impl Laid {
     /// The same rows at the same heights, wherever they stand.
     fn fits(&self, other: &Self) -> bool {
-        (self.view.width, self.pad, self.column, self.style)
-            == (other.view.width, other.pad, other.column, other.style)
-            && self.beside == other.beside
+        (self.view.width, self.bar, self.pad, self.column)
+            == (other.view.width, other.bar, other.pad, other.column)
+            && (self.style, self.beside) == (other.style, other.beside)
     }
     /// `.transcript`'s padding over the first row.
     fn top(&self) -> u32 {
@@ -100,7 +104,7 @@ impl Laid {
     fn strip(&self) -> Strip {
         Strip {
             x: self.view.x,
-            width: self.view.width as i32,
+            width: self.view.width as i32 - self.bar as i32,
             inset: if self.style.narrow { 16 } else { 20 },
             beside: self.beside,
         }
@@ -188,6 +192,9 @@ impl Talk {
     /// Pixels of history below the view.
     fn below(&self) -> i64 {
         (self.timeline.max_offset() - self.timeline.offset()) as i64
+    }
+    fn overflows(&self) -> bool {
+        self.timeline.max_offset() > 0
     }
     fn at_end(&self) -> bool {
         self.end || self.below() <= AT_BOTTOM
@@ -337,10 +344,10 @@ impl ChatScene {
             messages: &p.talk.rows,
             timeline: &p.talk.timeline,
             view: laid.view,
-            bar: 0,
+            bar: laid.bar,
             pad: laid.pad,
             column: laid.column,
-            end: laid.view.x + laid.view.width as i32,
+            end: laid.view.x + laid.view.width as i32 - laid.bar as i32,
             style: laid.style,
             private: true,
         })
@@ -423,7 +430,7 @@ impl ChatScene {
         true
     }
     /// Where the conversation's rows go now, if they are on screen at all.
-    fn talk_laid(&self) -> Option<Laid> {
+    fn talk_laid(&self, bar: bool) -> Option<Laid> {
         let p = &self.social;
         if !p.open || p.conversation.is_none() {
             return None;
@@ -468,12 +475,14 @@ impl ChatScene {
             (end - x).max(0) as u32,
             (bottom - top).max(0) as u32,
         );
+        let bar = if bar { shell::BAR } else { 0 };
         let column = view
             .width
-            .saturating_sub(52 + 2 * pad as u32)
+            .saturating_sub(bar + 52 + 2 * pad as u32)
             .min(72 * width("0", 15));
         Some(Laid {
             view,
+            bar,
             pad,
             column,
             style,
@@ -488,7 +497,23 @@ impl ChatScene {
         if self.in_popout() {
             return;
         }
-        let laid = self.talk_laid();
+        // A history mostly overflows, so a new one is measured for that.
+        let bar = self.social.talk.laid.as_ref().is_none_or(|l| l.bar > 0);
+        self.settle_rows(bar);
+        let on = self.social.talk.overflows();
+        if self.social.talk.laid.is_none() || on == bar {
+            return;
+        }
+        self.settle_rows(on);
+        // A picture is taller in the wider column. The browser keeps the
+        // bar of what overflows without it.
+        if !on && self.social.talk.overflows() {
+            self.settle_rows(true);
+        }
+    }
+    /// The same with or without the scrollbar beside the rows.
+    fn settle_rows(&mut self, bar: bool) {
+        let laid = self.talk_laid(bar);
         let facts = self.social.facts();
         let (Some(laid), Some(facts)) = (laid, facts) else {
             // The web drops the messages with their view and opens them
@@ -758,11 +783,27 @@ impl ChatScene {
         let front = self.private_front().filter(|f| !f.messages.is_empty())?;
         let top = front.row_y(0) + laid.top() as i32;
         let busy = self.older_page_loading();
-        Some(crate::transcript::older_button(front.view, top, busy))
+        Some(crate::transcript::older_button(front.strip(), top, busy))
     }
-    /// What stands over the rows: the older-history button and the outline
-    /// of the part the keyboard is on.
+    /// The scrollbar beside the rows, while they overflow.
+    pub(super) fn talk_bar(&self) -> Option<Bar> {
+        let front = self.private_front().filter(|f| f.bar > 0)?;
+        let px = |y: u64| i32::try_from(y).unwrap_or(i32::MAX);
+        Some(Bar {
+            view: front.view,
+            tall: px(front.timeline.full_height()),
+            at: px(front.timeline.offset()),
+        })
+    }
+    /// Takes the rows to `at`, as their scrollbar says.
+    pub(super) fn scroll_talk_to(&mut self, at: i32) {
+        let from = self.social.talk.timeline.offset() as i64;
+        self.scroll_talk(i64::from(at) - from);
+    }
+    /// What stands over the rows: their scrollbar, the older-history button
+    /// and the outline of the part the keyboard is on.
     pub(crate) fn paint_private_over(&self, s: &mut Surface) {
+        self.paint_side_bar(s, List::Talk);
         let p = &self.social;
         let on = |b: &Option<Button>| *b == Some(Button::Older);
         if let Some(r) = self.older_place() {

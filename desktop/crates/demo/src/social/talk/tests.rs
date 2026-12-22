@@ -271,6 +271,34 @@ fn a_short_history_goes_on_asking_until_the_room_is_full() {
 }
 
 #[test]
+fn the_thumb_drags_the_messages_and_takes_its_room_only_while_they_overflow() {
+    let short = open(history("m", 0, 2), None);
+    let front = short.private_front().unwrap();
+    assert_eq!((front.bar, short.talk_bar().is_none()), (0, true));
+    let mut scene = open(history("m", 0, 120), None);
+    let front = scene.private_front().unwrap();
+    assert_eq!(front.strip().width + 8, front.view.width);
+    let bar = scene.talk_bar().unwrap();
+    let (x, y) = (bar.thumb().x + 4, bar.thumb().y + 5);
+    scene.event(Event::Move(x, y), 0);
+    scene.event(Event::Down, 0);
+    // The hold goes on beside the bar.
+    scene.event(Event::Move(x - 200, y - 90), 10);
+    let at = scene.talk_bar().unwrap().at;
+    assert_eq!(at, bar.under(bar.thumb().y - 90));
+    assert!(!scene.social.talk_at_end());
+    scene.event(Event::Up, 20);
+    scene.event(Event::Move(x, y), 30);
+    assert_eq!(scene.talk_bar().unwrap().at, at);
+    // A press under the thumb turns a page.
+    let bar = scene.talk_bar().unwrap();
+    let foot = bar.track().y + bar.track().height as i32 - 2;
+    scene.event(Event::Move(x, foot), 40);
+    scene.event(Event::Down, 40);
+    assert_eq!(scene.talk_bar().unwrap().at, bar.paged(foot));
+}
+
+#[test]
 fn a_long_conversation_is_laid_out_once_and_drawn_by_the_screenful() {
     let mut scene = open(history("m", 0, 3000), None);
     // A row made anew has its words somewhere else.
