@@ -1,7 +1,8 @@
 //! A right click on a message of the open conversation raises the web's
-//! message menu as `DmChat` has it: with no actions, so only saving the file
-//! under the pointer and copying the words.
+//! message menu as `DmChat` has it: with no actions, so only saving a file
+//! and copying a picture and the words.
 use super::*;
+use crate::chat_ops::parts;
 use crate::transcript::DmTarget;
 
 impl ChatScene {
@@ -33,10 +34,21 @@ impl ChatScene {
         }
         let (p, id) = (&self.social, row.private()?.id());
         let words = &p.private_message(id)?.content;
-        let file = self.placed_files(i).find(|(_, r)| r.contains(x, y));
+        // The file under the pointer, else the first, as the web's
+        // `downloadTarget` picks it.
+        let under = self.placed_files(i).find(|(_, r)| r.contains(x, y));
+        let n = under.map_or(0, |(n, _)| n);
+        let picture = p.private_file(id, n).filter(|f| parts::is_picture(f));
         Some(DmTarget {
             text: (!words.trim().is_empty()).then(|| words.clone()),
-            file: file.and_then(|(n, _)| p.file_op(id, n, false)),
+            file: p.file_op(id, n, false),
+            picture: picture.map(|f| {
+                if parts::sealed(f) {
+                    f.id.clone()
+                } else {
+                    format!("/assets/{}", f.id)
+                }
+            }),
         })
     }
 }
@@ -47,12 +59,8 @@ mod tests {
     use crate::social::tests::{chat, page, row_of, state, words_of};
     use stellarr_client::social::Encryption;
 
-    /// A plain conversation whose newest message carries a file.
-    fn open(developer: bool) -> ChatScene {
-        let mut scene = chat();
-        scene.shell.developer = developer;
-        scene.open_social();
-        scene.take_action();
+    /// The lists with the conversation as a plain one.
+    fn off() -> State {
         let mut list = state();
         list.conversations[0].encryption = Some(Encryption {
             state: "off".into(),
@@ -60,6 +68,14 @@ mod tests {
             enabled_at: None,
             current_epoch_id: None,
         });
+        list
+    }
+    /// A plain conversation whose newest message carries a file.
+    fn open(developer: bool) -> ChatScene {
+        let mut scene = chat();
+        scene.shell.developer = developer;
+        scene.open_social();
+        scene.take_action();
         let mut page = page(true);
         for m in &mut page.messages {
             m.encrypted = None;
@@ -70,7 +86,7 @@ mod tests {
         })];
         // The one before it never opened here.
         page.messages[4].encrypted = Some(Default::default());
-        scene.social_result(View::Conversation(list, "dm".into(), page));
+        scene.social_result(View::Conversation(off(), "dm".into(), page));
         scene
     }
     /// The middle of the file under message `id`.
@@ -119,6 +135,62 @@ mod tests {
             scene.take_action(),
             Some(Action::Copy("Znalazłem! Pamiętasz ten różowy świt?".into()))
         );
+    }
+
+    #[test]
+    fn a_picture_is_copied_and_only_one_with_an_address_gives_it() {
+        use stellarr_client::images::{Photo, Want};
+        let attached = |page: &mut Page| {
+            page.messages[5].content = "Zobacz".into();
+            page.messages[5].attachments = vec![
+                serde_json::json!({"id": "p1", "name": "szczyt.png", "size": 10,
+                    "contentType": "image/png", "width": 200, "height": 100}),
+                serde_json::json!({"id": "f1", "name": "trasa.gpx", "size": 10,
+                    "contentType": "text/plain"}),
+            ];
+        };
+        let (save, picture) = (web!("common.download"), web!("media.copyImage"));
+        let (link, text) = (web!("media.copyImageLink"), web!("message.action.copyText"));
+        let copy = |source: &str| {
+            Some(Action::Photo(Photo {
+                source: source.into(),
+                want: Want::Copy,
+            }))
+        };
+        let mut plain = open(false);
+        let mut history = page(true);
+        attached(&mut history);
+        for m in &mut history.messages {
+            (m.encrypted, m.decrypted) = (None, false);
+        }
+        plain.social_result(View::Conversation(off(), "dm".into(), history));
+        // Over the words it is the first file, as on the web.
+        for at in [file_of(&plain, "5"), words_of(&plain, "5")] {
+            right_click(&mut plain, at);
+            assert_eq!(labels(&plain), [save, picture, link, text]);
+            plain.event(Event::Key(Key::Escape), 0);
+        }
+        let at = file_of(&plain, "5");
+        right_click(&mut plain, at);
+        choose(&mut plain, 1);
+        assert_eq!(plain.take_action(), copy("/assets/p1"));
+        right_click(&mut plain, at);
+        choose(&mut plain, 2);
+        let address = Action::CopyAddress("/assets/p1".into());
+        assert_eq!(plain.take_action(), Some(address));
+
+        let mut sealed = chat();
+        sealed.open_social();
+        sealed.social_result(View::Conversation(state(), "dm".into(), page(false)));
+        let mut history = page(true);
+        attached(&mut history);
+        sealed.social_result(View::Unlocked("dm".into(), history));
+        while sealed.take_action().is_some() {}
+        let at = file_of(&sealed, "5");
+        right_click(&mut sealed, at);
+        assert_eq!(labels(&sealed), [save, picture, text]);
+        choose(&mut sealed, 1);
+        assert_eq!(sealed.take_action(), copy("sealed:p1"));
     }
 
     #[test]

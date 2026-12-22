@@ -1,7 +1,7 @@
 use super::*;
 use std::collections::HashSet;
 use stellarr_client::chat_ops::uploads::{Source, Waiting};
-use stellarr_client::images::Wants;
+use stellarr_client::images::{Photo, PhotoResult, Want, Wants};
 use stellarr_client::media::{Clip, Input, Kind, Source as Opened};
 use stellarr_client::social::{Message as Private, Op, Page, View};
 use stellarr_client::voice::clip;
@@ -109,9 +109,10 @@ impl Files {
     fn waiting(&self) -> Vec<Waiting> {
         self.paths.iter().map(|path| waiting(path)).collect()
     }
-    /// `message` carries them: its row shows the picture, measures the sound
-    /// and plays both others, all out of memory, as no new file holds the
-    /// start of either. Without FFmpeg the film is opened and not played.
+    /// `message` carries them: its row shows the picture and copies it,
+    /// measures the sound and plays both others, all out of memory, as no
+    /// new file holds the start of either. Without FFmpeg the film is opened
+    /// and not played.
     async fn open(
         &self,
         client: &Client,
@@ -131,6 +132,16 @@ impl Files {
             _ => None,
         });
         assert_eq!(still.await.unwrap().frames[0].rgba.len(), 8 * 8 * 4);
+        let copy = Photo {
+            source: photo.clone(),
+            want: Want::Copy,
+        };
+        assert!(client.command(Command::Photo(copy)));
+        let copied = next(client, notify, |e| match e {
+            Event::Photo(path, PhotoResult::Copy(frame)) if path == photo => Some(frame),
+            _ => None,
+        });
+        assert_eq!(copied.await.rgba.len(), 8 * 8 * 4);
         wants.1.set(vec![sound.id.clone()]);
         let wave = next(client, notify, |e| match e {
             Event::Wave(file, wave) if file == sound.id => Some(wave),
@@ -643,7 +654,6 @@ async fn exercise(encrypted: bool) {
         assert_eq!(picture.plain_files().count(), 2);
         let file = picture.plain_files().next().unwrap();
         assert_eq!(file.name, "dm.png");
-        use stellarr_client::images::{Photo, PhotoResult, Want};
         for source in [
             format!("/assets/{}", file.id),
             "https://invalid.invalid/unknown".into(),

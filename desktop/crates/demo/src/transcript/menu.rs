@@ -31,8 +31,10 @@ pub(crate) struct MessageMenu {
 pub(crate) struct DmTarget {
     /// The words a reader sees; none while they are still sealed.
     pub text: Option<String>,
-    /// Saving the file under the pointer.
+    /// Saving the file under the pointer, else the message's first.
     pub file: Option<stellarr_client::social::Op>,
+    /// That file when it is a picture, as [Photo::source] names it.
+    pub picture: Option<String>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Item {
@@ -188,11 +190,16 @@ impl ChatScene {
         }
         self.row_of(&menu.id)
     }
-    /// A conversation's message: the file under the pointer, then copying,
-    /// in one group as `messageMenuEntries` lists them without actions.
+    /// A conversation's message: its file, then copying, in one group as
+    /// `messageMenuEntries` lists them without actions. A picture out of an
+    /// encrypted message has no address to copy.
     fn dm_entries(&self, target: &DmTarget) -> Vec<Option<Item>> {
+        let picture = target.picture.as_deref();
+        let address = picture.filter(|source| source.starts_with('/'));
         [
             target.file.is_some().then_some(Item::Download),
+            picture.map(|_| Item::CopyImage),
+            address.map(|_| Item::CopyLink),
             target.text.is_some().then_some(Item::CopyText),
         ]
         .into_iter()
@@ -577,13 +584,17 @@ impl ChatScene {
     fn run_file_item(&mut self, item: Item, m: &stellarr_client::Message, n: usize) {
         let path = m.attachments.get(n).map(|f| format!("/assets/{}", f.id));
         match item {
-            Item::CopyImage => {
-                let want = Want::Copy;
-                self.action = path.map(|source| Action::Photo(Photo { source, want }))
-            }
-            Item::CopyLink => self.action = path.map(Action::CopyAddress),
+            Item::CopyImage | Item::CopyLink => self.copy_picture_item(item, path),
             _ => self.save_file(m, n),
         }
+    }
+    /// Copies the picture `source` names, or its address.
+    fn copy_picture_item(&mut self, item: Item, source: Option<String>) {
+        let want = Want::Copy;
+        self.action = source.map(|source| match item {
+            Item::CopyLink => Action::CopyAddress(source),
+            _ => Action::Photo(Photo { source, want }),
+        })
     }
     /// Entry `k` as the open menu offers it now, whether that is what was
     /// shown there, and where its file stands in the message.
@@ -648,6 +659,9 @@ impl ChatScene {
                 if let Some(op) = menu.dm.and_then(|t| t.file) {
                     self.save_private(op)
                 }
+            }
+            Some(item @ (Item::CopyImage | Item::CopyLink)) => {
+                self.copy_picture_item(item, menu.dm.and_then(|t| t.picture))
             }
             Some(Item::CopyText) => {
                 if let Some(text) = menu.dm.and_then(|t| t.text) {

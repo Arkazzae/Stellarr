@@ -203,7 +203,7 @@ pub async fn run(
         let voice_api = chat.api.clone();
         let ends = chat.vault.ends.subscribe();
         let shelf = chat.vault.shelf.clone();
-        let wave_shelf = shelf.clone();
+        let (wave_shelf, gallery_shelf) = (shelf.clone(), shelf.clone());
         let (key_requests, mut key_inbox) = mpsc::channel(1);
         let wallpaper_api = chat.api.clone();
         let gallery_api = chat.api.clone();
@@ -221,7 +221,7 @@ pub async fn run(
             _=crate::images::emoji::serve(emoji_api,emoji_updates,out)=>return Err(NETWORK),
             result=chat.listen(&mut rx,emoji,&mut key_inbox,&mut own,&mut saves)=>result,
             _=crate::images::wallpaper::serve(wallpaper_api,wallpaper_user,refresh,&mut wall,out)=>return Err(NETWORK),
-            _=crate::images::gallery::serve(gallery_api,requests,out)=>return Err(NETWORK),
+            _=crate::images::gallery::serve(gallery_api,gallery_shelf,requests,out)=>return Err(NETWORK),
             _=crate::images::serve(image_api,downloads,out)=>return Err(NETWORK),
             _=crate::images::stills::serve(still_api,shelf,wanted,out)=>return Err(NETWORK),
             _=crate::media::waves::serve(wave_api,wave_shelf,wanted_sounds,out)=>return Err(NETWORK),

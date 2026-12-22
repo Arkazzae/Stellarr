@@ -1,7 +1,11 @@
 //! A foreground, user-initiated download. Independent of avatar prefetch and
 //! the socket worker, with one active decode and at most one waiting request.
 use super::*;
-use crate::http::{read, valid_id};
+use crate::{
+    e2ee::shelf::Shelf,
+    http::{read, valid_id},
+    social::SEALED,
+};
 use image::{
     AnimationDecoder, DynamicImage, Frames, ImageDecoder, ImageFormat,
     codecs::{gif::GifDecoder, webp::WebPDecoder},
@@ -19,8 +23,9 @@ const VIEWED: u32 = 768;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Photo {
-    /// An asset path, a :shortcode: from the selected server, or a GIF's
-    /// address at its provider.
+    /// An asset path, a :shortcode: from the selected server, a GIF's
+    /// address at its provider, or the `sealed:` id of an encrypted
+    /// message's picture, which is only copied.
     pub source: String,
     pub want: Want,
 }
@@ -359,7 +364,21 @@ async fn resolve(api: &Api, source: &str) -> Option<String> {
         item.id, api.server
     ))
 }
-async fn fetch(api: &Api, photo: &Photo) -> Option<PhotoResult> {
+/// A picture out of an encrypted message, opened in memory for the clipboard
+/// alone: the viewer and the downloads have ways of their own.
+async fn sealed(api: &Api, shelf: &Shelf, id: &str, want: &Want) -> Option<PhotoResult> {
+    if *want != Want::Copy {
+        return None;
+    }
+    let bytes = shelf.open(api, id, MAX_FILE as u64).await.ok()?;
+    let read = move || full(&bytes, image::guess_format(&bytes).ok()?);
+    let read = tokio::task::spawn_blocking(read).await.ok()?;
+    read.map(PhotoResult::Copy)
+}
+async fn fetch(api: &Api, shelf: &Shelf, photo: &Photo) -> Option<PhotoResult> {
+    if let Some(id) = photo.source.strip_prefix(SEALED) {
+        return sealed(api, shelf, id, &photo.want).await;
+    }
     let bytes = if photo.source.starts_with("https://") {
         crate::gifs::file(&photo.source).await?
     } else {
@@ -397,6 +416,7 @@ async fn fetch(api: &Api, photo: &Photo) -> Option<PhotoResult> {
 }
 pub(crate) async fn serve(
     api: std::sync::Arc<Api>,
+    shelf: Shelf,
     mut requests: mpsc::Receiver<Photo>,
     out: &Output,
 ) {
@@ -409,7 +429,7 @@ pub(crate) async fn serve(
                 None => return,
             },
         };
-        if let Some(result) = one(&api, &photo, &mut requests, &mut waiting).await {
+        if let Some(result) = one(&api, &shelf, &photo, &mut requests, &mut waiting).await {
             out.emit(Event::Photo(photo.source, result)).await
         }
     }
@@ -418,13 +438,14 @@ pub(crate) async fn serve(
 /// and nobody waits for this one.
 async fn one(
     api: &Api,
+    shelf: &Shelf,
     photo: &Photo,
     requests: &mut mpsc::Receiver<Photo>,
     waiting: &mut VecDeque<Photo>,
 ) -> Option<PhotoResult> {
     let show = |p: &Photo| p.want == Want::Show;
     let passed = |waiting: &VecDeque<Photo>| show(photo) && waiting.iter().any(show);
-    let fetched = fetch(api, photo);
+    let fetched = fetch(api, shelf, photo);
     tokio::pin!(fetched);
     loop {
         if passed(waiting) {
