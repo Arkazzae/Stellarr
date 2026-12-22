@@ -101,6 +101,36 @@ impl ChatScene {
             r.height.saturating_sub(above + self.bar_space(v, r)),
         )
     }
+    /// Where the call's tiles scroll, how tall they are and how far down it
+    /// is. None for the row under an activity, which goes across, and in
+    /// cinema.
+    pub(crate) fn stage_scrolled(&self) -> Option<(Rect, i32, i32)> {
+        if self.parked() || !self.stage_panel() {
+            return None;
+        }
+        let v = self.voice.as_ref()?;
+        if self.edge_to_edge(v) {
+            return None;
+        }
+        let l = self.stage_layout(v, self.stage_area(v));
+        let at = self.shell.stage.scroll.clamp(0, l.max_scroll);
+        l.activity
+            .is_none()
+            .then_some((l.port, l.port.height as i32 + l.max_scroll, at))
+    }
+    pub(crate) fn scroll_stage(&mut self, at: i32) {
+        self.shell.stage.scroll = at;
+        self.sync_stage_tiles();
+    }
+    /// The pointer is on the stage, not on a panel over it.
+    pub(crate) fn stage_pointed(&self) -> bool {
+        self.stage_pointer()
+            .is_some_and(|(x, y)| !self.pop_covers(x, y))
+    }
+    /// The keyboard is on a tile or on a control over one.
+    pub(crate) fn stage_tiles_keyed(&self) -> bool {
+        self.shell.media_focus.is_some_and(super::tiles::on_tiles)
+    }
     pub(super) fn stage_buttons(&self, v: &Controller) -> Vec<Button> {
         self.stage_buttons_in(v, &self.stage_layout(v, self.stage_area(v)))
     }
@@ -173,6 +203,7 @@ impl ChatScene {
             })
             .or(self.shell.media_focus);
         self.paint_tiles(s, v, &layout, &buttons);
+        self.paint_scroll_bar(s, Scrolled::Stage);
         // The tiles, the bar and the activity paint their own controls.
         for &(c, b, _) in &buttons {
             if matches!(c, Cinema | FullStage | PopOut | Control::Call(Call::Invite)) {

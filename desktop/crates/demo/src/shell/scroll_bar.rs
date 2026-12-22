@@ -1,7 +1,8 @@
-//! The web's scrollbar beside the rail's list, the servers and the room's
-//! messages: 8 px of the width, taken only while the content overflows, with
-//! a mark 3 px wide and at most 48 px long in the middle of the thumb. The
-//! whole thumb can be dragged, and a press past it moves a page.
+//! The web's scrollbar beside the rail's list, the servers, the room's
+//! messages and a call's tiles: 8 px of the width, taken only while the
+//! content overflows, with a mark 3 px wide and at most 48 px long in the
+//! middle of the thumb. The whole thumb can be dragged, and a press past it
+//! moves a page.
 use super::*;
 
 pub(crate) const WIDTH: u32 = 8;
@@ -13,6 +14,8 @@ pub(crate) enum Scrolled {
     Servers,
     /// The open room's messages.
     Room,
+    /// The call's tiles, in its room or in its own window.
+    Stage,
 }
 /// What the pointer does to the bars.
 #[derive(Default)]
@@ -108,6 +111,7 @@ impl ChatScene {
                 let px = |y: u64| i32::try_from(y).unwrap_or(i32::MAX);
                 (self.geometry.viewport, px(t.full_height()), px(t.offset()))
             }
+            Scrolled::Stage => self.stage_scrolled()?,
         };
         let bar = Bar { view, tall, at };
         (bar.most() > 0 && view.width > WIDTH && view.height > 0).then_some(bar)
@@ -121,6 +125,7 @@ impl ChatScene {
                 self.rooms[self.active].timeline.scroll_to(at as u64);
                 self.scrolled();
             }
+            Scrolled::Stage => self.scroll_stage(at),
         }
     }
     /// Whether a thumb is held. The browser keeps the pointer on the bar
@@ -132,9 +137,17 @@ impl ChatScene {
     /// thumb.
     fn pointed_bar(&self) -> Option<(Scrolled, bool)> {
         let (x, y) = self.pointer?;
-        [Scrolled::Room, Scrolled::Rail, Scrolled::Servers]
-            .into_iter()
+        let all = [
+            Scrolled::Stage,
+            Scrolled::Room,
+            Scrolled::Rail,
+            Scrolled::Servers,
+        ];
+        all.into_iter()
             .filter(|&what| match what {
+                Scrolled::Stage => self.stage_pointed(),
+                // The call's own window has nothing else.
+                _ if self.in_popout() => false,
                 Scrolled::Room => self.over_transcript(x, y),
                 Scrolled::Rail => self.rail_shown(),
                 Scrolled::Servers => self.rail_shown() && !self.overlay(),
@@ -171,7 +184,7 @@ impl ChatScene {
                 _ => return false,
             }
         }
-        if !matches!(e, Event::Down) || self.hit().is_some() {
+        if !matches!(e, Event::Down) || !self.in_popout() && self.hit().is_some() {
             return false;
         }
         let (Some((what, on_thumb)), Some((x, y))) = (self.pointed_bar(), self.pointer) else {
@@ -187,9 +200,9 @@ impl ChatScene {
         }
         true
     }
-    /// The rail's mark and the room's show under the pointer or while the
-    /// keyboard is among the rows, as `:hover` and `:focus-within` have it;
-    /// the servers' always.
+    /// The rail's mark, the room's and the call's show under the pointer or
+    /// while the keyboard is among the rows, as `:hover` and `:focus-within`
+    /// have it; the servers' always.
     pub(crate) fn bar_shown(&self, what: Scrolled) -> bool {
         let inside = |c: Control| match what {
             Scrolled::Rail => matches!(
@@ -208,6 +221,7 @@ impl ChatScene {
                     | RailSettings(Some(_))
             ),
             Scrolled::Servers => true,
+            Scrolled::Stage => false,
             Scrolled::Room => {
                 transcript::entry_of(c).is_some()
                     || matches!(
@@ -226,6 +240,7 @@ impl ChatScene {
             || self.shell.bars.held.is_some_and(|h| h.0 == what)
             || self.pointed_bar().is_some_and(|p| p.0 == what)
             || self.focus.focused.is_some_and(inside)
+            || what == Scrolled::Stage && self.stage_tiles_keyed()
     }
     pub(crate) fn paint_scroll_bar(&self, s: &mut Surface, what: Scrolled) {
         if !self.bar_shown(what) {

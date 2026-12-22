@@ -131,7 +131,9 @@ impl ChatScene {
         let Some(&(_, r)) = layout.tiles.iter().find(|t| t.0 == i) else {
             return;
         };
-        let a = layout.area;
+        // Down to the bar, where the last of them ends.
+        let (a, port) = (layout.area, layout.port);
+        let high = (port.y + port.height as i32 - a.y).max(0) as u32;
         let past = |from: i32, len: u32, start: i32, span: u32| {
             let (end, stop) = (from + len as i32, start + span as i32);
             if from < start {
@@ -142,7 +144,7 @@ impl ChatScene {
                 0
             }
         };
-        let by = past(r.x, r.width, a.x, a.width) + past(r.y, r.height, a.y, a.height);
+        let by = past(r.x, r.width, a.x, a.width) + past(r.y, r.height, a.y, high);
         if by != 0 && layout.max_scroll > 0 {
             let st = &mut self.shell.stage;
             st.scroll = (st.scroll.clamp(0, layout.max_scroll) + by).clamp(0, layout.max_scroll);
@@ -544,7 +546,7 @@ mod tests {
         let l = layout(&scene);
         let r = l.tiles.iter().find(|t| t.0 == last).unwrap().1;
         assert!(scene.shell.stage.scroll > 0);
-        assert_eq!(r.intersection(l.area), Some(r));
+        assert_eq!(r.intersection(l.port), Some(r));
         let (start, count) = l.shown;
         assert!(start + count == scene.voice.as_ref().unwrap().tiles().len());
         tab_to(&mut scene, Tile(first), true);

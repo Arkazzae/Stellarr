@@ -318,6 +318,8 @@ impl ChatScene {
                 self.pointer = Some((*x, *y));
                 self.shell.media_focus = None;
                 self.leave_rest(event);
+                // Remembered, so the tiles' scrollbar goes once it leaves.
+                self.bars_changed();
                 return true;
             }
             Event::Down => {

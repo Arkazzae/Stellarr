@@ -162,6 +162,15 @@ fn lines(
     top + n * h + (n - 1.) * GAP
 }
 
+/// The stage's tiles before they are scrolled and rounded to pixels.
+struct Flow {
+    tiles: Vec<(usize, [f32; 4])>,
+    activity: Option<[f32; 4]>,
+    /// How far they go, down or, in the one row under an activity, across.
+    extent: f32,
+    across: bool,
+}
+
 pub(super) struct StageLayout {
     pub area: Rect,
     /// The part of the room the tiles show and scroll in, the stage's
@@ -446,7 +455,73 @@ impl ChatScene {
         if act.is_some() && focused.is_some() {
             others.insert(0, tiles.len());
         }
-        let (w, h) = (area.width as f32, area.height as f32);
+        let port = self.stage_port(v);
+        // What shows of the tiles: their own part and the padding under it.
+        let shows = (port.y + port.height as i32 - area.y) as f32;
+        let mut width = area.width;
+        let mut flow = self.stage_flow(v, focused, &others, (width, area.height));
+        // The scrollbar takes its 8 px from the tiles. In cinema the web's
+        // stage has none.
+        if !flow.across && flow.extent > shows && !self.edge_to_edge(v) {
+            width = width.saturating_sub(BAR);
+            flow = self.stage_flow(v, focused, &others, (width, area.height));
+        }
+        let Flow {
+            tiles: out,
+            activity,
+            extent,
+            across,
+        } = flow;
+        let span = if across { area.width as f32 } else { shows };
+        let max_scroll = (extent - span).round().max(0.) as i32;
+        let scroll = self.shell.stage.scroll.clamp(0, max_scroll);
+        let (dx, dy) = if across { (scroll, 0) } else { (0, scroll) };
+        let place = |[x, y, tw, th]: [f32; 4]| {
+            let (x0, y0) = (x.round(), y.round());
+            Rect::new(
+                area.x - dx + x0 as i32,
+                area.y - dy + y0 as i32,
+                ((x + tw).round() - x0).max(0.) as u32,
+                ((y + th).round() - y0).max(0.) as u32,
+            )
+        };
+        let rects: Vec<_> = out.into_iter().map(|(i, r)| (i, place(r))).collect();
+        let seen: Vec<_> = rects
+            .iter()
+            .filter(|(i, r)| {
+                Some(*i) != focused && *i < tiles.len() && r.intersection(port).is_some()
+            })
+            .map(|(i, _)| i - usize::from(focused.is_some_and(|f| f < *i)))
+            .collect();
+        let shown = match (seen.first(), seen.last()) {
+            (Some(a), Some(b)) => (*a, b - a + 1),
+            _ => (0, 0),
+        };
+        StageLayout {
+            area,
+            port,
+            focus: focused.and(rects.first().map(|t| t.1)),
+            focused,
+            tiles: rects,
+            activity: activity.map(place),
+            max_scroll,
+            shown,
+            who: None,
+            direct: v.direct().is_some(),
+            seats: tiles,
+        }
+    }
+
+    /// The tiles in a part of the stage `wide` by `high`, from its corner.
+    fn stage_flow(
+        &self,
+        v: &Controller,
+        focused: Option<usize>,
+        others: &[usize],
+        (wide, high): (u32, u32),
+    ) -> Flow {
+        let (w, h) = (wide as f32, high as f32);
+        let act = self.shell.stage.activity.as_ref();
         let mut out = vec![];
         let mut activity = None;
         let mut across = false;
@@ -473,12 +548,12 @@ impl ChatScene {
                 total.max(w)
             }
             (None, None) => {
-                let ratio = if area.width < NARROW { 1. } else { 16. / 9. };
-                let (cols, rows) = best_grid(tiles.len(), w, h, GAP, ratio);
+                let ratio = if wide < NARROW { 1. } else { 16. / 9. };
+                let (cols, rows) = best_grid(others.len(), w, h, GAP, ratio);
                 let tile = ((w - (cols - 1) as f32 * GAP) / cols as f32)
                     .min((h - (rows - 1) as f32 * GAP) / rows as f32 * ratio)
                     .max(150.);
-                let end = lines(&mut out, &others, w, 0., (tile, tile / ratio), GAP);
+                let end = lines(&mut out, others, w, 0., (tile, tile / ratio), GAP);
                 // `align-content: safe center`: centred only while it fits.
                 if end < h {
                     for t in &mut out {
@@ -489,12 +564,12 @@ impl ChatScene {
             }
             (Some(f), _) => {
                 let hidden = v.strip_hidden() || self.cinema();
-                if area.width < NARROW {
+                if wide < NARROW {
                     let top = w * 9. / 16.;
                     out.push((f, [0., 0., w, top]));
                     let tile = (w - STRIP_GAP) / 2.;
                     let size = (tile, tile * 3. / 4.);
-                    lines(&mut out, &others, w, top + GAP, size, STRIP_GAP).max(h)
+                    lines(&mut out, others, w, top + GAP, size, STRIP_GAP).max(h)
                 } else if hidden || others.is_empty() {
                     out.push((f, [0., 0., w, h]));
                     h
@@ -503,48 +578,15 @@ impl ChatScene {
                     let k = others.len() as f32;
                     let tile = ((w - (k - 1.) * STRIP_GAP) / k).clamp(112., 160.);
                     let size = (tile, tile * 9. / 16.);
-                    lines(&mut out, &others, w, h - STRIP_H, size, STRIP_GAP).max(h)
+                    lines(&mut out, others, w, h - STRIP_H, size, STRIP_GAP).max(h)
                 }
             }
         };
-        let span = if across { w } else { h };
-        let max_scroll = (extent - span).round().max(0.) as i32;
-        let scroll = self.shell.stage.scroll.clamp(0, max_scroll);
-        let (dx, dy) = if across { (scroll, 0) } else { (0, scroll) };
-        let place = |[x, y, tw, th]: [f32; 4]| {
-            let (x0, y0) = (x.round(), y.round());
-            Rect::new(
-                area.x - dx + x0 as i32,
-                area.y - dy + y0 as i32,
-                ((x + tw).round() - x0).max(0.) as u32,
-                ((y + th).round() - y0).max(0.) as u32,
-            )
-        };
-        let rects: Vec<_> = out.into_iter().map(|(i, r)| (i, place(r))).collect();
-        let port = self.stage_port(v);
-        let seen: Vec<_> = rects
-            .iter()
-            .filter(|(i, r)| {
-                Some(*i) != focused && *i < tiles.len() && r.intersection(port).is_some()
-            })
-            .map(|(i, _)| i - usize::from(focused.is_some_and(|f| f < *i)))
-            .collect();
-        let shown = match (seen.first(), seen.last()) {
-            (Some(a), Some(b)) => (*a, b - a + 1),
-            _ => (0, 0),
-        };
-        StageLayout {
-            area,
-            port,
-            focus: focused.and(rects.first().map(|t| t.1)),
-            focused,
-            tiles: rects,
-            activity: activity.map(place),
-            max_scroll,
-            shown,
-            who: None,
-            direct: v.direct().is_some(),
-            seats: tiles,
+        Flow {
+            tiles: out,
+            activity,
+            extent,
+            across,
         }
     }
 
@@ -1961,8 +2003,10 @@ mod tests {
                 let l = layout(&scene);
                 let n = scene.voice.as_ref().unwrap().tiles().len();
                 assert_eq!((l.tiles.len(), n), (people + 2, people + 2));
-                let (aw, ah) = (l.area.width as f32, l.area.height as f32);
-                let ratio = if l.area.width < 600 { 1. } else { 16. / 9. };
+                // The scrollbar takes its 8 px once there is one.
+                let bar = if l.max_scroll > 0 { 8. } else { 0. };
+                let (aw, ah) = (l.area.width as f32 - bar, l.area.height as f32);
+                let ratio = if aw < 600. { 1. } else { 16. / 9. };
                 let (cols, rows) = best_grid(n, aw, ah, 12., ratio);
                 let side = ((aw - (cols - 1) as f32 * 12.) / cols as f32)
                     .min((ah - (rows - 1) as f32 * 12.) / rows as f32 * ratio)
@@ -1987,7 +2031,12 @@ mod tests {
                     wheel(&mut scene, 100_000);
                     let l = layout(&scene);
                     let bottom = l.tiles.iter().map(|(_, r)| r.y + r.height as i32).max();
-                    assert_eq!(bottom, Some(l.area.y + ah as i32), "{w} {people}");
+                    // Down to the bar: the padding is scrolled over too.
+                    assert_eq!(
+                        bottom,
+                        Some(l.port.y + l.port.height as i32),
+                        "{w} {people}"
+                    );
                 }
             }
         }
@@ -2016,6 +2065,37 @@ mod tests {
                 .all(|(_, r)| r.width == 150 && r.height == 150)
         );
         assert!(l.max_scroll > 0);
+    }
+
+    /// A phone's stage with one tile on it, as in the web's own picture:
+    /// 372 px of the 380, the others two to a row beside the scrollbar.
+    #[test]
+    fn voice_tiles_that_scroll_leave_room_for_their_scrollbar() {
+        let mut scene = crowd(420, 720, 4, 0);
+        let person = index(&scene, "Osoba 1", false);
+        scene.media_action(Tile(person));
+        let l = layout(&scene);
+        assert_eq!(l.area.width, 380);
+        assert_eq!((l.tiles[0].1.width, l.tiles[0].1.height), (372, 209));
+        assert!(l.tiles[1..].iter().all(|(_, r)| r.width == 181));
+        let bar = scene.scroll_bar(Scrolled::Stage).unwrap();
+        assert_eq!(bar.track().x, 412);
+        // It shows under the pointer, drags and turns pages.
+        assert!(!scene.bar_shown(Scrolled::Stage));
+        let (x, y) = (bar.thumb().x + 4, bar.thumb().y + 4);
+        scene.event(Event::Move(x, y), 0);
+        assert!(scene.bar_shown(Scrolled::Stage));
+        scene.event(Event::Down, 0);
+        scene.event(Event::Move(x - 200, y + 900), 0);
+        assert_eq!(scene.shell.stage.scroll, l.max_scroll);
+        scene.event(Event::Up, 0);
+        scene.event(Event::Move(x, l.port.y + 1), 0);
+        scene.event(Event::Down, 0);
+        assert_eq!(scene.shell.stage.scroll, 0);
+        scene.event(Event::Up, 0);
+        // There is none where they all fit.
+        let scene = crowd(1280, 800, 4, 0);
+        assert!(scene.scroll_bar(Scrolled::Stage).is_none());
     }
 
     /// Cameras come for the tiles on screen, capped by the decoders.
@@ -2067,17 +2147,18 @@ mod tests {
         scene.media_action(Strip);
         assert_eq!(layout(&scene).tiles.len(), 6);
 
-        // Narrow: the focus at 16:9 on top, the rest two to a row at 4:3.
+        // Narrow: the focus at 16:9 on top, the rest two to a row at 4:3,
+        // beside the scrollbar.
         let mut scene = crowd(320, 600, 4, 0);
         scene.media_action(Tile(person));
         let l = layout(&scene);
         let f = l.focus.unwrap();
         assert_eq!(
             (f.width, f.height),
-            (l.area.width, (l.area.width * 9 + 8) / 16)
+            (l.area.width - 8, ((l.area.width - 8) * 9 + 8) / 16)
         );
         assert_eq!(l.tiles[1].1.y, l.tiles[2].1.y);
-        assert_eq!(l.tiles[1].1.width, (l.area.width - 10) / 2);
+        assert_eq!(l.tiles[1].1.width, (l.area.width - 8 - 10) / 2);
         assert!(!has(&scene, Strip));
     }
 

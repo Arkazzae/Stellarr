@@ -350,6 +350,7 @@ impl ChatScene {
             c.pointer_event(&event)
                 || c.menu_event(&event)
                 || c.voice_event(&event)
+                || c.bar_event(&event)
                 || c.call_view_event(&event, now)
         })
         .unwrap_or(false)
