@@ -143,6 +143,28 @@ fn a_short_window_scrolls_the_page_under_the_head() {
     }
 }
 
+#[test]
+fn a_provider_that_did_not_confirm_is_asked_again() {
+    let mut login = dialog(1280, 800);
+    login.ask_provider(vec!["Forgejo".into()]);
+    let foot = |l: &Login| super::foot(l.sheet().card.at);
+    let before = foot(&login);
+    let pressed = click(&mut login, Id::Provider(0));
+    let provider =
+        |a: Option<LoginAction>| matches!(a, Some(LoginAction::Enroll(Enroll::Provider(0))));
+    assert!(provider(pressed) && login.busy);
+    login.wait_for_browser(None);
+    // The worker asks once more and says why.
+    login.ask_provider(vec!["Forgejo".into()]);
+    login.challenge_message("Zalogowano na inne konto.");
+    assert!(!login.busy && login.problem.is_some());
+    assert!(foot(&login) > before, "no room for the words");
+    let words = login.reading().1;
+    assert!(words.iter().any(|w| w.words == "Zalogowano na inne konto."));
+    assert!(provider(click(&mut login, Id::Provider(0))));
+    assert!(login.problem.is_none());
+}
+
 /// A window that lost the keyboard forgets where the pointer was, and may get
 /// a press before it hears of it again.
 #[test]

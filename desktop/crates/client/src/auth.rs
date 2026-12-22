@@ -721,6 +721,8 @@ async fn at_a_provider(
     rx: &mut mpsc::Receiver<Command>,
     out: &Output,
 ) -> ResultWire<HeaderValue> {
+    use crate::chat_ops::security::say;
+    let mut failed = None;
     let linked: Vec<_> = page
         .identity_providers
         .iter()
@@ -730,12 +732,19 @@ async fn at_a_provider(
                 .any(|i| i.provider_id.as_deref() == Some(p.id.as_str()))
         })
         .collect();
-    out.emit(Event::ProviderProof(
-        linked.iter().map(|p| p.display_name.clone()).collect(),
-    ))
-    .await;
-    let i = provider_within(rx, linked.len(), WAIT).await?;
-    again(api, &linked[i].id, rx, out).await
+    let names: Vec<_> = linked.iter().map(|p| p.display_name.clone()).collect();
+    loop {
+        out.emit(Event::ProviderProof(names.clone())).await;
+        // Said by the step that asks once more, as the web's does.
+        if let Some(error) = failed.take() {
+            out.emit(Event::ChallengeMessage(error)).await;
+        }
+        let i = provider_within(rx, linked.len(), WAIT).await?;
+        match again(api, &linked[i].id, rx, out).await {
+            Err(error) if !matches!(error, say::CANCELLED | crate::SESSION) => failed = Some(error),
+            done => return done,
+        }
+    }
 }
 
 /// The proof of a request made outside the security settings, as the web's

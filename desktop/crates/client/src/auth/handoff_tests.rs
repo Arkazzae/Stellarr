@@ -379,15 +379,15 @@ fn passwordless(state: Arc<Mutex<Account>>) -> (http::Api, Arc<Mutex<Vec<Seen>>>
 }
 
 /// Runs a change and answers its steps: the provider at `choice` when the
-/// change asks for one, or a cancel when there is none.
-async fn run(api: &http::Api, op: Op, choice: Option<usize>) -> (Outcome, Vec<Event>) {
+/// change asks for one, or a cancel when there is none or it asks once more.
+async fn run(api: &http::Api, op: Op, mut choice: Option<usize>) -> (Outcome, Vec<Event>) {
     let (out, mut events) = output();
     let (tx, mut rx) = mpsc::channel(4);
     let mut seen = Vec::new();
     let driver = async {
         while let Some(event) = events.recv().await {
             if let Event::ProviderProof(_) = &event {
-                let answer = choice.map_or(Enroll::Cancel, Enroll::Provider);
+                let answer = choice.take().map_or(Enroll::Cancel, Enroll::Provider);
                 tx.send(Command::Enroll(answer)).await.unwrap();
             }
             seen.push(event);
@@ -464,13 +464,18 @@ async fn a_sign_in_of_another_account_is_undone_and_refused() {
         ..Default::default()
     }));
     let (api, seen) = passwordless(state.clone());
-    let (outcome, _) = run(
+    let (outcome, events) = run(
         &api,
         Op::FirstPassword(Secret::new("Qa7!fresh-password".into())),
         Some(0),
     )
     .await;
-    assert_eq!(outcome.result, Err(say::OTHER_ACCOUNT));
+    // The step says it and asks once more, until it is given up.
+    let after = |e: &Event| matches!(e, Event::ChallengeMessage(m) if *m == say::OTHER_ACCOUNT);
+    let said = events.iter().position(after).unwrap();
+    assert!(matches!(&events[said - 1], Event::ProviderProof(_)));
+    assert_eq!(said, events.len() - 1);
+    assert_eq!(outcome.result, Err(say::CANCELLED));
     assert!(outcome.cookie.is_none());
     // The other account's session ends; this one stays.
     assert_eq!(

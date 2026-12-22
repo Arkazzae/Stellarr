@@ -287,6 +287,11 @@ impl Login {
             );
             p.button(Id::Provider(i), &label, Look::Primary, Some("login"));
         }
+        if self.problem.is_some() {
+            p.space(10);
+            self.problem(p);
+            p.space(-16);
+        }
     }
     pub(super) fn browser_page(&self, p: &mut Pen) {
         match self.dialog.as_ref().and_then(|d| d.linking.as_ref()) {

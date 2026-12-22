@@ -173,7 +173,7 @@ impl Login {
         if let Some(from) = self.prompt.as_ref().map(|prompt| prompt.from) {
             self.prompt = None;
             self.go(from);
-        } else if !self.second_step() {
+        } else if !self.second_step() && self.page != Page::Provider {
             return;
         }
         self.answered();
