@@ -324,6 +324,8 @@ pub struct ChatScene {
     /// While the author's list is wanted or being read, what the hub said
     /// meanwhile, applied again over the answer so the read cannot undo it.
     scheduled_heard: Option<Vec<stellarr_client::live::Queued>>,
+    /// The address of the server signed in to.
+    home: String,
     /// The Discord import the person left running or unread, for the dialog
     /// to return to.
     discord_job: Option<String>,
@@ -409,6 +411,7 @@ impl ChatScene {
             scheduled: None,
             scheduled_stale: false,
             scheduled_heard: None,
+            home: String::new(),
             discord_job: None,
             locale_choice: None,
             appearance: Appearance::initial(),

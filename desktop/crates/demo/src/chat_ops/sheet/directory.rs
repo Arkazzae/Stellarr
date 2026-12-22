@@ -18,6 +18,26 @@ impl ChatScene {
             self.flush_sheet();
         }
     }
+    /// Tells the scene which server's address it is signed in to.
+    pub fn signed_in_to(&mut self, origin: &str) {
+        self.home = origin.into();
+    }
+    /// Opens the dialog with an invite link to this very server in its field
+    /// and the keyboard on the button that joins. False for another address.
+    pub(crate) fn open_own_invite(&mut self, link: &str) -> bool {
+        let Some(link) = stellarr_client::chat_ops::own_invite(link, &self.home) else {
+            return false;
+        };
+        if !self.tools.busy {
+            self.tools = Tools::default();
+        }
+        self.open_discover();
+        if self.sheet.open && self.sheet.scope == Scope::Discover {
+            self.sheet.loose = vec![Draft::kept(&link)];
+            self.sheet.focus = Some(Hit::Act(Act::JoinInvite));
+        }
+        true
+    }
     /// The search field's placeholder: the dialog's own words.
     pub(super) fn search_hint(&self) -> &'static str {
         match self.sheet.scope {

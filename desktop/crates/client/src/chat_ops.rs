@@ -41,6 +41,17 @@ pub fn preview_destination(value: &str) -> Option<(String, String)> {
     let host = url.host_str()?.to_ascii_uppercase();
     Some((url.to_string(), host))
 }
+/// An invite link to the server at `home`, as [`safe_link`] gives it; None for
+/// every other address. The parsed address decides, never how it is written.
+pub fn own_invite(value: &str, home: &str) -> Option<String> {
+    let link = checked_url(value)?;
+    if link.origin() != reqwest::Url::parse(home).ok()?.origin() {
+        return None;
+    }
+    let path = link.path().strip_suffix('/').unwrap_or(link.path());
+    let code = path.strip_prefix("/invite/")?;
+    valid_id(code).then(|| link.to_string())
+}
 fn checked_url(value: &str) -> Option<reqwest::Url> {
     if value.len() > 2048
         || !(value.starts_with("https://") || value.starts_with("http://"))
@@ -74,6 +85,32 @@ fn external_links_are_web_only_and_have_no_credentials() {
         safe_link("https://EXAMPLE.org/ż").as_deref(),
         Some("https://example.org/%C5%BC")
     );
+}
+#[test]
+fn only_an_invite_to_the_same_server_is_its_own() {
+    let home = "https://czat.example";
+    for link in [
+        "https://czat.example/invite/abc123",
+        "https://CZAT.example:443/invite/abc123/?x=1",
+        "https://czat.example/a/../invite/abc123",
+    ] {
+        let own = own_invite(link, home).unwrap();
+        assert_eq!(servers::invite_code(&own), "abc123", "{link}");
+    }
+    for link in [
+        "https://inny.example/invite/abc123",
+        "https://czat.example.inny.example/invite/abc123",
+        "http://czat.example/invite/abc123",
+        "https://czat.example:8443/invite/abc123",
+        "https://inny.example/?https://czat.example/invite/abc123",
+        "https://czat.example@inny.example/invite/abc123",
+        "https://czat.example/invite/",
+        "https://czat.example/invite/abc123/more",
+        "https://czat.example/files/invite/abc123",
+        "https://czat.example/invite/%2e%2e",
+    ] {
+        assert_eq!(own_invite(link, home), None, "{link}");
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

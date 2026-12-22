@@ -352,7 +352,12 @@ fn results(rows: Vec<Wire>) -> Vec<Choice> {
         .collect()
 }
 impl ChatScene {
+    /// Follows a link someone wrote: an invite to this server into its join
+    /// card, any other address to the question before the browser.
     pub(super) fn confirm_link(&mut self, url: String) {
+        if self.open_own_invite(&url) {
+            return;
+        }
         let mut rows = vec![(web!("friends.cancel").into(), Pick::Close)];
         admin::bots::info(&mut rows, &url, self.geometry.w);
         rows.push((

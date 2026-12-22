@@ -1845,6 +1845,7 @@ impl Session {
                 }
                 chat.composer_permissions(permissions);
                 chat.me_id(self.me.clone());
+                chat.signed_in_to(&self.origin);
                 chat.voice = Some(*voice);
                 chat.activity_dock(stellarr_client::chat_ops::activities::dock::location());
                 chat.recent_reactions(stellarr_client::recent_reactions::location(&self.origin));

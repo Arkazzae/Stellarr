@@ -206,3 +206,25 @@ fn it_is_a_card_with_its_head_centred_or_the_whole_phone() {
         assert!(c.view.x > c.at.x && end(c.view) < end(c.at));
     }
 }
+#[test]
+fn an_invite_link_to_this_server_opens_the_join_card() {
+    let mut s = scene(1280, 800, MEMBER, "me");
+    s.signed_in_to("https://czat.example");
+    s.confirm_link("https://inny.example/invite/abc123".into());
+    // Another server's stays a question before the browser.
+    assert!(!s.sheet.open && s.tools.is_open());
+    s.confirm_link("https://czat.example/invite/abc123".into());
+    assert!(!s.tools.is_open());
+    assert!(matches!(
+        s.take_action(),
+        Some(Action::Chat(0, Op::Servers(Directory::Discover)))
+    ));
+    // Nothing is joined until the person says so.
+    assert!(line(&s, "https://czat.example/invite/abc123") > 0);
+    s.event(Event::Key(Key::Enter), 0);
+    let sent = s.take_action();
+    let Some(Action::Chat(0, Op::Servers(Directory::Invite(link)))) = sent else {
+        panic!()
+    };
+    assert_eq!(link, "https://czat.example/invite/abc123");
+}
