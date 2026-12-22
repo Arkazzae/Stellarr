@@ -158,8 +158,10 @@ impl ChatScene {
     }
     /// The bell on this side's header, where one shows.
     pub(crate) fn dm_bell_place(&self) -> Option<Rect> {
-        let shown = self.social.conversation.is_none() && !self.rail_only();
-        self.bell_rect().filter(|_| shown)
+        if self.social.conversation.is_some() {
+            return self.head_bell();
+        }
+        self.bell_rect().filter(|_| !self.rail_only())
     }
     /// Where the header's two buttons start.
     fn tools_x(&self) -> i32 {

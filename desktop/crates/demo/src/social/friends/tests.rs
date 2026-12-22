@@ -530,6 +530,31 @@ fn the_bell_opens_the_inbox_over_the_page_and_lets_presses_through() {
     assert!(!scene.inbox_open() && scene.social.home.focus == Some(bell));
 }
 
+/// A conversation's header has the same bell, before its last button.
+#[test]
+fn the_bell_opens_the_inbox_over_a_conversation_and_keeps_it() {
+    let bell = |b: &Button| *b == room::BELL;
+    for w in [1280, 360] {
+        let mut scene = dm(w, 720, friends());
+        let r = at(&scene, bell).unwrap();
+        assert!(at(&scene, |b| *b == Button::Camera).unwrap().x < r.x);
+        let last = at(&scene, |b| matches!(b, Button::Profile(_)));
+        assert!(last.is_none_or(|last| r.x < last.x));
+        // The keyboard reaches it too.
+        assert!(scene.stops(&scene.social_buttons()).iter().any(bell));
+        press(&mut scene, bell);
+        assert!(scene.social.open && scene.inbox_open());
+        assert_eq!(scene.bell_place(), Some(r));
+        paint(&scene);
+        press(&mut scene, bell);
+        assert!(!scene.inbox_open() && scene.social.conversation.is_some());
+    }
+    // Under the profile's drawer it neither answers nor says its name.
+    let mut scene = dm(800, 720, friends());
+    press(&mut scene, |b| *b == Button::Who);
+    assert!(scene.floating() && scene.bell_place().is_none());
+}
+
 #[test]
 fn a_row_menu_stands_beside_its_button_and_lets_presses_through() {
     let open = |w: u32| {
@@ -864,7 +889,8 @@ fn the_header_keeps_its_pills_while_they_ring_and_in_another_call() {
         out
     };
     let quiet = pills(&scene);
-    assert!(quiet[0].0 == Button::Call && quiet[1].0 == Button::Camera && quiet.len() == 3);
+    assert!(quiet[0].0 == Button::Call && quiet[1].0 == Button::Camera);
+    assert!(quiet[2].0 == room::BELL && quiet.len() == 4);
     scene
         .social
         .ringing

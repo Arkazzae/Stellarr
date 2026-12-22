@@ -15,6 +15,8 @@ pub(super) const HEAD: i32 = 52;
 
 /// `.dm-lock`: its 14 px and the 12 px before it.
 const LOCK: i32 = 26;
+/// The inbox's bell, which is also on the header of the Friends page.
+pub(super) const BELL: Button = Button::Footer(Control::Notifications);
 /// A line of the refusal's words, 13 px at 1.5.
 const NOTICE_LINE: i32 = 19;
 
@@ -102,11 +104,12 @@ impl ChatScene {
         let lock = if encrypted(c) { LOCK } else { 0 };
         24 + 12 + name_face().width(&c.peer.display_name) as i32 + lock
     }
-    /// The call, the camera and the profile, as the pill bar offers them.
-    /// They stay during another call, which a new one takes over from, and
-    /// in a locked conversation, whose keys a call asks for first. A
-    /// conversation whose call cannot be made keeps them too, faint, and
-    /// pressing one says why, as `DmRoom` does for a blocked call.
+    /// The call, the camera, the inbox's bell and the profile, as the pill
+    /// bar offers them. The first two stay during another call, which a new
+    /// one takes over from, and in a locked conversation, whose keys a call
+    /// asks for first. A conversation whose call cannot be made keeps them
+    /// too, faint, and pressing one says why, as `DmRoom` does for a blocked
+    /// call.
     fn head_pills(&self) -> Vec<(Button, &'static str)> {
         let p = &self.social;
         let mut pills = Vec::new();
@@ -118,6 +121,9 @@ impl ChatScene {
             pills.push((Button::Call, "phone"));
             pills.push((Button::Camera, "camera"));
         }
+        if self.live.is_some() {
+            pills.push((BELL, "bell"));
+        }
         // In its call the chat's button takes the profile's place, as in
         // `DmRoom`; the name still opens the profile.
         pills.push(if self.call_has_room() {
@@ -126,6 +132,11 @@ impl ChatScene {
             (Button::Profile(c.peer.id.clone()), "channelPanel")
         });
         pills
+    }
+    /// The bell in the header, while nothing lies over it.
+    pub(super) fn head_bell(&self) -> Option<Rect> {
+        let mut list = self.social_buttons().into_iter();
+        list.find(|(b, ..)| *b == BELL).map(|(_, r, _)| r)
     }
     /// Why no call can be made in the open conversation, whatever the person
     /// does here first: neither plain nor encrypted, it is waiting for the
@@ -397,6 +408,10 @@ impl ChatScene {
                     let at = (r.width as i32 - 18) / 2;
                     let ink = if hover(b) { INK } else { BODY };
                     icon(s, "list", r.x + at, r.y + at, 18, ink);
+                }
+                b if *b == BELL => {
+                    topic_right = topic_right.min(r.x - 12);
+                    self.paint_bell(s, *r)
                 }
                 _ => {
                     topic_right = topic_right.min(r.x - 12);

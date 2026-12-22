@@ -352,7 +352,10 @@ impl ChatScene {
                 self.nearby_controls(&mut out, true)
             } else if !(rail && self.rail_only()) {
                 let side = if rail { self.side_width() } else { 0 };
-                let own = |b: &Button| call(b) || rail && matches!(b, Button::Footer(_));
+                // The rail's footer is in the list already, the header's bell
+                // is not.
+                let foot = |b: &Button| matches!(b, Button::Footer(_)) && *b != room::BELL;
+                let own = |b: &Button| call(b) || rail && foot(b);
                 let rest = controls.iter().filter(|(b, r, _)| r.x >= side && !own(b));
                 out.extend(rest.cloned())
             }
