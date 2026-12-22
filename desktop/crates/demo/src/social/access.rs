@@ -59,13 +59,9 @@ impl Panel {
 
 impl ChatScene {
     /// Whether the tree reads the panel. Layers it does not describe yet
-    /// (pickers, the scheduled list, a person's card, the gallery and an
-    /// activity alone or in the room) leave the tree empty, as they do over
-    /// a channel.
+    /// (the scheduled list, a person's card, the gallery and an activity
+    /// alone or in the room) leave the tree empty, as they do over a channel.
     fn social_readable(&self) -> bool {
-        self.social_in_front() && !self.social.extra.open()
-    }
-    fn social_in_front(&self) -> bool {
         self.social.open
             && !self.appearance.open
             && self.shell.card.is_none()
@@ -79,13 +75,10 @@ impl ChatScene {
     }
 
     pub(crate) fn accessible_social(&self, tree: &mut Snapshot) {
-        // The grid over the field takes every key.
-        if self.social_in_front() && self.accessible_dm_emoji(tree) {
-            return;
-        }
         if !self.social_readable() {
             return;
         }
+        self.accessible_dm_emoji(tree);
         // The sheet behind the phone's plus is modal.
         if self.accessible_command_sheet(tree) {
             return;
@@ -199,7 +192,7 @@ impl ChatScene {
             let focused = match b {
                 Button::Input if p.conversation.is_none() && p.security.is_none() => p.home.typing,
                 Button::Input => {
-                    (p.home.focus.is_none() && self.field_has_keys()
+                    (p.home.focus.is_none() && self.field_has_keys() && !self.grid_has_keys()
                         || p.home.focus == Some(Button::Input))
                         && !p.home.find
                 }

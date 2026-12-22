@@ -972,4 +972,15 @@ fn what_the_field_has_open_takes_the_pointer_from_the_messages() {
     assert!(scene.private_row_at(x, y).is_none());
     scene.event(Event::Key(Key::Escape), 0);
     assert!(scene.private_row_at(x, y).is_some());
+    // The emoji too, and beside them the wheel still turns the messages.
+    dm_press(&mut scene, Button::Emoji);
+    let grid = scene.field_emoji_place().rect;
+    let (x, y) = (grid.x + 40, grid.y + 100);
+    scene.event(Event::Move(x, y), 0);
+    assert_eq!(scene.washed_private(), [None, None]);
+    assert!(scene.private_row_at(x, y).is_none());
+    scene.event(Event::Move(view.x + 4, view.y + 40), 0);
+    scene.event(Event::Scroll(-60), 0);
+    assert_eq!(scene.social.talk.below(), 120);
+    assert!(scene.emoji.is_open());
 }

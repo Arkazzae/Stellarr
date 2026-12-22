@@ -63,7 +63,7 @@ impl ChatScene {
     /// stays in reach.
     pub(crate) fn dm_rail_covered(&self) -> bool {
         let p = &self.social;
-        (p.security.is_some() || p.extra.open()) && !self.call_has_room()
+        p.security.is_some() && !self.call_has_room()
             || self.tools.is_open() && !self.inbox_open()
             || self.sheet.open
             || self.gallery_open()

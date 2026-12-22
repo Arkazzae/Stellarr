@@ -7,7 +7,7 @@ pub(crate) use beside::Beside;
 #[cfg(test)]
 pub(crate) use beside::tests::{call as in_call, row as call_row};
 mod composer;
-pub(crate) use composer::{EmojiPicker, EmojiPlace, EmojiStop, foot_of};
+pub(crate) use composer::{EmojiField, EmojiPicker, EmojiPlace, EmojiStop, foot_of};
 mod dialogs;
 mod drafts;
 mod emoji;
@@ -48,6 +48,7 @@ use view::label;
 pub(super) struct Panel {
     pub open: bool,
     home: Home,
+    /// The state of an emoji grid, in the panel of an `EmojiPicker` alone.
     extra: composer::Composer,
     /// The draft's time and the popover choosing it.
     later: later::Later,
@@ -263,7 +264,10 @@ struct BoxArea {
 }
 impl Panel {
     pub(super) fn private_fields(&self) -> bool {
-        self.open && (self.security.is_some() || self.code() || self.busy() || self.extra.open())
+        self.open && (self.security.is_some() || self.code() || self.busy())
+    }
+    pub(crate) fn refresh_pending(&self) -> bool {
+        self.open && self.pending
     }
     fn can_call(&self, c: &Conversation) -> bool {
         !self.history && c.plain()
@@ -392,7 +396,6 @@ impl Panel {
         self.kept = None;
         self.changed = false;
         self.conversation = None;
-        self.extra = Default::default();
         self.later = Default::default();
         self.field = Draft::default();
         self.format = false;
@@ -590,6 +593,7 @@ impl ChatScene {
         let read = self.social_view(view);
         self.social.talk_changed();
         self.settle_side();
+        self.settle_emoji();
         self.follow_talk();
         // A security step that opens takes over from a person's card.
         if self.social.open && self.social.security.is_some() {
@@ -616,9 +620,9 @@ impl ChatScene {
             self.social.file_told(&file, how);
             return None;
         }
-        // The card went when it was pressed. What is under way in the open
-        // conversation goes on.
-        if let View::Declined(_) = view {
+        // The card went when it was pressed, and the grid may have been shut
+        // since. What is under way in the open conversation goes on.
+        if matches!(view, View::Declined(_) | View::Emoji(_) | View::NoEmoji) {
             return None;
         }
         // Older messages are asked for as the reader scrolls.
@@ -797,7 +801,6 @@ impl ChatScene {
                     p.security = None;
                     p.kept = None;
                     p.changed = false;
-                    p.extra = Default::default();
                     p.later = Default::default();
                     p.files.clear();
                     p.retry = None;
@@ -920,7 +923,6 @@ impl ChatScene {
                 p.history = false;
                 p.kept = None;
                 p.changed = false;
-                p.extra = Default::default();
                 p.later = Default::default();
                 p.hover = None;
                 p.pressed = None;
@@ -962,6 +964,8 @@ impl ChatScene {
             | View::Encryption(_)
             | View::BackupState(_)
             | View::Declined(_)
+            | View::Emoji(_)
+            | View::NoEmoji
             | View::Older(..)
             | View::NoOlder(..)
             | View::Media(_)
@@ -982,7 +986,6 @@ impl ChatScene {
             }
             View::Queued(id) => {
                 if p.current().is_some_and(|c| c.id == id && c.plain()) {
-                    p.extra = Default::default();
                     p.later = Default::default();
                     p.notice = tr!(
                         "Wiadomość zaplanowana.",
@@ -991,14 +994,6 @@ impl ChatScene {
                     );
                 }
             }
-            // The chat it was asked from may have been shut since.
-            View::Emoji(values) if shown => {
-                if p.current().is_some_and(|c| p.can_call(c)) && p.security.is_none() {
-                    p.extra.emoji(values);
-                    p.extra.recent(&self.entries.recent);
-                }
-            }
-            View::Emoji(_) => {}
             View::Preview(room, file, picture) => {
                 if preview_allowed
                     && let Some((id, page)) = &p.conversation
@@ -1287,9 +1282,6 @@ impl ChatScene {
         }
     }
     fn social_buttons(&self) -> Vec<(Button, Rect, &'static str)> {
-        if self.social.extra.picking() {
-            return self.dm_grid_buttons();
-        }
         if let Some(list) = self.dm_when_controls() {
             return list;
         }
@@ -1411,10 +1403,6 @@ impl ChatScene {
         if self.private_question_event(&event) {
             return;
         }
-        if self.social.extra.picking() {
-            self.dm_picker_event(&event);
-            return;
-        }
         if self.social.later.when.is_some() && self.dm_when_event(&event) {
             return;
         }
@@ -1522,7 +1510,6 @@ impl ChatScene {
                 if p.conversation.is_some()
                     && p.confirm.is_none()
                     && p.security.is_none()
-                    && !p.extra.open()
                     && !(p.pending && p.transferring) =>
             {
                 return;
@@ -1676,6 +1663,10 @@ impl ChatScene {
             self.talk_write_press(c);
             return;
         }
+        if action == Button::Emoji {
+            self.toggle_emoji();
+            return;
+        }
         // Your enlarged activity leaves the open conversation's room at a press
         // on its row, whatever is under way in it.
         let here = self.dm_open_id();
@@ -1703,10 +1694,6 @@ impl ChatScene {
             return;
         }
         if action == Button::Submit && self.schedule_dm_draft() {
-            return;
-        }
-        if self.social.extra.open() || action == Button::Emoji {
-            self.composer_action(action);
             return;
         }
         if self.open_person_card(&action) || self.friends_nav(&action) || self.navigate(&action) {
@@ -2072,7 +2059,6 @@ impl ChatScene {
         self.action = Some(Action::Social(op));
     }
     pub(super) fn draw_social(&self, s: &mut Surface) {
-        let p = &self.social;
         let place = self.talk_place();
         self.paint_ground(s, self.room_span().0, self.geometry.w as i32);
         if self.draw_home(s) {
@@ -2095,11 +2081,9 @@ impl ChatScene {
         if self.sheet_open() {
             self.paint_command_sheet(s);
         }
+        self.paint_field_emoji(s);
         self.paint_dm_when(s);
         self.paint_dm_send_menu(s);
-        if p.extra.picking() {
-            self.draw_composer_tool(s);
-        }
         self.draw_dialog(s);
         self.paint_private_question(s);
     }
@@ -3098,10 +3082,12 @@ mod tests {
         scene.social_result(View::Unlocked("dm".into(), page(true)));
         press(&mut scene, Button::Emoji);
         assert_eq!(scene.take_action(), Some(Action::Social(Op::Emoji)));
-        scene.social_result(View::Emoji(vec![":wave:".into()]));
+        assert!(scene.channel_emoji(&[":wave:".into()]));
         scene.event(Event::Text("wave".into()), 0);
-        press(&mut scene, Button::Item(emoji::EMOJI.len()));
+        scene.event(Event::Key(Key::Enter), 0);
         assert_eq!(scene.social.field.body, ":wave: ");
+        assert!(scene.emoji.is_open(), "for several in a row");
+        scene.event(Event::Key(Key::Escape), 0);
         let mut list = state();
         list.conversations[0].encryption = Some(Encryption {
             state: "off".into(),
@@ -3411,7 +3397,7 @@ mod tests {
                     });
                     scene.social_result(View::Conversation(list, "dm".into(), page(false)));
                     if name == "emoji" {
-                        scene.social_result(View::Emoji(vec![]));
+                        scene.toggle_emoji();
                     } else {
                         scene.event(Event::Text("Spotkamy się w sobotę?".into()), 0);
                         scene.open_dm_when();

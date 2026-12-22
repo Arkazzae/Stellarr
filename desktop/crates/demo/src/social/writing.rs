@@ -57,9 +57,9 @@ impl ChatScene {
         )
     }
     /// Whether what the field has open lies over the messages at `(x, y)`: a
-    /// list, a command's hint or the formatting bar.
+    /// list, a command's hint, the emoji or the formatting bar.
     pub(crate) fn under_writing(&self, x: i32, y: i32) -> bool {
-        self.under_list(x, y) || self.on_format_bar(x, y)
+        self.under_list(x, y) || self.emoji_covers(x, y) || self.on_format_bar(x, y)
     }
     fn on_format_bar(&self, x: i32, y: i32) -> bool {
         if !self.social.format || !self.dm_composing() {

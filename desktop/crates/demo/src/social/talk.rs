@@ -885,7 +885,6 @@ impl ChatScene {
         !self.rail_only()
             && !self.talk_covered()
             && p.security.is_none()
-            && !p.extra.open()
             && p.later.when.is_none()
             && p.later.menu.is_none()
     }

@@ -277,7 +277,7 @@ fn recents_come_first_in_two_rows_and_lead_to_their_own_emoji() {
 fn a_pick_over_a_field_leads_the_recents_and_moves_nothing_in_sight() {
     let at = place(1280);
     let mut picker = open(&[]);
-    picker.open_over(0.into(), false);
+    picker.open_over(EmojiField::Room(0.into()), false);
     picker.event(&Event::Scroll(200), at);
     let old = grid(&picker, at);
     let r = rect(&old, &Button::Item(80)).unwrap();

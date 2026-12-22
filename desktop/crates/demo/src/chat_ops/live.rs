@@ -91,9 +91,6 @@ impl ChatScene {
             {
                 add(Target::Suggestions(token), "");
             }
-            if let Some((target, nonce)) = self.social.watch() {
-                add(target, nonce);
-            }
             if self.emoji.is_open() {
                 add(Target::Emoji, "");
             }
@@ -212,13 +209,7 @@ impl ChatScene {
             (Target::Inbox(None), Ok(Page::Agenda(View::Inbox(page)))) if read.nonce.is_empty() => {
                 self.inbox_behind(page)
             }
-            (Target::Emoji, Ok(Page::Emoji(names))) => {
-                if read.nonce.is_empty() {
-                    self.emoji.server(names)
-                } else {
-                    self.social.refresh_emoji(&read.nonce, names)
-                }
-            }
+            (Target::Emoji, Ok(Page::Emoji(names))) => self.emoji.server(names),
             (_, result)
                 if !self.tools.busy
                     && self.tools.nonce == read.nonce

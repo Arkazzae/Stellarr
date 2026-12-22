@@ -38,8 +38,7 @@ impl ChatScene {
     /// Nothing lies over the conversation or its field.
     pub(super) fn talk_clear(&self) -> bool {
         let p = &self.social;
-        !p.extra.open()
-            && p.later.when.is_none()
+        p.later.when.is_none()
             && p.later.menu.is_none()
             && p.friends.ask.is_none()
             && p.friends.menu.is_none()
@@ -52,6 +51,7 @@ impl ChatScene {
         let home = &self.social.home;
         self.field_has_keys()
             && !home.find
+            && !self.grid_has_keys()
             && matches!(home.focus, None | Some(Button::Input))
             && self.talk_clear()
     }
@@ -68,8 +68,9 @@ impl ChatScene {
     pub(crate) fn talk_pointer(&self) -> Option<(i32, i32)> {
         let (x, y) = self.social.home.mouse.filter(|_| self.talk_clear())?;
         let on = |(_, r, _): &(Button, Rect, &str)| r.contains(x, y);
-        let over = !self.sheet_open()
-            && (self.banner_controls().iter().any(on) || self.dm_pop_controls().iter().any(on));
+        let over = self.emoji_covers(x, y)
+            || !self.sheet_open()
+                && (self.banner_controls().iter().any(on) || self.dm_pop_controls().iter().any(on));
         (!over).then_some((x, y))
     }
     /// The sheet, the command in the field or the list takes an input before

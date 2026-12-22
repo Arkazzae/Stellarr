@@ -495,20 +495,16 @@ fn the_emoji_grid_stands_on_the_field_inside_the_panel() {
             scene.take_action(),
             Some(Action::Social(Op::Emoji))
         ));
-        scene.social_result(View::Emoji(vec![]));
         let panel = scene.chat_rect().unwrap();
-        let grid = scene.dm_grid_buttons();
-        assert!(grid.iter().all(|(_, r, _)| inside(panel, *r)), "{w}");
+        let grid = scene.field_emoji_place().rect;
+        assert!(inside(panel, grid), "{w}");
         // The web's picker is 438 px high.
-        let search = grid.iter().find(|b| b.0 == Button::Input).unwrap().1;
-        assert_eq!(search.y - 10 + 438, bottom, "{w}");
-        // Shut while the list was on its way, nothing opens over the call.
-        send(&mut scene, Event::Key(Key::Escape));
-        press(&mut scene, Button::Emoji);
-        scene.take_action();
+        let foot = grid.y + grid.height as i32;
+        assert_eq!((grid.height, foot), (438, bottom), "{w}");
+        // It goes with the chat and never stands over the call.
         scene.close_side();
-        scene.social_result(View::Emoji(vec![]));
-        assert!(!scene.social.extra.open());
+        scene.social_result(View::NoEmoji);
+        assert!(!scene.emoji.is_open(), "{w}");
     }
 }
 
@@ -639,7 +635,6 @@ fn preview_the_chat_beside_a_call() {
             shot(&scene, "typed");
             press(&mut scene, Button::Emoji);
             scene.take_action();
-            scene.social_result(View::Emoji(vec![]));
             shot(&scene, "emoji");
             send(&mut scene, Event::Key(Key::Escape));
             for n in 0..3 {
@@ -659,7 +654,6 @@ fn preview_the_chat_beside_a_call() {
             send(&mut scene, Event::Text("Raz\nDwa\nTrzy".into()));
             press(&mut scene, Button::Emoji);
             scene.take_action();
-            scene.social_result(View::Emoji(vec![]));
             shot(&scene, "room");
         }
     }

@@ -80,7 +80,7 @@ impl ChatScene {
     pub(crate) fn dm_pastes(&self) -> bool {
         let p = &self.social;
         self.takes_files()
-            && !p.extra.open()
+            && !self.grid_has_keys()
             && self.field_has_keys()
             && matches!(p.home.focus, None | Some(Button::Input))
     }

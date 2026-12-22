@@ -74,7 +74,6 @@ impl ChatScene {
         if yes {
             let p = &mut self.social;
             if matches!(asked.deed, Op::Disable(..)) {
-                p.extra = Default::default();
                 p.later = Default::default();
             }
             self.send_private(asked.deed);

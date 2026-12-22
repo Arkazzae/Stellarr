@@ -652,6 +652,9 @@ impl ChatScene {
         if let Some(cursor) = over.or_else(|| self.card_cursor()) {
             return cursor;
         }
+        if let Some(cursor) = self.emoji.field().and_then(|_| self.emoji.cursor()) {
+            return cursor;
+        }
         if self.direct_in_front() {
             let question = self.private_question_cursor();
             let over = question.or_else(|| self.command_cursor());
@@ -794,6 +797,9 @@ impl ChatScene {
         if self.direct_in_front() {
             if !self.tools.is_open() && self.dm_later_lets_by(&event) {
                 self.catch_up_pointer(now_ms)
+            }
+            if !self.timing_open() && self.field_emoji_event(&event) {
+                return true;
             }
             if self.code_bar_drag(&event)
                 || self.code_menu_event(&event, now_ms)

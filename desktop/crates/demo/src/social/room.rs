@@ -626,11 +626,7 @@ impl ChatScene {
     pub(super) fn row_shown(&self) -> bool {
         let p = &self.social;
         self.dm_composing()
-            || p.security.is_some()
-                && !p.backup_input()
-                && p.conversation.is_some()
-                && !p.extra.open()
-                && p.writable()
+            || p.security.is_some() && !p.backup_input() && p.conversation.is_some() && p.writable()
     }
     /// Why the composer is not there: a word about what is under way, or the
     /// one button that helps.

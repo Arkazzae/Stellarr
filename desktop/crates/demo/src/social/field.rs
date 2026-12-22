@@ -176,8 +176,8 @@ impl ChatScene {
     }
     pub(super) fn paint_dm_row(&self, s: &mut Surface, row: &Row) {
         let p = &self.social;
-        // The emoji grid searches with the keyboard while it is open.
-        let keys = self.field_has_keys() && !p.extra.open();
+        // The emoji grid may have them, for its search.
+        let keys = self.field_has_keys() && !self.grid_has_keys();
         let look = |b: &Button| Look {
             site: Site::Private,
             pressed: p.pressed.as_ref() == Some(b),
@@ -252,7 +252,7 @@ impl ChatScene {
                     self.paint_round(s, r, "plus", look)
                 }
                 Some(b) => {
-                    let active = p.extra.picking();
+                    let active = self.emoji.is_open();
                     self.paint_round(s, r, "smiley", Look { active, ..look(b) })
                 }
                 None => self.paint_round(

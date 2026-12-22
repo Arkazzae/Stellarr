@@ -3,7 +3,6 @@
 //! tiles out of sight are there too; one is marked, the one Tab stops at.
 use super::*;
 use crate::accessibility::{Snapshot, Target as Access, typed::Wrap};
-use crate::channel_panel::Keys;
 use accesskit::{Action as Request, Node, Role};
 
 /// A place in the grid that takes the keys.
@@ -186,18 +185,17 @@ impl EmojiPicker {
 }
 impl ChatScene {
     /// The grid over a conversation's field.
-    pub(in crate::social) fn accessible_dm_emoji(&self, tree: &mut Snapshot) -> bool {
-        let there = self.social.extra.picking();
-        if there {
+    pub(in crate::social) fn accessible_dm_emoji(&self, tree: &mut Snapshot) {
+        if let Some(EmojiField::Direct(_)) = self.emoji.field() {
             let name = web!("emoji.search");
-            self.dm_grid().read(tree, &self.social, name);
+            self.emoji.read(tree, self.field_emoji_place(), name);
         }
-        there
     }
     /// The grid over the channel's field or a thread's.
     pub(crate) fn accessible_field_emoji(&self, tree: &mut Snapshot, thread: bool) {
-        let here = |f: &&chips::Place| f.thread.is_some() == thread;
-        if self.emoji.field().filter(here).is_some() {
+        if let Some(EmojiField::Room(place)) = self.emoji.field()
+            && place.thread.is_some() == thread
+        {
             let name = web!("emoji.search");
             self.emoji.read(tree, self.field_emoji_place(), name);
         }
@@ -213,13 +211,9 @@ impl ChatScene {
         if self.status_emoji_open() {
             return self.focus_status_emoji(stop);
         }
-        if self.social.extra.picking() {
-            return self.dm_grid().take(&mut self.social, stop);
-        }
         if self.emoji.field().is_some() {
             let place = self.field_emoji_place();
-            self.focus.focused = None;
-            self.panel.keys(Keys::Elsewhere);
+            self.keys_to_emoji();
             return self.emoji.take(stop, place);
         }
         let place = self.bio_emoji_place().or_else(|| self.sound_emoji_place());
@@ -244,7 +238,7 @@ mod tests {
     fn a_reader_finds_an_emoji_and_puts_it_in_a_message() {
         let mut c = dm_plain(1280, 800);
         dm_press(&mut c, Button::Emoji);
-        c.social_result(View::Emoji(vec![":sun:".into()]));
+        c.channel_emoji(&[":sun:".into()]);
         let tree = read(&c);
         assert_eq!(tree[0].node.role(), Role::Dialog);
         assert!(tree[named(&tree, Role::TextInput, web!("emoji.search"))].focused);
@@ -260,25 +254,25 @@ mod tests {
         let last = format!(":{}:", EMOJI.last().unwrap().1);
         let last = &tree[named(&tree, Role::ListBoxOption, &last)];
         assert!(last.focus(None, Some(&mut c)));
-        assert!(c.social.extra.scroll > 0);
+        assert!(c.emoji.scrolled() > 0);
         let now = read(&c);
         let held: Vec<_> = now.iter().filter(|i| i.focused).collect();
         assert!(held.len() == 1 && held[0].same_target(last));
         c.event(Event::Key(Key::Enter), 0);
         assert!(c.social.field.body.contains(EMOJI.last().unwrap().0));
-        assert!(!c.social.extra.open());
+        assert!(c.emoji.is_open() && c.talk_keys());
     }
 
     #[test]
     fn a_search_leaves_a_reader_its_hits_alone() {
         let mut c = dm_plain(1280, 800);
         dm_press(&mut c, Button::Emoji);
-        c.social_result(View::Emoji(vec![]));
         c.event(Event::Text("zzzz".into()), 0);
         let tree = read(&c);
         let none = Some(web!("emoji.noResults"));
         assert!(tree.iter().any(|i| i.node.value() == none));
-        assert!(!tree.iter().any(|i| i.node.role() == Role::Navigation));
+        let categories = Some(web!("emoji.categories"));
+        assert!(!tree.iter().any(|i| i.node.label() == categories));
         let clear = named(&tree, Role::Button, web!("emoji.clearSearch"));
         assert!(tree[clear].focus(None, Some(&mut c)));
         c.event(Event::Key(Key::Enter), 0);

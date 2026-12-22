@@ -246,6 +246,8 @@ pub struct Membership {
 pub enum View {
     Profile(String, Option<String>, Option<Membership>),
     Emoji(Vec<String>),
+    /// The server's emoji could not be read. Nothing waits on them.
+    NoEmoji,
     Queued(String),
     /// How far the file waiting under this id is.
     Upload(String, Upload),
@@ -341,6 +343,7 @@ impl Op {
                 attachment: file.id.clone(),
                 result: Some(Err(why)),
             }),
+            Self::Emoji => View::NoEmoji,
             _ => View::Error(why),
         }
     }
@@ -736,7 +739,12 @@ async fn execute(api: &Api, op: Op, vault: &mut crate::e2ee::Vault, me: &str) ->
             }
             return Ok(View::Profile(user, banner, facts.ok()));
         }
-        Op::Emoji => return plan::emoji(api).await,
+        Op::Emoji => {
+            return match plan::emoji(api).await {
+                Err(error) if error != crate::SESSION => Ok(View::NoEmoji),
+                read => read,
+            };
+        }
         Op::Plan(..)
         | Op::Preview(..)
         | Op::Download(..)

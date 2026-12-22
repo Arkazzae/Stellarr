@@ -811,11 +811,7 @@ impl ChatScene {
         self.paint_words_note(s, select::List::Thread);
         self.paint_card(s);
         // The bio's and a sound's grid are drawn by their own dialogs.
-        if self.emoji.field().is_some() {
-            let place = self.field_emoji_place();
-            let ink = self.emoji_ink(s);
-            self.emoji.draw(s, place, &ink, &self.images.emoji);
-        }
+        self.paint_field_emoji(s);
         self.paint_entry_layers(s);
         self.draw_gifs(s);
         self.paint_channel_timing(s);

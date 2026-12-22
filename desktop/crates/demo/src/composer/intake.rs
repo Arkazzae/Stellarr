@@ -152,7 +152,6 @@ impl ChatScene {
         self.takes_chips()
             && self.focus.focused == Some(Control::Input)
             && !self.tools.is_open()
-            && !self.emoji.is_open()
             && !self.gifs.open()
     }
     /// Web `DropOverlay`: a veil over the window and a card naming the

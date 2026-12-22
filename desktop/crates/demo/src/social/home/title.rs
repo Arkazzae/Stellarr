@@ -12,7 +12,7 @@ impl ChatScene {
         if held || self.dm_rail_covered() || self.shell.card.is_some() {
             return None;
         }
-        let (x, y) = p.home.mouse?;
+        let (x, y) = p.home.mouse.filter(|&(x, y)| !self.emoji_covers(x, y))?;
         if let Some(note) = self.field_titled() {
             return Some(note);
         }
@@ -169,9 +169,15 @@ mod tests {
         let r = mic(&scene);
         let apart = web!("composer.voiceMustBeSeparate");
         assert_eq!(told(&mut scene, r).as_deref(), Some(apart));
-        // The grid of emoji lies over it.
+        // The grid of emoji stands on the box, and on a phone over it.
         dm_press(&mut scene, Button::Emoji);
-        scene.social_result(View::Emoji(vec![]));
+        assert_eq!(told(&mut scene, r).as_deref(), Some(apart));
+        scene.event(Event::Key(Key::Escape), 0);
+        assert!(!scene.emoji.is_open());
+        scene.resize(390, 800);
+        let r = button(&scene, Button::Browse);
+        assert!(told(&mut scene, r).is_some());
+        dm_press(&mut scene, Button::Emoji);
         assert!(told(&mut scene, r).is_none());
     }
 

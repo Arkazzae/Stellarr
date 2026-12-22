@@ -1,27 +1,43 @@
-//! The emoji grid over the channel's and a thread's field: where it stands,
-//! how it shares the keys and the presses with the field, and what a pick
-//! does to the draft (`Composer.tsx`, `useComposerPopovers.ts`). It is no
-//! dialog: everything beside it still takes the pointer.
+//! The emoji grid over a message's field, the channel's, a thread's or a
+//! conversation's: where it stands, how it shares the keys and the presses
+//! with the field, and what a pick does to the draft (`Composer.tsx`,
+//! `useComposerPopovers.ts`). It is no dialog: everything beside it still
+//! takes the pointer.
 use super::*;
 use crate::channel_panel::Keys;
-use crate::social::EmojiPlace;
+use crate::social::{EmojiField, EmojiPlace};
 #[cfg(test)]
 mod tests;
 
 impl ChatScene {
     /// The field a grid would open over now.
-    fn emoji_field(&self) -> chips::Place {
-        match self.panel.reply_target() {
+    fn emoji_field(&self) -> Option<EmojiField> {
+        if self.social.open {
+            return self.dm_open_id().map(|id| EmojiField::Direct(id.into()));
+        }
+        Some(EmojiField::Room(match self.panel.reply_target() {
             Some((room, root)) => chips::Place {
                 room,
                 thread: Some(root),
             },
             None => self.active.into(),
-        }
+        }))
+    }
+    /// The open grid stands over a conversation's field.
+    fn emoji_direct(&self) -> bool {
+        matches!(self.emoji.field(), Some(EmojiField::Direct(_)))
     }
     /// Where the open grid stands: on whatever stands on its field.
     pub(crate) fn field_emoji_place(&self) -> EmojiPlace {
-        self.emoji_over(self.popover_corner(), self.emoji.searching())
+        let keys = self.emoji.searching();
+        if self.emoji_direct() {
+            return self.dm_emoji_place(keys);
+        }
+        self.emoji_over(self.popover_corner(), keys)
+    }
+    /// The grid over a message's field has the keys, and the field has not.
+    pub(crate) fn grid_has_keys(&self) -> bool {
+        self.emoji.field().is_some() && !self.emoji.away()
     }
     /// Whether the open grid lies over `(x, y)`, and not what is under it.
     pub(crate) fn emoji_covers(&self, x: i32, y: i32) -> bool {
@@ -32,15 +48,25 @@ impl ChatScene {
         if self.emoji.is_open() {
             return self.emoji.close();
         }
+        let Some(field) = self.emoji_field() else {
+            return;
+        };
         let touch = self.shell.coarse;
-        self.emoji.open_over(self.emoji_field(), touch);
+        self.emoji.open_over(field, touch);
         if !touch {
             // The search has the keys, so the field shows none.
-            self.focus.focused = None;
-            self.panel.keys(Keys::Elsewhere);
+            self.keys_to_emoji()
         }
         if self.live.is_some() {
             self.action = Some(Action::Social(stellarr_client::social::Op::Emoji));
+        }
+    }
+    pub(crate) fn keys_to_emoji(&mut self) {
+        if self.emoji_direct() {
+            self.dm_keys_to_emoji()
+        } else {
+            self.focus.focused = None;
+            self.panel.keys(Keys::Elsewhere);
         }
     }
     /// The grid leaves with its field, and before anything that covers it.
@@ -48,21 +74,26 @@ impl ChatScene {
         let Some(field) = self.emoji.field() else {
             return;
         };
+        let panel = &self.panel;
         // An emoji is not code.
-        let shut = if field.thread.is_some() {
-            self.thread_draft().is_some_and(Draft::is_code)
-        } else {
-            self.no_text() || self.room().draft.is_code()
+        let shut = match field {
+            // A call beside the conversation's field leaves it there.
+            EmojiField::Direct(_) => self.dm_emoji_shut(),
+            EmojiField::Room(_) if self.shell.media_open || self.overlay() => true,
+            EmojiField::Room(place) if place.thread.is_some() => {
+                self.shell.drawer || self.thread_draft().is_some_and(Draft::is_code)
+            }
+            EmojiField::Room(_) => {
+                self.shell.drawer
+                    || self.no_text()
+                    || self.room().draft.is_code()
+                    || panel.open && !panel.reading() && !panel.docked(self.geometry.w)
+            }
         };
-        if *field != self.emoji_field()
+        if Some(field) != self.emoji_field().as_ref()
             || shut
-            || self.panel.open && !self.panel.reading() && !self.panel.docked(self.geometry.w)
-            || self.shell.drawer
             || self.shell.card.is_some()
-            || self.shell.media_open
-            || self.overlay()
             || self.tools.is_open()
-            || self.social.open
             || self.sheet.open
             || self.appearance.open
         {
@@ -76,7 +107,13 @@ impl ChatScene {
             return false;
         }
         let place = self.field_emoji_place();
-        let inside = self.pointer.is_some_and(|(x, y)| place.rect.contains(x, y));
+        let direct = self.emoji_direct();
+        let at = if direct {
+            self.dm_pointer()
+        } else {
+            self.pointer
+        };
+        let inside = at.is_some_and(|(x, y)| place.rect.contains(x, y));
         match e {
             Event::Move(x, y) => {
                 self.emoji.event(e, place);
@@ -85,8 +122,12 @@ impl ChatScene {
                 }
                 // What lies under the grid is no longer pointed at.
                 self.pointer = Some((*x, *y));
-                self.panel.unpoint();
-                self.refresh();
+                if direct {
+                    self.dm_pointer_covered(*x, *y)
+                } else {
+                    self.panel.unpoint();
+                    self.refresh();
+                }
                 return true;
             }
             Event::Leave | Event::Blur => {
@@ -97,7 +138,7 @@ impl ChatScene {
                 // Beside a phone's sheet a clear layer takes the press.
                 let sheet = self.geometry.w < 768;
                 // The smiley closes it itself.
-                if sheet || !self.over_smiley() {
+                if sheet || !at.is_some_and(|at| self.over_smiley(at)) {
                     self.emoji.close();
                 }
                 return sheet;
@@ -118,7 +159,7 @@ impl ChatScene {
             }
             Event::Down => {
                 // It may have opened under a pointer that has not moved.
-                if let Some((x, y)) = self.pointer {
+                if let Some((x, y)) = at {
                     self.emoji.event(&Event::Move(x, y), place);
                 }
             }
@@ -141,7 +182,9 @@ impl ChatScene {
     fn pick_emoji(&mut self, value: &str) {
         self.remember_emoji(value);
         let write = self.emoji.away();
-        if self.panel.reading() {
+        if self.emoji_direct() {
+            self.insert_dm_emoji(value, write)
+        } else if self.panel.reading() {
             self.insert_thread_emoji(value);
             if write {
                 self.panel.keys(Keys::Field);
@@ -154,10 +197,10 @@ impl ChatScene {
             self.relayout();
         }
     }
-    fn over_smiley(&self) -> bool {
-        let Some((x, y)) = self.pointer else {
-            return false;
-        };
+    fn over_smiley(&self, (x, y): (i32, i32)) -> bool {
+        if self.emoji_direct() {
+            return self.dm_smiley().is_some_and(|r| r.contains(x, y));
+        }
         let slots = if self.panel.reading() {
             &self.thread_box(self.thread_rect()).slots
         } else {
@@ -167,8 +210,17 @@ impl ChatScene {
             .iter()
             .any(|(c, r)| *c == Control::Emoji && r.contains(x, y))
     }
+    pub(crate) fn paint_field_emoji(&self, s: &mut Surface) {
+        if self.emoji.field().is_some() {
+            let place = self.field_emoji_place();
+            let ink = self.emoji_ink(s);
+            self.emoji.draw(s, place, &ink, &self.images.emoji);
+        }
+    }
     fn focus_smiley(&mut self) {
-        if self.panel.reading() {
+        if self.social.open {
+            self.focus_dm_smiley()
+        } else if self.panel.reading() {
             self.focus = Focus::default();
             self.panel.keys(Keys::Smiley);
         } else {

@@ -82,7 +82,6 @@ impl ChatScene {
     pub(crate) fn dm_dialog_open(&self) -> bool {
         let p = &self.social;
         p.security.is_some()
-            || p.extra.open()
             || p.later.when.is_some()
             || p.later.menu.is_some()
             || p.friends.ask.is_some()
@@ -244,7 +243,6 @@ impl ChatScene {
                 || p.conversation.is_some() && self.field_has_keys()
                 || p.security.is_some()
                 || p.home.find
-                || p.extra.open()
                 || p.later.when.is_some())
     }
     /// A press outside the chat takes the keyboard from its field.
@@ -280,10 +278,10 @@ impl ChatScene {
             p.show_newest();
             if place == Place::Away {
                 self.shell.beside.keys = false;
-                p.extra = Default::default();
                 p.later.when = None;
                 p.later.menu = None;
             }
+            self.settle_emoji();
         }
         let Some(c) = self.social.current().filter(|c| c.unread > 0) else {
             return;

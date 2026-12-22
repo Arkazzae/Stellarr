@@ -439,7 +439,7 @@ impl ChatScene {
             return self.account_sheet_typing();
         }
         self.ime_position().is_some()
-            || self.emoji.field().is_some() && !self.emoji.away()
+            || self.grid_has_keys()
             || self.tools.is_open()
             || self.role_colour_typing()
             || self.social_typing()

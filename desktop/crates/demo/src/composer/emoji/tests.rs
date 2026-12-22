@@ -1,4 +1,5 @@
 use super::super::tests::{channel, press, rect, tap, thread};
+use crate::social::EmojiField;
 use crate::*;
 
 const GRIN: &str = "😀";
@@ -43,10 +44,10 @@ fn a_pick_leaves_the_grid_open_and_the_keys_in_the_field() {
     c.event(Event::Text("Hej".into()), 0);
     tap(&mut c, Control::Emoji);
     // The search has the keys until something is picked.
-    assert_eq!(c.focus.focused, None);
+    assert!(c.focus.focused.is_none() && !c.pastes_files());
     pick(&mut c, GRIN);
     assert_eq!(body(&c), "Hej 😀 ");
-    assert!(c.emoji.is_open());
+    assert!(c.emoji.is_open() && c.pastes_files());
     c.event(Event::Text("i".into()), 0);
     assert_eq!(body(&c), "Hej 😀 i");
     pick(&mut c, GRIN);
@@ -185,7 +186,8 @@ fn a_thread_picks_into_its_own_field() {
     let own = rect(&c, Control::Emoji);
     if let Some(own) = own {
         press(&mut c, own);
-        assert!(!c.emoji.is_open() || c.emoji.field().unwrap().thread.is_none());
+        let channel = |f: &EmojiField| matches!(f, EmojiField::Room(p) if p.thread.is_none());
+        assert!(c.emoji.field().is_none_or(channel));
     }
 }
 
