@@ -997,6 +997,15 @@ impl<H: Clone + PartialEq> Pen<H> {
         let row = Row::amid(r, 160 * face.size());
         self.text(x, row, text, face, ink);
     }
+    /// [`Self::label`] in a row `high` px tall that begins where the pen is,
+    /// which may be between two pixels.
+    pub fn label_here(&mut self, x: i32, high: u32, end: i32, text: &str, face: Face, ink: Color) {
+        let room = (end - x).max(0) as u32;
+        let text = crate::shell::ellipsize_face(text, face, room);
+        let line = 160 * face.size();
+        let over = high as f32 / 2. - line as f32 / 200.;
+        self.text(x, Row::at(self.y + over, line), text, face, ink);
+    }
     pub fn text(&mut self, x: i32, row: Row, text: impl Into<String>, face: Face, ink: Color) {
         self.pieces
             .push(Piece::Text(x, row, text.into(), face, ink));
@@ -1129,6 +1138,21 @@ impl Fit {
             self.wide,
             tall,
         )
+    }
+    /// [`Self::card`] for what comes out between two pixels: its box on whole
+    /// ones, and how far its top is from the one that takes.
+    pub fn between(&self, tall: f32) -> (Rect, f32) {
+        if self.full || tall >= self.most() as f32 {
+            return (self.card(self.most()), 0.);
+        }
+        let over = (self.window.height as f32 - tall) / 2.;
+        let (top, end) = (over.round(), (over + tall).round());
+        let at = Rect {
+            y: self.window.y + top as i32,
+            height: (end - top) as u32,
+            ..self.card(0)
+        };
+        (at, over - top)
     }
     /// The width of the card's own edge.
     pub fn edge(&self) -> i32 {

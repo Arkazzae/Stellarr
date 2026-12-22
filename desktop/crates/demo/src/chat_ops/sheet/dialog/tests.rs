@@ -168,6 +168,46 @@ fn a_category_is_named_as_its_caption_under_the_others() {
     s.chat_result(0, made_section());
     assert!(!s.sheet.open);
 }
+/// The rows of the slice where Chrome draws them, for a server with these
+/// categories: the card stands between two pixels, and so does each row.
+#[test]
+fn a_new_categorys_rows_stand_as_in_the_browser() {
+    let page = |w, h| {
+        let mut s = scene(w, h, ADMIN, "me");
+        assert!(s.open_section_create());
+        let mut context = full(ADMIN);
+        context.menu.sections = from_json(
+            r#"[{"id":"g1","name":"Information"},{"id":"g2","name":"Engineering"},
+                {"id":"g3","name":"Community"},{"id":"g4","name":"History & Chill"}]"#,
+        );
+        context.menu.channels = from_json(
+            r#"[{"sectionId":"g1","id":"a","name":"announcements","topic":"","kind":"text"},
+                {"sectionId":"g2","id":"b","name":"backend-rust","topic":"","kind":"text"},
+                {"sectionId":"g3","id":"c","name":"polski","topic":"","kind":"text"},
+                {"sectionId":"g4","id":"d","name":"qa-long-history","topic":"","kind":"text"}]"#,
+        );
+        s.chat_result(0, ResultView::Admin(Panel::Sheet(context)));
+        let drawn = |p: &Piece<Hit>| match p {
+            Piece::Text(_, row, text, face, _) if matches!(face.size(), 11 | 13) && text != "#" => {
+                Some(row.on(*face).top(face.size(), 1.))
+            }
+            _ => None,
+        };
+        let rows: Vec<_> = deep(card(&s).pieces).iter().filter_map(drawn).collect();
+        let at = named(&s);
+        (rows, (at.y, at.height))
+    };
+    let (rows, at) = page(1280, 800);
+    assert_eq!(rows[..8], [259, 287, 329, 357, 399, 427, 469, 497]);
+    // The one that is still empty, and the note under the slice.
+    assert_eq!(rows[8..], [575, 590]);
+    assert_eq!(at, (534, 31));
+    let (rows, at) = page(420, 720);
+    // On a phone the sentence under the title is as small.
+    assert_eq!(rows[1..9], [148, 176, 218, 246, 288, 316, 358, 386]);
+    assert_eq!(rows[9..], [472, 599, 618]);
+    assert_eq!(at, (422, 40));
+}
 fn made_section() -> ResultView {
     ResultView::Admin(Panel::Access(Rules::Section(
         stellarr_client::chat_ops::admin::access::Section {

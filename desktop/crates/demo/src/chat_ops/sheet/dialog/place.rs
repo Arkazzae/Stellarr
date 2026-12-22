@@ -119,12 +119,12 @@ impl ChatScene {
     pub(super) fn place_dialog(&self) -> Card<Hit> {
         let fit = Fit::of(self, 480);
         // Its height, from a first go as tall as it may be.
-        let (_, tall) = self.place_on(&fit, fit.card(fit.most()));
-        self.place_on(&fit, fit.card(tall)).0
+        let (_, tall) = self.place_on(&fit, fit.between(f32::MAX));
+        self.place_on(&fit, fit.between(tall)).0
     }
-    /// Lays the dialog out on the card `at`, and says how tall it wants to
-    /// be.
-    fn place_on(&self, fit: &Fit, at: Rect) -> (Card<Hit>, u32) {
+    /// Lays the dialog out on the card `at`, whose own top is `off` from the
+    /// pixel it takes, and says how tall it wants to be.
+    fn place_on(&self, fit: &Fit, (at, off): (Rect, f32)) -> (Card<Hit>, f32) {
         let s = &self.sheet;
         let full = fit.full;
         let channel = s.scope == Scope::NewChannel;
@@ -147,6 +147,7 @@ impl ChatScene {
         let (side, top) = if full { (16, 18) } else { (24, 24) };
         let (x, w) = (at.x + edge + side, at.width - 2 * (edge + side) as u32);
         let mut p = Pen::new(x, at.y + edge + top, w);
+        p.y += off;
 
         // The head, with its cross in the corner.
         let locked = self.dialog_locked();
@@ -173,39 +174,50 @@ impl ChatScene {
 
         // The slice between them, and under it what stands at the foot.
         let from = p.top();
-        let slice = self.slice_pen(x, w, 0, full);
+        let rest = p.y - from as f32;
+        let slice = self.slice_pen((x, rest), w, 0, full);
         let tall = slice.tall;
-        let mut under = Pen::new(x, 0, w);
-        under.skip(14);
         let hint = if channel {
             self.channel_hint()
         } else {
             web!("section.moveHint").into()
         };
-        under.para(&hint, HINT, 13 * 145, DIM);
-        if !s.error.is_empty() {
-            under.skip(2);
-            under.para(&s.error, HINT, 13 * 145, RED);
-        }
-        under.skip(24);
+        let notes = |rest: f32| {
+            let mut under = Pen::new(x, 0, w);
+            under.y = rest + 14.;
+            under.para(&hint, HINT, 13 * 145, DIM);
+            if !s.error.is_empty() {
+                under.skip(2);
+                under.para(&s.error, HINT, 13 * 145, RED);
+            }
+            under.skip(24);
+            under
+        };
         let high = if full { 44 } else { fit.screen.button(40) };
-        let foot_at = under.top();
-        let below = foot_at + high as i32 + side + edge;
+        let foot_at = notes(0.).y;
+        let below = foot_at + (high as i32 + side + edge) as f32;
 
         let most = if full {
-            tall
+            slice.exact
         } else {
-            tall.min((self.geometry.h * 52 / 100).min(380))
+            slice.exact.min((self.geometry.h as f32 * 0.52).min(380.))
         };
-        let wants = (from - at.y + below) as u32 + most;
-        let shown = (foot(at) - below - from).max(0) as u32;
+        let wants = p.y - off - at.y as f32 + most + below;
+        // Where the notes begin: under the slice, or as far over the foot as
+        // they need where the card has no room for all of it.
+        let start = if full || wants > fit.most() as f32 {
+            foot(at) as f32 - below
+        } else {
+            p.y + most
+        };
+        let shown = (start.round() as i32 - from).max(0) as u32;
         // On a phone the form scrolls between the head and the notes, else
         // the slice does, which is no taller than it needs to be.
-        let view = Rect::new(x, from, w, if full { shown } else { shown.min(most) });
+        let view = Rect::new(x, from, w, shown);
         let max = tall.saturating_sub(view.height) as i32;
         let slice = if max > 0 {
             // The scrollbar takes its 8 px from the rows.
-            self.slice_pen(x, w, 8, full)
+            self.slice_pen((x, rest), w, 8, full)
         } else {
             slice
         };
@@ -213,11 +225,11 @@ impl ChatScene {
         let under_name = self.stand(&mut p, slice, view, (scroll, max), full);
 
         // The notes and the answers stand at the card's foot.
-        let start = foot(at) - below;
-        under.shift(start);
+        let mut under = notes(start - start.round());
+        under.shift(start.round() as i32);
         p.pieces.append(&mut under.pieces);
         let half = (w - 10) / 2;
-        let y = start + foot_at;
+        let y = (start + foot_at).round() as i32;
         let buttons = [
             (x, half, Hit::Reset, Look::Plain, web!("common.cancel")),
             (x + (w - half) as i32, half, Hit::Save, Look::Primary, deed),
@@ -260,7 +272,7 @@ impl ChatScene {
             p.pieces.push(frame(view.y, view.height));
             slice.head.shift(view.y);
             p.pieces.append(&mut slice.head.pieces);
-            let top = view.y + NAME;
+            let top = view.y + slice.name;
             let under = (foot(view) - 1 - top).max(0) as u32;
             let under = Rect::new(view.x + 1, top, view.width - 2, under);
             p.pieces
@@ -277,9 +289,9 @@ impl ChatScene {
         }
         seen
     }
-    /// The slice `w` wide at `x`, laid out from the window's top, with `bar`
-    /// px kept for its scrollbar.
-    fn slice_pen(&self, x: i32, w: u32, bar: u32, full: bool) -> Slice {
+    /// The slice `w` wide at `x`, laid out from the window's top and what its
+    /// own is under a whole pixel, with `bar` px kept for its scrollbar.
+    fn slice_pen(&self, (x, rest): (i32, f32), w: u32, bar: u32, full: bool) -> Slice {
         let s = &self.sheet;
         let tones = &self.appearance.tones;
         // On a phone the scrollbar is the form's, beside the slice.
@@ -289,13 +301,15 @@ impl ChatScene {
         let mut head = Pen::new(x, 0, w);
         let face = Face::new(16, 600);
         let name = ellipsize_face(self.placed_server(), face, w - 34 - bar);
-        // 12 px, a line of 25.6, 11 px and the rule.
-        head.text(x + 17, Row::at(13., 2560), name, face, INK);
-        let rule = Rect::new(x + 1, NAME - 1, w - 2 - bar, 1);
+        // Under its edge 12 px, a line of 25.6, 11 px and the rule.
+        head.text(x + 17, Row::at(rest + 13., 2560), name, face, INK);
+        let under = rest + 1. + 49.6;
+        let name = under.round() as i32;
+        let rule = Rect::new(x + 1, name - 1, w - 2 - bar, 1);
         head.pieces
             .push(Piece::Plate(rule, 0, tones.line_subtle, None));
         let mut p = Pen::new(left, 0, wide);
-        p.y = 1. + 49.6 + 8.;
+        p.y = under + 8.;
         let groups = self.slice();
         let last = groups.len().saturating_sub(1);
         let mut gap = 0;
@@ -333,7 +347,7 @@ impl ChatScene {
                 });
             }
             let caption = group.caption.to_uppercase();
-            p.label(left + 8, cap, until, &caption, CAPTION, DIM);
+            p.label_here(left + 8, high, until, &caption, CAPTION, DIM);
             p.skip(high);
             let rows = group.rows.len();
             for (n, row) in group.rows.into_iter().enumerate() {
@@ -341,6 +355,7 @@ impl ChatScene {
                     Line::Channel(voice, name) => {
                         let at = Rect::new(left, p.top(), wide, 32);
                         let mut inner = Pen::new(left, at.y, wide);
+                        inner.y = p.y;
                         let ink = BODY;
                         if voice {
                             let icon = Rect::new(left + 9, at.y + 9, 14, 14);
@@ -348,10 +363,10 @@ impl ChatScene {
                         } else {
                             let face = Face::regular(13);
                             let x = left + 8 + (16 - face.width("#") as i32) / 2;
-                            inner.label(x, at, end(at), "#", face, DIM);
+                            inner.label_here(x, 32, end(at), "#", face, DIM);
                         }
                         let until = end(at) - 8;
-                        inner.label(left + 32, at, until, &name, Face::regular(13), ink);
+                        inner.label_here(left + 32, 32, until, &name, Face::regular(13), ink);
                         if s.scope == Scope::NewSection {
                             // `.dim`: there for context.
                             let faded = Stir::Faded(55);
@@ -376,14 +391,16 @@ impl ChatScene {
             p.skip(12);
             self.new_caption(&mut p, full);
             p.skip(2);
-            let at = Rect::new(left, p.top(), wide, 32);
             let text = web!("section.emptyYet");
-            p.label(left + 8, at, end(at) - 8, text, Face::regular(13), DIM);
+            let until = left + wide as i32 - 8;
+            p.label_here(left + 8, 32, until, text, Face::regular(13), DIM);
             p.skip(32);
         }
         p.skip(11);
         Slice {
             tall: p.top() as u32,
+            exact: p.y - rest,
+            name,
             head,
             rows: p,
             w,
@@ -447,7 +464,8 @@ impl ChatScene {
         } else {
             (CAPTION, 31.6)
         };
-        let at = Rect::new(p.x, p.top(), p.w, tall.ceil() as u32);
+        let under = (p.y + tall).round() as i32;
+        let at = Rect::new(p.x, p.top(), p.w, (under - p.top()) as u32);
         let on = self.sheet.focus.as_ref() == Some(&field);
         let mut pieces = self.named_slot(at, on);
         let text = Rect::new(at.x + 10, at.y + 7, at.width - 20, at.height - 14);
@@ -491,8 +509,10 @@ impl ChatScene {
 struct Slice {
     head: Pen<Hit>,
     rows: Pen<Hit>,
+    /// How tall it is on whole pixels, and of itself.
     tall: u32,
+    exact: f32,
+    /// How far the name and its rule reach down it, with its edge.
+    name: i32,
     w: u32,
 }
-/// How far the name and its rule reach down the slice, with its edge.
-const NAME: i32 = 50;
