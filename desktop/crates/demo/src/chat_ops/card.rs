@@ -51,6 +51,11 @@ pub(crate) fn turned(at: usize, n: usize, key: Key) -> Option<usize> {
     })
 }
 
+/// How far under the whole pixel nearest to it a place is, in 64ths.
+fn under(y: f32) -> i32 {
+    ((y - y.round()) * 64.).round() as i32
+}
+
 /// A button with its words, as [`controls::Button`] paints it.
 #[derive(Clone)]
 pub(crate) struct Deed {
@@ -97,8 +102,10 @@ impl Deed {
     }
     /// Beginning at `y`, which its box takes the nearest whole pixel of.
     pub fn from(self, y: f32) -> Self {
-        let rest = ((y - y.round()) * 64.).round() as i32;
-        Self { rest, ..self }
+        Self {
+            rest: under(y),
+            ..self
+        }
     }
     fn button(&self) -> Button<'_> {
         Button {
@@ -158,6 +165,8 @@ pub(crate) struct Entry<H> {
     pub masked: bool,
     /// Set where it takes several lines.
     pub area: Option<Area>,
+    /// How far under its whole pixel a field of one line begins, in 64ths.
+    pub rest: i32,
 }
 impl<H> Entry<H> {
     pub fn new(hit: H, draft: Option<&Draft>, hint: impl Into<String>, face: Face) -> Self {
@@ -175,7 +184,20 @@ impl<H> Entry<H> {
             code: false,
             masked: false,
             area: None,
+            rest: 0,
         }
+    }
+    /// In a box that begins at `y` and takes the nearest whole pixel of it.
+    pub fn from(self, y: f32) -> Self {
+        Self {
+            rest: under(y),
+            ..self
+        }
+    }
+    /// Where a field of one line in `r` has its words.
+    fn row(&self, face: Face, r: Rect) -> i32 {
+        let line = face.line_from(r.y, self.rest, r.height);
+        line.top(face.size(), 1.)
     }
     /// A field whose words are never shown: a dot stands for every letter.
     pub fn masked(hit: H, d: &Draft, face: Face) -> Self {
@@ -205,7 +227,7 @@ impl<H> Entry<H> {
         let tall = self.face.size() as i32 + 5;
         let Some(area) = self.area else {
             let at = self.along_to(&self.shown(&self.body), self.shown_at(self.caret));
-            let y = r.y + in_input(self.face.size(), r.height) + tall;
+            let y = self.row(self.face, r) + tall;
             return (r.x - self.pushed(true, r.width) + at as i32, y);
         };
         let (lines, most) = self.laid(r, area);
@@ -401,11 +423,10 @@ impl<H> Entry<H> {
         s.with_clip(r, |s| {
             if self.body.is_empty() {
                 let face = self.hint_face;
-                let y = r.y
-                    + match self.area {
-                        Some(area) => area.line(face, 0),
-                        None => in_input(face.size(), r.height),
-                    };
+                let y = match self.area {
+                    Some(area) => r.y + area.line(face, 0),
+                    None => self.row(face, r),
+                };
                 face.draw(s, r.x, y, &self.shown(&self.hint), DIM);
                 if on {
                     s.fill(Rect::new(r.x, y - 1, 1, face.size() + 6), INK);
@@ -413,7 +434,7 @@ impl<H> Entry<H> {
                 return;
             }
             let Some(area) = self.area else {
-                let y = r.y + in_input(self.face.size(), r.height);
+                let y = self.row(self.face, r);
                 let left = r.x - self.pushed(on, r.width);
                 return self.paint_line(s, (left, y), 0..self.body.len(), on, on);
             };

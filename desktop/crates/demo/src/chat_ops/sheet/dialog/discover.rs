@@ -103,11 +103,9 @@ impl ChatScene {
         let hint = web!("shell.inviteCodePlaceholder");
         let said = Said::new(Role::TextInput, web!("shell.inviteCode"));
         p.stop(text, LINK, busy, said);
-        p.pieces.push(Piece::Entry(
-            text,
-            Entry::new(LINK, s.field(LOOSE), hint, face),
-        ));
-        p.button(button, Hit::Act(Act::JoinInvite), join);
+        let entry = Entry::new(LINK, s.field(LOOSE), hint, face);
+        p.pieces.push(Piece::Entry(text, entry.from(p.y)));
+        p.button(button, Hit::Act(Act::JoinInvite), join.from(p.y + 7.));
         p.skip(at.height);
     }
     /// What the directory holds, or what stands in for it.

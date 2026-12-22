@@ -2,6 +2,7 @@ use super::*;
 use stellarr_client::chat_ops::servers::{
     INVITE_INVALID, Listing, Request as Directory, View as Found,
 };
+use stellarr_ui::text::LineBox;
 
 fn listing(id: &str, name: &str, description: Option<&str>) -> Listing {
     Listing {
@@ -249,4 +250,22 @@ fn its_rows_grow_with_their_buttons_for_a_finger() {
         _ => false,
     };
     assert!(deep(c.pieces).into_iter().any(around));
+}
+
+/// Chrome's lines of the invitation's code: the box of 46 px round it begins
+/// between two pixels, and its words round from there.
+#[test]
+fn an_invitations_code_stands_where_the_browser_has_it() {
+    for ((w, h), size, line, (top, below)) in [
+        ((1280, 800), 13, 2080, (210, 48)),
+        ((420, 720), 16, 2560, (120, 64)),
+    ] {
+        let s = discovering(w, h);
+        let c = card(&s);
+        let (r, entry) = c.entry(&Hit::Field(LOOSE)).unwrap();
+        let in_chrome = LineBox::below(size, line, top, below).top(size, 1.);
+        // The caret's foot is 5 px under its letters' size.
+        let foot = in_chrome + size as i32 + 5;
+        assert_eq!(entry.caret_foot(r).1, foot, "{w}");
+    }
 }
