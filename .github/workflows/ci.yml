@@ -154,8 +154,8 @@ jobs:
           package-manager-cache: false
       - name: Check embedded desktop labels against the web catalogs
         run: node tools/bake-labels.mjs --check
-      - name: Check SFrame in both directions with the browser implementation
-        run: cargo test --release --locked -p stellarr-client --lib web_sframe_interop -- --ignored
+      - name: Check encrypted messages and SFrame in both directions with the browser implementation
+        run: cargo test --release --locked -p stellarr-client --lib -- --ignored web_message_interop web_sframe_interop
       - name: Check native passkey ceremonies against a fresh loopback instance
         env:
           STELLARR_API_BIN: ${{ github.workspace }}/api/target/debug/stellarr-api
