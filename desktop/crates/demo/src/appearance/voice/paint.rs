@@ -2,6 +2,7 @@
 //! what only these panes have beside them. The shortcuts' are in `keys.rs`.
 use super::checks::{ACTION, check_button};
 use super::*;
+use crate::appearance::rows::Seat;
 use crate::controls::{Button, Place, State};
 use crate::shell::video;
 use stellarr_ui::icons::draw as icon;
@@ -17,8 +18,9 @@ pub(in crate::appearance) enum Part {
     Preview,
     Notice,
     Tile(&'static str),
-    /// Keys of a keyboard.
-    Keys(keys::Keys),
+    /// Keys of a keyboard, and how far under their whole pixel they begin,
+    /// in 64ths.
+    Keys(keys::Keys, i32),
 }
 
 fn middle(r: Rect, w: u32, h: u32) -> (i32, i32) {
@@ -37,7 +39,7 @@ impl ChatScene {
                 s.border(r, 10, 1, tones.line_subtle);
             }
             Part::Meter => self.paint_meter(s, r),
-            Part::Keys(keys) => self.paint_keys(s, r, keys),
+            Part::Keys(keys, rest) => self.paint_keys(s, Seat { at: r, rest: *rest }, keys),
             Part::Preview => self.paint_preview(s, r),
             Part::Notice => {
                 s.rounded(r, 10, tones.danger_soft);
@@ -161,7 +163,10 @@ impl ChatScene {
                 let face = Face::new(if large { 16 } else { 14 }, 400);
                 kit.native(s, r, (label, face, ink), 32, state);
             }
-            Knob::Record(i) => self.paint_record(s, r, i, state),
+            Knob::Record(i) => {
+                let rest = item.rest;
+                self.paint_record(s, Seat { at: r, rest }, i, state)
+            }
             Knob::Check(kind) => {
                 let shown = v.checks();
                 let rest = item.rest;

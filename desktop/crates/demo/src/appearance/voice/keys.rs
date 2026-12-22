@@ -118,16 +118,17 @@ fn cap(key: &str) -> i32 {
 fn caps<'a>(keys: impl Iterator<Item = &'a str>) -> i32 {
     (keys.map(|key| cap(key) + px(4)).sum::<i32>() - px(4)).max(0)
 }
-/// Draws the keys from `x`, in 64ths: each cap keeps to whole pixels, its
-/// letters to where they fall between them.
+/// Draws the keys from `x` and `top`, in 64ths: each cap keeps to whole
+/// pixels, its letters to where they fall between them.
 fn draw_caps<'a>(
     s: &mut Surface,
-    (mut x, y): (i32, i32),
+    (mut x, top): (i32, i32),
     high: u32,
     fill: Color,
     keys: impl Iterator<Item = &'a str>,
 ) {
-    let line = LineBox::centred(12, y, high);
+    let y = snap(top);
+    let line = LineBox::centred(12, y, high).lowered(top - px(y));
     for key in keys {
         let (wide, word) = (cap(key), mono::run_advance(key, 12) as i32);
         let r = Rect::new(snap(x), y, (snap(x + wide) - snap(x)) as u32, high);
@@ -281,7 +282,7 @@ impl ChatScene {
         };
         let end = r.x() + w as i32;
         let x = end - (wide + 8 + least) as i32;
-        let record = Rect::new(x, snap(y), wide, tall as u32);
+        let record = Seat::new(x, y, (wide, tall as u32));
         r.control(record, Target::Voice(Knob::Record(i)), name);
         let y = y + (px(tall) - px(high as i32)) / 2;
         let unbind = Seat::new(end - least as i32, y, (least, high));
@@ -354,18 +355,20 @@ fn fixed_row(r: &mut Rows, keys: Keys, what: &str) {
         r.resume(top + all);
         top + (all - px(KEY as i32)) / 2
     };
-    let at = Rect::new(x, snap(y), wide, KEY);
-    r.decor(Decor::Voice(at, Part::Keys(keys)));
+    let Seat { at, rest } = Seat::new(x, y, (wide, KEY));
+    r.decor(Decor::Voice(at, Part::Keys(keys, rest)));
     r.skip(10);
 }
 
 impl ChatScene {
-    pub(super) fn paint_keys(&self, s: &mut Surface, r: Rect, keys: Keys) {
+    pub(super) fn paint_keys(&self, s: &mut Surface, Seat { at, rest }: Seat, keys: Keys) {
         let fill = self.appearance.tones.surface_pop;
-        draw_caps(s, (px(r.x), r.y), r.height, fill, keys.iter().copied());
+        let from = (px(at.x), px(at.y) + rest);
+        draw_caps(s, from, at.height, fill, keys.iter().copied());
     }
     /// `.kb-record`: the shortcut's keys, or what the box waits for.
-    pub(super) fn paint_record(&self, s: &mut Surface, r: Rect, i: usize, state: State) {
+    pub(super) fn paint_record(&self, s: &mut Surface, seat: Seat, i: usize, state: State) {
+        let Seat { at: r, rest } = seat;
         let tones = &self.appearance.tones;
         let recording = self.appearance.voice.recording == Some(i);
         let (fill, line, ink) = match (recording, state.hot) {
@@ -389,11 +392,11 @@ impl ChatScene {
         let centre = |wide: i32| px(r.x) + aside + (px(r.width as i32) - wide) / 2;
         if let Some((text, ink)) = words {
             let x = centre(ACTION.run_advance(text) as i32);
-            let line = LineBox::centred(12, r.y, r.height);
+            let line = LineBox::centred(12, r.y, r.height).lowered(rest);
             ACTION.draw_run(s, x.into(), line, text, ink);
         } else if let Some(label) = chord.map(Chord::label) {
             let x = centre(caps(label.split('+')));
-            let y = r.y + (r.height - SET_KEY) as i32 / 2;
+            let y = px(r.y) + rest + px((r.height - SET_KEY) as i32) / 2;
             draw_caps(s, (x, y), SET_KEY, PANEL, label.split('+'));
         }
         if state.focus {

@@ -1,7 +1,7 @@
 //! The check panel: the microphone's level, a sound for the speakers and
 //! the camera's picture, each with why it could not go on. It stays in
 //! view beside the settings, so the level answers while they are changed.
-use super::rows::{COUNT, Column, TITLE, px};
+use super::rows::{COUNT, Column, TITLE, laid, px};
 use super::*;
 use crate::controls::{Button, Look};
 use stellarr_client::voice::check::Trouble;
@@ -148,12 +148,12 @@ impl Column {
         self.left = left + 21 + tile as i32;
         self.room = room.saturating_sub(32 + tile + if below { 0 } else { 10 + wide });
         let (bold, plain) = (Face::new(12, 600), STATUS);
-        let words = bold.line_count(title, self.room) * 1680
+        let words = bold.line_count(title, self.room) as i32 * laid(1680)
             + 200
-            + plain.line_count(message, self.room) * 1800;
+            + plain.line_count(message, self.room) as i32 * laid(1800);
         let least = if below { tile } else { tile.max(high) };
-        let row = words.max(100 * least) as i32;
-        self.y = top + 1100 + (row - words as i32) / 2;
+        let row = words.max(100 * least as i32);
+        self.y = top + 1100 + (row - words) / 2;
         self.text(title, bold, 1680, RED);
         self.y += 200;
         self.text(message, plain, 1800, INK);
@@ -235,18 +235,20 @@ impl ChatScene {
             DeviceKind::Camera => (web!("voice.camera"), trouble(&shown.camera)),
         };
         let notice = why.map(|why| refusal(kind, why, v.chosen_device(kind).is_some()));
-        let part = |c: &mut Column, tall: u32, part: Part| {
-            let r = Rect::new(c.left, px(c.y), c.room, tall);
+        // `tall` in hundredths of a pixel.
+        let part = |c: &mut Column, tall: i32, part: Part| {
+            let (top, foot) = (px(c.y), px(c.y + tall));
+            let r = Rect::new(c.left, top, c.room, (foot - top) as u32);
             c.decor.push(Decor::Voice(r, part));
-            c.y += 100 * tall as i32 + 1000;
+            c.y += tall + 1000;
         };
         c.text(title, Face::new(14, 600), TITLE, INK);
         c.y += 1000;
         match kind {
-            DeviceKind::Microphone => part(c, 10, Part::Meter),
+            DeviceKind::Microphone => part(c, 1000, Part::Meter),
             DeviceKind::Speaker => {}
             DeviceKind::Camera => {
-                part(c, (c.room * 9 + 8) / 16, Part::Preview);
+                part(c, (c.room * 900 / 16) as i32, Part::Preview);
                 c.select(Knob::Device(kind), title);
                 c.y += 1000;
             }

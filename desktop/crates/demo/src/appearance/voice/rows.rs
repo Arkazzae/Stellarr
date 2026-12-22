@@ -17,6 +17,12 @@ pub(super) fn px(hundredths: i32) -> i32 {
     (hundredths + 50).div_euclid(100)
 }
 
+/// What a line of that height takes, in hundredths: Chrome cuts it to 64ths
+/// of a pixel, which a column of them adds up.
+pub(super) const fn laid(line: u32) -> i32 {
+    ((line * 64 / 100 * 100 + 32) / 64) as i32
+}
+
 pub(super) struct Column {
     pub left: i32,
     pub room: u32,
@@ -66,7 +72,7 @@ impl Column {
         }
         for row in face.wrap(text, self.room) {
             self.line(self.left, self.y, row, face, line, color);
-            self.y += line as i32;
+            self.y += laid(line);
         }
     }
     /// One line whose box begins at `y`, in hundredths, cut at the column's
@@ -82,7 +88,7 @@ impl Column {
         let lead = if self.phone() { 2 } else { 4 };
         let face = Face::new(14, 600);
         self.line(self.left + lead, self.y, text, face, TITLE, INK);
-        self.y += TITLE as i32 + 800;
+        self.y += laid(TITLE) + 800;
     }
     fn inset(&self) -> i32 {
         if self.phone() { 17 } else { 21 }
@@ -191,7 +197,7 @@ impl Column {
         let (line, tall) = if self.screen.large() {
             (4400, 44)
         } else {
-            (2080, 20)
+            (laid(2080), 20)
         };
         let r = Rect::new(
             self.left,
@@ -200,7 +206,7 @@ impl Column {
             tall as u32,
         );
         self.item(r, Target::Voice(knob), label);
-        let y = self.y + (line - 2080) / 2;
+        let y = self.y + (line - laid(2080)) / 2;
         self.line(self.end() - words as i32, y, reading, face, 2080, BODY);
         self.y += line;
     }
@@ -400,21 +406,13 @@ impl ChatScene {
             keys::record_width(v.keys.talk())
         };
         let x = c.end() - (wide + 8 + least) as i32;
-        let y = px(c.y);
-        let record = Rect::new(x, y, wide, tall);
+        let record = Seat::new(x, c.y * 16 / 25, (wide, tall));
         let knob = Target::Voice(Knob::Record(TALK));
         c.item(record, knob, web!("voice.talkKey"));
         let high = c.high(&clear);
-        c.item(
-            Rect::new(
-                c.end() - least as i32,
-                y + (tall as i32 - high as i32) / 2,
-                least,
-                high,
-            ),
-            Target::Voice(Knob::Unbind(TALK)),
-            clear.label,
-        );
+        let y = c.y + 50 * (tall as i32 - high as i32);
+        let unbind = Seat::new(c.end() - least as i32, y * 16 / 25, (least, high));
+        c.item(unbind, Target::Voice(Knob::Unbind(TALK)), clear.label);
         c.y += 100 * tall as i32;
         if let Some(why) = state.key_trouble(Some(TALK)) {
             c.text(why, Face::regular(13), 1820, RED);
@@ -578,7 +576,7 @@ impl ChatScene {
         } else {
             let (top, room) = (c.y, c.room);
             c.room = room.saturating_sub(16 + wide);
-            let words = (face.line_count(note, c.room) * DETAIL) as i32;
+            let words = face.line_count(note, c.room) as i32 * laid(DETAIL);
             let tall = words.max(row);
             c.y = top + (tall - words) / 2;
             c.text(note, face, DETAIL, DIM);
