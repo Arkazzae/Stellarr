@@ -22,7 +22,7 @@ You can sign in to a server with no readable text channel. The card in the room 
 
 - **Zaloguj się** submits your login or email and password. **Pokaż** reveals the password until the window loses focus.
 - **Nie wylogowuj mnie na tym urządzeniu** under the password is checked at first. It keeps the session on this device, so the next start is signed in, and asks the server for its long session. Unchecked, nothing is kept and the next start asks again. An account made here is kept the same way. Signing out or the server ending the session deletes it. See [sessions kept on this device](direct-security.md#sessions-kept-on-this-device).
-- **Klucz dostępu** starts passwordless sign-in on instances that offer it. Windows shows its own passkey prompt. Linux needs libfido2 1.10 or later and a single attached FIDO2 security key. Check the full instance address before you use a key. See the [passkey guide](passkeys.md).
+- **Klucz dostępu** starts passwordless sign-in on instances that offer it. Windows shows its own passkey prompt. Linux needs libfido2 1.10 or later and a single attached FIDO2 security key. macOS has no passkeys in the app; use your password there. Check the full instance address before you use a key. See the [passkey guide](passkeys.md).
 - Each sign-in provider of the instance has its own button under its name, in the instance's order. It opens the provider's sign-in in the default browser, which then shows the instance's **Zatwierdź logowanie** page. Approve only a request you just started. The app then signs in on a session of its own; the browser never sees it, and the app never sees the browser's. **Anuluj** stops waiting, and a request runs out after two minutes.
 
 ### The second step
@@ -36,7 +36,7 @@ If the server asks for a second step, the page names the account it is for. **To
 
 If the server requires a second step and you have none, its page opens on **Aplikacja uwierzytelniająca**. Scan the QR code with your authenticator, or type the key shown in groups of four, or copy it with **Kopiuj**. Then enter the code it shows and choose **Włącz**. The QR code is drawn on this device. **Inne sposoby** offers **Klucz dostępu** and, where the server can send mail, **Kod mailem**.
 
-Then save the single-use recovery codes, for example with **Kopiuj wszystkie** or **Pobierz plik**, which asks where to save `stellarr-recovery-codes-<username>.txt` and makes it readable only by you on Linux. Tick **Kody są zapisane w bezpiecznym miejscu** and choose **Przejdź do Stellarr**.
+Then save the single-use recovery codes, for example with **Kopiuj wszystkie** or **Pobierz plik**, which asks where to save `stellarr-recovery-codes-<username>.txt` and makes it readable only by you on Linux and macOS. Tick **Kody są zapisane w bezpiecznym miejscu** and choose **Przejdź do Stellarr**.
 
 ### Join with an invite
 
@@ -72,7 +72,8 @@ An empty instance opens the owner setup in three steps.
 - The right button or the menu key on a text field offers cut, copy, paste and select all. A password, PIN or recovery code can only be pasted and selected.
 - **Ogranicz animacje** under **Wygląd** stops animations. The system's own setting for less motion stops most of them.
 - One copy runs per person. Starting the app again brings the open window forward, or on Wayland asks for attention.
-- The app's icon counts unread private messages and mentions: on the Windows taskbar button, and on Linux in docks that read the launcher entry signal, such as KDE Plasma, Ubuntu's dock and Dash to Dock.
+- The app's icon counts unread private messages and mentions: on the Windows taskbar button, on the app's icon in the Dock on macOS, and on Linux in docks that read the launcher entry signal, such as KDE Plasma, Ubuntu's dock and Dash to Dock.
+- On macOS the menu bar has the usual entries for the app, editing, zoom, full screen and the window, with their Command keys.
 
 ## Use text channels
 
@@ -151,7 +152,7 @@ Messages in a [thread](threads.md) look and behave as they do in the channel.
 - **GIF, animated WebP and silent videos** in link cards play by themselves while they are in view. They stop when the window is hidden or loses focus and with **Ogranicz animacje**.
 - **Sound and video** in a channel message or a thread plays in its card: play and pause, a waveform or bar to seek, the time, mute, volume and, for a video, **Pełny ekran**, which Escape leaves. Sounds up to 12 MiB are fetched when their message comes near the view, for the waveform and the length. A file downloads whole when you press play, up to 25 MiB of sound or 100 MiB of video. Several can play at once, and during a call their sound goes into the call's output. See [sound and video in messages](media.md#sound-and-video-in-messages) for formats, keys and limits.
 - **A YouTube video** plays in the card of its link once you press its picture. It goes on while you scroll or look at a call, and ends when you leave the channel, close the thread, or the message loses the link. Click the player, or press Enter on its card, to give it the keyboard; Escape takes it back. The wheel over it scrolls the messages. Its own full-screen button fills the window, and Escape leaves. A Vimeo link opens in the browser. See [YouTube videos in messages](media.md#youtube-videos-in-messages).
-- **Download** with the button on a file's card or under a sound or video. The button shows the progress, then a check mark. The app saves files of any size in the system's downloads folder, three at a time: the Downloads known folder on Windows; on Linux `XDG_DOWNLOAD_DIR` or its entry in `user-dirs.dirs`, else `Downloads` in your home directory. A name already taken gets a number. Nothing opens by itself; check the source before you open a download.
+- **Download** with the button on a file's card or under a sound or video. The button shows the progress, then a check mark. The app saves files of any size in the system's downloads folder, three at a time: the Downloads known folder on Windows; on Linux `XDG_DOWNLOAD_DIR` or its entry in `user-dirs.dirs`, else `Downloads` in your home directory; on macOS the Downloads folder. A name already taken gets a number. Nothing opens by itself; check the source before you open a download.
 
 ## Inbox, schedules and events
 
@@ -249,7 +250,7 @@ An encrypted conversation opens with the account key kept on this device. **Spra
 - After one unlock, other encrypted conversations open without the code. Unlocking also registers this session as one of your encryption devices.
 - A backup still under the old six-digit PIN asks for the PIN in six boxes and moves to a recovery code in the same step. The backup made then includes the old private key for history, and your contacts see a changed safety code.
 - Without the code or the PIN, **Nie mam danych do odzyskania** explains the cost and creates account keys anew. Your other encryption devices are revoked, history under the lost keys cannot be recovered, and safety codes have to be compared again.
-- On Windows, and on Linux with a running secret service, the account key stays sealed on this device until you sign out. Elsewhere it stays in memory until you sign out or quit. See [keys kept on this device](direct-security.md#keys-kept-on-this-device).
+- On Windows, on macOS, and on Linux with a running secret service, the account key stays sealed on this device until you sign out. Elsewhere it stays in memory until you sign out or quit. After each update macOS asks once for your login password so that the app can read its key: choose **Always Allow**. See [keys kept on this device](direct-security.md#keys-kept-on-this-device).
 
 ### Write under encryption
 
@@ -392,7 +393,7 @@ Choose the gear beside your account at the bottom of either rail. The panes stan
 - **Dźwięki** sets your own join sound, which **Posłuchaj** plays, the sounds of people joining and leaving, and the soundboard volume.
 - **Głos i wideo** works in a call and outside one: the microphone, speakers and camera, voice activity or push to talk with its key, sensitivity, gain, gate, noise reduction, echo, automatic gain, quality, the playback profile and equaliser, and **Przywróć domyślne**. Its checks show the microphone's level, play a test sound and show the camera's picture; the microphone and the camera close when you leave the pane, hide the window or join a call.
 - **Skróty klawiszowe** records a call's shortcuts: select a shortcut's keys and press the new ones. Escape keeps the old ones and Backspace clears them.
-- **Zaawansowane** sets whether the app starts with the system, on Windows and Linux; this applies to the installation, not the account. **Tryb dewelopera** adds **Kopiuj identyfikator** to menus. The pane also says the app's version and where its log is.
+- **Zaawansowane** sets whether the app starts with the system; this applies to the installation, not the account. On macOS it works once the app is in **Applications**. **Tryb dewelopera** adds **Kopiuj identyfikator** to menus. The pane also says the app's version and where its log is.
 
 The avatar can be up to 4 MiB and the banner up to 8 MiB. A banner, and an avatar sent with **Zachowaj oryginalną animację**, keep the original file, so strip location data before uploading.
 
@@ -455,7 +456,7 @@ Open **Integracje → Boty** to review installations, bot versions, operators an
 
 If the connection stops on an error inside the app, the account screens say **Połączenie przerwał błąd aplikacji** and offer **Połącz ponownie**. It reconnects to the same server with the session kept on this device, or asks the server what it offers. **Zmień** at the foot goes back to the address. If the app itself has to stop, a dialog says why and names the log. On Linux the dialog needs zenity; without it the reason goes only to the log and the standard error.
 
-The log is `%LOCALAPPDATA%\stellarr\logs\stellarr.log` on Windows and `$XDG_STATE_HOME/stellarr/stellarr.log` on Linux, by default under `~/.local/state/stellarr/`. Past 1 MiB it moves to `stellarr.old.log` and a new one starts. It holds each start, the certificate steps, window errors and why the app or a connection stopped. A crash's thread and place go in, but its message only when it is a fixed sentence, since a formatted one can carry what someone wrote.
+The log is `%LOCALAPPDATA%\stellarr\logs\stellarr.log` on Windows and `$XDG_STATE_HOME/stellarr/stellarr.log` on Linux, by default under `~/.local/state/stellarr/`. On macOS it is `~/Library/Logs/stellarr/stellarr.log`. Past 1 MiB it moves to `stellarr.old.log` and a new one starts. It holds each start, the certificate steps, window errors and why the app or a connection stopped. A crash's thread and place go in, but its message only when it is a fixed sentence, since a formatted one can carry what someone wrote.
 
 ## History, synchronization and privacy
 
@@ -471,7 +472,7 @@ The instance reads the title and picture of a link and keeps a copy, so a card y
 
 ### What stays on this device
 
-Settings go to a `stellarr` folder under `%APPDATA%` on Windows, or `$XDG_CONFIG_HOME` or `~/.config` on Linux:
+Settings go to a `stellarr` folder under `%APPDATA%` on Windows, `~/Library/Application Support` on macOS, or `$XDG_CONFIG_HOME` or `~/.config` on Linux:
 
 | File or folder | Holds |
 | --- | --- |
@@ -482,7 +483,7 @@ Settings go to a `stellarr` folder under `%APPDATA%` on Windows, or `$XDG_CONFIG
 | `stage-v1.json`, `activity-dock-v1.json`, `activity-window-v1.json` | How the call's stage and an activity's dock and window were left |
 | `recent-reactions` | The emoji used last, for each server address |
 
-Sealed files go to `stellarr` under `%LOCALAPPDATA%`, or `$XDG_DATA_HOME` or `~/.local/share`: the account's [encryption keys](direct-security.md#keys-kept-on-this-device) and the safety-code record, a kept [session](direct-security.md#sessions-kept-on-this-device) and the mark of a remembered device, and [drafts](direct-security.md#drafts-kept-on-this-device) with their files. The log goes to its own folder, named above, where the lock that keeps one copy running also sits on Linux when `$XDG_RUNTIME_DIR` is unset. Turning on start with the system adds an autostart entry.
+Sealed files go to `stellarr` under `%LOCALAPPDATA%` on Windows, `~/Library/Application Support` on macOS, or `$XDG_DATA_HOME` or `~/.local/share` on Linux: the account's [encryption keys](direct-security.md#keys-kept-on-this-device) and the safety-code record, a kept [session](direct-security.md#sessions-kept-on-this-device) and the mark of a remembered device, and [drafts](direct-security.md#drafts-kept-on-this-device) with their files. The log goes to its own folder, named above, where the lock that keeps one copy running also sits on Linux when `$XDG_RUNTIME_DIR` is unset. Turning on start with the system adds an autostart entry, on macOS a login item.
 
 Channel history stays in memory unless you set `STELLARR_CACHE_DIR`, which keeps it on disk as **plaintext**. Choose a dedicated private directory. Files can contain author details, text, quotes, IDs, reactions, polls, link and attachment metadata and sync cursors. They exclude passwords, session cookies, drafts and private conversations. Restoration follows sign-in and an access check.
 
