@@ -7,7 +7,7 @@ Właściciel serwera otwiera **Ustawienia serwera → Integracje → Boty**. Kat
 3. W **Zarządzaj** zmień zaznaczone kanały i wybierz **Zapisz kanały**. Możesz odznaczyć wszystkie: bot pozostaje zainstalowany, ale nie udostępnia poleceń. Nowego operatora i nową wersję przyjmuje się osobno: **Przyjmij nowego operatora** i **Przyjmij wersję** z jej numerem. Nad przyciskiem jest lista zmian w nowej wersji i dzień, w którym poprzednia przestaje działać. Przed zapisem aplikacja ponownie sprawdza katalog. Jeśli lista się zmieniła, panel wczytuje ją ponownie i trzeba jeszcze raz przejrzeć dane.
 4. **Odinstaluj** usuwa instalację z bieżącego serwera po potwierdzeniu. Poprzednie odpowiedzi pozostają w historii.
 
-Na kanale tekstowym wpisz `/` w polu wiadomości albo wybierz **/ Polecenia botów** w menu **+**. Wybierz polecenie i wypełnij pola z gwiazdką. Dla wartości logicznych wpisz `tak` lub `nie`. Po wysłaniu wybierz **Sprawdź wynik**, jeśli bot jeszcze przetwarza polecenie.
+Na kanale lub w wątku wpisz `/` w polu wiadomości albo wybierz **+**. Wybierz polecenie i wypełnij jego pola; te z dopiskiem „opcjonalnie” możesz pominąć. Dla wartości logicznych wpisz `true` lub `false`. Enter wysyła. Dopóki bot nie odpowie, pod ostatnią wiadomością jest wiersz „Oczekiwanie na odpowiedź bota”, który widzisz tylko Ty. Znika, gdy bot odpowie. Gdy bot odmówi, wiersz podaje jego powód. Gdy nie odpowie na czas albo zmienią się ustawienia serwera, komenda wraca do pola wiadomości. Zamknięcie aplikacji usuwa te wiersze.
 
 ## Webhooki przychodzące
 

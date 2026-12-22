@@ -1,6 +1,6 @@
 # Native member profiles
 
-Click a member in the roster or a message author's avatar or name. In **Znajomi**, click a person in a list or the activity column, or **Pełny profil** in a conversation's profile. The card opens beside the clicked control, or under or over one that is wider than the card, follows it and closes when it leaves the screen. Someone who is not a member of the selected server gets the same card without the server facts. Tab and Shift+Tab move between the message field and actions. Escape or a click outside closes the card and discards its draft; a click outside also does what it was made for, except on the control the card belongs to. In a low window the whole card scrolls. A webhook or a bot has a card of its own: what it is, its catalogue name and who runs it.
+Click a member in the roster or a message author's avatar or name. In **Znajomi**, click a person in a list or the activity column, or **Pełny profil** in a conversation's profile. The card opens beside the clicked control, or under or over one that is wider than the card, follows it and closes when it leaves the screen. Someone who is not a member of the selected server gets the same card without the server facts. Tab and Shift+Tab move between the message field and actions. Escape or a click outside closes the card and discards its draft; a click outside also does what it was made for, except on the control the card belongs to. In a low window the whole card scrolls. A webhook or a bot has a card of its own: what it is, its catalogue name and who runs it. The status, the text about the person and what a bot's or a webhook's card says can be selected with the mouse and copied.
 
 The banner uses the person's own picture over their colour, or the built-in identity scene. Each open asks the active server for members and roles. The card displays the highest role and join date only if both requests succeed and the member ID still matches. Friends can also see when the friendship started, and someone in a voice room the room. The top right offers invite, accept and decline, cancel, unblock or edit according to the relationship, and each closes the card. Moderation is in the member menu below. The user's own card and blocked profiles have no message field.
 
@@ -24,19 +24,9 @@ Enter or the send arrow submits the trimmed text. Opening the conversation verif
 
 An encrypted conversation asks for an unlock first. The card text stays separate from the recovery code. After a successful unlock, read the draft in the DM and send it explicitly. In a conversation that is already unlocked the message goes at once. An unknown protection state, a downgrade from known protection or a mismatched peer prevents automatic delivery. Account security changes and connection loss clear the pending handoff. A manual retry after a lost acknowledgement reuses the message ID and, for encrypted text, the sealed envelope while the conversation key is the same. See [DM security](direct-security.md).
 
-## Checks on 20 December 2026
+## Checks
 
-The native fixture and a production web build used the same six synthetic identities, three messages and profile details. We compared invite, incoming request and blocked cards at 320 × 700, 680 × 680 and 1280 × 800. The native card then had a dots menu. Avatar sampling, shadows, text metrics and focus treatment differ. These earlier captures used plain profile text. See [server emoji and rich bio links](emoji.md) for the later checks. These were local captures on macOS. Check touch, IME placement, accessibility and native window scaling on Windows and Linux.
-
-On Apple M5, macOS 27 arm64, rustc 1.100.0, the code in `efbd67a8` with `ef078164` gave these timings for recording the incoming-request card on CPU in the unoptimized test profile. Each width used ten warm-ups and 100 samples. Measurements include card layout and drawing commands. They exclude the initial banner decode, API requests, rasterization, GPU submission and presentation.
-
-| Width | p50 | p95 |
-| --- | ---: | ---: |
-| 320 | 17 µs | 17 µs |
-| 680 | 17 µs | 19 µs |
-| 1280 | 17 µs | 17 µs |
-
-Run from `desktop/`. Set `STELLARR_PROFILE_DIR` to an existing directory to save the nine native PPM images. The last test uses a local Testing API, temporary accounts and Node 24 or later.
+Run from `desktop/`. `profile_capture` times drawing the card; set `STELLARR_PROFILE_DIR` to an existing directory to save its nine PPM images too. The last test uses a local Testing API, temporary accounts and Node 24 or later.
 
 ```sh
 cargo test --locked -p stellarr-demo --lib -- profile social:: roster::
