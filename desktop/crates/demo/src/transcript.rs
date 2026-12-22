@@ -655,7 +655,8 @@ impl ChatScene {
                 list.extend(self.toolbar_buttons(i));
             }
             list.extend(self.inline_edit_controls(i));
-            list.extend(self.preview_rects(i).filter(|(_, r)| seen(r)));
+            let cards = self.preview_rects(i).filter(|(_, r)| seen(r));
+            list.extend(cards.filter(|(c, _)| !self.preview_rests(*c)));
             list.extend(self.clip_controls(i).into_iter().filter(|(_, r)| seen(r)));
             list.extend(self.file_buttons(i).into_iter().filter(|(_, r)| seen(r)));
             list.extend(self.poll_controls(i).into_iter().filter(|(_, r)| seen(r)));

@@ -43,6 +43,15 @@ pub(super) struct Type {
     pub narrow: bool,
     /// The pointer is a finger (`pointer: coarse`).
     pub coarse: bool,
+    /// A window at most 520 px wide, where cards draw together.
+    pub slim: bool,
+    /// Controls a finger can hit, 44 px tall: a narrow window, or a pointer
+    /// that is one.
+    pub touch: bool,
+    /// The most a video may be tall, `min(400px, 62dvh)`.
+    pub video_tall: u32,
+    /// The most a GIF from a link may be tall, `min(400px, 50vh)`.
+    pub gif_tall: u32,
 }
 impl Default for Type {
     fn default() -> Self {
@@ -61,13 +70,25 @@ impl From<Theme> for Type {
             gap: if t.compact { 0 } else { 2 },
             narrow: false,
             coarse: false,
+            slim: false,
+            touch: false,
+            video_tall: 400,
+            gif_tall: 400,
         }
     }
 }
 impl Type {
-    /// Where the web lets a finger's 44 px stand in the messages.
-    pub fn touch(self) -> bool {
-        self.narrow || self.coarse
+    /// The same letters under the rules of a `w` by `h` window.
+    pub fn within(self, w: u32, h: u32, coarse: bool) -> Self {
+        Self {
+            narrow: w < 768,
+            slim: w <= 520,
+            coarse,
+            touch: w < 768 || coarse,
+            video_tall: (h * 62 / 100).min(400),
+            gif_tall: (h / 2).min(400),
+            ..self
+        }
     }
     /// `--msg-size` in px and the share of it a line takes, as the web has
     /// them, before either is rounded to what is drawn.
@@ -309,11 +330,8 @@ impl ChatScene {
         a.current = theme.clone();
         a.colors = palette(theme.clone(), a.light());
         a.tones = Tones::of(&theme, a.light());
-        let style = Type {
-            narrow: a.style.narrow,
-            coarse: a.style.coarse,
-            ..Type::from(theme)
-        };
+        let (w, h) = (self.geometry.w, self.geometry.h);
+        let style = Type::from(theme).within(w, h, self.shell.coarse);
         if style != a.style {
             a.style = style;
             self.geometry.measure = style.line();

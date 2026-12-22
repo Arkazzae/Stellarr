@@ -150,6 +150,10 @@ macro_rules! web {
     ("api.unsupportedMedia") => { tr!("Tego formatu nie można wysłać. Wybierz obsługiwany obraz, plik audio lub wideo.", "This format cannot be sent. Choose a supported image, audio or video file.", "Dieses Format kann nicht versendet werden. Wählen Sie eine unterstützte Bild-, Audio- oder Videodatei.") };
     ("attachment.extFallback") => { tr!("PLIK", "FILE", "DATEI") };
     ("attachment.formatUnsupported") => { tr!("Aplikacja nie obsługuje formatu tego wideo. Pobierz plik, aby obejrzeć je w innym programie.", "The app does not support this video's format. Download the file to watch it in another player.", "Die App unterstützt das Format dieses Videos nicht. Laden Sie die Datei herunter, um es in einem anderen Programm anzusehen.") };
+    ("attachment.gifUnavailable") => { tr!("GIF nie jest dostępny w podglądzie.", "GIF is not available in the preview.", "GIF ist in der Vorschau nicht verfügbar.") };
+    ("attachment.giphyHeld") => { tr!("GIF z GIPHY. Wyświetlenie go łączy tę przeglądarkę z GIPHY.", "GIF from GIPHY. Showing it connects this browser to GIPHY.", "GIF von GIPHY. Es wird gezeigt, dass dieser Browser mit GIPHY verbunden ist.") };
+    ("attachment.giphyShow") => { tr!("Pokaż GIF", "Show GIF", "GIF anzeigen") };
+    ("attachment.openGiphy") => { tr!("Otwórz w GIPHY", "Open in GIPHY", "Auf GIPHY öffnen") };
     ("attachment.playbackError") => { tr!("Błąd odtwarzania", "Playback error", "Wiedergabefehler") };
     ("attachment.retry") => { tr!("Ponów", "Retry", "Erneut versuchen") };
     ("attachment.uploading") => { tr!("Przesyłanie…", "Uploading…", "Hochladen...") };
@@ -786,6 +790,7 @@ macro_rules! web {
     ("gif.sendFailed") => { tr!("Nie udało się wysłać GIF-a. Spróbuj ponownie.", "The GIF could not be sent. Try again.", "Das GIF konnte nicht verschickt werden. Versuchen Sie es noch einmal.") };
     ("gif.sendImmediately") => { tr!("Wybór wysyła od razu", "Selection sends immediately", "Auswahl wird sofort gesendet") };
     ("gif.sending") => { tr!("Wysyłanie…", "Sending…", "Wird gesendet…") };
+    ("gif.untitled") => { tr!("GIF z GIPHY", "GIF from GIPHY", "GIF von GIPHY") };
     ("integration.tag.bot") => { tr!("Bot", "Bot", "Bot") };
     ("integration.tag.webhook") => { tr!("Webhook", "Webhook", "Webhook") };
     ("invite.alreadyMember") => { tr!("Na serwerze", "On the server", "Auf dem Server") };

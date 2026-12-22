@@ -225,7 +225,7 @@ fn channel_event(client: &Client, rx: &mpsc::Receiver<()>, deadline: Instant) ->
             }
             // Every channel's threads arrive on their own, whatever is tested.
             Event::Threads(_, threads) => assert!(threads.is_empty()),
-            Event::Wants(_) => {}
+            Event::Wants(_) | Event::Gif(stellarr_client::gifs::Update::Off) => {}
             event => return event,
         }
     }

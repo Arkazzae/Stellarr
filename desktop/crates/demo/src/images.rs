@@ -185,7 +185,7 @@ impl ChatScene {
         self.images.emoji = icons;
         for room in &mut self.rooms {
             for (i, row) in room.messages.iter_mut().enumerate() {
-                if row.refresh_emoji(self.gifs.active_provider(), &self.images.emoji) {
+                if row.refresh_emoji(&self.gifs, &self.images.emoji) {
                     room.timeline
                         .set_height(i, row.height(self.geometry.column(), self.appearance.style));
                 }

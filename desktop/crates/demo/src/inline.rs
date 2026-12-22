@@ -287,42 +287,22 @@ impl Rich {
     pub(super) fn channel(
         content: &str,
         raw: Option<&stellarr_client::Message>,
-        provider: Option<&stellarr_client::gifs::Provider>,
+        gifs: &gifs::Browser,
         emoji: &Catalog,
     ) -> Option<Box<Self>> {
         let parsed = Self::parse_catalog(content, Some(emoji));
         let Some(raw) = raw else { return parsed };
-        if raw.embeds.is_empty() && (provider.is_none() || parsed.is_none()) {
+        // A GIF is a member's message that is its page and nothing else: a
+        // bot's words never make a reader's client fetch one.
+        let gif = raw.integration.is_none().then(|| gifs.card(content));
+        let gif = gif.flatten();
+        if raw.embeds.is_empty() && gif.is_none() || content.contains("||") {
             return parsed;
         }
-        if content.contains("||") {
-            return parsed;
-        }
-        let mut cards: Vec<_> = raw.embeds.iter().filter_map(embeds::Card::new).collect();
-        if let Some(provider) = provider
-            && let Some(rich) = parsed.as_ref()
-        {
-            // Only literal links in ordinary channel prose can resolve media.
-            // Never disclose a hidden Markdown target, code or spoiler.
-            let mut count = 0;
-            for block in &rich.blocks {
-                let Block::Text(p) = block else { continue };
-                for run in &p.runs {
-                    let Some(url) = run.href.as_deref() else {
-                        continue;
-                    };
-                    let raw = &p.text[run.range.clone()];
-                    if count == 4 || raw != url || run.style.code || run.style.spoiler.is_some() {
-                        continue;
-                    }
-                    if let Some(id) = provider.id(raw) {
-                        cards.retain(|c| c.url != url);
-                        cards.push(embeds::Card::gif(url, id, &provider.name));
-                        count += 1;
-                    }
-                }
-            }
-        }
+        let cards: Vec<_> = match gif {
+            Some(gif) => vec![gif],
+            None => raw.embeds.iter().filter_map(embeds::Card::new).collect(),
+        };
         if cards.is_empty() {
             return parsed;
         }
@@ -640,15 +620,11 @@ impl Canvas<'_> {
 }
 
 impl Row {
-    pub(crate) fn refresh_emoji(
-        &mut self,
-        provider: Option<&stellarr_client::gifs::Provider>,
-        emoji: &Catalog,
-    ) -> bool {
+    pub(crate) fn refresh_emoji(&mut self, gifs: &gifs::Browser, emoji: &Catalog) -> bool {
         if !self.body.contains(':') {
             return false;
         }
-        let mut rich = Rich::channel(&self.body, self.wire().map(|m| m.as_ref()), provider, emoji);
+        let mut rich = Rich::channel(&self.body, self.wire().map(|m| m.as_ref()), gifs, emoji);
         if let (Some(next), Some(old)) = (&mut rich, &self.rich) {
             next.revealed.clone_from(&old.revealed);
         }

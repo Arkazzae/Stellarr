@@ -1326,14 +1326,7 @@ impl ChatScene {
                 room.cancel();
                 self.focus.focused = Some(Input)
             }
-            Preview(i, n) => {
-                if let Some(card) = room.messages.get(i).and_then(|row| row.cards().get(n)) {
-                    let url = card.url.clone();
-                    if !self.open_gif_card(&url) {
-                        self.confirm_link(url);
-                    }
-                }
-            }
+            Preview(i, k) => self.press_channel_card(i, k),
             RowAt(i) => {
                 if !self.follow_reply(i) && !self.author_card(i) && !self.activate_text(i) {
                     self.focus.focused = None;

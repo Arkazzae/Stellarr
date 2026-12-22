@@ -955,8 +955,8 @@ fn detached_targets_follow_painted_geometry_and_current_permissions() {
         );
         c.chat_result(0, ResultView::Done);
         click(&mut c, card.x + 12, card.y + 16);
-        assert!(c.tools.is_open() && c.take_action().is_none());
-        c.event(Event::Key(Key::Escape), 0);
+        assert!(!c.tools.is_open());
+        assert!(matches!(c.take_action(), Some(Action::OpenWeb(_))));
         click(&mut c, b.x + 25, avatar);
         assert!(
             matches!(c.take_action(),Some(Action::Social(stellarr_client::social::Op::Profile(id,_))) if id.ends_with("02"))

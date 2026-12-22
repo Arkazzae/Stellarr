@@ -199,6 +199,17 @@ pub(super) struct ChannelPanel {
     /// The reader's button the keyboard is on; none while on the field.
     stop: Option<Hit>,
 }
+impl ChatScene {
+    /// The pointer as the channel's messages see it, or as those of the open
+    /// thread do, whose panel follows it by itself.
+    pub(crate) fn pointed(&self, channel: bool) -> Option<(i32, i32)> {
+        if channel {
+            self.pointer
+        } else {
+            self.panel.pointer
+        }
+    }
+}
 impl ChannelPanel {
     pub(crate) fn reading(&self) -> bool {
         self.reader.is_some()
@@ -375,7 +386,7 @@ impl ChatScene {
             {
                 self.images.gallery = None;
             }
-            self.gifs.close();
+            self.gifs.close_picker();
             self.emoji = Default::default();
             self.preedit.clear()
         }

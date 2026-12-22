@@ -269,7 +269,7 @@ impl ChatScene {
             return;
         }
         self.focus = Focus::default();
-        self.gifs.close();
+        self.gifs.close_picker();
         self.gifs.picker = Some(Picker {
             thread: self.panel.reply_target(),
             query: Draft::kept(&self.gifs.words),
@@ -284,7 +284,7 @@ impl ChatScene {
         self.open_gifs()
     }
     fn dismiss_gifs(&mut self) {
-        self.gifs.close();
+        self.gifs.close_picker();
         self.focus.focused = Some(Control::Gif);
         self.refresh()
     }
@@ -698,7 +698,7 @@ impl ChatScene {
     /// One result. `light` is 1 under the pointer and -1 while pressed.
     fn paint_gif(&self, s: &mut Surface, r: Rect, item: &Item, light: f32) {
         s.rounded(r, 6, OVER);
-        match self.gifs.visible.get(&item.id) {
+        match self.gifs.tiles.get(&item.id) {
             Some(clip) if clip.picture.is_some() => {
                 clip.cover(s, r, 6);
                 // `brightness(1.12)` and `.92`, laid over: white lifts the
@@ -836,6 +836,7 @@ fn click_targets_page_and_motion_lifecycle() {
         }
         assert!(c.gifs.open());
         c.tick_gifs(0);
+        let item = page.items[0].clone();
         c.gif_update(Update::Results(c.gifs.serial, Some(page)));
         c.tick_gifs(1);
         let picture = Picture {
@@ -849,20 +850,19 @@ fn click_targets_page_and_motion_lifecycle() {
                 .collect(),
             ..Default::default()
         };
-        c.gif_update(Update::Media(c.gifs.serial, Some(picture)));
+        let media = stellarr_client::gifs::Media { picture, item };
+        c.gif_update(Update::Media(c.gifs.serial, Some(media)));
         c.tick_gifs(2);
         assert_eq!(c.gifs.deadline(), Some(102));
         c.set_reduced_motion(true);
-        assert!(c.gifs.deadline().is_none() && c.gifs.visible.is_empty());
+        assert!(c.gifs.deadline().is_none() && c.gifs.tiles.is_empty());
         let grid = c.gif_grid();
         let p = c.gifs.picker.as_mut().unwrap();
         p.more = Some(24);
         p.scroll = grid.max_scroll(p);
         let visible = grid.visible(p);
         for i in visible {
-            c.gifs
-                .visible
-                .insert(p.items[i].id.clone(), Clip::default());
+            c.gifs.tiles.insert(p.items[i].id.clone(), Clip::default());
         }
         c.tick_gifs(3);
         assert!(c.gifs.picker.as_ref().unwrap().loading);

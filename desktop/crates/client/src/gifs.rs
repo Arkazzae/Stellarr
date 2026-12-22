@@ -23,10 +23,13 @@ pub struct Provider {
 pub struct Item {
     pub id: String,
     pub page: String,
+    /// What it shows, empty when nobody said.
     pub alt: String,
     pub creator: String,
+    /// Where the GIF itself is: an address of the provider's media host, or
+    /// a path on the instance.
+    pub full: String,
     preview: String,
-    full: String,
     still: Option<String>,
 }
 #[derive(Debug)]
@@ -34,11 +37,19 @@ pub struct Page {
     pub items: Vec<Item>,
     pub next: Option<u32>,
 }
+/// A GIF as it came, and what the provider says of it.
+#[derive(Debug)]
+pub struct Media {
+    pub picture: Picture,
+    pub item: Item,
+}
 #[derive(Debug)]
 pub enum Update {
     Ready(Provider, Handle, bool),
+    /// The instance has no GIF provider, or would not say.
+    Off,
     Results(u64, Option<Page>),
-    Media(u64, Option<Picture>),
+    Media(u64, Option<Media>),
     Privacy(Option<bool>),
 }
 #[derive(Clone, Debug)]
@@ -49,7 +60,7 @@ pub enum Request {
     Search(String, Locale, u32),
     Preview(Item, bool),
     Full(String, bool),
-    /// The member explicitly chose to load this one GIF in the link dialog.
+    /// The member explicitly chose to load this one GIF.
     ShowOnce(String, bool),
 }
 impl Handle {
@@ -83,29 +94,53 @@ pub(crate) fn valid(id: &str, custom: bool) -> bool {
 }
 impl Provider {
     pub fn id<'a>(&self, page: &'a str) -> Option<&'a str> {
-        if let Some(t) = &self.template {
-            let (a, b) = t.split_once("{id}")?;
-            let id = page.strip_prefix(a)?.strip_suffix(b)?;
-            return valid(id, true).then_some(id);
-        }
-        let url = https(page)?;
-        if !matches!(url.host_str()?, "giphy.com" | "www.giphy.com") {
-            return None;
-        }
-        let slug = page
-            .strip_prefix("https://")?
-            .split_once('/')?
-            .1
-            .strip_prefix("gifs/")?
-            .split(['?', '#'])
-            .next()?
-            .trim_end_matches('/');
-        if slug.contains('/') {
-            return None;
-        }
-        let id = slug.rsplit('-').next()?;
-        valid(id, false).then_some(id)
+        let Some(t) = &self.template else {
+            return giphy(page);
+        };
+        let (a, b) = t.split_once("{id}")?;
+        let id = page.strip_prefix(a)?.strip_suffix(b)?;
+        valid(id, true).then_some(id)
     }
+}
+/// The GIF whose page on GIPHY `page` is.
+pub fn giphy(page: &str) -> Option<&str> {
+    let url = https(page)?;
+    if !matches!(url.host_str()?, "giphy.com" | "www.giphy.com") {
+        return None;
+    }
+    let slug = page
+        .strip_prefix("https://")?
+        .split_once('/')?
+        .1
+        .strip_prefix("gifs/")?
+        .split(['?', '#'])
+        .next()?
+        .trim_end_matches('/');
+    if slug.contains('/') {
+        return None;
+    }
+    let id = slug.rsplit('-').next()?;
+    valid(id, false).then_some(id)
+}
+/// Whether `path` is a custom provider's GIF on the instance.
+pub(crate) fn hosted(path: &str) -> bool {
+    path.strip_prefix("/api/gifs/")
+        .and_then(|rest| rest.strip_suffix("/full"))
+        .is_some_and(|id| valid(id, true))
+}
+/// The client that reaches GIPHY: no cookies, no referrer, no redirect.
+fn outside() -> Option<Client> {
+    Client::builder()
+        .referer(false)
+        .redirect(reqwest::redirect::Policy::none())
+        .https_only(true)
+        .build()
+        .ok()
+}
+/// A GIF's file from GIPHY's media hosts, for saving and copying it.
+pub(crate) async fn file(address: &str) -> Option<Vec<u8>> {
+    let url = https(address).filter(media_host)?;
+    bytes(outside()?.get(url), gallery::MAX_FILE).await
 }
 struct Catalog {
     provider: Provider,
@@ -267,12 +302,7 @@ impl Catalog {
             }
             "giphy" => {
                 let key = text(&v["giphy"], "apiKey")?;
-                let client = Client::builder()
-                    .referer(false)
-                    .redirect(reqwest::redirect::Policy::none())
-                    .https_only(true)
-                    .build()
-                    .ok()?;
+                let client = outside()?;
                 Some(Self {
                     provider: Provider {
                         name: "GIPHY".into(),
@@ -325,7 +355,7 @@ impl Catalog {
             alt: ["alt", "alt_text", "title"]
                 .into_iter()
                 .find_map(|k| text(v, k))
-                .unwrap_or("GIF")
+                .unwrap_or("")
                 .chars()
                 .take(300)
                 .collect(),
@@ -436,17 +466,21 @@ impl Catalog {
         match r {
             Request::Privacy(on) => Update::Privacy(save_privacy(api, on).await),
             Request::Search(q, l, o) => Update::Results(n, self.search(api, &q, l, o).await),
-            Request::Preview(i, reduce) => {
-                Update::Media(n, self.picture(api, &i, true, reduce).await)
+            Request::Preview(item, reduce) => {
+                Update::Media(n, self.media(api, item, true, reduce).await)
             }
             Request::Full(id, reduce) | Request::ShowOnce(id, reduce) => Update::Media(
                 n,
                 match self.full(api, &id).await {
-                    Some(i) => self.picture(api, &i, false, reduce).await,
+                    Some(item) => self.media(api, item, false, reduce).await,
                     None => None,
                 },
             ),
         }
+    }
+    async fn media(&self, api: &Api, item: Item, preview: bool, reduce: bool) -> Option<Media> {
+        let picture = self.picture(api, &item, preview, reduce).await?;
+        Some(Media { picture, item })
     }
 }
 pub(crate) async fn serve(api: Api, out: &Output) {
@@ -455,6 +489,7 @@ pub(crate) async fn serve(api: Api, out: &Output) {
         .as_ref()
         .and_then(Catalog::parse)
     else {
+        out.emit(Event::Gif(Update::Off)).await;
         return;
     };
     let enabled = cat.external.is_none() || allowed(&api).await;

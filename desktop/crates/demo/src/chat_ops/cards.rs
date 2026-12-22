@@ -105,7 +105,8 @@ impl ChatScene {
         r: Rect,
     ) {
         let tones = &self.appearance.tones;
-        let over = |r: Rect| self.pointer.is_some_and(|(x, y)| r.contains(x, y));
+        let pointer = self.pointed(key.is_some());
+        let over = |r: Rect| pointer.is_some_and(|(x, y)| r.contains(x, y));
         let lit = match key {
             Some((i, _)) => self.hover_row() == Some(i) && over(r),
             None => over(r),

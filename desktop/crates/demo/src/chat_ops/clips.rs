@@ -6,26 +6,19 @@
 use super::*;
 use stellarr_client::chat_ops::Attachment;
 use stellarr_client::media::{self, Clip, Kind, Route, clock};
+use stellarr_ui::text::Face;
 mod paint;
 #[cfg(test)]
 pub(super) mod tests;
 
 /// The web's card width, `--att-w`.
 const CARD: u32 = 420;
-/// The web's `--video-max-height`, without its share of the window's
-/// height: a row's height follows the column alone.
-const VIDEO_TALL: f64 = 400.;
-/// A voice note's card: the play button beside the waveform, the name
-/// under both.
-const VOICE_TALL: u32 = 80;
-/// A sound file's card, whose foot also holds the volume and the download.
-const SOUND_TALL: u32 = 88;
 /// The web's keyboard step along a waveform, in seconds.
 const WAVE_STEP: f64 = 5.;
 
 /// A part of a player that takes the pointer or the keyboard, in the web's
 /// order.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Part {
     /// A video's picture, which plays and pauses it.
     Surface,
@@ -90,82 +83,164 @@ fn ratio(f: &Attachment) -> f64 {
 }
 
 /// A player's card in a column `w` wide.
-pub(crate) fn card_size(f: &Attachment, w: u32) -> Option<(u32, u32)> {
+pub(crate) fn card_size(f: &Attachment, w: u32, style: Type) -> Option<(u32, u32)> {
     Some(match plays(f)? {
         Kind::Video => {
             let r = ratio(f);
-            let width = (w.min(CARD) as f64).min((VIDEO_TALL * r).round()).max(4.);
+            let most = (f64::from(style.video_tall) * r).round();
+            let width = f64::from(w.min(CARD)).min(most).max(4.);
             let stage = ((width - 2.) / r).round().max(1.);
             (width as u32, stage as u32 + 2)
         }
-        Kind::Sound if f.is_voice_message => (w.min(CARD), VOICE_TALL),
-        Kind::Sound => (w.min(CARD), SOUND_TALL),
+        Kind::Sound => (w.min(CARD), Rows::of(f, style).tall()),
     })
 }
 
-/// The width of the time beside a waveform: its text, but never less than
-/// ten digits, so the waveform does not move while the time changes.
-fn time_width(text: &str) -> u32 {
-    let even: String = text
-        .chars()
-        .map(|c| if c.is_ascii_digit() { '0' } else { c })
-        .collect();
-    width(&even, 12).max(10 * width("0", 12))
+/// How tall the parts of a sound's card are: play beside the waveform and
+/// the time, the name and the tools under both.
+struct Rows {
+    play: u32,
+    wave: u32,
+    /// A line of 12 px words in the message's own leading.
+    line: u32,
+    /// The waveform with its time, under it in a small window.
+    track: u32,
+    tool: u32,
+    foot: u32,
+}
+impl Rows {
+    fn of(f: &Attachment, style: Type) -> Self {
+        let line = (12. * style.measure().1).round() as u32;
+        let (play, wave, tool) = if style.touch {
+            (44, 44, 44)
+        } else {
+            (32, 24, 26)
+        };
+        // Over its time the waveform is as tall as its tallest bar.
+        let (wave, track) = if style.slim {
+            (22, 22 + 4 + line)
+        } else {
+            (wave, wave.max(line))
+        };
+        Self {
+            play,
+            wave,
+            line,
+            track,
+            tool,
+            foot: if f.is_voice_message { line } else { tool },
+        }
+    }
+    fn first(&self) -> u32 {
+        self.play.max(self.track)
+    }
+    fn tall(&self) -> u32 {
+        2 * 11 + self.first() + 9 + self.foot
+    }
 }
 
-/// Where each part of a sound's card lies.
-fn sound_parts(f: &Attachment, card: Rect, time: &str) -> Vec<(Part, Rect)> {
+/// The time's figures, whose digits are all as wide.
+const TIME: Face = Face::regular(12).tabular();
+
+/// The room the time takes beside a waveform: its text, but never less than
+/// `10ch`, ten of the face's plain zeros, so the waveform does not move while
+/// the time changes.
+fn time_width(text: &str) -> u32 {
+    TIME.width(text).max(Face::regular(12).width("0000000000"))
+}
+
+/// Where each part of a sound's card lies, the time and the foot's words
+/// among them.
+struct Sound {
+    parts: Vec<(Part, Rect)>,
+    time: Rect,
+    foot: Rect,
+}
+fn sound_parts(f: &Attachment, card: Rect, time: &str, style: Type) -> Sound {
+    let rows = Rows::of(f, style);
+    let (left, top) = (card.x + 13, card.y + 11);
     let right = card.x + card.width as i32 - 13;
-    let wave_x = card.x + 57;
-    let wave_end = right - time_width(time) as i32 - 12;
-    let mut parts = vec![
-        (Part::Play, Rect::new(card.x + 13, card.y + 11, 32, 32)),
+    let middle = |tall: u32| top + (rows.first() - tall) as i32 / 2;
+    let wide = |a: i32, b: i32| (b - a).max(0) as u32;
+    let x = left + rows.play as i32 + 12;
+    let play = Rect::new(left, middle(rows.play), rows.play, rows.play);
+    let (wave, clock) = if style.slim {
+        let y = middle(rows.track);
+        let under = y + rows.wave as i32 + 4;
         (
-            Part::Seek,
-            Rect::new(wave_x, card.y + 15, (wave_end - wave_x).max(0) as u32, 24),
-        ),
-    ];
+            Rect::new(x, y, wide(x, right), rows.wave),
+            Rect::new(x, under, wide(x, right), rows.line),
+        )
+    } else {
+        let at = right - time_width(time) as i32;
+        (
+            Rect::new(x, middle(rows.wave), wide(x, at - 12), rows.wave),
+            Rect::new(at, middle(rows.line), wide(at, right), rows.line),
+        )
+    };
+    let mut parts = vec![(Part::Play, play), (Part::Seek, wave)];
+    let foot = top + rows.first() as i32 + 9;
+    let mut end = right;
     if !f.is_voice_message {
-        let foot = card.y + 52;
-        let download = Rect::new(right - 26, foot, 26, 26);
-        let volume = Rect::new(download.x - 10 - 52, foot, 52, 26);
+        let tool = rows.tool;
+        let download = Rect::new(right - tool as i32, foot, tool, tool);
+        let volume = Rect::new(download.x - 10 - 52, foot, 52, tool);
+        let mute = Rect::new(volume.x - 3 - tool as i32, foot, tool, tool);
         parts.extend([
-            (Part::Mute, Rect::new(volume.x - 3 - 26, foot, 26, 26)),
+            (Part::Mute, mute),
             (Part::Volume, volume),
             (Part::Download, download),
         ]);
+        end = mute.x - 10;
     }
-    parts
+    Sound {
+        parts,
+        time: clock,
+        foot: Rect::new(left, foot, wide(left, end), rows.foot),
+    }
 }
 
 /// Where each part of a video's stage lies: the picture, then the bar of
 /// controls along its foot. A narrow stage drops the volume slider, then
 /// the time, as the web's container queries do.
-fn video_parts(stage: Rect, full: bool) -> Vec<(Part, Rect)> {
+fn video_parts(stage: Rect, touch: bool) -> Vec<(Part, Rect)> {
+    let (side, seek) = if touch { (44, 32) } else { (30, 20) };
+    let gap = if stage.width < 210 { 2 } else { 5 };
     let x = stage.x + 8;
     let right = stage.x + stage.width as i32 - 8;
-    let bottom = stage.y + stage.height as i32 - 8;
-    let row = bottom - 30;
+    let row = stage.y + stage.height as i32 - 8 - side;
+    let square = |x: i32| Rect::new(x, row, side as u32, side as u32);
     let mut parts = vec![
         (Part::Surface, stage),
         (
             Part::Seek,
-            Rect::new(x, row - 22, stage.width.saturating_sub(16), 20),
+            Rect::new(
+                x,
+                row - 2 - seek,
+                stage.width.saturating_sub(16),
+                seek as u32,
+            ),
         ),
-        (Part::Play, Rect::new(x, row, 30, 30)),
+        (Part::Play, square(x)),
     ];
-    let expand = Rect::new(right - 30, row, 30, 30);
-    let mut at = expand.x - 5;
-    if stage.width >= 260 || full {
-        let volume = Rect::new(at - 52, row, 52, 30);
-        at = volume.x - 3;
-        parts.push((Part::Mute, Rect::new(at - 30, row, 30, 30)));
-        parts.push((Part::Volume, volume));
-    } else {
-        parts.push((Part::Mute, Rect::new(at - 30, row, 30, 30)));
+    let expand = square(right - side);
+    let mut at = expand.x - gap;
+    let volume = (stage.width >= 260).then(|| Rect::new(at - 52, row, 52, side as u32));
+    if let Some(volume) = volume {
+        at = volume.x - 3
     }
+    parts.push((Part::Mute, square(at - side)));
+    parts.extend(volume.map(|r| (Part::Volume, r)));
     parts.push((Part::Full, expand));
     parts
+}
+/// `.video-controls`: the band the controls lie on, which takes the pointer
+/// from the picture under it.
+fn video_band(stage: Rect, touch: bool) -> Rect {
+    let tall = if touch { 100 } else { 74 };
+    let tall = tall.min(stage.height);
+    let y = stage.y + (stage.height - tall) as i32;
+    Rect::new(stage.x, y, stage.width, tall)
 }
 
 /// What a reader hears for the file: a voice note says so, a video without
@@ -246,6 +321,18 @@ impl ChatScene {
             .into_iter()
             .rev()
             .find(|(_, r)| r.contains(x, y))
+            .filter(|(part, r)| *part != Part::Surface || !self.clip_band(*r).contains(x, y))
+    }
+    fn clip_band(&self, stage: Rect) -> Rect {
+        video_band(stage, self.appearance.style.touch)
+    }
+    /// Whether the pointer is on the band of a video in channel row `i`.
+    fn clip_on_band(&self, i: usize, n: usize) -> bool {
+        self.pointer.is_some_and(|(x, y)| {
+            self.clip_cards(i)
+                .into_iter()
+                .any(|(at, card)| at == n && self.clip_band(inner(card)).contains(x, y))
+        })
     }
     /// A press at `(x, y)` on the file drawn at `card`: none when the file
     /// has no player, else the part pressed, if any, and where along it.
@@ -265,13 +352,19 @@ impl ChatScene {
     /// failed keeps only its download.
     fn clip_parts(&self, f: &Attachment, card: Rect) -> Vec<(Part, Rect)> {
         let clip = self.clip(&f.id);
+        let style = self.appearance.style;
         let failed = clip.is_some_and(|c| c.state.failed);
         match plays(f) {
-            Some(Kind::Video) if failed => vec![(Part::Download, paint::fallback_link(card))],
-            Some(Kind::Video) => video_parts(inner(card), false),
+            Some(Kind::Video) if failed => {
+                vec![(
+                    Part::Download,
+                    paint::Fallback::of(f, clip, inner(card)).link,
+                )]
+            }
+            Some(Kind::Video) => video_parts(inner(card), style.touch),
             Some(Kind::Sound) => {
                 let time = paint::sound_time(f, clip, None);
-                let mut parts = sound_parts(f, card, &time);
+                let mut parts = sound_parts(f, card, &time, style).parts;
                 if failed {
                     parts.retain(|(p, _)| *p == Part::Download);
                 }
@@ -525,10 +618,18 @@ impl ChatScene {
             }
             Event::Down => {
                 self.clips.drag = None;
-                let Some(Control::Clip(i, n, part @ (Part::Seek | Part::Volume))) = self.hit()
-                else {
+                let Some(Control::Clip(i, n, part)) = self.hit() else {
                     return false;
                 };
+                if part == Part::Surface && self.clip_on_band(i, n) {
+                    // Between the controls their band takes the press.
+                    self.close_popovers_outside();
+                    self.focus.pressed = None;
+                    return true;
+                }
+                if !matches!(part, Part::Seek | Part::Volume) {
+                    return false;
+                }
                 let Some((_, track)) = self
                     .clip_controls(i)
                     .into_iter()
@@ -694,9 +795,13 @@ impl ChatScene {
         let Some((m, n, stage)) = self.clip_viewer_stage() else {
             return false;
         };
-        let parts = video_parts(stage, true);
+        let touch = self.appearance.style.touch;
+        let parts = video_parts(stage, touch);
+        let band = video_band(stage, touch);
         let at = |pos: Option<(i32, i32)>| {
-            pos.and_then(|(x, y)| parts.iter().rev().find(|(_, r)| r.contains(x, y)).copied())
+            let (x, y) = pos?;
+            let hit = parts.iter().rev().find(|(_, r)| r.contains(x, y))?;
+            (hit.0 != Part::Surface || !band.contains(x, y)).then_some(*hit)
         };
         let id = m.attachments[n].id.clone();
         match event {
@@ -887,7 +992,7 @@ mod access {
             dialog.set_label(spoken_name(f));
             tree.plain(Target::Read, stage, dialog);
             let focus = self.clips.full.as_ref().and_then(|v| v.focus);
-            for (part, r) in video_parts(stage, true) {
+            for (part, r) in video_parts(stage, self.appearance.style.touch) {
                 let (name, role) = describe(f, clip, part, true);
                 let mut node = Node::new(role);
                 node.set_label(name);

@@ -9,6 +9,7 @@ pub(crate) enum Target {
     /// The phone's dots, which open its sheet of actions.
     More,
     Text(inline::Hit),
+    /// A target of its cards, in their order.
     Card(usize),
     CardAction(cards::Hit),
     /// The root's own text, which shows the root in the channel.
@@ -267,10 +268,8 @@ impl ChatScene {
         }
         area.y += 24 * i32::from(m.pinned_at.is_some());
         let style = self.appearance.style;
-        for (i, (_, rect)) in row.card_rects(area).enumerate() {
-            if rect.contains(x, y) {
-                return hit(Target::Card(i));
-            }
+        if let Some(k) = self.card_at(row, area, (x, y)) {
+            return hit(Target::Card(k));
         }
         for (i, r) in row.parts(area.width, style).flat_map(|p| p.tiles(style)) {
             let r = Rect::new(area.x + r.x, area.y + r.y, r.width, r.height);
@@ -319,13 +318,14 @@ impl ChatScene {
             Target::Text(inline::Hit::Spoiler(i)) => row.toggle_spoiler(i),
             Target::Text(inline::Hit::Copy(text)) => self.action = Some(Action::Copy(text)),
             Target::Text(inline::Hit::Link(url)) => self.thread_link(m, url),
-            Target::Card(i) => {
-                let url = row.cards()[i].url.clone();
-                if !self.open_gif_card(&url) {
-                    self.thread_link(m, url)
-                } else if let Some(g) = &mut self.images.gallery {
-                    g.thread = Some(m)
-                }
+            Target::Card(k) => {
+                let Some(t) = &self.panel.reader else {
+                    return;
+                };
+                let mut area = t.extra(b, n, self.appearance.style);
+                area.y += 24 * i32::from(m.pinned_at.is_some());
+                let press = self.card_press(&t.rows[n], area, k);
+                self.press_card(press, Some(m))
             }
             Target::CardAction(cards::Hit::Clip(i, part, along)) => {
                 self.clip_use(&m, i, part, Some(along))

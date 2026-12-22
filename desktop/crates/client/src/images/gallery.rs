@@ -19,7 +19,8 @@ const VIEWED: u32 = 768;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Photo {
-    /// An asset path, or a :shortcode: from the selected server.
+    /// An asset path, a :shortcode: from the selected server, or a GIF's
+    /// address at its provider.
     pub source: String,
     pub want: Want,
 }
@@ -292,7 +293,7 @@ fn sized(
     }
 }
 async fn resolve(api: &Api, source: &str) -> Option<String> {
-    if valid(source) && !source.ends_with("/preview") {
+    if valid(source) && !source.ends_with("/preview") || crate::gifs::hosted(source) {
         return Some(source.into());
     }
     let code = source.strip_prefix(':')?.strip_suffix(':')?;
@@ -319,8 +320,12 @@ async fn resolve(api: &Api, source: &str) -> Option<String> {
     ))
 }
 async fn fetch(api: &Api, photo: &Photo) -> Option<PhotoResult> {
-    let path = resolve(api, &photo.source).await?;
-    let bytes = super::download(api, &path, MAX_FILE).await?;
+    let bytes = if photo.source.starts_with("https://") {
+        crate::gifs::file(&photo.source).await?
+    } else {
+        let path = resolve(api, &photo.source).await?;
+        super::download(api, &path, MAX_FILE).await?
+    };
     let want = photo.want.clone();
     tokio::task::spawn_blocking(move || {
         let format = image::guess_format(&bytes).ok()?;
@@ -331,9 +336,15 @@ async fn fetch(api: &Api, photo: &Photo) -> Option<PhotoResult> {
         Some(match want {
             Want::Show => PhotoResult::Loaded(picture(&bytes, format)?, hash),
             Want::Copy => PhotoResult::Copy(full(&bytes, format)?),
-            Want::Save(name, shown) => {
+            Want::Save(mut name, shown) => {
                 if shown.is_some_and(|shown| shown != hash) {
                     return None;
+                }
+                // A GIF is named by what it shows.
+                if ImageFormat::from_path(&name).is_err()
+                    && let Some(kind) = format.extensions_str().first()
+                {
+                    name = format!("{name}.{kind}");
                 }
                 let dir = crate::system::downloads()?;
                 stellarr_downloads::save(&dir, &name, format.to_mime_type(), &bytes).ok()?;

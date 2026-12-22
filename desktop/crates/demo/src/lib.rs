@@ -160,7 +160,7 @@ impl Row {
         let opens = || self.wire().is_some_and(|m| m.reply_to.is_some());
         match self.reply {
             None => 0,
-            Some(_) if style.touch() && opens() => REPLY_TOUCH,
+            Some(_) if style.touch && opens() => REPLY_TOUCH,
             Some(_) => REPLY_LINE,
         }
     }
@@ -463,15 +463,11 @@ impl ChatScene {
         next.viewport.height = next.viewport.height.saturating_sub(strip);
         let chips = self.chip_strip_at(next.field, height, self.compact_composer(&next));
         next.viewport.height = next.viewport.height.saturating_sub(chips.height);
-        // The web's `max-width: 767px`, where a phone's galleries have two
-        // columns, and `pointer: coarse`.
-        let style = Type {
-            narrow: width < 768,
-            coarse: self.shell.coarse,
-            ..self.appearance.style
-        };
+        // The web's rules for narrow, small and touched windows.
+        let style = self.appearance.style;
+        let style = style.within(width, height, self.shell.coarse);
         let turned = std::mem::replace(&mut self.appearance.style, style) != style;
-        let around = next.around(self.appearance.style);
+        let around = next.around(style);
         let again = turned || next.column() != self.geometry.column();
         let wider = next.across() != self.geometry.across();
         for room in &mut self.rooms {
@@ -547,6 +543,7 @@ impl ChatScene {
                 Some(pressed) if pressed == c => Cursor::Grabbing,
                 _ => Cursor::Grab,
             },
+            Some(c) if self.preview_rests(c) => Cursor::Default,
             Some(_) => Cursor::Pointer,
             None => Cursor::Default,
         }

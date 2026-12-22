@@ -87,14 +87,17 @@ fn lone(shape: Shape, name: &str, column: u32) -> (u32, u32) {
             let words = 16 + 6 + stellarr_ui::text::width(name, 15) + 2;
             (words.min(most), 26)
         }
-        Shape::Known(w, h) => {
-            let ratio = f64::from(w) / f64::from(h);
-            let tall = f64::from(PICTURE.1 - 2) * ratio;
-            let inner = f64::from(w).min(tall).min(f64::from(most.max(3) - 2));
-            let side = |v: f64| v.round().max(1.) as u32 + 2;
-            (side(inner), side(inner / ratio))
-        }
+        Shape::Known(w, h) => boxed((w, h), (most, PICTURE.1)),
     }
+}
+/// A picture's box, hairline included: as large as the picture, or less
+/// where it passes `most`, always in its shape.
+pub(crate) fn boxed((w, h): (u32, u32), most: (u32, u32)) -> (u32, u32) {
+    let ratio = f64::from(w.max(1)) / f64::from(h.max(1));
+    let tall = f64::from(most.1.max(3) - 2) * ratio;
+    let inner = f64::from(w).min(tall).min(f64::from(most.0.max(3) - 2));
+    let side = |v: f64| v.round().max(1.) as u32 + 2;
+    (side(inner), side(inner / ratio))
 }
 /// `.att-file`: as tall as its badge, or as its two lines of words, which
 /// stand in the message's own leading.
@@ -108,9 +111,14 @@ fn card(column: u32, style: Type) -> (u32, u32) {
 }
 
 impl Row {
+    /// What a picture turned out to be, by its file or a card's address.
+    pub(crate) fn found(&self, id: &str) -> Option<Shape> {
+        let (_, shape) = self.measured.iter().find(|(had, _)| had == id)?;
+        Some(*shape)
+    }
     pub(crate) fn shape(&self, f: &Attachment) -> Shape {
-        if let Some((_, shape)) = self.measured.iter().find(|(id, _)| *id == f.id) {
-            return *shape;
+        if let Some(shape) = self.found(&f.id) {
+            return shape;
         }
         let side = |v: Option<i64>| v.and_then(|v| u32::try_from(v).ok()).filter(|v| *v > 0);
         match (side(f.width), side(f.height)) {
@@ -135,7 +143,7 @@ impl Row {
         let mut y = if files.is_empty() {
             0
         } else {
-            self.preview_height(column)
+            self.preview_height(column, style)
         };
         std::iter::from_fn(move || {
             let f = files.get(first)?;
@@ -148,7 +156,7 @@ impl Row {
                     lone(self.shape(f), &f.name, column)
                 }
             } else {
-                clips::card_size(f, column).unwrap_or_else(|| card(column, style))
+                clips::card_size(f, column, style).unwrap_or_else(|| card(column, style))
             };
             let part = Part {
                 first,
@@ -163,7 +171,7 @@ impl Row {
     /// The link cards and the files, without what follows them.
     pub(crate) fn files_height(&self, column: u32, style: Type) -> u32 {
         self.parts(column, style).last().map_or_else(
-            || self.preview_height(column),
+            || self.preview_height(column, style),
             |p| p.rect.y as u32 + p.rect.height,
         )
     }

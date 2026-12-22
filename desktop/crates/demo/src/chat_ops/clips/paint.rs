@@ -4,18 +4,27 @@
 //! on it.
 use super::*;
 use stellarr_ui::icons::draw as icon;
+use stellarr_ui::motion::{Calm, FAST, Pose, STANDARD, Timing};
 use stellarr_ui::text::{baseline, centred};
 
-const VEIL: Color = Color::rgba(9, 9, 11, 191);
-const VEIL_HOT: Color = Color::rgba(9, 9, 11, 232);
-const ON_VEIL: Color = rgb(244, 244, 245);
-const EDGE: Color = Color::rgba(244, 244, 245, 61);
-const TRACK: Color = Color::rgba(244, 244, 245, 90);
+/// `--veil`, `--veil-strong`, `--on-veil`, the same under every theme.
+const VEIL: Color = Color::rgba(10, 10, 10, 191);
+const VEIL_STRONG: Color = Color::rgba(6, 6, 6, 235);
+const ON_VEIL: Color = rgb(242, 242, 242);
+/// The mark's edge, 24% of `--on-veil`, and a pointed control's ground, 20%.
+const EDGE: Color = Color::rgba(242, 242, 242, 61);
+const LIT: Color = Color::rgba(242, 242, 242, 51);
 
 /// The waveform's bars: a floor that keeps silence a line, and the range
 /// above it.
 const BAR_FLOOR: f32 = 3.;
 const BAR_RANGE: f32 = 19.;
+/// `.wave i`'s own transition.
+const BARS: Timing = Timing::new(120, STANDARD);
+/// The mark and the controls of a video, which reduced motion shows at once.
+const SHOWN: Timing = FAST.calm(Calm::None);
+const NAME: Face = Face::new(12, 500);
+const NEWS: Face = Face::new(11, 500);
 
 /// The words in a sound's time slot: why it does not play, that it is on
 /// its way, or the time against the length. At `preview`, the time a click
@@ -39,46 +48,73 @@ pub(super) fn sound_time(f: &Attachment, clip: Option<&Clip>, preview: Option<f6
     format!("{} / {total}", clock(now))
 }
 
-/// The download link under the words of a video that cannot be played.
-pub(super) fn fallback_link(card: Rect) -> Rect {
-    let w = width(web!("common.download"), 13);
-    Rect::new(
-        card.x + (card.width as i32 - w as i32) / 2,
-        card.y + card.height as i32 / 2 + 8,
-        w,
-        20,
-    )
+/// `.video-fallback`: why a video does not play, in the middle of its
+/// stage over the download.
+pub(super) struct Fallback {
+    words: String,
+    room: u32,
+    lines: usize,
+    top: i32,
+    pub(super) link: Rect,
 }
+impl Fallback {
+    const LINE: u32 = 21;
 
-/// A thin bar with what has passed in the accent and a round thumb, as the
-/// web's range inputs.
-fn slider(s: &mut Surface, r: Rect, value: f64, rest: Color, thumb: Color) {
-    let mid = r.y + r.height as i32 / 2;
-    let track = Rect::new(r.x, mid - 1, r.width, 3);
-    s.rounded(track, 1, rest);
-    let done = (value.clamp(0., 1.) * r.width as f64).round() as u32;
-    if done > 0 {
-        s.rounded(
-            Rect {
-                width: done,
-                ..track
-            },
-            1,
-            BRAND,
-        );
+    pub(super) fn of(f: &Attachment, clip: Option<&Clip>, stage: Rect) -> Self {
+        // A format no FFmpeg here reads says so.
+        let words = if clip.is_some_and(|c| c.state.unsupported) {
+            web!("attachment.formatUnsupported").to_owned()
+        } else {
+            play_label(clip, &spoken_name(f))
+        };
+        let room = stage.width.saturating_sub(24);
+        let lines = wrap(&words, 13, room).take(4).count();
+        let tall = Self::LINE as i32 * (lines as i32 + 1);
+        let top = stage.y + (stage.height as i32 - tall) / 2;
+        let w = width(web!("common.download"), 13);
+        Self {
+            words,
+            room,
+            lines,
+            top,
+            link: Rect::new(
+                stage.x + (stage.width as i32 - w as i32) / 2,
+                top + tall - Self::LINE as i32,
+                w,
+                Self::LINE,
+            ),
+        }
     }
-    let x = (r.x + done as i32 - 5).clamp(r.x, r.x + r.width as i32 - 10);
-    s.rounded(Rect::new(x, mid - 5, 10, 10), 5, thumb);
+    fn draw(&self, s: &mut Surface, stage: Rect, link: bool) {
+        let over = centred(13, Self::LINE);
+        let cx = stage.x + stage.width as i32 / 2;
+        let lines = wrap(&self.words, 13, self.room).take(self.lines);
+        for (n, line) in lines.enumerate() {
+            let y = self.top + Self::LINE as i32 * n as i32 + over;
+            draw(s, cx - width(line, 13) as i32 / 2, y, line, 13, ON_VEIL)
+        }
+        if link {
+            let r = self.link;
+            draw(s, r.x, r.y + over, web!("common.download"), 13, ON_VEIL);
+            let under = r.y + over + baseline(13) + 1;
+            s.fill(Rect::new(r.x, under, r.width, 1), ON_VEIL);
+        }
+    }
 }
 
-/// The keyboard's ring around a part.
-fn ring(s: &mut Surface, r: Rect, radius: u32) {
-    s.border(
-        Rect::new(r.x - 2, r.y - 2, r.width + 4, r.height + 4),
-        radius + 2,
-        2,
-        LILAC,
+/// A 3 px bar with what has passed in the accent and a round thumb, as the
+/// web's range inputs.
+fn slider(s: &mut Surface, r: Rect, value: f64, rest: Color) {
+    let value = value.clamp(0., 1.);
+    let mid = r.y + r.height as i32 / 2;
+    let done = (value * r.width as f64).round() as u32;
+    s.fill(Rect::new(r.x, mid - 1, done, 3), BRAND);
+    s.fill(
+        Rect::new(r.x + done as i32, mid - 1, r.width - done, 3),
+        rest,
     );
+    let along = (value * f64::from(r.width.saturating_sub(10))).round() as i32;
+    s.rounded(Rect::new(r.x + along, mid - 5, 10, 10), 5, LILAC);
 }
 
 /// `picture`'s place inside `area` at its own shape, as `object-fit:
@@ -97,6 +133,53 @@ fn contain(area: Rect, w: u32, h: u32) -> Rect {
     )
 }
 
+/// The controls' fade: clear at the top of `band`, the veil from 46% down,
+/// inside the stage's lower corners.
+fn shade(s: &mut Surface, band: Rect, radius: u32) {
+    let full = f64::from(band.height) * 0.46;
+    for row in 0..band.height {
+        let share = ((f64::from(row) + 0.5) / full).min(1.);
+        let alpha = (share * f64::from(VEIL_STRONG.a)).round() as u8;
+        let left = band.height - row;
+        let inset = if left > radius {
+            0
+        } else {
+            let (r, up) = (f64::from(radius), f64::from(radius - left) + 0.5);
+            (r - (r * r - up * up).max(0.).sqrt()).round() as u32
+        };
+        let line = Rect::new(
+            band.x + inset as i32,
+            band.y + row as i32,
+            band.width.saturating_sub(2 * inset),
+            1,
+        );
+        s.fill(
+            line,
+            Color::rgba(VEIL_STRONG.r, VEIL_STRONG.g, VEIL_STRONG.b, alpha),
+        );
+    }
+}
+
+/// A player as it is drawn: which file, the row that takes the keyboard for
+/// it, and whether it fills the window.
+#[derive(Clone, Copy)]
+struct Shown<'a> {
+    f: &'a Attachment,
+    clip: Option<&'a Clip>,
+    key: Option<(usize, usize)>,
+    full: bool,
+}
+impl<'a> Shown<'a> {
+    /// A part's own name among the moving things: a file may show in its
+    /// channel and in a thread at once.
+    fn id(self, part: Part) -> (&'a str, bool, bool, Part) {
+        (&self.f.id, self.key.is_some(), self.full, part)
+    }
+    fn state(self) -> Option<&'a media::Playback> {
+        self.clip.map(|c| &c.state)
+    }
+}
+
 impl ChatScene {
     /// Draws a player in place of the file card; false when the file is
     /// not one that plays. `key` is the row and attachment of a channel
@@ -108,348 +191,303 @@ impl ChatScene {
         key: Option<(usize, usize)>,
         card: Rect,
     ) -> bool {
-        match plays(f) {
-            Some(Kind::Video) => self.paint_clip_video(s, f, key, card),
-            Some(Kind::Sound) => self.paint_clip_sound(s, f, key, card),
-            None => return false,
+        let Some(kind) = plays(f) else {
+            return false;
+        };
+        let shown = Shown {
+            f,
+            clip: self.clip(&f.id),
+            key,
+            full: false,
+        };
+        match kind {
+            Kind::Video => self.paint_clip_video(s, shown, card),
+            Kind::Sound => self.paint_clip_sound(s, shown, card),
         }
         true
     }
-    /// Whether `part` of this player has the keyboard.
-    fn clip_focused(&self, key: Option<(usize, usize)>, part: Part) -> bool {
-        key.is_some_and(|(i, n)| self.focus.focused == Some(Control::Clip(i, n, part)))
+    /// Whether `part` shows that it has the keyboard.
+    fn clip_focused(&self, c: Shown, part: Part) -> bool {
+        self.keyboard_led()
+            && match c.key {
+                _ if c.full => self
+                    .clips
+                    .full
+                    .as_ref()
+                    .is_some_and(|v| v.focus == Some(part)),
+                Some((i, n)) => self.focus.focused == Some(Control::Clip(i, n, part)),
+                None => false,
+            }
     }
-    fn clip_pointed(&self, r: Rect) -> bool {
-        self.pointer.is_some_and(|(x, y)| r.contains(x, y))
+    /// The pointer where this player shows.
+    fn clip_pointer(&self, c: Shown) -> Option<(i32, i32)> {
+        self.pointed(c.full || c.key.is_some())
+    }
+    /// Whether the pointer is on `part`, drawn at `r`.
+    fn clip_hot(&self, c: Shown, part: Part, r: Rect) -> bool {
+        self.clip_pointer(c).is_some_and(|(x, y)| r.contains(x, y))
+            && c.key.is_none_or(|(i, n)| {
+                c.full || self.focus.hovered == Some(Control::Clip(i, n, part))
+            })
+    }
+    /// Where a slider the pointer holds would go.
+    fn clip_held(&self, c: Shown, part: Part) -> Option<f64> {
+        let drag = self.clips.drag.as_ref()?;
+        (drag.id == c.f.id && drag.part == part).then_some(drag.ratio)
     }
 
-    fn paint_clip_sound(
-        &self,
-        s: &mut Surface,
-        f: &Attachment,
-        key: Option<(usize, usize)>,
-        card: Rect,
-    ) {
-        let clip = self.clip(&f.id);
-        let state = clip.map(|c| &c.state);
+    fn paint_clip_sound(&self, s: &mut Surface, c: Shown, card: Rect) {
+        let tones = self.appearance.tones;
+        let style = self.appearance.style;
+        let (f, state) = (c.f, c.state());
         s.rounded(card, 10, PANEL);
-        s.border(card, 10, 1, LINE);
-        let time = sound_time(f, clip, None);
-        let parts = sound_parts(f, card, &time);
-        let rect = |p: Part| parts.iter().find(|(q, _)| *q == p).map(|(_, r)| *r);
+        s.border(card, 10, 1, tones.line_subtle);
+        let at = sound_parts(f, card, &sound_time(f, c.clip, None), style);
         let failed = state.is_some_and(|s| s.failed);
-        // Play: the accent circle, faded when the file cannot be played.
-        if let Some(r) = rect(Part::Play) {
-            let playing = state.is_some_and(|s| s.playing);
-            let fill = if failed || state.is_some_and(|s| s.loading) {
-                OVER
-            } else {
-                BRAND
-            };
-            s.rounded(r, 16, fill);
-            icon(
-                s,
-                if playing { "pause" } else { "play" },
-                r.x + 9,
-                r.y + 9,
-                14,
-                if fill == BRAND { ON_BRAND } else { DIM },
-            );
-            if self.clip_focused(key, Part::Play) {
-                ring(s, r, 16);
-            }
-        }
-        // The waveform: what has played, what a click would add, what is
-        // ahead, and a line where the pointer is.
-        let seekable = self.clip_seekable(f);
-        let drag = self
-            .clips
-            .drag
-            .as_ref()
-            .filter(|d| d.id == f.id && d.part == Part::Seek);
-        if let Some(wave) = rect(Part::Seek) {
-            let hover = drag.map(|d| d.ratio).or_else(|| {
-                self.pointer
-                    .filter(|&(x, y)| seekable && wave.contains(x, y))
-                    .map(|(x, _)| along(wave, x))
-            });
-            let peaks = clip
-                .and_then(|c| c.peaks.as_deref())
-                .map(<[f32]>::to_vec)
-                .unwrap_or_else(|| vec![media::peaks::PLACEHOLDER; media::peaks::BAR_COUNT]);
-            let bars = peaks.len().max(1);
-            let progress = state.map_or(0., |s| s.progress());
-            let played = (progress * bars as f64).round() as usize;
-            let previewed = hover.map(|h| (h * bars as f64).round() as usize);
-            let step = (wave.width as f64 + 2.) / bars as f64;
-            for (k, peak) in peaks.iter().enumerate() {
-                let left = wave.x + (k as f64 * step).round() as i32;
-                let right = wave.x + ((k + 1) as f64 * step - 2.).round() as i32;
-                let h = (BAR_FLOOR + (peak.clamp(0., 1.) * BAR_RANGE).round()) as u32;
-                let bar = Rect::new(
-                    left,
-                    wave.y + (24 - h as i32) / 2,
-                    (right - left).max(1) as u32,
-                    h,
-                );
-                let color = if k < played {
-                    BRAND
-                } else if previewed.is_some_and(|p| k < p) {
-                    SOFT
-                } else {
-                    LINE
-                };
-                s.rounded(bar, 1, color);
-            }
-            if let Some(h) = hover {
-                let x = wave.x + (h * wave.width as f64).round() as i32 - 1;
-                s.rounded(Rect::new(x, wave.y, 2, 24), 1, INK);
-            }
-            if self.clip_focused(key, Part::Seek) && seekable {
-                ring(s, wave, 3);
-            }
-            // The time, against the right edge of its slot.
-            let preview = hover.map(|h| h * state.map_or(0., |s| s.duration));
-            let shown = sound_time(f, clip, preview.filter(|_| seekable));
-            let size = if failed { 11 } else { 12 };
-            let color = if failed || state.is_some_and(|s| s.fetch_failed) {
-                RED
-            } else if hover.is_some() && seekable {
-                LILAC
-            } else {
-                DIM
-            };
-            let right = card.x + card.width as i32 - 13;
-            draw(
-                s,
-                right - width(&shown, size) as i32,
-                card.y + 19,
-                &shown,
-                size,
-                color,
-            );
-        }
-        // The foot: what the file is, then its volume and download.
-        let foot = card.y + 52;
-        let mut x = card.x + 13;
-        let end = rect(Part::Mute).map_or(card.x + card.width as i32 - 13, |r| r.x - 10);
-        if f.is_voice_message {
-            icon(s, "mic", x, foot + 3, 12, DIM);
-            x += 19;
-        }
-        let name = if f.is_voice_message {
-            web!("attachment.voiceMessageLabel").to_string()
-        } else {
-            f.name.clone()
-        };
-        let text_y = if f.is_voice_message {
-            foot + 1
-        } else {
-            foot + 5
-        };
-        view::label(s, x, text_y, end, &name, 12, BODY);
-        if !f.is_voice_message {
-            let size = format!("·  {} KB", f.size.div_ceil(1024));
-            let after = x + width(&name, 12) as i32 + 7;
-            if after + (width(&size, 12) as i32) < end {
-                draw(s, after, text_y, &size, 12, DIM);
-            }
-        }
-        if !failed {
-            self.paint_clip_volume(s, f, key, &parts, DIM, LILAC, LINE);
-        }
-        if let Some(r) = rect(Part::Download) {
-            icon(s, "download", r.x + 6, r.y + 6, 14, DIM);
-            if self.clip_focused(key, Part::Download) {
-                ring(s, r, 13);
-            }
-        }
-    }
-
-    /// The mute button and the volume slider, where the parts place them.
-    #[allow(clippy::too_many_arguments)]
-    fn paint_clip_volume(
-        &self,
-        s: &mut Surface,
-        f: &Attachment,
-        key: Option<(usize, usize)>,
-        parts: &[(Part, Rect)],
-        ink: Color,
-        thumb: Color,
-        rest: Color,
-    ) {
-        let level = self
-            .clips
-            .drag
-            .as_ref()
-            .filter(|d| d.id == f.id && d.part == Part::Volume)
-            .map(|d| d.ratio)
-            .unwrap_or_else(|| self.clip(&f.id).map_or(1., |c| c.state.volume()));
-        for (part, r) in parts {
+        let playing = state.is_some_and(|s| s.playing);
+        for &(part, r) in &at.parts {
             match part {
-                Part::Mute => {
-                    let name = if (level * 100.).round() == 0. {
-                        "volumeCross"
-                    } else {
-                        "speaker"
-                    };
-                    icon(
-                        s,
-                        name,
-                        r.x + (r.width as i32 - 14) / 2,
-                        r.y + (r.height as i32 - 14) / 2,
-                        14,
-                        ink,
-                    );
-                    if self.clip_focused(key, Part::Mute) || self.clip_viewer_focus(*part) {
-                        ring(s, *r, 6);
-                    }
+                Part::Play => {
+                    let off = failed || state.is_some_and(|s| s.loading);
+                    self.paint_clip_play(s, c, r, playing, off);
                 }
-                Part::Volume => {
-                    slider(s, *r, level, rest, thumb);
-                    if self.clip_focused(key, Part::Volume) || self.clip_viewer_focus(*part) {
-                        ring(s, *r, 4);
-                    }
-                }
-                _ => {}
+                Part::Seek => self.paint_clip_wave(s, c, r, at.time),
+                Part::Mute | Part::Volume if failed => {}
+                Part::Mute | Part::Volume => self.paint_clip_volume(s, c, part, r, false),
+                _ => self.paint_clip_tool(s, c, part, r, "download", 14),
             }
         }
+        // What the file is: a name that gives way, then its size.
+        let mut end = at.foot.x + at.foot.width as i32;
+        if failed && let Some((_, r)) = at.parts.iter().find(|(p, _)| *p == Part::Download) {
+            end = r.x - 10
+        }
+        let mut x = at.foot.x;
+        let y = at.foot.y + centred(12, at.foot.height);
+        let name = if f.is_voice_message {
+            icon(s, "mic", x, y + baseline(12) - 12, 12, DIM);
+            x += 12 + 7;
+            web!("attachment.voiceMessageLabel")
+        } else {
+            f.name.as_str()
+        };
+        let size = (!f.is_voice_message).then(|| channel_panel::bytes(f.size));
+        let dot = TIME.width("·") as i32 + 7;
+        let wide = size.as_ref().map_or(0, |v| 7 + dot + TIME.width(v) as i32);
+        view::label_face(s, x, y, end - wide, name, NAME, BODY);
+        if let Some(size) = size {
+            let after = (x + NAME.width(name) as i32).min(end - wide) + 7;
+            TIME.draw(s, after, y, "·", DIM);
+            TIME.draw(s, after + dot, y, &size, DIM);
+        }
     }
-    fn clip_viewer_focus(&self, part: Part) -> bool {
-        self.clips
-            .full
-            .as_ref()
-            .is_some_and(|f| f.focus == Some(part))
+    /// `.play-btn`: the accent circle, which grows a little under the
+    /// pointer and pales when a press does nothing.
+    fn paint_clip_play(&self, s: &mut Surface, c: Shown, r: Rect, playing: bool, off: bool) {
+        let hot = !off && self.clip_hot(c, Part::Play, r);
+        let id = c.id(Part::Play);
+        let ground = if hot {
+            self.appearance.tones.accent_hover
+        } else {
+            self.rail_tone(BRAND)
+        };
+        let ground = s.ease("clip play", id, ground, FAST);
+        let grown = s.ease("clip play size", id, if hot { 1.05 } else { 1. }, FAST);
+        let pose = Pose::faded(if off { 0.5 } else { 1. }).scaled(grown);
+        s.group(pose, r, |s| {
+            s.rounded(r, r.width / 2, ground);
+            let inset = (r.width as i32 - 12) / 2;
+            let name = if playing { "pause" } else { "play" };
+            icon(s, name, r.x + inset, r.y + inset, 13, ON_BRAND);
+        });
+        if self.clip_focused(c, Part::Play) {
+            self.rail_ring(s, r, r.width / 2, 2, false);
+        }
     }
-
-    fn paint_clip_video(
+    /// `.media-tool`: a quiet icon whose round ground comes with the
+    /// pointer.
+    fn paint_clip_tool(
         &self,
         s: &mut Surface,
-        f: &Attachment,
-        key: Option<(usize, usize)>,
-        card: Rect,
+        c: Shown,
+        part: Part,
+        r: Rect,
+        name: &str,
+        size: u32,
     ) {
-        s.rounded(card, 10, CANVAS);
+        let hot = self.clip_hot(c, part, r);
+        let over = self.rail_tone(OVER);
+        let ground = if hot { over } else { faint(over) };
+        let ground = s.ease("clip tool ground", c.id(part), ground, FAST);
+        s.rounded(r, r.width / 2, ground);
+        let ink = self.rail_tone(if hot { INK } else { DIM });
+        let ink = s.ease("clip tool", c.id(part), ink, FAST);
+        // Half a pixel goes down and to the right, as in the browser.
+        let inset = (r.width as i32 - size as i32 + 1) / 2;
+        icon(s, name, r.x + inset, r.y + inset, size, ink);
+        if self.clip_focused(c, part) {
+            self.rail_ring(s, r, r.width / 2, 2, false);
+        }
+    }
+    /// The waveform: what has played, what a click would add, what is
+    /// ahead, a line where the pointer is, and the time.
+    fn paint_clip_wave(&self, s: &mut Surface, c: Shown, wave: Rect, time: Rect) {
+        let (f, state, style) = (c.f, c.state(), self.appearance.style);
+        let tones = self.appearance.tones;
+        let seekable = self.clip_seekable(f);
+        let hover = self.clip_held(c, Part::Seek).or_else(|| {
+            let (x, _) = self.clip_pointer(c)?;
+            (seekable && self.clip_hot(c, Part::Seek, wave)).then(|| along(wave, x))
+        });
+        let flat = [media::peaks::PLACEHOLDER; media::peaks::BAR_COUNT];
+        let peaks = c.clip.and_then(|c| c.peaks.as_deref()).unwrap_or(&flat);
+        let bars = peaks.len().max(1) as f64;
+        let reach = |share: f64| (share * bars).round() as usize;
+        let played = reach(state.map_or(0., |s| s.progress()));
+        let previewed = hover.map_or(0, reach);
+        let gap = if style.slim { 1. } else { 2. };
+        let step = (f64::from(wave.width) + gap) / bars;
+        let done = self.rail_tone(BRAND);
+        for (k, peak) in peaks.iter().enumerate() {
+            let left = wave.x + (k as f64 * step).round() as i32;
+            let right = wave.x + ((k + 1) as f64 * step - gap).round() as i32;
+            let h = (BAR_FLOOR + (peak.clamp(0., 1.) * BAR_RANGE).round()) as u32;
+            let color = if k < played {
+                done
+            } else if k < previewed {
+                tones.accent_quiet
+            } else {
+                tones.line_strong
+            };
+            let color = s.ease("clip bar", (c.id(Part::Seek), k), color, BARS);
+            let bar = Rect::new(
+                left,
+                wave.y + (wave.height as i32 - h as i32) / 2,
+                (right - left).max(1) as u32,
+                h,
+            );
+            s.rounded(bar, 1, color);
+        }
+        if let Some(h) = hover {
+            let x = wave.x + (h * wave.width as f64).round() as i32 - 1;
+            s.rounded(Rect::new(x, wave.y, 2, wave.height), 1, INK);
+        }
+        if seekable && self.clip_focused(c, Part::Seek) {
+            self.rail_ring(s, wave, 3, 3, false);
+        }
+        let ahead = hover.filter(|_| seekable);
+        let preview = ahead.map(|h| h * state.map_or(0., |s| s.duration));
+        let shown = sound_time(f, c.clip, preview);
+        let broken = state.is_some_and(|s| s.failed || s.fetch_failed);
+        let (face, color) = match ahead {
+            _ if broken => (Face::regular(11), RED),
+            Some(_) => (TIME, LILAC),
+            None => (TIME, DIM),
+        };
+        let x = if style.slim {
+            time.x
+        } else {
+            time.x + time.width as i32 - face.width(&shown) as i32
+        };
+        let y = time.y + centred(face.size(), time.height);
+        face.draw(s, x, y, &shown, color);
+    }
+
+    /// The mute button or the volume slider, on the card or on the veil.
+    fn paint_clip_volume(&self, s: &mut Surface, c: Shown, part: Part, r: Rect, veil: bool) {
+        let level = self
+            .clip_held(c, Part::Volume)
+            .unwrap_or_else(|| c.state().map_or(1., |s| s.volume()));
+        if part == Part::Volume {
+            slider(s, r, level, self.appearance.tones.line_strong);
+            if self.clip_focused(c, part) {
+                self.rail_ring(s, r, 0, 2, false);
+            }
+            return;
+        }
+        let name = if (level * 100.).round() == 0. {
+            "volumeCross"
+        } else {
+            "speaker"
+        };
+        if veil {
+            self.paint_clip_button(s, c, part, r, name, 15);
+        } else {
+            self.paint_clip_tool(s, c, part, r, name, 15);
+        }
+    }
+
+    fn paint_clip_video(&self, s: &mut Surface, c: Shown, card: Rect) {
+        let tones = self.appearance.tones;
+        s.rounded(card, 10, tones.surface_stage);
         let stage = inner(card);
-        s.with_clip(stage, |s| self.paint_clip_stage(s, f, key, stage, false));
-        s.border(card, 10, 1, LINE);
+        s.with_clip(stage, |s| self.paint_clip_stage(s, c, stage));
+        s.border(card, 10, 1, tones.line_subtle);
     }
 
     /// A video's picture and, while pointed at or reached by the keyboard,
     /// its controls; or why it cannot be played.
-    fn paint_clip_stage(
-        &self,
-        s: &mut Surface,
-        f: &Attachment,
-        key: Option<(usize, usize)>,
-        stage: Rect,
-        full: bool,
-    ) {
-        let clip = self.clip(&f.id);
-        let state = clip.map(|c| &c.state);
+    fn paint_clip_stage(&self, s: &mut Surface, c: Shown, stage: Rect) {
+        let state = c.state();
+        // The corners inside the card's edge.
+        let radius = if c.full { 0 } else { 9 };
+        let round = |r: Rect| if r == stage { radius } else { 0 };
         // The newest picture, else the uploader's poster.
-        if let Some(p) = clip.and_then(|c| c.picture.as_ref()) {
-            s.bitmap(
-                contain(stage, p.width, p.height),
-                p.width,
-                p.height,
-                &p.rgba,
-                false,
-            );
-        } else if let Some(path) = f.poster() {
-            self.draw_preview_image(s, &path, stage, true);
+        if let Some(p) = c.clip.and_then(|c| c.picture.as_ref()) {
+            let r = contain(stage, p.width, p.height);
+            s.cover(r, p.width, p.height, &p.rgba, round(r));
+        } else if let Some(p) = c.f.poster().and_then(|path| self.kept_picture(&path)) {
+            let r = contain(stage, p.width, p.height);
+            s.kept_cover(r, p, round(r));
         }
-        let name = spoken_name(f);
-        if let Some(state) = state.filter(|s| s.failed) {
-            s.fill(stage, VEIL);
-            // A format no FFmpeg here reads says so and points to the
-            // download, in up to three lines above it.
-            let words = if state.unsupported {
-                web!("attachment.formatUnsupported").to_owned()
-            } else {
-                tr_fmt!(
-                    "Nie można odtworzyć {}",
-                    "Cannot play {}",
-                    "{} kann nicht wiedergegeben werden",
-                    name
-                )
-            };
-            let room = stage.width.saturating_sub(24);
-            let lines: Vec<&str> = wrap(&words, 13, room).take(3).collect();
-            let cx = stage.x + stage.width as i32 / 2;
-            let cy = stage.y + stage.height as i32 / 2;
-            let top = cy - 16 - 17 * (lines.len() as i32 - 1);
-            s.with_clip(
-                Rect::new(stage.x + 12, top - 2, room, 17 * lines.len() as u32 + 7),
-                |s| {
-                    for (n, line) in lines.iter().enumerate() {
-                        draw(
-                            s,
-                            cx - width(line, 13) as i32 / 2,
-                            top + 17 * n as i32,
-                            line,
-                            13,
-                            ON_VEIL,
-                        )
-                    }
-                },
-            );
-            if !full {
-                let link = fallback_link(Rect::new(
-                    stage.x - 1,
-                    stage.y - 1,
-                    stage.width + 2,
-                    stage.height + 2,
-                ));
-                draw(s, link.x, link.y, web!("common.download"), 13, ON_VEIL);
-                let line = link.y + baseline(13) + 1;
-                s.fill(Rect::new(link.x, line, link.width, 1), ON_VEIL);
-                if self.clip_focused(key, Part::Download) {
-                    ring(s, link, 3);
-                }
+        if state.is_some_and(|s| s.failed) {
+            s.rounded(stage, radius, VEIL);
+            let fallback = Fallback::of(c.f, c.clip, stage);
+            fallback.draw(s, stage, !c.full);
+            if self.clip_focused(c, Part::Download) {
+                self.rail_ring(s, fallback.link, 0, 2, false);
             }
             return;
         }
-        let parts = video_parts(stage, full);
-        let rect = |p: Part| parts.iter().find(|(q, _)| *q == p).map(|(_, r)| *r);
-        let focused = |p: Part| {
-            if full {
-                self.clip_viewer_focus(p)
-            } else {
-                self.clip_focused(key, p)
-            }
-        };
+        let touch = self.appearance.style.touch;
+        let parts = video_parts(stage, touch);
+        let band = video_band(stage, touch);
         let playing = state.is_some_and(|s| s.playing);
-        let pointed = self.clip_pointed(stage);
-        let dragging = self.clips.drag.as_ref().is_some_and(|d| d.id == f.id);
-        let reached = [Part::Seek, Part::Play, Part::Mute, Part::Volume, Part::Full]
-            .into_iter()
-            .any(focused);
+        let on_band = self
+            .clip_pointer(c)
+            .is_some_and(|(x, y)| band.contains(x, y));
         // The round mark in the middle, hidden while it plays unless the
         // picture itself has the keyboard.
-        if !playing || focused(Part::Surface) {
+        let reached = self.clip_focused(c, Part::Surface);
+        if !playing || reached {
             let mark = Rect::new(
-                stage.x + stage.width as i32 / 2 - 29,
-                stage.y + stage.height as i32 / 2 - 29,
+                stage.x + (stage.width as i32 - 58) / 2,
+                stage.y + (stage.height as i32 - 58) / 2,
                 58,
                 58,
             );
-            let hot = pointed || focused(Part::Surface);
-            s.rounded(mark, 29, if hot { BRAND } else { VEIL_HOT });
-            if !hot {
-                s.border(mark, 29, 1, EDGE);
-            }
-            icon(
-                s,
-                if playing { "pause" } else { "play" },
-                mark.x + 17,
-                mark.y + 17,
-                24,
-                if hot { ON_BRAND } else { ON_VEIL },
-            );
-            if focused(Part::Surface) {
-                ring(s, mark, 29);
-            }
+            let hot = reached || !on_band && self.clip_hot(c, Part::Surface, stage);
+            let id = c.id(Part::Surface);
+            let ground = if hot {
+                self.rail_tone(BRAND)
+            } else {
+                VEIL_STRONG
+            };
+            let ground = s.ease("clip mark", id, ground, SHOWN);
+            let ink = if hot {
+                self.rail_tone(ON_BRAND)
+            } else {
+                ON_VEIL
+            };
+            let ink = s.ease("clip mark icon", id, ink, SHOWN);
+            self.rail_pop_shadow(s, mark, 29, 255);
+            s.rounded(mark, 29, ground);
+            s.border(mark, 29, 1, EDGE);
+            let name = if playing { "pause" } else { "play" };
+            icon(s, name, mark.x + 17, mark.y + 17, 25, ink);
+        }
+        if reached {
+            self.rail_ring(s, stage, radius, -3, false);
         }
         // News of the file under way, in the corner.
         if let Some(words) = state.and_then(|s| {
@@ -461,111 +499,105 @@ impl ChatScene {
                 None
             }
         }) {
-            let w = width(words, 11) + 12;
+            let w = NEWS.width(words) + 12;
             let badge = Rect::new(
                 stage.x + stage.width as i32 - 8 - w as i32,
-                stage.y + stage.height as i32 - 8 - 18,
+                stage.y + stage.height as i32 - 8 - 20,
                 w,
-                18,
+                20,
             );
-            s.rounded(badge, 4, VEIL_HOT);
-            draw(
-                s,
-                badge.x + 6,
-                badge.y + centred(11, badge.height),
-                words,
-                11,
-                ON_VEIL,
-            );
+            s.rounded(badge, 6, Color::rgba(10, 10, 10, 204));
+            NEWS.draw(s, badge.x + 6, badge.y + centred(11, 20), words, ON_VEIL);
         }
-        if !(pointed || reached || dragging) {
-            return;
+        // The controls come with the pointer, and at once with the keyboard.
+        let near = self.clip_pointer(c).is_some_and(|(x, y)| stage.contains(x, y))
+            && c.key.is_none_or(|(i, n)| {
+                c.full || matches!(self.focus.hovered, Some(Control::Clip(a, b, _)) if (a, b) == (i, n))
+            });
+        let held = self.clips.drag.as_ref().is_some_and(|d| d.id == c.f.id);
+        let reached = parts.iter().any(|(p, _)| self.clip_focused(c, *p));
+        let level = s.ease(
+            "clip controls",
+            c.id(Part::Full),
+            if near || held || reached { 1. } else { 0. },
+            if reached {
+                Timing::new(0, STANDARD)
+            } else {
+                SHOWN
+            },
+        );
+        if level > 0. {
+            s.group(Pose::faded(level), band, |s| {
+                shade(s, band, radius);
+                self.paint_clip_controls(s, c, stage, &parts);
+            });
         }
-        // The controls over a fade to the veil.
-        let top = rect(Part::Seek).map_or(stage.y, |r| r.y - 14);
-        let tall = (stage.y + stage.height as i32 - top).max(0) as u32;
-        for band in 0..8u32 {
-            let y = top + (band * tall / 8) as i32;
-            let next = top + ((band + 1) * tall / 8) as i32;
-            let alpha = (191 * (band + 1).min(4) / 4) as u8;
-            s.fill(
-                Rect::new(stage.x, y, stage.width, (next - y).max(0) as u32),
-                Color::rgba(9, 9, 11, alpha),
-            );
-        }
-        let duration = state.map_or(0., |s| s.duration);
-        if let Some(r) = rect(Part::Seek) {
-            let value = self
-                .clips
-                .drag
-                .as_ref()
-                .filter(|d| d.id == f.id && d.part == Part::Seek)
-                .map(|d| d.ratio)
-                .unwrap_or_else(|| state.map_or(0., |s| s.progress()));
-            slider(s, r, value, TRACK, LILAC);
-            if focused(Part::Seek) {
-                ring(s, r, 4);
-            }
-        }
-        if let Some(r) = rect(Part::Play) {
-            icon(
-                s,
-                if playing { "pause" } else { "play" },
-                r.x + 8,
-                r.y + 8,
-                14,
-                ON_VEIL,
-            );
-            if focused(Part::Play) {
-                ring(s, r, 6);
-            }
-        }
-        // The time, unless the stage is too narrow for it.
-        if stage.width >= 210 || full {
-            let now = clock(state.map_or(0., |s| s.position));
-            let words = match total(f, clip) {
-                Some(total) if duration > 0. || f.duration().is_some() => {
-                    format!("{now} / {total}")
+    }
+    /// `.video-controls`: the seek bar over play, the time, the volume and
+    /// the full window.
+    fn paint_clip_controls(&self, s: &mut Surface, c: Shown, stage: Rect, parts: &[(Part, Rect)]) {
+        let state = c.state();
+        let playing = state.is_some_and(|s| s.playing);
+        let mut start = stage.x;
+        for &(part, r) in parts {
+            match part {
+                Part::Seek => {
+                    let value = self
+                        .clip_held(c, Part::Seek)
+                        .unwrap_or_else(|| state.map_or(0., |s| s.progress()));
+                    slider(s, r, value, self.appearance.tones.line_strong);
+                    if self.clip_focused(c, part) {
+                        self.rail_ring(s, r, 0, 2, false);
+                    }
                 }
-                _ => now,
-            };
-            let x = rect(Part::Play).map_or(stage.x + 8, |r| r.x + r.width as i32 + 5);
-            let end = rect(Part::Mute).map_or(stage.x + stage.width as i32, |r| r.x - 4);
-            view::label(
-                s,
-                x,
-                rect(Part::Play).map_or(stage.y, |r| r.y + centred(12, r.height)),
-                end,
-                &words,
-                12,
-                ON_VEIL,
-            );
-        }
-        self.paint_clip_volume_on_veil(s, f, key, &parts, full);
-        if let Some(r) = rect(Part::Full) {
-            icon(
-                s,
-                if full { "collapse" } else { "expand" },
-                r.x + 7,
-                r.y + 7,
-                16,
-                ON_VEIL,
-            );
-            if focused(Part::Full) {
-                ring(s, r, 6);
+                Part::Play => {
+                    start = r.x + r.width as i32 + 5;
+                    let name = if playing { "pause" } else { "play" };
+                    self.paint_clip_button(s, c, part, r, name, 13);
+                }
+                Part::Mute => {
+                    self.paint_clip_volume(s, c, part, r, true);
+                    // The time, unless the stage is too narrow for it.
+                    if stage.width >= 210 {
+                        let now = clock(state.map_or(0., |s| s.position));
+                        let time = match total(c.f, c.clip) {
+                            Some(total) => format!("{now} / {total}"),
+                            None => now,
+                        };
+                        let y = r.y + centred(12, r.height);
+                        view::label_face(s, start, y, r.x - 5, &time, TIME, ON_VEIL);
+                    }
+                }
+                Part::Volume => self.paint_clip_volume(s, c, part, r, true),
+                Part::Full => {
+                    let name = if c.full { "collapse" } else { "expand" };
+                    self.paint_clip_button(s, c, part, r, name, 16);
+                }
+                Part::Surface | Part::Download => {}
             }
         }
     }
-    fn paint_clip_volume_on_veil(
+    /// A control on the veil, a light ground under the pointer or the
+    /// keyboard.
+    fn paint_clip_button(
         &self,
         s: &mut Surface,
-        f: &Attachment,
-        key: Option<(usize, usize)>,
-        parts: &[(Part, Rect)],
-        full: bool,
+        c: Shown,
+        part: Part,
+        r: Rect,
+        name: &str,
+        size: u32,
     ) {
-        let key = if full { None } else { key };
-        self.paint_clip_volume(s, f, key, parts, ON_VEIL, LILAC, TRACK);
+        let reached = self.clip_focused(c, part);
+        let hot = reached || self.clip_hot(c, part, r);
+        let ground = if hot { LIT } else { faint(LIT) };
+        let ground = s.ease("clip button", c.id(part), ground, FAST);
+        s.rounded(r, 6, ground);
+        let inset = (r.width as i32 - size as i32) / 2;
+        icon(s, name, r.x + inset, r.y + inset, size, ON_VEIL);
+        if reached {
+            self.rail_ring(s, r, 6, 2, false);
+        }
     }
 
     /// The video over the whole window, while it is open.
@@ -573,9 +605,20 @@ impl ChatScene {
         let Some((m, n, stage)) = self.clip_viewer_stage() else {
             return false;
         };
-        s.clear(CANVAS);
+        s.clear(self.appearance.tones.surface_stage);
         let f = &m.attachments[n];
-        s.with_clip(stage, |s| self.paint_clip_stage(s, f, None, stage, true));
+        let shown = Shown {
+            f,
+            clip: self.clip(&f.id),
+            key: None,
+            full: true,
+        };
+        s.with_clip(stage, |s| self.paint_clip_stage(s, shown, stage));
         true
     }
+}
+
+/// `c` with nothing of it left, what a ground fades from.
+fn faint(c: Color) -> Color {
+    Color::rgba(c.r, c.g, c.b, 0)
 }

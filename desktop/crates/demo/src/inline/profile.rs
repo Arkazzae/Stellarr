@@ -117,8 +117,7 @@ impl Profile {
                 pad: 0,
                 block: 0,
                 gap: 0,
-                narrow: false,
-                coarse: false,
+                ..Type::default()
             },
             surface,
             pointer,

@@ -1,7 +1,11 @@
 //! Foreground-only GIFs. Picker and transcript share one download slot.
 //! Keep decoded frames only while their tiles are visible.
 use super::*;
-use std::collections::HashMap;
+use crate::chat_ops::parts::Shape;
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 use stellarr_client::{
     gifs::{Handle, Item, Provider, Request, Update},
     images::Picture,
@@ -11,6 +15,8 @@ mod picker;
 #[derive(Default)]
 pub(super) struct Browser {
     provider: Option<Provider>,
+    /// The instance has said which provider it has, if any.
+    settled: bool,
     handle: Option<Handle>,
     hidden: bool,
     enabled: bool,
@@ -22,16 +28,29 @@ pub(super) struct Browser {
     /// The press now held closed the panel.
     shut: bool,
     sending: Option<usize>,
-    once: Option<String>,
+    /// The GIFs loaded by a press while GIPHY is off.
+    by_hand: HashSet<String>,
     pending: Option<String>,
-    visible: HashMap<String, Clip>,
+    /// The GIFs of the messages on view, by id.
+    visible: HashMap<String, Shown>,
+    /// The picker's own, smaller ones.
+    tiles: HashMap<String, Clip>,
+}
+/// A message's GIF: its picture, which may not have come, and what its
+/// provider says of it.
+#[derive(Default)]
+struct Shown {
+    clip: Clip,
+    item: Option<Item>,
 }
 /// A picture on show, an animated one at its present frame.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Clip {
-    picture: Option<Picture>,
+    picture: Option<Arc<Picture>>,
     index: usize,
     next: Option<u64>,
+    /// Stays on its first frame.
+    stands: bool,
     /// Unique to this clip's pictures, so the GPU keeps each frame once.
     serial: u64,
 }
@@ -39,7 +58,7 @@ static CLIPS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1
 impl Clip {
     pub(crate) fn new(picture: Option<Picture>) -> Self {
         Self {
-            picture,
+            picture: picture.map(Arc::new),
             serial: CLIPS.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             ..Default::default()
         }
@@ -72,9 +91,7 @@ impl Clip {
     }
     /// Leaves the first frame alone, for reduced motion.
     pub(crate) fn stand(&mut self) {
-        if let Some(p) = &mut self.picture {
-            p.frames.truncate(1)
-        }
+        self.stands = true;
         self.index = 0;
         self.next = None
     }
@@ -96,26 +113,6 @@ impl Clip {
             s.kept_cover(r, self.picture(f), radius);
         }
     }
-    fn draw(&self, s: &mut Surface, r: Rect, crop: bool) {
-        let Some(f) = self.frame() else {
-            return;
-        };
-        let a = r.width as f64 / f.width as f64;
-        let b = r.height as f64 / f.height as f64;
-        let scale = if crop { a.max(b) } else { a.min(b) };
-        let w = (f.width as f64 * scale).round() as u32;
-        let h = (f.height as f64 * scale).round() as u32;
-        let dst = Rect::new(
-            r.x + (r.width as i32 - w as i32) / 2,
-            r.y + (r.height as i32 - h as i32) / 2,
-            w,
-            h,
-        );
-        let picture = self.picture(f);
-        s.with_clip(r, |s| {
-            s.kept_bitmap(dst, picture, false);
-        });
-    }
     pub(crate) fn size(&self) -> usize {
         self.picture
             .iter()
@@ -126,6 +123,7 @@ impl Clip {
     pub(crate) fn tick(&mut self, now: u64) {
         if let Some(p) = &self.picture
             && p.frames.len() > 1
+            && !self.stands
             && self.next.is_none_or(|t| t <= now)
         {
             if self.next.is_some() {
@@ -155,7 +153,9 @@ impl Browser {
         }
         self.visible
             .values()
-            .filter_map(|v| v.next)
+            .map(|v| &v.clip)
+            .chain(self.tiles.values())
+            .filter_map(Clip::next)
             .chain(self.picker.as_ref().and_then(|p| p.due))
             .min()
     }
@@ -173,29 +173,66 @@ impl Browser {
             }
         }
         self.pending = None;
-        self.once = None;
     }
     pub(super) fn reset_media(&mut self) {
-        if self.pending.is_some() || self.once.is_some() {
+        if self.pending.is_some() {
             self.cancel()
         }
         self.visible.clear();
+        self.tiles.clear();
     }
-    pub(super) fn close(&mut self) {
+    pub(super) fn close_picker(&mut self) {
         if let Some(p) = self.picker.take() {
             self.words = p.query.body;
         }
         self.cancel();
-        self.visible.clear();
+        self.tiles.clear();
     }
-    /// The window is out of sight or without the keys. An open panel stays
-    /// with its pictures at rest, and what was on its way is asked for again
-    /// on return.
+    /// Lets everything go, as leaving the channel does.
+    pub(super) fn close(&mut self) {
+        self.close_picker();
+        self.visible.clear();
+        self.by_hand.clear();
+    }
+    fn pause(&mut self) {
+        self.visible.values_mut().for_each(|v| v.clip.pause());
+        self.tiles.values_mut().for_each(Clip::pause);
+    }
+    /// Whether GIF `id` may be fetched for a message.
+    fn fetches(&self, id: &str) -> bool {
+        self.enabled || self.by_hand.contains(id)
+    }
+    /// The card of a message that is a GIF's page and nothing else. GIPHY's
+    /// pages are known whichever provider the instance has.
+    pub(super) fn card(&self, content: &str) -> Option<embeds::Card> {
+        let page = content.trim();
+        if !page.starts_with("https://") {
+            return None;
+        }
+        let own = self.provider.as_ref().filter(|p| p.id(page).is_some());
+        let id = match own {
+            Some(p) => p.id(page)?,
+            None => stellarr_client::gifs::giphy(page)?,
+        };
+        let state = match own {
+            Some(p) if p.template.is_none() && !self.saving && !self.fetches(id) => {
+                embeds::GifState::Held
+            }
+            None if self.settled => embeds::GifState::Gone,
+            _ => embeds::GifState::Shown,
+        };
+        let custom = own
+            .filter(|p| p.template.is_some())
+            .map(|p| p.name.as_str());
+        Some(embeds::Card::gif(page, id, custom, state))
+    }
+    /// The window is out of sight or without the keys. The pictures stand
+    /// where they are, in the messages and in an open panel, and what was on
+    /// its way is asked for again on return.
     fn rest(&mut self) {
         self.cancel();
-        let Some(p) = &mut self.picker else {
-            return self.visible.clear();
-        };
+        self.pause();
+        let Some(p) = &mut self.picker else { return };
         if std::mem::take(&mut p.loading) && p.items.is_empty() {
             p.due = Some(0)
         }
@@ -210,7 +247,7 @@ impl Browser {
                 p.send_error = true
             }
         } else {
-            self.close()
+            self.close_picker()
         }
         true
     }
@@ -219,38 +256,15 @@ impl ChatScene {
     pub(super) fn gif_offered(&self) -> bool {
         self.gifs.enabled && self.live.is_some() && !self.no_text()
     }
-    pub(super) fn held_giphy(&self, url: &str) -> bool {
-        self.gifs.privacy() == Some(false)
-            && !self.social.open
-            && !self.gifs.hidden
-            && self
-                .gifs
-                .provider
-                .as_ref()
-                .and_then(|p| p.id(url))
-                .is_some()
-            && self
-                .room()
-                .messages
-                .iter()
-                .chain(self.panel.visible_thread_rows())
-                .any(|r| r.body.contains(url) && !r.body.contains("||"))
-    }
-    pub(super) fn show_giphy_once(&mut self, url: String) {
-        if !self.held_giphy(&url) {
-            return;
-        }
-        let Some(id) = self.gifs.provider.as_ref().and_then(|p| p.id(&url)) else {
+    /// Loads the one GIF of `page` while GIPHY is off, for as long as its
+    /// channel is open.
+    pub(super) fn show_giphy(&mut self, page: &str) {
+        let Some(id) = stellarr_client::gifs::giphy(page) else {
             return;
         };
-        self.gifs
-            .request(Request::ShowOnce(id.into(), self.images.still()));
-        self.gifs.once = Some(url);
-        self.notice(tr!(
-            "Wczytywanie GIF-a…",
-            "Loading GIF…",
-            "GIF wird geladen…"
-        ))
+        self.gifs.by_hand.insert(id.into());
+        self.apply_gif_cards(self.active);
+        self.relayout();
     }
     pub(super) fn set_giphy(&mut self, on: bool) {
         if self.gifs.privacy() != Some(!on) {
@@ -268,8 +282,16 @@ impl ChatScene {
         match update {
             Update::Ready(provider, h, on) => {
                 b.provider = Some(provider);
+                b.settled = true;
                 b.handle = Some(h);
                 b.enabled = on;
+                self.apply_gif_cards(self.active);
+                self.relayout();
+            }
+            Update::Off => {
+                b.close();
+                b.provider = None;
+                b.settled = true;
                 self.apply_gif_cards(self.active);
                 self.relayout();
             }
@@ -306,47 +328,71 @@ impl ChatScene {
                     p.more = page.next;
                 }
             }
-            Update::Media(id, mut picture) if b.serial == id => {
-                if let Some(page) = b.once.take() {
-                    self.notice("");
-                    if self.held_giphy(&page) && !self.tools.is_open() {
-                        if let Some(pic) = picture {
-                            self.memory_gallery("GIPHY".into(), pic, Some(page));
-                        } else {
-                            self.notice(tr!(
-                                "GIF niedostępny",
-                                "GIF unavailable",
-                                "GIF nicht verfügbar"
-                            ))
-                        }
+            Update::Media(id, media) if b.serial == id => {
+                let Some(key) = b.pending.take() else { return };
+                let (mut picture, item) = match media {
+                    Some(m) => (Some(m.picture), Some(m.item)),
+                    None => (None, None),
+                };
+                let clips = b.visible.values().map(|v| &v.clip);
+                let used: usize = clips.chain(b.tiles.values()).map(Clip::size).sum();
+                if let Some(p) = &mut picture
+                    && !p.frames.is_empty()
+                {
+                    let bytes: usize = p.frames.iter().map(|f| f.rgba.len()).sum();
+                    if used + bytes > 32 * 1024 * 1024 {
+                        p.frames.truncate(1)
                     }
-                    return;
+                    if used + p.frames[0].rgba.len() > 36 * 1024 * 1024 {
+                        picture = None
+                    }
                 }
-                if let Some(key) = b.pending.take() {
-                    let used: usize = b.visible.values().map(Clip::size).sum();
-                    if let Some(p) = &mut picture
-                        && !p.frames.is_empty()
-                    {
-                        let bytes: usize = p.frames.iter().map(|f| f.rgba.len()).sum();
-                        if used + bytes > 32 * 1024 * 1024 {
-                            p.frames.truncate(1)
-                        }
-                        if used + p.frames[0].rgba.len() > 36 * 1024 * 1024 {
-                            picture = None
-                        }
-                    }
-                    let picture = picture.filter(|p| !p.frames.is_empty());
-                    b.visible.insert(key, Clip::new(picture));
+                let clip = Clip::new(picture.filter(|p| !p.frames.is_empty()));
+                if b.open() {
+                    b.tiles.insert(key, clip);
+                } else {
+                    b.visible.insert(key, Shown { clip, item });
+                    self.measure_gifs();
                 }
             }
             _ => {}
+        }
+    }
+    /// Gives the GIFs on view the room they turned out to need.
+    fn measure_gifs(&mut self) {
+        let seen = &self.gifs.visible;
+        let shape = |row: &Row| {
+            let card = row.cards().iter().find(|c| c.loads().is_some())?;
+            let shape = match seen.get(card.loads()?)?.clip.still() {
+                Some((_, (w, h))) => Shape::Known(w, h),
+                None => Shape::Broken,
+            };
+            (row.found(&card.url) != Some(shape)).then(|| (card.url.clone(), shape))
+        };
+        let thread: Vec<_> = self.panel.visible_thread_rows().filter_map(shape).collect();
+        let room = &self.rooms[self.active];
+        let found: Vec<_> = room
+            .timeline
+            .visible()
+            .filter_map(|i| Some((i, shape(&room.messages[i])?)))
+            .collect();
+        let (column, style) = (self.geometry.column(), self.appearance.style);
+        let room = &mut self.rooms[self.active];
+        for (i, (url, shape)) in found {
+            if room.messages[i].measure(&url, shape) {
+                room.timeline
+                    .set_height(i, room.messages[i].height(column, style));
+            }
+        }
+        if !thread.is_empty() {
+            self.measure_thread_pictures(&thread);
         }
     }
     // Rebuild only on a provider or privacy transition. Live edits are
     // parsed with the provider as part of the ordinary row merge.
     pub(super) fn apply_gif_cards(&mut self, index: usize) {
         self.refresh_thread_gifs(index);
-        let provider = self.gifs.active_provider();
+        let gifs = &self.gifs;
         let room = &mut self.rooms[index];
         for (i, row) in room.messages.iter_mut().enumerate() {
             if !row.body.contains("https://") || row.body.contains("||") {
@@ -355,43 +401,38 @@ impl ChatScene {
             row.rich = inline::Rich::channel(
                 &row.body,
                 row.wire().map(|m| m.as_ref()),
-                provider,
+                gifs,
                 &self.images.emoji,
             );
             room.timeline
                 .set_height(i, row.height(self.geometry.column(), self.appearance.style))
         }
     }
-    pub(super) fn open_gif_card(&mut self, page: &str) -> bool {
-        let Some(provider) = self.gifs.provider.as_ref() else {
-            return false;
+    /// Opens a message's GIF, once it is in, over the whole window.
+    pub(super) fn open_gif(&mut self, id: &str, name: String, page: String) {
+        let Some(shown) = self.gifs.visible.get(id) else {
+            return;
         };
-        let Some(id) = provider.id(page) else {
-            return false;
+        let Some(item) = shown.item.as_ref().filter(|_| shown.clip.shape().is_some()) else {
+            return;
         };
-        let Some(picture) = self.gifs.visible.remove(id).and_then(|c| c.picture) else {
-            return false;
-        };
-        self.memory_gallery(provider.name.clone(), picture, Some(page.into()));
-        true
+        let (clip, file) = (shown.clip.clone(), item.full.clone());
+        self.gif_gallery(name, clip, file, page);
     }
-    pub(super) fn draw_gif_card(&self, s: &mut Surface, id: &str, r: Rect) {
-        if let Some(clip) = self.gifs.visible.get(id).filter(|c| c.picture.is_some()) {
-            clip.draw(s, r, false)
-        } else {
-            draw(
-                s,
-                r.x + 10,
-                r.y + 11,
-                if self.gifs.visible.contains_key(id) {
-                    tr!("Otwórz link", "Open link", "Link öffnen")
-                } else {
-                    "GIF…"
-                },
-                13,
-                DIM,
-            )
-        }
+    /// GIF `id` of a message as it is now; None until it is in.
+    pub(super) fn gif_clip(&self, id: &str) -> Option<&Clip> {
+        let clip = &self.gifs.visible.get(id)?.clip;
+        clip.shape().is_some().then_some(clip)
+    }
+    /// Who made GIF `id`, once its provider has told of it.
+    pub(super) fn gif_creator(&self, id: &str) -> Option<&str> {
+        let item = self.gifs.visible.get(id)?.item.as_ref()?;
+        Some(&item.creator)
+    }
+    /// What GIF `id` shows, in its provider's words.
+    pub(super) fn gif_words(&self, id: &str) -> Option<&str> {
+        let item = self.gifs.visible.get(id)?.item.as_ref()?;
+        Some(&item.alt)
     }
     pub fn gif_visibility(&mut self, visible: bool) {
         if self.gifs.hidden == visible {
@@ -402,33 +443,31 @@ impl ChatScene {
         }
     }
     pub(super) fn tick_gifs(&mut self, now: u64) {
-        if self.gifs.once.is_some()
-            && (self.social.open
-                || self.tools.is_open()
-                || self.appearance.open
-                || self.room_in_call())
-        {
-            self.gifs.close();
-            self.notice("");
-        }
-        if self.gifs.hidden || !self.gifs.enabled {
+        if self.gifs.hidden {
             return;
         }
-        if self.social.open
-            || self.tools.is_open()
-            || self.shell.drawer
-            || self.overlay()
-            || self.appearance.open
-            || self.gallery_open()
-            || self.room_in_call()
-            || self.no_text()
-        {
-            if self.gifs.open() || self.gifs.pending.is_some() || !self.gifs.visible.is_empty() {
-                self.gifs.close();
+        let covered =
+            self.social.open || self.appearance.open || self.room_in_call() || self.no_text();
+        let under = self.tools.is_open() || self.shell.drawer || self.overlay();
+        if (covered || under || self.gallery_open()) && self.gifs.open() {
+            self.gifs.close_picker();
+        }
+        if covered {
+            if self.gifs.pending.is_some() || !self.gifs.visible.is_empty() {
+                self.gifs.reset_media();
             }
             return;
         }
+        if self.gallery_open() {
+            self.gifs.pause();
+            return;
+        }
+        // A row made anew, as after an edit, does not know its GIF's shape.
+        if !self.gifs.visible.is_empty() {
+            self.measure_gifs();
+        }
         let grid = self.gifs.open().then(|| self.gif_grid());
+        let picking = grid.is_some();
         let show_room = !self.room_covered();
         let b = &mut self.gifs;
         let ids: Vec<_> = if let (Some(grid), Some(p)) = (grid.as_ref(), &mut b.picker) {
@@ -450,11 +489,18 @@ impl ChatScene {
                 .map(|i| &room.messages[i])
                 .chain(self.panel.visible_thread_rows())
                 .flat_map(|row| row.cards())
-                .filter_map(|card| card.gif.as_deref())
+                .filter_map(|card| card.loads())
+                .filter(|id| b.enabled || b.by_hand.contains(*id))
                 .collect()
         };
-        b.visible.retain(|id, _| ids.contains(&id.as_str()));
-        for clip in b.visible.values_mut() {
+        // Under the picker the messages' GIFs go on, and none is fetched.
+        if picking {
+            b.tiles.retain(|id, _| ids.contains(&id.as_str()));
+        } else {
+            b.visible.retain(|id, _| ids.contains(&id.as_str()));
+        }
+        let clips = b.visible.values_mut().map(|v| &mut v.clip);
+        for clip in clips.chain(b.tiles.values_mut()) {
             clip.tick(now)
         }
         let cancel = b
@@ -468,7 +514,13 @@ impl ChatScene {
         }
         let next = ids
             .into_iter()
-            .find(|id| !b.visible.contains_key(*id))
+            .find(|id| {
+                if picking {
+                    !b.tiles.contains_key(*id)
+                } else {
+                    !b.visible.contains_key(*id)
+                }
+            })
             .map(str::to_owned);
         if cancel {
             b.cancel()
@@ -483,8 +535,10 @@ impl ChatScene {
             let req = if let Some(p) = &b.picker {
                 let item = p.items.iter().find(|i| i.id == id).unwrap();
                 Request::Preview(item.clone(), self.images.still())
-            } else {
+            } else if b.enabled {
                 Request::Full(id.clone(), self.images.still())
+            } else {
+                Request::ShowOnce(id.clone(), self.images.still())
             };
             b.pending = Some(id);
             b.request(req);
@@ -512,21 +566,25 @@ impl ChatScene {
         self.tick_gifs(0);
         self.gif_update(Update::Results(self.gifs.serial, Some(page)));
     }
+    /// Gives every GIF of the picker's page `rgba`, 280 by 168, in the
+    /// messages.
     pub(super) fn fixture_gifs(&mut self, rgba: Vec<u8>) {
         self.fixture_open();
         for item in &self.gifs.picker.as_ref().unwrap().items {
-            self.gifs.visible.insert(
-                item.id.clone(),
-                Clip::new(Some(Picture {
-                    frames: vec![stellarr_client::images::Frame {
-                        width: 280,
-                        height: 168,
-                        rgba: rgba.clone(),
-                        delay_ms: 0,
-                    }],
-                    ..Default::default()
-                })),
-            );
+            let picture = Picture {
+                frames: vec![stellarr_client::images::Frame {
+                    width: 280,
+                    height: 168,
+                    rgba: rgba.clone(),
+                    delay_ms: 0,
+                }],
+                ..Default::default()
+            };
+            let shown = Shown {
+                clip: Clip::new(Some(picture)),
+                item: Some(item.clone()),
+            };
+            self.gifs.visible.insert(item.id.clone(), shown);
         }
         self.tick_gifs(1)
     }
@@ -641,14 +699,11 @@ mod tests {
         c.gifs.provider = Some(stellarr_client::gifs::fixture().0);
         c.gifs.enabled = true;
         c.apply_gif_cards(0);
-        assert_eq!(
-            c.room().messages[0].cards()[0].gif.as_deref(),
-            Some("star-1")
-        );
-        assert!(c.room().messages[1].cards().is_empty());
-        assert_eq!(c.room().messages[2].cards().len(), 2);
-        assert!(c.room().messages[3].cards().is_empty());
-        assert!(c.room().messages[4].cards().is_empty());
+        // Only a message that is its page and nothing else is a GIF.
+        assert_eq!(c.room().messages[0].cards()[0].loads(), Some("star-1"));
+        for i in 1..5 {
+            assert!(c.room().messages[i].cards().is_empty());
+        }
         assert_eq!(y, c.row_y(row));
         c.tick_gifs(0);
         assert!(c.gifs.pending.is_none());
@@ -691,7 +746,11 @@ mod tests {
                 samples[49],
                 samples[94],
                 c.gifs.visible.len(),
-                c.gifs.visible.values().map(Clip::size).sum::<usize>(),
+                c.gifs
+                    .visible
+                    .values()
+                    .map(|v| v.clip.size())
+                    .sum::<usize>(),
                 copied / 100
             )
         };
@@ -706,16 +765,16 @@ mod tests {
     }
 }
 
-#[test]
-fn one_off_consent_stays_in_its_channel() {
+/// A channel whose only message is `page`.
+#[cfg(test)]
+fn channel_with(page: &str) -> ChatScene {
     let mut c = ChatScene::connected(
-        320,
-        700,
+        1280,
+        800,
         "Room".into(),
         "Me".into(),
         vec!["one".into(), "two".into()],
     );
-    let page = "https://giphy.com/gifs/test-Xy1";
     let m = std::sync::Arc::new(stellarr_client::Message::default());
     c.snapshot(
         0,
@@ -734,21 +793,69 @@ fn one_off_consent_stays_in_its_channel() {
         }],
         false,
     );
+    c
+}
+#[cfg(test)]
+fn press_card_part(c: &mut ChatScene, k: usize) {
+    let (_, r) = c.preview_rects(0).nth(k).unwrap();
+    c.event(Event::Move(r.x + 3, r.y + 3), 0);
+    c.event(Event::Down, 0);
+    c.event(Event::Up, 0);
+}
+#[test]
+fn a_held_gif_comes_by_hand_and_only_in_its_channel() {
+    let page = "https://giphy.com/gifs/test-Xy1";
+    let mut c = channel_with(page);
     c.gifs.provider = Some(Provider {
         name: "GIPHY".into(),
         template: None,
         credit: "GIPHY".into(),
         attribution: None,
     });
+    c.gifs.settled = true;
+    c.apply_gif_cards(0);
     c.tick_gifs(0);
     assert!(!c.gif_offered() && c.gifs.pending.is_none());
-    assert!(!c.held_giphy("https://giphy.com/gifs/else"));
-    assert!(c.held_giphy(page));
-    c.show_giphy_once(page.into());
-    assert!(!c.gif_offered() && c.gifs.once.is_some());
+    assert_eq!(c.room().messages[0].cards()[0].loads(), None);
+    // The card offers this one GIF and the way to its page.
+    press_card_part(&mut c, 1);
+    assert_eq!(c.take_action(), Some(Action::OpenWeb(page.into())));
+    press_card_part(&mut c, 0);
+    assert_eq!(c.room().messages[0].cards()[0].loads(), Some("Xy1"));
+    c.tick_gifs(16);
+    assert_eq!(c.gifs.pending.as_deref(), Some("Xy1"));
+    assert!(!c.gif_offered());
     c.focus.focused = Some(Control::Channel(1));
     c.activate_live();
-    assert!(c.gifs.once.is_none() && !c.held_giphy(page));
+    assert!(!c.gifs.fetches("Xy1"));
+}
+#[test]
+fn a_gif_takes_its_own_room_and_opens_with_its_address() {
+    let page = "https://orbit.example/g/star-1";
+    let mut c = channel_with(page);
+    c.gifs.provider = Some(stellarr_client::gifs::fixture().0);
+    c.gifs.settled = true;
+    c.gifs.enabled = true;
+    c.apply_gif_cards(0);
+    c.tick_gifs(0);
+    let held = c.room().timeline.height(0);
+    let item = stellarr_client::gifs::fixture().1.items.remove(1);
+    let file = item.full.clone();
+    let picture = Picture {
+        frames: vec![stellarr_client::images::Frame {
+            width: 280,
+            height: 168,
+            rgba: vec![255; 280 * 168 * 4],
+            delay_ms: 0,
+        }],
+        ..Default::default()
+    };
+    let media = stellarr_client::gifs::Media { picture, item };
+    c.gif_update(Update::Media(c.gifs.serial, Some(media)));
+    assert_eq!(held - c.room().timeline.height(0), 316 - 170);
+    press_card_part(&mut c, 0);
+    assert!(c.gallery_open());
+    assert_eq!(c.images.gallery.as_ref().unwrap().source(), file);
 }
 
 #[test]

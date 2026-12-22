@@ -83,7 +83,6 @@ fn reaction(emoji: &str) -> &str {
 enum Pick {
     ConfirmEnd(String),
     Giphy(bool),
-    ShowGif(String),
     Relationship(String, Box<stellarr_client::social::Op>),
     Deed(Box<person::Deed>),
     ThreadCode(usize),
@@ -345,17 +344,6 @@ impl ChatScene {
     pub(super) fn confirm_link(&mut self, url: String) {
         let mut rows = vec![(web!("friends.cancel").into(), Pick::Close)];
         admin::bots::info(&mut rows, &url, self.geometry.w);
-        if self.held_giphy(&url) {
-            rows.push((
-                tr!(
-                    "Wczytaj raz z GIPHY",
-                    "Load once from GIPHY",
-                    "Einmal von GIPHY laden"
-                )
-                .into(),
-                Pick::ShowGif(url.clone()),
-            ));
-        }
         rows.push((
             web!("srv.webhooks.issued.copy").into(),
             Pick::Copy(url.clone()),
@@ -847,11 +835,6 @@ impl ChatScene {
             Pick::ThreadCode(n) => {
                 self.tools = Tools::default();
                 self.thread_code(n);
-                return;
-            }
-            Pick::ShowGif(url) => {
-                self.tools = Tools::default();
-                self.show_giphy_once(url);
                 return;
             }
             Pick::Giphy(on) => {
@@ -1411,7 +1394,9 @@ impl ChatScene {
             x, mut y, width: w, ..
         } = area;
         let style = self.appearance.style;
-        s.with_clip(area, |s| {
+        // The outline of a focused card or picture lies round it.
+        let around = Rect::new(area.x - 4, area.y, area.width + 8, area.height + 4);
+        s.with_clip(around, |s| {
             // The channel marks a pin over the message instead.
             if m.pinned_at.is_some() && channel_index.is_none() {
                 draw(
@@ -1438,7 +1423,7 @@ impl ChatScene {
                     let key = channel_index.map(|i| (i, n));
                     if parts::is_picture(f) {
                         let hot = channel_index.map_or_else(
-                            || self.pointer.is_some_and(|(x, y)| r.contains(x, y)),
+                            || self.pointed(false).is_some_and(|(x, y)| r.contains(x, y)),
                             |i| self.focus.hovered == Some(Control::Picture(i, n)),
                         );
                         self.paint_still(s, f, r, hot, channel_index.is_none());

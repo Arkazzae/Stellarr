@@ -42,11 +42,31 @@ fn path(f: &Attachment) -> Cow<'_, str> {
         .as_deref()
         .map_or_else(|| format!("/assets/{}", f.id).into(), Cow::from)
 }
-fn pictures(row: &Row) -> impl Iterator<Item = &Attachment> {
-    row.wire()
-        .into_iter()
-        .flat_map(|m| &m.attachments)
-        .filter(|f| parts::is_picture(f))
+/// A picture of a message: a file, or what a card of its links shows.
+struct Shown<'a> {
+    path: Cow<'a, str>,
+    /// What its shape is kept by.
+    id: &'a str,
+    known: parts::Shape,
+    blur: Option<&'a str>,
+}
+fn pictures(row: &Row) -> impl Iterator<Item = Shown<'_>> {
+    let files = row.wire().into_iter().flat_map(|m| &m.attachments);
+    let files = files.filter(|f| parts::is_picture(f)).map(move |f| Shown {
+        path: path(f),
+        id: &f.id,
+        known: row.shape(f),
+        blur: f.placeholder.as_deref(),
+    });
+    files.chain(row.cards().iter().filter_map(move |card| {
+        let path = card.thumb()?;
+        Some(Shown {
+            path: path.into(),
+            id: path,
+            known: row.found(path).unwrap_or(parts::Shape::Unknown),
+            blur: None,
+        })
+    }))
 }
 
 impl Stills {
@@ -54,12 +74,12 @@ impl Stills {
         self.next
     }
     /// The file at `path` as a message shows it, and its own size.
-    pub(super) fn file(&self, path: &str) -> Option<(stellarr_ui::paint::Picture<'_>, (u32, u32))> {
+    pub(crate) fn file(&self, path: &str) -> Option<(stellarr_ui::paint::Picture<'_>, (u32, u32))> {
         self.kept.get(path)?.clip.as_ref()?.still()
     }
-    /// The shape `f`'s file turned out to have.
-    fn shape(&self, f: &Attachment) -> Option<parts::Shape> {
-        let kept = self.kept.get(&*path(f))?;
+    /// The shape the file at `path` turned out to have.
+    fn shape(&self, path: &str) -> Option<parts::Shape> {
+        let kept = self.kept.get(path)?;
         Some(match kept.clip.as_ref().and_then(Clip::shape) {
             Some((w, h)) => parts::Shape::Known(w, h),
             None => parts::Shape::Broken,
@@ -156,28 +176,32 @@ impl ChatScene {
                 .map(|(i, seen)| (i, &room.messages[i.unwrap()], seen))
                 .chain(self.panel.visible_thread_rows().map(|r| (None, r, true)));
             for (i, row, seen) in rows {
-                for f in pictures(row) {
-                    let path = path(f);
+                for Shown {
+                    path,
+                    id,
+                    known,
+                    blur,
+                } in pictures(row)
+                {
                     let runs = (seen && running).then_some(now);
                     let Some(kept) = stills.look(&path, runs) else {
                         if seen && !stills.blurs.contains_key(&*path) {
                             static SHOWN: std::sync::atomic::AtomicU64 =
                                 std::sync::atomic::AtomicU64::new(1);
-                            let blur = f.placeholder.as_deref().and_then(placeholder::decode);
+                            let blur = blur.and_then(placeholder::decode);
                             let id = SHOWN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                             stills.blurs.insert(path.to_string(), blur.map(|b| (id, b)));
                         }
                         miss(&path, seen);
                         continue;
                     };
-                    let had = row.shape(f);
-                    if kept.clip.is_none() && had != parts::Shape::Broken
-                        || had == parts::Shape::Unknown
+                    if kept.clip.is_none() && known != parts::Shape::Broken
+                        || known == parts::Shape::Unknown
                     {
-                        let shape = stills.shape(f).unwrap_or(parts::Shape::Broken);
+                        let shape = stills.shape(&path).unwrap_or(parts::Shape::Broken);
                         match i {
-                            Some(i) => found.push((i, f.id.clone(), shape)),
-                            None => thread.push((f.id.clone(), shape)),
+                            Some(i) => found.push((i, id.to_owned(), shape)),
+                            None => thread.push((id.to_owned(), shape)),
                         }
                     }
                 }

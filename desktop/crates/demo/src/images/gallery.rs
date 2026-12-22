@@ -79,6 +79,7 @@ pub(crate) struct Gallery {
     saving: bool,
     channel: bool,
     pub(crate) thread: Option<std::sync::Arc<stellarr_client::Message>>,
+    /// The page a message's GIF came from.
     gif: Option<String>,
     /// Saves a private picture through its conversation.
     sealed: Option<Op>,
@@ -96,12 +97,13 @@ impl Gallery {
     pub(crate) fn shows(&self, url: &str) -> bool {
         self.items.iter().any(|(item, _)| item == url)
     }
-    fn source(&self) -> &str {
+    pub(crate) fn source(&self) -> &str {
         &self.items[self.index].0
     }
-    /// The picture's own address on the server, if it has one.
+    /// The picture's own address, on the server or at a GIF's provider, if
+    /// it has one.
     fn address(&self) -> Option<&str> {
-        Some(self.source()).filter(|url| url.starts_with('/'))
+        Some(self.source()).filter(|url| url.starts_with('/') || url.starts_with("https://"))
     }
     fn name(&self) -> &str {
         match self.items[self.index].1.trim() {
@@ -234,28 +236,30 @@ impl ChatScene {
     /// A deciphered picture. Its pixels never enter the asset queue, and
     /// `save` is the conversation's own download of it.
     pub(crate) fn private_gallery(&mut self, name: String, picture: Picture, save: Option<Op>) {
-        self.memory_gallery(name, picture, None);
+        if picture.frames.is_empty() {
+            return;
+        }
+        self.clip_gallery(name, Clip::new(Some(picture)), String::new());
         if let Some(g) = self.images.gallery.as_mut() {
             g.sealed = save
         }
     }
-    pub(crate) fn memory_gallery(
-        &mut self,
-        name: String,
-        mut picture: Picture,
-        gif: Option<String>,
-    ) {
-        if picture.frames.is_empty() {
-            return;
+    /// A message's GIF, which its provider has at `file`: `page` is the
+    /// address the message holds.
+    pub(crate) fn gif_gallery(&mut self, name: String, clip: Clip, file: String, page: String) {
+        self.clip_gallery(name, clip, file);
+        if let Some(g) = self.images.gallery.as_mut() {
+            g.gif = Some(page)
         }
+    }
+    fn clip_gallery(&mut self, name: String, mut clip: Clip, source: String) {
         if self.images.still() {
-            picture.frames.truncate(1);
+            clip.stand();
         }
         self.focus = Focus::default();
         self.images.gallery = Some(Gallery {
-            clip: Some(Clip::new(Some(picture))),
-            gif,
-            ..Gallery::open(vec![(String::new(), name)], 0)
+            clip: Some(clip),
+            ..Gallery::open(vec![(source, name)], 0)
         });
     }
     pub fn photo_result(&mut self, source: &str, result: PhotoResult) {

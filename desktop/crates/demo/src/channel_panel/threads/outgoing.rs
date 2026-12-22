@@ -2,7 +2,7 @@
 //! is a part of the channel's messages, so what stands in one stands in the
 //! other.
 use super::*;
-use stellarr_client::{Message as Wire, gifs::Provider, images::emoji::Catalog};
+use stellarr_client::{Message as Wire, images::emoji::Catalog};
 
 impl Row {
     /// A message as a thread's list takes it, without the line that says
@@ -10,7 +10,7 @@ impl Row {
     pub(super) fn threaded(
         m: &Arc<Wire>,
         me: &str,
-        provider: Option<&Provider>,
+        gifs: &crate::gifs::Browser,
         emoji: &Catalog,
     ) -> Self {
         let line = Message {
@@ -26,7 +26,7 @@ impl Row {
             likes: 0,
             liked: false,
         };
-        Row::channel(line, provider, emoji)
+        Row::channel(line, gifs, emoji)
     }
 }
 
@@ -62,7 +62,7 @@ impl ChatScene {
         t.rows.push(Row::threaded(
             wire,
             &self.shell.me_id,
-            self.gifs.active_provider(),
+            &self.gifs,
             &self.images.emoji,
         ));
         let last = t.rows.len() - 1;

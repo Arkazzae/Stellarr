@@ -444,14 +444,7 @@ impl ChatScene {
                     .into_iter()
                     .map(Arc::new)
                     .chain(outgoing)
-                    .map(|m| {
-                        Row::threaded(
-                            &m,
-                            &self.shell.me_id,
-                            self.gifs.active_provider(),
-                            &self.images.emoji,
-                        )
-                    })
+                    .map(|m| Row::threaded(&m, &self.shell.me_id, &self.gifs, &self.images.emoji))
                     .collect();
                 let reacted: HashMap<_, _> = previous
                     .iter()
@@ -524,7 +517,7 @@ impl ChatScene {
                     row.rich = inline::Rich::channel(
                         &row.body,
                         row.wire().map(AsRef::as_ref),
-                        self.gifs.active_provider(),
+                        &self.gifs,
                         &self.images.emoji,
                     )
                 }
@@ -536,7 +529,7 @@ impl ChatScene {
     pub(crate) fn refresh_thread_emoji(&mut self) {
         if let Some(reader) = &mut self.panel.reader {
             for row in &mut reader.rows {
-                row.refresh_emoji(self.gifs.active_provider(), &self.images.emoji);
+                row.refresh_emoji(&self.gifs, &self.images.emoji);
             }
             self.reflow_thread();
         }
@@ -549,10 +542,8 @@ impl ChatScene {
         let mut moved = false;
         for row in &mut reader.rows {
             for (id, shape) in found {
-                if row
-                    .wire()
-                    .is_some_and(|m| m.attachments.iter().any(|f| f.id == *id))
-                {
+                let mut files = row.wire().into_iter().flat_map(|m| &m.attachments);
+                if files.any(|f| f.id == *id) || row.cards().iter().any(|c| c.pictures(id)) {
                     moved |= row.measure(id, *shape);
                 }
             }

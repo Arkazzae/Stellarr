@@ -169,37 +169,102 @@ fn state<'a>(c: &'a ChatScene, id: &str) -> &'a media::Playback {
 }
 
 #[test]
-fn cards_follow_the_web_geometry_at_every_width() {
+fn cards_follow_the_web_geometry_in_every_window() {
+    let window = |w, h, coarse| Type::default().within(w, h, coarse);
+    let desk = window(1280, 800, false);
     // 16:9 fills the web's 420 px; a column narrower than that is filled.
     // The stage keeps the ratio inside the card's 1 px border.
     let wide = video("v", 1920, 1080, 12.);
-    assert_eq!(card_size(&wide, 700), Some((420, 237)));
-    assert_eq!(card_size(&wide, 260), Some((260, 147)));
-    // A tall video's card is 400 px times its ratio wide, as the web's.
+    assert_eq!(card_size(&wide, 700, desk), Some((420, 237)));
+    assert_eq!(card_size(&wide, 260, desk), Some((260, 147)));
+    // A tall video's card is 400 px times its ratio wide, as the web's, and
+    // 62% of a low window.
     let tall = video("t", 1080, 1920, 12.);
-    let (w, h) = card_size(&tall, 700).unwrap();
+    let (w, h) = card_size(&tall, 700, desk).unwrap();
     assert_eq!(w, 225);
     assert!((398..=399).contains(&h), "{h}");
+    let (_, h) = card_size(&tall, 700, window(1280, 500, false)).unwrap();
+    assert!((308..=310).contains(&h), "{h}");
     // Without a measured size, the web's 16:9.
     let plain = upload("p", "video/webm", false);
-    assert_eq!(card_size(&plain, 700), Some((420, 237)));
-    // Sound: a voice note's card and a file's taller one with its tools.
-    assert_eq!(
-        card_size(&upload("a", "audio/ogg", true), 700),
-        Some((420, 80))
+    assert_eq!(card_size(&plain, 700, desk), Some((420, 237)));
+    // Sound, as the web's cards measure: a note and a file on a wide window,
+    // under a finger, and in a small one with the time under the waveform.
+    let (note, file) = (
+        upload("a", "audio/ogg", true),
+        upload("b", "audio/mpeg", false),
     );
-    assert_eq!(
-        card_size(&upload("b", "audio/mpeg", false), 300),
-        Some((300, 88))
-    );
+    let tall = |style| [&note, &file].map(|f| card_size(f, 300, style).unwrap().1);
+    assert_eq!(tall(desk), [82, 89]);
+    assert_eq!(tall(window(1280, 800, true)), [94, 119]);
+    assert_eq!(tall(window(500, 800, false)), [95, 120]);
     // A file over the limit, or of no length, stays a file card.
     let huge = Attachment {
         size: media::fetch::MAX_VIDEO + 1,
         ..wide.clone()
     };
-    assert_eq!(card_size(&huge, 700), None);
+    assert_eq!(card_size(&huge, 700, desk), None);
     assert_eq!(plays(&huge), None);
-    assert_eq!(card_size(&upload("x", "application/pdf", false), 700), None);
+    let page = upload("x", "application/pdf", false);
+    assert_eq!(card_size(&page, 700, desk), None);
+}
+
+#[test]
+fn a_small_window_puts_the_time_under_the_waveform() {
+    for (w, under) in [(521, false), (520, true)] {
+        let style = Type::default().within(w, 800, false);
+        let file = upload("b", "audio/mpeg", false);
+        let card = Rect::new(0, 0, 400, card_size(&file, 400, style).unwrap().1);
+        let at = sound_parts(&file, card, "0:00 / 3:04", style);
+        let wave = at.parts[1].1;
+        assert_eq!(at.time.y >= wave.y + wave.height as i32, under, "{w}");
+        assert_eq!(at.time.x == wave.x, under, "{w}");
+    }
+}
+
+#[test]
+fn the_band_between_the_controls_does_not_play_the_video() {
+    let mut c = scene(1280, 800);
+    held(&mut c);
+    post(&mut c, vec![vec![video("v", 1280, 720, 9.)]]);
+    let play = part(&c, 0, 0, Part::Play);
+    let seek = part(&c, 0, 0, Part::Seek);
+    let mut at = |x, y| {
+        c.event(Event::Move(x, y), 0);
+        c.event(Event::Down, 0);
+        c.event(Event::Up, 0);
+        c.take_action().is_some()
+    };
+    assert!(!at(play.x + play.width as i32 + 70, play.y + 15));
+    assert!(at(seek.x + 60, seek.y - 40));
+}
+
+#[test]
+fn play_grows_under_the_pointer_and_the_window_then_rests() {
+    let mut c = scene(1280, 800);
+    post(&mut c, vec![vec![upload("a", "audio/ogg", true)]]);
+    let mut s = Surface::recorder(1280, 800);
+    let mut draw = |c: &ChatScene, now| {
+        s.reset();
+        s.frame(now, stellarr_ui::motion::Reduce::Off);
+        c.draw(&mut s);
+        // Only what the pointer scales is drawn as a group.
+        (s.layers().len(), s.next_frame().is_some())
+    };
+    for now in [0, 1000] {
+        draw(&c, now);
+    }
+    let resting = draw(&c, 2000);
+    let r = part(&c, 0, 0, Part::Play);
+    c.event(Event::Move(r.x + 16, r.y + 16), 2000);
+    draw(&c, 2000);
+    let growing = draw(&c, 2045);
+    assert!(growing.0 > resting.0 && growing.1);
+    let grown = draw(&c, 3000);
+    assert!(grown.0 > resting.0 && !grown.1);
+    c.event(Event::Leave, 3000);
+    draw(&c, 3000);
+    assert_eq!(draw(&c, 4000), resting);
 }
 
 #[test]
@@ -227,7 +292,7 @@ fn rows_make_room_for_their_players_at_1280_and_narrow() {
             let f = &row.wire().unwrap().attachments[0];
             assert_eq!(plays(f), Some(kind));
             assert_eq!(f.is_voice_message, voice);
-            let (cw, ch) = card_size(f, column).unwrap();
+            let (cw, ch) = card_size(f, column, c.appearance.style).unwrap();
             assert!(cw <= column.min(420), "{w}: {cw} in {column}");
             assert_eq!(row.extra_height(column, c.appearance.style), 6 + ch);
             // Every part lies on the card, inside the column.
