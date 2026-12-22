@@ -121,6 +121,25 @@ mod tests {
         assert_eq!(drawn(None), (true, false, bytes(ground)));
     }
 
+    /// `.us-brand .av` widens the 32 px face and leaves its dot alone.
+    #[test]
+    fn the_face_of_the_settings_has_the_small_ones_dot() {
+        let scene = ChatScene::connected(400, 300, "Klub".into(), "Ja".into(), vec!["a".into()]);
+        let green = bytes(scene.appearance.tones.presence_online);
+        let across = |size: u32| {
+            let mut s = Surface::new(80, 80);
+            let at = Rect::new(10, 10, size, size);
+            scene.person_face(&mut s, at, "ada", Some("online"), PANEL);
+            // Its middle is 2 px in from the face's corner.
+            let edge = 10 + size as i32;
+            let near = |p: [u8; 3]| p.iter().zip(green).all(|(a, b)| a.abs_diff(b) < 40);
+            (edge - 6..80)
+                .filter(|x| near(pixel(&s, *x, edge - 2)))
+                .count()
+        };
+        assert_eq!([32, 36, 40].map(across), [6, 6, 8]);
+    }
+
     #[test]
     fn the_ring_fades_with_speech_and_then_rests() {
         let scene = ChatScene::connected(400, 300, "Klub".into(), "Ja".into(), vec!["a".into()]);

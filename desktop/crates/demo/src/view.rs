@@ -111,11 +111,12 @@ pub(super) fn presence_dot(
     line: Color,
     tones: &appearance::Tones,
 ) {
-    // `--av-dot` and `--av-dot-line` for the avatar scale's steps.
+    // `--av-dot` and `--av-dot-line` for the avatar scale's steps. The
+    // settings' own face is the 32 px one drawn at 36, and keeps its dot.
     let (dot, keyline) = match size {
         0..=24 => (8, 2),
-        25..=32 => (10, 2),
-        33..=40 => (12, 2),
+        25..=36 => (10, 2),
+        37..=40 => (12, 2),
         _ => (16, 3),
     };
     // 30% of it past the face, to the nearest pixel as Chrome lays it out.
