@@ -1143,7 +1143,8 @@ fn fits(line: &str, font: Font, max_width: u32, round: u64) -> Option<usize> {
     Some(line.len())
 }
 
-/// Greedily wraps by rounded pixel advance, returning borrowed lines.
+/// Greedily wraps by rounded pixel advance, returning borrowed lines. A line
+/// ends where the browser lets it, see [breaks()].
 ///
 /// LF, CR and CRLF force breaks. Empty input yields one empty line, and a
 /// trailing break yields a final empty line. ASCII spaces are trimmed at
@@ -1193,7 +1194,7 @@ fn wrap_inner(
                 *last_space = Some(i);
             } else if i > 0 && *pen / 64 > u64::from(max_width) {
                 // Only the last partial word can be revisited on the next line.
-                let split = last_space.unwrap_or(i);
+                let split = breaks::last(line, *last_space, i).unwrap_or(i);
                 return Some((line[..split].trim_end_matches(' '), &line[split..]));
             }
             None
@@ -1845,6 +1846,28 @@ mod tests {
     }
 
     #[test]
+    fn lines_end_inside_a_word_where_the_browser_ends_them() {
+        let limit = width("dziś, 19:00–", 15);
+        assert!(wrap("dziś, 19:00–22:00", 15, limit).eq(["dziś, 19:00–", "22:00"]));
+        assert!(wrap("dziś, 19:00–22:00", 15, limit - 1).eq(["dziś,", "19:00–", "22:00"]));
+        // Only as much of the word as fits stays, and a word that has no such
+        // place still goes down whole.
+        let limit = width("Szyfrowane end-to-e", 15);
+        assert!(wrap("Szyfrowane end-to-end", 15, limit).eq(["Szyfrowane end-to-", "end"]));
+        let limit = width("albo https://a.b/", 15);
+        assert!(wrap("albo https://a.b/c", 15, limit).eq(["albo", "https://a.b/c"]));
+        // A face for a part of it changes nothing, nor do the system's letters.
+        let face = Face::new(15, 400);
+        let bold = |at: usize| if at < 4 { face.weight(700) } else { face };
+        let limit = face.weight(700).width("GIF-") + 4;
+        assert!(
+            face.wrap_parts("GIF-ów", limit, Some(bold))
+                .eq(["GIF-", "ów"])
+        );
+        assert!(wrap("漢字-字", 15, width("漢字-", 15)).eq(["漢字-", "字"]));
+    }
+
+    #[test]
     fn a_strict_room_takes_no_part_of_a_pixel_more() {
         // The foot of the sign-in page at 420 px, which Chrome breaks: it is
         // less than half a pixel wider than its 380.
@@ -1949,7 +1972,7 @@ mod tests {
         [171, 185, 200, 214, 233, 262, 276, 291, 364, 407, 218, 160, 189, 207, 148, 158, 188, 201, 204, 231, 157, 235, 172, 158, 159, 161],
         [2149, 2327, 2507, 2686, 2933, 3299, 3482, 3666, 4582, 5132, 2749, 2016, 2383, 2608, 1862, 1983, 2363, 2524, 2566, 2908, 1969, 2955, 2155, 1975, 1989, 2021],
     ];
-    const PINNED_BREAKS: u64 = 0x552f5b4d7fdf9351;
+    const PINNED_BREAKS: u64 = 0xa271341d53a93a61;
 
     #[test]
     fn every_glyph_keeps_its_cache_slot() {

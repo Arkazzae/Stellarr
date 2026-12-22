@@ -56,6 +56,48 @@ pub fn breaks(text: &str) -> impl Iterator<Item = usize> {
     })
 }
 
+/// Where the last line that ends before byte `i` of `line` ends: in the word
+/// the character at `i` belongs to, or at `space`, the last one before it.
+/// Read only when a line is full, and no further than `i`.
+pub(super) fn last(line: &str, space: Option<usize>, i: usize) -> Option<usize> {
+    let from = space.map_or(0, |at| at + 1);
+    let to = i + line[i..].chars().next().map_or(0, char::len_utf8);
+    let word = &line[from..to];
+    if whole(word) {
+        return space;
+    }
+    let within = breaks(word).last();
+    within.map(|at| from + at).or(space)
+}
+
+/// Whether the bytes of a word alone tell that no line may end in it, as they
+/// do for nearly every one: letters and digits, or ASCII without the marks
+/// [ascii] asks about.
+fn whole(word: &str) -> bool {
+    const LETTER: u8 = 1;
+    const MARK: u8 = 2;
+    const ASK: u8 = 4;
+    const KINDS: [u8; 256] = {
+        let mut kinds = [ASK; 256];
+        let mut byte = 0;
+        while byte < 256 {
+            kinds[byte] = match byte as u8 {
+                b'0'..=b'9' | b'A'..=b'Z' | b'a'..=b'z' => 0,
+                b'-' | b'?' | b'(' | b'<' | b'[' | b'{' => ASK,
+                b'!'..=b'~' => MARK,
+                // The rest of Latin, Greek and Cyrillic, and what follows
+                // the first byte of any letter.
+                0x80..=0xbf | 0xc3..=0xc8 | 0xce..=0xd3 => LETTER,
+                _ => ASK,
+            };
+            byte += 1;
+        }
+        kinds
+    };
+    let kinds = word.bytes().fold(0, |all, byte| all | KINDS[byte as usize]);
+    kinds & ASK == 0 && kinds != LETTER | MARK
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -102,6 +144,31 @@ mod tests {
             "ab.cd...ef",
         ] {
             assert_eq!(marked(&shown.replace('¦', "")), shown);
+        }
+    }
+
+    #[test]
+    fn a_word_told_by_its_bytes_has_no_place() {
+        for word in [
+            "wzgórze",
+            "ŹDŹBŁO",
+            "20:30",
+            "https://a.b/c",
+            "Привіт",
+            "Ωμέγα",
+        ] {
+            assert!(whole(word) && breaks(word).next().is_none(), "{word}");
+        }
+        // Each pair of what the web's font draws and some it does not.
+        let known = include_str!("characters.txt").chars().filter(|&c| c != ' ');
+        let known: Vec<char> = known.chain("Жя字🙂\u{ad}\u{5be}ب".chars()).collect();
+        for a in &known {
+            for b in &known {
+                let word = format!("a{a}{b}");
+                assert!(!whole(&word) || breaks(&word).next().is_none(), "{word}");
+                let i = word.len() - b.len_utf8();
+                assert_eq!(last(&word, None, i), breaks(&word).last(), "{word}");
+            }
         }
     }
 }

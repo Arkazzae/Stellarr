@@ -225,7 +225,7 @@ pub(super) fn wrapped(line: &str, size: u32, limit: u32) -> Option<(&str, Option
     let split = if line[end..].starts_with(' ') {
         end
     } else {
-        line[..end].rfind(' ').unwrap_or(end)
+        super::breaks::last(line, line[..end].rfind(' '), end).unwrap_or(end)
     };
     let tail = line[split..].trim_start_matches(' ');
     let tail = if tail.starts_with(['\r', '\n']) {
