@@ -40,6 +40,10 @@ impl DeviceTheme {
     pub fn system_light(&self) -> bool {
         self.system_light
     }
+    /// Whether a light frame goes with it.
+    pub fn pale_frame(&self) -> bool {
+        pale(self.colors[0])
+    }
     /// The system's scheme, which a theme may follow.
     pub fn scheme(&mut self, light: bool) {
         self.system_light = light;
@@ -85,6 +89,7 @@ fn a_kept_theme_colours_the_outline_and_follows_the_system() {
     look.scheme(true);
     let light = ground(&look);
     assert!(light[0] > 200 && dark[0] < 50, "{light:?} {dark:?}");
+    assert!(look.pale_frame() && !DeviceTheme::default().pale_frame());
     // What was chosen in the app shows after it, but for the demo's.
     let mut chat = ChatScene::new(320, 300, 0);
     chat.choose_theme(Theme::default());

@@ -73,6 +73,7 @@ An empty instance opens the owner setup in three steps.
 - The app's icon counts unread private messages and mentions: on the Windows taskbar button, on the app's icon in the Dock on macOS, and on Linux in docks that read the launcher entry signal, such as KDE Plasma, Ubuntu's dock and Dash to Dock.
 - On macOS the menu bar has the usual entries for the app, editing, zoom, full screen and the window, with their Command keys.
 - On macOS the red button and ⌘W close the window and leave the app in the Dock: you stay signed in, notifications and the count keep coming, and a call goes on. A click on the app in the Dock or on a notification brings the window back as it was, and so does **Główne okno** in the **Okno** menu. ⌘Q ends the app. On Windows and Linux closing the window ends it.
+- The window's title bar is light or dark with the app's theme. On Linux that depends on the desktop, which may draw the bar its own way.
 
 ## Use text channels
 

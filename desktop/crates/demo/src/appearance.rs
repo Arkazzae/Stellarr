@@ -195,6 +195,12 @@ fn luminance(c: Color) -> f32 {
     };
     0.2126 * f(c.r) + 0.7152 * f(c.g) + 0.0722 * f(c.b)
 }
+/// Whether a window with this ground takes dark letters, and a light frame.
+/// The scheme does not say it: the dark one may be pale under colours of
+/// one's own.
+fn pale(ground: Color) -> bool {
+    readable(ground) != WHITE
+}
 fn contrast(a: Color, b: Color) -> f32 {
     let (x, y) = (luminance(a), luminance(b));
     (x.max(y) + 0.05) / (x.min(y) + 0.05)
@@ -405,6 +411,10 @@ impl ChatScene {
     /// the colour card then changes every window while the pointer moves.
     pub fn recoloured(&mut self) -> bool {
         std::mem::take(&mut self.appearance.recoloured)
+    }
+    /// Whether a light frame goes with the app's windows.
+    pub fn pale_frame(&self) -> bool {
+        pale(self.appearance.colors[0])
     }
     pub fn system_scheme(&mut self, light: bool) {
         self.appearance.system_light = light;
@@ -786,6 +796,46 @@ mod tests {
                 ns[index] = start.elapsed().as_nanos() / 100;
             }
             println!("preset/custom ns {ns:?}");
+        }
+    }
+    #[test]
+    fn a_frame_goes_by_the_ground_and_not_by_the_scheme() {
+        let mut c = ChatScene::new(1280, 800, 1);
+        let mut frame = |theme: &Theme, system| {
+            c.system_scheme(system);
+            c.receive_theme(Some(theme.clone()));
+            c.pale_frame()
+        };
+        // A scheme of one's own whatever the system's, or the system's.
+        for preset in 0..PRESETS.len() {
+            for (light, system) in [(false, false), (false, true), (true, false), (true, true)] {
+                let own = Theme {
+                    preset,
+                    light,
+                    ..Default::default()
+                };
+                assert_eq!(frame(&own, system), light, "{preset}");
+                let follows = Theme {
+                    system: true,
+                    ..own
+                };
+                assert_eq!(frame(&follows, system), system, "{preset}");
+            }
+        }
+        // The dark scheme takes a person's colours as they are.
+        for (ground, pale) in [("14161c", false), ("f4f1ea", true)] {
+            let mut mine = Custom::fork(3);
+            for surface in [0, 2, 3] {
+                assert!(mine.set_hex(surface, ground));
+            }
+            let theme = Theme {
+                own: true,
+                custom: Some(mine.into()),
+                system: true,
+                ..Default::default()
+            };
+            assert_eq!(frame(&theme, false), pale, "{ground}");
+            assert!(frame(&theme, true), "{ground} in the light scheme");
         }
     }
     #[test]

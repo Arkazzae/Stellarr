@@ -1,5 +1,6 @@
 //! What macOS tells an app itself and not one of its windows: that it was
-//! opened while it runs, and that a window has left the full screen.
+//! opened while it runs, that a window has left the full screen, and that
+//! the system has turned light or dark.
 use block2::RcBlock;
 use objc2::{
     DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send,
@@ -8,8 +9,11 @@ use objc2::{
     sel,
 };
 use objc2_app_kit::{NSApplication, NSWindowDidExitFullScreenNotification};
-use objc2_foundation::{NSAppleEventManager, NSNotification, NSNotificationCenter};
-use std::{cell::OnceCell, ptr::NonNull, rc::Rc};
+use objc2_foundation::{
+    NSAppleEventManager, NSKeyValueObservingOptions, NSNotification, NSNotificationCenter,
+    NSObjectNSKeyValueObserverRegistration, NSString, ns_string,
+};
+use std::{cell::OnceCell, ffi::c_void, ptr::NonNull, rc::Rc};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Told {
@@ -19,6 +23,8 @@ pub enum Told {
     Front,
     /// This window is back from the full screen.
     Left(u64),
+    /// The system may show apps light now, or dark.
+    Scheme,
 }
 
 thread_local! {
@@ -49,6 +55,17 @@ pub fn watch(told: impl Fn(Told) + 'static) {
             forEventClass: code(b"aevt"),
             andEventID: code(b"rapp"),
         ];
+    }
+    let app = NSApplication::sharedApplication(main);
+    // SAFETY: `Ear` answers for the one path it is given, wants no context
+    // and is never let go of.
+    unsafe {
+        app.addObserver_forKeyPath_options_context(
+            &ear,
+            ns_string!("effectiveAppearance"),
+            NSKeyValueObservingOptions::empty(),
+            std::ptr::null_mut(),
+        );
     }
     let left = RcBlock::new(move |note: NonNull<NSNotification>| {
         // SAFETY: the centre's own notification, alive during the call.
@@ -107,6 +124,18 @@ define_class!(
         #[unsafe(method(opened:answer:))]
         fn opened(&self, _: Option<&AnyObject>, _: Option<&AnyObject>) {
             (self.ivars())(Told::Opened)
+        }
+
+        // SAFETY: the signature is NSObject's.
+        #[unsafe(method(observeValueForKeyPath:ofObject:change:context:))]
+        fn changed(
+            &self,
+            _: Option<&NSString>,
+            _: Option<&AnyObject>,
+            _: Option<&AnyObject>,
+            _: *mut c_void,
+        ) {
+            (self.ivars())(Told::Scheme)
         }
     }
 );

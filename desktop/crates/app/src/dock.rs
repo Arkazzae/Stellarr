@@ -151,6 +151,7 @@ impl State {
                 let ours = window == u64::from(self.main.window.id());
                 self.follow_close(events, ours, mode)
             }
+            Told::Scheme => self.follow_scheme(events),
         }
     }
 }

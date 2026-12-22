@@ -11,6 +11,7 @@ mod gpu;
 mod input;
 mod instance;
 mod journal;
+mod look;
 mod notices;
 mod pacing;
 mod place;
@@ -160,6 +161,9 @@ enum Wake {
     Beat(Role, Instant),
     /// The next step of `--pacing`.
     Pace(pacing::Step),
+    /// The system may show apps light now, or dark.
+    #[cfg(windows)]
+    Scheme,
     /// What macOS tells the app itself.
     #[cfg(target_os = "macos")]
     Dock(stellarr_client::dock::Told),
@@ -741,6 +745,7 @@ struct State {
     coarse: bool,
     place: place::Keeper,
     shelf: dock::Shelf,
+    look: look::Look,
     /// What keeps the computer and its display on.
     awake: Awake,
     wake: EventLoopProxy<crate::Wake>,
@@ -765,6 +770,8 @@ impl State {
         } else {
             (Default::default(), attributes)
         };
+        let look = look::Look::new(events, &wake);
+        let attributes = attributes.with_theme(look.frame());
         // A second start finds the main window by its class.
         #[cfg(windows)]
         let attributes = winit::platform::windows::WindowAttributesExtWindows::with_class_name(
@@ -819,15 +826,14 @@ impl State {
             coarse: mode.live() && stellarr_client::system::coarse_pointer(),
             place,
             shelf: Default::default(),
+            look,
             awake: Awake::default(),
             #[cfg(feature = "shots")]
             shots: Default::default(),
             wake,
         };
         state.scene.coarse(state.coarse);
-        state
-            .scene
-            .scheme(state.main.window.theme() == Some(winit::window::Theme::Light));
+        state.scene.scheme(state.look.system_light());
         state.main.percent = state.place.zoom();
         state.main.resize(&mut state.scene)?;
         Ok(state)
@@ -1012,6 +1018,7 @@ impl State {
                 self.focused = Some(role);
                 self.calm.refresh();
                 self.sync_coarse();
+                self.follow_scheme(events);
                 if role == Role::Main {
                     let now = self.now();
                     if let Some(chat) = self.scene.shortcut_scene() {
@@ -1160,10 +1167,6 @@ impl State {
         let main = &mut self.main;
         main.adapter.process_event(&main.window, &event);
         match event {
-            WindowEvent::ThemeChanged(theme) => {
-                self.scene.scheme(theme == winit::window::Theme::Light);
-                self.redraw(Cause::Input);
-            }
             WindowEvent::Occluded(hidden) => {
                 main.hidden = hidden;
                 main.sync_access(&mut self.scene);
@@ -1409,6 +1412,7 @@ impl State {
                 let (w, h) = POPOUT_SIZE;
                 let attributes = Window::default_attributes()
                     .with_active(mode == Mode::Interactive)
+                    .with_theme(self.look.frame())
                     .with_inner_size(LogicalSize::new(w, h))
                     .with_min_inner_size(LogicalSize::new(320, 300));
                 // The web's call window keeps the app's title.
@@ -1508,6 +1512,7 @@ impl State {
             .with_decorations(false)
             .with_window_level(WindowLevel::AlwaysOnTop)
             .with_active(false)
+            .with_theme(self.look.frame())
             .with_inner_size(LogicalSize::new(w, h))
             .with_min_inner_size(LogicalSize::new(160, 90));
         let Some(screen) = self
@@ -2341,6 +2346,8 @@ impl ApplicationHandler<Wake> for App {
                     pacing.took(name, from.elapsed())
                 }
             }
+            #[cfg(windows)]
+            Wake::Scheme => s.follow_scheme(events),
             #[cfg(target_os = "macos")]
             Wake::Dock(told) => s.told(events, told, self.mode),
             #[cfg(feature = "shots")]
@@ -2396,6 +2403,7 @@ impl ApplicationHandler<Wake> for App {
                     s.front(events, self.mode);
                 }
             }
+            s.sync_frames();
             s.place.settle(&s.main.window, false);
             s.sync_windows(events, &self.wake, self.mode);
             if interactive {

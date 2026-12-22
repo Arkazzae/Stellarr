@@ -40,6 +40,13 @@ fn last_theme() -> Theme {
     last.map(|(_, theme)| theme).unwrap_or_default()
 }
 
+/// Whether the app starts light, on a system that is light or is not.
+pub fn starts_light(system: bool) -> bool {
+    let mut theme = DeviceTheme::new(last_theme());
+    theme.scheme(system);
+    theme.pale_frame()
+}
+
 /// Leaving a channel marks it read, as the web does, whether or not its
 /// messages have come yet. Arriving does not: that would erase the unread
 /// line before the reader saw it. The count goes with the channel, so the
@@ -836,6 +843,14 @@ impl Session {
             login.draw(s, &self.theme)
         } else if let Some(chat) = &self.chat {
             chat.draw(s)
+        }
+    }
+
+    /// Whether a light frame goes with that.
+    pub fn pale_frame(&self) -> bool {
+        match &self.chat {
+            Some(chat) if !self.switching && self.login.is_none() => chat.pale_frame(),
+            _ => self.theme.pale_frame(),
         }
     }
 
