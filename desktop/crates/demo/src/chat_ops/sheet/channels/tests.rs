@@ -96,6 +96,27 @@ fn rows_stand_as_in_the_browser() {
     assert_eq!((loose.x, held.x, grip(section("g1")).x), (388, 412, 388));
     let (edit, _) = f.rect(&Hit::Act(Act::EditChannel("a".into()))).unwrap();
     assert_eq!((edit.y, edit.x + edit.width as i32), (205, 1130));
+    // What a button says takes the nearest pixel of its own: in Chrome it is
+    // drawn at 213, 283, 355, 427, 497, 573, 645 and 715.
+    let mut paper = Surface::new(1280, 800);
+    let mut label = |hit: Hit| {
+        let (r, _) = f.rect(&hit).unwrap();
+        let part = f.paint.iter().find_map(|p| match p {
+            Paint::Own(at, part) if *at == r => Some(part),
+            _ => None,
+        });
+        part.unwrap().draw(&s, &mut paper, r, State::default());
+        let row = |y: i32| {
+            let from = 4 * (1280 * y as usize + r.x as usize + 8);
+            &paper.pixels()[from..from + 4 * (r.width as usize - 16)]
+        };
+        let blank = row(r.y + 2).to_vec();
+        (r.y + 2..).find(|y| row(*y) != blank).unwrap()
+    };
+    let rooms = ["a", "b", "c", "d", "e", "f"];
+    let tops = rooms.map(|id| label(Hit::Act(Act::EditChannel(id.into()))));
+    let from_first = tops.map(|y| y - tops[0]);
+    assert_eq!(from_first, [0, 70, 214, 284, 432, 502]);
 }
 
 #[test]

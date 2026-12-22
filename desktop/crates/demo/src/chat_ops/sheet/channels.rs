@@ -657,7 +657,7 @@ impl Piece for Tree {
                 });
             let middle = body.middle(px(row.y));
             let mut paint = vec![Paint::Own(row, Box::new(body))];
-            for (sort, name, deed) in parts {
+            for (sort, name, mut deed) in parts {
                 let (w, h, out) = grip(f.touch);
                 let r = Rect::new(x - out, snap(middle - px(h as i32) / 2), w, h);
                 let handle = Grip {
@@ -670,7 +670,7 @@ impl Piece for Tree {
                 paint.push(Paint::Own(r, Box::new(handle)));
                 let (wide, high) = f.button(&deed);
                 let end = at.x + at.width as i32 - wide as i32;
-                let r = Rect::new(end, snap(middle - px(high as i32) / 2), wide, high);
+                let r = deed.at(end, middle - px(high as i32) / 2, (wide, high));
                 f.targets.push((r, Hit::Act(deed.act.clone()), true));
                 let deed = Edit {
                     of: of.clone(),
