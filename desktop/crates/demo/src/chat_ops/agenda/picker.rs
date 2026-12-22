@@ -286,9 +286,13 @@ impl Picker {
         if !self.allowed(day) {
             return false;
         }
+        self.show(day);
+        true
+    }
+    /// Opens on `day` anew, also on one that can no longer be chosen.
+    pub(super) fn show(&mut self, day: Date) {
         self.day = day;
         self.view = first_of(day);
-        true
     }
     pub(crate) fn clock(&self) -> Option<(i8, i8)> {
         read_time(&self.time.as_ref()?.body)

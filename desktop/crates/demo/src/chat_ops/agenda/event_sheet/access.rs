@@ -33,7 +33,7 @@ impl EventSheet {
             Field::Channel => (Role::ComboBox, web!("composer.event.channel"), place),
             Field::Place => (Role::TextInput, web!("composer.event.place"), place),
             Field::Day => {
-                let day = day_label(self.calendar.day);
+                let day = day_label(self.day);
                 let name = format!("{}: {day}", web!("composer.event.date"));
                 return (Role::Button, name, time);
             }

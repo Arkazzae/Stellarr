@@ -132,7 +132,11 @@ pub(in crate::chat_ops) struct EventSheet {
     pub voice: bool,
     channel: Option<String>,
     pub place: Draft,
-    pub calendar: Picker,
+    /// The day it is on.
+    day: Date,
+    /// The month to pick it from. The arrows walk days there; one is taken
+    /// by a press or Enter, and closing the month any other way leaves `day`.
+    calendar: Picker,
     open: bool,
     pub start: Draft,
     pub end: Draft,
@@ -215,6 +219,7 @@ impl EventSheet {
             .or_else(|| voices.first().map(|v| v.0.clone()));
         let text = |value: Option<&str>| picker::draft(value.unwrap_or_default().into());
         Self {
+            day,
             calendar: Picker::days(zone.clone(), fixed, day, DAYS_AHEAD),
             original: e.map(Version::from),
             kept: starts.map(|s| (s, ends)),
@@ -255,7 +260,7 @@ impl EventSheet {
     }
     fn starts(&self) -> Option<Timestamp> {
         let (h, m) = read_time(&self.start.body)?;
-        clock::instant_at(self.calendar.day, h, m, &self.zone)
+        clock::instant_at(self.day, h, m, &self.zone)
     }
     /// An end at or before the start is the next day's: an evening into the night.
     pub(in crate::chat_ops) fn next_day(&self) -> bool {
@@ -267,9 +272,9 @@ impl EventSheet {
     fn ends(&self) -> Option<Timestamp> {
         let (h, m) = read_time(&self.end.body)?;
         let day = if self.next_day() {
-            clock::add_days(self.calendar.day, 1)
+            clock::add_days(self.day, 1)
         } else {
-            self.calendar.day
+            self.day
         };
         clock::instant_at(day, h, m, &self.zone)
     }
@@ -473,12 +478,14 @@ impl EventSheet {
             Field::Day => {
                 self.open = !self.open;
                 if self.open {
+                    self.calendar.show(self.day);
                     self.focus = CALENDAR
                 }
             }
             Field::Calendar(Part::Prev) => self.calendar.shift(-1),
             Field::Calendar(Part::Next) => self.calendar.shift(1),
             Field::Calendar(_) => {
+                self.day = self.calendar.day;
                 self.open = false;
                 self.focus = Field::Day
             }
@@ -873,7 +880,7 @@ impl ChatScene {
                     };
                     self.paint_well(s, r, well);
                     let room = r.width.saturating_sub(15 + 8 + 16 + 15);
-                    let day = day_label(sheet.calendar.day);
+                    let day = day_label(sheet.day);
                     let day = crate::shell::ellipsize_face(&day, TEXT, room);
                     TEXT.draw(s, r.x + 15, TEXT.line(r.y, r.height), &day, INK);
                     let y = r.y + (r.height as i32 - 16) / 2;
@@ -1088,8 +1095,7 @@ impl ChatScene {
                     Some(Under::Beside) => self.close_event_sheet(),
                     Some(Under::Day(day)) => {
                         if sheet.calendar.choose(day) {
-                            sheet.open = false;
-                            sheet.focus = Field::Day;
+                            sheet.press(CALENDAR)
                         }
                     }
                     Some(Under::Field(field)) if sheet.draft(field).is_none() => {
@@ -1298,7 +1304,7 @@ mod tests {
     #[test]
     fn new_event_starts_tomorrow_evening_in_voice() {
         let s = EventSheet::new(&editor(None), warsaw(), Some(at("2026-11-26T15:30:00Z")));
-        assert_eq!(s.calendar.day, Date::new(2026, 11, 27).unwrap());
+        assert_eq!(s.day, Date::new(2026, 11, 27).unwrap());
         assert_eq!(s.start.body, "20:00");
         assert!(s.voice && !s.ready(), "a name is still missing");
         let mut s = s;
@@ -1329,7 +1335,7 @@ mod tests {
             ("2026-10-25 22:30", "2026-10-26 01:30")
         );
         // A night across the change: 2:30 comes twice and the first one counts.
-        s.calendar.choose(Date::new(2026, 10, 24).unwrap());
+        s.day = Date::new(2026, 10, 24).unwrap();
         let d = s.data().unwrap();
         assert_eq!(
             (d.start.as_str(), d.end.as_str()),
@@ -1539,12 +1545,22 @@ mod tests {
             c.event(Event::Tab { reverse: false }, 0);
         }
         assert_eq!(sheet(&c).focus, Field::Day);
+        // Escape closes the month alone, and the days walked to are not taken.
+        let day = |d| Date::new(2026, 3, d).unwrap();
+        c.event(Event::Key(Key::Enter), 0);
+        c.event(Event::Key(Key::Down), 0);
+        assert_eq!(sheet(&c).calendar.day, Date::new(2026, 4, 4).unwrap());
+        c.event(Event::Key(Key::Escape), 0);
+        assert!(!sheet(&c).open && sheet(&c).focus == Field::Day);
+        assert_eq!(sheet(&c).day, day(28));
         c.event(Event::Key(Key::Enter), 0);
         assert_eq!(sheet(&c).focus, Field::Calendar(Part::Grid));
+        assert_eq!(sheet(&c).calendar.day, day(28));
         c.event(Event::Key(Key::Right), 0);
         c.event(Event::Key(Key::Right), 0);
+        assert_eq!(sheet(&c).day, day(28));
         c.event(Event::Key(Key::Enter), 0);
-        assert_eq!(sheet(&c).calendar.day, Date::new(2026, 3, 30).unwrap());
+        assert_eq!(sheet(&c).day, day(30));
         assert_eq!(sheet(&c).focus, Field::Day);
         c.event(Event::Tab { reverse: false }, 0);
         c.event(Event::Text("19:45".into()), 0);
