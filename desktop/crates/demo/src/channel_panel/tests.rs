@@ -2,7 +2,7 @@ use super::list::Kind;
 use super::*;
 
 fn scene(w: u32, h: u32) -> ChatScene {
-    ChatScene::connected(
+    ChatScene::writing(
         w,
         h,
         "Klub Nocny".into(),

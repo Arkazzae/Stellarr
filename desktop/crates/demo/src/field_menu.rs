@@ -445,7 +445,7 @@ mod tests {
     /// selected.
     fn field(words: &str, from: usize, to: usize) -> ChatScene {
         let names = vec!["ogólny".into()];
-        let mut c = ChatScene::connected(1280, 620, "Serwer".into(), "Ja".into(), names);
+        let mut c = ChatScene::writing(1280, 620, "Serwer".into(), "Ja".into(), names);
         c.event(Event::Text(words.into()), 0);
         c.event(Event::Key(Key::Home), 0);
         for _ in 0..from {

@@ -67,6 +67,7 @@ mod tests {
         scene.take_action();
         scene.social_result(View::Conversation(state(), "dm".into(), page(false)));
         scene.social_result(View::Unlocked("dm".into(), page(true)));
+        scene.give_field_keys(true);
         scene.event(Event::Text("szkic".into()), 0);
         let call = scene.voice.as_mut().unwrap();
         call.call("dm", "Maja", "maja", true);
@@ -140,6 +141,7 @@ mod tests {
         scene.open_social();
         scene.take_action();
         scene.social_result(View::Conversation(list("off"), "dm".into(), page(false)));
+        scene.give_field_keys(true);
         scene.event(Event::Text("szkic".into()), 0);
         let call = scene.voice.as_mut().unwrap();
         call.call("dm", "Maja", "maja", false);

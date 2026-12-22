@@ -62,7 +62,7 @@ mod tests {
     /// field, and a field for a secret keeps even one held with Ctrl.
     #[test]
     fn voice_talk_key_is_kept_by_a_field_for_a_secret_alone() {
-        let mut s = ChatScene::connected(
+        let mut s = ChatScene::writing(
             1100,
             680,
             "Stellarr".into(),

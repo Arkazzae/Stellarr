@@ -31,6 +31,8 @@ mod panel;
 mod person;
 mod profile;
 mod question;
+#[cfg(test)]
+mod rest;
 mod room;
 mod talk;
 use super::*;
@@ -984,8 +986,9 @@ impl ChatScene {
         p.transferring = false;
         // An answer to the lists leaves the keyboard, and what another one
         // said, where they are.
+        let mut held = None;
         if asked.is_none() || !matches!(view, View::List(_) | View::Invited(..)) {
-            p.home.focus = None;
+            held = p.home.focus.take();
             p.notice = "";
         }
         match view {
@@ -1268,6 +1271,10 @@ impl ChatScene {
                     .conversations
                     .iter()
                     .any(|c| c.id == id && c.unread > 0 && c.plain());
+                // Its row keeps the keyboard, unless a drawer took it along.
+                let row = Button::Run(Op::Read(id.clone(), None));
+                p.home.focus = held.filter(|b| *b == row && self.geometry.w >= 768);
+                self.shell.beside.rests |= p.conversation.as_ref().is_none_or(|c| c.0 != id);
                 p.conversation = Some((id.clone(), page));
                 p.resume_dm_draft();
                 p.restore_profile(false);
@@ -1486,6 +1493,15 @@ impl ChatScene {
             Event::Move(x, y) => self.talk_hit(&controls, (x, y)),
             _ => None,
         };
+        // Whatever is under way, the field writes only with the keyboard.
+        let written = match event {
+            Event::Text(_) | Event::Extend(_) => true,
+            Event::Key(key) => !matches!(key, Key::Escape | Key::Enter),
+            _ => false,
+        };
+        if written && self.social.conversation.is_some() && !self.field_has_keys() {
+            return;
+        }
         let extend = matches!(event, Event::Extend(_));
         let aside = matches!(event, Event::Aside(_));
         let p = &mut self.social;
@@ -1517,6 +1533,9 @@ impl ChatScene {
                     self.social.field.anchor = None;
                 } else if matches!(self.social.pressed, Some(Button::Input | Button::Find)) {
                     self.picked.clear();
+                    if self.social.pressed == Some(Button::Input) {
+                        self.give_field_keys(true);
+                    }
                     if self.social.pressed == Some(Button::Input)
                         && let (Some(field), Some(at)) = (text, self.pointer)
                     {
@@ -1706,6 +1725,7 @@ impl ChatScene {
         if matches!(&action, Button::Run(Op::Read(id, None)) if here == Some(id.as_str())) {
             self.activity_gives_way();
             self.dm_drawer(false);
+            self.rest_field();
         }
         let p = &mut self.social;
         if p.busy() {
@@ -1908,7 +1928,7 @@ impl ChatScene {
             Button::Back if p.conversation.is_none() => {
                 stellarr_ui::text::clear_cache();
                 *p = p.kept();
-                self.focus.focused = Some(Control::Input);
+                self.focus.focused = None;
                 return;
             }
             Button::Back => Op::Refresh,
@@ -2713,6 +2733,7 @@ mod tests {
         scene.open_social();
         scene.social_result(View::Conversation(state(), "dm".into(), page(false)));
         scene.social_result(View::Unlocked("dm".into(), page(true)));
+        scene.give_field_keys(true);
         scene.event(Event::Text("draft".into()), 0);
         scene.event(Event::Drop("file".into()), 0);
         files::all_up(&mut scene);
@@ -2759,6 +2780,7 @@ mod tests {
         scene.open_social();
         scene.social_result(View::Conversation(state(), "dm".into(), page(false)));
         scene.social_result(View::Unlocked("dm".into(), page(true)));
+        scene.give_field_keys(true);
         scene.event(Event::Text("draft".into()), 0);
         scene.event(Event::Drop("file".into()), 0);
         files::all_up(&mut scene);
@@ -2827,6 +2849,7 @@ mod tests {
         scene.open_social();
         scene.social_result(View::Conversation(state(), "dm".into(), page(false)));
         scene.social_result(View::Unlocked("dm".into(), page(true)));
+        scene.give_field_keys(true);
         scene.take_action();
         let press = |s: &mut ChatScene, button: Button| {
             let rect = s
@@ -2999,6 +3022,7 @@ mod tests {
     #[test]
     fn private_panel_isolates_channel_draft_recipient_and_recovery_input() {
         let mut scene = chat();
+        scene.focus.focused = Some(Control::Input);
         scene.event(Event::Text("Szkic kanału".into()), 0);
         let control = |scene: &ChatScene, target| {
             scene
@@ -3055,6 +3079,7 @@ mod tests {
         assert!(matches!(unlock,Action::Social(Op::Unlock(id,peer,_)) if id=="dm" && peer=="maja"));
         assert!(scene.social.field.body.is_empty());
         scene.social_result(View::Unlocked("dm".into(), page(true)));
+        scene.give_field_keys(true);
         scene.event(Event::Text("Zgoda".into()), 0);
         scene.event(Event::Key(Key::Enter), 0);
         assert!(
@@ -3282,6 +3307,7 @@ mod tests {
             current_epoch_id: None,
         });
         scene.social_result(View::Conversation(list, "dm".into(), page(false)));
+        scene.give_field_keys(true);
         scene.event(Event::Text("szkic".into()), 0);
         scene.event(Event::Drop("a.png".into()), 0);
         scene.event(Event::Drop("b.png".into()), 0);

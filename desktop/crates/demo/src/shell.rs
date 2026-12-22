@@ -479,6 +479,13 @@ impl ChatScene {
         self.shell.server = i;
         self.shell.server_y = 0
     }
+    /// The pressed tile keeps the keyboard as its server opens, unless it was
+    /// in a drawer.
+    pub fn keep_server_focus(&mut self, old: &Self) {
+        if self.geometry.w >= 768 && matches!(old.focus.focused, Some(Server(_))) {
+            self.focus.focused = Some(Server(self.shell.server))
+        }
+    }
     pub fn server_icon(&mut self, i: usize, path: Option<String>) {
         if let Some(path) =
             path.filter(|p| i < self.shell.servers.len() && stellarr_client::images::valid(p))
@@ -1338,7 +1345,10 @@ impl ChatScene {
             }
             Hangup => {
                 self.leave_voice();
-                self.focus.focused = Some(Input);
+                // Its button goes with the call.
+                if self.focus.focused == Some(Hangup) {
+                    self.focus.focused = None
+                }
             }
             Menu => {
                 self.drop_panel_drawer();
@@ -1453,8 +1463,10 @@ impl ChatScene {
                 self.close_drawers();
                 self.shell.search = false;
                 self.shell.found = None;
+                // As on the web, the pressed row keeps the keyboard and the
+                // field waits for a press; a drawer takes its rows with it.
                 if self.geometry.w < 768 {
-                    self.focus.focused = Some(Input)
+                    self.focus.focused = None
                 }
             }
             AccountMenu => self.toggle_account(),

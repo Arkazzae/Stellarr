@@ -376,6 +376,9 @@ mod tests {
             "Ada Nowak".into(),
             vec!["ogólny".into()],
         );
+        for press in [Event::Move(240, 570), Event::Down, Event::Up] {
+            scene.event(press, 0);
+        }
         let mut bridge = Bridge::default();
         bridge.event(WindowEvent::InitialTreeRequested);
         let shown = |scene: &ChatScene| Snapshot::new(1., None, Some(scene));

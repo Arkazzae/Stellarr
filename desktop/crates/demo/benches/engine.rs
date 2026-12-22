@@ -320,6 +320,10 @@ fn composer(width: u32, height: u32) {
                 }),
                 false,
             );
+            let field = Event::Move(width as i32 / 2, height as i32 - 50);
+            for press in [field, Event::Down, Event::Up] {
+                scene.event(press, 0);
+            }
             scene.event(
                 Event::Text("Spotkajmy się o 20:30 przy zachodniej bramie, potem ".into()),
                 0,

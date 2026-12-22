@@ -46,8 +46,7 @@ fn carets_stand_on_the_browsers_pixels() {
     assert_eq!(typed.stands(Rect::new(0, 0, 60, 26)), 28);
 }
 fn scene(w: u32) -> ChatScene {
-    let mut scene =
-        ChatScene::connected(w, 620, "Serwer".into(), "Ja".into(), vec!["ogólny".into()]);
+    let mut scene = ChatScene::writing(w, 620, "Serwer".into(), "Ja".into(), vec!["ogólny".into()]);
     let users = [
         "everyone", "here", "wszyscy", "obecni", "marta", "ada", "żaba",
     ]
@@ -371,7 +370,7 @@ fn leaving_a_command_gives_the_draft_back() {
 #[test]
 fn a_command_stays_in_the_channel_it_was_given_in() {
     let names = ["a", "b"].map(String::from).to_vec();
-    let mut c = ChatScene::connected(1280, 620, "S".into(), "Ja".into(), names);
+    let mut c = ChatScene::writing(1280, 620, "S".into(), "Ja".into(), names);
     write(&mut c, "/ankieta");
     write(&mut c, " ");
     write(&mut c, "Kto?");
@@ -379,6 +378,7 @@ fn a_command_stays_in_the_channel_it_was_given_in() {
     for i in [1, 0] {
         c.focus.focused = Some(Control::Channel(i));
         c.activate_live();
+        c.focus.focused = Some(Control::Input);
         write(&mut c, "x");
         assert!(!c.commanding() && c.room().draft.body == "x");
     }

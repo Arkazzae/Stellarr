@@ -188,8 +188,14 @@ mod tests {
     fn ids(list: &[&str]) -> Vec<String> {
         list.iter().map(|id| id.to_string()).collect()
     }
+    /// With the caret in the open channel's field.
     fn scene(channels: &[String]) -> ChatScene {
-        ChatScene::connected(1280, 800, "Serwer".into(), "Ja".into(), channels.to_vec())
+        let (server, me) = ("Serwer".into(), "Ja".into());
+        let mut chat = ChatScene::connected(1280, 800, server, me, channels.to_vec());
+        for press in [Event::Move(640, 750), Event::Down, Event::Up] {
+            chat.event(press, 0);
+        }
+        chat
     }
     fn channel(server: &str, channel: &str) -> Place {
         Place::Channel {

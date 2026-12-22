@@ -262,6 +262,7 @@ mod tests {
     fn plain_profile_sends_once_and_retains_key_on_error() {
         let mut c = scene(false);
         c.social_result(View::Conversation(list(false), "dm".into(), page()));
+        c.give_field_keys(true);
         let Some(Op::Send {
             conversation,
             peer,
@@ -320,6 +321,7 @@ mod tests {
             matches!(c.take_action(),Some(Action::Social(Op::Unlock(_,_,s))) if s.reveal()=="A".repeat(64))
         );
         c.social_result(View::Unlocked("dm".into(), page()));
+        c.give_field_keys(true);
         assert!(c.take_profile_send().is_none());
         assert_eq!(c.social.field.body, "secret 🐝");
         c.event(Event::Key(Key::Enter), 0);

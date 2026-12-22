@@ -250,7 +250,7 @@ fn cardinal_forms() {
 #[test]
 fn explicit_error_boundary_preserves_identical_names_and_drafts() {
     let source = "Brak połączenia z serwerem.";
-    let mut scene = ChatScene::connected(320, 600, "s".into(), "m".into(), vec![source.into()]);
+    let mut scene = ChatScene::writing(320, 600, "s".into(), "m".into(), vec![source.into()]);
     scene.apply_locale(Locale::De);
     assert_eq!(worker_message(source), "Keine Verbindung zum Server.");
     assert_eq!(worker_message("unknown"), "unknown");

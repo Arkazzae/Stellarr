@@ -922,6 +922,7 @@ mod tests {
             current_epoch_id: None,
         });
         scene.social_result(View::Conversation(list, "dm".into(), page(true)));
+        scene.give_field_keys(true);
         scene.take_action();
         scene.event(Event::Text("Będę o ósmej".into()), 0);
         let t = tree(&scene);
@@ -958,6 +959,7 @@ mod tests {
             current_epoch_id: None,
         });
         scene.social_result(View::Conversation(list, "dm".into(), page(true)));
+        scene.give_field_keys(true);
         assert!(scene.social.editable());
         scene.event(Event::Text("Będę o ósmej".into()), 0);
         let t = tree(&scene);

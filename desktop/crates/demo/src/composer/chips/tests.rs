@@ -3,7 +3,7 @@ use crate::accessibility::{Snapshot, Target};
 use std::path::PathBuf;
 
 fn scene(w: u32, h: u32) -> ChatScene {
-    ChatScene::connected(
+    ChatScene::writing(
         w,
         h,
         "Home".into(),

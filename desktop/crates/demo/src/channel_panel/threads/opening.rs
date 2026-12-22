@@ -40,8 +40,7 @@ impl ChatScene {
         }
         let switching = i != self.active;
         if switching {
-            self.focus.focused = Some(Channel(i));
-            self.activate(Channel(i));
+            self.go_to_channel(i);
         }
         self.shell.drawer = false;
         self.shell.search = false;

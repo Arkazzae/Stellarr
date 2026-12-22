@@ -357,6 +357,7 @@ mod tests {
             next_cursor: None,
         };
         scene.social_result(View::Conversation(three(), id.into(), empty));
+        scene.give_field_keys(true);
     }
     fn social(scene: &mut ChatScene) {
         scene.open_social();
@@ -443,6 +444,7 @@ mod tests {
                     if way == Way::Sealed {
                         scene.social_result(View::Conversation(three(), id.into(), page(false)));
                         scene.social_result(View::Unlocked(id.into(), page(true)));
+                        scene.give_field_keys(true);
                     } else {
                         open(scene, id);
                     }
@@ -576,6 +578,7 @@ mod tests {
         social(&mut scene);
         scene.social_result(View::Conversation(three(), "dm".into(), page(false)));
         scene.social_result(View::Unlocked("dm".into(), page(true)));
+        scene.give_field_keys(true);
         scene.event(Event::Text("tajne".into()), 0);
         open(&mut scene, "a");
         assert!(scene.social.field.body.is_empty());
@@ -625,6 +628,7 @@ mod tests {
         scene.event(Event::Text("jawne".into()), 0);
         scene.social_result(View::Conversation(three(), "dm".into(), page(false)));
         scene.social_result(View::Unlocked("dm".into(), page(true)));
+        scene.give_field_keys(true);
         scene.event(Event::Text("tajne".into()), 0);
         let all = [pair("a", "jawne"), pair("dm", "tajne")];
         assert_eq!(held(&scene), all);
@@ -902,6 +906,7 @@ mod tests {
             let mut scene = wide();
             // An older message under encryption offers it.
             scene.social_result(View::Conversation(three(), "a".into(), page(false)));
+            scene.give_field_keys(true);
             scene.event(Event::Drop("mapa.png".into()), 0);
             scene.event(Event::Text("do Leona".into()), 0);
             press(&mut scene, Button::History);
@@ -929,6 +934,7 @@ mod tests {
         let mut scene = wide();
         scene.social_result(View::Conversation(three(), "dm".into(), page(false)));
         scene.social_result(View::Unlocked("dm".into(), page(true)));
+        scene.give_field_keys(true);
         scene.event(Event::Text("szkic".into()), 0);
         press(&mut scene, Button::Disable);
         scene.answer_in_private(false);
@@ -945,6 +951,7 @@ mod tests {
         for (id, button) in [("a", Button::History), ("dm", Button::Disable)] {
             let mut scene = wide();
             scene.social_result(View::Conversation(three(), id.into(), page(false)));
+            scene.give_field_keys(true);
             if id == "dm" {
                 scene.social_result(View::Unlocked("dm".into(), page(true)));
             }

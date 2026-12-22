@@ -275,7 +275,7 @@ impl ChatScene {
         self.move_sheet_off_lost_room(self.active, next);
         self.active = next;
         if matches!(self.focus.focused, Some(Channel(i)) if lost.contains(&i)) {
-            self.focus.focused = Some(Input);
+            self.focus.focused = None;
         }
         self.shell.reselect = true;
         self.relayout();

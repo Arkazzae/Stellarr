@@ -260,7 +260,7 @@ pub(super) fn dm_press(scene: &mut ChatScene, b: Button) {
         .1;
     super::tests::click(scene, rect);
 }
-/// A plain conversation, open.
+/// A plain conversation, open, with the caret in its field.
 #[cfg(test)]
 pub(super) fn dm_plain(w: u32, h: u32) -> ChatScene {
     use super::tests::{chat, page, state};
@@ -277,6 +277,7 @@ pub(super) fn dm_plain(w: u32, h: u32) -> ChatScene {
         current_epoch_id: None,
     });
     scene.social_result(View::Conversation(list, "dm".into(), page(false)));
+    scene.give_field_keys(true);
     scene
 }
 /// The author's messages: two waiting for "dm", one failed there, one

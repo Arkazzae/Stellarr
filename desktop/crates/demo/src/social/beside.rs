@@ -52,6 +52,9 @@ pub(crate) struct Beside {
     /// The chat's field has the keyboard. Opening the chat does not take it,
     /// as on web, so a talk key goes on working.
     keys: bool,
+    /// Nothing gave the conversation's field the keyboard since it came into
+    /// the room.
+    pub(super) rests: bool,
     /// Where the messages were when last looked at.
     place: Place,
     /// The conversation whose messages arrived out of sight.
@@ -225,18 +228,28 @@ impl ChatScene {
         self.settle_side();
     }
     /// Typing goes to the conversation's field while nothing else holds the
-    /// focus. Beside a call it takes a press on the field, or Tab, first, and
+    /// focus. As on web, it takes a press on the field, or Tab, first, and
     /// an open drawer took the focus with the press that opened it. A step's
     /// card over either has the code's field.
     pub(super) fn field_has_keys(&self) -> bool {
         match self.talk_place() {
-            Place::Room => self.social.security.is_some() || !self.floating() && !self.rail_only(),
+            Place::Room => {
+                let rests = self.shell.beside.rests || self.floating() || self.rail_only();
+                self.social.security.is_some() || !rests
+            }
             Place::Away => false,
             Place::Column | Place::Drawer => self.shell.beside.keys,
         }
     }
-    pub(super) fn give_field_keys(&mut self, keys: bool) {
-        self.shell.beside.keys = keys;
+    pub(crate) fn give_field_keys(&mut self, keys: bool) {
+        let beside = &mut self.shell.beside;
+        beside.keys = keys;
+        beside.rests &= !keys;
+    }
+    /// A conversation opens, or its row is pressed again: what was pressed
+    /// keeps the keyboard, never the field.
+    pub(super) fn rest_field(&mut self) {
+        self.shell.beside.rests = true;
     }
     /// A field of the messages side has the keyboard, so a letter is text
     /// and not a talk key.
@@ -284,6 +297,8 @@ impl ChatScene {
                 self.shell.beside.keys = false;
                 p.later.when = None;
                 p.later.menu = None;
+            } else if place == Place::Room {
+                self.rest_field();
             }
             self.settle_emoji();
         }

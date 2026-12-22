@@ -9,7 +9,7 @@ use stellarr_client::{
 };
 
 pub(super) fn channel(w: u32, h: u32) -> ChatScene {
-    let mut c = ChatScene::connected(
+    let mut c = ChatScene::writing(
         w,
         h,
         "Klub Nocny".into(),
@@ -147,6 +147,7 @@ fn direct(w: u32, h: u32) -> ChatScene {
             next_cursor: None,
         },
     ));
+    c.give_field_keys(true);
     c
 }
 

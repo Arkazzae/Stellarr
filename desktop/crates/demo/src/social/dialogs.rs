@@ -1463,6 +1463,7 @@ mod tests {
         let mut scene = kept(960, 640);
         assert!(tried(&mut scene));
         scene.social_result(View::Unlocked("dm".into(), page(true)));
+        scene.give_field_keys(true);
         scene.take_action();
         scene.event(Event::Text("Hej".into()), 0);
         scene.event(Event::Key(Key::Enter), 0);

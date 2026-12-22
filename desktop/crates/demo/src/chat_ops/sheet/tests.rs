@@ -68,7 +68,7 @@ pub(super) fn full(perms: &[&str]) -> Box<Context> {
     context(perms, &["r-owner", "r-mod", "r-member"])
 }
 pub(super) fn scene(w: u32, h: u32, perms: &[&str], me: &str) -> ChatScene {
-    let mut s = ChatScene::connected(w, h, "Ognisko".into(), "Ja".into(), vec!["ogólny".into()]);
+    let mut s = ChatScene::writing(w, h, "Ognisko".into(), "Ja".into(), vec!["ogólny".into()]);
     s.me_id(me.into());
     s.composer_permissions(perms.iter().map(|p| (*p).to_owned()).collect());
     s

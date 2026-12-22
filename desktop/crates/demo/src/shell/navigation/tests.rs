@@ -9,7 +9,7 @@ fn scene() -> ChatScene {
     scene_at(1280, 800)
 }
 fn scene_at(w: u32, h: u32) -> ChatScene {
-    let mut scene = ChatScene::connected(
+    let mut scene = ChatScene::writing(
         w,
         h,
         "Test".into(),

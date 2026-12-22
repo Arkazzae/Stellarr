@@ -4,7 +4,7 @@ use crate::transcript::MenuEntry as Item;
 use stellarr_client::chat_ops::Op;
 
 fn scene_of(width: u32) -> ChatScene {
-    let mut c = ChatScene::connected(
+    let mut c = ChatScene::writing(
         width,
         800,
         "Klub".into(),

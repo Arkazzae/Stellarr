@@ -153,7 +153,7 @@ impl ChatScene {
 mod tests {
     use super::*;
     fn scene() -> ChatScene {
-        ChatScene::connected(
+        ChatScene::writing(
             320,
             600,
             "Noc".into(),
@@ -172,6 +172,7 @@ mod tests {
         }
         c.focus.focused = Some(Control::Channel(1));
         c.activate(Control::Channel(1));
+        c.focus.focused = Some(Control::Input);
         c.event(Event::Text("/ban".into()), 3001);
         assert!(c.take_typing().is_none());
         c.focus.focused = Some(Control::Channel(0));

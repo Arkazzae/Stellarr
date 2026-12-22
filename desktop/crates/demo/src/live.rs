@@ -308,8 +308,15 @@ impl ChatScene {
             edits: vec![false; count],
             reading: Default::default(),
         });
-        scene.focus.focused = (!scene.no_text()).then_some(Control::Input);
         scene.resize(w, h);
+        scene
+    }
+
+    /// The same with the caret in the field, as a press there leaves it.
+    #[cfg(test)]
+    pub(crate) fn writing(w: u32, h: u32, server: String, me: String, names: Vec<String>) -> Self {
+        let mut scene = Self::connected(w, h, server, me, names);
+        scene.focus.focused = Some(Control::Input);
         scene
     }
 
@@ -693,6 +700,14 @@ impl ChatScene {
             .scroll_by(moved.unwrap_or(-(anchor.below as i64)));
     }
 
+    /// Opens channel `i` from elsewhere than its row in the rail. The field
+    /// goes with the channel left, so nothing has the keyboard then.
+    pub(super) fn go_to_channel(&mut self, i: usize) {
+        let was = self.focus.focused.filter(|_| i == self.active);
+        self.focus.focused = Some(Control::Channel(i));
+        self.activate(Control::Channel(i));
+        self.focus.focused = was;
+    }
     pub(super) fn activate_live(&mut self) {
         // A draft with a time goes out later, as the web's composer sends it.
         // Nothing more goes while one waits for its answer.
@@ -714,7 +729,6 @@ impl ChatScene {
                 l.older = false;
                 l.notice.clear();
                 self.action = Some(Action::Select(i));
-                self.focus.focused = Some(Control::Input);
             }
             Some(Control::Input | Control::Send)
                 if l.pending[self.active].is_none()

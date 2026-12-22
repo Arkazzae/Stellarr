@@ -726,7 +726,7 @@ impl ChatScene {
         }
         p.park_dm_draft();
         *p = p.kept();
-        self.focus.focused = Some(Control::Input);
+        self.focus.focused = None;
         true
     }
     /// Goes over to the server side, for what shows only there. False while
@@ -785,7 +785,9 @@ impl ChatScene {
                 }
             }
             Button::Server(i) => {
-                self.leave_direct();
+                if self.leave_direct() {
+                    self.focus.focused = Some(Control::Server(*i))
+                }
                 self.activate(Control::Server(*i));
                 return true;
             }
@@ -804,8 +806,10 @@ impl ChatScene {
                 self.give_field_keys(true);
             }
             _ => {
-                // The lists keep the keyboard where it was while they wait.
-                p.home.focus = focus.filter(|_| p.conversation.is_none());
+                // The lists keep the keyboard where it was while they wait,
+                // and so does the row of another conversation.
+                let row = matches!(b, Button::Run(Op::Read(_, None)));
+                p.home.focus = focus.filter(|f| p.conversation.is_none() || row && f == b);
                 return false;
             }
         }

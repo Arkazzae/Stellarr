@@ -1988,6 +1988,9 @@ impl Session {
                     }
                 });
                 chat.servers(names, current);
+                if let Some(old) = &previous {
+                    chat.keep_server_focus(old);
+                }
                 for (i, path) in icons.into_iter().enumerate() {
                     chat.server_icon(i, path);
                 }

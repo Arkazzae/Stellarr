@@ -49,6 +49,7 @@ fn open(messages: Vec<Message>, cursor: Option<&str>) -> ChatScene {
     scene.open_social();
     scene.take_action();
     scene.social_result(plain(messages, cursor));
+    scene.give_field_keys(true);
     scene
 }
 /// The server's answer with that conversation.

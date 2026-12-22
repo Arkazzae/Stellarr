@@ -157,6 +157,7 @@ pub(super) mod tests {
         scene.take_action();
         scene.social_result(View::Conversation(state(), "dm".into(), page(false)));
         scene.social_result(View::Unlocked("dm".into(), page(true)));
+        scene.give_field_keys(true);
         scene.take_action();
         scene
     }

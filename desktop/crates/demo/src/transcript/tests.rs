@@ -14,7 +14,7 @@ use stellarr_ui::{motion::Reduce, text::wrap};
 const ME: &str = "ada";
 
 fn scene(w: u32, h: u32) -> ChatScene {
-    let mut c = ChatScene::connected(
+    let mut c = ChatScene::writing(
         w,
         h,
         "Klub Nocny".into(),

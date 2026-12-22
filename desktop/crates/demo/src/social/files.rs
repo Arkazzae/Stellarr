@@ -418,6 +418,7 @@ mod tests {
             scene.open_social();
             scene.social_result(View::Conversation(state(), "dm".into(), page(false)));
             scene.social_result(View::Unlocked("dm".into(), page(true)));
+            scene.give_field_keys(true);
             for i in 0..11 {
                 drop_in(&mut scene, &format!("photo-{i}.png"));
             }

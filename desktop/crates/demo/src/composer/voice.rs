@@ -295,7 +295,7 @@ impl ChatScene {
         if self.chip_place().as_ref() != Some(&row.place) {
             self.tapes.row = None;
             if matches!(self.focus.focused, Some(Control::Tape(_))) {
-                self.focus.focused = Some(Control::Input)
+                self.focus.focused = None
             }
             self.chips_moved();
         } else if self.taping() && self.focus.focused == Some(Control::Input) {

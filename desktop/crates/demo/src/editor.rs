@@ -835,7 +835,7 @@ impl ChatScene {
 fn emoji_uses_caret_and_does_not_send_or_hide_the_input() {
     for w in [320, 1280] {
         let mut scene =
-            ChatScene::connected(w, 620, "Serwer".into(), "Ja".into(), vec!["ogólny".into()]);
+            ChatScene::writing(w, 620, "Serwer".into(), "Ja".into(), vec!["ogólny".into()]);
         scene.event(Event::Text("A B".into()), 0);
         scene.event(Event::Key(Key::Left), 0);
         scene.activate(Control::Emoji);
@@ -872,7 +872,7 @@ impl ChatScene {
 }
 #[test]
 fn code_pointer_grid_and_copy_use_the_same_source_boundaries() {
-    let mut scene = ChatScene::connected(
+    let mut scene = ChatScene::writing(
         320,
         680,
         "Serwer".into(),
@@ -911,7 +911,7 @@ impl ChatScene {
 
 #[test]
 fn rtl_composer_keeps_logical_copy_and_visual_selection() {
-    let mut scene = ChatScene::connected(800, 600, "Club".into(), "Me".into(), vec!["room".into()]);
+    let mut scene = ChatScene::writing(800, 600, "Club".into(), "Me".into(), vec!["room".into()]);
     let text = "שָׁלוֹם";
     scene.event(Event::Text(text.into()), 0);
     let r = scene.geometry.text;

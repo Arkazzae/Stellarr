@@ -60,8 +60,7 @@ impl ChatScene {
                 }
                 self.leave_direct();
                 stellarr_ui::text::clear_cache();
-                self.focus.focused = Some(Control::Channel(i));
-                self.activate(Control::Channel(i));
+                self.go_to_channel(i);
             }
             Follow::Server(i) => {
                 if i >= self.shell.servers.len() {
@@ -117,6 +116,7 @@ mod tests {
             next_cursor: None,
         };
         scene.social_result(View::Conversation(list, id.into(), empty));
+        scene.give_field_keys(true);
     }
     /// A conversation, open and with words begun in it.
     fn writing() -> ChatScene {

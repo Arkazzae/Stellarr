@@ -159,7 +159,7 @@ fn tiny_draw_and_incremental_match() {
 }
 
 fn live_chat() -> ChatScene {
-    ChatScene::connected(
+    ChatScene::writing(
         1280,
         800,
         "Serwer".into(),
@@ -696,7 +696,7 @@ fn voice_only_server_has_no_transcript_composer_or_unread_receipts() {
 
 #[test]
 fn sidebar_reorder_preserves_composer_and_message_targets() {
-    let mut c = ChatScene::connected(
+    let mut c = ChatScene::writing(
         1280,
         800,
         "Klub".into(),

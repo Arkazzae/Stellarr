@@ -434,8 +434,7 @@ impl ChatScene {
         self.panel.error = None;
         self.leave_call_view();
         if channel != self.active {
-            self.focus.focused = Some(Control::Channel(channel));
-            self.activate(Control::Channel(channel));
+            self.go_to_channel(channel);
             if let Some(l) = &mut self.live
                 && self.active == channel
             {
