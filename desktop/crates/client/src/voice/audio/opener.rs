@@ -7,6 +7,8 @@
 //! here once the call lets go of what it was handed. One thread serves every
 //! call in turn, so one call's devices close before the next call's open.
 use super::{Flag, sink::Sink, source::Source};
+#[cfg(any(target_os = "macos", test))]
+use crate::voice::permission::{Keeper, Leave, allowed};
 use cpal::traits::{DeviceTrait, HostTrait};
 use std::{
     panic::{AssertUnwindSafe, catch_unwind},
@@ -161,6 +163,56 @@ pub(in crate::voice) struct Opener<O, M> {
 /// The thread every call's devices open on.
 pub(in crate::voice) static DEVICES: Opener<Opened, fn() -> Cpal> =
     Opener::new(system as fn() -> Cpal, EVERY);
+
+/// Asks the calls' thread for a device. On macOS the person first says
+/// whether the app may hear a microphone.
+pub(in crate::voice) fn open(ask: Ask, answer: &Sender<Answer<Opened>>) {
+    #[cfg(target_os = "macos")]
+    with_leave(
+        crate::voice::permission::MICROPHONE,
+        ask,
+        answer,
+        |a, to| DEVICES.open(a, to),
+    );
+    #[cfg(not(target_os = "macos"))]
+    DEVICES.open(ask, answer)
+}
+/// Opens a microphone once the person lets the app hear it, or answers that
+/// it was denied. Their answer is waited for beside the devices' thread, so
+/// the speaker opens while the question is up.
+#[cfg(any(target_os = "macos", test))]
+fn with_leave<O: Send + 'static>(
+    keeper: impl Keeper + Send + 'static,
+    ask: Ask,
+    answer: &Sender<Answer<O>>,
+    open: impl FnOnce(Ask, &Sender<Answer<O>>) + Send + 'static,
+) {
+    if !ask.input || keeper.leave() == Leave::Given {
+        return open(ask, answer);
+    }
+    let ticket = ask.request.ticket;
+    let refused = move |answer: &Sender<Answer<O>>| {
+        let _ = answer.send(Answer::Opened {
+            input: true,
+            ticket,
+            opened: None,
+        });
+    };
+    let later = answer.clone();
+    let asking = std::thread::Builder::new()
+        .name("microphone-leave".into())
+        .spawn(move || {
+            if allowed(&keeper, || ask.request.wanted.load(Ordering::Relaxed)) {
+                open(ask, &later)
+            } else {
+                ask.request.denied.store(true, Ordering::Release);
+                refused(&later)
+            }
+        });
+    if asking.is_err() {
+        refused(answer)
+    }
+}
 
 impl<O, M> Opener<O, M> {
     pub const fn new(make: M, every: Option<Duration>) -> Self {
@@ -540,6 +592,41 @@ mod tests {
         assert_eq!((ticket, usb.map(|u| u.0)), (1, Some("USB".into())));
     }
 
+    #[test]
+    fn a_microphone_waits_for_the_persons_leave_and_a_speaker_does_not() {
+        use crate::voice::permission::stand_in::person;
+        let world = World::default();
+        let devices: &'static _ = Box::leak(Box::new(opener(world.clone())));
+        let (answer, answers) = channel();
+        let open = |leave, ask: Ask| {
+            let person = person(leave);
+            with_leave(person, ask, &answer, |a, to| devices.open(a, to));
+            person
+        };
+        let next = || opened(answers.recv_timeout(Duration::from_secs(10)).unwrap());
+        let microphone = ask(Some("USB"), 1);
+        let unasked = open(Leave::Unasked, microphone);
+        let speaker = Ask {
+            input: false,
+            ..ask(Some("Speakers"), 2)
+        };
+        open(Leave::Unasked, speaker);
+        // The speaker opens while the question is still up.
+        assert_eq!(next().0, 2);
+        until(|| unasked.asked.lock().unwrap().is_some());
+        let question = unasked.asked.lock().unwrap().take().unwrap();
+        question.send(true).unwrap();
+        let (ticket, usb) = next();
+        assert_eq!((ticket, usb.map(|u| u.0)), (1, Some("USB".into())));
+        // A refusal opens nothing and is told apart from a device that fails.
+        let microphone = ask(Some("Headset"), 3);
+        let denied = microphone.request.denied.clone();
+        open(Leave::Refused, microphone);
+        let (ticket, none) = next();
+        assert!(ticket == 3 && none.is_none() && denied.load(Ordering::Acquire));
+        assert_eq!(world.opened.lock().unwrap().len(), 2);
+    }
+
     fn names(list: &[&str]) -> Vec<String> {
         list.iter().map(|n| n.to_string()).collect()
     }
@@ -599,5 +686,91 @@ mod tests {
         let after = world.lists.load(Ordering::Relaxed);
         std::thread::sleep(Duration::from_millis(60));
         assert!(world.lists.load(Ordering::Relaxed) <= after + 1);
+    }
+}
+
+/// A Mac shows an orange light for as long as any app keeps a microphone
+/// open, so one let go of has to stop.
+#[cfg(all(test, target_os = "macos"))]
+mod system {
+    use super::*;
+    use crate::voice::permission::MICROPHONE;
+    use std::ffi::c_void;
+
+    /// What a property of the system's sound is asked by: its name in four
+    /// letters, everywhere, on the main element.
+    #[repr(C)]
+    struct Address([u32; 3]);
+    #[link(name = "CoreAudio", kind = "framework")]
+    unsafe extern "C" {
+        fn AudioObjectGetPropertyData(
+            object: u32,
+            address: *const Address,
+            of_what: u32,
+            what: *const c_void,
+            size: *mut u32,
+            into: *mut u32,
+        ) -> i32;
+    }
+    fn property<const N: usize>(object: u32, name: &[u8; 4]) -> Vec<u32> {
+        let address = Address([*name, *b"glob", [0; 4]].map(u32::from_be_bytes));
+        let (mut into, mut size) = ([0; N], 4 * N as u32);
+        // SAFETY: `into` has room for as many bytes as `size` says, and both
+        // outlive the call.
+        let told = unsafe {
+            let into = into.as_mut_ptr();
+            AudioObjectGetPropertyData(object, &address, 0, std::ptr::null(), &mut size, into)
+        };
+        assert_eq!(told, 0, "{}", String::from_utf8_lossy(name));
+        into[..size as usize / 4].to_vec()
+    }
+    /// The devices some app has running: kAudioHardwarePropertyDevices, then
+    /// kAudioDevicePropertyDeviceIsRunningSomewhere of each.
+    fn running() -> Vec<u32> {
+        let mut devices = property::<64>(1, b"dev#");
+        devices.retain(|d| property::<1>(*d, b"gone") != [0]);
+        devices
+    }
+
+    #[test]
+    #[ignore = "opens the Mac's microphones"]
+    fn a_microphone_let_go_of_stops() {
+        // A question on the screen would be waited for without an end.
+        assert_eq!(MICROPHONE.leave(), Leave::Given);
+        let quiet = running();
+        let listing = system().list().unwrap();
+        println!("microphones: {listing:?}");
+        let named = listing.names[0].iter().cloned().map(Some);
+        for device in std::iter::once(None).chain(named) {
+            let (tell, told) = channel();
+            let ask = Ask {
+                input: true,
+                everywhere: false,
+                request: Request {
+                    device: device.clone(),
+                    ticket: 1,
+                    failed: Flag::default(),
+                    denied: Flag::default(),
+                    wanted: std::sync::Arc::new(true.into()),
+                },
+            };
+            open(ask, &tell);
+            let answer = told.recv_timeout(Duration::from_secs(10)).unwrap();
+            let Answer::Opened { opened, .. } = answer else {
+                panic!("not what was asked");
+            };
+            let microphone = opened.and_then(Opened::microphone);
+            let mut microphone = microphone.unwrap_or_else(|| panic!("{device:?} did not open"));
+            std::thread::sleep(Duration::from_millis(500));
+            let now = running();
+            assert_eq!(now.len(), quiet.len() + 1, "{device:?}: {quiet:?} {now:?}");
+            assert!(microphone.frames().available() > 0, "{device:?} is silent");
+            drop(microphone);
+            let due = Instant::now() + Duration::from_secs(3);
+            while running() != quiet {
+                assert!(Instant::now() < due, "{device:?} still runs");
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
     }
 }

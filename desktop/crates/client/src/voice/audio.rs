@@ -102,7 +102,7 @@ fn asking(answer: &Sender<Answer<Opened>>, input: bool) -> impl FnMut(Request) +
         if stand_in::installed() {
             return stand_in::open(&ask, answer);
         }
-        opener::DEVICES.open(ask, answer)
+        opener::open(ask, answer)
     }
 }
 /// Stands in for the devices of the calls on a test's own thread: the test
@@ -292,6 +292,10 @@ impl Devices {
 /// A stream outside a call, as a voice message's or the device test's, fed
 /// from or into `samples` at 48 kHz.
 fn start(name: Option<&str>, input: bool, samples: Samples, failed: Flag) -> ResultWire<Stream> {
+    #[cfg(target_os = "macos")]
+    if input && !super::permission::allowed(&super::permission::MICROPHONE, || true) {
+        return Err(DEVICE);
+    }
     let (dev, config) = device(name, input, &Flag::default())?;
     if input {
         capture(dev, config, samples, failed)

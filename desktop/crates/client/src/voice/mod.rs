@@ -32,6 +32,8 @@ mod directory;
 mod media;
 mod outbox;
 mod peer;
+#[cfg(any(target_os = "macos", test))]
+mod permission;
 mod reseat;
 pub(crate) mod sframe;
 #[cfg(test)]

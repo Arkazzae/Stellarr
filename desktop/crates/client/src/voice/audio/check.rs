@@ -3,7 +3,6 @@
 //! call's own chain and stops there: the meter shows what the call's
 //! detector makes of it, and nothing is sent or played back.
 use super::{
-    opener::DEVICES,
     player::{self, Feed, Route as Way},
     processing::{Capture, Playback},
     ring::Reader,
@@ -81,7 +80,7 @@ fn open(device: Option<String>, shared: &Shared) -> Result<(Source, Flag), Troub
     let (answer, answers) = channel();
     let (failed, denied) = (Flag::default(), Flag::default());
     let wanted = Arc::new(AtomicBool::new(true));
-    DEVICES.open(
+    opener::open(
         Ask {
             input: true,
             everywhere: false,
