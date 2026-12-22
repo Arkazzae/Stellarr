@@ -1863,7 +1863,7 @@ impl Chat<'_> {
                         }
                         ResultView::Admin(
                             chat_ops::admin::Panel::Account(a)
-                            | chat_ops::admin::Panel::Wallpaper(a, _),
+                            | chat_ops::admin::Panel::Wallpaper(a, ..),
                         ) if a.id == self.cache.scope().user_id => Some(Refresh::account(a)),
                         _ => None,
                     };

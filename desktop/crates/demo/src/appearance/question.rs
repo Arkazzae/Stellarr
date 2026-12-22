@@ -340,7 +340,7 @@ mod tests {
         }
         let account = c.appearance.profile.account.clone().unwrap();
         let account = account.with_picture(Picture::Wallpaper, Some("/assets/1"));
-        c.chat_result(0, ResultView::Admin(Panel::Wallpaper(account, false)));
+        c.chat_result(0, ResultView::Admin(Panel::Wallpaper(account, None, false)));
         let shown = c.appearance.current.wallpaper.clone().unwrap();
         assert_eq!((shown.shade, shown.blur), (35, 4));
     }

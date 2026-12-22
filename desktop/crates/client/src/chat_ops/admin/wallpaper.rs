@@ -5,6 +5,7 @@
 //! carried besides its pixels, a phone photo's location included.
 use super::super::appearance::Theme;
 use super::*;
+use crate::images::measured;
 use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits, metadata::Orientation};
 use std::{io::Cursor, sync::Arc};
 
@@ -97,9 +98,16 @@ fn opened(data: &[u8]) -> ResultWire<(impl ImageDecoder + '_, ImageFormat)> {
     }
     Ok((decoder, format))
 }
-/// The picture upright, inside the longest edge and as a JPEG; true when it
-/// was an animation and only its first frame is left.
-fn prepare(source: Source) -> ResultWire<(Vec<u8>, bool)> {
+/// The picture as it goes up.
+struct Prepared {
+    /// Upright, inside the longest edge and as a JPEG.
+    file: Vec<u8>,
+    /// For the theme, to be drawn wherever the picture is not here yet.
+    stand_in: Option<Arc<str>>,
+    /// It was an animation and only its first frame is left.
+    first_frame: bool,
+}
+fn prepare(source: Source) -> ResultWire<Prepared> {
     let data = source.read()?;
     if data.len() as u64 > BYTES {
         return Err(TOO_LARGE);
@@ -118,25 +126,35 @@ fn prepare(source: Source) -> ResultWire<(Vec<u8>, bool)> {
     image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, QUALITY)
         .encode_image(&picture.to_rgb8())
         .map_err(|_| UNDECODABLE)?;
-    Ok((out, animated(&data, format)))
+    Ok(Prepared {
+        file: out,
+        stand_in: measured::stand_in(&picture).map(Into::into),
+        first_frame: animated(&data, format),
+    })
 }
-/// Puts the picture on the account, or takes it away without one.
-pub(super) async fn change(api: &Api, source: Option<Source>) -> ResultWire<(Account, bool)> {
+/// Puts the picture on the account, or takes it away without one. Answers
+/// with the picture's stand-in too, and whether only the first frame of an
+/// animation is left.
+pub(super) async fn change(
+    api: &Api,
+    source: Option<Source>,
+) -> ResultWire<(Account, Option<Arc<str>>, bool)> {
     let url = format!("{}/api/me/images/wallpaper", api.origin);
     let upload = source.is_some();
     let failed = if upload { FAILED } else { REMOVE_FAILED };
-    let (request, first_frame) = match source {
-        None => (api.client.delete(url), false),
+    let (request, stand_in, first_frame) = match source {
+        None => (api.client.delete(url), None, false),
         Some(source) => {
-            let (data, first_frame) = tokio::task::spawn_blocking(move || prepare(source))
+            let new = tokio::task::spawn_blocking(move || prepare(source))
                 .await
                 .map_err(|_| failed)??;
-            let part = Part::bytes(data)
+            let part = Part::bytes(new.file)
                 .file_name("wallpaper.jpg")
                 .mime_str("image/jpeg")
                 .map_err(|_| failed)?;
             let form = Form::new().part("file", part);
-            (api.client.post(url).multipart(form), first_frame)
+            let request = api.client.post(url).multipart(form);
+            (request, new.stand_in, new.first_frame)
         }
     };
     let account: Account = read(api.session(request)).await.map_err(|error| {
@@ -149,7 +167,7 @@ pub(super) async fn change(api: &Api, source: Option<Source>) -> ResultWire<(Acc
     if assets::Picture::Wallpaper.url(&account).is_some() != upload {
         return Err(failed);
     }
-    Ok((account, first_frame))
+    Ok((account, stand_in, first_frame))
 }
 
 /// The theme as a file with the account's picture as it is stored there.
@@ -181,18 +199,19 @@ fn a_wallpaper_is_fitted_and_encoded_again_and_others_are_told_apart() {
         out.into_inner()
     };
     let bytes = |data: Vec<u8>| prepare(Source::Bytes(data.into()));
-    let (data, first) = bytes(encoded(3000, 30, ImageFormat::Png)).unwrap();
-    assert_eq!(image::guess_format(&data).unwrap(), ImageFormat::Jpeg);
-    let fitted = image::load_from_memory(&data).unwrap();
-    assert_eq!((fitted.width(), first), (EDGE, false));
+    let new = bytes(encoded(3000, 30, ImageFormat::Png)).unwrap();
+    assert_eq!(image::guess_format(&new.file).unwrap(), ImageFormat::Jpeg);
+    let fitted = image::load_from_memory(&new.file).unwrap();
+    assert_eq!((fitted.width(), new.first_frame), (EDGE, false));
+    let small = crate::images::placeholder::decode(&new.stand_in.unwrap()).unwrap();
+    assert!(small.width > small.height);
 
     // A phone's photo lies on its side with the turn beside it.
     let mut photo = encoded(4, 2, ImageFormat::Jpeg);
     let exif =
         b"\xff\xe1\x00\x22Exif\0\0II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0\x06\0\0\0\0\0\0\0";
     photo.splice(2..2, exif.iter().copied());
-    let (data, _) = bytes(photo).unwrap();
-    let upright = image::load_from_memory(&data).unwrap();
+    let upright = image::load_from_memory(&bytes(photo).unwrap().file).unwrap();
     assert_eq!((upright.width(), upright.height()), (2, 4));
 
     let mut film = Vec::new();
@@ -202,12 +221,13 @@ fn a_wallpaper_is_fitted_and_encoded_again_and_others_are_told_apart() {
         encoder.encode_frame(frame).unwrap();
     }
     drop(encoder);
-    assert!(bytes(film).unwrap().1);
+    assert!(bytes(film).unwrap().first_frame);
 
     let drawing = "\u{feff} <?xml version=\"1.0\"?><SVG/>".as_bytes().to_vec();
-    assert_eq!(bytes(drawing), Err(VECTOR));
-    assert_eq!(bytes(b"words".to_vec()), Err(UNDECODABLE));
-    assert_eq!(bytes(vec![0; BYTES as usize + 1]), Err(TOO_LARGE));
+    let refused = |data| bytes(data).err();
+    assert_eq!(refused(drawing), Some(VECTOR));
+    assert_eq!(refused(b"words".to_vec()), Some(UNDECODABLE));
+    assert_eq!(refused(vec![0; BYTES as usize + 1]), Some(TOO_LARGE));
 }
 #[test]
 fn a_small_file_that_claims_a_huge_picture_is_refused_before_it_is_decoded() {

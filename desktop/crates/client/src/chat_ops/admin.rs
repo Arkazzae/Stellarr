@@ -78,9 +78,9 @@ pub enum Panel {
     Access(access::View),
     Sheet(Box<Context>),
     Account(Account),
-    /// The account after its wallpaper changed, and whether only the first
-    /// frame of an animation was kept.
-    Wallpaper(Account, bool),
+    /// The account after its wallpaper changed, the new picture's stand-in
+    /// and whether only the first frame of an animation was kept.
+    Wallpaper(Account, Option<std::sync::Arc<str>>, bool),
     /// The theme is written, and whether its picture could be put in it.
     ThemeFile(bool),
     Roles(Vec<Role>),
@@ -546,8 +546,8 @@ pub(crate) async fn execute(api: &Api, scope: &Scope, request: Request) -> Resul
         }
         Picture(kind,expected,path)=>Panel::Account(assets::picture(api,scope,kind,expected,path).await?),
         Wallpaper(source)=>{
-            let (account,first_frame)=wallpaper::change(api,source).await?;
-            Panel::Wallpaper(account,first_frame)
+            let (account,stand_in,first_frame)=wallpaper::change(api,source).await?;
+            Panel::Wallpaper(account,stand_in,first_frame)
         }
         Framed(place,picture)=>assets::framed(api,scope,place,picture).await?,
         ThemeFile(theme,address,path)=>Panel::ThemeFile(wallpaper::export(api,*theme,&address,path).await?),
@@ -612,7 +612,7 @@ pub(crate) async fn execute(api: &Api, scope: &Scope, request: Request) -> Resul
         Status(key)=>interaction(read(get(&format!("interactions/{}",id(&key)?))).await?,id(&scope.channel_id)?,Some(&key))?,
     };
     match &result {
-        Panel::Account(a) | Panel::UpdatedProfile(a) | Panel::Wallpaper(a, _)
+        Panel::Account(a) | Panel::UpdatedProfile(a) | Panel::Wallpaper(a, ..)
             if a.id != scope.user_id =>
         {
             Err(INVALID)

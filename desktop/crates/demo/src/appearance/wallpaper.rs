@@ -80,8 +80,10 @@ impl ChatScene {
         };
         let looks = &mut self.appearance.looks;
         let of_file = task.of_file();
-        let (account, first_frame) = match result {
-            ResultView::Admin(Panel::Wallpaper(account, first_frame)) => (account, first_frame),
+        let (account, placeholder, first_frame) = match result {
+            ResultView::Admin(Panel::Wallpaper(account, stand_in, first_frame)) => {
+                (account, stand_in, first_frame)
+            }
             ResultView::Admin(Panel::ThemeFile(whole)) => {
                 let unread = web!("theme.file.wallpaperUnreadable");
                 return looks.tell(of_file, (!whole).then_some((unread, true)));
@@ -99,8 +101,7 @@ impl ChatScene {
         let mut theme = self.appearance.current.clone();
         theme.wallpaper = match task {
             Task::Upload(_, shown) => Some(Backdrop {
-                // The stand-in is of the picture before this one.
-                placeholder: None,
+                placeholder,
                 ..shown.or(theme.wallpaper).unwrap_or_default()
             }),
             _ => None,
@@ -121,7 +122,7 @@ mod tests {
         account.with_picture(Picture::Wallpaper, url)
     }
     fn answer(c: &mut ChatScene, url: Option<&str>) {
-        let panel = Panel::Wallpaper(account(c, url), false);
+        let panel = Panel::Wallpaper(account(c, url), url.map(Into::into), false);
         c.chat_result(0, ResultView::Admin(panel));
     }
     fn picture(c: &mut ChatScene) -> Option<Request> {
@@ -144,25 +145,29 @@ mod tests {
         assert!(c.take_action().is_none());
         assert_eq!(c.appearance.current.wallpaper, None);
         answer(&mut c, Some("/assets/1"));
-        assert_eq!(c.appearance.current.wallpaper, Some(Backdrop::default()));
+        // The answer above names the picture where its stand-in goes.
+        let shown = |shade, blur, stand_in: &str| {
+            Some(Backdrop {
+                shade,
+                blur,
+                placeholder: Some(stand_in.into()),
+            })
+        };
+        let first = Backdrop::default();
+        assert_eq!(
+            c.appearance.current.wallpaper,
+            shown(first.shade, first.blur, "/assets/1")
+        );
         assert!(c.theme_deadline().is_some());
 
         // Another picture keeps the shading and the blur in use.
         let mut theme = c.appearance.current.clone();
-        let shown = Backdrop {
-            shade: 35,
-            blur: 4,
-            placeholder: None,
-        };
-        theme.wallpaper = Some(Backdrop {
-            placeholder: Some("dot".into()),
-            ..shown.clone()
-        });
+        theme.wallpaper = shown(35, 4, "/assets/1");
         c.choose_theme(theme);
         c.wallpaper_picked("/tmp/other.png".into());
         c.take_action();
         answer(&mut c, Some("/assets/2"));
-        assert_eq!(c.appearance.current.wallpaper, Some(shown));
+        assert_eq!(c.appearance.current.wallpaper, shown(35, 4, "/assets/2"));
     }
     #[test]
     fn a_refused_picture_says_why_and_leaves_the_theme() {

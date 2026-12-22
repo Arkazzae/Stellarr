@@ -22,8 +22,9 @@ pub(super) async fn exercise(reader: &mut Reader, server: &Server) {
         };
         reader
             .operation(request(None, Some(file.clone())), |v| {
-                let ResultView::Admin(Panel::Account(account) | Panel::Wallpaper(account, false)) =
-                    v
+                let ResultView::Admin(
+                    Panel::Account(account) | Panel::Wallpaper(account, _, false),
+                ) = v
                 else {
                     return false;
                 };
@@ -56,7 +57,7 @@ pub(super) async fn exercise(reader: &mut Reader, server: &Server) {
                 .await;
             reader.operation(Op::Appearance,|v|matches!(v,ResultView::Theme(Some(theme)) if theme.wallpaper==after.wallpaper && theme.own && theme.selected().is_some_and(|c|c.name=="Harbor"))).await;
         }
-        reader.operation(request(url.take(), None),|v|matches!(v,ResultView::Admin(Panel::Account(account) | Panel::Wallpaper(account, _)) if kind.url(account).is_none())).await;
+        reader.operation(request(url.take(), None),|v|matches!(v,ResultView::Admin(Panel::Account(account) | Panel::Wallpaper(account, ..)) if kind.url(account).is_none())).await;
         if kind == Picture::Wallpaper {
             reader
                 .wait(|event, _| matches!(event, Event::Wallpaper(Wall::None)))

@@ -91,6 +91,12 @@ fn worth_sending(
     (copy.len() <= MOST && copy.len() as f64 <= size as f64 * SHARE).then_some((copy, kind))
 }
 
+/// The stand-in others draw until they have the picture.
+pub(crate) fn stand_in(image: &DynamicImage) -> Option<String> {
+    let shape = within(image, 32, FilterType::Triangle).into_rgba8();
+    placeholder::encode(shape.width(), shape.height(), shape.as_raw())
+}
+
 /// What decoding a picture of the person's own may take.
 pub(super) fn own() -> Limits {
     let mut limits = Limits::default();
@@ -112,11 +118,10 @@ pub(crate) fn measure(data: &[u8]) -> Option<Measured> {
     let mut small = within(&image, EDGE, FilterType::Triangle);
     drop(image);
     small.apply_orientation(held);
-    let shape = within(&small, 32, FilterType::Triangle).into_rgba8();
     Some(Measured {
         width,
         height,
-        placeholder: placeholder::encode(shape.width(), shape.height(), shape.as_raw()),
+        placeholder: stand_in(&small),
         preview: if moves(data, format) {
             None
         } else {
