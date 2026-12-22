@@ -17,14 +17,16 @@ impl ChatScene {
     fn own_activity(&self) -> Option<&Session> {
         self.activity.session.as_deref().filter(|s| !s.voice())
     }
-    /// The row's height at a window width, while the rail is on screen:
-    /// the messages rail's with `dm`, else the server rail's.
-    pub(crate) fn rail_activity_height_at(&self, w: u32, dm: bool) -> u32 {
-        if self.activity.rail_row && self.footer_shown_at(w, dm) {
-            ROW
+    /// The row's height now, nothing while its rail is out of sight.
+    pub(crate) fn rail_activity_height(&self) -> u32 {
+        if self.footer_shown_at(self.geometry.w, self.social.open) {
+            self.rail_activity_tall()
         } else {
             0
         }
+    }
+    pub(crate) fn rail_activity_tall(&self) -> u32 {
+        if self.activity.rail_row { ROW } else { 0 }
     }
     /// Where the row starts and how wide it is: beside the room a line runs
     /// down the rail's edge, as next to the account row.
@@ -36,7 +38,7 @@ impl ChatScene {
     /// and the call's dock, as the web's `.rail-activity` lays them out.
     pub(super) fn rail_activity_parts(&self) -> Option<(Rect, Rect)> {
         self.own_activity()?;
-        let h = self.rail_activity_height_at(self.geometry.w, self.social.open);
+        let h = self.rail_activity_height();
         let (x, span) = self.rail_activity_span();
         if h == 0 || span < 80 {
             return None;

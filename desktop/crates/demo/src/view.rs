@@ -449,7 +449,9 @@ impl ChatScene {
     pub(super) fn drawer_shadow(&self, s: &mut Surface, r: Rect) {
         s.shadow(r, 0, 8, 24, self.appearance.tones.elev_drawer);
     }
-    fn paint_rail(&self, s: &mut Surface) {
+    /// The servers and the rail, the call's dock and your own activity's
+    /// row at its foot with `foot`.
+    fn paint_rail(&self, s: &mut Surface, foot: bool) {
         let mut list = vec![];
         self.frame_controls(&mut list);
         let g = &self.geometry;
@@ -492,8 +494,15 @@ impl ChatScene {
             }
             self.rail_focus(s, c, r);
         }
-        self.paint_rail_activity(s);
-        self.paint_dock(s);
+        if foot {
+            // Shutting the drawer takes the foot's controls away at once,
+            // but not its picture, which slides out with the rail.
+            let shown = self.footer_shown_at(g.w, false);
+            s.again("rail foot", (), shown, |s| {
+                self.paint_rail_activity(s);
+                self.paint_dock(s);
+            });
+        }
         self.paint_column_tip(s, &list);
         self.paint_rail_drag(s);
         self.paint_channel_menu(s);
@@ -511,14 +520,17 @@ impl ChatScene {
             return;
         }
         if away <= 0. {
-            return self.paint_rail(s);
+            return self.paint_rail(s, true);
         }
         let g = &self.geometry;
         let (x, h) = (g.rail.x as u32, g.h);
         let rail = Rect::new(g.rail.x, 0, g.w - x, h);
-        for (part, by) in [(rail, x + g.rail.width), (Rect::new(0, 0, x, h), x)] {
+        let servers = Rect::new(0, 0, x, h);
+        for (part, by, foot) in [(rail, x + g.rail.width, true), (servers, x, false)] {
             let pose = Pose::REST.moved(-away * by as f32, 0.);
-            s.group(pose, part, |s| s.with_clip(part, |s| self.paint_rail(s)));
+            s.group(pose, part, |s| {
+                s.with_clip(part, |s| self.paint_rail(s, foot))
+            });
         }
     }
     /// The members' drawer under 1024 px, which comes in from the right.
@@ -741,7 +753,7 @@ impl ChatScene {
             self.paint_channel_panel(s);
         }
         if !compact {
-            self.paint_rail(s)
+            self.paint_rail(s, true)
         }
         let covered = self.overlay() || self.shell.drawer;
         let dim = s.ease("room.dim", (), if covered { 1. } else { 0. }, BASE);
@@ -757,7 +769,7 @@ impl ChatScene {
             // while the members' drawer is open; the servers lie under it.
             let x = g.rail.x;
             let channels = Rect::new(x, 0, g.w - x as u32, g.h);
-            s.with_clip(channels, |s| self.paint_rail(s))
+            s.with_clip(channels, |s| self.paint_rail(s, true))
         }
         if g.w < 1024 {
             self.paint_roster_drawer(s)

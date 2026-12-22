@@ -465,11 +465,9 @@ impl ChatScene {
         );
         // Your own activity's row and the call's dock sit between the room
         // list and the account row. This is the server rail's, kept while
-        // the messages side is open; that rail measures its own live.
-        next.rail.height = next
-            .rail
-            .height
-            .saturating_sub(self.footer_height_at(width, false));
+        // the messages side is open and while its drawer is shut; the other
+        // rail measures its own live.
+        next.rail.height = next.rail.height.saturating_sub(self.rail_foot());
         next.compact_actions = self.live.is_some() && width < 768;
         next.measure = self.appearance.style.line();
         next.bar = self.geometry.bar;

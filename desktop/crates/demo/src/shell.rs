@@ -739,8 +739,7 @@ impl ChatScene {
             }
         }
         if self.live.is_some() {
-            let bottom = g.rail.y + g.rail.height as i32 + 78 + self.footer_height() as i32;
-            let launcher = Rect::new(tile, bottom - 62, 46, 46);
+            let launcher = Rect::new(tile, g.h as i32 - 62, 46, 46);
             list.push((Directory, launcher));
             self.launcher_controls(launcher, |c, r| list.push((c, r)));
             // As on the web: the pencil for anyone with a settings pane,

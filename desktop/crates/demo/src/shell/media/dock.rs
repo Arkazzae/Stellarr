@@ -260,12 +260,10 @@ impl ChatScene {
             r.y + r.height as i32
         }
     }
-    /// The dock's height at a window width, while the rail is on screen:
-    /// a waiting problem's notice, then the call.
-    pub(crate) fn dock_height_at(&self, w: u32, dm: bool) -> u32 {
-        if !self.footer_shown_at(w, dm) {
-            0
-        } else if self.kept_call().is_none() {
+    /// The height of a rail's dock while the rail is on screen: a waiting
+    /// problem's notice, then the call.
+    fn dock_tall(&self, dm: bool) -> u32 {
+        if self.kept_call().is_none() {
             self.problem_height_at(dm)
         } else {
             let call = match (self.stage_shown(), self.shell.coarse) {
@@ -295,22 +293,29 @@ impl ChatScene {
     fn problem_height_at(&self, dm: bool) -> u32 {
         self.dock_problem_at(dm, 0).map_or(0, |n| n.card.height + 8)
     }
+    /// The dock's height now, nothing while its rail is out of sight.
     pub(crate) fn dock_height(&self) -> u32 {
-        self.dock_height_at(self.geometry.w, self.social.open)
+        let dm = self.social.open;
+        if self.footer_shown_at(self.geometry.w, dm) {
+            self.dock_tall(dm)
+        } else {
+            0
+        }
     }
-    /// A rail's footer over the account row at a window width: your own
+    /// The room the server rail keeps for its footer, in its drawer too
+    /// while that is shut, so that nothing in it moves as it slides away.
+    pub(crate) fn rail_foot(&self) -> u32 {
+        self.rail_activity_tall() + self.dock_tall(false)
+    }
+    /// The footer of the rail on screen, over the account row: your own
     /// activity's row, then the call's dock, as the web's footer stacks them.
-    pub(crate) fn footer_height_at(&self, w: u32, dm: bool) -> u32 {
-        self.rail_activity_height_at(w, dm) + self.dock_height_at(w, dm)
-    }
-    /// The footer of the rail on screen.
     pub(crate) fn footer_height(&self) -> u32 {
-        self.footer_height_at(self.geometry.w, self.social.open)
+        self.rail_activity_height() + self.dock_height()
     }
     pub(super) fn dock_rect(&self) -> Rect {
         let dm = self.social.open;
         let (x, width) = self.footer_span(dm);
-        let top = self.footer_top() + self.rail_activity_height_at(self.geometry.w, dm) as i32;
+        let top = self.footer_top() + self.rail_activity_height() as i32;
         Rect::new(x, top, width, self.dock_height())
     }
     /// The dock's two groups: what you say and hear, then what you show.
@@ -835,6 +840,30 @@ pub(super) mod tests {
         for event in [Event::Move(r.x + 3, r.y + 3), Event::Down, Event::Up] {
             scene.event(event, 0);
         }
+    }
+    /// Its controls go as soon as the drawer is shut, its picture slides
+    /// out with the rail, and nothing of the rail moves to take its place.
+    #[test]
+    fn the_dock_leaves_with_the_drawer() {
+        let mut c = call(680, 800);
+        c.activate(Menu);
+        let (pills, rail) = (c.dock_layout().1, c.geometry.rail);
+        assert!(!pills.is_empty());
+        let mut s = Surface::recorder(680, 800);
+        let mut shown = |c: &ChatScene, now| {
+            s.frame(now, stellarr_ui::motion::Reduce::Off);
+            s.reset();
+            c.draw(&mut s);
+            let drawn = |p| s.commands().iter().any(|k| k.rect == p);
+            pills.iter().all(|p| drawn(*p))
+        };
+        shown(&c, 1000);
+        assert!(shown(&c, 2000));
+        c.shell.drawer = false;
+        c.relayout();
+        assert_eq!((c.dock_height(), c.geometry.rail), (0, rail));
+        assert!(shown(&c, 3000) && shown(&c, 3010));
+        assert!(!shown(&c, 3200));
     }
     #[test]
     fn voice_dock_sits_above_the_account_row_or_in_the_drawer() {
