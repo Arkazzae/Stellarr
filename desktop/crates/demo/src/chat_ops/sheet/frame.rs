@@ -763,31 +763,35 @@ impl ChatScene {
                         rows_in_card = 0;
                     }
                     rule(&mut f.paint, &mut rows_in_card, y);
+                    // `.ss-foot`: the note stays beside its buttons while it
+                    // has 240 px, and stands over them when it would not.
                     let need: u32 = buttons.iter().map(|b| sized(b, place) + 8).sum();
-                    let inline = buttons.is_empty() || iw >= need + 160;
-                    let tw = if inline {
+                    let beside = note.is_empty() || buttons.is_empty() || iw >= need + 248;
+                    let tw = if beside && !buttons.is_empty() {
                         iw.saturating_sub(need + 8)
                     } else {
                         iw
                     };
-                    let th = text_height(&note, 13, tw, 19);
-                    f.paint
-                        .push(Paint::Text(Rect::new(ix, y + 16, tw, th), note, 13, DIM));
-                    let by = if inline {
-                        y + 13
-                    } else {
-                        y + 16 + th as i32 + 12
+                    let th = text_height(&note, 13, tw, 19) as i32;
+                    let end = ix + iw as i32;
+                    let bh = match buttons.len() {
+                        0 => 0,
+                        _ => row_of(&buttons, end, ix, 0, place).1 as i32,
                     };
-                    let (rects, bh) = row_of(&buttons, ix + iw as i32, ix, by, place);
+                    let (ty, by, high) = if beside {
+                        let high = th.max(bh);
+                        ((high - th) / 2, (high - bh) / 2, high)
+                    } else {
+                        (0, th + 16, th + 16 + bh)
+                    };
+                    let r = Rect::new(ix, y + 14 + ty, tw, th as u32);
+                    f.paint.push(Paint::Text(r, note, 13, DIM));
+                    let (rects, _) = row_of(&buttons, end, ix, y + 14 + by, place);
                     for (r, b) in rects.into_iter().zip(buttons) {
                         f.paint.push(Paint::Button(r, b.clone()));
                         f.targets.push((r, Hit::Act(b.act), true));
                     }
-                    y += if inline {
-                        (th as i32 + 32).max(bh as i32 + 24)
-                    } else {
-                        by - y + bh as i32 + 14
-                    };
+                    y += high + 28;
                 }
                 Block::Sorted(..) => {}
                 Block::Head(buttons) => {
