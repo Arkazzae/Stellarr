@@ -2,7 +2,7 @@
 //! with the new row or caption among the ones already there. After the web's
 //! `ChannelCreate` and `SectionCreate` on `CreateDialog`.
 use super::*;
-use crate::chat_ops::card::{Deed, Entry, Mark, Stir, end, shares};
+use crate::chat_ops::card::{Deed, Entry, Mark, Stir, end, rest_of, shares};
 use crate::settings_frame::Scroller;
 use crate::shell::ellipsize_face;
 use stellarr_client::chat_ops::admin::{Room as Channel, access::Section};
@@ -439,7 +439,7 @@ impl ChatScene {
             mark: if voice {
                 Mark::Icon("speaker", 14)
             } else {
-                Mark::Letters("#".into(), Face::new(16, 600))
+                Mark::Letters("#".into(), Face::new(16, 600), rest_of(p.y))
             },
             off: locked,
         });
@@ -451,7 +451,7 @@ impl ChatScene {
         p.stop(text, field.clone(), locked, said);
         let hint = web!("channel.newPlaceholder");
         let face = Face::new(size, 550);
-        let mut entry = Entry::new(field, s.form.fields.first(), hint, face);
+        let mut entry = Entry::new(field, s.form.fields.first(), hint, face).from(p.y);
         entry.hint_face = Face::new(size, 400);
         pieces.push(Piece::Entry(text, entry));
         // Another place or kind is another row, which comes in anew.

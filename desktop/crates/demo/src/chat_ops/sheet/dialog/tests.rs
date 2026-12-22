@@ -153,6 +153,37 @@ fn a_channel_is_named_where_it_will_sit() {
     assert!(!s.sheet.open);
 }
 
+/// Chrome's place of the sign in the new row, and of the caret's foot: the
+/// row begins at 314.81 px, and at 203.44 on a phone.
+#[test]
+fn a_new_channels_row_stands_as_in_the_browser() {
+    for ((w, h), sign, foot) in [((1280, 800), 324, 344), ((420, 720), 217, 237)] {
+        let mut s = scene(w, h, ADMIN, "me");
+        assert!(s.open_channel_create("text", None));
+        // More under the new row than the card has room for.
+        let mut context = full(ADMIN);
+        let other = context.menu.channels[1].clone();
+        let others = (0..20).map(|i| stellarr_client::chat_ops::admin::Room {
+            id: format!("v{i}"),
+            ..other.clone()
+        });
+        context.menu.channels.extend(others);
+        s.chat_result(0, ResultView::Admin(Panel::Sheet(context)));
+        let c = card(&s);
+        let hash = deep(c.pieces.clone()).into_iter().find_map(|p| match p {
+            Piece::Tile {
+                at,
+                mark: Mark::Letters(_, face, rest),
+                ..
+            } => Some(face.line_from(at.y, rest, at.height).top(16, 1.)),
+            _ => None,
+        });
+        assert_eq!(hash, Some(sign), "{w}");
+        let (r, entry) = c.entry(&Hit::Field(0)).unwrap();
+        assert_eq!(entry.caret_foot(r).1, foot, "{w}");
+    }
+}
+
 #[test]
 fn a_category_is_named_as_its_caption_under_the_others() {
     let mut s = scoped(ADMIN, |s| s.open_section_create());

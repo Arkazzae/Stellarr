@@ -144,7 +144,7 @@ fn link(p: &mut Pen<Hit>, text: &'static str, off: bool) {
         radius: 0,
         fill: (Color::default(), Color::default()),
         ink: (LILAC, LILAC),
-        mark: Mark::Letters(text.into(), face),
+        mark: Mark::Letters(text.into(), face, 0),
         off,
     });
 }

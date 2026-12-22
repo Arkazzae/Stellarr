@@ -3,7 +3,7 @@
 //! preview shows the server where it will live. After the web's
 //! `ServerCreateModal`; what the steps hold and send is `making`'s.
 use super::*;
-use crate::chat_ops::card::{Area, Deed, Glyph, Tile, end, initials};
+use crate::chat_ops::card::{Area, Deed, Glyph, Tile, end, initials, rest_of};
 use crate::chat_ops::sheet::making::{ABOUT, By, Link, NAME, TEXT, VOICE};
 use stellarr_ui::motion::Calm;
 
@@ -345,7 +345,7 @@ impl ChatScene {
                     (Color::default(), pop)
                 },
                 ink: if on { (INK, INK) } else { (BODY, BODY) },
-                mark: Mark::Letters(label.into(), Face::new(14, 500)),
+                mark: Mark::Letters(label.into(), Face::new(14, 500), 0),
                 off: busy,
             };
             self.unless(p, busy, at, 50, vec![tile]);
@@ -505,11 +505,11 @@ impl ChatScene {
     ) {
         let (_, tall) = step_text(full);
         let size = if full { 44 } else { 42 };
-        let y = (p.y + (tall - size as f32) / 2.).round() as i32;
+        let y = p.y + (tall - size as f32) / 2.;
         let (tile, mark) = (
-            Rect::new(p.x, y, size, size),
+            Rect::new(p.x, y.round() as i32, size, size),
             match glyph {
-                Glyph::Hash => Mark::Letters("#".into(), BIG),
+                Glyph::Hash => Mark::Letters("#".into(), BIG, rest_of(y)),
                 Glyph::Speaker => Mark::Icon("speaker", 18),
             },
         );
@@ -730,7 +730,7 @@ impl ChatScene {
             radius: 8,
             fill: (BRAND, BRAND),
             ink: (ON_BRAND, ON_BRAND),
-            mark: Mark::Letters(web!("shell.joinServer").into(), BOLD),
+            mark: Mark::Letters(web!("shell.joinServer").into(), BOLD, 0),
             off: false,
         });
         q.skip(38 + 21);

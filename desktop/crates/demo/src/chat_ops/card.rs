@@ -75,8 +75,12 @@ pub(crate) fn shares(room: u32, gap: u32, looks: &[Look]) -> Vec<(i32, u32)> {
     };
     looks.iter().map(place).collect()
 }
+/// How tall the caret among words in `face` is: as far as an em of 1.26 goes.
+fn caret_tall(face: Face) -> u32 {
+    (126 * face.size() + 50) / 100
+}
 /// How far under the whole pixel nearest to it a place is, in 64ths.
-fn under(y: f32) -> i32 {
+pub(crate) fn rest_of(y: f32) -> i32 {
     ((y - y.round()) * 64.).round() as i32
 }
 
@@ -127,7 +131,7 @@ impl Deed {
     /// Beginning at `y`, which its box takes the nearest whole pixel of.
     pub fn from(self, y: f32) -> Self {
         Self {
-            rest: under(y),
+            rest: rest_of(y),
             ..self
         }
     }
@@ -214,7 +218,7 @@ impl<H> Entry<H> {
     /// In a box that begins at `y` and takes the nearest whole pixel of it.
     pub fn from(self, y: f32) -> Self {
         Self {
-            rest: under(y),
+            rest: rest_of(y),
             ..self
         }
     }
@@ -248,7 +252,7 @@ impl<H> Entry<H> {
     }
     /// The foot of the caret in `r`, which an input method puts its window at.
     pub fn caret_foot(&self, r: Rect) -> (i32, i32) {
-        let tall = self.face.size() as i32 + 5;
+        let tall = caret_tall(self.face) as i32;
         let Some(area) = self.area else {
             let at = self.along_to(&self.shown(&self.body), self.shown_at(self.caret));
             let y = self.row(self.face, r) + tall;
@@ -462,7 +466,7 @@ impl<H> Entry<H> {
                 };
                 face.draw(s, r.x, y, &self.shown(&self.hint), DIM);
                 if lit {
-                    s.fill(Rect::new(r.x, y - 1, 1, face.size() + 6), INK);
+                    s.fill(Rect::new(r.x, y, 1, caret_tall(face)), INK);
                 }
                 return;
             }
@@ -515,7 +519,7 @@ impl<H> Entry<H> {
         if caret && self.picked.is_empty() {
             let at = self.shown_at(self.caret.min(line.end)) - from;
             let left = x + self.caret_left(&text, at) as i32;
-            s.fill(Rect::new(left, y - 1, 1, tall), INK);
+            s.fill(Rect::new(left, y, 1, caret_tall(face)), INK);
         }
     }
 }
@@ -565,7 +569,8 @@ pub(crate) fn unmasked(d: &Draft, (from, to): (usize, usize)) -> (usize, usize) 
 pub(crate) enum Mark {
     None,
     Icon(&'static str, u32),
-    Letters(String, Face),
+    /// Its words, and how far under its pixel the tile begins, in 64ths.
+    Letters(String, Face, i32),
 }
 
 /// What happens to the pieces of a [`Piece::Group`].
@@ -972,7 +977,7 @@ impl<H: Clone + PartialEq> Card<H> {
                     Piece::Select(r, _, t, _) => out.push((r.y, t.clone())),
                     Piece::Tile {
                         at,
-                        mark: Mark::Letters(t, _),
+                        mark: Mark::Letters(t, ..),
                         ..
                     } => out.push((at.y, t.clone())),
                     Piece::Scroll(_, inner) | Piece::Group(_, _, inner) => read(inner, out),
@@ -1606,9 +1611,9 @@ impl ChatScene {
                             *size,
                             ink,
                         ),
-                        Mark::Letters(text, face) => {
+                        Mark::Letters(text, face, rest) => {
                             let x = at.x + (at.width as i32 - face.width(text) as i32) / 2;
-                            face.draw(s, x, face.line(at.y, at.height), text, ink)
+                            face.draw(s, x, face.line_from(at.y, *rest, at.height), text, ink)
                         }
                     }
                     if let Some(hit) = hit

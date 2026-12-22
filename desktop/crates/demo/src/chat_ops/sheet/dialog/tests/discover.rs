@@ -264,8 +264,7 @@ fn an_invitations_code_stands_where_the_browser_has_it() {
         let c = card(&s);
         let (r, entry) = c.entry(&Hit::Field(LOOSE)).unwrap();
         let in_chrome = LineBox::below(size, line, top, below).top(size, 1.);
-        // The caret's foot is 5 px under its letters' size.
-        let foot = in_chrome + size as i32 + 5;
+        let foot = in_chrome + (1.26 * size as f32).round() as i32;
         assert_eq!(entry.caret_foot(r).1, foot, "{w}");
     }
 }

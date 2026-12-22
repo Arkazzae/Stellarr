@@ -183,7 +183,7 @@ impl ChatScene {
                 radius: high as u32 / 2,
                 fill: (SOFT, Color::rgba(accent.r, accent.g, accent.b, 71)),
                 ink: (LILAC, LILAC),
-                mark: Mark::Letters(label.into(), face),
+                mark: Mark::Letters(label.into(), face, 0),
                 off,
             };
             p.pieces.push(if off {
