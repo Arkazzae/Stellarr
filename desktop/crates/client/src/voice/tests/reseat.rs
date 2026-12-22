@@ -22,7 +22,7 @@ impl Call {
         .unwrap()
     }
     /// What the call tells until `last`, which must come before its end.
-    async fn until(&mut self, last: impl Fn(&Update) -> bool) {
+    pub async fn until(&mut self, last: impl Fn(&Update) -> bool) {
         loop {
             match self.updates.recv().await {
                 Some(Event::Voice(update)) if last(&update) => {
@@ -51,7 +51,7 @@ impl Call {
         assert!(next.is_err(), "it came back");
     }
 }
-fn away(is: bool) -> impl Fn(&Update) -> bool {
+pub(super) fn away(is: bool) -> impl Fn(&Update) -> bool {
     move |update| matches!(update, Update::Reconnecting(1, away) if *away == is)
 }
 pub(in crate::voice) async fn say(ws: &mut Ws, frame: Value) {
@@ -64,12 +64,12 @@ pub(in crate::voice) async fn answer(ws: &mut Ws, method: &str, value: Value) ->
     say(ws, json!({"type":"result","id":req["id"],"value":value})).await;
     req["args"][0].clone()
 }
-async fn quiet(ws: &mut Ws) {
+pub(super) async fn quiet(ws: &mut Ws) {
     let next = timeout(Duration::from_millis(200), ws.next()).await;
     assert!(next.is_err(), "{next:?}");
 }
 /// The seat's own part of coming back: how it stands, then a new session.
-async fn settled(ws: &mut Ws, room: &str) -> Value {
+pub(super) async fn settled(ws: &mut Ws, room: &str) -> Value {
     let state = answer(ws, "SendVoiceSignal", Value::Null).await;
     assert_eq!(
         (&state["kind"], &state["channelId"]),
@@ -139,8 +139,26 @@ pub(in crate::voice) async fn against<S: Future<Output = ()>>(
 pub(in crate::voice) fn no_keys(_: u32) -> ResultWire<Arc<crate::e2ee::Epoch>> {
     Err(LOST)
 }
-fn room(ui: &mut Controller) {
+pub(super) fn room(ui: &mut Controller) {
     ui.select(Some(0))
+}
+/// The new session a call that stands asks for on Reconnect, and how it
+/// says it stands: what the settings changed goes to the old session first.
+pub(super) async fn repaired(ws: &mut Ws) -> Value {
+    loop {
+        let req = request(ws).await;
+        assert_ne!(req["method"], "JoinVoice", "the seat was never left");
+        let opens = req["method"] == "OpenMediaSession";
+        let value = opens.then(|| json!({"sessionId":"sid2"}));
+        say(ws, json!({"type":"result","id":req["id"],"value":value})).await;
+        if opens {
+            break;
+        }
+    }
+    let state = answer(ws, "SendVoiceSignal", Value::Null).await;
+    let offer = answer(ws, "SendMediaSignal", Value::Null).await;
+    assert_eq!(offer["sessionId"], "sid2");
+    serde_json::from_str(state["payload"].as_str().unwrap()).unwrap()
 }
 
 #[tokio::test]
@@ -155,7 +173,6 @@ async fn a_lost_connection_keeps_the_call_and_takes_its_seat_again() {
         assert!(call.ui.reconnecting() && call.ui.connected);
         // What is done meanwhile counts, and is said once somebody hears it.
         call.ui.mute();
-        assert!(!call.ui.muted);
         for _ in 0..2 {
             drop(call.hub.accept().await.unwrap());
         }
@@ -163,9 +180,9 @@ async fn a_lost_connection_keeps_the_call_and_takes_its_seat_again() {
         say(&mut ws, json!({"type":"ready"})).await;
         answer(&mut ws, "GetRtcClock", json!(board::now_ms())).await;
         assert_eq!(answer(&mut ws, "JoinVoice", Value::Null).await, "room");
-        assert_eq!(settled(&mut ws, "room").await["muted"], false);
+        assert_eq!(settled(&mut ws, "room").await["muted"], true);
         call.until(away(false)).await;
-        assert!(!call.ui.reconnecting() && !call.ui.muted);
+        assert!(!call.ui.reconnecting() && call.ui.muted);
         assert_eq!(call.ui.current, Some(0));
         // A server that goes down for a restart says so, and is awaited too.
         let code = 1012.into();
@@ -391,25 +408,7 @@ async fn reconnect_repairs_an_encrypted_call_that_stands_with_the_keys_it_has() 
         call.ui.update(Update::Unheard(1, true));
         call.ui.rejoin();
         assert!(call.ui.problem.is_none() && call.ui.encrypted());
-        // What the settings changed goes to the old session first.
-        loop {
-            let req = request(&mut ws).await;
-            let opens = req["method"] == "OpenMediaSession";
-            let value = opens.then(|| json!({"sessionId":"sid2"}));
-            say(
-                &mut ws,
-                json!({"type":"result","id":req["id"],"value":value}),
-            )
-            .await;
-            if opens {
-                break;
-            }
-        }
-        let state = answer(&mut ws, "SendVoiceSignal", Value::Null).await;
-        let state: Value = serde_json::from_str(state["payload"].as_str().unwrap()).unwrap();
-        assert_eq!(state["encrypted"], true);
-        let offer = answer(&mut ws, "SendMediaSignal", Value::Null).await;
-        assert_eq!(offer["sessionId"], "sid2");
+        assert_eq!(repaired(&mut ws).await["encrypted"], true);
         assert!(asked.try_recv().is_err());
         // Where the hub refused the seat, that is asked for again first.
         drop(ws);
@@ -469,7 +468,7 @@ fn the_controller_keeps_the_call_and_takes_the_lists_of_a_server_that_began_anew
     assert!(!ui.reconnecting(), "another call's word");
     ui.update(Update::MediaLost(1));
     ui.update(Update::Reconnecting(1, true));
-    assert!(ui.reconnecting() && ui.connected && !ui.muted);
+    assert!(ui.reconnecting() && ui.connected && ui.muted);
     assert_eq!((ui.current, here(&ui)), (Some(0), 2));
     ui.update(Update::Reconnecting(1, false));
     assert!(!ui.reconnecting() && ui.problem.is_none());

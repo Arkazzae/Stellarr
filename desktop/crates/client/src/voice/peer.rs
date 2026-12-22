@@ -615,12 +615,22 @@ fn runs(target: &Target, captures: &[Option<video::Capture>; 2], starts: [u64; 2
     [camera, screen, sound].map(|run| Some(run?.0))
 }
 
-/// Tells the controller what the call did about its devices.
-async fn report(devices: &mut audio::Devices, out: &outbox::Outbox, generation: u64) {
+/// Keeps the call's devices as `t` has them, and tells the controller what
+/// that took. The microphone is open from before the call has its seat; the
+/// speaker waits until the call is `up` and has something to play.
+async fn keep_devices(
+    devices: &mut audio::Devices,
+    t: &Target,
+    up: bool,
+    sounding: bool,
+    out: &outbox::Outbox,
+) -> ResultWire<()> {
+    devices.update(t.muted, t.deaf || !up, up && sounding)?;
     for (kind, change) in devices.changes() {
-        out.emit(Event::Voice(Update::Device(generation, kind, change)))
+        out.emit(Event::Voice(Update::Device(t.generation, kind, change)))
             .await;
     }
+    Ok(())
 }
 
 // How long senders wait before they move to an epoch the call was just
@@ -661,10 +671,15 @@ pub(super) async fn run(
     target: &Target,
     settings: &mut Receiver,
     out: &outbox::Outbox,
-    crypto: Option<sframe::Session>,
+    ready: Ready,
     requests: &KeyRequests,
     mut ends: Ends,
 ) -> ResultWire<()> {
+    let Ready {
+        mut devices,
+        crypto,
+        mut muted,
+    } = ready;
     let Place {
         mut ip,
         mut hub,
@@ -699,9 +714,10 @@ pub(super) async fn run(
     // session, and that session's first word says the call encrypts.
     let mut followed: Option<sframe::Session> = None;
     let mut restate = false;
-    let mut devices = audio::Devices::default();
-    devices.route(&target.routes);
-    peer.mixer.configure(&target.routes)?;
+    // What was chosen while the call was joining holds from its first packet.
+    let mut current = newest(target, settings);
+    devices.route(&current.routes);
+    peer.mixer.configure(&current.routes)?;
     let mut tick = interval(Duration::from_millis(20));
     tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
     // The speaker is fed more often than the media tick, so the ring it
@@ -712,18 +728,6 @@ pub(super) async fn run(
     let mut unsteady = false;
     let mut buf = [0; 4096];
     let mut active = false;
-    // What was chosen while the call was joining holds from its first packet.
-    // The others were told of a mute, so a microphone that is open already
-    // is told below as a change.
-    let mut current = settings
-        .borrow()
-        .clone()
-        .filter(|now| now.generation == target.generation)
-        .unwrap_or_else(|| target.clone());
-    if !talk::Talk::signalled(&current) {
-        settings.mark_changed();
-    }
-    let mut muted = true;
     let mut talk = talk::Talk::default();
     let mut deaf = current.deaf;
     link.deaf = deaf;
@@ -952,8 +956,7 @@ pub(super) async fn run(
                     {
                         sounds.play(sound)
                     }
-                    devices.update(!talk::Talk::microphone(&current), deaf, sounds.active())?;
-                    report(&mut devices, out, target.generation).await;
+                    keep_devices(&mut devices, &current, true, sounds.active(), out).await?;
                     // A replacement's receivers start from a whole picture.
                     if active {
                         for capture in captures.iter_mut().flatten() {
@@ -1141,7 +1144,7 @@ pub(super) async fn run(
                 shown.order(&current.cameras);
                 devices.route(&current.routes);
                 peer.mixer.configure(&current.routes)?;
-                let mut changed=muted!=talk::Talk::signalled(&current);
+                let mut changed=muted!=current.muted;
                 let unmuted=muted && changed;
                 for (i,next) in [current.capture.as_ref(),current.sharing.as_ref()].into_iter().enumerate(){
                     if old[i].as_ref().is_some_and(|p|next.is_none_or(|q|!Arc::ptr_eq(p,q))){
@@ -1165,7 +1168,7 @@ pub(super) async fn run(
                     changed=true;
                 }
                 talk.follow(was_held,&current,Instant::now());
-                muted=talk::Talk::signalled(&current);
+                muted=current.muted;
                 deaf=current.deaf;
                 link.deaf=deaf;
                 if !target.direct && let Some(id)=link.board.apply(&current.board,deaf){
@@ -1179,10 +1182,7 @@ pub(super) async fn run(
                 for (n,sound) in &current.fx{
                     if *n>sounds_seen{sounds_seen= *n;sounds.play(*sound);}
                 }
-                if active {
-                    devices.update(!talk::Talk::microphone(&current),deaf,sounds.active())?;
-                    report(&mut devices,out,target.generation).await;
-                }
+                keep_devices(&mut devices,&current,active,sounds.active(),out).await?;
                 if deaf{peer.mixer.clear()}
                 // The first packet goes before the word that the seat is
                 // unmuted, after which the others expect one.
@@ -1359,18 +1359,18 @@ pub(super) async fn run(
                 // A call whose first session never comes up ends; the
                 // sessions that replace one have a time of their own.
                 if !active && !link.away() && !replacements.renewing() && start.elapsed()>Duration::from_secs(18){return Err(CONNECT)}
+                if active && let Some(sound)=chimes.tick(Instant::now(),current.board.arrivals){sounds.play(sound)}
+                keep_devices(&mut devices,&current,active,sounds.active(),out).await?;
+                // The microphone and its chain run from the join on, and in
+                // push to talk between presses, where the key holds the gate.
+                // What they hear before anybody can be sent it goes nowhere.
+                let now=Instant::now();
+                if !current.muted && let Some(frames)=devices.microphone(){
+                    if peer.say(&current,&talk,frames,session_up,now)?{active_voices.insert(String::new(),now);}
+                }else{
+                    peer.mixer.unfed();
+                }
                 if active{
-                    if let Some(sound)=chimes.tick(Instant::now(),current.board.arrivals){sounds.play(sound)}
-                    devices.update(!talk::Talk::microphone(&current),deaf,sounds.active())?;
-                    report(&mut devices,out,target.generation).await;
-                    // Push to talk keeps the microphone and its chain running
-                    // between presses; the key holds the gate.
-                    let now=Instant::now();
-                    if talk::Talk::microphone(&current) && let Some(frames)=devices.microphone(){
-                        if peer.say(&current,&talk,frames,session_up,now)?{active_voices.insert(String::new(),now);}
-                    }else{
-                        peer.mixer.unfed();
-                    }
                     if session_up && !muted{peer.keep(now)?;}
                     if voice_tick.elapsed()>=Duration::from_millis(100){
                         voice_tick=Instant::now();
@@ -1651,7 +1651,7 @@ mod tests {
         ui.talk(true);
         ui.deafen();
         let target = rx.borrow().clone().unwrap();
-        assert!(target.deaf && talk::Talk::microphone(&target));
+        assert!(target.deaf && !target.muted);
         target
     }
     #[test]

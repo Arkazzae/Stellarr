@@ -115,6 +115,10 @@ impl Route {
     pub fn chosen(&self) -> Option<&str> {
         self.chosen.as_deref()
     }
+    /// Whether what is being opened is the microphone a call begins with.
+    pub fn joining(&self) -> bool {
+        matches!(self.state, State::Opening { joining: true, .. })
+    }
     /// What is wrong now, for as long as it lasts.
     pub fn problem(&self) -> Option<Failure> {
         self.problem

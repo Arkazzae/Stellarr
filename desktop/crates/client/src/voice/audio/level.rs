@@ -6,7 +6,7 @@
 //! the input gain and the gate. Outside a call the chosen microphone opens
 //! for the level alone. The sound itself never leaves this module.
 use super::*;
-use crate::voice::{Controller, talk::Talk};
+use crate::voice::Controller;
 
 /// How many of the newest samples a reading looks at, as the web's analyser.
 const WINDOW: usize = 512;
@@ -187,7 +187,7 @@ impl Controller {
     /// The meter follows the mute the others are told of, as the web's does.
     pub(in crate::voice) fn mute_level(&self, target: Option<&crate::voice::Target>) {
         if let Some(meter) = &self.meter {
-            meter.mute(target.is_some_and(Talk::signalled))
+            meter.mute(target.is_some_and(|t| t.muted))
         }
     }
 }
@@ -249,17 +249,18 @@ mod tests {
             m.read()
         };
         v.update(Update::Connected(1));
+        assert_eq!(level(&meter), Reading::Level(0.3));
+        v.mute();
         assert_eq!(level(&meter), Reading::Level(0.));
         v.mute();
-        assert_eq!(level(&meter), Reading::Level(0.3));
         // Deafening leaves the microphone as it is.
         v.deafen();
         assert_eq!(level(&meter), Reading::Level(0.3));
         v.deafen();
-        // Once the key opened the microphone it is heard between presses,
-        // as the web's, which mutes nothing per press.
+        // Push to talk hears it between presses too, as the web's, which
+        // mutes nothing per press.
         v.toggle_talk_mode();
-        assert_eq!(level(&meter), Reading::Level(0.));
+        assert_eq!(level(&meter), Reading::Level(0.3));
         v.talk(true);
         v.talk(false);
         assert_eq!(level(&meter), Reading::Level(0.3));

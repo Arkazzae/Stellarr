@@ -481,7 +481,7 @@ impl Input {
                         self.claimed = true;
                         return Some(Event::Key(action));
                     }
-                    if v.connected
+                    if v.current.is_some()
                         && v.push_to_talk()
                         && !chat.block_talk()
                         && !(chord.single() && chat.typing())

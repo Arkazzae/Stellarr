@@ -384,7 +384,6 @@ fn the_microphones_level_reaches_a_page_the_person_lets_hear_it() {
             v.mute();
         }
     };
-    speak(&mut c, false);
     let on = Arc::new(AtomicBool::new(true));
     let voice = std::thread::spawn({
         let on = on.clone();

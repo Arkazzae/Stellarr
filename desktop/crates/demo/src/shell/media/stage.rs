@@ -289,7 +289,7 @@ mod tests {
             let title = scene.stage_title(v, &layout, &scene.media_buttons());
             title.map(|t| t.1.into_owned())
         };
-        assert_eq!(says(MicToggle).as_deref(), Some(web!("voiceBar.unmute")));
+        assert_eq!(says(MicToggle).as_deref(), Some(web!("voiceBar.mute")));
         assert_eq!(says(Share).as_deref(), Some(web!("voiceBar.shareScreen")));
         assert_eq!(says(Hangup).as_deref(), Some(web!("voiceBar.disconnect")));
         // A tile's click has no words.

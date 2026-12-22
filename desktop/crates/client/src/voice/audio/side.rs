@@ -25,6 +25,7 @@ pub(in crate::voice) type Ask<'a> = &'a mut dyn FnMut(Request);
 struct Asked {
     ticket: u64,
     failed: Flag,
+    denied: Flag,
     wanted: Flag,
 }
 
@@ -107,6 +108,11 @@ impl<S> Side<S> {
                 (self.ticket, self.failed) = (ticket, asked.failed);
                 Ok(())
             }
+            // A call under way asks again after a refusal too: access given
+            // in the system's settings meanwhile is told to nobody.
+            None if self.route.joining() && asked.denied.load(Ordering::Acquire) => {
+                Err(Failure::Denied)
+            }
             None => Err(Failure::Unavailable),
         };
         let step = self.route.opened(ticket, result, now);
@@ -155,13 +161,14 @@ impl<S> Side<S> {
             let asked = Asked {
                 ticket: open.ticket,
                 failed: Flag::default(),
+                denied: Flag::default(),
                 wanted: Arc::new(true.into()),
             };
             ask(Request {
                 device: open.device,
                 ticket: open.ticket,
                 failed: asked.failed.clone(),
-                denied: Flag::default(),
+                denied: asked.denied.clone(),
                 wanted: asked.wanted.clone(),
             });
             self.asked = Some(asked);
@@ -184,6 +191,8 @@ mod tests {
     #[derive(Default)]
     struct Host {
         plugged: HashSet<Option<String>>,
+        /// The system keeps what is not plugged in from the app.
+        refuses: bool,
         asked: VecDeque<Request>,
         opened: Vec<(Option<String>, Flag)>,
     }
@@ -223,6 +232,7 @@ mod tests {
                     .plugged
                     .contains(&r.device)
                     .then(|| self.opened.push((r.device.clone(), r.failed.clone())));
+                r.denied.store(self.refuses, Ordering::Release);
                 let asked = &mut self.asked;
                 let mut ask = |r| asked.push_back(r);
                 let failure = side.opened(r.ticket, stream, now, &mut ask, changes);
@@ -283,6 +293,31 @@ mod tests {
         host.plugged.insert(None);
         assert_eq!(host.keep(&mut mic, false, later, &mut changes), None);
         assert!(mic.stream.is_some());
+        assert_eq!(changes, [Fallback::Unavailable, Fallback::Back]);
+    }
+
+    #[test]
+    fn a_refused_microphone_ends_the_join_at_once_and_is_retried_in_a_call() {
+        let t = Instant::now();
+        // The system's would open: a refusal is not asked about twice.
+        let mut host = Host::with(&[None]);
+        host.refuses = true;
+        let mut mic = Side::<()>::new(Route::microphone(Some("Headset".into())));
+        let mut changes = vec![];
+        let ended = host.keep(&mut mic, true, t, &mut changes);
+        assert_eq!(ended, Some(Failure::Denied));
+        assert!(host.opened.is_empty() && changes.is_empty());
+        // Under way it is told, and asked for again.
+        let mut host = Host {
+            refuses: true,
+            ..Host::default()
+        };
+        let mut mic = Side::<()>::new(Route::microphone(None));
+        assert_eq!(host.keep(&mut mic, false, t, &mut changes), None);
+        assert_eq!(changes, [Fallback::Unavailable]);
+        host.plugged.insert(None);
+        let later = t + Duration::from_secs(1);
+        assert_eq!(host.keep(&mut mic, false, later, &mut changes), None);
         assert_eq!(changes, [Fallback::Unavailable, Fallback::Back]);
     }
 

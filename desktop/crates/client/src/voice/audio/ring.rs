@@ -45,6 +45,11 @@ impl Writer {
     pub fn capacity(&self) -> usize {
         self.shared.slots.len()
     }
+    /// Whether the reading half is still there.
+    #[cfg(test)]
+    pub fn is_read(&self) -> bool {
+        Arc::strong_count(&self.shared) > 1
+    }
     /// Samples written and not read yet.
     pub fn queued(&self) -> usize {
         self.written

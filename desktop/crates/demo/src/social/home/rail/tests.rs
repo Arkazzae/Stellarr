@@ -666,9 +666,10 @@ fn a_scrolled_list_comes_back_when_the_footer_goes() {
 #[test]
 fn every_dock_control_works_from_the_messages_rail() {
     let mut s = in_call(1280, 800);
-    assert!(call(&s).muted);
-    press(&mut s, Control::Call(Call::Mic));
-    assert!(!call(&s).muted);
+    for muted in [true, false] {
+        press(&mut s, Control::Call(Call::Mic));
+        assert_eq!(call(&s).muted, muted);
+    }
     press(&mut s, Control::Call(Call::Sound));
     assert!(call(&s).deaf && !call(&s).muted);
     press(&mut s, Control::Call(Call::Sound));
@@ -790,7 +791,8 @@ fn a_private_call_has_its_dock_here_without_a_soundboard() {
     assert!(footer(&s, Control::Call(Call::Hang)).is_some());
     assert!(footer(&s, Control::Call(Call::Board)).is_none());
     press(&mut s, Control::Call(Call::Mic));
-    assert!(!call(&s).muted);
+    assert!(call(&s).muted);
+    press(&mut s, Control::Call(Call::Mic));
     shot(&s, "dm-footer-direct-1280");
     press(&mut s, Control::Call(Call::Hang));
     assert!(call(&s).current.is_none() && s.dock_height() == 0);

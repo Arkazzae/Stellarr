@@ -171,6 +171,8 @@ pub(super) fn not_up(v: &Controller) -> Option<(&'static str, Tone)> {
         Some((web!("shell.voiceFailed"), Tone::Bad))
     } else if v.reconnecting() {
         Some((web!("shell.voiceReconnecting"), Tone::Warn))
+    } else if v.waits_for_microphone() {
+        Some((web!("shell.voiceRequestingMic"), Tone::Busy))
     } else if !v.connected {
         Some((web!("shell.voiceConnecting"), Tone::Busy))
     } else {
@@ -977,8 +979,10 @@ pub(super) mod tests {
     #[test]
     fn voice_dock_controls_toggle_and_keep_capture_consent() {
         let mut scene = call(1280, 800);
-        press(&mut scene, Call::Mic);
-        assert!(!scene.voice.as_ref().unwrap().muted);
+        for muted in [true, false] {
+            press(&mut scene, Call::Mic);
+            assert_eq!(scene.voice.as_ref().unwrap().muted, muted);
+        }
         press(&mut scene, Call::Sound);
         let v = scene.voice.as_ref().unwrap();
         // What you hear is off; what you say goes on until you mute it.
@@ -1017,7 +1021,7 @@ pub(super) mod tests {
         let mut scene = call(320, 700);
         scene.activate(Menu);
         press(&mut scene, Call::Mic);
-        assert!(!scene.voice.as_ref().unwrap().muted);
+        assert!(scene.voice.as_ref().unwrap().muted);
         press(&mut scene, Call::Sound);
         assert!(scene.voice.as_ref().unwrap().deaf);
         press(&mut scene, Call::Sound);
@@ -1079,7 +1083,7 @@ pub(super) mod tests {
         // Without a call its buttons change nothing. The panels' choices are
         // for the next one too.
         press(&mut scene, Call::Mic);
-        assert!(scene.voice.as_ref().unwrap().muted);
+        assert!(!scene.voice.as_ref().unwrap().muted);
         press(&mut scene, Call::Menu(Menu::Mic));
         scene.event(Event::Tab { reverse: false }, 0);
         let was = scene.voice.as_ref().unwrap().choice(3);
@@ -1196,10 +1200,14 @@ pub(super) mod tests {
     fn voice_status_words_follow_connection_quality_and_sharing() {
         let mut scene = call(1280, 800);
         scene.voice.as_mut().unwrap().select(Some(0));
-        assert_eq!(
-            headline(scene.voice.as_ref().unwrap()),
-            Some((web!("shell.voiceConnecting"), Tone::Busy))
-        );
+        for (waits, words) in [
+            (true, web!("shell.voiceRequestingMic")),
+            (false, web!("shell.voiceConnecting")),
+        ] {
+            scene.voice_update(Update::Opening(2, waits));
+            let said = headline(scene.voice.as_ref().unwrap());
+            assert_eq!(said, Some((words, Tone::Busy)));
+        }
         scene.voice_update(Update::Connected(2));
         assert_eq!(headline(scene.voice.as_ref().unwrap()), None);
         // A slow link is told on the clock; only a broken one takes its place.
@@ -1336,9 +1344,10 @@ pub(super) mod tests {
             scene.dock_note().map(|n| n.1)
         };
         let says = |words: &str| Some(words.to_owned());
+        assert_eq!(note(&mut scene, Call::Mic), says("Wycisz"));
+        press(&mut scene, Call::Mic);
         assert_eq!(note(&mut scene, Call::Mic), says("Wyłącz wyciszenie"));
         press(&mut scene, Call::Mic);
-        assert_eq!(note(&mut scene, Call::Mic), says("Wycisz"));
         assert_eq!(note(&mut scene, Call::Sound), says("Wycisz dźwięk"));
         press(&mut scene, Call::Sound);
         assert_eq!(note(&mut scene, Call::Sound), says("Włącz dźwięk"));

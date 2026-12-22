@@ -55,6 +55,9 @@ pub use thread::VoiceThread;
 use tokio::{sync::watch, time::timeout};
 use tokio_tungstenite::tungstenite::Message;
 const DEVICE: &str = "Urządzenie audio jest niedostępne. Sprawdź uprawnienia i ustawienia systemu.";
+/// The system keeps the microphone from the app. The web's voiceError.micDenied
+/// sends the person to the browser's settings, this to the system's.
+const DENIED: &str = "Dostęp do mikrofonu został zablokowany. Zezwól na niego w ustawieniach systemu i spróbuj ponownie.";
 const MOVED: &str = "Moderator zmienił Twój kanał. Rozłączono głos. Wybierz kanał, aby dołączyć.";
 const LOST: &str = "Połączenie głosowe zostało zakończone.";
 const CONNECT: &str = "Nie udało się połączyć z kanałem głosowym.";
@@ -122,6 +125,8 @@ pub enum Update {
     /// the one that replaces it works.
     Unsteady(u64, bool),
     Roster(Roster),
+    /// Whether a call that is about to begin waits for its microphone.
+    Opening(u64, bool),
     Connected(u64),
     /// The call lost its connection to the hub and is on its way back to
     /// its seat, or has it again.
@@ -177,9 +182,6 @@ pub(super) struct Target {
     muted: bool,
     /// The talk key is down.
     held: bool,
-    /// Push to talk opened the microphone in this seat: it stays open
-    /// between presses, behind the held gate.
-    talk_open: bool,
     /// The talk key was let go without the tail a release keeps.
     cut: bool,
     deaf: bool,
@@ -220,19 +222,16 @@ pub struct Controller {
     unsteady: bool,
     /// The call gave up its media session; see [Update::MediaLost].
     media_lost: bool,
+    /// See [Update::Opening].
+    opening: bool,
     /// The call is on its way back to its seat.
     reconnecting: bool,
     /// Somebody's sound is not arriving, and whether the notice of it was
     /// put away since it began.
     unheard: bool,
     put_away: bool,
-    opened_mic: bool,
-    /// The person muted themselves; a call and voice activity start muted
-    /// without them.
-    chose_mute: bool,
     /// The talk key is down.
     pub held: bool,
-    talk_open: bool,
     cut: bool,
     board: board::Controls,
     /// The soundboard's level as set; `board` starts silent until it is known.
@@ -315,13 +314,11 @@ fn fresh_controller(
             link: Default::default(),
             unsteady: false,
             media_lost: false,
+            opening: false,
             reconnecting: false,
             unheard: false,
             put_away: false,
-            opened_mic: false,
-            chose_mute: false,
             held: false,
-            talk_open: false,
             cut: false,
             activity: None,
             board: Default::default(),
@@ -336,7 +333,7 @@ fn fresh_controller(
             generation: 0,
             current: None,
             connected: false,
-            muted: true,
+            muted: false,
             deaf: false,
             people: Default::default(),
             direct: false,
@@ -543,12 +540,21 @@ impl Controller {
             self.select(None)
         }
     }
-    /// Joins a room, or with nothing leaves the call. Leaving sounds once
-    /// the call is gone, on the speaker that messages' sounds share.
+    /// Joins a room, or with nothing leaves the call. Only leaving lifts a
+    /// deafening, as the web's hang-up does (VoiceProvider.tsx `leave`): it
+    /// stays through a change of rooms and an end that was not yours.
     pub fn select(&mut self, room: Option<usize>) {
         let leaving = self.current.is_some() && room.is_none();
+        self.deaf &= !leaving;
         self.reset(room);
-        if leaving && self.board.arrivals {
+        if leaving {
+            self.farewell()
+        }
+    }
+    /// Leaving sounds once the call is gone, on the speaker that messages'
+    /// sounds share.
+    fn farewell(&mut self) {
+        if self.board.arrivals {
             self.chime = self.play_fx(Fx::Leave).ok();
         }
     }
@@ -584,33 +590,31 @@ impl Controller {
         self.link = Default::default();
         self.unsteady = false;
         self.media_lost = false;
+        self.opening = false;
         self.reconnecting = false;
         (self.unheard, self.put_away) = (false, false);
         self.activity = None;
         self.playing.clear();
         self.plays.clear();
         self.fx.clear();
-        (self.opened_mic, self.chose_mute) = (false, false);
         self.release_key();
         self.board = board::Controls::fresh(self.board.volume, self.board.arrivals);
         self.current = room.filter(|i| *i < self.rooms.len());
-        // A call begins with nothing heard: muted, or in push to talk with
-        // the microphone shut until its key is pressed.
-        self.muted = !self.routes.ptt;
-        self.deaf = false;
+        // As on the web, every call begins with the microphone open
+        // (IDLE_VOICE_STATE): the way of opening it that was chosen says when
+        // it sends, and a mute goes with the call it was made in.
+        self.muted = false;
         self.connected = false;
         self.send();
     }
     pub fn push_to_talk(&self) -> bool {
         self.routes.ptt
     }
-    /// Neither mode sends anything until the person acts in it: voice
-    /// activity starts muted, and push to talk waits for its key. A mute
-    /// they chose themselves stays through the change to push to talk.
+    /// Changes how the microphone opens, and nothing of the mute, as on the
+    /// web.
     pub fn toggle_talk_mode(&mut self) {
         self.routes.ptt = !self.routes.ptt;
         self.routes.input_epoch += 1;
-        self.muted = !self.routes.ptt || self.chose_mute;
         self.release_key();
         self.send();
     }
@@ -620,15 +624,14 @@ impl Controller {
     }
     /// The talk key as a seat or a mode starts with it.
     fn release_key(&mut self) {
-        (self.held, self.talk_open, self.cut) = (false, false, false);
+        (self.held, self.cut) = (false, false);
     }
-    /// The talk key went down or came up. Unless a mute keeps it shut, the
-    /// first press opens the microphone; from then on a press only opens the
-    /// gate, as on the web, and a release keeps it open for the tail.
+    /// The talk key went down or came up, from the moment you join: unless a
+    /// mute keeps it shut, a press opens the gate, as on the web, and a
+    /// release keeps it open for the tail.
     pub fn talk(&mut self, down: bool) {
-        if self.connected && self.routes.ptt && self.held != down {
+        if self.current.is_some() && self.routes.ptt && self.held != down {
             self.held = down;
-            self.talk_open |= down && !self.muted;
             self.cut = false;
             self.send();
         }
@@ -636,15 +639,10 @@ impl Controller {
     /// Lets go of the talk key at once, without the tail: the window lost
     /// the keyboard, or a menu took it.
     pub fn stop_talking(&mut self) {
-        if self.connected && self.routes.ptt && (self.held || !self.cut) {
+        if self.current.is_some() && self.routes.ptt && (self.held || !self.cut) {
             (self.held, self.cut) = (false, true);
             self.send();
         }
-    }
-    /// The first unmute for each seat/input requires the visible microphone
-    /// button. In push to talk an unmute sends nothing by itself.
-    pub fn can_toggle_by_key(&self) -> bool {
-        self.routes.ptt || !self.muted || self.opened_mic
     }
     /// The microphone's button. In push to talk it is the mute as well, and
     /// the key opens nothing while it is on. Like the sound's it answers
@@ -654,9 +652,6 @@ impl Controller {
         if self.current.is_some() {
             self.routes.input_epoch += 1;
             self.muted = !self.muted;
-            self.chose_mute = self.muted;
-            self.talk_open |= self.held && !self.muted;
-            self.opened_mic |= !self.muted && !self.routes.ptt;
             self.sound(if self.muted { Fx::Mute } else { Fx::Unmute });
             self.send();
         }
@@ -685,17 +680,13 @@ impl Controller {
             problem::Seat::Room(room.id.clone())
         })
     }
-    /// The call of `conversation` stands and is encrypted. Its way back from
-    /// a notice keeps the keys it has, whatever became of the conversation.
-    pub fn stands_encrypted(&self, conversation: &str) -> bool {
-        self.encrypted && self.direct() == Some(conversation)
-    }
-    /// Tries the seat a failure ended again, as the notice's Reconnect. An
-    /// encrypted call that still stands is repaired in its seat, as the
-    /// web's `reconnect` (webrtc.ts) does: only its media session is new.
+    /// The notice's Reconnect. A call that stands is repaired in its seat, as
+    /// the web's `reconnect` (webrtc.ts) does, and nobody sees you leave: only
+    /// its media session is new, while the mute, the devices and the keys
+    /// stay as they are. One a failure ended is joined again, as any call.
     pub fn rejoin(&mut self) {
         match self.problem.as_ref().and_then(|p| p.seat.clone()) {
-            Some(problem::Seat::Direct { id, .. }) if self.stands_encrypted(&id) => {
+            Some(_) if self.current.is_some() => {
                 (self.problem, self.media_lost) = (None, false);
                 self.repairs += 1;
                 self.send();
@@ -755,6 +746,11 @@ impl Controller {
     /// Whether the seat stands without sound, until the call is joined again.
     pub fn media_lost(&self) -> bool {
         self.media_lost
+    }
+    /// Whether the call has yet to begin and waits for the system to open the
+    /// microphone.
+    pub fn waits_for_microphone(&self) -> bool {
+        self.opening
     }
     /// Whether the call lost its connection to the hub and has no seat yet.
     /// What the media server still sends goes on meanwhile.
@@ -827,7 +823,6 @@ impl Controller {
             id: self.rooms[i].id.clone(),
             muted: self.muted,
             held: self.held,
-            talk_open: self.talk_open,
             cut: self.cut,
             deaf: self.deaf,
             people: self.people.all(),
@@ -961,6 +956,7 @@ impl Controller {
                     self.send_stage()
                 }
             }
+            Update::Opening(g, waits) if g == self.generation => self.opening = waits,
             Update::Connected(g) if g == self.generation => {
                 self.connected = true;
                 self.media_lost = false;
@@ -1021,12 +1017,11 @@ impl Controller {
             Update::Device(g, kind, change) if g == self.generation => self.fell_back(kind, change),
             Update::Failed(g, msg) if g == self.generation => {
                 let problem = problem::Problem::ended(msg, self.seat());
+                self.reset(None);
                 // The web leaves the room, with its sound, only when the
                 // server ended the seat; a failed link keeps its place.
                 if problem.server_ended() {
-                    self.select(None)
-                } else {
-                    self.reset(None)
+                    self.farewell()
                 }
                 self.problem = Some(problem);
                 return Some(msg);
@@ -1427,6 +1422,40 @@ impl Link {
         self.signal("state", state).await
     }
 }
+/// What a call holds before it takes its seat, and what the others were told
+/// of its mute as it did.
+struct Ready {
+    devices: audio::Devices,
+    crypto: Option<sframe::Session>,
+    muted: bool,
+}
+/// What was chosen since for the seat `target` asked for.
+fn newest(target: &Target, settings: &Receiver) -> Target {
+    let now = settings.borrow().clone();
+    now.filter(|now| now.generation == target.generation)
+        .unwrap_or_else(|| target.clone())
+}
+/// Opens the microphone of a call that is about to begin, before anybody
+/// sees it, as the web does (webrtc.ts `openMicrophone`): without one there is
+/// no seat. A call muted meanwhile begins without it.
+async fn microphone(target: &Target, settings: &Receiver) -> ResultWire<audio::Devices> {
+    let mut devices = audio::Devices::default();
+    let open = async {
+        loop {
+            let now = newest(target, settings);
+            devices.route(&now.routes);
+            devices.update(now.muted, true, false)?;
+            if now.muted || devices.microphone().is_some() {
+                return Ok::<_, &str>(());
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    timeout(OPENING, open).await.map_err(|_| DEVICE)??;
+    Ok(devices)
+}
+/// How long the system has to open a microphone.
+const OPENING: Duration = Duration::from_secs(10);
 async fn join(
     api: &Api,
     target: &Target,
@@ -1435,7 +1464,7 @@ async fn join(
     requests: &KeyRequests,
     ends: Ends,
 ) -> ResultWire<()> {
-    let (mut link, crypto) = timeout(Duration::from_secs(20), async {
+    let (mut link, ready) = timeout(Duration::from_secs(20), async {
         let mut link = Link {
             api: api.clone(),
             board: Default::default(),
@@ -1482,6 +1511,10 @@ async fn join(
         if let Some(session) = &crypto {
             link.directory.local_id = Some(session.local_id.clone());
         }
+        let opening = |waits| out.emit(Event::Voice(Update::Opening(target.generation, waits)));
+        opening(true).await;
+        let devices = link.decided(microphone(target, settings)).await?;
+        opening(false).await;
         if !target.direct {
             link.board.apply(&target.board, target.deaf);
             let before = board::now_ms();
@@ -1501,13 +1534,18 @@ async fn join(
         link.session = opened["sessionId"].as_str().ok_or(INVALID)?.to_string();
         link.simulcast = opened["cameraSimulcast"] == true;
         link.directory.joined = false;
-        link.state(true, [None; 2], None).await?;
+        let ready = Ready {
+            devices,
+            crypto,
+            muted: newest(target, settings).muted,
+        };
+        link.state(ready.muted, [None; 2], None).await?;
         link.seated();
-        Ok((link, crypto))
+        Ok((link, ready))
     })
     .await
     .map_err(|_| CONNECT)??;
-    peer::run(&mut link, target, settings, out, crypto, requests, ends).await
+    peer::run(&mut link, target, settings, out, ready, requests, ends).await
 }
 
 /// Detached view data for UI tests and snapshot export. No worker or hardware.

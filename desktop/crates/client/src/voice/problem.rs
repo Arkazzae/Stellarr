@@ -1,6 +1,6 @@
 //! What went wrong with a call, in the web's kinds (`voiceProblems.ts`), and
 //! where it happened, so the notice can offer the way back into that room.
-use super::{CONNECT, DEVICE, ENCRYPTION, KICKED, LOST, MOVED, REPLACED, REVOKED, Source};
+use super::{CONNECT, DENIED, DEVICE, ENCRYPTION, KICKED, LOST, MOVED, REPLACED, REVOKED, Source};
 
 /// The chosen microphone would not open or went away, and the call went
 /// on with the system's.
@@ -67,7 +67,7 @@ impl Problem {
     /// A call that stopped with the worker's `message`.
     pub(super) fn ended(message: &'static str, seat: Option<Seat>) -> Self {
         let kind = match message {
-            DEVICE => Kind::Mic,
+            DEVICE | DENIED => Kind::Mic,
             LOST => Kind::Transport,
             REPLACED => Kind::Replaced,
             KICKED | MOVED => Kind::Kicked,
@@ -153,10 +153,17 @@ impl Problem {
     pub fn server_ended(&self) -> bool {
         matches!(self.kind, Kind::Replaced | Kind::Kicked | Kind::Revoked)
     }
+    /// The system keeps the microphone from the app, as the web's
+    /// `mic-denied`.
+    pub fn denied(&self) -> bool {
+        self.message == DENIED
+    }
     /// Whether the worker's sentence says more than the kind's own: a failed
-    /// camera or share, encryption, a move, or a cause the kinds do not name.
+    /// camera or share, encryption, a refused microphone, a move, or a cause
+    /// the kinds do not name.
     pub fn specific(&self) -> bool {
         matches!(self.kind, Kind::Camera | Kind::Screen | Kind::Encryption)
+            || self.denied()
             || self.message == MOVED
             || self.message == SWITCHED
             || self.message == MEDIA_LOST
@@ -170,6 +177,9 @@ fn failures_read_as_the_web_kinds() {
     let room = || Some(Seat::Room("r".into()));
     let kind = |m| Problem::ended(m, room()).kind;
     assert_eq!(kind(DEVICE), Kind::Mic);
+    let denied = Problem::ended(DENIED, room());
+    assert!(denied.kind == Kind::Mic && denied.denied() && denied.specific());
+    assert!(!Problem::ended(DEVICE, room()).specific());
     assert_eq!(kind(LOST), Kind::Transport);
     assert_eq!(kind(CONNECT), Kind::Signaling);
     assert_eq!(kind(crate::NETWORK), Kind::Signaling);

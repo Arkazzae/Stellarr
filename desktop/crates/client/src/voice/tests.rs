@@ -1,3 +1,4 @@
+mod open;
 pub(super) mod reseat;
 use super::*;
 use tokio::{
@@ -10,7 +11,9 @@ use tokio_tungstenite::{
     tungstenite::handshake::server::{Request, Response},
 };
 
+/// Two rooms to call from, whose calls open the stand-in's devices.
 fn controls() -> (Controller, Receiver) {
+    audio::stand_in::install();
     fresh_controller(
         vec![
             Channel {
@@ -27,26 +30,26 @@ fn controls() -> (Controller, Receiver) {
 }
 
 #[test]
-fn joins_muted_and_stale_events_cannot_enable_capture() {
+fn every_call_begins_unmuted_and_deafening_knows_nothing_of_the_mute() {
     let (mut ui, rx) = controls();
     ui.select(Some(0));
-    assert!(rx.borrow().as_ref().unwrap().muted);
-    ui.update(Update::Connected(1));
-    ui.mute();
     assert!(!rx.borrow().as_ref().unwrap().muted);
-    // Deafening and the mute know nothing of each other.
+    ui.update(Update::Connected(1));
     ui.deafen();
     assert!(rx.borrow().as_ref().is_some_and(|s| !s.muted && s.deaf));
     ui.mute();
     assert!(rx.borrow().as_ref().is_some_and(|s| s.muted && s.deaf));
     ui.deafen();
     assert!(rx.borrow().as_ref().is_some_and(|s| s.muted && !s.deaf));
+    // The mute goes with the call it was made in.
     ui.select(Some(1));
+    assert!(!ui.muted && !rx.borrow().as_ref().unwrap().muted);
+    ui.mute();
     ui.update(Update::Connected(1));
     ui.update(Update::Failed(1, LOST));
     assert!(!ui.connected && ui.current == Some(1) && ui.muted);
     ui.select(None);
-    assert!(rx.borrow().is_none());
+    assert!(!ui.muted && rx.borrow().is_none());
     ui.select(Some(5));
     assert!(rx.borrow().is_none());
     drop(ui);
@@ -55,23 +58,22 @@ fn joins_muted_and_stale_events_cannot_enable_capture() {
 
 #[test]
 fn what_is_chosen_while_a_call_connects_stays_once_it_is_up() {
-    audio::stand_in::install();
     let target = |rx: &Receiver| rx.borrow().clone().unwrap();
     let state = |rx: &Receiver| (target(rx).muted, target(rx).deaf);
     // Without a call there is nothing to mute.
     let (mut ui, _rx) = controls();
     ui.mute();
     ui.deafen();
-    assert!(ui.muted && !ui.deaf);
+    assert!(!ui.muted && !ui.deaf);
     for (presses, chosen) in [
         (
             &[Controller::mute as fn(&mut Controller)][..],
-            (false, false),
+            (true, false),
         ),
-        (&[Controller::mute, Controller::mute], (true, false)),
-        (&[Controller::deafen], (true, true)),
-        (&[Controller::deafen, Controller::deafen], (true, false)),
-        (&[Controller::mute, Controller::deafen], (false, true)),
+        (&[Controller::mute, Controller::mute], (false, false)),
+        (&[Controller::deafen], (false, true)),
+        (&[Controller::deafen, Controller::deafen], (false, false)),
+        (&[Controller::mute, Controller::deafen], (true, true)),
     ] {
         let (mut ui, rx) = controls();
         ui.select(Some(0));
@@ -80,25 +82,32 @@ fn what_is_chosen_while_a_call_connects_stays_once_it_is_up() {
         ui.update(Update::Connected(1));
         assert_eq!((ui.muted, ui.deaf), chosen);
         assert_eq!(state(&rx), chosen);
-        // The next call begins as every call does.
+        // The next call begins unmuted. Only hanging up lets you hear again:
+        // not another room, nor an end that was the server's.
         ui.select(Some(1));
-        assert_eq!(state(&rx), (true, false));
+        assert_eq!(state(&rx), (false, chosen.1));
+        ui.update(Update::Failed(ui.generation, KICKED));
+        assert_eq!((ui.current, ui.deaf), (None, chosen.1));
+        ui.select(Some(0));
+        ui.select(None);
+        assert!(!ui.deaf);
     }
-    // In push to talk the key opens nothing under a mute chosen before the
-    // call was up.
+    // In push to talk the key works as early, and opens nothing under a mute.
     let (mut ui, rx) = controls();
+    let at = Instant::now();
+    let sends = |rx: &Receiver| talk::Talk::default().transmits(&target(rx), at);
     ui.toggle_talk_mode();
     ui.select(Some(0));
-    assert!(!target(&rx).muted);
+    assert!(!sends(&rx));
+    ui.talk(true);
+    assert!(sends(&rx));
     ui.mute();
     ui.update(Update::Connected(1));
-    ui.talk(true);
-    assert!(target(&rx).held && !talk::Talk::microphone(&target(&rx)));
+    assert!(target(&rx).held && !sends(&rx));
 }
 
 #[test]
 fn toggles_hand_the_call_their_sounds_once_each() {
-    audio::stand_in::install();
     let (mut ui, rx) = controls();
     let sounds = |rx: &Receiver| rx.borrow().as_ref().unwrap().fx.clone();
     ui.select(Some(0));
@@ -111,10 +120,7 @@ fn toggles_hand_the_call_their_sounds_once_each() {
     ui.mute();
     ui.deafen();
     ui.deafen();
-    assert_eq!(
-        sounds(&rx),
-        [(1, Fx::Unmute), (2, Fx::Mute), (3, Fx::Unmute)]
-    );
+    assert_eq!(sounds(&rx), [(1, Fx::Mute), (2, Fx::Mute), (3, Fx::Unmute)]);
     // Only the latest few travel; the call plays each number once.
     ui.mute();
     ui.mute();
@@ -136,19 +142,18 @@ fn push_to_talk_keeps_the_microphone_open_behind_the_held_gate() {
     ui.toggle_talk_mode();
     let epoch = target(&rx).routes.input_epoch;
     let (at, mut talk) = (Instant::now(), Talk::default());
-    // Nothing opens the microphone before the first press, and the others
-    // see the seat muted.
-    assert!(!Talk::microphone(&target(&rx)) && Talk::signalled(&target(&rx)));
+    // The microphone is open before the first press, behind the gate.
+    assert!(!target(&rx).muted && talk.hold(&target(&rx), at) == Some(false));
     ui.talk(true);
     let down = target(&rx);
     talk.follow(false, &down, at);
-    assert!(Talk::microphone(&down) && talk.hold(&down, at) == Some(true));
+    assert_eq!(talk.hold(&down, at), Some(true));
     ui.talk(false);
     let up = target(&rx);
     talk.follow(true, &up, at);
     // The microphone stays open; the gate stays open for the tail, then
     // holds. The others are told of no mute between presses.
-    assert!(Talk::microphone(&up) && !Talk::signalled(&up));
+    assert!(!up.muted);
     assert_eq!(talk.hold(&up, at + TAIL / 2), Some(true));
     assert_eq!(talk.hold(&up, at + TAIL), Some(false));
     assert!(!talk.transmits(&up, at + TAIL));
@@ -161,16 +166,15 @@ fn push_to_talk_keeps_the_microphone_open_behind_the_held_gate() {
     let cut = target(&rx);
     talk.follow(true, &cut, at);
     assert!(!cut.held && talk.hold(&cut, at) == Some(false));
-    // Voice activity holds nothing, and its mute closes the microphone.
+    // Voice activity holds nothing.
     ui.toggle_talk_mode();
     let open = target(&rx);
-    assert_eq!(talk.hold(&open, at), None);
-    assert!(!Talk::microphone(&open));
+    assert!(talk.hold(&open, at).is_none() && talk.transmits(&open, at));
     // A new seat waits for a press again.
     ui.toggle_talk_mode();
     ui.talk(true);
     ui.select(Some(1));
-    assert!(!Talk::microphone(&target(&rx)));
+    assert!(!target(&rx).held && !target(&rx).muted);
 }
 
 #[test]
@@ -183,7 +187,7 @@ fn in_push_to_talk_the_button_is_the_mute_and_the_key_only_the_gate() {
     let sends = |t: &Target| {
         let mut talk = Talk::default();
         talk.follow(false, t, at);
-        Talk::microphone(t) && talk.transmits(t, at)
+        talk.transmits(t, at)
     };
     ui.toggle_talk_mode();
     ui.select(Some(0));
@@ -194,7 +198,7 @@ fn in_push_to_talk_the_button_is_the_mute_and_the_key_only_the_gate() {
     assert!(!ui.muted && sends(&target(&rx)));
     // The mute shuts it under the held key, and the others are told.
     ui.mute();
-    assert!(ui.muted && !sends(&target(&rx)) && Talk::signalled(&target(&rx)));
+    assert!(ui.muted && !sends(&target(&rx)) && target(&rx).muted);
     // Coming up while muted leaves no tail for the unmute to find.
     let mut talk = Talk::default();
     ui.talk(false);
@@ -212,23 +216,20 @@ fn in_push_to_talk_the_button_is_the_mute_and_the_key_only_the_gate() {
     // Deafening leaves the held key and the mute as they were.
     ui.deafen();
     assert!(target(&rx).deaf && sends(&target(&rx)));
-    assert!(!Talk::signalled(&target(&rx)), "the others hear a voice");
+    assert!(!target(&rx).muted, "the others hear a voice");
     ui.talk(false);
     ui.talk(true);
     assert!(sends(&target(&rx)));
     ui.deafen();
     assert!(!ui.muted && sends(&target(&rx)));
-    // Voice activity would send at once, so it starts muted, and a mute the
-    // person chose there stays in push to talk.
+    // Another way of opening it changes nothing of the mute.
     ui.toggle_talk_mode();
-    assert!(ui.muted && !ui.can_toggle_by_key());
-    ui.toggle_talk_mode();
-    assert!(!ui.muted);
-    ui.toggle_talk_mode();
+    assert!(!ui.muted && sends(&target(&rx)));
     ui.mute();
-    ui.mute();
-    ui.toggle_talk_mode();
-    assert!(ui.muted);
+    for _ in 0..2 {
+        ui.toggle_talk_mode();
+        assert!(ui.muted && !sends(&target(&rx)));
+    }
 }
 
 #[test]
@@ -377,7 +378,7 @@ fn sound_that_does_not_arrive_is_told_until_it_does() {
     let kind = |ui: &Controller| ui.problem.as_ref().map(|p| p.kind);
     ui.update(Update::Unheard(1, true));
     assert_eq!(kind(&ui), Some(Kind::Unheard));
-    // Joining again is offered, and the call goes on meanwhile.
+    // Reconnecting is offered, and the call goes on meanwhile.
     let seat = ui.problem.as_ref().unwrap().seat.clone();
     assert!(seat == Some(problem::Seat::Room("room".into())) && ui.unheard());
     ui.update(Update::Unheard(1, false));
@@ -403,8 +404,14 @@ fn sound_that_does_not_arrive_is_told_until_it_does() {
     ui.dismiss();
     ui.update(Update::Unheard(1, true));
     assert_eq!(kind(&ui), Some(Kind::Unheard));
-    // Another seat starts with nothing said, and hears nothing of the old.
+    // Reconnecting takes the notice away, and it is told again should the
+    // sound still not come.
     ui.rejoin();
+    assert!(kind(&ui).is_none());
+    ui.update(Update::Unheard(1, true));
+    assert_eq!(kind(&ui), Some(Kind::Unheard));
+    // Another seat starts with nothing said, and hears nothing of the old.
+    ui.select(Some(1));
     assert!(kind(&ui).is_none() && !ui.unheard());
     ui.update(Update::Unheard(1, true));
     assert!(kind(&ui).is_none() && !ui.unheard());
@@ -568,7 +575,9 @@ async fn exercise(end: End) {
             if matches!(end, End::Ended) {
                 // This device's keys went: the call ends.
                 ends.send_replace(());
-                let Some(Event::Voice(Update::Failed(1, reason))) = updates.recv().await else {
+                let Some(Event::Voice(Update::Failed(1, reason))) =
+                    past_opening(&mut updates).await
+                else {
                     panic!()
                 };
                 assert_eq!(reason, LOST);
@@ -582,7 +591,9 @@ async fn exercise(end: End) {
             let changed = json!({"type":"event","name":"DirectEncryptionKeysChanged","data":{"conversationId":"dm","userId":"peer"}});
             ws.send(Message::text(changed.to_string())).await.unwrap();
             assert_eq!(questions.recv().await, Some(3));
-            assert!(updates.try_recv().is_err());
+            while let Ok(update) = updates.try_recv() {
+                assert!(matches!(update, Event::Voice(Update::Opening(..))));
+            }
             // Switching encryption off, or the other side saying it does not
             // encrypt, leaves it on the epoch it has, as the web's
             // (callCrypto.ts 13–14).
@@ -603,7 +614,8 @@ async fn exercise(end: End) {
             assert!(questions.try_recv().is_err());
             // Only this device's keys going ends it.
             ends.send_replace(());
-            let Some(Event::Voice(Update::Failed(1, reason))) = updates.recv().await else {
+            let Some(Event::Voice(Update::Failed(1, reason))) = past_opening(&mut updates).await
+            else {
                 panic!()
             };
             assert_eq!(reason, LOST);
@@ -613,13 +625,15 @@ async fn exercise(end: End) {
             // No keys to send with. The worker must not attempt a plain seat
             // or signal, and says why the keys were refused.
             assert!(matches!(
-                updates.recv().await,
+                past_opening(&mut updates).await,
                 Some(Event::Voice(Update::Failed(
                     1,
                     crate::encryption::CODE_CHANGED
                 )))
             ));
             assert!(!matches!(ws.next().await, Some(Ok(Message::Text(_)))));
+            // Nor is a microphone opened for a call that has no keys.
+            assert_eq!(audio::stand_in::opened(), 0);
             return;
         }
         let clock = ws.next().await.unwrap().unwrap();
@@ -644,6 +658,8 @@ async fn exercise(end: End) {
             let req: Value = serde_json::from_str(message.to_text().unwrap()).unwrap();
             assert_eq!(req["method"], *method);
             assert_eq!(req["id"], i + 2);
+            // Open from before the seat is asked for.
+            assert_eq!(audio::stand_in::held(), 1);
             if i < 2 {
                 assert_eq!(req["args"], json!(["room"]));
             }
@@ -693,7 +709,7 @@ async fn exercise(end: End) {
                 let payload: Value =
                     serde_json::from_str(signal["payload"].as_str().unwrap()).unwrap();
                 if i == 2 {
-                    assert_eq!(payload["muted"], true);
+                    assert_eq!(payload["muted"], false);
                 } else {
                     assert_eq!(signal["sessionId"], "sid");
                     assert_eq!(signal["kind"], "offer");
@@ -708,6 +724,7 @@ async fn exercise(end: End) {
                         End::Leave|End::Switch=>{
                             ui.select(if matches!(end,End::Leave){None}else{Some(1)});
                             assert!(!matches!(ws.next().await,Some(Ok(Message::Text(_)))));
+                            assert_eq!(audio::stand_in::held(),0);
                             if matches!(end,End::Switch){let _new_socket=socket.accept().await.unwrap();}
                             return
                         }
@@ -716,7 +733,7 @@ async fn exercise(end: End) {
                 }
             }
         }
-        let Some(Event::Voice(Update::Failed(1, reason))) = updates.recv().await else {
+        let Some(Event::Voice(Update::Failed(1, reason))) = past_opening(&mut updates).await else {
             panic!()
         };
         assert_eq!(
@@ -731,20 +748,23 @@ async fn exercise(end: End) {
                 _ => LOST,
             }
         );
-        // The socket closes before the UI acknowledges the failure. Simulate an
-        // outstanding unmute from that generation without opening any devices.
+        // The socket and the microphone close before the UI acknowledges the
+        // failure, and a press still on its way opens neither again.
+        assert_eq!(audio::stand_in::held(), 0);
         if matches!(end, End::Moved | End::Kick | End::Replaced | End::Revoked) {
             assert!(!matches!(ws.next().await, Some(Ok(Message::Text(_)))));
             ui.update(Update::Connected(1));
+            ui.mute();
             ui.mute();
             assert!(
                 timeout(Duration::from_millis(50), socket.accept())
                     .await
                     .is_err()
             );
+            assert_eq!(audio::stand_in::held(), 0);
         }
         assert_eq!(ui.update(Update::Failed(1, reason)), Some(reason));
-        assert!(ui.current.is_none() && ui.muted);
+        assert!(ui.current.is_none() && !ui.muted);
     };
     tokio::select! {
         _=run_calls(Arc::new(api),rx,&mail,keys,requests)=>panic!(),
@@ -777,7 +797,7 @@ async fn hub_wire_and_cleanup() {
 }
 
 #[test]
-fn a_media_server_lost_for_good_keeps_the_seat_until_you_join_again() {
+fn a_media_server_lost_for_good_keeps_the_seat_until_you_reconnect() {
     let (mut ui, rx) = controls();
     let generation = |rx: &Receiver| rx.borrow().as_ref().map(|t| t.generation);
     ui.select(Some(0));
@@ -792,22 +812,32 @@ fn a_media_server_lost_for_good_keeps_the_seat_until_you_join_again() {
     // A session that comes up after all takes the notice away.
     ui.update(Update::Connected(1));
     assert!(ui.problem.is_none());
-    // Joining again starts the seat over.
+    // Reconnecting repairs the call in its seat: it is never left, and the
+    // mute stays as it was.
+    let repairs = |rx: &Receiver| rx.borrow().as_ref().map(|t| t.repairs);
+    ui.mute();
     ui.update(Update::MediaLost(1));
     ui.rejoin();
-    assert!(ui.problem.is_none() && ui.current == Some(0));
-    assert_eq!(generation(&rx), Some(2));
-    // A late word of the old seat changes nothing.
-    ui.update(Update::MediaLost(1));
-    assert!(ui.problem.is_none());
-    // A private call is called again.
-    ui.call("dm", "Mira", "peer", false);
-    let g = ui.generation;
-    ui.update(Update::MediaLost(g));
-    ui.rejoin();
-    assert_eq!(ui.direct(), Some("dm"));
-    assert_eq!(ui.rooms.len(), 3);
-    assert!(ui.problem.is_none() && generation(&rx) == Some(g + 1));
+    assert!(ui.problem.is_none() && !ui.media_lost() && ui.current == Some(0));
+    assert!(ui.connected && ui.muted);
+    assert_eq!((generation(&rx), repairs(&rx)), (Some(1), Some(1)));
+    // So is a private call, encrypted or not.
+    for encrypted in [false, true] {
+        ui.call("dm", "Mira", "peer", encrypted);
+        let g = ui.generation;
+        ui.mute();
+        ui.update(Update::MediaLost(g));
+        // An older seat's word changes nothing.
+        ui.update(Update::MediaLost(g - 1));
+        ui.rejoin();
+        assert_eq!((ui.direct(), ui.rooms.len()), (Some("dm"), 3));
+        assert!(ui.problem.is_none() && ui.muted && generation(&rx) == Some(g));
+        // One that ended is called again, and begins as any call does.
+        ui.update(Update::Failed(g, LOST));
+        ui.rejoin();
+        assert_eq!((ui.direct(), ui.encrypted()), (Some("dm"), encrypted));
+        assert!(!ui.muted && generation(&rx) > Some(g));
+    }
 }
 
 #[test]
@@ -815,7 +845,7 @@ fn direct_calls_have_a_temporary_seat_and_wait_for_plain_peer() {
     let (mut ui, rx) = controls();
     ui.call("dm", "Mira", "b", false);
     assert_eq!(ui.direct(), Some("dm"));
-    assert!(rx.borrow().as_ref().is_some_and(|t| t.direct && t.muted));
+    assert!(rx.borrow().as_ref().is_some_and(|t| t.direct && !t.muted));
     ui.select(Some(1));
     assert_eq!(ui.direct(), None);
     assert_eq!(ui.rooms.len(), 2);
@@ -1024,6 +1054,16 @@ fn an_epoch_a_frame_names_is_looked_for_at_most_every_two_seconds() {
     assert_eq!(lookups.next(vec![5, 4], after(2_000)), Some(4));
 }
 
+/// What the call tells next, but for its wait for the microphone.
+async fn past_opening(updates: &mut mpsc::Receiver<Event>) -> Option<Event> {
+    loop {
+        match updates.recv().await {
+            Some(Event::Voice(Update::Opening(..))) => {}
+            next => return next,
+        }
+    }
+}
+
 // The next request the call sends the hub.
 async fn request(ws: &mut tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>) -> Value {
     let message = ws.next().await.unwrap().unwrap();
@@ -1031,16 +1071,16 @@ async fn request(ws: &mut tokio_tungstenite::WebSocketStream<tokio::net::TcpStre
 }
 
 /// A room's seat up to its first offer: the clock, the seat, the session
-/// `sid`, the muted state and the offer, which it returns.
+/// `sid`, then how this side stands and the offer, which it returns.
 async fn seat_with_offer(
     ws: &mut tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>,
-) -> Value {
+) -> [Value; 2] {
     ws.send(Message::text(r#"{"type":"ready"}"#)).await.unwrap();
     let clock = request(ws).await;
     assert_eq!(clock["method"], "GetRtcClock");
     let now = json!({"type":"result","id":1,"value":board::now_ms()});
     ws.send(Message::text(now.to_string())).await.unwrap();
-    let mut offer = Value::Null;
+    let mut last = [Value::Null, Value::Null];
     for (id, method) in [
         (2, "JoinVoice"),
         (3, "OpenMediaSession"),
@@ -1058,9 +1098,9 @@ async fn seat_with_offer(
             let result = json!({"type":"result","id":id,"value":value});
             ws.send(Message::text(result.to_string())).await.unwrap();
         }
-        offer = req;
+        last = [std::mem::take(&mut last[1]), req];
     }
-    offer
+    last
 }
 
 /// How a call that comes up over loopback was muted on its way there.
@@ -1069,14 +1109,14 @@ struct Way {
     /// Presses of the microphone's button as you join, before the call has
     /// asked for anything, and while it waits for the answer to its offer.
     presses: (usize, usize),
-    /// Whether they leave the microphone open.
-    open: bool,
 }
 
 /// Brings a call up with the media server's own core, over loopback, while a
 /// voice speaks into its microphone. Shut, it sends no media at all and
-/// opens no microphone, and only then opens. Open, it is heard and told so.
+/// holds no microphone, and only then opens. Open, it is heard and told so.
 async fn comes_up(way: Way) {
+    // An even number of presses leaves the microphone open, as it was.
+    let open = (way.presses.0 + way.presses.1).is_multiple_of(2);
     use stellarr_media::core::{Core, CoreConfig};
     let socket = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let api = Api {
@@ -1085,7 +1125,6 @@ async fn comes_up(way: Way) {
         server: "srv".into(),
         client: Default::default(),
     };
-    audio::stand_in::install();
     let (mut ui, rx) = controls();
     let (events, mut updates) = mpsc::channel(10);
     let output = Output {
@@ -1113,7 +1152,8 @@ async fn comes_up(way: Way) {
         let payload = |signal: &Value| -> Value {
             serde_json::from_str(signal["args"][0]["payload"].as_str().unwrap()).unwrap()
         };
-        let offer = seat_with_offer(&mut ws).await;
+        let says_muted = |signal: &Value| payload(signal)["muted"].as_bool().unwrap();
+        let [state, offer] = seat_with_offer(&mut ws).await;
         (0..way.presses.1).for_each(|_| ui.mute());
         let media = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
         let config = CoreConfig {
@@ -1126,14 +1166,16 @@ async fn comes_up(way: Way) {
         let sdp = payload(&offer)["sdp"].as_str().unwrap().to_owned();
         core.offer(Instant::now(), &session.session_id, &sdp)
             .unwrap();
-        let voice: Vec<f32> = (0..480)
-            .map(|i| (i as f32 * std::f32::consts::TAU / 120.).sin() * 0.4)
-            .collect();
+        // Two seconds of a room in which somebody speaks, over and over.
+        let voice = audio::room_then_voice(100, 30);
+        let mut voice = voice.chunks(480).cycle();
         let mut tick = tokio::time::interval(Duration::from_millis(10));
         let (mut seq, mut buf) = (0, [0; 2048]);
-        // Media packets, what the others are told, when the call came up and
-        // when the button was pressed after that.
-        let (mut sent, mut told) = (0, vec![]);
+        // Media packets, how many came without the gaps of a quiet seat, and
+        // when the last did; what the others are told, when the call came up
+        // and when the button was pressed after that.
+        let (mut sent, mut run, mut last) = (0, 0, Instant::now());
+        let mut told = vec![says_muted(&state)];
         let (mut up, mut turned) = (None, None);
         loop {
             for event in core.events(Some("test"), seq).events {
@@ -1151,20 +1193,24 @@ async fn comes_up(way: Way) {
                     if core.poll_timeout().is_some_and(|t| t <= now) {
                         core.handle_timeout(now);
                     }
-                    audio::stand_in::say(&voice);
+                    audio::stand_in::say(voice.next().unwrap());
                 }
                 got = media.recv_from(&mut buf) => {
                     let (n, from) = got.unwrap();
                     // RTP, without the RTCP that shares its first bits.
                     let rtp = buf[0] >> 6 == 2 && !(64..96).contains(&(buf[1] & 0x7f));
-                    sent += usize::from(rtp);
+                    if rtp {
+                        sent += 1;
+                        let gap = std::mem::replace(&mut last, Instant::now()).elapsed();
+                        run = if gap < Duration::from_millis(100) { run + 1 } else { 1 };
+                    }
                     core.handle_datagram(Instant::now(), from, &buf[..n]);
                 }
                 message = ws.next() => {
                     let Message::Text(message) = message.unwrap().unwrap() else { continue };
                     let signal: Value = serde_json::from_str(&message).unwrap();
                     if signal["method"] == "SendVoiceSignal" {
-                        told.push(payload(&signal)["muted"].as_bool().unwrap());
+                        told.push(says_muted(&signal));
                     }
                 }
                 Some(event) = updates.recv() => {
@@ -1179,15 +1225,15 @@ async fn comes_up(way: Way) {
                     }
                 }
             }
-            if !way.open && turned.is_none() {
-                assert_eq!((sent, audio::stand_in::opened()), (0, 0));
+            if !open && turned.is_none() {
+                assert_eq!(sent, 0);
             }
             let Some(up) = up else { continue };
-            let heard = sent > 0 && told.last() == Some(&false);
-            match (way.open, turned) {
+            let heard = run >= 10 && told.last() == Some(&false);
+            match (open, turned) {
                 (false, None) => {
                     if up.elapsed() > Duration::from_millis(500) {
-                        assert_ne!(told.last(), Some(&false));
+                        assert_eq!((told.last(), audio::stand_in::held()), (Some(&true), 0));
                         ui.mute();
                         turned = Some((Instant::now(), 0));
                     }
@@ -1196,7 +1242,7 @@ async fn comes_up(way: Way) {
                 // silence was the mute's.
                 (false, Some(_)) if heard => break,
                 (true, None) if heard => {
-                    assert_eq!(audio::stand_in::opened(), 1);
+                    assert_eq!(audio::stand_in::held(), 1);
                     ui.mute();
                     turned = Some((Instant::now(), 0));
                 }
@@ -1208,7 +1254,7 @@ async fn comes_up(way: Way) {
                     } else if since < 500 {
                         assert_eq!(sent, before);
                     } else {
-                        assert_eq!(told.last(), Some(&true));
+                        assert_eq!((told.last(), audio::stand_in::held()), (Some(&true), 0));
                         break;
                     }
                 }
@@ -1220,39 +1266,35 @@ async fn comes_up(way: Way) {
         _=run_calls(Arc::new(api),rx,&mail,keys,requests)=>panic!(),
         _=mail.forward(&output)=>unreachable!(),
         _=hub=>{},
-        _=tokio::time::sleep(Duration::from_secs(8))=>panic!("hub timeout")
+        _=tokio::time::sleep(Duration::from_secs(12))=>panic!("hub timeout")
+    }
+}
+
+#[tokio::test]
+async fn a_call_is_heard_by_the_chosen_way_of_opening_as_soon_as_it_is_up() {
+    // Without a press of the button, or muted and unmuted on the way; in
+    // push to talk with its key down.
+    for (ptt, presses) in [
+        (false, (0, 0)),
+        (true, (0, 0)),
+        (false, (2, 0)),
+        (false, (1, 1)),
+    ] {
+        comes_up(Way { ptt, presses }).await;
     }
 }
 
 #[tokio::test]
 async fn a_call_muted_while_connecting_sends_no_sound_at_all_when_it_connects() {
-    // Unmuted and muted again on the way, at once, in between or while the
-    // offer waits; and in push to talk, where only the button mutes.
+    // At once, or while the offer waits; and in push to talk, where the key
+    // opens nothing under it.
     for (ptt, presses) in [
-        (false, (2, 0)),
-        (false, (1, 1)),
-        (false, (0, 2)),
+        (false, (1, 0)),
+        (false, (0, 1)),
         (true, (1, 0)),
         (true, (0, 1)),
     ] {
-        comes_up(Way {
-            ptt,
-            presses,
-            open: false,
-        })
-        .await;
-    }
-}
-
-#[tokio::test]
-async fn a_call_unmuted_while_connecting_is_heard_and_told_so_when_it_connects() {
-    for presses in [(1, 0), (0, 1)] {
-        comes_up(Way {
-            ptt: false,
-            presses,
-            open: true,
-        })
-        .await;
+        comes_up(Way { ptt, presses }).await;
     }
 }
 

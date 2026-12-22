@@ -195,10 +195,13 @@ fn changing_the_microphone_keeps_the_mute_as_on_the_web() {
     v.listed(choices(&["Camera"]));
     v.select(Some(0));
     v.update(Update::Connected(1));
-    v.mute();
     v.capture(Some(Source::Camera));
     v.choose_device(DeviceKind::Microphone, Some("USB"));
-    assert!(!v.muted && v.can_toggle_by_key());
+    assert!(!v.muted);
+    v.mute();
+    v.choose_device(DeviceKind::Microphone, None);
+    v.choose_device(DeviceKind::Microphone, Some("USB"));
+    assert!(v.muted);
     assert_eq!(v.chosen_device(DeviceKind::Microphone), Some("USB"));
     // A camera in use goes on with the one chosen now, under a new permit.
     let before = v.capture.clone().unwrap();

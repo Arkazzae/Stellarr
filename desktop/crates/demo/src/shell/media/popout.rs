@@ -782,16 +782,18 @@ mod tests {
         let mut scene = call(3);
         scene.media_action(PopOut);
         let muted = |s: &ChatScene| s.voice.as_ref().unwrap().muted;
-        scene.voice.as_mut().unwrap().mute();
-        assert!(!muted(&scene), "opened with its button");
-        // Over the conversations the shortcut mutes, and opens nothing.
+        assert!(!muted(&scene), "a call begins with the microphone open");
+        // The calls' keys are nobody's: they work over the conversations and
+        // in both windows alike.
         scene.social.open = true;
-        for _ in 0..2 {
+        for on in [true, false] {
             scene.event(key(Key::VoiceCommand(0)), 0);
-            assert!(muted(&scene));
+            assert_eq!(muted(&scene), on);
         }
-        scene.popout_event(key(Key::VoiceCommand(0)), 0);
-        assert!(!muted(&scene));
+        for on in [true, false] {
+            scene.popout_event(key(Key::VoiceCommand(0)), 0);
+            assert_eq!(muted(&scene), on);
+        }
         scene.popout_event(key(Key::VoiceCommand(2)), 0);
         assert!(scene.voice.as_ref().unwrap().camera());
         scene.social.open = false;

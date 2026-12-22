@@ -279,10 +279,6 @@ fn a_device_can_be_stopped_wherever_the_activity_shows() {
         start(&mut c);
         meter(&mut c)
     };
-    let v = c.voice.as_mut().unwrap();
-    if v.muted {
-        v.mute();
-    }
     heard.hear(0.5);
     told(&mut c, 1, &[r#""level":0.5"#]);
     c.voice.as_mut().unwrap().mute();
@@ -557,10 +553,6 @@ fn two_activities_have_the_devices_each_for_itself() {
     answered(&mut c, 2, 2, true);
     say(own, "open", "microphoneLevel", 2);
     told(&mut c, 2, &[r#""id":2"#, r#""opened":true"#]);
-    let v = c.voice.as_mut().unwrap();
-    if v.muted {
-        v.mute();
-    }
     let (heard, watch) = (meter(&mut c), setup(&c).watch.clone());
     until(&mut c, "the level", |_| {
         heard.hear(0.25);

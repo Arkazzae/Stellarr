@@ -29,7 +29,7 @@ mod tests {
     use super::*;
     use stellarr_client::voice::{Update, fixture};
     #[test]
-    fn voice_shortcut_mutes_and_opens_the_microphone() {
+    fn voice_shortcuts_mute_and_unmute_from_the_first_press() {
         let mut s = ChatScene::connected(
             1100,
             680,
@@ -41,12 +41,16 @@ mod tests {
         v.select(Some(0));
         v.update(Update::Connected(1));
         s.voice = Some(v);
-        s.event(Event::Key(Key::VoiceCommand(0)), 0);
-        assert!(s.voice.as_ref().unwrap().muted && s.shell.media_open);
-        s.voice.as_mut().unwrap().mute();
-        s.event(Event::Key(Key::VoiceCommand(0)), 0);
-        assert!(s.voice.as_ref().unwrap().muted);
-        s.event(Event::Key(Key::VoiceCommand(0)), 0);
-        assert!(!s.voice.as_ref().unwrap().muted);
+        // Whatever is on screen: beside the room, and over the messages.
+        for messages in [false, true] {
+            s.social.open = messages;
+            for on in [true, false] {
+                s.event(Event::Key(Key::VoiceCommand(0)), 0);
+                assert_eq!(s.voice.as_ref().unwrap().muted, on);
+                s.event(Event::Key(Key::VoiceCommand(1)), 0);
+                assert_eq!(s.voice.as_ref().unwrap().deaf, on);
+            }
+        }
+        assert!(!s.shell.media_open, "they open nothing");
     }
 }

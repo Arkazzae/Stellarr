@@ -254,7 +254,6 @@ async fn a_private_call_waits_for_the_other_person_and_sends_nothing_meanwhile()
         let up = |pair: &Pair| pair.call.ui.connected && pair.peer.rtc.is_connected();
         assert!(pair.run(4_000, up).await);
         // It rings: the microphone is on and goes to nobody.
-        pair.call.ui.mute();
         assert!(!pair.call.ui.muted);
         assert!(!pair.hears().await);
         // Seated, they have yet to say whether they encrypt.
@@ -294,7 +293,6 @@ async fn a_goodbye_from_the_media_server_costs_the_session_and_not_the_call() {
         pair.say(plain_state(THEM)).await;
         let up = |pair: &Pair| pair.call.ui.connected && pair.peer.rtc.is_connected();
         assert!(pair.run(4_000, up).await);
-        pair.call.ui.mute();
         assert!(pair.hears().await);
         pair.asked.clear();
         // The hub says nothing of it, as while it is away or still on its way.
@@ -335,7 +333,6 @@ async fn a_goodbye_ahead_of_the_servers_word_brings_nobody_back() {
             let mut pair = Pair::begin(call).await;
             assert!(pair.run(4_000, |pair| pair.call.ui.connected).await);
             // With its microphone open, whose next packet finds no way out.
-            pair.call.ui.mute();
             pair.run(200, |_| false).await;
             pair.asked.clear();
             let ended = pair.mine.clone();

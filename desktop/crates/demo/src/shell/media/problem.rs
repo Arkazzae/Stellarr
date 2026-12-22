@@ -110,6 +110,7 @@ fn glyph(kind: Kind) -> &'static str {
 /// The diagnostics the web copies for the host, from what this side knows.
 pub(crate) fn diagnostics(v: &Controller, p: &Problem) -> String {
     let kind = match p.kind {
+        Kind::Mic if p.denied() => "mic-denied",
         Kind::Mic => "mic-unavailable",
         Kind::Signaling => "signaling",
         Kind::Transport => "transport",
@@ -350,8 +351,10 @@ impl ChatScene {
         self.shell.pop.copied &= fix == Fix::Copy;
         match fix {
             Fix::Close => v.dismiss(),
+            // As the web's: a call that stands is repaired as it is, and a
+            // private one that ended decides anew how it is protected.
             Fix::Rejoin | Fix::Reconnect => match &p.seat {
-                Some(Seat::Direct { id, .. }) if !v.stands_encrypted(id) => self.call_again(id),
+                Some(Seat::Direct { id, .. }) if v.current.is_none() => self.call_again(id),
                 _ => {
                     v.rejoin();
                     self.open_call_view();

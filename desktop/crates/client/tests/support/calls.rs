@@ -1,6 +1,7 @@
 //! Calls of two real clients through restarts of a real server, with a media
-//! server of their own that goes on meanwhile. No microphone is needed: an
-//! unmuted seat without one sends silence, which counts as its sound.
+//! server of their own that goes on meanwhile. No microphone is needed: the
+//! calls begin muted, as one that cannot open it is refused, and an unmuted
+//! seat without one sends silence, which counts as its sound.
 use super::*;
 use stellarr_client::{
     social::{Op, View},
@@ -233,6 +234,7 @@ async fn a_call_of_two_goes_on_through_a_restart_of_the_server() {
     // A room of the server, which is asked to stop.
     for side in &mut sides {
         side.voice.select(Some(0));
+        side.voice.mute();
     }
     through_a_restart(&mut server, &settings, &mut sides, true).await;
     for side in &mut sides {
@@ -257,6 +259,7 @@ async fn a_call_of_two_goes_on_through_a_restart_of_the_server() {
     }
     for (side, peer) in sides.iter_mut().zip(&peers) {
         side.voice.call(&conversation, "Rozmowa", peer, false);
+        side.voice.mute();
     }
     through_a_restart(&mut server, &settings, &mut sides, false).await;
     for side in &mut sides {
@@ -285,6 +288,7 @@ async fn a_call_of_two_goes_on_through_a_restart_of_the_server() {
     }
     for (side, peer) in sides.iter_mut().zip(&peers) {
         side.voice.call(&conversation, "Rozmowa", peer, true);
+        side.voice.mute();
     }
     through_a_restart(&mut server, &settings, &mut sides, true).await;
     assert!(sides.iter().all(|side| side.voice.encrypted()));

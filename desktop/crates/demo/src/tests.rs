@@ -608,11 +608,12 @@ fn voice_pointer_controls_and_compact_drawer() {
     assert_eq!(scene.geometry.rail.height + 97, original.height);
     // Muting answers while the call connects, and stays as it was chosen.
     let muted = |scene: &ChatScene| scene.voice.as_ref().unwrap().muted;
+    assert!(!muted(&scene));
+    press(&mut scene, Call(shell::Call::Mic));
+    assert!(muted(&scene));
+    scene.voice_update(Update::Connected(1));
     assert!(muted(&scene));
     press(&mut scene, Call(shell::Call::Mic));
-    assert!(!muted(&scene));
-    scene.voice_update(Update::Connected(1));
-    assert!(!muted(&scene));
     press(&mut scene, Call(shell::Call::Sound));
     assert!(scene.voice.as_ref().is_some_and(|v| v.deaf && !v.muted));
     scene.resize(420, 620);

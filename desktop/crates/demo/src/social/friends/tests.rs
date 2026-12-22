@@ -1230,7 +1230,7 @@ fn reconnecting_a_lost_encrypted_call_starts_plain_only_once_that_was_agreed_to(
 }
 
 #[test]
-fn reconnecting_a_call_that_stands_keeps_its_keys_or_waits_for_some() {
+fn reconnecting_a_call_that_stands_repairs_it_as_it_is() {
     use stellarr_client::voice::Update;
     let standing = |encrypted: bool, list: State| {
         let mut scene = lost(encrypted, list);
@@ -1241,30 +1241,22 @@ fn reconnecting_a_call_that_stands_keeps_its_keys_or_waits_for_some() {
         assert!(scene.voice.as_ref().unwrap().media_lost());
         scene
     };
-    // Encrypted: whatever the conversation says by then, also that it may go
-    // on in the clear.
-    for list in [held("off", None), with("off", None, None), friends()] {
-        let mut scene = standing(true, list);
-        reconnect(&mut scene);
-        assert_eq!(in_call(&scene), Some(("dm", true)));
-        assert!(!scene.voice.as_ref().unwrap().media_lost());
-        // It is the same call: what the task says of it still counts.
-        scene.voice_update(Update::MediaLost(3));
-        assert!(scene.voice.as_ref().unwrap().media_lost());
+    // Encrypted or plain, whatever the conversation says by then: only a call
+    // that is begun anew decides how it is protected.
+    for encrypted in [true, false] {
+        for list in [held("off", None), with("off", None, None), friends()] {
+            let mut scene = standing(encrypted, list);
+            scene.voice.as_mut().unwrap().mute();
+            reconnect(&mut scene);
+            assert_eq!(in_call(&scene), Some(("dm", encrypted)));
+            assert!(scene.social.security.is_none() && scene.call_refused().is_none());
+            let v = scene.voice.as_ref().unwrap();
+            assert!(v.muted && !v.media_lost());
+            // It is the same call: what the task says of it still counts.
+            scene.voice_update(Update::MediaLost(3));
+            assert!(scene.voice.as_ref().unwrap().media_lost());
+        }
     }
-    // Plain, in a chat encrypted by then: it stands until the keys are here.
-    let mut scene = standing(false, friends());
-    reconnect(&mut scene);
-    assert_eq!(in_call(&scene), Some(("dm", false)));
-    assert!(matches!(scene.social.security, Some(Security::Unlock)));
-    scene.take_action();
-    scene.social_result(View::Unlocked("dm".into(), page(true)));
-    assert_eq!(in_call(&scene), Some(("dm", true)));
-    // And where nothing may go out in the clear, it is not taken up again.
-    let mut scene = standing(false, held("off", None));
-    reconnect(&mut scene);
-    assert!(in_call(&scene).is_none());
-    assert_eq!(scene.call_refused(), Some(room::unsettled()));
 }
 
 #[test]

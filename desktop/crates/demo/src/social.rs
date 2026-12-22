@@ -2874,7 +2874,7 @@ mod tests {
         scene.social_result(View::Unlocked("dm".into(), page(true)));
         let voice = scene.voice.as_ref().unwrap();
         assert_eq!(voice.direct(), Some("dm"));
-        assert!(voice.encrypted() && voice.muted);
+        assert!(voice.encrypted() && !voice.muted);
         scene.voice_update(stellarr_client::voice::Update::Connected(1));
         scene
             .voice
@@ -2906,7 +2906,6 @@ mod tests {
         voice.select(Some(0));
         scene.voice = Some(voice);
         scene.voice_update(stellarr_client::voice::Update::Connected(1));
-        scene.voice.as_mut().unwrap().mute();
         assert!(!scene.voice.as_ref().unwrap().muted);
         scene
     }

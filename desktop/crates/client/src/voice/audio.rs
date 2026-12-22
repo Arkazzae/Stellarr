@@ -15,12 +15,12 @@ mod source;
 mod strip;
 pub mod tap;
 use super::{
-    DEVICE, ResultWire,
+    DENIED, DEVICE, ResultWire,
     devices::{DeviceKind, Fallback},
     link::Quality,
     media::{
         jitter::{Jitter, Stereo},
-        route::Route,
+        route::{Failure, Route},
     },
 };
 use cpal::{
@@ -106,18 +106,24 @@ fn asking(answer: &Sender<Answer<Opened>>, input: bool) -> impl FnMut(Request) +
     }
 }
 /// Stands in for the devices of the calls on a test's own thread: the test
-/// speaks into every microphone they open, and no speaker opens, neither
-/// theirs nor the one beside them.
+/// speaks into every microphone they open, or lets none open, and no speaker
+/// opens, neither theirs nor the one beside them.
 #[cfg(test)]
 pub(super) mod stand_in {
     use super::*;
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
     thread_local! {
         static MICROPHONES: RefCell<Option<Vec<ring::Writer>>> = const { RefCell::new(None) };
+        static LACKS: Cell<Option<Failure>> = const { Cell::new(None) };
     }
     /// Takes the devices' place from here on, with no microphone open.
     pub fn install() {
-        MICROPHONES.set(Some(vec![]))
+        MICROPHONES.set(Some(vec![]));
+        LACKS.set(None)
+    }
+    /// From here on no microphone opens, for this reason, or each does again.
+    pub fn lacks(why: Option<Failure>) {
+        LACKS.set(why)
     }
     pub(super) fn installed() -> bool {
         MICROPHONES.with_borrow(Option::is_some)
@@ -125,6 +131,13 @@ pub(super) mod stand_in {
     /// How many times a microphone was opened.
     pub fn opened() -> usize {
         MICROPHONES.with_borrow(|open| open.as_ref().map_or(0, Vec::len))
+    }
+    /// How many microphones a call holds open now.
+    pub fn held() -> usize {
+        MICROPHONES.with_borrow(|open| {
+            let all = open.iter().flatten();
+            all.filter(|into| into.is_read()).count()
+        })
     }
     /// What the open microphone hears next.
     pub fn say(samples: &[f32]) {
@@ -135,7 +148,11 @@ pub(super) mod stand_in {
         })
     }
     pub(super) fn open(ask: &Ask, answer: &Sender<Answer<Opened>>) {
-        let opened = ask.input.then(|| {
+        let lacks = LACKS.get();
+        if lacks == Some(Failure::Denied) {
+            ask.request.denied.store(true, Ordering::Release);
+        }
+        let opened = (ask.input && lacks.is_none()).then(|| {
             let (into, ring) = ring::ring(48_000);
             MICROPHONES.with_borrow_mut(|open| open.get_or_insert_default().push(into));
             Opened::Microphone(source::Source::spoken(ring))
@@ -180,7 +197,8 @@ impl Devices {
     /// unless `closed`, whether or not the seat hears. A deafened one keeps
     /// the speaker only while a call sound plays, as the web's sounds ignore
     /// deafening. A device that fails gives way or is retried while the call
-    /// goes on; only a join with no microphone at all ends it, as on the web.
+    /// goes on; only a join with no microphone at all, or with one the system
+    /// refuses, ends there, as on the web.
     /// Opens are made on the device thread, and what it answered since is
     /// taken first.
     pub fn update(&mut self, closed: bool, deaf: bool, sounding: bool) -> ResultWire<()> {
@@ -247,10 +265,11 @@ impl Devices {
             self.changes
                 .extend(changes.drain(..).map(|c| (DeviceKind::Microphone, c)));
         }
-        if ended.is_some() {
-            return Err(DEVICE);
+        match ended {
+            None => Ok(()),
+            Some(Failure::Unavailable) => Err(DEVICE),
+            Some(Failure::Denied) => Err(DENIED),
         }
-        Ok(())
     }
     /// What the call did about its devices since last asked.
     pub fn changes(&mut self) -> std::vec::Drain<'_, (DeviceKind, Fallback)> {

@@ -141,6 +141,8 @@ impl Live {
     fn call(&mut self, encrypted: bool) -> WebSocket<TcpStream> {
         let voice = self.voice.as_mut().unwrap();
         voice.call("dm", "Them", "them", encrypted);
+        // There may be no microphone here, and a muted call needs none.
+        voice.mute();
         self.server.greet(self.server.accept())
     }
     /// The words the call ended with.

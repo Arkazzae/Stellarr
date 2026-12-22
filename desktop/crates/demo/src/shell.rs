@@ -1640,9 +1640,8 @@ impl ChatScene {
                 Event::Key(Key::VoiceCommand(n)) => {
                     if v.current.is_some() {
                         match n {
-                            0 if !v.muted || free && v.can_toggle_by_key() => v.mute(),
-                            0 if free && !shown => self.media_action(Media),
-                            1 if !v.deaf || free => v.deafen(),
+                            0 => v.mute(),
+                            1 => v.deafen(),
                             // The camera waits for the call to come up.
                             2 if !v.connected => {}
                             2 if v.camera() => self.media_action(StopCamera),

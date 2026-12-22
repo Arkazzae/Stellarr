@@ -217,7 +217,6 @@ fn the_calls_controls_say_how_they_stand() {
     c.activate(Voice(0));
     c.voice_update(Update::Connected(1));
     c.leave_call_view();
-    c.voice.as_mut().unwrap().muted = false;
     let read = |c: &ChatScene| Snapshot::new(1., None, Some(c)).items;
     let mic = |c: &ChatScene| {
         let named =
