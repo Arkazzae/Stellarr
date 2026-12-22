@@ -6,7 +6,7 @@ use crate::{
     Event, NETWORK,
     chat_ops::{Attachment, ResultView, TRANSFER_TIMEOUT},
     http::{Api, checked, valid_id},
-    voice::clip::Spool,
+    voice::{clip::Spool, input::Input},
 };
 use std::{io::Write, sync::Arc};
 
@@ -23,11 +23,11 @@ const SPOOL: &str = "Nie udało się przygotować pliku do odtworzenia.";
 const INCOMPLETE: &str = "Plik dotarł niepełny.";
 
 /// A fetched file, ready to play: sound in memory, a video in a file of
-/// its own for FFmpeg.
+/// its own for FFmpeg. One out of an encrypted message is in memory too.
 #[derive(Clone)]
 pub enum Source {
     Sound(Arc<[u8]>),
-    Video(Arc<Spool>),
+    Video(Input),
 }
 impl std::fmt::Debug for Source {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -111,7 +111,7 @@ pub(crate) async fn fetch(api: &Api, file: &Attachment) -> ResultWire<Source> {
         if received != file.size {
             return Err(INCOMPLETE);
         }
-        return Ok(Source::Video(Arc::new(spool)));
+        return Ok(Source::Video(Input::File(Arc::new(spool))));
     }
     let mut bytes = Vec::with_capacity(file.size as usize);
     while let Some(chunk) = response.chunk().await.map_err(|_| NETWORK)? {

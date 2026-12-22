@@ -6,6 +6,7 @@ pub(super) mod allocator;
 mod capture;
 pub mod clip;
 mod decode;
+pub mod input;
 mod picture;
 #[cfg(target_os = "linux")]
 mod portal;

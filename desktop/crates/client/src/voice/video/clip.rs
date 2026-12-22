@@ -6,13 +6,13 @@
 //! The FFmpeg shipped with the app reads the codecs the web plays. A file
 //! it has no decoder for, such as HEVC, is tried with the system's FFmpeg
 //! when there is one, and is otherwise offered as a file to download.
-use super::{command, command_at, programs};
+use super::{command, command_at, input::Input, programs};
 use crate::voice::audio::{
     player::{Feed, Route, UNREADABLE},
     sound::{Each, Pair},
 };
 use std::{
-    io::{BufRead, BufReader, Read, Write},
+    io::{BufRead, BufReader, Read},
     path::{Path, PathBuf},
     process::{Child, Stdio},
     sync::{
@@ -124,7 +124,7 @@ pub struct Player {
     sound: Option<Feed>,
     sound_done: bool,
     /// Kept until the processes are gone.
-    _file: Arc<Spool>,
+    file: Input,
     clock: Clock,
     paused: bool,
     /// The next picture, read early and held until its time.
@@ -147,25 +147,18 @@ pub struct Player {
 impl Player {
     /// Starts reading `file` at `from` seconds. Its sound goes out on
     /// `route` at `level`; without a route the video plays silently.
-    pub fn start(
-        file: Arc<Spool>,
-        from: f64,
-        route: Option<Route>,
-        level: f32,
-    ) -> ResultWire<Self> {
+    pub fn start(file: Input, from: f64, route: Option<Route>, level: f32) -> ResultWire<Self> {
         Self::launch(file, from.max(0.), route, level, programs())
     }
     /// Starts the first of `programs` on the file; the rest wait in case it
     /// has no decoder for it.
     fn launch(
-        file: Arc<Spool>,
+        file: Input,
         from: f64,
         route: Option<Route>,
         level: f32,
         programs: Vec<PathBuf>,
     ) -> ResultWire<Self> {
-        let path = file.path().to_path_buf();
-        let start = format!("{from:.3}");
         let mut cmd = command_at(programs.first().ok_or(super::ERROR)?);
         cmd.stderr(Stdio::piped()).args([
             // Info for the length line, which the error level leaves out.
@@ -178,11 +171,9 @@ impl Player {
             "8847360",
             "-threads",
             "2",
-            "-ss",
-            &start,
-            "-i",
         ]);
-        cmd.arg(&path).args([
+        file.after(&mut cmd, Some(from));
+        cmd.args([
             "-map",
             "0:v:0",
             "-an",
@@ -203,7 +194,9 @@ impl Player {
         let mut child = cmd.spawn().map_err(|_| super::ERROR)?;
         let stdout = child.stdout.take().ok_or(super::ERROR)?;
         let stderr = child.stderr.take().ok_or(super::ERROR)?;
+        let stdin = child.stdin.take();
         let process = Process(Some(child));
+        file.pour(stdin)?;
         let duration = Arc::new(Mutex::new(None));
         let refused = Arc::new(AtomicBool::new(false));
         let (found, said) = (duration.clone(), refused.clone());
@@ -251,9 +244,9 @@ impl Player {
             .map_err(|_| super::ERROR)?;
         let sound = match route.clone() {
             Some(route) => {
-                let programs = programs.clone();
+                let (programs, file) = (programs.clone(), file.clone());
                 Some(Feed::start(route, from, level, move |feed| {
-                    sound(&programs, &path, from, feed).map(drop)
+                    sound(&programs, &file, from, feed).map(drop)
                 })?)
             }
             None => None,
@@ -263,7 +256,7 @@ impl Player {
             pictures,
             sound_done: sound.is_none(),
             sound,
-            _file: file,
+            file,
             clock: Clock::new(from),
             paused: false,
             next: None,
@@ -352,7 +345,7 @@ impl Player {
                     return Some(Err(UNSUPPORTED));
                 }
                 let next = Self::launch(
-                    self._file.clone(),
+                    self.file.clone(),
                     self.from,
                     self.route.clone(),
                     f32::from_bits(self.level.load(Ordering::Relaxed)),
@@ -539,7 +532,8 @@ fn picture_size(line: &str) -> Option<(u32, u32)> {
 }
 
 /// The sound of a file in memory, or an error when it holds none that an
-/// FFmpeg here decodes. It always starts at the beginning: some of what
+/// FFmpeg here decodes. It stays in memory, as a sound out of an encrypted
+/// message must. It always starts at the beginning: some of what
 /// makes HE-AAC whole may come once, there, and FFmpeg misses it when it is
 /// told to start anywhere, the beginning included.
 pub(in crate::voice) fn read_sound(bytes: &[u8], each: Each) -> ResultWire<()> {
@@ -547,10 +541,8 @@ pub(in crate::voice) fn read_sound(bytes: &[u8], each: Each) -> ResultWire<()> {
     if programs.is_empty() {
         return Err(UNREADABLE);
     }
-    let (file, mut writer) = Spool::create().map_err(|_| super::ERROR)?;
-    writer.write_all(bytes).map_err(|_| super::ERROR)?;
-    drop(writer);
-    let heard = sound(&programs, file.path(), 0., &mut |pairs| each(pairs, 48_000))?;
+    let file = Input::memory(bytes.into());
+    let heard = sound(&programs, &file, 0., &mut |pairs| each(pairs, 48_000))?;
     if heard { Ok(()) } else { Err(UNREADABLE) }
 }
 
@@ -569,20 +561,20 @@ const SIDES: &str = "aresample=48000:lfe_mix_level=1,\
 /// from the first of `programs` that has a decoder for it. True when there
 /// was any: a file without sound, or with sound none of them decodes, gives
 /// none, which is not an error.
-fn sound(programs: &[PathBuf], path: &Path, from: f64, feed: Take) -> ResultWire<bool> {
+fn sound(programs: &[PathBuf], file: &Input, from: f64, feed: Take) -> ResultWire<bool> {
     for program in programs {
         let mut cmd = command_at(program);
         cmd.stderr(Stdio::piped()).args(["-threads", "1"]);
-        if from > 0. {
-            cmd.args(["-ss", &format!("{from:.3}")]);
-        }
-        cmd.arg("-i").arg(path).args([
+        file.after(&mut cmd, (from > 0.).then_some(from));
+        cmd.args([
             "-map", "0:a:0?", "-vn", "-sn", "-dn", "-af", SIDES, "-f", "f32le", "pipe:1",
         ]);
         let mut child = cmd.spawn().map_err(|_| super::ERROR)?;
         let mut out = child.stdout.take().ok_or(super::ERROR)?;
         let stderr = child.stderr.take().ok_or(super::ERROR)?;
+        let stdin = child.stdin.take();
         let process = Process(Some(child));
+        file.pour(stdin)?;
         let refused = Arc::new(AtomicBool::new(false));
         let said = refused.clone();
         let log = thread::Builder::new()
@@ -887,7 +879,7 @@ mod tests {
         let refusing =
             stand_in("[vist#0:0/hevc @ 0x1] Decoding requested, but no decoder found for: hevc");
         let broken = stand_in("[mov,mp4,m4a,3gp,3g2,mj2 @ 0x1] moov atom not found");
-        let file = Arc::new(Spool::create().unwrap().0);
+        let file = Input::File(Arc::new(Spool::create().unwrap().0));
         for (programs, result) in [
             (vec![refusing.clone()], UNSUPPORTED),
             (vec![refusing.clone(), refusing.clone()], UNSUPPORTED),
@@ -911,7 +903,8 @@ mod tests {
     fn a_file_the_shipped_ffmpeg_refuses_plays_on_the_next() {
         let refusing =
             stand_in("[vist#0:0/hevc @ 0x1] Decoding requested, but no decoder found for: hevc");
-        let file = Arc::new(Spool::adopt(synthetic(&std::env::temp_dir(), 1).unwrap()));
+        let file = Spool::adopt(synthetic(&std::env::temp_dir(), 1).unwrap());
+        let file = Input::File(Arc::new(file));
         let queue: Arc<Mutex<std::collections::VecDeque<Pair>>> = Arc::default();
         let route = Some(Route::Held(queue.clone()));
         let programs = vec![refusing.clone(), programs()[0].clone()];
@@ -953,9 +946,9 @@ mod tests {
     fn a_synthetic_file_plays_seeks_and_ends() {
         let dir = std::env::temp_dir();
         let path = Arc::new(Spool::adopt(synthetic(&dir, 2).unwrap()));
+        let input = || Input::File(path.clone());
         let queue: Arc<Mutex<std::collections::VecDeque<Pair>>> = Arc::default();
-        let mut player =
-            Player::start(path.clone(), 0., Some(Route::Held(queue.clone())), 1.).unwrap();
+        let mut player = Player::start(input(), 0., Some(Route::Held(queue.clone())), 1.).unwrap();
         let started = Instant::now();
         let mut pictures = 0;
         let ended = loop {
@@ -973,7 +966,7 @@ mod tests {
         assert_eq!(ended, Ok(()));
         assert!(pictures > 20, "{pictures} pictures");
         assert!((player.duration().unwrap() - 2.).abs() < 0.1);
-        let mut late = Player::start(path.clone(), 1.5, None, 1.).unwrap();
+        let mut late = Player::start(input(), 1.5, None, 1.).unwrap();
         let first = loop {
             if let Some(p) = late.picture() {
                 break p;

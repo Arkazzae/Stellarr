@@ -13,6 +13,7 @@ pub(crate) mod waves;
 
 pub use crate::voice::{
     clip::{Picture, Spool},
+    input::Input,
     player::Route,
 };
 pub use fetch::{Fetched, Source, playable};

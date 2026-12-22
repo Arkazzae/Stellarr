@@ -286,7 +286,7 @@ fn a_video_shows_its_first_picture_plays_and_ends() {
     let (queue, route) = held();
     let mut clip = Clip::new(Kind::Video, None);
     clip.toggle(route.clone());
-    clip.arrived(Ok(Source::Video(file)), route.clone());
+    clip.arrived(Ok(Source::Video(Input::File(file))), route.clone());
     run_until(&mut clip, &queue, &route, |c| c.picture.is_some());
     let picture = clip.picture.as_ref().unwrap();
     assert_eq!((picture.width, picture.height), (320, 180));
@@ -411,7 +411,7 @@ async fn a_video_lands_in_a_private_file_that_goes_with_its_last_player() {
     let body: Vec<u8> = (0..4096u32).map(|i| i as u8).collect();
     let (api, _) = stand_in(body.clone(), body.len());
     let file = upload("0f0e-18", "video/mp4", body.len());
-    let Ok(Source::Video(spool)) = fetch::fetch(&api, &file).await else {
+    let Ok(Source::Video(Input::File(spool))) = fetch::fetch(&api, &file).await else {
         panic!("no video")
     };
     let path = spool.path().to_path_buf();
