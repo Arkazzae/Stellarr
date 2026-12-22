@@ -4,7 +4,7 @@
 use super::window::{Parts, Target, id_face, leave_face, leave_label};
 use super::*;
 use stellarr_ui::motion::{BASE, Calm, FAST, Keyframes, Pose, STANDARD};
-use stellarr_ui::text::{centred, line_count};
+use stellarr_ui::text::{LineBox, line_count};
 
 /// `.act-id`, and the tools' pill under a mouse, with their borders.
 const PILL: u32 = 50;
@@ -301,7 +301,7 @@ impl ChatScene {
         let x = leave.x + if named { 14 } else { 12 };
         icon(s, "signout", x, leave.y + 14, 16, RED);
         if named {
-            let y = leave.y + centred(13, leave.height);
+            let y = LineBox::centred(13, leave.y, leave.height);
             leave_face().draw(s, x + 23, y, leave_label(session), RED);
         }
         for (t, r) in [(Target::Leave, Some(leave)), (Target::More, more)] {
@@ -363,7 +363,14 @@ impl ChatScene {
         s.rounded(r, 10, ground);
         let y = r.y + (r.height as i32 - 15) / 2;
         icon(s, name, r.x + 8, y, 15, if danger { RED } else { DIM });
-        draw(s, r.x + 33, r.y + centred(13, r.height), label, 13, ink);
+        draw(
+            s,
+            r.x + 33,
+            LineBox::centred(13, r.y, r.height),
+            label,
+            13,
+            ink,
+        );
         if session.rings(t) {
             self.rail_ring(s, r, 10, 2, false);
         }

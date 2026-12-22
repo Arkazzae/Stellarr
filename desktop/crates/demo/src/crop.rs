@@ -18,7 +18,7 @@ use stellarr_client::chat_ops::admin::{Panel, Request, assets::Place};
 use stellarr_client::chat_ops::{Op, ResultView};
 use stellarr_client::images::crop::{self, Framing, Opened, Part, Refused};
 use stellarr_ui::icons::draw as icon;
-use stellarr_ui::text::{Face, centred_in};
+use stellarr_ui::text::{Face, LineBox, centred_in};
 
 const ZOOM: Range = Range {
     min: Framing::ZOOM.0,
@@ -644,7 +644,7 @@ impl ChatScene {
         s.with_clip(l.clip(), |s| {
             let (x, top) = (l.body.x, l.top);
             for (y, line) in &l.title {
-                title_face().draw(s, x, top + y + centred_in(20, 2500, 25), line, INK);
+                title_face().draw(s, x, LineBox::centred_in(20, 2500, top + y, 25), line, INK);
             }
             for (y, line) in &l.detail {
                 draw(s, x, top + y + centred_in(14, 2100, 21), line, 14, BODY);
@@ -658,7 +658,7 @@ impl ChatScene {
             kit.range(s, l.zoom, share, card.pointer, state(Zoom));
             kit.button(s, l.centre, &begun(centre_button()), state(Centre));
             for (y, line) in &l.hint {
-                let y = top + y + centred_in(13, LEADING, 19);
+                let y = LineBox::centred_in(13, LEADING, top + y, 19);
                 small().draw(s, x, y, line, DIM);
             }
             if card.moves() {
@@ -668,7 +668,7 @@ impl ChatScene {
                 icon(s, "warning", x, top + y + 1, 16, RED);
             }
             for (y, line) in &l.error {
-                let y = top + y + centred_in(13, LEADING, 19);
+                let y = LineBox::centred_in(13, LEADING, top + y, 19);
                 small().draw(s, x + 24, y, line, RED);
             }
         });

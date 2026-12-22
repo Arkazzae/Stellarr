@@ -7,7 +7,7 @@ use crate::shell::Bar;
 use std::borrow::Cow;
 use stellarr_client::chat_ops::admin::assets::Picture;
 use stellarr_ui::icons::draw as icon;
-use stellarr_ui::text::{Face, centred};
+use stellarr_ui::text::{Face, LineBox};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Target {
     Nav(Page),
@@ -265,7 +265,7 @@ fn center(s: &mut Surface, r: Rect, text: &str, size: u32, face: Face, c: Color)
     face.draw(
         s,
         r.x + r.width.saturating_sub(w) as i32 / 2,
-        r.y + centred(size, r.height),
+        LineBox::centred(size, r.y, r.height),
         text,
         c,
     )

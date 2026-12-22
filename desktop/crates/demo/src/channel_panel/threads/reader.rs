@@ -8,6 +8,7 @@ use crate::select::List;
 use crate::smooth::{key_step, page_step};
 use crate::transcript::EditPart;
 use stellarr_client::chat_ops::agenda::clock::Timestamp;
+use stellarr_ui::text::LineBox;
 
 /// The reply composer at the foot of the thread, laid out like the channel
 /// composer with web's 8 16 16 padding.
@@ -759,7 +760,7 @@ impl ChatScene {
             self.paint_thread_head(s, r, t);
             if let Some(b) = self.thread_discard() {
                 s.rounded(b, 10, OVER);
-                let top = b.y + centred(14, 40);
+                let top = LineBox::centred(14, b.y, 40);
                 label(s, x + 26, top, end - 20, t.discard_words(), 14, RED);
                 if self.keyed(self.panel.focused && self.panel.stop == Some(Hit::Discard)) {
                     self.rail_ring(s, b, 10, 1, true)

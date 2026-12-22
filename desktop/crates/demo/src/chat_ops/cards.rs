@@ -8,7 +8,7 @@ use crate::transcript::Front;
 use accesskit::{Node, Role};
 use stellarr_client::chat_ops::Attachment;
 use stellarr_ui::motion::FAST;
-use stellarr_ui::text::{Face, baseline, centred, centred_in};
+use stellarr_ui::text::{Face, LineBox, baseline, centred_in};
 
 /// `.att-file`'s padding with its hairline, the badge and the download
 /// button, a small icon button of the web's.
@@ -152,7 +152,7 @@ impl ChatScene {
         let ext = channel_panel::extension(&f.name);
         let face = Face::new(10, 600);
         let tx = badge.x + (badge.width as i32 - face.width(&ext) as i32) / 2;
-        let ty = badge.y + centred(10, BADGE.1);
+        let ty = LineBox::centred(10, badge.y, BADGE.1);
         s.with_clip(badge, |s| face.draw(s, tx, ty, &ext, LILAC));
         let button = download_button(r, self.shell.coarse);
         let left = badge.x + badge.width as i32 + 12;

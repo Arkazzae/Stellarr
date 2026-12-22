@@ -8,7 +8,7 @@ use crate::controls::{Look, Place, State, turning};
 use crate::error_notice::{ErrorNotice, Hands, Laid};
 use friends::{custom, presence};
 use stellarr_ui::icons::draw as icon;
-use stellarr_ui::text::{Face, baseline};
+use stellarr_ui::text::{Face, LineBox, baseline};
 
 type Controls = Vec<(Button, Rect, &'static str)>;
 /// The header's height, as `--header-h` on web.
@@ -690,7 +690,7 @@ impl ChatScene {
         let lines = note_lines(&text, note.width);
         let top = note.y + (note.height as i32 - 21 * lines.len() as i32) / 2;
         for (i, line) in lines.iter().enumerate() {
-            let y = top + 21 * i as i32 + centred(13, 21);
+            let y = LineBox::centred(13, top + 21 * i as i32, 21);
             draw(s, note.x + NOTE_TEXT, y, line, 13, BODY);
         }
         if let (Some(r), Some((b, t))) = (button, action) {

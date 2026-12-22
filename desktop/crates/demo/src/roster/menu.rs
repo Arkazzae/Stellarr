@@ -6,7 +6,7 @@ use super::*;
 use crate::context_menu::{Entry, Part, Place};
 use crate::controls::{Place as Kind, Range, State};
 use stellarr_client::social::Op as SocialOp;
-use stellarr_ui::text::centred;
+use stellarr_ui::text::LineBox;
 
 /// Where the menu was raised. It decides the groups on offer and where focus
 /// returns: the rail and the call stage carry no friendship items.
@@ -853,7 +853,15 @@ impl ChatScene {
                     icon(s, name, row.x + 9, top + (26 - size) / 2, size as u32, DIM);
                     let hit = menu_switch_hit(*row, self.shell.coarse);
                     let start = row.x + 9 + size + 10;
-                    label(s, start, top + centred(13, 26), hit.x - 12, text, 13, INK);
+                    label(
+                        s,
+                        start,
+                        LineBox::centred(13, top, 26),
+                        hit.x - 12,
+                        text,
+                        13,
+                        INK,
+                    );
                     let on = self.menu_switch_on(&menu.id, *slot);
                     kit.switch(s, Rect::new(hit.x, top, 44, 26), on, state);
                 }

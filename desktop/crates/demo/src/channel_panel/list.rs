@@ -10,6 +10,7 @@ use std::hash::Hash;
 use std::ops::Range;
 use stellarr_client::chat_ops::Attachment;
 use stellarr_ui::motion::{BASE, Calm, FAST, Pose};
+use stellarr_ui::text::LineBox;
 
 pub(super) const HEAD: i32 = 52;
 /// `.cp-tab.on`.
@@ -1706,7 +1707,7 @@ impl ChatScene {
                     s.fill(band, Color::rgba(10, 10, 10, 191));
                     let (x, end) = (at.x + 6, right(at) - 6);
                     let ink = if ink == DIM { embeds::ON_VEIL } else { ink };
-                    room_header::elide(s, x, foot + centred(11, 22), end, &words, 11, ink);
+                    room_header::elide(s, x, LineBox::centred(11, foot, 22), end, &words, 11, ink);
                 }
                 let tones = &self.appearance.tones;
                 let line = if hot {

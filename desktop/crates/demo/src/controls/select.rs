@@ -5,7 +5,7 @@
 use super::*;
 use crate::shell::{mark_in, thumb_in};
 use stellarr_ui::icons::{FIELD_ARROW, field_arrow};
-use stellarr_ui::text::in_grown_input;
+use stellarr_ui::text::{LineBox, in_grown_input};
 
 /// One row of the list.
 #[derive(Clone, Copy, Default)]
@@ -536,7 +536,7 @@ impl Kit<'_> {
             let top = card.y - scroll as i32;
             let x = card.x + laid.edge + if select.quiet { 10 } else { 9 };
             for (y, group) in &laid.captions {
-                let y = top + y + centred_in(12, 1920, 19);
+                let y = LineBox::centred_in(12, 1920, top + y, 19);
                 Face::new(12, 600).draw(s, x, y, group, DIM);
             }
             for (i, row) in laid.rows.iter().enumerate() {
@@ -591,12 +591,12 @@ impl Kit<'_> {
                 let line = 135 * laid.size;
                 let color = ink(if lit { INK } else { BODY });
                 for (n, words) in row.label.iter().enumerate() {
-                    let y = y + px(n as u32 * line) + centred_in(laid.size, line, 19);
+                    let y = LineBox::centred_in(laid.size, line, y + px(n as u32 * line), 19);
                     label.draw(s, x + 22, y, words, color);
                 }
                 let y = y + px(row.label.len() as u32 * line + 200);
                 for (n, words) in row.detail.iter().enumerate() {
-                    let y = y + px(n as u32 * 1680) + centred_in(12, 1680, 17);
+                    let y = LineBox::centred_in(12, 1680, y + px(n as u32 * 1680), 17);
                     small.draw(s, x + 22, y, words, ink(DIM));
                 }
             }

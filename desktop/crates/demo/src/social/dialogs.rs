@@ -11,7 +11,7 @@ use super::*;
 use crate::controls::{Look, Place, State, Well};
 use crate::dialog::{Entrance, SHORT};
 use stellarr_client::social::Moment;
-use stellarr_ui::text::{Face, baseline, centred, centred_in};
+use stellarr_ui::text::{Face, LineBox, baseline, centred};
 
 /// As `.enc-dialog .am-card` on web.
 const CARD: i32 = 448;
@@ -735,15 +735,23 @@ impl ChatScene {
         let (face, line, lines) = &f.title;
         let tall = *line as u32;
         for (i, t) in lines.iter().enumerate() {
-            let y = f.title_y - lift + line * i as i32 + centred_in(face.size(), 100 * tall, tall);
+            let y = LineBox::centred_in(
+                face.size(),
+                100 * tall,
+                f.title_y - lift + line * i as i32,
+                tall,
+            );
             face.draw(s, place(*face, t), y, t, INK);
         }
         let (face, lines) = &f.detail;
         let line = 145 * face.size();
         for (i, t) in lines.iter().enumerate() {
-            let y = f.detail_y - lift
-                + (line as i32 * i as i32 + 50) / 100
-                + centred_in(face.size(), line, (line + 50) / 100);
+            let y = LineBox::centred_in(
+                face.size(),
+                line,
+                f.detail_y - lift + (line as i32 * i as i32 + 50) / 100,
+                (line + 50) / 100,
+            );
             face.draw(s, place(*face, t), y, t, BODY);
         }
     }
@@ -763,7 +771,7 @@ impl ChatScene {
                 draw(
                     s,
                     left,
-                    y + note_height(i) + centred_in(13, 1885, 19),
+                    LineBox::centred_in(13, 1885, y + note_height(i), 19),
                     t,
                     13,
                     ink,
@@ -771,7 +779,7 @@ impl ChatScene {
             }
         };
         let name = |s: &mut Surface, t: &str| {
-            field_label().draw(s, x, y + centred(11, 18), t, DIM);
+            field_label().draw(s, x, LineBox::centred(11, y, 18), t, DIM);
         };
         match piece {
             Piece::Field(t) => {
@@ -819,7 +827,7 @@ impl ChatScene {
                 let tw = width(&text, 13) as i32;
                 let left = x + (w as i32 - (tw + 64)) / 2;
                 view::avatar(self, s, left, y, 24, &me, None);
-                draw(s, left + 32, y + centred(13, 24), &text, 13, BODY);
+                draw(s, left + 32, LineBox::centred(13, y, 24), &text, 13, BODY);
                 view::avatar(self, s, left + 32 + tw + 8, y, 24, &peer, None);
             }
             Piece::Code(groups) => {
@@ -832,7 +840,7 @@ impl ChatScene {
                 for (i, g) in groups.iter().enumerate() {
                     let left = x + 12 + (i % columns) as i32 * (cell + 8);
                     let row = (i / columns) as i32;
-                    let top = y + 16 + (row * 376 + 5) / 10 + centred(16, 26);
+                    let top = LineBox::centred(16, y + 16 + (row * 376 + 5) / 10, 26);
                     let across = (cell - face.width(g) as i32) / 2;
                     face.draw(s, left + across, top, g, INK);
                 }
@@ -846,7 +854,7 @@ impl ChatScene {
                 let (face, line) = (Face::new(size, 400), 16 * size);
                 for (i, t) in lines.iter().enumerate() {
                     let top = r.y + 12 + (line as i32 * i as i32 + 5) / 10;
-                    face.draw(s, x + 15, top + centred(size, line / 10), t, INK);
+                    face.draw(s, x + 15, LineBox::centred(size, top, line / 10), t, INK);
                 }
             }
             Piece::Tick(lines) => {
@@ -860,7 +868,14 @@ impl ChatScene {
                 let r = Rect::new(x, foot - TICK as i32, TICK, TICK);
                 kit.check(s, r, p.saved, at);
                 for (i, (from, t)) in lines.iter().enumerate() {
-                    draw(s, x + from, y + 24 * i as i32 + centred(15, 24), t, 15, INK);
+                    draw(
+                        s,
+                        x + from,
+                        LineBox::centred(15, y + 24 * i as i32, 24),
+                        t,
+                        15,
+                        INK,
+                    );
                 }
             }
             Piece::Note(lines) => notes(s, lines, middle, DIM),

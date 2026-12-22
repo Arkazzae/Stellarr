@@ -9,7 +9,7 @@ use super::*;
 use crate::controls::{Button, Look, Place, State};
 use stellarr_client::chat_ops::activities::{Device, dock};
 use stellarr_ui::motion::FAST;
-use stellarr_ui::text::{Face, centred};
+use stellarr_ui::text::{Face, LineBox};
 
 const MIN: (u32, u32) = (360, 260);
 const STEP: i32 = 24;
@@ -948,7 +948,7 @@ impl ChatScene {
         };
         // `.act-window-title`: 14 px at 600, over the bar's rule.
         let end = grab.x + grab.width as i32;
-        let y = bar.y + centred(14, BAR - 1);
+        let y = LineBox::in_head(14, 14 * 160, bar.y, BAR);
         view::label_face(s, bar.x + 40, y, end, title, Face::new(14, 600), INK);
         if session.rings(Target::Grab) {
             let within = Rect::new(bar.x + 10, bar.y + 9, (end - bar.x - 10).max(0) as u32, 22);
@@ -1177,7 +1177,7 @@ fn paint_status(s: &mut Surface, content: Rect, name: &str, text: &str) {
     view::label(
         s,
         r.x + 42,
-        r.y + centred(13, r.height),
+        LineBox::centred(13, r.y, r.height),
         r.x + r.width as i32 - 12,
         text,
         13,

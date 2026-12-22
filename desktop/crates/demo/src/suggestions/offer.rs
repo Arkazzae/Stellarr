@@ -5,7 +5,7 @@
 //! and runs the command before that.
 use super::people::{RISE, floating, inside};
 use super::*;
-use stellarr_ui::text::centred;
+use stellarr_ui::text::LineBox;
 
 /// `BOT_BOOLEAN_WORDS`, the same in every language.
 const WORDS: [&str; 2] = ["true", "false"];
@@ -212,7 +212,7 @@ impl ChatScene {
                     s.rounded(r, 10, OVER)
                 }
                 let ink = if on { INK } else { BODY };
-                FACE.draw(s, r.x + 9, r.y + centred(13, r.height), word, ink);
+                FACE.draw(s, r.x + 9, LineBox::centred(13, r.y, r.height), word, ink);
             }
         });
     }

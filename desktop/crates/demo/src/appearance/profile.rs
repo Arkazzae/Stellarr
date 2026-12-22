@@ -18,7 +18,7 @@ use stellarr_client::chat_ops::{Op, ResultView};
 use stellarr_client::images::{Scene, default_scene};
 use stellarr_ui::icons::draw as icon;
 use stellarr_ui::motion::{Calm, FAST, Pose};
-use stellarr_ui::text::{Face, breaks, centred};
+use stellarr_ui::text::{Face, LineBox, breaks, centred};
 
 /// The API's limits in UTF-16 units, the unit the web's fields count in.
 const LIMITS: [usize; 3] = [64, 32, 2000];
@@ -1233,7 +1233,7 @@ fn paint_veil(s: &mut Surface, r: Rect, kind: Picture, label: &str) {
     let x = r.x + (r.width as i32 - wide) / 2;
     icon(s, "camera", x, y, CAMERA, WHITE);
     let text = x + (CAMERA + 8) as i32;
-    face.draw(s, text, r.y + centred(13, r.height), label, WHITE);
+    face.draw(s, text, LineBox::centred(13, r.y, r.height), label, WHITE);
 }
 /// What the background's button says where nothing can rest on it: at its
 /// lower right corner, over a fade from 38% of its height down.

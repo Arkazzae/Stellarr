@@ -12,7 +12,7 @@ use crate::accessibility::typed::Wrap;
 use crate::login::check;
 use stellarr_ui::icons::draw as icon;
 use stellarr_ui::motion::{Calm, Pose};
-use stellarr_ui::text::centred;
+use stellarr_ui::text::{LineBox, centred};
 
 /// `.sheet`: at most this wide, 48 px short of the window, with 8 px at its
 /// sides and 16 under it.
@@ -575,7 +575,7 @@ impl ChatScene {
         let scroll = sheet.scroll.min(laid.max());
         s.with_clip(view, |s| {
             for &(group, y) in &laid.captions {
-                let y = view.y + y - scroll + 8 + centred(12, 19);
+                let y = LineBox::centred(12, view.y + y - scroll + 8, 19);
                 Face::new(12, 600).draw(s, view.x + 10, y, group.caption(), DIM);
             }
             for (i, (item, r)) in laid.items.iter().enumerate() {
@@ -598,7 +598,7 @@ impl ChatScene {
             if laid.items.is_empty() {
                 let face = Face::new(13, 400);
                 let words = web!("composer.commands.none");
-                let y = view.y + 20 + centred(13, 21);
+                let y = LineBox::centred(13, view.y + 20, 21);
                 face.draw_run(s, pen_amid(view, face, words), y, words, DIM);
             }
         });
@@ -616,7 +616,7 @@ impl ChatScene {
         y += 42;
         for line in lines {
             let left = pen_amid(r, TILE_FACE, line);
-            TILE_FACE.draw_run(s, left, y + centred(13, 21), line, INK);
+            TILE_FACE.draw_run(s, left, LineBox::centred(13, y, 21), line, INK);
             y += 21;
         }
     }
@@ -633,7 +633,7 @@ impl Item {
         let x = tile.x + 44;
         let end = r.x + r.width as i32 - 10;
         let label = shell::ellipsize_face(self.label(), title, (end - x).max(0) as u32);
-        title.draw(s, x, r.y + centred(15, r.height), &label, INK);
+        title.draw(s, x, LineBox::centred(15, r.y, r.height), &label, INK);
         let left = 64 * i64::from(x + 12) + title.run_advance(&label) as i64;
         let y = r.y + centred(13, r.height);
         view::label_run(s, left, y, end, &self.detail(), small, DIM);

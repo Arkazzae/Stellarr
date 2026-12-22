@@ -11,6 +11,7 @@ use stellarr_client::{
     social::SEALED,
 };
 use stellarr_ui::motion::FAST;
+use stellarr_ui::text::LineBox;
 
 /// Rows over and under the view whose pictures are fetched ahead.
 const AHEAD: usize = 8;
@@ -413,7 +414,7 @@ impl ChatScene {
             Some(_) => s.with_clip(inner, |s| {
                 let mid = inner.y + inner.height as i32 / 2;
                 stellarr_ui::icons::draw(s, "image", inner.x, mid - 8, 16, DIM);
-                let y = inner.y + stellarr_ui::text::centred(15, inner.height);
+                let y = LineBox::centred(15, inner.y, inner.height);
                 draw(s, inner.x + 22, y, &f.name, 15, BODY);
             }),
             None => stills.paint_stand_in(s, &path, inner, 9),

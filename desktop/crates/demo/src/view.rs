@@ -3,7 +3,7 @@ use crate::controls::{Button, Look, Place, State};
 use Control::*;
 use stellarr_ui::icons::draw as icon;
 use stellarr_ui::motion::{BASE, Keyframes, Pose, SLOW, STANDARD};
-use stellarr_ui::text::{Face, LineBox, centred};
+use stellarr_ui::text::{Face, LineBox};
 use transcript::{Front, Marks, Spot, Top};
 
 /// `viewIn`: how the room of either side comes in.
@@ -690,7 +690,7 @@ impl ChatScene {
             label(
                 s,
                 g.field.x + 10,
-                y + centred(12, 26),
+                LineBox::centred(12, y, 26),
                 end - 22,
                 &l.notice,
                 12,
@@ -749,7 +749,7 @@ impl ChatScene {
                     draw(
                         s,
                         r.x + (r.width as i32 - width(label, 15) as i32) / 2,
-                        r.y + centred(15, r.height),
+                        LineBox::centred(15, r.y, r.height),
                         label,
                         15,
                         if settings { INK } else { ON_BRAND },

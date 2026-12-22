@@ -20,7 +20,7 @@ use stellarr_client::chat_ops::agenda::{
 };
 use stellarr_client::live::Queued;
 use stellarr_client::social::State;
-use stellarr_ui::text::{Face, centred};
+use stellarr_ui::text::{Face, LineBox};
 use when::{Card, Outcome, When};
 mod access;
 pub(crate) use access::Stop;
@@ -969,7 +969,7 @@ impl ChatScene {
             s.rounded(r, 6, OVER);
         }
         let ink = if state.hot { INK } else { BODY };
-        let y = r.y + centred(TOOL.size(), r.height);
+        let y = LineBox::centred(TOOL.size(), r.y, r.height);
         TOOL.draw(s, r.x + 10, y, label, ink);
         if state.focus {
             self.kit(Place::Room, ROOM).ring(s, r, 6);

@@ -5,7 +5,7 @@ use crate::chat_ops::saves::stop_words;
 use crate::controls;
 use accesskit::{Live, Node, Role};
 use stellarr_ui::motion::{Calm, FAST, Keyframes, Pose, STANDARD, Timing};
-use stellarr_ui::text::{Face, centred};
+use stellarr_ui::text::{Face, LineBox};
 
 /// `viewIn`: the page comes up 6 px out of nothing.
 const VIEW_IN: Keyframes<Pose> = Keyframes::new(
@@ -132,7 +132,7 @@ impl ChatScene {
             draw(
                 s,
                 x,
-                at.room.y + centred(14, at.room.height),
+                LineBox::centred(14, at.room.y, at.room.height),
                 text,
                 14,
                 body,
@@ -143,19 +143,19 @@ impl ChatScene {
         if g.many() {
             let count = format!("{} / {}", g.index + 1, g.items.len());
             end -= COUNT.width(&count) as i32;
-            COUNT.draw(s, end, at.bar.y + centred(12, 56), &count, dim);
+            COUNT.draw(s, end, LineBox::centred(12, at.bar.y, 56), &count, dim);
             end -= 12;
         }
         let note = self.gallery_note(g);
         if !note.is_empty() {
             end -= width(&note, 12) as i32;
-            draw(s, end, at.bar.y + centred(12, 56), &note, 12, body);
+            draw(s, end, LineBox::centred(12, at.bar.y, 56), &note, 12, body);
             end -= 12;
         }
         view::label_face(
             s,
             at.bar.x + 16,
-            at.bar.y + centred(14, 56),
+            LineBox::centred(14, at.bar.y, 56),
             end,
             g.name(),
             NAME,

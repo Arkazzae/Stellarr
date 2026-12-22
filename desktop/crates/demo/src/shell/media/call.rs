@@ -10,7 +10,7 @@ use super::*;
 use stellarr_client::voice::{Controller, Tile as Seat};
 use stellarr_ui::icons::draw as icon;
 use stellarr_ui::motion::BASE;
-use stellarr_ui::text::{Face, centred_in};
+use stellarr_ui::text::{Face, LineBox, centred_in};
 
 /// Narrower than this, the corner moves to the top and shrinks.
 pub(super) const NARROW: u32 = 768;
@@ -309,7 +309,7 @@ impl ChatScene {
             crate::view::avatar(self, s, x - side / 2, top, side as u32, peer, None);
         });
         let high = row.height as i32;
-        let y = row.y + (high - 28) / 2 + centred_in(20, 2800, 28);
+        let y = LineBox::centred_in(20, 2800, row.y + (high - 28) / 2, 28);
         crate::view::label_face(s, from, y, to, &name, Face::new(20, 600), INK);
         if muted {
             icon(s, "micSlash", to + 8, row.y + (high - 14) / 2, 14, RED);

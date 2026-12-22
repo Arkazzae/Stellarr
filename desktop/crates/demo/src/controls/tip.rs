@@ -1,6 +1,7 @@
 //! `Tooltip`: the short dark note on a control.
 use super::*;
 use std::hash::Hash;
+use stellarr_ui::text::LineBox;
 
 const FACE: Face = Face::new(12, 400);
 
@@ -42,7 +43,7 @@ impl Kit<'_> {
             s.fill(Rect::new(tip - (7 - i), y, 2 * (7 - i) as u32, 1), INK);
         }
         for (i, line) in lines.iter().enumerate() {
-            let y = r.y + 6 + 16 * i as i32 + centred_in(12, 1600, 16);
+            let y = LineBox::centred_in(12, 1600, r.y + 6 + 16 * i as i32, 16);
             FACE.draw(s, r.x + 12, y, line, ROOM);
         }
     }

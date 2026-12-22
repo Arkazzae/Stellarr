@@ -10,7 +10,7 @@ use crate::chat_ops::card::Entry;
 use crate::controls::{Place, State, Well};
 use stellarr_ui::icons::draw as icon;
 use stellarr_ui::motion::{FAST, Pose};
-use stellarr_ui::text::{Face, centred};
+use stellarr_ui::text::{Face, LineBox};
 
 pub(super) struct Page {
     pub title: &'static str,
@@ -213,7 +213,7 @@ impl Drawn for Leave {
         let ink = if hot { INK } else { BODY };
         let y = r.y + (r.height as i32 - 16) / 2;
         icon(s, "caretL", r.x + 6, y, 16, ink);
-        let y = r.y + centred(13, r.height);
+        let y = LineBox::centred(13, r.y, r.height);
         OUT.draw(s, r.x + 28, y, web!("settings.allSounds"), ink);
         if at.focus {
             c.kit(Place::Sheet, SHEET).ring(s, r, 10);
@@ -246,7 +246,7 @@ impl Drawn for Symbol {
             s.rounded(r, 10, FIELD);
             s.border(r, 10, 1, edge);
             let x = r.x + (r.width as i32 - width(&self.glyph, 20) as i32) / 2;
-            let y = r.y + centred(20, r.height);
+            let y = LineBox::centred(20, r.y, r.height);
             s.with_clip(r, |s| draw(s, x, y, &self.glyph, 20, INK));
         });
         if at.focus {
@@ -277,7 +277,7 @@ impl Drawn for Called {
             c.paint_entry(s, words, &entry, focus);
         }
         let x = r.x + r.width as i32 - 12 - COUNT.width(&self.count) as i32;
-        COUNT.draw(s, x, r.y + centred(11, r.height), &self.count, DIM);
+        COUNT.draw(s, x, LineBox::centred(11, r.y, r.height), &self.count, DIM);
     }
     fn entry(&self, c: &ChatScene, r: Rect) -> Option<(Rect, Entry<Hit>)> {
         let draft = c.sheet.field(LOOSE);

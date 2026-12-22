@@ -45,7 +45,7 @@ use stellarr_client::encryption::{
 };
 use stellarr_client::social::{Conversation, Message, Op, Page, STOPPED, Secret, State, View};
 use stellarr_ui::motion::Pose;
-use stellarr_ui::text::{centred, in_input};
+use stellarr_ui::text::{LineBox, centred, in_input};
 pub(crate) use talk::{Private, PrivateId};
 use view::label;
 
@@ -2186,7 +2186,7 @@ impl ChatScene {
             // Where a channel says that a message is on its way.
             let y = front.view.y + 2;
             s.rounded(Rect::new(x, y, w, 26), 8, PANEL);
-            let line = y + centred(12, 26);
+            let line = LineBox::centred(12, y, 26);
             label(s, x + 10, line, end - 10, status, 12, LILAC);
         }
         if self.row_shown() {
@@ -2253,7 +2253,7 @@ impl ChatScene {
             draw(
                 s,
                 r.x + (r.width as i32 - width(text, 13) as i32) / 2,
-                r.y + centred(13, r.height),
+                LineBox::centred(13, r.y, r.height),
                 text,
                 13,
                 if p.pending { DIM } else { INK },

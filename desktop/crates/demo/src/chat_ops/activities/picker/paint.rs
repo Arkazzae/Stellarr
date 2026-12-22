@@ -6,7 +6,7 @@ use crate::controls::{Button, Kit, Look, Place, State, Well};
 use crate::dialog;
 use crate::lines::{Exact, px, text_y};
 use stellarr_ui::motion::{FAST, Pose};
-use stellarr_ui::text::{Face, centred, centred_in};
+use stellarr_ui::text::{Face, LineBox, centred_in};
 
 const CLEAR: Color = Color::rgba(0, 0, 0, 0);
 
@@ -159,7 +159,7 @@ impl ChatScene {
         let l = f.l;
         let (x, y) = l.title;
         let title = web!("activities.title");
-        title_face().draw(s, x, y + centred_in(16, 2080, 21), title, INK);
+        title_face().draw(s, x, LineBox::centred_in(16, 2080, y, 21), title, INK);
         block(
             s,
             corner(x, y + 23),
@@ -172,7 +172,7 @@ impl ChatScene {
         }
         if let Some(y) = l.caption {
             let words = web!("activities.categories");
-            full_face().draw(s, x, y + centred(12, 19), words, DIM);
+            full_face().draw(s, x, LineBox::centred(12, y, 19), words, DIM);
         }
         match l.strip.filter(|_| l.small) {
             // The row cuts its ends off, but not the ring over and under it.
@@ -308,7 +308,7 @@ impl ChatScene {
         let r = t.row;
         if let Some((y, words)) = t.caption {
             let face = Face::new(11, 700).tracking(90);
-            face.draw(s, r.x, y + centred(11, 18), words, DIM);
+            face.draw(s, r.x, LineBox::centred(11, y, 18), words, DIM);
         }
         s.rounded(r, 10, FIELD);
         s.border(r, 10, 1, self.appearance.tones.line_subtle);
@@ -322,7 +322,7 @@ impl ChatScene {
         let y = top + (first - 36) as i32 / 2;
         self.activity_mark(s, &t.install, &t.name, r.x + 13, y, 36);
         let (x, y) = (r.x + 60, top + (first - words) as i32 / 2);
-        let at = y + centred_in(14, 1820, 18);
+        let at = LineBox::centred_in(14, 1820, y, 18);
         view::label_face(s, x, at, t.end, &t.name, Face::new(14, 550), INK);
         block(
             s,
@@ -336,7 +336,7 @@ impl ChatScene {
             kit.button(s, *r, &button, f.state(*target));
         }
         if let Some((words, x, y)) = &t.note {
-            full_face().draw(s, *x, y + centred(12, 20), words, DIM);
+            full_face().draw(s, *x, LineBox::centred(12, *y, 20), words, DIM);
         }
     }
     fn paint_picker_empty(&self, s: &mut Surface, f: &Frame, kit: &Kit, e: &Empty) {
@@ -357,10 +357,10 @@ impl ChatScene {
             self.person_face(s, face, &owner.id, None, PANEL);
             // Two lines of `.dlg-who` in the middle of the row.
             let (x, y) = (face.x + 51, face.y + 3);
-            let at = y + centred_in(14, 1820, 18);
+            let at = LineBox::centred_in(14, 1820, y, 18);
             let bold = Face::new(14, 550);
             view::label_face(s, x, at, button.x - 11, &owner.name, bold, INK);
-            let at = y + 18 + centred_in(12, 1560, 16);
+            let at = LineBox::centred_in(12, 1560, y + 18, 16);
             let words = web!("activities.owner");
             view::label(s, x, at, button.x - 11, words, 12, DIM);
             let write = Button::new(Look::Plain, web!("activities.message")).small();
@@ -376,7 +376,7 @@ impl ChatScene {
             let ground = s.ease("picker cockpit", (), ground, FAST);
             s.rounded(r, 10, ground);
             let words = web!("activities.openCockpit");
-            let y = r.y + centred(13, r.height);
+            let y = LineBox::centred(13, r.y, r.height);
             banner_title().draw(s, r.x + 14, y, words, ON_BRAND);
             if f.keyed == Some(Target::Cockpit) {
                 kit.ring(s, r, 10);
@@ -409,7 +409,7 @@ impl ChatScene {
             s.with_clip(art, |s| s.rounded(ground, 14, tone));
             let (words, face) = (initials(&e.name), Face::new(24, 700));
             let x = art.x + (art.width as i32 - face.width(&words) as i32) / 2;
-            face.draw(s, x, art.y + centred(24, art.height), &words, LIGHT);
+            face.draw(s, x, LineBox::centred(24, art.y, art.height), &words, LIGHT);
         }
         let ring = s.ease(
             "picker card",

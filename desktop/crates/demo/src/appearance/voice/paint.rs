@@ -9,7 +9,7 @@ use crate::shell::video;
 use stellarr_ui::icons::draw as icon;
 use stellarr_ui::motion::{Calm, Curve, FAST, Pose, STANDARD, Timing};
 use stellarr_ui::paint::Fit;
-use stellarr_ui::text::{Face, LineBox, centred};
+use stellarr_ui::text::{Face, LineBox};
 
 /// What a pane draws that is not a control.
 pub(in crate::appearance) enum Part {
@@ -252,7 +252,7 @@ impl ChatScene {
         let font = Face::new(13, 550);
         let (x, y) = middle(face, 15 + 7 + font.width(button.label), 15);
         icon(s, "pause", x, y, 15, LILAC);
-        let y = face.y + centred(13, face.height);
+        let y = LineBox::centred(13, face.y, face.height);
         let end = face.x + face.width as i32 - 8;
         view::label_face(s, x + 22, y, end, button.label, font, LILAC);
         if state.focus {
@@ -287,7 +287,7 @@ impl ChatScene {
         view::label_face(
             s,
             x.max(face.x + 4),
-            face.y + centred(12, face.height),
+            LineBox::centred(12, face.y, face.height),
             end,
             label,
             ACTION,

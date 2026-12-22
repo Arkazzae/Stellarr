@@ -7,7 +7,7 @@ use crate::channel_panel::Target as PanelTarget;
 use crate::chat_ops::saves::Save;
 use stellarr_ui::icons::draw as icon;
 use stellarr_ui::motion::{Calm, FAST, Pose, STANDARD, Timing};
-use stellarr_ui::text::{baseline, centred};
+use stellarr_ui::text::{LineBox, baseline, centred};
 
 /// `--veil`, `--veil-strong`, `--on-veil`, the same under every theme.
 const VEIL: Color = Color::rgba(10, 10, 10, 191);
@@ -478,7 +478,7 @@ impl ChatScene {
         } else {
             time.x + time.width as i32 - face.width(&shown) as i32
         };
-        let y = time.y + centred(face.size(), time.height);
+        let y = LineBox::centred(face.size(), time.y, time.height);
         face.draw(s, x, y, &shown, color);
     }
 
@@ -596,7 +596,13 @@ impl ChatScene {
                 20,
             );
             s.rounded(badge, 6, Color::rgba(10, 10, 10, 204));
-            NEWS.draw(s, badge.x + 6, badge.y + centred(11, 20), words, ON_VEIL);
+            NEWS.draw(
+                s,
+                badge.x + 6,
+                LineBox::centred(11, badge.y, 20),
+                words,
+                ON_VEIL,
+            );
         }
         // The controls come with the pointer, and at once with the keyboard.
         let near = self.clip_pointer(c).is_some_and(|(x, y)| {
@@ -660,7 +666,7 @@ impl ChatScene {
                             Some(total) => format!("{now} / {total}"),
                             None => now,
                         };
-                        let y = r.y + centred(12, r.height);
+                        let y = LineBox::centred(12, r.y, r.height);
                         view::label_face(s, start, y, r.x - 5, &time, TIME, ON_VEIL);
                     }
                 }

@@ -24,7 +24,7 @@ pub(super) use room::ring_step;
 use stellarr_client::voice::Picture;
 use stellarr_client::voice::Source;
 use stellarr_ui::paint::{Fit, Yuv};
-use stellarr_ui::text::centred;
+use stellarr_ui::text::LineBox;
 pub(crate) use tiles::{StageActivity, StageView, VEIL, VEIL_HOT};
 
 /// Draws a call's picture at its own size, straight from the decoder's
@@ -291,7 +291,7 @@ impl ChatScene {
             label(
                 s,
                 b.x + offset as i32,
-                b.y + centred(13, b.height),
+                LineBox::centred(13, b.y, b.height),
                 b.x + b.width as i32,
                 name,
                 13,

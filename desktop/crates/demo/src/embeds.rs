@@ -19,7 +19,7 @@ use stellarr_ui::{
     icons::draw as icon,
     motion::{BASE, FAST, Pose, STANDARD, Timing},
     paint::Picture,
-    text::{Face, baseline, centred, centred_in},
+    text::{Face, LineBox, baseline, centred_in},
 };
 
 /// `--att-w`: no card is wider.
@@ -1021,7 +1021,7 @@ impl ChatScene {
         let words = label.to_uppercase();
         let badge = Rect::new(stage.x + 8, stage.y + 8, HOST.width(&words) + 12, 22);
         s.rounded(badge, 6, Color::rgba(10, 10, 10, 204));
-        let y = badge.y + centred(11, badge.height);
+        let y = LineBox::centred(11, badge.y, badge.height);
         HOST.draw(s, badge.x + 6, y, &words, on_veil);
     }
     /// `.ve-play-inline`: the accent button on its darker edge, which a
@@ -1048,7 +1048,7 @@ impl ChatScene {
         let y = b.y + (b.height as i32 - size as i32) / 2;
         icon(s, "play", x, y, size, ON_BRAND);
         let x = x + (size + gap) as i32;
-        let y = b.y + centred(12, b.height);
+        let y = LineBox::centred(12, b.y, b.height);
         let end = b.x + b.width as i32;
         label_face(s, x, y, end, words, INLINE, ON_BRAND);
     }

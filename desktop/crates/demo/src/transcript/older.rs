@@ -2,7 +2,7 @@
 //! older history, inside the transcript as on the web rather than in the
 //! room's header.
 use super::*;
-use stellarr_ui::text::centred;
+use stellarr_ui::text::LineBox;
 
 /// The button, 12 px on 1.6 with 6 px inside, and the 12 px under it.
 pub(crate) const OLDER_BAND: u32 = 43;
@@ -82,6 +82,6 @@ impl ChatScene {
             (false, true) => INK,
             _ => BODY,
         };
-        draw(s, x, r.y + centred(12, r.height), label, 12, ink);
+        draw(s, x, LineBox::centred(12, r.y, r.height), label, 12, ink);
     }
 }

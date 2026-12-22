@@ -12,7 +12,7 @@ use crate::composer::{self, Go, Look, Site};
 use crate::editor::Under;
 use std::borrow::Cow;
 use stellarr_ui::icons::{draw as icon, list_arrow};
-use stellarr_ui::text::{centred, in_input};
+use stellarr_ui::text::{LineBox, centred, in_input};
 
 /// `.commandName`, and the words of `.arg i`.
 const NAME: Face = Face::new(15, 550);
@@ -968,7 +968,7 @@ impl ChatScene {
                 if here {
                     s.border(r, 6, 1, BRAND);
                 }
-                let y = r.y + centred(13, r.height);
+                let y = LineBox::centred(13, r.y, r.height);
                 LABEL.draw(s, r.x + 10, y, &active.entry.args[i].label, DIM);
                 let typed = active.typed(i, &self.preedit, fit.face());
                 let lit = here && keys && self.caret_lit(s);

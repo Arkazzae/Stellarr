@@ -13,7 +13,7 @@ use stellarr_client::chat_ops::admin::bots::{
     Action as Bot, App, Catalogue, Change as Difference, ChangeSet, Entry, Party,
 };
 use stellarr_client::chat_ops::agenda::clock;
-use stellarr_ui::text::centred_in;
+use stellarr_ui::text::LineBox;
 
 /// What the pane shows besides the list: a bot being installed or managed,
 /// the channels ticked for it, and what the last change did.
@@ -538,7 +538,7 @@ impl Piece for Fact {
 }
 impl Drawn for Page {
     fn draw(&self, c: &ChatScene, s: &mut Surface, r: Rect, at: State) {
-        let y = r.y + centred_in(12, 12 * 145, 17);
+        let y = LineBox::centred_in(12, 12 * 145, r.y, 17);
         let url = crate::shell::ellipsize_face(&self.url, DETAIL, r.width);
         DETAIL.draw(s, r.x, y, &url, DIM);
         if at.hot {

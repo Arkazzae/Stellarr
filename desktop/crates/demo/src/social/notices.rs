@@ -11,7 +11,7 @@ use super::*;
 use crate::controls::{Look, Place};
 use stellarr_client::chat_ops::agenda::clock::{Timestamp, profile_date, stamp};
 use stellarr_ui::icons::draw as icon;
-use stellarr_ui::text::{Face, baseline, centred, centred_in};
+use stellarr_ui::text::{Face, LineBox, baseline, centred_in};
 
 /// Where a line's words start, as a message's do beside its 40 px face.
 const TEXT: i32 = 52;
@@ -399,21 +399,21 @@ impl Panel {
                 at += 64 + 12 + 2;
                 for line in name.wrap(&c.peer.display_name, w.max(40) as u32) {
                     if let Some((_, s)) = paint.as_mut() {
-                        name.draw(s, x, at + centred_in(20, 2800, 28), line, INK);
+                        name.draw(s, x, LineBox::centred_in(20, 2800, at, 28), line, INK);
                     }
                     at += 28;
                 }
                 at += 2;
                 if let Some((_, s)) = paint.as_mut() {
                     let handle = format!("@{}", c.peer.username);
-                    label(s, x, at + centred(14, 22), x + w, &handle, 14, DIM);
+                    label(s, x, LineBox::centred(14, at, 22), x + w, &handle, 14, DIM);
                 }
                 at += 22 + 2 + 8;
                 // `--measure`: 72 of the digit nought.
                 let measure = width(&"0".repeat(72), 14).min(w.max(40) as u32);
                 for line in wrap(&text, 14, measure) {
                     if let Some((_, s)) = paint.as_mut() {
-                        draw(s, x, at + centred_in(14, 2100, 21), line, 14, BODY);
+                        draw(s, x, LineBox::centred_in(14, 2100, at, 21), line, 14, BODY);
                     }
                     at += 21;
                 }
@@ -454,7 +454,7 @@ impl Panel {
                     let tone = scene.said(*tone);
                     icon(s, glyph, x + 12, top + (height - 16) / 2, 16, tone);
                     for (i, line) in lines.iter().enumerate() {
-                        let y = top + half_lines(i) + centred_in(13, 1950, 20);
+                        let y = LineBox::centred_in(13, 1950, top + half_lines(i), 20);
                         draw(s, x + TEXT, y, line, 13, BODY);
                     }
                 }
@@ -504,12 +504,12 @@ impl Panel {
                     s.border(card, 14, 1, LINE);
                     icon(s, "lock", x + 17, at + 2, 18, BODY);
                     for (i, line) in titles.iter().enumerate() {
-                        let y = at + 20 * i as i32 + centred_in(14, 2000, 20);
+                        let y = LineBox::centred_in(14, 2000, at + 20 * i as i32, 20);
                         name.draw(s, tx, y, line, INK);
                     }
                     let from = at + 20 * titles.len() as i32 + 4;
                     for (i, line) in body.iter().enumerate() {
-                        let y = from + half_lines(i) + centred_in(13, 1950, 20);
+                        let y = LineBox::centred_in(13, 1950, from + half_lines(i), 20);
                         draw(s, tx, y, line, 13, BODY);
                     }
                 }
@@ -565,12 +565,12 @@ impl Panel {
                     icon(s, "lock", x + 17, top + (height - 18) / 2, 18, DIM);
                     let mut at = top + (height - words) / 2;
                     for (i, line) in heads.iter().enumerate() {
-                        let y = at + part(i, 2030) + centred_in(14, 2030, 20);
+                        let y = LineBox::centred_in(14, 2030, at + part(i, 2030), 20);
                         name.draw(s, tx, y, line, INK);
                     }
                     at += part(heads.len(), 2030);
                     for (i, line) in lines.iter().enumerate() {
-                        let y = at + part(i, 1885) + centred_in(13, 1885, 19);
+                        let y = LineBox::centred_in(13, 1885, at + part(i, 1885), 19);
                         draw(s, tx, y, line, 13, BODY);
                     }
                 }

@@ -8,7 +8,7 @@ use stellarr_client::chat_ops::activities::{
 };
 use stellarr_client::live::Target;
 use stellarr_ui::icons::draw as icon;
-use stellarr_ui::text::{Face, centred};
+use stellarr_ui::text::{Face, LineBox};
 
 mod access;
 mod body;
@@ -428,7 +428,7 @@ pub(super) fn mark(s: &mut Surface, install: &str, name: &str, x: i32, y: i32, s
         face = face.and_a_half()
     }
     let x = x + (size.saturating_sub(face.width(&text)) / 2) as i32;
-    face.draw(s, x, y + centred(px, size), &text, LIGHT);
+    face.draw(s, x, LineBox::centred(px, y, size), &text, LIGHT);
 }
 impl ChatScene {
     /// An activity's mark: its icon once it arrived, its initials on its
@@ -1399,7 +1399,7 @@ impl ChatScene {
         s.shadow(r, 10, 34, 90, self.appearance.tones.elev_modal);
         s.rounded(r, 10, PANEL);
         for (i, line) in lines.iter().enumerate() {
-            let y = r.y + 8 + row(i) as i32 + centred(13, 21);
+            let y = LineBox::centred(13, r.y + 8 + row(i) as i32, 21);
             face.draw(s, r.x + 12, y, line, INK);
         }
     }

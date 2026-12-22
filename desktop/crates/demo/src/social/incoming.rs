@@ -8,7 +8,7 @@
 use super::*;
 use accessibility::{Snapshot, Target};
 use accesskit::{Node, Role};
-use stellarr_ui::text::{Face, centred_in};
+use stellarr_ui::text::{Face, LineBox};
 
 mod ring;
 pub(super) use ring::Held;
@@ -145,11 +145,11 @@ impl ChatScene {
         // `.dm-call-copy b`: a bare `<b>` at the body's 15 px, so 700.
         let face = Face::new(15, 700);
         let name = crate::shell::ellipsize_face(&u.display_name, face, room);
-        let top = y + centred_in(15, 1875, 19);
+        let top = LineBox::centred_in(15, 1875, y, 19);
         view::label_face(s, left, top, end, &name, face, INK);
         y += 19;
         for line in lines {
-            let top = y + centred_in(12, 1500, LINE_H as u32);
+            let top = LineBox::centred_in(12, 1500, y, LINE_H as u32);
             label(s, left, top, end, line, 12, BODY);
             y += LINE_H;
         }

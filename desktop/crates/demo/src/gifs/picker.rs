@@ -7,7 +7,7 @@ use crate::shell::ellipsize_face;
 use crate::suggestions::people::{pen_amid, scroll_mark};
 use stellarr_ui::icons::draw as icon;
 use stellarr_ui::motion::{Calm, FAST, Pose};
-use stellarr_ui::text::{Face, centred, centred_in, in_input};
+use stellarr_ui::text::{Face, LineBox, centred, in_input};
 
 pub(crate) mod access;
 
@@ -588,7 +588,7 @@ impl ChatScene {
         }
         let face = Face::new(12, 550);
         let title = ellipsize_face(&p.title(), face, (end - left).max(0) as u32);
-        face.draw(s, left, top + centred(12, 19), &title, BODY);
+        face.draw(s, left, LineBox::centred(12, top, 19), &title, BODY);
 
         s.with_clip(g.rows(), |s| {
             if p.tiles() == 0 {
@@ -627,7 +627,7 @@ impl ChatScene {
                 s.rounded(r, 6, VEIL);
                 let (text, face) = (web!("gif.sending"), Face::new(12, 600));
                 let left = pen_amid(r, face, text);
-                face.draw_run(s, left, r.y + centred(12, r.height), text, ON_HANG);
+                face.draw_run(s, left, LineBox::centred(12, r.y, r.height), text, ON_HANG);
             }
             if p.failed {
                 let r = g.again(p);
@@ -642,7 +642,7 @@ impl ChatScene {
                 s.rounded(r, 6, back);
                 s.border(r, 6, 1, edge);
                 let (text, face) = (web!("gif.retry"), Face::new(12, 400));
-                let y = r.y + centred(12, r.height);
+                let y = LineBox::centred(12, r.y, r.height);
                 face.draw_run(s, pen_amid(r, face, text), y, text, color);
                 ring(s, Target::Again, r, 6);
             }
@@ -660,7 +660,7 @@ impl ChatScene {
             if shown {
                 let (face, space) = (Face::new(12, 400), panel.width.saturating_sub(24));
                 let text = ellipsize_face(text, face, space);
-                face.draw(s, left, y + centred(12, 19), &text, RED);
+                face.draw(s, left, LineBox::centred(12, y, 19), &text, RED);
                 y += ERROR as i32;
             }
         }
@@ -736,7 +736,7 @@ impl ChatScene {
                 let face = Face::new(12, 400);
                 let text = ellipsize_face(&item.alt, face, r.width.saturating_sub(12));
                 let left = pen_amid(r, face, &text);
-                face.draw_run(s, left, r.y + centred(12, r.height), &text, BODY);
+                face.draw_run(s, left, LineBox::centred(12, r.y, r.height), &text, BODY);
             }
             None => {}
         }
@@ -751,7 +751,7 @@ impl ChatScene {
             let face = Face::new(10, 400);
             let text = format!("@{}", item.creator);
             let text = ellipsize_face(&text, face, label.width.saturating_sub(8));
-            let y = label.y + 2 + centred_in(10, 1350, 14);
+            let y = LineBox::centred_in(10, 1350, label.y + 2, 14);
             face.draw(s, label.x + 4, y, &text, ON_HANG)
         }
     }

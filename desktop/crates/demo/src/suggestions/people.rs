@@ -3,7 +3,7 @@
 //! and the pointer marks a row without choosing it.
 use super::*;
 use stellarr_ui::motion::{Keyframes, Pose, STANDARD};
-use stellarr_ui::text::{centred, centred_in};
+use stellarr_ui::text::{LineBox, centred_in};
 
 /// `.mention-suggestions`: 6 px of room inside its edge, rows of 44 px and
 /// at most 300 px of them in sight.
@@ -172,7 +172,7 @@ impl Candidate {
         };
         let small = Face::new(10, 700);
         let left = pen_amid(face, small, &mark);
-        small.draw_run(s, left, face.y + centred(10, 30), &mark, LILAC);
+        small.draw_run(s, left, LineBox::centred(10, face.y, 30), &mark, LILAC);
         let word = format!("@{}", self.word);
         let (over, under) = if self.id.is_empty() {
             (&word, &self.name)

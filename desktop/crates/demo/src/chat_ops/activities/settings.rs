@@ -9,7 +9,7 @@ use crate::controls::{Place, State};
 use stellarr_client::chat_ops::activities::Device;
 use stellarr_client::voice::{Controller, Dial};
 use stellarr_ui::motion::{Calm, Keyframes, Pose, STANDARD};
-use stellarr_ui::text::{Face, centred, centred_in};
+use stellarr_ui::text::{Face, LineBox, centred};
 
 /// `.act-set > .act-settings`, and its padding.
 const WIDTH: u32 = 320;
@@ -216,14 +216,14 @@ impl ChatScene {
         view::label_face(
             s,
             x,
-            y + centred_in(13, 13 * 130, 17),
+            LineBox::centred_in(13, 13 * 130, y, 17),
             end,
             title,
             face,
             INK,
         );
         let detail = web!("activities.settingsDetail");
-        view::label(s, x, y + 18 + centred(12, 19), end, detail, 12, DIM);
+        view::label(s, x, LineBox::centred(12, y + 18, 19), end, detail, 12, DIM);
         // Between the groups, over the row at `y`.
         let rule = |s: &mut Surface, y: i32| {
             let across = Rect::new(r.x + PAD, y - 5, r.width - 2 * PAD as u32, 1);
@@ -232,7 +232,7 @@ impl ChatScene {
         // A slider with its name and value over it: `.act-field > span` is
         // 12 px at 600, its `output` 500 with tabular figures.
         let slider = |s: &mut Surface, t: Target, at: Rect, name: &str, value: &str, level: u8| {
-            let y = at.y - 25 + centred(12, 19);
+            let y = LineBox::centred(12, at.y - 25, 19);
             Face::new(12, 600).draw(s, at.x, y, name, BODY);
             let face = Face::new(12, 500).tabular();
             face.draw(s, end - face.width(value) as i32, y, value, DIM);
@@ -254,9 +254,16 @@ impl ChatScene {
             } else {
                 s.border(tick, 2, 1, DIM);
             }
-            draw(s, at.x + 30, at.y + 8 + centred(13, 21), name, 13, BODY);
+            draw(
+                s,
+                at.x + 30,
+                LineBox::centred(13, at.y + 8, 21),
+                name,
+                13,
+                BODY,
+            );
             for (i, line) in lines.iter().enumerate() {
-                let y = at.y + 31 + i as i32 * 17 + centred_in(12, 12 * 140, 17);
+                let y = LineBox::centred_in(12, 12 * 140, at.y + 31 + i as i32 * 17, 17);
                 draw(s, at.x + 30, y, line, 12, DIM);
             }
             if session.rings(t) {
@@ -267,7 +274,7 @@ impl ChatScene {
             let top = first.y - CAPTION;
             rule(s, top);
             let face = Face::new(11, 600);
-            let y = top + 8 + centred(11, 16);
+            let y = LineBox::centred(11, top + 8, 16);
             face.draw(s, x, y, web!("activities.devicesUsed"), DIM);
         }
         for (device, used, row) in &parts.devices {
@@ -281,7 +288,7 @@ impl ChatScene {
                 y += NAME as i32;
             }
             if !used {
-                let y = row.y + centred(12, row.height);
+                let y = LineBox::centred(12, row.y, row.height);
                 draw(s, row.x + from, y, web!("activities.deviceIdle"), 12, DIM);
             }
         }
@@ -310,7 +317,7 @@ impl ChatScene {
                 Target::StopListed(device) => {
                     let hot = hover == Some(*t);
                     s.rounded(*at, 8, if hot { OVER } else { tones.surface_active });
-                    let y = at.y + centred(12, at.height);
+                    let y = LineBox::centred(12, at.y, at.height);
                     Face::new(12, 600).draw(s, at.x + 10, y, device_stop(*device), INK);
                     if session.rings(*t) {
                         self.rail_ring(s, *at, 8, 2, false);

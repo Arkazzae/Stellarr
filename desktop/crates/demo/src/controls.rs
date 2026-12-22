@@ -12,7 +12,7 @@ use crate::appearance::{Tones, blend};
 use crate::settings_frame::FINGER;
 use stellarr_ui::icons::{FIELD_CLOCK, draw as icon, field_clock};
 use stellarr_ui::motion::{BASE, Calm, Curve, FAST, Keyframes, Pose, STANDARD, Timing};
-use stellarr_ui::text::{Face, LineBox, baseline, centred, centred_in};
+use stellarr_ui::text::{Face, LineBox, baseline, centred};
 mod colour;
 mod question;
 mod range;
@@ -766,7 +766,15 @@ impl<'a> Kit<'a> {
         };
         let ink = s.ease("cell ink", id, ink, FAST);
         let end = r.x + r.width as i32;
-        view::label_face(s, x, r.y + centred(12, r.height), end, label, face, ink);
+        view::label_face(
+            s,
+            x,
+            LineBox::centred(12, r.y, r.height),
+            end,
+            label,
+            face,
+            ink,
+        );
         if at.focus {
             self.ring(s, r, r.height / 2);
         }

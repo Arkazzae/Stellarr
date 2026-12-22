@@ -16,7 +16,7 @@ use std::ops::Range;
 use stellarr_ui::{
     icons::draw as icon,
     motion::{BASE, Calm, FAST, Keyframes, Pose, STANDARD},
-    text::{Face, bidi, centred, centred_in},
+    text::{Face, LineBox, bidi, centred_in},
 };
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -1187,7 +1187,7 @@ impl ChatScene {
                 draw(
                     s,
                     x,
-                    l.emoji.y + centred_in(16, 1600, l.emoji.height),
+                    LineBox::centred_in(16, 1600, l.emoji.y, l.emoji.height),
                     e,
                     16,
                     INK,
@@ -1213,7 +1213,7 @@ impl ChatScene {
         if let Some((count, y)) = &l.count {
             let face = Face::new(11, 400).tabular();
             let x = f.x + f.width as i32 - 8 - face.width(count) as i32;
-            face.draw(s, x, y + centred(11, 18), count, DIM);
+            face.draw(s, x, LineBox::centred(11, *y, 18), count, DIM);
         }
     }
     fn paint_status_words(&self, s: &mut Surface, l: &Laid) {
@@ -1291,7 +1291,7 @@ impl ChatScene {
             (Face::new(13, 400), self.rail_lit(BODY, INK, lit))
         };
         let end = r.x + r.width as i32 - 8;
-        let y = r.y + centred(13, r.height);
+        let y = LineBox::centred(13, r.y, r.height);
         label_face(s, r.x + 33, y, end - 25, choice_label(i), face, ink);
         if on {
             icon(s, "check", end - 16, l.middle(at, 16), 16, ink);
@@ -1306,7 +1306,7 @@ impl ChatScene {
         let ink = self.rail_lit(DIM, RED, lit);
         icon(s, "signout", r.x + 8, l.middle(4, 16), 16, ink);
         let end = r.x + r.width as i32 - 8;
-        let y = r.y + centred(13, r.height);
+        let y = LineBox::centred(13, r.y, r.height);
         let ink = self.rail_lit(BODY, RED, lit);
         let label = web!("common.logout");
         label_face(s, r.x + 33, y, end, label, Face::new(13, 400), ink);

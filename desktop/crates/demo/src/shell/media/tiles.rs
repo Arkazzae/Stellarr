@@ -14,7 +14,7 @@ use stellarr_client::voice::{Controller, Member, Tile as Seat};
 use stellarr_ui::icons::draw as icon;
 use stellarr_ui::motion::{BASE, Calm, Curve, FAST, Keyframes, Pose, STANDARD, Timing};
 use stellarr_ui::paint::Fit;
-use stellarr_ui::text::{Face, LineBox, centred, centred_in};
+use stellarr_ui::text::{Face, LineBox, centred};
 
 /// The largest rectangle of a `w` × `h` picture's shape inside `r`,
 /// centred in it.
@@ -1192,7 +1192,7 @@ impl ChatScene {
         label_face(
             s,
             b.x + 32,
-            b.y + centred(12, b.height),
+            LineBox::centred(12, b.y, b.height),
             end,
             title,
             chip_face(),
@@ -1277,7 +1277,7 @@ impl ChatScene {
         let held = hot && self.voice_press == Some(SharePreview);
         let b = standing(s, "preview", held, (b, 2, 8), CANVAS);
         s.rounded(b, 8, fill);
-        let ty = b.y + centred_in(12, 12 * 140, b.height);
+        let ty = LineBox::centred_in(12, 12 * 140, b.y, b.height);
         let end = b.x + b.width as i32 - 12;
         label_face(s, b.x + 12, ty, end, title, action_face(), INK);
         if self.shell.media_focus == Some(SharePreview) {
@@ -1642,7 +1642,15 @@ impl ChatScene {
                 x += if frame { 0 } else { MARK };
             }
             let end = x + face.width(&text) as i32;
-            label_face(s, x, by + centred(12, 23), end, &text, face, ON_VEIL);
+            label_face(
+                s,
+                x,
+                LineBox::centred(12, by, 23),
+                end,
+                &text,
+                face,
+                ON_VEIL,
+            );
             after_name(s, end, by + 4, ON_VEIL);
         }
         let line = self.appearance.tones.line_subtle;
@@ -1774,7 +1782,7 @@ impl ChatScene {
                 s.rounded(pill, 10, fill);
                 let left = pill.x + pad as i32;
                 icon(s, "play", left, pill.y + mark, 13, ON_BRAND);
-                let ty = pill.y + centred_in(size, 140 * size, ph as u32);
+                let ty = LineBox::centred_in(size, 140 * size, pill.y, ph as u32);
                 label_face(s, left + 21, ty, pill.x + pw as i32, text, face, ON_BRAND);
             } else {
                 icon(s, "play", x - 8, y - 8, 16, LILAC);

@@ -50,7 +50,7 @@ use stellarr_client::{
     chat_ops::{Op, ResultView},
     new_message_id,
 };
-use stellarr_ui::text::centred;
+use stellarr_ui::text::LineBox;
 
 impl Row {
     pub(super) fn wire(&self) -> Option<&Arc<Wire>> {
@@ -1169,7 +1169,7 @@ impl ChatScene {
                 draw(
                     s,
                     button.x + 10,
-                    button.y + centred(15, button.height),
+                    LineBox::centred(15, button.y, button.height),
                     tr!(
                         "Anuluj transfer   ·   Esc",
                         "Cancel transfer   ·   Esc",
@@ -1226,7 +1226,7 @@ impl ChatScene {
                 draw(
                     s,
                     x + offset,
-                    y + centred(15, 36),
+                    LineBox::centred(15, y, 36),
                     name,
                     15,
                     if active { ON_BRAND } else { BODY },
