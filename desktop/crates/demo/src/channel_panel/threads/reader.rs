@@ -90,8 +90,10 @@ impl ChatScene {
             .collect()
         };
         let fit = self.fit();
-        let limit = (self.geometry.h / 4).max(50);
         let told = composer::refusal_height(self.thread_told(), width);
+        // All the chips show, as on the web, as long as the box and a line
+        // of the replies keep their room.
+        let limit = (r.height.saturating_sub(52 + 24 + 88 + 54 + told)).max(50);
         let bottom = r.y + r.height as i32 - 16 - told as i32;
         // A recording takes the whole box, and its buttons are its own.
         if self.taping_thread()
@@ -154,8 +156,7 @@ impl ChatScene {
             narrowed(probe.text).width,
             hand,
         );
-        // The strip never takes more than a quarter of the window, as over
-        // the channel's field; the field gives up rows before it does.
+        // The field gives up rows before the strip does.
         let strip = |bottom| chips::lay(list, x, bottom, width, limit, touch);
         let lifted = strip(0).height;
         let room = r.height.saturating_sub(

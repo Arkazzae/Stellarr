@@ -10,7 +10,7 @@ use stellarr_client::chat_ops::{
     Attachment, MAX_ATTACHMENTS, Op, ResultView,
     uploads::{Refusal, Source, Waiting},
 };
-use stellarr_ui::text::centred;
+use stellarr_ui::motion::STANDARD;
 
 /// Web `.chip .thumb`: the 36 px tile with the extension in it.
 const TILE: u32 = 36;
@@ -21,6 +21,20 @@ const GAP: i32 = 8;
 /// The name at 12 px and the status at 11 px, at their line heights.
 const NAME: u32 = 19;
 const STATUS: u32 = 15;
+/// `.chip b`, and the 11 px button that sends a file up.
+const NAMED: Face = Face::new(12, 550);
+const PRESS: Face = Face::new(11, 600);
+/// `.retry` is a line of 11 px text with 4 px over and under it.
+const PRESSED: u32 = 26;
+/// The room the transcript keeps under any number of chips.
+const LEAST: i32 = 40;
+/// `msgIn 180ms var(--ease-standard)`, as a chip joins the others.
+const CHIP_IN: Keyframes<Pose> = Keyframes::new(
+    180,
+    STANDARD,
+    Pose::REST,
+    &[(0., Pose::faded(0.).moved(0., 8.)), (1., Pose::REST)],
+);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum State {
@@ -68,21 +82,13 @@ impl Chip {
         }
     }
     /// The line under the name: web `attachment.uploading`, or the failure
-    /// in the web's words for its kind. A file on the server shows its size,
-    /// which the web leaves out, and a pasted picture says it is being
-    /// prepared until its PNG starts to go. One kept from before says
-    /// nothing, as on the web: its button does.
-    pub(crate) fn status(&self) -> String {
+    /// in the web's words for its kind. A file on the server has none, nor
+    /// has one kept from before: its button speaks for it.
+    pub(crate) fn status(&self) -> &'static str {
         match &self.state {
-            State::Uploading { sent: 0, total: 0 }
-                if matches!(self.file.source, Source::Picture { .. }) =>
-            {
-                tr!("Przygotowywanie…", "Preparing…", "Wird vorbereitet…").into()
-            }
-            State::Uploading { .. } => web!("attachment.uploading").into(),
-            State::Failed(refusal) => refused(*refusal).into(),
-            State::Restored => String::new(),
-            State::Ready(_) => crate::channel_panel::materials::bytes(self.size),
+            State::Uploading { .. } => web!("attachment.uploading"),
+            State::Failed(refusal) => refused(*refusal),
+            State::Restored | State::Ready(_) => "",
         }
     }
     /// How far the upload has gone, while it runs.
@@ -448,12 +454,12 @@ impl Strip {
 /// The size of one chip: its width, its status lines and its height.
 fn measure(chip: &Chip, touch: bool) -> (u32, Vec<String>, u32) {
     let status = chip.status();
-    let wide = width(&chip.name, 12).max(width(&status, 11));
+    let wide = NAMED.width(&chip.name).max(width(status, 11));
     let copy = wide.min(COPY);
-    let mut lines: Vec<String> = wrap(&status, 11, COPY).map(str::to_owned).collect();
+    let mut lines: Vec<String> = wrap(status, 11, COPY).map(str::to_owned).collect();
     lines.retain(|line| !line.is_empty());
     let cross = if touch { 44 } else { 20 };
-    let retry = (chip.press()).map(|label| width(label, 11) + if touch { 16 } else { 10 });
+    let retry = chip.press().map(|label| PRESS.width(label) + 10);
     let inner = 8 + TILE + 8 + copy + retry.map_or(0, |w| 8 + w) + 8 + cross + 8;
     let copy_height = NAME + STATUS * lines.len() as u32;
     let height = copy_height.max(TILE).max(cross) + 12 + 2;
@@ -535,8 +541,8 @@ pub(crate) fn lay(list: &[Chip], x: i32, bottom: i32, span: u32, limit: u32, tou
                 cross,
             );
             let retry = list[n].press().map(|label| {
-                let w = width(label, 11) + if touch { 16 } else { 10 };
-                let h = if touch { 44 } else { 22 };
+                let w = PRESS.width(label) + 10;
+                let h = if touch { 44 } else { PRESSED };
                 Rect::new(
                     remove.x - 8 - w as i32,
                     frame.y + (frame.height as i32 - h as i32) / 2,
@@ -630,15 +636,16 @@ impl ChatScene {
             thread: Some(root),
         })
     }
-    /// The strip over the channel's field, laid out for `field` in a window
-    /// `h` tall. It never takes more than a quarter of the window.
-    pub(crate) fn chip_strip_at(&self, field: Rect, h: u32, touch: bool) -> Strip {
+    /// The strip over the channel's field, laid out for `field` in a room
+    /// whose transcript begins at `top`. All the chips show, as on the web,
+    /// as long as they leave the transcript a line.
+    pub(crate) fn chip_strip_at(&self, field: Rect, top: i32, touch: bool) -> Strip {
         if !self.takes_chips() {
             return Strip::default();
         }
         let bottom =
             field.y - self.channel_time_strip_at(field) as i32 - self.waiting_reserve() as i32;
-        let limit = (h / 4).max(50);
+        let limit = (bottom - GAP - top - LEAST).max(50) as u32;
         lay(
             self.chips.list(self.active),
             field.x,
@@ -650,7 +657,7 @@ impl ChatScene {
     }
     pub(crate) fn chip_strip(&self) -> Strip {
         let g = &self.geometry;
-        self.chip_strip_at(g.field, g.h, self.compact_composer(g))
+        self.chip_strip_at(g.field, g.viewport.y, self.compact_composer(g))
     }
     /// The top of what stands on the field: the chips, the bar of
     /// scheduled messages, or the field itself.
@@ -741,7 +748,7 @@ impl ChatScene {
         let place = tr_fmt!("Załącznik {}", "Attachment {}", "Anhang {}", n + 1);
         Some(match chip.progress() {
             Some(done) => format!("{place}: {} {}%", chip.status(), (done * 100.).round()),
-            None if chip.state == State::Restored => place,
+            None if chip.status().is_empty() => place,
             None => format!("{place}: {}", chip.status()),
         })
     }
@@ -858,11 +865,28 @@ impl ChatScene {
             )
         });
     }
+    /// The hand over a chip of the open field, closed while it carries one.
+    pub(crate) fn chip_cursor(&self) -> Option<Cursor> {
+        if self.chips.carry.as_ref().is_some_and(|c| c.active) {
+            return Some(Cursor::Grabbing);
+        }
+        let place = self.chip_place()?;
+        if self.chips.list(&place).is_empty() || self.overlay() || self.shell.drawer {
+            return None;
+        }
+        let (strip, (x, y)) = if place.thread.is_some() {
+            let strip = self.thread_box(self.panel_rect()).chips;
+            (strip, self.panel.pointed()?)
+        } else {
+            (self.chip_strip(), self.pointer?)
+        };
+        (strip.hit(x, y).is_none() && strip.chip_at(x, y).is_some()).then_some(Cursor::Grab)
+    }
     /// Paints a field's strip of chips; `look` says whether a chip's button
     /// at its rectangle has the pointer and whether it has the keyboard.
     /// A carried chip stays lifted in its place, as the web's
-    /// `.drag-chosen`, a copy follows the pointer, and a bar marks where it
-    /// would land.
+    /// `.drag-chosen`, and a copy follows the pointer. Nothing marks where
+    /// it would land.
     pub(crate) fn paint_strip(
         &self,
         s: &mut Surface,
@@ -879,12 +903,15 @@ impl ChatScene {
         for placed in &strip.chips {
             if let Some(chip) = list.get(placed.n) {
                 let lifted = carry.is_some_and(|c| c.from == placed.n);
-                self.paint_chip(s, placed, chip, lifted, &look);
+                let pose = s.play("composer.chip", chip.id, &CHIP_IN);
+                s.group(pose, placed.frame, |s| {
+                    self.paint_chip(s, placed, chip, lifted, &look)
+                });
             }
         }
         if let Some(r) = strip.more_at {
             s.rounded(r, 10, PANEL);
-            s.border(r, 10, 1, self.role_tint(4, 15));
+            s.border(r, 10, 1, self.appearance.tones.line_subtle);
             let label = format!("+{}", strip.more);
             draw(
                 s,
@@ -898,17 +925,6 @@ impl ChatScene {
         let Some(c) = carry else {
             return;
         };
-        if let Some(to) = c.over.filter(|to| *to != c.from)
-            && let Some(target) = strip.chips.iter().find(|p| p.n == to)
-        {
-            let f = target.frame;
-            let x = if c.from < to {
-                f.x + f.width as i32 + GAP / 2 - 1
-            } else {
-                f.x - GAP / 2 - 1
-            };
-            s.rounded(Rect::new(x, f.y, 2, f.height), 1, LILAC);
-        }
         if let (Some(placed), Some(chip)) =
             (strip.chips.iter().find(|p| p.n == c.from), list.get(c.from))
         {
@@ -940,7 +956,7 @@ impl ChatScene {
         } else {
             s.rounded(f, 10, PANEL);
         }
-        s.border(f, 10, 1, self.role_tint(4, 15));
+        s.border(f, 10, 1, self.appearance.tones.line_subtle);
         let tile = Rect::new(
             f.x + 9,
             f.y + (f.height as i32 - TILE as i32) / 2,
@@ -949,12 +965,12 @@ impl ChatScene {
         );
         s.rounded(tile, 6, OVER);
         let badge = chip.badge();
-        draw(
+        let small = Face::new(10, 600);
+        small.draw(
             s,
-            tile.x + (TILE as i32 - width(&badge, 10) as i32) / 2,
-            tile.y + 11,
+            tile.x + (TILE as i32 - small.width(&badge) as i32) / 2,
+            tile.y + centred(10, TILE),
             &badge,
-            10,
             LILAC,
         );
         let copy_x = tile.x + TILE as i32 + 8;
@@ -962,15 +978,8 @@ impl ChatScene {
         let copy_end = (button - 8).min(copy_x + COPY as i32);
         let copy_height = NAME + STATUS * placed.status.len() as u32;
         let mut y = f.y + (f.height as i32 - copy_height as i32) / 2;
-        crate::room_header::elide(
-            s,
-            copy_x,
-            y + centred(12, NAME),
-            copy_end,
-            &chip.name,
-            12,
-            INK,
-        );
+        let line = (copy_x, y + centred(12, NAME), copy_end);
+        crate::room_header::elide_face(s, line, &chip.name, NAMED, INK);
         y += NAME as i32;
         let tone = if chip.failed() { RED } else { DIM };
         for line in &placed.status {
@@ -985,12 +994,11 @@ impl ChatScene {
             if focus {
                 s.border(r, 6, 2, LILAC)
             }
-            draw(
+            PRESS.draw(
                 s,
-                r.x + (r.width as i32 - width(label, 11) as i32) / 2,
+                r.x + (r.width as i32 - PRESS.width(label) as i32) / 2,
                 r.y + centred(11, r.height),
                 label,
-                11,
                 LILAC,
             );
         }
@@ -1016,16 +1024,6 @@ impl ChatScene {
             12,
             if hover { RED } else { DIM },
         );
-        // How far the upload is, along the chip's lower edge: the web
-        // only says it is under way.
-        if let Some(done) = chip.progress() {
-            let track = Rect::new(f.x + 10, f.y + f.height as i32 - 4, f.width - 20, 2);
-            s.rounded(track, 1, OVER);
-            let fill = (f64::from(track.width) * done).round() as u32;
-            if fill > 0 {
-                s.rounded(Rect::new(track.x, track.y, fill, 2), 1, LILAC);
-            }
-        }
     }
 }
 

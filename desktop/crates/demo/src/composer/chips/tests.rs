@@ -38,7 +38,7 @@ fn chips_sit_over_the_field_and_wrap_when_narrow() {
         let field = scene.geometry.field;
         // The transcript gives the strip its room.
         assert_eq!(before - scene.geometry.viewport.height, strip.height);
-        assert_eq!(strip.chips.len() + strip.more, 3);
+        assert_eq!((strip.chips.len(), strip.more), (3, 0));
         for placed in &strip.chips {
             assert!(placed.frame.x >= field.x);
             assert!(placed.frame.x + placed.frame.width as i32 <= field.x + field.width as i32);
@@ -53,8 +53,7 @@ fn chips_sit_over_the_field_and_wrap_when_narrow() {
         if w >= 1280 {
             assert_eq!(rows.len(), 1, "three chips share a row at {w}");
         } else {
-            assert!(rows.len() > 1 || strip.more > 0, "chips wrap at {w}");
-            assert!(strip.height <= h / 4 + GAP as u32);
+            assert!(rows.len() > 1, "chips wrap at {w}");
         }
         // Each chip's × is a control, before the field in the page.
         let controls = scene.controls();
@@ -69,6 +68,41 @@ fn chips_sit_over_the_field_and_wrap_when_narrow() {
         assert!(remove < input);
         scene.draw(&mut Surface::new(w, h));
     }
+}
+
+#[test]
+fn ten_files_all_show_and_a_low_window_counts_the_rest() {
+    let names: Vec<_> = (0..MAX_ATTACHMENTS).map(|n| format!("{n}.png")).collect();
+    let names: Vec<_> = names.iter().map(|n| n.as_str()).collect();
+    for (w, h, all) in [(1280, 800, true), (390, 844, true), (390, 420, false)] {
+        let mut scene = scene(w, h);
+        drop_files(&mut scene, &names);
+        let strip = scene.chip_strip();
+        assert_eq!(strip.chips.len() + strip.more, names.len());
+        assert_eq!(strip.more == 0, all, "{w}x{h}");
+        // The room's head stays clear, and the transcript keeps a line.
+        let top = strip.chips[0].frame.y;
+        assert!(top >= scene.geometry.viewport.y + LEAST, "{w}x{h}: {top}");
+        assert!(scene.geometry.viewport.height > 0);
+        scene.draw(&mut Surface::new(w, h));
+    }
+}
+
+#[test]
+fn the_hand_over_a_chip_is_open_and_closes_as_it_carries() {
+    let mut scene = scene(1280, 800);
+    drop_files(&mut scene, &["a.png", "b.png"]);
+    let strip = scene.chip_strip();
+    let (tile, x) = (strip.chips[0].frame, strip.chips[0].remove);
+    scene.event(Event::Move(x.x + 4, x.y + 4), 0);
+    assert_eq!(scene.cursor(), Cursor::Pointer);
+    scene.event(Event::Move(tile.x + 20, tile.y + 25), 0);
+    assert_eq!(scene.cursor(), Cursor::Grab);
+    scene.event(Event::Down, 0);
+    scene.event(Event::Move(tile.x + 60, tile.y + 25), 0);
+    assert_eq!(scene.cursor(), Cursor::Grabbing);
+    scene.event(Event::Up, 0);
+    assert_eq!(scene.cursor(), Cursor::Grab);
 }
 
 #[test]
@@ -299,7 +333,7 @@ fn a_paste_takes_files_only_in_a_field_with_the_keyboard() {
     assert_eq!(rgba.len(), 4);
     let picture = &scene.chips.list(0)[1];
     assert_eq!(picture.name, "image.png");
-    assert_eq!(picture.status(), "Przygotowywanie…");
+    assert_eq!(picture.status(), web!("attachment.uploading"));
     scene.chat_result(
         0,
         ResultView::ChipProgress {
@@ -312,7 +346,7 @@ fn a_paste_takes_files_only_in_a_field_with_the_keyboard() {
         scene.chips.list(0)[1].status(),
         web!("attachment.uploading")
     );
-    // On the server it shows the size the server keeps.
+    // On the server its name stands alone; the server's size is kept.
     scene.chat_result(
         0,
         ResultView::ChipReady {
@@ -325,6 +359,7 @@ fn a_paste_takes_files_only_in_a_field_with_the_keyboard() {
         },
     );
     assert_eq!(scene.chips.list(0)[1].size, 70);
+    assert!(scene.chip_strip().chips[1].status.is_empty());
     scene.focus.focused = Some(Control::Channel(1));
     assert!(!scene.pastes_files() && !scene.paste_picture(1, 1, vec![0; 4]));
     scene.open_social();

@@ -540,7 +540,8 @@ impl ChatScene {
         next.viewport.height = next.viewport.height.saturating_sub(self.waiting_reserve());
         let strip = self.channel_time_strip_at(next.field);
         next.viewport.height = next.viewport.height.saturating_sub(strip);
-        let chips = self.chip_strip_at(next.field, height, self.compact_composer(&next));
+        let touch = self.compact_composer(&next);
+        let chips = self.chip_strip_at(next.field, next.viewport.y, touch);
         next.viewport.height = next.viewport.height.saturating_sub(chips.height);
         // The web's rules for narrow, small and touched windows.
         let style = self.appearance.style;
@@ -628,7 +629,7 @@ impl ChatScene {
             }
             return self.command_cursor().unwrap_or(self.social.cursor());
         }
-        if let Some(cursor) = self.command_cursor() {
+        if let Some(cursor) = self.command_cursor().or_else(|| self.chip_cursor()) {
             return cursor;
         }
         match self.focus.hovered {
