@@ -1,7 +1,8 @@
 //! What is typed in a field, for a reader to walk with the caret: a run of
 //! text for every line as the field breaks it, the selection and the caret.
-//! A password, a code or a key never comes here, whatever it looks like: its
-//! node has a name and no words.
+//! A password, a code or a key someone types never comes here, whatever it
+//! looks like: its node has a name and no words. A code that is shown to be
+//! written down does, in a field that takes no typing.
 use super::*;
 use accesskit::TextDirection;
 use stellarr_ui::text::bidi;
@@ -41,6 +42,8 @@ pub(crate) struct Field {
     pub focused: bool,
     /// None where nobody may have what is typed.
     pub picked: Option<Picked>,
+    /// It takes no typing.
+    pub fixed: bool,
     /// Under its beginning.
     pub foot: (i32, i32),
 }
@@ -77,6 +80,7 @@ impl Item {
         Some(Field {
             focused: self.focused,
             picked: typed.map(Typed::picked),
+            fixed: self.node.is_read_only(),
             foot: (r.x0 as i32, r.y1 as i32),
         })
     }
@@ -102,6 +106,10 @@ impl Snapshot {
 impl Snapshot {
     /// Gives the field pushed last what is typed in it.
     pub(crate) fn typed(&mut self, draft: &Draft, wrap: Wrap) {
+        self.typed_in(self.items.len() - 1, draft, wrap)
+    }
+    /// The same for the field at `place`.
+    pub(crate) fn typed_in(&mut self, place: usize, draft: &Draft, wrap: Wrap) {
         let body = draft.body.as_str();
         let lines = match wrap {
             Wrap::One => vec![(0..body.len(), 0, 0)],
@@ -161,7 +169,7 @@ impl Snapshot {
                 from = end;
             }
         }
-        let place = |at: usize| {
+        let letter = |at: usize| {
             let run = starts.partition_point(|&s| s <= at).max(1) - 1;
             let mut end = starts[run];
             let lengths = runs[run].node.character_lengths();
@@ -171,9 +179,9 @@ impl Snapshot {
             });
             (run, before.count())
         };
-        let caret = place(draft.caret);
-        let anchor = draft.anchor.map_or(caret, place);
-        let item = self.items.last_mut().unwrap();
+        let caret = letter(draft.caret);
+        let anchor = draft.anchor.map_or(caret, letter);
+        let item = &mut self.items[place];
         item.node.set_value(body);
         item.typed = Some(Typed {
             runs,

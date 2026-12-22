@@ -4,8 +4,10 @@
 //!
 //! What is typed reaches the card as dots alone, and the new code not at
 //! all: both are painted from their `Secret` or draft and never copied into
-//! a label.
+//! a label. A screen reader gets the new code, as it stands on the screen to
+//! be written down, and only while the screen is not shared.
 use super::*;
+use crate::accessibility::typed::Wrap;
 use crate::accessibility::{Snapshot, Target as Access};
 use crate::chat_ops::card::{
     BIG, Card, Deed, Entry, Fit, Heard, Mark, Pen, Piece, Row, Said, Short, Stir, foot, unmasked,
@@ -59,20 +61,22 @@ fn row(p: &mut Pen<Hit>, tall: u32) -> Rect {
     Rect::new(p.x, top, p.w, (p.top() - top) as u32)
 }
 /// `.set-input` for a secret, 11 and 14 px round a line of `face`.
-fn field(p: &mut Pen<Hit>, name: &str, d: &Draft, face: Face, off: bool) {
+fn field(p: &mut Pen<Hit>, name: &str, why: &str, d: &Draft, face: Face, off: bool) {
     let r = row(p, 2400 + 160 * face.size());
-    p.stop(r, Hit::Input, off, Said::new(Role::PasswordInput, name));
+    let said = Said::new(Role::PasswordInput, name).refused(why);
+    p.stop(r, Hit::Input, off, said);
     p.pieces.push(Piece::Well(r, Hit::Input, Well::Set, false));
     let text = Rect::new(r.x + 15, r.y, r.width.saturating_sub(30), r.height);
     let entry = Entry::masked(Hit::Input, d, face);
     p.pieces.push(Piece::Entry(text, entry));
 }
 /// `PinInput`: a box for every digit, the next one lit.
-struct Pin {
+struct Pin<'a> {
     typed: usize,
     full: bool,
     lit: bool,
-    refused: bool,
+    /// Why the last one was not taken, or nothing.
+    refused: &'a str,
     off: bool,
     danger: Color,
 }
@@ -83,12 +87,13 @@ fn digit(all: Rect, i: usize) -> Rect {
     let x = all.x + i as i32 * (w as i32 + 8) + if i > 2 { 8 } else { 0 };
     Rect::new(x, all.y, w, all.height)
 }
-impl Pin {
+impl Pin<'_> {
     fn place(&self, p: &mut Pen<Hit>) {
         let (w, h) = if self.full { (40, 48) } else { (44, 52) };
         let wide = PIN as u32 * w + 5 * 8 + 8;
         let left = p.x + (p.w as i32 - wide as i32) / 2;
         let all = Rect::new(left, p.top(), wide, h);
+        let wrong = !self.refused.is_empty();
         let mut boxes = vec![];
         for i in 0..PIN {
             let r = digit(all, i);
@@ -96,7 +101,7 @@ impl Pin {
             if next {
                 boxes.push(Piece::Halo(r, 10, SOFT));
             }
-            let line = match (self.refused, next) {
+            let line = match (wrong, next) {
                 (true, _) => self.danger,
                 (_, true) => BRAND,
                 _ => LINE,
@@ -104,7 +109,7 @@ impl Pin {
             boxes.push(Piece::Plate(r, 10, FIELD, Some(line)));
             if i < self.typed {
                 let (dx, dy) = ((w as i32 - 10) / 2, (h as i32 - 10) / 2);
-                let ink = if self.refused { RED } else { INK };
+                let ink = if wrong { RED } else { INK };
                 let dot = Rect::new(r.x + dx, r.y + dy, 10, 10);
                 boxes.push(Piece::Plate(dot, 5, ink, None));
             }
@@ -115,6 +120,7 @@ impl Pin {
             p.pieces.append(&mut boxes);
         }
         let said = Said::new(Role::PasswordInput, web!("e2ee.pin.label"));
+        let said = said.refused(self.refused);
         p.stop(all, Hit::Input, self.off, said);
         p.skip(h);
     }
@@ -164,6 +170,14 @@ fn tick(p: &mut Pen<Hit>, text: &'static str, on: bool, off: bool) {
         on,
         off,
     });
+}
+/// What stands in the new code's place while the screen is shared.
+fn hidden() -> &'static str {
+    tr!(
+        "Ukryto podczas udostępniania ekranu.",
+        "Hidden while sharing your screen.",
+        "Während der Bildschirmfreigabe verborgen."
+    )
 }
 /// The new code's lines in a box `room` px wide inside: a line breaks after
 /// a dash, as it does in the browser. Joined they are the code.
@@ -324,6 +338,7 @@ impl ChatScene {
     fn encryption_body(&self, p: &mut Pen<Hit>, face: Face, full: bool) {
         let e = &self.appearance.encryption;
         let off = e.waiting();
+        let refused = e.error.map(Trouble::words).unwrap_or_default();
         let mut gap = 0;
         let mut next = |p: &mut Pen<Hit>| {
             p.skip(gap);
@@ -342,7 +357,7 @@ impl ChatScene {
                     typed: e.field.body.len(),
                     full,
                     lit: !off && e.hold.focus == Some(Hit::Input),
-                    refused: e.error.is_some(),
+                    refused: &refused,
                     off,
                     danger: self.appearance.tones.danger_line,
                 };
@@ -352,7 +367,7 @@ impl ChatScene {
                 next(p);
                 let name = web!("e2ee.recovery.label");
                 label(p, name);
-                field(p, name, &e.field, face, off);
+                field(p, name, "", &e.field, face, off);
             }
             Step::Code {
                 code,
@@ -369,12 +384,8 @@ impl ChatScene {
                 let room = p.w.saturating_sub(30);
                 let lines = code_lines(code.reveal(), face, room).len().max(ROWS);
                 let r = row(p, 2400 + 160 * face.size() * lines as u32);
-                p.stop(
-                    r,
-                    Hit::Code,
-                    false,
-                    Said::new(Role::MultilineTextInput, name),
-                );
+                let said = Said::new(Role::MultilineTextInput, name);
+                p.stop(r, Hit::Code, false, said);
                 p.pieces.push(Piece::Well(r, Hit::Code, Well::Set, false));
                 next(p);
                 tick(p, web!("e2ee.recovery.saved"), *saved, off);
@@ -382,13 +393,16 @@ impl ChatScene {
                     next(p);
                     let name = web!("e2ee.password.label");
                     label(p, name);
-                    field(p, name, &e.field, face, off);
+                    // What was refused may have been the change itself.
+                    let own = e.error == Some(Trouble::Said(WRONG_PASSWORD));
+                    let why = if own { &*refused } else { "" };
+                    field(p, name, why, &e.field, face, off);
                 }
             }
         }
-        if let Some(error) = &e.error {
+        if !refused.is_empty() {
             next(p);
-            p.middle(&error.words(), SMALL, SMALL_LINE, RED, p.w);
+            p.middle(&refused, SMALL, SMALL_LINE, RED, p.w);
         }
         if matches!(e.step, Step::Unlock { .. }) && !e.dead() {
             next(p);
@@ -432,12 +446,7 @@ impl ChatScene {
         let (x, line) = (r.x + 15, 160 * face.size());
         let row = |i: usize| Row::at(r.y as f32 + 12. + (line * i as u32) as f32 / 100., line);
         let Some(code) = self.visible_code() else {
-            let hidden = tr!(
-                "Ukryto podczas udostępniania ekranu.",
-                "Hidden while sharing your screen.",
-                "Während der Bildschirmfreigabe verborgen."
-            );
-            return face.draw(s, x, row(0).on(face), hidden, DIM);
+            return face.draw(s, x, row(0).on(face), hidden(), DIM);
         };
         let picked = self.appearance.encryption.hold.focus == Some(Hit::Code);
         let room = r.width.saturating_sub(30);
@@ -594,7 +603,26 @@ impl ChatScene {
             .map(|error| error.words())
             .unwrap_or_default();
         self.read_card_as(tree, &card, e.hold.focus.as_ref(), at, &refused);
+        self.read_code(tree, &card);
         true
+    }
+    /// Gives the new code's field what stands in it. With the keyboard on it
+    /// all of it is picked.
+    fn read_code(&self, tree: &mut Snapshot, card: &Card<Hit>) {
+        let stop = card.stops.iter().position(|stop| stop.hit == Hit::Code);
+        let Some(stop) = stop.map(Access::EncryptionStop) else {
+            return;
+        };
+        let Some(place) = tree.items.iter().position(|i| *i.target() == stop) else {
+            return;
+        };
+        tree.items[place].node.set_read_only();
+        let Some(code) = self.visible_code() else {
+            return tree.items[place].node.set_value(hidden());
+        };
+        let mut shown = Draft::kept(code.reveal());
+        shown.anchor = tree.items[place].focused.then_some(0);
+        tree.typed_in(place, &shown, Wrap::Paragraphs);
     }
     /// Moves the keyboard to the dialog's `k`-th control, as assistive
     /// technology asks.

@@ -525,12 +525,49 @@ fn a_shared_screen_never_shows_a_new_code() {
     answer(&mut c, code(None, false));
     assert!(matches!(step(&c), Step::Code { .. }));
     assert!(c.visible_code().is_some());
+    // A reader has it to write down, letter by letter if need be.
+    let held = |c: &ChatScene| {
+        let mut items = crate::accessibility::Snapshot::new(1., None, Some(c)).items;
+        items.retain(|i| i.node.label() == Some(web!("e2ee.recovery.label")));
+        assert_eq!(items.len(), 1);
+        items.remove(0)
+    };
+    let field = held(&c);
+    assert!(field.node.is_read_only() && field.typed.is_some());
+    assert_eq!(field.node.value(), Some(PHRASE));
     let mut voice = stellarr_client::voice::fixture();
     voice.connected = true;
     voice.capture(Some(stellarr_client::voice::Source::Screen));
     c.voice = Some(voice);
     assert!(c.visible_code().is_none());
     c.draw(&mut Surface::recorder(1280, 800));
+    // Nor is it read then, as what reads it may be in the share as well.
+    let field = held(&c);
+    assert!(field.typed.is_none() && field.node.value() != Some(PHRASE));
+    let items = crate::accessibility::Snapshot::new(1., None, Some(&c)).items;
+    let holds = |words: Option<&str>| words.is_some_and(|w| w.contains(&PHRASE[..8]));
+    let holds = |i: &crate::accessibility::Item| {
+        holds(i.node.value()) || holds(i.node.label()) || holds(i.node.description())
+    };
+    assert!(!items.iter().any(holds));
+}
+
+/// The password that was wrong says so itself.
+#[test]
+fn a_refused_password_is_told_of_its_field() {
+    let mut c = replacing();
+    let field = |c: &ChatScene| {
+        let mut items = crate::accessibility::Snapshot::new(1., None, Some(c)).items;
+        items.retain(|i| i.node.role() == accesskit::Role::PasswordInput);
+        assert_eq!(items.len(), 1);
+        items.remove(0).node
+    };
+    assert_eq!(field(&c).invalid(), None);
+    answer(&mut c, Report::Error(WRONG_PASSWORD));
+    let refused = field(&c);
+    assert_eq!(refused.invalid(), Some(accesskit::Invalid::True));
+    let words = crate::language::worker_message(WRONG_PASSWORD);
+    assert!(refused.description().is_some_and(|d| d.ends_with(words)));
 }
 
 #[test]

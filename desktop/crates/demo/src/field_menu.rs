@@ -2,8 +2,8 @@
 //! web: to cut, copy and paste, and to select all. One menu for every field
 //! of the app, of the stage's window and of the sign-in form. Where a field
 //! is, which one has the keyboard and what is selected there it has from the
-//! reader's tree, which gets no words from a password or a code; and the
-//! words themselves never come here.
+//! reader's tree, which gets no words from a password or a code one types;
+//! and the words themselves never come here.
 use super::*;
 use crate::accessibility::{
     Snapshot, Target,
@@ -43,11 +43,11 @@ fn keys() -> [&'static str; 4] {
     }
 }
 /// Which of them the field allows now: nothing is cut or copied out of a
-/// password or a code.
+/// password or a code, and nothing changes what is only there to be read.
 fn offered(field: &Field) -> [bool; 4] {
     let some = field.picked.as_ref().is_some_and(|p| p.anchor != p.caret);
     let full = field.picked.as_ref().is_none_or(|p| p.long > 0);
-    [some, some, true, full]
+    [some && !field.fixed, some, !field.fixed, full]
 }
 
 /// What became of an input.

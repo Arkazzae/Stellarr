@@ -10,7 +10,8 @@
 //! code is on screen or something is typed.
 //!
 //! Secrets never become labels or decor: they are zeroized when the step
-//! that needs them ends.
+//! that needs them ends. Only a screen reader that runs has a copy of the
+//! new code, which it reads out as it does on the web.
 use super::pane::{Pane, Target};
 use super::rows::{DETAIL, EMPTY, NAME, NOTE, Rows, Seat};
 use super::*;
