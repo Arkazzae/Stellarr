@@ -1,19 +1,19 @@
 //! The server's own emoji, the web's `EmojiPane`: a grid of them, and the
 //! editor of the one being added, which starts from its picture and offers
 //! the file's name as its code.
-use super::form::{field_face, field_tall};
+use super::form::{field_face, field_tall, say};
 use super::frame::{Frame, Paint};
 use super::panes::{Block, Tone, button};
 use super::piece::{Drawn, Piece, Said};
-use super::rows::Words;
 use super::typing::words_in;
 use super::*;
+use crate::appearance::rows::{NOTE, Words, px, snap};
 use crate::chat_ops::card::Entry;
 use crate::controls::{Place, State, Well};
 use std::path::Path;
 use stellarr_client::images::emoji::Icon;
 use stellarr_ui::icons::draw as icon;
-use stellarr_ui::text::{Face, centred_in, mono};
+use stellarr_ui::text::{LineBox, centred_in, mono};
 
 /// An emoji being added.
 #[derive(Default)]
@@ -84,7 +84,7 @@ impl ChatScene {
         let busy = self.sheet.busy();
         b.push(Block::Counted(title.into(), list.len().to_string()));
         if list.is_empty() {
-            b.push(Words::empty(web!("srv.emoji.empty")));
+            b.push(super::rows::Words::empty(web!("srv.emoji.empty")));
         } else {
             b.push(Block::Own(Box::new(Grid {
                 list: list.clone(),
@@ -185,7 +185,7 @@ struct Grid {
     off: bool,
 }
 const GAP: i32 = 10;
-const TILE: u32 = 108;
+const TILE: i32 = 108;
 impl Piece for Grid {
     fn place(self: Box<Self>, f: &mut Frame, at: Rect) -> u32 {
         let across = if f.narrow() {
@@ -196,22 +196,30 @@ impl Piece for Grid {
             ((at.width as i32 + GAP) / (112 + GAP)).max(1)
         };
         // The remainder is shared out, so the last column ends with the card.
-        let left = |n: i32| at.x + n * (at.width as i32 + GAP) / across;
-        let (mut n, top) = (0, at.y + 14);
+        let left = |n: i32| px(at.x) + n * px(at.width as i32 + GAP) / across;
+        let (mut n, top) = (0, px(at.y + 14) + f.rest);
         let large = f.full || f.touch;
         for emoji in self.list {
             let (row, column) = (n / across, n % across);
-            let (x, end) = (left(column), left(column + 1) - GAP);
-            let y = top + row * (TILE as i32 + GAP);
-            let tile = Rect::new(x, y, (end - x).max(1) as u32, TILE);
+            let (x, end) = (left(column), left(column + 1) - px(GAP));
+            let y = top + row * px(TILE + GAP);
+            let corner = (snap(x), snap(y));
+            let wide = (snap(end) - corner.0).max(1) as u32;
+            let tile = Rect::new(corner.0, corner.1, wide, TILE as u32);
             let (side, inset) = if large { (44, 2) } else { (28, 5) };
-            let bin = Rect::new(end - side as i32 - inset, y + inset, side, side);
+            let bin = Rect::new(
+                snap(end - px(side + inset)),
+                snap(y + px(inset)),
+                side as u32,
+                side as u32,
+            );
             let name = coded(&emoji);
             f.paint.push(Paint::Own(
                 tile,
                 Box::new(Tile {
                     name: name.clone(),
-                    end: if large { 48 } else { 28 },
+                    rest: (x - px(corner.0), y - px(corner.1)),
+                    room: end - x - px(10 + if large { 48 } else { 28 }),
                 }),
             ));
             let act = Act::DeleteEmoji(emoji);
@@ -228,7 +236,7 @@ impl Piece for Grid {
             n += 1;
         }
         let rows = (n + across - 1) / across;
-        (14 + rows * (TILE as i32 + GAP) - GAP) as u32
+        (14 + rows * (TILE + GAP) - GAP) as u32
     }
     fn ruled(&self) -> bool {
         false
@@ -241,24 +249,38 @@ impl Piece for Grid {
 }
 struct Tile {
     name: String,
-    /// Its padding on the right, where the way to delete it is.
-    end: i32,
+    /// How far its corner is from the pixel it is drawn on, and what its
+    /// padding leaves of its width, in 64ths of a pixel.
+    rest: (i32, i32),
+    room: i32,
 }
+impl Tile {
+    /// The top of its picture's 42 px. With 7 more and a line of 19.2 they
+    /// stand in the middle of what 16 px over and 14 under leave.
+    const TOP: i32 = px(16) + (px(TILE - 16 - 14 - 42 - 7) - NAME.line()) / 2;
+    /// Where the picture is in the tile at `r`, and the top of the name's
+    /// line in 64ths of a pixel.
+    fn places(&self, r: Rect) -> (Rect, i32) {
+        let x = px(r.x + 10) + self.rest.0 + (self.room - px(40)) / 2;
+        let y = px(r.y) + self.rest.1 + Self::TOP;
+        let picture = Rect::new(snap(x), snap(y + px(1)), 40, 40);
+        (picture, y + px(42 + 7))
+    }
+}
+/// `.emoji-name`.
+const NAME: Words = Words::new(12, 400, 160, DIM);
 impl Drawn for Tile {
     fn draw(&self, c: &ChatScene, s: &mut Surface, r: Rect, _: State) {
         s.rounded(r, 10, SHEET);
-        let (x, w) = (r.x + 10, (r.width as i32 - 10 - self.end).max(1));
-        // The picture's 42 px, 7 more and a line of 19, in the middle of
-        // what 16 px over and 14 under leave.
-        let top = r.y + 21;
-        let picture = Rect::new(x + (w - 40) / 2, top + 1, 40, 40);
+        let (picture, line) = self.places(r);
         if !crate::images::draw_emoji(s, &c.images.emoji, &self.name, picture) {
             icon(s, "smiley", picture.x + 8, picture.y + 8, 24, DIM);
         }
-        let name = fitted(&self.name, 12, w as u32);
-        let x = x + (w - mono::width(&name, 12) as i32) / 2;
-        let y = top + 49 + centred_in(12, 12 * 160, 19);
-        mono::draw(s, x, y, &name, 12, DIM);
+        let name = fitted(&self.name, 12, (self.room / 64).max(1) as u32);
+        let over = (self.room - mono::run_advance(&name, 12) as i32) / 2;
+        let x = px(r.x + 10) + self.rest.0 + over;
+        let line = LineBox::below(12, 12 * 160, 0, line * 25 / 16);
+        mono::draw_run(s, x.into(), line, &name, 12, DIM);
     }
 }
 /// A code cut to `room` with an ellipsis.
@@ -311,61 +333,60 @@ struct Editor {
     file: String,
     buttons: [panes::Button; 2],
 }
-/// `.fld-lab`.
-const LABEL: Face = Face::new(11, 700).tracking(90);
-const SMALL: Face = Face::regular(11);
-const HELP: Face = Face::regular(13);
+/// `.fld-lab` and `.emoji-file-name`.
+const LABEL: Words = Words::new(11, 700, 160, DIM).tight(90);
+const FILE: Words = Words::new(11, 400, 160, DIM);
 impl Piece for Editor {
     fn place(self: Box<Self>, f: &mut Frame, at: Rect) -> u32 {
         let pad = if f.full { 16 } else { 20 };
         let right = at.x + at.width as i32;
-        let start = at.y + pad;
-        // The picture is beside the name, or over it where there is no room.
-        let (look, x, y) = if f.narrow() {
-            let look = Rect::new(at.x, start, at.width, 104);
-            (look, at.x, start + 104 + 16)
-        } else {
-            (Rect::new(at.x, start + 8, 80, 80), at.x + 96, start)
-        };
+        let from = px(at.y) + f.rest;
+        let start = from + px(pad);
         let tall = field_tall(f);
+        // The caption, 9 px, the field, 6 px and the file's name.
+        let beside = LABEL.line() + px(9 + tall as i32 + 6) + FILE.line();
+        // The picture is beside them, or over them where there is no room.
+        let (look, x, y) = if f.narrow() {
+            let look = Rect::new(at.x, snap(start), at.width, 104);
+            (look, at.x, start + px(104 + 16))
+        } else {
+            let y = snap(start + (beside - px(80)) / 2);
+            (Rect::new(at.x, y, 80, 80), at.x + 96, start)
+        };
         f.paint
             .push(Paint::Own(look, Box::new(Preview(self.picture))));
         let w = (right - x).max(60) as u32;
-        let line = |f: &mut Frame, r: Rect, text: String, face: Face, pitch: u32| {
-            f.paint.push(Paint::Faced(r, text, face, pitch, DIM));
-        };
         let caption = web!("settings.emojiName").to_uppercase();
-        line(f, Rect::new(x, y, w, 18), caption, LABEL, 18);
-        let row = Rect::new(x, y + 27, w, tall);
+        let under = y + say(f, (x, y, w), LABEL, caption) + px(9);
+        let row = Rect::new(x, snap(under), w, tall);
         f.paint.push(Paint::Own(row, Box::new(Colons)));
         let field = Rect::new(row.x + 13, row.y, w.saturating_sub(26), tall);
         f.targets.push((field, Hit::Field(LOOSE), true));
         f.paint.push(Paint::Own(field, Box::new(Code)));
-        let file = crate::shell::ellipsize_face(&self.file, SMALL, w);
-        let y = y + 27 + tall as i32 + 6;
-        line(f, Rect::new(x, y, w, 18), file, SMALL, 18);
-        let y = y + 18 + 12;
-        let help = web!("settings.emojiNameHelp");
+        let file = crate::shell::ellipsize_face(&self.file, FILE.face(), w);
+        say(f, (x, under + px(tall as i32 + 6), w), FILE, file);
+        let y = y + beside + px(12);
         let x = if f.full { at.x } else { x };
         let w = (right - x).max(60) as u32;
-        let high = 20 * HELP.line_count(help, w);
-        line(f, Rect::new(x, y, w, high), help.into(), HELP, 20);
-        let y = y + high as i32 + 16;
+        let help = web!("settings.emojiNameHelp").to_owned();
+        let y = y + say(f, (x, y, w), NOTE, help) + px(16);
         // They share the row on a narrow phone.
         let sizes = if f.narrow() {
             [(at.width.saturating_sub(8) / 2, 44); 2]
         } else {
             self.buttons.each_ref().map(|b| f.button(b))
         };
-        let tall = sizes[0].1;
         let mut x = right - (sizes[0].0 + 8 + sizes[1].0) as i32;
-        for (b, (w, _)) in self.buttons.into_iter().zip(sizes) {
-            let r = Rect::new(x, y, w, tall);
+        for (mut b, size) in self.buttons.into_iter().zip(sizes) {
+            let r = b.at(x, y, size);
             f.targets.push((r, Hit::Act(b.act.clone()), true));
             f.paint.push(Paint::Button(r, b));
-            x += w as i32 + 8;
+            x += size.0 as i32 + 8;
         }
-        (y - at.y + pad) as u32 + tall
+        let end = y + px(sizes[0].1 as i32 + pad);
+        let high = snap(end - from);
+        f.spare = end - from - px(high);
+        high as u32
     }
     #[cfg(test)]
     fn words(&self) -> String {

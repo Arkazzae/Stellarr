@@ -75,3 +75,37 @@ fn on_a_phone_the_editors_buttons_share_its_width() {
     assert_eq!((cancel.x, cancel.width, cancel.height), (33, 169, 44));
     assert_eq!(save, Rect::new(33 + 169 + 8, cancel.y, 169, 44));
 }
+
+/// Where the web's own page has them, 14 px lower: the space over the tiles
+/// that it leaves out.
+#[test]
+fn the_tiles_stand_between_two_pixels_as_in_the_browser() {
+    let bins = |width, height| {
+        let mut s = opened(width, height, ADMIN, "me", Pane::Emoji);
+        let codes = ["pierscien", "latawiec", "fala", "paski", "kropka"];
+        let emoji = codes.map(|code| Emoji {
+            id: code.into(),
+            shortcode: code.into(),
+        });
+        s.sheet.emoji = Some(emoji.clone().into());
+        let f = s.sheet_frame();
+        emoji.map(|e| {
+            let r = f.rect(&Hit::Act(Act::DeleteEmoji(e))).unwrap().0;
+            (r.x, r.y)
+        })
+    };
+    assert_eq!(bins(1280, 800), [475, 600, 724, 848, 973].map(|x| (x, 172)));
+    let phone = [(155, 192), (333, 192), (155, 310), (333, 310), (155, 428)];
+    assert_eq!(bins(420, 720), phone);
+
+    // The third one, from 642.656 to 756.984 and 166.938 down.
+    let tile = Tile {
+        name: String::new(),
+        rest: (-22, -4),
+        room: 7317 - px(38),
+    };
+    let (picture, line) = tile.places(Rect::new(643, 167, 114, 108));
+    assert_eq!((picture.x, picture.y), (671, 189));
+    // 236.844 px.
+    assert_eq!(line, 15158);
+}
