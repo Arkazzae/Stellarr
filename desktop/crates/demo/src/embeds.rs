@@ -14,7 +14,7 @@ use stellarr_client::{
 };
 use stellarr_ui::{
     icons::draw as icon,
-    motion::{BASE, FAST, Pose},
+    motion::{BASE, FAST, Pose, STANDARD, Timing},
     paint::Picture,
     text::{Face, baseline, centred, centred_in},
 };
@@ -947,9 +947,9 @@ impl ChatScene {
             6,
             self.appearance.tones.accent_edge,
         );
-        if v.held {
-            b.y += 2
-        }
+        let press = Timing::new(100, STANDARD);
+        let sunk = s.ease("video press", v.id, if v.held { 2f32 } else { 0. }, press);
+        b.y += sunk.round() as i32;
         s.rounded(b, 6, ground);
         let (size, gap) = INLINE_ICON;
         let x = b.x + INLINE_PAD.0 as i32;

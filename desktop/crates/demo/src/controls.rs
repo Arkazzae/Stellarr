@@ -648,30 +648,33 @@ impl<'a> Kit<'a> {
             (_, _, Well::Auth) => self.real(LINE),
             _ => self.tones.line_subtle,
         };
-        let line = if glows {
-            s.ease("field line", s.spot(r), line, FAST)
-        } else {
-            line
-        };
-        s.border(r, 10, 1, line);
-        if well == Well::Auth && (at.focus || refused) {
-            // The line is 1.5 px there.
-            let inner = Rect::new(r.x + 1, r.y + 1, r.width - 2, r.height - 2);
-            s.border(inner, 9, 1, wash(self.real(FIELD), self.real(line), 50));
+        if well == Well::Set {
+            s.border(r, 10, 1, line);
+            if at.focus {
+                self.ring(s, r, 10);
+            }
+            return;
         }
-        if well == Well::Step {
-            let glow = match (refused, at.focus) {
-                (true, _) => self.tones.danger_soft,
-                (_, true) => self.soft(),
+        let spot = s.spot(r);
+        let drawn = s.ease("field line", spot, line, FAST);
+        s.border(r, 10, 1, drawn);
+        if well == Well::Auth {
+            // With the keyboard or refused the line is 1.5 px there.
+            let share = if at.focus || refused { 50 } else { 0 };
+            let half = wash(self.real(FIELD), self.real(line), share);
+            let half = s.ease("field half", spot, half, FAST);
+            let inner = Rect::new(r.x + 1, r.y + 1, r.width - 2, r.height - 2);
+            s.border(inner, 9, 1, half);
+        }
+        if glows {
+            let glow = match (well, refused, at.focus) {
+                (Well::Step, true, _) => self.tones.danger_soft,
+                (Well::Step, _, true) => self.soft(),
+                (_, false, true) => over(self.ground, self.soft()),
                 _ => Color::default(),
             };
-            let glow = s.ease("field glow", s.spot(r), glow, FAST);
+            let glow = s.ease("field glow", spot, glow, FAST);
             s.border(grown(r, 3), 13, 3, glow);
-        } else if glows && at.focus && !refused {
-            let glow = over(self.ground, self.soft());
-            s.border(grown(r, 3), 13, 3, glow);
-        } else if at.focus && well == Well::Set {
-            self.ring(s, r, 10);
         }
     }
     /// `.sv-save`: the bar that floats at a sheet's foot while something in

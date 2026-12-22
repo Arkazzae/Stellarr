@@ -1,5 +1,6 @@
 use super::tip::placed;
 use super::*;
+use stellarr_ui::motion::Reduce;
 
 const WINDOW: (u32, u32) = (1000, 700);
 const SCREEN: Screen = Screen::of(WINDOW.0, WINDOW.1);
@@ -327,7 +328,6 @@ fn the_ring_follows_the_keyboard_and_not_a_press() {
 
 #[test]
 fn a_control_comes_to_rest_after_a_change_and_only_a_spinner_goes_on() {
-    use stellarr_ui::motion::Reduce;
     let kit = Kit::fresh(Place::Sheet, ROOM);
     let mut s = Surface::new(400, 120);
     let mut at = |now: u64, on: bool, busy: bool| {
@@ -368,4 +368,30 @@ fn the_words_of_a_button_between_two_pixels_take_their_own() {
     };
     assert_eq!(first(0) - first(-13), 1);
     assert_eq!(first(0), first(13));
+}
+
+#[test]
+fn a_field_turns_to_the_keyboard_as_softly_as_on_the_web() {
+    let c = ChatScene::connected(400, 300, "S".into(), "Ja".into(), vec!["a".into()]);
+    for well in [Well::Set, Well::Joined, Well::Step, Well::Auth] {
+        let mut s = Surface::recorder(400, 300);
+        let mut at = |now, focus| {
+            s.frame(now, Reduce::Off);
+            s.reset();
+            let (r, off) = (Rect::new(20, 20, 200, 40), State::default());
+            let kit = c.kit(Place::Dialog, PANEL);
+            kit.field(&mut s, r, well, State { focus, ..off }, false);
+            let colors: Vec<_> = s.commands().iter().map(|c| c.color).collect();
+            (colors, s.next_frame().is_some())
+        };
+        // `.set-input` has no transition of its line, all the others do.
+        let soft = well != Well::Set;
+        let (rest, _) = at(0, false);
+        let (first, moves) = at(100, true);
+        assert_eq!((first == rest, moves), (soft, soft), "{well:?}");
+        let (half, _) = at(130, true);
+        let (done, moves) = at(190, true);
+        assert_eq!((half != done, moves), (soft, false), "{well:?}");
+        assert_ne!(done, rest, "{well:?}");
+    }
 }

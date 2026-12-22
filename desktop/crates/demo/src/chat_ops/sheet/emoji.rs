@@ -13,6 +13,7 @@ use crate::controls::{Place, State, Well};
 use std::path::Path;
 use stellarr_client::images::emoji::Icon;
 use stellarr_ui::icons::draw as icon;
+use stellarr_ui::motion::{FAST, Pose};
 use stellarr_ui::text::{LineBox, centred_in, mono};
 
 /// An emoji being added.
@@ -303,16 +304,24 @@ struct Bin {
 }
 impl Drawn for Bin {
     fn draw(&self, c: &ChatScene, s: &mut Surface, r: Rect, at: State) {
-        if !(self.shown || at.focus || c.sheet_points_at(self.tile)) {
+        let shown = self.shown || at.focus || c.sheet_points_at(self.tile);
+        let (back, ink) = if at.hot && !self.off {
+            (c.appearance.tones.danger_soft, RED)
+        } else {
+            (Color::default(), DIM)
+        };
+        let id = &self.name;
+        let shown = s.ease("sheet.emoji.bin", id, if shown { 1f32 } else { 0. }, FAST);
+        let back = s.ease("sheet.emoji.bin.back", id, back, FAST);
+        let ink = s.ease("sheet.emoji.bin.ink", id, ink, FAST);
+        if shown == 0. {
             return;
         }
-        let hot = at.hot && !self.off;
-        if hot {
-            s.rounded(r, 9, c.appearance.tones.danger_soft);
-        }
-        let inset = (r.width as i32 - 14) / 2;
-        let ink = if hot { RED } else { DIM };
-        icon(s, "trash", r.x + inset, r.y + inset, 14, ink);
+        s.group(Pose::faded(shown), r, |s| {
+            s.rounded(r, 9, back);
+            let inset = (r.width as i32 - 14) / 2;
+            icon(s, "trash", r.x + inset, r.y + inset, 14, ink);
+        });
         if at.focus {
             c.kit(Place::Sheet, SHEET).ring(s, r, 9);
         }

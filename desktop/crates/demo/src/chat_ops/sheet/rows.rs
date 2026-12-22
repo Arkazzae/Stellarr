@@ -400,10 +400,14 @@ impl Back {
 }
 impl Drawn for Back {
     fn draw(&self, c: &ChatScene, s: &mut Surface, r: Rect, at: State) {
-        let ink = if at.hot { INK } else { BODY };
-        if at.hot {
-            s.rounded(r, 8, c.appearance.tones.surface_hover);
-        }
+        let (back, ink) = if at.hot {
+            (c.appearance.tones.surface_hover, INK)
+        } else {
+            (Color::default(), BODY)
+        };
+        let back = s.ease("sheet.back", (), back, FAST);
+        let ink = s.ease("sheet.back.ink", (), ink, FAST);
+        s.rounded(r, 8, back);
         let mark = r.y + snap(self.1 + (Self::TALL - px(16)) / 2);
         icon(s, "arrowLeft", r.x + 6, mark, 16, ink);
         let y = LABEL.line_below(13 * 160, r.y, 600 + self.1 * 100 / 64);

@@ -555,13 +555,16 @@ impl ChatScene {
         s.shadow(panel, 14, 4, 14, tones.elev_pop);
         s.rounded(panel, 14, PANEL);
         self.paint_gif_search(s, g, p, provider);
-        let ink = hover == Some(Target::Close);
-        if ink {
-            s.rounded(g.close, 6, OVER)
-        }
+        let (back, color) = if hover == Some(Target::Close) {
+            (OVER, INK)
+        } else {
+            (Color::default(), DIM)
+        };
+        let back = s.ease("gifs.close", (), back, FAST);
+        let color = s.ease("gifs.close.ink", (), color, FAST);
+        s.rounded(g.close, 6, back);
         let c = g.close;
         let inset = (c.width as i32 - 16) / 2;
-        let color = if ink { INK } else { DIM };
         icon(s, "x", c.x + inset, c.y + inset, 16, color);
         ring(s, Target::Close, c, 6);
 
@@ -617,19 +620,19 @@ impl ChatScene {
                 face.draw_run(s, left, r.y + centred(12, r.height), text, ON_HANG);
             }
             if p.failed {
-                let (r, on) = (g.again(p), hover == Some(Target::Again));
-                if on {
-                    s.rounded(r, 6, OVER)
-                }
-                let edge = if on {
-                    tones.line_strong
+                let r = g.again(p);
+                let (back, edge, color) = if hover == Some(Target::Again) {
+                    (OVER, tones.line_strong, INK)
                 } else {
-                    tones.line_subtle
+                    (Color::default(), tones.line_subtle, BODY)
                 };
+                let back = s.ease("gifs.more", (), back, FAST);
+                let edge = s.ease("gifs.more.edge", (), edge, FAST);
+                let color = s.ease("gifs.more.ink", (), color, FAST);
+                s.rounded(r, 6, back);
                 s.border(r, 6, 1, edge);
                 let (text, face) = (web!("gif.retry"), Face::new(12, 400));
                 let y = r.y + centred(12, r.height);
-                let color = if on { INK } else { BODY };
                 face.draw_run(s, pen_amid(r, face, text), y, text, color);
                 ring(s, Target::Again, r, 6);
             }

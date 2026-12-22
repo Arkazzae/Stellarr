@@ -201,9 +201,10 @@ impl ChatScene {
     /// that holds the device open, and looks like a state.
     fn paint_running(&self, s: &mut Surface, r: Rect, button: &Button, state: State) {
         let tones = &self.appearance.tones;
-        let sink = if state.hot && state.down { 2 } else { 0 };
+        let sink = if state.hot && state.down { 2f32 } else { 0. };
+        let sink = s.ease("running sink", s.spot(r), sink, FAST).round() as i32;
         let face = Rect::new(r.x, r.y + sink, r.width, r.height);
-        if sink == 0 {
+        if sink < 2 {
             let under = Rect::new(r.x, r.y + 2, r.width, r.height);
             s.rounded(under, 8, tones.neutral_edge);
         }
@@ -239,8 +240,11 @@ impl ChatScene {
         let id = s.spot(r);
         let fill = s.ease("answer fill", id, fill, FAST);
         let line = s.ease("answer line", id, line, FAST);
-        let face = Rect::new(r.x, r.y + if sunk { 2 } else { 0 }, r.width, r.height);
-        if !sunk {
+        let press = Timing::new(100, STANDARD);
+        let sink = s.ease("answer sink", id, if sunk { 2f32 } else { 0. }, press);
+        let sink = sink.round() as i32;
+        let face = Rect::new(r.x, r.y + sink, r.width, r.height);
+        if sink < 2 {
             let under = Rect::new(r.x, r.y + 2, r.width, r.height);
             s.rounded(under, 6, tones.neutral_edge);
         }

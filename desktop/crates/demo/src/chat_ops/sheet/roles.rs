@@ -10,6 +10,7 @@ use crate::appearance::rows::{SMALL, TITLE, Words, px, snap};
 use crate::controls::{Anchor, Colour, Place, State, Tint};
 use stellarr_client::chat_ops::{admin::Role, moderation::Member};
 use stellarr_ui::icons::draw as icon;
+use stellarr_ui::motion::FAST;
 use stellarr_ui::text::Face;
 
 /// A role made here starts with this colour and no permissions.
@@ -417,12 +418,15 @@ impl Drawn for Laid {
         let count = line.count.to_string();
         COUNT.draw(s, x + 22, HELD.at(exact(HELD.line())), &count, BODY);
         let edit = Rect::new(x + 64 + 14, middle(side as i32), side, side);
-        let lit = at.hot || at.focus;
-        if lit {
-            s.rounded(edit, side / 2, OVER);
-        }
+        let (back, ink) = if at.hot || at.focus {
+            (OVER, INK)
+        } else {
+            (Color::default(), DIM)
+        };
+        let back = s.ease("sheet.role.edit", &line.id, back, FAST);
+        let ink = s.ease("sheet.role.edit.ink", &line.id, ink, FAST);
+        s.rounded(edit, side / 2, back);
         let name = if alone { "edit" } else { "caretR" };
-        let ink = if lit { INK } else { DIM };
         let inset = (side as i32 - 16) / 2;
         icon(s, name, edit.x + inset, edit.y + inset, 16, ink);
     }
