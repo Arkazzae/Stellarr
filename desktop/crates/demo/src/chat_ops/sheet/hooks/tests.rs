@@ -211,3 +211,20 @@ fn a_button_that_cannot_be_used_is_passed_by() {
     s.event(Event::Move(r.x + 9, r.y + 9), 0);
     assert_eq!(s.server_sheet_cursor(), Cursor::Pointer);
 }
+
+#[test]
+fn a_webhooks_buttons_wrap_on_a_phone() {
+    let s = opened(320, 640, ADMIN, "owner", Pane::Webhooks);
+    let f = s.sheet_frame();
+    let ways = [Act::RenameHook, Act::RotateHook, Act::DeleteHook];
+    let [rename, rotate, delete] = ways.map(|a| f.rect(&Hit::Act(a("h1".into()))).unwrap().0);
+    assert_eq!(
+        (rotate.y, rotate.x),
+        (rename.y, rename.x + rename.width as i32 + 16)
+    );
+    // The last has no room beside them.
+    assert_eq!((delete.x, delete.y), (rename.x, rename.y + 32 + 16));
+    // The way to make another begins under all of them.
+    let field = f.rect(&Hit::Field(LOOSE)).unwrap().0;
+    assert!(field.y > delete.y + 32);
+}

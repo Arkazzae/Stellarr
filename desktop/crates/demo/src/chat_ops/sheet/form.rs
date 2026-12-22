@@ -9,6 +9,8 @@ use stellarr_ui::text::Face;
 
 /// `.ss-count`: how much of a text is typed, of how much it may be.
 const COUNT: Words = Words::new(12, 400, 160, DIM);
+/// `.ss-people-txt`: the names of who has a role.
+const PEOPLE: Words = Words::new(13, 400, 160, BODY);
 
 /// The face fields are typed in, larger on a phone.
 pub(super) fn field_face(window: u32) -> Face {
@@ -23,6 +25,12 @@ pub(super) fn field_height(window: u32) -> i32 {
 /// The same in whole pixels, for a field in a row of its own.
 pub(super) fn field_tall(f: &Frame) -> u32 {
     if f.full { 50 } else { 46 }
+}
+
+/// A box whose top and height are in 64ths of a pixel, on whole ones.
+pub(super) fn boxed(x: i32, y: i32, w: u32, tall: i32) -> Rect {
+    let from = snap(y);
+    Rect::new(x, from, w, (snap(y + tall) - from) as u32)
 }
 
 /// The words of a row, from its top in 64ths of a pixel down.
@@ -65,12 +73,13 @@ impl piece::Drawn for Typed {
         face.draw(s, x, COUNT.at(px(r.y)), &self.0, DIM)
     }
 }
-/// `.ss-foot-note`, whose top is `0` in 64ths of a pixel.
-struct Note(i32, String);
-impl piece::Drawn for Note {
+/// Words whose top is in 64ths of a pixel.
+struct Lines(Words, i32, String);
+impl piece::Drawn for Lines {
     fn draw(&self, _: &ChatScene, s: &mut Surface, r: Rect, _: State) {
-        for (y, line) in SENTENCE.lines(&self.1, self.0, r.width) {
-            SENTENCE.face().draw(s, r.x, y, line, DIM)
+        let Self(set, top, text) = self;
+        for (y, line) in set.lines(text, *top, r.width) {
+            set.face().draw(s, r.x, y, line, set.color())
         }
     }
 }
@@ -114,13 +123,9 @@ impl ChatScene {
                 let words = SENTENCE.tall(&note, room);
                 tall = tall.max(words);
                 let from = y + (tall - words) / 2;
-                let at = Rect::new(
-                    x,
-                    snap(from),
-                    room,
-                    (snap(from + words) - snap(from)) as u32,
-                );
-                f.paint.push(Paint::Own(at, Box::new(Note(from, note))));
+                let at = boxed(x, from, room, words);
+                f.paint
+                    .push(Paint::Own(at, Box::new(Lines(SENTENCE, from, note))));
             }
             for (b, wide) in line {
                 let from = snap(y + (tall - high(&b)) / 2);
@@ -143,10 +148,6 @@ impl ChatScene {
         control: Control,
     ) -> i32 {
         let window = self.geometry.w;
-        let boxed = |x: i32, y: i32, w: u32, tall: i32| {
-            let from = snap(y);
-            Rect::new(x, from, w, (snap(y + tall) - from) as u32)
-        };
         let begins = top + px(16);
         let mut label = Label {
             y: begins,
@@ -167,6 +168,9 @@ impl ChatScene {
             f.paint
                 .push(Paint::Label(boxed(x, label.y, room, words), label));
             return tall + px(32);
+        }
+        if let Control::Colours(dots) = control {
+            return self.place_colours(f, (x, top, w), label, dots);
         }
         // 4 to 5, with 28 px between them; one under the other to 760 px.
         let beside = window > 760;
@@ -227,13 +231,90 @@ impl ChatScene {
                 f.targets.push((r, Hit::Act(act), true));
                 px(44)
             }
-            Control::Switch(..) => 0,
+            Control::People(stack, names) => {
+                // The names go under the faces when they do not fit in one
+                // line beside them, 10 px apart either way.
+                let faces = stack.width();
+                let aside = if faces > 0 { faces + 10 } else { 0 };
+                let under = faces > 0 && aside + PEOPLE.face().width(&names) > cw;
+                let (tx, room) = if under {
+                    (cx, cw)
+                } else {
+                    (cx + aside as i32, cw - aside)
+                };
+                let text = PEOPLE.tall(&names, room);
+                let high = px(roles::Stack::HIGH as i32);
+                let (tall, face, line) = if under {
+                    (high + px(10) + text, 0, high + px(10))
+                } else {
+                    let tall = text.max(px(40));
+                    (tall, (tall - high) / 2, (tall - text) / 2)
+                };
+                if faces > 0 {
+                    let r = boxed(cx, y + face, faces, high);
+                    f.paint.push(Paint::Own(r, Box::new(stack)));
+                }
+                let r = boxed(tx, y + line, room, text);
+                let names = Lines(PEOPLE, y + line, names);
+                f.paint.push(Paint::Own(r, Box::new(names)));
+                tall
+            }
+            Control::Switch(..) | Control::Colours(_) => 0,
         };
         let content = if beside {
             (lead + words).max(tall)
         } else {
             words + px(10) + tall
         };
+        content + px(32)
+    }
+    /// `.ap-row`: the colours at the row's end or, on a phone, under what
+    /// they are for. There they wrap when they do not fit in one line, and
+    /// the wheel stays at its end.
+    fn place_colours(
+        &self,
+        f: &mut Frame,
+        (x, top, w): (i32, i32, u32),
+        mut label: Label,
+        dots: Vec<(Option<Act>, roles::Dot)>,
+    ) -> i32 {
+        const GAP: u32 = 8;
+        let side = if f.touch { 36 } else { 26 };
+        let swatches = dots.len().saturating_sub(1) as u32;
+        let need = (swatches + 1) * (side + GAP) - GAP;
+        let window = self.geometry.w;
+        // The web also keeps them beside a name left with less than a word's
+        // room, which then runs into them.
+        let beside = window > 767 && need + 28 + 48 <= w;
+        let room = if beside { w - need - 28 } else { w };
+        let words = label.tall(room);
+        let line = need.saturating_sub(side + GAP);
+        let across = line.min(w.saturating_sub(side + GAP));
+        let sizes = (0..swatches).map(|_| (side, side));
+        let (mut spots, tall) = piece::flow(sizes, (0, 0, across), 0, (GAP, GAP));
+        spots.push(Rect::new(
+            (across + GAP) as i32,
+            tall.saturating_sub(side) as i32 / 2,
+            side,
+            side,
+        ));
+        let high = px(tall as i32);
+        let (left, y, content) = if beside {
+            let content = words.max(high);
+            label.y += (content - words) / 2;
+            ((w - need) as i32, (content - high) / 2, content)
+        } else {
+            let gap = px(if window > 760 { 14 } else { 10 });
+            (0, words + gap, words + gap + high)
+        };
+        let y = snap(top + px(16) + y);
+        let at = boxed(x, label.y, room, words);
+        f.paint.push(Paint::Label(at, label));
+        for ((act, dot), spot) in dots.into_iter().zip(spots) {
+            let r = Rect::new(x + left + spot.x, y + spot.y, side, side);
+            f.targets.extend(act.map(|act| (r, Hit::Act(act), true)));
+            f.paint.push(Paint::Own(r, Box::new(dot)));
+        }
         content + px(32)
     }
 }
@@ -267,6 +348,60 @@ mod tests {
         });
         let label = label.unwrap();
         assert_eq!(name.y - label.y - label.height as i32, 10);
+    }
+
+    /// A role's colours stand at the row's end, and under their name below the
+    /// web's 768 px, where the wheel closes the lines they take.
+    #[test]
+    fn a_roles_colours_go_under_their_name_on_a_phone() {
+        let placed = |w: u32| {
+            let mut s = opened(w, 800, ADMIN, "owner", Pane::Roles);
+            s.sheet_act(Act::Role("r-mod".into()));
+            let f = s.sheet_frame();
+            let at = |hit: Hit| f.rect(&hit).unwrap().0;
+            let (name, wheel) = (at(Hit::Field(0)), at(Hit::Act(Act::OwnColor)));
+            let first = at(Hit::Act(Act::Color("#8b7cf6")));
+            let named = f.paint.iter().find_map(|p| match p {
+                Paint::Label(r, l) if l.title() == web!("srv.roles.color") => Some(*r),
+                _ => None,
+            });
+            (name, named.unwrap(), first, wheel)
+        };
+        for w in [1280, 768] {
+            let (name, label, first, wheel) = placed(w);
+            assert_eq!(wheel.x + 26, name.x + name.width as i32, "{w}");
+            assert_eq!((wheel.x - first.x, wheel.y), (306, first.y), "{w}");
+            assert_eq!(label.x + label.width as i32 + 28, first.x, "{w}");
+        }
+        for (w, gap) in [(767, 14), (760, 10)] {
+            let (_, label, first, wheel) = placed(w);
+            assert_eq!((first.x, wheel.x - first.x), (label.x, 306), "{w}");
+            assert_eq!(first.y - label.y - label.height as i32, gap, "{w}");
+        }
+        let (_, _, first, wheel) = placed(320);
+        assert_eq!((wheel.x - first.x, wheel.y - first.y), (220, 17));
+    }
+
+    /// The names of who has a role stand beside their faces while they fit in
+    /// one line, and else under them.
+    #[test]
+    fn many_names_go_under_their_faces() {
+        let foot = |name: &str| {
+            let mut s = opened(420, 720, ADMIN, "owner", Pane::Roles);
+            let members = &mut s.sheet.context.as_mut().unwrap().members;
+            members[1].user.display_name = name.into();
+            s.sheet_act(Act::Role("r-mod".into()));
+            s.draw(&mut Surface::new(420, 720));
+            s.sheet_frame().max
+        };
+        // A name that has the row's 346 px, but not what a face leaves of it.
+        let mut name = String::from("G");
+        while PEOPLE.face().width(&name) <= 346 - 32 - 10 {
+            name.push('o');
+        }
+        // A row 40 px tall grows to a face, 10 px and a line of 20.8.
+        let grown = foot(&name) - foot("Ja");
+        assert!((22..=23).contains(&grown), "{grown}");
     }
 
     /// The same for a channel, whose lists the browser draws.

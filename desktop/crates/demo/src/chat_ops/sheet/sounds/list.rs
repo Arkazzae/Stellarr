@@ -147,7 +147,7 @@ impl Piece for List {
         // The rows fill the card up to its edge.
         let inset = if f.full { 15 } else { 19 };
         let high = if f.touch { 52 } else { 48 };
-        let narrow = page::narrow(f);
+        let narrow = f.narrow();
         let (gap, right) = if narrow { (6, 6) } else { (10, 12) };
         let side = if f.touch { 44 } else { 32 };
         let count = self.rows.len();

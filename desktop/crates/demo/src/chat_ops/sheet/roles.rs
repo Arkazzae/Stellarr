@@ -112,31 +112,34 @@ impl ChatScene {
                 Control::Input(0, "")
             },
         ));
-        b.push(Block::Own(Box::new(Colours {
-            chosen: f.color.clone(),
-            open: self.sheet.colour.is_some(),
-            off: locked,
-        })));
+        b.push(Block::Row(
+            web!("srv.roles.color").into(),
+            web!("srv.roles.colorDetail").into(),
+            Control::Colours(self.role_colours(locked)),
+        ));
         let held = holders(c, &role.id);
         let named: Vec<_> = held.iter().take(3).map(|m| &*m.user.display_name).collect();
         let named = named.join(", ");
-        b.push(Block::Own(Box::new(People {
-            detail: if held.is_empty() {
-                web!("srv.roles.nobody").into()
-            } else {
-                let held = people(held.len());
-                language::filled(web_form!("srv.roles.holders"), &[("people", &held)])
-            },
-            words: match held.len() {
-                0 => web!("srv.roles.giveInMembers").into(),
-                n if n > 3 => language::filled(
-                    web_form!("srv.roles.andMore"),
-                    &[("names", &named), ("count", &(n - 3).to_string())],
-                ),
-                _ => named,
-            },
-            faces: held.iter().take(5).map(|m| m.user.id.clone()).collect(),
-        })));
+        let detail = if held.is_empty() {
+            web!("srv.roles.nobody").into()
+        } else {
+            let held = people(held.len());
+            language::filled(web_form!("srv.roles.holders"), &[("people", &held)])
+        };
+        let words = match held.len() {
+            0 => web!("srv.roles.giveInMembers").into(),
+            n if n > 3 => language::filled(
+                web_form!("srv.roles.andMore"),
+                &[("names", &named), ("count", &(n - 3).to_string())],
+            ),
+            _ => named,
+        };
+        let faces = held.iter().take(5).map(|m| m.user.id.clone()).collect();
+        b.push(Block::Row(
+            web!("srv.roles.people").into(),
+            detail,
+            Control::People(Stack(faces), words),
+        ));
         b.push(Block::Section(web!("srv.roles.permissions").into()));
         for (caption, keys) in groups() {
             b.push(Block::Own(Box::new(rows::Caption(caption))));
@@ -166,6 +169,45 @@ impl ChatScene {
                 ..Row::default()
             })));
         }
+    }
+    /// The colours offered, the role's own when it is none of them, and the
+    /// wheel that opens the card for any other. A locked role takes none.
+    fn role_colours(&self, locked: bool) -> Vec<(Option<Act>, Dot)> {
+        let chosen = &self.sheet.form.color;
+        let same = |code: &str| code.eq_ignore_ascii_case(chosen);
+        let offered = swatches();
+        let mut dots: Vec<_> = offered
+            .iter()
+            .map(|(code, name)| {
+                let dot = Dot {
+                    color: tint(code),
+                    name: (*name).into(),
+                    chosen: same(code),
+                    ..Dot::default()
+                };
+                (Some(Act::Color(code)), dot)
+            })
+            .collect();
+        if !offered.iter().any(|o| same(o.0)) {
+            let own = Dot {
+                color: tint(chosen).or(Some(BRAND)),
+                name: chosen.clone(),
+                chosen: true,
+                ..Dot::default()
+            };
+            dots.push((None, own));
+        }
+        let wheel = Dot {
+            name: web!("srv.roles.customColor").into(),
+            open: self.sheet.colour.is_some(),
+            detail: chosen.clone(),
+            ..Dot::default()
+        };
+        dots.push((Some(Act::OwnColor), wheel));
+        if locked {
+            dots.iter_mut().for_each(|(act, _)| *act = None);
+        }
+        dots
     }
     pub(super) fn role_acts(&mut self, act: Act) {
         match act {
@@ -340,94 +382,9 @@ impl Drawn for Line {
     }
 }
 
-/// Where a row's label and its control go: side by side, or the control
-/// under the label where the row is narrow. `need` is the control's width.
-fn halves(at: Rect, need: Option<u32>, detail: &str) -> (Rect, Rect) {
-    let wide = at.width >= 400;
-    let label = match need {
-        _ if !wide => at.width,
-        Some(need) => at.width.saturating_sub(need + 28),
-        None => at.width.saturating_sub(28) * 4 / 9,
-    };
-    let high = 20 + 19 * wrap(detail, 13, label.max(1)).count() as u32;
-    let copy = Rect::new(at.x, at.y + 16, label, high);
-    let control = if wide {
-        let x = at.x + label as i32 + 28;
-        Rect::new(x, copy.y, at.width.saturating_sub(label + 28), high)
-    } else {
-        Rect::new(at.x, copy.y + high as i32 + 10, at.width, 0)
-    };
-    (copy, control)
-}
-fn labelled(f: &mut Frame, r: Rect, title: &str, detail: String) {
-    let face = Face::new(14, 500);
-    let r = Rect::new(r.x, r.y + centred(14, 22), r.width, r.height);
-    f.paint.push(Paint::Copy(r, title.into(), detail, face));
-}
-
-/// The colours a role can have: the ones offered, its own when it is none of
-/// them, and the wheel that opens the card for any other.
-struct Colours {
-    chosen: String,
-    open: bool,
-    off: bool,
-}
-impl Piece for Colours {
-    fn place(self: Box<Self>, f: &mut Frame, at: Rect) -> u32 {
-        let same = |code: &str| code.eq_ignore_ascii_case(&self.chosen);
-        let offered = swatches();
-        let mut dots: Vec<_> = offered
-            .iter()
-            .map(|(code, name)| {
-                let dot = Dot {
-                    color: tint(code),
-                    name: (*name).into(),
-                    chosen: same(code),
-                    ..Dot::default()
-                };
-                (Some(Act::Color(code)), dot)
-            })
-            .collect();
-        if !offered.iter().any(|o| same(o.0)) {
-            let own = Dot {
-                color: tint(&self.chosen).or(Some(BRAND)),
-                name: self.chosen.clone(),
-                chosen: true,
-                ..Dot::default()
-            };
-            dots.push((None, own));
-        }
-        let wheel = Dot {
-            name: web!("srv.roles.customColor").into(),
-            open: self.open,
-            detail: self.chosen.clone(),
-            ..Dot::default()
-        };
-        dots.push((Some(Act::OwnColor), wheel));
-        let side = if f.touch { 36 } else { 26 };
-        let need = dots.len() as u32 * (side + 8) - 8;
-        let detail = web!("srv.roles.colorDetail");
-        let (copy, control) = halves(at, Some(need), detail);
-        labelled(f, copy, web!("srv.roles.color"), detail.into());
-        let across = ((control.width + 8) / (side + 8)).max(1) as usize;
-        let rows = dots.len().div_ceil(across) as u32;
-        let tall = rows * (side + 8) - 8;
-        let top = control.y + (control.height.saturating_sub(tall) / 2) as i32;
-        for (i, (act, dot)) in dots.into_iter().enumerate() {
-            let step = (side + 8) as i32;
-            let (row, column) = ((i / across) as i32, (i % across) as i32);
-            let r = Rect::new(control.x + column * step, top + row * step, side, side);
-            if let Some(act) = act.filter(|_| !self.off) {
-                f.targets.push((r, Hit::Act(act), true));
-            }
-            f.paint.push(Paint::Own(r, Box::new(dot)));
-        }
-        let foot = (top + tall as i32).max(copy.y + copy.height as i32);
-        (foot + 16 - at.y) as u32
-    }
-}
+/// One of the colours a role can have, or the wheel for any other.
 #[derive(Default)]
-struct Dot {
+pub(super) struct Dot {
     /// None for the wheel.
     color: Option<Color>,
     name: String,
@@ -455,43 +412,23 @@ impl Drawn for Dot {
     }
 }
 
-/// `.ss-people`: who has the role, by face and name.
-struct People {
-    detail: String,
-    words: String,
-    faces: Vec<String>,
-}
-impl Piece for People {
-    fn place(self: Box<Self>, f: &mut Frame, at: Rect) -> u32 {
-        let (copy, control) = halves(at, None, &self.detail);
-        labelled(f, copy, web!("srv.roles.people"), self.detail);
-        let faces = self.faces.len() as u32;
-        // 32 px each, 8 of them under the one before, and 10 px after.
-        let stack = if faces == 0 { 0 } else { faces * 24 + 8 + 10 };
-        let room = control.width.saturating_sub(stack).max(60);
-        let face = Face::regular(13);
-        let words = 21 * face.line_count(&self.words, room);
-        let tall = words.max(40);
-        let r = Rect::new(control.x, control.y, stack, tall);
-        f.paint.push(Paint::Own(r, Box::new(Faces(self.faces))));
-        let y = control.y + (tall - words) as i32 / 2;
-        let r = Rect::new(control.x + stack as i32, y, room, words);
-        f.paint.push(Paint::Faced(r, self.words, face, 21, BODY));
-        let foot = (control.y + tall as i32).max(copy.y + copy.height as i32);
-        (foot + 16 - at.y) as u32
-    }
-    #[cfg(test)]
-    fn words(&self) -> String {
-        format!("{} | {}", self.detail, self.words)
+/// `.ss-stack`: the faces of who has the role, each 8 px over the last.
+pub(super) struct Stack(pub Vec<String>);
+impl Stack {
+    pub const HIGH: u32 = 32;
+    pub fn width(&self) -> u32 {
+        match self.0.len() as u32 {
+            0 => 0,
+            n => n * 24 + 8,
+        }
     }
 }
-struct Faces(Vec<String>);
-impl Drawn for Faces {
+impl Drawn for Stack {
     fn draw(&self, c: &ChatScene, s: &mut Surface, r: Rect, _: State) {
         for (i, id) in self.0.iter().enumerate() {
-            let (x, y) = (r.x + i as i32 * 24, r.y + (r.height as i32 - 32) / 2);
-            s.rounded(Rect::new(x - 2, y - 2, 36, 36), 18, CARD);
-            c.bare_face(s, Rect::new(x, y, 32, 32), id, true);
+            let face = Rect::new(r.x + i as i32 * 24, r.y, 32, 32);
+            s.rounded(Rect::new(face.x - 2, face.y - 2, 36, 36), 18, CARD);
+            c.bare_face(s, face, id, true);
         }
     }
 }

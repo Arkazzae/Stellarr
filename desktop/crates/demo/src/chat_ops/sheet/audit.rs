@@ -5,7 +5,7 @@
 use super::frame::{Frame, Paint};
 use super::panes::{Block, Tone, button, tint};
 use super::picks::Picked;
-use super::piece::{Drawn, Piece, Said};
+use super::piece::{Drawn, Piece, Said, flow};
 use super::prose::{Faces, Run, wrapped};
 use super::roles::permission_name;
 use super::*;
@@ -432,32 +432,6 @@ const SAID: Faces = Faces {
     bold: Face::new(14, 600),
 };
 
-/// Lays tokens in rows `room` wide, 8 px apart and 6 px under each other,
-/// each centred in its row. Returns their places and the height.
-fn flow(tokens: Vec<Token>, room: u32) -> (Vec<(Rect, Token)>, u32) {
-    let mut out: Vec<(Rect, Token)> = vec![];
-    let (mut x, mut y, mut high, mut first) = (0, 0, 0, 0);
-    let centre = |row: &mut [(Rect, Token)], high: u32| {
-        for (r, _) in row {
-            r.y += (high - r.height) as i32 / 2;
-        }
-    };
-    for token in tokens {
-        let (w, h) = token.size(room);
-        if x > 0 && x + w > room {
-            centre(&mut out[first..], high);
-            first = out.len();
-            y += high + 6;
-            (x, high) = (0, 0);
-        }
-        out.push((Rect::new(x as i32, y as i32, w, h), token));
-        x += w + 8;
-        high = high.max(h);
-    }
-    centre(&mut out[first..], high);
-    (out, y + high)
-}
-
 /// A line laid out: everything at its place on the pane.
 struct Laid {
     line: Line,
@@ -489,17 +463,17 @@ impl Detail {
                 labels.push((left, y, label.clone()));
                 y += 21 + 4;
             }
-            let (placed, high) = flow(tokens.clone(), room);
+            let sizes = tokens.iter().map(|t| t.size(room));
+            let x = left + aside as i32;
+            let (placed, high) = flow(sizes, (x, y, room), 0, (8, 6));
             let row = if stacked { high } else { high.max(21) };
             if !stacked {
                 labels.push((left, y + (row as i32 - 21) / 2, label.clone()));
             }
-            let (x, top) = (left + aside as i32, y + (row - high) as i32 / 2);
-            values.extend(
-                placed
-                    .into_iter()
-                    .map(|(r, t)| (Rect::new(r.x + x, r.y + top, r.width, r.height), t)),
-            );
+            let down = (row - high) as i32 / 2;
+            for (r, token) in placed.into_iter().zip(tokens) {
+                values.push((Rect { y: r.y + down, ..r }, token.clone()));
+            }
             y += row as i32;
         }
         Self {

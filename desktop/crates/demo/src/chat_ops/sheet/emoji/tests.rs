@@ -60,3 +60,18 @@ fn a_long_code_is_cut_where_its_tile_ends() {
     assert!(cut.ends_with('…') && mono::width(&cut, 12) <= 60);
     assert_eq!(fitted(":frog:", 12, 0), "…");
 }
+
+#[test]
+fn on_a_phone_the_editors_buttons_share_its_width() {
+    let mut s = opened(420, 720, ADMIN, "me", Pane::Emoji);
+    click(&mut s, Hit::Act(Act::UploadEmoji));
+    s.take_action();
+    let path = picture("phone.gif");
+    s.image_selected(path.clone(), || {});
+    std::fs::remove_file(path).unwrap();
+    let f = s.sheet_frame();
+    let ways = [Act::CancelEmoji, Act::SaveEmoji];
+    let [cancel, save] = ways.map(|a| f.rect(&Hit::Act(a)).unwrap().0);
+    assert_eq!((cancel.x, cancel.width, cancel.height), (33, 169, 44));
+    assert_eq!(save, Rect::new(33 + 169 + 8, cancel.y, 169, 44));
+}

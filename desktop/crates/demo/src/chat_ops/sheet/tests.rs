@@ -170,7 +170,7 @@ pub(super) fn shown(s: &ChatScene) -> String {
             Block::Row(t, d, c) => {
                 out += &t;
                 out += &d;
-                if let Control::Choice(_, v) = c {
+                if let Control::Choice(_, v) | Control::People(_, v) = c {
                     out += &v
                 }
             }

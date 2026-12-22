@@ -3,7 +3,7 @@
 use super::super::form::field_face;
 use super::super::frame::{Frame, Paint, sized};
 use super::super::panes::Button;
-use super::super::piece::{Drawn, Piece, Said};
+use super::super::piece::{Drawn, Piece, Said, flow};
 use super::super::typing::words_in;
 use super::*;
 use crate::chat_ops::card::Entry;
@@ -31,10 +31,6 @@ pub(super) struct Page {
     /// It is being saved and holds still until the answer.
     pub off: bool,
 }
-/// Under the web's 480 px.
-pub(super) fn narrow(f: &Frame) -> bool {
-    f.full && f.dialog.width < 480
-}
 /// `.sound-label`.
 const LABEL: Face = Face::new(12, 600);
 const SMALL: Face = Face::regular(12);
@@ -54,7 +50,7 @@ impl Piece for Page {
     fn place(self: Box<Self>, f: &mut Frame, at: Rect) -> u32 {
         let (x, w) = (at.x, at.width.min(680));
         let right = x + w as i32;
-        let (touch, narrow) = (f.touch, narrow(f));
+        let (touch, narrow) = (f.touch, f.narrow());
         let line = |f: &mut Frame, r: Rect, text: String, face: Face, ink: Color| {
             f.paint.push(Paint::Faced(r, text, face, r.height, ink));
         };
@@ -147,40 +143,20 @@ impl Piece for Page {
                 (SMALL.width(label) + space, VALUE.width(&value), value)
             })
             .collect();
-        // Where each stands and in which row, the button last.
-        let mut spots = vec![];
-        let (mut across, mut row) = (0, 0);
-        let widths = words.iter().map(|w| w.0 + w.1).chain([hear.0]);
-        for wide in widths {
-            if across > 0 && across + wide > w {
-                (across, row) = (0, row + 1);
-            }
-            spots.push((across, row));
-            across += wide + 20;
-        }
-        let last = row;
-        // The button makes its row taller than a line of the times.
-        let drop = |row: i32| y + row * (LINE_HIGH as i32 + 8);
-        let lead = |row: i32| {
-            if row == last {
-                (hear.1 - LINE_HIGH) as i32 / 2
-            } else {
-                0
-            }
-        };
-        for (((label, _), (before, wide, value)), (across, row)) in
-            times.iter().zip(words).zip(&spots)
-        {
-            let top = drop(*row) + lead(*row);
-            let r = Rect::new(x + *across as i32, top, before, LINE_HIGH);
+        // The button is last, at the end of its line.
+        let sizes = words.iter().map(|w| (w.0 + w.1, LINE_HIGH)).chain([hear]);
+        let (spots, tall) = flow(sizes, (x, y, w), 0, (20, 8));
+        y += tall as i32;
+        for (((label, _), (before, wide, value)), at) in times.iter().zip(words).zip(spots) {
+            let r = Rect::new(at.x, at.y, before, LINE_HIGH);
             line(f, r, (*label).into(), SMALL, DIM);
-            let r = Rect::new(r.x + before as i32, top, wide, LINE_HIGH);
+            let r = Rect::new(at.x + before as i32, at.y, wide, LINE_HIGH);
             line(f, r, value, VALUE, BODY);
         }
-        let r = Rect::new(right - hear.0 as i32, drop(last), hear.0, hear.1);
+        let r = Rect::new(right - hear.0 as i32, y - hear.1 as i32, hear.0, hear.1);
         f.targets.push((r, Hit::Act(self.listen.act.clone()), true));
         f.paint.push(Paint::Button(r, self.listen));
-        y = r.y + hear.1 as i32 + 20 + 4;
+        y += 20 + 4;
 
         // The ways on share the row on a narrow phone.
         let sizes = self.buttons.each_ref().map(sized);

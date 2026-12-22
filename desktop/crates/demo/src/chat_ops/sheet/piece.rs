@@ -48,6 +48,37 @@ pub(super) trait Drawn {
         Said::default()
     }
 }
+/// Boxes in lines `room` wide from `left` and `top`, as in a flex row that
+/// wraps: the first line begins `indent` further in, `across` is between two
+/// boxes and `down` between two lines, and each stands in the middle of its
+/// line. Says where they are and how tall they came out.
+pub(super) fn flow(
+    sizes: impl IntoIterator<Item = (u32, u32)>,
+    (left, top, room): (i32, i32, u32),
+    indent: u32,
+    (across, down): (u32, u32),
+) -> (Vec<Rect>, u32) {
+    let mut out: Vec<Rect> = vec![];
+    let (mut x, mut y, mut high, mut first) = (indent, 0, 0, 0);
+    let centre = |line: &mut [Rect], high: u32| {
+        for r in line {
+            r.y += (high - r.height) as i32 / 2;
+        }
+    };
+    for (w, h) in sizes {
+        if out.len() > first && x + w > room {
+            centre(&mut out[first..], high);
+            first = out.len();
+            y += high + down;
+            (x, high) = (0, 0);
+        }
+        out.push(Rect::new(left + x as i32, top + y as i32, w, h));
+        x += w + across;
+        high = high.max(h);
+    }
+    centre(&mut out[first..], high);
+    (out, y + high)
+}
 impl ChatScene {
     /// Whether the pointer is on `r` of the pane with nothing over it, for
     /// what is painted differently while a row or a tile is pointed at.

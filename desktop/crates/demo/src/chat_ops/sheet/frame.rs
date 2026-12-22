@@ -138,6 +138,10 @@ pub(super) struct Frame {
     pub rest: i32,
 }
 impl Frame {
+    /// Under the web's 480 px.
+    pub fn narrow(&self) -> bool {
+        self.full && self.dialog.width < 480
+    }
     /// Whether a control can be used now: an open menu takes the input from
     /// everything else.
     pub(super) fn reaches(&self, h: &Hit) -> bool {

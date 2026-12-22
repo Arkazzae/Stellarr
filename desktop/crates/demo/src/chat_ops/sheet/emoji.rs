@@ -186,13 +186,9 @@ struct Grid {
 }
 const GAP: i32 = 10;
 const TILE: u32 = 108;
-/// Under the web's 480 px.
-fn narrow(f: &Frame) -> bool {
-    f.full && f.dialog.width < 480
-}
 impl Piece for Grid {
     fn place(self: Box<Self>, f: &mut Frame, at: Rect) -> u32 {
-        let across = if narrow(f) {
+        let across = if f.narrow() {
             2
         } else if f.full {
             3
@@ -325,7 +321,7 @@ impl Piece for Editor {
         let right = at.x + at.width as i32;
         let start = at.y + pad;
         // The picture is beside the name, or over it where there is no room.
-        let (look, x, y) = if narrow(f) {
+        let (look, x, y) = if f.narrow() {
             let look = Rect::new(at.x, start, at.width, 104);
             (look, at.x, start + 104 + 16)
         } else {
@@ -355,8 +351,12 @@ impl Piece for Editor {
         let high = 20 * HELP.line_count(help, w);
         line(f, Rect::new(x, y, w, high), help.into(), HELP, 20);
         let y = y + high as i32 + 16;
-        let sizes = self.buttons.each_ref().map(sized);
-        let tall = Place::Sheet.height(&self.buttons[0].control());
+        let (sizes, tall) = if f.narrow() {
+            ([(at.width.saturating_sub(8)) / 2; 2], 44)
+        } else {
+            let tall = Place::Sheet.height(&self.buttons[0].control());
+            (self.buttons.each_ref().map(sized), tall)
+        };
         let mut x = right - (sizes[0] + 8 + sizes[1]) as i32;
         for (b, w) in self.buttons.into_iter().zip(sizes) {
             let r = Rect::new(x, y, w, tall);

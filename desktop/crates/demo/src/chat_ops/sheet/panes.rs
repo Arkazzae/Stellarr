@@ -187,6 +187,10 @@ pub(super) enum Control {
     Switch(bool, Option<Act>),
     /// A picked value shown as a field that opens its options.
     Choice(usize, String),
+    /// The colours a role can have, the wheel last, and what each does.
+    Colours(Vec<(Option<Act>, roles::Dot)>),
+    /// Who has a role, by face and name.
+    People(roles::Stack, String),
 }
 pub(super) enum Block {
     /// A heading over a lifted group; the rows after it sit in the group.

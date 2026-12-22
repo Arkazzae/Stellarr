@@ -1,6 +1,7 @@
 //! What each role may do in one channel or category other than on the whole
 //! server, the web's `PermissionOverrideEditor`: the roles with what is
 //! allowed and denied to them, and under them the editor of the open one.
+use super::form::boxed;
 use super::frame::{Frame, Paint, mix, sized};
 use super::panes::{Block, Button, Tone, button, tint};
 use super::piece::{Drawn, Piece};
@@ -8,11 +9,12 @@ use super::prose::Prose;
 use super::roles::permission;
 use super::rows::NAME;
 use super::*;
+use crate::appearance::rows::{SENTENCE, Words, px, snap};
 use crate::controls::{self, Place, State};
 use stellarr_client::chat_ops::admin::Role;
 use stellarr_ui::icons::draw as icon;
 use stellarr_ui::motion::FAST;
-use stellarr_ui::text::{Face, centred, centred_in};
+use stellarr_ui::text::{Face, centred};
 
 /// What a channel or section can allow or deny, in the web's order. Server
 /// wide powers have no exceptions.
@@ -38,10 +40,6 @@ pub(super) fn role_rule<'a>(rules: &'a [Rule], id: &str) -> Option<&'a Rule> {
     rules
         .iter()
         .find(|r| matches!(&r.subject, Subject::Role { role_id } if role_id == id))
-}
-/// Under the web's 480 px.
-fn narrow(f: &Frame) -> bool {
-    f.full && f.dialog.width < 480
 }
 
 impl ChatScene {
@@ -186,7 +184,10 @@ struct Line {
     first: bool,
     button: Button,
 }
-/// `.perm-tag`.
+/// `.int-txt b`: a role's name.
+const ROLE: Words = Words::new(14, 550, 130, INK);
+/// `.perm-tag`: its line, which 1 px is over and under, and its face.
+const TAGS: Words = Words::new(11, 600, 160, INK);
 const TAG: Face = Face::new(11, 600).tabular();
 const DETAIL: Face = Face::regular(13);
 impl Line {
@@ -210,25 +211,49 @@ impl Line {
         tags.into_iter().flatten().collect()
     }
 }
+impl Line {
+    /// How tall the name and what is changed are in `room`, 4 px apart.
+    fn copy(&self, room: u32) -> i32 {
+        let under = if self.tags().is_empty() {
+            SENTENCE.tall(web!("settings.permission.inheritsAll"), room)
+        } else {
+            px(2) + TAGS.line()
+        };
+        ROLE.tall(&self.name, room) + px(4) + under
+    }
+}
 impl Piece for Line {
     fn place(self: Box<Self>, f: &mut Frame, at: Rect) -> u32 {
         if !self.first {
             f.paint
                 .push(Paint::Rule(Rect::new(at.x, at.y, at.width, 1)));
         }
-        let row = Rect::new(at.x, at.y, at.width, 70);
         let b = self.button.clone();
         let (w, h) = (sized(&b), Place::Sheet.height(&b.control()));
-        let r = Rect::new(
-            at.x + at.width as i32 - 2 - w as i32,
-            at.y + (70 - h as i32) / 2,
-            w,
-            h,
-        );
-        f.paint.push(Paint::Own(row, self));
+        // `.int-row`: the 38 px mark, the words and the button, 14 px apart
+        // with as much over and under them and 2 px beside.
+        let x = at.x + 2 + 38 + 14;
+        let end = at.x + at.width as i32 - 2 - w as i32;
+        let room = (end - 14 - x).max(1) as u32;
+        let copy = self.copy(room);
+        let high = copy.max(px(38));
+        let top = px(at.y + i32::from(!self.first) + 14) + f.rest;
+        let middle = |tall: i32| top + (high - tall) / 2;
+        let foot = top + high + px(14);
+        let row = Rect::new(at.x, at.y, at.width, (snap(foot) - at.y) as u32);
+        let r = Rect::new(end, snap(middle(px(h as i32))), w, h);
         f.targets.push((r, Hit::Act(b.act.clone()), true));
+        f.paint.push(Paint::Own(
+            row,
+            Box::new(Placed {
+                mark: snap(middle(px(38))),
+                copy: (x, middle(copy), room),
+                line: *self,
+            }),
+        ));
         f.paint.push(Paint::Button(r, b));
-        70
+        f.spare = foot - f.rest - px(at.y) - px(row.height as i32);
+        row.height
     }
     fn ruled(&self) -> bool {
         false
@@ -240,33 +265,38 @@ impl Piece for Line {
         format!("{} | {} | {button}", self.name, tags.join(" "))
     }
 }
-impl Drawn for Line {
+/// A role laid out: where its mark begins, and the left end, the top in
+/// 64ths of a pixel and the width of its words.
+struct Placed {
+    line: Line,
+    mark: i32,
+    copy: (i32, i32, u32),
+}
+impl Drawn for Placed {
     fn draw(&self, c: &ChatScene, s: &mut Surface, r: Rect, _: State) {
-        if self.on {
+        let (line, (x, mut y, room)) = (&self.line, self.copy);
+        if line.on {
             s.fill(r, OVER);
             s.fill(Rect::new(r.x, r.y, 2, r.height), BRAND);
         }
         // `.int-mark`: 38 px at 12, a fifth of it the role's colour.
-        let mark = Rect::new(r.x + 2, r.y + 16, 38, 38);
-        s.rounded(mark, 12, mix(c.appearance.colors[10], self.color, 20));
-        icon(s, "shield", mark.x + 10, mark.y + 10, 17, self.color);
-        let x = mark.x + 38 + 14;
-        let end = r.x + r.width as i32 - 2 - sized(&self.button) as i32 - 14;
-        let room = (end - x).max(1) as u32;
-        // The name at 1.3, 4 px and what is changed, in the middle.
-        let top = r.y + 14;
-        let name = crate::shell::ellipsize_face(&self.name, NAME, room);
-        NAME.draw(s, x, top + centred_in(14, 14 * 130, 18), &name, self.color);
-        let y = top + 22;
-        let tags = self.tags();
+        let mark = Rect::new(r.x + 2, self.mark, 38, 38);
+        s.rounded(mark, 12, mix(c.appearance.colors[10], line.color, 20));
+        icon(s, "shield", mark.x + 10, mark.y + 10, 17, line.color);
+        for (y, words) in ROLE.lines(&line.name, y, room) {
+            ROLE.face().draw(s, x, y, words, line.color);
+        }
+        y += ROLE.tall(&line.name, room) + px(4);
+        let tags = line.tags();
         if tags.is_empty() {
             let text = web!("settings.permission.inheritsAll");
-            let text = crate::shell::ellipsize_face(text, DETAIL, room);
-            DETAIL.draw(s, x, y + centred_in(13, 13 * 145, 19), &text, DIM);
+            for (y, words) in SENTENCE.lines(text, y, room) {
+                SENTENCE.face().draw(s, x, y, words, DIM);
+            }
         }
         let mut x = x;
         for (text, no) in tags {
-            let pill = Rect::new(x, y, TAG.width(&text) + 14, 20);
+            let pill = boxed(x, y, TAG.width(&text) + 14, px(2) + TAGS.line());
             let (ground, ink) = if no {
                 (c.appearance.tones.danger_soft, RED)
             } else {
@@ -274,7 +304,7 @@ impl Drawn for Line {
                 (Color::rgba(live.r, live.g, live.b, 46), MINT)
             };
             s.rounded(pill, 10, ground);
-            TAG.draw(s, x + 7, y + centred(11, 20), &text, ink);
+            TAG.draw(s, x + 7, TAGS.at(y + px(1)), &text, ink);
             x += pill.width as i32 + 6;
         }
     }
@@ -290,7 +320,7 @@ impl Piece for Head {
         f.paint.push(Paint::Rule(line));
         let y = at.y + 29;
         let legend = web!("settings.permission.legend");
-        let (title, side) = if narrow(f) {
+        let (title, side) = if f.narrow() {
             (at.width, 0)
         } else {
             // The two share the line as far as each needs it.

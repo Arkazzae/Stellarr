@@ -177,3 +177,24 @@ fn a_permissions_answers_are_one_stop_and_arrows_give_another() {
     assert_eq!(given(&s), Some(("viewChannel", 0)));
     assert!(!s.sheet.dirty());
 }
+
+#[test]
+fn a_roles_whole_name_is_read_on_a_phone() {
+    let rows = |w: u32, name: &str| {
+        let mut s = listed(ADMIN);
+        s.resize(w, 800);
+        let (roles, _) = s.sheet.rules.as_mut().unwrap();
+        roles.iter_mut().find(|r| r.id == "r-mod").unwrap().name = name.into();
+        s.draw(&mut Surface::new(w, 800));
+        let f = s.sheet_frame();
+        let of = |id: &str| f.rect(&Hit::Act(Act::Role(id.into()))).unwrap().0;
+        (of("r-mod").y, of("r-member").y)
+    };
+    let long = "Gospodarze wieczornych rozmów przy ognisku";
+    assert_eq!(rows(1280, long), rows(1280, "Moderator"));
+    let (short, long) = (rows(420, "Moderator"), rows(420, long));
+    // The row is a line taller, with its button still in its middle.
+    let (button, next) = (long.0 - short.0, long.1 - short.1);
+    assert!((8..=10).contains(&button), "{button}");
+    assert!((17..=19).contains(&next), "{next}");
+}

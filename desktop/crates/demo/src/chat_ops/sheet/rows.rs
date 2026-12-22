@@ -4,7 +4,7 @@
 use super::form::{field_face, field_tall};
 use super::frame::{Frame, Paint, sized};
 use super::panes::{Block, Button};
-use super::piece::{Drawn, Piece, Said};
+use super::piece::{Drawn, Piece, Said, flow};
 use super::typing::words_in;
 use super::*;
 use crate::chat_ops::card::Entry;
@@ -44,8 +44,9 @@ pub(super) struct Row {
     pub field: Option<(usize, String)>,
     pub detail: String,
     pub ends: Vec<End>,
-    /// On a phone what stands at the end goes under the name, this far in.
-    pub fold: Option<i32>,
+    /// On a phone what stands at the end goes under the name, this far in,
+    /// and on as many lines as it takes.
+    pub fold: Option<u32>,
 }
 
 pub(super) const NAME: Face = Face::new(14, 550);
@@ -125,17 +126,29 @@ impl Piece for Row {
         };
         let exact = self.title_height(f, copy_w) + detail;
         let copy = (exact + 5) / 10;
-        let tall = sizes.iter().map(|s| s.1).max().unwrap_or(0);
         let mut high = copy.max(if face > 0 { 32 } else { 0 });
         if fold.is_none() {
-            high = high.max(tall);
+            high = sizes.iter().fold(high, |high, s| high.max(s.1));
         }
         let middle = |h: u32| at.y + PAD + (high as i32 - h as i32) / 2;
         let text = Rect::new(at.x + face as i32, middle(copy), copy_w, copy);
         let row = Rect::new(at.x, at.y, at.width, high + 2 * PAD as u32);
-        let (mut x, under) = match fold {
-            Some(indent) => (at.x + indent, at.y + PAD + high as i32 + GAP),
-            None => (text.x + copy_w as i32 + GAP, 0),
+        let (ends, under) = match fold {
+            Some(indent) => {
+                let gap = GAP as u32;
+                let corner = (at.x, at.y + PAD + high as i32 + GAP, at.width);
+                let (ends, under) = flow(sizes, corner, indent, (gap, gap));
+                (ends, gap + under)
+            }
+            None => {
+                let mut x = text.x + copy_w as i32;
+                let next = |(w, h)| {
+                    let r = Rect::new(x + GAP, middle(h), w, h);
+                    x += GAP + w as i32;
+                    r
+                };
+                (sizes.into_iter().map(next).collect(), 0)
+            }
         };
         f.paint.push(Paint::Own(
             row,
@@ -153,19 +166,14 @@ impl Piece for Row {
             f.targets.push((r, Hit::Field(slot), true));
             f.paint.push(Paint::Own(r, Box::new(Typed { slot, name })));
         }
-        for (end, (w, h)) in self.ends.into_iter().zip(sizes) {
-            let y = match fold {
-                Some(_) => under + (tall - h) as i32 / 2,
-                None => middle(h),
-            };
-            end.place(f, Rect::new(x, y, w, h));
-            x += w as i32 + GAP;
+        for (end, r) in self.ends.into_iter().zip(ends) {
+            end.place(f, r);
         }
         // Its lines are 22.4 and 17.4 px tall.
         if high == copy {
             f.spare = (exact as i32 - 10 * copy as i32) * 64 / 10;
         }
-        row.height + fold.map_or(0, |_| GAP as u32 + tall)
+        row.height + under
     }
     fn under_rule(&self) -> bool {
         true
