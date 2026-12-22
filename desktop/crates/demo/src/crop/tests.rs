@@ -181,7 +181,10 @@ fn the_keyboard_does_all_of_it() {
         c.event(Event::Tab { reverse }, 0);
         card(c).focus
     };
+    // The slider is an `input` on the web, where no single key is a shortcut.
+    assert!(!c.typing());
     assert_eq!(tab(&mut c, false), Zoom);
+    assert!(c.typing());
     let zoom = |c: &ChatScene| card(c).framing.unwrap().zoom;
     key(&mut c, Key::Up);
     key(&mut c, Key::PageUp);
@@ -191,6 +194,7 @@ fn the_keyboard_does_all_of_it() {
     key(&mut c, Key::Home);
     assert_eq!((zoom(&c), part(&c).0), (100, 120.));
     assert_eq!(tab(&mut c, false), Centre);
+    assert!(!c.typing());
     c.event(Event::Text(" ".into()), 0);
     assert_eq!(part(&c).0, 150.);
     assert_eq!([tab(&mut c, false), tab(&mut c, false)], [Cancel, Save]);

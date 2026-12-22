@@ -576,6 +576,11 @@ impl ChatScene {
             card.scroll = to
         }
     }
+    /// Whether the card's slider has the keyboard, an `input` on the web; none
+    /// without a card.
+    pub(crate) fn crop_typing(&self) -> Option<bool> {
+        self.crop_card().map(|card| card.focus == Zoom)
+    }
     pub(crate) fn crop_cursor(&self) -> Option<Cursor> {
         let card = self.crop_card()?;
         if card.down == Some(Spot::On(Picture)) {

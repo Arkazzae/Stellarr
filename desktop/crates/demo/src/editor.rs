@@ -426,6 +426,9 @@ impl ChatScene {
     /// as the web's `isEditableTarget`: a field has the keyboard, or a sheet
     /// with fields of its own is open over the chat.
     pub fn typing(&self) -> bool {
+        if let Some(typing) = self.crop_typing() {
+            return typing;
+        }
         if self.account_sheet_in_front() {
             return self.account_sheet_typing();
         }
