@@ -176,7 +176,7 @@ pub(crate) struct State {
 }
 
 impl Place {
-    fn face(self, b: &Button) -> Face {
+    pub fn face(self, b: &Button) -> Face {
         if let Some(face) = b.face {
             return face;
         }

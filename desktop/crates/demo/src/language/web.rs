@@ -1085,6 +1085,7 @@ macro_rules! web {
     ("keybinds.toggleDeafen") => { tr!("Wycisz lub włącz odsłuch", "Mute or unmute call audio", "Stummschalten oder Unstummschaltung von Anruf-Audio") };
     ("keybinds.toggleDeafenDetail") => { tr!("Przełącza dźwięk rozmowy i soundboardu.", "Toggles call and soundboard playback.", "Schaltet den Ton für Anrufe und Soundboard ein oder aus.") };
     ("keybinds.toggleMute") => { tr!("Wycisz lub włącz mikrofon", "Mute or unmute microphone", "Stummschalten oder unstummes Mikrofon") };
+    ("keybinds.toggleMuteDetail") => { tr!("Przełącza wysyłanie dźwięku z mikrofonu podczas rozmowy.", "Toggles microphone audio sent during a call.", "Schaltet Mikrofon-Audio ein, das während eines Anrufs gesendet wird.") };
     ("keybinds.typing") => { tr!("Pisanie", "Typing", "Tippen") };
     ("keybinds.unassigned") => { tr!("Nieprzypisany", "Unassigned", "Nicht zugewiesen") };
     ("keybinds.voiceControls") => { tr!("Sterowanie rozmową", "Voice controls", "Sprachsteuerung") };

@@ -3,7 +3,6 @@
 //! change. The voice pane has a row for the talk key too, so a key is
 //! recorded here for both.
 use super::checks::ACTION;
-use super::paint::middle;
 use super::*;
 use crate::appearance::rows::{NOTE, Rows, SENTENCE, TITLE, Words, px, snap};
 use crate::controls::{Place, State};
@@ -30,22 +29,19 @@ pub(super) fn action(i: usize) -> (&'static str, &'static str) {
     match i {
         0 => (
             web!("keybinds.toggleMute"),
-            tr!(
-                "Przełącza wysyłanie dźwięku z mikrofonu podczas rozmowy. Dopóki mikrofon jest wyciszony, klawisz mówienia nic nie wysyła.",
-                "Toggles microphone audio sent during a call. While the microphone is muted, the talk key sends nothing.",
-                "Schaltet den Mikrofonton während eines Anrufs ein oder aus. Solange das Mikrofon stumm ist, sendet die Sprechtaste nichts."
-            ),
+            web!("keybinds.toggleMuteDetail"),
         ),
         1 => (
             web!("keybinds.toggleDeafen"),
             web!("keybinds.toggleDeafenDetail"),
         ),
+        // The web's key sends the camera at once; here a preview comes first.
         2 => (
             web!("keybinds.toggleCamera"),
             tr!(
-                "Pokazuje podgląd wybranej kamery, a włączoną kamerę wyłącza.",
-                "Opens a preview of the selected camera, or stops the camera that is on.",
-                "Öffnet die Vorschau der ausgewählten Kamera oder schaltet die laufende Kamera aus."
+                "Pokazuje podgląd wybranej kamery albo ją wyłącza.",
+                "Previews the selected camera, or turns it off.",
+                "Zeigt die Vorschau der ausgewählten Kamera oder schaltet sie aus."
             ),
         ),
         3 => (
@@ -114,14 +110,16 @@ pub(super) fn defaults_button() -> Button<'static> {
     Button::new(Look::Plain, web!("keybinds.reset"))
 }
 
-/// The width of a key's cap, `.kb-key`.
-fn cap(key: &str) -> u32 {
-    (mono::width(key, 12) + 18).max(28)
+/// The width of a key's cap, `.kb-key`, in 64ths of a pixel.
+fn cap(key: &str) -> i32 {
+    (mono::run_advance(key, 12) as i32 + px(18)).max(px(28))
 }
-/// The width of keys beside each other, 4 px apart.
-fn caps<'a>(keys: impl Iterator<Item = &'a str>) -> u32 {
-    keys.map(|key| cap(key) + 4).sum::<u32>().saturating_sub(4)
+/// The width of keys beside each other, 4 px apart, in 64ths.
+fn caps<'a>(keys: impl Iterator<Item = &'a str>) -> i32 {
+    (keys.map(|key| cap(key) + px(4)).sum::<i32>() - px(4)).max(0)
 }
+/// Draws the keys from `x`, in 64ths: each cap keeps to whole pixels, its
+/// letters to where they fall between them.
 fn draw_caps<'a>(
     s: &mut Surface,
     (mut x, y): (i32, i32),
@@ -129,19 +127,31 @@ fn draw_caps<'a>(
     fill: Color,
     keys: impl Iterator<Item = &'a str>,
 ) {
+    let line = LineBox::centred(12, y, high);
     for key in keys {
-        let r = Rect::new(x, y, cap(key), high);
+        let (wide, word) = (cap(key), mono::run_advance(key, 12) as i32);
+        let r = Rect::new(snap(x), y, (snap(x + wide) - snap(x)) as u32, high);
         s.rounded(r, 6, fill);
         s.border(r, 6, 1, LINE);
-        let (at, _) = middle(r, mono::width(key, 12), 0);
-        mono::draw(s, at, LineBox::centred(12, y, high), key, 12, BODY);
-        x += r.width as i32 + 4;
+        let at = x + (wide - word) / 2;
+        mono::draw_run(s, at.into(), line, key, 12, BODY);
+        x += wide + px(4);
     }
 }
 /// The width of `.kb-record` around a shortcut.
 pub(super) fn record_width(chord: Option<&Chord>) -> u32 {
     let keys = chord.map(Chord::label).unwrap_or_default();
-    (caps(keys.split('+')) + 22).max(176)
+    snap(caps(keys.split('+')) + px(22)).max(176) as u32
+}
+/// How far right of its pixel `.kb-record` begins, in 64ths: "Wyczyść" at
+/// its side is as wide as its word, which ends between two pixels.
+fn aside() -> i32 {
+    let clear = clear_button();
+    if Place::Sheet.width(&clear) < 70 {
+        return 0;
+    }
+    let face = Place::Sheet.face(&clear);
+    px(face.width(clear.label) as i32) - face.run_advance(clear.label) as i32
 }
 
 /// Recording, and what is kept.
@@ -328,7 +338,7 @@ fn note(r: &mut Rows, text: &str) {
 }
 /// `.kb-row`: keys nobody can change, and what they do.
 fn fixed_row(r: &mut Rows, keys: Keys, what: &str) {
-    let wide = caps(keys.iter().copied());
+    let wide = snap(caps(keys.iter().copied())) as u32;
     r.skip(10);
     let (x, w, top) = (r.x(), r.w(), r.fine());
     let y = if r.phone() {
@@ -352,7 +362,7 @@ fn fixed_row(r: &mut Rows, keys: Keys, what: &str) {
 impl ChatScene {
     pub(super) fn paint_keys(&self, s: &mut Surface, r: Rect, keys: Keys) {
         let fill = self.appearance.tones.surface_pop;
-        draw_caps(s, (r.x, r.y), r.height, fill, keys.iter().copied());
+        draw_caps(s, (px(r.x), r.y), r.height, fill, keys.iter().copied());
     }
     /// `.kb-record`: the shortcut's keys, or what the box waits for.
     pub(super) fn paint_record(&self, s: &mut Surface, r: Rect, i: usize, state: State) {
@@ -373,12 +383,18 @@ impl ChatScene {
             (_, None) => Some((web!("keybinds.unassigned"), DIM)),
             _ => None,
         };
+        // On a phone the box takes the room that is left, so its other side
+        // moves instead.
+        let aside = aside() / if self.geometry.w < 768 { 2 } else { 1 };
+        let centre = |wide: i32| px(r.x) + aside + (px(r.width as i32) - wide) / 2;
         if let Some((text, ink)) = words {
-            let (x, _) = middle(r, ACTION.width(text), 0);
-            ACTION.draw(s, x, LineBox::centred(12, r.y, r.height), text, ink);
+            let x = centre(ACTION.run_advance(text) as i32);
+            let line = LineBox::centred(12, r.y, r.height);
+            ACTION.draw_run(s, x.into(), line, text, ink);
         } else if let Some(label) = chord.map(Chord::label) {
-            let at = middle(r, caps(label.split('+')), SET_KEY);
-            draw_caps(s, at, SET_KEY, PANEL, label.split('+'));
+            let x = centre(caps(label.split('+')));
+            let y = r.y + (r.height - SET_KEY) as i32 / 2;
+            draw_caps(s, (x, y), SET_KEY, PANEL, label.split('+'));
         }
         if state.focus {
             self.kit(Place::Sheet, ROOM).ring(s, r, 10);

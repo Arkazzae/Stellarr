@@ -21,7 +21,7 @@ pub(in crate::appearance) enum Part {
     Keys(keys::Keys),
 }
 
-pub(super) fn middle(r: Rect, w: u32, h: u32) -> (i32, i32) {
+fn middle(r: Rect, w: u32, h: u32) -> (i32, i32) {
     (
         r.x + (r.width as i32 - w as i32) / 2,
         r.y + (r.height as i32 - h as i32) / 2,
