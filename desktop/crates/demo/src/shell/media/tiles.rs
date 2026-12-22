@@ -1388,9 +1388,9 @@ impl ChatScene {
         let sound = v.playing_by(&t.user).map(|p| p.glyph.as_str());
         let after = sound.map_or(0, |g| 6 + SOUND.width(g)) + if act.is_some() { 20 } else { 0 };
         let marks: u32 = if muted { 20 } else { 0 } + after;
-        let after_name = |s: &mut Surface, mut x: i32, y: i32| {
+        let after_name = |s: &mut Surface, mut x: i32, y: i32, ink: Color| {
             if let Some(glyph) = sound {
-                SOUND.draw(s, x + 6, SOUND.line(y - 2, 18), glyph, INK);
+                SOUND.draw(s, x + 6, SOUND.line(y - 2, 18), glyph, ink);
                 x += 6 + SOUND.width(glyph) as i32;
             }
             if let Some(a) = act {
@@ -1455,7 +1455,7 @@ impl ChatScene {
                 let color = if muted { BODY } else { INK };
                 let end = lx + face.width(&text) as i32;
                 label_face(s, lx, ly + 1, end, &text, face, color);
-                let end = after_name(s, end, ly + 2);
+                let end = after_name(s, end, ly + 2, color);
                 if muted {
                     icon(s, "micSlash", end + 6, ly + 2, 14, RED);
                 }
@@ -1489,7 +1489,7 @@ impl ChatScene {
             }
             let end = x + face.width(&text) as i32;
             label_face(s, x, by + 3, end, &text, face, ON_VEIL);
-            after_name(s, end, by + 4);
+            after_name(s, end, by + 4, ON_VEIL);
         }
         let line = self.appearance.tones.line_subtle;
         let edge = if speaking { BRAND } else { line };
@@ -2149,6 +2149,43 @@ mod tests {
         assert!(scene.tick(61_000));
         assert_eq!(read(&scene, "Osoba 2 puszcza „Oklaski”"), 0);
         assert!(scene.voice.as_ref().unwrap().plays_deadline().is_none());
+    }
+
+    /// Beside a name on a picture it has the name's light ink, whatever the
+    /// look around it.
+    #[test]
+    fn a_sound_on_a_picture_is_as_light_as_the_name() {
+        use std::time::{Duration, Instant};
+        use stellarr_client::voice::board::Play;
+        let mut scene = crowd(1280, 800, 2, 2);
+        scene.receive_theme(Some(stellarr_client::chat_ops::appearance::Theme {
+            light: true,
+            ..Default::default()
+        }));
+        feed(&mut scene);
+        let person = index(&scene, "Osoba 1", false);
+        let tile = layout(&scene)
+            .tiles
+            .iter()
+            .find(|t| t.0 == person)
+            .unwrap()
+            .1;
+        // Light pixels on the name's veil.
+        let light = |scene: &ChatScene| {
+            let mut s = Surface::new(1280, 800);
+            scene.draw(&mut s);
+            let (x, y) = (tile.x + 10, tile.y + tile.height as i32 - 32);
+            let row = |y: i32| 4 * (y as usize * 1280 + x as usize)..;
+            (y..y + 22)
+                .flat_map(|y| s.pixels()[row(y)][..4 * 120].as_chunks::<4>().0)
+                .filter(|p| p[..3].iter().all(|v| *v > 200))
+                .count()
+        };
+        let name = light(&scene);
+        let end = Instant::now() + Duration::from_secs(60);
+        let play = Play::new("Osoba 1", "W", "Gong", end);
+        scene.voice_update(Update::RoomPlay(1, play));
+        assert!(name > 0 && light(&scene) > name + 10);
     }
 
     /// Who watches a screen stands beside its name while it has the stage and
