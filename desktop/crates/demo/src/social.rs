@@ -2156,7 +2156,7 @@ impl ChatScene {
             {
                 continue;
             }
-            if self.nav_button(s, &button, r, text) {
+            if self.nav_button(s, &button, r) {
                 continue;
             }
             let hovered =

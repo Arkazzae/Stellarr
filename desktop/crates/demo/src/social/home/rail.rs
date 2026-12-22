@@ -9,9 +9,6 @@ use crate::shell::SideKey;
 use lines::{About, line_text};
 use stellarr_ui::text::{Face, LineBox};
 
-/// The rail's left edge and width, the same as the server side's.
-const X: i32 = 68;
-const W: i32 = 248;
 /// Under the header line and the 12 px over the scrolling part.
 const FIND_Y: i32 = 64;
 /// Conversation rows: 44 px apart by the web's 2 px gap.
@@ -23,15 +20,15 @@ const FOOT: i32 = 12;
 impl ChatScene {
     /// The width inside its edge line, which it has beside the room only.
     fn rail_inside(&self) -> i32 {
-        W - i32::from(!self.phone())
+        self.dm_rail_span().1 as i32 - i32::from(!self.phone())
     }
     /// Whether the rail is on screen: beside the room, or as the drawer.
     pub(crate) fn dm_rail_shown(&self) -> bool {
         self.side_width() > 0 || self.rail_only()
     }
-    /// The rail's left edge and width, for the footer it shares.
+    /// The rail's left edge and width, the server side's.
     pub(crate) fn dm_rail_span(&self) -> (i32, u32) {
-        (X, W as u32)
+        (self.geometry.rail.x, self.geometry.rail.width)
     }
     /// Where the shared footer ends: on this rail's own footer row.
     pub(crate) fn dm_footer_bottom(&self) -> i32 {
@@ -95,8 +92,8 @@ impl ChatScene {
     /// gives the shared footer its room while that is there.
     pub(super) fn rail_view(&self) -> Rect {
         let bottom = self.dm_footer_bottom() - self.footer_height() as i32;
-        let width = self.rail_inside() as u32;
-        Rect::new(X, 52, width, (bottom - 52).max(0) as u32)
+        let (x, width) = (self.dm_rail_span().0, self.rail_inside() as u32);
+        Rect::new(x, 52, width, (bottom - 52).max(0) as u32)
     }
     /// How far the list is scrolled, within its reach as the footer comes
     /// and goes.
@@ -162,7 +159,8 @@ impl ChatScene {
         let bar = if self.rail_max_scroll() > 0 { BAR } else { 0 };
         let y = y - self.dm_rail_scroll();
         let width = self.rail_inside() - 16 - bar;
-        Some(Rect::new(X + 8, y, width as u32, height as u32))
+        let x = self.dm_rail_span().0 + 8;
+        Some(Rect::new(x, y, width as u32, height as u32))
     }
     fn side_key(&self, b: &Button) -> Option<SideKey> {
         Some(match b {
@@ -199,18 +197,20 @@ impl ChatScene {
     pub(super) fn rail_list(&self, out: &mut Controls, whole: bool) {
         let p = &self.social;
         let h = self.geometry.h.saturating_sub(self.voice_inset()) as i32;
+        let x = self.dm_rail_span().0;
         // The column keeps the server side's places, so switching sides
         // leaves every tile where it was.
-        out.push((Button::Exit, Rect::new(11, 12, 46, 46), "home"));
+        let tile = (x - 46) / 2;
+        out.push((Button::Exit, Rect::new(tile, 12, 46, 46), "home"));
         for i in 0..self.shell.servers.len() {
             let y = 79 + 56 * i as i32 - self.shell.server_y;
             if y >= 73 && y + 46 < h {
-                out.push((Button::Server(i), Rect::new(11, y, 46, 46), ""))
+                out.push((Button::Server(i), Rect::new(tile, y, 46, 46), ""))
             }
         }
         out.push((
             Button::NewChat,
-            Rect::new(X + self.rail_inside() - 44, 10, 32, 32),
+            Rect::new(x + self.rail_inside() - 44, 10, 32, 32),
             web!("dm.newConversation"),
         ));
         let rows = (p.recent().into_iter()).map(|c| Button::Run(Op::Read(c.id.clone(), None)));
@@ -236,25 +236,26 @@ impl ChatScene {
             s.wake(now + 60_000)
         }
         let h = self.geometry.h.saturating_sub(self.voice_inset());
-        let end = X + W;
+        let (x, width) = self.dm_rail_span();
+        let end = x + width as i32;
         // Both columns are one drawer under 768 px: a shadow in place of the
         // line at its edge.
         let drawer = self.phone();
         if drawer {
             self.drawer_shadow(s, Rect::new(0, 0, end as u32, h));
         }
-        s.fill(Rect::new(0, 0, X as u32, h), CANVAS);
-        s.fill(Rect::new(X, 0, W as u32, h), PANEL);
-        s.fill(Rect::new(X - 1, 0, 1, h), LINE);
+        s.fill(Rect::new(0, 0, x as u32, h), CANVAS);
+        s.fill(Rect::new(x, 0, width, h), PANEL);
+        s.fill(Rect::new(x - 1, 0, 1, h), LINE);
         if !drawer {
             s.fill(Rect::new(end - 1, 0, 1, h), LINE);
         }
-        s.fill(Rect::new((X - 28) / 2, 68, 28, 1), LINE);
+        s.fill(Rect::new((x - 28) / 2, 68, 28, 1), LINE);
         let y = LineBox::in_head(20, 2500, 0, 52);
-        label(s, X + 10, y, end - 48, web!("dm.messages"), 20, INK);
+        label(s, x + 10, y, end - 48, web!("dm.messages"), 20, INK);
         let inside = self.rail_inside() as u32;
         let rule = self.appearance.tones.line_subtle;
-        s.fill(Rect::new(X, 51, inside, 1), rule);
+        s.fill(Rect::new(x, 51, inside, 1), rule);
         let view = self.rail_view();
         let top = self.rows_y() - self.dm_rail_scroll();
         s.with_clip(view, |s| {
@@ -262,10 +263,10 @@ impl ChatScene {
             let caption = web!("shell.privateMessages").to_uppercase();
             let face = Face::new(11, 600).tracking(80);
             let y = LineBox::below(11, 1760, top - 22, 0);
-            face.draw(s, X + 16, y, &caption, DIM);
+            face.draw(s, x + 16, y, &caption, DIM);
             for (i, line) in self.rail_empty().iter().enumerate() {
                 let y = LineBox::below(13, 1950, top, 400 + 1950 * i as i32);
-                draw(s, X + 16, y, line, 13, DIM);
+                draw(s, x + 16, y, line, 13, DIM);
             }
         });
         if self.over(view) {
@@ -283,7 +284,8 @@ impl ChatScene {
             return true;
         }
         let p = &self.social;
-        if r.x >= X + W {
+        let (x, width) = self.dm_rail_span();
+        if r.x >= x + width as i32 {
             return false;
         }
         let focused = p.home.focus.as_ref() == Some(b);
@@ -291,7 +293,7 @@ impl ChatScene {
         let hot = key.map_or(0, |k| self.side_hover(k));
         let pressed = key.map_or(0, |k| self.side_press(k));
         // A scrolling item paints at its full place, cut to the view.
-        if r.x == X + 8
+        if r.x == x + 8
             && let Some(full) = self.rail_place(b)
         {
             s.with_clip(self.rail_view(), |s| {
@@ -456,7 +458,7 @@ impl ChatScene {
         }
         let mut name_x = x;
         if c.encryption.as_ref().is_some_and(|e| e.state == "on") {
-            icon(s, "lock", x, y + 3, 13, DIM);
+            icon(s, "lock", x, r.y + if unread { 6 } else { 7 }, 13, DIM);
             name_x += 21;
         }
         // `.dm-name`: 14 px at 500, or 600 while unread.

@@ -2,7 +2,7 @@ use super::*;
 use stellarr_client::social::User;
 use stellarr_ui::icons::draw as icon;
 use stellarr_ui::motion::{BASE, FAST, Pose};
-use stellarr_ui::text::{Face, LineBox};
+use stellarr_ui::text::Face;
 mod rail;
 
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
@@ -456,7 +456,7 @@ pub(super) fn bottom(r: Rect) -> i32 {
 impl ChatScene {
     /// Paints a button of the rail or of the servers' column. False leaves it
     /// to the room.
-    pub(super) fn nav_button(&self, s: &mut Surface, b: &Button, r: Rect, t: &str) -> bool {
+    pub(super) fn nav_button(&self, s: &mut Surface, b: &Button, r: Rect) -> bool {
         self.social.security.is_none() && self.dm_rail_shown() && self.rail_button(s, b, r)
     }
     /// Under 768 px both columns are one drawer over the room. The rail
@@ -481,7 +481,7 @@ impl ChatScene {
             self.paint_dm_rail(s);
             let mut rail = Controls::new();
             self.rail_controls(&mut rail);
-            for (b, r, t) in &rail {
+            for (b, r, _) in &rail {
                 self.rail_button(s, b, *r);
             }
         };
@@ -510,8 +510,8 @@ impl ChatScene {
         if self.side_width() > 0 {
             let mut rail = Controls::new();
             self.rail_controls(&mut rail);
-            for (b, r, t) in &rail {
-                self.nav_button(s, b, *r, t);
+            for (b, r, _) in &rail {
+                self.nav_button(s, b, *r);
             }
         }
         if !p.notice.is_empty() {

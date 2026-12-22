@@ -160,6 +160,16 @@ fn rail_lays_out_like_the_web_and_keeps_the_column_in_place() {
 }
 
 #[test]
+fn a_drawer_under_360_px_leaves_its_scrim_a_strip_to_press() {
+    let mut s = scene(359, 640);
+    s.dm_drawer(true);
+    assert_eq!(rect(&s, &Button::Exit).x, 7);
+    assert_eq!(rect(&s, &Button::Friends), Rect::new(68, 116, 200, 32));
+    click(&mut s, Rect::new(280, 300, 20, 20));
+    assert!(!s.dm_rail_shown());
+}
+
+#[test]
 fn rail_is_a_column_from_768_px_like_the_server_side() {
     let s = scene(768, 700);
     assert_eq!(s.side_width(), 316);
