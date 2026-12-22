@@ -1214,6 +1214,33 @@ fn an_editor_makes_room_for_a_finger_and_for_a_refusal() {
 }
 
 #[test]
+fn a_drag_in_the_editor_marks_words_and_the_input_method_follows_its_caret() {
+    let mut c = scene(1280, 800);
+    sync(&mut c, &[wire("a", ME, "witam na zlocie")]);
+    c.activate(Edit(0));
+    let field = c.inline_edit_controls(0)[0].1;
+    assert!(c.typing());
+    assert!(c.ime_position().unwrap().0 > field.x);
+    c.event(Event::Move(field.x, field.y + 12), 0);
+    c.event(Event::Down, 0);
+    assert_eq!(c.ime_position().unwrap().0, field.x);
+    c.event(Event::Move(field.x + 600, field.y + 12), 0);
+    c.event(Event::Up, 0);
+    let edit = c.room().messages[0].edit.as_ref().unwrap();
+    assert_eq!(edit.draft.selection(), 0..15);
+    // What no longer fits in eight lines turns under the wheel, and the
+    // messages stay.
+    c.event(Event::Text("a\n".repeat(20)), 0);
+    let field = c.inline_edit_controls(0)[0].1;
+    assert_eq!(field.height, 8 * 24);
+    c.event(Event::Move(field.x + 4, field.y + 4), 0);
+    let (row, (_, caret)) = (c.row_y(0), c.ime_position().unwrap());
+    assert!(c.event(Event::Scroll(-50), 0));
+    assert_eq!(c.ime_position().unwrap().1, caret + 50);
+    assert_eq!(c.row_y(0), row);
+}
+
+#[test]
 fn readers_get_the_delete_question_and_the_message_menu() {
     use crate::accessibility::{Snapshot, Target};
     use accesskit::Role;

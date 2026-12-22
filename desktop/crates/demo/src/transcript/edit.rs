@@ -206,6 +206,17 @@ impl Editing {
     pub(crate) fn hand(&self) -> Hand {
         Hand::rewriting(self.touch)
     }
+    /// Puts the caret, or with `extend` the end of the selection, at a press
+    /// in `field`.
+    pub(crate) fn point(&mut self, field: Rect, (x, y): (i32, i32), extend: bool) {
+        if !self.saving {
+            self.draft.point(field, self.hand(), x, y, extend)
+        }
+    }
+    /// The wheel turns words that do not fit. False when all of them show.
+    pub(crate) fn roll(&self, field: Rect, delta: i64) -> bool {
+        self.draft.roll(field, self.hand(), delta)
+    }
     fn button(&self) -> u32 {
         if self.touch { TOUCH_BUTTON } else { BUTTON }
     }
@@ -436,17 +447,34 @@ impl ChatScene {
         }
         true
     }
-    /// A press in the field puts the caret under the pointer.
-    pub(crate) fn point_inline_edit(&mut self, i: usize) {
-        let Some((x, y)) = self.pointer else { return };
+    /// The editor with the keyboard, and where its words are.
+    pub(crate) fn inline_editor(&self) -> Option<(Rect, &Editing)> {
+        let Some(Control::EditField(i)) = self.focus.focused else {
+            return None;
+        };
+        let edit = self.room().messages.get(i)?.edit.as_deref()?;
+        Some((self.inline_edit_controls(i).first()?.1, edit))
+    }
+    /// A press in row `i`'s field puts the caret under the pointer, and a
+    /// drag from there marks words.
+    pub(crate) fn point_inline_edit(&mut self, i: usize, extend: bool) {
+        let Some(at) = self.pointer else { return };
         let Some(&(_, field)) = self.inline_edit_controls(i).first() else {
             return;
         };
-        if let Some(edit) = &mut self.rooms[self.active].messages[i].edit
-            && field.contains(x, y)
-        {
-            edit.draft.point_draft(field, x, y);
+        if let Some(edit) = &mut self.rooms[self.active].messages[i].edit {
+            edit.point(field, at, extend);
         }
+    }
+    /// The wheel over an editor's field.
+    pub(crate) fn roll_inline_edit(&self, delta: i64) -> bool {
+        let Some(Control::EditField(i)) = self.hit() else {
+            return false;
+        };
+        let edit = self.room().messages[i].edit.as_ref();
+        let field = self.inline_edit_controls(i).first().map(|(_, r)| *r);
+        edit.zip(field)
+            .is_some_and(|(edit, field)| edit.roll(field, delta))
     }
     /// Row `i`'s editor in the channel.
     pub(crate) fn paint_inline_edit(&self, s: &mut Surface, i: usize) {

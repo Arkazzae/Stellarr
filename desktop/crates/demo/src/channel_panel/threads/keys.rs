@@ -190,13 +190,13 @@ impl ChatScene {
             if i == 2 {
                 self.accessible_thread_messages(tree);
                 // The editor over a message, while it has the keys.
-                if let Some((field, Some(draft))) = self.thread_edit_keys()
+                if let Some((field, edit)) = self.thread_edit_keys()
                     && let Some(at) = field.intersection(self.thread_body())
                 {
                     let mut node = Node::new(Role::MultilineTextInput);
                     node.set_label(web!("message.edit.label"));
                     tree.push(Access::Thread(usize::MAX), at, node, true);
-                    tree.typed(draft, Wrap::Message(field, Hand::PLAIN));
+                    tree.typed(&edit.draft, Wrap::Message(field, edit.hand()));
                 }
                 picked = self.accessible_suggestions(tree);
             }

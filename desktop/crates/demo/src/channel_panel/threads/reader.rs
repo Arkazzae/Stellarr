@@ -2,6 +2,7 @@ use super::*;
 use crate::chat_ops::agenda::when;
 use crate::composer::chips::{self, Strip};
 use crate::composer::{self, Go, Look, Site};
+use crate::transcript::EditPart;
 use stellarr_client::chat_ops::agenda::clock::Timestamp;
 
 pub(super) fn column(b: Rect) -> u32 {
@@ -264,7 +265,8 @@ impl ChatScene {
         if !self.panel.focused {
             None
         } else if t.edit_keys {
-            self.thread_edit_keys()
+            let (field, edit) = self.thread_edit_keys()?;
+            Some((field, Some(&edit.draft)))
         } else {
             Some((self.thread_box(self.panel_rect()).text, self.thread_draft()))
         }
@@ -330,6 +332,15 @@ impl ChatScene {
         let current = p.reader.as_mut().unwrap();
         let key = &current.target;
         let (x, y) = p.pointer.unwrap_or_default();
+        // A press held in an editor's words marks them.
+        let held = match &current.down {
+            Some((n, RowTarget::Entry(Part::Edit(EditPart::Field)))) => Some(*n),
+            _ => None,
+        };
+        if let (Event::Move(..), Some(n)) = (e, held) {
+            self.point_thread_edit(n, b, true);
+            return true;
+        }
         let on_bar = !bar.is_empty() && composer::bar_area(&bar).contains(x, y);
         let hit = if !inside {
             None
@@ -410,6 +421,13 @@ impl ChatScene {
                         .or_default()
                         .point(laid.text, hand, x, y, false);
                     p.selecting = true
+                }
+                let field = match &current.down {
+                    Some((n, RowTarget::Entry(Part::Edit(EditPart::Field)))) => Some(*n),
+                    _ => None,
+                };
+                if let Some(n) = field {
+                    self.point_thread_edit(n, b, false)
                 }
             }
             Event::Down => {
@@ -507,6 +525,7 @@ impl ChatScene {
             {
                 return true;
             }
+            Event::Scroll(d) if current.roll_edit(b, (x, y), *d) => return true,
             Event::Scroll(d) if inside => current.timeline.scroll_by(*d),
             Event::Secondary if inside => {
                 if let Some((x, y)) = p.pointer {

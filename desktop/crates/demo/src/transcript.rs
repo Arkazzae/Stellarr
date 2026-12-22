@@ -574,7 +574,7 @@ impl ChatScene {
             Control::Pin(i) => self.toggle_pin(i),
             Control::Edit(i) => self.open_inline_edit(i),
             Control::Delete(i) => self.ask_delete(i),
-            Control::EditField(i) => self.point_inline_edit(i),
+            Control::EditField(_) => {}
             Control::EditCancel(i) => self.close_inline_edit(i),
             Control::EditSave(i) => self.save_inline_edit(i),
             Control::Bar(_) => {}

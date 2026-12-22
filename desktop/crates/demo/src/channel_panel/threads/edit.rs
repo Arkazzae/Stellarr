@@ -28,6 +28,15 @@ impl Reader {
             .find(|(_, r)| r.contains(x, y))
             .map(|(part, _)| part)
     }
+    /// The wheel over an editor's words turns those that do not fit.
+    pub(super) fn roll_edit(&self, b: Rect, (x, y): (i32, i32), delta: i64) -> bool {
+        let n = self.editing().filter(|_| b.contains(x, y));
+        let rects = n.and_then(|n| Some((n, self.edit_rects(b, n)?)));
+        rects.is_some_and(|(n, [(_, field), ..])| {
+            let edit = self.rows[n].edit.as_ref();
+            field.contains(x, y) && edit.is_some_and(|edit| edit.roll(field, delta))
+        })
+    }
     /// Scrolls message `n` into a body `height` tall.
     pub(super) fn reveal(&mut self, n: usize, height: u32) {
         let top = self.timeline.row_y(n);
@@ -153,35 +162,38 @@ impl ChatScene {
         self.reflow_thread();
         true
     }
-    /// A press on a part of message `n`'s editor.
-    pub(super) fn press_thread_edit(&mut self, n: usize, part: EditPart, b: Rect) {
+    /// A press in the words of message `n`'s editor takes the keys there and
+    /// puts the caret under the pointer; a drag from there marks words.
+    pub(super) fn point_thread_edit(&mut self, n: usize, b: Rect, extend: bool) {
+        let pointer = self.panel.pointer;
+        let Some(t) = self.panel.reader.as_mut() else {
+            return;
+        };
+        t.edit_keys = true;
+        let field = t.edit_rects(b, n).map(|[(_, field), ..]| field);
+        if let (Some(at), Some(field)) = (pointer, field)
+            && let Some(edit) = t.rows.get_mut(n).and_then(|row| row.edit.as_mut())
+        {
+            edit.point(field, at, extend);
+        }
+    }
+    /// A part of the thread's editor is pressed.
+    pub(super) fn press_thread_edit(&mut self, part: EditPart) {
         match part {
-            EditPart::Field => {
-                let pointer = self.panel.pointer;
-                let Some(t) = self.panel.reader.as_mut() else {
-                    return;
-                };
-                t.edit_keys = true;
-                let field = t.edit_rects(b, n).map(|[(_, field), ..]| field);
-                if let (Some((x, y)), Some(field)) = (pointer, field)
-                    && let Some(edit) = t.rows.get_mut(n).and_then(|row| row.edit.as_mut())
-                {
-                    edit.draft.point_draft(field, x, y);
-                }
-            }
+            EditPart::Field => {}
             EditPart::Cancel => self.close_thread_edit(),
             EditPart::Save => self.save_thread_edit(),
         }
     }
     /// The editor's field and words while it has the keys.
-    pub(super) fn thread_edit_keys(&self) -> Option<(Rect, Option<&Draft>)> {
+    pub(crate) fn thread_edit_keys(&self) -> Option<(Rect, &Editing)> {
         let t = self.panel.reader.as_ref()?;
         if !t.edit_keys || self.panel.stop.is_some() {
             return None;
         }
         let n = t.editing()?;
         let [(_, field), ..] = t.edit_rects(self.thread_body(), n)?;
-        Some((field, t.rows[n].edit.as_ref().map(|e| &e.draft)))
+        Some((field, t.rows[n].edit.as_deref()?))
     }
     /// While the editor has the keys it takes them and the words, unless
     /// the keyboard went to one of the reader's buttons.

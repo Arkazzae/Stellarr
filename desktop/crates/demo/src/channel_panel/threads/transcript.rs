@@ -370,7 +370,7 @@ impl ChatScene {
                 self.event_press(EventHome::Thread(m.id.clone()), part, r)
             }
             Target::Entry(Part::Bar) => {}
-            Target::Entry(Part::Edit(part)) => self.press_thread_edit(n, part, b),
+            Target::Entry(Part::Edit(part)) => self.press_thread_edit(part),
             Target::More => self.open_thread_more(&m.id),
             Target::CardAction(cards::Hit::Image(i)) => {
                 self.message_gallery(&m, i);

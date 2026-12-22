@@ -350,12 +350,13 @@ impl ChatScene {
         }
         let empty = Draft::default();
         let (r, draft, hand) = if let Some((r, d)) = self.thread_editor() {
-            let hand = if self.thread_field_keys() {
-                self.message_hand(self.geometry.w)
-            } else {
-                Hand::PLAIN
+            let hand = match self.thread_edit_keys() {
+                Some((_, edit)) => edit.hand(),
+                None => self.message_hand(self.geometry.w),
             };
             (r, d.unwrap_or(&empty), hand)
+        } else if let Some((r, edit)) = self.inline_editor() {
+            (r, &edit.draft, edit.hand())
         } else {
             let field = self.focus.focused;
             field.filter(|c| matches!(c, Control::Input | Control::Query))?;

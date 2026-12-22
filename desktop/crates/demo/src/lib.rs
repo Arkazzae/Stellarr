@@ -879,6 +879,12 @@ impl ChatScene {
                 } else {
                     None
                 };
+                if let Some(EditField(i)) = self.focus.pressed
+                    && self.pointer.is_some()
+                {
+                    self.point_inline_edit(i, true);
+                    return true;
+                }
                 if editing
                     && self.focus.pressed == focused
                     && let Some((x, y)) = self.pointer
@@ -912,6 +918,9 @@ impl ChatScene {
                 {
                     self.point_editor(x, y, false);
                 }
+                if let Some(EditField(i)) = self.focus.pressed {
+                    self.point_inline_edit(i, false)
+                }
             }
             Event::Up => {
                 self.focus.hovered = self.hit();
@@ -940,7 +949,7 @@ impl ChatScene {
                 }
             }
             Event::Scroll(delta) => {
-                if self.roll_field(delta) {
+                if self.roll_field(delta) || self.roll_inline_edit(delta) {
                     return true;
                 }
                 if self.scroll_panel(delta) {

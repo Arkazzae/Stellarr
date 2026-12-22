@@ -1041,7 +1041,7 @@ impl ChatScene {
             if let EditField(i) = c
                 && let Some(edit) = &room.messages[i].edit
             {
-                tree.typed(&edit.draft, typed::Wrap::Message(field, Hand::PLAIN));
+                tree.typed(&edit.draft, typed::Wrap::Message(field, edit.hand()));
             }
         }
     }

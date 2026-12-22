@@ -2149,6 +2149,15 @@ fn a_thread_message_is_rewritten_in_place_with_the_channels_editor() {
     assert!(!c.thread_field_keys());
     let (_, ime) = c.ime_position().unwrap();
     assert!((area.y..=area.y + area.height as i32 + 22).contains(&ime));
+    // A drag from its first letter past its last marks them all.
+    let low = area.y + area.height as i32 - 4;
+    c.event(Event::Move(area.x, area.y + 4), 0);
+    c.event(Event::Down, 0);
+    c.event(Event::Move(area.x + area.width as i32, low), 0);
+    c.event(Event::Up, 0);
+    let t = c.panel.reader.as_ref().unwrap();
+    let draft = &t.rows[3].edit.as_ref().unwrap().draft;
+    assert_eq!(draft.selection(), 0..draft.body.len());
     c.event(Event::Key(Key::End), 0);
     c.event(Event::Text(" Jasne!".into()), 0);
     assert_eq!(c.thread_caption(), "");
