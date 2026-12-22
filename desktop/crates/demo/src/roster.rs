@@ -53,7 +53,7 @@ pub(super) fn own_state(m: &Member) -> &'static str {
 
 mod card;
 mod menu;
-pub(super) use card::Card;
+pub(super) use card::{Anchor, Answer, Card, Posted};
 pub(super) use menu::{Item as MenuItem, Menu, Origin, Slot};
 impl ChatScene {
     pub fn roster_members(&mut self, members: &[Member]) {
@@ -201,10 +201,6 @@ impl ChatScene {
                 visit(i, r)
             }
         });
-    }
-    pub(super) fn member_avatar(&self, s: &mut Surface, x: i32, y: i32, size: u32, m: &Member) {
-        let at = Rect::new(x, y, size, size);
-        self.person_face(s, at, &m.id, Some(&m.presence), PANEL)
     }
     pub(super) fn paint_roster(&self, s: &mut Surface) {
         let g = &self.geometry;
@@ -399,12 +395,13 @@ impl ChatScene {
             .map(|room| room.name.as_str())
     }
     pub(super) fn show_card(&mut self, i: usize) {
-        let mut anchor = self.geometry.roster;
-        self.roster_rows(|j, r| {
-            if j == i {
-                anchor = r
-            }
-        });
+        let mut listed = false;
+        self.roster_rows(|j, _| listed |= j == i);
+        let anchor = if listed {
+            Anchor::Row
+        } else {
+            Anchor::Fixed(self.geometry.roster)
+        };
         self.show_profile(i, anchor)
     }
 }

@@ -34,6 +34,7 @@ mod talk;
 use super::*;
 use drafts::{Outgoing, Parked};
 use home::{Home, Tab};
+pub(super) use person::draw_thumb;
 use stellarr_client::chat_ops::uploads::{Source, Waiting};
 use stellarr_client::encryption::{Backup, NO_KEPT_KEY, Report, Task, Verification};
 use stellarr_client::social::{Conversation, Message, Op, Page, Secret, State, View};
@@ -85,6 +86,8 @@ pub(super) struct Panel {
     /// The connection was away: the open conversation may lack messages.
     behind: bool,
     profile: Option<profile::Pending>,
+    /// What the open card hangs off, and which one of several alike.
+    card_on: Option<(Button, usize)>,
     profile_send: Option<Op>,
     pending: bool,
     transferring: bool,
@@ -827,6 +830,7 @@ impl ChatScene {
             // What went out leaves its draft, wherever the reader is now.
             View::Sent(message) => p.draft_arrived(&message.channel_id),
             View::Queued(id) => p.draft_arrived(id),
+            View::Error(_) => p.card_refused(),
             _ => {}
         }
         if let View::Changed(id, _) = &view
@@ -861,6 +865,10 @@ impl ChatScene {
             }
             if p.current().is_some_and(|c| c.id == id) {
                 self.images.gallery = None;
+                if matches!(self.action, Some(Action::Social(_))) {
+                    // It never left.
+                    p.card_refused();
+                }
                 p.park_dm_draft();
                 drop(Secret::new(std::mem::take(&mut p.field).body));
                 if matches!(
@@ -1061,9 +1069,7 @@ impl ChatScene {
                         p.friends.call = None;
                         p.wanted = None;
                     }
-                    if p.conversation.is_none() {
-                        p.profile = None;
-                    }
+                    p.card_unopened();
                 }
                 // A card stays open with the refusal in it; what was typed
                 // went with the attempt.

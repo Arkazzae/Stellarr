@@ -79,11 +79,11 @@ fn emoji_cells_survive_hard_wrap_and_profile_links_exclude_status() {
         &icons,
         Some("https://example.org :cat:"),
         Some("[Album](https://example.org) **:cat:**"),
-        None,
     );
-    assert_eq!(bio.layout(0, 0, None, Some((5, 5))), None);
-    assert_eq!(
-        bio.layout(0, 0, None, Some((5, 30))).as_deref(),
-        Some("https://example.org/")
-    );
+    // A status is words only; the bio under it has the one link.
+    let links = bio.links(0, 0);
+    let [(at, 0, url)] = &links[..] else {
+        panic!("{links:?}")
+    };
+    assert_eq!((at.y, url.as_str()), (33, "https://example.org/"));
 }

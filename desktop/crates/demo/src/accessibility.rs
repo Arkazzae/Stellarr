@@ -86,6 +86,8 @@ pub(super) enum Target {
     ActionStop(usize),
     /// The menu of a field, and one of its entries.
     FieldMenu(Option<usize>),
+    /// A control of a person's card, by its place in the hit order.
+    Card(usize),
 }
 
 #[derive(PartialEq)]
@@ -270,6 +272,7 @@ impl Item {
             (Target::Account(part), None, Some(chat)) => return chat.account_focus(*part),
             (Target::ActionStop(k), None, Some(chat)) => return chat.action_sheet_focus(*k),
             (Target::Board(part), None, Some(chat)) => return chat.board_focus(*part),
+            (Target::Card(k), None, Some(chat)) => return chat.card_focus(*k),
             (Target::Shell(Control::EntryMenu(k)), None, Some(chat))
                 if chat.entries.menu.is_some() =>
             {
@@ -669,6 +672,14 @@ impl ChatScene {
         // The call's view describes the one over it itself.
         if !self.stage_shown() {
             self.accessible_board(tree);
+        }
+        // A person's card holds the keyboard over the messages and the room.
+        if self.card_rect().is_some()
+            && !self.tools.is_open()
+            && !self.stage_panel()
+            && !self.gallery_open()
+        {
+            return self.accessible_card(tree);
         }
         // A dialog opened on the messages side lies over it.
         if self.direct_in_front() && !self.tools.is_open() {

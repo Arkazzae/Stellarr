@@ -30,10 +30,17 @@ pub(super) fn identity(id: &str) -> (Color, Color) {
         (rgb(0, 143, 187), rgb(11, 208, 245)),
         (rgb(0, 126, 216), rgb(105, 194, 255)),
     ];
+    COLORS[hue_stop(id) as usize]
+}
+fn hue_stop(id: &str) -> u32 {
     let hash = id.encode_utf16().fold(0x811c9dc5u32, |h, c| {
         (h ^ u32::from(c)).wrapping_mul(0x01000193)
     });
-    COLORS[hash as usize % 12]
+    hash % 12
+}
+/// `hueFor`: the hue a person's colours are made of.
+pub(super) fn hue(id: &str) -> u32 {
+    (277 + 30 * hue_stop(id)) % 360
 }
 /// The day a message starts, over it.
 pub(super) fn day_divider(s: &mut Surface, msg: &Row, v: Rect, y: i32, pad: i32, rule: Color) {

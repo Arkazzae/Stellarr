@@ -773,8 +773,8 @@ impl ChatScene {
             if self.launcher_event(&event) {
                 return true;
             }
-            // A profile card opened from the friends lists takes the input
-            // until it closes.
+            // A person's card takes the keyboard until it closes, and the
+            // pointer where it is.
             if !self.card_event(&event) && !self.call_view_event(&event, now_ms) {
                 self.social_event(event);
             }

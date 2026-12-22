@@ -1,8 +1,8 @@
 use super::*;
 
-/// A card never writes to the current DM. Resolve the peer via Open first,
-/// pinning any conversation and protection already known at submission.
-/// The open conversation's own card leaves its text in the composer.
+/// Words from a person's card for a conversation that has yet to open, with
+/// the conversation and the protection known when they were sent. Nothing
+/// goes to another one, or in the clear to one that was encrypted.
 pub(super) struct Pending {
     pub(super) peer: String,
     expected: Option<(String, bool)>,
@@ -10,30 +10,39 @@ pub(super) struct Pending {
 }
 
 impl ChatScene {
+    /// Whether a message to `peer` can leave a card now.
+    pub(crate) fn can_message(&self, peer: &str) -> bool {
+        let p = &self.social;
+        self.live.is_some()
+            && self.action.is_none()
+            && !p.pending
+            && !p.list.blocked.iter().any(|u| u.id == peer)
+            && peer != self.shell.me_id
+            && (self.shell.members.iter().any(|u| u.id == peer) || p.user(peer).is_some())
+    }
+    /// Sends what was written on a person's card, as the web does: into
+    /// their conversation, which opens for it. Another one that is open
+    /// keeps its draft.
     pub(crate) fn message_from_card(&mut self, peer: String, text: String) {
-        let p = &mut self.social;
-        if p.current().is_some_and(|c| c.peer.id == peer) {
-            if p.editable()
-                && p.security.is_none()
-                && !p.pending
-                && p.field.body.is_empty()
-                && p.files.is_empty()
-            {
-                p.field.insert(&text);
-            }
+        if !self.can_message(&peer) {
             return;
         }
-        let p = &self.social;
-        if self.live.is_none()
-            || p.pending
-            || p.conversation.is_some()
-            || !p.field.body.is_empty()
-            || !p.files.is_empty()
-            || self.action.is_some()
-            || p.list.blocked.iter().any(|u| u.id == peer)
-            || peer == self.shell.me_id
-            || (!self.shell.members.iter().any(|u| u.id == peer) && p.user(&peer).is_none())
-        {
+        let p = &mut self.social;
+        if let Some(c) = p.current().filter(|c| c.peer.id == peer) {
+            let (id, plain) = (c.id.clone(), c.plain());
+            if p.security.is_none() && p.writable() {
+                self.action = p.send_from_card(peer, text).map(Action::Social);
+            } else if p.code() && !plain {
+                p.profile = Some(Pending {
+                    peer,
+                    expected: Some((id, true)),
+                    text: Secret::new(text),
+                });
+                p.notice = waits();
+            } else {
+                p.card_waits(&id, &text, None);
+                p.notice = unchecked();
+            }
             return;
         }
         let expected = p
@@ -42,11 +51,8 @@ impl ChatScene {
             .iter()
             .find(|c| c.peer.id == peer)
             .map(|c| (c.id.clone(), !c.plain()));
-        if self.shell.members.iter().any(|u| u.id == peer) {
-            self.relationship(peer.clone(), Op::Open(peer.clone()));
-        } else if self.social.open {
-            // Someone the friends lists know who shares no server: the
-            // conversation opens as the list's own button opens it.
+        if self.social.open {
+            // The conversation opens as the list's own button opens it.
             let p = &mut self.social;
             p.confirm = None;
             p.notice = "";
@@ -54,7 +60,7 @@ impl ChatScene {
             p.hover = None;
             self.action = Some(Action::Social(Op::Open(peer.clone())));
         } else {
-            return;
+            self.relationship(peer.clone(), Op::Open(peer.clone()));
         }
         if self.social.open && !text.is_empty() {
             self.social.profile = Some(Pending {
@@ -63,6 +69,18 @@ impl ChatScene {
                 text: Secret::new(text),
             });
         }
+    }
+    /// Where the control the open card hangs off is; None once it is gone.
+    pub(crate) fn social_anchor(&self) -> Option<Rect> {
+        let (on, nth) = self.social.card_on.as_ref()?;
+        let controls = self.social_buttons();
+        let mut alike = controls.iter().filter(|(b, ..)| b == on);
+        alike.nth(*nth).map(|(_, r, _)| *r).filter(|r| r.height > 0)
+    }
+    /// Something lies over the pointer's place: nothing under it is lit.
+    pub(crate) fn social_unhover(&mut self) {
+        self.social.hover = None;
+        self.social.pressed = None;
     }
 
     /// The event loop takes this once, immediately after the verified Open.
@@ -79,7 +97,64 @@ impl ChatScene {
     }
 }
 
+fn waits() -> &'static str {
+    tr!(
+        "Odblokuj i potwierdź wysłanie.",
+        "Unlock and confirm sending.",
+        "Entsperren und Senden bestätigen."
+    )
+}
+fn unchecked() -> &'static str {
+    tr!(
+        "Sprawdź szyfrowanie. Nie wysłano.",
+        "Check encryption. Message not sent.",
+        "Verschlüsselung prüfen. Nicht gesendet."
+    )
+}
+
 impl Panel {
+    /// A message to the open conversation that leaves its draft and files in
+    /// the composer. The caller has asked whether the conversation takes
+    /// one, as the composer does.
+    fn send_from_card(&mut self, peer: String, text: String) -> Option<Op> {
+        let conversation = self.current()?.id.clone();
+        let key = stellarr_client::new_message_id();
+        self.card_leaves(&conversation, &text, &key);
+        self.notice = "";
+        self.pending = true;
+        self.transferring = false;
+        self.hover = None;
+        Some(if self.unlocked {
+            Op::Sealed {
+                files: vec![],
+                conversation,
+                peer,
+                text,
+                key,
+            }
+        } else {
+            Op::Send {
+                conversation,
+                peer,
+                text,
+                key,
+            }
+        })
+    }
+    /// The conversation a card's words were meant for did not open: they
+    /// wait there as its draft, where one is known.
+    pub(super) fn card_unopened(&mut self) {
+        let opens = |p: &Pending| self.current().is_none_or(|c| c.peer.id != p.peer);
+        if !self.profile.as_ref().is_some_and(opens) {
+            return;
+        }
+        let Some(pending) = self.profile.take() else {
+            return;
+        };
+        if let Some((id, _)) = pending.expected {
+            self.card_waits(&id, pending.text.reveal(), None);
+        }
+    }
     pub(super) fn restore_profile(&mut self, unlocked: bool) {
         let Some(mut pending) = self.profile.take() else {
             return;
@@ -87,11 +162,11 @@ impl Panel {
         let Some(c) = self.current() else { return };
         if pending.peer != c.peer.id
             || self.list.blocked.iter().any(|u| u.id == pending.peer)
-            || !self.field.body.is_empty()
-            || !self.files.is_empty()
             || self.security.is_some()
             || self.history
-            || self.retry.is_some()
+            // Unlocked, the words wait in the composer for a confirmation.
+            || unlocked
+                && (!self.field.body.is_empty() || !self.files.is_empty() || self.retry.is_some())
             || pending
                 .expected
                 .as_ref()
@@ -107,11 +182,7 @@ impl Panel {
         if !unlocked && self.code() {
             pending.expected = Some((c.id.clone(), true));
             self.profile = Some(pending);
-            self.notice = tr!(
-                "Odblokuj i potwierdź wysłanie.",
-                "Unlock and confirm sending.",
-                "Entsperren und Senden bestätigen."
-            );
+            self.notice = waits();
             return;
         }
         // Numbers said to differ keep the text out of a composer that is
@@ -122,26 +193,16 @@ impl Panel {
                 && c.encryption.as_ref().is_some_and(|e| e.state == "on"))
                 || self.differs_from(c))
         {
-            self.notice = tr!(
-                "Sprawdź szyfrowanie. Nie wysłano.",
-                "Check encryption. Message not sent.",
-                "Verschlüsselung prüfen. Nicht gesendet."
-            );
+            let id = c.id.clone();
+            self.card_waits(&id, pending.text.reveal(), None);
+            self.notice = unchecked();
             return;
         }
-        let conversation = c.id.clone();
-        self.field.insert(pending.text.reveal());
-        if !unlocked {
-            let key = stellarr_client::new_message_id();
-            self.retry = Some(key.clone());
-            self.draft_leaves();
-            self.pending = true;
-            self.profile_send = Some(Op::Send {
-                conversation,
-                peer: pending.peer,
-                text: self.field.body.clone(),
-                key,
-            });
+        if unlocked {
+            self.field.insert(pending.text.reveal());
+        } else {
+            let text = pending.text.reveal().to_owned();
+            self.profile_send = self.send_from_card(pending.peer, text);
         }
     }
 }
@@ -266,6 +327,107 @@ mod tests {
         );
         c.social_result(View::AccountChanged);
         assert!(c.social.field.body.is_empty());
+    }
+    #[test]
+    fn a_message_from_the_open_conversations_card_leaves_its_draft() {
+        for answered in [true, false] {
+            let mut c = scene(false);
+            c.social_result(View::Conversation(list(false), "dm".into(), page()));
+            c.take_profile_send();
+            c.social_result(View::Error("offline"));
+            c.social.field = Draft::kept("draft");
+            c.social.retry = None;
+            c.show_card(0);
+            c.take_action();
+            c.event(Event::Text("aside".into()), 0);
+            c.event(Event::Key(Key::Enter), 0);
+            assert!(matches!(
+                c.take_action(),
+                Some(Action::Social(Op::Send { text, .. })) if text == "aside"
+            ));
+            assert_eq!(c.social.field.body, "draft");
+            // One at a time: the draft waits for the answer.
+            c.event(Event::Key(Key::Enter), 0);
+            assert!(c.take_action().is_none());
+            if answered {
+                let mut sent = crate::social::tests::page(false).messages.remove(0);
+                sent.channel_id = "dm".into();
+                c.social_result(View::Sent(sent));
+                assert_eq!(c.social.field.body, "draft");
+            } else {
+                c.social_result(View::Error("offline"));
+                assert_eq!(c.social.field.body, "draft\naside");
+            }
+        }
+    }
+    #[test]
+    fn a_card_reaches_another_conversation_than_the_open_one() {
+        let both = || {
+            let mut both = list(false);
+            let mut other = list(false).conversations.remove(0);
+            other.id = "second".into();
+            other.peer.id = "zoe".into();
+            both.conversations.push(other);
+            both
+        };
+        for opens in [true, false] {
+            let mut c = scene(false);
+            c.social_result(View::Conversation(both(), "dm".into(), page()));
+            c.take_profile_send();
+            c.social_result(View::Error("offline"));
+            c.social.field = Draft::kept("draft");
+            c.social.retry = None;
+            c.roster_members(&[
+                roster::demo_member("peer".into(), "Ada".into(), true),
+                roster::demo_member("zoe".into(), "Zoe".into(), true),
+            ]);
+            let zoe = c.shell.members.iter().position(|m| m.id == "zoe");
+            c.show_card(zoe.unwrap());
+            c.take_action();
+            c.event(Event::Text("hello".into()), 0);
+            c.event(Event::Key(Key::Enter), 0);
+            assert!(matches!(
+                c.take_action(),
+                Some(Action::Social(Op::Open(id))) if id == "zoe"
+            ));
+            if opens {
+                c.social_result(View::Conversation(both(), "second".into(), page()));
+                assert!(matches!(
+                    c.take_profile_send(),
+                    Some(Op::Send { conversation, peer, text, .. })
+                        if conversation == "second" && peer == "zoe" && text == "hello"
+                ));
+                assert!(c.social.field.body.is_empty());
+            } else {
+                // The words wait where they were meant to go.
+                c.social_result(View::Error("offline"));
+                assert_eq!(c.social.field.body, "draft");
+                assert_eq!(c.social.parked_words("second"), "hello");
+            }
+        }
+    }
+    #[test]
+    fn a_card_says_nothing_into_a_conversation_that_takes_no_words() {
+        // Encrypted and locked: the words wait for the code, then in the
+        // composer. A request to encrypt: they stay on this side.
+        for state in ["on", "requested"] {
+            let mut c = scene(true);
+            let mut l = list(true);
+            l.conversations[0].encryption.as_mut().unwrap().state = state.into();
+            c.social_result(View::Conversation(l, "dm".into(), page()));
+            c.take_profile_send();
+            c.take_action();
+            c.social_result(View::Error("offline"));
+            c.show_card(0);
+            c.take_action();
+            c.event(Event::Text("aside".into()), 0);
+            c.event(Event::Key(Key::Enter), 0);
+            assert!(!matches!(
+                c.take_action(),
+                Some(Action::Social(Op::Send { .. } | Op::Sealed { .. }))
+            ));
+            assert!(c.take_profile_send().is_none() && !c.social.notice.is_empty());
+        }
     }
     #[test]
     fn profile_text_waits_out_numbers_said_to_differ() {

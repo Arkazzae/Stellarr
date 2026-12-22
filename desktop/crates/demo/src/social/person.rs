@@ -377,7 +377,7 @@ pub(super) fn half_lines(n: usize) -> i32 {
     (39 * n as i32 + 1) / 2
 }
 /// The web's scrollbar: a short mark 3 px wide in the middle of its 8.
-pub(super) fn draw_thumb(s: &mut Surface, body: Rect, at: i32, limit: i32) {
+pub(crate) fn draw_thumb(s: &mut Surface, body: Rect, at: i32, limit: i32) {
     let h = body.height as i32;
     let native = (h * h / (h + limit)).max(16);
     let y = body.y + (h - native) * at / limit.max(1);

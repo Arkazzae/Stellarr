@@ -29,6 +29,9 @@ const GRID_SIDE: u32 = 12;
 const NAME: Words = Words::new(18, 650, 120, INK);
 const HANDLE: Words = Words::new(13, 400, 160, DIM);
 const REFUSED: Words = Words::new(13, 400, 160, RED);
+/// `.pf-preview-bio` on the card, and `.pf-bio-preview-text` in the form.
+const CARD_BIO: Words = Words::new(14, 400, 150, BODY);
+const BIO_ROW: Words = Words::new(14, 400, 155, BODY);
 /// `.pf-bio-meta`.
 const META: Words = Words::new(11, 400, 160, DIM);
 
@@ -593,13 +596,14 @@ impl ChatScene {
             self.emoji.draw(s, place, &ink, &self.images.emoji)
         }
     }
-    /// The bio being written, laid out as profile cards lay it out.
-    fn card_bio(&self, width: u32) -> inline::profile::Profile {
+    /// The bio being written, laid out as profile cards lay it out. Both
+    /// places it stands in have their own space over it.
+    fn typed_bio(&self, width: u32, how: Words) -> inline::profile::Profile {
         let bio = self.appearance.profile.fields[2].body.trim();
-        inline::profile::Profile::new(width, &self.images.emoji, None, Some(bio), None)
+        inline::profile::Profile::new(width, &self.images.emoji, None, Some(bio)).boxed(how)
     }
     pub(super) fn paint_card_bio(&self, s: &mut Surface, r: Rect) {
-        self.card_bio(r.width).layout(r.x, r.y, Some(s), None);
+        self.typed_bio(r.width, CARD_BIO).paint(s, r.x, r.y);
     }
     /// `.pf-bio-editor`: the box of the tools, the field and the hint. The
     /// keyboard anywhere in it lights its line.
@@ -619,11 +623,11 @@ impl ChatScene {
     pub(super) fn paint_bio_preview(&self, s: &mut Surface, r: Rect) {
         let bio = self.appearance.profile.fields[2].body.trim();
         if bio.is_empty() {
-            let none = Words::new(14, 400, 155, DIM);
-            let y = none.at(px(r.y));
-            none.face().draw(s, r.x, y, web!("account.emptyBio"), DIM);
+            let y = BIO_ROW.at(px(r.y));
+            let none = web!("account.emptyBio");
+            BIO_ROW.face().draw(s, r.x, y, none, DIM);
         } else {
-            self.paint_card_bio(s, r)
+            self.typed_bio(r.width, BIO_ROW).paint(s, r.x, r.y);
         }
     }
     /// Drags the corner of the bio's field, which sets how high it is.
@@ -977,7 +981,7 @@ impl ChatScene {
             // `.pf-preview-bio`: bold, italic, links and emoji.
             r.skip(10);
             let wide = w.saturating_sub(32);
-            let tall = self.card_bio(wide).height();
+            let tall = self.typed_bio(wide, CARD_BIO).height();
             r.decor(Decor::Card(Rect::new(x + 16, r.y(), wide, tall)));
             r.skip(tall as i32);
         }
@@ -1013,9 +1017,9 @@ impl ChatScene {
             let lines = if pr.fields[2].body.trim().is_empty() {
                 0
             } else {
-                self.card_bio(text).height()
+                self.typed_bio(text, BIO_ROW).tall()
             };
-            px(AREA.0.max(lines as i32 + 24))
+            px(AREA.0).max(lines + px(24))
         } else if let Some(tall) = pr.tall {
             px(tall)
         } else {
@@ -1980,6 +1984,54 @@ mod tests {
         assert_eq!(lines[2].2, "ona/jej lub");
         assert_eq!(lines[3], (1, 0, "on/jego".to_owned()));
         assert_eq!(parts(10)[2].2, "ona/jej");
+    }
+    #[test]
+    fn a_previewed_bio_takes_its_lines_and_the_space_of_its_own_box() {
+        type Paint = fn(&ChatScene, &mut Surface, Rect);
+        const SAID: &str = "Lubię nocne spacery";
+        for (w, h) in [(320, 700), (1280, 800)] {
+            let mut c = sheet(w, h);
+            c.appearance.profile.preview = true;
+            // The face, the card's bio, the first field and the form's bio.
+            let mut lay = |lines: usize| {
+                c.appearance.profile.fields[2].body = vec![SAID; lines].join("\n");
+                let l = c.settings_layout();
+                let place = |card: bool| {
+                    let place = l.decor.iter().find_map(|d| match d {
+                        Decor::Card(r) if card => Some(*r),
+                        Decor::Bio(r) if !card => Some(*r),
+                        _ => None,
+                    });
+                    place.unwrap()
+                };
+                let face = rect(&c, Target::Picture(Picture::Avatar));
+                let field = rect(&c, Target::Field(0));
+                (face, place(true), field, place(false))
+            };
+            let (one, eight) = (lay(1), lay(8));
+            // The card has 10 px over the bio and grows by lines of 21.
+            let (face, card, field, row) = one;
+            assert_eq!(card.y, face.y + face.height as i32 + 10, "{w}");
+            assert_eq!((card.height, eight.1.height), (21, 8 * 21), "{w}");
+            assert_eq!(eight.2.y - field.y, 7 * 21, "{w}");
+            // The form's box is 120 high until its lines of 21.7 need more
+            // than that leaves between 12 px on each side.
+            assert_eq!(row.height, 120 - 24, "{w}");
+            assert!((173..=174).contains(&eight.3.height), "{w}: {:?}", eight.3);
+            // Both draw from the top of their place, as the pane sets lines.
+            let both: [(Paint, Words); 2] = [
+                (ChatScene::paint_card_bio, CARD_BIO),
+                (ChatScene::paint_bio_preview, BIO_ROW),
+            ];
+            for (paint, how) in both {
+                let (mut drawn, mut set) = (Surface::new(200, 200), Surface::new(200, 200));
+                paint(&c, &mut drawn, Rect::new(4, 3, 190, 190));
+                for (y, line) in how.lines(&[SAID; 8].join("\n"), px(3), 190) {
+                    how.face().draw(&mut set, 4, y, line, BODY);
+                }
+                assert!(drawn.pixels() == set.pixels(), "{w}");
+            }
+        }
     }
     #[test]
     fn a_refused_avatar_is_told_between_the_face_and_the_name() {

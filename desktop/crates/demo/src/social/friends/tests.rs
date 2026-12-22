@@ -1191,11 +1191,14 @@ fn the_dm_profile_opens_the_full_card_and_a_security_step_closes_it() {
     );
     assert!(scene.shell.card.is_some());
     paint(&scene);
-    // From the open conversation's own card the text waits in its composer.
+    // What is written on the open conversation's own card goes at once.
     scene.event(Event::Text("hej".into()), 0);
     scene.event(Event::Key(Key::Enter), 0);
-    assert!(scene.take_action().is_none() && scene.shell.card.is_none());
-    assert_eq!(scene.social.field.body, "hej");
+    assert!(matches!(
+        scene.take_action(),
+        Some(Action::Social(Op::Send { peer, text, .. })) if peer == "maja" && text == "hej"
+    ));
+    assert!(scene.shell.card.is_none());
     // A security step that opens takes over from the card.
     let mut scene = chat();
     scene.resize(1440, 900);

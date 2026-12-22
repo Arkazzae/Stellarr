@@ -60,8 +60,8 @@ const SPIN: Keyframes<f32> = Keyframes::new(900, Curve::Linear, 0., &[(0., 0.), 
 /// picture is the first on its way rather than a link without room.
 const WATCH_FRESH_MS: u64 = 10_000;
 /// `--veil`, `--veil-strong`, `--on-veil` and `--on-veil-muted`.
-const VEIL: Color = Color::rgba(10, 10, 10, 191);
-const VEIL_HOT: Color = Color::rgba(6, 6, 6, 235);
+pub(crate) const VEIL: Color = Color::rgba(10, 10, 10, 191);
+pub(crate) const VEIL_HOT: Color = Color::rgba(6, 6, 6, 235);
 const ON_VEIL: Color = rgb(242, 242, 242);
 const ON_VEIL_DIM: Color = rgb(196, 196, 196);
 /// `.st-chip` and `.tile .t-name` on their veils, and `.st-action`.

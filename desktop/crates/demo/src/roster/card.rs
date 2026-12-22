@@ -1,18 +1,76 @@
+//! The card of whoever a face or a name stands for, beside what was pressed,
+//! as `MiniProfile` and `IntegrationCard` in an `AnchoredCard` on web. It
+//! hangs off what opened it: it follows that around and goes when that does.
+//! Nothing behind it is inert. A press beside it closes it and still lands
+//! where it was made, except on what the card hangs off.
 use super::*;
+use crate::accessibility::{Snapshot, Target, typed::Wrap};
+use crate::controls::Place;
+use crate::shell::{VEIL, VEIL_HOT};
+use accesskit::{Node, Role};
 use stellarr_client::chat_ops::agenda::clock::profile_date;
+use stellarr_client::chat_ops::integration::{Card as Details, Integration};
+use stellarr_client::chat_ops::safe_link;
 use stellarr_client::social::{Membership, Op, Secret};
+use stellarr_ui::paint::Picture;
+use stellarr_ui::text::LineBox;
+
+const WIDTH: u32 = 320;
+const BANNER: i32 = 88;
+const RADIUS: u32 = 14;
+/// Between the card and what it hangs off.
+const GAP: i32 = 8;
+/// The least room the card leaves to the edge of the window.
+const EDGE: i32 = 12;
+/// The card's side padding, and that of its block of facts.
+const PAD: i32 = 16;
+const INSET: i32 = 12;
+const FACE: u32 = 64;
+
+/// What a card hangs off, looked up again whenever the card is laid out.
+pub(crate) enum Anchor {
+    /// Where it was when it was pressed.
+    Fixed(Rect),
+    /// The person's row in the list of people.
+    Row,
+    /// The author's face or name on a message of the open room.
+    Post { message: String, face: bool },
+    /// A control of the messages side, see [`ChatScene::social_anchor`].
+    Social,
+}
+impl From<Rect> for Anchor {
+    fn from(r: Rect) -> Self {
+        Anchor::Fixed(r)
+    }
+}
+
+/// A webhook or a bot the card is about: what the message said of it, which
+/// stands until the server's answer comes and when it does not.
+pub(crate) struct Posted {
+    pub kind: Integration,
+    pub name: String,
+    pub answer: Answer,
+}
+pub(crate) enum Answer {
+    Waiting,
+    Here(Box<Details>),
+    Refused,
+}
 
 pub(crate) struct Card {
+    /// The default scene, or the person's own hue under a banner of theirs.
     banner: Option<Vec<u8>>,
     facts: Option<Membership>,
     pub(super) id: String,
-    anchor: Rect,
+    anchor: Anchor,
     draft: Draft,
-    active: Button,
+    /// The control with the keyboard, if any has it.
+    active: Option<Button>,
     pressed: Option<Button>,
     scroll: i32,
     /// Someone from the friends lists who is not a member of this server.
     person: Option<Member>,
+    pub(crate) posted: Option<Posted>,
 }
 impl Drop for Card {
     fn drop(&mut self) {
@@ -23,531 +81,1055 @@ impl Drop for Card {
 
 #[derive(Clone, PartialEq, Eq)]
 enum Button {
-    Input,
-    Send,
-    More,
     Edit,
     Relation(Op),
-    Link(String),
+    /// A link by its place among the card's, and where it leads.
+    Link(usize, String),
+    Input,
+    Send,
+}
+
+/// A line of text in a box of its own, its line-height in hundredths of a
+/// pixel as [`LineBox::centred_in`] takes it.
+struct Text {
+    x: i32,
+    y: i32,
+    line: u32,
+    height: u32,
+    text: String,
+    face: Face,
+    ink: Color,
+}
+/// What a card holds, placed from its top left corner.
+#[derive(Default)]
+struct Sheet {
+    texts: Vec<Text>,
+    face: i32,
+    words: Option<(inline::profile::Profile, i32)>,
+    /// The ground of the facts: where it starts and ends.
+    facts: Option<(i32, i32)>,
+    speaker: Option<i32>,
+    role: Option<(Rect, String, Color)>,
+    tools: Vec<(Button, Rect, &'static str)>,
+    links: Vec<(Rect, usize, String)>,
+    field: Option<Rect>,
+    send: Option<Rect>,
+    height: i32,
 }
 struct Layout {
     rect: Rect,
-    buttons: Vec<(Rect, Button, &'static str)>,
-    lines: inline::profile::Profile,
-    since: Option<String>,
-    note: Vec<&'static str>,
-    max_scroll: i32,
+    anchor: Rect,
+    sheet: Sheet,
+    /// How far it is scrolled, and how far it can be.
+    at: i32,
+    limit: i32,
+    /// The controls on screen, in the order they are read.
+    buttons: Vec<(Rect, Button)>,
 }
 impl Layout {
+    /// `r` of the sheet where it is on screen.
+    fn put(&self, r: Rect) -> Rect {
+        Rect::new(
+            self.rect.x + r.x,
+            self.rect.y - self.at + r.y,
+            r.width,
+            r.height,
+        )
+    }
+    fn hit(&self, at: Option<(i32, i32)>) -> Option<&Button> {
+        let (x, y) = at.filter(|(x, y)| self.rect.contains(*x, *y))?;
+        let found = self.buttons.iter().find(|(r, _)| r.contains(x, y));
+        found.map(|(_, b)| b)
+    }
+    /// Where the text of the field stands.
     fn input(&self) -> Option<Rect> {
-        let r = self.buttons.iter().find(|(_, b, _)| *b == Button::Input)?.0;
-        Some(Rect::new(
-            r.x + 10,
-            r.y + (r.height as i32 - 22) / 2,
-            r.width.saturating_sub(14),
-            22,
-        ))
+        let (r, send) = (self.put(self.sheet.field?), self.put(self.sheet.send?));
+        let left = r.x + 13;
+        let wide = (send.x - 4 - left).max(0) as u32;
+        Some(Rect::new(left, r.y + (r.height as i32 - 22) / 2, wide, 22))
     }
 }
+
+/// One line of the facts block, in tenths of a pixel.
+struct Fact {
+    caption: &'static str,
+    what: What,
+}
+enum What {
+    Call(String),
+    Role(String, Color),
+    Words(String),
+    Operator(String, String),
+}
+
+/// Rounds tenths of a pixel.
+fn px(tenths: i32) -> i32 {
+    (tenths + 5).div_euclid(10)
+}
+/// `placeAnchoredCard`: beside what it hangs off, right then left, unless
+/// that is wider than the card; then under it, or over it when that is where
+/// the room is.
+fn place(a: Rect, w: i32, h: i32, window: (i32, i32)) -> (i32, i32) {
+    let (right_edge, bottom_edge) = (window.0 - EDGE, window.1 - EDGE);
+    let end = a.x + a.width as i32;
+    let (right, left) = (end + GAP, a.x - GAP - w);
+    let narrow = a.width as i32 <= w;
+    let (x, y) = if narrow && right + w <= right_edge {
+        (right, a.y)
+    } else if narrow && left >= EDGE {
+        (left, a.y)
+    } else {
+        let below = a.y + a.height as i32 + GAP;
+        let under = bottom_edge - below;
+        let y = if under >= h || under >= a.y - GAP - EDGE {
+            below
+        } else {
+            a.y - GAP - h
+        };
+        (a.x, y)
+    };
+    (
+        x.min(right_edge - w).max(EDGE),
+        y.min(bottom_edge - h).max(EDGE),
+    )
+}
+
+impl Sheet {
+    /// `text` over as many lines of `line` tenths as it takes, from `t`
+    /// down, which moves past them.
+    fn paragraph(&mut self, t: &mut i32, text: &str, face: Face, line: i32, ink: Color, room: u32) {
+        for part in face.wrap(text, room) {
+            self.texts.push(Text {
+                x: PAD,
+                y: px(*t),
+                line: 10 * line as u32,
+                height: px(line) as u32,
+                text: part.to_owned(),
+                face,
+                ink,
+            });
+            *t += line;
+        }
+    }
+    /// `.mp-facts`: rows of one fact or two halves.
+    fn facts(&mut self, t: &mut i32, rows: Vec<Vec<Fact>>, w: i32) {
+        // A caption with the 4 px under it, and a value's line.
+        const CAPTION: i32 = 216;
+        const VALUE: i32 = 182;
+        if rows.is_empty() {
+            return;
+        }
+        let caption = Face::new(11, 600).tracking(80);
+        let value = Face::regular(13);
+        let inner = w - 2 * PAD - 2 * INSET;
+        *t += 120;
+        let top = *t;
+        for row in rows {
+            *t += 120;
+            let half = (inner - 12) / 2;
+            let mut tallest = 0;
+            for (i, fact) in row.iter().enumerate() {
+                let x = PAD + INSET + i as i32 * (half + 12);
+                let room = if row.len() > 1 { half } else { inner } as u32;
+                self.texts.push(Text {
+                    x,
+                    y: px(*t),
+                    line: 1760,
+                    height: 18,
+                    text: caption_text(fact.caption, caption, room),
+                    face: caption,
+                    ink: DIM,
+                });
+                let y = *t + CAPTION;
+                let line = |sheet: &mut Self, x: i32, y: i32, text: &str, room: u32, ink| {
+                    sheet.texts.push(Text {
+                        x,
+                        y: px(y),
+                        line: 1820,
+                        height: 18,
+                        text: crate::shell::ellipsize(text, 13, room),
+                        face: value,
+                        ink,
+                    })
+                };
+                let tall = match &fact.what {
+                    What::Call(name) => {
+                        self.speaker = Some(px(y + (VALUE - 140) / 2));
+                        line(self, x + 20, y, name, room.saturating_sub(20), BODY);
+                        VALUE
+                    }
+                    What::Words(words) => {
+                        line(self, x, y, words, room, BODY);
+                        VALUE
+                    }
+                    What::Role(name, ink) => {
+                        let name = name.to_uppercase();
+                        let wide = (role_face().width(&name) + 12).min(room);
+                        self.role = Some((Rect::new(x, px(y), wide, 18), name, *ink));
+                        180
+                    }
+                    What::Operator(name, url) => {
+                        line(self, x, y, name, room, BODY);
+                        let link = safe_link(url);
+                        let shown = link.as_deref().unwrap_or(url);
+                        let ink = if link.is_some() { LILAC } else { BODY };
+                        line(self, x, y + VALUE, shown, room, ink);
+                        if let Some(link) = link {
+                            let wide = value.width(&link).min(room);
+                            let r = Rect::new(x, px(y + VALUE), wide, 18);
+                            self.links.push((r, self.links.len(), link));
+                        }
+                        2 * VALUE
+                    }
+                };
+                tallest = tallest.max(CAPTION + tall);
+            }
+            *t += tallest;
+        }
+        *t += 120;
+        self.facts = Some((px(top), px(*t)));
+    }
+}
+/// `.mp-role`.
+fn role_face() -> Face {
+    Face::new(10, 650).tracking(40)
+}
+fn caption_text(words: &str, face: Face, room: u32) -> String {
+    crate::shell::ellipsize_face(&words.to_uppercase(), face, room)
+}
+/// `.mp-name`.
+fn name_face() -> Face {
+    Face::new(20, 700)
+}
+
 impl ChatScene {
     pub(crate) fn profile_facts(&mut self, id: &str, facts: Option<Membership>) {
         if let Some(c) = self.shell.card.as_mut().filter(|c| c.id == id) {
             c.facts = facts;
         }
     }
-    pub(crate) fn show_profile(&mut self, i: usize, anchor: Rect) {
+    pub(crate) fn show_profile(&mut self, i: usize, anchor: impl Into<Anchor>) {
         let Some(m) = self.shell.members.get(i) else {
             return;
         };
-        self.open_card(m.id.clone(), m.banner_url.clone(), anchor);
+        self.open_card(m.id.clone(), m.banner_url.clone(), None, anchor.into());
     }
     /// The card for someone the friends lists know; a member gets the
     /// member card.
-    pub(crate) fn show_person(&mut self, person: Member, anchor: Rect) {
+    pub(crate) fn show_person(&mut self, person: Member, anchor: impl Into<Anchor>) {
         match self.shell.members.iter().position(|m| m.id == person.id) {
             Some(i) => self.show_profile(i, anchor),
-            None => {
-                self.open_card(person.id.clone(), person.banner_url.clone(), anchor);
-                if let Some(c) = self.shell.card.as_mut() {
-                    c.person = Some(person);
-                }
-            }
+            None => self.open_card(
+                person.id.clone(),
+                person.banner_url.clone(),
+                Some(person),
+                anchor.into(),
+            ),
         }
     }
-    fn open_card(&mut self, id: String, banner_url: Option<String>, anchor: Rect) {
+    /// The card of the webhook or bot `author`, which posted under a name.
+    pub(crate) fn show_posted(&mut self, author: String, posted: Posted, anchor: Anchor) {
+        self.raise(Card::new(author, None, anchor, Some(posted)));
+    }
+    fn open_card(
+        &mut self,
+        id: String,
+        banner_url: Option<String>,
+        person: Option<Member>,
+        anchor: Anchor,
+    ) {
+        // Their own banner covers their hue, which shows until it is there.
+        let banner = if banner_url.is_some() {
+            Some(Self::banner_ground(&id, WIDTH, BANNER as u32))
+        } else {
+            stellarr_client::images::default_banner(&id)
+        };
         if self.live.is_some() && self.action.is_none() {
             self.action = Some(Action::Social(Op::Profile(id.clone(), banner_url)));
         }
-        let active = if id == self.shell.me_id {
-            Button::Edit
-        } else if self.social.list.blocked.iter().any(|u| u.id == id) {
-            Button::More
-        } else {
-            Button::Input
-        };
+        let mut card = Card::new(id, banner, anchor, None);
+        card.person = person;
+        self.raise(card);
+    }
+    /// The first control takes the keyboard, unless a finger opened the
+    /// card: its field would bring the keyboard on screen before the card
+    /// can be read.
+    fn raise(&mut self, card: Card) {
         self.preedit.clear();
-        self.shell.card = Some(Card {
-            banner: stellarr_client::images::default_banner(&id),
-            id,
-            facts: None,
-            anchor,
-            draft: Draft::default(),
-            active,
-            pressed: None,
-            scroll: 0,
-            person: None,
-        });
+        self.shell.card = Some(card);
+        if !self.shell.coarse {
+            let first = self
+                .card_layout()
+                .and_then(|l| Some(l.buttons.first()?.1.clone()));
+            if let Some(c) = &mut self.shell.card {
+                c.active = first;
+            }
+        }
+    }
+    fn drop_card(&mut self) {
+        drop(Secret::new(std::mem::take(&mut self.preedit)));
+        self.focus.pressed = None;
+        self.shell.card = None;
     }
     /// The person on the card: a member, else the friends lists' copy.
     fn card_person<'a>(&'a self, c: &'a Card) -> Option<&'a Member> {
         let member = self.shell.members.iter().find(|m| m.id == c.id);
         member.or(c.person.as_ref())
     }
-    fn profile_layout(&self, c: &Card, m: &Member) -> Layout {
-        let g = &self.geometry;
-        let w = g.w.saturating_sub(24).min(320);
+    /// Where what the card hangs off is now; None once it is gone or out of
+    /// sight.
+    fn card_anchor(&self, c: &Card) -> Option<Rect> {
+        match &c.anchor {
+            Anchor::Fixed(r) => Some(*r),
+            Anchor::Row => {
+                let i = self.shell.members.iter().position(|m| m.id == c.id)?;
+                let list = self.geometry.roster;
+                let top = self.roster_top();
+                let shown = Rect::new(
+                    list.x,
+                    top,
+                    list.width,
+                    self.geometry.h.saturating_sub(top as u32),
+                );
+                let mut row = None;
+                self.roster_rows(|j, r| {
+                    if i == j {
+                        row = Some(r)
+                    }
+                });
+                row.filter(|r| r.intersection(shown).is_some())
+            }
+            Anchor::Post { message, face } => {
+                let rows = &self.room().messages;
+                let i = rows
+                    .iter()
+                    .position(|r| r.remote.as_ref().is_some_and(|m| m.id == *message))?;
+                let [at, name] = self.author_places(i)?;
+                let r = if *face { at } else { name };
+                (r.intersection(self.geometry.viewport)).map(|_| r)
+            }
+            Anchor::Social => self.social_anchor(),
+        }
+    }
+    fn member_sheet(&self, c: &Card, m: &Member, w: i32, touch: bool) -> Sheet {
+        let room = (w - 2 * PAD).max(16) as u32;
+        let lists = &self.social.list;
         let me = c.id == self.shell.me_id;
-        let blocked = self.social.list.blocked.iter().any(|u| u.id == c.id);
-        let can_write = self.live.is_some() && !me && !blocked;
-        let note = if blocked {
-            tr!(
-                "Zablokowany. Nie widzi Twoich wiadomości.",
-                "Blocked. They cannot see your messages.",
-                "Blockiert. Diese Person kann Ihre Nachrichten nicht sehen."
-            )
-        } else if self
-            .social
-            .list
-            .requests
-            .iter()
-            .any(|r| r.user.id == c.id && r.direction == "outgoing")
-        {
-            tr!(
-                "Zaproszenie czeka na odpowiedź.",
-                "The invite is waiting for a response.",
-                "Die Einladung wartet auf eine Antwort."
-            )
-        } else {
-            ""
+        let blocked = lists.blocked.iter().any(|u| u.id == c.id);
+        let mut sheet = Sheet {
+            face: BANNER - FACE as i32 / 2,
+            ..Sheet::default()
         };
-        let note: Vec<_> = wrap(note, 13, w.saturating_sub(32).max(16))
-            .filter(|l| !l.is_empty())
-            .collect();
-        let since = self
-            .social
-            .list
-            .friends
-            .iter()
-            .find(|f| f.user.id == c.id)
-            .and_then(|f| profile_date(f.since.as_deref()?));
-        let lines = inline::profile::Profile::new(
-            w.saturating_sub(32).max(16),
+        let mut t = 10 * (sheet.face + FACE as i32 + 12);
+        sheet.paragraph(&mut t, &m.display_name, name_face(), 240, INK, room);
+        self.card_handle(&mut sheet, &mut t, m, room);
+        let words = inline::profile::Profile::new(
+            room,
             &self.images.emoji,
             m.custom_status.as_deref(),
             m.bio.as_deref(),
-            self.call_name(&c.id),
         );
-        let touch = g.w < 768 || self.shell.coarse;
-        let field = if touch { 52 } else { 42 };
-        let full = 194
-            + lines.height()
-            + if c.facts.is_some() { 80 } else { 0 }
-            + if since.is_some() { 32 } else { 0 }
-            + note.len() as u32 * 22
-            + if note.is_empty() { 0 } else { 4 }
-            + if can_write { field + 14 } else { 7 };
-        let h = g.h.saturating_sub(24).min(full);
-        let a = c.anchor;
-        let right = a.x + a.width as i32 + 8;
-        let left = a.x - w as i32 - 8;
-        let bottom = g.h as i32 - h as i32 - 12;
-        let (x, y) = if right + w as i32 + 12 <= g.w as i32 {
-            (right, a.y)
-        } else if left >= 12 {
-            (left, a.y)
-        } else {
-            (
-                a.x,
-                if a.y > g.h as i32 / 2 {
-                    a.y - h as i32 - 8
-                } else {
-                    a.y + a.height as i32 + 8
-                },
-            )
-        };
-        let rect = Rect::new(
-            x.clamp(12, (g.w as i32 - w as i32 - 12).max(12)),
-            y.clamp(12, bottom.max(12)),
-            w,
-            h,
-        );
-        let end = rect.x + w as i32 - 12;
-        let mut buttons = vec![];
-        if can_write {
-            let y = rect.y + h as i32 - field as i32 - 16;
-            buttons.push((
-                Rect::new(rect.x + 16, y, w.saturating_sub(76), field),
-                Button::Input,
-                "",
-            ));
-            buttons.push((Rect::new(end - 48, y, 44, field), Button::Send, "send"));
+        let top = px(t);
+        t += 10 * words.height() as i32;
+        sheet.links = words.links(PAD, top);
+        sheet.words = Some((words, top));
+
+        let mut rows = vec![];
+        if let Some(call) = self.call_name(&c.id) {
+            rows.push(vec![Fact {
+                caption: web!("profile.inCall"),
+                what: What::Call(call.to_owned()),
+            }]);
         }
+        if let Some(facts) = &c.facts {
+            let mut row = vec![];
+            if !facts.role.is_empty() {
+                let ink = facts
+                    .color
+                    .strip_prefix('#')
+                    .filter(|v| v.len() == 6)
+                    .and_then(|v| u32::from_str_radix(v, 16).ok())
+                    .map_or(INK, |v| rgb((v >> 16) as u8, (v >> 8) as u8, v as u8));
+                row.push(Fact {
+                    caption: web!("profile.roles"),
+                    what: What::Role(facts.role.clone(), ink),
+                });
+            }
+            let date = &facts.joined_at;
+            row.push(Fact {
+                caption: web!("profile.onServerSince"),
+                what: What::Words(profile_date(date).unwrap_or_else(|| date.clone())),
+            });
+            rows.push(row);
+        }
+        let friend = lists.friends.iter().find(|f| f.user.id == c.id);
+        if let Some(since) = friend.and_then(|f| profile_date(f.since.as_deref()?)) {
+            rows.push(vec![Fact {
+                caption: web!("profile.friendsSince"),
+                what: What::Words(since),
+            }]);
+        }
+        sheet.facts(&mut t, rows, w);
+
+        // `.mp-acts`: the note, the field and the space round them.
+        t += 120;
+        let outgoing =
+            |r: &stellarr_client::social::Request| r.user.id == c.id && r.direction == "outgoing";
+        let note = if blocked {
+            web!("profile.blockedNote")
+        } else if lists.requests.iter().any(outgoing) {
+            web!("profile.pendingNote")
+        } else {
+            ""
+        };
+        if !note.is_empty() {
+            // 18.85, to the tenth.
+            sheet.paragraph(&mut t, note, Face::regular(13), 189, DIM, room);
+        }
+        if self.live.is_some() && !me && !blocked {
+            if !note.is_empty() {
+                t += 80;
+            }
+            let (tall, send) = if touch { (52, 44) } else { (44, 32) };
+            let r = Rect::new(PAD, px(t), room, tall);
+            sheet.field = Some(r);
+            sheet.send = Some(Rect::new(
+                r.x + r.width as i32 - 7 - send as i32,
+                r.y + (tall - send) as i32 / 2,
+                send,
+                send,
+            ));
+            t += 10 * tall as i32;
+        }
+        sheet.height = px(t + 160);
         if self.live.is_some() {
-            let size = if touch { 44 } else { 36 };
-            let tool = |i| {
-                Rect::new(
-                    end - size - i * (size + 8),
-                    rect.y + 12,
-                    size as u32,
-                    size as u32,
-                )
-            };
-            if me {
-                buttons.push((tool(0), Button::Edit, "edit"))
+            let tools: Vec<_> = if me {
+                vec![(Button::Edit, "edit")]
             } else {
-                let relations = self.relations(&c.id);
-                let last = relations.len() as i32 - 1;
-                for (i, (_, op)) in relations.into_iter().enumerate() {
-                    let icon = match op {
-                        Op::Invite(_) => "userAdd",
-                        Op::Unblock(_) => "ban",
-                        Op::Accept(_) => "tick",
-                        Op::Dismiss(_) => "x",
-                        _ => continue,
-                    };
-                    buttons.push((tool(last - i as i32), Button::Relation(op), icon));
-                }
-                let more = Rect::new(rect.x + 12, rect.y + 12, size as u32, size as u32);
-                // The member menu acts on members of this server only.
-                if c.person.is_none() && more.x + size + 8 <= tool(last.max(0)).x {
-                    buttons.push((more, Button::More, "dots"));
-                }
+                let relations = self.relations_with(m).into_iter();
+                relations
+                    .filter_map(|(_, op)| {
+                        let glyph = match op {
+                            Op::Invite(_) => "userAdd",
+                            Op::Unblock(_) => "ban",
+                            Op::Accept(_) => "tick",
+                            Op::Dismiss(_) => "x",
+                            _ => return None,
+                        };
+                        Some((Button::Relation(op), glyph))
+                    })
+                    .collect()
+            };
+            let side = if touch { 44 } else { 36 };
+            let mut x = w - 12 - tools.len() as i32 * (side + 8) + 8;
+            for (b, glyph) in tools {
+                let r = Rect::new(x, 12, side as u32, side as u32);
+                sheet.tools.push((b, r, glyph));
+                x += side + 8;
             }
         }
-        Layout {
-            rect,
-            buttons,
-            lines,
-            since,
-            note,
-            max_scroll: (full - h) as i32,
+        sheet
+    }
+    /// `.mp-tag`: the username, and the pronouns after a dot on the same
+    /// line or, where they do not fit, on their own.
+    fn card_handle(&self, sheet: &mut Sheet, t: &mut i32, m: &Member, room: u32) {
+        let face = Face::regular(14);
+        let handle = if m.username.is_empty() {
+            if m.id == self.shell.me_id {
+                own_state(m)
+            } else {
+                state(m)
+            }
+            .to_owned()
+        } else {
+            format!("@{}", m.username)
+        };
+        sheet.paragraph(t, &handle, face, 196, BODY, room);
+        let Some(pronouns) = m.pronouns.as_deref().filter(|p| !p.trim().is_empty()) else {
+            return;
+        };
+        // The dot, and as much on both its sides.
+        let dot = face.width("·") as i32 + 8;
+        let after = sheet.texts.last().map_or(0, |l| face.width(&l.text) as i32) + 8;
+        let own = dot + face.width(pronouns) as i32;
+        let single = face.wrap(&handle, room).count() == 1;
+        let (x, y) = if single && after + own <= room as i32 {
+            (after, *t - 196)
+        } else {
+            *t += 80 + 196;
+            (0, *t - 196)
+        };
+        let rest = (room as i32 - x - dot).max(0) as u32;
+        for (x, text) in [
+            (x, "·".to_owned()),
+            (x + dot, crate::shell::ellipsize(pronouns, 14, rest)),
+        ] {
+            sheet.texts.push(Text {
+                x: PAD + x,
+                y: px(y),
+                line: 1960,
+                height: 20,
+                text,
+                face,
+                ink: DIM,
+            });
         }
+    }
+    /// The card of an integration: not a profile, as it is nobody's account.
+    fn posted_sheet(&self, p: &Posted, w: i32) -> Sheet {
+        let room = (w - 2 * PAD).max(16) as u32;
+        let mut sheet = Sheet {
+            face: 16,
+            ..Sheet::default()
+        };
+        let details = match &p.answer {
+            Answer::Here(d) => Some(d),
+            _ => None,
+        };
+        let mut t = 10 * (16 + FACE as i32 + 4);
+        let name = details.map_or(&p.name, |d| &d.name);
+        sheet.paragraph(&mut t, name, name_face(), 240, INK, room);
+        t += 40;
+        let tag = match p.kind {
+            Integration::Bot => web!("integration.tag.bot"),
+            Integration::Webhook => web!("integration.tag.webhook"),
+        };
+        sheet.paragraph(&mut t, tag, Face::regular(14), 196, BODY, room);
+        let say = |sheet: &mut Sheet, t: &mut i32, words: &str| {
+            *t += 80;
+            sheet.paragraph(t, words, Face::new(14, 550), 210, INK, room);
+        };
+        let what = match p.kind {
+            Integration::Bot => web!("integration.card.noteBot"),
+            Integration::Webhook => web!("integration.card.noteWebhook"),
+        };
+        say(&mut sheet, &mut t, what);
+        match &p.answer {
+            Answer::Waiting => say(&mut sheet, &mut t, web!("common.loading")),
+            Answer::Refused => say(&mut sheet, &mut t, web!("integration.card.failed")),
+            Answer::Here(d) if !d.active => {
+                say(&mut sheet, &mut t, web!("integration.card.inactive"))
+            }
+            Answer::Here(_) => {}
+        }
+        let mut rows = vec![];
+        if let Some(d) = details.filter(|_| p.kind == Integration::Bot) {
+            if let Some(slug) = &d.slug {
+                rows.push(vec![Fact {
+                    caption: web!("integration.card.slug"),
+                    what: What::Words(slug.clone()),
+                }]);
+            }
+            if let Some(o) = &d.operator {
+                rows.push(vec![Fact {
+                    caption: web!("integration.card.operator"),
+                    what: What::Operator(o.name.clone(), o.url.clone()),
+                }]);
+            }
+        }
+        sheet.facts(&mut t, rows, w);
+        sheet.height = px(t + 160);
+        sheet
+    }
+    /// The open card where it stands; None while it has nobody to show or
+    /// nothing to hang off.
+    fn card_layout(&self) -> Option<Layout> {
+        let c = self.shell.card.as_ref()?;
+        let anchor = self.card_anchor(c)?;
+        let (gw, gh) = (self.geometry.w as i32, self.geometry.h as i32);
+        let w = (gw - 2 * EDGE).max(1).min(WIDTH as i32);
+        let sheet = match &c.posted {
+            Some(p) => self.posted_sheet(p, w),
+            None => {
+                let touch = self.geometry.w < 768 || self.shell.coarse;
+                self.member_sheet(c, self.card_person(c)?, w, touch)
+            }
+        };
+        let h = sheet.height.min((gh - 2 * EDGE).max(1));
+        let (x, y) = place(anchor, w, h, (gw, gh));
+        let limit = sheet.height - h;
+        let mut l = Layout {
+            rect: Rect::new(x, y, w as u32, h as u32),
+            anchor,
+            sheet,
+            at: c.scroll.clamp(0, limit),
+            limit,
+            buttons: vec![],
+        };
+        let s = &l.sheet;
+        let tools = s.tools.iter().map(|(b, r, _)| (*r, b.clone()));
+        let links = (s.links.iter()).map(|(r, n, url)| (*r, Button::Link(*n, url.clone())));
+        let field = s.field.map(|r| (r, Button::Input));
+        // A button that sends nothing cannot be reached.
+        let ready = !c.draft.body.trim().is_empty();
+        let send = s.send.filter(|_| ready).map(|r| (r, Button::Send));
+        // The button lies in the field, so it is asked first.
+        let all = tools.chain(links).chain(send).chain(field);
+        l.buttons = all.map(|(r, b)| (l.put(r), b)).collect();
+        Some(l)
     }
     /// Where the open card is drawn; none while it has nobody to show.
     pub(crate) fn card_rect(&self) -> Option<Rect> {
-        let c = self.shell.card.as_ref()?;
-        let m = self.card_person(c)?;
-        Some(self.profile_layout(c, m).rect)
+        Some(self.card_layout()?.rect)
     }
-    pub(crate) fn profile_ime(&self) -> Option<(i32, i32)> {
-        let c = self.shell.card.as_ref()?;
-        let m = self.card_person(c)?;
-        let r = self.profile_layout(c, m).input()?;
-        (c.active == Button::Input).then_some((
-            r.x + caret_x(&c.draft.body, 15, c.draft.caret).min(r.width) as i32,
-            r.y + 22,
-        ))
-    }
-    /// What of the open card is under the pointer.
-    fn card_hit(&self, c: &Card, l: &Layout) -> Option<Button> {
-        let (x, y) = self.pointer?;
-        let button = l.buttons.iter().find(|(r, ..)| r.contains(x, y));
-        if let Some((_, b, _)) = button {
-            return Some(b.clone());
-        }
-        let r = l.rect;
-        if !r.contains(x, y) || l.input().is_some_and(|input| y >= input.y - 14) {
-            return None;
-        }
-        let top = r.y - c.scroll.min(l.max_scroll) + 184;
-        let link = l.lines.layout(r.x + 16, top, None, Some((x, y)));
-        link.map(Button::Link)
-    }
-    /// While a card is open, which keeps the pointer.
     pub(crate) fn card_cursor(&self) -> Option<Cursor> {
-        let c = self.shell.card.as_ref()?;
-        let l = self.profile_layout(c, self.card_person(c)?);
-        Some(match self.card_hit(c, &l) {
+        let (x, y) = self.pointer?;
+        let l = self.card_layout()?;
+        l.rect.contains(x, y).then(|| match l.hit(self.pointer) {
             Some(Button::Input) => Cursor::Text,
             Some(_) => Cursor::Pointer,
             None => Cursor::Default,
         })
     }
+    pub(crate) fn profile_ime(&self) -> Option<(i32, i32)> {
+        let c = self.shell.card.as_ref()?;
+        let r = self.card_layout()?.input()?;
+        (c.active == Some(Button::Input)).then_some((
+            r.x + Hand::SMALL
+                .reach(&c.draft.body, c.draft.caret)
+                .min(r.width as i32),
+            r.y + 22,
+        ))
+    }
+    /// The controls the Tab key stops at: a link over two lines is one.
+    fn card_stops(l: &Layout) -> Vec<&Button> {
+        let mut stops: Vec<&Button> = vec![];
+        for (_, b) in &l.buttons {
+            if stops.last() != Some(&b) {
+                stops.push(b);
+            }
+        }
+        // The field is read before the button in it.
+        if let Some(i) = stops.iter().position(|b| **b == Button::Send)
+            && i + 1 < stops.len()
+        {
+            stops.swap(i, i + 1);
+        }
+        stops
+    }
+    /// False leaves the event to what the card lies over.
     pub(crate) fn card_event(&mut self, event: &Event) -> bool {
-        let Some(c) = self.shell.card.as_ref() else {
+        if self.shell.card.is_none() {
+            return false;
+        }
+        let Some(l) = self.card_layout() else {
+            // Whoever it was about, or what it hung off, is gone.
+            self.drop_card();
             return false;
         };
-        let Some(m) = self.card_person(c) else {
-            self.shell.card = None;
-            return true;
-        };
-        let l = self.profile_layout(c, m);
-        let hit = self.card_hit(c, &l);
+        let inside = |p: Option<(i32, i32)>| p.is_some_and(|(x, y)| l.rect.contains(x, y));
+        let over = inside(self.pointer);
+        let hit = l.hit(self.pointer).cloned();
         let c = self.shell.card.as_mut().unwrap();
-        let editing = c.active == Button::Input && l.input().is_some();
-        let click = match event {
+        let editing = c.active == Some(Button::Input) && l.sheet.field.is_some();
+        let press = match event {
             Event::Move(x, y) => {
                 self.pointer = Some((*x, *y));
+                if !inside(self.pointer) && c.pressed.is_none() {
+                    return false;
+                }
+                self.focus.hovered = None;
+                self.social_unhover();
                 return true;
             }
-            Event::Leave => {
-                self.pointer = None;
-                return true;
+            Event::Leave => return false,
+            Event::Blur => {
+                c.pressed = None;
+                return false;
             }
-            Event::Blur | Event::Key(Key::Escape) => None,
-            Event::Down if self.pointer.is_some_and(|(x, y)| !l.rect.contains(x, y)) => None,
-            Event::Down => {
+            Event::Down if over => {
                 c.pressed = hit;
                 return true;
             }
-            Event::Up => {
-                if c.pressed.take() != hit || hit.is_none() {
-                    return true;
-                }
-                hit
+            Event::Secondary if over => return true,
+            Event::Down | Event::Secondary => {
+                let own = self.pointer.is_some_and(|(x, y)| l.anchor.contains(x, y));
+                self.drop_card();
+                // What it hangs off only closes it; its menu still opens.
+                return own && matches!(event, Event::Down);
             }
+            Event::Up => match c.pressed.take() {
+                Some(b) if Some(&b) == hit.as_ref() => b,
+                Some(_) => return true,
+                None => return over,
+            },
             Event::Scroll(d) => {
-                c.scroll = (c.scroll + (*d).clamp(-640, 640) as i32).clamp(0, l.max_scroll);
+                if over {
+                    c.scroll = (l.at + (*d).clamp(-640, 640) as i32).clamp(0, l.limit);
+                }
+                return over;
+            }
+            // No row under it comes along with a finger.
+            Event::Lift => return over,
+            Event::Drop(_) | Event::Raw(_) | Event::Wheel(_) | Event::Fling { .. } => return false,
+            Event::Key(Key::Escape) => {
+                self.drop_card();
                 return true;
             }
-            Event::Tab { reverse } if !l.buttons.is_empty() => {
-                let n = l.buttons.len();
-                let i = l
-                    .buttons
-                    .iter()
-                    .position(|(_, b, _)| *b == c.active)
-                    .unwrap_or(0);
-                c.active = l.buttons[(i + if *reverse { n - 1 } else { 1 }) % n]
-                    .1
-                    .clone();
-                self.preedit.clear();
+            Event::Tab { reverse } => {
+                let stops = Self::card_stops(&l);
+                let n = stops.len();
+                if n > 0 {
+                    let at = stops.iter().position(|b| Some(*b) == c.active.as_ref());
+                    let next = match (at, reverse) {
+                        (Some(i), false) => (i + 1) % n,
+                        (Some(i), true) => (i + n - 1) % n,
+                        (None, false) => 0,
+                        (None, true) => n - 1,
+                    };
+                    let next = stops[next].clone();
+                    self.card_reach(&l, next);
+                }
                 return true;
             }
-            Event::Key(Key::Enter | Key::Submit) if editing => Some(Button::Send),
-            Event::Key(Key::Enter | Key::Submit)
-                if l.buttons.iter().any(|(_, b, _)| *b == c.active) =>
-            {
-                Some(c.active.clone())
-            }
+            Event::Key(Key::Enter | Key::Submit) if editing => Button::Send,
+            Event::Key(Key::Enter | Key::Submit) => match &c.active {
+                Some(b) if l.buttons.iter().any(|(_, found)| found == b) => b.clone(),
+                _ => return true,
+            },
             Event::Text(t) if editing => {
                 self.preedit.clear();
                 c.draft.insert(&t.replace(['\n', '\r'], " "));
                 return true;
             }
+            Event::Text(t) if t == " " => match &c.active {
+                Some(b @ (Button::Edit | Button::Relation(_) | Button::Send)) => b.clone(),
+                _ => return true,
+            },
             Event::Preedit(t) if editing => {
                 self.preedit.clone_from(t);
                 return true;
             }
-
             Event::Extend(key) | Event::Key(key) if editing => {
-                if let Some(text) = c.draft.key_at(
-                    l.input().unwrap(),
-                    Hand::ONE,
-                    *key,
-                    matches!(event, Event::Extend(_)),
-                ) {
+                let extend = matches!(event, Event::Extend(_));
+                if let Some(r) = l.input()
+                    && let Some(text) = c.draft.key_at(r, Hand::SMALL, *key, extend)
+                {
                     self.action = Some(Action::Copy(text));
                 }
                 return true;
             }
-            _ => return true,
+            Event::Text(_) | Event::Preedit(_) | Event::Extend(_) | Event::Key(_) => return true,
         };
-        if click == Some(Button::Input) {
-            if let Some((x, _)) = self.pointer
-                && let Some(input) = l.input()
-            {
-                c.draft.point_single(input, x);
-            }
-            c.active = Button::Input;
-            return true;
+        self.answer_card(&l, press);
+        true
+    }
+    /// Gives `b` the keyboard and brings it into view.
+    fn card_reach(&mut self, l: &Layout, b: Button) {
+        let Some(c) = &mut self.shell.card else {
+            return;
+        };
+        if let Some((r, _)) = l.buttons.iter().find(|(_, found)| *found == b) {
+            let top = r.y - l.rect.y + l.at;
+            let end = top + r.height as i32;
+            let h = l.rect.height as i32;
+            let at = l.at.min(top - 12).max(end + 12 - h);
+            c.scroll = at.clamp(0, l.limit);
         }
-        if click == Some(Button::Send)
-            && c.draft.body.trim().is_empty()
-            && (matches!(event, Event::Up) || editing)
-        {
-            return true;
-        }
-        if let Some(Button::Relation(op)) = &click {
-            // The card stays up and redraws from the list the worker returns.
-            let (id, op) = (c.id.clone(), op.clone());
-            self.focus.pressed = None;
-            self.relationship(id, op);
-            return true;
-        }
+        c.active = Some(b);
         self.preedit.clear();
-        self.focus.pressed = None;
-        let c = self.shell.card.take().unwrap();
-        if click.is_some() && self.overlay() {
+    }
+    fn answer_card(&mut self, l: &Layout, b: Button) {
+        let Some(c) = &mut self.shell.card else {
+            return;
+        };
+        let id = c.id.clone();
+        match b {
+            Button::Input => {
+                if let (Some((x, _)), Some(input)) = (self.pointer, l.input()) {
+                    c.draft.point(input, Hand::SMALL, x, input.y, false);
+                }
+                c.active = Some(Button::Input);
+            }
+            Button::Send => {
+                let text = c.draft.body.trim().to_owned();
+                // Words that cannot leave now stay on the card.
+                if text.is_empty() || !self.can_message(&id) {
+                    return;
+                }
+                self.leave_card();
+                self.message_from_card(id, text);
+            }
+            // Every action on the card answers it, and so ends it.
+            Button::Relation(op) => {
+                self.leave_card();
+                if self.shell.members.iter().any(|m| m.id == id) {
+                    self.relationship(id, op);
+                } else {
+                    self.quiet_relation(op);
+                }
+            }
+            Button::Link(_, url) => {
+                self.leave_card();
+                self.confirm_link(url);
+            }
+            Button::Edit => {
+                self.leave_card();
+                self.activate(Control::Admin);
+            }
+        }
+    }
+    /// Closes the card for what was pressed on it, with the drawer it was
+    /// opened from.
+    fn leave_card(&mut self) {
+        self.drop_card();
+        if self.overlay() {
             self.shell.roster_drawer = false;
             self.relayout()
         }
-        match click {
-            Some(Button::Send) => {
-                self.message_from_card(c.id.clone(), c.draft.body.trim().to_owned())
-            }
-            Some(Button::Link(url)) => self.confirm_link(url),
-            Some(Button::More) => self.person_actions(c.id.clone()),
-            Some(Button::Edit) => self.open_account_card(),
-            _ => {}
-        }
-        true
     }
+
     pub(crate) fn paint_card(&self, s: &mut Surface) {
         let Some(c) = &self.shell.card else { return };
-        let Some(m) = self.card_person(c) else {
+        let Some(l) = self.card_layout() else {
             return;
         };
-        let l = self.profile_layout(c, m);
         let r = l.rect;
-        let x = r.x + 16;
-        let end = r.x + r.width as i32 - 16;
-        let top = r.y - c.scroll.min(l.max_scroll);
-        let bottom = r.y + r.height as i32;
-        let banner = Rect::new(r.x, top, r.width, 88);
-        s.rounded(r, 15, PANEL);
+        let (tones, sheet) = (&self.appearance.tones, &l.sheet);
+        s.shadow(r, RADIUS, 8, 24, tones.elev_drawer);
+        s.rounded(r, RADIUS, PANEL);
         s.with_clip(r, |s| {
-            let inset = l.input().map_or(0, |i| (bottom - i.y) as u32 + 14);
-            s.with_clip(
-                Rect::new(r.x, r.y, r.width, r.height.saturating_sub(inset)),
-                |s| {
-                    if let Some(bytes) = &c.banner {
-                        s.bitmap(banner, 320, 88, bytes, false);
-                    }
-                    if let Some(path) = &m.banner_url {
-                        self.draw_preview_image(s, path, banner, false)
-                    }
-                    self.member_avatar(s, x, top + 56, 64, m);
-                    let name = Face::new(20, 700);
-                    label_face(s, x, top + 132, end, &m.display_name, name, INK);
-                    let mut handle = if m.username.is_empty() {
-                        if m.id == self.shell.me_id {
-                            own_state(m)
-                        } else {
-                            state(m)
-                        }
-                        .to_owned()
-                    } else {
-                        format!("@{}", m.username)
-                    };
-                    if let Some(t) = &m.pronouns {
-                        handle.push_str("  ·  ");
-                        handle.push_str(t);
-                    }
-                    label(s, x, top + 156, end, &handle, 14, BODY);
-                    l.lines.layout(x, top + 184, Some(s), None);
-                    let mut y = top + 184 + l.lines.height() as i32;
-                    if let Some(facts) = &c.facts {
-                        let date = &facts.joined_at;
-                        let mid = x + (end - x) / 2;
-                        // `.mp-cap` and `.mp-role`, uppercase and spaced.
-                        let cap = Face::new(11, 600).tracking(80);
-                        let tag = Face::new(10, 650).tracking(40);
-                        s.rounded(
-                            Rect::new(x, y + 5, r.width.saturating_sub(32), 69),
-                            10,
-                            CANVAS,
-                        );
-                        label_face(
-                            s,
-                            x + 12,
-                            y + 18,
-                            mid - 3,
-                            tr!("ROLE", "ROLES", "ROLLEN"),
-                            cap,
-                            DIM,
-                        );
-                        let role = facts.role.to_uppercase();
-                        let badge = Rect::new(
-                            x + 12,
-                            y + 36,
-                            (tag.width(&role) + 12).min((mid - x - 15).max(0) as u32),
-                            18,
-                        );
-                        s.rounded(badge, 9, PANEL);
-                        let ink = facts
-                            .color
-                            .strip_prefix('#')
-                            .filter(|v| v.len() == 6)
-                            .and_then(|v| u32::from_str_radix(v, 16).ok())
-                            .map_or(LILAC, |v| rgb((v >> 16) as u8, (v >> 8) as u8, v as u8));
-                        label_face(s, x + 18, y + 38, mid - 8, &role, tag, ink);
-                        label_face(
-                            s,
-                            mid,
-                            y + 18,
-                            end - 5,
-                            tr!("NA SERWERZE OD", "MEMBER SINCE", "MITGLIED SEIT"),
-                            cap,
-                            DIM,
-                        );
-                        label(
-                            s,
-                            mid,
-                            y + 37,
-                            end - 5,
-                            &profile_date(date).unwrap_or_else(|| date.clone()),
-                            13,
-                            INK,
-                        );
-                        y += 80;
-                    }
-                    if let Some(since) = &l.since {
-                        let txt = tr_fmt!(
-                            "Znajomi od {since}",
-                            "Friends since {since}",
-                            "Befreundet seit {since}"
-                        );
-                        label(s, x, y + 1, end, &txt, 13, BODY);
-                        y += 32;
-                    }
-                    for line in &l.note {
-                        label(s, x, y + 1, end, line, 13, DIM);
-                        y += 22;
-                    }
-                },
-            );
-            if let Some(input) = l.input() {
-                let b = l.buttons[0].0;
-                let field = Rect::new(x, b.y, r.width.saturating_sub(32), b.height);
-                s.rounded(field, 10, FIELD);
-                let focus = c.active == Button::Input;
-                s.border(field, 10, 1, if focus { LILAC } else { LINE });
-                let hint = tr_fmt!("Napisz do @{}", "Write to @{}", "@{} schreiben", m.username);
-                self.paint_draft(s, input, &c.draft, Hand::ONE, &hint, focus);
+            let member = self.card_person(c).filter(|_| c.posted.is_none());
+            if let Some(m) = member {
+                self.paint_banner(s, &l, c, m);
             }
-            for (b, key, name) in &l.buttons {
-                if *key == Button::Input {
-                    continue;
-                }
-                let hover = self.pointer.is_some_and(|(x, y)| b.contains(x, y));
-                let send = *key == Button::Send;
-                if !send {
-                    s.rounded(*b, b.width / 2, Color::rgba(0, 0, 0, 170));
-                }
-                let color = if send && c.draft.body.trim().is_empty() {
-                    DIM
-                } else if matches!(key, Button::Relation(Op::Accept(_))) {
-                    MINT
-                } else if matches!(key, Button::Relation(Op::Dismiss(_))) {
-                    RED
-                } else if hover || send {
-                    LILAC
-                } else {
-                    INK
+            let face = l.put(Rect::new(PAD, sheet.face, FACE, FACE));
+            let presence = member.map(|m| m.presence.as_str());
+            self.person_face(s, face, &c.id, presence, PANEL);
+            if let Some((from, to)) = sheet.facts {
+                let wide = r.width.saturating_sub(2 * PAD as u32);
+                let block = l.put(Rect::new(PAD, from, wide, (to - from) as u32));
+                s.rounded(block, 10, tones.surface_pop);
+            }
+            if let Some(y) = sheet.speaker {
+                let at = l.put(Rect::new(PAD + INSET, y, 14, 14));
+                icon(s, "speaker", at.x, at.y, 14, DIM);
+            }
+            if let Some((r, name, ink)) = &sheet.role {
+                let r = l.put(*r);
+                s.rounded(r, 9, CANVAS);
+                let end = r.x + r.width as i32 - 5;
+                let y = LineBox::centred(10, r.y, r.height);
+                label_face(s, r.x + 6, y, end, name, role_face(), *ink);
+            }
+            for t in &sheet.texts {
+                let at = l.put(Rect::new(t.x, t.y, 0, 0));
+                let y = t.face.line_in(t.line, at.y, t.height);
+                t.face.draw(s, at.x, y, &t.text, t.ink);
+            }
+            if let Some((words, y)) = &sheet.words {
+                let at = l.put(Rect::new(PAD, *y, 0, 0));
+                words.paint(s, at.x, at.y);
+            }
+            self.paint_card_field(s, &l, c);
+            for (b, r, glyph) in &sheet.tools {
+                let r = l.put(*r);
+                let hot = l.hit(self.pointer) == Some(b);
+                s.rounded(r, r.width / 2, if hot { VEIL_HOT } else { VEIL });
+                let (size, ink) = match b {
+                    Button::Relation(Op::Accept(_)) => (17, if hot { MINT } else { INK }),
+                    Button::Relation(Op::Dismiss(_)) => (17, if hot { RED } else { INK }),
+                    _ => (16, INK),
                 };
-                icon(
-                    s,
-                    name,
-                    b.x + b.width as i32 / 2 - 8,
-                    b.y + b.height as i32 / 2 - 8,
-                    16,
-                    color,
-                );
-                if *key == c.active {
-                    s.border(*b, 16, 1, LILAC);
-                }
+                let inset = (r.width as i32 - size as i32) / 2;
+                icon(s, glyph, r.x + inset, r.y + inset, size, ink);
+            }
+            let keyed = |b: &Button| self.keyed(c.active.as_ref() == Some(b));
+            for (r, b) in l.buttons.iter().filter(|(_, b)| keyed(b)) {
+                // The field shows it on its own line.
+                let radius = match b {
+                    Button::Input => continue,
+                    Button::Link(..) => 2,
+                    _ => r.width / 2,
+                };
+                self.kit(Place::Room, PANEL).ring(s, *r, radius);
+            }
+            if l.limit > 0 {
+                crate::social::draw_thumb(s, r, l.at, l.limit);
             }
         });
+    }
+    fn paint_banner(&self, s: &mut Surface, l: &Layout, c: &Card, m: &Member) {
+        let r = l.put(Rect::new(0, 0, l.rect.width, BANNER as u32));
+        let own = m.banner_url.as_deref();
+        let ground = c.banner.as_deref().map(|rgba| Picture {
+            id: images::picture_id(if own.is_some() { "hue" } else { "scene" }, &c.id),
+            version: 0,
+            width: WIDTH,
+            height: BANNER as u32,
+            rgba,
+        });
+        let picture = own.and_then(|url| self.kept_picture(url));
+        // Only the card's own corners are round, and the banner's top ones
+        // are the card's while it is not scrolled.
+        let split = RADIUS as i32;
+        let head = Rect::new(r.x, r.y, r.width, (BANNER - split) as u32);
+        let foot = Rect::new(r.x, r.y + BANNER - split, r.width, RADIUS);
+        for picture in [ground, picture].into_iter().flatten() {
+            for (part, radius) in [(head, if l.at == 0 { RADIUS } else { 0 }), (foot, 0)] {
+                s.with_clip(part, |s| s.kept_cover(r, picture, radius));
+            }
+        }
+    }
+    fn paint_card_field(&self, s: &mut Surface, l: &Layout, c: &Card) {
+        let (Some(field), Some(send), Some(input)) = (l.sheet.field, l.sheet.send, l.input())
+        else {
+            return;
+        };
+        let focus = matches!(c.active, Some(Button::Input | Button::Send));
+        let line = if focus {
+            self.appearance.tones.line_strong
+        } else {
+            LINE
+        };
+        let field = l.put(field);
+        s.rounded(field, 10, FIELD);
+        s.border(field, 10, 1, line);
+        let name = self.card_person(c).map_or("", |m| m.username.as_str());
+        let hint = tr_fmt!("Napisz do @{}", "Write to @{}", "@{} schreiben", name);
+        let typing = c.active == Some(Button::Input);
+        self.paint_draft(s, input, &c.draft, Hand::SMALL, &hint, typing);
+        let send = l.put(send);
+        let ready = !c.draft.body.trim().is_empty();
+        let hot = l.hit(self.pointer) == Some(&Button::Send);
+        if hot {
+            s.rounded(send, send.width / 2, OVER);
+        }
+        let ink = match (ready, hot) {
+            (false, _) => Color::rgba(DIM.r, DIM.g, DIM.b, 140),
+            (_, true) => LILAC,
+            _ => DIM,
+        };
+        let inset = (send.width as i32 - 15) / 2;
+        icon(s, "send", send.x + inset, send.y + inset, 15, ink);
+    }
+
+    /// The card as a dialog named after whom it is about, and its controls.
+    pub(crate) fn accessible_card(&self, tree: &mut Snapshot) {
+        let (Some(c), Some(l)) = (&self.shell.card, self.card_layout()) else {
+            return;
+        };
+        let mut dialog = Node::new(Role::Dialog);
+        let name = match &c.posted {
+            Some(p) => {
+                let name = match &p.answer {
+                    Answer::Here(d) => &d.name,
+                    _ => &p.name,
+                };
+                dialog.set_label(tr_fmt!(
+                    "Integracja: {name}",
+                    "Integration: {name}",
+                    "Integration: {name}"
+                ));
+                name
+            }
+            None => {
+                let Some(m) = self.card_person(c) else { return };
+                let name = &m.display_name;
+                dialog.set_label(tr_fmt!(
+                    "Profil: {name}",
+                    "Profile: {name}",
+                    "Profil: {name}"
+                ));
+                dialog.set_description(state(m));
+                name
+            }
+        };
+        tree.push(Target::Read, l.rect, dialog, false);
+        for b in Self::card_stops(&l) {
+            let i = l.buttons.iter().position(|(_, found)| found == b);
+            let Some((i, r)) = i.and_then(|i| Some((i, l.buttons[i].0.intersection(l.rect)?)))
+            else {
+                continue;
+            };
+            let words = match b {
+                Button::Edit => web!("profile.edit").to_owned(),
+                Button::Relation(Op::Invite(_)) => tr_fmt!(
+                    "Wyślij zaproszenie do {name}",
+                    "Send an invite to {name}",
+                    "Senden Sie eine Einladung an {name}"
+                ),
+                Button::Relation(Op::Accept(_)) => tr_fmt!(
+                    "Przyjmij zaproszenie od {name}",
+                    "Accept invite from {name}",
+                    "Akzeptieren Sie die Einladung von {name}"
+                ),
+                Button::Relation(Op::Dismiss(id)) => {
+                    let mut requests = self.social.list.requests.iter();
+                    if requests.any(|r| r.id == *id && r.direction == "incoming") {
+                        tr_fmt!(
+                            "Odrzuć zaproszenie od {name}",
+                            "Decline invite from {name}",
+                            "Einladung von {name} ablehnen"
+                        )
+                    } else {
+                        tr_fmt!(
+                            "Anuluj zaproszenie do {name}",
+                            "Cancel invite to {name}",
+                            "Abbrechen Einladung zu {name}"
+                        )
+                    }
+                }
+                Button::Relation(_) => tr_fmt!(
+                    "Odblokuj {name}",
+                    "Unblock {name}",
+                    "Blockierung von {name} aufheben"
+                ),
+                Button::Link(_, url) => url.clone(),
+                Button::Input => {
+                    tr_fmt!("Napisz do {name}", "Write to {name}", "{name} schreiben")
+                }
+                Button::Send => tr_fmt!(
+                    "Wyślij wiadomość do {name}",
+                    "Send a message to {name}",
+                    "Nachricht an {name} senden"
+                ),
+            };
+            let role = match b {
+                Button::Input => Role::TextInput,
+                Button::Link(..) => Role::Link,
+                _ => Role::Button,
+            };
+            let focused = c.active.as_ref() == Some(b);
+            let node = tree.control(Target::Card(i), r, role, &words, focused);
+            if role == Role::Link {
+                node.add_action(accesskit::Action::Click);
+            }
+            if *b == Button::Input {
+                tree.typed(&c.draft, Wrap::One);
+            }
+        }
+    }
+    /// A reader's focus on the card's control `i`.
+    pub(crate) fn card_focus(&mut self, i: usize) -> bool {
+        let Some(l) = self.card_layout() else {
+            return false;
+        };
+        let Some((_, b)) = l.buttons.get(i) else {
+            return false;
+        };
+        let b = b.clone();
+        self.card_reach(&l, b);
+        true
+    }
+}
+impl Card {
+    fn new(id: String, banner: Option<Vec<u8>>, anchor: Anchor, posted: Option<Posted>) -> Self {
+        Self {
+            banner,
+            facts: None,
+            id,
+            anchor,
+            draft: Draft::default(),
+            active: None,
+            pressed: None,
+            scroll: 0,
+            person: None,
+            posted,
+        }
+    }
+    pub(crate) fn about(&self) -> &str {
+        &self.id
     }
 }
 

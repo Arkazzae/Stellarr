@@ -25,6 +25,8 @@ pub(super) struct Outgoing {
     conversation: String,
     text: Secret,
     files: Vec<String>,
+    /// The key of one written on a person's card, which came from no draft.
+    card: Option<String>,
 }
 
 /// Puts the files of `kept` that are not among `files` before them.
@@ -95,7 +97,39 @@ impl Panel {
             conversation: id.clone(),
             text: Secret::new(self.field.body.clone()),
             files: self.files.iter().map(|f| f.id.clone()).collect(),
+            card: None,
         });
+    }
+    /// A message from a person's card goes out past the draft, under `key`.
+    pub(super) fn card_leaves(&mut self, conversation: &str, text: &str, key: &str) {
+        self.out = Some(Outgoing {
+            conversation: conversation.into(),
+            text: Secret::new(text.into()),
+            files: vec![],
+            card: Some(key.into()),
+        });
+    }
+    /// The message from a card did not go.
+    pub(super) fn card_refused(&mut self) {
+        if let Some(out) = self.out.take_if(|out| out.card.is_some()) {
+            self.card_waits(&out.conversation, out.text.reveal(), out.card);
+        }
+    }
+    /// Words written on a card end the draft of `conversation`. Alone there
+    /// they keep the `key` they went out under, so Enter sends the same
+    /// message again.
+    pub(super) fn card_waits(&mut self, conversation: &str, text: &str, key: Option<String>) {
+        let here = self.current().is_some_and(|c| c.id == conversation);
+        let (field, files, retry) = if here && self.editable() && !self.backup_input() {
+            (&mut self.field, &self.files, &mut self.retry)
+        } else {
+            let draft = self.parked.entry(conversation.to_owned()).or_default();
+            (&mut draft.field, &draft.files, &mut draft.retry)
+        };
+        let alone = field.body.is_empty() && files.is_empty();
+        let words = [field.body.as_str(), text].join("\n");
+        *field = Draft::kept(words.trim_start_matches('\n'));
+        *retry = key.filter(|_| alone);
     }
     /// The server has the message of `conversation`: what it was made of
     /// leaves the draft, in the field or put aside since, and what was
@@ -105,6 +139,9 @@ impl Panel {
         let Some(out) = self.out.take_if(own) else {
             return;
         };
+        if out.card.is_some() {
+            return;
+        }
         self.files_sent(&out.files);
         let more = |file: &Waiting| !out.files.contains(&file.id);
         if self
@@ -245,6 +282,10 @@ mod tests {
         /// The names of the files in the open field.
         pub(crate) fn file_names(&self) -> Vec<String> {
             self.files.iter().map(|f| f.source.name()).collect()
+        }
+        /// The words put aside for the conversation `id`.
+        pub(crate) fn parked_words(&self, id: &str) -> &str {
+            &self.parked[id].field.body
         }
     }
     /// A kept draft of these words, or of a file of this name.

@@ -968,13 +968,13 @@ impl ChatScene {
                     inline::Hit::Link(url) => self.confirm_link(url),
                 }
             }
-            RowPart::Author(face) => {
-                let anchor = self.private_front()?.author(i)?[usize::from(!face)];
+            RowPart::Author(_) => {
                 let author = &self.social.private_message(id)?.author;
                 // The lists know the person as they are now.
                 let person = person_of(self.social.user(&author.id).unwrap_or(author));
+                self.social.card_on = Some((Button::Row(id.clone(), part), 0));
                 self.social.hover = None;
-                self.show_person(person, anchor);
+                self.show_person(person, roster::Anchor::Social);
             }
             RowPart::Fetch(n) => self.save_private_file(id, n),
             RowPart::Clip(n, part) => {

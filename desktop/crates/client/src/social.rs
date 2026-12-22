@@ -35,6 +35,7 @@ pub struct Profile {
     #[serde(default)]
     pub presence: String,
     pub avatar_url: Option<String>,
+    pub banner_url: Option<String>,
     pub custom_status: Option<String>,
     pub bio: Option<String>,
     pub pronouns: Option<String>,

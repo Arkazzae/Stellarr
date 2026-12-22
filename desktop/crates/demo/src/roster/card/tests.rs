@@ -131,22 +131,32 @@ fn profile_actions_and_bounds() {
     for (w, h) in [(320, 220), (320, 700), (680, 680), (1280, 800)] {
         for relation in ["incoming", "blocked", "invite", "outgoing"] {
             let mut scene = fixture(w, h, relation);
-            let l =
-                scene.profile_layout(scene.shell.card.as_ref().unwrap(), &scene.shell.members[1]);
-            assert_eq!(l.input().is_none(), relation == "blocked");
-            for (r, _, _) in &l.buttons {
-                assert_eq!(r.intersection(l.rect), Some(*r));
+            if h == 220 {
+                // So low a room has no space for the message it opened from.
+                let at = Rect::new(60, 60, 40, 40);
+                scene.shell.card.as_mut().unwrap().anchor = Anchor::Fixed(at);
             }
-            if let Some(field) = l.input() {
-                scene.event(Event::Move(field.x + 5, field.y + 5), 0);
+            let l = scene.card_layout().unwrap();
+            let window = Rect::new(0, 0, w, h);
+            assert_eq!(l.rect.intersection(window), Some(l.rect));
+            assert_eq!(l.input().is_none(), relation == "blocked");
+            // A low window scrolls the card, field and all.
+            assert_eq!(l.limit > 0, h == 220, "{w}x{h}");
+            let whole = Rect::new(l.rect.x, l.rect.y, l.rect.width, l.sheet.height as u32);
+            for (r, _) in &l.buttons {
+                assert_eq!(r.intersection(whole), Some(*r));
+            }
+            let field = l.input().map(|field| (field.x + 5, field.y + 5));
+            if let Some((x, y)) = field.filter(|&(x, y)| l.rect.contains(x, y)) {
+                scene.event(Event::Move(x, y), 0);
                 assert_eq!(scene.cursor(), Cursor::Text);
             }
             scene.event(Event::Move(l.rect.x + 1, l.rect.y + 1), 0);
             assert_eq!(scene.cursor(), Cursor::Default);
-            let (r, _, _) = l
+            let (r, _) = l
                 .buttons
                 .iter()
-                .find(|(_, b, _)| matches!(b, Button::Relation(_)))
+                .find(|(_, b)| matches!(b, Button::Relation(_)))
                 .unwrap();
             scene.event(Event::Move(r.x + 5, r.y + 5), 0);
             assert_eq!(scene.cursor(), Cursor::Pointer);
@@ -163,8 +173,8 @@ fn profile_actions_and_bounds() {
                     | ("invite", Op::Invite(_))
                     | ("outgoing", Op::Dismiss(_))
             ));
-            // Quiet like the member menu: the card stays, the panel stays shut.
-            assert!(scene.shell.card.is_some() && !scene.social.open);
+            // Pressed, it has done its part; the panel stays shut.
+            assert!(scene.shell.card.is_none() && !scene.social.open);
             assert!(scene.shell.relation.is_some());
         }
     }
@@ -213,11 +223,11 @@ fn profile_capture() {
 #[test]
 fn profile_mouse_rechecks_request_and_avatar_opens_draft() {
     let mut scene = fixture(1280, 800, "incoming");
-    let l = scene.profile_layout(scene.shell.card.as_ref().unwrap(), &scene.shell.members[1]);
-    let (b, ..) = l
+    let l = scene.card_layout().unwrap();
+    let (b, _) = l
         .buttons
         .iter()
-        .find(|(_, b, _)| matches!(b, Button::Relation(Op::Accept(_))))
+        .find(|(_, b)| matches!(b, Button::Relation(Op::Accept(_))))
         .unwrap();
     scene.event(Event::Move(b.x + 5, b.y + 5), 0);
     scene.event(Event::Down, 0);
@@ -316,12 +326,10 @@ fn emoji_profile_link_requires_matching_press_and_a_fresh_server_starts_empty() 
         first,
         scene.room().messages[0].rich.as_deref().unwrap() as *const _
     );
-    let l = scene.profile_layout(scene.shell.card.as_ref().unwrap(), &scene.shell.members[1]);
-    let offset = (0..250)
-        .find(|x| l.lines.layout(0, 0, None, Some((*x, 30))).is_some())
-        .unwrap();
-    let x = l.rect.x + 16 + offset;
-    let y = l.rect.y + 184 + 30;
+    let l = scene.card_layout().unwrap();
+    let link = |(_, b): &&(Rect, Button)| matches!(b, Button::Link(..));
+    let r = l.buttons.iter().find(link).unwrap().0;
+    let (x, y) = (r.x + 2, r.y + 10);
     scene.event(Event::Move(x, y), 0);
     scene.event(Event::Down, 0);
     scene.event(Event::Move(x, y - 26), 0);
@@ -340,4 +348,84 @@ fn emoji_profile_link_requires_matching_press_and_a_fresh_server_starts_empty() 
         vec!["general".into()],
     );
     assert!(next.images.emoji.is_empty());
+}
+
+/// Presses at the middle of `r`.
+fn press(scene: &mut ChatScene, r: Rect) {
+    let (x, y) = (r.x + r.width as i32 / 2, r.y + r.height as i32 / 2);
+    for e in [Event::Move(x, y), Event::Down, Event::Up] {
+        scene.event(e, 0);
+    }
+}
+
+#[test]
+fn what_is_written_on_a_card_is_copied_from_the_field_s_menu() {
+    let mut scene = fixture(1280, 800, "invite");
+    let field = scene.card_layout().unwrap().input().unwrap();
+    press(&mut scene, field);
+    scene.event(Event::Text("raz dwa".into()), 0);
+    scene.event(Event::Key(Key::SelectAll), 0);
+    scene.event(Event::Move(field.x + 5, field.y + 5), 0);
+    scene.event(Event::Secondary, 0);
+    assert!(scene.field_menu.is_open());
+    // Past the entry that cuts.
+    for key in [Key::Down, Key::Down, Key::Enter] {
+        scene.event(Event::Key(key), 0);
+    }
+    assert_eq!(scene.take_action(), Some(Action::Copy("raz dwa".into())));
+    assert!(scene.shell.card.is_some());
+}
+
+#[test]
+fn a_card_stands_beside_what_it_hangs_off() {
+    let window = (1000, 700);
+    let at = |x, y, w, h| place(Rect::new(x, y, w, h), 320, 300, window);
+    assert_eq!(at(100, 50, 40, 40), (148, 50));
+    // No room on the right, then on neither side.
+    assert_eq!(at(700, 50, 40, 40), (372, 50));
+    assert_eq!(
+        place(Rect::new(20, 50, 280, 40), 320, 300, (360, 700)),
+        (20, 98)
+    );
+    // Wider than the card: under it, over it once that is the roomier side.
+    assert_eq!(at(20, 50, 700, 40), (20, 98));
+    assert_eq!(at(20, 600, 700, 40), (20, 292));
+    // Never past an edge.
+    assert_eq!(at(100, 650, 40, 40), (148, 388));
+}
+
+#[test]
+fn a_press_beside_the_card_lands_where_it_was_made() {
+    let mut scene = fixture(1280, 800, "invite");
+    let room = |scene: &ChatScene| {
+        let on = |(c, _): &(Control, Rect)| *c == Control::Channel(1);
+        scene.controls().into_iter().find(on).unwrap().1
+    };
+    let r = room(&scene);
+    press(&mut scene, r);
+    assert!(scene.shell.card.is_none());
+    assert_eq!(scene.active, 1);
+
+    // What it hangs off only closes it.
+    let mut scene = fixture(1280, 800, "invite");
+    let anchor = scene.card_layout().unwrap().anchor;
+    press(&mut scene, anchor);
+    assert!(scene.shell.card.is_none());
+}
+
+#[test]
+fn the_card_follows_its_message_and_goes_with_it() {
+    let mut scene = fixture(1280, 800, "invite");
+    let before = scene.card_layout().unwrap();
+    let row = |scene: &ChatScene| scene.row_y(1);
+    let was = row(&scene);
+    scene.resize(1280, 700);
+    // It follows the message to its new place.
+    let after = scene.card_layout().unwrap();
+    assert_eq!(after.anchor.y - before.anchor.y, row(&scene) - was);
+    let message = scene.rooms[0].messages[1].remote.as_mut();
+    message.unwrap().id = "another".into();
+    assert!(scene.card_rect().is_none());
+    scene.event(Event::Tab { reverse: false }, 0);
+    assert!(scene.shell.card.is_none());
 }

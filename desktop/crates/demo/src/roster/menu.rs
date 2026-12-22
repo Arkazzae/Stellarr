@@ -737,7 +737,12 @@ impl ChatScene {
         match item {
             Item::Profile => {
                 if let Some(i) = self.shell.members.iter().position(|m| m.id == id) {
-                    self.show_profile(i, menu.anchor);
+                    // From a row, the card hangs off that row.
+                    if matches!(menu.origin, Origin::Row { .. }) {
+                        self.show_card(i)
+                    } else {
+                        self.show_profile(i, menu.anchor)
+                    }
                 } else if let Some(person) = self.known_person(&id) {
                     self.show_person(person, menu.anchor);
                 }

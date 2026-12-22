@@ -22,7 +22,7 @@ fn card_tracks_identity_on_reorder_and_closes_on_removal() {
         scene.take_action();
         scene.roster_members(&[b.clone(), a.clone()]);
         scene.draw(&mut Surface::new(w, 700));
-        scene.event(Event::Tab { reverse: false }, 0);
+        scene.event(Event::Text("hej".into()), 0);
         scene.event(Event::Key(Key::Enter), 0);
         assert!(
             matches!(scene.take_action(),Some(Action::Social(stellarr_client::social::Op::Open(id))) if id=="a")

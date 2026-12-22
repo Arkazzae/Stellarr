@@ -16,17 +16,6 @@ fn edit(name: impl Into<String>, item: Edit) -> Choice {
     (name.into(), Pick::Edit(Box::new(item)))
 }
 impl ChatScene {
-    pub(crate) fn open_account_card(&mut self) {
-        self.tools.show(
-            web!("settings.group.account"),
-            "",
-            vec![request(
-                tr!("Odśwież", "Refresh", "Aktualisieren"),
-                Request::Account,
-            )],
-        );
-        self.choose(0)
-    }
     /// Server settings for someone who can manage something. Anyone else gets
     /// no dialog, as on the web.
     pub(crate) fn open_admin(&mut self) {

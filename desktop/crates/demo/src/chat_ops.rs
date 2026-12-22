@@ -99,16 +99,12 @@ fn reaction(emoji: &str) -> &str {
 enum Pick {
     ConfirmEnd(String),
     Giphy(bool),
-    Relationship(String, Box<stellarr_client::social::Op>),
     ThreadCode(usize),
-    IntegrationLink(String),
     OpenWeb(String),
     Memo(memo::Step),
     Asset(Box<admin::assets::Step>),
     Info,
     Agenda(Box<agenda::Step>),
-    /// Asks before a member's menu item is done.
-    Confirm(roster::MenuItem, String),
     Edit(Box<admin::Edit>),
     Submit(Box<admin::Edit>),
     Run(Op),
@@ -532,8 +528,16 @@ impl ChatScene {
             self.receive_theme(theme);
             return;
         }
+        if let ResultView::Integration(card) = result {
+            self.integration_answer(card);
+            return;
+        }
         if let ResultView::Activity(view) = result {
             self.activity_result(*view);
+            return;
+        }
+        if matches!(result, ResultView::Error(_)) && !self.tools.busy && self.integration_refused()
+        {
             return;
         }
         if let ResultView::Error(e) = result
@@ -599,13 +603,13 @@ impl ChatScene {
             ResultView::Suggested(..)
             | ResultView::Tagged(..)
             | ResultView::Posting
+            | ResultView::Integration(_)
             | ResultView::Theme(_)
             | ResultView::ChipProgress { .. }
             | ResultView::ChipReady { .. }
             | ResultView::ChipFailed { .. } => {
                 unreachable!()
             }
-            ResultView::Integration(card) => self.integration_answer(*card),
             ResultView::Cancelled => {
                 self.tools = Tools::default();
                 self.notice(tr!(
@@ -801,14 +805,6 @@ impl ChatScene {
                 self.memo_choose(step);
                 return;
             }
-            Pick::IntegrationLink(url) => {
-                self.confirm_link(url);
-                return;
-            }
-            Pick::Relationship(id, op) => {
-                self.relationship(id, *op);
-                return;
-            }
             Pick::Close => {
                 self.tools = Tools::default();
                 return;
@@ -921,10 +917,6 @@ impl ChatScene {
                     return;
                 }
             },
-            Pick::Confirm(item, id) => {
-                let more = roster::Origin::Row { more: false };
-                return self.confirm_deed(item, id, more);
-            }
             Pick::Field(_) => {
                 self.tools.selected = (i + 1).min(self.tools.choices.len() - 1);
                 return;

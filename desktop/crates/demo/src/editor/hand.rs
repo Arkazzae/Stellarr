@@ -37,6 +37,12 @@ impl Hand {
         one: true,
         ..Self::PLAIN
     };
+    /// The same with smaller words: `.mp-send input`.
+    pub const SMALL: Self = Self {
+        face: Face::new(13, 400),
+        own: 13,
+        ..Self::ONE
+    };
     /// `.msg-edit-field`: a message being rewritten, at one size whatever the
     /// density, and at 16 px under a finger.
     pub const fn rewriting(touch: bool) -> Self {
@@ -135,7 +141,7 @@ impl Hand {
         }
     }
     /// How far into `text` the caret before `at` stands.
-    pub(super) fn reach(self, text: &str, at: usize) -> i32 {
+    pub(crate) fn reach(self, text: &str, at: usize) -> i32 {
         (if self.code.is_some() {
             mono::width(&text[..at], self.own)
         } else if bidi::directional(text) {

@@ -24,7 +24,7 @@ use stellarr_client::voice::Picture;
 use stellarr_client::voice::Source;
 use stellarr_ui::paint::{Fit, Yuv};
 use stellarr_ui::text::centred;
-pub(crate) use tiles::{StageActivity, StageView};
+pub(crate) use tiles::{StageActivity, StageView, VEIL, VEIL_HOT};
 
 /// Draws a call's picture at its own size, straight from the decoder's
 /// planes: the renderer keeps them until it uploads them, once.

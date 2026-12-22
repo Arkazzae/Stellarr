@@ -18,7 +18,7 @@ pub(super) fn person_of(u: &User) -> stellarr_client::Member {
         display_name: u.display_name.clone(),
         presence: u.presence.clone(),
         avatar_url: u.avatar_url.clone(),
-        banner_url: None,
+        banner_url: u.banner_url.clone(),
         custom_status: u.custom_status.clone(),
         pronouns: u.pronouns.clone(),
         bio: u.bio.clone(),
@@ -307,11 +307,22 @@ impl ChatScene {
         };
         let Some(u) = p.user(id) else { return true };
         let person = person_of(u);
-        let anchor = self.social_buttons().into_iter().find(|(c, ..)| c == b);
-        if let Some((_, anchor, _)) = anchor {
+        // The same person can be listed twice, in a tab and in the activity
+        // column; the card hangs off the one that was pressed.
+        let matches: Vec<Rect> = self
+            .social_buttons()
+            .into_iter()
+            .filter(|(c, ..)| c == b)
+            .map(|(_, r, _)| r)
+            .collect();
+        let pointer = self.pointer;
+        let pressed = |r: &Rect| pointer.is_some_and(|(x, y)| r.contains(x, y));
+        if !matches.is_empty() {
+            let nth = matches.iter().position(pressed).unwrap_or(0);
+            self.social.card_on = Some((b.clone(), nth));
             self.social.hover = None;
             self.social.friends.menu = None;
-            self.show_person(person, anchor);
+            self.show_person(person, roster::Anchor::Social);
         }
         true
     }
