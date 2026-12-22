@@ -36,21 +36,39 @@ struct Card {
     author: String,
     preview: String,
     stamp: String,
-    highlight: std::ops::Range<usize>,
     raw: Option<Arc<Wire>>,
     /// Attachment names and link titles, as the web search result lists them.
     detail: String,
     tag: Option<&'static str>,
 }
 impl Card {
-    fn message(m: Wire, query: &str, empty: &'static str) -> Self {
-        let text = if m.content.is_empty() {
-            empty
+    /// A found message with all its words, which the list cuts after three
+    /// lines.
+    fn found(m: Wire) -> Self {
+        let preview = words(&m.content);
+        let empty = || web!("room.searchAttachment").into();
+        let author = m.author.display_name.clone();
+        Self::new(m, author, preview.unwrap_or_else(empty))
+    }
+    /// A pinned one in the line a reply quotes it by, up to 140 characters.
+    /// A notice is `server`'s.
+    fn pinned(m: Wire, server: &str) -> Self {
+        let line = |text: &str| Some(alerts::line(text, 140)).filter(|line| !line.is_empty());
+        let own = words(&m.content).and_then(|text| line(&text));
+        let poll = || line(&m.poll.as_ref()?.question);
+        let event = || line(&m.event.as_ref()?.name);
+        let file = || (!m.attachments.is_empty()).then(|| web!("format.attachmentPreview").into());
+        let preview = own.or_else(poll).or_else(event).or_else(file);
+        let preview = preview.unwrap_or_else(|| web!("room.emptyMessage").into());
+        let author = if m.author.id == "system" {
+            server.to_owned()
         } else {
-            m.content.as_str()
+            m.author.display_name.clone()
         };
+        Self::new(m, author, preview)
+    }
+    fn new(m: Wire, author: String, preview: String) -> Self {
         let local = stellarr_client::chat_ops::agenda::clock::stamp(&m.created_at);
-        let (preview, highlight) = excerpt(text, query);
         let detail = snippet(
             &m.attachments
                 .iter()
@@ -67,9 +85,8 @@ impl Card {
         Self {
             stamp: live::localized_stamp(&local).unwrap_or(local),
             id: m.id.clone(),
-            author: m.author.display_name.clone(),
+            author,
             preview,
-            highlight,
             detail,
             tag: m.integration.as_ref().map(|i| match i.kind {
                 stellarr_client::chat_ops::integration::Integration::Bot => {
@@ -84,44 +101,15 @@ impl Card {
     }
 }
 
-// Lowercase can expand a single scalar (İ → i + combining dot).
-// Map the match back to the original range before clipping a long excerpt.
-fn excerpt(text: &str, query: &str) -> (String, std::ops::Range<usize>) {
-    if query.is_empty() || text.contains("||") {
-        return (snippet(text), 0..0);
+/// As much of a message as the lists can show, its lines run together as on
+/// the web, or none without words. A spoiler stays hidden.
+fn words(text: &str) -> Option<String> {
+    if text.contains("||") {
+        return Some(snippet(text));
     }
-    let clean = text.replace(char::is_control, " ");
-    let text = clean.as_str();
-    let lower: String = text.chars().flat_map(char::to_lowercase).collect();
-    let Some(start) = lower.find(query) else {
-        return (snippet(text), 0..0);
-    };
-    let mut offset = 0;
-    let mut at = None;
-    for (i, c) in text.char_indices() {
-        offset += c.to_lowercase().map(char::len_utf8).sum::<usize>();
-        if offset > start {
-            at.get_or_insert(i);
-        }
-        if offset >= start + query.len() {
-            let at = at.unwrap();
-            let from = if i < 220 && width(&text[..i + c.len_utf8()], 14) < 425 {
-                0
-            } else {
-                text[..at].char_indices().rev().nth(9).map_or(0, |(i, _)| i)
-            };
-            let mut preview = if from > 0 {
-                String::from("…")
-            } else {
-                String::new()
-            };
-            let a = preview.len() + at - from;
-            preview.push_str(&snippet(&text[from..]));
-            let b = (a + i + c.len_utf8() - at).min(preview.len());
-            return (preview, a..b);
-        }
-    }
-    (snippet(text), 0..0)
+    let start: String = text.chars().take(1000).collect();
+    let line = start.split_whitespace().collect::<Vec<_>>().join(" ");
+    Some(line).filter(|line| !line.is_empty())
 }
 
 pub(super) fn snippet(text: &str) -> String {
@@ -191,7 +179,6 @@ pub(super) struct ChannelPanel {
     query: Draft,
     /// When the debounced search is due.
     due: Option<u64>,
-    searched: String,
     rows: Vec<Card>,
     items: Vec<materials::Item>,
     reader: Option<threads::Reader>,
@@ -289,16 +276,6 @@ impl ChannelPanel {
         self.reader = None;
         self.opening = None;
         self.down = None;
-        self.searched = if tab == 0 {
-            self.query
-                .body
-                .trim()
-                .chars()
-                .flat_map(char::to_lowercase)
-                .collect()
-        } else {
-            String::new()
-        };
         match list::first_page(tab, &self.query.body) {
             Some(op) => Some(self.request(active, Some(op))),
             None => {

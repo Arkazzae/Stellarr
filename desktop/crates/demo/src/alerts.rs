@@ -25,7 +25,7 @@ fn hidden(c: char) -> bool {
 }
 
 /// The first words of a text on one line.
-fn line(text: &str, limit: usize) -> String {
+pub(crate) fn line(text: &str, limit: usize) -> String {
     let mut out = String::new();
     for word in text.split(|c: char| c.is_whitespace() || c == '\u{feff}') {
         // Four bytes a unit at most: past that the rest is cut anyway.

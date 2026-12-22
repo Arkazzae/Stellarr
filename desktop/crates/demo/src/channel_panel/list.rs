@@ -9,13 +9,42 @@ use std::ops::Range;
 use stellarr_ui::motion::{BASE, FAST, Pose};
 
 pub(super) const HEAD: i32 = 52;
+/// `.cp-tab.on`.
+const TAB: Face = Face::new(13, 600);
 const SEARCH_DELAY: u64 = 250;
 const SEARCH_PAGE: u8 = 50;
 const MATERIAL_PAGE: u8 = 60;
-const FILE_ROW: i32 = 67;
+/// `.cp-row` in hundredths of a pixel: the padding, a 13 px line of 1.35 and
+/// two of 12 px at 1.4.
+const FILE_ROW: i32 = 1600 + META[0] + 2 * META[1];
+const META: [i32; 2] = [1755, 1680];
+/// A line of `.cp-empty`, of a line beside the search and of a refusal.
+const EMPTY_LINE: i32 = 2015;
+const HINT_LINE: i32 = 1950;
+/// `.group-caption` over the files.
+const CAPTION: Face = Face::new(11, 600).tracking(80);
+const CAPTION_LINE: i32 = 1760;
+/// What a pin's button takes from its words: the gap, 32 px and its margin.
+const UNPIN: i32 = 38;
+const REFUSED: Face = Face::new(13, 400);
+const REFUSED_LINE: i32 = 1950;
+/// `.cp-index-error`, and the button in it.
+const FAILED: Face = Face::new(12, 400);
+const FAILED_LINE: i32 = 1740;
+const RETRY: Face = Face::new(12, 600);
+/// The lines of a pinned or a found message, and their heads: 13 px at 1.6
+/// for the names, 15 px for what a pin is of.
+const TEXT_LINE: i32 = 1950;
+const HEAD_LINE: i32 = 2080;
+const TAG: Face = Face::new(15, 400);
+const TAG_LINE: i32 = 2400;
 /// Rows of tiles over and under the view whose pictures are fetched ahead.
 const TILES_AHEAD: i32 = 3;
 
+/// Hundredths of a pixel, as the browser puts a box on whole ones.
+const fn px(hundredths: i32) -> i32 {
+    (hundredths + 50) / 100
+}
 fn right(r: Rect) -> i32 {
     r.x + r.width as i32
 }
@@ -112,44 +141,81 @@ fn lines(text: &str, size: u32, width: i32, max: usize) -> Vec<Range<usize>> {
     out
 }
 
-fn notice(slots: &mut Vec<Slot>, y: &mut i32, x: i32, w: i32, text: &'static str, centred: bool) {
-    let (side, top, bottom) = if centred { (12, 18, 18) } else { (4, 4, 0) };
-    let lines = lines(text, 13, w - 2 * side, usize::MAX);
-    let h = top + 20 * lines.len() as i32 + bottom;
-    slots.push(Slot {
-        kind: Kind::Notice(text, centred),
-        rect: Rect::new(x, *y, w as u32, h as u32),
-        lines,
-    });
-    *y += h;
+/// The body's blocks, one under another. Their heights add up in hundredths
+/// of a pixel, as the browser's do, and land on whole ones.
+struct Flow {
+    slots: Vec<Slot>,
+    y: i32,
+    /// How tall a button is.
+    button: i32,
+}
+impl Flow {
+    fn gap(&mut self, pixels: i32) {
+        self.y += 100 * pixels
+    }
+    /// A block `w` wide and `h` hundredths tall.
+    fn put(&mut self, kind: Kind, x: i32, w: i32, h: i32, lines: Vec<Range<usize>>) {
+        let (top, end) = (px(self.y), px(self.y + h));
+        self.slots.push(Slot {
+            kind,
+            rect: Rect::new(x, top, w.max(0) as u32, (end - top) as u32),
+            lines,
+        });
+        self.y += h;
+    }
+    fn notice(&mut self, x: i32, w: i32, text: &'static str, centred: bool) {
+        let (side, around, line) = if centred {
+            (12, 3600, HINT_LINE)
+        } else {
+            (4, 400, EMPTY_LINE)
+        };
+        let lines = lines(text, 13, w - 2 * side, usize::MAX);
+        let h = around + line * lines.len() as i32;
+        self.put(Kind::Notice(text, centred), x, w, h, lines);
+    }
+    /// The web's `IndexError`, with a retry button, or the pinned tab's
+    /// plain line.
+    fn error(&mut self, x: i32, w: i32, text: &'static str, retry: bool) {
+        let (size, line, room) = if retry {
+            (12, FAILED_LINE, w - 20 - retry_width() - 8)
+        } else {
+            (13, REFUSED_LINE, w - 20)
+        };
+        let lines = lines(text, size, room, usize::MAX);
+        let body = line * lines.len() as i32;
+        let least = if retry { 100 * self.button } else { 0 };
+        self.put(
+            Kind::Error(text, retry),
+            x,
+            w,
+            1600 + body.max(least),
+            lines,
+        );
+    }
+    /// The same between the lists and what follows them.
+    fn index_error(&mut self, x: i32, w: i32, text: Option<&'static str>) {
+        if let Some(text) = text {
+            self.gap(8);
+            self.error(x + 4, w - 8, text, true);
+            self.gap(8);
+        }
+    }
 }
 
 fn retry_width() -> i32 {
-    (width(web!("room.retry"), 12) as i32 + 16).max(32)
+    (RETRY.width(web!("room.retry")) as i32 + 16).max(32)
 }
 
-/// The web IndexError (12 px, with a retry button) or the pinned tab's
-/// plain error line (13 px).
-fn error(
-    slots: &mut Vec<Slot>,
-    y: &mut i32,
-    x: i32,
-    w: i32,
-    text: &'static str,
-    retry: bool,
-    button: i32,
-) {
-    let (size, leading) = if retry { (12, 17) } else { (13, 20) };
-    let room = w - 20 - if retry { retry_width() + 8 } else { 0 };
-    let lines = lines(text, size, room, usize::MAX);
-    let body = leading * lines.len() as i32;
-    let h = 16 + if retry { body.max(button) } else { body };
-    slots.push(Slot {
-        kind: Kind::Error(text, retry),
-        rect: Rect::new(x, *y, w as u32, h as u32),
-        lines,
-    });
-    *y += h;
+impl Card {
+    /// How tall a pin's head is: a word for what it is of is drawn at the
+    /// size of the text around the panel.
+    fn head_line(&self) -> i32 {
+        if self.tag.is_some() {
+            TAG_LINE
+        } else {
+            HEAD_LINE
+        }
+    }
 }
 
 impl ChannelPanel {
@@ -181,8 +247,21 @@ impl ChatScene {
     fn panel_target_size(&self) -> i32 {
         if self.shell.coarse { 44 } else { 32 }
     }
-    pub(crate) fn query_rect(&self) -> Rect {
+    /// `.cp-inner`: as wide as the panel, and after the line that a docked
+    /// one has beside the room.
+    fn panel_inner(&self) -> Rect {
         let r = self.panel_rect();
+        let line = i32::from(self.panel.docked(self.geometry.w));
+        Rect { x: r.x + line, ..r }
+    }
+    /// The size of the search field's text: the web's 13 px, and the 16 of
+    /// every field in a window under 768 px.
+    fn query_face(&self) -> Face {
+        let size = if self.geometry.w < 768 { 16 } else { 13 };
+        Face::new(size, 400)
+    }
+    pub(crate) fn query_rect(&self) -> Rect {
+        let r = self.panel_inner();
         Rect::new(
             r.x + 12,
             r.y + HEAD + 12,
@@ -191,7 +270,7 @@ impl ChatScene {
         )
     }
     pub(crate) fn panel_body(&self) -> Rect {
-        let r = self.panel_rect();
+        let r = self.panel_inner();
         let top = r.y
             + HEAD
             + if self.panel.tab == 0 {
@@ -202,21 +281,21 @@ impl ChatScene {
         Rect::new(r.x, top, r.width, (bottom(r) - top).max(0) as u32)
     }
     pub(crate) fn close_rect(&self) -> Rect {
-        let r = self.panel_rect();
+        let r = self.panel_inner();
         let b = self.panel_target_size();
         Rect::new(right(r) - 8 - b, r.y + (HEAD - b) / 2, b as u32, b as u32)
     }
     /// Tab rectangles and whether the selected one shows its label. On touch
     /// the label goes when the strip would reach the close button.
     pub(crate) fn tab_rects(&self) -> ([Rect; TABS], bool) {
-        let r = self.panel_rect();
+        let r = self.panel_inner();
         let (h, narrow) = if self.shell.coarse {
             (44, 44)
         } else {
             (30, 32)
         };
         let label = tabs()[self.panel.tab].0;
-        let wide = (7 + 14 + 4 + width(label, 13) as i32 + 7).max(narrow);
+        let wide = (7 + 14 + 4 + TAB.width(label) as i32 + 7).max(narrow);
         let room = self.close_rect().x - 6 - (r.x + 10);
         let labelled = (TABS as i32 - 1) * (narrow + 2) + wide <= room;
         let mut x = r.x + 10;
@@ -242,149 +321,111 @@ impl ChatScene {
         let unpin = self.panel.tab == 1 && self.suggestions.allowed("manageMessages");
         let body = self.panel_body().height;
         let p = &mut self.panel;
-        let mut slots = vec![];
         let tab = p.tab;
-        let (x0, mut y) = if tab == 0 { (8, 0) } else { (12, 12) };
-        let w0 = w - 2 * x0;
-        let loading = p.busy && !p.more || p.due.is_some();
-        let index_error = |slots: &mut Vec<Slot>, y: &mut i32, e: Option<&'static str>| {
-            if let Some(e) = e {
-                *y += 8;
-                error(slots, y, x0 + 4, w0 - 8, e, true, button);
-                *y += 8;
-            }
+        let (x, top) = if tab == 0 { (8, 0) } else { (12, 1200) };
+        let w = w - 2 * x;
+        let mut flow = Flow {
+            slots: vec![],
+            y: top,
+            button,
         };
+        let loading = p.busy && !p.more || p.due.is_some();
         match tab {
             0 => {
                 if loading {
-                    notice(&mut slots, &mut y, x0, w0, web!("common.loading"), true)
+                    flow.notice(x, w, web!("common.loading"), true)
                 } else if !searchable(&p.query.body) {
-                    notice(
-                        &mut slots,
-                        &mut y,
-                        x0,
-                        w0,
-                        web!("room.searchIndexHint"),
-                        true,
-                    )
+                    flow.notice(x, w, web!("room.searchIndexHint"), true)
                 } else if p.error.is_none() && p.rows.is_empty() && !p.busy {
-                    notice(&mut slots, &mut y, x0, w0, web!("room.searchEmpty"), true)
+                    flow.notice(x, w, web!("room.searchEmpty"), true)
                 }
-                index_error(&mut slots, &mut y, p.error);
+                flow.index_error(x, w, p.error);
                 for (i, card) in p.rows.iter().enumerate() {
                     if i > 0 {
-                        y += 2
+                        flow.gap(2)
                     }
-                    let lines = lines(&card.preview, 13, w0 - 24, 3);
-                    let h = 10
-                        + 20
-                        + 3
-                        + 20 * lines.len() as i32
-                        + if card.detail.is_empty() { 0 } else { 19 }
-                        + 10;
-                    slots.push(Slot {
-                        kind: Kind::Row(i),
-                        rect: Rect::new(x0, y, w0 as u32, h as u32),
-                        lines,
-                    });
-                    y += h;
+                    let lines = lines(&card.preview, 13, w - 24, 3);
+                    let detail = if card.detail.is_empty() {
+                        0
+                    } else {
+                        300 + 1595
+                    };
+                    let text = TEXT_LINE * lines.len() as i32;
+                    let h = 2000 + HEAD_LINE + 300 + text + detail;
+                    flow.put(Kind::Row(i), x, w, h, lines);
                 }
             }
             1 => {
                 if let Some(e) = p.pin_error.or(p.error) {
-                    error(&mut slots, &mut y, x0, w0, e, false, button);
-                    y += 10;
+                    flow.error(x, w, e, false);
+                    flow.gap(10);
                 }
                 if p.rows.is_empty() && p.busy {
-                    let text = web!("room.loadingPins");
-                    notice(&mut slots, &mut y, x0, w0, text, false)
+                    flow.notice(x, w, web!("room.loadingPins"), false)
                 } else if p.rows.is_empty() && p.error.is_none() {
-                    let text = web!("room.noPins");
-                    notice(&mut slots, &mut y, x0, w0, text, false)
+                    flow.notice(x, w, web!("room.noPins"), false)
                 }
                 for (i, card) in p.rows.iter().enumerate() {
                     if i > 0 {
-                        y += 2
+                        flow.gap(2)
                     }
-                    let lines = lines(&card.preview, 13, w0 - 16 - if unpin { 36 } else { 0 }, 2);
-                    let h = 8 + 20 + 2 + 20 * lines.len() as i32 + 8;
-                    slots.push(Slot {
-                        kind: Kind::Row(i),
-                        rect: Rect::new(x0, y, w0 as u32, h as u32),
-                        lines,
-                    });
-                    y += h;
+                    let room = w - 16 - if unpin { UNPIN } else { 0 };
+                    let lines = lines(&card.preview, 13, room, 2);
+                    let text = TEXT_LINE * lines.len() as i32;
+                    let h = 1600 + card.head_line() + 200 + text;
+                    flow.put(Kind::Row(i), x, w, h, lines);
                 }
             }
             _ => {
-                if p.items.is_empty() {
-                    if loading {
-                        notice(&mut slots, &mut y, x0, w0, web!("common.loading"), false)
-                    } else if p.error.is_none() {
-                        let text = if tab == 2 {
-                            web!("room.noMediaInChannel")
-                        } else {
-                            web!("room.noLinksInChannel")
-                        };
-                        notice(&mut slots, &mut y, x0, w0, text, false)
-                    }
+                let hint = match tab {
+                    _ if loading => web!("common.loading"),
+                    2 => web!("room.noMediaInChannel"),
+                    _ => web!("room.noLinksInChannel"),
+                };
+                if p.items.is_empty() && (loading || p.error.is_none()) {
+                    flow.notice(x, w, hint, false)
                 }
-                let size = (w0 - 10) / 3;
+                // Three columns 5 px apart, in hundredths of a pixel.
+                let side = 100 * (w - 10) / 3;
                 let mut tiles = 0;
                 for (i, _) in p.items.iter().enumerate().filter(|(_, i)| i.tile()) {
-                    let (col, row) = (tiles % 3, tiles / 3);
-                    slots.push(Slot {
+                    let at = |n: i32| n * (side + 500);
+                    let (left, top) = (100 * x + at(tiles % 3), flow.y + at(tiles / 3));
+                    let (l, t) = (px(left), px(top));
+                    let (r, b) = (px(left + side), px(top + side));
+                    flow.slots.push(Slot {
                         kind: Kind::Item(i),
-                        rect: Rect::new(
-                            x0 + col * (size + 5),
-                            y + row * (size + 5),
-                            size.max(0) as u32,
-                            size.max(0) as u32,
-                        ),
+                        rect: Rect::new(l, t, (r - l).max(0) as u32, (b - t).max(0) as u32),
                         lines: vec![],
                     });
                     tiles += 1;
                 }
                 if tiles > 0 {
-                    y += (tiles + 2) / 3 * (size + 5) - 5
+                    flow.y += (tiles + 2) / 3 * (side + 500) - 500
                 }
                 let mut first = true;
                 for (i, _) in p.items.iter().enumerate().filter(|(_, i)| !i.tile()) {
                     if first && tab == 2 {
-                        y += 16;
-                        slots.push(Slot {
-                            kind: Kind::Caption,
-                            rect: Rect::new(x0 + 4, y, (w0 - 8) as u32, 16),
-                            lines: vec![],
-                        });
-                        y += 22;
+                        flow.gap(16);
+                        flow.put(Kind::Caption, x + 12, w - 24, CAPTION_LINE, vec![]);
+                        flow.gap(6);
                     } else if !first {
-                        y += 2
+                        flow.gap(2)
                     }
                     first = false;
-                    slots.push(Slot {
-                        kind: Kind::Item(i),
-                        rect: Rect::new(x0, y, w0 as u32, FILE_ROW as u32),
-                        lines: vec![],
-                    });
-                    y += FILE_ROW;
+                    flow.put(Kind::Item(i), x, w, FILE_ROW, vec![]);
                 }
-                index_error(&mut slots, &mut y, p.error);
+                flow.index_error(x, w, p.error);
             }
         }
-        if matches!(tab, 0 | 2 | 3) && (p.next.is_some() || p.busy && p.more) {
-            y += 10;
-            slots.push(Slot {
-                kind: Kind::More,
-                rect: Rect::new(x0, y, w0 as u32, button as u32),
-                lines: vec![],
-            });
-            y += button;
+        if tab != 1 && (p.next.is_some() || p.busy && p.more) {
+            flow.gap(10);
+            flow.put(Kind::More, x, w, 100 * button, vec![]);
         }
-        y += 12;
+        flow.gap(12);
         p.layout = Layout {
-            slots,
-            height: y as u32,
+            slots: flow.slots,
+            height: px(flow.y) as u32,
         };
         p.scroll = p.scroll.min(p.layout.height.saturating_sub(body));
         let targets = self.panel_targets();
@@ -427,7 +468,7 @@ impl ChatScene {
     fn slot_rect(&self, slot: &Slot) -> Rect {
         let body = self.panel_body();
         Rect {
-            x: self.panel_rect().x + slot.rect.x,
+            x: self.panel_inner().x + slot.rect.x,
             y: body.y + slot.rect.y - self.panel.scroll as i32,
             ..slot.rect
         }
@@ -570,6 +611,8 @@ impl ChatScene {
     /// Rows of a pinned, search or material page. A refresh replaces the
     /// list in place; a next page is appended without repeats.
     pub(super) fn panel_rows(&mut self, mut rows: Vec<Wire>, next: Option<Op>) {
+        let server = self.shell.servers.get(self.shell.server);
+        let server = server.map_or("", String::as_str);
         let p = &mut self.panel;
         p.more = false;
         if std::mem::take(&mut p.refresh) {
@@ -580,21 +623,17 @@ impl ChatScene {
             rows.sort_by(|a, b| b.pinned_at.cmp(&a.pinned_at).then_with(|| a.id.cmp(&b.id)));
             p.unpin = None;
         }
-        let empty = if p.tab == 1 {
-            web!("room.emptyMessage")
-        } else {
-            web!("room.searchAttachment")
-        };
         let mut ids = p
             .rows
             .iter()
             .map(|r| r.id.clone())
             .collect::<std::collections::HashSet<_>>();
-        p.rows.extend(
-            rows.into_iter()
-                .filter(|m| ids.insert(m.id.clone()))
-                .map(|m| Card::message(m, &p.searched, empty)),
-        );
+        let fresh = rows.into_iter().filter(|m| ids.insert(m.id.clone()));
+        if p.tab == 1 {
+            p.rows.extend(fresh.map(|m| Card::pinned(m, server)))
+        } else {
+            p.rows.extend(fresh.map(Card::found))
+        }
         p.next = next;
         self.rebuild_materials();
         self.reflow_panel();
@@ -834,9 +873,8 @@ impl ChatScene {
         let p = &mut self.panel;
         match t {
             Target::Tab(n) => {
-                // A pointer on the search tab lands in its field, as the web
-                // input takes focus when it appears.
-                p.focus = Some(if n == 0 && !p.keyboard {
+                // The search field takes the focus when it appears.
+                p.focus = Some(if n == 0 && n != p.tab {
                     Target::Query
                 } else {
                     Target::Tab(n)
@@ -929,17 +967,14 @@ impl ChatScene {
                 p.down = at;
                 self.focus = Focus::default();
                 if at == Some(Target::Query) {
-                    let field = self.query_rect();
+                    let (field, face) = (self.query_rect(), self.query_face());
                     let p = &mut self.panel;
                     p.focus = Some(Target::Query);
                     let (x, _) = pointer.unwrap();
-                    let shift = query_shift(&p.query, field);
+                    let shift = query_shift(&p.query, field, face);
                     p.query.anchor = None;
-                    p.query.caret = caret_at(
-                        &p.query.body,
-                        13,
-                        (x - query_left(field) + shift).max(0) as u32,
-                    );
+                    let x = (x - query_left(field) + shift).max(0) as u32;
+                    p.query.caret = face.caret_at(&p.query.body, x);
                 } else if let Some(t) = at {
                     self.panel.focus = Some(t)
                 }
@@ -1091,9 +1126,9 @@ fn query_left(field: Rect) -> i32 {
     field.x + 10 + 16 + 8
 }
 /// Horizontal scroll of the search field that keeps the caret in view.
-fn query_shift(q: &Draft, field: Rect) -> i32 {
+fn query_shift(q: &Draft, field: Rect, face: Face) -> i32 {
     let room = right(field) - 10 - query_left(field);
-    (caret_x(&q.body, 13, q.caret) as i32 - room + 2).max(0)
+    (face.caret_x(&q.body, q.caret) as i32 - room + 2).max(0)
 }
 
 impl ChatScene {
@@ -1159,7 +1194,7 @@ impl ChatScene {
                 if on && labelled {
                     // Centred in the head above its line, not in the tab.
                     let y = LineBox::in_head(13, 13 * 160, r.y, HEAD as u32);
-                    draw(s, ix + 18, y, name, 13, color)
+                    TAB.draw(s, ix + 18, y, name, color)
                 }
                 ring(s, Target::Tab(n), t, 6);
             }
@@ -1171,7 +1206,8 @@ impl ChatScene {
             let cross = Button::new(Look::Quiet, "").icon("x", 16);
             self.kit(Place::Room, PANEL)
                 .button(s, self.close_rect(), &cross, state);
-            s.fill(Rect::new(r.x, r.y + HEAD - 1, r.width, 1), LINE);
+            let under = Rect::new(self.panel_inner().x, r.y + HEAD - 1, r.width, 1);
+            s.fill(under, self.appearance.tones.line_subtle);
             if p.tab == 0 {
                 self.paint_query(s);
             }
@@ -1216,24 +1252,26 @@ impl ChatScene {
             (right(field) - 10 - left).max(0) as u32,
             field.height,
         );
-        let y = field.y + in_input(13, field.height);
+        let face = self.query_face();
+        let y = field.y + in_input(face.size(), field.height);
+        let tall = face.size() + 3;
         s.with_clip(text, |s| {
             if p.query.body.is_empty() {
-                draw(s, left, y, web!("room.searchPlaceholder"), 13, DIM)
+                face.draw(s, left, y, web!("room.searchPlaceholder"), DIM)
             } else {
-                let origin = left - query_shift(&p.query, field);
+                let origin = left - query_shift(&p.query, field, face);
                 let sel = p.query.selection();
                 if !sel.is_empty() {
-                    let a = caret_x(&p.query.body, 13, sel.start) as i32;
-                    let b = caret_x(&p.query.body, 13, sel.end) as i32;
-                    s.fill(Rect::new(origin + a, y, (b - a) as u32, 16), SOFT)
+                    let a = face.caret_x(&p.query.body, sel.start) as i32;
+                    let b = face.caret_x(&p.query.body, sel.end) as i32;
+                    s.fill(Rect::new(origin + a, y, (b - a) as u32, tall), SOFT)
                 }
-                draw(s, origin, y, &p.query.body, 13, INK)
+                face.draw(s, origin, y, &p.query.body, INK)
             }
             if active {
-                let x = left - query_shift(&p.query, field)
-                    + caret_x(&p.query.body, 13, p.query.caret) as i32;
-                s.fill(Rect::new(x, y, 1, 16), LILAC)
+                let x = left - query_shift(&p.query, field, face)
+                    + face.caret_x(&p.query.body, p.query.caret) as i32;
+                s.fill(Rect::new(x, y, 1, tall), INK)
             }
         });
     }
@@ -1243,7 +1281,11 @@ impl ChatScene {
         let focused = |t: Target| keyboard && p.focus == Some(t);
         match slot.kind {
             Kind::Notice(text, middle) => {
-                let (top, side) = if middle { (19, 12) } else { (6, 4) };
+                let (top, tall, side) = if middle {
+                    (1800, HINT_LINE, 12)
+                } else {
+                    (400, EMPTY_LINE, 4)
+                };
                 for (k, line) in slot.lines.iter().enumerate() {
                     let value = &text[line.clone()];
                     let x = if middle {
@@ -1251,25 +1293,23 @@ impl ChatScene {
                     } else {
                         at.x + side
                     };
-                    draw(s, x, at.y + top + 20 * k as i32, value, 13, DIM)
+                    let y = LineBox::below(13, tall as u32, at.y, top + tall * k as i32);
+                    draw(s, x, y, value, 13, DIM)
                 }
             }
             Kind::Error(text, retry) => {
-                s.rounded(at, 6, Color::rgba(255, 131, 136, 36));
-                let (size, leading) = if retry { (12, 17) } else { (13, 20) };
-                let end = right(at) - 10 - if retry { retry_width() + 8 } else { 0 };
-                let body = leading * slot.lines.len() as i32;
-                let top = at.y + (at.height as i32 - body) / 2;
+                s.rounded(at, 6, self.appearance.tones.danger_soft);
+                let (face, tall) = if retry {
+                    (FAILED, FAILED_LINE)
+                } else {
+                    (REFUSED, REFUSED_LINE)
+                };
+                // Beside the button the lines stand in the middle.
+                let body = tall * slot.lines.len() as i32;
+                let top = (100 * at.height as i32 - body) / 2;
                 for (k, line) in slot.lines.iter().enumerate() {
-                    room_header::elide(
-                        s,
-                        at.x + 10,
-                        top + 1 + leading * k as i32,
-                        end,
-                        &text[line.clone()],
-                        size,
-                        RED,
-                    )
+                    let y = face.line_below(tall as u32, at.y, top + tall * k as i32);
+                    face.draw(s, at.x + 10, y, &text[line.clone()], RED);
                 }
                 if retry {
                     let b = self.retry_rect(at);
@@ -1277,14 +1317,9 @@ impl ChatScene {
                         s.rounded(b, 6, OVER)
                     }
                     let label = web!("room.retry");
-                    draw(
-                        s,
-                        b.x + (b.width as i32 - width(label, 12) as i32) / 2,
-                        LineBox::centred_in(12, 12 * 145, b.y, b.height),
-                        label,
-                        12,
-                        RED,
-                    );
+                    let x = b.x + (b.width as i32 - RETRY.width(label) as i32) / 2;
+                    let y = RETRY.line_in(FAILED_LINE as u32, b.y, b.height);
+                    RETRY.draw(s, x, y, label, RED);
                     if focused(Target::Retry) {
                         s.border(b, 6, 2, LILAC)
                     }
@@ -1292,7 +1327,8 @@ impl ChatScene {
             }
             Kind::Caption => {
                 let caption = web!("room.files").to_uppercase();
-                draw(s, at.x, at.y + centred(12, at.height), &caption, 12, DIM)
+                let y = CAPTION.line_below(CAPTION_LINE as u32, at.y, 0);
+                CAPTION.draw(s, at.x, y, &caption, DIM);
             }
             Kind::More => {
                 let busy = p.busy && p.more;
@@ -1305,14 +1341,9 @@ impl ChatScene {
                 } else {
                     web!("room.loadOlderIndex")
                 };
-                draw(
-                    s,
-                    at.x + (at.width as i32 - width(label, 13) as i32) / 2,
-                    LineBox::centred(13, at.y, at.height),
-                    label,
-                    13,
-                    ink,
-                );
+                let face = Face::new(13, 550);
+                let x = at.x + (at.width as i32 - face.width(label) as i32) / 2;
+                face.draw(s, x, face.line_in(2080, at.y, at.height), label, ink);
                 if focused(Target::More) {
                     s.border(at, 6, 2, LILAC)
                 }
@@ -1339,10 +1370,16 @@ impl ChatScene {
         let pad = if search { 12 } else { 8 };
         let top = at.y + if search { 10 } else { 8 };
         let unpin = p.tab == 1 && self.suggestions.allowed("manageMessages");
-        let end = right(at) - pad - if unpin { 36 } else { 0 };
+        let end = right(at) - pad - if unpin { UNPIN } else { 0 };
         let x = at.x + pad;
-        // Both heads stand on the 13 px name's baseline.
-        let line = LineBox::below(13, 2080, top, 0);
+        // A head stands on one baseline: the name's, or that of the larger
+        // word for what a pin is of.
+        let head = if search { HEAD_LINE } else { card.head_line() };
+        let line = if head == TAG_LINE {
+            TAG.line_below(TAG_LINE as u32, top, 0)
+        } else {
+            LineBox::below(13, HEAD_LINE as u32, top, 0)
+        };
         let small = Face::new(11, 400).tabular();
         let bold = Face::new(13, 600);
         let stamp = small.width(&card.stamp) as i32;
@@ -1353,43 +1390,28 @@ impl ChatScene {
             small.draw(s, end - stamp, line, &card.stamp, DIM);
             name(s, end - stamp - 10);
         } else {
-            let face = Face::new(11, 600);
-            let tag = card.tag.map(|t| (t, face.width(t) as i32 + 12));
+            let tag = card.tag.map(|t| (t, TAG.width(t) as i32));
             let room = end - x - stamp - 6 - tag.map_or(0, |(_, w)| w + 6);
             let own = bold.width(&card.author) as i32;
             name(s, x + room.max(0));
             let mut cursor = x + own.min(room.max(0)) + 6;
             if let Some((tag, w)) = tag {
-                s.rounded(Rect::new(cursor, top + 3, w as u32, 18), 5, SOFT);
-                face.draw(s, cursor + 6, line, tag, LILAC);
+                TAG.draw(s, cursor, line, tag, INK);
                 cursor += w + 6;
             }
             if !card.stamp.is_empty() {
                 room_header::elide_face(s, (cursor, line, end), &card.stamp, small, DIM)
             }
         }
-        // In hundredths of a pixel: the 20.8 px head, the gap, then lines
-        // of 1.5.
+        // In hundredths of a pixel: the head, the gap, then the lines.
         let gap = if search { 300 } else { 200 };
-        let first = 2080 + gap;
+        let first = head + gap;
         for (k, line) in slot.lines.iter().enumerate() {
-            let y = LineBox::below(13, 1950, top, first + 1950 * k as i32);
-            let value = &card.preview[line.clone()];
-            room_header::elide(s, x, y, end, value, 13, BODY);
-            let a = card.highlight.start.max(line.start).min(line.end);
-            let b = card.highlight.end.min(line.end).max(a);
-            if a < b {
-                let dx = width(&card.preview[line.start..a], 13) as i32;
-                let w = width(&card.preview[a..b], 13);
-                let mark = Rect::new(x + dx, y.top(13, s.scale()), w, 16);
-                s.with_clip(mark, |s| {
-                    s.fill(mark, BRAND);
-                    draw(s, x, y, value, 13, ON_BRAND);
-                })
-            }
+            let y = LineBox::below(13, TEXT_LINE as u32, top, first + TEXT_LINE * k as i32);
+            room_header::elide(s, x, y, end, &card.preview[line.clone()], 13, BODY);
         }
         if search && !card.detail.is_empty() {
-            let after = first + 1950 * slot.lines.len() as i32 + gap;
+            let after = first + TEXT_LINE * slot.lines.len() as i32 + gap;
             let y = LineBox::below(11, 1595, top, after);
             room_header::elide(s, x, y, end, &card.detail, 11, DIM)
         }
@@ -1495,18 +1517,14 @@ impl ChatScene {
                 wash(s, "panel.file", (message.as_str(), *file), at, 10, hot);
                 let b = Rect::new(at.x + 8, at.y + (at.height as i32 - 38) / 2, 38, 38);
                 s.rounded(b, 6, OVER);
-                s.border(b, 6, 1, LINE);
+                s.border(b, 6, 1, self.appearance.tones.line_subtle);
                 if *voice {
                     icon(s, "play", b.x + 11, b.y + 11, 16, BODY)
                 } else {
-                    draw(
-                        s,
-                        b.x + (38 - width(ext, 12) as i32) / 2,
-                        b.y + centred(12, b.height),
-                        ext,
-                        12,
-                        BODY,
-                    )
+                    // The letter's own space follows the last one too.
+                    let face = Face::new(10, 700).tracking(40);
+                    let x = b.x + (38 - face.width(ext) as i32) / 2;
+                    face.draw(s, x, face.line_in(1600, b.y, b.height), ext, BODY);
                 }
                 let (last, ink) = self.save_words(asset).unwrap_or((when.clone(), DIM));
                 self.paint_meta(s, at, name, size, (last.as_str(), ink));
@@ -1525,11 +1543,13 @@ impl ChatScene {
                 let b = Rect::new(at.x + 8, at.y + (at.height as i32 - 38) / 2, 38, 38);
                 s.rounded(b, 6, OVER);
                 if let Some(path) = thumb {
-                    self.draw_preview_image(s, path, b, false)
+                    if let Some(picture) = self.kept_picture(path) {
+                        s.kept_cover(b, picture, 6);
+                    }
                 } else {
                     icon(s, "link", b.x + 12, b.y + 12, 14, DIM)
                 }
-                s.border(b, 6, 1, LINE);
+                s.border(b, 6, 1, self.appearance.tones.line_subtle);
                 self.paint_meta(s, at, title, domain, (when.as_str(), DIM));
                 if focused {
                     s.border(at, 10, 2, LILAC)
@@ -1547,9 +1567,14 @@ impl ChatScene {
     ) {
         let x = at.x + 8 + 38 + 10;
         let end = right(at) - 8;
-        let y = at.y + 8;
-        room_header::elide(s, x, y, end, first, 13, INK);
-        room_header::elide(s, x, y + 18, end, second, 12, DIM);
-        room_header::elide(s, x, y + 35, end, third, 12, ink);
+        let [name, line] = META;
+        let bold = Face::new(13, 550);
+        let y = bold.line_below(name as u32, at.y, 800);
+        room_header::elide_face(s, (x, y, end), first, bold, INK);
+        for (k, (value, ink)) in [(second, DIM), (third, ink)].into_iter().enumerate() {
+            let top = 800 + name + line * k as i32;
+            let y = LineBox::below(12, line as u32, at.y, top);
+            room_header::elide(s, x, y, end, value, 12, ink);
+        }
     }
 }

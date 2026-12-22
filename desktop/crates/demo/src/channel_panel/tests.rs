@@ -55,27 +55,69 @@ fn click(c: &mut ChatScene, t: Target) {
 }
 
 #[test]
-fn submitted_search_keeps_unicode_ranges_across_pages_and_masks_spoilers() {
+fn a_found_message_is_read_from_its_start_and_a_spoiler_stays_hidden() {
     let mut c = scene(1280, 720);
     c.open_channel_panel(0);
     c.event(Event::Text("ŻÓŁĆ".into()), 0);
     c.event(Event::Key(Key::Enter), 0);
     let n = token(&mut c);
-    let mut text = "İ… \u{85}".repeat(120);
-    text.push_str("Żółć! ŻÓŁĆ");
-    c.lookup_result(
-        0,
-        n,
-        ResultView::Rows(
-            vec![hit("a", &text), hit("a", &text), hit("b", "||ŻÓŁĆ||")],
-            None,
-        ),
-    );
-    assert_eq!(c.panel.rows.len(), 2);
+    let text = format!("Na\n  początku {} ŻÓŁĆ", "słowo ".repeat(120));
+    let rows = [("a", &*text), ("a", &text), ("b", "||ŻÓŁĆ||"), ("c", " ")];
+    let rows = rows.map(|(id, text)| hit(id, text)).to_vec();
+    c.lookup_result(0, n, ResultView::Rows(rows, None));
+    assert_eq!(ids(&c), ["a", "b", "c"]);
     let row = &c.panel.rows[0];
-    assert_eq!(&row.preview[row.highlight.clone()], "Żółć");
+    assert!(row.preview.starts_with("Na początku słowo słowo"));
     assert!(row.stamp.contains("sty"));
     assert!(!c.panel.rows[1].preview.contains("ŻÓŁĆ"));
+    assert_eq!(c.panel.rows[2].preview, web!("room.searchAttachment"));
+    // Ten over and under, a name of 20.8 px, 3 and three lines of 19.5.
+    let slots = &c.panel.layout.slots;
+    assert_eq!(slots[0].lines.len(), 3);
+    assert_eq!(slots[0].rect, Rect::new(8, 0, 304, 102));
+    assert_eq!(slots[1].rect.y, 104);
+}
+
+#[test]
+fn a_pin_without_words_says_what_it_is() {
+    use stellarr_client::chat_ops::Attachment;
+    let mut c = scene(1280, 720);
+    c.open_channel_panel(1);
+    let t = token(&mut c);
+    let empty = |id: &str| Wire {
+        content: "\n".into(),
+        ..pin(id, "2026-01-02T00:00:00Z")
+    };
+    let mut rows = ["a", "b", "c", "d", "e", "f"].map(empty);
+    rows[0].content = "Długi  opis ".repeat(20);
+    rows[1].poll = serde_json::from_value(serde_json::json!({
+        "question": "Kiedy gramy?", "multiple": false, "voters": 0, "answers": [],
+        "endsAt": "2026-01-03T00:00:00Z", "endedAt": null, "mine": null,
+    }))
+    .ok();
+    rows[2].event = Some(Box::new(chat_ops::meeting(
+        "Gra",
+        "2026-01-03T00:00:00Z",
+        None,
+    )));
+    rows[3].attachments = vec![Attachment::default()];
+    rows[5].author.id = "system".into();
+    c.lookup_result(0, t, ResultView::Rows(rows.to_vec(), None));
+    let says: Vec<_> = c.panel.rows.iter().map(|r| r.preview.as_str()).collect();
+    assert!(says[0].starts_with("Długi opis Długi") && says[0].ends_with('…'));
+    assert_eq!(says[0].chars().count(), 140);
+    assert_eq!(
+        says[1..],
+        [
+            "Kiedy gramy?",
+            "Event Gra",
+            web!("format.attachmentPreview"),
+            web!("room.emptyMessage"),
+            web!("room.emptyMessage"),
+        ]
+    );
+    assert_eq!(c.panel.rows[4].author, "Mira Lis");
+    assert_eq!(c.panel.rows[5].author, "Klub Nocny");
 }
 
 #[test]
