@@ -286,10 +286,33 @@ impl ChatScene {
             return self.scroll_by(delta);
         }
         let timeline = &self.room().timeline;
-        let (offset, max) = (timeline.offset() as f64, timeline.max_offset() as f64);
+        let place = (timeline.offset() as f64, timeline.max_offset() as f64);
+        self.ease_keys(By::Keys, place, delta, now);
+    }
+
+    /// The same in the pane of an open window, which stands at `offset` of
+    /// `max` and has the point `over` inside it.
+    pub(crate) fn key_scroll_over(
+        &mut self,
+        over: (i32, i32),
+        (offset, max): (i32, i32),
+        delta: i64,
+        now: u64,
+    ) {
+        let by = By::Wheel(Some(over));
+        if self.eased() {
+            let place = (f64::from(offset), f64::from(max));
+            return self.ease_keys(by, place, delta, now);
+        }
+        let from = i64::from(offset);
+        let to = from.saturating_add(delta).clamp(0, i64::from(max));
+        self.scroll_step(by, to - from, now);
+    }
+
+    fn ease_keys(&mut self, by: By, (offset, max): (f64, f64), delta: i64, now: u64) {
         let context = self.scroll_context();
         if let Some(run) = &mut self.smooth.run
-            && run.by == By::Keys
+            && run.by == by
             && run.context == context
             && let Curve::Eased(curve) = &mut run.curve
         {
@@ -307,7 +330,7 @@ impl ChatScene {
         self.smooth.run = Some(Run {
             curve: Curve::Eased(ScrollCurve::new(ScrollDuration::Keyboard, 0.0, to, now)),
             done: 0,
-            by: By::Keys,
+            by,
             context,
         });
     }

@@ -251,6 +251,14 @@ impl ChatScene {
         if !self.voice_pane_event(&e, now_ms) {
             self.appearance_event(e);
         }
+        if let Some(delta) = self.appearance.paged.take() {
+            let l = self.settings_layout();
+            let over = (
+                l.view.x + l.view.width as i32 / 2,
+                l.view.y + l.view.height as i32 / 2,
+            );
+            self.key_scroll_over(over, (l.offset, l.max), delta, now_ms);
+        }
     }
     fn voice_pane_event(&mut self, e: &Event, now_ms: u64) -> bool {
         if !is_ours(self.appearance.page) {

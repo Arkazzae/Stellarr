@@ -310,6 +310,8 @@ pub(super) struct Appearance {
     focus: Option<Target>,
     pressed: Option<Target>,
     scroll: i32,
+    /// How far a page key wants the pane moved, until its event ends.
+    paged: Option<i64>,
     error: Option<&'static str>,
     profile: profile::Profile,
     switches: switches::Switches,
@@ -552,6 +554,10 @@ impl ChatScene {
             Event::Key(Key::Enter) => activate = a.focus,
             // Presses a button as it does on the web. A field had it first.
             Event::Text(text) if text == " " => activate = a.focus,
+            Event::Key(Key::PageUp) => a.paged = Some(-smooth::page_step(layout.view.height)),
+            Event::Key(Key::PageDown) => a.paged = Some(smooth::page_step(layout.view.height)),
+            Event::Key(Key::Home) => a.paged = Some(i64::MIN),
+            Event::Key(Key::End) => a.paged = Some(i64::MAX),
             Event::Scroll(delta) => {
                 let (nav, list) = (layout.shell.nav, &layout.list);
                 if self.pointer.is_some_and(|(x, y)| nav.contains(x, y)) {
@@ -822,6 +828,30 @@ mod tests {
                 .iter()
                 .any(|i| i.target == Target::Logout)
         );
+    }
+    #[test]
+    fn the_page_keys_scroll_the_open_pane_and_stop_at_its_ends() {
+        let mut c = scene(1280, 800);
+        let l = c.settings_layout();
+        let page = smooth::page_step(l.view.height) as i32;
+        assert!(page < l.max);
+        for (key, at) in [
+            (Key::PageDown, page),
+            (Key::End, l.max),
+            (Key::PageUp, l.max - page),
+            (Key::Home, 0),
+        ] {
+            c.event(Event::Key(key), 0);
+            assert_eq!(c.settings_layout().offset, at, "{key:?}");
+        }
+        // Eased where the wheel is, whatever the pointer is over.
+        smooth::smooth_scrolling(true);
+        c.event(Event::Key(Key::PageDown), 0);
+        assert!(c.smooth_tick(75));
+        assert!((1..page).contains(&c.settings_layout().offset));
+        assert!(!c.smooth_tick(150));
+        smooth::smooth_scrolling(false);
+        assert_eq!(c.settings_layout().offset, page);
     }
     #[test]
     fn language_pane_picks_by_pointer_and_keyboard() {
