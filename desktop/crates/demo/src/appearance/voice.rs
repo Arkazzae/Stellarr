@@ -248,7 +248,7 @@ fn foot_button(knob: Knob) -> Option<Button<'static>> {
 impl ChatScene {
     /// An event of the settings sheet: these panes' first, then the sheet's.
     pub(crate) fn settings_event(&mut self, e: Event, now_ms: u64) {
-        if !self.voice_pane_event(&e, now_ms) {
+        if !self.account_sheet_composing(&e) && !self.voice_pane_event(&e, now_ms) {
             self.appearance_event(e);
         }
         if let Some(delta) = self.appearance.paged.take() {

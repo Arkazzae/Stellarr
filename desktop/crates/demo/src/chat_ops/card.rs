@@ -1211,21 +1211,9 @@ impl ChatScene {
         }
         dragged
     }
-    /// Keeps what an input method composes in a field. True for what is the
-    /// method's alone: while it composes, the keys are too.
+    /// See [`crate::editor::heard_composing`].
     pub(crate) fn hear_composing(&mut self, e: &Event) -> bool {
-        match e {
-            Event::Preedit(words) => {
-                self.preedit.clone_from(words);
-                true
-            }
-            Event::Text(_) | Event::Down | Event::Blur => {
-                self.preedit.clear();
-                false
-            }
-            Event::Key(_) | Event::Extend(_) | Event::Tab { .. } => !self.preedit.is_empty(),
-            _ => false,
-        }
+        crate::editor::heard_composing(&mut self.preedit, e)
     }
     /// What is typed in a field, and the scrollbar of a textarea.
     pub(crate) fn paint_entry<H: Clone>(

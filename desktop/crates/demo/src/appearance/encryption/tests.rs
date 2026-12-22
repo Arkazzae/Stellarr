@@ -383,8 +383,13 @@ fn a_legacy_pin_moves_to_a_recovery_code() {
     let mut c = pane(s.clone());
     assert!(text(&c).contains(web!("e2ee.migrate.unlock")));
     press(&mut c, UNLOCK);
+    // An input method writes at the next box, as in the web's text field.
+    let boxes = card(&c).find(&Hit::Input).unwrap().at;
+    let (first, y) = c.ime_position().expect("a place for its window");
+    assert!(boxes.contains(first, y - 1) && c.typing());
     // Six digits and nothing else, however much is pasted.
     type_in(&mut c, "12 34x");
+    assert!(c.ime_position().unwrap().0 > first);
     assert!(off(&c, Hit::Submit));
     type_in(&mut c, "56789");
     assert_eq!(c.appearance.encryption.field.body, "123456");

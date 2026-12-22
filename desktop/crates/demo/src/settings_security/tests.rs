@@ -887,6 +887,68 @@ fn leaving_the_pane_forgets_what_was_typed() {
     assert_eq!(c.security_deadline(), None);
 }
 
+/// With a letter as the push-to-talk key, `typing` is what keeps it a letter.
+#[test]
+fn a_letter_that_talks_is_typed_in_the_forms_and_the_steps() {
+    let compose = |c: &mut ChatScene, words: &str| c.event(Event::Preedit(words.into()), 0);
+    let mut c = scene(1280, 800, Page::Login);
+    assert!(!c.typing() && c.ime_position().is_none());
+    click(&mut c, Target::Edit(Editing::Email));
+    click(&mut c, Target::Input(0));
+    let r = c.security_control(Target::Input(0)).unwrap();
+    let (x, y) = c.ime_position().expect("a place for its window");
+    assert!(c.typing() && r.contains(x, y));
+    compose(&mut c, "にほ");
+    assert!(c.ime_position().unwrap().0 > x);
+    c.draw(&mut Surface::recorder(1280, 800));
+    compose(&mut c, "");
+    // The password under it takes the letter too, and no input method.
+    click(&mut c, Target::Input(1));
+    assert!(c.typing() && c.ime_position().is_none());
+    compose(&mut c, "x");
+    c.event(Event::Text("v".into()), 0);
+    assert!(c.preedit.is_empty());
+    assert_eq!(c.account.fields[1].body, "v");
+
+    // Nothing is typed in a question, and a password in the step after it.
+    click(&mut c, Target::Remove(0));
+    assert!(!c.typing() && c.ime_position().is_none());
+    c.answer_security(true);
+    c.take_action();
+    c.security_told(Told::Password(None));
+    assert!(c.typing() && c.ime_position().is_none());
+    compose(&mut c, "x");
+    c.event(Event::Text("v".into()), 0);
+    c.event(Event::Key(Key::Enter), 0);
+    let Some(Action::Ceremony(Ceremony::Password(given))) = c.take_action() else {
+        panic!("no password sent")
+    };
+    assert_eq!(given.reveal(), "v");
+}
+
+#[test]
+fn an_input_method_names_a_new_method() {
+    let mut c = scene(1280, 800, Page::Login);
+    click(&mut c, Target::Way(Way::Totp));
+    c.take_action();
+    c.security_told(Told::Step(choose(true, true)));
+    c.security_told(Told::Step(enter()));
+    reach(&mut c, web!("auth.enroll.name"));
+    let (x, _) = c.ime_position().expect("a place for its window");
+    c.event(Event::Preedit("にほ".into()), 0);
+    assert!(c.typing() && c.ime_position().unwrap().0 > x);
+    c.draw(&mut Surface::recorder(1280, 800));
+    // It is not in the name yet, and the keys are the method's.
+    c.event(Event::Key(Key::Escape), 0);
+    c.event(Event::Preedit(String::new()), 0);
+    assert_eq!(c.ime_position().unwrap().0, x);
+    // The web's code is a field of text too, a digit in each of its cells.
+    reach(&mut c, web!("auth.mfa.code"));
+    assert!(c.typing() && c.ime_position().is_some());
+    reach(&mut c, web!("common.close"));
+    assert!(!c.typing() && c.ime_position().is_none());
+}
+
 #[test]
 fn a_running_change_does_not_wake_the_app_for_lists() {
     let mut c = scene(1280, 800, Page::Login);

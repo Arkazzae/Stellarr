@@ -65,12 +65,7 @@ impl ChatScene {
         }
         let typed = self.appearance.looks.typed.as_ref();
         Some(match typed.filter(|(k, _)| *k == knob) {
-            Some((_, words)) => Draft {
-                body: words.body.clone(),
-                caret: words.caret,
-                anchor: words.anchor,
-                ..Draft::default()
-            },
+            Some((_, words)) => words.clone(),
             None => Draft::kept(&self.look_kept(knob)),
         })
     }

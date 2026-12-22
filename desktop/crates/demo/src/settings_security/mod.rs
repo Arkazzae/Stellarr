@@ -8,11 +8,13 @@
 //! while one is open.
 use super::*;
 use crate::appearance::rows;
+use crate::chat_ops::card::Entry;
 use crate::controls::{Place, State};
 use stellarr_client::chat_ops::security::{Op as Task, View, say};
 use stellarr_client::chat_ops::{Op, ResultView};
 use stellarr_client::social::Secret;
 use stellarr_ui::motion::Pose;
+use stellarr_ui::text::Face;
 mod access;
 mod layout;
 mod pages;
@@ -247,12 +249,33 @@ impl Pane {
         let Target::Input(i) = t else { return None };
         Some((self.fields.get(i)?, self.masked(t)))
     }
+    /// What is typed in the box `r` of a form, and where in it the words go.
+    fn entry(&self, t: Target, r: Rect) -> Option<(Rect, Entry<()>)> {
+        let (draft, masked) = self.draft(t)?;
+        // The web's fields set 14/400, and 16 on a phone.
+        let face = Face::regular(if r.height > 46 { 16 } else { 14 });
+        let words = Rect::new(r.x + 15, r.y, r.width.saturating_sub(30), r.height);
+        let entry = if masked {
+            Entry::masked((), draft, face)
+        } else {
+            Entry::new((), Some(draft), "", face)
+        };
+        Some((words, entry))
+    }
     fn draft_mut(&mut self, t: Target) -> Option<&mut Draft> {
         let Target::Input(i) = t else { return None };
         self.fields.get_mut(i)
     }
 }
 impl ChatScene {
+    /// Where an input method puts its window in the box `r` of a form that has
+    /// the keyboard. As in a browser, it has none in a password.
+    pub(crate) fn security_form_ime(&self, r: Rect) -> Option<(i32, i32)> {
+        let target = self.sheet_focus()?;
+        let (words, entry) = self.account.entry(target, r)?;
+        let foot = entry.composing(&self.preedit).caret_foot(words);
+        (!self.account.masked(target)).then_some(foot)
+    }
     fn sharing(&self) -> bool {
         self.voice
             .as_ref()

@@ -28,6 +28,8 @@ const SMALL: Words = Words::new(12, 400, 145, DIM);
 /// `.address .set-input`: 13 px type, 8 px above and below it and a border.
 const FIELD_TALL: i32 = px(38) + 51;
 const FIELD_PAD: i32 = 15;
+/// The height of the caret in it.
+const TALL: u32 = 19;
 /// `.searchGroup ul` between its two lines.
 const LIST: i32 = 222;
 /// `.preview .ap-stage`.
@@ -94,6 +96,13 @@ impl Laid {
     }
 }
 
+/// How far the address goes to the left for its caret to show.
+fn shift(address: &Draft, field: Rect) -> i32 {
+    let room = field.width as i32 - 2 * FIELD_PAD;
+    let caret = Face::regular(13).caret_x(&address.body, address.caret);
+    (caret as i32 - room + 1).max(0)
+}
+
 impl Dialog {
     /// Puts the caret of the address under the pointer, or selects as far.
     pub(super) fn point(&mut self, laid: &Laid, x: i32, extend: bool) {
@@ -106,11 +115,8 @@ impl Dialog {
         words.anchor = extend.then_some(from);
         words.caret = Face::regular(13).caret_at(&words.body, x);
     }
-    /// How far the address goes to the left for its caret to show.
     fn shift(&self, field: Rect) -> i32 {
-        let room = field.width as i32 - 2 * FIELD_PAD;
-        let caret = Face::regular(13).caret_x(&self.address.body, self.address.caret);
-        (caret as i32 - room + 1).max(0)
+        shift(&self.address, field)
     }
     /// The list under the pointer scrolls until its end, and then the card.
     pub(super) fn roll(&mut self, laid: &Laid, pointer: Option<(i32, i32)>, by: i64) {
@@ -662,12 +668,12 @@ impl ChatScene {
         }
     }
     fn paint_address(&self, s: &mut Surface, r: Rect, dialog: &Dialog) {
-        const TALL: u32 = 19;
         let face = Face::regular(13);
-        let words = &dialog.address;
-        let writing = dialog.on == Spot::Address;
+        let writing = dialog.writes();
+        let ime = if writing { self.preedit.as_str() } else { "" };
+        let (words, own) = dialog.address.composing(ime);
         let line = r.y + in_input(13, r.height);
-        let left = r.x + FIELD_PAD - if writing { dialog.shift(r) } else { 0 };
+        let left = r.x + FIELD_PAD - if writing { shift(&words, r) } else { 0 };
         let across = |at: usize| left + face.caret_x(&words.body, at) as i32;
         let y = r.y + (r.height as i32 - TALL as i32) / 2;
         let wide = (r.width as i32 - 2 * FIELD_PAD + 2).max(0) as u32;
@@ -684,10 +690,23 @@ impl ChatScene {
             } else {
                 face.draw(s, left, line, &words.body, INK);
             }
+            let (from, to) = (across(own.start), across(own.end));
+            if from < to {
+                s.fill(Rect::new(from, y + 17, (to - from) as u32, 1), INK);
+            }
             if writing && chosen.is_empty() {
                 s.fill(Rect::new(across(words.caret), y, 1, TALL), INK);
             }
         });
+    }
+    /// Where an input method puts its window in the address.
+    pub(in crate::appearance) fn bring_ime(&self) -> Option<(i32, i32)> {
+        let dialog = self.appearance.looks.bring.as_ref()?;
+        let r = self.bring_laid(dialog).rect(Spot::Address)?;
+        let (words, _) = dialog.address.composing(&self.preedit);
+        let along = Face::regular(13).caret_x(&words.body, words.caret) as i32;
+        let x = r.x + FIELD_PAD - shift(&words, r) + along;
+        (dialog.writes()).then_some((x, r.y + (r.height + TALL) as i32 / 2))
     }
 }
 

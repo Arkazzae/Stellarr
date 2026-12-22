@@ -198,6 +198,7 @@ impl Login {
             Event::Wheel(by) => Event::Wheel(*by),
             Event::Tab { reverse } => Event::Tab { reverse: *reverse },
             Event::Text(text) => Event::Text(text.clone()),
+            Event::Preedit(words) => Event::Preedit(words.clone()),
             Event::Key(Key::Submit) => Event::Key(Key::Enter),
             Event::Key(key) => Event::Key(*key),
             Event::Extend(key) => Event::Extend(*key),

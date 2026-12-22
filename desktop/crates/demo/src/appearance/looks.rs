@@ -67,7 +67,7 @@ pub(super) enum Knob {
     Reset,
 }
 impl Knob {
-    fn range(self) -> Option<Range> {
+    pub fn range(self) -> Option<Range> {
         let (max, step) = match self {
             Self::Shade => (100, 5),
             Self::Blur => (24, 1),
@@ -128,6 +128,25 @@ pub(super) struct Looks {
 }
 
 impl Looks {
+    /// A question, a dialog or the colour card is open over the pane.
+    pub fn covered(&self) -> bool {
+        self.question.is_some()
+            || self.css.is_some()
+            || self.bring.is_some()
+            || self.picker.is_some()
+    }
+    /// What is open over the pane has the keyboard in a field.
+    pub fn typing(&self) -> bool {
+        if self.question.is_some() {
+            false
+        } else if let Some(editor) = &self.css {
+            editor.writes()
+        } else if let Some(dialog) = &self.bring {
+            dialog.writes()
+        } else {
+            (self.picker.as_ref()).is_some_and(|picker| picker.colour.typing())
+        }
+    }
     /// Puts a note at the theme file's row or at the picture's, or takes it
     /// away.
     pub fn tell(&mut self, file: bool, note: Option<Note>) {

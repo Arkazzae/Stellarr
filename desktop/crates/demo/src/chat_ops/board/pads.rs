@@ -521,9 +521,11 @@ impl ChatScene {
             _ => false,
         }
     }
-    /// A field of the main window has the keyboard, not the panel.
+    /// A field of the main window has the keyboard, or the settings over it,
+    /// not the panel.
     fn board_typing_elsewhere(&self) -> bool {
-        self.shell.board.panel.focus.is_none() && !self.in_popout() && self.typing()
+        let there = self.typing() || self.account_sheet_in_front();
+        self.shell.board.panel.focus.is_none() && !self.in_popout() && there
     }
     /// What has the keyboard under the panel gives it up.
     pub(crate) fn board_take_keys(&mut self) {

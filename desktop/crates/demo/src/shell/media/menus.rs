@@ -811,7 +811,8 @@ impl ChatScene {
         let Some(menu) = self.shell.pop.menu.take() else {
             return;
         };
-        if hangs && (self.in_popout() || !self.typing()) {
+        let taken = self.typing() || self.account_sheet_in_front();
+        if hangs && (self.in_popout() || !taken) {
             self.pop_take_keys(Some(self.pop_trigger(menu)))
         }
     }

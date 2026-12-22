@@ -360,12 +360,12 @@ mod tests {
         let mut scene = call(1280, 800);
         scene.focus.focused = None;
         assert!(!scene.typing());
-        // The composer takes plain keys as text, and so do the sheets.
+        // The composer takes plain keys as text. The settings over it do once
+        // one of their fields has the keyboard.
         scene.focus.focused = Some(Input);
         assert!(scene.typing());
-        scene.focus.focused = None;
         scene.more_settings();
-        assert!(scene.typing());
+        assert!(!scene.typing());
         // No talk key until the person picks one, as on the web.
         let v = scene.voice.as_ref().unwrap();
         assert_eq!(super::dock::talk_key(v), web!("keybinds.unassigned"));

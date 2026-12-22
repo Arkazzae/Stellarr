@@ -105,6 +105,8 @@ pub(super) struct Input<'a> {
     pub picked: std::ops::Range<usize>,
     /// How far the text was scrolled left before.
     pub slid: i32,
+    /// How much of the value before the caret an input method still composes.
+    pub composed: usize,
     pub placeholder: &'a str,
     pub invalid: bool,
     pub lead: Lead,
@@ -496,6 +498,12 @@ impl<'a> Pen<'a> {
                     s.fill(Rect::new(a, text.y, wide, text.height), BRAND);
                 }
                 f.script.draw(s, x, text.y, f.value, INK);
+                if let Some(at) = f.caret.filter(|_| f.composed > 0) {
+                    let (from, to) = (stands(at - f.composed), stands(at));
+                    let under = text.y + text.height as i32 - 1;
+                    let wide = (to - from).max(0) as u32;
+                    s.fill(Rect::new(from, under, wide, 1), INK);
+                }
                 if let Some(at) = f.caret.filter(|_| !picked) {
                     caret(s, stands(at), text, (f.value, at));
                 }

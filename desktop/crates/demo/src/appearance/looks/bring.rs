@@ -55,6 +55,10 @@ pub(in crate::appearance) struct Dialog {
     lists: [i32; 3],
 }
 impl Dialog {
+    /// The address has the keyboard.
+    pub fn writes(&self) -> bool {
+        self.on == Spot::Address
+    }
     pub fn new() -> Self {
         Self {
             address: Draft::default(),

@@ -8,7 +8,7 @@
 use super::*;
 use crate::accessibility::{Snapshot, Target as Access};
 use crate::chat_ops::card::{
-    BIG, Card, Deed, Entry, Fit, Heard, Mark, Pen, Piece, Row, Said, Short, Stir, unmasked,
+    BIG, Card, Deed, Entry, Fit, Heard, Mark, Pen, Piece, Row, Said, Short, Stir, foot, unmasked,
 };
 use crate::dialog::{SHORT, show};
 use crate::settings_frame::Dragged;
@@ -67,6 +67,13 @@ struct Pin {
     off: bool,
     danger: Color,
 }
+/// The box of the `i`th digit: 8 px between them, and as much again in the
+/// middle.
+fn digit(all: Rect, i: usize) -> Rect {
+    let w = (all.width - 6 * 8) / PIN as u32;
+    let x = all.x + i as i32 * (w as i32 + 8) + if i > 2 { 8 } else { 0 };
+    Rect::new(x, all.y, w, all.height)
+}
 impl Pin {
     fn place(&self, p: &mut Pen<Hit>) {
         let (w, h) = if self.full { (40, 48) } else { (44, 52) };
@@ -75,9 +82,7 @@ impl Pin {
         let all = Rect::new(left, p.top(), wide, h);
         let mut boxes = vec![];
         for i in 0..PIN {
-            // 8 px between them, and as much again in the middle.
-            let x = left + i as i32 * (w as i32 + 8) + if i > 2 { 8 } else { 0 };
-            let r = Rect::new(x, all.y, w, h);
+            let r = digit(all, i);
             let next = self.lit && i == self.typed;
             if next {
                 boxes.push(Piece::Halo(r, 10, SOFT));
@@ -169,6 +174,16 @@ pub(super) fn code_lines(code: &str, face: Face, room: u32) -> Vec<&str> {
 }
 
 impl Encryption {
+    /// One of the dialogs is open.
+    pub(in crate::appearance) fn asks(&self) -> bool {
+        !matches!(self.step, Step::Status)
+    }
+    /// The keyboard is on one of the web's fields: what is typed, the code to
+    /// copy, or the box that says it is kept.
+    pub(in crate::appearance) fn on_field(&self) -> bool {
+        let on = self.hold.focus;
+        matches!(on, Some(Hit::Input | Hit::Code | Hit::Saved))
+    }
     /// What the main button sends could be sent, as the web enables it.
     fn ready(&self) -> bool {
         if self.waiting() {
@@ -437,6 +452,18 @@ impl ChatScene {
         }
     }
 
+    /// Where an input method puts its window in an open dialog. Of what these
+    /// take only the PIN is no password on the web.
+    pub(in crate::appearance) fn encryption_ime(&self) -> Option<(i32, i32)> {
+        let e = &self.appearance.encryption;
+        let pin = matches!(e.step, Step::Unlock { pin: true });
+        if !pin || e.hold.focus != Some(Hit::Input) || e.waiting() {
+            return None;
+        }
+        let card = self.encryption_card()?;
+        let next = digit(card.find(&Hit::Input)?.at, e.field.body.len().min(PIN - 1));
+        Some((next.x + next.width as i32 / 2, foot(next)))
+    }
     /// The pointer over an open dialog.
     pub(crate) fn encryption_cursor(&self) -> Option<Cursor> {
         let card = self.encryption_card()?;

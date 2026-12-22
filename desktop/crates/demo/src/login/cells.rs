@@ -23,6 +23,11 @@ pub(super) fn rects(r: Rect) -> [Rect; COUNT] {
     })
 }
 
+/// The cell the next digit after `value` goes in.
+pub(super) fn next(r: Rect, value: &str) -> Rect {
+    rects(r)[value.chars().count().min(COUNT - 1)]
+}
+
 pub(super) fn paint(s: &mut Surface, kit: &Kit, r: Rect, value: &str, focus: bool, invalid: bool) {
     let current = value.chars().count().min(COUNT - 1);
     let digits = value.chars().map(Some).chain(std::iter::repeat(None));

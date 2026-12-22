@@ -52,12 +52,12 @@ impl Login {
     /// The text shown in a field and the caret's byte index in it.
     pub(super) fn shown_value(&self, f: Field) -> (String, usize) {
         let d = self.draft(f);
-        let body = if self.dotted(f) {
-            "•".repeat(d.body.chars().count())
-        } else {
-            d.body.clone()
-        };
-        (body, self.shown_at(f, d.caret))
+        if self.dotted(f) {
+            let dots = "•".repeat(d.body.chars().count());
+            return (dots, self.shown_at(f, d.caret));
+        }
+        let (d, _) = d.composing(self.composed(f));
+        (d.body.clone(), d.caret)
     }
     /// Where byte `at` of what is typed in `f` is in what shows.
     fn shown_at(&self, f: Field, at: usize) -> usize {
@@ -78,6 +78,10 @@ impl Login {
     }
     /// What is selected in the text shown in a field.
     pub(super) fn shown_selection(&self, f: Field) -> Range<usize> {
+        // What is composed took its place.
+        if !self.composed(f).is_empty() {
+            return 0..0;
+        }
         let picked = self.draft(f).selection();
         self.shown_at(f, picked.start)..self.shown_at(f, picked.end)
     }

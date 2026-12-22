@@ -1,7 +1,7 @@
 use super::*;
 use crate::suggestions::people::scroll_mark;
-use std::ops::Range;
 use std::sync::atomic::{AtomicI32, AtomicUsize, Ordering::Relaxed};
+use std::{borrow::Cow, ops::Range};
 use stellarr_ui::text::{bidi, mono};
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -10,6 +10,35 @@ mod history;
 mod markers;
 pub(crate) use hand::Hand;
 pub(crate) use history::Past;
+
+/// Keeps in `words` what an input method composes in a field. True for what is
+/// the method's alone: while it composes, the keys are too.
+pub(crate) fn heard_composing(words: &mut String, e: &Event) -> bool {
+    match e {
+        Event::Preedit(now) => {
+            words.clone_from(now);
+            true
+        }
+        Event::Text(_) | Event::Down | Event::Blur => {
+            words.clear();
+            false
+        }
+        Event::Key(_) | Event::Extend(_) | Event::Tab { .. } => !words.is_empty(),
+        _ => false,
+    }
+}
+/// The words, the caret and the selection. What can be taken back stays with
+/// the field, and so does where it is scrolled to.
+impl Clone for Draft {
+    fn clone(&self) -> Self {
+        Self {
+            body: self.body.clone(),
+            caret: self.caret,
+            anchor: self.anchor,
+            ..Self::default()
+        }
+    }
+}
 
 impl Draft {
     pub(super) fn selection(&self) -> Range<usize> {
@@ -25,6 +54,19 @@ impl Draft {
             return;
         }
         self.change(range, text)
+    }
+    /// The words as they are painted while an input method composes `ime` in
+    /// them, and what of them is still its own.
+    pub(super) fn composing(&self, ime: &str) -> (Cow<'_, Self>, Range<usize>) {
+        if ime.is_empty() {
+            return (Cow::Borrowed(self), 0..0);
+        }
+        let mut words = self.clone();
+        let picked = self.selection();
+        let own = picked.start..picked.start + ime.len();
+        words.body.replace_range(picked, ime);
+        (words.caret, words.anchor) = (own.end, None);
+        (Cow::Owned(words), own)
     }
     /// `insertEmojiAt`: puts an emoji at the start of the selection, spaced
     /// from the words around it so that what is typed next starts a word.
@@ -325,14 +367,19 @@ impl ChatScene {
     /// as the web's `isEditableTarget`: a field has the keyboard, or a sheet
     /// with fields of its own is open over the chat.
     pub fn typing(&self) -> bool {
+        if self.account_sheet_in_front() {
+            return self.account_sheet_typing();
+        }
         self.ime_position().is_some()
             || self.emoji.field().is_some() && !self.emoji.away()
             || self.tools.is_open()
             || self.role_colour_typing()
             || self.social_typing()
-            || self.appearance.open
     }
     pub fn ime_position(&self) -> Option<(i32, i32)> {
+        if self.account_sheet_in_front() {
+            return self.account_sheet_ime();
+        }
         if self.shell.card.is_some() {
             return self.profile_ime();
         }
@@ -373,13 +420,18 @@ impl ChatScene {
             field.filter(|c| matches!(c, Control::Input | Control::Query))?;
             (self.editor_rect(), self.editor(), self.editor_hand())
         };
+        Some(self.draft_foot(r, draft, hand))
+    }
+    /// The foot of the caret of `draft` as [`Self::paint_draft`] lays it out in
+    /// `r`, after what an input method composes.
+    pub(super) fn draft_foot(&self, r: Rect, draft: &Draft, hand: Hand) -> (i32, i32) {
         let l = draft.layout(r, hand);
         let caret = l
             .composition(draft, &self.preedit)
             .map_or_else(|| l.x + hand.measure(&self.preedit) as i32, |(_, _, x)| x);
         let (top, tall) = hand.caret(l.first(r), l.current, 1.);
         let x = l.left(r, l.current, caret) + caret;
-        Some((x.min(r.x + r.width as i32 - 1), top + tall as i32))
+        (x.min(r.x + r.width as i32 - 1), top + tall as i32)
     }
     /// How the message fields are written in, in a window `w` wide.
     pub(super) fn message_hand(&self, w: u32) -> Hand {

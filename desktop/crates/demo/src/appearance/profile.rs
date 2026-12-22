@@ -129,6 +129,11 @@ impl Profile {
         self.saved = false;
         self.browsing = None;
     }
+    /// Whether field `i` can be typed in: the bio cannot while it shows as the
+    /// card will.
+    pub fn takes(&self, i: u8) -> bool {
+        self.account.is_some() && (i != 2 || !self.preview)
+    }
     fn edited(&mut self) {
         self.saved = false;
         self.saved_until = None;
@@ -188,6 +193,10 @@ fn line_move(d: &mut Draft, up: bool, extend: bool) {
     };
     d.anchor = extend.then_some(d.anchor.unwrap_or(d.caret));
     d.caret = target;
+}
+/// How field `i` is written in.
+pub(super) fn hand(i: u8) -> Hand {
+    if i == 2 { Hand::PLAIN } else { Hand::ONE }
 }
 /// Where a field's text sits inside its box: 12 px in from the bio's, and
 /// 14 from the line of the others.
@@ -552,6 +561,11 @@ impl ChatScene {
         let y = g.y.min(lowest).max(d.y + side);
         Some(Rect::new(g.x, y, g.width, g.height))
     }
+    /// Where an input method puts its window in the search of the bio's grid.
+    pub(super) fn bio_emoji_ime(&self) -> Option<(i32, i32)> {
+        let area = self.bio_picker_area().filter(|_| self.emoji.searching())?;
+        Some(self.emoji.caret(self.emoji_place(area, false)))
+    }
     /// While the bio's grid is open it takes every event: Escape or a press
     /// outside closes only the grid, and a pick goes into the bio.
     pub(super) fn bio_emoji_event(&mut self, e: &Event) -> bool {
@@ -694,7 +708,7 @@ impl ChatScene {
         let Some(Target::Field(i)) = self.appearance.focus else {
             return false;
         };
-        if self.appearance.profile.account.is_none() || i == 2 && self.appearance.profile.preview {
+        if !self.appearance.profile.takes(i) {
             return false;
         }
         let i = i as usize;
@@ -708,10 +722,6 @@ impl ChatScene {
                 self.format_bio(u8::from(matches!(e, Event::Key(Key::Italic))));
                 return true;
             }
-            Event::Preedit(value) => {
-                self.preedit = value.clone();
-                return true;
-            }
             _ => {}
         }
         let p = &mut self.appearance.profile;
@@ -719,7 +729,6 @@ impl ChatScene {
         let before = d.body.clone();
         match e {
             Event::Text(text) => {
-                self.preedit.clear();
                 let mut text = text
                     .replace("\r\n", "\n")
                     .replace('\r', "\n")
@@ -1122,7 +1131,7 @@ impl ChatScene {
                     s,
                     text_rect(item.target, r),
                     &p.fields[i as usize],
-                    if i == 2 { Hand::PLAIN } else { Hand::ONE },
+                    hand(i),
                     hint,
                     focus,
                 );

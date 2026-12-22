@@ -4,7 +4,7 @@ use super::*;
 use crate::controls::{Button, Kit, Look, Place, State, Well};
 use stellarr_ui::icons::draw as icon;
 use stellarr_ui::motion::FAST;
-use stellarr_ui::text::{Face, in_input};
+use stellarr_ui::text::Face;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Tone {
@@ -105,34 +105,9 @@ impl ChatScene {
             },
             Piece::Field(r, target, _) => {
                 kit.field(s, *r, Well::Set, state, a.refused(*target));
-                let Some((draft, masked)) = a.draft(*target) else {
-                    return;
-                };
-                let inner = Rect::new(r.x + 14, r.y, r.width.saturating_sub(28), r.height);
-                s.with_clip(inner, |s| {
-                    // The web's fields set 14/400, and 16 on a phone.
-                    let size = if r.height > 46 { 16 } else { 14 };
-                    let face = Face::new(size, 400);
-                    let ty = r.y + in_input(size, r.height);
-                    let shown;
-                    let (body, at) = if masked {
-                        shown = "•".repeat(draft.body.chars().count());
-                        let at = draft.body[..draft.caret].chars().count() * '•'.len_utf8();
-                        (shown.as_str(), at)
-                    } else {
-                        (draft.body.as_str(), draft.caret)
-                    };
-                    let caret = face.caret_x(body, at);
-                    let start =
-                        inner.x - caret.saturating_sub(inner.width.saturating_sub(4)) as i32;
-                    if focused && draft.anchor.is_some() {
-                        s.fill(Rect::new(inner.x, ty, inner.width, size + 4), BRAND)
-                    }
-                    face.draw(s, start, ty, body, INK);
-                    if focused {
-                        s.fill(Rect::new(start + caret as i32, ty, 1, size + 4), INK)
-                    }
-                });
+                if let Some((words, entry)) = a.entry(*target, *r) {
+                    self.paint_entry(s, words, &entry, focused)
+                }
             }
         }
     }

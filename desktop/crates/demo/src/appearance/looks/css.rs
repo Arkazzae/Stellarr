@@ -84,6 +84,22 @@ impl Editor {
             problem: None,
         }
     }
+    /// The keyboard is in the text.
+    pub fn writes(&self) -> bool {
+        self.on == Spot::Text
+    }
+    /// It as an input method composes `ime` in the text, and what of the text
+    /// is still the method's.
+    fn composing(&self, ime: &str, room: (u32, i32)) -> (Self, Span<usize>) {
+        let (words, own) = self.words.composing(ime);
+        let mut editor = Self {
+            words: words.into_owned(),
+            problem: None,
+            ..*self
+        };
+        editor.follow(room);
+        (editor, own)
+    }
     pub fn source(&self) -> &str {
         &self.words.body
     }
@@ -435,6 +451,10 @@ impl ChatScene {
     }
     fn paint_source(&self, s: &mut Surface, card: &Card, editor: &Editor) {
         let (room, _) = card.room();
+        let writing = editor.writes();
+        let composed = (writing && !self.preedit.is_empty())
+            .then(|| editor.composing(&self.preedit, card.room()));
+        let (editor, own) = (composed.as_ref()).map_or((editor, 0..0), |(e, own)| (e, own.clone()));
         let x = card.text.x + PAD.0;
         // The text goes on under the padding, up to the line of the field.
         let well = card.text;
@@ -444,7 +464,6 @@ impl ChatScene {
         let lines = editor.lines(room);
         let row = editor.row(&lines);
         let chosen = editor.words.selection();
-        let writing = editor.on == Spot::Text;
         let shown = Rect::new(x - 1, edge, room + 2, (foot - edge).max(0) as u32);
         s.with_clip(shown, |s| {
             for (i, line) in lines.iter().enumerate() {
@@ -463,11 +482,28 @@ impl ChatScene {
                 }
                 let line = LineBox::below(14, LINE as u32, top, LINE * i as i32);
                 mono::draw(s, x, line, text, 14, BODY);
+                let (from, to) = (across(own.start), across(own.end));
+                if from < to {
+                    s.fill(Rect::new(from, y + 18, (to - from) as u32, 1), BODY);
+                }
                 if writing && i == row {
                     s.fill(Rect::new(across(editor.words.caret), y + 2, 1, 18), INK);
                 }
             }
         });
+    }
+    /// Where an input method puts its window in the text.
+    pub(in crate::appearance) fn css_ime(&self) -> Option<(i32, i32)> {
+        let editor = self.appearance.looks.css.as_ref().filter(|e| e.writes())?;
+        let card = self.css_card(editor);
+        let (room, tall) = card.room();
+        let (editor, _) = editor.composing(&self.preedit, (room, tall));
+        let lines = editor.lines(room);
+        let row = editor.row(&lines);
+        let before = &editor.source()[lines[row].start..editor.words.caret];
+        let x = card.text.x + PAD.0 + mono::width(before, 14) as i32;
+        let y = card.text.y + PAD.1 - editor.scroll + tall_of(row) + 20;
+        Some((x, y))
     }
     /// The dialog alone, for a reader: nothing under it can be reached.
     pub(in crate::appearance) fn accessible_css(&self, tree: &mut Snapshot) -> bool {

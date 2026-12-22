@@ -216,6 +216,8 @@ pub struct Login {
     page: Page,
     origin: String,
     drafts: [Draft; FIELDS],
+    /// What an input method composes in the field with the keyboard.
+    preedit: String,
     shown: bool,
     focus: Focus<Id>,
     /// The keyboard was used last, which shows where the focus is.
@@ -344,6 +346,7 @@ impl Login {
             page: Page::Instance,
             origin: String::new(),
             drafts: Default::default(),
+            preedit: String::new(),
             shown: false,
             focus: Focus::default(),
             keyed: false,
@@ -815,6 +818,14 @@ impl Login {
                 .is_some_and(|w| w.kind == WayKind::Recovery)
     }
 
+    /// What an input method composes in `f`.
+    fn composed(&self, f: Field) -> &str {
+        if self.focus.focused == Some(Id::Field(f)) {
+            &self.preedit
+        } else {
+            ""
+        }
+    }
     /// Whether the message on the page is about `f`.
     fn invalid(&self, f: Field) -> bool {
         let Some((field, _)) = &self.problem else {
@@ -846,6 +857,7 @@ impl Login {
             caret: (self.focus.focused == Some(id) && !self.busy).then_some(shown.1),
             picked: self.shown_selection(f),
             slid: self.slid,
+            composed: self.composed(f).len(),
             placeholder,
             invalid: self.invalid(f),
             lead: match f {
@@ -874,16 +886,28 @@ impl Login {
         let Some(Id::Field(f)) = self.focus.focused else {
             return None;
         };
-        if self.busy || f.secret() || self.in_cells(f) {
+        if self.busy || f.secret() {
             return None;
         }
         let r = self.rect(Id::Field(f))?;
+        if self.in_cells(f) {
+            let next = cells::next(r, self.value(f));
+            return Some((next.x + next.width as i32 / 2, next.y + next.height as i32));
+        }
         let shown = self.shown_value(f);
         let input = self.input(f, &shown, "");
         let inner = input.inner(r);
         let caret = input.script.caret_x(&shown.0, shown.1) as i32;
         let x = inner.x - input.shift(inner.width) + caret;
         Some((x, inner.y + inner.height as i32))
+    }
+
+    /// Whether what has the keyboard is one of the web's `input`s.
+    pub(crate) fn typing(&self) -> bool {
+        matches!(
+            self.focus.focused,
+            Some(Id::Field(_) | Id::Keep | Id::Remember | Id::Saved)
+        )
     }
 
     fn rect(&self, id: Id) -> Option<Rect> {
@@ -956,6 +980,14 @@ impl Login {
             self.pointer = (x, y);
         }
         if self.app_list(&event) {
+            return None;
+        }
+        // A password keeps nothing of what is composed.
+        if matches!(event, Event::Preedit(_)) && self.ime_position().is_none() {
+            self.preedit.clear();
+            return None;
+        }
+        if crate::editor::heard_composing(&mut self.preedit, &event) {
             return None;
         }
         if matches!(event, Event::Blur) {

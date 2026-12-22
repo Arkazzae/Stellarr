@@ -10,6 +10,7 @@ mod looks;
 mod presets;
 use presets::PRESETS;
 mod tones;
+mod typing;
 pub(crate) use tones::Tones;
 mod device;
 pub use device::DeviceTheme;

@@ -294,6 +294,15 @@ impl ChatScene {
         true
     }
 
+    /// A question or a step is open over the settings.
+    pub(crate) fn security_step_open(&self) -> bool {
+        self.account.question.is_some() || self.account.steps.is_some()
+    }
+    /// The open step, unless a question stands over it.
+    pub(crate) fn security_step(&self) -> Option<&Login> {
+        let asked = self.account.question.is_some();
+        self.account.steps.as_deref().filter(|_| !asked)
+    }
     /// A question or a step has all input while it is open, whichever pane
     /// is behind it.
     pub(super) fn step_input(&mut self, e: &Event) -> bool {

@@ -42,6 +42,13 @@ impl Hand {
             Self::Code => mono::width(&words[..at], Self::CODE),
         }
     }
+    /// The height of the caret.
+    fn tall(self) -> u32 {
+        match self {
+            Self::Name(face) => face.size() + 6,
+            Self::Code => Self::CODE + 4,
+        }
+    }
     fn at(self, words: &str, x: u32) -> usize {
         match self {
             Self::Name(face) => face.caret_at(words, x),
@@ -331,24 +338,23 @@ impl ChatScene {
         let a = &self.appearance;
         let kept = Draft::kept(&self.look_kept(knob));
         let typed = a.looks.typed.as_ref().filter(|(k, _)| *k == knob);
-        let words = typed.map_or(&kept, |(_, words)| words);
         let writing = a.focus == Some(Target::Looks(knob));
+        let ime = if writing { self.preedit.as_str() } else { "" };
+        let (words, own) = typed.map_or(&kept, |(_, words)| words).composing(ime);
         let hand = self.look_hand(knob);
         let inside = hand.inside(r);
         let left = inside.x
             - if writing {
-                hand.shift(words, inside.width)
+                hand.shift(&words, inside.width)
             } else {
                 0
             };
         let across = |at: usize| left + hand.x(&words.body, at) as i32;
         let seen = Rect::new(inside.x - 1, r.y + 1, inside.width + 2, r.height - 2);
-        let (line, tall) = match hand {
-            Hand::Name(face) => (
-                LineBox::from(r.y + in_input(face.size(), r.height)),
-                face.size() + 6,
-            ),
-            Hand::Code => (LineBox::centred(Hand::CODE, r.y, r.height), Hand::CODE + 4),
+        let tall = hand.tall();
+        let line = match hand {
+            Hand::Name(face) => LineBox::from(r.y + in_input(face.size(), r.height)),
+            Hand::Code => LineBox::centred(Hand::CODE, r.y, r.height),
         };
         let bar = r.y + (r.height as i32 - tall as i32) / 2;
         s.with_clip(seen, |s| {
@@ -363,10 +369,25 @@ impl ChatScene {
                 Hand::Name(face) => face.draw(s, left, line, &words.body, ink),
                 Hand::Code => mono::draw(s, left, line, &words.body, Hand::CODE, ink),
             }
+            let (from, to) = (across(own.start), across(own.end));
+            if from < to {
+                let under = bar + tall as i32 - 2;
+                s.fill(Rect::new(from, under, (to - from) as u32, 1), ink);
+            }
             if writing && chosen.is_empty() {
                 s.fill(Rect::new(across(words.caret), bar, 1, tall), INK);
             }
         });
+    }
+    /// Where an input method puts its window in the field `r`.
+    pub(in crate::appearance) fn look_ime(&self, knob: Knob, r: Rect) -> Option<(i32, i32)> {
+        let kept = self.look_words(knob)?;
+        let (words, _) = kept.composing(&self.preedit);
+        let hand = self.look_hand(knob);
+        let inside = hand.inside(r);
+        let along = hand.x(&words.body, words.caret) as i32;
+        let x = inside.x - hand.shift(&words, inside.width) + along;
+        Some((x, r.y + (r.height + hand.tall()) as i32 / 2))
     }
     /// What lies over the pane: the colour card or what the thing under the
     /// pointer means, and the dialogs.
