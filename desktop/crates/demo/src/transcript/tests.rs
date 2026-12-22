@@ -260,7 +260,9 @@ fn links_and_covered_spoilers_in_a_message_take_the_keyboard() {
             .is_some_and(|w| w.ends_with(&format!(": Zobacz mapę nocy i {label}")))
     };
     let message = tree.items.iter().position(said).unwrap();
-    assert_eq!(tree.items[message + 1].node.label(), Some("mapę nocy"));
+    let after = tree.items[message + 1..].iter().take(3);
+    let after: Vec<_> = after.filter_map(|i| i.node.label()).collect();
+    assert_eq!(after, ["Profil: emil", "emil", "mapę nocy"]);
     // A link takes Enter alone.
     c.take_action();
     c.event(Event::Text(" ".into()), 0);
@@ -289,6 +291,50 @@ fn links_and_covered_spoilers_in_a_message_take_the_keyboard() {
     c.event(Event::Text(" ".into()), 0);
     let copied = c.take_action();
     assert!(matches!(copied, Some(Action::Copy(code)) if code.trim_end() == "let a = 1;"));
+}
+
+#[test]
+fn the_answered_message_and_the_author_take_the_keyboard() {
+    use crate::accessibility::{Item, Snapshot, Target};
+    let mut c = scene(1280, 800);
+    c.members(vec![("ola".into(), "ola".into(), true)]);
+    let mut answer = wire("b", "ola", "zgoda");
+    answer.reply_to = Some(stellarr_client::Quote {
+        id: "a".into(),
+        author_name: "Ada".into(),
+        preview: "idziemy?".into(),
+    });
+    sync(&mut c, &[wire("a", ME, "idziemy?"), answer]);
+    let stops = [HeadStop::Reply, HeadStop::Face, HeadStop::Name].map(|stop| Head(1, stop));
+    let mut list = vec![];
+    c.entry_stops(&mut list);
+    let from = list.iter().position(|(c, _)| *c == stops[0]).unwrap();
+    let order: Vec<_> = list[from..].iter().map(|(c, _)| *c).take(3).collect();
+    assert_eq!(order, stops);
+    // The line that quotes is the button itself; the author's two come after
+    // the message, before anything in its words.
+    c.focus.focused = Some(stops[1]);
+    let tree = Snapshot::new(1., None, Some(&c)).items;
+    let named = |i: &Item| i.node.label().or(i.node.value()).unwrap_or("").to_owned();
+    let quote = tree
+        .iter()
+        .position(|i| *i.target() == Target::Shell(stops[0]));
+    let read: Vec<_> = tree[quote.unwrap()..][..4].iter().map(named).collect();
+    let quoted = "@Ada idziemy?";
+    assert_eq!(
+        [&*read[0], &read[2], &read[3]],
+        [quoted, "Profil: ola", "ola"]
+    );
+    assert!(read[1].ends_with(": zgoda"), "{read:?}");
+    assert_eq!(tree.iter().filter(|i| named(i) == quoted).count(), 1);
+    // The keyboard is over the message, not in it, so its toolbar stays away.
+    assert_eq!(c.toolbar_rows(), [None; 2]);
+    c.event(Event::Key(Key::Enter), 0);
+    assert!(c.shell.card.is_some());
+    c.shell.card = None;
+    c.focus.focused = Some(stops[0]);
+    c.event(Event::Text(" ".into()), 0);
+    assert!(c.flash(0).is_some());
 }
 
 #[test]
@@ -1137,6 +1183,8 @@ fn tab_walks_each_message_toolbar_then_its_chips() {
     assert_eq!(
         order,
         [
+            Head(0, HeadStop::Face),
+            Head(0, HeadStop::Name),
             Quick(0, 0),
             Quick(0, 1),
             Quick(0, 2),
@@ -1144,6 +1192,8 @@ fn tab_walks_each_message_toolbar_then_its_chips() {
             Reply(0),
             Thread(0),
             ReactionChip(0, 0),
+            Head(1, HeadStop::Face),
+            Head(1, HeadStop::Name),
             Quick(1, 0),
             Quick(1, 1),
             Quick(1, 2),

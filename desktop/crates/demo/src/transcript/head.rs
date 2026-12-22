@@ -21,6 +21,16 @@ pub(crate) enum Spot {
     Reply(usize),
 }
 
+/// What takes the keyboard in the lines over a block, as the web's buttons.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum HeadStop {
+    /// The answered message, where a press goes.
+    Reply,
+    /// The author's face and name, which open the same card.
+    Face,
+    Name,
+}
+
 /// `.reply-ref`: the answered message on one line.
 struct ReplyRef {
     area: Rect,
@@ -111,6 +121,50 @@ impl ChatScene {
     pub(crate) fn answers_at(&self, i: usize, x: i32, y: i32) -> bool {
         self.reply_ref(&self.front(), i)
             .is_some_and(|r| r.name.is_some() && r.area.contains(x, y))
+    }
+    /// The stops over the channel's row `i`, in the order of the web's page.
+    pub(crate) fn head_stops(&self, i: usize) -> Vec<(HeadStop, Rect)> {
+        let front = self.front();
+        if front.private() {
+            return vec![];
+        }
+        let reply = self.reply_ref(&front, i).filter(|r| r.name.is_some());
+        let mut stops: Vec<_> = reply
+            .map(|r| (HeadStop::Reply, r.area))
+            .into_iter()
+            .collect();
+        if let Some([face, name]) = self.author_places(i) {
+            stops.extend([(HeadStop::Face, face), (HeadStop::Name, name)]);
+        }
+        stops
+    }
+    fn head_rect(&self, i: usize, stop: HeadStop) -> Option<Rect> {
+        let mut stops = self.head_stops(i).into_iter();
+        stops.find(|(s, _)| *s == stop).map(|(_, r)| r)
+    }
+    pub(crate) fn press_head(&mut self, i: usize, stop: HeadStop) {
+        if self.head_rect(i, stop).is_some() {
+            match stop {
+                HeadStop::Reply => self.open_answered(i),
+                HeadStop::Face => self.open_author(i, true),
+                HeadStop::Name => self.open_author(i, false),
+            };
+        }
+    }
+    /// The ring on the line, face or name the keyboard is on.
+    pub(crate) fn paint_head_ring(&self, s: &mut Surface) {
+        if let Some(Control::Head(i, stop)) = self.focus.focused
+            && self.keyed(true)
+            && let Some(r) = self.head_rect(i, stop)
+        {
+            let radius = match stop {
+                HeadStop::Reply => 6,
+                HeadStop::Face => r.width / 2,
+                HeadStop::Name => 4,
+            };
+            let kit = self.kit(crate::controls::Place::Room, ROOM);
+            kit.ring(s, r, radius);
+        }
     }
     /// `.reply-line` over row `i`: the elbow down to the author's face,
     /// then the answered message, lit under the pointer.

@@ -28,7 +28,7 @@ pub(crate) use chips::{Pop, popped};
 pub(crate) use confirm::Deleting;
 pub(crate) use edit::{EditInput, EditPart, EditSave, Editing};
 pub(crate) use front::{Front, Marks, Origin};
-pub(crate) use head::Spot;
+pub(crate) use head::{HeadStop, Spot};
 pub(crate) use jumbo::pictographic;
 #[cfg(test)]
 pub(crate) use menu::Item as MenuEntry;
@@ -148,7 +148,8 @@ pub(crate) fn entry_of(c: Control) -> Option<usize> {
         | Control::EditSave(i)
         | Control::Poll(i, _)
         | Control::Meeting(i, _)
-        | Control::Words(i, _) => Some(i),
+        | Control::Words(i, _)
+        | Control::Head(i, _) => Some(i),
         _ => None,
     }
 }
@@ -172,6 +173,7 @@ pub(crate) fn entry_moved(c: Control, j: usize) -> Control {
         Poll(_, part) => Poll(j, part),
         Meeting(_, part) => Meeting(j, part),
         Words(_, stop) => Words(j, stop),
+        Head(_, stop) => Head(j, stop),
         other => other,
     }
 }
@@ -383,7 +385,9 @@ impl ChatScene {
         if self.entry_layer_open() || self.tools.is_open() {
             return None;
         }
-        let i = self.focus.focused.and_then(entry_of)?;
+        // The lines over a block are not in the entry, so they do not light it.
+        let held = |c: &Control| !matches!(c, Control::Head(..));
+        let i = self.focus.focused.filter(held).and_then(entry_of)?;
         (i < self.room().messages.len()).then_some(i)
     }
     /// The messages whose toolbars hang: the one holding focus
@@ -634,9 +638,10 @@ impl ChatScene {
         None
     }
     /// Keyboard stops of the visible messages, in the web's DOM order: the
-    /// toolbar's buttons, which its stand-in hands focus to, the editor,
-    /// the links and spoilers in the words, the previews, the players and
-    /// the chips. A phone keeps its disclosure.
+    /// answered message, the author's face and name, the toolbar's buttons,
+    /// which its stand-in hands focus to, the editor, the links and spoilers
+    /// in the words, the previews, the players and the chips. A phone keeps
+    /// its disclosure.
     pub(crate) fn entry_stops(&self, list: &mut Vec<(Control, Rect)>) {
         if !self.entries_open() {
             return;
@@ -650,6 +655,8 @@ impl ChatScene {
             if !seen(&self.entry_rect(i)) {
                 continue;
             }
+            let head = self.head_stops(i).into_iter().filter(|(_, r)| seen(r));
+            list.extend(head.map(|(stop, r)| (Control::Head(i, stop), r)));
             if let Some(r) = self.more_rect(i) {
                 list.push((Control::More(i), r))
             } else {
@@ -690,6 +697,7 @@ impl ChatScene {
     pub(crate) fn paint_entries_over(&self, s: &mut Surface) {
         self.paint_poll_tips(s);
         self.paint_words_ring(s);
+        self.paint_head_ring(s);
         self.paint_toolbar(s);
     }
     /// The phone's dots over row `i` of `front`: lit under the pointer and

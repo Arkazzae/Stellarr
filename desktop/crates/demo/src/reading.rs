@@ -348,17 +348,15 @@ impl ChatScene {
         let Some((x, y)) = self.pointer else {
             return false;
         };
+        self.answers_at(i, x, y) && self.open_answered(i)
+    }
+    /// Goes to the message that row `i` answers.
+    pub(super) fn open_answered(&mut self, i: usize) -> bool {
         let row = &self.room().messages[i];
-        let Some(id) = row
-            .wire()
-            .and_then(|m| m.reply_to.as_ref())
-            .map(|q| q.id.clone())
-        else {
+        let quote = row.wire().and_then(|m| m.reply_to.as_ref());
+        let Some(id) = quote.map(|q| q.id.clone()) else {
             return false;
         };
-        if !self.answers_at(i, x, y) {
-            return false;
-        }
         self.jump_to(self.active, id);
         true
     }

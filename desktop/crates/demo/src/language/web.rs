@@ -1098,6 +1098,7 @@ macro_rules! web {
     ("message.edit.label") => { tr!("Edytuj wiadomość", "Edit message", "Nachricht bearbeiten") };
     ("message.edited") => { tr!("(edytowano)", "(edited)", "(bearbeitet)") };
     ("message.goLatest") => { tr!("Przejdź do najnowszych wiadomości", "Go to the latest messages", "Gehen Sie zu den neuesten Nachrichten") };
+    ("message.goTo") => { tr!("Przejdź do wiadomości", "Go to message", "Zur Nachricht gehen") };
     ("message.loadOlder") => { tr!("Wczytaj starsze wiadomości", "Load older messages", "Ältere Nachrichten laden") };
     ("message.loadingOlder") => { tr!("Wczytywanie starszych wiadomości…", "Loading older messages…", "Ältere Nachrichten werden geladen…") };
     ("message.markRead") => { tr!("Oznacz jako przeczytane", "Mark as read", "Als gelesen markieren") };

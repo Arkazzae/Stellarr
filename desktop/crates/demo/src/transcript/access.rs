@@ -167,6 +167,24 @@ impl ChatScene {
         let strip =
             |from: u32, height: u32| Rect::new(clip.x, top + from as i32, clip.width, height);
         row.accessible_dividers(tree, i, strip(row.block_lead(style), 0), clip);
+        let thread = front.thread();
+        let head = match front.origin {
+            Origin::Channel => self.head_stops(i),
+            _ => vec![],
+        };
+        let aside = self.panel_has_focus();
+        let button = |tree: &mut Snapshot, stop: HeadStop, r: Rect, name: &str| {
+            let Some(r) = r.intersection(clip) else {
+                return;
+            };
+            let c = Control::Head(i, stop);
+            let focused = self.focus.focused == Some(c) && !aside;
+            let node = tree.control(Target::Shell(c), r, Role::Button, name, focused);
+            match stop {
+                HeadStop::Reply => node.set_description(web!("message.goTo")),
+                _ => node.set_has_popup(HasPopup::Dialog),
+            }
+        };
         let mut from = row.day_inset(style);
         if let Some(height) = row.notice() {
             let words = self.notice_words(i).unwrap_or_default();
@@ -177,13 +195,13 @@ impl ChatScene {
             from = row.head_top(style);
             let line = |line| row.target(i, Some(line));
             if let Some(words) = row.quoted() {
-                say(
-                    tree,
-                    line(Line::Reply),
-                    strip(from, row.reply_line(style)),
-                    clip,
-                    &words,
-                );
+                // It leads to the message it quotes, where it is known.
+                if let Some((stop, r)) = head.first().filter(|(s, _)| *s == HeadStop::Reply) {
+                    button(tree, *stop, *r, &words);
+                } else {
+                    let r = strip(from, row.reply_line(style));
+                    say(tree, line(Line::Reply), r, clip, &words);
+                }
                 from += row.reply_line(style);
             }
             if let Some(used) = row.used_command() {
@@ -197,17 +215,27 @@ impl ChatScene {
                 from = row.author_top(style);
             }
         }
+        let author = self.author_of(row);
         let whose = !row.grouped || front.timeline.visible().next() == Some(i);
-        let whose = whose.then(|| self.author_of(row));
+        let whose = whose.then_some(author);
         // A thread's polls, pictures and players have no nodes of their own.
-        let words = row.spoken(whose, &row.whole(!front.thread()));
+        let words = row.spoken(whose, &row.whole(!thread));
         let height = front.timeline.height(i).saturating_sub(from);
         say(tree, row.target(i, None), strip(from, height), clip, &words);
         // A conversation's own controls bring the words of its rows.
         if front.private() {
             return;
         }
-        let thread = front.thread();
+        for (stop, r) in head {
+            match stop {
+                HeadStop::Reply => {}
+                HeadStop::Face => {
+                    let name = tr_fmt!("Profil: {}", "Profile: {}", "Profil: {}", author);
+                    button(tree, stop, r, &name);
+                }
+                HeadStop::Name => button(tree, stop, r, author),
+            }
+        }
         let stops = if thread {
             self.thread_row_words(i)
         } else {
@@ -220,7 +248,7 @@ impl ChatScene {
                     let held = self.thread_word_focused() == Some((i, stop));
                     (Target::ThreadWords(i, stop), held)
                 } else {
-                    let held = self.focus.focused == Some(c) && !self.panel_has_focus();
+                    let held = self.focus.focused == Some(c) && !aside;
                     (Target::Shell(c), held)
                 };
                 let lit = self.lit_language(front.list(), i, stop);

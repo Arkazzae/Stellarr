@@ -29,13 +29,17 @@ impl ChatScene {
         let (Some(target), Some([face, _])) = (self.author_target(i), self.author_places(i)) else {
             return false;
         };
+        self.open_author(i, target == face)
+    }
+    /// The card of the author of row `i`, beside their face or their name.
+    pub(crate) fn open_author(&mut self, i: usize, face: bool) -> bool {
         let row = &self.channel_front().messages[i];
         let Some(meta) = &row.remote else {
             return false;
         };
         let anchor = Anchor::Post {
             message: meta.id.clone(),
-            face: target == face,
+            face,
         };
         if let Some(from) = row.wire().and_then(|m| m.integration.as_ref()) {
             let posted = Posted {

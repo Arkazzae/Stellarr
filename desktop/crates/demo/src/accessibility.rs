@@ -1220,8 +1220,8 @@ impl ChatScene {
                     }
                 }
             }
-            // What stands in a message's words was read with them.
-            if matches!(c, Words(..)) {
+            // What stands over a message and in its words was read with it.
+            if matches!(c, Words(..) | Head(..)) {
                 continue;
             }
             let Some(name) = self.entry_control_name(c) else {

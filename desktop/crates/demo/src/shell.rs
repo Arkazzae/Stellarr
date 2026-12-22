@@ -128,6 +128,9 @@ pub(super) enum Control {
     /// A link, a covered spoiler or a code block's copy button in a row's
     /// words, as a keyboard stop.
     Words(usize, inline::stops::Stop),
+    /// The answered message, the face or the name over a block, as a
+    /// keyboard stop.
+    Head(usize, transcript::HeadStop),
     /// A part of the player of a row's attachment.
     Clip(usize, usize, chat_ops::ClipPart),
     /// A picture of a row's attachments, for the pointer.
@@ -1443,6 +1446,7 @@ impl ChatScene {
                 self.focus.focused = Some(Input)
             }
             Words(i, stop) => self.press_words(i, stop),
+            Head(i, stop) => self.press_head(i, stop),
             Preview(i, k) => self.press_channel_card(i, k),
             RowAt(i) => {
                 if !self.follow_reply(i) && !self.author_card(i) && !self.activate_text(i) {
