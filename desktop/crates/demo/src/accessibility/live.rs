@@ -19,6 +19,8 @@ pub(crate) enum Line {
     /// Why joining the call's activity failed.
     ActivityRefused,
     Notice,
+    /// The server is older than the app expects.
+    OldServer,
     Edit,
     /// What the channel's field says under itself: why the last message did
     /// not go, or that the words are not kept here.
@@ -175,6 +177,9 @@ impl ChatScene {
         }
         if self.social.open {
             self.live_uploads(tree);
+        }
+        if let Some((_, words)) = self.old_server_words() {
+            tree.live(Line::OldServer, words, Live::Polite);
         }
         if !channel {
             return;

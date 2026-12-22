@@ -126,6 +126,7 @@ fn session_of(api: Arc<Api>, out: &Output) -> Chat<'_> {
         catchup: catchup::Catchup::default(),
         vault: crate::e2ee::Vault::default(),
         wallpaper: tokio::sync::watch::channel(Default::default()).0,
+        back: tokio::sync::watch::channel(()).0,
         photos: mpsc::channel(1).0,
         images: mpsc::channel(1).0,
         api,

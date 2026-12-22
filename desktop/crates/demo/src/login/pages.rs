@@ -284,6 +284,10 @@ impl Login {
             p.checking(web!("auth.login.checking"));
             return;
         }
+        if let Some(version) = self.facts.as_ref().and_then(|f| f.older) {
+            p.note(&crate::old_server::before_signing_in(version));
+            p.space(16);
+        }
         let label = web!("auth.login.identifier");
         self.field(p, Field::Identifier, label, "", None);
         let forgot = (Id::Forgot, web!("auth.login.forgot"));

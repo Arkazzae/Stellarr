@@ -1,5 +1,6 @@
 //! Native text chat. One worker owns the session, socket and transcript.
 //! UI calls never block on a queue, network request or disk operation.
+pub mod age;
 pub mod attention;
 mod auth;
 pub mod awake;
@@ -200,6 +201,9 @@ pub enum Shut {
 #[derive(Debug)]
 pub enum Event {
     Gif(gifs::Update),
+    /// The server turned out to be older than the app expects, or no longer
+    /// is. Nothing comes of one that is new enough or does not say.
+    ServerAge(age::Age),
     Alerts(attention::Settings),
     /// The signed-in account as the server has it, read at connect.
     Account(Box<chat_ops::admin::Account>),

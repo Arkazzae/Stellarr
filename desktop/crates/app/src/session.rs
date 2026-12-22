@@ -96,6 +96,7 @@ fn reach(update: &Update) -> Option<Cause> {
         | Update::Heard(_)
         | Update::Post(_)
         | Update::Gif(_)
+        | Update::ServerAge(_)
         | Update::Presence(..)
         | Update::Running(_)
         | Update::RunningChanged(..)
@@ -2265,6 +2266,12 @@ impl Session {
             Update::DeveloperMode(value) => {
                 if let Some(chat) = &mut self.chat {
                     chat.set_developer_mode(value)
+                }
+            }
+            Update::ServerAge(age) => {
+                if let Some(chat) = &mut self.chat {
+                    let file = stellarr_client::age::location(&self.origin);
+                    chat.old_server_update(age, file)
                 }
             }
             Update::Gif(update) => {

@@ -34,6 +34,8 @@ pub struct Facts {
     /// page offers them: one button each.
     pub providers: Vec<SignInProvider>,
     pub passkey: bool,
+    /// The version of an instance older than this app expects.
+    pub older: Option<crate::age::Version>,
 }
 
 /// One identity provider of the instance, as web `SignInProvider`.
@@ -126,6 +128,7 @@ pub(crate) async fn facts(client: &Client, origin: &str) -> ResultWire<Facts> {
         setup: registration["setupRequired"].as_bool().ok_or(INVALID)?,
         providers: oidc.map(|o| providers(&o)).unwrap_or_default(),
         passkey: passkey.is_ok_and(|p| p["available"] == true),
+        older: crate::age::older(origin, &about),
     })
 }
 

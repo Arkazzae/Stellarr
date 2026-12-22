@@ -58,6 +58,7 @@ mod gifs;
 mod images;
 mod inline;
 mod lines;
+mod old_server;
 mod outline;
 pub use inline::mentions;
 mod room_header;
@@ -403,6 +404,9 @@ pub struct ChatScene {
     scheduled_heard: Option<Vec<stellarr_client::live::Queued>>,
     /// The address of the server signed in to.
     home: String,
+    /// That server is older than the app expects, and the notice about it
+    /// has not been closed.
+    old_server: Option<old_server::OldServer>,
     /// The Discord import the person left running or unread, for the dialog
     /// to return to.
     discord_job: Option<String>,
@@ -505,6 +509,7 @@ impl ChatScene {
             scheduled_stale: false,
             scheduled_heard: None,
             home: String::new(),
+            old_server: None,
             discord_job: None,
             locale_choice: None,
             appearance: Appearance::initial(),
@@ -592,6 +597,7 @@ impl ChatScene {
         }
         if !self.room_in_call() {
             self.panel.constrain(&mut next);
+            self.place_old_server(&mut next);
         }
         self.shell.stage.laid_out = self.stage_shown();
         if self.panel.reading() {

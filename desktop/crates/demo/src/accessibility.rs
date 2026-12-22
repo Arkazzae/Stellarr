@@ -898,7 +898,15 @@ impl ChatScene {
                 && log.is_none()
                 && !matches!(
                     c,
-                    Menu | Notifications | History | Roster | Search | Query | Prev | Next | Close
+                    Menu | Notifications
+                        | History
+                        | Roster
+                        | Search
+                        | Query
+                        | Prev
+                        | Next
+                        | Close
+                        | OldServerClose
                 )
             {
                 tree.inside = room;
@@ -918,6 +926,14 @@ impl ChatScene {
                 node.set_level(4);
                 node.set_label(words.as_str());
                 tree.plain(Target::Read, *r, node);
+            }
+            if c == OldServerClose
+                && under.is_none()
+                && let Some((r, words)) = self.old_server_words()
+            {
+                let mut node = Node::new(Role::Label);
+                node.set_value(words);
+                tree.plain(Target::Read, r, node);
             }
             // A command stands in the field in place of the draft.
             if c == Input && self.accessible_arguments(tree, picked) {
@@ -1085,6 +1101,7 @@ impl ChatScene {
                     web!("message.unread")
                 }
                 Latest => web!("message.goLatest"),
+                OldServerClose => web!("common.close"),
                 Input => {
                     r = g.text;
                     item = self.composer_name();

@@ -191,6 +191,8 @@ struct Served {
     login: Option<Value>,
     /// The session the bootstrap was asked with.
     bootstrap: Option<Option<String>>,
+    /// What it was asked for the sign-in page. A session asks for the first
+    /// of it too, on its own.
     facts: usize,
     logout: bool,
     hubs: Vec<WebSocket<TcpStream>>,
@@ -212,7 +214,7 @@ fn serve(stand: &Stand, opening: &str, stop: &AtomicBool) -> Served {
             joining.push(std::thread::spawn(move || join(&origin, asked.stream)));
         } else if let Some(data) = facts(line) {
             assert_eq!(asked.cookie, None, "{line} asked with a session");
-            served.facts += 1;
+            served.facts += usize::from(line.starts_with("GET /api/auth/"));
             answer(asked.stream, "200 OK", "", &data);
         } else if let Some(data) = background(line) {
             answer(asked.stream, "200 OK", "", &data);
@@ -347,7 +349,7 @@ fn restart(stand: &Stand, refuse: bool) -> bool {
         }
         Event::Recovery(Recovery::Instance(facts)) => {
             assert_eq!(facts.name, "Test");
-            assert_eq!(served.facts, 4);
+            assert_eq!(served.facts, 3);
             assert_eq!(served.bootstrap.is_some(), refuse);
             false
         }

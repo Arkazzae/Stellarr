@@ -174,6 +174,7 @@ async fn session(
         let wallpaper_user = scope.user_id.clone();
         let (wallpaper, refresh) =
             tokio::sync::watch::channel(crate::images::wallpaper::Refresh::Account);
+        let (back, returned) = tokio::sync::watch::channel(());
         let (photos, requests) = mpsc::channel(8);
         let locker = match keys.take() {
             Some((user, locker)) if user == scope.user_id => locker,
@@ -183,6 +184,7 @@ async fn session(
             layout,
             photos,
             wallpaper,
+            back,
             marks,
             catchup: catchup::Catchup::default(),
             vault: crate::e2ee::Vault::new(locker),
@@ -214,6 +216,7 @@ async fn session(
         let wallpaper_api = chat.api.clone();
         let gallery_api = chat.api.clone();
         let gif_api = (*chat.api).clone();
+        let age_api = gif_api.clone();
         let (emoji, emoji_updates) = tokio::sync::watch::channel(());
         let emoji_api = chat.api.clone();
         let image_api = (*chat.api).clone();
@@ -228,6 +231,7 @@ async fn session(
             .await;
         let result = tokio::select! {
             _=async {crate::gifs::serve(gif_api,out).await; std::future::pending::<()>().await}=>unreachable!(),
+            _=async {crate::age::serve(age_api,returned,out).await; std::future::pending::<()>().await}=>unreachable!(),
             _=voice_thread.serve(voice_api,voice_rx,out,ends,key_requests)=>unreachable!(),
             _=crate::images::emoji::serve(emoji_api,emoji_updates,out)=>return Err(NETWORK),
             result=chat.listen(rx,emoji,&mut key_inbox,own,&mut saves)=>result,
@@ -297,6 +301,8 @@ struct Chat<'a> {
     catchup: catchup::Catchup,
     vault: crate::e2ee::Vault,
     wallpaper: tokio::sync::watch::Sender<crate::images::wallpaper::Refresh>,
+    /// The lost connection is back.
+    back: tokio::sync::watch::Sender<()>,
     photos: mpsc::Sender<crate::images::Photo>,
     images: crate::images::Sender,
     api: Arc<Api>,
@@ -1246,6 +1252,7 @@ impl Chat<'_> {
                             }
                             if std::mem::take(&mut missed) {
                                 self.wallpaper.send_replace(crate::images::wallpaper::Refresh::Account);
+                                self.back.send_replace(());
                                 changes = crate::live::Changes::all();
                                 notify_at = Some(Instant::now());
                             }

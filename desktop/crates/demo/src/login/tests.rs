@@ -35,6 +35,7 @@ fn facts(name: &str, setup: bool, passkey: bool) -> Facts {
         setup,
         providers: Vec::new(),
         passkey,
+        older: None,
     }
 }
 fn provider(id: &str, name: &str, sign_up: bool) -> entry::SignInProvider {
@@ -47,6 +48,12 @@ fn provider(id: &str, name: &str, sign_up: bool) -> entry::SignInProvider {
             format!("/api/auth/oidc/{id}/login")
         },
         sign_up,
+    }
+}
+fn older_than_the_app() -> Facts {
+    Facts {
+        older: stellarr_client::age::Version::read("0.6.1"),
+        ..facts("Nocna ekipa", false, false)
     }
 }
 /// An instance with three providers, two of which may make accounts.
@@ -906,6 +913,23 @@ fn a_broken_session_offers_to_connect_to_the_same_server_again() {
 }
 
 #[test]
+fn an_older_server_is_named_over_the_form() {
+    let shown = |facts| {
+        let login = probed(680, 900, facts);
+        let form = login.rect(Id::Submit).unwrap();
+        let items = accessibility::Snapshot::new(1., Some(&login), None).items;
+        let words = |i: accessibility::Item| i.node.value().or(i.node.label()).map(str::to_owned);
+        let said: Vec<String> = items.into_iter().filter_map(words).collect();
+        (said.into_iter().find(|w| w.contains("0.6.1")), form.y)
+    };
+    let (line, lower) = shown(older_than_the_app());
+    let line = line.unwrap();
+    assert!(line.contains(&stellarr_client::age::EXPECTED.to_string()));
+    let (none, form) = shown(facts("Nocna ekipa", false, false));
+    assert!(none.is_none() && form < lower);
+}
+
+#[test]
 fn instance_answers_lead_to_setup_sign_in_or_offline() {
     let mut login = Login::new(680, 900, String::new());
     login.event(Event::Text("chat.example.test".into()));
@@ -1586,6 +1610,9 @@ fn sample(w: u32, h: u32) -> Vec<(&'static str, Login)> {
     let mut known = Login::new(w, h, origin());
     known.facts = Some(facts("Nocna ekipa", false, false));
     named.push(("known", known));
+    let mut older = Login::new(w, h, origin());
+    older.facts = Some(older_than_the_app());
+    named.push(("older", older));
     let mut providers = Login::new(w, h, origin());
     providers.facts = Some(with_providers("Nocna ekipa", true));
     named.push(("providers", providers));

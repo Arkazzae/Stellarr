@@ -27,6 +27,8 @@ pub(super) enum Control {
     Server(usize),
     Older,
     Latest,
+    /// Closes the notice that the server is older than the app expects.
+    OldServerClose,
     Social,
     AccountMenu,
     /// Your own activity's row in the rail's footer: shows its window, or
@@ -337,6 +339,8 @@ pub(super) struct Geometry {
     pub view: Rect,
     /// The messages' part of the view, their scrollbar included.
     pub viewport: Rect,
+    /// The card over the messages that says the server is too old.
+    pub old_server: Option<Rect>,
     /// What the scrollbar takes off that, see [ChatScene::fit_room].
     pub bar: u32,
     pub field: Rect,
@@ -406,6 +410,7 @@ impl Geometry {
             h,
             view: Rect::new(x, TOP, width, h.saturating_sub(TOP as u32)),
             viewport,
+            old_server: None,
             // Most histories are longer than their room.
             bar: scroll_bar::WIDTH,
             field,
@@ -816,6 +821,7 @@ impl ChatScene {
             list.push((Next, Rect::new(end - 76, TOP + 4, 30, 30)));
             list.push((Close, Rect::new(end - 44, TOP + 4, 30, 30)));
         }
+        list.extend(self.old_server_button());
         if !self.panel.reading() {
             self.bar_controls(list);
         }
@@ -1486,6 +1492,7 @@ impl ChatScene {
             RailActivity => self.rail_activity_press(),
             RailActivityClose => self.rail_activity_close(),
             Latest => self.catch_up(),
+            OldServerClose => self.close_old_server(),
             ShowScheduled => self.open_scheduled(),
             DropTime => self.drop_channel_time(),
             Chip(n, part) => {

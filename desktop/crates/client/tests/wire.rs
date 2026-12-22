@@ -38,11 +38,12 @@ impl Server {
         self.accept_foreground("")
     }
     fn accept_foreground(&self, expected: &str) -> TcpStream {
-        // Account preferences, social badges, what runs on the voice channels
-        // and what is counted of channels nobody opened race channel sync.
-        // Match complete request lines so unrelated requests still fail the
-        // script.
-        const BACKGROUND: [&str; 7] = [
+        // The server's age, account preferences, social badges, what runs on
+        // the voice channels and what is counted of channels nobody opened
+        // race channel sync. Match complete request lines so unrelated
+        // requests still fail the script.
+        const BACKGROUND: [&str; 8] = [
+            "GET /.well-known/stellarr/client",
             "GET /api/emoji",
             "GET /api/config/gifs",
             "GET /api/social",
@@ -147,6 +148,9 @@ impl Server {
         )));
         let cookie = if path.ends_with("login") {
             "Set-Cookie: ignored=abc\r\nSet-Cookie: stellarr-dev-session=secret; path=/; httponly\r\n"
+        } else if path.starts_with("GET /.well-known/") {
+            assert!(!headers.contains("cookie: "));
+            ""
         } else {
             assert!(headers.contains("cookie: stellarr-dev-session=secret\r\n"));
             assert!(headers.contains(&format!("x-stellarr-server: {server}\r\n")));

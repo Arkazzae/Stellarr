@@ -14,6 +14,8 @@ Start on **Połącz z serwerem**. Enter an instance origin such as `https://chat
 
 The app asks the instance what it offers first. An empty instance opens the owner setup and a known one opens sign-in with its name. An address that does not answer shows **Serwer nie odpowiada** with **Spróbuj ponownie**; **Zmień** at the foot goes back to the address. A server whose certificate this computer does not trust shows **Połączenie nie jest prywatne** with the certificate's SHA-256 fingerprint; see [servers the client accepts](../packaging/README.md#servers-the-client-accepts).
 
+On a server older than the app expects, sign-in says so and a card over the messages, **Ten serwer ma starszą wersję Stellarr**, names both versions; **Zamknij** puts it away until the app or the server changes, and whoever runs the server can update it.
+
 With `STELLARR_URL` set, or else at the instance you last signed in to, the app opens sign-in for that address and shows **Sprawdzanie sesji…** until it answers. With a session kept on this device the app's outline shows instead until the app opens. If the app cannot open, a card says why and offers **Spróbuj ponownie**, with **Zmień adres serwera** under it. An account removed or banned from the server sees **Brak dostępu do serwera** with the reason and **Wyloguj się**.
 
 You can sign in to a server with no readable text channel. The card in the room then offers **Znajomi** and, if you can manage something on the server, **Serwer** for its settings.
@@ -482,6 +484,7 @@ Settings go to a `stellarr` folder under `%APPDATA%` on Windows, `~/Library/Appl
 | `voice`, `voice-participants` | Each account's voice settings, and how each other person sounds to you |
 | `stage-v1.json`, `activity-dock-v1.json`, `activity-window-v1.json` | How the call's stage and an activity's dock and window were left |
 | `recent-reactions` | The emoji used last, for each server address |
+| `server-notices` | The versions the notice about an older server was closed for, for each server address |
 
 Sealed files go to `stellarr` under `%LOCALAPPDATA%` on Windows, `~/Library/Application Support` on macOS, or `$XDG_DATA_HOME` or `~/.local/share` on Linux: the account's [encryption keys](direct-security.md#keys-kept-on-this-device) and the safety-code record, a kept [session](direct-security.md#sessions-kept-on-this-device) and the mark of a remembered device, and [drafts](direct-security.md#drafts-kept-on-this-device) with their files. The log goes to its own folder, named above, where the lock that keeps one copy running also sits on Linux when `$XDG_RUNTIME_DIR` is unset. Turning on start with the system adds an autostart entry, on macOS a login item.
 

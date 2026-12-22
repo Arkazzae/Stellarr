@@ -119,6 +119,9 @@ impl Reader {
                             self.older = *has_older;
                         }
                         Event::Error(e) | Event::SendFailed(_, e) => panic!("client error: {e}"),
+                        // This server is never older than the app it is
+                        // tested with, whatever stands before it.
+                        Event::ServerAge(age) => panic!("not an old server: {age:?}"),
                         _ => {}
                     }
                     if done(&event, self) {

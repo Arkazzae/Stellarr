@@ -44,10 +44,20 @@ pub(crate) struct Laid<'a> {
     pub actions: Vec<Rect>,
     glyph: Rect,
     /// Where the words are, and from which hundredth of a pixel down.
-    copy: Rect,
+    pub copy: Rect,
     top: i32,
     title: Vec<&'a str>,
     words: Vec<&'a str>,
+}
+
+/// What the card is painted in.
+struct Hues {
+    ground: Color,
+    line: Color,
+    tile: Color,
+    glyph: Color,
+    title: Color,
+    words: Color,
 }
 
 /// The pointer and the keyboard on an action, by its place.
@@ -116,20 +126,44 @@ impl<'a> ErrorNotice<'a> {
     }
 
     pub fn paint(&self, s: &mut Surface, laid: &Laid, tones: &Tones, hands: Hands) {
-        let danger = tones.danger_line;
-        s.rounded(laid.card, 10, tones.danger_soft);
-        s.border(laid.card, 10, 1, danger);
-        s.rounded(laid.glyph, 6, PANEL);
-        icons::draw(s, self.icon, laid.glyph.x + 7, laid.glyph.y + 7, 19, RED);
+        let hues = Hues {
+            ground: tones.danger_soft,
+            line: tones.danger_line,
+            tile: PANEL,
+            glyph: RED,
+            title: RED,
+            words: INK,
+        };
+        self.painted(s, laid, tones, hands, hues)
+    }
+    /// The same card for what is worth knowing and has not failed, in the
+    /// colours of the web's `.dm-req`.
+    pub fn paint_calm(&self, s: &mut Surface, laid: &Laid, tones: &Tones, hands: Hands) {
+        let hues = Hues {
+            ground: PANEL,
+            line: LINE,
+            tile: OVER,
+            glyph: BODY,
+            title: INK,
+            words: BODY,
+        };
+        self.painted(s, laid, tones, hands, hues)
+    }
+    fn painted(&self, s: &mut Surface, laid: &Laid, tones: &Tones, hands: Hands, hues: Hues) {
+        s.rounded(laid.card, 10, hues.ground);
+        s.border(laid.card, 10, 1, hues.line);
+        s.rounded(laid.glyph, 6, hues.tile);
+        let (x, y) = (laid.glyph.x + 7, laid.glyph.y + 7);
+        icons::draw(s, self.icon, x, y, 19, hues.glyph);
         let x = laid.copy.x;
         let mut top = laid.top;
         for line in &laid.title {
-            TITLE.draw(s, x, text_y(13, top, TITLE_LINE), line, RED);
+            TITLE.draw(s, x, text_y(13, top, TITLE_LINE), line, hues.title);
             top += TITLE_LINE;
         }
         top += BELOW;
         for line in &laid.words {
-            WORDS.draw(s, x, text_y(13, top, WORDS_LINE), line, INK);
+            WORDS.draw(s, x, text_y(13, top, WORDS_LINE), line, hues.words);
             top += WORDS_LINE;
         }
         let tint = FAST.calm(Calm::None);
@@ -140,7 +174,7 @@ impl<'a> ErrorNotice<'a> {
             let face = if hot && !down { OVER } else { PANEL };
             let line = match (hot, n) {
                 (true, _) => tones.line_strong,
-                (_, 0) => danger,
+                (_, 0) => hues.line,
                 _ => LINE,
             };
             let ink = if hot || n == 0 { INK } else { BODY };
