@@ -140,11 +140,11 @@ impl<'a> Spot<'a> {
                 // 12 px on the page's 1.6.
                 y += 800 + 1920 + 400;
             }
-            let words: Vec<_> = label.wrap(choice.label, room).collect();
+            let words: Vec<_> = label.wrap_strictly(choice.label, room).collect();
             let why: Vec<_> = if choice.detail.is_empty() {
                 Vec::new()
             } else {
-                detail.wrap(choice.detail, room).collect()
+                detail.wrap_strictly(choice.detail, room).collect()
             };
             let mut text = words.len() as u32 * 135 * label.size();
             if !why.is_empty() {

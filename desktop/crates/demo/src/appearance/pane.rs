@@ -186,7 +186,7 @@ impl Pane {
     pub fn note(&mut self, text: impl Into<Cow<'static, str>>) {
         let text = text.into();
         let width = self.width.saturating_sub(8);
-        let lines = wrap(&text, 13, width).count().max(1) as u32;
+        let lines = Face::regular(13).strict_count(&text, width).max(1);
         let r = Rect::new(self.x + 4, self.y, width, lines * 19);
         self.decor
             .push(Decor::Wrap(r, text, Face::regular(13), 19, DIM));
@@ -441,7 +441,7 @@ impl ChatScene {
             }
             Decor::Wrap(r, text, face, line, color) => {
                 let top = r.y - dy + centred_in(face.size(), 100 * line, *line);
-                for (i, row) in face.wrap(text, r.width).enumerate() {
+                for (i, row) in face.wrap_strictly(text, r.width).enumerate() {
                     face.draw(s, r.x, top + (*line * i as u32) as i32, row, *color);
                 }
             }

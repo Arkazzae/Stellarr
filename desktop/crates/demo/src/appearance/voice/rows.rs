@@ -70,7 +70,7 @@ impl Column {
         if text.is_empty() {
             return;
         }
-        for row in face.wrap(text, self.room) {
+        for row in face.wrap_strictly(text, self.room) {
             self.line(self.left, self.y, row, face, line, color);
             self.y += laid(line);
         }
@@ -576,7 +576,7 @@ impl ChatScene {
         } else {
             let (top, room) = (c.y, c.room);
             c.room = room.saturating_sub(16 + wide);
-            let words = face.line_count(note, c.room) as i32 * laid(DETAIL);
+            let words = face.strict_count(note, c.room) as i32 * laid(DETAIL);
             let tall = words.max(row);
             c.y = top + (tall - words) / 2;
             c.text(note, face, DETAIL, DIM);

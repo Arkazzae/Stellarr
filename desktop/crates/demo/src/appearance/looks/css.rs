@@ -263,7 +263,7 @@ impl ChatScene {
         let head = y;
         y += 25 + 6;
         let help: Vec<_> = Face::regular(14)
-            .wrap(web!("theme.css.help"), inner)
+            .wrap_strictly(web!("theme.css.help"), inner)
             .map(|line| {
                 y += 21;
                 (y - 21, line)
@@ -278,7 +278,7 @@ impl ChatScene {
         let mut problem = vec![];
         if let Some(text) = &editor.problem {
             foot += 16;
-            for line in Face::regular(13).wrap(text, inner.saturating_sub(24).max(1)) {
+            for line in Face::regular(13).wrap_strictly(text, inner.saturating_sub(24).max(1)) {
                 problem.push((foot, line.to_owned()));
                 foot += 19;
             }

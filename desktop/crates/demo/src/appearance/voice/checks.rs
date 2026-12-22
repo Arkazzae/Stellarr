@@ -148,9 +148,9 @@ impl Column {
         self.left = left + 21 + tile as i32;
         self.room = room.saturating_sub(32 + tile + if below { 0 } else { 10 + wide });
         let (bold, plain) = (Face::new(12, 600), STATUS);
-        let words = bold.line_count(title, self.room) as i32 * laid(1680)
+        let words = bold.strict_count(title, self.room) as i32 * laid(1680)
             + 200
-            + plain.line_count(message, self.room) as i32 * laid(1800);
+            + plain.strict_count(message, self.room) as i32 * laid(1800);
         let least = if below { tile } else { tile.max(high) };
         let row = words.max(100 * least as i32);
         self.y = top + 1100 + (row - words) / 2;

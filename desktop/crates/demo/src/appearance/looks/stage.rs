@@ -195,12 +195,14 @@ impl ChatScene {
             } else {
                 0
             };
-            let first = face.wrap(text, room.saturating_sub(lead).max(1)).next();
+            let first = face
+                .wrap_strictly(text, room.saturating_sub(lead).max(1))
+                .next();
             let first = first.unwrap_or_default();
             lines.push((gap, lead as i32, first));
             let rest = text[first.len()..].trim_start();
             if !rest.is_empty() {
-                lines.extend(face.wrap(rest, room).map(|line| (0, 0, line)));
+                lines.extend(face.wrap_strictly(rest, room).map(|line| (0, 0, line)));
             }
         }
         let gaps: i32 = lines.iter().map(|l| l.0).sum();

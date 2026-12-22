@@ -19,7 +19,11 @@ pub(crate) const fn text_y(size: u32, top: i32, line: i32) -> LineBox {
 }
 
 fn greedy(face: Face, text: &str, width: u32) -> Vec<&str> {
-    face.wrap(text, width).collect()
+    face.wrap_strictly(text, width).collect()
+}
+/// The least whole width that takes `text` on one line.
+fn wide(face: Face, text: &str) -> u32 {
+    face.run_advance(text).div_ceil(64) as u32
 }
 /// `text-wrap: balance`: the narrowest lines that are no more than the text
 /// needs anyway.
@@ -42,7 +46,7 @@ pub(crate) fn balance(face: Face, text: &str, width: u32) -> Vec<&str> {
 }
 fn fits(face: Face, text: &str, width: u32) -> bool {
     text.split([' ', '\n', '\r'])
-        .all(|word| face.width(word) <= width)
+        .all(|word| wide(face, word) <= width)
 }
 /// `text-wrap: pretty`: as the lines fill, unless that leaves one word alone
 /// on the last. Then the lines before it are as evenly full as they can be
@@ -82,7 +86,7 @@ fn evenly(face: Face, text: &str, width: u32, count: usize) -> Option<Vec<&str>>
         for (from, way) in ways[ways.len() - 1].iter().enumerate() {
             let Some((cost, _)) = *way else { continue };
             for (to, best) in next.iter_mut().enumerate().skip(from + 1) {
-                let Some(free) = width.checked_sub(face.width(line(from, to))) else {
+                let Some(free) = width.checked_sub(wide(face, line(from, to))) else {
                     break;
                 };
                 let cost = cost + u64::from(free).pow(2);
@@ -95,7 +99,7 @@ fn evenly(face: Face, text: &str, width: u32, count: usize) -> Option<Vec<&str>>
     }
     let ends = (0..words.len().saturating_sub(1)).filter_map(|from| {
         let (cost, _) = ways[count - 1][from]?;
-        (face.width(line(from, words.len())) <= width).then_some((cost, from))
+        (wide(face, line(from, words.len())) <= width).then_some((cost, from))
     });
     let mut from = ends.min()?.1;
     let mut lines = vec![line(from, words.len())];
@@ -163,6 +167,14 @@ mod tests {
         let text = "Wiederherstellungscode ja";
         let width = FACE.width("Wiederherstellungscode") + 2;
         assert_eq!(balance(FACE, text, width), ["Wiederherstellungscode", "ja"]);
+    }
+    /// Chrome breaks what is wider than its room by any part of a pixel.
+    #[test]
+    fn a_line_a_hair_too_wide_is_broken() {
+        let face = Face::regular(14);
+        let foot = "Nie masz konta? Na serwer Stellarr dołącza się z\u{a0}zaproszenia.";
+        assert_eq!(face.width(foot), 380);
+        assert_eq!([380, 381].map(|w| pretty(face, foot, w).len()), [2, 1]);
     }
     #[test]
     fn boxes_end_where_the_next_begins() {
