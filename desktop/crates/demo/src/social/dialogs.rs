@@ -344,11 +344,11 @@ fn owned<'a>(lines: impl Iterator<Item = &'a str>) -> Vec<String> {
     lines.map(str::to_owned).collect()
 }
 /// A recovery code over as many lines as it needs: a line ends at a hyphen.
-fn code_lines(code: &str, size: u32, room: u32) -> Vec<String> {
+fn code_lines(code: &str, face: Face, room: u32) -> Vec<String> {
     let mut lines = vec![String::new()];
     for group in code.split_inclusive('-') {
         let last = lines.last_mut().expect("starts with one");
-        if !last.is_empty() && width(last, size) + width(group, size) > room {
+        if !last.is_empty() && face.width(last) + face.width(group) > room {
             lines.push(group.into());
         } else {
             last.push_str(group);
@@ -608,7 +608,7 @@ impl ChatScene {
                 }
             }
             Body::Recovery { code, password } => {
-                let lines = code_lines(code, size, room.saturating_sub(30));
+                let lines = code_lines(code, Face::new(size, 400), room.saturating_sub(30));
                 let rows = lines.len().max(3) as i32;
                 let h = LABEL + input_height(size, rows);
                 parts.push((h, Piece::Recovery(lines)));
@@ -843,10 +843,10 @@ impl ChatScene {
                 s.rounded(r, 10, FIELD);
                 s.border(r, 10, 1, tones.line_subtle);
                 let size = self.dm_step_letters();
-                let line = 16 * size;
+                let (face, line) = (Face::new(size, 400), 16 * size);
                 for (i, t) in lines.iter().enumerate() {
                     let top = r.y + 12 + (line as i32 * i as i32 + 5) / 10;
-                    draw(s, x + 15, top + centred(size, line / 10), t, size, INK);
+                    face.draw(s, x + 15, top + centred(size, line / 10), t, INK);
                 }
             }
             Piece::Tick(lines) => {

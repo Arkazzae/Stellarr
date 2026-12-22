@@ -260,7 +260,7 @@ impl Pane {
     fn entry(&self, t: Target, r: Rect) -> Option<(Rect, Entry<()>)> {
         let (draft, masked) = self.draft(t)?;
         // The web's fields set 14/400, and 16 on a phone.
-        let face = Face::regular(if r.height > 46 { 16 } else { 14 });
+        let face = Face::new(if r.height > 46 { 16 } else { 14 }, 400);
         let words = Rect::new(r.x + 15, r.y, r.width.saturating_sub(30), r.height);
         let entry = if masked {
             Entry::masked((), draft, face)

@@ -143,6 +143,24 @@ fn the_search_of_friends_selects_and_erases_as_any_field() {
     assert_eq!(scene.social.home.query.body, "");
 }
 
+/// A plain word of 16 px is a heading's elsewhere and has its weight.
+#[test]
+fn the_larger_words_of_a_phones_fields_are_no_heavier() {
+    for (width, sizes) in [(1280, [13, 13, 14]), (420, [16; 3])] {
+        let scene = home(width, 720);
+        for (i, size) in sizes.into_iter().enumerate() {
+            let r = Rect::new(20, 120, 380, if width == 420 { 44 } else { 32 });
+            let draft = Draft::default();
+            let line = match i {
+                0 => scene.side_line(&Button::Find, r).unwrap(),
+                1 => scene.side_line(&Button::Input, r).unwrap(),
+                _ => crate::social::home::SideLine::secret(&draft, r, scene.dm_step_letters()),
+            };
+            assert_eq!(line.face, Face::new(size, 400), "{width} {i}");
+        }
+    }
+}
+
 #[test]
 fn a_press_in_a_field_of_this_side_puts_the_caret_there_and_a_drag_selects() {
     for (field, tab) in [

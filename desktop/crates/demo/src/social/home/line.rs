@@ -76,7 +76,8 @@ impl<'a> SideLine<'a> {
             shown,
             picked,
             composed,
-            face: Face::regular(size),
+            // [`Face::regular`] is a heading's at 16 px.
+            face: Face::new(size, 400),
             clip,
             start: x,
             y: r.y + top,
