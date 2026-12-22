@@ -4,6 +4,7 @@
 //! middle of the thumb. The whole thumb can be dragged, and a press past it
 //! moves a page.
 use super::*;
+use crate::editor::FieldBar;
 
 pub(crate) const WIDTH: u32 = 8;
 
@@ -23,6 +24,8 @@ pub(super) struct Bars {
     /// The thumb held, and how far below its top.
     held: Option<(Scrolled, i32)>,
     seen: Option<(Scrolled, bool)>,
+    /// The same of an open message field.
+    field: Option<FieldBar>,
 }
 
 /// One bar: the box it scrolls, the height of what is in it and how far
@@ -199,8 +202,9 @@ impl ChatScene {
     }
     /// After a move of the pointer: whether a bar looks different now.
     pub(crate) fn bars_changed(&mut self) -> bool {
-        let seen = self.pointed_bar();
-        std::mem::replace(&mut self.shell.bars.seen, seen) != seen
+        let (seen, field) = (self.pointed_bar(), self.lit_field_bar(self.cursor_over()));
+        let was = std::mem::replace(&mut self.shell.bars.seen, seen);
+        was != seen || std::mem::replace(&mut self.shell.bars.field, field) != field
     }
     /// Drags the thumb and turns pages.
     pub(super) fn bar_event(&mut self, e: &Event) -> bool {

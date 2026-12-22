@@ -818,6 +818,46 @@ fn words_not_kept_here_say_so_while_there_are_any() {
 }
 
 #[test]
+fn the_bar_of_a_long_draft_is_dragged_in_every_message_field() {
+    for open in [channel, thread, direct] {
+        let mut c = open(1280, 800);
+        c.event(Event::Text("wiersz\n".repeat(30)), 0);
+        // The box of the words and where the first of them stands.
+        let words = |c: &ChatScene| {
+            let w = c.geometry.w;
+            let (r, hand, draft) = if c.social.open {
+                let (r, hand) = c.dm_words().unwrap();
+                (r, hand, c.talk_draft())
+            } else if let Some(draft) = c.thread_draft() {
+                let r = c.thread_box(c.thread_rect()).text;
+                (r, c.draft_hand(draft, w), draft)
+            } else {
+                (c.geometry.text, c.channel_hand(w), &c.room().draft)
+            };
+            (r, draft.drawn(r, hand)[0].2)
+        };
+        let (r, end) = words(&c);
+        // The caret is after the last line, so the thumb is near the foot.
+        let (x, y) = (r.x + r.width as i32 - 4, r.y + r.height as i32 - 8);
+        c.event(Event::Move(x - 60, y), 0);
+        assert_eq!(c.cursor(), Cursor::Text);
+        assert!(c.event(Event::Move(x, y), 0), "its mark lights up");
+        assert_eq!(c.cursor(), Cursor::Default);
+        c.event(Event::Down, 0);
+        c.event(Event::Move(x - 300, y - 40), 0);
+        let (_, up) = words(&c);
+        assert!(up > end);
+        assert_eq!(c.cursor(), Cursor::Default);
+        c.event(Event::Up, 0);
+        c.event(Event::Move(x - 60, y), 0);
+        assert_eq!((words(&c).1, c.cursor()), (up, Cursor::Text));
+        // The keys are still the field's, after its last line.
+        c.event(Event::Text("x".into()), 0);
+        assert_eq!(words(&c).1, end);
+    }
+}
+
+#[test]
 fn the_send_button_grows_in_and_pushes_the_actions_aside() {
     use stellarr_ui::motion::Reduce;
     let mut c = channel(1280, 800);

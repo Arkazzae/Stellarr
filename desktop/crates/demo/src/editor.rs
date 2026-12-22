@@ -1,16 +1,17 @@
 use super::*;
 use crate::code::Read;
-use crate::suggestions::people::scroll_mark;
 use std::sync::atomic::{AtomicI32, AtomicUsize, Ordering::Relaxed};
 use std::{borrow::Cow, ops::Range};
 use stellarr_ui::text::{bidi, mono};
 use unicode_segmentation::UnicodeSegmentation;
 
+mod bars;
 mod clicks;
 mod hand;
 mod history;
 mod markers;
 mod source;
+pub(crate) use bars::FieldBar;
 pub(crate) use clicks::{Clicks, Under};
 pub(crate) use hand::Hand;
 pub(crate) use history::Past;
@@ -154,8 +155,12 @@ impl Draft {
         self.caret = pos;
     }
     /// Puts the caret, or the end of the selection, under a press at `(x, y)`
-    /// in the field in `r`.
+    /// in the field in `r`. A bar there takes the press, and what is dragged
+    /// from it.
     pub(super) fn point(&mut self, r: Rect, hand: Hand, x: i32, y: i32, extend: bool) {
+        if self.pull(r, hand, (x, y), extend) {
+            return;
+        }
         let l = self.layout(r, hand);
         let i = l.at(r, y);
         let range = l.lines[i].clone();
@@ -287,12 +292,15 @@ const BAR: u32 = 8;
 pub(crate) struct View {
     at: [AtomicI32; 2],
     seen: [AtomicUsize; 2],
+    /// What the pointer holds of its bars.
+    held: Option<bars::Held>,
 }
 impl View {
     pub const fn new() -> Self {
         Self {
             at: [AtomicI32::new(0), AtomicI32::new(0)],
             seen: [AtomicUsize::new(0), AtomicUsize::new(0)],
+            held: None,
         }
     }
     fn put(&self, aside: bool, at: i32) {
@@ -727,9 +735,7 @@ impl ChatScene {
                 let x = x.min(r.x + r.width as i32 - 1);
                 s.fill(Rect::new(x, top, 1, tall), INK)
             }
-            if !hand.one {
-                scroll_mark(s, r, l.high, l.scroll)
-            }
+            self.paint_field_bars(s, r, &l)
         });
     }
 }

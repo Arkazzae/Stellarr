@@ -1451,10 +1451,9 @@ impl ChatScene {
         if self.talk_clip_event(&event) {
             return;
         }
-        let area = self.social_area();
         let controls = self.social_buttons();
         let composing = self.dm_composing();
-        let text = composing.then(|| (self.dm_row(area.x, area.width).text, self.dm_hand()));
+        let text = self.dm_words();
         let over_talk = self.talk_place() == beside::Place::Room
             || self
                 .chat_rect()

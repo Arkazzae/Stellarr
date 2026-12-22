@@ -4,7 +4,6 @@
 //! the bars.
 use super::*;
 use crate::inline::{CodeRow, draw_inked, inked};
-use crate::shell::Bar;
 use stellarr_ui::motion::Pose;
 
 /// Between the numbers and the code, in tenths of a cell.
@@ -117,17 +116,7 @@ impl ChatScene {
                 s.fill(Rect::new(x, top, 1, tall), INK)
             }
         });
-        s.with_clip(r, |s| {
-            let along = Rect::new(r.x, r.y, r.width, port.height);
-            scroll_mark(s, along, l.high, l.scroll);
-            if l.most(true) > 0 {
-                // The bar at the side, with right and down swapped.
-                let view = Rect::new(r.y, r.x, r.height, port.width);
-                let (tall, at) = (l.wide, l.aside);
-                let mark = Bar { view, tall, at }.mark();
-                s.fill(Rect::new(mark.y, mark.x, mark.height, mark.width), LINE)
-            }
-        });
+        s.with_clip(r, |s| self.paint_field_bars(s, r, &l));
     }
 }
 

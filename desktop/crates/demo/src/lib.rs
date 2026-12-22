@@ -603,6 +603,13 @@ impl ChatScene {
         self.social.open && !self.appearance.open
     }
     pub fn cursor(&self) -> Cursor {
+        let over = self.cursor_over();
+        // A field's scrollbar has the arrow, as in a browser.
+        let bar = self.lit_field_bar(over);
+        bar.map_or(over, |_| Cursor::Default)
+    }
+    /// The cursor of what lies under the pointer.
+    fn cursor_over(&self) -> Cursor {
         if let Some(cursor) = self.field_menu_cursor() {
             return cursor;
         }
@@ -690,6 +697,9 @@ impl ChatScene {
         self.note_input(&event);
         self.clicks.hear(&event, self.pointer, now_ms);
         self.note_caret(&event, now_ms);
+        if matches!(event, Event::Up | Event::Blur) {
+            self.field_bar_let_go()
+        }
         self.enter_field();
         if matches!(event, Event::Down) {
             self.leave_field();

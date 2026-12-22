@@ -1,0 +1,211 @@
+//! The scrollbars of a field that does not show all of its words: the one at
+//! its side and, under code, the one along its foot. A press takes the thumb
+//! and a drag from there scrolls; a press past it turns a page. Neither
+//! touches the caret or what is selected.
+use super::*;
+use crate::shell::Bar;
+
+/// What a press on a field's bars took hold of.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Held {
+    /// The thumb of the bar at the side or, `across`, along the foot, and how
+    /// far into it.
+    Thumb { across: bool, grab: i32 },
+    /// A bar beside its thumb: a drag from there does nothing.
+    Track,
+}
+/// A bar under the pointer: the one along the foot or not, and whether that
+/// is its thumb.
+pub(crate) type Pointed = (bool, bool);
+
+/// A point as the bar along the foot has it, which is one at the side with
+/// right and down swapped.
+fn turned(across: bool, (x, y): (i32, i32)) -> (i32, i32) {
+    if across { (y, x) } else { (x, y) }
+}
+
+impl Lines {
+    /// The bar at the side of the field in `r` or, `across`, the one along
+    /// its foot with right and down swapped. None where all shows that way.
+    pub(super) fn bar(&self, r: Rect, across: bool) -> Option<Bar> {
+        let (room, port) = self.port;
+        let (view, tall, at) = if across {
+            let view = Rect::new(r.y, r.x, r.height, room.max(0) as u32);
+            (view, self.wide, self.aside)
+        } else {
+            let view = Rect::new(r.x, r.y, r.width, port.max(0) as u32);
+            (view, self.high, self.scroll)
+        };
+        let bar = Bar { view, tall, at };
+        if self.hand.one { None } else { bar.over() }
+    }
+}
+impl Draft {
+    /// The bar of the field in `r` at a point.
+    pub(super) fn bar_at(&self, r: Rect, hand: Hand, at: (i32, i32)) -> Option<Pointed> {
+        let edge = BAR as i32;
+        let (right, foot) = (r.x + r.width as i32, r.y + r.height as i32);
+        if hand.one || !r.contains(at.0, at.1) || at.0 < right - edge && at.1 < foot - edge {
+            return None;
+        }
+        let l = self.layout(r, hand);
+        [true, false].into_iter().find_map(|across| {
+            let bar = l.bar(r, across)?;
+            let (x, y) = turned(across, at);
+            let on = bar.track().contains(x, y);
+            on.then(|| (across, bar.thumb().contains(x, y)))
+        })
+    }
+    /// A press at `at` in the field in `r`, or a `drag` from the last one,
+    /// that is for its bars. False for one that is for its words.
+    pub(super) fn pull(&mut self, r: Rect, hand: Hand, at: (i32, i32), drag: bool) -> bool {
+        if drag {
+            if let Some(Held::Thumb { across, grab }) = self.view.held
+                && let Some(bar) = self.layout(r, hand).bar(r, across)
+            {
+                self.view
+                    .put(across, bar.under(turned(across, at).1 - grab))
+            }
+            return self.view.held.is_some();
+        }
+        self.view.held = None;
+        let Some((across, on_thumb)) = self.bar_at(r, hand, at) else {
+            return false;
+        };
+        let Some(bar) = self.layout(r, hand).bar(r, across) else {
+            return false;
+        };
+        let along = turned(across, at).1;
+        self.view.held = Some(if on_thumb {
+            let grab = along - bar.thumb().y;
+            Held::Thumb { across, grab }
+        } else {
+            self.view.put(across, bar.paged(along));
+            Held::Track
+        });
+        true
+    }
+    /// The button went up.
+    pub(crate) fn let_go(&mut self) {
+        self.view.held = None
+    }
+}
+
+/// The bar of a field that is written in which the pointer has: the field's
+/// box, which bar, and whether the thumb is held.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct FieldBar {
+    field: Rect,
+    at: Pointed,
+    held: bool,
+}
+
+impl ChatScene {
+    /// The bar under the pointer in the open message field or fields, or the
+    /// one whose thumb is held.
+    fn field_bar(&self) -> Option<FieldBar> {
+        if self.in_popout() {
+            return None;
+        }
+        let w = self.geometry.w;
+        let fields = if self.direct_in_front() {
+            let (r, hand) = self.dm_words()?;
+            [Some((r, hand, self.talk_draft(), self.pointer)), None]
+        } else {
+            let thread = self.thread_draft().map(|draft| {
+                let r = self.thread_box(self.thread_rect()).text;
+                (r, self.draft_hand(draft, w), draft, self.panel.pointed())
+            });
+            let draft = &self.room().draft;
+            let r = self.geometry.text;
+            [
+                thread,
+                Some((r, self.draft_hand(draft, w), draft, self.pointer)),
+            ]
+        };
+        let held = |draft: &Draft| match draft.view.held {
+            Some(Held::Thumb { across, .. }) => Some((across, true)),
+            _ => None,
+        };
+        let mut all = fields.iter().flatten();
+        let one = all.clone().find_map(|&(field, _, draft, _)| {
+            let (at, held) = (held(draft)?, true);
+            Some(FieldBar { field, at, held })
+        });
+        one.or_else(|| {
+            all.find_map(|&(field, hand, draft, at)| {
+                let (at, held) = (draft.bar_at(field, hand, at?)?, false);
+                Some(FieldBar { field, at, held })
+            })
+        })
+    }
+    /// The same where nothing lies over the field, which has the cursor
+    /// `over` its words.
+    pub(crate) fn lit_field_bar(&self, over: Cursor) -> Option<FieldBar> {
+        self.field_bar()
+            .filter(|bar| bar.held || over == Cursor::Text)
+    }
+    /// The button went up, or the window lost the pointer.
+    pub(crate) fn field_bar_let_go(&mut self) {
+        self.rooms[self.active].draft.let_go();
+        self.social.field.let_go();
+        if let Some((room, root)) = self.panel.thread_place()
+            && self.threads.has_draft(room, root)
+        {
+            self.threads.draft_mut(room, root).let_go()
+        }
+    }
+    /// The marks in the bars of the field in `r`, brighter under the pointer.
+    pub(super) fn paint_field_bars(&self, s: &mut Surface, r: Rect, l: &Lines) {
+        for across in [false, true] {
+            let Some(bar) = l.bar(r, across) else {
+                continue;
+            };
+            let lit = self.lit_field_bar(self.cursor_over());
+            let lit = lit.is_some_and(|lit| lit.field == r && lit.at == (across, true));
+            let mark = bar.mark();
+            let mark = if across {
+                Rect::new(mark.y, mark.x, mark.height, mark.width)
+            } else {
+                mark
+            };
+            let tones = &self.appearance.tones;
+            s.fill(mark, if lit { tones.line_strong } else { LINE })
+        }
+    }
+}
+
+#[test]
+fn a_thumb_is_dragged_and_a_press_past_it_turns_a_page() {
+    let mut draft = Draft::kept(&"wiersz\n".repeat(30));
+    draft.jump(0, false);
+    let (r, hand) = (Rect::new(100, 20, 200, 110), Hand::PLAIN);
+    let bar = |draft: &Draft| draft.layout(r, hand).bar(r, false).unwrap();
+    let (was, x) = (bar(&draft), r.x + 196);
+    let y = was.thumb().y + 2;
+    draft.point(r, hand, x, y, false);
+    assert_eq!(bar(&draft).at, 0);
+    // The drag may leave the bar to the side.
+    draft.point(r, hand, 0, y + 30, true);
+    let at = bar(&draft).at;
+    assert!(at > 0 && at == was.under(was.thumb().y + 30));
+    draft.let_go();
+    draft.point(r, hand, x, r.y + 109, false);
+    let paged = bar(&draft).at;
+    assert_eq!(paged, at + 110 * 7 / 8);
+    draft.point(r, hand, x, r.y, true);
+    assert_eq!(bar(&draft).at, paged, "a drag beside the thumb");
+    assert!(draft.caret == 0 && draft.selection().is_empty());
+    // A press beside the bar is for the words.
+    draft.point(r, hand, r.x + 2, r.y + 50, false);
+    assert!(draft.caret > 0);
+
+    // The bar along the foot of code goes aside.
+    let mut code = Draft::put_back(&"0".repeat(90), Some(""));
+    code.jump(0, false);
+    let hand = Hand::PLAIN.source(&code, false);
+    let foot = r.y + r.height as i32 - 3;
+    code.point(r, hand, r.x + 2, foot, false);
+    code.point(r, hand, r.x + 60, foot, true);
+    assert!(code.layout(r, hand).aside > 0 && code.selection().is_empty());
+}

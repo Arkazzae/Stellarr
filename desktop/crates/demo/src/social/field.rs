@@ -294,6 +294,13 @@ impl ChatScene {
         }
         words
     }
+    /// The box of the message's words and how they are set in it.
+    pub(crate) fn dm_words(&self) -> Option<(Rect, Hand)> {
+        let area = self.social_area();
+        let row = |_| self.dm_row(area.x, area.width);
+        let row = self.dm_composing().then_some(()).map(row)?;
+        Some((row.text, self.dm_hand()))
+    }
     /// Web `dm.writeTo`, or what code asks for.
     fn dm_hint(&self) -> String {
         if self.social.as_code() {
