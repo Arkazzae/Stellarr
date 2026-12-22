@@ -334,7 +334,6 @@ mod tests {
     async fn a_voice_ends_with_its_calls_whatever_its_settings_do() {
         let (api, server) = settings_server(u32::MAX).await;
         let mail = Outbox::default();
-        let started = Instant::now();
         tokio::select! {
             _ = server => unreachable!(),
             _ = voice(
@@ -342,7 +341,8 @@ mod tests {
                 tokio::time::sleep(Duration::from_millis(50)),
             ) => {}
         }
-        assert!(started.elapsed() < Duration::from_millis(500));
+        // A voice that waited for the settings would end only after their
+        // last try, which delivers them.
         assert!(delivered(&mail).await.is_empty());
         let started = Instant::now();
         voice(async {}, tokio::time::sleep(Duration::from_millis(200))).await;

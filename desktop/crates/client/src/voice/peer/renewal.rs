@@ -16,10 +16,14 @@ pub(super) const PAUSE: Duration = Duration::from_millis(200);
 #[cfg(test)]
 thread_local! {
     /// The first pause of the losses that follow, in place of the call's
-    /// own, while a test on this thread sets it: one long enough that no
-    /// machine's renewal blurs a dropped wait into a kept one.
+    /// own, while a test on this thread sets it: one no machine outlasts,
+    /// so that a session that opens at all shows the wait was dropped.
     pub(in crate::voice) static TEST_PAUSE: std::cell::Cell<Option<Duration>> =
         const { std::cell::Cell::new(None) };
+    /// The pause the latest loss on this thread was given, for tests to
+    /// read in place of how long the machine took to come back.
+    pub(in crate::voice) static GIVEN_PAUSE: std::cell::Cell<Duration> =
+        const { std::cell::Cell::new(Duration::ZERO) };
 }
 /// A session asked for that is not up by then is lost too, as a call's
 /// first one is given up after as long.
@@ -78,7 +82,10 @@ impl Renewal {
         let pause = TEST_PAUSE.get().unwrap_or(self.pause);
         #[cfg(not(test))]
         let pause = self.pause;
-        self.due = Some(now + pause.mul_f64(stretch));
+        let pause = pause.mul_f64(stretch);
+        #[cfg(test)]
+        GIVEN_PAUSE.set(pause);
+        self.due = Some(now + pause);
         false
     }
     /// The call changed how it is protected: the next session opens now,

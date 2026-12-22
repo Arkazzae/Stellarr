@@ -1,7 +1,7 @@
 mod cameras;
 mod renewal;
 #[cfg(test)]
-pub(super) use renewal::TEST_PAUSE;
+pub(super) use renewal::{GIVEN_PAUSE, TEST_PAUSE};
 mod tcp;
 mod turn;
 use super::*;

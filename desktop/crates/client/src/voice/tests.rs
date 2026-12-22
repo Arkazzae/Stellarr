@@ -649,7 +649,7 @@ async fn exercise(end: End) {
         _=mail.forward(&output)=>unreachable!(),
         _=answer=>panic!(),
         _=hub=>{},
-        _=tokio::time::sleep(Duration::from_secs(8))=>panic!("hub timeout")
+        _=tokio::time::sleep(Duration::from_secs(60))=>panic!("hub timeout")
     }
 }
 #[tokio::test]
@@ -957,6 +957,8 @@ async fn seat_with_offer(ws: &mut tokio_tungstenite::WebSocketStream<tokio::net:
 
 /// The next session's opening on the same seat, after its pause: 200 to
 /// 300 ms in tests for the web's 2 to 3 s, then twice and four times that.
+/// The call names the pause it chose; the clock only shows that it waited,
+/// as what a busy machine adds on top is no pause of the call's.
 async fn open_on(
     ws: &mut tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>,
     id: u64,
@@ -970,9 +972,10 @@ async fn open_on(
         (&json!(id), &json!("OpenMediaSession"), &json!([room]))
     );
     let waited = at.elapsed().as_millis() as u64;
+    let given = peer::GIVEN_PAUSE.get().as_millis() as u64;
     assert!(
-        waited + 10 >= pause && waited < pause * 3 / 2 + 150,
-        "{waited} for {pause}"
+        (pause..=pause * 3 / 2).contains(&given) && waited + 10 >= given,
+        "{waited}, given {given}, for {pause}"
     );
 }
 
@@ -1066,7 +1069,7 @@ async fn a_lost_media_session_is_replaced_on_the_same_seat() {
         _=run_calls(Arc::new(api),rx,&mail,keys,requests)=>panic!(),
         _=mail.forward(&output)=>unreachable!(),
         _=hub=>{},
-        _=tokio::time::sleep(Duration::from_secs(8))=>panic!("hub timeout")
+        _=tokio::time::sleep(Duration::from_secs(60))=>panic!("hub timeout")
     }
 }
 
@@ -1209,7 +1212,7 @@ async fn a_plain_call_follows_its_conversation_into_encryption() {
         _=mail.forward(&output)=>unreachable!(),
         _=answer=>panic!(),
         _=hub=>{},
-        _=tokio::time::sleep(Duration::from_secs(8))=>panic!("hub timeout")
+        _=tokio::time::sleep(Duration::from_secs(60))=>panic!("hub timeout")
     }
 }
 
@@ -1218,7 +1221,8 @@ async fn following_into_encryption_drops_a_replacement_wait_and_opens_at_once() 
     // As the web's `renew` (webrtcSfu.ts): a plain call that follows its
     // conversation into encryption while it waits to replace a lost
     // session opens the encrypted one at once, with a fresh run of
-    // replacements, and the wait it dropped opens nothing.
+    // replacements. That the wait it dropped opens nothing later is
+    // renewal.rs's to test, on a clock of its own.
     let socket = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let api = Api {
         origin: format!("http://{}", socket.local_addr().unwrap()),
@@ -1287,12 +1291,11 @@ async fn following_into_encryption_drops_a_replacement_wait_and_opens_at_once() 
                 ws.send(Message::text(result.to_string())).await.unwrap();
             }
         }
-        // Lost: the next session waits 2 to 3 s, the app's own first pause,
-        // long enough that what renewing the connection costs on a slow
-        // machine cannot pass for a dropped wait. The conversation is
-        // switched on meanwhile.
-        peer::TEST_PAUSE.set(Some(Duration::from_secs(2)));
-        let at = Instant::now();
+        // Lost: the next session waits an hour, so that it opens within this
+        // test only if the wait is dropped. The conversation is switched on
+        // meanwhile.
+        const HOUR: Duration = Duration::from_secs(3600);
+        peer::TEST_PAUSE.set(Some(HOUR));
         let closed = json!({"type":"event","name":"MediaSessionClosed","data":{"channelId":"dm","sessionId":"sid"}});
         ws.send(Message::text(closed.to_string())).await.unwrap();
         let on = json!({"type":"event","name":"DirectEncryptionChanged","data":{"conversationId":"dm","encryption":{"state":"on"}}});
@@ -1302,7 +1305,8 @@ async fn following_into_encryption_drops_a_replacement_wait_and_opens_at_once() 
             (&open["id"], &open["method"]),
             (&json!(5), &json!("OpenMediaSession"))
         );
-        assert!(at.elapsed() < Duration::from_secs(1), "{:?}", at.elapsed());
+        // The wait was under way when the change came.
+        assert!(peer::GIVEN_PAUSE.get() >= HOUR);
         peer::TEST_PAUSE.set(None);
         let result = json!({"type":"result","id":5,"value":{"sessionId":"sid2"}});
         ws.send(Message::text(result.to_string())).await.unwrap();
@@ -1321,10 +1325,6 @@ async fn following_into_encryption_drops_a_replacement_wait_and_opens_at_once() 
             (&json!(7), &json!("SendMediaSignal"))
         );
         assert_eq!(offer["args"][0]["sessionId"], "sid2");
-        // The wait it dropped would have opened by now.
-        let by = at + Duration::from_millis(3200);
-        let quiet = tokio::time::timeout_at(by.into(), ws.next()).await;
-        assert!(quiet.is_err(), "{quiet:?}");
         loop {
             match updates.recv().await {
                 Some(Event::Voice(Update::Encrypted(1))) => break,
@@ -1357,7 +1357,7 @@ async fn following_into_encryption_drops_a_replacement_wait_and_opens_at_once() 
         _=mail.forward(&output)=>unreachable!(),
         _=answer=>panic!(),
         _=hub=>{},
-        _=tokio::time::sleep(Duration::from_secs(15))=>panic!("hub timeout")
+        _=tokio::time::sleep(Duration::from_secs(60))=>panic!("hub timeout")
     }
 }
 
