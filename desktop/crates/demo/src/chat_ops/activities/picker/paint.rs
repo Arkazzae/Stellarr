@@ -4,6 +4,7 @@ use super::layout::*;
 use super::*;
 use crate::controls::{Button, Kit, Look, Place, State, Well};
 use crate::dialog;
+use crate::lines::{Exact, px, text_y};
 use stellarr_ui::motion::{FAST, Pose};
 use stellarr_ui::text::{Face, centred, centred_in};
 
@@ -29,7 +30,16 @@ impl Frame<'_> {
         }
     }
 }
-/// Lines of `size` px at `ratio` hundredths from `y` on, in `ink`.
+/// Whole pixels in hundredths of one, as [block] takes its corner.
+const fn corner(x: i32, y: i32) -> (i32, i32) {
+    (100 * x, 100 * y)
+}
+/// The pen of what starts at `x` hundredths of a pixel, in 64ths of one.
+const fn pen(x: i32) -> i64 {
+    64 * x as i64 / 100
+}
+/// Lines of `size` px at `ratio` hundredths from the corner on, itself in
+/// hundredths of a pixel, in `ink`.
 fn block(
     s: &mut Surface,
     (x, y): (i32, i32),
@@ -38,9 +48,10 @@ fn block(
     ink: Color,
 ) {
     let size = face.size();
-    let within = centred_in(size, size * ratio, tall(1, size, ratio));
+    let high = (size * ratio) as i32;
     for (i, line) in lines.iter().enumerate() {
-        face.draw(s, x, y + line_y(i, size, ratio) + within, line, ink);
+        let y = text_y(size, y + i as i32 * high, high);
+        face.draw_run(s, pen(x), y, line, ink);
     }
 }
 /// The same, each line in the middle of `r`.
@@ -54,7 +65,8 @@ fn middle(
 ) {
     for (i, line) in lines.iter().enumerate() {
         let x = r.x + (r.width as i32 - face.width(line) as i32) / 2;
-        let y = y + line_y(i, face.size(), ratio);
+        let (x, y) = corner(x, y);
+        let y = y + i as i32 * (face.size() * ratio) as i32;
         block(s, (x, y), std::slice::from_ref(line), (face, ratio), ink);
     }
 }
@@ -126,7 +138,7 @@ impl ChatScene {
         let y = y + centred_in(20, 2500, 25);
         view::label_face(s, x, y, end, group_name(heading), face, INK);
         let (y, hint) = &l.hint;
-        block(s, (x, *y), hint, (Face::regular(13), 145), BODY);
+        block(s, corner(x, *y), hint, (Face::regular(13), 145), BODY);
         let kit = self.kit(Place::Room, PANEL);
         s.with_clip(l.body, |s| self.paint_picker_body(s, f, &kit));
         // The way out of the sheet; a press beside the sheet is one too.
@@ -148,7 +160,13 @@ impl ChatScene {
         let (x, y) = l.title;
         let title = web!("activities.title");
         title_face().draw(s, x, y + centred_in(16, 2080, 21), title, INK);
-        block(s, (x, y + 23), &l.place, (Face::regular(12), 135), DIM);
+        block(
+            s,
+            corner(x, y + 23),
+            &l.place,
+            (Face::regular(12), 135),
+            DIM,
+        );
         if let Some(r) = l.search {
             self.paint_picker_search(s, f, r);
         }
@@ -216,11 +234,11 @@ impl ChatScene {
             let right = r.x + r.width as i32 - pad;
             let from = right - count_face().width(&count) as i32;
             let face = group_face(l.small, on);
-            let y = r.y + centred(face.size(), r.height);
+            let y = face.line_from(r.y, l.under, r.height);
             // The row on a phone is as wide as its words.
             let gap = if l.small { 8 } else { 11 };
             view::label_face(s, r.x + pad, y, from - gap, group_name(key), face, words);
-            let y = r.y + centred(12, r.height);
+            let y = count_face().line_from(r.y, l.under, r.height);
             count_face().draw(s, from, y, &count, DIM);
             if f.keyed == Some(t) {
                 self.kit(Place::Room, PANEL).ring(s, *r, 8);
@@ -242,9 +260,9 @@ impl ChatScene {
             icon(s, name, r.x + 15, r.y + (r.height as i32 - 16) / 2, 16, DIM);
             let all = tall(b.title.len() + b.detail.len(), 13, 140) + 2;
             let (x, y) = (r.x + 43, r.y + (r.height - all) as i32 / 2);
-            block(s, (x, y), &b.title, (banner_title(), 140), INK);
+            block(s, corner(x, y), &b.title, (banner_title(), 140), INK);
             let y = y + line_y(b.title.len(), 13, 140) + 2;
-            block(s, (x, y), &b.detail, (Face::regular(13), 140), BODY);
+            block(s, corner(x, y), &b.detail, (Face::regular(13), 140), BODY);
             if let Some(r) = b.retry {
                 let again = Button::new(Look::Plain, web!("activities.retryNow")).small();
                 kit.button(s, r, &again, f.state(Target::Retry));
@@ -283,7 +301,7 @@ impl ChatScene {
             });
         }
         if let Some((r, lines)) = &c.note {
-            block(s, (r.x, r.y), lines, (Face::regular(12), 145), DIM);
+            block(s, corner(r.x, r.y), lines, (Face::regular(12), 145), DIM);
         }
     }
     fn paint_picker_top(&self, s: &mut Surface, f: &Frame, kit: &Kit, t: &Top) {
@@ -306,7 +324,13 @@ impl ChatScene {
         let (x, y) = (r.x + 60, top + (first - words) as i32 / 2);
         let at = y + centred_in(14, 1820, 18);
         view::label_face(s, x, at, t.end, &t.name, Face::new(14, 550), INK);
-        block(s, (x, y + 18), &t.detail, (Face::regular(12), 130), DIM);
+        block(
+            s,
+            corner(x, y + 18),
+            &t.detail,
+            (Face::regular(12), 130),
+            DIM,
+        );
         for (target, r, label, look) in &t.buttons {
             let button = Button::new(*look, label).small();
             kit.button(s, *r, &button, f.state(*target));
@@ -397,21 +421,22 @@ impl ChatScene {
             s.border(around, 16, 2, ring);
         }
         let h = c.head;
-        let y = h.y + (h.height as i32 - 32) / 2;
-        self.activity_mark(s, &e.install, &e.name, h.x, y, 32);
-        let (x, end) = (h.x + 42, h.x + h.width as i32);
+        let left = px(h.x);
+        let y = px(h.y + (h.h - MARK) / 2);
+        self.activity_mark(s, &e.install, &e.name, left, y, 32);
+        let (x, end) = (pen(h.x + 4200), px(h.x + h.w));
         let name = Face::new(15, 650);
-        let line = if e.author.is_some() { 20 } else { h.height };
-        let y = h.y + centred_in(15, 1950, line);
-        view::label_face(s, x, y, end, &e.name, name, INK);
+        let words = NAME + if e.author.is_some() { AUTHOR } else { 0 };
+        let y = h.y + (h.h - words) / 2;
+        view::label_run(s, x, text_y(15, y, NAME), end, &e.name, name, INK);
         if let Some(author) = &e.author {
-            let y = h.y + 20 + centred_in(12, 1620, 16);
-            view::label(s, x, y, end, &author.name, 12, DIM);
+            let y = text_y(12, y + NAME, AUTHOR);
+            view::label_run(s, x, y, end, &author.name, Face::regular(12), DIM);
         }
-        let y = h.y + h.height as i32 + 8;
         let words = (Face::regular(13), 140);
-        block(s, (h.x, y), &c.description, words, BODY);
-        for (pill, r, label) in &c.pills {
+        block(s, (h.x, h.y + h.h + 800), &c.description, words, BODY);
+        for (pill, at, label) in &c.pills {
+            let r = at.rect();
             let (ground, ink) = match pill {
                 Pill::Launching | Pill::Live => (SOFT, LILAC),
                 Pill::Solo if f.hot(solo) => (BRAND, ON_BRAND),
@@ -423,35 +448,40 @@ impl ChatScene {
                 ground = s.ease("picker solo", &e.install, ground, FAST);
                 ink = s.ease("picker solo ink", &e.install, ink, FAST);
             }
-            s.rounded(*r, 12, ground);
-            let mut x = r.x + 9;
+            s.rounded(r, 12, ground);
+            let mut x = at.x + 900;
             if *pill == Pill::Players {
-                icon(s, "users", x, r.y + 5, 13, ink);
-                x += 18;
+                icon(s, "users", px(x), px(at.y + 550), 13, ink);
+                x += 1800;
             }
-            let y = r.y + centred(12, r.height);
-            pill_face(*pill).draw(s, x, y, label, ink);
+            pill_face(*pill).draw_run(s, pen(x), at.line(12), label, ink);
             if *pill == Pill::Solo && f.keyed == Some(solo) {
-                self.rail_ring(s, *r, 12, 2, true);
+                self.rail_ring(s, r, 12, 2, true);
             }
         }
-        if let Some((x, y, word)) = c.category {
-            view::label(s, x, y + centred(12, 24), end, word, 12, DIM);
+        if let Some((at, word)) = c.category {
+            let face = Face::regular(12);
+            view::label_run(s, pen(at.x), at.line(12), end, word, face, DIM);
         }
         let words = (Face::regular(12), 140);
         if let Some((y, lines)) = &c.unsupported {
             block(s, (h.x, *y), lines, words, DIM);
         }
         if let Some((y, lines)) = &c.reason {
-            icon(s, "warning", h.x, *y + 1, 14, RED);
-            block(s, (h.x + 20, *y), lines, words, RED);
+            icon(s, "warning", left, px(y + 100), 14, RED);
+            block(s, (h.x + 2000, *y), lines, words, RED);
         }
     }
 }
 /// A card of the list that is still on its way: `.act-skeleton`.
-fn paint_waiting(s: &mut Surface, r: Rect) {
+fn paint_waiting(s: &mut Surface, at: Exact) {
+    let r = at.rect();
     s.rounded(r, 14, ROOM);
-    let art = Rect::new(r.x, r.y, r.width, r.width * 9 / 16);
+    let art = Exact {
+        h: cover(at.w),
+        ..at
+    };
+    let art = art.rect();
     let ground = Rect::new(art.x, art.y, art.width, art.height + 14);
     s.with_clip(art, |s| s.rounded(ground, 14, OVER));
     let y = art.y + art.height as i32 + 12;

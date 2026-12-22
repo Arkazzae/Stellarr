@@ -3,6 +3,7 @@
 //! in a row over one card to a row.
 use super::*;
 use crate::controls::{Button, Look, Place};
+use crate::lines::{Exact, px};
 use crate::shell::{mark_in, thumb_in};
 use stellarr_ui::text::Face;
 
@@ -38,6 +39,10 @@ pub(super) fn count_face() -> Face {
 pub(super) fn pill_face(pill: Pill) -> Face {
     Face::new(12, if pill == Pill::Solo { 650 } else { 550 })
 }
+/// How wide `text` is, in hundredths of a pixel.
+fn advance(face: Face, text: &str) -> i32 {
+    (face.run_advance(text) * 100).div_ceil(64) as i32
+}
 /// The words of `text` by line, at most `space` wide.
 fn lines(face: Face, text: &str, space: u32) -> Vec<String> {
     let lines = face.wrap(text, space).filter(|l| !l.is_empty());
@@ -59,17 +64,19 @@ pub(super) enum Pill {
     Players,
     Solo,
 }
-/// One card's parts, in screen coordinates.
+/// One card's parts, in screen coordinates. A cover is a fraction of a pixel
+/// tall and so is a line, so what stands under them is between two pixels.
 pub(super) struct Card {
     pub(super) index: usize,
     pub(super) rect: Rect,
     pub(super) art: Rect,
     /// The row of its mark and name.
-    pub(super) head: Rect,
+    pub(super) head: Exact,
     pub(super) description: Vec<String>,
-    pub(super) pills: Vec<(Pill, Rect, String)>,
+    pub(super) pills: Vec<(Pill, Exact, String)>,
     /// Where the category's word stands, after the pills.
-    pub(super) category: Option<(i32, i32, &'static str)>,
+    pub(super) category: Option<(Exact, &'static str)>,
+    /// Why it cannot run here, from its hundredth of a pixel on.
     pub(super) unsupported: Option<(i32, Vec<String>)>,
     pub(super) reason: Option<(i32, Vec<String>)>,
 }
@@ -116,7 +123,7 @@ pub(super) struct Content {
     pub(super) banner: Option<Banner>,
     pub(super) top: Option<Top>,
     pub(super) cards: Vec<Card>,
-    pub(super) skeleton: Vec<Rect>,
+    pub(super) skeleton: Vec<Exact>,
     pub(super) empty: Option<Empty>,
     pub(super) missing: Option<Missing>,
     pub(super) note: Option<(Rect, Vec<String>)>,
@@ -176,6 +183,8 @@ pub(in crate::chat_ops::activities) struct Layout {
     pub(super) search: Option<Rect>,
     pub(super) caption: Option<i32>,
     pub(super) groups: Vec<(usize, Rect)>,
+    /// How far under its pixel each of them starts, in 64ths of one.
+    pub(super) under: i32,
     /// The box the categories move in, and how far: sideways in their row
     /// on a phone, up in a column too low for them.
     pub(in crate::chat_ops::activities) strip: Option<(Rect, u32)>,
@@ -191,10 +200,11 @@ impl Layout {
     /// Each card with where its category word ends.
     #[cfg(test)]
     pub(in crate::chat_ops::activities) fn category_ends(&self) -> Vec<(Rect, i32)> {
-        let ends = self.content.cards.iter().filter_map(|c| {
-            c.category
-                .map(|(x, _, w)| (c.rect, x + width(w, 12) as i32))
-        });
+        let ends = self
+            .content
+            .cards
+            .iter()
+            .filter_map(|c| c.category.map(|(at, _)| (c.rect, px(at.x + at.w))));
         ends.collect()
     }
     pub(super) fn max_scroll(&self) -> u32 {
@@ -220,7 +230,7 @@ impl Layout {
         for c in c.cards.iter().filter(|_| !self.stale) {
             out.push((Target::Card(c.index), c.rect));
             let solo = c.pills.iter().find(|(p, ..)| *p == Pill::Solo);
-            out.extend(solo.map(|(_, r, _)| (Target::Solo(c.index), *r)));
+            out.extend(solo.map(|(_, r, _)| (Target::Solo(c.index), r.rect())));
         }
         out
     }
@@ -251,16 +261,22 @@ impl Layout {
     }
 }
 
-/// Lays the main column's content out from the top, 16 px apart.
+/// Lays the main column's content out from the top, 16 px apart, in
+/// hundredths of a pixel.
 struct Flow {
     y: i32,
     gap: i32,
 }
 impl Flow {
-    fn add(&mut self, h: u32) -> i32 {
+    /// The top of a part `h` tall.
+    fn exact(&mut self, h: i32) -> i32 {
         let at = self.y;
-        self.y += h as i32 + self.gap;
+        self.y += h + self.gap;
         at
+    }
+    /// The pixel a part starts at that is `h` whole ones tall.
+    fn add(&mut self, h: u32) -> i32 {
+        px(self.exact(100 * h as i32))
     }
 }
 fn small_button(label: &str) -> u32 {
@@ -302,39 +318,43 @@ impl ChatScene {
         let beside = if small { 10 + 48 } else { 10 + 10 + 1 };
         let place = lines(Face::regular(12), &place, nav_w.saturating_sub(24 + beside));
         let pad = if small { 16 } else { 24 };
-        let mut y = pad + 21 + 2 + tall(place.len(), 12, 135) as i32 + 14 + 2;
+        // In hundredths of a pixel, as the lines of the column add up.
+        let mut y = 100 * (pad + 2 + 14 + 2) + 2080 + place.len() as i32 * 1620;
         let search = searched.then(|| {
             let h = if small || self.shell.coarse { 44 } else { 38 };
-            let r = Rect::new(14, y, nav_w.saturating_sub(28 + line), h);
-            y += h as i32 + 4 + 2;
+            let r = Rect::new(14, px(y), nav_w.saturating_sub(28 + line), h);
+            y += 100 * (h as i32 + 4 + 2);
             r
         });
         let mut groups = vec![];
         let mut caption = None;
         let mut most = 0;
+        let mut under = 0;
         let row = if small || self.shell.coarse { 44 } else { 34 };
         let count = |key: &str| entries.iter().filter(|e| Picker::in_group(e, key)).count();
         if tabs.is_empty() {
-            y -= 2;
+            y -= 200;
         } else if small {
             let mut x = 0;
             for (i, key) in tabs.iter().enumerate() {
                 let words = group_face(true, i == p.group).width(group_name(key));
                 let w = 26 + words + 8 + count_face().width(&count(key).to_string());
-                groups.push((i, Rect::new(x, y, w, row)));
+                groups.push((i, Rect::new(x, px(y), w, row)));
                 x += w as i32 + 2;
             }
             most = ((x - 2).max(0) as u32).saturating_sub(nav_w.saturating_sub(24));
-            y += row as i32;
+            y += 100 * row as i32;
         } else {
-            caption = Some(y + 12);
-            y += 12 + 19 + 6 + 2;
+            caption = Some(px(y) + 12);
+            y += 1200 + 1920 + 600 + 200;
+            under = (y - 100 * px(y)) * 64 / 100;
             for i in 0..tabs.len() {
-                groups.push((i, Rect::new(12, y, nav_w - 25, row)));
-                y += row as i32 + 2;
+                groups.push((i, Rect::new(12, px(y), nav_w - 25, row)));
+                y += 100 * (row as i32 + 2);
             }
-            y -= 2;
+            y -= 200;
         }
+        let y = px(y);
         let nav_h = if small {
             y as u32 + 8
         } else {
@@ -397,10 +417,12 @@ impl ChatScene {
         let heading = (main_x + side, main_y + over);
         let hint_y = heading.1 + 25 + 4;
         // `.act-body`, down to the sheet's edge.
-        let body_y = hint_y + tall(hint.len(), 13, 145) as i32;
+        let body_top = 100 * hint_y + hint.len() as i32 * 1885;
+        let body_y = px(body_top);
         let bottom = top + inner_h as i32;
         let body = Rect::new(main_x, body_y, main_w, (bottom - body_y).max(0) as u32);
-        let lay = |bar: u32, scroll: u32| self.picker_content(p, body, (small, bar), scroll);
+        let lay =
+            |bar: u32, scroll: u32| self.picker_content(p, (body, body_top), (small, bar), scroll);
         let mut content = lay(0, p.scroll);
         let narrower = if content.height > body.height {
             content = lay(BAR, p.scroll);
@@ -425,6 +447,7 @@ impl ChatScene {
             search,
             caption: caption.map(|y| top + y + dy),
             groups,
+            under,
             strip,
             heading,
             hint: (hint_y, hint),
@@ -434,21 +457,22 @@ impl ChatScene {
             column,
         }
     }
-    /// What `body` scrolls, beside a scroll bar as wide as `bar`.
+    /// What `body` scrolls, from its `top` in hundredths of a pixel, beside a
+    /// scroll bar as wide as `bar`.
     fn picker_content(
         &self,
         p: &Picker,
-        body: Rect,
+        (body, top): (Rect, i32),
         (small, bar): (bool, u32),
         scroll: u32,
     ) -> Content {
         let (side, over, under) = if small { (16, 14, 20) } else { (32, 20, 28) };
         let x = body.x + side;
         let cw = body.width.saturating_sub(2 * side as u32 + bar);
-        let start = body.y - scroll as i32;
+        let start = top - 100 * scroll as i32;
         let mut flow = Flow {
-            y: start + over,
-            gap: 16,
+            y: start + 100 * over,
+            gap: 1600,
         };
         let mut c = Content {
             banner: self.picker_banner(p, x, cw, &mut flow),
@@ -461,22 +485,28 @@ impl ChatScene {
         } else {
             ((cw + gap) / (220 + gap)).max(1)
         };
-        let w = ((cw + gap) / columns).saturating_sub(gap);
-        let place =
-            |at: usize, y: i32, h: u32| Rect::new(x + at as i32 * (w + gap) as i32, y, w, h);
+        let gap = 100 * gap as i32;
+        // The cards share the row evenly, whatever is left over by three.
+        let shared = 100 * cw as i32 + gap;
+        let w = (shared / columns as i32 - gap).max(0);
+        let place = |at: usize, y: i32, h: i32| Exact {
+            x: 100 * x + at as i32 * shared / columns as i32,
+            y,
+            w,
+            h,
+        };
         let waiting = p.library.is_none() && p.failure.is_none() && !self.activity_offline();
         if waiting {
-            let h = w * 9 / 16 + 60;
+            let h = cover(w) + 6000;
+            let mut y = flow.y;
             for i in 0..3u32 {
                 let (row, at) = (i / columns, (i % columns) as usize);
                 if at == 0 && row > 0 {
-                    flow.y += gap as i32 - flow.gap;
+                    flow.y += gap - flow.gap;
                 }
-                let y = if at == 0 {
-                    flow.add(h)
-                } else {
-                    c.skeleton.last().map_or(flow.y, |r| r.y)
-                };
+                if at == 0 {
+                    y = flow.exact(h);
+                }
                 c.skeleton.push(place(at, y, h));
             }
         } else if let Some(library) = &p.library {
@@ -488,11 +518,11 @@ impl ChatScene {
             }
             for (i, row) in shown.chunks(columns as usize).enumerate() {
                 if i > 0 {
-                    flow.y += gap as i32 - flow.gap;
+                    flow.y += gap - flow.gap;
                 }
                 let cards: Vec<_> = row.iter().map(|&i| self.card_size(p, i, w)).collect();
                 let h = cards.iter().map(|c| c.height).max().unwrap_or(0);
-                let y = flow.add(h);
+                let y = flow.exact(h);
                 for (at, (&index, size)) in row.iter().zip(cards).enumerate() {
                     c.cards.push(self.card(p, index, place(at, y, h), size));
                 }
@@ -504,8 +534,8 @@ impl ChatScene {
             }
         }
         // An empty column keeps its padding alone.
-        let end = (flow.y - flow.gap).max(start + over);
-        c.height = (end + under - start) as u32;
+        let end = (flow.y - flow.gap).max(start + 100 * over);
+        c.height = crate::lines::tall(start, end + 100 * under - start);
         c
     }
     fn picker_banner(&self, p: &Picker, x: i32, cw: u32, flow: &mut Flow) -> Option<Banner> {
@@ -676,10 +706,12 @@ impl ChatScene {
             note,
         })
     }
-    /// A card's parts at a width, and how tall they stand.
-    fn card_size(&self, p: &Picker, index: usize, w: u32) -> CardSize {
+    /// A card's parts at a width, and how tall they stand, all in hundredths
+    /// of a pixel.
+    fn card_size(&self, p: &Picker, index: usize, w: i32) -> CardSize {
         let e = &p.entries()[index];
-        let inner = w.saturating_sub(28);
+        let space = (w - 2800).max(0);
+        let inner = space as u32 / 100;
         let mut description = lines(Face::regular(13), e.summary(), inner);
         if description.len() > 2 {
             description.truncate(2);
@@ -688,13 +720,13 @@ impl ChatScene {
         // The category flows after the pills and wraps as they do.
         let mut places = vec![];
         let (mut x, mut y) = (0, 0);
-        let mut put = |w: u32| {
-            if x > 0 && x + w > inner {
+        let mut put = |w: i32| {
+            if x > 0 && x + w > space {
                 x = 0;
-                y += 30;
+                y += 3000;
             }
-            places.push(Rect::new(x as i32, y, w, 24));
-            x += w + 6;
+            places.push(Exact { x, y, w, h: 2400 });
+            x += w + 600;
         };
         let pills = self.pills(p, e);
         for (pill, label) in &pills {
@@ -702,9 +734,9 @@ impl ChatScene {
         }
         let category = category_of(e);
         if let Some(c) = category {
-            put(width(c, 12));
+            put(advance(Face::regular(12), c));
         }
-        let pills_h = y as u32 + 24;
+        let pills_h = y + 2400;
         let unsupported = self
             .unsupported(e)
             .map(|why| lines(Face::regular(12), why, inner));
@@ -712,16 +744,20 @@ impl ChatScene {
             let why = language::worker_message(why);
             lines(Face::regular(12), why, inner.saturating_sub(20))
         });
-        let extra = |l: &Option<Vec<String>>| l.as_ref().map_or(0, |l| tall(l.len(), 12, 140) + 14);
-        let head = if e.author.is_some() { 36 } else { 32 };
-        let height = w * 9 / 16
-            + 12
+        let extra = |l: &Option<Vec<String>>| l.as_ref().map_or(0, |l| under_pills(l));
+        let head = if e.author.is_some() {
+            NAME + AUTHOR
+        } else {
+            MARK
+        };
+        let height = cover(w)
+            + 1200
             + head
-            + 8
-            + tall(description.len(), 13, 140)
-            + 12
+            + 800
+            + description.len() as i32 * 1820
+            + 1200
             + pills_h
-            + 14
+            + 1400
             + extra(&unsupported)
             + extra(&reason);
         CardSize {
@@ -752,31 +788,34 @@ impl ChatScene {
         }
         out
     }
-    fn card(&self, p: &Picker, index: usize, rect: Rect, size: CardSize) -> Card {
+    fn card(&self, p: &Picker, index: usize, at: Exact, size: CardSize) -> Card {
         debug_assert!(index < p.entries().len());
-        let art = Rect::new(rect.x, rect.y, rect.width, rect.width * 9 / 16);
-        let head_y = art.y + art.height as i32 + 12;
-        let head = Rect::new(
-            rect.x + 14,
-            head_y,
-            rect.width.saturating_sub(28),
-            size.head,
-        );
+        let art = Exact {
+            h: cover(at.w),
+            ..at
+        };
+        let head = Exact {
+            x: at.x + 1400,
+            y: art.y + art.h + 1200,
+            w: (at.w - 2800).max(0),
+            h: size.head,
+        };
         // From the bottom: why it was refused, why it cannot run, the pills.
-        let mut bottom = rect.y + rect.height as i32;
+        let mut bottom = at.y + at.h;
         let mut over = |l: Option<Vec<String>>| {
             l.map(|l| {
-                bottom -= tall(l.len(), 12, 140) as i32 + 14;
+                bottom -= under_pills(&l);
                 (bottom, l)
             })
         };
         let reason = over(size.reason);
         let unsupported = over(size.unsupported);
-        let (x, y) = (rect.x + 14, bottom - 14 - size.pills_h as i32);
-        let mut places = size
-            .places
-            .into_iter()
-            .map(|r| Rect::new(x + r.x, y + r.y, r.width, r.height));
+        let y = bottom - 1400 - size.pills_h;
+        let mut places = size.places.into_iter().map(|r| Exact {
+            x: head.x + r.x,
+            y: y + r.y,
+            ..r
+        });
         let pills = size
             .pills
             .into_iter()
@@ -786,26 +825,38 @@ impl ChatScene {
         let category = size.category.zip(places.next());
         Card {
             index,
-            rect,
-            art,
+            rect: at.rect(),
+            art: art.rect(),
             head,
             description: size.description,
             pills,
-            category: category.map(|(word, r)| (r.x, r.y, word)),
+            category: category.map(|(word, at)| (at, word)),
             unsupported,
             reason,
         }
     }
 }
+/// `aspect-ratio: 16 / 9`.
+pub(super) const fn cover(w: i32) -> i32 {
+    w * 9 / 16
+}
+/// A card's mark, and beside it the lines of its name and its author.
+pub(super) const MARK: i32 = 3200;
+pub(super) const NAME: i32 = 1950;
+pub(super) const AUTHOR: i32 = 1620;
+/// The lines under the pills, and the space under them.
+fn under_pills(lines: &[String]) -> i32 {
+    lines.len() as i32 * 1680 + 1400
+}
 struct CardSize {
-    height: u32,
-    head: u32,
+    height: i32,
+    head: i32,
     description: Vec<String>,
     pills: Vec<(Pill, String)>,
     category: Option<&'static str>,
     /// Where the pills and the category stand, from the first one's corner.
-    places: Vec<Rect>,
-    pills_h: u32,
+    places: Vec<Exact>,
+    pills_h: i32,
     unsupported: Option<Vec<String>>,
     reason: Option<Vec<String>>,
 }
@@ -900,6 +951,7 @@ fn category_of(e: &Entry) -> Option<&'static str> {
         .and_then(|c| c.first())
         .map(|c| group_name(c))
 }
-fn pill_width(pill: Pill, label: &str) -> u32 {
-    18 + pill_face(pill).width(label) + if pill == Pill::Players { 18 } else { 0 }
+fn pill_width(pill: Pill, label: &str) -> i32 {
+    let icon = if pill == Pill::Players { 1800 } else { 0 };
+    1800 + advance(pill_face(pill), label) + icon
 }

@@ -53,6 +53,27 @@ fn a_list_the_server_no_longer_stands_behind_is_only_read() {
     assert!(c.poll_activity(60_002).is_none());
 }
 
+/// `repeat(auto-fill, minmax(220px, 1fr))`: three cards in 802 px less two
+/// gaps of 16 are 256.67 px wide, and each edge is on its own nearest pixel.
+#[test]
+fn three_cards_share_the_row_to_a_fraction_of_a_pixel() {
+    let mut three = library(None);
+    three.activities.truncate(3);
+    let l = own(1280, three).picker_layout();
+    assert!(l.bar.is_none());
+    let x = l.heading.0;
+    let row = l.content.cards.iter().map(|c| c.rect);
+    let edges: Vec<_> = row.map(|r| (r.x - x, r.x + r.width as i32 - x)).collect();
+    assert_eq!(edges, [(0, 257), (273, 529), (545, 802)]);
+    // The chips stand at the foot of their card. Those of the tallest one
+    // keep what the cover and the lines over them add up to.
+    let spare = l.content.cards.iter().map(|c| {
+        let words = c.description.len() as i32 * 1820;
+        c.pills[0].1.y - (c.head.y + 3570 + 800 + words + 1200)
+    });
+    assert_eq!(spare.min(), Some(0));
+}
+
 #[test]
 fn a_press_in_the_search_puts_the_caret_there_and_a_drag_selects() {
     let mut c = own(1280, many());

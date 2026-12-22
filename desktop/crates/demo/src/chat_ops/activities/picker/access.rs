@@ -88,7 +88,13 @@ impl ChatScene {
             lines.say(tree, t.row, &words.join(", "));
         }
         if let Some(r) = l.content.skeleton.first() {
-            status(tree, At::Notice, *r, web!("common.loading"), Live::Polite);
+            status(
+                tree,
+                At::Notice,
+                r.rect(),
+                web!("common.loading"),
+                Live::Polite,
+            );
         }
         if let (Some(e), Some(library)) = (&l.content.empty, &p.library) {
             let (title, detail) = layout::empty_words(p, library);
@@ -192,12 +198,12 @@ impl ChatScene {
         match l.hit((x, y)) {
             Some(Target::Card(i)) => {
                 let words = self.card_action(p, p.entries().get(i)?);
-                Some((card(i)?.head, words))
+                Some((card(i)?.head.rect(), words))
             }
             Some(Target::Solo(i)) => {
                 let pills = &card(i)?.pills;
                 let (_, r, _) = pills.iter().find(|(pill, ..)| *pill == Pill::Solo)?;
-                Some((*r, solo_start(&p.entries().get(i)?.name)))
+                Some((r.rect(), solo_start(&p.entries().get(i)?.name)))
             }
             None => {
                 let (words, left, top) = l.content.top.as_ref()?.note.as_ref()?;
