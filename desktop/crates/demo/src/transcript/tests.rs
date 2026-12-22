@@ -427,6 +427,21 @@ fn the_lines_between_messages_add_up_in_fractions() {
     assert_eq!(names, [0, 0, 1, 0, 0, 0, 0, 1, 0]);
 }
 
+/// `.msg-pinned` stands on a line of the page's own, as the author's name.
+#[test]
+fn a_pin_takes_a_line_as_tall_as_the_name() {
+    let mut c = scene(1280, 800);
+    let mut pinned = wire("m0", "ola", "Hej");
+    let words = |c: &ChatScene| c.front().words(0).1 - c.front().author(0).unwrap()[1].y;
+    sync(&mut c, &[pinned.clone()]);
+    let plain = (words(&c), c.room().timeline.tall(0));
+    pinned.pinned_at = Some("2026-12-19T18:00:00Z".into());
+    sync(&mut c, &[pinned]);
+    let line = c.front().author(0).unwrap()[1].height;
+    assert_eq!(words(&c), plain.0 + line as i32);
+    assert_eq!(c.room().timeline.tall(0), plain.1.grown(line as i32));
+}
+
 /// `--person-name` has one tone, which the light theme keeps.
 #[test]
 fn an_author_has_the_same_colour_in_both_themes() {

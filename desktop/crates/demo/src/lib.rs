@@ -124,8 +124,8 @@ const REPLY_REST: i32 = -13;
 const REPLY_TOUCH: u32 = 46;
 /// `.msg-head`: the author's name, 15 px on the page's 1.6 leading.
 const HEAD_LINE: u32 = 24;
-/// `.msg-pinned` over a pinned message.
-const PIN_LINE: u32 = 18;
+/// `.msg-pinned` over a pinned message, on a line of the page's own 15 px.
+const PIN_LINE: u32 = 24;
 /// `.msg-used`: the command a bot's reply answers, 13 px on 1.6.
 const USED_LINE: u32 = 21;
 const USED_REST: i32 = -13;

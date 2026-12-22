@@ -386,8 +386,10 @@ impl ChatScene {
         }
         if msg.pinned() {
             let top = y + msg.head(style) as i32 + 2;
-            stellarr_ui::icons::draw(s, "pin", x, top + 3, 12, LILAC);
-            draw(s, x + 16, top + 1, web!("message.pinned"), 11, LILAC);
+            stellarr_ui::icons::draw(s, "pin", x, top + 5, 12, LILAC);
+            // On the baseline of the line's own 15 px, 2.2 px down.
+            let line = top + centred(11, 22);
+            draw(s, x + 16, line, web!("message.pinned"), 11, LILAC);
         }
         if msg.edit.is_some() && front.thread() {
             self.paint_thread_edit(s, front, i);
