@@ -307,6 +307,12 @@ impl ChatScene {
             }
             return true;
         }
+        // Space presses a button as Enter does.
+        let pressed = match event {
+            Event::Key(Key::Enter | Key::Submit) => true,
+            Event::Text(t) => t == " " && self.shell.media_focus.is_some(),
+            _ => false,
+        };
         let action = match event {
             Event::Move(x, y) => {
                 self.pointer = Some((*x, *y));
@@ -326,7 +332,7 @@ impl ChatScene {
             // Nothing of the call closes on it, as on the web: what is left
             // is the rest of the window's.
             Event::Key(Key::Escape) => return alone,
-            Event::Key(Key::Enter | Key::Submit) => {
+            _ if pressed => {
                 let Some(c) = self.shell.media_focus else {
                     return true;
                 };
@@ -572,6 +578,24 @@ pub(super) mod tests {
         scene.focus.focused = Some(Channel(0));
         scene.event(Event::Key(Key::Enter), 0);
         assert!(!scene.stage_shown() && scene.active == 0);
+    }
+
+    /// The call's controls are buttons: Space presses the one that has the
+    /// keyboard, as Enter does, and nothing else typed does.
+    #[test]
+    fn space_presses_the_control_that_has_the_keyboard() {
+        let mut scene = call(1280, 800, 3);
+        scene.focus_stage(Cinema);
+        scene.event(Event::Text("a".into()), 0);
+        assert!(!scene.cinema());
+        scene.event(Event::Text(" ".into()), 0);
+        assert!(scene.cinema());
+        scene.event(Event::Text(" ".into()), 0);
+        assert!(!scene.cinema() && scene.shell.media_focus == Some(Cinema));
+        // With none of them focused it presses nothing.
+        scene.shell.media_focus = None;
+        scene.event(Event::Text(" ".into()), 0);
+        assert!(!scene.cinema());
     }
 
     /// A channel's call has the room from the first moment. A join that fails
