@@ -105,12 +105,8 @@ fn card(c: &ChatScene) -> &Card {
 fn height(c: &ChatScene) -> u32 {
     let row = &c.rooms[0].messages[0];
     let height = row.height(c.geometry.column(), c.appearance.style);
-    assert_eq!(
-        c.rooms[0].timeline.height(0),
-        height,
-        "the row fits its card"
-    );
-    height
+    assert_eq!(c.rooms[0].timeline.tall(0), height, "the row fits its card");
+    height.rounded()
 }
 
 #[test]

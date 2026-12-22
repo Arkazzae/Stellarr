@@ -3,7 +3,11 @@
 use std::hint::black_box;
 use std::time::Instant;
 use stellarr_demo::{ChatScene, Event};
-use stellarr_ui::{paint::Surface, text::wrap, timeline::Timeline};
+use stellarr_ui::{
+    paint::Surface,
+    text::wrap,
+    timeline::{Tall, Timeline},
+};
 
 const WARMUP: usize = 20;
 const SAMPLES: usize = 201;
@@ -46,7 +50,9 @@ fn measure<T>(
 }
 
 fn timeline(rows: usize) {
-    let heights: Vec<_> = (0..rows).map(|i| 52 + (i * 13 % 6) as u32 * 18).collect();
+    let heights: Vec<_> = (0..rows)
+        .map(|i| Tall::px(52 + (i * 13 % 6) as u32 * 18))
+        .collect();
     let setup = || {
         let mut t = Timeline::new(&heights, 800);
         t.scroll_to(t.offset() / 2);
@@ -55,9 +61,9 @@ fn timeline(rows: usize) {
     let mut check = setup();
     let anchor = check.visible().start;
     let y = check.row_y(anchor);
-    check.set_height(0, 100);
-    check.append(&[70]);
-    check.prepend(&[80; 16]);
+    check.set_height(0, Tall::px(100));
+    check.append(&[Tall::px(70)]);
+    check.prepend(&[Tall::px(80); 16]);
     assert_eq!(check.len(), rows + 17);
     assert_eq!(check.row_y(anchor + 16), y);
     assert_eq!(check.visible().start, anchor + 16);
@@ -69,14 +75,14 @@ fn timeline(rows: usize) {
     });
     measure(&format!("height edit / {rows}"), 256, setup, |t, i| {
         let row = i * 379 % rows;
-        t.set_height(row, t.height(row) + 18);
+        t.set_height(row, t.tall(row).grown(18));
     });
     measure(
         &format!("append 1 + prepend 16 / {rows}"),
         1,
         setup,
         |t, _| {
-            t.append(black_box(&[76]));
+            t.append(black_box(&[Tall::px(76)]));
             t.prepend(black_box(&heights[..16]));
         },
     );
@@ -85,7 +91,7 @@ fn timeline(rows: usize) {
         1,
         setup,
         |t, _| {
-            t.append(black_box(&[76]));
+            t.append(black_box(&[Tall::px(76)]));
             t.prepend(black_box(&heights[..200]));
         },
     );

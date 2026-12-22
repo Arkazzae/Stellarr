@@ -223,7 +223,8 @@ impl ChatScene {
         }
         let style = self.appearance.style;
         let rows = reading::block(messages, *at);
-        let top = timeline.row_y(rows.start) + i64::from(messages[rows.start].day_inset(style));
+        let first = &messages[rows.start];
+        let top = first.origin(timeline, rows.start, style) + i64::from(first.day_inset(style));
         // The block's last padding is the next row's to draw.
         let height = timeline.row_y(rows.end) + i64::from(style.block) - top;
         let view = i64::from(self.geometry.viewport.height);

@@ -420,7 +420,7 @@ mod tests {
         let (column, style) = (s.geometry.column(), s.appearance.style);
         let room = s.room();
         (0..room.messages.len())
-            .all(|i| room.timeline.height(i) == room.messages[i].height(column, style))
+            .all(|i| room.timeline.tall(i) == room.messages[i].height(column, style))
     }
 
     #[test]

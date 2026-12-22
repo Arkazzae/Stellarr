@@ -633,6 +633,7 @@ impl ChatScene {
         }
     }
     /// The top of the channel's row `i`.
+    #[cfg(test)]
     pub(super) fn row_y(&self, i: usize) -> i32 {
         self.channel_front().row_y(i)
     }

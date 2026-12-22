@@ -406,6 +406,27 @@ fn a_server_notice_is_the_servers_and_is_only_answered() {
     assert!(c.author_target(0).is_none());
 }
 
+/// The line of a day is 19.1875 px tall in the browser: eight days in a row
+/// stand a pixel and a half further down than whole ones would.
+#[test]
+fn the_lines_between_messages_add_up_in_fractions() {
+    let mut c = scene(1280, 800);
+    let day = |i: usize| Wire {
+        created_at: format!("2026-12-1{i}T17:40:00Z"),
+        ..wire(&format!("m{i}"), "ola", "Hej")
+    };
+    sync(&mut c, &(0..9).map(day).collect::<Vec<_>>());
+    let front = c.front();
+    let one = front.timeline.tall(1).rounded() as i32;
+    let tops: Vec<_> = (0..9)
+        .map(|i| front.row_top(i) - front.row_top(0) - i as i32 * one)
+        .collect();
+    assert_eq!(tops, [0, 0, 0, 1, 1, 1, 1, 1, 2]);
+    // An author's name is where its own place rounds to, 49.1875 px down.
+    let names: Vec<_> = (0..9).map(|i| front.row_y(i) - front.row_top(i)).collect();
+    assert_eq!(names, [0, 0, 1, 0, 0, 0, 0, 1, 0]);
+}
+
 #[test]
 fn toolbar_offers_what_the_viewer_may_do_in_the_web_order() {
     let mut c = scene(1280, 800);
@@ -1178,8 +1199,8 @@ fn a_cheer_of_one_to_three_emoji_is_drawn_large() {
     let row = &c.room().messages[0];
     assert_eq!(row.body_type(style).size, jumbo::SIZE);
     assert_eq!(
-        row.body_height(c.geometry.column(), row.body_type(style)),
-        jumbo::LEADING
+        row.body_tall(c.geometry.column(), row.body_type(style)),
+        Tall::parts(jumbo::LEADING)
     );
 }
 
@@ -1200,7 +1221,7 @@ fn a_long_link_and_text_without_spaces_wrap_inside_the_column() {
         let row = &c.room().messages[i];
         assert_eq!(
             row.body_height(column, style),
-            style.leading * lines.len() as u32
+            style.lines(lines.len() as u32)
         );
     }
 }
@@ -1438,7 +1459,7 @@ fn an_editor_is_as_wide_as_its_block_and_stays_so() {
         );
         let row = &front.messages[0];
         let height = row.height(front.column, front.style);
-        assert_eq!(front.timeline.height(0), height);
+        assert_eq!(front.timeline.tall(0), height);
     }
 }
 

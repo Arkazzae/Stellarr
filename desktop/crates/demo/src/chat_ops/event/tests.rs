@@ -118,9 +118,9 @@ fn read(e: Meeting) -> ResultView {
 fn height(c: &ChatScene) -> u32 {
     let row = &c.rooms[0].messages[0];
     let height = row.height(c.geometry.column(), c.appearance.style);
-    let held = c.rooms[0].timeline.height(0);
+    let held = c.rooms[0].timeline.tall(0);
     assert_eq!(held, height, "the row fits its card");
-    height
+    height.rounded()
 }
 fn said(c: &ChatScene) -> String {
     let foot = layout(card(c), 420).foot;

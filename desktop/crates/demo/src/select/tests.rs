@@ -542,7 +542,7 @@ fn a_place_is_where_its_letter_is_drawn() {
     assert!(lines.len() > 1);
     for (n, line) in lines.iter().enumerate() {
         let start = line.as_ptr() as usize - text.as_ptr() as usize;
-        let y = top + n as i32 * words.style.leading as i32 + 5;
+        let y = top + words.style.lines(n as u32) as i32 + 5;
         for (byte, _) in unicode_segmentation::UnicodeSegmentation::grapheme_indices(*line, true) {
             let x = words.left + face.caret_x(line, byte) as i32;
             let (_, found) = words.find((x, y)).unwrap();
@@ -573,7 +573,8 @@ fn selected_letters_are_white_on_chromes_blue() {
             s.pixels()[from..from + 3].try_into().unwrap()
         };
         // The whole height of the line, over whatever is below.
-        let last = y + words.style.leading - 1;
+        let line = words.style.lines(1);
+        let last = y + line - 1;
         for y in [y, last] {
             let [r, g, b] = pixel(&plain, x, y);
             let over = |below: u8, ink: u32| (u32::from(below) + 4 * ink + 2) / 5;
@@ -581,7 +582,7 @@ fn selected_letters_are_white_on_chromes_blue() {
             let near = |a: u8, b: u32| u32::from(a).abs_diff(b) <= 1;
             assert!(near(pr, over(r, 0)) && near(pg, over(g, 65)) && near(pb, over(b, 197)));
         }
-        let mut row = (0..60).map(|dx| pixel(&picked, x + dx, y + words.style.leading / 2));
+        let mut row = (0..60).map(|dx| pixel(&picked, x + dx, y + line / 2));
         assert!(row.any(|p| p.iter().all(|&ink| ink > 235)));
     }
 }

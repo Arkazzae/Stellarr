@@ -283,7 +283,7 @@ impl ChatScene {
         if let Some(i) = room.messages.iter().rposition(|row| row.has_id(id)) {
             let was = &room.timeline;
             let place = (was.offset() < was.max_offset()).then(|| was.offset());
-            let mut heights: Vec<_> = (0..was.len()).map(|j| was.height(j)).collect();
+            let mut heights: Vec<_> = (0..was.len()).map(|j| was.tall(j)).collect();
             heights.remove(i);
             room.messages.remove(i);
             if i < room.messages.len() {

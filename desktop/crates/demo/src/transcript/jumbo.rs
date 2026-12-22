@@ -5,8 +5,8 @@ use unicode_segmentation::UnicodeSegmentation;
 
 /// `.msg-body.jumbo`: 40 px.
 pub(crate) const SIZE: u32 = 40;
-/// `line-height: 1.25`.
-pub(crate) const LEADING: u32 = 50;
+/// `line-height: 1.25`, in 1/64 px.
+pub(crate) const LEADING: u32 = 50 << 6;
 /// At most this many emoji make a cheer.
 const MOST: usize = 3;
 

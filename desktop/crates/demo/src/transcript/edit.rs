@@ -362,7 +362,7 @@ impl ChatScene {
     /// Scrolls the editor into view, as focus would.
     fn reveal_inline_edit(&mut self, i: usize) {
         let v = self.geometry.viewport;
-        let top = self.row_y(i);
+        let top = self.channel_front().row_top(i);
         let bottom = top + self.room().timeline.height(i) as i32;
         let below = bottom - (v.y + v.height as i32);
         if below > 0 {

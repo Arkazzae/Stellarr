@@ -53,6 +53,8 @@ pub(crate) struct Part {
     pub first: usize,
     pub count: usize,
     pub rect: Rect,
+    /// What it is taller than its whole pixels, or lower, in 1/64 px.
+    pub rest: i32,
 }
 impl Part {
     /// Each file's own place in it.
@@ -80,42 +82,53 @@ fn tiling(style: Type) -> (u32, u32) {
     let (gap, wide, phone) = TILES;
     (gap, if style.narrow { phone } else { wide })
 }
-fn gallery(count: usize, column: u32, style: Type) -> (u32, u32) {
+fn gallery(count: usize, column: u32, style: Type) -> (u32, f64) {
     let (gap, columns) = tiling(style);
     let width = column.min(WIDE);
     let step = f64::from(width + gap) / f64::from(columns);
     let rows = count.div_ceil(columns as usize) as f64;
-    (width, (rows * step - f64::from(gap)).round().max(0.) as u32)
+    (width, (rows * step - f64::from(gap)).max(0.))
 }
 /// A picture on its own keeps its shape inside the most it may take.
-fn lone(shape: Shape, name: &str, column: u32) -> (u32, u32) {
+fn lone(shape: Shape, name: &str, column: u32) -> (u32, f64) {
     let most = column.min(PICTURE.0);
     match shape {
-        Shape::Unknown => (0, 0),
+        Shape::Unknown => (0, 0.),
         Shape::Broken => {
             let words = 16 + 6 + stellarr_ui::text::width(name, 15) + 2;
-            (words.min(most), 26)
+            (words.min(most), 26.)
         }
-        Shape::Known(w, h) => boxed((w, h), (most, PICTURE.1)),
+        Shape::Known(w, h) => {
+            let (w, h) = inside((w, h), (most, PICTURE.1));
+            (side(w), h.max(1.) + 2.)
+        }
     }
 }
 /// A picture's box, hairline included: as large as the picture, or less
 /// where it passes `most`, always in its shape.
-pub(crate) fn boxed((w, h): (u32, u32), most: (u32, u32)) -> (u32, u32) {
+pub(crate) fn boxed(shape: (u32, u32), most: (u32, u32)) -> (u32, u32) {
+    let (w, h) = inside(shape, most);
+    (side(w), side(h))
+}
+/// The picture itself in that box.
+fn inside((w, h): (u32, u32), most: (u32, u32)) -> (f64, f64) {
     let ratio = f64::from(w.max(1)) / f64::from(h.max(1));
     let tall = f64::from(most.1.max(3) - 2) * ratio;
     let inner = f64::from(w).min(tall).min(f64::from(most.0.max(3) - 2));
-    let side = |v: f64| v.round().max(1.) as u32 + 2;
-    (side(inner), side(inner / ratio))
+    (inner, inner / ratio)
+}
+/// A side of its box, on whole pixels.
+fn side(v: f64) -> u32 {
+    v.round().max(1.) as u32 + 2
 }
 /// `.att-file`: as tall as its badge, or as its two lines of words, which
 /// stand in the message's own leading.
-fn card(column: u32, style: Type) -> (u32, u32) {
+fn card(column: u32, style: Type) -> (u32, f64) {
     let (size, leading) = style.measure();
     let words = (13. + size) * leading;
     (
         column.min(WIDE),
-        FILE_ROOM + words.max(BADGE_TALL).round() as u32,
+        f64::from(FILE_ROOM) + words.max(BADGE_TALL),
     )
 }
 
@@ -188,17 +201,24 @@ impl Row {
             } else {
                 let player = self.stands(f) == Stands::Player;
                 let player = player.then(|| clips::card_size(f, column, style));
-                player.flatten().unwrap_or_else(|| card(column, style))
+                let player = player.flatten().map(|(w, h)| (w, f64::from(h)));
+                player.unwrap_or_else(|| card(column, style))
             };
+            let (tall, h) = (h, h.round() as u32);
             let part = Part {
                 first,
                 count,
                 rect: Rect::new(0, (y + GAP) as i32, w, h),
+                rest: (64. * tall + 1e-6) as i32 - 64 * h as i32,
             };
             first += count;
             y += GAP + h;
             Some(part)
         })
+    }
+    /// What the files take beyond their whole pixels, in 1/64 px.
+    pub(crate) fn files_rest(&self, column: u32, style: Type) -> i32 {
+        self.parts(column, style).map(|part| part.rest).sum()
     }
     /// The link cards and the files, without what follows them.
     pub(crate) fn files_height(&self, column: u32, style: Type) -> u32 {

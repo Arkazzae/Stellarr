@@ -54,11 +54,11 @@ pub(super) struct Fold {
 /// The letters of the button.
 const FOLD: Face = Face::new(12, 600);
 impl Fold {
-    pub fn of(set: Set, style: Type, all: u32) -> Option<Self> {
+    pub fn of(set: Set, style: Type, all: Tall) -> Option<Self> {
         // 19.2 px of text and 1 px over and under it.
         let (button, least) = if style.touch { (44, 44) } else { (21, 0) };
-        (all > 8 * set.leading + 1).then(|| Self {
-            all: all as i32,
+        (all > Tall::parts(8 * set.leading) + Tall::px(1)).then(|| Self {
+            all: all.rounded() as i32,
             cut: ((128 * set.em / 10 + 32) >> 6) as i32,
             button,
             least,
@@ -73,7 +73,7 @@ impl Fold {
     }
     /// How tall words are at least that have a button to fold or unfold.
     pub fn least(set: Set, style: Type) -> u32 {
-        let fold = Self::of(set, style, 8 * set.leading + 2);
+        let fold = Self::of(set, style, Tall::parts(8 * set.leading) + Tall::px(2));
         fold.map_or(0, |fold| fold.end(false).min(fold.end(true)) as u32)
     }
     /// How much of the lines shows while they are folded.
@@ -87,6 +87,14 @@ impl Fold {
     pub fn end(&self, open: bool) -> i32 {
         self.shown(open) + 3 + self.button
     }
+}
+
+/// Where words `tall` end that start at pixel `y` and `rest` 1/64 px: the
+/// pixel nearest to that, and what is left to it.
+pub(super) fn past((y, rest): (i32, i32), tall: Tall) -> (i32, i32) {
+    let end = rest + tall.in_parts() as i32;
+    let down = (end + 32) >> 6;
+    (y + down, end - (down << 6))
 }
 
 /// Draws `letters` leaning a quarter of their height about the baseline
@@ -110,6 +118,8 @@ pub(super) fn lean(
 pub(super) struct Canvas<'a> {
     x: i32,
     pub y: i32,
+    /// How far past `y` the words over it end, or short of it, in 1/64 px.
+    pub rest: i32,
     set: Set,
     style: Type,
     /// What words without a colour of their own are drawn in.
@@ -140,6 +150,7 @@ impl<'a> Canvas<'a> {
         Self {
             x,
             y,
+            rest: 0,
             set,
             style,
             ink: INK,
@@ -193,16 +204,16 @@ impl<'a> Canvas<'a> {
     /// The words of a message, folded when they are long.
     fn text(&mut self, p: &Prose, revealed: &[bool]) {
         let laid = p.laid(self.set);
-        self.folding(laid.height, p.open, |canvas, cut| {
+        self.folding(laid.tall, p.open, |canvas, cut| {
             canvas.lines(p, &laid, cut, revealed)
         });
     }
-    /// Goes past words `all` px tall, whose lines from the top down to `cut`
+    /// Goes past words `all` tall, whose lines from the top down to `cut`
     /// px `lines` walks.
-    fn folding(&mut self, all: u32, open: bool, lines: impl Fn(&mut Canvas, i32)) {
+    fn folding(&mut self, all: Tall, open: bool, lines: impl Fn(&mut Canvas, i32)) {
         let Some(fold) = Fold::of(self.set, self.style, all) else {
             lines(self, i32::MAX);
-            self.y += all as i32;
+            (self.y, self.rest) = past((self.y, self.rest), all);
             return;
         };
         let top = self.y;
@@ -498,17 +509,17 @@ impl<'a> Canvas<'a> {
     }
     /// Words with nothing in them to style, which need no layout kept.
     fn plain(&mut self, body: &str) {
-        let (face, leading) = (self.set.face, self.style.leading);
+        let (face, style) = (self.set.face, self.style);
         let lines: Vec<&str> = face.wrap(body, self.set.column).collect();
-        let all = lines.len() as u32 * leading;
+        let all = Tall::parts(lines.len() as u32 * style.leading);
         self.folding(all, false, |canvas, cut| {
             let first = canvas.y;
-            for (n, line) in lines.iter().enumerate() {
-                let down = n as i32 * leading as i32;
-                if down >= cut {
+            for (n, line) in (0..).zip(&lines) {
+                let down = style.lines(n);
+                if down as i32 >= cut {
                     break;
                 }
-                let y = first + down;
+                let (y, leading) = (first + down as i32, style.lines(n + 1) - down);
                 if !canvas.wanted(y, leading) {
                     continue;
                 }

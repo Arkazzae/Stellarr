@@ -180,7 +180,7 @@ impl ChatScene {
         const COLUMN: i32 = 40;
         const FACE: i32 = 32;
         let style = self.appearance.style;
-        let (gap, leading) = (style.gap as i32, style.leading as i32);
+        let gap = style.gap as i32;
         let pad = if self.geometry.w < 768 { 16 } else { 20 };
         let x = feed.x + pad + COLUMN + 12;
         let room = (feed.x + feed.width as i32 - pad - x).max(1) as u32;
@@ -206,7 +206,7 @@ impl ChatScene {
             }
         }
         let gaps: i32 = lines.iter().map(|l| l.0).sum();
-        let text = HEAD + gaps + leading * lines.len() as i32;
+        let text = HEAD + gaps + style.lines(lines.len() as u32) as i32;
         let block = style.block as i32;
         let top = foot - block - text.max(FACE + 2);
         view::avatar(self, s, feed.x + pad, top + 2, FACE as u32, id, None);
@@ -216,18 +216,18 @@ impl ChatScene {
         let at = x + bold.width(name) as i32 + 8;
         let small = Face::regular(12).tabular();
         small.draw(s, at, line, time, DIM);
-        let mut y = top + HEAD;
-        for (gap, lead, line) in lines {
-            y += gap;
+        let mut from = top + HEAD;
+        for (n, (gap, lead, line)) in (0..).zip(lines) {
+            from += gap;
+            let y = from + style.lines(n) as i32;
             if let Some(bold) = named.filter(|_| lead > 0) {
                 let high = style.size * 126 / 100 + 2;
-                let at = y + (leading - high as i32) / 2;
+                let at = y + (style.lines(1) as i32 - high as i32) / 2;
                 let pill = Rect::new(x, at, mention, high);
                 s.rounded(pill, 4, soft);
                 bold.draw(s, x + 3, y + style.text(), "@Ada", LILAC);
             }
             face.draw(s, x + lead, y + style.text(), line, INK);
-            y += leading;
         }
         top - block
     }

@@ -34,6 +34,7 @@ pub(super) struct Set {
     /// A server emoji's side, the margin on either side of it and how far it
     /// hangs under the baseline, in thousandths of the font size.
     pub picture: [i64; 3],
+    /// How tall a line is, in 1/64 px.
     pub leading: u32,
     /// From a line's top to the baseline of its text.
     pub base: i32,
@@ -111,7 +112,9 @@ pub(super) struct Laid {
     set: Option<Set>,
     pub lines: Vec<Line>,
     pieces: Vec<Piece>,
-    pub height: u32,
+    /// How far down the lines go, which start on the pixels nearest to where
+    /// they fall.
+    pub tall: Tall,
 }
 impl Laid {
     pub fn pieces(&self, line: &Line) -> &[Piece] {
@@ -418,18 +421,19 @@ impl Prose {
             let side = ((set.emoji().0 + 32) >> 6) as i32;
             let taller = |by: i32| if by > 1 { by } else { 0 };
             over = taller(set.emoji_top() - set.base);
-            under = taller(side - set.emoji_top() - (set.leading as i32 - set.base));
+            let leading = Tall::parts(set.leading).rounded() as i32;
+            under = taller(side - set.emoji_top() - (leading - set.base));
         }
-        let height = set.leading + (over + under) as u32;
+        let y = laid.tall.rounded();
+        laid.tall = laid.tall + Tall::parts(set.leading) + Tall::px((over + under) as u32);
         laid.lines.push(Line {
             range: line,
             pieces: from..laid.pieces.len(),
-            y: laid.height as i32,
-            height,
+            y: y as i32,
+            height: laid.tall.rounded() - y,
             base: set.base + over,
             end,
         });
-        laid.height += height;
     }
 }
 
@@ -596,10 +600,10 @@ mod tests {
                 leading,
                 ..Type::default()
             };
-            p.laid(Set::of(style, 400)).height
+            p.laid(Set::of(style, 400)).tall.rounded()
         };
-        assert_eq!(height(15, 24), 24);
-        assert_eq!(height(14, 20), 20);
+        assert_eq!(height(15, 24 << 6), 24);
+        assert_eq!(height(14, 20 << 6), 20);
         assert_eq!(
             height(transcript::jumbo::SIZE, transcript::jumbo::LEADING),
             55

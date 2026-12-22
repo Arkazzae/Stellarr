@@ -533,7 +533,7 @@ impl ChatScene {
             // `.dm-chat-body`: the web's tighter lines.
             style.block = 4;
             style.gap = 0;
-            style.leading = (style.size * 145 + 50) / 100;
+            style = style.led();
         }
         let pad = if beside || phone { 16 } else { 20 };
         let view = Rect::new(
@@ -635,9 +635,9 @@ impl ChatScene {
             .as_ref()
             .is_some_and(|f| f.locale == facts.locale);
         let heights: Vec<_> = (0..talk.rows.len())
-            .map(|i| talk.timeline.height(i))
+            .map(|i| talk.timeline.tall(i))
             .collect();
-        let mut old: HashMap<PrivateId, (Row, Option<u32>)> = std::mem::take(&mut talk.rows)
+        let mut old: HashMap<PrivateId, (Row, Option<Tall>)> = std::mem::take(&mut talk.rows)
             .into_iter()
             .zip(heights)
             .filter_map(|(row, height)| {
@@ -647,7 +647,7 @@ impl ChatScene {
             .collect();
         let made = self.private_rows(&laid, worded, &mut old);
         old.into_values().for_each(|(mut row, _)| row.wipe());
-        let (rows, heights): (Vec<Row>, Vec<u32>) = made.into_iter().unzip();
+        let (rows, heights): (Vec<Row>, Vec<Tall>) = made.into_iter().unzip();
         talk.rows = rows;
         talk.timeline = Timeline::new(&heights, laid.view.height);
         if !follows {
@@ -666,8 +666,8 @@ impl ChatScene {
         &self,
         laid: &Laid,
         worded: bool,
-        old: &mut HashMap<PrivateId, (Row, Option<u32>)>,
-    ) -> Vec<(Row, u32)> {
+        old: &mut HashMap<PrivateId, (Row, Option<Tall>)>,
+    ) -> Vec<(Row, Tall)> {
         let p = &self.social;
         let Some((_, page)) = &p.conversation else {
             return vec![];
@@ -675,7 +675,7 @@ impl ChatScene {
         // The intro opens a history read to its beginning.
         let begun = page.next_cursor.is_none();
         let intro = begun.then_some(None);
-        let mut rows: Vec<(Row, u32)> = Vec::with_capacity(page.messages.len() + 1);
+        let mut rows: Vec<(Row, Tall)> = Vec::with_capacity(page.messages.len() + 1);
         let mut day = String::new();
         // The message before, when the one after it may join its block.
         let mut before: Option<&Message> = None;
@@ -725,7 +725,7 @@ impl ChatScene {
             && let Some(private) = row.remote.as_mut().and_then(|m| m.private.as_mut())
         {
             private.tail = FOOT + before.map_or(0, |_| laid.style.block);
-            *height += private.tail;
+            *height = height.grown(private.tail as i32);
         }
         rows
     }
@@ -843,7 +843,7 @@ impl ChatScene {
         let (_, page) = self.social.conversation.as_ref()?;
         page.next_cursor.as_ref()?;
         let front = self.private_front().filter(|f| !f.messages.is_empty())?;
-        let top = front.row_y(0) + laid.top() as i32;
+        let top = front.row_top(0) + laid.top() as i32;
         let busy = self.older_page_loading();
         Some(crate::transcript::older_button(front.strip(), top, busy))
     }
@@ -1165,11 +1165,11 @@ fn says(row: &Row, message: &Message) -> bool {
 /// the block before it, what stands over it and the notice it is.
 fn place(
     mut row: Row,
-    kept: Option<u32>,
+    kept: Option<Tall>,
     laid: &Laid,
     worded: bool,
     (day, joins, lead, notice): (bool, bool, u32, Option<u32>),
-) -> (Row, u32) {
+) -> (Row, Tall) {
     let mut moved = std::mem::replace(&mut row.grouped, joins) != joins;
     if let Some(meta) = row.remote.as_deref_mut() {
         moved |= std::mem::replace(&mut meta.day_start, day) != day;

@@ -72,8 +72,9 @@ type Spot = (usize, At);
 
 impl Words<'_> {
     pub(crate) fn row_top(&self, i: usize) -> i32 {
-        let lead = (self.lead)(&self.rows[i], self.style);
-        self.top + self.timeline.row_y(i) as i32 + lead as i32
+        let (row, style) = (&self.rows[i], self.style);
+        let lead = (self.lead)(row, style);
+        self.top + row.origin(self.timeline, i, style) as i32 + lead as i32
     }
     /// The words nearest to a point. Between two messages that is the
     /// start of the lower one, as in Chrome.
@@ -369,7 +370,7 @@ impl ChatScene {
             rows,
             timeline: front.timeline,
             view: front.view,
-            top: front.row_y(0) - front.timeline.row_y(0) as i32,
+            top: front.row_top(0) - front.timeline.row_y(0) as i32,
             left: front.text(),
             column: front.column,
             style: front.style,

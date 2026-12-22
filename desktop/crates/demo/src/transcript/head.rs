@@ -114,7 +114,7 @@ impl ChatScene {
         });
         let wide = lead + Face::regular(13).run_advance(&words) as i64;
         let wide = (((wide + 32) >> 6) as u32).min(room);
-        let top = front.row_y(i) + row.head_top(front.style) as i32;
+        let top = front.reply_y(i) + row.head_top(front.style) as i32;
         Some(ReplyRef {
             area: match row.reply_line(front.style) {
                 REPLY_LINE => Rect::new(x - 4, top, wide + 8, TALL),

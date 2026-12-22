@@ -103,7 +103,7 @@ impl Part {
             strong: 650,
             em: i64::from(face.size()) << 6,
             picture: [1300, 60, 280],
-            leading: snap(self.how.line()) as u32,
+            leading: self.how.line() as u32,
             base: self.how.at(0) + baseline(face.size()),
             column,
         }

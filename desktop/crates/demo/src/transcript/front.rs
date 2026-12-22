@@ -130,14 +130,30 @@ impl<'a> Front<'a> {
     }
     /// The top of row `i`. A history shorter than the strip sits at its
     /// bottom.
+    pub(crate) fn row_top(&self, i: usize) -> i32 {
+        self.on_screen(self.timeline.row_y(i))
+    }
+    /// What the parts of its block count from, see [Row::origin].
     pub(crate) fn row_y(&self, i: usize) -> i32 {
-        let t = self.timeline;
-        self.view.y + t.row_y(i) as i32 + t.slack() as i32
+        let row = self.messages.get(i);
+        self.on_screen(row.map_or_else(
+            || self.timeline.row_y(i),
+            |row| row.origin(self.timeline, i, self.style),
+        ))
+    }
+    /// The same for the answered message, which only the day and the unread
+    /// line are over.
+    pub(crate) fn reply_y(&self, i: usize) -> i32 {
+        let rest = self.messages[i].divider_rest();
+        self.on_screen(self.timeline.row_y_past(i, rest))
+    }
+    fn on_screen(&self, y: i64) -> i32 {
+        self.view.y + y as i32 + self.timeline.slack() as i32
     }
     /// The bottom of row `i`, its own padding included and what ends the
     /// transcript under it not.
     pub(crate) fn row_end(&self, i: usize) -> i32 {
-        self.row_y(i) + self.timeline.height(i) as i32 - self.messages[i].tail() as i32
+        self.row_top(i) + self.timeline.height(i) as i32 - self.messages[i].tail() as i32
     }
     /// The web's `.msg-entry` of row `i`: the message itself, eight pixels
     /// wider than its column on both sides, under the author line.

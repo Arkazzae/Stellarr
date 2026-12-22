@@ -1,10 +1,61 @@
-//! Vertical layout for a chat history. Heights and scroll positions use whole pixels.
+//! Vertical layout for a chat history. Rows are as tall as a browser lays them
+//! out, in 1/64 px, and add up that way. Their edges are drawn on the nearest
+//! pixel, and scroll positions are whole pixels.
 
-use std::ops::Range;
+use std::ops::{Add, Range};
+
+/// A height in 1/64 px.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Tall(u32);
+
+impl Tall {
+    /// `px` whole pixels, at most 2^26 of them.
+    pub const fn px(px: u32) -> Self {
+        assert!(px < 1 << 26);
+        Self(px << 6)
+    }
+
+    /// `parts` 1/64 px.
+    pub const fn parts(parts: u32) -> Self {
+        Self(parts)
+    }
+
+    /// In 1/64 px.
+    pub const fn in_parts(self) -> u32 {
+        self.0
+    }
+
+    /// The nearest number of whole pixels.
+    pub const fn rounded(self) -> u32 {
+        nearest(self.0 as u64) as u32
+    }
+
+    /// `px` taller, or shorter, but never under nothing.
+    pub fn grown(self, px: i32) -> Self {
+        self.grown_parts(px << 6)
+    }
+
+    /// The same by `parts` 1/64 px.
+    pub fn grown_parts(self, parts: i32) -> Self {
+        Self(self.0.saturating_add_signed(parts))
+    }
+}
+
+impl Add for Tall {
+    type Output = Self;
+    fn add(self, other: Self) -> Self {
+        Self(self.0 + other.0)
+    }
+}
+
+/// The pixel nearest to a place in 1/64 px, as a browser snaps an edge.
+const fn nearest(parts: u64) -> u64 {
+    (parts + 32) >> 6
+}
 
 /// Retains row geometry without requiring a widget for every message.
 ///
-/// Rows run oldest to newest. Heights of zero become one pixel so every row
+/// Rows run oldest to newest. Heights under one pixel become one so every row
 /// can anchor a scroll position. At most `u32::MAX` rows are supported, keeping
 /// every cumulative height representable in `u64`. Adding more panics.
 ///
@@ -24,7 +75,7 @@ pub struct Timeline {
 
 impl Timeline {
     /// Opens at the newest message.
-    pub fn new(heights: &[u32], viewport_height: u32) -> Self {
+    pub fn new(heights: &[Tall], viewport_height: u32) -> Self {
         let mut timeline = Self {
             older: Heights::default(),
             newer: Heights::default(),
@@ -57,7 +108,7 @@ impl Timeline {
 
     /// Other rows in the same viewport with the same padding, opened at the
     /// newest.
-    pub fn refill(&mut self, heights: &[u32]) {
+    pub fn refill(&mut self, heights: &[Tall]) {
         *self = Self::new(heights, self.viewport).padded((self.lead, self.tail));
     }
 
@@ -75,7 +126,7 @@ impl Timeline {
     }
 
     fn rows_height(&self) -> u64 {
-        self.older.total + self.newer.total
+        nearest(self.older.total + self.newer.total)
     }
 
     /// The rows and the space around them.
@@ -107,8 +158,12 @@ impl Timeline {
         self.offset = self.max_offset();
     }
 
+    /// The row drawn at pixel `y` of the rows.
     fn row_at(&self, y: u64) -> usize {
         let split = self.older.rows.len();
+        // A row starts at `y` even when it is laid out up to half a pixel
+        // under it.
+        let y = (y << 6) + 31;
         if y < self.older.total {
             split - 1 - self.older.at(self.older.total - 1 - y)
         } else {
@@ -134,7 +189,13 @@ impl Timeline {
         self.row_at(top)..self.row_at(bottom - 1) + 1
     }
 
+    /// Where the top of a row is drawn, from the top of the first one.
     fn top(&self, index: usize) -> u64 {
+        nearest(self.laid_top(index))
+    }
+
+    /// The same in 1/64 px, as it is laid out.
+    fn laid_top(&self, index: usize) -> u64 {
         let split = self.older.rows.len();
         if index < split {
             self.older.total - self.older.prefix(split - index)
@@ -146,49 +207,77 @@ impl Timeline {
     /// Viewport-relative top, saturated to i64. Index `len()` gives the
     /// last row's bottom edge. Larger indices panic.
     pub fn row_y(&self, index: usize) -> i64 {
-        let y = i128::from(self.top(index)) + i128::from(self.lead) - i128::from(self.offset);
+        self.row_y_past(index, 0)
+    }
+
+    /// [Timeline::row_y] of what starts `rest` 1/64 px past the row's top, or
+    /// before it: the pixel nearest to that place.
+    pub fn row_y_past(&self, index: usize, rest: i32) -> i64 {
+        let top = nearest(self.laid_top(index).saturating_add_signed(rest.into()));
+        let y = i128::from(top) + i128::from(self.lead) - i128::from(self.offset);
         y.clamp(i64::MIN.into(), i64::MAX.into()) as i64
     }
 
+    /// How tall the row is drawn, from edge to edge: a pixel more or less
+    /// than [Timeline::tall] where the fractions over it add up to one.
     /// Panics if the row is out of bounds.
     pub fn height(&self, index: usize) -> u32 {
+        (self.top(index + 1) - self.top(index)) as u32
+    }
+
+    /// How tall the row is laid out. Panics if the row is out of bounds.
+    pub fn tall(&self, index: usize) -> Tall {
         let split = self.older.rows.len();
-        if index < split {
+        Tall(if index < split {
             self.older.rows[split - 1 - index]
         } else {
             self.newer.rows[index - split]
-        }
+        })
     }
 
-    /// Keeps the first visible row and its clipped pixel count, clamping
-    /// to the row's last pixel if it shrinks. Following the end takes priority.
-    /// Panics if the row is out of bounds.
-    pub fn set_height(&mut self, index: usize, height: u32) {
-        let old = self.height(index);
-        let height = height.max(1);
-        if old == height {
-            return;
-        }
-
+    /// Makes a change to the rows or the viewport that leaves their number
+    /// as it is. Keeps the first visible row and its clipped pixel count,
+    /// clamping to the row's last pixel if it shrinks, and what lies past
+    /// the rows on either side. Following the end takes priority.
+    fn holding(&mut self, change: impl FnOnce(&mut Self)) {
         let following = self.offset == self.max_offset();
-        let (top, passed) = (self.top(index), self.passed());
-        if top + u64::from(old) <= passed {
-            self.offset = self.offset - u64::from(old) + u64::from(height);
-        } else if top < passed {
-            self.offset = u64::from(self.lead) + passed.min(top + u64::from(height) - 1);
-        }
-
-        let split = self.older.rows.len();
-        if index < split {
-            self.older.set(split - 1 - index, height);
-        } else {
-            self.newer.set(index - split, height);
+        let (passed, rows) = (self.passed(), self.rows_height());
+        let held = (passed < rows).then(|| {
+            let row = self.row_at(passed);
+            (row, passed - self.top(row))
+        });
+        change(self);
+        if passed > 0 {
+            self.offset = match held {
+                Some((row, clipped)) => {
+                    let last = u64::from(self.height(row)) - 1;
+                    u64::from(self.lead) + self.top(row) + clipped.min(last)
+                }
+                None => self.offset - rows + self.rows_height(),
+            };
         }
         self.restore(following);
     }
 
+    /// Changes one row, see [Timeline::holding]. Panics if the row is out of
+    /// bounds.
+    pub fn set_height(&mut self, index: usize, height: Tall) {
+        let height = height.max(Tall::px(1));
+        if self.tall(index) == height {
+            return;
+        }
+        self.holding(|t| {
+            let split = t.older.rows.len();
+            if index < split {
+                t.older.set(split - 1 - index, height.0);
+            } else {
+                t.newer.set(index - split, height.0);
+            }
+        });
+    }
+
     /// Short histories that fit entirely in the viewport also follow the end.
-    pub fn append(&mut self, heights: &[u32]) {
+    pub fn append(&mut self, heights: &[Tall]) {
         assert!(heights.len() <= u32::MAX as usize - self.len());
         let following = self.offset == self.max_offset();
         self.newer.extend(heights.iter().copied());
@@ -196,12 +285,18 @@ impl Timeline {
     }
 
     /// Inserts an oldest-first page while keeping existing messages in place.
-    pub fn prepend(&mut self, heights: &[u32]) {
+    pub fn prepend(&mut self, heights: &[Tall]) {
         assert!(heights.len() <= u32::MAX as usize - self.len());
         let following = self.offset == self.max_offset();
-        let previous = self.older.total;
+        let passed = self.passed();
+        let row = if passed < self.rows_height() {
+            self.row_at(passed)
+        } else {
+            self.len()
+        };
+        let before = self.top(row);
         self.older.extend(heights.iter().rev().copied());
-        self.offset += self.older.total - previous;
+        self.offset += self.top(row + heights.len()) - before;
         self.restore(following);
     }
 
@@ -215,22 +310,14 @@ impl Timeline {
 
     /// Rebuild all heights in linear time, keeping the top row anchored
     /// through reflow or following the end. Row count must remain unchanged.
-    pub fn reflow(&mut self, heights: &[u32], viewport: u32) {
+    pub fn reflow(&mut self, heights: &[Tall], viewport: u32) {
         assert_eq!(self.len(), heights.len());
-        let mut next = Self::new(heights, viewport).padded((self.lead, self.tail));
-        if self.offset != self.max_offset() {
-            let (passed, rows) = (self.passed(), self.rows_height());
-            next.scroll_to(if passed == 0 {
-                self.offset
-            } else if passed < rows {
-                let row = self.row_at(passed);
-                let clipped = (passed - self.top(row)).min(u64::from(next.height(row) - 1));
-                u64::from(self.lead) + next.top(row) + clipped
-            } else {
-                self.offset - rows + next.rows_height()
-            });
-        }
-        *self = next;
+        self.holding(|t| {
+            *t = Self {
+                offset: t.offset,
+                ..Self::new(heights, viewport).padded((t.lead, t.tail))
+            }
+        });
     }
 
     fn restore(&mut self, following: bool) {
@@ -242,7 +329,7 @@ impl Timeline {
     }
 }
 
-/// Zero-based Fenwick tree. The sum at i covers [i & (i + 1), i].
+/// Zero-based Fenwick tree in 1/64 px. The sum at i covers [i & (i + 1), i].
 #[derive(Debug, Default)]
 struct Heights {
     rows: Vec<u32>,
@@ -251,11 +338,11 @@ struct Heights {
 }
 
 impl Heights {
-    fn extend(&mut self, heights: impl ExactSizeIterator<Item = u32>) {
+    fn extend(&mut self, heights: impl ExactSizeIterator<Item = Tall>) {
         self.rows.reserve(heights.len());
         self.sums.reserve(heights.len());
         for height in heights {
-            let height = height.max(1);
+            let Tall(height) = height.max(Tall::px(1));
             let i = self.rows.len();
             let start = i & (i + 1);
             let mut sum = u64::from(height);

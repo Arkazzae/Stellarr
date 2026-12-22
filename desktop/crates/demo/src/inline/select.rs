@@ -1,7 +1,7 @@
 //! Words as a selection has them, a message's or a card's: the place under a
 //! point, the word and the line round a place, the bands under selected
 //! letters, and what the clipboard gets of them.
-use super::canvas::Fold;
+use super::canvas::{Fold, past};
 use super::layout::{CODE, Laid, Line, Set as Setting};
 use super::listing::{bits, px};
 use super::*;
@@ -510,29 +510,31 @@ impl Row {
     /// The painted lines of the words laid out from `y` = 0, from the top,
     /// until `visit` has had enough.
     fn strips(&self, column: u32, style: Type, mut visit: impl FnMut(Strip) -> bool) {
-        let mut y = 0;
+        let (mut y, mut rest) = (0, 0);
         let face = style.face();
         let set = Setting::of(style, column);
         // What is folded away has no lines, and the button under the rest
         // belongs to the last one.
-        let folded = |n: usize, all: u32| {
+        let folded = |n: usize, all: Tall, at: (i32, i32)| {
             let fold = Fold::of(set, style, all);
             let open = self.unfolded(n);
             let cut = fold.as_ref().filter(|_| !open).map(Fold::cut);
-            let end = fold.map_or(all as i32, |fold| fold.end(open));
+            let end = fold.map_or_else(|| past(at, all), |fold| (at.0 + fold.end(open), at.1));
             (cut.unwrap_or(i32::MAX), end)
         };
         let Some(rich) = &self.rich else {
             let lines: Vec<_> = face.wrap(&self.body, column).collect();
-            let (cut, _) = folded(0, lines.len() as u32 * style.leading);
-            for line in lines {
-                if y >= cut {
+            let all = Tall::parts(lines.len() as u32 * style.leading);
+            let (cut, _) = folded(0, all, (0, 0));
+            for (n, line) in (0..).zip(lines) {
+                let top = style.lines(n);
+                if top as i32 >= cut {
                     return;
                 }
                 let strip = Strip {
                     block: 0,
-                    y,
-                    height: style.leading,
+                    y: top as i32,
+                    height: style.lines(n + 1) - top,
                     x: 0,
                     text: &self.body,
                     start: line.as_ptr() as usize - self.body.as_ptr() as usize,
@@ -542,7 +544,6 @@ impl Row {
                 if !visit(strip) {
                     return;
                 }
-                y += style.leading as i32;
             }
             return;
         };
@@ -550,7 +551,7 @@ impl Row {
             match block {
                 Block::Text(p) => {
                     let laid = p.laid(set);
-                    let (cut, end) = folded(n, laid.height);
+                    let (cut, end) = folded(n, laid.tall, (y, rest));
                     for line in laid.lines.iter().take_while(|line| line.y < cut) {
                         let top = y + line.y;
                         let strip = Strip::of(n, top, p, &laid, line, &rich.revealed, &set);
@@ -558,7 +559,7 @@ impl Row {
                             return;
                         }
                     }
-                    y += end;
+                    (y, rest) = end;
                 }
                 Block::Code {
                     lang,

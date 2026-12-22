@@ -329,13 +329,13 @@ impl ChatScene {
                 s.fill(view, ROOM);
             }
             for i in front.timeline.visible() {
-                let y = front.row_y(i);
-                let h = front.timeline.height(i);
-                if y >= region.y + region.height as i32 || y + h as i32 <= region.y {
+                let y = front.row_top(i);
+                let end = y + front.timeline.height(i) as i32;
+                if y >= region.y + region.height as i32 || end <= region.y {
                     continue;
                 }
-                let inset = front.messages[i].day_inset(front.style);
-                let under = Rect::new(v.x, y + inset as i32, v.width, h.saturating_sub(inset));
+                let top = front.row_y(i) + front.messages[i].day_inset(front.style) as i32;
+                let under = Rect::new(v.x, top, v.width, (end - top).max(0) as u32);
                 if let Some((_, wash)) = wash.as_ref().filter(|(rows, _)| rows.contains(&i)) {
                     s.fill(under, *wash)
                 } else if channel && self.shell.found == Some(i) {
@@ -367,7 +367,7 @@ impl ChatScene {
         let (v, x, y) = (front.strip(), front.text(), front.row_y(i));
         let (msg, style) = (&front.messages[i], front.style);
         let tones = &self.appearance.tones;
-        let top = y + msg.block_lead(style) as i32;
+        let top = front.row_top(i) + msg.block_lead(style) as i32;
         day_divider(s, msg, v, top, front.inset(), tones.line_subtle);
         reading::unread_line(s, msg, v, top, front.pad, tones.accent_quiet);
         if msg.notice().is_some() {

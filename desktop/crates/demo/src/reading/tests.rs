@@ -58,14 +58,15 @@ fn line(c: &ChatScene) -> Option<&str> {
         .find(|m| m.unread)
         .map(|m| m.id.as_str())
 }
-fn heights(c: &ChatScene) -> Vec<u32> {
+fn heights(c: &ChatScene) -> Vec<Tall> {
     let t = &c.room().timeline;
-    (0..t.len()).map(|i| t.height(i)).collect()
+    (0..t.len()).map(|i| t.tall(i)).collect()
 }
 /// Where a message's own words are in the view.
 fn words(c: &ChatScene, i: usize) -> i64 {
     let room = c.room();
-    room.timeline.row_y(i) + i64::from(room.messages[i].head(c.appearance.style))
+    let (row, style) = (&room.messages[i], c.appearance.style);
+    row.origin(&room.timeline, i, style) + i64::from(row.head(style))
 }
 fn offset(c: &ChatScene) -> u64 {
     c.room().timeline.offset()
@@ -88,7 +89,8 @@ fn unread_line_goes_above_the_first_block_after_the_mark() {
     c.unread_from(0, Some("2".into()));
     c.snapshot(0, h.rows(0..8), false);
     assert_eq!(line(&c), Some("4"));
-    assert_eq!(heights(&c)[4], plain[4] + UNREAD_LINE);
+    let unread = plain[4] + Tall::px(UNREAD_LINE);
+    assert_eq!(heights(&c)[4], unread.grown_parts(UNREAD_REST));
     assert_eq!(c.room().messages[4].divider_inset() % DAY_LINE, UNREAD_LINE);
     // Server notices do not count.
     c.unread_from(0, Some("5".into()));

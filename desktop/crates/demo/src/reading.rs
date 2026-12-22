@@ -32,9 +32,12 @@ const JUMP_IN: Keyframes<Pose> = Keyframes::new(
 const PAGE_TOKEN: u64 = 1 << 62;
 /// `.day-sep`: 12 px on 1.6 with 18 px over it and 12 under.
 pub(super) const DAY_LINE: u32 = 49;
+/// What it has over that, in 1/64 px, as a browser keeps heights.
+pub(super) const DAY_REST: i32 = 12;
 /// `.unread-sep`, the "Nowe wiadomości" line above the first unread block:
 /// 11 px on 1.6 with 10 px over it and 6 under.
 pub(super) const UNREAD_LINE: u32 = 34;
+pub(super) const UNREAD_REST: i32 = -26;
 
 #[derive(Default)]
 pub(super) struct Reading {

@@ -33,7 +33,7 @@ impl ChatScene {
         }
         let v = self.channel_front().strip();
         // Under the space that would end a block before it.
-        let top = self.row_y(0) + self.appearance.style.block as i32;
+        let top = self.channel_front().row_top(0) + self.appearance.style.block as i32;
         Some(older_button(v, top, self.older_pending()))
     }
     /// Puts the band on the first row while older history exists and takes

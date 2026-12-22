@@ -62,7 +62,7 @@ impl Row {
         column: u32,
         style: Type,
         by: inline::Reading,
-    ) -> Option<u32> {
+    ) -> Option<Tall> {
         let meta = self.remote.as_mut()?;
         let rich_changed = match (&meta.raw, msg.raw) {
             (Some(a), Some(b)) => !std::sync::Arc::ptr_eq(a, b),
@@ -481,7 +481,7 @@ impl ChatScene {
         let marks = near.filter_map(|i| {
             let row = room.messages.get(i)?;
             let id = row.remote.as_ref()?.id.clone();
-            Some((id, t.row_y(i) + i64::from(row.head(style))))
+            Some((id, row.origin(t, i, style) + i64::from(row.head(style))))
         });
         Some(Anchor {
             marks: marks.collect(),
@@ -608,14 +608,14 @@ impl ChatScene {
             let mut newest = was.filter(|&at| at < i);
             let last = was.map(|at| room.messages[at].id(at));
             let mut shared = i > 0;
-            let mut heights: Vec<_> = (0..i).map(|j| room.timeline.height(j)).collect();
+            let mut heights: Vec<_> = (0..i).map(|j| room.timeline.tall(j)).collect();
             let mut prior: std::collections::HashMap<_, _> = room
                 .messages
                 .drain(i..)
                 .enumerate()
                 .map(|(j, mut row)| {
                     let id = std::mem::take(&mut row.remote.as_mut().unwrap().id);
-                    (id, (row, room.timeline.height(i + j)))
+                    (id, (row, room.timeline.tall(i + j)))
                 })
                 .collect();
             for m in first_mismatch.into_iter().chain(rows) {
@@ -683,7 +683,8 @@ impl ChatScene {
             let i = rows
                 .iter()
                 .position(|r| r.remote.as_ref().unwrap().id == *id)?;
-            Some(room.timeline.row_y(i) + i64::from(rows[i].head(style)) - y)
+            let from = rows[i].origin(&room.timeline, i, style);
+            Some(from + i64::from(rows[i].head(style)) - y)
         });
         room.timeline
             .scroll_by(moved.unwrap_or(-(anchor.below as i64)));
@@ -812,7 +813,7 @@ fn prepending_history_moves_the_day_heading_without_changing_message_layout() {
         edited: false,
     };
     scene.snapshot(0, [row], false);
-    let height = scene.room().timeline.height(0);
+    let height = scene.room().timeline.tall(0);
     let previous = Message {
         id: "a",
         created_at: "2026-01-03 13:15",
@@ -825,11 +826,12 @@ fn prepending_history_moves_the_day_heading_without_changing_message_layout() {
     };
     scene.snapshot(0, [previous, row, tomorrow], false);
     let room = scene.room();
-    assert_eq!(room.timeline.height(1) + reading::DAY_LINE, height);
-    assert_eq!(room.timeline.height(2), height);
+    let day = Tall::px(reading::DAY_LINE).grown_parts(reading::DAY_REST);
+    assert_eq!(room.timeline.tall(1) + day, height);
+    assert_eq!(room.timeline.tall(2), height);
     assert_eq!(room.messages[1].stamp(), "3 sty 2026, 14:01");
     scene.snapshot(0, [row], false);
-    assert_eq!(scene.room().timeline.height(0), height);
+    assert_eq!(scene.room().timeline.tall(0), height);
 }
 
 #[test]

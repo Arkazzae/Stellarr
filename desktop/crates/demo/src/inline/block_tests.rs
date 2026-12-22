@@ -291,18 +291,18 @@ fn a_long_text_folds_and_stays_as_the_reader_left_it() {
         assert_eq!(stops(&c), [Stop::Fold(0)]);
         let folded = tall(&c);
         c.press_words(0, Stop::Fold(0));
-        assert_eq!(height(&c), all * style.leading + 3 + 21);
+        assert_eq!(height(&c), style.lines(all) + 3 + 21);
         assert!(tall(&c) > folded);
         assert_eq!(stops(&c).len(), if all == 9 { 1 } else { 2 });
         c.read_words_again(None, |_| true);
-        assert_eq!(height(&c), all * style.leading + 3 + 21);
+        assert_eq!(height(&c), style.lines(all) + 3 + 21);
         c.press_words(0, Stop::Fold(0));
         assert_eq!(tall(&c), folded);
     }
     let c = scene(1280, 900, &[&text(8)]);
     let row = &c.room().messages[0];
     let style = c.appearance.style;
-    assert_eq!(row.body_height(600, style), 8 * style.leading);
+    assert_eq!(row.body_height(600, style), style.lines(8));
     assert_eq!(c.row_words(0), []);
 }
 
@@ -314,7 +314,7 @@ fn a_row_too_short_for_folded_words_is_not_laid_out_again() {
     let mut c = scene(1280, 900, &[&long]);
     assert_eq!(c.row_words(0).len(), 1);
     // Looked at, the words would still have their button.
-    c.rooms[0].timeline.set_height(0, 60);
+    c.rooms[0].timeline.set_height(0, Tall::px(60));
     assert_eq!(c.row_words(0), []);
 }
 

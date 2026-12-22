@@ -515,7 +515,7 @@ fn a_connection_that_comes_back_reads_the_open_thread_again() {
     let mut c = scene(1440, 900);
     c.rooms[0].messages = fixture::messages(42, 1);
     c.rooms[0].messages.truncate(1);
-    c.rooms[0].timeline = Timeline::new(&[70], 600);
+    c.rooms[0].timeline = Timeline::new(&[Tall::px(70)], 600);
     for expanded in [false, true] {
         load(&mut c, expanded, 3);
         c.invalidate_threads();

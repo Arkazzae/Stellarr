@@ -241,7 +241,9 @@ impl Front<'_> {
         let words = row.body_type(style);
         let least = Fold::least(Set::of(words, self.column), words);
         let around = row.body_top(style) + style.pad + row.tail();
-        let tall = self.timeline.height(i).saturating_sub(around);
+        // The lines over and under the words may be short of whole pixels.
+        let tall = self.timeline.tall(i).rounded() + 1;
+        let tall = tall.saturating_sub(around);
         // What stands under the words takes longer to ask for.
         tall >= least && tall.saturating_sub(row.extra_height(self.column, style)) >= least
     }

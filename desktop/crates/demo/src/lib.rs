@@ -4,7 +4,7 @@ use stellarr_client::tr;
 use stellarr_ui::{
     paint::{Color, Rect, Surface},
     text::{caret_x, draw, width, wrap},
-    timeline::Timeline,
+    timeline::{Tall, Timeline},
 };
 
 const SIDE: i32 = 316;
@@ -118,6 +118,8 @@ struct Row {
 
 /// `.reply-line`: the answered message on one line, and the 2 px under it.
 const REPLY_LINE: u32 = 25;
+/// What it lacks to that, in 1/64 px.
+const REPLY_REST: i32 = -13;
 /// The same where it is a button for a finger.
 const REPLY_TOUCH: u32 = 46;
 /// `.msg-head`: the author's name, 15 px on the page's 1.6 leading.
@@ -126,6 +128,7 @@ const HEAD_LINE: u32 = 24;
 const PIN_LINE: u32 = 18;
 /// `.msg-used`: the command a bot's reply answers, 13 px on 1.6.
 const USED_LINE: u32 = 21;
+const USED_REST: i32 = -13;
 
 impl Row {
     /// The day heading and the unread line over the message.
@@ -134,6 +137,25 @@ impl Row {
             reading::DAY_LINE * u32::from(meta.day_start)
                 + reading::UNREAD_LINE * u32::from(meta.unread)
         })
+    }
+    /// What those lines are over whole pixels, or under them, in 1/64 px.
+    fn divider_rest(&self) -> i32 {
+        self.remote.as_ref().map_or(0, |meta| {
+            reading::DAY_REST * i32::from(meta.day_start)
+                + reading::UNREAD_REST * i32::from(meta.unread)
+        })
+    }
+    /// The same of every line over the author's name.
+    fn over_rest(&self, style: Type) -> i32 {
+        let reply = !self.grouped && self.reply_line(style) == REPLY_LINE;
+        let used = !self.grouped && self.used_command().is_some();
+        self.divider_rest() + REPLY_REST * i32::from(reply) + USED_REST * i32::from(used)
+    }
+    /// The pixel in `t` that the parts of the block in row `i`, this one, are
+    /// counted from: its top, moved by what the lines over the block are not
+    /// whole by, so that the author's name is where the web has it.
+    fn origin(&self, t: &Timeline, i: usize, style: Type) -> i64 {
+        t.row_y_past(i, self.over_rest(style))
     }
     /// The padding that ends the block before this one, which the day
     /// heading and the unread line follow. A message that goes on a block
@@ -251,15 +273,21 @@ impl Row {
         self.private().map_or(0, |p| p.tail)
     }
 
-    fn height(&self, column: u32, style: Type) -> u32 {
+    /// How tall the row is laid out. Its lines may end between two pixels,
+    /// which every row under it feels.
+    fn height(&self, column: u32, style: Type) -> Tall {
         if let Some(notice) = self.notice() {
-            return self.day_inset(style) + notice + self.tail();
+            let whole = self.day_inset(style) + notice + self.tail();
+            return Tall::px(whole).grown_parts(self.over_rest(style));
         }
         let body = match &self.edit {
-            Some(edit) => edit.height(),
-            None => self.body_height(column, self.body_type(style)),
+            Some(edit) => Tall::px(edit.height()),
+            None => self.body_tall(column, self.body_type(style)),
         };
-        self.body_top(style) + body + self.extra_height(column, style) + style.pad + self.tail()
+        let around = self.body_top(style) + style.pad + self.tail();
+        let whole = around + self.extra_height(column, style);
+        let rest = self.over_rest(style) + self.files_rest(column, style);
+        (body + Tall::px(whole)).grown_parts(rest)
     }
 }
 
@@ -333,13 +361,21 @@ impl Room {
         let offset = self.timeline.offset();
         let held = !self.following() && self.timeline.visible().start == i;
         let row = &mut self.messages[i];
-        let before = row.day_inset(style);
+        // How tall it is, in 1/64 px, and the pixel its words are under.
+        let lead = |row: &Row| {
+            let whole = row.day_inset(style);
+            let tall = 64 * whole as i32 + row.over_rest(style);
+            let under = row.origin(&self.timeline, i, style) + i64::from(whole);
+            (tall, under)
+        };
+        let before = lead(row);
         change(row);
-        let after = row.day_inset(style);
-        let height = self.timeline.height(i) + after - before;
-        self.timeline.set_height(i, height);
+        let after = lead(row);
+        let height = self.timeline.tall(i);
+        self.timeline
+            .set_height(i, height.grown_parts(after.0 - before.0));
         if held {
-            let moved = i64::from(after) - i64::from(before);
+            let moved = after.1 - before.1;
             self.timeline.scroll_to(offset.saturating_add_signed(moved));
         }
     }

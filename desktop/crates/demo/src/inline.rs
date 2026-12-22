@@ -495,20 +495,26 @@ impl Row {
         self.under((x, y), column, style, pointer).1
     }
 
+    /// How tall the words are drawn.
     pub(super) fn body_height(&self, column: u32, style: Type) -> u32 {
+        self.body_tall(column, style).rounded()
+    }
+    /// How tall they are laid out.
+    pub(super) fn body_tall(&self, column: u32, style: Type) -> Tall {
         if self.rich.is_none() {
             // A message that is a poll, a file or an event alone has no line
             // of text, as on the web.
             if self.body.is_empty() && (self.wire().is_some() || self.private().is_some()) {
-                return 0;
+                return Tall::px(0);
             }
             let lines = style.face().line_count(&self.body, column);
-            let fold = Fold::of(layout::Set::of(style, column), style, lines * style.leading);
-            return fold.map_or(lines * style.leading, |fold| fold.end(false) as u32);
+            let all = Tall::parts(lines * style.leading);
+            let fold = Fold::of(layout::Set::of(style, column), style, all);
+            return fold.map_or(all, |fold| Tall::px(fold.end(false) as u32));
         }
         let mut canvas = Canvas::new(0, 0, column, style);
         canvas.layout(self);
-        canvas.y as u32
+        Tall::parts(((canvas.y << 6) + canvas.rest) as u32)
     }
     /// Draws the words from `x`, `y` and says where they end.
     pub(super) fn paint_body(
@@ -757,7 +763,7 @@ mod tests {
         let style = scene.appearance.style;
         for column in [90, 170, 490] {
             let height = row.body_height(column, style);
-            assert_eq!(height, p.laid(Set::of(style, column)).height);
+            assert_eq!(height, p.laid(Set::of(style, column)).tall.rounded());
             assert_eq!(
                 paint(row, &mut Surface::new(500, 500), column, style),
                 height as i32
@@ -774,9 +780,9 @@ mod tests {
         let bold = style.face().weight(700);
         let wide = bold.width(words);
         assert!(wide > style.face().width(words));
-        assert_eq!(row.body_height(wide, style), style.leading);
-        assert_eq!(row.body_height(wide - 1, style), 2 * style.leading);
-        let size = (wide + 20, style.leading);
+        assert_eq!(row.body_height(wide, style), style.lines(1));
+        assert_eq!(row.body_height(wide - 1, style), style.lines(2));
+        let size = (wide + 20, style.lines(1));
         let (mut shown, mut wanted) = (Surface::new(size.0, size.1), Surface::new(size.0, size.1));
         paint(row, &mut shown, wide, style);
         bold.draw(&mut wanted, 0, style.text(), words, INK);
@@ -880,7 +886,7 @@ mod tests {
         // The copy button, in the head's right corner.
         c.pointer = Some((
             g.viewport.x + g.padding() + 52 + g.column() as i32 - 20,
-            top + c.appearance.style.leading as i32 + 6 + 20,
+            top + c.appearance.style.lines(1) as i32 + 6 + 20,
         ));
         assert!(c.activate_text(0));
         assert_eq!(c.take_action(), Some(Action::Copy(source.into())));
@@ -918,7 +924,7 @@ mod tests {
         row.rich = Rich::parse(&row.body, true);
         let style = Type::default();
         let set = Set::of(style, 400);
-        assert_eq!(row.body_height(400, style), style.leading);
+        assert_eq!(row.body_height(400, style), style.lines(1));
         assert_eq!(row.blocks().collect::<Vec<_>>(), ["Zmienione słowa"]);
         assert_eq!(row.words_end().byte, "Zmienione słowa".len());
         assert_eq!(row.spoken_body(), "Zmienione słowa (edytowano)");

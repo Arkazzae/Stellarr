@@ -57,6 +57,7 @@ fn rove(key: Key, from: usize, n: usize) -> Option<usize> {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct Type {
     pub size: u32,
+    /// `--msg-leading`: how tall a line is, in 1/64 px, see [Type::led].
     pub leading: u32,
     /// `.msg-entry`'s padding under a message.
     pub pad: u32,
@@ -90,9 +91,9 @@ impl From<Theme> for Type {
     fn from(t: Theme) -> Self {
         // 14 and 16 stand for the web's 13.5 and 16.5 px, see [Type::face].
         let size = (15 + t.size.clamp(-1, 1)) as u32;
-        Self {
+        let style = Self {
             size,
-            leading: (size * if t.compact { 145 } else { 160 } + 50) / 100,
+            leading: 0,
             pad: 2,
             block: if t.compact { 4 } else { 9 },
             gap: if t.compact { 0 } else { 2 },
@@ -103,10 +104,25 @@ impl From<Theme> for Type {
             video_tall: 400,
             gif_tall: 400,
             code_tall: 676,
-        }
+        };
+        style.led()
     }
 }
 impl Type {
+    /// With lines as tall as the web's at this size and density. The browser
+    /// keeps them in 1/64 px and drops the rest.
+    pub fn led(self) -> Self {
+        let (size, share) = self.measure();
+        Self {
+            leading: (64. * size * share + 1e-6) as u32,
+            ..self
+        }
+    }
+    /// Where line `n` of a message starts under its first one, on the pixel
+    /// it is drawn at.
+    pub fn lines(self, n: u32) -> u32 {
+        Tall::parts(n * self.leading).rounded()
+    }
     /// The same letters under the rules of a `w` by `h` window.
     pub fn within(self, w: u32, h: u32, coarse: bool) -> Self {
         Self {
@@ -148,11 +164,12 @@ impl Type {
     /// Chrome sets it in the line. The half sizes measure a pixel taller
     /// there than the size they are drawn on the baseline of.
     pub fn text(self) -> i32 {
-        let leading = self.leading as i32;
+        let line = self.lines(1);
+        let leading = line as i32;
         match self.size {
             14 => (leading - 18) / 2,
             16 => (leading - 21) / 2 + 1,
-            size => stellarr_ui::text::centred_in(size, 100 * self.leading, self.leading),
+            size => stellarr_ui::text::centred_in(size, 100 * line, line),
         }
     }
 }
@@ -793,7 +810,7 @@ mod tests {
             for (i, row) in c.room().messages.iter().enumerate() {
                 assert_eq!(
                     row.height(c.geometry.column(), c.appearance.style),
-                    c.room().timeline.height(i)
+                    c.room().timeline.tall(i)
                 )
             }
         }
@@ -810,7 +827,7 @@ mod tests {
         for (i, row) in c.room().messages.iter().enumerate() {
             assert_eq!(
                 row.height(c.geometry.column(), c.appearance.style),
-                c.room().timeline.height(i)
+                c.room().timeline.tall(i)
             )
         }
     }

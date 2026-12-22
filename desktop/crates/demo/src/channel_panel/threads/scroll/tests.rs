@@ -55,7 +55,7 @@ fn a_message_is_as_tall_in_a_thread_as_in_the_channel() {
         let front = c.thread_front().unwrap();
         for (i, row) in front.messages.iter().enumerate() {
             let tall = row.height(front.column, front.style);
-            assert_eq!(front.timeline.height(i), tall, "{w}, row {i}");
+            assert_eq!(front.timeline.tall(i), tall, "{w}, row {i}");
         }
         // 16 px on both sides of the face, the gap and the words.
         assert_eq!(front.text(), front.view.x + 16 + 52);

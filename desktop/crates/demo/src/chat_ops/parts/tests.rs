@@ -37,11 +37,15 @@ fn a_picture_on_its_own_keeps_its_shape_inside_400_by_300() {
     // The web's boxes, hairline included: wide, tall, small, in a phone's
     // column, not measured yet.
     let shape = |w, h| Shape::Known(w, h);
-    assert_eq!(lone(shape(1600, 900), "", 700), (400, 226));
-    assert_eq!(lone(shape(900, 1600), "", 700), (170, 300));
-    assert_eq!(lone(shape(40, 30), "", 700), (42, 32));
-    assert_eq!(lone(shape(1600, 900), "", 268), (268, 152));
-    assert_eq!(lone(Shape::Unknown, "", 700), (0, 0));
+    let drawn = |shape, column| {
+        let (w, h) = lone(shape, "", column);
+        (w, h.round() as u32)
+    };
+    assert_eq!(drawn(shape(1600, 900), 700), (400, 226));
+    assert_eq!(drawn(shape(900, 1600), 700), (170, 300));
+    assert_eq!(drawn(shape(40, 30), 700), (42, 32));
+    assert_eq!(drawn(shape(1600, 900), 268), (268, 152));
+    assert_eq!(drawn(Shape::Unknown, 700), (0, 0));
 }
 
 #[test]
