@@ -222,7 +222,7 @@ Choose the speech bubble at the top of the server rail to open **Znajomi**.
 
 The messages rail lists your conversations with the person's presence, the last message, when it was sent, the unread count, a lock for encrypted conversations and a phone while a call is waiting. The last message of an encrypted conversation can be read in the list once this device holds your account key. The pen in the rail header opens **Wszyscy** with the search ready for a name, and a server tile goes back to that server. During a call the call dock sits at the foot of the rail. On narrow windows the list button opens the conversations and servers.
 
-A conversation's header shows the person's face, name, a lock when it is encrypted, and their presence and status. Its buttons are the call, the camera, the inbox's bell and the profile; under the pointer each says what it does. The camera starts the call and opens a preview of your camera once connected; during the call it opens the preview or stops the camera. In a locked encrypted conversation the call and the camera ask for the keys first.
+A conversation's header shows the person's face, name, a lock when it is encrypted, and their presence and status. Its buttons are the call, the camera, the inbox's bell and the profile; under the pointer each says what it does. The camera starts the call with your camera on; during the call it turns the camera on or off. In a locked encrypted conversation the call and the camera ask for the keys first.
 
 The profile shows beside the conversation from 1024 px and opens by default from 1440 px. Opened or closed there, it stays so in every conversation and after a restart. In narrower windows the face, the name or, from 768 px, the profile button opens it as a drawer. It holds the encryption controls below and **Pełny profil**, which opens the card.
 
@@ -283,7 +283,7 @@ When your contact's account key changes after you confirmed the code, the client
 
 ## Voice and video
 
-Select a channel marked with a speaker, or the call in a conversation's header. Allow OS microphone access and check the microphone in the call dock before you speak. Use headphones to limit echo.
+Select a channel marked with a speaker, or the call in a conversation's header. Every call begins with your microphone open: in voice activity mode the others hear you as soon as you speak, and in push-to-talk mode while you hold the talk key. To join without being heard, press the microphone in the dock while the call connects. A call needs a microphone: without one, or when the system keeps it from the app, you do not join, and the notice offers to try again or opens the microphone's settings. Try yours under **Głos i wideo** first. Use headphones to limit echo.
 
 An incoming call rings and shows a banner at the top of the window with the caller, **Dzwoni do Ciebie** and round answer and decline buttons. It stays over any open conversation until the call is answered, declined or over; only a card of the encryption covers it. Answering connects at once. If the conversation is still locked, or its safety code changed or was reported as different, the conversation opens instead so you can unlock or compare first.
 
@@ -310,7 +310,7 @@ A private call also stays when the other person leaves it, and calls them until 
 
 Joining a voice channel opens the call's room, beside the rail and the members, and a private call has its conversation's room until it ends. Choose another channel to leave the room; the call goes on in the dock, with the sound of a screen you watch. The joined room in the list and Ctrl+Shift+U bring it back. Escape never closes it.
 
-- **The bar** has the microphone, sound and camera in one group, the screen and activities in the next, then the soundboard and hang up. While an activity runs on the channel without you, the activities button is **Dołącz**. Inside the activity the button gives way to its own controls.
+- **The bar** has the microphone, sound and camera in one group, the screen and activities in the next, then the soundboard and hang up. The microphone's, sound's and camera's buttons answer from the moment you join, and turning off what you hear leaves your microphone as it is. While an activity runs on the channel without you, the activities button is **Dołącz**. Inside the activity the button gives way to its own controls.
 - **The arrows** beside the microphone, camera and screen open menus for audio quality and noise reduction, and for the camera and screen presets. A video preset applies at once, also while the camera or share runs. **Więcej ustawień dźwięku** opens **Głos i wideo** in the user settings, which takes the room's place until you close it.
 - **The right end** has **Tryb kinowy**, which hides the room's header and the members and gives what has the stage all of the room, **Pełny ekran** and, in a channel, **Otwórz w osobnym oknie**. Someone who may manage the server also finds **Zaproś na kanał** there. When the room is 920 px wide or less, these and the soundboard move into **Więcej opcji rozmowy**, except the window of its own, which is not offered there. In place of the arrows, that menu's **Mikrofon** and **Kamera** open **Głos i wideo**.
 - **The soundboard button** opens the server's sounds in a small panel at the button itself. Click a sound to play it to the room; rest the pointer on it to read a name its pad cuts. A board of 13 sounds or more has a search. The speaker button in the panel's head shows the volume you hear the sounds at. If you manage the server, **Zarządzaj dźwiękami** opens its **Soundboard** pane.
@@ -331,10 +331,10 @@ In a direct call the other person fills the stage with the call time, and you si
 
 ### Camera, screen and sound
 
-- **Podgląd kamery** shows a private preview, then **Nadaj obraz** publishes it. Leaving the call's room ends a private preview.
+- **Włącz kamerę** turns the camera on for everybody in the call as soon as it opens; there is no preview first. To see yourself before that, use the camera's check in **Głos i wideo**. While it opens, the button says **Włączam kamerę**. A camera that does not open, or gives no picture, says why, and the others see nothing of it.
 - **Udostępnij ekran** opens the share confirmation. Check the source before sharing: a full desktop can expose private messages, credentials and notifications.
 - **Dodaj dźwięk** optionally includes the default output of the entire system, including other applications and potentially this call. Microphone mute does not stop that audio.
-- A published camera and shared screen can run together and stay active until stopped. Use the lit camera or screen button in the dock or the call bar, or Ctrl+Shift+X, to end capture.
+- The camera and a shared screen can run together and stay active until stopped, also after you leave the call's room. Use the lit camera or screen button in the dock or the call bar, or Ctrl+Shift+X, to end capture.
 - Every voice setting is saved as you change it: on this computer, and on your account for the web and your other computers, except the chosen devices and the microphone's mode.
 - A saved or chosen microphone, speaker or camera that will not open, or goes away during the call, gives way to the system's device and the call goes on. A call on the system's own device follows it when a device is plugged in or out; a chosen one stays.
 - Voices are mono Opus at 48 kHz. The sound of a shared screen is stereo, at the web's 160 kbps.
@@ -347,7 +347,7 @@ Unlock the conversation before calling or answering. A call starts with the conv
 
 - When the conversation's keys change during the call, for example after one of you signs in on another device, the call takes the key the next message would use. A key the call cannot have, for example while a changed safety code waits for your review, leaves it on the key it has.
 - Switching encryption off leaves an encrypted call encrypted on the keys it has.
-- **Połącz ponownie** on the notice of a private call that was lost takes the conversation as it is by then. Where encryption is on, the call is encrypted, and a locked conversation has to be unlocked first. Where it was switched off, the call starts only once you agreed to go on without encryption.
+- **Połącz ponownie** on the notice of a private call that has ended takes the conversation as it is by then. Where encryption is on, the call is encrypted, and a locked conversation has to be unlocked first. Where it was switched off, the call starts only once you agreed to go on without encryption.
 - A plain call follows its conversation into encryption without leaving the call. Without a key for it, for example before the recovery code has opened the account on this device, it stays plain. It then follows once you open the conversation here, and until it does, nothing calls it encrypted. While one side encrypts and the other does not, neither hears the other.
 - Going to the friends list or another conversation leaves the call on.
 - A change of this account's keys, or of the peer or track identity, ends the call. A lost connection to the server does not, and the call goes on with the keys it has.
@@ -359,12 +359,12 @@ Unlock the conversation before calling or answering. A call starts with the conv
 | Ctrl+Shift+M | Turn the microphone off and on |
 | Ctrl+Shift+E | Turn what you hear off and on |
 | Ctrl+Shift+H | Leave the call |
-| None until you choose one | Preview the camera, or stop it |
+| None until you choose one | Turn the camera on and off |
 | None until you choose one | Hold to talk in push-to-talk mode |
 | Ctrl+Shift+U | Open the call's room |
 | Ctrl+Shift+X | Stop outbound video and shared system audio |
 
-Change them under **Skróty klawiszowe**, and the talk key also in **Głos i wideo**. The talk key may be a single key; while a text field has the keyboard, a single key types as usual instead. In voice activity mode the shortcut turns the microphone on only after its button has done so once in that call; until then it opens the call's room. While private messages or a panel over the room are open, the microphone, sound and camera shortcuts only turn off; use the buttons to turn on again. Ctrl+Shift+X and Ctrl+Shift+U are fixed.
+Change them under **Skróty klawiszowe**, and the talk key also in **Głos i wideo**. The talk key may be a single key; while a text field has the keyboard, a single key types as usual instead. The microphone, sound, camera and leaving shortcuts work from the moment you join, whatever the window shows. Ctrl+Shift+X and Ctrl+Shift+U are fixed.
 
 ### What video needs
 
