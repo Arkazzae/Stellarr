@@ -84,8 +84,8 @@ use fixture::PEOPLE;
 pub use login::{Login, LoginAction};
 pub use shell::{Edge, PIP_SIZE, POPOUT_SIZE, PipInput, Windows};
 pub use social::follow::Follow;
+use stellarr_ui::input::Focus;
 pub use stellarr_ui::input::{Cursor, Event, Key, RawKey};
-use stellarr_ui::{animation::Fade, input::Focus};
 
 const CHANNELS: [&str; 4] = ["ogólny", "nocne-wypady", "fotografia", "giełda-sprzętu"];
 
@@ -402,7 +402,6 @@ pub struct ChatScene {
     pointer: Option<(i32, i32)>,
     voice_press: Option<Control>,
     shell: Shell,
-    fade: Fade,
     action: Option<Action>,
     preedit: String,
     /// A wheel's or a key's scroll easing to its target.
@@ -494,7 +493,6 @@ impl ChatScene {
             pointer: None,
             voice_press: None,
             shell: Shell::demo(),
-            fade: Fade::default(),
             action: None,
             preedit: String::new(),
             smooth: Default::default(),
@@ -959,8 +957,6 @@ impl ChatScene {
                 if matches!(hit, Some(Channel(_) | Voice(_) | ThreadList(_))) {
                     self.focus.hovered = self.hit();
                 }
-                self.fade = Fade::settled(hit.is_none());
-                self.fade.set(hit.is_some(), now_ms);
             }
             Event::Down => {
                 self.focus.hovered = self.hit();
@@ -1148,11 +1144,8 @@ impl ChatScene {
         self.memo_tick(now_ms);
         self.events_tick(now_ms);
         self.tick_reading(now_ms);
-        let moving = self.rail_tick(now_ms)
-            | self.sheet_tick(now_ms)
-            | self.fade.tick(now_ms)
-            | self.pick_tick(now_ms)
-            | scrolling;
+        let moving =
+            self.rail_tick(now_ms) | self.sheet_tick(now_ms) | self.pick_tick(now_ms) | scrolling;
         let changed = checked
             | self.call_tick(now_ms)
             | self.account_tick(now_ms)

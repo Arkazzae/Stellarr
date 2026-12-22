@@ -600,7 +600,6 @@ impl ChatScene {
     pub(super) fn refresh(&mut self) {
         self.fit_room();
         self.focus.hovered = self.hit();
-        self.fade = Fade::settled(self.focus.hovered.is_some());
     }
     pub(super) fn editor_rect(&self) -> Rect {
         if self.focus.focused == Some(Query) {

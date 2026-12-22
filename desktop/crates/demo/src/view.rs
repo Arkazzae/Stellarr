@@ -1,4 +1,5 @@
 use super::*;
+use crate::controls::{Button, Look, Place, State};
 use Control::*;
 use stellarr_ui::icons::draw as icon;
 use stellarr_ui::motion::{BASE, Keyframes, Pose, SLOW, STANDARD};
@@ -446,26 +447,15 @@ impl ChatScene {
         let line = top + 2 + stellarr_ui::text::baseline(15) - stellarr_ui::text::baseline(12);
         time_face().draw(s, after + 8, line, stamp, DIM);
     }
-    pub(super) fn button(&self, s: &mut Surface, c: Control, r: Rect, name: &str) {
-        if self.focus.hovered == Some(c) {
-            s.rounded(
-                r,
-                6,
-                Color::rgba(255, 255, 255, (25. * self.fade.value()) as u8),
-            )
-        }
-        if self.focus.focused == Some(c) {
-            s.border(r, 6, 1, LILAC)
-        }
-        let color = BODY;
-        icon(
-            s,
-            name,
-            r.x + (r.width as i32 - 18) / 2,
-            r.y + (r.height as i32 - 18) / 2,
-            18,
-            color,
-        )
+    /// A tool of the search under the header: the shared icon button.
+    fn search_tool(&self, s: &mut Surface, c: Control, r: Rect, name: &str) {
+        let state = State {
+            hot: self.focus.hovered == Some(c),
+            focus: self.keyed(self.focus.focused == Some(c)),
+            ..State::default()
+        };
+        let tool = Button::new(Look::Quiet, "").icon(name, 18);
+        self.kit(Place::Room, CANVAS).button(s, r, &tool, state)
     }
     /// `--elev-drawer` under a panel lying over the room.
     pub(super) fn drawer_shadow(&self, s: &mut Surface, r: Rect) {
@@ -684,9 +674,9 @@ impl ChatScene {
                         if settings { INK } else { ON_BRAND },
                     );
                 }
-                Prev => self.button(s, c, r, "arrowUp"),
-                Next => self.button(s, c, r, "arrowDown"),
-                Close if r.height == 30 => self.button(s, c, r, "x"),
+                Prev => self.search_tool(s, c, r, "arrowUp"),
+                Next => self.search_tool(s, c, r, "arrowDown"),
+                Close if r.height == 30 => self.search_tool(s, c, r, "x"),
                 _ => {}
             }
         }
