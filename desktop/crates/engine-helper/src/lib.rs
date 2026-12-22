@@ -39,6 +39,7 @@ pub mod exit {
     pub const NO_ENGINE: i32 = 70;
     pub const NO_APP: i32 = 71;
     pub const NO_START: i32 = 72;
+    pub const NO_SANDBOX: i32 = 73;
 }
 
 /// The view as the app last sized it.
@@ -166,6 +167,14 @@ pub unsafe fn run(args: Vec<String>, instance: *mut c_void, sandbox_info: *mut c
     #[cfg(target_os = "linux")]
     if args.get(1).is_some_and(|a| a == sandbox::PROBE) {
         return sandbox::probe();
+    }
+    // Chromium itself would stop only later, with the engine loaded and the
+    // hello said. Its child processes never get this argument.
+    if args.iter().any(|a| a == "--stellarr-sandbox")
+        && let Err(why) = sandbox::allowed()
+    {
+        eprintln!("stellarr-engine-helper: no sandbox here ({why}), so no start");
+        return exit::NO_SANDBOX;
     }
     let Some(dir) = engine_dir(&args) else {
         eprintln!(

@@ -12,6 +12,7 @@
 //! executable runs it as a process; [`crate::Engine::spawn_fake`] runs it on
 //! a thread.
 
+use crate::Sandbox;
 use crate::frames::{Frames, Publisher};
 use crate::link::Link;
 use crate::wire::{self, FromHelper, Pointer, Rect, ToHelper};
@@ -29,6 +30,12 @@ pub enum Mode {
     /// Says hello, paints one frame after `Open` and drops the stream, as a
     /// helper that crashed would.
     Crash,
+    /// As the helper on a system that refuses the engine's sandbox: ends
+    /// before its hello when it must have one, and runs without one when it
+    /// only tries.
+    Refused,
+    /// Says hello without a sandbox, whatever the app asked for.
+    Bare,
 }
 
 struct Fake {
@@ -99,7 +106,10 @@ fn echo(text: String) -> FromHelper {
 /// Runs the stand-in over its end of the stream, painting into `frames` (the
 /// app's picture file, opened), until the app sends `Close` or lets go of
 /// the stream. A crash ends it with an error.
-pub fn run(link: Link, frames: Frames, mode: Mode) -> io::Result<()> {
+pub fn run(link: Link, frames: Frames, mode: Mode, sandbox: Sandbox) -> io::Result<()> {
+    if mode == Mode::Refused && sandbox == Sandbox::On {
+        return Ok(());
+    }
     let mut reader = BufReader::new(link.reader);
     if mode == Mode::Silent {
         while wire::receive::<ToHelper>(&mut reader)?.is_some() {}
@@ -116,7 +126,7 @@ pub fn run(link: Link, frames: Frames, mode: Mode) -> io::Result<()> {
     send(FromHelper::Hello {
         protocol: wire::PROTOCOL,
         engine: "fake".into(),
-        sandbox: false,
+        sandbox: sandbox != Sandbox::Off && !matches!(mode, Mode::Refused | Mode::Bare),
     })?;
     let mut shown = String::new();
     while let Some(message) = wire::receive::<ToHelper>(&mut reader)? {

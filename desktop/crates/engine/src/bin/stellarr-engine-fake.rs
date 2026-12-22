@@ -6,6 +6,7 @@
 //! included; with `fake-crash` it crashes after `Open`.
 
 use std::io::{BufReader, BufWriter};
+use stellarr_engine::Sandbox;
 use stellarr_engine::fake::{self, Mode};
 use stellarr_engine::frames::Frames;
 use stellarr_engine::wire::{self, FromHelper, ToHelper};
@@ -53,5 +54,5 @@ fn main() -> std::io::Result<()> {
     } else {
         Mode::Normal
     };
-    fake::run(link, frames, mode)
+    fake::run(link, frames, mode, Sandbox::Off)
 }

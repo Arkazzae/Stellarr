@@ -9,7 +9,7 @@ use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 use stellarr_engine::fake::Mode;
 use stellarr_engine::wire::{Button, Pointer};
-use stellarr_engine::{Config, Engine, FromHelper, Open, Picture, Rect, ToHelper};
+use stellarr_engine::{Config, Engine, FromHelper, Open, Picture, Rect, Sandbox, ToHelper};
 use stellarr_ui::paint::Surface;
 
 fn workdir(name: &str) -> PathBuf {
@@ -27,7 +27,7 @@ fn config(dir: &std::path::Path) -> Config {
         runtime: dir.to_path_buf(),
         max_width: 640,
         max_height: 480,
-        sandbox: stellarr_engine::Sandbox::Off,
+        sandbox: Sandbox::Off,
         switches: vec!["host-resolver-rules=MAP chat.test 127.0.0.1:1".into()],
         log: None,
         patience: Duration::from_secs(10),
@@ -302,6 +302,21 @@ fn a_helper_that_never_says_hello_is_stopped() {
         !dir.join("profile/silent-alive").exists(),
         "the silent helper kept running"
     );
+}
+
+#[test]
+fn a_helper_without_the_sandbox_it_must_have_hears_of_no_page() {
+    let dir = workdir("no-sandbox");
+    let mut config = config(&dir);
+    // It says hello without a sandbox and then stays until it is stopped.
+    config.switches.push("fake-stubborn".into());
+    config.sandbox = Sandbox::Try;
+    let (engine, _events) = Engine::spawn(&config, None).unwrap();
+    engine.close(Duration::ZERO);
+    config.sandbox = Sandbox::On;
+    let error = Engine::spawn(&config, None).err().expect("no engine");
+    assert_eq!(error.kind(), std::io::ErrorKind::Unsupported, "{error}");
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]

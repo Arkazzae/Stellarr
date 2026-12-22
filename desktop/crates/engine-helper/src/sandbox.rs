@@ -1,5 +1,6 @@
-//! Whether the engine's own sandbox can run here, for a package that only
-//! tries it. On Linux, Chromium's sandbox runs the page's processes in new
+//! Whether the engine's own sandbox can run here: a page that only tries it
+//! goes on without it where it cannot, and one that needs it does not start.
+//! On Linux, Chromium's sandbox runs the page's processes in new
 //! user, PID and network namespaces. A kernel that refuses them stops the
 //! engine at start with "No usable sandbox": Ubuntu 24.04 does, for a
 //! program without an AppArmor profile. So the helper first makes those

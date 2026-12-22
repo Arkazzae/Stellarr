@@ -43,7 +43,8 @@ pub enum Sandbox {
     /// helper first checks that the kernel lets it make the namespaces the
     /// sandbox runs in; its hello says what it chose.
     Try,
-    /// With it, or the engine does not start.
+    /// With it, or the engine does not start: a helper whose hello says it
+    /// has none is stopped before it hears of any page.
     On,
 }
 
@@ -134,15 +135,14 @@ impl Engine {
         let mut child = launch(command)?;
         // A helper that fails or goes quiet before its hello is stopped, not
         // left running.
-        let (reader, writer, first) =
-            match offer.accept().and_then(|link| hello(link, config.patience)) {
-                Ok(started) => started,
-                Err(error) => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Err(error);
-                }
-            };
+        let (reader, writer, first) = match offer.accept().and_then(|link| hello(link, config)) {
+            Ok(started) => started,
+            Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(error);
+            }
+        };
         start(Helper::Process(child), reader, writer, first, frames, wake)
     }
 
@@ -162,8 +162,11 @@ impl Engine {
         let (ours, link) = link::pair();
         let thread = std::thread::Builder::new()
             .name("engine-fake".into())
-            .spawn(move || fake::run(link, theirs, mode))?;
-        let (reader, writer, first) = match hello(ours, config.patience) {
+            .spawn({
+                let sandbox = config.sandbox;
+                move || fake::run(link, theirs, mode, sandbox)
+            })?;
+        let (reader, writer, first) = match hello(ours, config) {
             Ok(started) => started,
             Err(error) => {
                 // Our end of the stream is gone, so the stand-in ends now.
@@ -474,10 +477,10 @@ type Reader = BufReader<Box<dyn io::Read + Send>>;
 
 /// Reads the helper's first message on its own thread, so that a helper
 /// which opens the stream and then says nothing cannot hold the app for
-/// longer than `patience`. The thread ends when the helper is stopped.
+/// longer than its patience. The thread ends when the helper is stopped.
 fn hello(
     link: link::Link,
-    patience: Duration,
+    config: &Config,
 ) -> io::Result<(Reader, Box<dyn Write + Send>, FromHelper)> {
     let mut reader = BufReader::new(link.reader);
     let (tx, rx) = channel();
@@ -487,17 +490,28 @@ fn hello(
             let first = wire::receive::<FromHelper>(&mut reader);
             let _ = tx.send((first, reader));
         })?;
-    let (first, reader) = rx.recv_timeout(patience).map_err(|_| {
+    let (first, reader) = rx.recv_timeout(config.patience).map_err(|_| {
         io::Error::new(
             io::ErrorKind::TimedOut,
             "the activity helper did not say hello in time",
         )
     })?;
     let first = first?;
-    let greeted =
-        matches!(&first, Some(FromHelper::Hello { protocol, .. }) if *protocol == wire::PROTOCOL);
     match first {
-        Some(message) if greeted => Ok((reader, link.writer, message)),
+        Some(FromHelper::Hello {
+            protocol: wire::PROTOCOL,
+            sandbox: false,
+            ..
+        }) if config.sandbox == Sandbox::On => Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "the activity helper has no sandbox",
+        )),
+        Some(
+            message @ FromHelper::Hello {
+                protocol: wire::PROTOCOL,
+                ..
+            },
+        ) => Ok((reader, link.writer, message)),
         other => Err(io::Error::other(format!(
             "the activity helper did not start: {other:?}"
         ))),
