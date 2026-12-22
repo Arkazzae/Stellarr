@@ -36,11 +36,12 @@ impl ChatScene {
         let t = &mut self.tools;
         match p {
             // Only the server settings sheet asks for these, and it takes
-            // its own answers first.
+            // its own answers first, as the crop card does.
             Panel::Sheet(_)
             | Panel::Order(_)
             | Panel::VoiceMembers(_)
             | Panel::Assets(_)
+            | Panel::Icon(_)
             | Panel::Ownership(_)
             | Panel::Webhooks(_)
             | Panel::Bots(_)

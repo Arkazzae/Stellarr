@@ -58,15 +58,45 @@ pub(super) async fn exercise(reader: &mut Reader, server: &Server) {
                 .await;
         }
     }
+    // What the crop card sends: a square cut out, and a moving file whole.
+    use stellarr_client::{chat_ops::admin::assets::Place, images::crop};
+    let framed = |place, name: &str| {
+        let path = server.dir.join(name);
+        image::RgbImage::new(90, 60).save(&path).unwrap();
+        crop::admit(&path).unwrap();
+        let opened = crop::open(&path);
+        let size = opened.picture.as_ref().unwrap().size;
+        let part = (!opened.moves).then(|| crop::Framing::new(size).part());
+        Op::Admin(Request::Framed(place, opened.framed(part)))
+    };
+    let avatar = std::cell::RefCell::new(None);
+    for name in ["framed.png", "framed.gif"] {
+        reader
+            .operation(framed(Place::Avatar, name), |v| {
+                let ResultView::Admin(Panel::Account(account)) = v else {
+                    return false;
+                };
+                let url = Picture::Avatar.url(account).map(str::to_owned);
+                let before = avatar.replace(url);
+                avatar.borrow().is_some() && *avatar.borrow() != before
+            })
+            .await;
+    }
+    let remove = Request::Picture(Picture::Avatar, avatar.take(), None);
+    reader
+        .operation(Op::Admin(remove), |v| {
+            matches!(v, ResultView::Admin(Panel::Account(account)) if Picture::Avatar.url(account).is_none())
+        })
+        .await;
     let op = |action| Op::Admin(Request::Assets(action));
     let icon = std::cell::RefCell::new(None);
     reader
-        .operation(op(Action::Upload(Image::Icon(None), file.clone())), |v| {
-            let ResultView::Admin(Panel::Assets(view)) = v else {
+        .operation(framed(Place::Icon, "framed.png"), |v| {
+            let ResultView::Admin(Panel::Icon(url)) = v else {
                 return false;
             };
-            icon.replace(view.server.icon_url.clone());
-            view.server.icon_url.is_some()
+            icon.replace(Some(url.clone()));
+            true
         })
         .await;
     reader.operation(op(Action::RemoveIcon(icon.take().unwrap())),|v| matches!(v,ResultView::Admin(Panel::Assets(view)) if view.server.icon_url.is_none())).await;

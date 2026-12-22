@@ -1,4 +1,5 @@
 use super::*;
+use crate::images::crop::Framed;
 use crate::images::emoji::Icon;
 use image::ImageFormat;
 
@@ -228,4 +229,56 @@ pub(super) async fn picture(
         return Err(INVALID);
     }
     Ok(account)
+}
+
+/// Where a picture set on the crop card goes.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Place {
+    /// The person's own avatar.
+    Avatar,
+    /// The icon of the server that is open.
+    Icon,
+}
+/// Sends a framed picture to its place. As on the web, it takes the place of
+/// whatever is there by now.
+pub(super) async fn framed(
+    api: &Api,
+    scope: &Scope,
+    place: Place,
+    picture: Framed,
+) -> ResultWire<Panel> {
+    let part = tokio::task::spawn_blocking(move || {
+        let (bytes, format) = picture.file().ok_or(INVALID)?;
+        let ext = format.extensions_str().first().ok_or(INVALID)?;
+        Part::bytes(bytes)
+            .file_name(format!("picture.{ext}"))
+            .mime_str(format.to_mime_type())
+            .map_err(|_| INVALID)
+    })
+    .await
+    .map_err(|_| INVALID)??;
+    let path = match place {
+        Place::Avatar => "me/images/avatar",
+        Place::Icon => "admin/server/icon",
+    };
+    let form = Form::new().part("file", part);
+    let send = api.client.post(format!("{}/api/{path}", api.origin));
+    let send = api.session(send.multipart(form));
+    match place {
+        Place::Avatar => {
+            let account: Account = read(send).await?;
+            if account.id != scope.user_id || Picture::Avatar.url(&account).is_none() {
+                return Err(INVALID);
+            }
+            Ok(Panel::Account(account))
+        }
+        Place::Icon => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct Icon {
+                icon_url: String,
+            }
+            Ok(Panel::Icon(read::<Icon>(send).await?.icon_url))
+        }
+    }
 }

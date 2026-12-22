@@ -45,7 +45,8 @@ fn moving_png(data: &[u8]) -> bool {
     }
     true
 }
-fn moves(data: &[u8], format: ImageFormat) -> bool {
+/// Whether the picture is animated. Any GIF counts as that, as on the web.
+pub(super) fn moves(data: &[u8], format: ImageFormat) -> bool {
     match format {
         ImageFormat::Gif => true,
         ImageFormat::Png => moving_png(data),
@@ -90,14 +91,19 @@ fn worth_sending(
     (copy.len() <= MOST && copy.len() as f64 <= size as f64 * SHARE).then_some((copy, kind))
 }
 
-/// What is known of the picture `data`.
-pub(crate) fn measure(data: &[u8]) -> Option<Measured> {
-    let format = image::guess_format(data).ok()?;
+/// What decoding a picture of the person's own may take.
+pub(super) fn own() -> Limits {
     let mut limits = Limits::default();
     limits.max_image_width = Some(SIDE);
     limits.max_image_height = Some(SIDE);
     limits.max_alloc = Some(ROOM);
-    let (image, held) = gallery::open(data, format, limits)?;
+    limits
+}
+
+/// What is known of the picture `data`.
+pub(crate) fn measure(data: &[u8]) -> Option<Measured> {
+    let format = image::guess_format(data).ok()?;
+    let (image, held) = gallery::open(data, format, own())?;
     let (width, height) = if gallery::on_its_side(held) {
         (image.height(), image.width())
     } else {

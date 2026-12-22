@@ -22,6 +22,8 @@ pub enum Request {
     Picture(assets::Picture, Option<String>, Option<PathBuf>),
     /// A new wallpaper for the account, or none.
     Wallpaper(Option<wallpaper::Source>),
+    /// A picture set on the crop card.
+    Framed(assets::Place, crate::images::crop::Framed),
     Ownership(Option<Box<ownership::Verified>>),
     Assets(assets::Action),
     Notices(notices::Source, Option<notices::Edit>),
@@ -61,6 +63,8 @@ pub enum Request {
 #[derive(Debug)]
 pub enum Panel {
     Startup(bool),
+    /// The server's icon, just replaced.
+    Icon(String),
     Ownership(ownership::View),
     Assets(assets::View),
     Notices(notices::View),
@@ -540,6 +544,7 @@ pub(crate) async fn execute(api: &Api, scope: &Scope, request: Request) -> Resul
             let (account,first_frame)=wallpaper::change(api,source).await?;
             Panel::Wallpaper(account,first_frame)
         }
+        Framed(place,picture)=>assets::framed(api,scope,place,picture).await?,
         Account=>Panel::Account(read(get("me")).await?),
         Profile{display_name,status,bio,pronouns}=>Panel::UpdatedProfile(read(patch("me",keep_status(json!({"displayName":display_name,"customStatus":status,"bio":bio,"pronouns":pronouns})))).await?),
         Preference(key,enabled)=>{
