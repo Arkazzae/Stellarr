@@ -183,7 +183,7 @@ fn a_press_on_the_empty_page_closes_the_viewer() {
 fn a_finger_swipes_to_the_next_picture() {
     let stepped = |from: (i32, i32), to, finger| {
         let mut scene = viewer(390, 640);
-        scene.pointer_coarse(finger);
+        scene.pointed_by_finger(finger);
         // The picture goes along with it, the page around it does not.
         assert!(scene.grip_under(from.0, from.1) && !scene.grip_under(200, 100));
         press(&mut scene, from, to);

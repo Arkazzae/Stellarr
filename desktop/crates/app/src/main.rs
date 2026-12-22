@@ -623,6 +623,8 @@ struct State {
     focused: Option<Role>,
     holding: Option<Role>,
     calm: calm::Calm,
+    /// Whether a finger was the main pointer when last looked.
+    coarse: bool,
     wake: EventLoopProxy<crate::Wake>,
     #[cfg(feature = "shots")]
     shots: shots::Control,
@@ -679,10 +681,12 @@ impl State {
             } else {
                 Default::default()
             },
+            coarse: mode.live() && stellarr_client::system::coarse_pointer(),
             #[cfg(feature = "shots")]
             shots: Default::default(),
             wake,
         };
+        state.scene.coarse(state.coarse);
         state
             .scene
             .scheme(state.main.window.theme() == Some(winit::window::Theme::Light));
@@ -852,6 +856,7 @@ impl State {
             WindowEvent::Focused(true) => {
                 self.focused = Some(role);
                 self.calm.refresh();
+                self.sync_coarse();
             }
             WindowEvent::Focused(false) if self.focused == Some(role) => self.focused = None,
             // A held pointer stays where it was for the scene; only its
@@ -889,10 +894,8 @@ impl State {
                 if self.win(role).is_some_and(|win| win.fingers.echo()) {
                     return true;
                 }
-                if let Some(chat) = self.scene.shortcut_scene()
-                    && chat.pointer_coarse(false)
-                {
-                    self.redraw(Cause::Input);
+                if let Some(chat) = self.scene.shortcut_scene() {
+                    chat.pointed_by_finger(false)
                 }
                 return false;
             }
@@ -917,6 +920,9 @@ impl State {
             Role::Pip => pip.as_mut(),
         };
         let Some(win) = win else { return };
+        if let Some(chat) = scene.shortcut_scene() {
+            chat.pointed_by_finger(true)
+        }
         let mut shown = Shown {
             scene: &mut *scene,
             role,
@@ -930,16 +936,21 @@ impl State {
             }
             None => win.fingers.hold(now, &mut shown),
         }
-        let mut changed = shown.changed;
-        // Its controls grow for a finger once it is done: what it came down
-        // on stays under it until then. A picture's viewer moves nothing for
-        // one, and has to know it from the mouse.
-        if let Some(chat) = scene.shortcut_scene()
-            && (!win.fingers.busy() || chat.gallery_open())
-        {
-            changed |= chat.pointer_coarse(true);
-        }
+        let (changed, busy) = (shown.changed, win.fingers.busy());
         if changed {
+            self.redraw(Cause::Input);
+        }
+        // What a finger came down on stays under it until it is done.
+        if !busy {
+            self.sync_coarse()
+        }
+    }
+
+    /// Looks again which pointer is the computer's main one: a mouse may
+    /// have come or gone, and a tablet its keyboard.
+    fn sync_coarse(&mut self) {
+        let coarse = stellarr_client::system::coarse_pointer();
+        if std::mem::replace(&mut self.coarse, coarse) != coarse && self.scene.coarse(coarse) {
             self.redraw(Cause::Input);
         }
     }
@@ -1874,8 +1885,11 @@ impl ApplicationHandler<Wake> for App {
         }
     }
     fn device_event(&mut self, events: &ActiveEventLoop, _: DeviceId, event: DeviceEvent) {
-        if let (Some(s), DeviceEvent::MouseMotion { delta }) = (&mut self.state, event) {
-            s.pointer_motion(events, delta)
+        let Some(s) = &mut self.state else { return };
+        match event {
+            DeviceEvent::MouseMotion { delta } => s.pointer_motion(events, delta),
+            DeviceEvent::Added | DeviceEvent::Removed => s.sync_coarse(),
+            _ => {}
         }
     }
     fn window_event(&mut self, events: &ActiveEventLoop, id: WindowId, event: WindowEvent) {

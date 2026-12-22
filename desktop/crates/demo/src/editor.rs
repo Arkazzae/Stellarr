@@ -575,9 +575,9 @@ fn code_pointer_grid_and_copy_use_the_same_source_boundaries() {
 }
 
 impl ChatScene {
-    /// A narrow window always uses the sheet. Above 767 logical pixels the
-    /// active pointer decides, independently of rails or sidebar widths.
-    /// True when that changes anything.
+    /// Whether a finger is the computer's main pointer, `pointer: coarse` on
+    /// the web, which is what makes controls larger: a single touch beside a
+    /// mouse does not. True when that changes anything.
     pub fn pointer_coarse(&mut self, coarse: bool) -> bool {
         let changed = self.shell.coarse != coarse;
         if changed {

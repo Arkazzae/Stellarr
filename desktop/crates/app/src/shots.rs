@@ -10,6 +10,7 @@
 //! - `move X Y`, `leave`, `down`, `up`, `click X Y`, `secondary X Y`,
 //!   `scroll DELTA`, `wheel DELTA`
 //! - `touch start|move|end X Y`, a finger on the main window
+//! - `pointer coarse|fine`, what the computer's main pointer is
 //! - `text WORDS`, `key NAME`, `tab`, `backtab`, `drop PATH`
 //! - `hold` stops the scene's clock, `step MS` moves it on, `run` lets it go
 //! - `frame` draws a frame now
@@ -136,6 +137,11 @@ impl State {
                 };
                 self.ticked = None;
                 self.finger(Role::Main, Some(&touch), now);
+                Ok(String::new())
+            }
+            "pointer" => {
+                self.scene.coarse(rest == "coarse");
+                self.redraw(Cause::Input);
                 Ok(String::new())
             }
             "text" => input(vec![Event::Text(rest.into())]),

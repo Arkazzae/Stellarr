@@ -36,6 +36,10 @@ impl ChatScene {
     pub fn carries(&self) -> bool {
         self.dragging_rail() || self.sheet_carries()
     }
+    /// Says which pointer is used now, before what it does.
+    pub fn pointed_by_finger(&mut self, finger: bool) {
+        self.shell.finger = finger;
+    }
     /// Words are typed or picked where the pointer is.
     pub fn field_under(&self) -> bool {
         self.cursor() == Cursor::Text

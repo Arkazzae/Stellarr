@@ -317,6 +317,8 @@ pub struct Session {
     notices: crate::notices::Notices,
     icon: crate::notices::Icon,
     light: bool,
+    /// Whether a finger is the main pointer.
+    coarse: bool,
     login: Option<Login>,
     chat: Option<ChatScene>,
     client: Option<Client>,
@@ -469,6 +471,7 @@ impl Session {
             notices: Default::default(),
             icon: Default::default(),
             light: false,
+            coarse: false,
             wake,
             login: (!demo).then(|| {
                 if smoke {
@@ -693,6 +696,12 @@ impl Session {
         if let Some(chat) = &mut self.chat {
             chat.system_scheme(light);
         }
+    }
+    /// Whether a finger is the computer's main pointer. True when that
+    /// changes what is shown.
+    pub fn coarse(&mut self, coarse: bool) -> bool {
+        self.coarse = coarse;
+        (self.chat.as_mut()).is_some_and(|chat| chat.pointer_coarse(coarse))
     }
     /// The display scale, for what renders in physical pixels.
     pub fn rescale(&mut self, scale: f64) {
@@ -1821,6 +1830,7 @@ impl Session {
                 let (ids, names) = servers.into_iter().map(|v| (v.id, v.name)).unzip();
                 self.servers = ids;
                 chat.system_scheme(self.light);
+                chat.pointer_coarse(self.coarse);
                 if let Some(old) = &mut previous {
                     chat.adopt_theme(old);
                 } else {

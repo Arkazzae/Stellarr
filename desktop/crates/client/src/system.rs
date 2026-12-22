@@ -115,6 +115,84 @@ fn known_downloads() -> Option<PathBuf> {
     found.filter(|p| p.is_absolute())
 }
 
+/// Whether a finger is the computer's main pointer, which browsers tell
+/// pages as `pointer: coarse`. As Chromium decides it: a mouse or a touchpad
+/// goes before a touch screen, except on a tablet without its keyboard.
+#[cfg(windows)]
+pub fn coarse_pointer() -> bool {
+    use windows_sys::Win32::{
+        Devices::Display::{AR_LAPTOP, AR_NOSENSOR, AR_NOT_SUPPORTED, GetAutoRotationState},
+        System::Power::{
+            POWER_PLATFORM_ROLE_V2, PlatformRoleMobile, PlatformRoleSlate,
+            PowerDeterminePlatformRoleEx,
+        },
+        UI::WindowsAndMessaging::{
+            GetSystemMetrics, NID_EXTERNAL_TOUCH, NID_INTEGRATED_TOUCH, NID_READY,
+            SM_CONVERTIBLESLATEMODE, SM_DIGITIZER, SM_MAXIMUMTOUCHES, SM_MOUSEPRESENT,
+            SM_SYSTEMDOCKED,
+        },
+    };
+    // SAFETY: takes an index and returns a value.
+    let metric = |index| unsafe { GetSystemMetrics(index) };
+    let turns = || {
+        let mut state = 0;
+        // SAFETY: a place for the answer.
+        let told = unsafe { GetAutoRotationState(&mut state) } != 0;
+        !told || state & (AR_NOT_SUPPORTED | AR_LAPTOP | AR_NOSENSOR) == 0
+    };
+    let slate = || {
+        // SAFETY: takes a version constant and returns a value.
+        let role = unsafe { PowerDeterminePlatformRoleEx(POWER_PLATFORM_ROLE_V2) };
+        role == PlatformRoleMobile || role == PlatformRoleSlate
+    };
+    let tablet = metric(SM_MAXIMUMTOUCHES) != 0
+        && metric(SM_SYSTEMDOCKED) == 0
+        && turns()
+        && slate()
+        && metric(SM_CONVERTIBLESLATEMODE) == 0;
+    let screen = metric(SM_DIGITIZER) as u32;
+    let touch =
+        screen & NID_READY != 0 && screen & (NID_INTEGRATED_TOUCH | NID_EXTERNAL_TOUCH) != 0;
+    tablet || touch && metric(SM_MOUSEPRESENT) == 0
+}
+
+/// Whether a finger is the computer's main pointer, which browsers tell
+/// pages as `pointer: coarse`. As Chromium decides it: a mouse or a touchpad
+/// goes before a touch screen.
+#[cfg(not(windows))]
+pub fn coarse_pointer() -> bool {
+    // The kernel's own list, the same under X11 and Wayland.
+    std::fs::read_to_string("/proc/bus/input/devices").is_ok_and(|list| only_fingers(&list))
+}
+
+/// Reads the kernel's list of input devices, a paragraph each: its bits are
+/// hexadecimal words, the highest first.
+#[cfg(not(windows))]
+fn only_fingers(list: &str) -> bool {
+    // From linux/input-event-codes.h.
+    const INPUT_PROP_DIRECT: usize = 1;
+    const BTN_LEFT: usize = 0x110;
+    const ABS_MT_POSITION_X: usize = 0x35;
+    let mut touch = false;
+    for device in list.split("\n\n") {
+        let has = |kind: &str, bit: usize| {
+            device
+                .lines()
+                .find_map(|l| l.strip_prefix("B: ")?.strip_prefix(kind)?.strip_prefix('='))
+                .and_then(|words| words.split_whitespace().nth_back(bit / 64))
+                .and_then(|word| u64::from_str_radix(word, 16).ok())
+                .is_some_and(|word| word >> (bit % 64) & 1 == 1)
+        };
+        // A touch screen or a pen on one points where it is touched.
+        let direct = has("PROP", INPUT_PROP_DIRECT);
+        if !direct && has("KEY", BTN_LEFT) {
+            return false;
+        }
+        touch |= direct && has("ABS", ABS_MT_POSITION_X);
+    }
+    touch
+}
+
 /// Lets a windowless build print to the terminal it was started from, as
 /// `--version` does. Output a script redirected stays where it was sent;
 /// started any other way, the text goes nowhere.
@@ -295,6 +373,19 @@ mod tests {
                 .find(|(k, _)| *k == name)
                 .map(|(_, v)| OsString::from(v))
         }
+    }
+
+    #[test]
+    fn a_finger_is_the_main_pointer_only_without_a_mouse_and_a_touchpad() {
+        let keys = "N: Name=\"AT keyboard\"\nB: PROP=0\nB: EV=120013\nB: KEY=402000000 3803078f800d001 feffffdfffefffff fffffffffffffffe\n";
+        let screen = "N: Name=\"ELAN Touchscreen\"\nB: PROP=2\nB: EV=1b\nB: KEY=400 0 0 0 0 0\nB: ABS=3273800000000003\n";
+        let pad = "N: Name=\"SynPS/2 TouchPad\"\nB: PROP=5\nB: EV=b\nB: KEY=e520 10000 0 0 0 0\nB: ABS=2e0800000000003\n";
+        let mouse =
+            "N: Name=\"USB Mouse\"\nB: PROP=0\nB: EV=17\nB: KEY=1f0000 0 0 0 0\nB: REL=903\n";
+        let list = |devices: &[&str]| only_fingers(&devices.join("\n"));
+        assert!(list(&[keys, screen]));
+        assert!(!list(&[keys, screen, pad]) && !list(&[mouse, screen]));
+        assert!(!list(&[keys]) && !list(&[]));
     }
 
     #[test]

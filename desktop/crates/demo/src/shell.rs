@@ -188,6 +188,8 @@ impl Row {
 pub(super) struct Shell {
     pub access_scope: u64,
     pub coarse: bool,
+    /// The pointer in use is a finger, the web's `pointerType`.
+    pub finger: bool,
     /// What the rail's last drag or move came to, for a screen reader.
     pub drag_result: Option<String>,
     moves: Vec<navigation::Move>,

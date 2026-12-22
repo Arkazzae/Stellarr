@@ -451,7 +451,7 @@ impl ChatScene {
         }
         let page = self.gallery_page();
         let whole = self.viewed().map(|(_, whole)| whole);
-        let (pointer, coarse) = (self.pointer, self.shell.coarse);
+        let (pointer, finger) = (self.pointer, self.shell.finger);
         let Some(g) = self.images.gallery.as_mut() else {
             return false;
         };
@@ -503,7 +503,7 @@ impl ChatScene {
                     .map(|(x, y)| {
                         if picture.is_none_or(|r| !r.contains(x, y)) {
                             Held::Page
-                        } else if coarse && g.many() && g.zoom <= 0. {
+                        } else if finger && g.many() && g.zoom <= 0. {
                             Held::Swipe {
                                 from: (x, y),
                                 along: None,
