@@ -169,15 +169,7 @@ impl SendMenu {
                     self.cursor = i;
                 }
             }
-            Event::Down => {
-                let Some((x, y)) = pointer else {
-                    return Outcome::Open;
-                };
-                if !layout.card.contains(x, y) {
-                    return Outcome::Closed;
-                }
-                self.down = Self::row_at(layout, x, y);
-            }
+            Event::Down => self.down = pointer.and_then(|(x, y)| Self::row_at(layout, x, y)),
             Event::Up => {
                 let down = self.down.take();
                 if let (Some(i), Some((x, y))) = (down, pointer)

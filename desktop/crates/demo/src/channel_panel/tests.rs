@@ -55,6 +55,24 @@ fn click(c: &mut ChatScene, t: Target) {
 }
 
 #[test]
+fn a_press_in_the_panel_closes_the_formatting_bar_beside_it() {
+    let mut c = scene(1280, 720);
+    c.open_channel_panel(1);
+    let mut slots = c.geometry.slots.iter();
+    let (_, aa) = *slots.find(|s| s.0 == Control::Format).unwrap();
+    let press = |c: &mut ChatScene, x, y| {
+        for e in [Event::Move(x, y), Event::Down, Event::Up] {
+            c.event(e, 0);
+        }
+    };
+    press(&mut c, aa.x + 4, aa.y + 4);
+    assert!(c.shell.format);
+    let r = c.panel_rect();
+    press(&mut c, r.x + 20, r.y + r.height as i32 - 20);
+    assert!(!c.shell.format && c.panel.open);
+}
+
+#[test]
 fn a_found_message_is_read_from_its_start_and_a_spoiler_stays_hidden() {
     let mut c = scene(1280, 720);
     c.open_channel_panel(0);

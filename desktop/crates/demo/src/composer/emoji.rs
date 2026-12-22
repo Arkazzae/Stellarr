@@ -94,11 +94,13 @@ impl ChatScene {
                 return false;
             }
             Event::Down | Event::Secondary if !inside => {
+                // Beside a phone's sheet a clear layer takes the press.
+                let sheet = self.geometry.w < 768;
                 // The smiley closes it itself.
-                if !self.over_smiley() {
+                if sheet || !self.over_smiley() {
                     self.emoji.close();
                 }
-                return false;
+                return sheet;
             }
             Event::Secondary => return true,
             Event::Up => {

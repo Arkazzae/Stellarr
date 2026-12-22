@@ -472,6 +472,7 @@ impl ChatScene {
             Event::Down if inside => {
                 self.focus = Focus::default();
                 p.focused = true;
+                current.format &= on_bar || hit == Some(Hit::Format);
                 p.pressed = hit;
                 current.selected = None;
                 // A press elsewhere gives the keys back to the field.
@@ -502,6 +503,7 @@ impl ChatScene {
             }
             Event::Down => {
                 current.down = None;
+                current.format = false;
                 p.focused = false;
                 self.preedit.clear();
                 return false;

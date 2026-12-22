@@ -751,7 +751,7 @@ impl ChatScene {
     pub(super) fn close_popovers_outside(&mut self) {
         if self.shell.format
             && !matches!(
-                self.focus.hovered,
+                self.hit(),
                 Some(Control::Format | Control::Style(_) | Control::Spoiler)
             )
         {

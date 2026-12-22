@@ -440,6 +440,12 @@ fn picker_and_formatting_route_only_to_the_reader() {
         assert_eq!(c.room().draft.body, "channel");
         assert!(c.ime_position().is_some_and(|(x, y)| r.contains(x, y)));
         let send = c.thread_box(r).send.unwrap();
+        if w < 768 {
+            // Beside a phone's sheet a press only closes it.
+            tap(&mut c, send);
+            assert!(!c.emoji.is_open());
+            assert!(!matches!(c.take_action(), Some(Action::Reply(..))));
+        }
         tap(&mut c, send);
         assert_eq!(
             c.take_action(),
@@ -1822,6 +1828,50 @@ fn the_thread_send_button_offers_the_send_later_menu() {
     c.panel.stop = Some(Hit::Send);
     c.event(Event::Key(Key::Menu), 0);
     assert!(c.later_menu_layout().is_none());
+}
+
+#[test]
+fn a_press_beside_what_the_threads_field_opened_lands() {
+    crate::language::sign_in(crate::language::Locale::Pl);
+    let mut c = scene(1440, 900);
+    load(&mut c, false, 3);
+    c.event(Event::Text("Lunch".into()), 0);
+    let laid = c.thread_box(c.thread_rect());
+    let send = laid.send.unwrap();
+    let (_, aa) = *laid.slots.iter().find(|s| s.0 == Control::Format).unwrap();
+    let bar = |c: &ChatScene| c.panel.reader.as_ref().unwrap().format;
+    for month in [false, true] {
+        c.event(Event::Move(send.x + 4, send.y + 4), 0);
+        if month {
+            c.open_later_when()
+        } else {
+            c.event(Event::Secondary, 0);
+        }
+        assert!(c.timing_open());
+        click(&mut c, aa.x + 4, aa.y + 4);
+        assert!(!c.timing_open() && bar(&c));
+        // The bar goes with a press in the words, and with one outside the
+        // panel.
+        let (x, y) = if month {
+            (c.geometry.viewport.x + 4, c.geometry.viewport.y + 4)
+        } else {
+            (laid.text.x + 4, laid.text.y + 4)
+        };
+        click(&mut c, x, y);
+        assert!(!bar(&c));
+    }
+    // The menu closes under a pointer that has not moved since.
+    c.event(Event::Move(send.x + 4, send.y + 4), 0);
+    c.event(Event::Secondary, 0);
+    assert!(c.timing_open());
+    c.event(Event::Down, 0);
+    assert!(!c.timing_open());
+    // With it gone, a right click is judged where the pointer is now.
+    c.event(Event::Secondary, 0);
+    assert!(c.timing_open());
+    c.event(Event::Move(aa.x + 4, aa.y + 4), 0);
+    c.event(Event::Secondary, 0);
+    assert!(!c.timing_open());
 }
 
 #[test]

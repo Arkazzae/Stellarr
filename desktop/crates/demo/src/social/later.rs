@@ -12,6 +12,7 @@ pub(super) use crate::chat_ops::agenda::when::Spot;
 use crate::chat_ops::agenda::when::{Outcome, Over, When};
 #[cfg(test)]
 use crate::chat_ops::agenda::when::{ROOM_FOR_TIME, STRIP};
+use crate::composer::later::Open;
 use stellarr_client::chat_ops::agenda::clock::{self, Timestamp};
 use stellarr_client::social::Plan;
 
@@ -75,8 +76,24 @@ impl ChatScene {
     pub(super) fn dm_when_day(&self) -> Option<String> {
         Some(self.dm_when()?.picker.day_name())
     }
-    /// Takes every event while the popover is open. A press beside it, or
-    /// Escape, cancels; the field keeps the time it had.
+    /// Closes the popover or the menu under a press beside it, which goes on
+    /// to what is under it. Whether it did.
+    pub(crate) fn dm_later_lets_by(&mut self, e: &Event) -> bool {
+        let month = self.dm_when_card().map(|card| Open::Month(card.frame));
+        let menu = || Some(Open::Menu(self.dm_menu_layout()?.card));
+        let open = month.or_else(menu);
+        if !open.is_some_and(|open| open.lets_by(e, self.pointer)) {
+            return false;
+        }
+        if month.is_some() {
+            self.close_dm_when()
+        } else {
+            self.close_dm_menu()
+        }
+        true
+    }
+    /// Takes every event while the popover is open. Escape cancels, as a
+    /// press beside it does; the field keeps the time it had.
     pub(super) fn dm_when_event(&mut self, e: &Event) -> bool {
         let Some(card) = self.dm_when_card() else {
             self.social.later.when = None;
@@ -401,11 +418,24 @@ mod tests {
         key(&mut scene, Key::Escape);
         assert!(scene.dm_when().is_none());
         assert_eq!(scene.social.later.at, None);
-        // A press beside it cancels and goes no further.
-        scene.open_dm_when();
-        click(&mut scene, Rect::new(2, 2, 1, 1));
-        assert!(scene.dm_when().is_none());
-        assert!(scene.social.open);
+        // A press beside it, or beside the menu, closes it and lands.
+        let mut slots = row(&scene).slots.into_iter();
+        let format = Some(Button::Write(Control::Format));
+        let (_, aa) = slots.find(|s| s.0 == format).unwrap();
+        let send = row(&scene).send.unwrap();
+        for menu in [false, true] {
+            scene.event(Event::Move(send.x + 4, send.y + 4), 0);
+            if menu {
+                scene.event(Event::Secondary, 0);
+                assert!(scene.dm_menu().is_some());
+            } else {
+                scene.open_dm_when()
+            }
+            click(&mut scene, aa);
+            assert!(scene.dm_when().is_none() && scene.dm_menu().is_none());
+            assert_eq!(scene.social.format, !menu, "Aa was pressed");
+        }
+        assert_eq!(scene.social.later.at, None);
         // A day pressed in the grid is chosen; Zaplanuj takes it. One after
         // tomorrow, whose 9:00 is still ahead, from the next month when this
         // one has none left.

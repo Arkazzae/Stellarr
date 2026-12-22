@@ -789,7 +789,6 @@ impl ChatScene {
                 };
                 if part == Part::Surface && self.clip_on_band(i, n) {
                     // Between the controls their band takes the press.
-                    self.close_popovers_outside();
                     self.focus.pressed = None;
                     return true;
                 }
@@ -806,7 +805,6 @@ impl ChatScene {
                 if !self.clip_grab(&of, part, track) {
                     return false;
                 }
-                self.close_popovers_outside();
                 self.focus.focused = Some(Control::Clip(i, n, part));
                 self.focus.pressed = None;
                 true

@@ -731,13 +731,17 @@ impl ChatScene {
         if self.tools_event(event) {
             return true;
         }
-        if open
-            && !self.tools.is_open()
-            && let Some((x, y)) = self.pointer
-        {
-            self.handle_event(Event::Move(x, y), now_ms);
+        if open && !self.tools.is_open() {
+            self.catch_up_pointer(now_ms)
         }
         false
+    }
+    /// What closed under the pointer heard its moves: it is over something
+    /// else now.
+    fn catch_up_pointer(&mut self, now_ms: u64) {
+        if let Some((x, y)) = self.pointer {
+            self.handle_event(Event::Move(x, y), now_ms);
+        }
     }
     fn handle_event(&mut self, event: Event, now_ms: u64) -> bool {
         use Control::*;
@@ -785,6 +789,9 @@ impl ChatScene {
             return true;
         }
         if self.direct_in_front() {
+            if !self.tools.is_open() && self.dm_later_lets_by(&event) {
+                self.catch_up_pointer(now_ms)
+            }
             if self.code_bar_drag(&event)
                 || self.code_menu_event(&event, now_ms)
                 || self.code_list_event(&event, now_ms)
@@ -827,6 +834,9 @@ impl ChatScene {
                 self.focus.focused = None;
             }
         }
+        if self.channel_later_lets_by(&event) {
+            self.catch_up_pointer(now_ms)
+        }
         if self.channel_timing_event(&event) {
             return true;
         }
@@ -841,6 +851,10 @@ impl ChatScene {
             || self.people_event(&event, now_ms)
         {
             return true;
+        }
+        // Before the press lands, on whatever takes it.
+        if matches!(event, Event::Down) {
+            self.close_popovers_outside()
         }
         if self.carry_channel_chip(&event) {
             return true;
@@ -945,7 +959,6 @@ impl ChatScene {
             }
             Event::Down => {
                 self.focus.hovered = self.hit();
-                self.close_popovers_outside();
                 self.focus.press();
                 if self.focus.pressed.is_some_and(Control::rests) {
                     (self.focus.focused, self.focus.pressed) = (None, None);

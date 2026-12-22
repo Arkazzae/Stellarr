@@ -51,6 +51,27 @@ struct Out {
     words: String,
 }
 
+/// What stands open over a message field for its time, with its card.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Open {
+    Month(Rect),
+    Menu(Rect),
+}
+impl Open {
+    /// Whether `e`, with the pointer there, closes it and goes on to what is
+    /// under it: a press beside it, and under the menu the wheel, as on the
+    /// web, where `useLayer` only listens to them.
+    pub fn lets_by(self, e: &Event, pointer: Option<(i32, i32)>) -> bool {
+        let (Self::Month(card) | Self::Menu(card)) = self;
+        let heard = match e {
+            Event::Down | Event::Secondary => true,
+            Event::Scroll(_) => matches!(self, Self::Menu(_)),
+            _ => false,
+        };
+        heard && pointer.is_some_and(|(x, y)| !card.contains(x, y))
+    }
+}
+
 impl ChatScene {
     /// Whether the channel's draft can take a time: a channel to write in
     /// and its field on screen.
@@ -238,6 +259,23 @@ impl ChatScene {
     }
     pub(crate) fn channel_sending_later(&self, room: usize) -> bool {
         self.sending_later(&room.into())
+    }
+    /// The card of what is open here, the month or the menu.
+    fn later_card(&self) -> Option<Open> {
+        let month = self.later_when_card().map(|card| Open::Month(card.frame));
+        month.or_else(|| Some(Open::Menu(self.later_menu_layout()?.card)))
+    }
+    /// Closes the month or the menu under a press beside it, which goes on
+    /// to what is under it. Whether it did.
+    pub(crate) fn channel_later_lets_by(&mut self, e: &Event) -> bool {
+        // Until it moves, only the thread knows where the pointer is.
+        let pointer = self.pointer.or(self.panel.pointed());
+        let open = self.later_card();
+        let beside = open.is_some_and(|open| open.lets_by(e, pointer));
+        if beside {
+            self.close_later()
+        }
+        beside
     }
     /// Back to the field, where typing goes on.
     fn close_later(&mut self) {
@@ -878,6 +916,40 @@ mod tests {
         scene.focus.focused = Some(Control::Send);
         key(&mut scene, Key::Menu);
         assert!(scene.later_menu_layout().is_none());
+    }
+
+    #[test]
+    fn a_press_beside_the_menu_or_the_month_lands_on_what_is_under_it() {
+        for month in [false, true] {
+            let mut scene = scene(1280);
+            let send = scene.geometry.send;
+            let open = |scene: &mut ChatScene| {
+                scene.event(Event::Move(send.x + 4, send.y + 4), 0);
+                if month {
+                    scene.open_later_when()
+                } else {
+                    scene.event(Event::Secondary, 0);
+                }
+                assert!(scene.timing_open());
+            };
+            open(&mut scene);
+            let mut slots = scene.geometry.slots.iter();
+            let (_, aa) = *slots.find(|s| s.0 == Control::Format).unwrap();
+            for e in [Event::Move(aa.x + 4, aa.y + 4), Event::Down, Event::Up] {
+                scene.event(e, 0);
+            }
+            assert!(!scene.timing_open());
+            assert!(scene.shell.format, "the button under it was pressed");
+            assert_eq!(scene.room().send_at, None);
+            // A right click on the send button opens its menu over again.
+            open(&mut scene);
+            scene.event(Event::Secondary, 0);
+            assert!(scene.later_when().is_none() && scene.later_menu().is_some());
+            // One elsewhere only closes it.
+            scene.event(Event::Move(aa.x + 4, aa.y + 4), 0);
+            scene.event(Event::Secondary, 0);
+            assert!(!scene.timing_open());
+        }
     }
 
     #[test]

@@ -153,6 +153,11 @@ fn the_grid_stands_on_its_field_or_as_a_sheet() {
     pick(&mut c, GRIN);
     let r = c.field_emoji_place().rect;
     assert_eq!(r.y + r.height as i32, 712);
+    // A press beside the sheet only closes it.
+    tap(&mut c, Control::Attach);
+    assert!(!c.emoji.is_open() && !c.plus_open());
+    tap(&mut c, Control::Attach);
+    assert!(c.plus_open());
 }
 
 #[test]
