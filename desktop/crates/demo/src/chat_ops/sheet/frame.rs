@@ -699,7 +699,7 @@ impl ChatScene {
                         };
                         kit.button(s, *r, &b.control(), state);
                     }
-                    Paint::Rule(r) => s.fill(*r, edge),
+                    Paint::Rule(r) => s.border_start(*r, edge),
                     Paint::Choice(r, label) if matches!(sheet.scope, Scope::Channel(_)) => {
                         let face = form::field_face(self.sheet_large());
                         kit.native(s, *r, (label, face, INK), 14, at(*r));

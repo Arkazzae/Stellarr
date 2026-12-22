@@ -867,7 +867,7 @@ impl ChatScene {
             s.with_clip(l.view, |s| self.paint_board_pads(s, l, v));
             if let (Some(rule), Some(r)) = (l.rule, l.rect(Part::Manage)) {
                 let line = Rect::new(r.x + 6, rule, r.width.saturating_sub(12), 1);
-                s.fill(line, self.appearance.tones.line_subtle);
+                s.border_start(line, self.appearance.tones.line_subtle);
                 self.paint_board_manage(s, l, r);
             }
             if let Some(bar) = &l.bar {

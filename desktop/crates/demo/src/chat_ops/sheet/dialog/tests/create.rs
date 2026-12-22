@@ -262,11 +262,11 @@ fn the_preview_stands_where_the_browser_has_it() {
     let s = creating(1280, 800);
     let caption = web!("shell.textChannels").to_uppercase();
     assert_eq!((line(&s, &caption), line(&s, "ogólny")), (213, 233));
-    let rule = |p: &Piece<Hit>| matches!(p, Piece::Plate(r, 0, ..) if r.height == 1);
+    let rule = |p: &Piece<Hit>| matches!(p, Piece::Rule(r, _) if r.height == 1);
     let rules = deep(card(&s).pieces).into_iter().filter(rule);
     let rules: Vec<_> = rules
         .filter_map(|p| match p {
-            Piece::Plate(r, ..) if r.x > 640 => Some(r.y),
+            Piece::Rule(r, _) if r.x > 640 => Some(r.y),
             _ => None,
         })
         .collect();

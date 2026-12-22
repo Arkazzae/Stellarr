@@ -511,9 +511,9 @@ impl ChatScene {
                 self.surface(s, r, color)
             }
         }
-        s.fill(Rect::new(x - 1, 0, 1, g.h), LINE);
+        s.border_end(Rect::new(x - 1, 0, 1, g.h), LINE);
         if !drawer {
-            s.fill(Rect::new(end - 1, 0, 1, g.h), LINE);
+            s.border_end(Rect::new(end - 1, 0, 1, g.h), LINE);
         }
         if self.live.is_none() {
             icon(s, "brand", (x - 32) / 2, 19, 32, self.appearance.tones.mark);
@@ -527,7 +527,7 @@ impl ChatScene {
         label(s, x + 10, y, self.header_name_end(), server, 20, INK);
         let inside = rail.width - u32::from(!drawer);
         let rule = self.appearance.tones.line_subtle;
-        s.fill(Rect::new(x, 51, inside, 1), rule);
+        s.border_end(Rect::new(x, 51, inside, 1), rule);
         self.paint_account(s);
         self.paint_rail_list(s);
         for &(c, r) in &list {

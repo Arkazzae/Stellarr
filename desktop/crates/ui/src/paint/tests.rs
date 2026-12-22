@@ -762,3 +762,40 @@ fn what_is_nudged_is_the_same_picture_some_device_pixels_away() {
         );
     }
 }
+
+#[test]
+fn a_border_on_one_side_is_as_thick_as_the_browsers_wherever_it_falls() {
+    let color = Color::rgb(200, 90, 20);
+    // The first device row and how many, of a line on row 6 and on row 7.
+    for (scale, start, end) in [
+        (1., [(6, 1), (7, 1)], [(6, 1), (7, 1)]),
+        (1.25, [(8, 1), (9, 1)], [(8, 1), (9, 1)]),
+        (1.5, [(9, 1), (11, 1)], [(10, 1), (11, 1)]),
+        (1.75, [(11, 1), (12, 1)], [(11, 1), (13, 1)]),
+        (2., [(12, 2), (14, 2)], [(12, 2), (14, 2)]),
+    ] {
+        for (ends, wanted) in [(false, start), (true, end)] {
+            for (at, (first, thick)) in (6..).zip(wanted) {
+                let drawn = |r: Rect| {
+                    let mut s = Surface::scaled_recorder(40, 40, scale, 4096);
+                    if ends {
+                        s.border_end(r, color)
+                    } else {
+                        s.border_start(r, color)
+                    }
+                    assert_eq!(s.commands().len(), 1);
+                    s.commands()[0].rect
+                };
+                let whole = Surface::scaled(40, 40, scale).device(Rect::new(4, 4, 20, 20));
+                let lying = Rect::new(whole.x, first, whole.width, thick);
+                let standing = Rect::new(first, whole.y, thick, whole.height);
+                assert_eq!(drawn(Rect::new(4, at, 20, 1)), lying, "{ends} at {scale}");
+                assert_eq!(
+                    drawn(Rect::new(at, 4, 1, 20)),
+                    standing,
+                    "{ends} at {scale}"
+                );
+            }
+        }
+    }
+}

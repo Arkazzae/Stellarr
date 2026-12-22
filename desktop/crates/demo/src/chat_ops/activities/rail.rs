@@ -127,7 +127,7 @@ impl ChatScene {
         };
         let (x, span) = self.rail_activity_span();
         let line = Rect::new(x, self.footer_top(), span, 1);
-        s.fill(line, self.appearance.tones.line_subtle);
+        s.border_start(line, self.appearance.tones.line_subtle);
         let row = Control::RailActivity;
         self.rail_wash(s, main, 10, OVER, self.rail_hover(row));
         let mid = main.y + main.height as i32 / 2;

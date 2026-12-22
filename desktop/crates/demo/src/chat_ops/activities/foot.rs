@@ -288,7 +288,7 @@ impl ChatScene {
         if let Some(m) = more {
             let on = hover == Some(Target::More) || session.menu;
             lit(Target::More, m, on);
-            s.fill(Rect::new(m.x, m.y, 1, m.height), red(77));
+            s.border_start(Rect::new(m.x, m.y, 1, m.height), red(77));
             let caret = Rect::new(m.x + (m.width as i32 - 11) / 2, m.y + 16, 12, 12);
             let turn = if session.menu { 180. } else { 0. };
             let turn = s.ease("activity caret", (), turn, BASE.calm(Calm::None));

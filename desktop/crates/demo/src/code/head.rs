@@ -479,7 +479,7 @@ impl ChatScene {
         let tones = &self.appearance.tones;
         let fit = self.fit();
         let Head { bar, picker, close } = head(frame, draft, fit);
-        s.fill(
+        s.border_end(
             Rect::new(bar.x, bar.y + bar.height as i32 - 1, bar.width, 1),
             tones.line_subtle,
         );

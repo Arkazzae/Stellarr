@@ -595,7 +595,7 @@ impl Hint {
         let (x, top) = (self.rect.x + 17, self.top + 1500);
         for y in &flow.rules {
             let wide = self.rect.width.saturating_sub(34);
-            s.fill(Rect::new(x, px(top + y), wide, 1), tones.line_subtle)
+            s.border_start(Rect::new(x, px(top + y), wide, 1), tones.line_subtle)
         }
         for (left, y, code) in &flow.codes {
             let code = code.trim_end();
@@ -1112,7 +1112,7 @@ impl ChatScene {
 }
 /// The keys under the list, their rule `top` hundredths of a pixel down.
 fn paint_keys(s: &mut Surface, tones: &crate::appearance::Tones, (x, top): (i32, i32), width: u32) {
-    s.fill(Rect::new(x, px(top), width, 1), tones.line_subtle);
+    s.border_start(Rect::new(x, px(top), width, 1), tones.line_subtle);
     let places = key_places(width.saturating_sub(20));
     for ((caps, does), (left, line)) in keys().into_iter().zip(places) {
         let top = top + 900 + (KEYS + 400) * line;

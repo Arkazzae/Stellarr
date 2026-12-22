@@ -430,7 +430,7 @@ impl ChatScene {
         let lead = HEAD.face().width(name) + 8;
         let middle = snap(r.fine() + HEAD.line() / 2);
         let rule = Rect::new(x + lead as i32, middle, w.saturating_sub(lead), 1);
-        r.decor(Decor::Rule(rule));
+        r.decor(Decor::Rest(rule));
         r.say(name, HEAD);
         r.skip(10);
         // `repeat(auto-fill, minmax(104px, 1fr))`, 10 px between.

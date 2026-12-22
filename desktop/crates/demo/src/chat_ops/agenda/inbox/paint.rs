@@ -142,7 +142,7 @@ impl ChatScene {
             face.draw(s, x, LineBox::centred(11, r.y, 18), &count, ON_BRAND);
         }
         let line = Rect::new(f.x, f.y + l.head as i32 - 1, l.wide, 1);
-        s.fill(line, self.appearance.tones.line_subtle);
+        s.border_start(line, self.appearance.tones.line_subtle);
     }
     fn paint_inbox_tabs(&self, s: &mut Surface, inbox: &Inbox, l: &Layout, hot: Option<Spot>) {
         let face = Face::new(13, 550);
@@ -168,7 +168,7 @@ impl ChatScene {
             if on {
                 let y = r.y + 36;
                 let line = Rect::new(l.frame.x, y, l.wide, 1);
-                s.fill(line, self.appearance.tones.line_subtle);
+                s.border_start(line, self.appearance.tones.line_subtle);
             }
         }
     }
@@ -223,7 +223,7 @@ impl ChatScene {
         }
         if row.index + 1 < inbox.items.len() {
             let line = Rect::new(r.x, r.y + r.height as i32 - 1, r.width, 1);
-            s.fill(line, tones.line_subtle);
+            s.border_start(line, tones.line_subtle);
         }
         let x = r.x + 15;
         let (title, ink) = title_face(unread);
@@ -333,7 +333,7 @@ impl ChatScene {
                     s.rounded(Rect::new(r.x + 15, y + down, wide, tall), tall / 2, ink);
                 }
                 let line = Rect::new(r.x, y + 69, r.width, 1);
-                s.fill(line, self.appearance.tones.line_subtle);
+                s.border_start(line, self.appearance.tones.line_subtle);
             }
         }
         if let Some(r) = l.empty {

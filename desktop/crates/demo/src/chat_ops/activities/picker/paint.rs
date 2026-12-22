@@ -120,13 +120,13 @@ impl ChatScene {
             s.fill(l.sheet, PANEL);
             s.fill(nav, deep);
             let under = nav.y + nav.height as i32;
-            s.fill(Rect::new(nav.x, under, nav.width, 1), tones.line_subtle);
+            s.border_start(Rect::new(nav.x, under, nav.width, 1), tones.line_subtle);
         } else {
             s.shadow(l.sheet, 18, 34, 90, tones.elev_modal);
             s.rounded(l.sheet, 18, PANEL);
             s.with_clip(nav, |s| s.rounded(l.sheet, 18, deep));
             let edge = nav.x + nav.width as i32 - 1;
-            s.fill(Rect::new(edge, nav.y, 1, nav.height), tones.line_subtle);
+            s.border_end(Rect::new(edge, nav.y, 1, nav.height), tones.line_subtle);
             s.border(l.sheet, 18, 1, tones.line_subtle);
         }
         s.with_clip(nav, |s| self.paint_picker_nav(s, f));

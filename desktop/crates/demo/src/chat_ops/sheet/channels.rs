@@ -795,7 +795,7 @@ impl Drawn for Body {
         let r = self.of.moved(s, r);
         let y = px(r.y) - self.spare;
         if self.ruled {
-            s.fill(
+            s.border_start(
                 Rect::new(r.x, r.y, r.width, 1),
                 c.appearance.tones.line_subtle,
             );

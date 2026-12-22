@@ -15,7 +15,7 @@ impl ChatScene {
     /// `.thread-panel-head`.
     pub(super) fn paint_thread_head(&self, s: &mut Surface, r: Rect, t: &Reader) {
         let rule = self.appearance.tones.line_subtle;
-        s.fill(Rect::new(r.x, r.y + TOP - 1, r.width, 1), rule);
+        s.border_end(Rect::new(r.x, r.y + TOP - 1, r.width, 1), rule);
         let buttons = self.thread_head_buttons(r);
         let y = LineBox::in_head(14, 2240, r.y, TOP as u32);
         let (x, end) = (r.x + 16, buttons[0].1.x - 12);

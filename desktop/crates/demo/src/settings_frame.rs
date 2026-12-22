@@ -473,10 +473,10 @@ impl ChatScene {
         if shell.phone() {
             s.fill(sheet, PANEL);
             let line = nav.y + nav.height as i32;
-            s.fill(Rect::new(sheet.x, line, sheet.width, 1), tones.line_subtle);
+            s.border_start(Rect::new(sheet.x, line, sheet.width, 1), tones.line_subtle);
             if shell.foot.is_some() {
                 let x = nav.x + nav.width as i32;
-                s.fill(Rect::new(x, nav.y, 1, nav.height), tones.line_subtle);
+                s.border_start(Rect::new(x, nav.y, 1, nav.height), tones.line_subtle);
             }
         } else {
             s.shadow(sheet, 18, 34, 90, tones.elev_modal);
@@ -489,10 +489,10 @@ impl ChatScene {
                 s.rounded(round, 17, ground)
             });
             let x = side.x + side.width as i32 - 1;
-            s.fill(Rect::new(x, side.y, 1, side.height), tones.line_subtle);
+            s.border_end(Rect::new(x, side.y, 1, side.height), tones.line_subtle);
             if let Some(foot) = shell.foot {
                 let line = Rect::new(side.x, foot.y - 9, side.width - 1, 1);
-                s.fill(line, tones.line_subtle);
+                s.border_start(line, tones.line_subtle);
             }
             s.border(sheet, 18, 1, LINE);
         }
@@ -517,7 +517,7 @@ impl ChatScene {
                 shell.view.y - 1
             };
             let x = inner.x + shell.side as i32;
-            s.fill(
+            s.border_start(
                 Rect::new(x, y, (right - x) as u32, 1),
                 Color::rgba(c.r, c.g, c.b, shown as u8),
             );

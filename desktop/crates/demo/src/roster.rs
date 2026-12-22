@@ -271,7 +271,7 @@ impl ChatScene {
             s.fill(r, PANEL);
         } else {
             self.surface(s, r, PANEL);
-            s.fill(Rect::new(r.x, 0, 1, g.h), LINE);
+            s.border_start(Rect::new(r.x, 0, 1, g.h), LINE);
         }
         if r.width == 60 {
             let pose = s.play("people.column", (), &crate::dialog::VIEW_IN);
@@ -285,7 +285,7 @@ impl ChatScene {
         let dy = (top - 52) / 2;
         let left = self.roster_left();
         let rule = self.appearance.tones.line_subtle;
-        s.fill(Rect::new(left, top - 1, r.width, 1), rule);
+        s.border_end(Rect::new(left, top - 1, r.width, 1), rule);
         icon(s, "users", left + 16, 16 + dy, 19, BODY);
         let y = LineBox::in_head(18, 2250, 0, top as u32);
         draw(s, left + 45, y, web!("roster.people"), 18, INK);

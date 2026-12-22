@@ -353,7 +353,7 @@ impl Drawn for Body {
             });
         }
         if !self.first {
-            s.fill(Rect::new(r.x, r.y, r.width, 1), tones.line_subtle);
+            s.border_start(Rect::new(r.x, r.y, r.width, 1), tones.line_subtle);
         }
         let (start, end) = self.span;
         let glyph = &self.line.glyph;

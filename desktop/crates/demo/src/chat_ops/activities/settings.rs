@@ -227,7 +227,7 @@ impl ChatScene {
         // Between the groups, over the row at `y`.
         let rule = |s: &mut Surface, y: i32| {
             let across = Rect::new(r.x + PAD, y - 5, r.width - 2 * PAD as u32, 1);
-            s.fill(across, tones.line_subtle)
+            s.border_start(across, tones.line_subtle)
         };
         // A slider with its name and value over it: `.act-field > span` is
         // 12 px at 600, its `output` 500 with tabular figures.

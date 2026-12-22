@@ -914,7 +914,7 @@ impl ChatScene {
                 PANEL,
             );
             let line = Rect::new(bar.x, bar.y + BAR as i32 - 1, bar.width, 1);
-            s.fill(line, tones.line_subtle);
+            s.border_end(line, tones.line_subtle);
         });
         let (install, title) = (&session.handle.install, &session.handle.title);
         self.activity_mark(s, install, title, bar.x + 10, bar.y + 9, 22);

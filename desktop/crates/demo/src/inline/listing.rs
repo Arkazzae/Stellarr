@@ -444,7 +444,7 @@ impl Listing {
         let deep = Rect::new(head.x, head.y, head.width, head.height + 9);
         s.with_clip(head, |s| s.rounded(deep, 9, PANEL));
         let rule = |y| Rect::new(head.x, y, head.width, 1);
-        s.fill(rule(head.y + head.height as i32 - 1), tones.line_subtle);
+        s.border_end(rule(head.y + head.height as i32 - 1), tones.line_subtle);
 
         // The language and its caret.
         let r = plan.language;
@@ -503,7 +503,7 @@ impl Listing {
             let ink = s.ease("code more ink", id(Button::More), ink, FAST);
             let deep = Rect::new(r.x, r.y - 9, r.width, r.height + 9);
             s.with_clip(r, |s| s.rounded(deep, 9, ground));
-            s.fill(rule(r.y), tones.line_subtle);
+            s.border_start(rule(r.y), tones.line_subtle);
             let (face, label) = (Face::new(13, 550), self.more_label());
             let wide = face.width(label) + 6 + 14;
             let x = r.x + (r.width.saturating_sub(wide) / 2) as i32;

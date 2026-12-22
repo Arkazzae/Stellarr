@@ -58,7 +58,10 @@ pub(super) struct Item {
 pub(super) enum Decor {
     /// A lifted box holding one section's rows.
     Group(Rect),
+    /// A line between two rows, see [`Surface::border_start`].
     Rule(Rect),
+    /// The rest of a heading's line, a box that is a pixel tall.
+    Rest(Rect),
     /// One line clipped at `end`: x, y, end, text, face, colour.
     Text(i32, i32, i32, Cow<'static, str>, Face, Color),
     /// A paragraph wrapped to the rectangle's width: face, line height.
@@ -435,7 +438,8 @@ impl ChatScene {
                 s.rounded(r, 14, ROOM);
                 s.border(r, 14, 1, rule);
             }
-            Decor::Rule(r) => s.fill(Rect::new(r.x, r.y - dy, r.width, r.height), rule),
+            Decor::Rest(r) => s.fill(Rect::new(r.x, r.y - dy, r.width, r.height), rule),
+            Decor::Rule(r) => s.border_start(Rect::new(r.x, r.y - dy, r.width, r.height), rule),
             Decor::Text(x, y, end, text, face, color) => {
                 view::label_face(s, *x, y - dy, *end, text, *face, *color)
             }

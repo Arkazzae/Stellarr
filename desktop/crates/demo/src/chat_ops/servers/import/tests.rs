@@ -544,7 +544,7 @@ fn channels_and_history_share_a_row_only_where_there_is_room() {
     // The line between them starts beside the heading, below its top.
     fn line(pieces: &[Piece<Hit>]) -> Option<Rect> {
         pieces.iter().find_map(|piece| match piece {
-            Piece::Plate(r, ..) if r.width == 1 => Some(*r),
+            Piece::Rule(r, _) if r.width == 1 => Some(*r),
             Piece::Scroll(_, inner) | Piece::Group(_, _, inner) => line(inner),
             _ => None,
         })

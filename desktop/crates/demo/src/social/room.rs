@@ -330,7 +330,7 @@ impl ChatScene {
             return;
         };
         let (x, end) = self.room_span();
-        s.fill(Rect::new(x, HEAD - 1, (end - x).max(0) as u32, 1), LINE);
+        s.border_end(Rect::new(x, HEAD - 1, (end - x).max(0) as u32, 1), LINE);
         let controls = self.social_layer();
         let hover = |b: &Button| p.hover.as_ref() == Some(b);
         let focus = |b: &Button| p.home.focus.as_ref() == Some(b);
@@ -418,7 +418,7 @@ impl ChatScene {
             return;
         };
         let rule = self.appearance.tones.line_subtle;
-        s.fill(Rect::new(topic_left, 15, 1, 21), rule);
+        s.border_start(Rect::new(topic_left, 15, 1, 21), rule);
         let left = topic_left + 13;
         let topic = crate::shell::ellipsize(&topic, 13, (topic_right - left).max(0) as u32);
         label(s, left, 17, topic_right, &topic, 13, DIM);

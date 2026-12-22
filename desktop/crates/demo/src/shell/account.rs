@@ -376,7 +376,7 @@ impl ChatScene {
     }
     pub(crate) fn paint_account(&self, s: &mut Surface) {
         let b = self.account_band();
-        s.fill(
+        s.border_start(
             Rect::new(b.x, b.y, b.width, 1),
             self.appearance.tones.line_subtle,
         );
@@ -1135,7 +1135,7 @@ impl ChatScene {
                 let inner = l.panel.width.saturating_sub(20);
                 for y in l.rules {
                     let rule = self.appearance.tones.line_subtle;
-                    s.fill(Rect::new(l.panel.x + 10, y, inner, 1), rule);
+                    s.border_start(Rect::new(l.panel.x + 10, y, inner, 1), rule);
                 }
                 for i in 0..4 {
                     self.paint_choice(s, &l, i);

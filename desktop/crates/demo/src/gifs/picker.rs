@@ -789,7 +789,7 @@ impl ChatScene {
     /// GIPHY's mark, or the words another source asks to be named by.
     fn paint_gif_source(&self, s: &mut Surface, g: &Grid, provider: &Provider, hover: bool) {
         let (panel, r) = (g.panel, g.credit);
-        s.fill(
+        s.border_start(
             Rect::new(r.x, r.y, r.width, 1),
             self.appearance.tones.line_subtle,
         );

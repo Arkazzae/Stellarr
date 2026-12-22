@@ -837,7 +837,7 @@ impl ChatScene {
         if let Some(n) = &notice
             && let Some(p) = self.voice.as_ref().and_then(|v| v.problem.as_ref())
         {
-            s.fill(top, tones.line_subtle);
+            s.border_start(top, tones.line_subtle);
             self.paint_problem(s, p, n, self.shell_hover(), self.shell_focus());
         }
         let Some(v) = self.kept_call() else { return };
@@ -850,7 +850,7 @@ impl ChatScene {
         };
         s.group(pose, d, |s| {
             if notice.is_none() {
-                s.fill(top, tones.line_subtle);
+                s.border_start(top, tones.line_subtle);
             }
             let (list, pills) = self.dock_layout();
             for pill in pills {

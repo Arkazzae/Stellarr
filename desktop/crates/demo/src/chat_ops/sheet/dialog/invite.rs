@@ -202,7 +202,7 @@ impl ChatScene {
         if !alone {
             let rule = Rect::new(p.x, p.top(), p.w, 1);
             let line = self.appearance.tones.line_subtle;
-            p.pieces.push(Piece::Plate(rule, 0, line, None));
+            p.pieces.push(Piece::Rule(rule, line));
             p.skip(1);
         }
         let (side, top) = match (full, alone) {

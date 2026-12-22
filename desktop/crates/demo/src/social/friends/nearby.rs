@@ -133,9 +133,9 @@ impl ChatScene {
         let p = &self.social;
         let right = r.x + r.width as i32;
         self.surface(s, r, PANEL);
-        s.fill(Rect::new(r.x, r.y, 1, r.height), LINE);
+        s.border_start(Rect::new(r.x, r.y, 1, r.height), LINE);
         let rule = self.appearance.tones.line_subtle;
-        s.fill(Rect::new(view.x, HEAD - 1, view.width, 1), rule);
+        s.border_end(Rect::new(view.x, HEAD - 1, view.width, 1), rule);
         let y = LineBox::in_head(18, 2250, 0, 52);
         let title = web!("friends.activeNow");
         label(s, view.x + 16, y, right - 8, title, 18, INK);

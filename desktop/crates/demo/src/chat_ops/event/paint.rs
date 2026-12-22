@@ -118,7 +118,7 @@ impl ChatScene {
 
         if let Some(foot) = &l.foot {
             let line = Rect::new(card.x + 1, at.y + foot.line, card.width - 2, 1);
-            s.fill(line, tones.line_subtle);
+            s.border_start(line, tones.line_subtle);
             let row = on(foot.faces);
             for (n, person) in c.event.faces.iter().take(SHOWN).enumerate() {
                 let x = row.x + STEP * n as i32;

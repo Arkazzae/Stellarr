@@ -215,11 +215,11 @@ impl ChatScene {
         let start = title + weighted_width(name, 16, 550) as i32 + 12;
         if !compact && limit - start > 36 && !topic.is_empty() {
             let rule = self.appearance.tones.line_subtle;
-            s.fill(Rect::new(start, 16, 1, 20), rule);
+            s.border_start(Rect::new(start, 16, 1, 20), rule);
             let y = LineBox::in_head(13, 2080, 0, TOP as u32);
             elide(s, start + 13, y, limit, topic, 13, DIM);
         }
-        s.fill(
+        s.border_end(
             Rect::new(v.x, 51, (self.header_end() - v.x) as u32, 1),
             LINE,
         );

@@ -921,7 +921,7 @@ impl ChatScene {
                         // 1 px, then 4 px to the next row.
                         let at = px(y + p.tall - 50);
                         let wide = r.width.saturating_sub(12);
-                        s.fill(Rect::new(r.x + 6, at, wide, 1), tones.line_subtle);
+                        s.border_start(Rect::new(r.x + 6, at, wide, 1), tones.line_subtle);
                     }
                     Row::Pick(..) | Row::Footer(_) | Row::Action(..) => self.paint_pop_row(s, l, p),
                 }

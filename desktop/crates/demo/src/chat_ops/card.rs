@@ -639,6 +639,8 @@ pub(crate) enum Piece<H> {
     Code(Rect, String, Color),
     /// A box: its corners, its fill and the pixel round it.
     Plate(Rect, u32, Color, Option<Color>),
+    /// A line between two parts, see [`Surface::border_start`].
+    Rule(Rect, Color),
     /// `1px dashed`.
     Dashed(Rect, u32, Color),
     /// The 3 px round a box of these corners while it has the keyboard.
@@ -743,6 +745,7 @@ impl<H> Piece<H> {
             Self::Steps(_, y, ..) => *y += by,
             Self::Code(r, ..)
             | Self::Plate(r, ..)
+            | Self::Rule(r, _)
             | Self::Dashed(r, ..)
             | Self::Halo(r, ..)
             | Self::Icon(r, ..)
@@ -1578,6 +1581,7 @@ impl ChatScene {
                         s.border(*r, *radius, 1, *line)
                     }
                 }
+                Piece::Rule(r, ink) => s.border_start(*r, thin(*ink)),
                 Piece::Dashed(r, radius, line) => dashed(s, *r, *radius, *line),
                 Piece::Halo(r, radius, ink) => {
                     let out = Rect::new(r.x - 3, r.y - 3, r.width + 6, r.height + 6);

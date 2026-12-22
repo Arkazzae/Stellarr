@@ -797,7 +797,7 @@ impl Grid {
                 ring(s, r, 6, &ink.tones);
             }
         }
-        s.fill(
+        s.border_end(
             Rect::new(line, self.rail.y, 1, self.rail.height),
             ink.tones.line_subtle,
         );
@@ -890,7 +890,7 @@ impl Grid {
         let (r, f) = (self.place.rect, self.foot);
         let end = r.x + r.width as i32 - 12;
         s.with_clip(f, |s| s.rounded(r, 14, ROOM));
-        s.fill(Rect::new(f.x, f.y, f.width, 1), tones.line_subtle);
+        s.border_start(Rect::new(f.x, f.y, f.width, 1), tones.line_subtle);
         // Everything is centred in what the rule leaves, the pictures half a
         // pixel down.
         let (y, h) = (f.y + 1, f.height);

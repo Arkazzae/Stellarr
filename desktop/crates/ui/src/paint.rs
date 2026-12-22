@@ -577,6 +577,40 @@ impl Surface {
         self.fill_device(rect, color)
     }
 
+    /// The border on the side a box begins at, `border-top` or `border-left`,
+    /// over `r`, a logical pixel thin. It takes as many whole device pixels
+    /// as a browser gives a border and never one more, where a
+    /// [fill](Surface::fill) of that pixel may cover two of them at 150 %.
+    pub fn border_start(&mut self, r: Rect, color: Color) {
+        let rect = self.device_border(r, false);
+        self.fill_device(rect, color)
+    }
+
+    /// The same on the side a box ends at, `border-bottom` or `border-right`,
+    /// against the box's edge. That is for a box of a set size; one as tall
+    /// as what it holds has its line where that ends, as
+    /// [Surface::border_start] draws it.
+    pub fn border_end(&mut self, r: Rect, color: Color) {
+        let rect = self.device_border(r, true);
+        self.fill_device(rect, color)
+    }
+
+    fn device_border(&self, r: Rect, end: bool) -> Rect {
+        let (at, thick) = (self.device(r), self.device_stroke(r.width.min(r.height)));
+        let from = |at: i32, long: u32| {
+            if end {
+                at + long as i32 - thick as i32
+            } else {
+                at
+            }
+        };
+        if r.height <= r.width {
+            Rect::new(at.x, from(at.y, at.height), at.width, thick)
+        } else {
+            Rect::new(from(at.x, at.width), at.y, thick, at.height)
+        }
+    }
+
     fn fill_device(&mut self, rect: Rect, color: Color) {
         if color.a != 0 {
             if self.recording.is_some() {

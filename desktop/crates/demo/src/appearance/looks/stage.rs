@@ -58,7 +58,7 @@ impl ChatScene {
                 s.fill(part, PANEL)
             }
             let line = Rect::new(edge - 1, within.y, 1, within.height);
-            s.fill(line, dress.tones.line_subtle);
+            s.border_end(line, dress.tones.line_subtle);
         }
         if picture {
             self.surface(s, inside, ROOM);
@@ -137,7 +137,7 @@ impl ChatScene {
         let x = r.x + 22 + hash.width("#") as i32;
         let name = Face::new(15, 600);
         view::label_face(s, x, head, end - 16, web!("theme.stage.general"), name, INK);
-        s.fill(Rect::new(r.x, r.y + 43, r.width, 1), tones.line_subtle);
+        s.border_end(Rect::new(r.x, r.y + 43, r.width, 1), tones.line_subtle);
 
         let field = Rect::new(r.x + 14, foot - 54, r.width.saturating_sub(28), 40);
         s.rounded(field, 10, FIELD);

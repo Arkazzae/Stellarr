@@ -325,16 +325,16 @@ impl ChatScene {
                 self.surface(s, r, color)
             }
         }
-        s.fill(Rect::new(x - 1, 0, 1, h), LINE);
+        s.border_end(Rect::new(x - 1, 0, 1, h), LINE);
         if !drawer {
-            s.fill(Rect::new(end - 1, 0, 1, h), LINE);
+            s.border_end(Rect::new(end - 1, 0, 1, h), LINE);
         }
         s.fill(Rect::new((x - 28) / 2, 68, 28, 1), LINE);
         let y = LineBox::in_head(20, 2500, 0, 52);
         label(s, x + 10, y, end - 48, web!("dm.messages"), 20, INK);
         let inside = self.rail_inside() as u32;
         let rule = self.appearance.tones.line_subtle;
-        s.fill(Rect::new(x, 51, inside, 1), rule);
+        s.border_end(Rect::new(x, 51, inside, 1), rule);
         let view = self.rail_view();
         let top = self.rows_y() - self.dm_rail_scroll();
         s.with_clip(view, |s| {

@@ -1067,7 +1067,7 @@ impl ChatScene {
             let line = NONE_FACE.line(r.y, r.height - 1);
             NONE_FACE.draw(s, r.x + 32, line, web!("composer.poll.noEmoji"), ink);
             let end = Rect::new(r.x, r.y + r.height as i32 - 1, r.width, 1);
-            s.fill(end, tones.line_subtle);
+            s.border_end(end, tones.line_subtle);
             if self.keyed(sheet.picker.away()) {
                 let ring = Rect::new(r.x + 3, r.y + 3, r.width - 6, r.height - 7);
                 s.border(ring, 8, 2, tones.accent_quiet);

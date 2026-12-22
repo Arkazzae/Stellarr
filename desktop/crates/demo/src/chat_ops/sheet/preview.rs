@@ -238,7 +238,7 @@ impl Preview {
     /// The room's header with the name and the topic, and what is said there.
     fn draw_room(&self, s: &mut Surface, r: Rect, room: &(bool, String, String), c: &ChatScene) {
         let (voice, name, topic) = room;
-        s.fill(Rect::new(r.x, r.y + HEAD - 1, r.width, 1), LINE);
+        s.border_end(Rect::new(r.x, r.y + HEAD - 1, r.width, 1), LINE);
         let glyph = if *voice { "speaker" } else { "hash2" };
         // 18 px in the 51 over the line.
         let mark = snap(px(r.y) + self.rest + px(33) / 2);
@@ -252,7 +252,7 @@ impl Preview {
         );
         let x = x + face.width(name) as i32 + 12;
         if !topic.is_empty() && x + 13 < end {
-            s.fill(
+            s.border_start(
                 Rect::new(x, r.y + 15, 1, 21),
                 c.appearance.tones.line_subtle,
             );
@@ -286,10 +286,10 @@ impl Drawn for Preview {
         s.rounded(rail, 14, SHEET);
         if phone {
             s.fill(Rect::new(rail.x, under - 14, rail.width, 14), SHEET);
-            s.fill(Rect::new(rail.x, under - 1, rail.width, 1), line);
+            s.border_start(Rect::new(rail.x, under - 1, rail.width, 1), line);
         } else {
             s.fill(Rect::new(right - 14, rail.y, 14, rail.height), SHEET);
-            s.fill(Rect::new(right - 1, rail.y, 1, rail.height), line);
+            s.border_end(Rect::new(right - 1, rail.y, 1, rail.height), line);
         }
         let mut y = inner.y + PAD;
         let w = (right - 9 - inner.x - 8).max(0) as u32;

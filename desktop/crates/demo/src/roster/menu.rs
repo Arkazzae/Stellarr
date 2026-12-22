@@ -841,7 +841,7 @@ impl ChatScene {
                 }
                 Some(slot @ (Slot::Gate | Slot::Suppression)) => {
                     let line = Rect::new(row.x + 9, row.y + 8, row.width.saturating_sub(18), 1);
-                    s.fill(line, LINE);
+                    s.border_start(line, LINE);
                     let top = row.y + 17;
                     let (name, size, text) = if *slot == Slot::Gate {
                         ("wave", 15, web!("voice.participantGate"))

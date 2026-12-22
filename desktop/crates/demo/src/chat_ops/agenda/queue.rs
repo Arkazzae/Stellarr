@@ -858,7 +858,7 @@ impl ChatScene {
                     s.fill(f, self.appearance.tones.surface_hover);
                 }
                 let line = Rect::new(f.x, f.y, f.width, 1);
-                s.fill(line, self.appearance.tones.line_subtle);
+                s.border_start(line, self.appearance.tones.line_subtle);
                 if let Some((r, id)) = &row.face {
                     crate::view::avatar(self, s, r.x, r.y, r.width, id, None);
                 }

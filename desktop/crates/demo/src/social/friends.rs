@@ -251,7 +251,7 @@ impl ChatScene {
         let (x, end) = self.room_span();
         let rule = self.appearance.tones.line_subtle;
         let y = self.head_height() - 1;
-        s.fill(Rect::new(x, y, (end - x).max(0) as u32, 1), rule);
+        s.border_end(Rect::new(x, y, (end - x).max(0) as u32, 1), rule);
         let title = self.title_x();
         let glyph = title - if self.phone() { 26 } else { 30 };
         icon(s, "users", glyph, 17, 18, DIM);

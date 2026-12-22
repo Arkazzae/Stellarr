@@ -446,7 +446,7 @@ impl Wizard {
         // A fieldset's border starts in the middle of its legend.
         let from = (top + 7. + 11.2).round() as i32;
         let line = Rect::new(x, from, 1, (p.top() - from).max(0) as u32);
-        p.pieces.push(Piece::Plate(line, 0, LINE, None));
+        p.pieces.push(Piece::Rule(line, LINE));
         p.add(left);
         p.add(right);
     }
@@ -917,7 +917,7 @@ impl ChatScene {
             big,
             INK,
         );
-        let line = |y: i32| Piece::Plate(Rect::new(x + 1, y, wide - 2, 1), 0, LINE, None);
+        let line = |y: i32| Piece::Rule(Rect::new(x + 1, y, wide - 2, 1), LINE);
         let from = top + 1. + head as f32;
         p.pieces.push(line(px(from) - 1));
 

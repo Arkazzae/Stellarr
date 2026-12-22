@@ -752,7 +752,7 @@ impl ChatScene {
         s.with_clip(panel, |s| {
             if self.geometry.w >= 1280 {
                 self.surface(s, panel, PANEL);
-                s.fill(Rect::new(panel.x, y, 1, r.height), LINE);
+                s.border_start(Rect::new(panel.x, y, 1, r.height), LINE);
             } else {
                 s.fill(panel, PANEL);
             }

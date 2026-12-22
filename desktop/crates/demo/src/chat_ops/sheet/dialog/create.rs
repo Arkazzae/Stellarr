@@ -556,7 +556,7 @@ impl ChatScene {
         let square = Rect::new(side.x, side.y, 20, side.height);
         p.pieces.push(Piece::Plate(square, 0, ground, None));
         let rule = Rect::new(side.x, side.y, 1, side.height);
-        p.pieces.push(Piece::Plate(rule, 0, line, None));
+        p.pieces.push(Piece::Rule(rule, line));
         let mut q = Pen::new(side.x + 25, side.y + 26, 380 - 49);
         q.para(
             web!("shell.createServerPreview"),
@@ -653,7 +653,7 @@ impl ChatScene {
         q.label(left + 14, row, right - 14, shown, Face::new(14, 650), ink);
         q.y += 32.4;
         let rule = Rect::new(left, q.top(), q.w, 1);
-        q.pieces.push(Piece::Plate(rule, 0, line, None));
+        q.pieces.push(Piece::Rule(rule, line));
         q.skip(1 + 4);
         let caption = Face::new(11, 600).tracking(80);
         for (glyph, title, slug) in rows {

@@ -712,7 +712,7 @@ impl<'a> Pen<'a> {
     /// The rule above a page's foot.
     pub fn foot(&mut self) {
         if let Some(p) = &mut self.paper {
-            p.s.fill(Rect::new(self.x, px(self.y), self.w, 1), LINE);
+            p.s.border_start(Rect::new(self.x, px(self.y), self.w, 1), LINE);
         }
         self.space(19);
     }
@@ -956,7 +956,7 @@ impl<'a> Pen<'a> {
         p.s.border(whole, 14, 1, LINE);
         for (i, (r, top, state, icon, title, lines)) in laid.into_iter().enumerate() {
             if i > 0 {
-                p.s.fill(Rect::new(r.x, r.y - 1, r.width, 1), LINE);
+                p.s.border_start(Rect::new(r.x, r.y - 1, r.width, 1), LINE);
             }
             if state.hot {
                 let wash = p.tones.surface_hover;

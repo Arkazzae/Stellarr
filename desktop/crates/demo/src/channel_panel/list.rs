@@ -1369,7 +1369,7 @@ impl ChatScene {
         s.with_clip(r, |s| {
             if docked {
                 self.surface(s, r, PANEL);
-                s.fill(Rect::new(r.x, r.y, 1, r.height), LINE)
+                s.border_start(Rect::new(r.x, r.y, 1, r.height), LINE)
             } else {
                 s.fill(r, PANEL)
             }
@@ -1403,7 +1403,7 @@ impl ChatScene {
             self.kit(Place::Room, PANEL)
                 .button(s, self.close_rect(), &cross, state);
             let under = Rect::new(self.panel_inner().x, r.y + HEAD - 1, r.width, 1);
-            s.fill(under, self.appearance.tones.line_subtle);
+            s.border_end(under, self.appearance.tones.line_subtle);
             if p.tab == 0 {
                 self.paint_query(s);
             }

@@ -345,7 +345,7 @@ impl ChatScene {
                 s.rounded(tall, 18, ROOM);
                 s.border(tall, 18, 1, tones.line_subtle);
                 let foot = r.y + r.height as i32 - 1;
-                s.fill(Rect::new(r.x, foot, r.width, 1), tones.line_subtle);
+                s.border_end(Rect::new(r.x, foot, r.width, 1), tones.line_subtle);
             });
         } else {
             s.shadow(r, 16, 34, 90, tones.elev_modal);

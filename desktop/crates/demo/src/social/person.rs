@@ -225,10 +225,10 @@ impl ChatScene {
             s.fill(r, PANEL);
         } else {
             self.surface(s, r, PANEL);
-            s.fill(Rect::new(r.x, r.y, 1, r.height), LINE);
+            s.border_start(Rect::new(r.x, r.y, 1, r.height), LINE);
         }
         let head = self.person_head();
-        s.fill(Rect::new(x, head - 1, w as u32, 1), tones.line_subtle);
+        s.border_end(Rect::new(x, head - 1, w as u32, 1), tones.line_subtle);
         icon(s, "user", x + 16, (head - 18) / 2, 18, BODY);
         let end = x + w - if self.phone() { 12 } else { 8 } - 32;
         let title = web!("common.profile");
@@ -269,7 +269,7 @@ impl ChatScene {
             }
             let rule = |s: &mut Surface, y: i32| {
                 let across = Rect::new(x + 8, px(y), (w - 16) as u32, 1);
-                s.fill(across, tones.line_subtle);
+                s.border_start(across, tones.line_subtle);
             };
             if let Some((date, y)) = &sheet.since {
                 let y = top + y;

@@ -311,8 +311,7 @@ impl ChatScene {
         let under = rest + 1. + 49.6;
         let name = under.round() as i32;
         let rule = Rect::new(x + 1, name - 1, w - 2 - bar, 1);
-        head.pieces
-            .push(Piece::Plate(rule, 0, tones.line_subtle, None));
+        head.pieces.push(Piece::Rule(rule, tones.line_subtle));
         let mut p = Pen::new(left, 0, wide);
         p.y = under + 8.;
         let groups = self.slice();
