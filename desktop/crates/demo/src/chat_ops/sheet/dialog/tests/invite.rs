@@ -1,4 +1,5 @@
 use super::*;
+use stellarr_ui::text::LineBox;
 
 fn befriended(perms: &[&str]) -> ChatScene {
     let mut s = scene(1280, 800, perms, "me");
@@ -306,4 +307,20 @@ fn the_code_and_its_note_stand_where_the_browser_has_them() {
     note.retain(|y| *y > 620);
     note.dedup();
     assert_eq!(note, [634, 651, 669, 686]);
+}
+
+/// Chrome begins the list at 244.297 px, and everything in it from there.
+#[test]
+fn the_list_begins_where_the_browser_has_it() {
+    let mut s = befriended(&["manageServer"]);
+    s.social.list.friends.retain(|f| f.user.id == "kuba");
+    inviting(&mut s, invites("https://stellarr.test/invite/abc", None));
+    let member = deep(card(&s).pieces).into_iter().find_map(|p| match p {
+        Piece::Text(_, row, text, ..) if text == web!("invite.alreadyMember") => Some(row),
+        _ => None,
+    });
+    // A line of 19.2 px in the middle of a row of 49.8 is at 259.6.
+    let line = member.unwrap().on(Face::regular(12));
+    let in_chrome = LineBox::below(12, 1920, 259, 60);
+    assert_eq!(line.top(12, 1.), in_chrome.top(12, 1.));
 }

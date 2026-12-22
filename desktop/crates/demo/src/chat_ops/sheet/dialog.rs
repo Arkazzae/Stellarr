@@ -158,10 +158,10 @@ impl ChatScene {
         }
     }
     /// Places a list in `view`, which it may be longer than, with its
-    /// scrollbar. Returns how far it scrolls.
+    /// scrollbar, from where the pen stands. Returns how far it scrolls.
     fn dialog_list(&self, p: &mut Pen<Hit>, view: Rect, place: impl Fn(&mut Pen<Hit>)) -> i32 {
         let first = p.stops.len();
-        let max = p.scroll(view, view.y as f32, self.sheet.scroll, place);
+        let max = p.scroll(view, p.y, self.sheet.scroll, place);
         for stop in &mut p.stops[first..] {
             stop.scrolls = true;
         }
