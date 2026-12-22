@@ -1030,10 +1030,9 @@ impl ChatScene {
         if self.overlay() || self.shell.drawer || self.no_text() || under.is_some() {
             return;
         }
-        let room = self.room();
-        let v = g.viewport;
-        for i in room.timeline.visible() {
-            self.accessible_message(tree, i, v);
+        let (front, v) = (self.channel_front(), g.viewport);
+        for i in front.timeline.visible() {
+            self.accessible_message(tree, &front, i);
             self.accessible_clips(tree, i, v);
             self.accessible_pictures(tree, i, v);
             self.accessible_poll(tree, i, v);
@@ -1065,12 +1064,12 @@ impl ChatScene {
                 node.add_action(Request::Click);
             }
             if let Fetch(i, n) = c
-                && let Some(m) = room.messages[i].wire()
+                && let Some(m) = front.messages[i].wire()
             {
                 self.save_node(node, &m.attachments[n].id);
             }
             if let EditField(i) = c
-                && let Some(edit) = &room.messages[i].edit
+                && let Some(edit) = &front.messages[i].edit
             {
                 tree.typed(&edit.draft, typed::Wrap::Message(field, edit.hand()));
             }

@@ -9,11 +9,13 @@ const FACE: i32 = 52;
 /// Whose rows they are. Nothing that belongs to a channel, its toolbar and
 /// reactions, its marks, its older-history button, is drawn over the rows of
 /// another or answers for them.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Origin {
     Channel,
     /// A private conversation, in the channel's place.
     Private,
+    /// The open thread, beside the channel or over it.
+    Thread,
 }
 
 /// Borrowed for one question or one frame.
@@ -70,16 +72,25 @@ impl<'a> Front<'a> {
     pub(crate) fn private(&self) -> bool {
         self.origin == Origin::Private
     }
+    pub(crate) fn thread(&self) -> bool {
+        self.origin == Origin::Thread
+    }
     /// The list its words are selected in and pressed by.
     pub(crate) fn list(&self) -> select::List {
         match self.origin {
             Origin::Channel => select::List::Front,
             Origin::Private => select::List::Private,
+            Origin::Thread => select::List::Thread,
         }
     }
     /// What moves on row `i`, whose room is `room`, is known by.
     pub(crate) fn key(&self, room: usize, i: usize) -> EntryKey<'a> {
-        self.messages[i].key(Source::Channel, room, i)
+        let source = if self.thread() {
+            Source::Thread
+        } else {
+            Source::Channel
+        };
+        self.messages[i].key(source, room, i)
     }
     /// The strip the rows lie in, beside the scrollbar.
     pub(crate) fn strip(&self) -> Rect {
@@ -276,6 +287,7 @@ impl ChatScene {
         match front.origin {
             Origin::Channel => (self.focus.hovered == Some(c), self.focus.focused == Some(c)),
             Origin::Private => self.on_private_row(c),
+            Origin::Thread => self.on_thread_row(c),
         }
     }
 }

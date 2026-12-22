@@ -152,7 +152,7 @@ impl ChatScene {
             return false;
         };
         let slots = if self.panel.reading() {
-            &self.thread_box(self.panel_rect()).slots
+            &self.thread_box(self.thread_rect()).slots
         } else {
             &self.geometry.slots
         };

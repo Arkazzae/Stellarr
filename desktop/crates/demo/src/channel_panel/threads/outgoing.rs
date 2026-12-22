@@ -25,15 +25,6 @@ impl Row {
     }
 }
 
-/// Marks message `n` if it starts a day.
-fn start_day(rows: &mut [Row], n: usize) {
-    let day = |row: &Row| row.time.get(..10).map(str::to_owned);
-    let starts = n == 0 || day(&rows[n - 1]) != day(&rows[n]);
-    if let Some(meta) = &mut rows[n].remote {
-        meta.day_start = starts
-    }
-}
-
 impl ChatScene {
     /// The place of message `id` in the open thread, while it is the open
     /// channel's.
@@ -60,8 +51,7 @@ impl ChatScene {
             people: &self.people,
         };
         t.rows.push(Row::threaded(wire, &self.shell.me_id, by));
-        let last = t.rows.len() - 1;
-        start_day(&mut t.rows, last);
+        t.group();
         // Longer than it was, it opens at its end.
         self.reflow_thread();
         self.rehover_thread();
@@ -79,7 +69,7 @@ impl ChatScene {
         if let Some(meta) = &mut row.remote {
             meta.raw = Some(copy.clone())
         }
-        start_day(&mut t.rows, n);
+        t.group();
         self.reflow_thread();
     }
     /// The send of the message `id` failed.
@@ -93,9 +83,7 @@ impl ChatScene {
         let was = &t.timeline;
         let place = (was.offset() < was.max_offset()).then(|| was.offset());
         t.rows.remove(n);
-        if n < t.rows.len() {
-            start_day(&mut t.rows, n)
-        }
+        t.group();
         t.down = None;
         t.selected = (t.selected.filter(|&m| m != n)).map(|m| m - usize::from(m > n));
         self.reflow_thread();

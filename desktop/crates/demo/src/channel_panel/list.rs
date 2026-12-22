@@ -989,10 +989,10 @@ impl ChatScene {
         if !self.panel.open || self.shell.drawer || self.overlay() || self.room_in_call() {
             return false;
         }
-        let r = self.panel_rect();
         if self.panel.reader.is_some() {
-            return self.thread_event(e, r);
+            return self.thread_event(e);
         }
+        let r = self.panel_rect();
         if let Event::Move(x, y) = e {
             self.panel.pointer = Some((*x, *y));
         }

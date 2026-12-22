@@ -515,7 +515,7 @@ impl ChatScene {
     /// the right edge of its form and 4 px into it.
     pub(crate) fn popover_corner(&self) -> (i32, i32) {
         if self.panel.reading() {
-            let r = self.panel_rect();
+            let r = self.thread_rect();
             let top = self.thread_field_top(&self.thread_box(r));
             return (r.x + r.width as i32 - 20, top - 4);
         }

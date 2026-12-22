@@ -3,39 +3,12 @@
 //! words, and one message is rewritten at a time, here or in the channel.
 use super::*;
 use crate::controls::State;
-use crate::transcript::{EditInput, EditPart, EditSave, Editing};
+use crate::transcript::{EditInput, EditPart, EditSave, Editing, Front};
 
 impl Reader {
     /// The message being rewritten.
     pub(super) fn editing(&self) -> Option<usize> {
         self.rows.iter().position(|row| row.edit.is_some())
-    }
-    /// Where message `n`'s words start, which its editor takes over.
-    pub(super) fn words(&self, b: Rect, n: usize) -> (i32, i32) {
-        let top = self.at(b, n) + self.rows[n].divider_inset() as i32 + 10;
-        (b.x + 68, top + 23)
-    }
-    /// The field, Cancel and Save of message `n`'s editor.
-    pub(super) fn edit_rects(&self, b: Rect, n: usize) -> Option<[(EditPart, Rect); 3]> {
-        let edit = self.rows.get(n)?.edit.as_ref()?;
-        let (x, y) = self.words(b, n);
-        Some(edit.rects(x, y))
-    }
-    /// The part of message `n`'s editor under `(x, y)`.
-    pub(super) fn edit_part(&self, b: Rect, n: usize, x: i32, y: i32) -> Option<EditPart> {
-        self.edit_rects(b, n)?
-            .into_iter()
-            .find(|(_, r)| r.contains(x, y))
-            .map(|(part, _)| part)
-    }
-    /// The wheel over an editor's words turns those that do not fit.
-    pub(super) fn roll_edit(&self, b: Rect, (x, y): (i32, i32), delta: i64) -> bool {
-        let n = self.editing().filter(|_| b.contains(x, y));
-        let rects = n.and_then(|n| Some((n, self.edit_rects(b, n)?)));
-        rects.is_some_and(|(n, [(_, field), ..])| {
-            let edit = self.rows[n].edit.as_ref();
-            field.contains(x, y) && edit.is_some_and(|edit| edit.roll(field, delta))
-        })
     }
     /// Scrolls message `n` into a body `height` tall.
     pub(super) fn reveal(&mut self, n: usize, height: u32) {
@@ -65,8 +38,8 @@ impl ChatScene {
                 self.close_inline_edit(i);
             }
         }
-        let b = self.thread_body();
-        let touch = self.appearance.style.coarse;
+        let view = self.thread_body();
+        let (g, touch) = (&self.geometry, self.appearance.style.coarse);
         let Some(t) = self.panel.reader.as_mut() else {
             return;
         };
@@ -76,7 +49,8 @@ impl ChatScene {
         let Some(n) = t.position(id) else {
             return;
         };
-        t.rows[n].edit = Some(Box::new(Editing::new(text, column(b), touch)));
+        let across = t.across(view, g);
+        t.rows[n].edit = Some(Box::new(Editing::new(text, across, touch)));
         t.edit_keys = true;
         t.selected = None;
         self.focus = Focus::default();
@@ -84,7 +58,7 @@ impl ChatScene {
         self.panel.stop = None;
         self.reflow_thread();
         if let Some(t) = self.panel.reader.as_mut() {
-            t.reveal(n, b.height);
+            t.reveal(n, view.height);
         }
     }
     /// Closes the thread's editor; the field takes the keys back.
@@ -162,16 +136,39 @@ impl ChatScene {
         self.reflow_thread();
         true
     }
+    /// The field of the editor over message `n`.
+    pub(super) fn thread_edit_field(&self, n: usize) -> Option<Rect> {
+        let front = self.thread_front()?;
+        let edit = front.messages.get(n)?.edit.as_ref()?;
+        let (x, y) = front.words(n);
+        let [(_, field), ..] = edit.rects(x, y);
+        Some(field)
+    }
+    /// The wheel over an editor's words turns those that do not fit.
+    pub(super) fn roll_thread_edit(&self, delta: i64) -> bool {
+        let over = self.panel.pointer;
+        let over = over.filter(|&(x, y)| self.thread_body().contains(x, y));
+        let t = self.panel.reader.as_ref();
+        let (Some((x, y)), Some(t)) = (over, t) else {
+            return false;
+        };
+        t.editing().is_some_and(|n| {
+            let field = self.thread_edit_field(n);
+            let field = field.filter(|field| field.contains(x, y));
+            field
+                .zip(t.rows[n].edit.as_ref())
+                .is_some_and(|(field, edit)| edit.roll(field, delta))
+        })
+    }
     /// A press in the words of message `n`'s editor takes the keys there and
     /// puts the caret under the pointer; a drag from there marks words.
-    pub(super) fn point_thread_edit(&mut self, n: usize, b: Rect, extend: bool) {
-        let pointer = self.panel.pointer;
+    pub(super) fn point_thread_edit(&mut self, n: usize, extend: bool) {
+        let field = self.thread_edit_field(n);
         let Some(t) = self.panel.reader.as_mut() else {
             return;
         };
         t.edit_keys = true;
-        let field = t.edit_rects(b, n).map(|[(_, field), ..]| field);
-        if let (Some(at), Some(field)) = (pointer, field)
+        if let (Some(at), Some(field)) = (self.panel.pointer, field)
             && let Some(edit) = t.rows.get_mut(n).and_then(|row| row.edit.as_mut())
         {
             edit.point(field, at, extend);
@@ -192,8 +189,7 @@ impl ChatScene {
             return None;
         }
         let n = t.editing()?;
-        let [(_, field), ..] = t.edit_rects(self.thread_body(), n)?;
-        Some((field, t.rows[n].edit.as_deref()?))
+        Some((self.thread_edit_field(n)?, t.rows[n].edit.as_deref()?))
     }
     /// While the editor has the keys it takes them and the words, unless
     /// the keyboard went to one of the reader's buttons.
@@ -205,21 +201,16 @@ impl ChatScene {
         if !typed || !self.panel.focused || self.panel.stop.is_some() {
             return false;
         }
-        let b = self.thread_body();
-        let Some(t) = self.panel.reader.as_mut() else {
+        let Some(t) = self.panel.reader.as_mut().filter(|t| t.edit_keys) else {
             return false;
         };
-        if !t.edit_keys {
-            return false;
-        }
         let Some(n) = t.editing() else {
             t.edit_keys = false;
             return false;
         };
-        let Some([(_, field), ..]) = t.edit_rects(b, n) else {
-            return false;
-        };
-        let Some(edit) = t.rows[n].edit.as_mut() else {
+        let field = self.thread_edit_field(n);
+        let edit = (self.panel.reader.as_mut()).and_then(|t| t.rows[n].edit.as_mut());
+        let (Some(edit), Some(field)) = (edit, field) else {
             return false;
         };
         let (done, copy) = edit.input(e, field, &mut self.preedit);
@@ -236,8 +227,8 @@ impl ChatScene {
         true
     }
     /// Message `n`'s editor in the place of its words.
-    pub(super) fn paint_thread_edit(&self, s: &mut Surface, b: Rect, t: &Reader, n: usize) {
-        let Some(edit) = t.rows[n].edit.as_ref() else {
+    pub(crate) fn paint_thread_edit(&self, s: &mut Surface, front: &Front, n: usize) {
+        let (Some(t), Some(edit)) = (&self.panel.reader, &front.messages[n].edit) else {
             return;
         };
         let pointed = t.hover.filter(|(m, _)| *m == n).and_then(|(_, part)| part);
@@ -251,6 +242,6 @@ impl ChatScene {
                 off: false,
             }
         };
-        self.paint_editor(s, edit, t.words(b, n), &look);
+        self.paint_editor(s, edit, front.words(n), &look);
     }
 }

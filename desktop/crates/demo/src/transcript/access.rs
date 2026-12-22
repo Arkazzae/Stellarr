@@ -6,7 +6,6 @@ use crate::accessibility::{Snapshot, Target};
 use crate::chat_ops::{parts::Stands, plays};
 use crate::inline::access::headed;
 use crate::inline::stops::Stop;
-use crate::select::List;
 use accesskit::{Action as Request, Node, Role};
 use stellarr_client::chat_ops::Attachment;
 
@@ -155,11 +154,11 @@ impl Row {
 }
 
 impl ChatScene {
-    /// Message `i` on screen, as far as it shows inside `clip`. The first one
-    /// on screen says whose it is even deep in a block: the line that names
-    /// the author is not on screen to be read.
-    pub(crate) fn accessible_message(&self, tree: &mut Snapshot, i: usize, clip: Rect) {
-        let front = self.front();
+    /// Message `i` of `front` on screen, as far as it shows. The first one on
+    /// screen says whose it is even deep in a block: the line that names the
+    /// author is not on screen to be read.
+    pub(crate) fn accessible_message(&self, tree: &mut Snapshot, front: &Front, i: usize) {
+        let clip = front.view;
         let (row, style) = (&front.messages[i], front.style);
         let top = front.row_y(i);
         let strip =
@@ -197,90 +196,71 @@ impl ChatScene {
         }
         let whose = !row.grouped || front.timeline.visible().next() == Some(i);
         let whose = whose.then(|| self.author_of(row));
-        let words = row.spoken(whose, &row.whole(true));
+        // A thread's polls, pictures and players have no nodes of their own.
+        let words = row.spoken(whose, &row.whole(!front.thread()));
         let height = front.timeline.height(i).saturating_sub(from);
         say(tree, row.target(i, None), strip(from, height), clip, &words);
         // A conversation's own controls bring the words of its rows.
         if front.private() {
             return;
         }
-        for (stop, boxes) in self.row_words(i) {
+        let thread = front.thread();
+        let stops = if thread {
+            self.thread_row_words(i)
+        } else {
+            self.row_words(i)
+        };
+        for (stop, boxes) in stops {
             if let Some(r) = boxes.iter().find_map(|r| r.intersection(clip)) {
                 let c = Control::Words(i, stop);
-                let focused = self.focus.focused == Some(c) && !self.panel_has_focus();
-                let lit = self.lit_language(List::Front, i, stop);
-                word(tree, Target::Shell(c), r, row, stop, focused, lit);
+                let (at, focused) = if thread {
+                    let held = self.thread_word_focused() == Some((i, stop));
+                    (Target::ThreadWords(i, stop), held)
+                } else {
+                    let held = self.focus.focused == Some(c) && !self.panel_has_focus();
+                    (Target::Shell(c), held)
+                };
+                let lit = self.lit_language(front.list(), i, stop);
+                word(tree, at, r, row, stop, focused, lit);
             }
         }
     }
 
     /// The end of the open channel, as far as arrivals are told from it.
     pub(crate) fn channel_log(&self) -> Log {
-        let rows = &self.room().messages;
+        self.log(Place::Channel, &self.room().messages)
+    }
+    /// The same of the open thread.
+    pub(crate) fn thread_log(&self) -> Option<Log> {
+        let (root, rows) = self.thread_history()?;
+        Some(self.log(Place::Thread(root.to_owned()), rows))
+    }
+    fn log(&self, place: Place, rows: &[Row]) -> Log {
         let end = settled(rows);
         let from = end.saturating_sub(TAIL);
         Log {
-            place: Place::Channel,
+            place,
             rows: (from..end)
                 .map(|i| (rows[i].id(i), rows[i].told(self.author_of(&rows[i]))))
                 .collect(),
         }
     }
-    /// The same of the open thread, whose messages always say whose they are.
-    pub(crate) fn thread_log(&self) -> Option<Log> {
-        let (root, rows) = self.thread_history()?;
-        let end = settled(rows);
-        let from = end.saturating_sub(TAIL);
-        Some(Log {
-            place: Place::Thread(root.to_owned()),
-            rows: (from..end)
-                .map(|i| {
-                    (
-                        rows[i].id(i),
-                        rows[i].spoken(Some(self.author_of(&rows[i])), &rows[i].whole(false)),
-                    )
-                })
-                .collect(),
-        })
-    }
     /// What an editor over a message on screen says it could not do.
     pub(crate) fn edit_refused(&self) -> Option<&'static str> {
         let room = self.room();
         let shown = room.timeline.visible().map(|i| &room.messages[i]);
-        let thread = self.thread_rows_on_screen().map(|(.., row)| row);
         shown
-            .chain(thread)
+            .chain(self.panel.visible_thread_rows())
             .find_map(|row| row.edit.as_ref()?.problem())
     }
 
-    /// The thread's messages between its header and its field, each with its
-    /// author, as the panel draws them.
+    /// The thread's messages between its header and its field.
     pub(crate) fn accessible_thread_messages(&self, tree: &mut Snapshot) {
-        let clip = self.thread_body();
-        for (i, top, height, row) in self.thread_rows_on_screen() {
-            row.accessible_dividers(tree, i, Rect::new(clip.x, top, clip.width, 0), clip);
-            let from = row.divider_inset();
-            let r = Rect::new(
-                clip.x,
-                top + from as i32,
-                clip.width,
-                height.saturating_sub(from),
-            );
-            say(
-                tree,
-                row.target(i, None),
-                r,
-                clip,
-                &row.spoken(Some(self.author_of(row)), &row.whole(false)),
-            );
-            for (stop, boxes) in self.thread_row_words(i) {
-                if let Some(r) = boxes.iter().find_map(|r| r.intersection(clip)) {
-                    let focused = self.thread_word_focused() == Some((i, stop));
-                    let lit = self.lit_language(List::Thread, i, stop);
-                    let at = Target::ThreadWords(i, stop);
-                    word(tree, at, r, row, stop, focused, lit);
-                }
-            }
+        let Some(front) = self.thread_front() else {
+            return;
+        };
+        for i in front.timeline.visible() {
+            self.accessible_message(tree, &front, i);
         }
     }
 }

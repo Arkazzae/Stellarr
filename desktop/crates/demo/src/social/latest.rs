@@ -3,6 +3,7 @@
 //! the named pill once something arrived below them, and a press takes
 //! them down to the end and back to the field.
 use super::*;
+use crate::transcript::Origin;
 
 impl ChatScene {
     /// Something arrived below a reader up in the history.
@@ -17,16 +18,8 @@ impl ChatScene {
             return None;
         }
         let view = self.private_front()?.view;
-        let (w, h) = self.jump_size(self.dm_missed());
-        if view.height < h + 10 || view.width < w {
-            return None;
-        }
-        Some(Rect::new(
-            view.x + (view.width - w) as i32 / 2,
-            view.y + (view.height - 10 - h) as i32,
-            w,
-            h,
-        ))
+        let r = self.jump_place(view, self.dm_missed());
+        (view.height >= r.height + 10 && view.width >= r.width).then_some(r)
     }
     pub(super) fn paint_dm_latest(&self, s: &mut Surface) {
         let Some(r) = self.dm_latest_rect() else {
@@ -35,7 +28,7 @@ impl ChatScene {
         let p = &self.social;
         let lit = p.hover.as_ref() == Some(&Button::Latest);
         let focused = p.home.focus.as_ref() == Some(&Button::Latest);
-        self.paint_jump(s, r, self.dm_missed(), lit, focused);
+        self.paint_jump(s, r, Origin::Private, self.dm_missed(), (lit, focused));
     }
 }
 

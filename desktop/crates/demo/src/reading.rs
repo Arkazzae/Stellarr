@@ -10,6 +10,7 @@ use stellarr_client::chat_ops::ResultView;
 use stellarr_ui::icons::draw as icon;
 use stellarr_ui::motion::{Keyframes, Pose, STANDARD};
 use stellarr_ui::text::{Face, LineBox};
+use transcript::Origin;
 
 /// Within this distance of the end the reader counts as reading the latest:
 /// new messages are followed and the way back down is not offered.
@@ -263,19 +264,19 @@ impl ChatScene {
         {
             return None;
         }
-        let v = self.geometry.viewport;
-        let (w, h) = self.jump_size(l.reading.missed);
-        Some(Rect::new(
-            v.x + (v.width as i32 - w as i32) / 2,
-            v.y + v.height as i32 - 10 - h as i32,
-            w,
-            h,
-        ))
+        Some(self.jump_place(self.geometry.viewport, l.reading.missed))
+    }
+    /// Where the way back down stands over the messages in `v`: in their
+    /// middle, 10 px over the bottom.
+    pub(crate) fn jump_place(&self, v: Rect, missed: bool) -> Rect {
+        let (w, h) = self.jump_size(missed);
+        let x = v.x + (v.width as i32 - w as i32) / 2;
+        Rect::new(x, v.y + v.height as i32 - 10 - h as i32, w, h)
     }
 
     /// The way back down's size: the named pill once something arrived below,
     /// the round arrow before, and a whole touch target for a finger.
-    pub(crate) fn jump_size(&self, missed: bool) -> (u32, u32) {
+    fn jump_size(&self, missed: bool) -> (u32, u32) {
         let touch = self.shell.coarse || self.geometry.w < 768;
         let named = jump_face().width(web!("message.unread")) + 42;
         match (missed, touch) {
@@ -289,29 +290,25 @@ impl ChatScene {
     /// `r` is the arrow's place in this frame's control list, if it has one.
     pub(super) fn paint_latest(&self, s: &mut Surface, r: Option<Rect>) {
         let Some(r) = r else { return };
-        self.paint_jump(
-            s,
-            r,
-            self.live.as_ref().is_some_and(|l| l.reading.missed),
-            self.focus.hovered == Some(Control::Latest),
-            self.focus.focused == Some(Control::Latest),
-        );
+        let missed = self.live.as_ref().is_some_and(|l| l.reading.missed);
+        let on = [self.focus.hovered, self.focus.focused].map(|c| c == Some(Control::Latest));
+        self.paint_jump(s, r, Origin::Channel, missed, on.into());
     }
-    /// The way back down at `r` (`.tr-jump`), for a channel and for a
-    /// conversation alike.
+    /// The way back down at `r` (`.tr-jump`) over the messages of `origin`,
+    /// `lit` under the pointer and `focused` by the keyboard.
     pub(crate) fn paint_jump(
         &self,
         s: &mut Surface,
         r: Rect,
+        origin: Origin,
         missed: bool,
-        lit: bool,
-        focused: bool,
+        (lit, focused): (bool, bool),
     ) {
         let round = r.height / 2;
         let tones = &self.appearance.tones;
         // One element in the document whatever it says, so naming it does
         // not bring it in again.
-        let pose = s.play("jump-in", self.social.open, &JUMP_IN);
+        let pose = s.play("jump-in", origin, &JUMP_IN);
         s.group(pose, r, |s| {
             s.shadow(r, round, 8, 24, tones.elev_drawer);
             let caret = |s: &mut Surface, x: i32, side: u32, ink: Color| {

@@ -14,14 +14,11 @@ impl ChatScene {
     }
     /// `.thread-panel-head`.
     pub(super) fn paint_thread_head(&self, s: &mut Surface, r: Rect, t: &Reader) {
-        // A column has a line of its own beside the room, a drawer has none.
-        let edge = u32::from(self.geometry.w >= 1280);
         let rule = self.appearance.tones.line_subtle;
-        let under = Rect::new(r.x + edge as i32, r.y + TOP - 1, r.width - edge, 1);
-        s.fill(under, rule);
+        s.fill(Rect::new(r.x, r.y + TOP - 1, r.width, 1), rule);
         let buttons = self.thread_head_buttons(r);
         let y = LineBox::in_head(14, 2240, r.y, TOP as u32);
-        let (x, end) = (r.x + edge as i32 + 16, buttons[0].1.x - 12);
+        let (x, end) = (r.x + 16, buttons[0].1.x - 12);
         let name = web!("room.thread");
         view::label_face(s, x, y, end, name, Face::new(14, 600), INK);
         for (n, (_, b)) in buttons.into_iter().enumerate() {

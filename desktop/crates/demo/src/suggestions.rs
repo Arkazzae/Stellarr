@@ -229,7 +229,7 @@ impl ChatScene {
         if self.social.open {
             self.talk_box().0
         } else if self.panel.reading() {
-            self.thread_box(self.panel_rect()).frame
+            self.thread_box(self.thread_rect()).frame
         } else {
             self.geometry.field
         }
@@ -238,7 +238,7 @@ impl ChatScene {
         if self.social.open {
             self.talk_box().1
         } else if self.panel.reading() {
-            self.thread_box(self.panel_rect()).lead
+            self.thread_box(self.thread_rect()).lead
         } else {
             self.geometry.lead
         }

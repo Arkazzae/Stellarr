@@ -143,7 +143,7 @@ fn the_grid_stands_on_its_field_or_as_a_sheet() {
 fn a_thread_picks_into_its_own_field() {
     let mut c = thread(1280, 800);
     let smiley = |c: &ChatScene| {
-        let laid = c.thread_box(c.panel_rect());
+        let laid = c.thread_box(c.thread_rect());
         let mut slots = laid.slots.iter();
         slots.find(|s| s.0 == Control::Emoji).unwrap().1
     };

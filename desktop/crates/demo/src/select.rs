@@ -268,7 +268,7 @@ impl ChatScene {
             List::Front if self.social.open => return None,
             List::Front => self.channel_front(),
             List::Private => self.private_front()?,
-            List::Thread => return self.pick_thread_words(),
+            List::Thread => self.pick_thread()?,
         };
         let rows = front.messages;
         (!rows.is_empty()).then(|| Words {

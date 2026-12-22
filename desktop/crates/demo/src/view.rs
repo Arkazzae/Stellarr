@@ -341,7 +341,14 @@ impl ChatScene {
     /// Row `i` of `front`, all that scrolls with it: the day and the unread
     /// line over it, the wash while it is `lit`, the lines of its block, its
     /// words with their `marks` and what lies under them.
-    fn paint_row(&self, s: &mut Surface, front: &Front, i: usize, marks: &Marks, lit: bool) {
+    pub(super) fn paint_row(
+        &self,
+        s: &mut Surface,
+        front: &Front,
+        i: usize,
+        marks: &Marks,
+        lit: bool,
+    ) {
         let (v, x, y) = (front.strip(), front.text(), front.row_y(i));
         let (msg, style) = (&front.messages[i], front.style);
         let tones = &self.appearance.tones;
@@ -361,7 +368,9 @@ impl ChatScene {
             stellarr_ui::icons::draw(s, "pin", x, top + 3, 12, LILAC);
             draw(s, x + 16, top + 1, web!("message.pinned"), 11, LILAC);
         }
-        if msg.edit.is_some() {
+        if msg.edit.is_some() && front.thread() {
+            self.paint_thread_edit(s, front, i);
+        } else if msg.edit.is_some() {
             self.paint_inline_edit(s, front, i);
         } else {
             let (_, top) = front.words(i);
@@ -380,7 +389,11 @@ impl ChatScene {
     /// A block's own lines over its first message: the reply line, the
     /// face, the command a bot answered, the name, its tag and the time.
     fn paint_block_head(&self, s: &mut Surface, front: &Front, i: usize) {
-        let spot = self.shown_spot();
+        let spot = if front.thread() {
+            self.thread_spot(front, i)
+        } else {
+            self.shown_spot()
+        };
         let (msg, style, y) = (&front.messages[i], front.style, front.row_y(i));
         let (left, x) = (front.left(), front.text());
         let end = front.end - front.pad;

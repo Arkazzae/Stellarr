@@ -146,6 +146,8 @@ enum Hit {
     Emoji,
     Style(Key),
     Send,
+    /// The way back to the newest message.
+    Latest,
     /// **Pokaż** on the bar of scheduled messages over the field.
     ShowScheduled,
     /// A button of the `n`th chip over the field.

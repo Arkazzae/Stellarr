@@ -90,11 +90,13 @@ pub(crate) struct Smooth {
     glide: Option<Glide>,
 }
 
-/// Where a glide takes the open room.
+/// Where a glide takes the reader.
 pub(crate) enum Goal {
     End,
     /// The middle of the block with this message, last seen in this row.
     Message(String, usize),
+    /// The end of the open thread.
+    Thread,
 }
 
 struct Glide {
@@ -179,7 +181,14 @@ impl ChatScene {
                 run: None,
             });
         } else {
-            self.scroll_by(way);
+            self.glide_by(&goal, way);
+        }
+    }
+    /// Scrolls the messages `goal` is among.
+    fn glide_by(&mut self, goal: &Goal, way: i64) {
+        match goal {
+            Goal::Thread => self.scroll_thread(way),
+            Goal::End | Goal::Message(..) => self.scroll_by(way),
         }
     }
 
@@ -189,9 +198,12 @@ impl ChatScene {
         self.smooth.glide = None;
     }
 
-    /// How far the open room is from `goal`, as far as it can scroll. A
+    /// How far its messages are from `goal`, as far as they can scroll. A
     /// message that is gone leaves it where it is.
     fn way_to(&self, goal: &mut Goal) -> i64 {
+        if matches!(goal, Goal::Thread) {
+            return self.thread_below();
+        }
         let Room {
             messages, timeline, ..
         } = self.room();
@@ -241,7 +253,7 @@ impl ChatScene {
         let step = at - std::mem::replace(done, at);
         let landed = curve.done(now);
         if step != 0 {
-            self.scroll_by(step);
+            self.glide_by(&glide.goal, step);
             self.refresh();
         }
         if !landed {

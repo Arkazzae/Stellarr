@@ -1303,10 +1303,11 @@ impl ChatScene {
     pub(crate) fn material(&self, i: usize) -> Rect {
         self.front().material(i)
     }
-    pub(super) fn draw_extra(&self, s: &mut Surface, front: &Front, i: usize) {
+    pub(super) fn draw_extra(&self, s: &mut Surface, front: &transcript::Front, i: usize) {
         let row = &front.messages[i];
         if row.wire().is_some() || row.private().is_some() {
-            self.draw_row_extra(s, row, Some(i), front.material(i), front.style)
+            let channel_index = (!front.thread()).then_some(i);
+            self.draw_row_extra(s, row, channel_index, front.material(i), front.style)
         }
     }
     pub(super) fn draw_row_extra(
@@ -1324,23 +1325,7 @@ impl ChatScene {
         // The outline of a focused card or picture lies round it.
         let around = Rect::new(area.x - 4, area.y, area.width + 8, area.height + 4);
         s.with_clip(around, |s| {
-            // The channel marks a pin over the message instead.
-            if row.pinned() && channel_index.is_none() {
-                draw(
-                    s,
-                    x,
-                    y + 1,
-                    tr!(
-                        "Przypięta wiadomość",
-                        "Pinned message",
-                        "Angeheftete Nachricht"
-                    ),
-                    11,
-                    LILAC,
-                );
-                y += 24;
-            }
-            self.draw_previews(s, row, channel_index, Rect { y, ..area });
+            self.draw_previews(s, row, channel_index, area);
             for part in row.parts(w, style) {
                 for (n, r) in part.tiles(style) {
                     let (f, r) = (&files[n], Rect::new(x + r.x, y + r.y, r.width, r.height));

@@ -698,7 +698,7 @@ impl ChatScene {
         let dots = Rect::new(r.x + 6, r.y + 6, 32, 32);
         let key = front.key(self.active, i);
         let (hot, ring) = self.lit_part(front, Control::More(i));
-        let (ground, ink) = if hot || self.sheet_from(i) {
+        let (ground, ink) = if hot || self.sheet_from(front, i) {
             (OVER, INK)
         } else {
             (Color::default(), DIM)

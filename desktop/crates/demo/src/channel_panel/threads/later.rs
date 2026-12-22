@@ -49,7 +49,7 @@ impl ChatScene {
     /// The thread's send button, while its field shows one.
     pub(crate) fn thread_send_rect(&self) -> Option<Rect> {
         self.panel.reader.as_ref()?;
-        self.thread_box(self.panel_rect()).send
+        self.thread_box(self.thread_rect()).send
     }
     /// Whether the pointer is on the thread's send button.
     pub(crate) fn thread_send_pointed(&self) -> bool {
@@ -71,7 +71,7 @@ impl ChatScene {
     /// top of what stands on it, which the popover stands over.
     pub(crate) fn thread_when_place(&self) -> Option<(Rect, i32)> {
         self.panel.reader.as_ref()?;
-        let laid = self.thread_box(self.panel_rect());
+        let laid = self.thread_box(self.thread_rect());
         Some((laid.frame, self.thread_field_top(&laid)))
     }
     /// The accent edge and the chip, as the channel's field shows its time.

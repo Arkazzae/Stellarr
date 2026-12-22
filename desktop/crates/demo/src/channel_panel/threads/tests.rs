@@ -177,7 +177,7 @@ fn a_name_typed_in_a_thread_offers_people_over_its_field() {
         load(&mut c, false, 3);
         c.event(Event::Text("@".into()), 0);
         assert!(c.suggesting());
-        let field = c.thread_box(c.panel_rect()).frame;
+        let field = c.thread_box(c.thread_rect()).frame;
         let card = c.suggestion_rect();
         assert_eq!(card.y + card.height as i32, field.y - 7);
         // The press takes the row, not the message under the list.
@@ -381,7 +381,7 @@ pub(super) fn click(c: &mut ChatScene, x: i32, y: i32) {
 fn the_cursor_says_what_a_press_in_the_reader_does() {
     let mut c = scene(1440, 700);
     load(&mut c, false, 3);
-    let r = c.panel_rect();
+    let r = c.thread_rect();
     let laid = c.thread_box(r);
     let at = |c: &mut ChatScene, x, y| {
         c.event(Event::Move(x, y), 0);
@@ -399,9 +399,12 @@ fn the_cursor_says_what_a_press_in_the_reader_does() {
     assert_eq!(at(&mut c, end - 20, r.y + 25), Cursor::Pointer);
     // The title in the header leads nowhere, an author's name to the card.
     assert_eq!(at(&mut c, r.x + 20, r.y + 25), Cursor::Default);
-    let body = c.thread_body_in(r);
-    let top = c.panel.reader.as_ref().unwrap().at(body, 1);
-    assert_eq!(at(&mut c, body.x + 72, top + 20), Cursor::Pointer);
+    let [_, name] = c.thread_front().unwrap().author(1).unwrap();
+    assert_eq!(at(&mut c, name.x + 4, name.y + 10), Cursor::Pointer);
+    // Words can be selected, the first message's too.
+    let front = c.thread_front().unwrap();
+    let (x, y) = front.words(0);
+    assert_eq!(at(&mut c, x + 4, y + 10), Cursor::Text);
 }
 #[test]
 fn picker_and_formatting_route_only_to_the_reader() {
@@ -409,7 +412,7 @@ fn picker_and_formatting_route_only_to_the_reader() {
         let mut c = scene(w, 700);
         c.rooms[0].draft.insert("channel");
         load(&mut c, false, 3);
-        let r = c.panel_rect();
+        let r = c.thread_rect();
         let tap = |c: &mut ChatScene, b: Rect| {
             click(c, b.x + b.width as i32 / 2, b.y + b.height as i32 / 2)
         };
@@ -693,7 +696,7 @@ fn thread_chips_stand_over_the_bar_and_go_with_the_reply() {
     let mut c = scene(1440, 900);
     load(&mut c, false, 3);
     c.take_scheduled(waiting_rows());
-    let r = c.panel_rect();
+    let r = c.thread_rect();
     let bare = c.thread_box(r);
     let body = c.thread_body().height;
     for name in ["a.png", "b.png", "c.png"] {
@@ -754,7 +757,7 @@ fn thread_chips_stand_over_the_bar_and_go_with_the_reply() {
     c.chat_result(0, uploaded(ids[1], "fb"));
     // Carried over the other chip and let go, the first lands after it.
     let grip = |c: &ChatScene, n: usize| {
-        let f = c.thread_box(c.panel_rect()).chips.chips[n].frame;
+        let f = c.thread_box(c.thread_rect()).chips.chips[n].frame;
         (f.x + 20, f.y + f.height as i32 / 2)
     };
     let (x, y) = grip(&c, 0);
@@ -859,43 +862,6 @@ fn rich_rows(count: usize) -> Vec<Wire> {
     list
 }
 
-#[test]
-fn clicking_the_root_shows_it_in_the_channel() {
-    for (w, stays) in [(1440, true), (680, false)] {
-        let mut c = scene(w, 900);
-        c.snapshot(
-            0,
-            [Message {
-                raw: None,
-                id: "0",
-                name: "Ada Nowak",
-                author_id: "ada",
-                created_at: "17:40",
-                content: "Kto idzie dziś na nocny spacer?",
-                edited: false,
-                own: false,
-                reply: None,
-                likes: 0,
-                liked: false,
-            }],
-            false,
-        );
-        load(&mut c, false, 3);
-        let b = c.thread_body();
-        let t = c.panel.reader.as_ref().unwrap();
-        let top = t.at(b, 0) + t.rows[0].divider_inset() as i32 + 10;
-        let reply = t.at(b, 1) + t.rows[1].divider_inset() as i32 + 10;
-        // A reply's text does not jump; the root's does.
-        click(&mut c, b.x + 72, reply + 31);
-        assert!(c.flash(0).is_none() && c.panel.open);
-        click(&mut c, b.x + 72, top + 31);
-        assert!(c.flash(0).is_some());
-        // The 480 px side reader stays beside the channel; the full-width
-        // reader gets out of the way.
-        assert_eq!(c.panel.open, stays);
-    }
-}
-
 /// Clicks a part of the poll the thread's first message holds, where it
 /// lies now.
 fn click_poll(c: &mut ChatScene, part: PollPart) {
@@ -903,9 +869,9 @@ fn click_poll(c: &mut ChatScene, part: PollPart) {
     click(c, r.x + 10, r.y + 10);
 }
 fn poll_part(c: &ChatScene, part: PollPart) -> Rect {
-    let t = c.panel.reader.as_ref().unwrap();
-    let at = t.extra(c.thread_body(), 0, c.appearance.style);
-    let parts = t.rows[0].poll_parts((at.x, at.y), at.width);
+    let front = c.thread_front().unwrap();
+    let at = front.material(0);
+    let parts = front.messages[0].poll_parts((at.x, at.y), at.width);
     let part = |(p, _): &&(PollPart, Rect)| *p == part;
     parts.iter().find(part).expect("the part is there").1
 }
@@ -962,11 +928,10 @@ fn detached_targets_follow_painted_geometry_and_current_permissions() {
         let mut c = scene(w, 900);
         load(&mut c, false, 3);
         c.thread_result(ResultView::Thread("0".into(), rich_rows(3)));
-        let b = c.thread_body();
-        let t = c.panel.reader.as_ref().unwrap();
-        let file = t.extra(b, 1, c.appearance.style);
-        let card = t.extra(b, 2, c.appearance.style);
-        let avatar = t.at(b, 1) + 20;
+        let front = c.thread_front().unwrap();
+        let (file, card) = (front.material(1), front.material(2));
+        let [face, _] = front.author(1).unwrap();
+        let chips = front.chips(1);
         assert!(c.room().messages.is_empty());
         click_poll(&mut c, PollPart::Change);
         click_poll(&mut c, PollPart::Answer(1));
@@ -976,7 +941,7 @@ fn detached_targets_follow_painted_geometry_and_current_permissions() {
         };
         assert_eq!(*op, Op::Vote("0".into(), vec![2]));
         c.chat_result(0, ResultView::Tagged(tag, Box::new(ResultView::Done)));
-        click(&mut c, file.x + 8, file.y + 80);
+        click(&mut c, chips[0].x + 5, chips[0].y + 4);
         assert!(matches!(c.take_action(),Some(Action::Chat(0,Op::React(id,_,false))) if id=="1"));
         c.chat_result(0, ResultView::Done);
         click(
@@ -991,7 +956,7 @@ fn detached_targets_follow_painted_geometry_and_current_permissions() {
         click(&mut c, card.x + 12, card.y + 16);
         assert!(!c.tools.is_open());
         assert!(matches!(c.take_action(), Some(Action::OpenWeb(_))));
-        click(&mut c, b.x + 25, avatar);
+        click(&mut c, face.x + 9, face.y + 9);
         assert!(
             matches!(c.take_action(),Some(Action::Social(stellarr_client::social::Op::Profile(id,_))) if id.ends_with("02"))
         );
@@ -999,13 +964,7 @@ fn detached_targets_follow_painted_geometry_and_current_permissions() {
         // A chip is a toggle whoever reads it, as the web's: the server
         // decides who may react.
         c.composer_permissions(vec!["viewChannel".into()]);
-        let second = c
-            .panel
-            .reader
-            .as_ref()
-            .unwrap()
-            .chips(b, 1, c.appearance.style)[1];
-        click(&mut c, second.x + 5, second.y + 4);
+        click(&mut c, chips[1].x + 5, chips[1].y + 4);
         assert!(
             matches!(c.take_action(),Some(Action::Chat(0,Op::React(id,e,true))) if id=="1" && e=="👍")
         );
@@ -1018,16 +977,14 @@ fn changes_cancel_row_clicks_and_stale_dialogs() {
     let mut c = scene(680, 900);
     load(&mut c, true, 3);
     c.thread_result(ResultView::Thread("0".into(), rich_rows(3)));
-    let b = c.thread_body();
-    let t = c.panel.reader.as_ref().unwrap();
-    let a = t.extra(b, 1, c.appearance.style);
-    c.event(Event::Move(a.x + 2, a.y + 82), 0);
+    let front = c.thread_front().unwrap();
+    let (chip, dots) = (front.chips(1)[0], front.dots(1));
+    c.event(Event::Move(chip.x + 2, chip.y + 6), 0);
     c.event(Event::Down, 0);
     c.thread_result(ResultView::Thread("0".into(), rich_rows(3)));
     c.event(Event::Up, 0);
     assert!(c.take_action().is_none());
     // The phone's dots raise the message's actions.
-    let dots = c.panel.reader.as_ref().unwrap().more(b, 1);
     click(&mut c, dots.x + 20, dots.y + 16);
     assert!(c.action_sheet_nodes().is_some());
     c.thread_changed(0, ThreadChange::Removed("1".into()));
@@ -1045,10 +1002,8 @@ fn spoiler_and_link_share_text_layout_across_refresh() {
     let mut list = rows(1);
     list[0].content = "||https://mapy.example/noc||".into();
     c.thread_result(ResultView::Thread("0".into(), list.clone()));
-    let b = c.thread_body();
-    let t = c.panel.reader.as_ref().unwrap();
-    let x = b.x + 72;
-    let y = t.at(b, 0) + t.rows[0].divider_inset() as i32 + 40;
+    let (x, y) = c.thread_front().unwrap().words(0);
+    let (x, y) = (x + 4, y + 7);
     click(&mut c, x, y);
     assert!(!c.tools.is_open());
     c.thread_result(ResultView::Thread("0".into(), list.clone()));
@@ -1096,12 +1051,7 @@ fn only_open_thread_metadata_invalidates_and_deletion_closes_detached_image() {
         c.thread_metadata(0, "1")
     }
     assert!(c.panel.reader.as_ref().unwrap().dirty && c.threads.stale.is_empty());
-    let a = c
-        .panel
-        .reader
-        .as_ref()
-        .unwrap()
-        .extra(c.thread_body(), 1, c.appearance.style);
+    let a = c.thread_front().unwrap().material(1);
     click(&mut c, a.x + 5, a.y + 20);
     assert!(c.gallery_open() && matches!(c.take_action(), Some(Action::Photo(_))));
     c.thread_changed(0, ThreadChange::Removed("1".into()));
@@ -1163,10 +1113,8 @@ fn thread_voice_playback_and_ended_poll_are_scoped() {
     file.is_voice_message = true;
     file.content_type = "audio/ogg".into();
     c.thread_result(ResultView::Thread("0".into(), list));
-    let t = c.panel.reader.as_ref().unwrap();
-    let b = c.thread_body();
-    let poll = t.extra(b, 0, c.appearance.style);
-    let audio = t.extra(b, 1, c.appearance.style);
+    let front = c.thread_front().unwrap();
+    let (poll, audio) = (front.material(0), front.material(1));
     // Nothing is left to press on a poll that is over.
     let row = &c.panel.reader.as_ref().unwrap().rows[0];
     let parts = row.poll_parts((poll.x, poll.y), poll.width);
@@ -1192,8 +1140,7 @@ fn poll_end_requires_the_author_and_confirmation() {
     load(&mut c, true, 1);
     let mut list = rich_rows(1);
     c.thread_result(ResultView::Thread("0".into(), list.clone()));
-    let (b, style) = (c.thread_body(), c.appearance.style);
-    let a = c.panel.reader.as_ref().unwrap().extra(b, 0, style);
+    let a = c.thread_front().unwrap().material(0);
     click_poll(&mut c, PollPart::End);
     let [no, _] = c.ask_answers().unwrap();
     assert!(c.take_action().is_none());
@@ -1224,7 +1171,7 @@ fn the_heads_buttons_spread_and_close_the_thread_where_the_web_has_them() {
     for w in [1440, 1100, 420] {
         let mut c = scene(w, 900);
         load(&mut c, false, 3);
-        let r = c.panel_rect();
+        let r = c.thread_rect();
         let right = r.x + r.width as i32;
         for (coarse, side, y) in [(false, 32, 10), (true, 44, 4)] {
             c.pointer_coarse(coarse);
@@ -1237,7 +1184,7 @@ fn the_heads_buttons_spread_and_close_the_thread_where_the_web_has_them() {
         }
         c.pointer_coarse(false);
         let press = |c: &mut ChatScene, n: usize| {
-            let b = c.thread_head_buttons(c.panel_rect())[n].1;
+            let b = c.thread_head_buttons(c.thread_rect())[n].1;
             for e in [Event::Move(b.x + 1, b.y + 31), Event::Down, Event::Up] {
                 c.event(e, 0);
             }
@@ -1413,7 +1360,7 @@ fn the_thread_field_counts_its_scheduled_replies() {
         let mut c = scene(w, h);
         load(&mut c, expanded, 3);
         let body = c.thread_body();
-        let field = c.thread_box(c.panel_rect()).frame;
+        let field = c.thread_box(c.thread_rect()).frame;
         // Only the channel's own message waits: the thread has no bar.
         c.take_scheduled(vec![later("c", None, 1)]);
         assert_eq!(c.thread_waiting(), None);
@@ -1427,7 +1374,7 @@ fn the_thread_field_counts_its_scheduled_replies() {
         assert!(rest.starts_with("w tym wątku, jutro o "), "{rest}");
         // The replies make room for the bar; the field stays.
         assert_eq!(c.thread_body().height, body.height - 35);
-        assert_eq!(c.thread_box(c.panel_rect()).frame, field);
+        assert_eq!(c.thread_box(c.thread_rect()).frame, field);
         // The thread's field stands in for the channel's, which counts
         // nothing meanwhile, as on the web.
         assert_eq!(c.waiting_here(), None);
@@ -1661,7 +1608,7 @@ fn a_command_gives_the_reply_a_time_that_its_send_schedules() {
         // edge, and the reader under it is out of reach.
         assert!(!c.tools.is_open());
         let card = c.later_when_card().expect("the popover");
-        let laid = c.thread_box(c.panel_rect());
+        let laid = c.thread_box(c.thread_rect());
         assert_eq!(
             card.frame.y + card.frame.height as i32,
             c.thread_field_top(&laid) - 16
@@ -1681,7 +1628,7 @@ fn a_command_gives_the_reply_a_time_that_its_send_schedules() {
         assert!(c.room().send_at.is_none(), "the channel's draft keeps none");
         // The chip in the row where the box has room, on a strip over it
         // where it does not; the send button says Zaplanuj.
-        let laid = c.thread_box(c.panel_rect());
+        let laid = c.thread_box(c.thread_rect());
         let (chip, remove) = laid.time.expect("the chip");
         assert!(chip.contains(remove.x, remove.y));
         let wide = laid.frame.width >= when::ROOM_FOR_TIME;
@@ -1727,7 +1674,7 @@ fn a_command_gives_the_reply_a_time_that_its_send_schedules() {
         );
         assert_eq!(c.thread_caption(), "");
         assert!(c.thread_later_at().is_none());
-        assert!(c.thread_box(c.panel_rect()).time.is_none());
+        assert!(c.thread_box(c.thread_rect()).time.is_none());
         assert_eq!(c.room().draft.body, "channel");
     }
     assert_eq!(seen, [true, true], "both places of the chip");
@@ -1774,7 +1721,7 @@ fn a_refused_thread_time_keeps_the_reply_and_its_cross_drops_the_time() {
     assert_eq!(plus, Some(cross + 1));
     // A press on it drops the time and gives the keys to the words; the
     // next Enter posts the reply at once.
-    let (_, remove) = c.thread_box(c.panel_rect()).time.unwrap();
+    let (_, remove) = c.thread_box(c.thread_rect()).time.unwrap();
     click(
         &mut c,
         remove.x + remove.width as i32 / 2,
@@ -1931,9 +1878,12 @@ fn preview_thread_time() {
 
 /// A point on message `n`'s words in the open thread.
 fn words(c: &ChatScene, n: usize) -> (i32, i32) {
-    let b = c.thread_body();
-    let e = c.panel.reader.as_ref().unwrap().entry(b, n);
+    let e = c.thread_front().unwrap().entry_rect(n);
     (e.x + 40, e.y + 6)
+}
+/// The buttons of the toolbar over message `n`.
+fn bar(c: &ChatScene, n: usize) -> Vec<(crate::transcript::Button, Rect)> {
+    c.thread_bar(&c.thread_front().unwrap(), n).unwrap().1
 }
 
 /// The names of the open message menu's entries, and the lit one.
@@ -1969,7 +1919,7 @@ fn a_covering_thread_keeps_the_channel_under_it_out_of_reach() {
     load(&mut c, true, 2);
     assert_eq!(c.panel_rect().x, c.geometry.viewport.x);
     let b = c.thread_body();
-    let first = c.panel.reader.as_ref().unwrap().at(b, 0);
+    let first = c.thread_front().unwrap().row_y(0);
     let (x, y) = c
         .room()
         .timeline
@@ -2084,12 +2034,10 @@ fn a_thread_message_opens_the_channels_message_menu() {
 fn a_still_pointer_keeps_its_thread_message_through_a_reread_and_a_wheel() {
     let mut c = scene(1440, 900);
     load(&mut c, false, 4);
-    let b = c.thread_body();
     let thumbs_up = |c: &mut ChatScene| matches!(c.take_action(), Some(Action::Chat(0, Op::React(id, e, true))) if id == "1" && e == "👍");
     let (x, y) = words(&c, 1);
     c.event(Event::Move(x, y), 0);
-    let (_, buttons) = c.thread_bar(b, 1).unwrap();
-    let thumbs = buttons[0].1;
+    let thumbs = bar(&c, 1)[0].1;
     click(&mut c, thumbs.x + 14, thumbs.y + 14);
     assert!(thumbs_up(&mut c));
     // The thread reads its messages again under the pointer resting on
@@ -2124,8 +2072,7 @@ fn the_channels_toolbar_hangs_over_the_thread_message_under_the_pointer() {
     c.event(Event::Move(x, y), 0);
     assert_eq!(c.thread_toolbar_row(), Some(1));
     let kinds = |c: &ChatScene, n: usize| -> Vec<Button> {
-        let (_, buttons) = c.thread_bar(b, n).unwrap();
-        buttons.into_iter().map(|(k, _)| k).collect()
+        bar(c, n).into_iter().map(|(k, _)| k).collect()
     };
     assert_eq!(
         kinds(&c, 1),
@@ -2147,7 +2094,7 @@ fn the_channels_toolbar_hangs_over_the_thread_message_under_the_pointer() {
         [Button::Reply, Button::Edit, Button::Delete]
     );
     // The pointer keeps it on its way up to the pill over the name line.
-    let (_, own) = c.thread_bar(b, 3).unwrap();
+    let own = bar(&c, 3);
     let thumbs = own[0].1;
     click(&mut c, thumbs.x + 14, thumbs.y + 14);
     assert!(
@@ -2180,7 +2127,7 @@ fn a_phones_dots_open_the_channels_action_sheet_on_a_thread_message() {
     let mut c = scene(680, 900);
     load(&mut c, true, 4);
     let dots = |c: &ChatScene, n: usize| {
-        let r = c.panel.reader.as_ref().unwrap().more(c.thread_body(), n);
+        let r = c.thread_front().unwrap().dots(n);
         (r.x + 20, r.y + 16)
     };
     // Your own reply: a reaction, an answer, rewriting or deleting it.
@@ -2213,7 +2160,6 @@ fn a_thread_message_is_rewritten_in_place_with_the_channels_editor() {
     use crate::transcript::Button;
     let mut c = scene(1440, 900);
     load(&mut c, false, 4);
-    let b = c.thread_body();
     let reader = |c: &ChatScene| -> (bool, bool, bool) {
         let t = c.panel.reader.as_ref().unwrap();
         let edit = t.rows[3].edit.as_ref();
@@ -2227,7 +2173,7 @@ fn a_thread_message_is_rewritten_in_place_with_the_channels_editor() {
     // the editor takes the keys.
     let (x, y) = words(&c, 3);
     c.event(Event::Move(x, y), 0);
-    let (_, own) = c.thread_bar(b, 3).unwrap();
+    let own = bar(&c, 3);
     let pen = own.iter().find(|(k, _)| *k == Button::Edit).unwrap().1;
     let before = c.panel.reader.as_ref().unwrap().timeline.height(3);
     click(&mut c, pen.x + 14, pen.y + 14);
@@ -2235,7 +2181,7 @@ fn a_thread_message_is_rewritten_in_place_with_the_channels_editor() {
     assert!(c.panel.reader.as_ref().unwrap().timeline.height(3) > before);
     // The keys write in the editor: the field keeps no caret, and words
     // being composed stand over the editor.
-    let [(_, area), ..] = c.panel.reader.as_ref().unwrap().edit_rects(b, 3).unwrap();
+    let area = c.thread_edit_field(3).unwrap();
     let (r, words_there) = c.thread_editor().unwrap();
     assert_eq!(r, area);
     assert_eq!(words_there.unwrap().body, "Kto idzie dziś na nocny spacer?");
@@ -2281,10 +2227,10 @@ fn a_thread_message_is_rewritten_in_place_with_the_channels_editor() {
     // A press in the field takes the keys back from an open editor, and
     // Escape in the editor gives up.
     c.event(Event::Move(x, y), 0);
-    let (_, own) = c.thread_bar(b, 3).unwrap();
+    let own = bar(&c, 3);
     let pen = own.iter().find(|(k, _)| *k == Button::Edit).unwrap().1;
     click(&mut c, pen.x + 14, pen.y + 14);
-    let field = c.thread_box(c.panel_rect()).text;
+    let field = c.thread_box(c.thread_rect()).text;
     click(&mut c, field.x + 4, field.y + 4);
     c.event(Event::Key(Key::End), 0);
     c.event(Event::Text("!".into()), 0);
@@ -2292,8 +2238,7 @@ fn a_thread_message_is_rewritten_in_place_with_the_channels_editor() {
     assert_eq!(reader(&c), (true, false, false));
     assert_eq!(c.thread_editor().unwrap().0, field);
     assert!(c.thread_field_keys());
-    let t = c.panel.reader.as_ref().unwrap();
-    let [(_, area), ..] = t.edit_rects(c.thread_body(), 3).unwrap();
+    let area = c.thread_edit_field(3).unwrap();
     click(&mut c, area.x + 4, area.y + 4);
     c.event(Event::Key(Key::Escape), 0);
     assert_eq!(reader(&c), (false, false, false));
@@ -2301,7 +2246,7 @@ fn a_thread_message_is_rewritten_in_place_with_the_channels_editor() {
     // the edit's: the channel keeps the reply it was writing.
     c.rooms[0].mode = Some(crate::shell::Mode::Reply("1".into(), "Ja!".into()));
     c.event(Event::Move(x, y), 0);
-    let (_, own) = c.thread_bar(b, 3).unwrap();
+    let own = bar(&c, 3);
     let pen = own.iter().find(|(k, _)| *k == Button::Edit).unwrap().1;
     click(&mut c, pen.x + 14, pen.y + 14);
     c.event(Event::Text("?".into()), 0);
@@ -2328,7 +2273,6 @@ fn preview_thread_entries() {
     let mut c = scene(1440, 900);
     load(&mut c, false, 6);
     c.thread_result(ResultView::Thread("0".into(), rich_rows(6)));
-    let b = c.thread_body();
     let (x, y) = words(&c, 4);
     c.event(Event::Move(x, y), 0);
     shot(&c, "thread-entry-toolbar");
@@ -2341,7 +2285,7 @@ fn preview_thread_entries() {
     load(&mut c, false, 6);
     let (x, y) = words(&c, 3);
     c.event(Event::Move(x, y), 0);
-    let (_, own) = c.thread_bar(b, 3).unwrap();
+    let own = bar(&c, 3);
     let pen = own.iter().find(|(k, _)| *k == Button::Edit).unwrap().1;
     click(&mut c, pen.x + 14, pen.y + 14);
     shot(&c, "thread-entry-editor");

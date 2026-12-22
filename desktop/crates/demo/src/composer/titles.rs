@@ -122,7 +122,7 @@ mod tests {
     #[test]
     fn a_threads_box_says_the_same() {
         let mut c = thread(1280, 800);
-        let laid = c.thread_box(c.panel_rect());
+        let laid = c.thread_box(c.thread_rect());
         let mut rest = |r: Rect| {
             let at = Event::Move(r.x + r.width as i32 / 2, r.y + r.height as i32 / 2);
             c.event(at, 0);

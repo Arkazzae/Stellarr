@@ -340,7 +340,7 @@ impl ChatScene {
             return;
         };
         for i in front.timeline.visible() {
-            self.accessible_message(tree, i, front.view);
+            self.accessible_message(tree, &front, i);
             self.accessible_pictures(tree, i, front.view);
         }
     }

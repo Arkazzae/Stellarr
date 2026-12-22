@@ -107,11 +107,11 @@ impl ChatScene {
         };
         Some((sheet, row))
     }
-    /// Whether the open sheet is row `i`'s.
-    pub(super) fn sheet_from(&self, i: usize) -> bool {
-        self.entries.sheet.as_ref().is_some_and(|sheet| {
-            sheet.source == Source::Channel && self.row_of(&sheet.id) == Some(i)
-        })
+    /// Whether the open sheet is that of row `i` of `front`.
+    pub(super) fn sheet_from(&self, front: &Front, i: usize) -> bool {
+        let sheet = self.entries.sheet.as_ref();
+        let sheet = sheet.filter(|sheet| (sheet.source == Source::Thread) == front.thread());
+        sheet.is_some_and(|sheet| front.messages[i].has_id(&sheet.id))
     }
     fn action_sheet_layout(&self) -> Option<Laid> {
         let (sheet, row) = self.sheet_row()?;

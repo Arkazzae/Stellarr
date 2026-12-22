@@ -923,7 +923,7 @@ impl ChatScene {
                 return None;
             }
             if place.thread.is_some() {
-                let strip = self.thread_box(self.panel_rect()).chips;
+                let strip = self.thread_box(self.thread_rect()).chips;
                 (strip, self.panel.pointed()?)
             } else {
                 (self.chip_strip(), self.pointer?)

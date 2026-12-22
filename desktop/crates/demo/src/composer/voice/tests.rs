@@ -193,7 +193,7 @@ fn a_recording_leaves_with_its_channel_but_a_sent_one_arrives() {
 #[test]
 fn a_thread_records_in_its_own_box_and_answers_its_first_message() {
     let mut c = thread(1280, 800);
-    let laid = |c: &ChatScene| c.thread_box(c.panel_rect());
+    let laid = |c: &ChatScene| c.thread_box(c.thread_rect());
     let before = laid(&c).frame;
     take(&mut c);
     assert!(c.taping_thread() && !c.taping());

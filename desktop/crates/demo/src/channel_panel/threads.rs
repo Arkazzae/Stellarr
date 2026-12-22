@@ -11,12 +11,12 @@ mod later;
 mod opening;
 mod outgoing;
 mod reader;
+mod scroll;
 mod transcript;
 use super::*;
 use Control::*;
 use entries::Part;
 pub(super) use opening::Opening;
-use reader::column;
 use std::collections::{HashMap, HashSet};
 use stellarr_client::{
     Client, Command,
@@ -55,6 +55,12 @@ pub(super) struct Reader {
     confirming: bool,
     rows: Vec<Row>,
     timeline: Timeline,
+    /// The scrollbar's width while the messages overflow, else 0.
+    bar: u32,
+    /// Its thumb is held this far below its top.
+    grab: Option<i32>,
+    /// An answer landed below while the reader was further up.
+    missed: bool,
     dirty: bool,
     error: Option<String>,
 }
@@ -291,12 +297,13 @@ impl ChatScene {
                     .iter()
                     .position(|row| row.remote.as_ref().is_some_and(|m| m.id == id))
                 {
-                    let top = reader.timeline.visible().start;
-                    let anchor = reader.timeline.row_y(top);
-                    let following = reader.timeline.row_y(reader.rows.len())
-                        <= self.thread_body().height as i64;
-                    let reader = self.panel.reader.as_mut().unwrap();
+                    let mut held = reader.held();
+                    // Without the first in view the next one stays in its place.
+                    if held.as_ref().is_some_and(|(first, _)| first == id) {
+                        held = reader.stands(at + 1)
+                    }
                     reader.rows.remove(at);
+                    reader.group();
                     reader.selected = reader
                         .selected
                         .and_then(|n| (n != at).then_some(n - usize::from(n > at)));
@@ -306,10 +313,8 @@ impl ChatScene {
                     }
                     self.retain_gallery();
                     self.reflow_thread();
-                    if !following {
-                        let timeline = &mut self.panel.reader.as_mut().unwrap().timeline;
-                        let next = top - usize::from(at < top);
-                        timeline.scroll_by(timeline.row_y(next) - anchor)
+                    if let (Some(held), Some(reader)) = (held, &mut self.panel.reader) {
+                        reader.hold(held)
                     }
                 }
             }
@@ -349,18 +354,12 @@ impl ChatScene {
             .retain(|&i| !client.command(Command::Threads(ids[i].clone())));
     }
     pub(super) fn thread_result(&mut self, result: ResultView) {
-        let body = self.thread_body();
         let r = self.panel.reader.as_mut().unwrap();
         // What is there stays when reading it again fails.
         if matches!(result, ResultView::Error(_)) && !r.rows.is_empty() {
             return;
         }
-        let anchor = r
-            .timeline
-            .visible()
-            .next()
-            .filter(|_| r.timeline.row_y(r.rows.len()) > body.height as i64)
-            .map(|n| (r.rows[n].id(n), r.timeline.row_y(n)));
+        let (held, near) = (r.held(), r.at_bottom());
         let selection = r.selected.take().map(|n| r.rows[n].id(n));
         // The keyboard stays on the words it was on.
         let words = match self.panel.stop {
@@ -410,7 +409,6 @@ impl ChatScene {
                     .filter(|m| !m.reactions.is_empty())
                     .map(|m| (m.id.as_str(), &m.reactions))
                     .collect();
-                let mut day = None;
                 for row in &mut r.rows {
                     let now = row.wire().unwrap();
                     if let Some(before) = reacted.get(now.id.as_str()) {
@@ -430,10 +428,8 @@ impl ChatScene {
                             row.keep_event(*event)
                         }
                     }
-                    let date = row.time.get(..10);
-                    row.remote.as_mut().unwrap().day_start = date != day;
-                    day = date;
                 }
+                r.group();
             }
             ResultView::Error(msg) => self.panel.error = Some(language::worker_message(msg)),
             _ => {
@@ -455,17 +451,18 @@ impl ChatScene {
         }
         r.hover = hovered.and_then(find).map(|n| (n, None));
         r.edit_keys &= r.rows.iter().any(|row| row.edit.is_some());
+        // An answer that came is followed from the end, and noted for the
+        // way back down from further up.
+        let last = r.rows.last().and_then(Row::wire);
+        let arrived = !previous.is_empty()
+            && last.is_some_and(|m| !previous.iter().any(|row| row.has_id(&m.id)));
         r.timeline = Timeline::new(&[], 0);
         self.retain_gallery();
         self.reflow_thread();
         let r = self.panel.reader.as_mut().unwrap();
-        if let Some((id, y)) = anchor
-            && let Some(i) = r
-                .rows
-                .iter()
-                .position(|row| row.remote.as_ref().is_some_and(|m| m.id == id))
-        {
-            r.timeline.scroll_by(r.timeline.row_y(i) - y)
+        if let Some(held) = held.filter(|_| !(arrived && near)) {
+            r.hold(held);
+            r.missed |= arrived
         }
         self.rehover_thread();
     }
@@ -485,27 +482,6 @@ impl ChatScene {
         }
         if moved {
             self.reflow_thread();
-        }
-    }
-    pub(crate) fn reflow_thread(&mut self) {
-        if self.panel.reader.is_none() {
-            return;
-        }
-        let b = self.thread_body();
-        let touch = self.appearance.style.coarse;
-        let r = self.panel.reader.as_mut().unwrap();
-        for edit in r.rows.iter_mut().filter_map(|row| row.edit.as_mut()) {
-            edit.fit(column(b), touch);
-        }
-        let heights: Vec<_> = r
-            .rows
-            .iter()
-            .map(|row| row.thread_height(b, self.appearance.style))
-            .collect();
-        if r.timeline.len() == heights.len() {
-            r.timeline.reflow(&heights, b.height)
-        } else {
-            r.timeline = Timeline::new(&heights, b.height)
         }
     }
     /// The open thread's words, as tests read them.

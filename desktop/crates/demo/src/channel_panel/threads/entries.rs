@@ -4,7 +4,7 @@
 //! under it, and the reaction picker it raises.
 use super::*;
 use crate::chat_ops::{EventPart, EventPlace, PollPart, PollPlace};
-use crate::transcript::{Button, EditPart, Source, bar_layout, bar_level};
+use crate::transcript::{Button, EditPart, Front, Source, Spot, bar_layout, bar_level};
 
 /// What of a message's entry the pointer is on: one of its toolbar's
 /// buttons, the toolbar between them, one of its reaction chips, a part of
@@ -13,6 +13,8 @@ use crate::transcript::{Button, EditPart, Source, bar_layout, bar_level};
 pub(crate) enum Part {
     Button(Button),
     Bar,
+    /// The phone's dots in the message's corner.
+    Dots,
     Chip(u8),
     Poll(PollPart),
     /// A part of its event, where it is drawn: its menu opens there.
@@ -25,63 +27,52 @@ impl Reader {
     pub(super) fn id(&self, n: usize) -> Option<&str> {
         self.rows.get(n)?.wire().map(|m| m.id.as_str())
     }
-    /// Message `n`'s chips where they are drawn: at the foot of what is
-    /// under its text, wrapped at the column as in the channel.
-    pub(super) fn chips(&self, b: Rect, n: usize, style: Type) -> Vec<Rect> {
-        let Some(row) = self.rows.get(n) else {
-            return vec![];
-        };
-        let area = self.extra(b, n, style);
-        let column = column(b);
-        let top = area.y + area.height as i32 - row.chip_height(column, style) as i32;
-        row.chip_layout(column, style)
-            .into_iter()
-            .map(|r| Rect::new(area.x + r.x, top + 6 + r.y, r.width, r.height))
-            .collect()
-    }
-    /// The corner of message `n`'s poll and the width it may take.
-    fn poll(&self, b: Rect, n: usize, style: Type) -> (i32, i32, u32) {
-        let area = self.extra(b, n, style);
-        let row = &self.rows[n];
-        let pin = 24 * i32::from(row.wire().is_some_and(|m| m.pinned_at.is_some()));
-        let files = row.files_height(area.width, style) as i32;
-        (area.x, area.y + pin + files, area.width)
-    }
-    /// The part of message `n`'s poll under `(x, y)`.
-    pub(super) fn poll_part(
-        &self,
-        b: Rect,
-        n: usize,
-        style: Type,
-        (x, y): (i32, i32),
-    ) -> Option<PollPart> {
-        self.rows[n].poll_card.as_ref()?;
-        let (left, top, w) = self.poll(b, n, style);
-        let parts = self.rows[n].poll_parts((left, top), w).into_iter();
-        { parts }
-            .find(|(_, r)| r.contains(x, y))
-            .map(|(part, _)| part)
-    }
-    /// The part of message `n`'s event under `(x, y)`: the card stands
-    /// under the poll.
-    pub(super) fn event_part(
-        &self,
-        b: Rect,
-        n: usize,
-        style: Type,
-        (x, y): (i32, i32),
-    ) -> Option<(EventPart, Rect)> {
-        self.rows[n].event_card.as_ref()?;
-        let (left, top, w) = self.poll(b, n, style);
-        let top = top + self.rows[n].poll_height(w) as i32;
-        let parts = self.rows[n].event_parts((left, top), w).into_iter();
-        { parts }.find(|(_, r)| r.contains(x, y))
-    }
     /// The row of message `id`.
     pub(super) fn position(&self, id: &str) -> Option<usize> {
         self.rows
             .iter()
             .position(|row| row.wire().is_some_and(|m| m.id == id))
+    }
+}
+
+impl Front<'_> {
+    /// The corner of row `n`'s poll and the width it may take.
+    fn poll(&self, n: usize) -> Rect {
+        let area = self.material(n);
+        let files = self.messages[n].files_height(area.width, self.style);
+        Rect {
+            y: area.y + files as i32,
+            ..area
+        }
+    }
+    /// What `at` is on in row `n` besides its words, its cards and its
+    /// files: a reaction chip, or a part of the editor, the poll or the
+    /// event, which stands under the poll.
+    fn part_at(&self, n: usize, at: (i32, i32)) -> Option<Part> {
+        let under = |r: &Rect| r.contains(at.0, at.1);
+        if let Some(k) = self.chips(n).iter().position(under) {
+            return Some(Part::Chip(k as u8));
+        }
+        let row = &self.messages[n];
+        if let Some(edit) = &row.edit {
+            let (x, y) = self.words(n);
+            let mut parts = edit.rects(x, y).into_iter();
+            if let Some((part, _)) = parts.find(|(_, r)| under(r)) {
+                return Some(Part::Edit(part));
+            }
+        }
+        let poll = self.poll(n);
+        if row.poll_card.is_some() {
+            let mut parts = row.poll_parts((poll.x, poll.y), poll.width).into_iter();
+            if let Some((part, _)) = parts.find(|(_, r)| under(r)) {
+                return Some(Part::Poll(part));
+            }
+        }
+        row.event_card.as_ref()?;
+        let top = poll.y + row.poll_height(poll.width) as i32;
+        let mut parts = row.event_parts((poll.x, top), poll.width).into_iter();
+        let (part, r) = parts.find(|(_, r)| under(r))?;
+        Some(Part::Event(part, r))
     }
 }
 
@@ -109,18 +100,21 @@ impl ChatScene {
             .or(hover.map(|(n, _)| n))
             .filter(|&n| t.id(n).is_some())
     }
-    /// Message `n`'s pill and its buttons, over its entry in `b`.
-    pub(super) fn thread_bar(&self, b: Rect, n: usize) -> Option<(Rect, Vec<(Button, Rect)>)> {
-        let t = self.panel.reader.as_ref()?;
-        let row = t.rows.get(n).filter(|row| !row.outgoing())?;
+    /// Message `n`'s pill and its buttons, over its entry.
+    pub(super) fn thread_bar(
+        &self,
+        front: &Front,
+        n: usize,
+    ) -> Option<(Rect, Vec<(Button, Rect)>)> {
+        let row = front.messages.get(n).filter(|row| !row.outgoing())?;
         let slots = self.toolbar_slots_for(row, Source::Thread);
-        Some(bar_layout(t.entry(b, n), &slots))
+        Some(bar_layout(front.entry_rect(n), &slots))
     }
     /// The hanging toolbar's part under `(x, y)`.
-    pub(super) fn thread_bar_hit(&self, b: Rect, x: i32, y: i32) -> Option<(usize, Part)> {
+    pub(super) fn thread_bar_hit(&self, front: &Front, x: i32, y: i32) -> Option<(usize, Part)> {
         let n = self.thread_toolbar_row()?;
-        let (bar, buttons) = self.thread_bar(b, n)?;
-        if !bar.contains(x, y) || !b.contains(x, y) {
+        let (bar, buttons) = self.thread_bar(front, n)?;
+        if !bar.contains(x, y) || !front.view.contains(x, y) {
             return None;
         }
         let part = buttons
@@ -131,32 +125,62 @@ impl ChatScene {
     }
     /// The message under `(x, y)` and its part there: the hanging toolbar
     /// first, which the pointer may leave the entry for, then the entry.
-    pub(super) fn thread_hover(&self, b: Rect, x: i32, y: i32) -> Option<(usize, Option<Part>)> {
-        if let Some((n, part)) = self.thread_bar_hit(b, x, y) {
-            return Some((n, Some(part)));
-        }
-        let t = self.shown_thread()?;
-        if !b.contains(x, y) {
+    pub(super) fn thread_hover(&self, x: i32, y: i32) -> Option<(usize, Option<Part>)> {
+        self.shown_thread()?;
+        let front = self.thread_front()?;
+        if self.thread_jump().is_some_and(|r| r.contains(x, y)) {
             return None;
         }
-        let n = t.row_at(b, y)?;
-        if let Some(k) = t
-            .chips(b, n, self.appearance.style)
-            .iter()
-            .position(|r| r.contains(x, y))
-        {
-            return Some((n, Some(Part::Chip(k as u8))));
+        if let Some((n, part)) = self.thread_bar_hit(&front, x, y) {
+            return Some((n, Some(part)));
         }
-        if let Some(part) = t.edit_part(b, n, x, y) {
-            return Some((n, Some(Part::Edit(part))));
+        if !front.strip().contains(x, y) {
+            return None;
         }
-        if let Some(part) = t.poll_part(b, n, self.appearance.style, (x, y)) {
-            return Some((n, Some(Part::Poll(part))));
+        let n = front.row_at(y)?;
+        if let Some(part) = self.thread_part(&front, n, (x, y)) {
+            return Some((n, Some(part)));
         }
-        if let Some((part, r)) = t.event_part(b, n, self.appearance.style, (x, y)) {
-            return Some((n, Some(Part::Event(part, r))));
+        front.entry_rect(n).contains(x, y).then_some((n, None))
+    }
+    /// The phone's dots over row `n`, or what else of it takes the pointer.
+    pub(super) fn thread_part(&self, front: &Front, n: usize, at: (i32, i32)) -> Option<Part> {
+        let dots = self.geometry.compact_actions && !front.messages[n].outgoing();
+        if dots && front.dots(n).contains(at.0, at.1) {
+            return Some(Part::Dots);
         }
-        t.entry(b, n).contains(x, y).then_some((n, None))
+        front.part_at(n, at)
+    }
+    /// Whether the pointer rests on the name over row `n`, which a press
+    /// opens the profile from.
+    pub(crate) fn thread_spot(&self, front: &Front, n: usize) -> Option<Spot> {
+        let (x, y) = self.panel.pointer?;
+        let [_, name] = front.author(n)?;
+        let on = name.contains(x, y)
+            && front.view.contains(x, y)
+            && !self.under_layer(x, y)
+            && self.thread_toolbar_hit(front).is_none();
+        on.then_some(Spot::Name(n))
+    }
+    /// The toolbar's part under the pointer.
+    fn thread_toolbar_hit(&self, front: &Front) -> Option<(usize, Part)> {
+        let (x, y) = self.panel.pointer?;
+        self.thread_bar_hit(front, x, y)
+    }
+    /// Whether the pointer and the keyboard are on part `c` of a row of the
+    /// thread, whose controls the window's Tab does not walk.
+    pub(crate) fn on_thread_row(&self, c: Control) -> (bool, bool) {
+        let (n, part) = match c {
+            Control::ReactionChip(n, k) => (n, Part::Chip(k)),
+            Control::More(n) => (n, Part::Dots),
+            _ => return (false, false),
+        };
+        let Some(t) = self.shown_thread() else {
+            return (false, false);
+        };
+        // The keyboard walks whole messages, whose dots open the same sheet.
+        let ring = part == Part::Dots && t.selected == Some(n);
+        (t.hover == Some((n, Some(part))), ring)
     }
     /// The part of a poll under the pointer in the thread, and its message.
     pub(crate) fn thread_poll_hover(&self) -> Option<(usize, PollPart)> {
@@ -199,23 +223,19 @@ impl ChatScene {
     }
     /// The names of those who chose the answer pointed at in the thread,
     /// over its messages.
-    pub(super) fn paint_thread_poll_tip(&self, s: &mut Surface, b: Rect, t: &Reader) {
+    pub(super) fn paint_thread_poll_tip(&self, s: &mut Surface, front: &Front) {
         if let Some((n, _)) = self.thread_poll_hover() {
-            let (x, y, w) = t.poll(b, n, self.appearance.style);
-            let at = self.thread_poll_place(&t.rows[n], Rect::new(x, y, w, 0));
-            self.paint_poll_tip(s, &t.rows[n], &at)
+            let row = &front.messages[n];
+            let at = self.thread_poll_place(row, front.poll(n));
+            self.paint_poll_tip(s, row, &at)
         }
     }
     /// Finds the pointer's message again once the messages moved under it.
     pub(crate) fn rehover_thread(&mut self) {
-        if self.panel.reader.is_none() {
-            return;
-        }
-        let b = self.thread_body();
         let hover = self
             .panel
             .pointer
-            .and_then(|(x, y)| self.thread_hover(b, x, y));
+            .and_then(|(x, y)| self.thread_hover(x, y));
         if let Some(t) = self.panel.reader.as_mut() {
             t.hover = hover;
         }
@@ -223,21 +243,21 @@ impl ChatScene {
     /// Whether the smiley on the toolbar over message `id` is under
     /// `(x, y)`: a press on it closes the picker it opened.
     pub(crate) fn thread_pick_at(&self, x: i32, y: i32, id: &str) -> bool {
-        let b = self.thread_body();
-        self.thread_bar_hit(b, x, y).is_some_and(|(n, part)| {
-            part == Part::Button(Button::Pick)
-                && self.panel.reader.as_ref().and_then(|t| t.id(n)) == Some(id)
+        self.thread_front().is_some_and(|front| {
+            let hit = self.thread_bar_hit(&front, x, y);
+            hit.is_some_and(|(n, part)| {
+                part == Part::Button(Button::Pick) && front.messages[n].has_id(id)
+            })
         })
     }
     /// Runs a toolbar action on message `id`, from the phone's sheet.
     pub(crate) fn press_thread_message(&mut self, id: &str, button: Button) {
-        let b = self.thread_body();
         if let Some(n) = self.shown_thread().and_then(|t| t.position(id)) {
-            self.press_thread_button(n, button, b)
+            self.press_thread_button(n, button)
         }
     }
     /// Presses a button of the toolbar over message `n`.
-    pub(super) fn press_thread_button(&mut self, n: usize, button: Button, b: Rect) {
+    pub(super) fn press_thread_button(&mut self, n: usize, button: Button) {
         let Some(id) = self
             .panel
             .reader
@@ -256,11 +276,12 @@ impl ChatScene {
             Button::Pick => {
                 // A phone's picker opens from the dots in the toolbar's
                 // place.
-                let anchor = if self.geometry.compact_actions {
-                    self.panel.reader.as_ref().map(|t| t.more(b, n))
-                } else {
-                    self.thread_bar(b, n).map(|(bar, _)| bar)
-                };
+                let anchor = self.thread_front().and_then(|front| {
+                    if self.geometry.compact_actions {
+                        return Some(front.dots(n));
+                    }
+                    self.thread_bar(&front, n).map(|(bar, _)| bar)
+                });
                 if let Some(anchor) = anchor {
                     self.toggle_thread_reaction_picker(&id, anchor)
                 }
@@ -273,37 +294,18 @@ impl ChatScene {
             Button::Thread => {}
         }
     }
-    /// Message `n` washed as the channel's `:focus-within` and `:hover`
-    /// wash theirs.
-    pub(super) fn paint_thread_wash(&self, s: &mut Surface, b: Rect, t: &Reader, n: usize) {
-        let on = t.selected == Some(n) || t.hover.is_some_and(|(m, _)| m == n);
-        let key = t.rows[n].key(Source::Thread, t.target.0, n);
-        self.paint_entry_wash(s, t.entry(b, n), key, on);
-    }
-    /// Message `n`'s reaction chips, the one under the pointer lifted.
-    pub(super) fn paint_thread_chips(&self, s: &mut Surface, b: Rect, t: &Reader, n: usize) {
-        let pointed = t.hover.filter(|(m, _)| *m == n).and_then(|(_, part)| part);
-        let chips = t
-            .chips(b, n, self.appearance.style)
-            .into_iter()
-            .enumerate()
-            .map(|(k, r)| (r, pointed == Some(Part::Chip(k as u8)), false));
-        let row = &t.rows[n];
-        self.paint_chips_of(s, row, row.key(Source::Thread, t.target.0, n), chips)
-    }
     /// The thread's toolbars, the later ones on top: the one the pointer
     /// left goes out while the one it came to comes in.
-    pub(super) fn paint_thread_bars(&self, s: &mut Surface, b: Rect, t: &Reader) {
+    pub(super) fn paint_thread_bars(&self, s: &mut Surface, front: &Front, t: &Reader) {
         if self.geometry.compact_actions {
             return;
         }
         let shown = self.thread_toolbar_row();
         for n in t.timeline.visible() {
-            let row = &t.rows[n];
-            let key = row.key(Source::Thread, t.target.0, n);
+            let (row, key) = (&t.rows[n], front.key(self.active, n));
             let level = bar_level(s, key, shown == Some(n));
             if level > 0.
-                && let Some((bar, buttons)) = self.thread_bar(b, n)
+                && let Some((bar, buttons)) = self.thread_bar(front, n)
             {
                 let pointed = t.hover.filter(|(m, _)| *m == n).and_then(|(_, part)| part);
                 let look = |button| (pointed == Some(Part::Button(button)), false);

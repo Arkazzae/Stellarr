@@ -1,8 +1,8 @@
 //! The reader's keyboard, as the web's thread panel has it: Tab walks the
-//! header's buttons, the links and spoilers in the messages, the chips'
-//! buttons, **Pokaż** on the bar of scheduled replies, the plus, the field,
-//! the field's buttons and Send, and Enter or Space presses the button with
-//! the ring as a click would.
+//! header's buttons, the links and spoilers in the messages, the way back
+//! down, the chips' buttons, **Pokaż** on the bar of scheduled replies, the
+//! plus, the field, the field's buttons and Send, and Enter or Space presses
+//! the button with the ring as a click would.
 use super::reader::ThreadBox;
 use super::*;
 use crate::accessibility::live::Line;
@@ -20,16 +20,17 @@ impl ChatScene {
     /// which takes the typing.
     fn thread_stops(&self, laid: &ThreadBox) -> Vec<Option<Hit>> {
         let mut stops = vec![Some(Hit::Expand), Some(Hit::Close)];
-        let b = self.thread_body();
-        for (n, ..) in self.thread_rows_on_screen() {
-            let seen = |boxes: &[Rect]| boxes.iter().any(|r| r.intersection(b).is_some());
-            let words = self.thread_row_words(n).into_iter();
-            stops.extend(
-                words
-                    .filter(|(_, boxes)| seen(boxes))
-                    .map(|(stop, _)| Some(Hit::Words(n, stop))),
-            );
+        if let Some(front) = self.thread_front() {
+            let seen =
+                |boxes: &[Rect]| (boxes.iter()).any(|r| r.intersection(front.view).is_some());
+            for n in front.timeline.visible() {
+                let words = self.thread_row_words(n).into_iter();
+                let words = words.filter(|(_, boxes)| seen(boxes));
+                stops.extend(words.map(|(stop, _)| Some(Hit::Words(n, stop))));
+            }
         }
+        // The way back down stands under the messages.
+        stops.extend(self.thread_jump().map(|_| Some(Hit::Latest)));
         // The chips stand over the bar, and the bar over the field, before
         // the plus, as on the web.
         stops.extend(laid.chips.stops().map(|(n, part)| Some(Hit::Chip(n, part))));
@@ -68,6 +69,7 @@ impl ChatScene {
             None => Some(laid.text),
             Some(Hit::Expand) => Some(self.thread_head_buttons(r)[0].1),
             Some(Hit::Close) => Some(self.thread_head_buttons(r)[1].1),
+            Some(Hit::Latest) => self.thread_jump(),
             Some(Hit::Extras) => Some(laid.lead),
             Some(Hit::Send) => laid.send,
             Some(Hit::Format) => slot(Control::Format),
@@ -82,7 +84,7 @@ impl ChatScene {
     }
     /// The cursor over the reader, at a place inside it.
     pub(in crate::channel_panel) fn thread_cursor(&self, x: i32, y: i32) -> Cursor {
-        let r = self.panel_rect();
+        let r = self.thread_rect();
         let laid = self.thread_box(r);
         let formats = self.panel.reader.as_ref().is_some_and(|t| t.format);
         if formats {
@@ -92,12 +94,10 @@ impl ChatScene {
                 return if on { Cursor::Pointer } else { Cursor::Default };
             }
         }
-        let body = self.thread_body_in(r);
-        match self.transcript_hit(body, x, y).map(|(_, hit)| hit) {
+        match self.transcript_hit(x, y).map(|(_, hit)| hit) {
             None | Some(RowTarget::Entry(Part::Bar)) => {}
             Some(RowTarget::Entry(Part::Edit(EditPart::Field))) => return Cursor::Text,
             Some(RowTarget::CardAction(cards::Hit::Image(_))) => return Cursor::ZoomIn,
-            Some(RowTarget::Root) => return self.pick_cursor(List::Thread),
             Some(_) => return Cursor::Pointer,
         }
         let mut stops = self.thread_stops(&laid).into_iter();
@@ -162,7 +162,7 @@ impl ChatScene {
         let pointer = self.panel.pointer;
         self.panel.pointer = Some((at.x + at.width as i32 / 2, at.y + at.height as i32 / 2));
         self.panel.pressed = Some(stop);
-        self.thread_event(&Event::Up, r);
+        self.thread_event(&Event::Up);
         self.panel.pointer = pointer;
         Some(true)
     }
@@ -184,13 +184,14 @@ impl ChatScene {
     }
     /// The ring on the button the keyboard is on.
     pub(super) fn paint_thread_stop(&self, s: &mut Surface, r: Rect, laid: &ThreadBox) {
-        // The bar's button, the chips', the time's × and the wide
-        // Zaplanuj draw their rings as the channel's do.
+        // The way back down, the bar's button, the chips', the time's × and
+        // the wide Zaplanuj draw their rings as the channel's do.
         if !self.panel.focused
             || matches!(
                 self.panel.stop,
                 None | Some(
-                    Hit::ShowScheduled
+                    Hit::Latest
+                        | Hit::ShowScheduled
                         | Hit::Chip(..)
                         | Hit::DropTime
                         | Hit::Tool(Control::Tape(_))
@@ -219,29 +220,18 @@ impl ChatScene {
     /// The stops in the words of the thread's message `n`, where they stand
     /// in the window.
     pub(crate) fn thread_row_words(&self, n: usize) -> Vec<(Stop, Vec<Rect>)> {
-        let b = self.thread_body();
-        let Some((t, row)) = self
-            .panel
-            .reader
-            .as_ref()
-            .and_then(|t| Some((t, t.rows.get(n)?)))
-        else {
+        let Some(front) = self.thread_front().filter(|f| n < f.messages.len()) else {
             return vec![];
         };
         let held = self.thread_word_focused().filter(|&(at, _)| at == n);
-        row.word_stops(
-            b.x + 68,
-            t.at(b, n) + row.divider_inset() as i32 + 33,
-            super::reader::column(b),
-            self.appearance.style,
-            held.map(|(_, stop)| stop),
-        )
+        let (row, (x, y)) = (&front.messages[n], front.words(n));
+        let size = row.body_type(front.style);
+        row.word_stops(x, y, front.column, size, held.map(|(_, stop)| stop))
     }
     fn press_thread_words(&mut self, n: usize, stop: Stop) {
-        let b = self.thread_body();
         let rows = self.panel.reader.as_ref().map(|t| &t.rows);
         if let Some(hit) = rows.and_then(|rows| rows.get(n)?.word_press(stop)) {
-            self.activate_thread_row(n, super::transcript::Target::Text(hit), b);
+            self.activate_thread_row(n, super::transcript::Target::Text(hit));
         }
     }
     /// A reader moved the focus to a stop in a message's words.
@@ -257,7 +247,7 @@ impl ChatScene {
     /// Tab from the page lands on the reader's first stop, Shift+Tab on
     /// its last.
     pub(crate) fn tab_into_thread(&mut self, reverse: bool) -> bool {
-        let laid = self.thread_box(self.panel_rect());
+        let laid = self.thread_box(self.thread_rect());
         let stops = self.thread_stops(&laid);
         let Some(&stop) = (if reverse { stops.last() } else { stops.first() }) else {
             return false;
@@ -269,7 +259,7 @@ impl ChatScene {
     }
     /// A reader moved the focus to the `i`th stop.
     pub(crate) fn focus_thread_stop(&mut self, i: usize) -> bool {
-        let r = self.panel_rect();
+        let r = self.thread_rect();
         let laid = self.thread_box(r);
         let Some(&stop) = self.thread_stops(&laid).get(i) else {
             return false;
@@ -285,7 +275,7 @@ impl ChatScene {
         let Some(reader) = &self.panel.reader else {
             return;
         };
-        let r = self.panel_rect();
+        let r = self.thread_rect();
         let laid = self.thread_box(r);
         let blocked = self
             .thread_place()
@@ -321,6 +311,8 @@ impl ChatScene {
                 Some(Hit::Expand) if reader.expanded => web!("room.restoreThread"),
                 Some(Hit::Expand) => web!("room.expandThread"),
                 Some(Hit::Close) => web!("room.closeThread"),
+                Some(Hit::Latest) if reader.missed => web!("message.unread"),
+                Some(Hit::Latest) => web!("message.goLatest"),
                 Some(Hit::Extras) => web!("composer.commands.open"),
                 Some(Hit::Format) => web!("composer.format"),
                 Some(Hit::Emoji) => web!("emoji.open"),

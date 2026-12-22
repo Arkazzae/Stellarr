@@ -490,7 +490,7 @@ fn prose_wraps_between_words_and_long_words_still_fit() {
 }
 
 fn thread_slots(c: &ChatScene) -> Vec<Control> {
-    let r = c.panel_rect();
+    let r = c.thread_rect();
     c.thread_box(r).slots.iter().map(|p| p.0).collect()
 }
 
@@ -499,7 +499,7 @@ fn thread_composer_shares_the_channel_row_and_grows_over_the_transcript() {
     use Control::*;
     for w in [320, 680, 1280] {
         let mut c = thread(w, 700);
-        let r = c.panel_rect();
+        let r = c.thread_rect();
         let touch = w < 768;
         let hand = c.message_hand(w);
         let high = |rows| composer::box_height(hand.tall(rows), c.fit());
@@ -545,7 +545,7 @@ fn thread_composer_shares_the_channel_row_and_grows_over_the_transcript() {
 fn thread_actions_open_code_gifs_and_wrap_spoilers() {
     use Control::*;
     let mut c = thread(1280, 800);
-    let r = c.panel_rect();
+    let r = c.thread_rect();
     let at = |c: &ChatScene, key| {
         let b = c.thread_box(r);
         b.slots.iter().find(|p| p.0 == key).unwrap().1
@@ -763,7 +763,7 @@ fn a_refused_message_says_why_under_the_box_until_one_writes_on() {
 #[test]
 fn a_refused_reply_says_why_under_the_threads_box() {
     let mut c = thread(1280, 800);
-    let frame = |c: &ChatScene| c.thread_box(c.panel_rect()).frame;
+    let frame = |c: &ChatScene| c.thread_box(c.thread_rect()).frame;
     let before = frame(&c);
     c.event(Event::Text("Hej".into()), 0);
     c.event(Event::Key(Key::Enter), 0);
@@ -801,7 +801,7 @@ fn words_not_kept_here_say_so_while_there_are_any() {
     assert_eq!(c.field_told(), web!("pwa.draftFailed"));
 
     let mut c = thread(1280, 800);
-    let frame = |c: &ChatScene| c.thread_box(c.panel_rect()).frame;
+    let frame = |c: &ChatScene| c.thread_box(c.thread_rect()).frame;
     let before = frame(&c);
     c.event(Event::Text("Hej".into()), 0);
     let root = c.panel.thread_place().unwrap().1.to_owned();

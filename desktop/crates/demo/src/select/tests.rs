@@ -660,9 +660,4 @@ fn a_thread_selects_like_its_channel() {
     c.close_channel_panel();
     c.advance(c.picked.now + 1);
     assert_eq!(copied(&mut c), None);
-    // A plain press on the first message shows it in the channel as ever.
-    thread(&mut c, &replies);
-    let root = spot(&c, 0, "idzie", 2);
-    clicks(&mut c, root, 1);
-    assert!(c.flash(0).is_some());
 }

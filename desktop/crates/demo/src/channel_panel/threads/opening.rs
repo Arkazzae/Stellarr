@@ -106,6 +106,9 @@ impl ChatScene {
             confirming: false,
             rows: vec![],
             timeline: Timeline::new(&[], 0),
+            bar: 0,
+            grab: None,
+            missed: false,
             dirty: false,
             error: None,
         });
