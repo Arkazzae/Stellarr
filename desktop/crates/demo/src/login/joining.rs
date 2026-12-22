@@ -79,7 +79,7 @@ impl Login {
             // invite per tab, so the browser asks for the link again.
             self.problem = None;
             self.notice = tr_fmt!(
-                "W przeglądarce wybierz „Mam link zaproszenia” i wklej link, aby dokończyć zakładanie konta. Potem zaloguj się tutaj przez {}.",
+                "W przeglądarce wybierz „Mam link zaproszenia” i\u{a0}wklej link, aby dokończyć zakładanie konta. Potem zaloguj się tutaj przez {}.",
                 "In the browser, choose “I have an invite link” and paste the link to finish creating the account. Then log in here with {}.",
                 "Wählen Sie im Browser „Ich habe einen Einladungslink“ und fügen Sie den Link ein, um die Registrierung abzuschließen. Melden Sie sich dann hier mit {} an.",
                 provider.name
@@ -259,11 +259,9 @@ impl Login {
     /// The first step: the owner's account, which the code from the
     /// server's log entitles to.
     pub(super) fn setup_page(&self, p: &mut Pen) {
-        let description = tr_fmt!(
-            "To pierwsze konto pod adresem {}. Będzie mieć pełny dostęp do instancji i panelu Cockpit.",
-            "The first account on {}. It gets full access to the instance and to Cockpit.",
-            "Das erste Konto auf {}. Es erhält vollen Zugriff auf die Instanz und auf Cockpit.",
-            pages::host(&self.origin)
+        let description = language::filled(
+            web_form!("auth.setup.ownerDescription"),
+            &[("host", pages::host(&self.origin))],
         );
         self.header_with(p, web!("auth.setup.ownerTitle"), &description, |p| {
             Self::step_line(p, 1, web!("auth.setup.stepOwner"))

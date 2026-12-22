@@ -409,7 +409,6 @@ impl Login {
         }
         self.drag = None;
         self.focus.pressed = None;
-        self.focus.hovered = None;
         self.rest();
         self.scroll = self.scroll.min(self.max_scroll());
     }
@@ -758,7 +757,7 @@ impl Login {
     }
 
     pub fn cursor(&self) -> Cursor {
-        match self.focus.hovered {
+        match self.hovered() {
             Some(Id::Field(_)) => Cursor::Text,
             Some(_) => Cursor::Pointer,
             None => Cursor::Default,
@@ -890,15 +889,34 @@ impl Login {
             .find(|h| h.rect.contains(x, y))
             .map(|h| h.id)
     }
+    /// What lies under the pointer, or will when the page comes to rest. The
+    /// page moves under a resting pointer too, as when a refusal pushes the
+    /// form down.
+    fn hovered(&self) -> Option<Id> {
+        if self.drag.is_some() || self.apps.is_open() {
+            return None;
+        }
+        let ahead = self.glide.as_ref();
+        let ahead = ahead.map_or(0, |run| run.target() as i32 - self.scrolled());
+        self.hit(self.pointer.0, self.pointer.1 + ahead)
+    }
+    /// Scrolls to what takes the keyboard as a browser does: not at all where
+    /// it shows whole, to the nearer edge where a part of it shows, and to
+    /// the middle of the window from out of sight.
     fn reveal(&mut self, id: Id) {
         self.rest();
         let Some(r) = self.rect(id) else { return };
-        let h = self.h as i32;
-        if r.y < 16 {
-            self.scroll -= 16 - r.y;
-        } else if r.y + r.height as i32 > h - 16 {
-            self.scroll += r.y + r.height as i32 - (h - 16);
-        }
+        let (high, h) = (r.height as i32, self.h as i32);
+        let below = r.y + high - h;
+        self.scroll += if r.y >= 0 && below <= 0 {
+            0
+        } else if r.y + high <= 0 || r.y >= h {
+            r.y + high / 2 - h / 2
+        } else if r.y < 0 {
+            r.y
+        } else {
+            below
+        };
         self.scroll = self.scroll.clamp(0, self.max_scroll());
     }
 
@@ -908,12 +926,11 @@ impl Login {
             self.pointer = (x, y);
         }
         if self.app_list(&event) {
-            self.focus.hovered = None;
             return None;
         }
         if matches!(event, Event::Blur) {
             // The focused field keeps the keyboard for the return.
-            self.focus.hovered = None;
+            self.pointer = (-1, -1);
             self.focus.pressed = None;
             self.drag = None;
             if self.shown {
@@ -926,25 +943,23 @@ impl Login {
             return self.escape();
         }
         match event {
-            Event::Move(x, y) => match self.drag {
-                Some(held) => self.dragged(held),
-                None => self.focus.hovered = self.hit(x, y),
-            },
-            Event::Leave => {
-                self.pointer = (-1, -1);
-                self.focus.hovered = None
+            Event::Move(..) => {
+                if let Some(held) = self.drag {
+                    self.dragged(held)
+                }
             }
+            Event::Leave => self.pointer = (-1, -1),
             Event::Wheel(delta) => self.wheel(delta as i32),
             Event::Scroll(delta) => {
                 self.rest();
                 self.scroll = (self.scroll + delta as i32).clamp(0, self.max_scroll());
-                self.focus.hovered = self.hit(self.pointer.0, self.pointer.1);
             }
             Event::Down => {
                 self.keyed = false;
                 if self.grab() {
                     return None;
                 }
+                self.focus.hovered = self.hovered();
                 self.focus.press();
                 if let Some(Id::Field(f)) = self.focus.focused {
                     self.place_caret(f);
@@ -952,9 +967,9 @@ impl Login {
             }
             Event::Up => {
                 if self.drag.take().is_some() {
-                    self.focus.hovered = self.hit(self.pointer.0, self.pointer.1);
                     return None;
                 }
+                self.focus.hovered = self.hovered();
                 let id = self.focus.release()?;
                 if !matches!(id, Id::Field(_)) {
                     return self.activate(id);

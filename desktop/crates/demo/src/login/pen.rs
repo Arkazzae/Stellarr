@@ -60,10 +60,7 @@ impl Script {
     fn draw(self, s: &mut Surface, x: i32, y: impl Into<LineBox>, text: &str, color: Color) {
         match self {
             Self::Sans(face) => face.draw(s, x, y, text, color),
-            Self::Mono(size) => {
-                let y = y.into().top(size, s.scale()) + lower(size);
-                mono::draw(s, x, y, text, size, color)
-            }
+            Self::Mono(size) => mono::draw(s, x, y, text, size, color),
         }
     }
     /// `text` cut to `room` px, ending in an ellipsis where it does not fit.
@@ -79,12 +76,6 @@ impl Script {
         let ends = text.char_indices().map(|(i, _)| i);
         format!("{}…", &text[..ends.take_while(fits).last().unwrap_or(0)])
     }
-}
-
-/// How much lower a browser stands the monospaced face than [`mono::draw`]
-/// does in the same box: it rounds the parts of a line, not the whole.
-pub(super) const fn lower(size: u32) -> i32 {
-    (size != 16) as i32
 }
 
 /// What stands in a field's box before its text.
@@ -410,8 +401,15 @@ impl<'a> Pen<'a> {
     /// The label line of a field and, at its end, a small link that Tab
     /// reaches before the box, as on the web.
     pub fn label(&mut self, label: &str, note: Option<&str>, action: Option<(Id, &str)>) {
+        self.label_in(label, note, action, body(13));
+    }
+    /// A label under the last rule, `.foot`, where lines are half as high
+    /// again as their letters.
+    pub fn foot_label(&mut self, label: &str) {
+        self.label_in(label, None, None, 13 * 150);
+    }
+    fn label_in(&mut self, label: &str, note: Option<&str>, action: Option<(Id, &str)>, line: i32) {
         label.clone_into(&mut self.last);
-        let line = body(13);
         if let Some(p) = &mut self.paper {
             let (face, y) = (Face::new(13, 500), text_y(13, self.y, line));
             face.draw(p.s, self.x, y, label, BODY);
@@ -976,7 +974,8 @@ impl<'a> Pen<'a> {
     }
 
     /// A QR code on light paper, which a scanner needs whatever the theme,
-    /// with at least four light modules around.
+    /// with four light modules around. It fills the paper: each edge between
+    /// modules is on the nearest pixel, so some are a pixel wider.
     pub fn qr(&mut self, qr: &stellarr_client::Qr) {
         const SIDE: u32 = 176;
         let mut r = self.block(SIDE as i32);
@@ -985,8 +984,8 @@ impl<'a> Pen<'a> {
         let Some(p) = &mut self.paper else { return };
         p.s.rounded(r, 6, rgb(255, 255, 255));
         let n = qr.size();
-        let module = (SIDE / (n as u32 + 8)).max(1);
-        let at = (SIDE - module * n as u32) as i32 / 2;
+        let across = n as i32 + 8;
+        let edge = |i: usize| (2 * (i as i32 + 4) * SIDE as i32 + across) / (2 * across);
         for y in 0..n {
             let mut x = 0;
             while x < n {
@@ -999,13 +998,10 @@ impl<'a> Pen<'a> {
                 while x < n && qr.dark(x, y) {
                     x += 1;
                 }
+                let (left, top) = (edge(start), edge(y));
+                let (wide, high) = (edge(x) - left, edge(y + 1) - top);
                 p.s.fill(
-                    Rect::new(
-                        r.x + at + (start as u32 * module) as i32,
-                        r.y + at + (y as u32 * module) as i32,
-                        (x - start) as u32 * module,
-                        module,
-                    ),
+                    Rect::new(r.x + left, r.y + top, wide as u32, high as u32),
                     rgb(0, 0, 0),
                 );
             }

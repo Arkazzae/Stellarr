@@ -1916,6 +1916,21 @@ fn the_wheel_eases_a_page_and_less_motion_does_not() {
 }
 
 #[test]
+fn a_refusal_that_moves_the_form_leaves_nothing_lit_under_the_pointer() {
+    let mut login = Login::new(1280, 800, "https://example.test".into());
+    let submit = login.rect(Id::Submit).unwrap();
+    login.event(Event::Move(submit.x + 40, submit.y + 4));
+    assert_eq!(login.cursor(), Cursor::Pointer);
+    login.event(Event::Down);
+    assert!(login.event(Event::Up).is_none(), "nothing was typed");
+    // The message stands where the button was.
+    assert!(login.rect(Id::Submit).unwrap().y > submit.y + 4);
+    assert_eq!(login.cursor(), Cursor::Default);
+    login.event(Event::Down);
+    assert_eq!(login.focus.pressed, None);
+}
+
+#[test]
 fn a_reader_hears_which_field_was_refused_and_why() {
     let named = |login: &Login, name: &str| {
         let tree = crate::accessibility::Snapshot::new(1., Some(login), None);

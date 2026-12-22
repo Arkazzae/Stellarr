@@ -179,7 +179,7 @@ impl Login {
                 self.primary(p, web!("auth.forgot.submit"), web!("auth.forgot.pending"));
                 p.space(24);
                 p.foot();
-                p.link(Id::Home, web!("auth.forgot.return"));
+                p.foot_link(Id::Home, web!("auth.forgot.return"));
             }
             Page::Sent => self.sent_page(p),
             Page::Reset => {
@@ -298,11 +298,9 @@ impl Login {
         p.space(24);
         p.foot();
         match named {
-            Some(name) => p.said(&tr_fmt!(
-                "Nie masz konta? Na serwer {} dołącza się z zaproszenia.",
-                "No account? You join {} with an invite.",
-                "Noch kein Konto? Für {} benötigen Sie eine Einladung.",
-                name
+            Some(name) => p.said(&language::filled(
+                web_form!("auth.login.inviteOnlyNamed"),
+                &[("instance", name)],
             )),
             None => p.said(web!("auth.login.inviteOnly")),
         }
@@ -311,7 +309,7 @@ impl Login {
             p.foot_link(Id::Invite, web!("auth.login.haveInvite"));
             return;
         }
-        p.label(web!("auth.invite.linkLabel"), None, None);
+        p.foot_label(web!("auth.invite.linkLabel"));
         let shown = self.shown_value(Field::Invite);
         let example = format!("{}/invite/…", host(&self.origin));
         let field = self.input(Field::Invite, &shown, &example);
@@ -358,19 +356,11 @@ impl Login {
     fn sent_page(&self, p: &mut Pen) {
         let address = self.value(Field::Email).trim();
         let description = match self.facts.as_ref().map(|f| f.name.as_str()) {
-            Some(instance) => tr_fmt!(
-                "Jeśli adres {} należy do konta na serwerze {}, wysłaliśmy na niego link do zmiany hasła. Działa przez 60 minut i tylko raz.",
-                "If {} belongs to an account on {}, we sent a link to set a new password there. It works for 60 minutes, and only once.",
-                "Wenn {} zu einem Konto auf {} gehört, haben wir dort einen Link geschickt, um ein neues Passwort festzulegen. Es funktioniert für 60 Minuten, und nur einmal.",
-                address,
-                instance
+            Some(instance) => language::filled(
+                web_form!("auth.forgot.sentNamed"),
+                &[("address", address), ("instance", instance)],
             ),
-            None => tr_fmt!(
-                "Jeśli adres {} należy do konta, wysłaliśmy na niego link do zmiany hasła. Działa przez 60 minut i tylko raz.",
-                "If {} belongs to an account, we sent a link to set a new password there. It works for 60 minutes, and only once.",
-                "Wenn {} zu einem Konto gehört, haben wir dort einen Link geschickt, um ein neues Passwort festzulegen. Es funktioniert für 60 Minuten, und nur einmal.",
-                address
-            ),
+            None => language::filled(web_form!("auth.forgot.sent"), &[("address", address)]),
         };
         self.header(p, web!("auth.forgot.sentTitle"), &description);
         let wait = self.wait();
@@ -395,7 +385,7 @@ impl Login {
         p.small_link(Id::Forgot, web!("auth.forgot.otherAddress"));
         p.space(24);
         p.foot();
-        p.link(Id::Home, web!("auth.forgot.return"));
+        p.foot_link(Id::Home, web!("auth.forgot.return"));
         // The mailed link opens in the browser; it works here as well.
         p.space(10);
         p.link(
@@ -429,7 +419,7 @@ impl Login {
         match refusal.pinned {
             None => {
                 let description = tr_fmt!(
-                    "Certyfikatu serwera {} nie wystawił zaufany urząd certyfikacji. Zanim mu zaufasz, porównaj poniższy odcisk z odciskiem od administratora serwera.",
+                    "Certyfikatu serwera {} nie wystawił zaufany urząd certyfikacji. Zanim mu zaufasz, porównaj poniższy odcisk z\u{a0}odciskiem od administratora serwera.",
                     "The certificate of {} was not issued by a trusted authority. Before you trust it, compare the fingerprint below with the one from the server's administrator.",
                     "Das Zertifikat von {} stammt nicht von einer vertrauenswürdigen Zertifizierungsstelle. Bevor Sie ihm vertrauen, vergleichen Sie den Fingerabdruck unten mit dem des Server-Administrators.",
                     host

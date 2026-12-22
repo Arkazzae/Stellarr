@@ -4,7 +4,7 @@
 //! Backspace edit the single value; the caller keeps it digits only.
 use super::*;
 use crate::controls::{Kit, State, Well};
-use stellarr_ui::text::{centred, mono};
+use stellarr_ui::text::{LineBox, mono};
 
 pub(super) const HEIGHT: i32 = 54;
 pub(super) const COUNT: usize = 6;
@@ -37,7 +37,7 @@ pub(super) fn paint(s: &mut Surface, kit: &Kit, r: Rect, value: &str, focus: boo
             let mut buffer = [0; 4];
             let d = d.encode_utf8(&mut buffer);
             let x = cell.x + (cell.width as i32 - mono::width(d, DIGIT) as i32) / 2;
-            let y = cell.y + centred(DIGIT, cell.height) + pen::lower(DIGIT);
+            let y = LineBox::centred(DIGIT, cell.y, cell.height);
             mono::draw(s, x, y, d, DIGIT, INK);
         }
     }

@@ -41,35 +41,71 @@ pub(crate) fn balance(face: Face, text: &str, width: u32) -> Vec<&str> {
     greedy(face, text, high)
 }
 fn fits(face: Face, text: &str, width: u32) -> bool {
-    text.split_whitespace()
+    text.split([' ', '\n', '\r'])
         .all(|word| face.width(word) <= width)
 }
-/// `text-wrap: pretty`: as the lines fill, unless the last one would be less
-/// than a third of the width; then the line before gives it words.
+/// `text-wrap: pretty`: as the lines fill, unless that leaves one word alone
+/// on the last. Then the lines before it are as evenly full as they can be
+/// with at least two words there.
 pub(crate) fn pretty(face: Face, text: &str, width: u32) -> Vec<&str> {
     let mut lines = greedy(face, text, width);
-    let [.., before, last] = lines[..] else {
+    let Some(last) = lines.last().filter(|last| !last.trim().contains(' ')) else {
         return lines;
     };
     let at = |part: &str| part.as_ptr() as usize - text.as_ptr() as usize;
-    // Only words wrapped within one paragraph can move.
-    if text[at(before) + before.len()..at(last)].contains(['\n', '\r'])
-        || face.width(last) * 3 >= width
-    {
-        return lines;
-    }
-    let end = at(last) + last.len();
-    let moved = before.rmatch_indices(' ').find_map(|(i, _)| {
-        let tail = &text[at(before) + i + 1..end];
-        let wide = face.width(tail);
-        (wide * 3 >= width).then_some((i, tail, wide <= width))
-    });
-    if let Some((i, tail, true)) = moved {
-        let n = lines.len();
-        lines[n - 2] = before[..i].trim_end_matches(' ');
-        lines[n - 1] = tail;
+    // The paragraph that ends there. The ones before it stay as they are.
+    let start = text[..at(last)].rfind(['\n', '\r']).map_or(0, |i| i + 1);
+    let first = lines.partition_point(|line| at(line) < start);
+    let count = lines.len() - first;
+    if let Some(mut even) = evenly(face, &text[start..], width, count) {
+        lines.truncate(first);
+        lines.append(&mut even);
     }
     lines
+}
+/// `text` on `count` lines with two words or more on the last, and the sum of
+/// the squares of what the other lines leave free as small as it can be.
+fn evenly(face: Face, text: &str, width: u32, count: usize) -> Option<Vec<&str>> {
+    let at = |part: &str| part.as_ptr() as usize - text.as_ptr() as usize;
+    // A space that does not break keeps its words together.
+    let words: Vec<&str> = text.split(' ').filter(|word| !word.is_empty()).collect();
+    let line = |from: usize, to: usize| {
+        let end = words[to - 1];
+        &text[at(words[from])..at(end) + end.len()]
+    };
+    // The cheapest way to have each number of words on the lines so far, with
+    // where its last line starts.
+    let mut ways = vec![vec![None; words.len() + 1]];
+    ways[0][0] = Some((0_u64, 0));
+    for _ in 1..count {
+        let mut next = vec![None; words.len() + 1];
+        for (from, way) in ways[ways.len() - 1].iter().enumerate() {
+            let Some((cost, _)) = *way else { continue };
+            for (to, best) in next.iter_mut().enumerate().skip(from + 1) {
+                let Some(free) = width.checked_sub(face.width(line(from, to))) else {
+                    break;
+                };
+                let cost = cost + u64::from(free).pow(2);
+                if best.is_none_or(|(least, _)| cost < least) {
+                    *best = Some((cost, from));
+                }
+            }
+        }
+        ways.push(next);
+    }
+    let ends = (0..words.len().saturating_sub(1)).filter_map(|from| {
+        let (cost, _) = ways[count - 1][from]?;
+        (face.width(line(from, words.len())) <= width).then_some((cost, from))
+    });
+    let mut from = ends.min()?.1;
+    let mut lines = vec![line(from, words.len())];
+    for row in (1..count).rev() {
+        let to = from;
+        from = ways[row][to]?.1;
+        lines.push(line(from, to));
+    }
+    lines.reverse();
+    Some(lines)
 }
 
 #[cfg(test)]
@@ -79,13 +115,33 @@ mod tests {
     const FACE: Face = Face::new(15, 400);
 
     #[test]
-    fn a_short_last_line_takes_words_from_the_one_before() {
+    fn a_last_word_alone_takes_one_from_the_line_before() {
         let text = "Serwer nie wykonał tej operacji. Spróbuj ponownie.";
         let width = FACE.width("Serwer nie wykonał tej operacji. Spróbuj") + 2;
         assert_eq!(FACE.wrap(text, width).last(), Some("ponownie."));
         assert_eq!(
             pretty(FACE, text, width),
             ["Serwer nie wykonał tej operacji.", "Spróbuj ponownie."]
+        );
+        // Two words may stand there, however short they are.
+        let text = "Inne sesje tego konta zostały wylogowane. Zaloguj się nowym hasłem.";
+        assert_eq!(
+            pretty(FACE, text, 392),
+            [
+                "Inne sesje tego konta zostały wylogowane. Zaloguj się",
+                "nowym hasłem."
+            ]
+        );
+        // The lines before the last two move as well, as Chrome sets them.
+        let text = "wylogowane hasła link serwerze zmiany o zapisaniu tego w zostały \
+                    Inne o inne się niego wysłaliśmy a niego wylogowane.";
+        assert_eq!(
+            pretty(FACE, text, 392),
+            [
+                "wylogowane hasła link serwerze zmiany o zapisaniu",
+                "tego w zostały Inne o inne się niego wysłaliśmy a",
+                "niego wylogowane."
+            ]
         );
         // A paragraph's own short last line is left alone.
         let two = "Serwer nie wykonał tej operacji.\nTak.";

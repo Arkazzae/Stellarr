@@ -125,7 +125,6 @@ impl Login {
         let mut pen = Pen::new(on, x, w);
         pen.window = self.w;
         pen.focus = self.focus.focused;
-        pen.hover = self.focus.hovered;
         pen.press = self.focus.pressed;
         pen.keyed = self.keyed;
         pen.busy = self.busy;
@@ -195,6 +194,7 @@ impl Login {
             pen::rise(s, self.scene(), r);
         }
         let mut pen = self.pen(Some((s, theme)), frame.x, frame.w);
+        pen.hover = self.hovered();
         pen.y = frame.top - 100 * scroll;
         self.compose(&mut pen);
         if let Some(y) = frame.bar {
@@ -237,24 +237,18 @@ impl Login {
     pub(super) fn wheel(&mut self, delta: i32) {
         let (now, limit) = (self.clock(), self.max_scroll());
         let to = |from: i32| (from + delta).clamp(0, limit);
-        let end = if self.calm || !smooth::eased() {
+        if self.calm || !smooth::eased() {
             self.scroll = to(self.scrolled());
             self.glide = None;
-            self.scroll
         } else if let Some(run) = self.glide.as_mut().filter(|run| !run.done(now)) {
             let end = to(run.target() as i32);
             run.retarget(now, end.into());
-            end
         } else {
             self.rest();
             let end = to(self.scroll);
             let (from, to) = (self.scroll.into(), end.into());
             self.glide = Some(ScrollCurve::new(ScrollDuration::Wheel, from, to, now));
-            end
-        };
-        // What will be under the pointer when the page comes to rest.
-        let (x, y) = self.pointer;
-        self.focus.hovered = self.hit(x, y + end - self.scrolled());
+        }
     }
     /// Whether the system asks for less motion.
     pub fn set_calm(&mut self, calm: bool) {

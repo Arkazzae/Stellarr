@@ -178,14 +178,15 @@ impl Login {
         let card = Card::of(stop);
         let (laid, link) = card.placed(self.w, self.h);
         let on = |id: Option<Id>| (id == Some(card.does)).then_some(0);
+        let hovered = self.hovered();
         let hands = Hands {
-            hover: on(self.focus.hovered),
+            hover: on(hovered),
             press: on(self.focus.pressed),
             focus: on(self.focus.focused),
         };
         card.notice().paint(s, &laid, tones, hands);
         let Some(r) = link else { return };
-        let hover = self.focus.hovered == Some(Id::Change);
+        let hover = hovered == Some(Id::Change);
         LINK.draw(
             s,
             r.x,
