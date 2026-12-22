@@ -266,6 +266,12 @@ impl Quads {
             };
             let t = cmd.color;
             let (x, y) = cmd.mask.map_or((-1., -1.), |(x, y)| (x as f32, y as f32));
+            // A shadow has neither stroke nor mask: its two lengths take
+            // their places.
+            let (stroke, y) = match cmd.shadow() {
+                Some((sigma, reach)) => (sigma, reach as f32),
+                None => (cmd.stroke.unwrap_or(0) as f32, y),
+            };
             // Negative shape.x selects the immutable picture texture. Reuse
             // the colour slot for its source rectangle, keeping the stride,
             // and the stroke slot for a sprite's corner radius.
@@ -295,7 +301,7 @@ impl Quads {
                 c.width as f32,
                 c.height as f32,
                 radius,
-                cmd.stroke.unwrap_or(0) as f32,
+                stroke,
                 x,
                 y,
                 color[0],
@@ -1668,6 +1674,7 @@ mod tests {
                 s.fill(ROOM, Color::rgba(0, 0, 0, 140));
                 let card = Rect::new(80, 50, 480, 380);
                 s.group(Pose::faded(opacity).scaled(0.98), card, |s| {
+                    s.shadow(card, 16, 34, 90, Color::rgba(0, 0, 0, 158));
                     s.rounded(card, 16, Color::rgb(40, 44, 52));
                     text(s, 110, 80, 20);
                     s.rounded(Rect::new(110, 340, 120, 36), 8, shown.button);

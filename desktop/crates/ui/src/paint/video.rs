@@ -444,6 +444,7 @@ mod tests {
                 stroke: None,
                 picture: None,
                 mask: None,
+                blur: 0,
             }
         );
         assert!(rec.sprites().is_empty());

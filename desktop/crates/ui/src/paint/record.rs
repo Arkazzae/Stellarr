@@ -14,6 +14,9 @@ pub struct Command {
     pub stroke: Option<u32>,
     pub picture: Option<Rect>,
     pub mask: Option<(u32, u32)>,
+    /// A shadow's blur in 64ths of a device pixel; 0 for all else. `rect`
+    /// then runs past the box that casts it, see [Command::shadow].
+    pub blur: u32,
 }
 
 /// The atlas's width, and its rows' length in bytes.
@@ -487,6 +490,23 @@ impl Surface {
                 stroke,
                 picture: None,
                 mask,
+                blur: 0,
+            });
+        }
+    }
+
+    pub(super) fn record_shadow(&mut self, rect: Rect, color: Color, radius: u32, blur: u32) {
+        if let Some(clip) = self.clip.intersection(rect) {
+            let color = self.resolve(color);
+            self.recording.as_mut().unwrap().commands.push(Command {
+                rect,
+                clip,
+                color,
+                radius,
+                stroke: None,
+                picture: None,
+                mask: None,
+                blur,
             });
         }
     }
@@ -504,6 +524,7 @@ impl Surface {
                 stroke: None,
                 mask: None,
                 picture: Some(source),
+                blur: 0,
             });
         }
     }
@@ -519,6 +540,7 @@ impl Surface {
                 stroke: Some(radius),
                 mask: None,
                 picture: Some(source),
+                blur: 0,
             });
         }
     }
@@ -573,6 +595,7 @@ impl Surface {
             stroke: None,
             picture: None,
             mask: Some(at),
+            blur: 0,
         });
     }
 }
@@ -620,6 +643,7 @@ impl Surface {
             stroke: None,
             picture: None,
             mask: Some(at),
+            blur: 0,
         });
     }
 }

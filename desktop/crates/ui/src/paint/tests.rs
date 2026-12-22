@@ -468,37 +468,95 @@ fn cover_crops_about_the_middle_and_rounds_the_corners() {
     assert_eq!(rec.sprites().len(), 128 * 4);
 }
 
+/// The browser's way to a shadow: the shape itself, blurred by the normal
+/// curve in both directions.
+fn blurred(shape: &Surface, sigma: f64) -> Vec<f64> {
+    let (w, h) = (
+        shape.device_width() as usize,
+        shape.device_height() as usize,
+    );
+    let reach = (4. * sigma).ceil() as isize;
+    let curve: Vec<f64> = (-reach..=reach)
+        .map(|d| (-(d as f64 / sigma).powi(2) / 2.).exp())
+        .collect();
+    let total: f64 = curve.iter().sum();
+    let along = |from: &[f64], step: usize| -> Vec<f64> {
+        let end = from.len() as isize;
+        (0..end)
+            .map(|at| {
+                let sum = curve.iter().zip(-reach..).map(|(c, d)| {
+                    let at = at + d * step as isize;
+                    // The shapes keep clear of the picture's edges.
+                    if (0..end).contains(&at) {
+                        c * from[at as usize]
+                    } else {
+                        0.
+                    }
+                });
+                sum.sum::<f64>() / total
+            })
+            .collect()
+    };
+    let shape: Vec<f64> = shape.pixels().chunks(4).map(|p| f64::from(p[0])).collect();
+    assert_eq!(shape.len(), w * h);
+    along(&along(&shape, 1), w)
+}
+
 #[test]
-fn shadow_falls_off_softly_and_records_the_same_layers() {
+fn a_shadow_is_its_box_blurred_by_half_the_blur() {
+    let black = Color::rgb(0, 0, 0);
+    // A sheet's corner, a menu, a pill and a knob, with how far each may be
+    // from the exact blur.
+    for (scale, r, radius, blur, most) in [
+        (1., Rect::new(100, 80, 120, 90), 18, 40, 1.),
+        (1., Rect::new(60, 60, 90, 50), 14, 24, 1.),
+        (1.5, Rect::new(40, 40, 60, 34), 10, 14, 1.),
+        (1., Rect::new(50, 50, 80, 32), 16, 24, 1.),
+        (1., Rect::new(30, 30, 60, 40), 0, 14, 1.),
+        (2., Rect::new(20, 20, 16, 16), 8, 3, 3.),
+    ] {
+        let (w, h) = (2 * r.x as u32 + r.width, 2 * r.y as u32 + r.height);
+        let mut shape = Surface::scaled(w, h, scale);
+        shape.clear(black);
+        shape.rounded(r, radius, WHITE);
+        let exact = blurred(&shape, f64::from(blur as f32 * scale / 2.));
+        let mut shadow = Surface::scaled(w, h, scale);
+        shadow.clear(black);
+        shadow.shadow(r, radius, 0, blur, WHITE);
+        let off = (shadow.pixels().chunks(4).zip(&exact))
+            .map(|(p, e)| (f64::from(p[0]) - e).abs())
+            .fold(0., f64::max);
+        assert!(off <= most, "{r:?} blurred by {blur}: {off:.2} off");
+    }
+}
+
+#[test]
+fn a_shadow_falls_off_without_a_step_and_records_one_command() {
     let draw = |s: &mut Surface| {
         s.clear(WHITE);
-        s.shadow(
-            Rect::new(40, 40, 40, 40),
-            10,
-            4,
-            14,
-            Color::rgba(0, 0, 0, 115),
-        );
+        let ink = Color::rgba(0, 0, 0, 115);
+        s.shadow(Rect::new(40, 40, 40, 40), 10, 4, 14, ink);
     };
     let mut cpu = Surface::new(120, 120);
     draw(&mut cpu);
-    // Darkest under the shape, as the full alpha; gone a blur past its edge.
-    let ink = |y: usize| 255 - pixel(&cpu, 60, y)[0] as i32;
-    assert!((ink(60) - 115).abs() <= 5, "{}", ink(60));
-    assert_eq!(ink(40 + 40 + 4 + 15), 0);
-    let mut last = ink(60);
-    for y in 61..100 {
-        assert!(ink(y) <= last, "{y}");
-        last = ink(y);
+    // Darkest under the shape, as the full alpha; gone a blur and a half
+    // past its edge.
+    let ink = |y: i32| 255 - i32::from(pixel(&cpu, 60, y as usize)[0]);
+    assert!((ink(64) - 115).abs() <= 1, "{}", ink(64));
+    assert_eq!(ink(40 + 40 + 4 + 21), 0);
+    // Never faster than the curve itself at its steepest.
+    let steepest = (115. / (7. * std::f32::consts::TAU.sqrt())).ceil() as i32;
+    for y in 64..119 {
+        let step = ink(y) - ink(y + 1);
+        assert!((0..=steepest).contains(&step), "{step} at {y}");
     }
-    // Around half way down at the offset edge, as a Gaussian edge is.
-    let edge = ink(40 + 40 + 4);
-    assert!((40..=75).contains(&edge), "{edge}");
-    // Lower on the offset's side than above the shape.
-    assert!(ink(36) < ink(40 + 40 + 4 + 4));
     let mut gpu = Surface::recorder(120, 120);
     draw(&mut gpu);
-    assert_eq!(gpu.commands().len(), 1 + 7);
+    let [_, shadow] = gpu.commands() else {
+        panic!("{:?}", gpu.commands())
+    };
+    assert_eq!(shadow.shadow(), Some((7., 21)));
+    assert_eq!(shadow.rect, Rect::new(19, 23, 82, 82));
 }
 
 #[test]
