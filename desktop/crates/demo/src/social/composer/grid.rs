@@ -4,7 +4,7 @@ use crate::composer::POP_IN;
 use stellarr_client::images::emoji::Catalog;
 use stellarr_ui::icons::draw as icon;
 use stellarr_ui::motion::{FAST, Pose};
-use stellarr_ui::text::{Face, centred_in, mono};
+use stellarr_ui::text::{Face, LineBox, mono};
 type Control = (Button, Rect, &'static str);
 
 /// Chrome lays a page out in 64ths of a pixel and rounds each edge when it
@@ -745,9 +745,9 @@ impl Grid {
             let lines = face.wrap(web!("emoji.noResults"), room);
             for (i, line) in lines.enumerate() {
                 // 13 px at 1.55.
-                let y = body.y + 24 + px(i as i32 * (2015 * PX / 100));
+                let y = LineBox::below(13, 2015, body.y + 24, 2015 * i as i32);
                 let x = px(self.left) + 12;
-                face.draw(s, x, y + centred_in(13, 2015, 20), line, DIM);
+                face.draw(s, x, y, line, DIM);
             }
             return;
         }
@@ -792,7 +792,7 @@ impl Grid {
                 Face::new(11, 700).tracking(90).draw(
                     s,
                     r.x + 2,
-                    r.y + 8 + centred(11, 18),
+                    LineBox::centred(11, r.y + 8, 18),
                     &heading(section.group).to_uppercase(),
                     DIM,
                 );
@@ -814,11 +814,13 @@ impl Grid {
         let end = r.x + r.width as i32 - 12;
         s.with_clip(f, |s| s.rounded(r, 14, ROOM));
         s.fill(Rect::new(f.x, f.y, f.width, 1), tones.line_subtle);
-        // The words are centred in what the rule leaves, half a pixel down.
+        // Everything is centred in what the rule leaves, the pictures half a
+        // pixel down.
         let (y, h) = (f.y + 1, f.height);
+        let words = LineBox::centred(13, y, h - 1);
         let Some(i) = self.named(p) else {
             let text = web!("emoji.choose");
-            return label(s, r.x + 12, y + centred(13, h), end, text, 13, DIM);
+            return label(s, r.x + 12, words, end, text, 13, DIM);
         };
         let own = self.cell(i);
         let (code, wide) = match EMOJI.get(own) {
@@ -840,10 +842,10 @@ impl Grid {
             limit -= pill as i32 + 10;
             let at = Rect::new(end - pill as i32, y + (h as i32 - 22) / 2, pill, 22);
             s.rounded(at, 11, OVER);
-            face.draw(s, at.x + 7, at.y + centred(11, 22), tag, DIM);
+            face.draw(s, at.x + 7, LineBox::centred(11, at.y, 22), tag, DIM);
         }
         let x = r.x + 22 + wide as i32;
-        elide_mono(s, x, y + centred(13, h), limit, &code);
+        elide_mono(s, x, words, limit, &code);
     }
 }
 /// The page's outline of what the keys are on: two pixels, two away.
@@ -852,7 +854,7 @@ fn ring(s: &mut Surface, r: Rect, radius: u32, tones: &Tones) {
     s.border(out, radius + 4, 2, tones.accent_quiet);
 }
 /// A shortcode in the foot, cut with an ellipsis where it would cross `end`.
-fn elide_mono(s: &mut Surface, x: i32, y: i32, end: i32, code: &str) {
+fn elide_mono(s: &mut Surface, x: i32, y: LineBox, end: i32, code: &str) {
     let room = (end - x).max(0) as u32;
     if mono::width(code, 13) <= room {
         return mono::draw(s, x, y, code, 13, INK);

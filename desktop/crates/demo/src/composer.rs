@@ -6,7 +6,7 @@
 use super::*;
 use stellarr_ui::icons::draw as icon;
 use stellarr_ui::motion::{BASE, Calm, FAST, Keyframes, Pose};
-use stellarr_ui::text::{Face, centred, centred_in};
+use stellarr_ui::text::{Face, LineBox};
 pub(crate) mod chips;
 mod emoji;
 mod intake;
@@ -282,7 +282,7 @@ impl ChatScene {
             face.draw(
                 s,
                 c.x + (c.width as i32 - face.width(name) as i32) / 2,
-                c.y + centred(10, c.height),
+                LineBox::centred(10, c.y, c.height),
                 name,
                 color,
             )
@@ -396,7 +396,7 @@ impl ChatScene {
                 if text.is_empty() || x >= end {
                     continue;
                 }
-                let y = r.y + centred(face.size(), r.height);
+                let y = LineBox::centred(face.size(), r.y, r.height);
                 view::label_face(s, x, y, end, text, face, color);
                 x += face.width(text) as i32 + 6;
             }
@@ -454,10 +454,11 @@ impl ChatScene {
     }
     /// `.composer-error` under a box: 12 px at 1.5, six under it.
     pub(crate) fn paint_refusal(&self, s: &mut Surface, frame: Rect, words: &str) {
-        let y = frame.y + frame.height as i32 + 6 + centred_in(12, 1800, 18);
+        let top = frame.y + frame.height as i32 + 6;
         let face = Face::regular(12);
         for (i, line) in face.wrap(words, frame.width).enumerate() {
-            face.draw(s, frame.x, y + 18 * i as i32, line, RED);
+            let y = LineBox::below(12, 1800, top, 1800 * i as i32);
+            face.draw(s, frame.x, y, line, RED);
         }
     }
 }

@@ -200,11 +200,16 @@ impl ChatScene {
         let left = card.x + (sides / 2) as i32;
         let right = card.x + (card.width - sides / 2) as i32;
         let middle = |w: u32| (mid - w as i32 / 2).max(left);
-        let line = (middle(TITLE.width(&title)), y + centred(16, 26), right);
+        let line = (
+            middle(TITLE.width(&title)),
+            LineBox::centred(16, y, 26),
+            right,
+        );
         crate::room_header::elide_face(s, line, &title, TITLE, INK);
         y += 26;
         let x = middle(width(limits, 13));
-        crate::room_header::elide(s, x, y + centred(13, 21), right, limits, 13, DIM);
+        let y = LineBox::centred(13, y, 21);
+        crate::room_header::elide(s, x, y, right, limits, 13, DIM);
     }
 }
 

@@ -593,20 +593,20 @@ impl ChatScene {
             s.rounded(Rect::new(x, y, 8, 8), 4, RED);
             x += 15;
         }
-        let y = laid.top + centred(12, laid.size);
+        let y = LineBox::centred(12, laid.top, laid.size);
         if !small {
             Face::regular(12).draw(s, x, y, &row.words(), BODY);
         }
         self.paint_wave(s, row, laid.wave, small);
         let color = if row.near() { RED } else { DIM };
         let face = tape_face(small);
-        let y = laid.top + centred(face.size(), laid.size);
+        let y = LineBox::centred(face.size(), laid.top, laid.size);
         face.draw(s, laid.clock, y, &clock(row.shown()), color);
         if !row.error.is_empty() {
-            let y = laid.top + laid.size as i32 + 10 + centred_in(12, 1740, 17);
+            let top = laid.top + laid.size as i32 + 10;
             let width = frame.width.saturating_sub(26);
             for (i, line) in Face::regular(12).wrap(row.error, width).enumerate() {
-                let y = y + (i as i32 * 174 + 5) / 10;
+                let y = LineBox::below(12, 1740, top, 1740 * i as i32);
                 Face::regular(12).draw(s, frame.x + 13, y, line, RED);
             }
         }
@@ -663,7 +663,8 @@ impl ChatScene {
                 let line = if look.hover { tones.line_strong } else { LINE };
                 s.border(r, radius, 1, line);
                 let words = web!("common.retry");
-                Face::regular(12).draw(s, r.x + 11, r.y + centred(12, r.height), words, ink);
+                let y = LineBox::centred(12, r.y, r.height);
+                Face::regular(12).draw(s, r.x + 11, y, words, ink);
             }
         });
         if look.focus {

@@ -916,7 +916,7 @@ impl ChatScene {
             draw(
                 s,
                 r.x + (r.width as i32 - width(&label, 12) as i32) / 2,
-                r.y + centred(12, r.height),
+                LineBox::centred(12, r.y, r.height),
                 &label,
                 12,
                 BODY,
@@ -969,7 +969,7 @@ impl ChatScene {
         small.draw(
             s,
             tile.x + (TILE as i32 - small.width(&badge) as i32) / 2,
-            tile.y + centred(10, TILE),
+            LineBox::centred(10, tile.y, TILE),
             &badge,
             LILAC,
         );
@@ -978,7 +978,7 @@ impl ChatScene {
         let copy_end = (button - 8).min(copy_x + COPY as i32);
         let copy_height = NAME + STATUS * placed.status.len() as u32;
         let mut y = f.y + (f.height as i32 - copy_height as i32) / 2;
-        let line = (copy_x, y + centred(12, NAME), copy_end);
+        let line = (copy_x, LineBox::centred(12, y, NAME), copy_end);
         crate::room_header::elide_face(s, line, &chip.name, NAMED, INK);
         y += NAME as i32;
         let tone = if chip.failed() { RED } else { DIM };
@@ -997,7 +997,7 @@ impl ChatScene {
             PRESS.draw(
                 s,
                 r.x + (r.width as i32 - PRESS.width(label) as i32) / 2,
-                r.y + centred(11, r.height),
+                LineBox::centred(11, r.y, r.height),
                 label,
                 LILAC,
             );
