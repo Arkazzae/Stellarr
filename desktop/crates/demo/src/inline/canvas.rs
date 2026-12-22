@@ -173,11 +173,6 @@ impl<'a> Canvas<'a> {
             || self.surface.as_ref().is_some_and(drawn)
             || self.stops.is_some()
     }
-    pub fn prose(&mut self, p: &Prose, revealed: &[bool]) {
-        let laid = p.laid(self.set);
-        self.lines(p, &laid, i32::MAX, revealed);
-        self.y += laid.height as i32;
-    }
     /// The lines that start less than `cut` px down.
     fn lines(&mut self, p: &Prose, laid: &Laid, cut: i32, revealed: &[bool]) {
         for line in laid.lines.iter().take_while(|line| line.y < cut) {
