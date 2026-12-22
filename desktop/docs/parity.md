@@ -260,7 +260,7 @@ Known differences:
 
 **Web:** `styles/themes/font-faces.css` and each element's CSS type. **Desktop:** [text](../crates/ui/src/text.rs), [generated files](../DEVELOPMENT.md#generated-files).
 
-At 100 % the letters are cut from Chrome's page text at the web's sizes and weights, and pairs kern by Chrome's own measurements. Above 100 % Outfit is drawn at the display's size with the same widths.
+At 100 % the letters are cut from Chrome's page text at the web's sizes and weights, and pairs kern by Chrome's own measurements. Above 100 % Outfit is drawn at the display's size with the same widths. Lines end where Chrome ends them, inside a word after a hyphen or a dash too, and the headings and notes that the web sets with `text-wrap` are evened out by Chrome's rule.
 
 Known differences:
 
