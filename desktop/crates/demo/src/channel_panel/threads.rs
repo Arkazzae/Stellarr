@@ -520,7 +520,11 @@ impl ChatScene {
         if let Some(r) = &mut self.panel.reader
             && r.target == key
         {
-            r.error = error.map(|_| crate::live::unsent(gif).into());
+            // The panel a GIF went from says so itself.
+            let told = gif && self.gifs.open();
+            r.error = error
+                .filter(|_| !told)
+                .map(|_| crate::live::unsent(gif).into());
             self.fit_thread();
         } else if error.is_some() {
             self.notice(crate::live::unsent(gif))

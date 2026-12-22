@@ -445,7 +445,11 @@ impl ChatScene {
         l.notice.clear();
         let gif = self.gifs.finish(index, error.is_some());
         if error.is_some() {
-            return self.refuse(index, unsent(gif));
+            // The panel a GIF went from says so itself.
+            if !(gif && self.gifs.open()) {
+                self.refuse(index, unsent(gif))
+            }
+            return;
         }
         let room = &mut self.rooms[index];
         if !gif {

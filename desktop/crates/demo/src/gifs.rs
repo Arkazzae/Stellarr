@@ -726,6 +726,8 @@ mod tests {
             c.finish_send(0, err);
             assert_eq!(c.room().draft.body, page);
             assert_eq!(c.gifs.open(), err.is_some());
+            // The panel says it, the field under it does not.
+            assert_eq!(c.field_told(), "");
             assert_eq!(c.room().mode.is_some(), err.is_some());
             if err.is_some() {
                 c.event(Event::Key(Key::Enter), 1);
