@@ -9,6 +9,7 @@
 //! - `size W H`, `scheme light|dark`
 //! - `move X Y`, `leave`, `down`, `up`, `click X Y`, `secondary X Y`,
 //!   `scroll DELTA`, `wheel DELTA`
+//! - `touch start|move|end X Y`, a finger on the main window
 //! - `text WORDS`, `key NAME`, `tab`, `backtab`, `drop PATH`
 //! - `hold` stops the scene's clock, `step MS` moves it on, `run` lets it go
 //! - `frame` draws a frame now
@@ -20,6 +21,7 @@
 //! The app closes when its standard input does.
 use super::*;
 use stellarr_demo::Key;
+use winit::event::TouchPhase;
 
 #[derive(Default)]
 pub struct Control {
@@ -115,6 +117,27 @@ impl State {
             "up" => input(vec![Event::Up]),
             "scroll" => input(vec![Event::Scroll(rest.parse()?)]),
             "wheel" => input(vec![Event::Wheel(rest.parse()?)]),
+            "touch" => {
+                let (phase, at) = rest.split_once(' ').ok_or_else(wrong)?;
+                let phase = match phase {
+                    "start" => TouchPhase::Started,
+                    "move" => TouchPhase::Moved,
+                    "end" => TouchPhase::Ended,
+                    _ => return Err(wrong().into()),
+                };
+                let (x, y) = pair::<f64>(at).ok_or_else(wrong)?;
+                let touch = Touch {
+                    device_id: DeviceId::dummy(),
+                    phase,
+                    location: LogicalPosition::new(x, y)
+                        .to_physical(self.main.window.scale_factor()),
+                    force: None,
+                    id: 0,
+                };
+                self.ticked = None;
+                self.finger(Role::Main, Some(&touch), now);
+                Ok(String::new())
+            }
             "text" => input(vec![Event::Text(rest.into())]),
             "key" => input(vec![Event::Key(key(rest).ok_or_else(wrong)?)]),
             "tab" => input(vec![Event::Tab { reverse: false }]),
