@@ -1,6 +1,6 @@
 use super::*;
 use stellarr_client::chat_ops::uploads::{Source, Waiting};
-use stellarr_client::social::{Op, View};
+use stellarr_client::social::{Op, Page, View};
 
 fn waiting(path: &std::path::Path) -> Waiting {
     Source::Path(path.to_owned()).into()
@@ -13,9 +13,10 @@ async fn call(client: &Client, notify: &Notify, op: Op) -> View {
             notify.notified().await;
             while let Some(event) = client.try_recv() {
                 match event {
-                    Event::Social(View::Changed(..) | View::Sync(_) | View::AccountChanged) => {
-                        continue;
-                    }
+                    // News, which come by themselves and answer nothing.
+                    Event::Social(
+                        View::Changed(..) | View::Sync(_) | View::Newest(_) | View::AccountChanged,
+                    ) => continue,
                     Event::Social(view) => return view,
                     Event::Ended(e) => panic!("{e}"),
                     _ => {}
@@ -25,6 +26,14 @@ async fn call(client: &Client, notify: &Notify, op: Op) -> View {
     })
     .await
     .expect("social operation timed out")
+}
+/// The page of a conversation opened for writing.
+#[track_caller]
+fn unlocked(answer: View) -> Page {
+    match answer {
+        View::Unlocked(_, page) => page,
+        other => panic!("not unlocked: {other:?}"),
+    }
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -289,11 +298,7 @@ async fn exercise(encrypted: bool) {
         assert!(matches!(submit(send(peer.clone())).await, View::Error(_)));
         let fixture: Value = serde_json::from_str(include_str!("web-epoch.json")).unwrap();
         let code = Secret::new(fixture["code"].as_str().unwrap().to_string());
-        let View::Unlocked(_, page) =
-            submit(Op::Unlock(id.clone(), peer.clone(), code.clone())).await
-        else {
-            panic!("backup did not unlock")
-        };
+        let page = unlocked(submit(Op::Unlock(id.clone(), peer.clone(), code.clone())).await);
         assert!(
             page.messages
                 .iter()
@@ -347,10 +352,7 @@ async fn exercise(encrypted: bool) {
             .unwrap()
             .error_for_status()
             .unwrap();
-        let reopened = submit(Op::Unlock(id.clone(), peer.clone(), code.clone())).await;
-        let View::Unlocked(_, older) = reopened else {
-            panic!("reopening {reopened:?}")
-        };
+        let older = unlocked(submit(Op::Unlock(id.clone(), peer.clone(), code.clone())).await);
         assert!(
             older
                 .messages
@@ -722,10 +724,7 @@ async fn exercise(encrypted: bool) {
             submit(Op::Review(id.clone(), peer.clone(), Some(pin.clone()))).await,
             View::Reviewed(_, true)
         ));
-        assert!(matches!(
-            submit(Op::Unlock(id.clone(), peer.clone(), code.clone())).await,
-            View::Unlocked(..)
-        ));
+        unlocked(submit(Op::Unlock(id.clone(), peer.clone(), code.clone())).await);
         assert!(matches!(
             submit(Op::Sealed {
                 conversation: id.clone(),
@@ -767,19 +766,28 @@ async fn exercise(encrypted: bool) {
             submit(Op::Verification(peer.clone())).await,
             View::Verification(_, Verification::Confirmed { code: ref kept, .. }) if kept == &pin
         ));
-        assert!(matches!(
-            submit(Op::Unlock(id.clone(), peer.clone(), code.clone())).await,
-            View::Unlocked(..)
-        ));
-        let View::Unlocked(_, page) = owner_call(Op::Unlock(
+        unlocked(submit(Op::Unlock(id.clone(), peer.clone(), code.clone())).await);
+        // The owner's rail reads the message with the key kept there, before
+        // the conversation is opened.
+        let newest = |e: &Event| matches!(e, Event::Social(View::Newest(m)) if m.channel_id == id && m.decrypted && m.content == "first epoch");
+        tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                while let Some(event) = other.try_recv() {
+                    if newest(&event) {
+                        return;
+                    }
+                }
+                signal.notified().await;
+            }
+        })
+        .await
+        .expect("the owner's rail did not read the newest message");
+        let open = Op::Unlock(
             id.clone(),
             guest["id"].as_str().unwrap().into(),
             owner_code.clone(),
-        ))
-        .await
-        else {
-            panic!("owner unlock")
-        };
+        );
+        let page = unlocked(owner_call(open).await);
         assert!(
             page.messages
                 .iter()
@@ -807,15 +815,8 @@ async fn exercise(encrypted: bool) {
             submit(send(request.user.id.clone())).await,
             View::Error(_)
         ));
-        assert!(matches!(
-            submit(Op::Unlock(
-                id.clone(),
-                request.user.id.clone(),
-                code.clone()
-            ))
-            .await,
-            View::Unlocked(..)
-        ));
+        let open = Op::Unlock(id.clone(), request.user.id.clone(), code.clone());
+        unlocked(submit(open).await);
         // The owner signs in on another device, so the current epoch no
         // longer covers every key. Nothing locks: the guest's next message
         // makes a new epoch for today's keys, as the web does, and the
@@ -837,10 +838,8 @@ async fn exercise(encrypted: bool) {
         let guest_id = guest["id"].as_str().unwrap().to_string();
         let covered = epoch_now().await;
         // Opening alone makes no epoch.
-        assert!(matches!(
-            owner_call(Op::Unlock(id.clone(), guest_id.clone(), owner_code.clone())).await,
-            View::Unlocked(..)
-        ));
+        let open = Op::Unlock(id.clone(), guest_id.clone(), owner_code.clone());
+        unlocked(owner_call(open).await);
         assert_eq!(epoch_now().await, covered);
         owner
             .post(format!("{origin}/api/me/encryption/devices"))
