@@ -4,7 +4,7 @@
 //! from that one layout, and so does the card's way out after it has closed.
 use super::*;
 use crate::accessibility::{Snapshot, Target, typed::Wrap};
-use crate::controls::{Button, Choice as Offer, Look, Place, State, Well};
+use crate::controls::{Button, Look, Place, State, Well};
 use crate::settings_frame::{Dragged, Scroller};
 use crate::shell::Bar;
 use accesskit::{Action as Request, Node, Role, Toggled};
@@ -1263,7 +1263,13 @@ impl ChatScene {
                 }
                 Piece::Select(r, hit, value, open) => {
                     let state = state(*r, hit, false);
-                    kit(Place::Dialog).select(s, *r, Some(&Offer::new(value)), "", *open, state)
+                    let at = State {
+                        focus: state.focus || *open,
+                        ..state
+                    };
+                    // A phone's is 44 px high, with larger text.
+                    let face = Face::new(if r.height == 44 { 16 } else { 14 }, 550);
+                    kit(Place::Dialog).native(s, *r, (value, face, INK), 14, at)
                 }
                 Piece::Bar(r, done, of) => {
                     let round = r.height / 2;
