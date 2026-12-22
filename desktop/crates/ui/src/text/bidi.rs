@@ -41,12 +41,8 @@ pub(super) fn render(
     while !text.is_empty() {
         let run = chunk(text);
         let at = target.as_mut().map(|(s, x, at, color)| {
-            (
-                &mut **s,
-                x.saturating_add((pen / 64).min(i32::MAX as u64) as i32),
-                *at,
-                *color,
-            )
+            let x = x.saturating_add((pen / 64).min(i32::MAX as u64) as i32);
+            (&mut **s, i64::from(x) << 6, *at, *color)
         });
         pen = pen.saturating_add(fallback::directional(run, size, at, |_| {}));
         text = &text[run.len()..];

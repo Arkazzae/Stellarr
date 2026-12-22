@@ -68,7 +68,7 @@ pub(super) fn glyph(
     let quarter = (pen as f64 * scale / 16.).round() as i64;
     let (x, phase) = (quarter >> 2, (quarter & 3) as u32);
     // The whole size: 16.5 px has the baseline of 16 px.
-    let baseline = row(at.y, size as u32, scale) + i64::from(at.nudge);
+    let baseline = at.row(size as u32, surface.scale());
     let tabular = font.tabular && ch.is_ascii_digit();
     let key = u64::from(ch)
         | u64::from(phase) << 21
@@ -379,6 +379,33 @@ mod tests {
                     s.commands()[0].rect.y
                 };
                 assert_eq!(first(line), first(top.into()) + nudge, "{y} at {scale}");
+            }
+        }
+    }
+
+    /// The system's fonts stand on the baseline of the Outfit letters beside
+    /// them, whatever their own measures, and code on the row its face has
+    /// in a line of its own.
+    #[test]
+    fn system_text_stands_on_its_line() {
+        use super::super::{LineBox, draw, fallback, mono};
+        let white = Color::rgb(255, 255, 255);
+        for scale in [1., 1.25, 1.5, 1.75, 2.] {
+            for size in [12, 13, 15, 16, 22] {
+                let line = LineBox::centred(size, 4, 40);
+                let foot = |paint: &dyn Fn(&mut Surface)| {
+                    let mut s = Surface::scaled(64, 64, scale);
+                    paint(&mut s);
+                    ink_rows(&s).unwrap().1
+                };
+                // The Cyrillic En, which Outfit lacks, has flat feet too.
+                let system = foot(&|s| draw(s, 8, line, "\u{41d}", size, white));
+                let outfit = foot(&|s| draw(s, 8, line, "H", size, white));
+                assert_eq!(system, outfit, "{size} px at {scale}");
+                let face = fallback::fixed();
+                let at = line.stand_fixed(size, scale, (face.ascent, face.descent));
+                let code = foot(&|s| mono::draw(s, 8, line, "H", size, white));
+                assert_eq!(i64::from(code), at.row(size, scale), "{size} px at {scale}");
             }
         }
     }

@@ -1,35 +1,125 @@
-//! Lazily initialize system font discovery only for unbaked graphemes.
+//! Lazily initialize system font discovery only for unbaked graphemes and code.
 //! Keep glyph data in memory on the rendering thread, never persist fonts.
 use super::Stand;
 use crate::paint::{Color, Rect, Surface};
-use cosmic_text::{Attrs, Buffer, FontSystem, Metrics, Shaping, SwashCache};
+use cosmic_text::{
+    Attrs, Buffer, Family, FontSystem, Metrics, Shaping, SwashCache,
+    fontdb::{Database, Style, Weight},
+};
 use std::{cell::RefCell, collections::HashMap, ffi::OsStr, path::PathBuf};
 
 struct Run {
-    buffer: Buffer,
-    advance: u64,
+    shaped: Shaped,
     last_fit: Option<(u32, usize)>,
-    image: Option<(Color, Vec<u8>)>,
     /// What was shaped, kept to shape again off scale 1.
     text: String,
     mono: bool,
-    /// The run shaped and drawn at the device size, for one scale.
-    device: Option<Device>,
+    /// The run at one display scale other than 1, shaped at the device size
+    /// so its ink is sharp there.
+    device: Option<(u32, Shaped)>,
 }
 
-/// A run at a display scale other than 1, shaped at the device size so its
-/// ink is sharp there.
-struct Device {
-    scale: u32,
+/// Text shaped at one size, with the picture of it last drawn.
+struct Shaped {
     buffer: Buffer,
+    /// In 1/64 px.
     advance: u64,
-    image: Option<(Color, Vec<u8>)>,
+    /// The row of the picture under its baseline.
+    row: i32,
+    /// The picture in one color, with the pen at one quarter of a pixel.
+    image: Option<((Color, u8), Vec<u8>)>,
+}
+impl Shaped {
+    fn new(system: &mut FontSystem, text: &str, mono: bool, metrics: Metrics) -> Self {
+        let mut buffer = Buffer::new(system, metrics);
+        let attrs = if mono {
+            Attrs::new().family(Family::Monospace)
+        } else {
+            Attrs::new()
+        };
+        buffer.set_text(system, text, &attrs, Shaping::Advanced);
+        let (advance, row) = buffer.layout_runs().next().map_or((0, 0), |r| {
+            ((r.line_w * 64.).round() as u64, r.line_y as i32)
+        });
+        Self {
+            buffer,
+            advance,
+            row,
+            image: None,
+        }
+    }
 }
 struct Fonts {
     system: FontSystem,
     cache: SwashCache,
     runs: HashMap<u32, HashMap<String, Run>>,
     count: usize,
+    fixed: Option<Fixed>,
+}
+
+/// The measures of the fixed-width face, in ems.
+#[derive(Clone, Copy)]
+pub(super) struct Fixed {
+    pub advance: f64,
+    pub ascent: f64,
+    pub descent: f64,
+}
+
+/// The fixed-width families the web names in its `--font-mono`, then those
+/// Linux desktops come with, which its `monospace` stands for there.
+const FIXED: [&str; 7] = [
+    "SF Mono",
+    "Cascadia Mono",
+    "Menlo",
+    "Consolas",
+    "DejaVu Sans Mono",
+    "Noto Sans Mono",
+    "Liberation Mono",
+];
+
+/// The first of [FIXED] a system has as an upright regular face.
+fn fixed_family(db: &Database) -> Option<&'static str> {
+    FIXED.into_iter().find(|&name| {
+        db.faces().any(|face| {
+            face.weight == Weight::NORMAL
+                && face.style == Style::Normal
+                && face.families.iter().any(|(family, _)| family == name)
+        })
+    })
+}
+
+/// The measures of the face code is drawn in, read once.
+pub(super) fn fixed() -> Fixed {
+    FONTS.with_borrow_mut(|slot| {
+        let Fonts { system, fixed, .. } = slot.get_or_insert_with(|| Fonts::new(system_fonts()));
+        *fixed.get_or_insert_with(|| {
+            let shaped = Shaped::new(system, "0", true, Metrics::new(16., 20.));
+            let glyph = (shaped.buffer.layout_runs().next())
+                .and_then(|run| run.glyphs.first().map(|g| (g.font_id, g.w / g.font_size)));
+            let measured = glyph.and_then(|(id, advance)| {
+                let font = system.get_font(id)?;
+                let face = font.rustybuzz();
+                // Windows measures a face by its own pair, unless the face
+                // asks for the typographic one.
+                let own = (face.tables().os2)
+                    .filter(|table| cfg!(windows) && !table.use_typographic_metrics())
+                    .map(|table| (table.windows_ascender(), table.windows_descender()));
+                let (ascent, descent) = own.unwrap_or((face.ascender(), face.descender()));
+                let em = f64::from(face.units_per_em());
+                Some(Fixed {
+                    advance: advance.into(),
+                    ascent: f64::from(ascent) / em,
+                    descent: -f64::from(descent) / em,
+                })
+            });
+            // No face at all: the measures of the usual ones.
+            measured.unwrap_or(Fixed {
+                advance: 0.602,
+                ascent: 0.928,
+                descent: 0.236,
+            })
+        })
+    })
 }
 thread_local! {
     static FONTS: RefCell<Option<Fonts>> = const { RefCell::new(None) };
@@ -85,10 +175,7 @@ fn system_fonts() -> FontSystem {
 /// Adds faces to a font system. It sorts out the monospaced faces, and
 /// those of each script, only when made, so it is made again over the
 /// larger database; added in place, code would find no monospaced face.
-fn with_faces(
-    system: FontSystem,
-    add: impl FnOnce(&mut cosmic_text::fontdb::Database),
-) -> FontSystem {
+fn with_faces(system: FontSystem, add: impl FnOnce(&mut Database)) -> FontSystem {
     let (locale, mut db) = system.into_locale_and_db();
     add(&mut db);
     FontSystem::new_with_locale_and_db(locale, db)
@@ -129,48 +216,46 @@ impl Fonts {
                 }
             });
         }
+        if let Some(family) = fixed_family(system.db()) {
+            system.db_mut().set_monospace_family(family);
+        }
         Self {
             system,
             cache: SwashCache::new(),
             runs: HashMap::new(),
             count: 0,
+            fixed: None,
         }
     }
 }
 
-pub(super) fn render(
-    value: &str,
-    size: u32,
-    target: Option<(&mut Surface, i32, Stand, Color)>,
-) -> u64 {
+/// Where a run is drawn: its pen, in 1/64 pixels, and its line.
+pub(super) type Target<'a> = (&'a mut Surface, i64, Stand, Color);
+
+pub(super) fn render(value: &str, size: u32, target: Option<Target>) -> u64 {
     render_family(value, size, target, false)
 }
-pub(super) fn render_family(
-    value: &str,
-    size: u32,
-    target: Option<(&mut Surface, i32, Stand, Color)>,
-    mono: bool,
-) -> u64 {
-    with_run(value, size, mono, false, |run, system, cache, h| {
-        if let Some((s, x, at, color)) = target {
-            run.paint(s, x, at, color, (system, cache), h);
+pub(super) fn render_family(value: &str, size: u32, target: Option<Target>, mono: bool) -> u64 {
+    with_run(value, size, mono, false, |run, system, cache| {
+        if let Some(target) = target {
+            run.paint(target, size, (system, cache));
         }
-        run.advance
+        run.shaped.advance
     })
 }
 
 pub(super) fn directional(
     value: &str,
     size: u32,
-    target: Option<(&mut Surface, i32, Stand, Color)>,
+    target: Option<Target>,
     inspect: impl FnOnce(&Buffer),
 ) -> u64 {
-    with_run(value, size, false, true, |run, system, cache, h| {
-        inspect(&run.buffer);
-        if let Some((s, x, at, color)) = target {
-            run.paint(s, x, at, color, (system, cache), h);
+    with_run(value, size, false, true, |run, system, cache| {
+        inspect(&run.shaped.buffer);
+        if let Some(target) = target {
+            run.paint(target, size, (system, cache));
         }
-        run.advance
+        run.shaped.advance
     })
 }
 
@@ -183,8 +268,8 @@ pub(super) fn directional_fit(
     measure: impl FnOnce() -> usize,
 ) -> usize {
     debug_assert!(value.len() <= MAX_BYTES);
-    let known = with_run(value, size, false, true, |run, _, _, _| {
-        if (run.advance + 32) / 64 <= u64::from(limit) {
+    let known = with_run(value, size, false, true, |run, _, _| {
+        if (run.shaped.advance + 32) / 64 <= u64::from(limit) {
             Some(value.len())
         } else {
             run.last_fit
@@ -194,7 +279,7 @@ pub(super) fn directional_fit(
     });
     known.unwrap_or_else(|| {
         let end = measure();
-        with_run(value, size, false, true, |run, _, _, _| {
+        with_run(value, size, false, true, |run, _, _| {
             run.last_fit = Some((limit, end))
         });
         end
@@ -210,7 +295,7 @@ fn with_run<T>(
     size: u32,
     mono: bool,
     directional: bool,
-    f: impl FnOnce(&mut Run, &mut FontSystem, &mut SwashCache, u32) -> T,
+    f: impl FnOnce(&mut Run, &mut FontSystem, &mut SwashCache) -> T,
 ) -> T {
     // Pathological single clusters must not become unbounded cache keys.
     let value = if value.len() > MAX_BYTES {
@@ -229,6 +314,7 @@ fn with_run<T>(
             cache,
             runs,
             count,
+            ..
         } = fonts;
         if *count >= 1024 {
             runs.clear();
@@ -241,28 +327,17 @@ fn with_run<T>(
         if !map.contains_key(value) {
             #[cfg(test)]
             SHAPED.set(SHAPED.get() + 1);
-            let mut buffer = Buffer::new(system, Metrics::new(size as f32, h as f32));
-            let attrs = if mono {
-                Attrs::new().family(cosmic_text::Family::Monospace)
-            } else {
-                Attrs::new()
-            };
             let source = if directional {
                 format!("{LTR}{value}")
             } else {
                 value.to_owned()
             };
-            buffer.set_text(system, &source, &attrs, Shaping::Advanced);
-            let advance = buffer
-                .layout_runs()
-                .next()
-                .map_or(0, |r| (r.line_w * 64.).round() as u64);
+            let shaped = Shaped::new(system, &source, mono, Metrics::new(size as f32, h as f32));
+            let advance = shaped.advance;
             map.insert(
                 value.into(),
                 Run {
-                    buffer,
-                    advance,
-                    image: None,
+                    shaped,
                     last_fit: None,
                     text: source,
                     mono,
@@ -273,131 +348,80 @@ fn with_run<T>(
             // combined cache even when every line contains different text.
             *count += 1 + value.len() / 16 + (advance.div_ceil(64) as usize * h as usize) / 1024;
         }
-        f(map.get_mut(value).unwrap(), system, cache, h)
+        f(map.get_mut(value).unwrap(), system, cache)
     })
 }
 impl Run {
+    /// Draws the run at the display's scale, its baseline on the device row
+    /// where text of `size` px on that line has it, as the browser puts every
+    /// font of a line on one baseline.
     fn paint(
         &mut self,
-        s: &mut Surface,
-        x: i32,
-        at: Stand,
-        color: Color,
-        fonts: (&mut FontSystem, &mut SwashCache),
-        h: u32,
-    ) {
-        if s.scale() != 1. {
-            return self.paint_device(s, x, at, color, fonts, h);
-        }
-        let (system, cache) = fonts;
-        let width = self.advance.div_ceil(64) as u32 + 4;
-        for start in (0..width).step_by(2048) {
-            let w = (width - start).min(2048);
-            let left = x.saturating_sub(2).saturating_add(start as i32);
-            if left >= s.width() as i32 {
-                break;
-            }
-            if left.saturating_add(w as i32) <= 0 {
-                continue;
-            }
-            if width > 2048 || self.image.as_ref().is_none_or(|(c, _)| *c != color) {
-                let mut data = vec![0; (w * h * 4) as usize];
-                let ink = cosmic_text::Color::rgba(color.r, color.g, color.b, color.a);
-                self.buffer.draw(system, cache, ink, |dx, dy, _, _, c| {
-                    let px = (dx + 2 - start as i32) as u32;
-                    if px < w && (dy as u32) < h && c.a() != 0 {
-                        let i = 4 * (dy as usize * w as usize + px as usize);
-                        data[i..i + 4].copy_from_slice(&[c.r(), c.g(), c.b(), c.a()]);
-                    }
-                });
-                self.image = Some((color, data));
-            }
-            s.bitmap(
-                Rect::new(left, at.y, w, h),
-                w,
-                h,
-                &self.image.as_ref().unwrap().1,
-                false,
-            );
-        }
-    }
-}
-
-impl Run {
-    /// [Run::paint] off scale 1: the run shaped again at the device size,
-    /// its pen at the device pixel nearest the logical one.
-    fn paint_device(
-        &mut self,
-        s: &mut Surface,
-        x: i32,
-        Stand { y, nudge }: Stand,
-        color: Color,
+        (s, pen, at, color): Target,
+        size: u32,
         (system, cache): (&mut FontSystem, &mut SwashCache),
-        h: u32,
     ) {
         let scale = s.scale();
-        if self
-            .device
-            .as_ref()
-            .is_none_or(|d| d.scale != scale.to_bits())
-        {
-            let metrics = self.buffer.metrics();
-            let mut buffer = Buffer::new(
-                system,
-                Metrics::new(metrics.font_size * scale, metrics.line_height * scale),
-            );
-            let attrs = if self.mono {
-                Attrs::new().family(cosmic_text::Family::Monospace)
-            } else {
-                Attrs::new()
-            };
-            buffer.set_text(system, &self.text, &attrs, Shaping::Advanced);
-            let advance = buffer
-                .layout_runs()
-                .next()
-                .map_or(0, |r| (r.line_w * 64.).round() as u64);
-            self.device = Some(Device {
-                scale: scale.to_bits(),
-                buffer,
-                advance,
-                image: None,
-            });
-        }
-        let device = self.device.as_mut().unwrap();
-        let at = |v: i32| (f64::from(v) * f64::from(scale)).round() as i64;
+        let shaped = if scale == 1. {
+            &mut self.shaped
+        } else {
+            let made = self.device.take().filter(|(of, _)| *of == scale.to_bits());
+            let (_, shaped) = self.device.insert(made.unwrap_or_else(|| {
+                let one = self.shaped.buffer.metrics();
+                let metrics = Metrics::new(one.font_size * scale, one.line_height * scale);
+                let shaped = Shaped::new(system, &self.text, self.mono, metrics);
+                (scale.to_bits(), shaped)
+            }));
+            shaped
+        };
+        let whole = |v: i64| v.clamp(i32::MIN.into(), i32::MAX.into()) as i32;
+        // Code lands on quarters of a pixel, as Outfit does. Other text may
+        // hold pictures, which have whole pixels only.
+        let quarter = if self.mono {
+            (pen as f64 * f64::from(scale) / 16.).round() as i64
+        } else {
+            let pixel = (pen + 32) >> 6;
+            (pixel as f64 * f64::from(scale)).round() as i64 * 4
+        };
+        let phase = (quarter & 3) as u8;
         let pad = (2. * scale).round() as u32;
-        let height = (h as f32 * scale).ceil() as u32;
-        let width = device.advance.div_ceil(64) as u32 + 2 * pad;
-        let top = (at(y) + i64::from(nudge)).clamp(i32::MIN.into(), i32::MAX.into()) as i32;
+        let height = (shaped.buffer.metrics().line_height).ceil() as u32;
+        let width = shaped.advance.div_ceil(64) as u32 + 2 * pad;
+        let top = whole(at.row(size, scale) - i64::from(shaped.row));
         for start in (0..width).step_by(2048) {
             let w = (width - start).min(2048);
-            let left = (at(x) - i64::from(pad) + i64::from(start))
-                .clamp(i32::MIN.into(), i32::MAX.into()) as i32;
+            let left = whole((quarter >> 2) - i64::from(pad) + i64::from(start));
             if left >= s.device_width() as i32 {
                 break;
             }
             if left.saturating_add(w as i32) <= 0 {
                 continue;
             }
-            if width > 2048 || device.image.as_ref().is_none_or(|(c, _)| *c != color) {
+            let key = (color, phase);
+            if width > 2048 || shaped.image.as_ref().is_none_or(|(k, _)| *k != key) {
                 let mut data = vec![0; (w * height * 4) as usize];
                 let ink = cosmic_text::Color::rgba(color.r, color.g, color.b, color.a);
-                device.buffer.draw(system, cache, ink, |dx, dy, _, _, c| {
+                let mut dot = |dx: i32, dy: i32, c: cosmic_text::Color| {
                     let px = (dx + pad as i32 - start as i32) as u32;
                     if px < w && (dy as u32) < height && c.a() != 0 {
                         let i = 4 * (dy as usize * w as usize + px as usize);
                         data[i..i + 4].copy_from_slice(&[c.r(), c.g(), c.b(), c.a()]);
                     }
-                });
-                device.image = Some((color, data));
+                };
+                for run in shaped.buffer.layout_runs() {
+                    for glyph in run.glyphs {
+                        let glyph = glyph.physical((f32::from(phase) / 4., 0.), 1.);
+                        let (x, y) = (glyph.x, run.line_y as i32 + glyph.y);
+                        cache.with_pixels(system, glyph.cache_key, ink, |dx, dy, c| {
+                            dot(x + dx, y + dy, c)
+                        });
+                    }
+                }
+                shaped.image = Some((key, data));
             }
-            s.device_bitmap(
-                Rect::new(left, top, w, height),
-                w,
-                height,
-                &device.image.as_ref().unwrap().1,
-                false,
-            );
+            let rect = Rect::new(left, top, w, height);
+            let data = &shaped.image.as_ref().unwrap().1;
+            s.device_bitmap(rect, w, height, data, false);
         }
     }
 }
@@ -472,7 +496,7 @@ mod tests {
                     .unwrap()
                     .runs
                     .values()
-                    .any(|map| map[text].image.is_some())
+                    .any(|map| map[text].shaped.image.is_some())
             );
         });
         clear_cache();

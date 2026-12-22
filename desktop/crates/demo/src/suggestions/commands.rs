@@ -10,7 +10,7 @@ use crate::accessibility::live::Line as Told;
 use accesskit::Live;
 use stellarr_ui::icons::draw as icon;
 use stellarr_ui::motion::{Calm, FAST, Keyframes, Pose, STANDARD};
-use stellarr_ui::text::{centred, centred_in, mono};
+use stellarr_ui::text::{LineBox, centred, centred_in, mono};
 
 /// `.card`: 4 px of room inside its edge, at most 440 px wide and 420 high.
 const WIDE: u32 = 440;
@@ -500,7 +500,8 @@ impl Flow {
             let code = code.trim_end();
             let r = Rect::new(x + left, y + top, mono::width(code, 12) + 12, 18);
             s.rounded(r, 5, OVER);
-            mono::draw(s, r.x + 6, r.y + centred(12, 18), code, 12, BODY);
+            let line = LineBox::centred(12, r.y, r.height);
+            mono::draw(s, r.x + 6, line, code, 12, BODY);
         }
         for (left, top, text, face, color) in &self.texts {
             face.draw(s, x + left, y + top, text, *color)

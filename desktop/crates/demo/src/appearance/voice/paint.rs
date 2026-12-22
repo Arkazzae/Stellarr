@@ -7,7 +7,7 @@ use crate::shell::video;
 use stellarr_ui::icons::draw as icon;
 use stellarr_ui::motion::{Curve, FAST, Pose, STANDARD, Timing};
 use stellarr_ui::paint::Fit;
-use stellarr_ui::text::{Face, centred, centred_in, mono};
+use stellarr_ui::text::{Face, LineBox, centred, centred_in, mono};
 
 /// What a pane draws that is not a control.
 pub(in crate::appearance) enum Part {
@@ -228,7 +228,7 @@ impl ChatScene {
             s.rounded(r, 6, ROOM);
             s.border(r, 6, 1, LINE);
             let (at, _) = middle(r, mono::width(key, 12), 0);
-            mono::draw(s, at, r.y + centred(12, r.height), key, 12, BODY);
+            mono::draw(s, at, LineBox::centred(12, r.y, r.height), key, 12, BODY);
             x += r.width as i32 + 4;
         }
     }

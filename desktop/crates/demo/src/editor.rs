@@ -565,9 +565,11 @@ fn code_pointer_grid_and_copy_use_the_same_source_boundaries() {
     scene.activate(Control::CodeMode);
     scene.event(Event::Text("iW界a\u{301}👋🏽".into()), 0);
     let r = scene.geometry.text;
-    assert_eq!(scene.ime_position().unwrap().0, r.x + 7 * 9);
-    scene.point_editor(r.x + 18, r.y, false);
-    scene.point_editor(r.x + 45, r.y, true);
+    // A cell is as wide as the letters of the system's own face.
+    let cells = |n| r.x + mono::width(&"0".repeat(n), 15) as i32;
+    assert_eq!(scene.ime_position().unwrap().0, cells(7));
+    scene.point_editor(cells(2), r.y, false);
+    scene.point_editor(cells(5), r.y, true);
     scene.event(Event::Key(Key::Copy), 0);
     assert_eq!(scene.take_action(), Some(Action::Copy("界a\u{301}".into())));
 }

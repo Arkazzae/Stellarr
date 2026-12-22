@@ -317,24 +317,62 @@ impl LineBox {
             return Stand { y, nudge: 0 };
         }
         // Chrome rounds the ascent of 1 em and the descent of 0.26 em at the
-        // device size, the leading over the text down and the top of the
-        // whole to the nearest row. A descent of exactly half rounds down.
+        // device size. A descent of exactly half rounds down.
         let scale = f64::from(scale);
         let em = f64::from(half) / 2. * scale;
-        let ascent = (em + 0.5).floor();
-        let descent = (0.26 * em + 0.5 - 1e-6).floor();
-        let over = ((f64::from(line) / 100. * scale - ascent - descent) / 2.).floor();
-        let mut start = (f64::from(top) + f64::from(below) / 200.) * scale;
-        if ruled {
-            start += (scale - scale.floor().max(1.)) / 2.;
-        }
-        let top = (start + 0.5).floor();
-        let nudge = (top + over + ascent) as i64 - device::row(y, size, scale);
+        let (ascent, descent) = ((em + 0.5).floor(), (0.26 * em + 0.5 - 1e-6).floor());
+        let row = device_row((line, top, below, ruled), scale, ascent, descent);
         Stand {
             y,
-            nudge: nudge as i32,
+            nudge: (row - device::row(y, size, scale)) as i32,
         }
     }
+    /// Where the system's fixed-width face stands at `scale` in a line of its
+    /// own: by its own `ascent` and `descent`, in ems, which the browser
+    /// rounds to whole device pixels one by one.
+    fn stand_fixed(self, size: u32, scale: f32, (ascent, descent): (f64, f64)) -> Stand {
+        let line = match self.0 {
+            Laid::Whole(y) => (100 * (size + 4), y, 0, false),
+            Laid::Web {
+                line,
+                y,
+                below,
+                ruled,
+                ..
+            } => (line, y, below, ruled),
+        };
+        let row = |scale: f64| {
+            let round = |em: f64| (em * f64::from(size) * scale + 0.5).floor();
+            device_row(line, scale, round(ascent), round(descent))
+        };
+        let y = row(1.) as i32 - baseline(size);
+        if scale == 1. {
+            return Stand { y, nudge: 0 };
+        }
+        let scale = f64::from(scale);
+        Stand {
+            y,
+            nudge: (row(scale) - device::row(y, size, scale)) as i32,
+        }
+    }
+}
+
+/// The device row of the baseline of text with an `ascent` and a `descent`
+/// in whole device pixels, on a line of [Laid::Web]'s height, top, distance
+/// below it and rule. The browser rounds the leading over the text down and
+/// the top of the whole to the nearest row.
+fn device_row(
+    (line, top, below, ruled): (u32, i32, i32, bool),
+    scale: f64,
+    ascent: f64,
+    descent: f64,
+) -> i64 {
+    let over = ((f64::from(line) / 100. * scale - ascent - descent) / 2.).floor();
+    let mut start = (f64::from(top) + f64::from(below) / 200.) * scale;
+    if ruled {
+        start += (scale - scale.floor().max(1.)) / 2.;
+    }
+    ((start + 0.5).floor() + over + ascent) as i64
 }
 
 /// Where a run is drawn: the top of its box size + 4 px tall in whole
@@ -344,6 +382,12 @@ impl LineBox {
 struct Stand {
     y: i32,
     nudge: i32,
+}
+impl Stand {
+    /// The device row under the baseline of text of `size` px.
+    fn row(self, size: u32, scale: f32) -> i64 {
+        device::row(self.y, size, scale.into()) + i64::from(self.nudge)
+    }
 }
 
 /// A resolved face: the cut, its glyph cache source and the size the
@@ -1160,10 +1204,8 @@ fn draw_with(surface: &mut Surface, x: i64, line: LineBox, value: &str, font: Fo
             } else {
                 // The system's text breaks the kerning run, see [Kerning].
                 kern.row = 0;
-                if let Ok(left) = i32::try_from((pen + 32) >> 6) {
-                    let target = Some((&mut *surface, left, at, color));
-                    pen += fallback::render(unit, font.size, target) as i64 + kern.space(font);
-                }
+                let target = Some((&mut *surface, pen, at, color));
+                pen += fallback::render(unit, font.size, target) as i64 + kern.space(font);
             }
         }
     }
@@ -1463,12 +1505,37 @@ mod tests {
             // The roster's head, 52 px with its line: 18 px text at 1.25.
             .chain([(18, LineBox::in_head(18, 2250, 0, 52), [31, 40, 48, 56, 65])]);
         for (size, at, rows) in boxes {
-            let ours = [1f32, 1.25, 1.5, 1.75, 2.].map(|scale| {
-                let Stand { y, nudge } = at.stand(size, scale);
-                device::row(y, size, scale.into()) + i64::from(nudge)
-            });
+            let ours =
+                [1f32, 1.25, 1.5, 1.75, 2.].map(|scale| at.stand(size, scale).row(size, scale));
             assert_eq!(ours, rows, "{size} px in {at:?}");
         }
+    }
+
+    /// The rows of Menlo in Chrome at the same scales, for a font size, a
+    /// line-height in hundredths and the height of the box around it.
+    #[test]
+    fn fixed_width_text_stands_on_the_browsers_rows() {
+        let menlo = (1901. / 2048., 483. / 2048.);
+        let measured: [(u32, u32, u32, [i64; 5]); 8] = [
+            (12, 1920, 18, [12, 16, 19, 22, 26]),
+            (12, 1920, 24, [15, 20, 24, 27, 32]),
+            (13, 2080, 20, [14, 18, 21, 25, 28]),
+            (13, 2015, 33, [20, 26, 31, 36, 42]),
+            (14, 1960, 30, [19, 25, 29, 34, 39]),
+            (15, 2400, 33, [22, 27, 33, 38, 43]),
+            (22, 3520, 44, [29, 38, 44, 52, 59]),
+            (22, 3080, 26, [20, 26, 30, 36, 41]),
+        ];
+        for (size, line, height, rows) in measured {
+            let at = LineBox::centred_in(size, line, 0, height);
+            let ours = [1f32, 1.25, 1.5, 1.75, 2.]
+                .map(|scale| at.stand_fixed(size, scale, menlo).row(size, scale));
+            assert_eq!(ours, rows, "{size} px, {line} in {height}");
+        }
+        // A whole offset is the top of a line size + 4 px tall.
+        let line = LineBox::below(13, 1700, 5, 0);
+        let row = |at: LineBox| at.stand_fixed(13, 1.5, menlo).row(13, 1.5);
+        assert_eq!(row(5.into()), row(line));
     }
 
     #[test]

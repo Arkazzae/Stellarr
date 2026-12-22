@@ -1,6 +1,6 @@
 //! Markdown fences follow web's fencedCode. Never execute or load language code.
 use super::*;
-use stellarr_ui::text::{Face, centred};
+use stellarr_ui::text::{Face, LineBox, centred};
 
 pub(super) const LANGUAGES: &[&str] = &[
     "", "rust", "ts", "js", "python", "json", "sql", "html", "css", "bash", "go", "java", "cpp",
@@ -86,17 +86,19 @@ impl ChatScene {
 // remain readable. Lexical state deliberately ends at the visual line.
 pub(super) fn highlight(
     s: &mut Surface,
-    mut x: i32,
-    y: i32,
+    x: i32,
+    y: impl Into<LineBox>,
     mut line: &str,
     size: u32,
     lang: &str,
 ) {
-    use stellarr_ui::text::mono::{draw, width};
+    use stellarr_ui::text::mono::{draw, draw_run, run_advance};
+    let y = y.into();
     if lang.is_empty() || line.len() > 4096 {
         draw(s, x, y, line, size, INK);
         return;
     }
+    let mut pen = i64::from(x) << 6;
     while !line.is_empty() {
         let c = line.chars().next().unwrap();
         let hash = matches!(
@@ -139,8 +141,8 @@ pub(super) fn highlight(
         } else {
             (c.len_utf8(), BODY)
         };
-        draw(s, x, y, &line[..n], size, color);
-        x += width(&line[..n], size) as i32;
+        draw_run(s, pen, y, &line[..n], size, color);
+        pen += run_advance(&line[..n], size) as i64;
         line = &line[n..];
     }
 }

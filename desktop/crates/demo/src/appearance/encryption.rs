@@ -22,7 +22,7 @@ use std::borrow::Cow;
 use stellarr_client::chat_ops::agenda::clock;
 use stellarr_client::encryption::{Device, Keeping, Report, Status, Task};
 use stellarr_client::social::{Op as Social, Secret};
-use stellarr_ui::text::{Face, centred, in_input, mono};
+use stellarr_ui::text::{Face, LineBox, centred, in_input, mono};
 
 const SET: u16 = 0;
 const CHANGE: u16 = 1;
@@ -977,7 +977,8 @@ impl ChatScene {
             };
             let per = per_line(r.width.saturating_sub(32));
             for (i, line) in code_lines(code.reveal(), per).into_iter().enumerate() {
-                let y = r.y + 12 + (LINE_HEIGHT * i as u32) as i32;
+                let y = r.y + 10 + (LINE_HEIGHT * i as u32) as i32;
+                let y = LineBox::centred_in(15, 100 * LINE_HEIGHT, y, LINE_HEIGHT);
                 mono::draw(s, r.x + 16, y, line, 15, INK);
             }
         });

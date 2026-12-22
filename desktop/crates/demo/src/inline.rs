@@ -6,7 +6,7 @@ use super::*;
 use std::ops::Range;
 use std::sync::Arc;
 use stellarr_client::images::emoji::{Catalog, Icon};
-use stellarr_ui::text::Face;
+use stellarr_ui::text::{Face, LineBox};
 
 #[derive(Default, Clone, Copy)]
 struct Style {
@@ -590,7 +590,8 @@ impl Canvas<'_> {
                     && let Some(s) = self.surface.as_deref_mut()
                 {
                     s.fill(Rect::new(self.x, self.y, self.column, leading), PANEL);
-                    code::highlight(s, self.x + 10, self.y, line, size, lang);
+                    let y = LineBox::centred_in(size, 100 * leading, self.y, leading);
+                    code::highlight(s, self.x + 10, y, line, size, lang);
                 }
                 self.y += leading as i32;
             }
