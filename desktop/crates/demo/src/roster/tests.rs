@@ -120,6 +120,7 @@ fn roster_capture() {
 use MenuItem as I;
 use stellarr_client::chat_ops::{Op, ResultView, admin::Request, moderation};
 use stellarr_client::social::{Op as SocialOp, Request as Invite, State, User, View};
+use stellarr_ui::motion::Reduce;
 
 fn rect(s: &ChatScene, c: Control) -> Rect {
     s.controls().into_iter().find(|(k, _)| *k == c).unwrap().1
@@ -569,6 +570,48 @@ fn volume_strip_adjusts_people_in_my_call_without_closing() {
     s.event(Event::Key(Key::Escape), 0);
     assert_eq!(s.menu_volume("Emil Polak"), None);
     assert_eq!(s.menu_volume("Ada Nowak"), None);
+}
+
+#[test]
+fn menu_rings_what_the_keyboard_is_on_and_slides_its_switches() {
+    let mut s = people(1440, 900);
+    s.voice.as_mut().unwrap().current = Some(0);
+    right_click(&mut s, Control::Person(2));
+    let l = s.menu_layout(s.shell.menu.as_ref().unwrap()).unwrap();
+    let mut window = Surface::new(1440, 900);
+    let mut paint = |s: &ChatScene, now, x: i32, y: i32| {
+        window.frame(now, Reduce::Off);
+        s.paint_menu(&mut window);
+        let at = (y as usize * 1440 + x as usize) * 4;
+        let pixel: [u8; 3] = window.pixels()[at..at + 3].try_into().unwrap();
+        (pixel, window.next_frame())
+    };
+    let row = |item| {
+        let (r, _) = l
+            .rows
+            .iter()
+            .find(|(_, s)| *s == Some(Slot::Item(item)))
+            .unwrap();
+        (r.x + 4, r.y + r.height as i32 / 2)
+    };
+    let (first, last) = (row(I::Profile), row(I::Block));
+    // The volume takes the keys, and the first action is lit beside it.
+    assert_eq!(cursor(&s), Some(Slot::Volume));
+    paint(&s, 0, 0, 0);
+    let (lit, still) = paint(&s, 1000, first.0, first.1);
+    assert_eq!(still, None);
+    assert_ne!(lit, paint(&s, 1000, last.0, last.1).0);
+    // Its ring waits for a key: a right click opened the menu.
+    let t = l.track.unwrap();
+    let bare = paint(&s, 1000, t.x - 3, t.y + 4).0;
+    s.event(Event::Key(Key::Right), 0);
+    assert_ne!(paint(&s, 1000, t.x - 3, t.y + 4).0, bare);
+    // A switch flipped in place slides its knob, once.
+    s.event(Event::Key(Key::Down), 0);
+    assert_eq!(paint(&s, 2000, 0, 0).1, None);
+    s.event(Event::Key(Key::Enter), 0);
+    assert_eq!(paint(&s, 3000, 0, 0).1, Some(3000));
+    assert_eq!(paint(&s, 3140, 0, 0).1, None);
 }
 
 #[test]

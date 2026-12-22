@@ -4,6 +4,7 @@
 //! item runs, so a member who left or a right that was withdrawn never acts.
 use super::*;
 use crate::context_menu::{Entry, Part, Place};
+use crate::controls::{Place as Kind, State};
 use stellarr_client::social::Op as SocialOp;
 use stellarr_ui::text::centred;
 
@@ -116,6 +117,9 @@ pub(crate) struct Menu {
     anchor: Rect,
     pub(crate) at: (i32, i32),
     pub(crate) cursor: Slot,
+    /// The action that is lit: the one the pointer or the keys were on last,
+    /// the first until then. A control above it has the keyboard beside it.
+    lit: Option<Slot>,
     pressed: Option<Slot>,
     sliding: bool,
 }
@@ -331,9 +335,11 @@ impl ChatScene {
             } else {
                 (anchor.x + 8, anchor.y + anchor.height as i32)
             });
-        let Some(&cursor) = self.menu_slots(id, origin).first() else {
+        let slots = self.menu_slots(id, origin);
+        let Some(&cursor) = slots.first() else {
             return false;
         };
+        let lit = slots.into_iter().find(|s| matches!(s, Slot::Item(_)));
         if self.shell.card.is_some() {
             self.clear_profile_input();
         }
@@ -344,6 +350,7 @@ impl ChatScene {
             anchor,
             at,
             cursor,
+            lit,
             pressed: None,
             sliding: false,
         });
@@ -496,6 +503,9 @@ impl ChatScene {
     fn menu_cursor(&mut self, slot: Slot) {
         if let Some(m) = &mut self.shell.menu {
             m.cursor = slot;
+            if matches!(slot, Slot::Item(_)) {
+                m.lit = Some(slot);
+            }
         }
     }
     /// Moves the keyboard cursor to stop `k`, as a screen reader's focus does.
@@ -506,9 +516,7 @@ impl ChatScene {
         let Some(&slot) = self.menu_slots(&menu.id, menu.origin).get(k) else {
             return false;
         };
-        if let Some(menu) = &mut self.shell.menu {
-            menu.cursor = slot;
-        }
+        self.menu_cursor(slot);
         true
     }
     /// Whether a switch under the volume is on for this person.
@@ -756,8 +764,12 @@ impl ChatScene {
         });
     }
     fn paint_menu_rows(&self, s: &mut Surface, menu: &Menu, l: &Layout) {
+        let kit = self.kit(Kind::Room, PANEL);
         for (k, (row, slot)) in l.rows.iter().enumerate() {
-            let on = *slot == Some(menu.cursor);
+            let state = State {
+                focus: self.keyed(*slot == Some(menu.cursor)),
+                ..State::default()
+            };
             match slot {
                 None => self.paint_context_rule(s, *row),
                 Some(Slot::Volume) => {
@@ -790,9 +802,8 @@ impl ChatScene {
                         s.rounded(bar, 2, LINE);
                         s.rounded(Rect::new(bar.x, bar.y, (knob - bar.x) as u32, 4), 2, BRAND);
                         s.rounded(Rect::new(knob - 7, mid - 7, 14, 14), 7, INK);
-                        if on {
-                            let ring = Rect::new(t.x - 3, t.y - 2, t.width + 6, t.height + 4);
-                            s.border(ring, 6, 2, LILAC);
+                        if state.focus {
+                            kit.ring(s, t, 0);
                         }
                     }
                 }
@@ -809,33 +820,14 @@ impl ChatScene {
                     let hit = menu_switch_hit(*row, self.shell.coarse);
                     let start = row.x + 9 + size + 10;
                     label(s, start, top + centred(13, 26), hit.x - 12, text, 13, INK);
-                    let hot = self.pointer.is_some_and(|(x, y)| hit.contains(x, y));
-                    let switch = self.menu_switch_on(&menu.id, *slot);
-                    paint_menu_switch(s, Rect::new(hit.x, top, 44, 26), switch, on, hot);
+                    let on = self.menu_switch_on(&menu.id, *slot);
+                    kit.switch(s, Rect::new(hit.x, top, 44, 26), on, state);
                 }
                 Some(Slot::Item(item)) => {
                     let id = ("person menu", &menu.id, menu.at, k);
-                    self.paint_context_entry(s, id, *row, &item.entry(), on);
+                    self.paint_context_entry(s, id, *row, &item.entry(), *slot == menu.lit);
                 }
             }
         }
-    }
-}
-
-/// The web's switch, as the settings draw it: 44 by 26, the knob at the end
-/// it is set to, and the focus ring around it.
-fn paint_menu_switch(s: &mut Surface, t: Rect, on: bool, focus: bool, hot: bool) {
-    let (fill, border, knob) = if on {
-        (BRAND, BRAND, ON_BRAND)
-    } else {
-        (OVER, if hot { DIM } else { LINE }, DIM)
-    };
-    s.rounded(t, 13, fill);
-    s.border(t, 13, 1, border);
-    let x = if on { t.x + 21 } else { t.x + 3 };
-    s.rounded(Rect::new(x, t.y + 3, 20, 20), 10, knob);
-    if focus {
-        let ring = Rect::new(t.x - 3, t.y - 3, t.width + 6, t.height + 6);
-        s.border(ring, 16, 2, LILAC);
     }
 }
