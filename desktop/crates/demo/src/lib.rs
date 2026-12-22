@@ -107,6 +107,8 @@ struct Row {
 
 /// `.reply-line`: the answered message on one line, and the 2 px under it.
 const REPLY_LINE: u32 = 25;
+/// The same where it is a button for a finger.
+const REPLY_TOUCH: u32 = 46;
 /// `.msg-head`: the author's name, 15 px on the page's 1.6 leading.
 const HEAD_LINE: u32 = 24;
 /// `.msg-pinned` over a pinned message.
@@ -144,13 +146,23 @@ impl Row {
             } else {
                 style.block
                     + HEAD_LINE
-                    + if self.reply.is_some() { REPLY_LINE } else { 0 }
+                    + self.reply_line(style)
                     + if self.used_command().is_some() {
                         USED_LINE + style.gap
                     } else {
                         0
                     }
             }
+    }
+    /// The answered message over the block. One that leads to its message
+    /// is as high as a finger needs where fingers are to be expected.
+    fn reply_line(&self, style: Type) -> u32 {
+        let opens = || self.wire().is_some_and(|m| m.reply_to.is_some());
+        match self.reply {
+            None => 0,
+            Some(_) if style.touch() && opens() => REPLY_TOUCH,
+            Some(_) => REPLY_LINE,
+        }
     }
     /// Where the block's own lines start, inside its padding: the reply
     /// line, then the face beside the command line and the author's name.
@@ -159,12 +171,12 @@ impl Row {
     }
     /// The author's face, 2 px down to sit on the name's line.
     fn face_top(&self, style: Type) -> u32 {
-        self.head_top(style) + if self.reply.is_some() { REPLY_LINE } else { 0 } + 2
+        self.head_top(style) + self.reply_line(style) + 2
     }
     /// The author's name and the time beside it.
     fn author_top(&self, style: Type) -> u32 {
         self.head_top(style)
-            + if self.reply.is_some() { REPLY_LINE } else { 0 }
+            + self.reply_line(style)
             + if self.used_command().is_some() {
                 USED_LINE + style.gap
             } else {
@@ -448,9 +460,14 @@ impl ChatScene {
         next.viewport.height = next.viewport.height.saturating_sub(strip);
         let chips = self.chip_strip_at(next.field, height, self.compact_composer(&next));
         next.viewport.height = next.viewport.height.saturating_sub(chips.height);
-        // The web's `max-width: 767px`: a phone's galleries have two columns.
-        let narrow = width < 768;
-        let turned = std::mem::replace(&mut self.appearance.style.narrow, narrow) != narrow;
+        // The web's `max-width: 767px`, where a phone's galleries have two
+        // columns, and `pointer: coarse`.
+        let style = Type {
+            narrow: width < 768,
+            coarse: self.shell.coarse,
+            ..self.appearance.style
+        };
+        let turned = std::mem::replace(&mut self.appearance.style, style) != style;
         let around = next.around(self.appearance.style);
         let again = turned || next.column() != self.geometry.column();
         for room in &mut self.rooms {

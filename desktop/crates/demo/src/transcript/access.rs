@@ -130,11 +130,11 @@ impl ChatScene {
                 say(
                     tree,
                     line(Line::Reply),
-                    strip(from, REPLY_LINE),
+                    strip(from, row.reply_line(style)),
                     clip,
                     &words,
                 );
-                from += REPLY_LINE;
+                from += row.reply_line(style);
             }
             if let Some(used) = row.used_command() {
                 say(

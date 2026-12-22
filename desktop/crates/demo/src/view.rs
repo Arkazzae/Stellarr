@@ -358,12 +358,7 @@ impl ChatScene {
         self.paint_reply_line(s, i, spot == Some(Spot::Reply(i)));
         self.author_face(s, left, y + msg.face_top(style) as i32, msg);
         if let Some(used) = msg.used_command() {
-            let at = top
-                + if msg.reply.is_some() {
-                    REPLY_LINE as i32
-                } else {
-                    0
-                };
+            let at = top + msg.reply_line(style) as i32;
             label(s, x, at + 2, end, &used, 13, DIM);
         }
         let top = y + msg.author_top(style) as i32;

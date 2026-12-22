@@ -53,7 +53,7 @@ impl Row {
     /// Everything under the message's text in the channel: its material,
     /// then the reaction chips.
     pub(super) fn extra_height(&self, column: u32, style: Type) -> u32 {
-        self.material_height(column, style) + self.chip_height(column)
+        self.material_height(column, style) + self.chip_height(column, style)
     }
 }
 fn reactions() -> [(&'static str, &'static str); 9] {

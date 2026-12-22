@@ -33,8 +33,8 @@ impl Reader {
         };
         let area = self.extra(b, n, style);
         let column = column(b);
-        let top = area.y + area.height as i32 - row.chip_height(column) as i32;
-        row.chip_layout(column)
+        let top = area.y + area.height as i32 - row.chip_height(column, style) as i32;
+        row.chip_layout(column, style)
             .into_iter()
             .map(|r| Rect::new(area.x + r.x, top + 6 + r.y, r.width, r.height))
             .collect()

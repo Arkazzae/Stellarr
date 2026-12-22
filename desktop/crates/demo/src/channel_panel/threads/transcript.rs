@@ -24,7 +24,7 @@ impl Row {
     fn thread_extra(&self, column: u32, style: Type) -> u32 {
         self.wire().map_or(0, |m| {
             24 * u32::from(m.pinned_at.is_some()) + self.material_height(column.min(480), style)
-        }) + self.chip_height(column)
+        }) + self.chip_height(column, style)
     }
     pub(super) fn thread_height(&self, b: Rect, style: Type) -> u32 {
         let w = column(b);

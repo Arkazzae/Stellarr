@@ -8,6 +8,8 @@ use stellarr_ui::motion::{FAST, Keyframes, Pose, STANDARD};
 /// `.react-chip`: 24 px tall, 8 px inside on both ends, 5 px between the
 /// emoji and its count, a one pixel border.
 const CHIP: u32 = 24;
+/// The same for a finger.
+const CHIP_TOUCH: u32 = 44;
 /// Between chips, across and down, and above the first row of them.
 const GAP: i32 = 6;
 /// `reactPop`: a chip whose count changed.
@@ -51,23 +53,24 @@ impl Row {
     }
     /// The chips laid out from the top-left of the strip, wrapping at
     /// `column` as `flex-wrap` does.
-    pub(crate) fn chip_layout(&self, column: u32) -> Vec<Rect> {
+    pub(crate) fn chip_layout(&self, column: u32, style: Type) -> Vec<Rect> {
+        let tall = if style.coarse { CHIP_TOUCH } else { CHIP };
         let mut out = vec![];
         let (mut x, mut y) = (0i32, 0i32);
         for (emoji, count, _) in self.reactions() {
             let w = chip_width(emoji, count);
             if x > 0 && x + w as i32 > column as i32 {
                 x = 0;
-                y += CHIP as i32 + GAP;
+                y += tall as i32 + GAP;
             }
-            out.push(Rect::new(x, y, w, CHIP));
+            out.push(Rect::new(x, y, w, tall));
             x += w as i32 + GAP;
         }
         out
     }
     /// The strip's height with the 6 px over it; none without reactions.
-    pub(crate) fn chip_height(&self, column: u32) -> u32 {
-        self.chip_layout(column)
+    pub(crate) fn chip_height(&self, column: u32, style: Type) -> u32 {
+        self.chip_layout(column, style)
             .last()
             .map_or(0, |r| GAP as u32 + (r.y + r.height as i32) as u32)
     }
@@ -81,17 +84,16 @@ impl ChatScene {
             return vec![];
         };
         let g = &self.geometry;
-        let column = g.column();
-        let h = row.chip_height(column);
+        let (column, style) = (g.column(), self.appearance.style);
+        let h = row.chip_height(column, style);
         if h == 0 {
             return vec![];
         }
         let x = g.viewport.x + g.padding() + 52;
-        let top = self.row_y(i) + self.room().timeline.height(i) as i32
-            - self.appearance.style.pad as i32
-            - h as i32
-            + GAP;
-        row.chip_layout(column)
+        let top =
+            self.row_y(i) + self.room().timeline.height(i) as i32 - style.pad as i32 - h as i32
+                + GAP;
+        row.chip_layout(column, style)
             .into_iter()
             .enumerate()
             .map(|(n, r)| {
@@ -152,18 +154,20 @@ impl ChatScene {
                     self.rail_ring(s, r, 12, 2, false);
                 }
                 let mut x = r.x + 9;
+                // What a finger's chip has over and under a plain one.
+                let y = r.y + (r.height - CHIP) as i32 / 2;
                 if custom_code(emoji).is_some() {
-                    let cell = Rect::new(x, r.y + 4, 16, 16);
+                    let cell = Rect::new(x, y + 4, 16, 16);
                     if !images::draw_emoji(s, &self.images.emoji, emoji, cell) {
                         s.rounded(cell, 4, OVER);
                     }
                     x += 16;
                 } else {
-                    draw(s, x, r.y + 3, emoji, 13, INK);
+                    draw(s, x, y + 3, emoji, 13, INK);
                     x += width(emoji, 13) as i32;
                 }
                 let color = if mine { INK } else { BODY };
-                view::reaction_face().draw(s, x + 5, r.y + 4, &count.to_string(), color);
+                view::reaction_face().draw(s, x + 5, y + 4, &count.to_string(), color);
             });
         }
     }

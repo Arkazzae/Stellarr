@@ -41,6 +41,8 @@ pub(super) struct Type {
     pub gap: u32,
     /// A window at most 767 px wide, where the web's phone rules hold.
     pub narrow: bool,
+    /// The pointer is a finger (`pointer: coarse`).
+    pub coarse: bool,
 }
 impl Default for Type {
     fn default() -> Self {
@@ -58,10 +60,15 @@ impl From<Theme> for Type {
             block: if t.compact { 4 } else { 9 },
             gap: if t.compact { 0 } else { 2 },
             narrow: false,
+            coarse: false,
         }
     }
 }
 impl Type {
+    /// Where the web lets a finger's 44 px stand in the messages.
+    pub fn touch(self) -> bool {
+        self.narrow || self.coarse
+    }
     /// `--msg-size` in px and the share of it a line takes, as the web has
     /// them, before either is rounded to what is drawn.
     pub fn measure(self) -> (f64, f64) {
@@ -304,6 +311,7 @@ impl ChatScene {
         a.tones = Tones::of(&theme, a.light());
         let style = Type {
             narrow: a.style.narrow,
+            coarse: a.style.coarse,
             ..Type::from(theme)
         };
         if style != a.style {

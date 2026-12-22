@@ -7,7 +7,7 @@ use stellarr_ui::text::{Face, LineBox};
 
 /// `.reply-ref b`: the longest name it shows whole.
 const NAME: u32 = 180;
-/// 13 px on 1.6 with a pixel over and under it.
+/// 13 px on 1.6 with a pixel over and under it. The line has 2 px under it.
 const TALL: u32 = 23;
 
 /// The part of a row the pointer changes the look of.
@@ -92,7 +92,10 @@ impl ChatScene {
         let wide = start + width(&words, 13).min(room.saturating_sub(start));
         let top = front.row_y(i) + row.head_top(front.style) as i32;
         Some(ReplyRef {
-            area: Rect::new(x - 4, top, wide + 8, TALL),
+            area: match row.reply_line(front.style) {
+                REPLY_LINE => Rect::new(x - 4, top, wide + 8, TALL),
+                touch => Rect::new(x - 4, top, (wide + 8).max(44), touch - 2),
+            },
             name,
             words,
         })
@@ -111,7 +114,8 @@ impl ChatScene {
         let tones = &self.appearance.tones;
         let key = self.front().messages[i].key(Source::Channel, self.active, i);
         // `.reply-elbow`: 26 by 11 px, a 2 px line round a 6 px corner.
-        let elbow = Rect::new(area.x - 34, area.y + 12, 26, 11);
+        let foot = area.y + area.height as i32;
+        let elbow = Rect::new(area.x - 34, foot - 11, 26, 11);
         s.with_clip(elbow, |s| {
             s.border(Rect::new(elbow.x, elbow.y, 52, 30), 6, 2, tones.line_strong)
         });
@@ -127,8 +131,12 @@ impl ChatScene {
         let ink = s.ease("reply-ink", key, if hot { BODY } else { DIM }, FAST);
         let end = area.x + area.width as i32 - 4;
         let mut x = area.x + 4;
-        // A pixel of padding over its line on 1.6.
-        let top = LineBox::below(13, 2080, area.y, 100);
+        // A pixel of padding over its line on 1.6, or the middle of what a
+        // finger gets.
+        let top = match area.height {
+            TALL => LineBox::below(13, 2080, area.y, 100),
+            touch => LineBox::centred_in(13, 2080, area.y, touch),
+        };
         if let Some((name, wide)) = name {
             let lit = if hot { LILAC } else { BODY };
             label_face(s, x, top, x + wide as i32, &name, name_face(), lit);

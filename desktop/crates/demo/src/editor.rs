@@ -578,9 +578,7 @@ impl ChatScene {
     pub fn pointer_coarse(&mut self, coarse: bool) {
         if self.shell.coarse != coarse {
             self.shell.coarse = coarse;
-            if self.geometry.w >= 768 {
-                self.relayout()
-            }
+            self.relayout()
         }
     }
     pub fn channel_touch(&mut self, x: i32, y: i32, begin: bool) -> bool {

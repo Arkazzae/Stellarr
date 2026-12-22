@@ -50,7 +50,7 @@ fn sync(c: &mut ChatScene, rows: &[Wire]) {
             edited: m.edited_at.is_some(),
             likes: 0,
             liked: false,
-            reply: None,
+            reply: m.reply_to.as_ref().map(|q| q.preview.as_str()),
             content: &m.content,
         }),
         false,
@@ -785,7 +785,7 @@ fn reactions_toggle_against_the_server_and_wrap_at_the_column() {
     // A reaction just added leads the quick row.
     assert_eq!(c.quick_reactions()[0], "🎉");
     // Many reactions wrap onto more rows, 6 px apart, and the row grows.
-    let one = c.room().messages[0].chip_height(c.geometry.column());
+    let one = c.room().messages[0].chip_height(c.geometry.column(), c.appearance.style);
     m.reactions = ["😀", "😃", "😄", "😁", "😆", "😅", "🤣", "😂", "🙂", "🙃"]
         .iter()
         .cycle()
@@ -806,7 +806,39 @@ fn reactions_toggle_against_the_server_and_wrap_at_the_column() {
             .all(|(_, r)| r.x + r.width as i32 <= left + column)
     );
     assert!(rows.last().unwrap().1.y >= rows[0].1.y + 30);
-    assert!(c.room().messages[0].chip_height(c.geometry.column()) > one);
+    assert!(c.room().messages[0].chip_height(c.geometry.column(), c.appearance.style) > one);
+}
+
+#[test]
+fn a_finger_gets_a_taller_reply_line_and_taller_chips() {
+    let mut c = scene(1280, 800);
+    let mut m = wire("b", "other", "zgoda");
+    m.reply_to = Some(stellarr_client::Quote {
+        id: "a".into(),
+        author_name: "Ola".into(),
+        preview: "idziemy?".into(),
+    });
+    m.reactions = vec![stellarr_client::Reaction {
+        emoji: "👍".into(),
+        count: 2,
+        mine: false,
+    }];
+    sync(&mut c, &[wire("a", "me", "idziemy?"), m]);
+    let sizes = |c: &ChatScene| {
+        let (x, top) = (c.front().text(), c.row_y(1));
+        let head = c.room().messages[1].head_top(c.appearance.style) as i32;
+        let answers = (0..60)
+            .filter(|y| c.answers_at(1, x, top + head + y))
+            .count();
+        let chip = c.chip_rects(1)[0].1;
+        (c.room().timeline.height(1), answers, chip.height)
+    };
+    let plain = sizes(&c);
+    assert_eq!((plain.1, plain.2), (23, 24));
+    c.pointer_coarse(true);
+    assert_eq!(sizes(&c), (plain.0 + 21 + 20, 44, 44));
+    c.pointer_coarse(false);
+    assert_eq!(sizes(&c), plain);
 }
 
 #[test]

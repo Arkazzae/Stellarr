@@ -118,6 +118,7 @@ impl Profile {
                 block: 0,
                 gap: 0,
                 narrow: false,
+                coarse: false,
             },
             surface,
             pointer,
