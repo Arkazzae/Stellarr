@@ -145,6 +145,14 @@ impl<'a> Rows<'a> {
     pub fn phone(&self) -> bool {
         self.window < 768
     }
+    /// Whether fields are typed in at 16 px, on a phone and for a finger.
+    pub fn large(&self) -> bool {
+        self.phone() || self.p.touch
+    }
+    /// See [`Pane::tall`].
+    pub fn tall(&self, button: u32) -> u32 {
+        self.p.tall(button)
+    }
     /// The narrow rows, `max-width: 760px`.
     pub fn stacks(&self) -> bool {
         self.window <= 760
@@ -369,7 +377,7 @@ impl<'a> Rows<'a> {
         self.place(shape, copy, action)
     }
     fn place(&mut self, s: Shape, copy: &[(&str, Words)], action: Option<u32>) -> Option<Rect> {
-        const BUTTON: i32 = 32;
+        let high = self.tall(32);
         let under = s.drops && self.stacks();
         let aside = action.filter(|_| !under).map_or(0, |w| w + s.aside);
         let room = self.w.saturating_sub(aside);
@@ -379,7 +387,7 @@ impl<'a> Rows<'a> {
         let words: i32 = copy.iter().map(|(t, how)| how.tall(t, room)).sum();
         let words = words + gaps;
         let tall = if action.is_some() && !under {
-            words.max(px(BUTTON))
+            words.max(px(high as i32))
         } else {
             words
         };
@@ -391,13 +399,13 @@ impl<'a> Rows<'a> {
         let button = action.map(|w| {
             if under {
                 self.skip(12);
-                let r = Rect::new(self.x, snap(self.y), w, BUTTON as u32);
-                self.skip(BUTTON);
+                let r = Rect::new(self.x, snap(self.y), w, high);
+                self.skip(high as i32);
                 return r;
             }
-            let y = top + if s.middle { (tall - px(BUTTON)) / 2 } else { 0 };
+            let lower = if s.middle { tall - px(high as i32) } else { 0 };
             let x = self.x + self.w as i32 - w as i32;
-            Rect::new(x, snap(y), w, BUTTON as u32)
+            Rect::new(x, snap(top + lower / 2), w, high)
         });
         self.skip(s.pad);
         button
@@ -409,6 +417,7 @@ impl<'a> Rows<'a> {
     pub fn person(&mut self, name: &str, handle: &str, action: u32) -> (Rect, Rect) {
         const FACE: u32 = 32;
         const GAP: u32 = 12;
+        let high = self.tall(32);
         self.skip(16);
         let top = self.y;
         let copy = [(name, NAME), (handle, DETAIL)];
@@ -425,15 +434,15 @@ impl<'a> Rows<'a> {
         let (face, x, y, button) = if stacks {
             let y = top + px((FACE + GAP) as i32);
             let foot = y + words + px(GAP as i32);
-            self.y = foot + px(32);
+            self.y = foot + px(high as i32);
             (
                 Rect::new(middle(FACE), snap(top), FACE, FACE),
                 middle(room),
                 y,
-                Rect::new(self.x, snap(foot), action, 32),
+                Rect::new(self.x, snap(foot), action, high),
             )
         } else {
-            let tall = words.max(px(FACE as i32));
+            let tall = words.max(px(FACE.max(high) as i32));
             self.y = top + tall;
             let mid = |h: i32| top + (tall - h) / 2;
             let right = self.x + self.w as i32 - action as i32;
@@ -441,7 +450,7 @@ impl<'a> Rows<'a> {
                 Rect::new(self.x, snap(mid(px(FACE as i32))), FACE, FACE),
                 self.x + (FACE + GAP) as i32,
                 mid(words),
-                Rect::new(right, snap(mid(px(32))), action, 32),
+                Rect::new(right, snap(mid(px(high as i32))), action, high),
             )
         };
         let mut y = y;
@@ -540,6 +549,25 @@ mod tests {
         assert_eq!(at(767, true).y, 75);
         assert_eq!(at(760, true).y, 71);
         assert_eq!(at(390, true).x, 306 - 17);
+    }
+
+    #[test]
+    fn a_row_makes_room_for_a_fingers_button() {
+        let at = |touch: bool, window: u32| {
+            let mut p = Pane::new(0, 0, 600);
+            p.touch = touch;
+            let mut rows = Rows::new(&mut p, window);
+            let row = rows.row(&[("Nazwa", NAME)], Some(90)).unwrap();
+            let row_ends = rows.y();
+            let under = rows.item(&[("Nazwa", NAME)], Some(90)).unwrap();
+            let (_, person) = rows.person("Ada", "@ada", 90);
+            assert!(row.height == under.height && row.height == person.height);
+            (row.height, row_ends)
+        };
+        for window in [1280, 760] {
+            assert_eq!(at(false, window), (32, 60));
+            assert_eq!(at(true, window), (44, 72));
+        }
     }
 
     #[test]

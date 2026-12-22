@@ -64,6 +64,13 @@ pub(crate) enum Target {
     Untrust(usize),
 }
 impl Target {
+    /// Whether its button is a small one, as all are but an open form's.
+    fn small(self) -> bool {
+        !matches!(
+            self,
+            Target::Save | Target::Cancel | Target::Edit(Editing::Link)
+        )
+    }
     /// A number for the settings sheet, which knows controls by it. It stays
     /// the same while the pane changes around the control.
     pub(crate) fn id(self) -> u16 {
@@ -527,7 +534,9 @@ impl ChatScene {
                 }
             }
         };
-        if state.off && matches!(target, Target::Way(_)) && r.height > 32 {
+        let card =
+            |p: &Piece| matches!(p, Piece::Button(_, t, _, layout::Tone::Card) if *t == target);
+        if state.off && laid.iter().any(card) {
             // `.sec-way:disabled`: the whole card at half strength.
             s.group(Pose::faded(0.5), at, draw);
         } else {

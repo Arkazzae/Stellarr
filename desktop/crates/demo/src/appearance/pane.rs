@@ -2,7 +2,7 @@ use super::rows::{Words, px, snap};
 use super::*;
 use crate::controls::{Button, Look, Place, State};
 use crate::dialog::VIEW_IN;
-use crate::settings_frame::{Danger, PaneList, PaneTab, Scroller, SettingsShell};
+use crate::settings_frame::{Danger, FINGER, PaneList, PaneTab, Scroller, SettingsShell};
 use crate::shell::Bar;
 use std::borrow::Cow;
 use stellarr_client::chat_ops::admin::assets::Picture;
@@ -100,6 +100,8 @@ pub(super) struct Pane {
     rest: i32,
     /// A phone's stylesheet, whose sections stand closer.
     pub phone: bool,
+    /// A finger is the main pointer.
+    pub touch: bool,
     pub items: Vec<Item>,
     pub decor: Vec<Decor>,
     pub pinned: Option<Pinned>,
@@ -113,6 +115,7 @@ impl Pane {
             y,
             rest: 0,
             phone: false,
+            touch: false,
             items: vec![],
             decor: vec![],
             pinned: None,
@@ -121,6 +124,10 @@ impl Pane {
     }
     pub fn end(&self) -> i32 {
         self.x + self.width as i32
+    }
+    /// How tall a button of this height is here: a finger needs more.
+    pub fn tall(&self, button: u32) -> u32 {
+        button.max(if self.touch { FINGER } else { 0 })
     }
     /// Where the next section begins, in 64ths of a pixel.
     pub fn fine(&self) -> i32 {
@@ -331,6 +338,7 @@ impl ChatScene {
         let narrow = shell.phone();
         let mut pane = Pane::new(x, 0, content);
         pane.phone = narrow;
+        pane.touch = self.shell.coarse;
         pane.set_fine(shell.top());
         match a.page {
             Page::Account => self.profile_pane(&mut pane),

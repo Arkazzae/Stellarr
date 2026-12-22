@@ -17,8 +17,8 @@ pub(crate) enum Tone {
     Card,
 }
 impl Tone {
-    /// The shared control it is, at the size of its height; none for a card.
-    pub fn button(self, label: &str, height: u32) -> Option<Button<'_>> {
+    /// The shared control it is; none for a card.
+    pub fn button(self, label: &str, small: bool) -> Option<Button<'_>> {
         let look = match self {
             Tone::Primary => Look::Primary,
             Tone::Plain | Tone::With(_) => Look::Plain,
@@ -29,11 +29,11 @@ impl Tone {
         if let Tone::With(name) = self {
             b = b.icon(name, 15);
         }
-        Some(if height < 36 { b.small() } else { b })
+        Some(if small { b.small() } else { b })
     }
-    /// How wide it is in `place` at that height.
-    pub fn width(self, label: &str, place: Place, height: u32) -> u32 {
-        self.button(label, height).map_or(0, |b| place.width(&b))
+    /// How wide it is in `place`.
+    pub fn width(self, label: &str, place: Place, small: bool) -> u32 {
+        self.button(label, small).map_or(0, |b| place.width(&b))
     }
 }
 #[derive(Clone)]
@@ -85,7 +85,7 @@ impl ChatScene {
             Piece::Said(..) => {}
             Piece::Text(x, y, text, face, color) => face.draw(s, *x, *y, text, *color),
             Piece::Icon(name, x, y, size, color) => icon(s, name, *x, *y, *size, *color),
-            Piece::Button(r, target, label, t) => match t.button(label, r.height) {
+            Piece::Button(r, target, label, t) => match t.button(label, target.small()) {
                 Some(b) => kit.button(s, *r, &b, keyed),
                 None => {
                     let (fill, line) = if state.hot && !state.off {

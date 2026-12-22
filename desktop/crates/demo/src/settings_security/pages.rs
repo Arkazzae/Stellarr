@@ -156,7 +156,7 @@ fn named(out: &mut Vec<Piece>, target: Target, name: String) {
 impl ChatScene {
     /// A small button's width on the sheet.
     fn small(label: &str, tone: Tone) -> u32 {
-        tone.width(label, Place::Sheet, 32)
+        tone.width(label, Place::Sheet, true)
     }
     /// `.sec-row` with its button, if it has one.
     fn sec_row(
@@ -320,7 +320,8 @@ impl ChatScene {
         let how = Words::new(13, 400, 160, DIM);
         let lead = how.face().width(label);
         // The words stand in the middle of the buttons beside them.
-        let y = f.fine() + (px(32) - how.line()) / 2;
+        let high = f.tall(32);
+        let y = f.fine() + (px(high as i32) - how.line()) / 2;
         f.set(f.x(), y, f.w(), label, how);
         let (x, end) = (f.x(), f.x() + f.w() as i32);
         let mut at = x + lead as i32 + 4 + 8;
@@ -330,9 +331,9 @@ impl ChatScene {
             let w = Self::small(label, tone);
             if at > x && at + w as i32 > end {
                 at = x;
-                f.skip(32 + 8);
+                f.skip(high as i32 + 8);
             }
-            let r = Rect::new(at, f.y(), w, 32);
+            let r = Rect::new(at, f.y(), w, high);
             out.push(Piece::Button(r, Target::Way(way), label.to_owned(), tone));
             let way_named = way_title(way);
             let spoken = tr_fmt!(
@@ -343,7 +344,7 @@ impl ChatScene {
             named(out, Target::Way(way), spoken);
             at += w as i32 + 8;
         }
-        f.skip(32 + 16);
+        f.skip(high as i32 + 16);
     }
     /// `.sec-ways`: a card for each way to prove it is you, as many side by
     /// side as fit at 180 px or more, those on one line equally tall.
@@ -534,12 +535,13 @@ impl ChatScene {
                     "Ich habe den Link schon"
                 );
                 let send = web!("account.sendEmailLink");
-                let wide = |label, tone: Tone| tone.width(label, Place::Sheet, 36);
+                let wide = |label, tone: Tone| tone.width(label, Place::Sheet, false);
                 let w = wide(have, Tone::Quiet).min(f.w());
                 let others = wide(send, Tone::Primary) + wide(web!("common.cancel"), Tone::Quiet);
-                let r = Rect::new(f.x(), f.y(), w, 36);
+                let high = f.tall(36);
+                let r = Rect::new(f.x(), f.y(), w, high);
                 if w + others + 16 > f.w() {
-                    f.skip(36 + 8);
+                    f.skip(high as i32 + 8);
                 }
                 let link = Target::Edit(Editing::Link);
                 out.push(Piece::Button(r, link, have.into(), Tone::Quiet));
@@ -580,7 +582,7 @@ impl ChatScene {
         let y = f.set(x, y, w, label, Words::new(13, 500, 160, INK)) + px(6);
         // `.set-input` is a line at 1.6 with 11 px and a border on each
         // side, 14 px or, against the zoom of a phone, 16.
-        let size = if f.phone() { 16 } else { 14 };
+        let size = if f.large() { 16 } else { 14 };
         let tall = Words::new(size, 400, 160, INK).line() + px(24);
         let top = (y + 32) >> 6;
         let r = Rect::new(x, top, w, (tall >> 6) as u32);
@@ -597,13 +599,14 @@ impl ChatScene {
         let save = if running { web!("common.saving") } else { save };
         let cancel = web!("common.cancel");
         let end = f.x() + f.w() as i32;
-        let w = Tone::Primary.width(save, Place::Sheet, 36);
-        let r = Rect::new(end - w as i32, f.y(), w, 36);
-        let cw = Tone::Quiet.width(cancel, Place::Sheet, 36);
-        let c = Rect::new(r.x - 8 - cw as i32, r.y, cw, 36);
+        let w = Tone::Primary.width(save, Place::Sheet, false);
+        let high = f.tall(36);
+        let r = Rect::new(end - w as i32, f.y(), w, high);
+        let cw = Tone::Quiet.width(cancel, Place::Sheet, false);
+        let c = Rect::new(r.x - 8 - cw as i32, r.y, cw, high);
         out.push(Piece::Button(c, Target::Cancel, cancel.into(), Tone::Quiet));
         out.push(Piece::Button(r, Target::Save, save.into(), Tone::Primary));
-        f.skip(36 + 18);
+        f.skip(high as i32 + 18);
     }
 
     /// The providers: what is linked, oldest first, then each one here the
@@ -706,10 +709,11 @@ impl ChatScene {
                     f.skip(16);
                     let label = web!("security.sessions.signOutOthers");
                     let w = Self::small(label, Tone::Plain);
-                    let r = Rect::new(f.x(), f.y(), w, 32);
+                    let high = f.tall(32);
+                    let r = Rect::new(f.x(), f.y(), w, high);
                     let all = Target::RevokeOthers;
                     out.push(Piece::Button(r, all, label.into(), Tone::Plain));
-                    f.skip(32 + 16);
+                    f.skip(high as i32 + 16);
                 }
             });
         }

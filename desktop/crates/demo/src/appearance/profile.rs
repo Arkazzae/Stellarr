@@ -19,6 +19,8 @@ use stellarr_ui::text::{Face, centred};
 const LIMITS: [usize; 3] = [64, 32, 2000];
 /// `.pf-bio-tools`, with its line.
 const TOOLS: i32 = 40;
+/// The side of a button in it.
+const TOOL: u32 = 30;
 /// How high the bio's field can be dragged, and the corner that is dragged.
 const AREA: (i32, i32) = (120, 280);
 const CORNER: u32 = 15;
@@ -544,10 +546,11 @@ impl ChatScene {
         if l.dialog.width < GRID.0 + 2 * GRID_SIDE {
             return None;
         }
-        // The eye stands 5 px in from the box's line and as much under it.
-        let x = eye.rect.x + 36 - 4 - GRID.0 as i32;
+        // The eye stands 5 px in from the box's line.
+        let x = eye.rect.x + (eye.rect.width + 6 - 4) as i32 - GRID.0 as i32;
+        let top = eye.rect.y - tool_top(eye.rect.height) / px(1);
         let h = GRID.1.min(l.body.height.saturating_sub(2 * GRID_SIDE));
-        Some(Rect::new(x, eye.rect.y - 5 + 44, GRID.0, h))
+        Some(Rect::new(x, top + 44, GRID.0, h))
     }
     /// The grid on screen. A phone's stands at the foot of the sheet, and no
     /// other leaves the sheet, however far its toolbar is scrolled.
@@ -858,12 +861,10 @@ impl ChatScene {
             p.y += 60;
             if failed {
                 let label = tr!("Spróbuj ponownie", "Try again", "Erneut versuchen");
-                p.item(
-                    Rect::new(p.x + 20, p.y, sheet_button(label), 32),
-                    Target::Reload,
-                    label,
-                );
-                p.y += 52;
+                let high = p.tall(32);
+                let r = Rect::new(p.x + 20, p.y, sheet_button(label), high);
+                p.item(r, Target::Reload, label);
+                p.y += high as i32 + 20;
             }
             p.close();
         }
@@ -884,9 +885,10 @@ impl ChatScene {
             let w = Place::Sheet.width(&Button::new(Look::Plain, label).small());
             let (x, room) = rows.inside();
             let x = x + 1 + room as i32 - w as i32;
-            let r = Rect::new(x, rows.y(), w, 32);
+            let high = rows.tall(32);
+            let r = Rect::new(x, rows.y(), w, high);
             rows.control(r, Target::Unpicture(Picture::Banner), label);
-            rows.skip(32 + 14);
+            rows.skip(high as i32 + 14);
         }
         let mut bio = 0;
         rows.boxed(|r| bio = self.profile_form(r));
@@ -995,7 +997,7 @@ impl ChatScene {
     /// top of the bio's box, in 64ths.
     fn profile_form(&self, r: &mut Rows) -> i32 {
         // `.set-input` is a line at 1.6 with 11 px and a border on each side.
-        let size = if r.phone() { 16 } else { 14 };
+        let size = if r.large() { 16 } else { 14 };
         let input = Words::new(size, 400, 160, INK).line() + px(24);
         let rows = [
             (
@@ -1027,8 +1029,8 @@ impl ChatScene {
         } else if let Some(tall) = pr.tall {
             px(tall)
         } else {
-            // `rows={6}`, in the larger text of a phone where it is one.
-            let size = if r.phone() { 16 } else { 14 };
+            // `rows={6}`, in the larger text where that is.
+            let size = if r.large() { 16 } else { 14 };
             6 * Words::new(size, 400, 155, INK).line() + px(24)
         };
         // Its count is tabular, at the other end from the hint.
@@ -1039,7 +1041,10 @@ impl ChatScene {
         let room = wide.saturating_sub(28 + counted);
         let said = META.tall(hint, room);
         let foot = (said + px(11)).max(px(28));
-        let tall = px(TOOLS + 2) + area + foot;
+        // 3 px over and under the buttons, and the line.
+        let side = r.tall(TOOL);
+        let tools = TOOLS.max(side as i32 + 7);
+        let tall = px(tools + 2) + area + foot;
         let copy = [
             (web!("account.aboutMe"), LABEL),
             (web!("account.bioDetail"), SENTENCE),
@@ -1047,24 +1052,25 @@ impl ChatScene {
         let y = r.beside(&copy, tall);
         r.decor(Decor::Input(placed(x, w, y, tall)));
         let rule = |y| Decor::Rule(Rect::new(inner, snap(y), wide, 1));
-        r.decor(rule(y + px(TOOLS)));
-        // 39 px over that line hold buttons of 30.
-        let tool = |x, k, label| (Rect::new(x, snap(y + px(11) / 2), 30, 30), k, label);
+        r.decor(rule(y + px(tools)));
+        let from = snap(y + tool_top(side));
+        let tool = |x, k, label| (Rect::new(x, from, side, side), k, label);
         let eye = if pr.preview {
             web!("account.backToEditing")
         } else {
             web!("account.showPreview")
         };
+        let nth = |k: i32| inner + 5 + k * (side as i32 + 2);
         for (at, k, label) in [
-            tool(inner + 5, 0, web!("account.bold")),
-            tool(inner + 37, 1, web!("account.italic")),
-            tool(inner + 69, 2, web!("account.addLink")),
-            tool(inner + 101, 3, web!("account.addEmoji")),
-            tool(inner + wide as i32 - 35, 4, eye),
+            tool(nth(0), 0, web!("account.bold")),
+            tool(nth(1), 1, web!("account.italic")),
+            tool(nth(2), 2, web!("account.addLink")),
+            tool(nth(3), 3, web!("account.addEmoji")),
+            tool(inner + wide as i32 - 5 - side as i32, 4, eye),
         ] {
             r.control(at, Target::Format(k), label);
         }
-        let top = y + px(1 + TOOLS);
+        let top = y + px(1 + tools);
         if pr.preview {
             let lines = placed(inner + 12, text, top + px(12), area - px(24));
             r.decor(Decor::Bio(lines));
@@ -1149,7 +1155,7 @@ impl ChatScene {
                 let pose = Pose::faded(if off { 0.45 } else { 1. });
                 s.group(pose, r, |s| {
                     s.rounded(r, 6, fill);
-                    let inset = (30 - side) as i32 / 2;
+                    let inset = (r.width - side) as i32 / 2;
                     icon(s, name, r.x + inset, r.y + inset, side, ink);
                 });
                 if self.keyed(focus) {
@@ -1159,7 +1165,9 @@ impl ChatScene {
             Target::Picture(kind) => {
                 let own = p.account.as_ref().and_then(|a| kind.url(a));
                 let keyed = self.keyed(focus);
-                let veil = if hot || keyed { 1f32 } else { 0. };
+                // Without a pointer to rest on it, it is always up.
+                let still = self.shell.coarse;
+                let veil = if hot || keyed || still { 1f32 } else { 0. };
                 let veil = s.ease("pf veil", kind == Picture::Avatar, veil, FAST);
                 if kind == Picture::Banner {
                     self.paint_profile_banner(s, r, own);
@@ -1169,7 +1177,13 @@ impl ChatScene {
                     view::avatar(self, s, r.x, r.y, r.width, &self.shell.me_id, None);
                 }
                 if veil > 0. {
-                    s.group(Pose::faded(veil), r, |s| paint_veil(s, r, kind, item.label));
+                    s.group(Pose::faded(veil), r, |s| {
+                        if still && kind == Picture::Banner {
+                            paint_banner_words(s, r, item.label)
+                        } else {
+                            paint_veil(s, r, kind, item.label)
+                        }
+                    });
                 }
                 let kit = self.kit(Place::Sheet, ROOM);
                 if kind == Picture::Banner {
@@ -1228,6 +1242,30 @@ fn paint_veil(s: &mut Surface, r: Rect, kind: Picture, label: &str) {
     icon(s, "camera", x, y, CAMERA, WHITE);
     let text = x + (CAMERA + 8) as i32;
     face.draw(s, text, r.y + centred(13, r.height), label, WHITE);
+}
+/// What the background's button says where nothing can rest on it: at its
+/// lower right corner, over a fade from 38% of its height down.
+fn paint_banner_words(s: &mut Surface, r: Rect, label: &str) {
+    const CAMERA: u32 = 18;
+    let words = Words::new(13, 550, 160, WHITE);
+    for row in 0..r.height {
+        let share = (row as f32 + 0.5) / r.height as f32;
+        let share = ((share - 0.38) / 0.62).max(0.);
+        let line = Rect::new(r.x, r.y + row as i32, r.width, 1);
+        s.fill(line, Color::rgba(0, 0, 0, (share * 184.).round() as u8));
+    }
+    let (right, foot) = (r.x + r.width as i32 - 12, r.y + r.height as i32 - 10);
+    let x = right - words.face().width(label) as i32;
+    let (lead, side) = ((CAMERA + 8) as i32, CAMERA as i32);
+    icon(s, "camera", x - lead, foot - side, CAMERA, WHITE);
+    let line = words.at(px(foot) - words.line());
+    words.face().draw(s, x, line, label, WHITE);
+}
+/// How far under the top of the bio's box a button of its toolbar stands, in
+/// 64ths: under the box's line, in the middle of what is over the toolbar's.
+fn tool_top(side: u32) -> i32 {
+    let tools = TOOLS.max(side as i32 + 7);
+    px(1) + px(tools - 1 - side as i32) / 2
 }
 /// Chrome's mark on a field that can be dragged higher: two slanting lines,
 /// each dark with a light one along it, 3 px from the field's corner `r`.
@@ -1459,6 +1497,30 @@ mod tests {
         c.event(Event::Key(Key::Down), 0);
         assert_eq!(c.appearance.profile.fields[2].caret, 5);
         assert_eq!(c.appearance.focus, Some(Target::Field(2)));
+    }
+    /// `pointer: coarse` in Chrome: 44 px squares with 3 px round them, and
+    /// 16 px in the fields.
+    #[test]
+    fn a_finger_gets_larger_tools_and_fields() {
+        let mut c = sheet(1280, 800);
+        let field = rect(&c, Target::Field(0)).height;
+        let small = rect(&c, Target::Format(0));
+        let lead = small.x - rect(&c, Target::Field(2)).x;
+        c.pointer_coarse(true);
+        assert!(rect(&c, Target::Field(0)).height >= field + 3);
+        let tools = [0, 1, 2, 3, 4].map(|k| rect(&c, Target::Format(k)));
+        assert!(tools.iter().all(|r| (r.width, r.height) == (44, 44)));
+        assert_eq!(tools[1].x - tools[0].x, 46);
+        let bio = rect(&c, Target::Field(2));
+        assert_eq!(tools[0].x - bio.x, lead);
+        // 3 px under them and the line.
+        assert!((4..=5).contains(&(bio.y - tools[0].y - 44)));
+        assert_eq!(bio.x + bio.width as i32 - tools[4].x - 44, lead);
+        // The emoji still hang from the box's right end.
+        click(&mut c, Target::Format(3));
+        let eye = rect(&c, Target::Format(4));
+        assert_eq!(c.bio_picker_area().unwrap().x + 392, eye.x + 46);
+        c.draw(&mut Surface::recorder(1280, 800));
     }
     #[test]
     fn a_press_on_the_save_bar_is_none_on_the_field_under_it() {

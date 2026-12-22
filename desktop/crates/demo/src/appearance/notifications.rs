@@ -281,6 +281,7 @@ impl ChatScene {
         let play = web!("preference.messageSoundPlayLabel");
         let look = Button::new(Look::Quiet, play).small().icon("play", 15);
         let button = Place::Sheet.width(&look);
+        let high = rows.tall(32);
         let how = Words::new(12, 400, 145, DIM);
         let hint = web!("notifications.stage.hint");
         let room = if phone {
@@ -291,19 +292,23 @@ impl ChatScene {
         let failed = (0..(ROWS * COLUMNS) as u8).find_map(|i| self.failed(Target::Cell(i)));
         let words = how.tall(hint, room) + failed.map_or(0, |e| how.tall(e, room));
         let top = rows.fine() + px(10);
-        let tall = if phone { words } else { words.max(px(32)) };
+        let tall = if phone {
+            words
+        } else {
+            words.max(px(high as i32))
+        };
         let y = rows.set(start, top + (tall - words) / 2, room, hint, how);
         if let Some(e) = failed {
             rows.set(start, y, room, e, how.tint(RED));
         }
         let (x, y, end) = if phone {
             let y = top + tall + px(12);
-            (start, y, y + px(32))
+            (start, y, y + px(high as i32))
         } else {
             let x = start + (width - button) as i32;
-            (x, top + (tall - px(32)) / 2, top + tall)
+            (x, top + (tall - px(high as i32)) / 2, top + tall)
         };
-        rows.control(Rect::new(x, snap(y), button, 32), Target::Sound, play);
+        rows.control(Rect::new(x, snap(y), button, high), Target::Sound, play);
         rows.resume(end + px(10));
     }
     /// E-mail and push: two switches of the account, on offer only where the
@@ -329,9 +334,10 @@ impl ChatScene {
             rows.skip(if rows.stacks() { 16 } else { 25 });
             rows.say(text, how);
             rows.skip(if rows.stacks() { 10 } else { 14 });
-            let r = Rect::new(rows.x(), rows.y(), sheet_button(button), 32);
+            let high = rows.tall(32);
+            let r = Rect::new(rows.x(), rows.y(), sheet_button(button), high);
             rows.control(r, Target::Slot(Page::Notifications, RECHECK), button);
-            rows.skip(32 + 16);
+            rows.skip(high as i32 + 16);
             rows.rule();
         }
         // Until the answer is here the sentences say what the switches do.
@@ -426,7 +432,8 @@ impl ChatScene {
             Popups::Missing => None,
             Popups::Blocked => Some((21 + word.face().width(blocked), word.line())),
             Popups::Ready | Popups::Unknown => {
-                Some((Place::Sheet.width(&self.popup_button(label)), px(32)))
+                let wide = Place::Sheet.width(&self.popup_button(label));
+                Some((wide, px(rows.tall(32) as i32)))
             }
         };
         let title = web!("preference.desktopNotifications");

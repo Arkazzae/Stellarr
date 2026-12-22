@@ -923,6 +923,28 @@ fn words_in_a_form_are_picked_with_the_pointer_and_copied() {
     assert_eq!(c.account.fields[1].body, "n");
 }
 
+/// They keep their type and so their width.
+#[test]
+fn buttons_and_fields_are_tall_enough_for_a_finger() {
+    let mut c = scene(1280, 800, Page::Login);
+    click(&mut c, Target::Edit(Editing::Email));
+    let all = [Target::Remove(0), Target::Way(Way::Totp), Target::Save];
+    let sizes = |c: &mut ChatScene| {
+        all.map(|t| {
+            let r = c.security_control(t).unwrap();
+            (r.width, r.height)
+        })
+    };
+    let mouse = sizes(&mut c);
+    assert_eq!(mouse.map(|(_, h)| h), [32, 32, 36]);
+    let field = c.security_control(Target::Input(0)).unwrap().height;
+    c.pointer_coarse(true);
+    assert_eq!(sizes(&mut c), mouse.map(|(w, _)| (w, 44)));
+    let larger = c.security_control(Target::Input(0)).unwrap().height;
+    assert!(larger >= field + 3);
+    c.draw(&mut Surface::recorder(1280, 800));
+}
+
 /// With a letter as the push-to-talk key, `typing` is what keeps it a letter.
 #[test]
 fn a_letter_that_talks_is_typed_in_the_forms_and_the_steps() {
