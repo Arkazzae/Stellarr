@@ -350,20 +350,8 @@ impl Chat<'_> {
 
     fn queue_media<'a>(
         &self,
-        messages: impl DoubleEndedIterator<Item = &'a stellarr_cache::Message> + Clone,
+        messages: impl DoubleEndedIterator<Item = &'a stellarr_cache::Message>,
     ) {
-        // Preview images are copies served by our authenticated origin.
-        // Never follow an external page, animation or thumbnail URL.
-        for path in messages
-            .clone()
-            .rev()
-            .filter(|m| !m.embeds.is_empty() && !m.content.contains("||"))
-            .flat_map(|m| &m.embeds)
-            .filter_map(|e| e.thumbnail_url.as_deref())
-            .take(32)
-        {
-            crate::images::queue(&self.images, path, false);
-        }
         for file in messages.rev().flat_map(|m| &m.attachments).take(64) {
             if let Some(path) = file.poster() {
                 crate::images::queue_poster(&self.images, &path);
