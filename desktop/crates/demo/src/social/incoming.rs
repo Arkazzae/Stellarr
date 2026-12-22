@@ -6,7 +6,7 @@
 //! conversation, or an encrypted one open and unlocked. A locked one is
 //! opened and unlocked first, even when the OS activates our window.
 use super::*;
-use accessibility::{Snapshot, Target, public_text};
+use accessibility::{Snapshot, Target};
 use accesskit::{Live, Node, Role};
 use stellarr_ui::text::Face;
 
@@ -34,7 +34,7 @@ impl ChatScene {
         let decline = x + w as i32 - 13 - side as i32;
         let answer = decline - 11 - side as i32;
         let left = x + 13 + 40 + 11;
-        let words = self.call_words(c);
+        let words = self.ring_words(c);
         let lines = wrap(&words, 12, (answer - 11 - left).max(0) as u32).count() as i32;
         let copy = 19 + LINE_H * lines;
         let h = (copy.max(side as i32) + 22).max(68);
@@ -69,7 +69,7 @@ impl ChatScene {
         !encrypted(c) && !c.plain()
     }
     /// The line under the caller's name.
-    fn call_words(&self, c: &Conversation) -> std::borrow::Cow<'static, str> {
+    fn ring_words(&self, c: &Conversation) -> std::borrow::Cow<'static, str> {
         if self.unanswerable(c) {
             room::unsettled().into()
         } else if encrypted(c) {
@@ -103,18 +103,14 @@ impl ChatScene {
         let Some(c) = self.ringing_conversation() else {
             return;
         };
-        let name = if public_text(&c.peer.display_name) {
-            c.peer.display_name.as_str()
-        } else {
-            tr!("Ukryto", "Hidden", "Ausgeblendet")
-        };
+        let name = &c.peer.display_name;
         let mut node = Node::new(Role::Dialog);
         node.set_label(tr_fmt!(
             "Połączenie od {name}",
             "Call from {name}",
             "Anruf von {name}"
         ));
-        node.set_description(self.call_words(c).into_owned());
+        node.set_description(self.ring_words(c).into_owned());
         node.set_live(Live::Assertive);
         tree.push(Target::Read, card, node, false);
     }
@@ -131,12 +127,12 @@ impl ChatScene {
         s.rounded(r, 14, PANEL);
         s.border(r, 14, 1, tones.line_strong);
         let u = self.social.user(&c.peer.id).unwrap_or(&c.peer);
-        let face = (r.x + 13, r.y + (r.height as i32 - 40) / 2);
-        self.person_face(s, face, 40, u, PANEL);
+        let face = Rect::new(r.x + 13, r.y + (r.height as i32 - 40) / 2, 40, 40);
+        self.person_face(s, face, &u.id, Some(&u.presence), PANEL);
         let left = r.x + 13 + 40 + 11;
         let end = answer.x - 11;
         let room = (end - left).max(0) as u32;
-        let words = self.call_words(c);
+        let words = self.ring_words(c);
         let lines: Vec<_> = wrap(&words, 12, room).collect();
         let copy = 19 + LINE_H * lines.len() as i32;
         let mut y = r.y + (r.height as i32 - copy) / 2;
@@ -152,14 +148,15 @@ impl ChatScene {
             y += LINE_H;
         }
         let pointer = self.social.call_pointer;
-        let focus = self.social.home.focus.as_ref().filter(|_| self.social.open);
+        let focus = self.social.home.focus.as_ref();
+        let focus = focus.filter(|_| self.keyed(self.social.open));
         let refused = self.unanswerable(c);
         for (area, glyph, ground, on) in [
             (answer, "phone", BRAND, focus == Some(&Button::Answer)),
             (
                 decline,
                 "phoneX",
-                self.danger_line(),
+                tones.danger_line,
                 matches!(focus, Some(Button::Run(Op::Decline(_)))),
             ),
         ] {
@@ -404,6 +401,25 @@ mod tests {
     }
 
     #[test]
+    fn tab_reaches_the_card_over_a_conversation_and_over_the_lists() {
+        for w in [360, 768, 1440] {
+            for lists in [false, true] {
+                let mut scene = ringing_over(set("off"), set("off"));
+                scene.resize(w, 640);
+                if lists {
+                    scene.social.leave_conversation();
+                }
+                let (stops, _) = scene.dm_ring(&scene.social_buttons());
+                let decline = Button::Run(Op::Decline("dm".into()));
+                for b in [Button::Answer, decline] {
+                    let times = stops.iter().filter(|s| **s == b).count();
+                    assert_eq!(times, 1, "{w} {lists}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn a_declined_call_stays_away_until_its_caller_hangs_up() {
         let mut scene = ringing_over(set("off"), set("off"));
         let (.., decline) = scene.banner().unwrap();
@@ -472,7 +488,7 @@ mod tests {
         let mut scene = ringing_over(set("requested"), set("off"));
         let (card, answer, decline) = scene.banner().unwrap();
         assert!(card.height > 68, "the reason wraps");
-        assert!(scene.call_words(scene.ringing_conversation().unwrap()) == room::unsettled());
+        assert!(scene.ring_words(scene.ringing_conversation().unwrap()) == room::unsettled());
         press(&mut scene, answer);
         assert!(scene.take_action().is_none());
         assert!(scene.voice.as_ref().unwrap().current.is_none());

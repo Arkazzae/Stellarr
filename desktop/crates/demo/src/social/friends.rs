@@ -15,7 +15,6 @@ mod page;
 mod tests;
 
 type Controls = Vec<(Button, Rect, &'static str)>;
-pub(super) const DANGER: Color = Color::rgb(229, 72, 77);
 
 /// Friends-room state that outlives a tab switch, as `useAddFriend` does.
 #[derive(Default)]
@@ -111,41 +110,6 @@ pub(super) fn pill(s: &mut Surface, x: i32, y: i32, n: u64, line: u32) {
 /// `.fr-tab`, at 600 while it is the one shown.
 fn tab_face(on: bool) -> Face {
     Face::new(13, if on { 600 } else { 400 })
-}
-/// A `Button` from `@stellarr/ui`: primary, secondary or danger.
-pub(super) fn button(s: &mut Surface, r: Rect, text: &str, look: Color, hot: bool) {
-    button_face(s, r, text, look, hot, Face::regular(13))
-}
-/// `button` in the web's type: the `Button`'s own 13/600, `.dlg-foot`'s
-/// 14/600 or the confirm dialog's 14/550.
-pub(super) fn button_face(
-    s: &mut Surface,
-    r: Rect,
-    text: &str,
-    look: Color,
-    hot: bool,
-    face: Face,
-) {
-    let (bg, ink) = match look {
-        BRAND => (if hot { LILAC } else { BRAND }, ON_BRAND),
-        DANGER => (DANGER, ON_BRAND),
-        _ => (if hot { LINE } else { OVER }, INK),
-    };
-    s.rounded(r, 8, bg);
-    if look == OVER {
-        s.border(r, 8, 1, LINE)
-    }
-    let w = face.width(text) as i32;
-    let x = r.x + (r.width as i32 - w) / 2;
-    view::label_face(
-        s,
-        x.max(r.x + 6),
-        r.y + (r.height as i32 - 18) / 2,
-        r.x + r.width as i32 - 6,
-        text,
-        face,
-        ink,
-    );
 }
 /// What stands between two parts of the header, and what its ends keep.
 const APART: i32 = 12;

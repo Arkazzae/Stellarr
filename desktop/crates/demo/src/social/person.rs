@@ -3,6 +3,7 @@
 //! then what can be done here, the encryption switch first. One layout at
 //! every size; what does not fit scrolls under the header.
 use super::*;
+use crate::controls::{Place, SWITCH};
 use friends::custom;
 use stellarr_client::social::User;
 use stellarr_ui::icons::draw as icon;
@@ -12,7 +13,6 @@ type Controls = Vec<(Button, Rect, &'static str)>;
 
 const FACE: i32 = 64;
 /// `Switch` from `@stellarr/ui`.
-const SWITCH: (u32, u32) = (44, 26);
 /// A line of 13 px text at the page's 1.6.
 const LINE_13: i32 = 21;
 /// `.pp-facts` with its one fact: the rule, the padding and the two lines.
@@ -223,7 +223,7 @@ impl ChatScene {
         if hot {
             s.rounded(close, 6, OVER);
         }
-        if p.home.focus.as_ref() == Some(&Button::HideProfile) {
+        if self.held(&Button::HideProfile).focus {
             self.focus_ring(s, close, 6);
         }
         // Over a phone the way out is no fainter than the rest, and stays so.
@@ -239,7 +239,8 @@ impl ChatScene {
             let top = body.y - at;
             let left = x + 16;
             let end = x + w - 16;
-            self.person_face(s, (left, top + 20), FACE as u32, u, PANEL);
+            let face = Rect::new(left, top + 20, FACE as u32, FACE as u32);
+            self.person_face(s, face, &u.id, Some(&u.presence), PANEL);
             let mut y = top + 20 + FACE + 14;
             for line in &sheet.name {
                 name_face().draw(s, left, y + centred_in(20, 2800, 28), line, INK);
@@ -279,10 +280,8 @@ impl ChatScene {
         }
     }
     fn draw_person_row(&self, s: &mut Surface, row: &room::Row, r: Rect) {
-        let p = &self.social;
         let b = &row.button;
-        let hot = p.hover.as_ref() == Some(b);
-        let focus = p.home.focus.as_ref() == Some(b);
+        let at = self.held(b);
         let glyph = match b {
             Button::Ask(Op::Remove(_)) => "userMinus",
             Button::FullProfile => "user",
@@ -294,7 +293,7 @@ impl ChatScene {
         };
         let two = !row.detail.is_empty();
         // The switch's row is no button: nothing in it answers but the switch.
-        let lit = hot && row.switch.is_none();
+        let lit = at.hot && row.switch.is_none();
         let danger = matches!(b, Button::Ask(Op::Block(_)));
         let (ink, mark) = match (lit, danger) {
             (true, true) => (RED, RED),
@@ -339,19 +338,9 @@ impl ChatScene {
             }
         }
         if let Some(on) = row.switch {
-            let track = switch_track(r);
-            let (ground, line, knob, at) = if on {
-                (BRAND, BRAND, ON_BRAND, 21)
-            } else {
-                (OVER, LINE, DIM, 3)
-            };
-            s.rounded(track, 13, ground);
-            s.border(track, 13, 1, line);
-            s.rounded(Rect::new(track.x + at, track.y + 3, 20, 20), 10, knob);
-            if focus {
-                self.focus_ring(s, track, 13);
-            }
-        } else if focus {
+            let kit = self.kit(Place::Room, PANEL);
+            kit.switch(s, switch_track(r), on, at);
+        } else if at.focus {
             self.focus_ring(s, r, 10);
         }
     }

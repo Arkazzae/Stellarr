@@ -4,6 +4,7 @@
 //! right, and the encryption switch with the safety code at the top of the
 //! profile's actions.
 use super::*;
+use crate::controls::{Look, Place, State};
 use friends::{custom, presence};
 use stellarr_ui::icons::draw as icon;
 use stellarr_ui::text::{Face, baseline};
@@ -256,7 +257,7 @@ impl ChatScene {
         // The history goes on under it, so its own ground comes first.
         s.rounded(card, 10, ROOM);
         s.rounded(card, 10, tones.danger_soft);
-        s.border(card, 10, 1, self.danger_line());
+        s.border(card, 10, 1, self.appearance.tones.danger_line);
         let copy = NOTICE_LINE * (lines.len() as i32 - 1) + 2;
         let narrow = close.y > card.y + 13 + copy.max(32);
         let row = if narrow {
@@ -286,7 +287,7 @@ impl ChatScene {
         let edge = if hot {
             tones.line_strong
         } else {
-            self.danger_line()
+            self.appearance.tones.danger_line
         };
         s.border(close, 6, 1, edge);
         if p.home.focus.as_ref() == Some(&Button::CloseNotice) {
@@ -301,38 +302,20 @@ impl ChatScene {
             INK,
         );
     }
-    /// `--danger-line`: the danger colour as the theme has it.
-    pub(super) fn danger_line(&self) -> Color {
-        self.appearance.tones.presence_dnd
+    /// What the pointer and the keyboard are doing to `b`.
+    pub(super) fn held(&self, b: &Button) -> State {
+        let p = &self.social;
+        State {
+            hot: p.hover.as_ref() == Some(b),
+            down: p.pressed.as_ref() == Some(b),
+            focus: self.keyed(p.home.focus.as_ref() == Some(b)),
+            off: false,
+        }
     }
     /// `:focus-visible`: a quiet accent line two pixels out.
     pub(super) fn focus_ring(&self, s: &mut Surface, r: Rect, radius: u32) {
         let out = Rect::new(r.x - 4, r.y - 4, r.width + 8, r.height + 8);
         s.border(out, radius + 4, 2, self.appearance.tones.accent_quiet);
-    }
-    /// A person's face with their presence riding it, as `Avatar` draws it
-    /// with `presence`. An offline one's disc loses its colour; a picture
-    /// never does. `line` is what the face lies on.
-    pub(super) fn person_face(
-        &self,
-        s: &mut Surface,
-        (x, y): (i32, i32),
-        size: u32,
-        u: &stellarr_client::social::User,
-        line: Color,
-    ) {
-        let away = matches!(u.presence.as_str(), "offline" | "invisible" | "");
-        if away {
-            let r = Rect::new(x, y, size, size);
-            s.rounded(r, size / 2, view::OFFLINE_FACE);
-            if !self.draw_avatar(s, &u.id, r) {
-                let mascot = stellarr_ui::icons::avatar_index(&u.id);
-                stellarr_ui::icons::avatar(s, mascot, x, y, size);
-            }
-        } else {
-            view::avatar(self, s, x, y, size, &u.id, None);
-        }
-        view::presence_dot(s, x, y, size, &u.presence, line, &self.appearance.tones);
     }
     /// The camera pill: in this conversation's call it stops the camera or
     /// previews it before it is sent; otherwise it starts the call and
@@ -383,7 +366,8 @@ impl ChatScene {
             match b {
                 Button::Who => {
                     let u = p.user(&c.peer.id).unwrap_or(&c.peer);
-                    self.person_face(s, (r.x, r.y + 1), 24, u, ROOM);
+                    let at = Rect::new(r.x, r.y + 1, 24, 24);
+                    self.person_face(s, at, &u.id, Some(&u.presence), ROOM);
                     let lock = encrypted(c);
                     let right = r.x + r.width as i32;
                     let left = r.x + 36;
@@ -677,11 +661,12 @@ impl ChatScene {
     pub(super) fn composer_off_lines(&self, width: u32) -> Vec<&'static str> {
         match self.composer_off() {
             Some((text, Some((_, t)))) if text.is_empty() => {
-                let room = width.saturating_sub((NOTE_TEXT + NOTE_PAD) as u32 + 28);
-                if width_of(t) as u32 <= room {
+                let room = width as i32 - NOTE_TEXT - NOTE_PAD;
+                if width_of(t) <= room {
                     vec![t]
                 } else {
-                    wrap(t, 13, room).collect()
+                    let inside = (room - NOTE_SIDES).max(0) as u32;
+                    note_face().wrap(t, inside).collect()
                 }
             }
             _ => Vec::new(),
@@ -711,7 +696,7 @@ impl ChatScene {
         let height = self.composer_off_lift(width) + 58 - under;
         let note = Rect::new(x, bottom + 15, width, height as u32);
         let button = action.map(|(_, t)| {
-            let w = width_of(t) + 28;
+            let w = width_of(t);
             if text.is_empty() {
                 // A note that is only a button puts it beside the lock.
                 let room = width as i32 - NOTE_TEXT - NOTE_PAD;
@@ -743,30 +728,19 @@ impl ChatScene {
             draw(s, note.x + NOTE_TEXT, y, line, 13, INK);
         }
         if let (Some(r), Some((b, t))) = (button, action) {
-            let p = &self.social;
-            let hot = p.hover.as_ref() == Some(&b);
+            let (kit, at) = (self.kit(Place::Room, FIELD), self.held(&b));
             let lines = self.composer_off_lines(note.width);
             if lines.len() > 1 {
-                friends::button(s, r, "", OVER, hot);
+                kit.button(s, r, &controls::Button::new(Look::Plain, " ").small(), at);
                 let top = r.y + (r.height as i32 - NOTE_LINE * lines.len() as i32) / 2;
                 for (i, line) in lines.iter().enumerate() {
-                    let x = r.x + (r.width as i32 - width_of(line)) / 2;
+                    let x = r.x + (r.width as i32 - note_face().width(line) as i32) / 2;
                     let y = top + 1 + NOTE_LINE * i as i32;
-                    label(
-                        s,
-                        x.max(r.x + 12),
-                        y,
-                        r.x + r.width as i32 - 12,
-                        line,
-                        13,
-                        INK,
-                    );
+                    let end = r.x + r.width as i32 - 12;
+                    view::label_face(s, x.max(r.x + 12), y, end, line, note_face(), INK);
                 }
             } else {
-                friends::button(s, r, t, OVER, hot);
-            }
-            if p.home.focus.as_ref() == Some(&b) {
-                self.focus_ring(s, r, 8);
+                kit.button(s, r, &note_button(t), at);
             }
         }
     }
@@ -779,12 +753,22 @@ fn note_lines(text: &str, action: Option<&str>, width: u32) -> Vec<String> {
     if text.is_empty() {
         return vec![];
     }
-    let taken = action.map_or(0, |t| width_of(t) + 28 + 8);
+    let taken = action.map_or(0, |t| width_of(t) + 8);
     let room = (width as i32 - NOTE_TEXT - NOTE_PAD - taken).max(40);
     wrap(text, 13, room as u32).map(str::to_owned).collect()
 }
 /// The height of a line in a wrapped button label.
 const NOTE_LINE: i32 = 18;
+/// A button's padding and border on both sides.
+const NOTE_SIDES: i32 = 30;
+/// The type of `size="sm"`.
+fn note_face() -> Face {
+    Face::new(13, 600)
+}
+fn note_button(t: &str) -> controls::Button<'_> {
+    controls::Button::new(Look::Plain, t).small()
+}
+/// How wide the note's button is with `t` on it.
 fn width_of(t: &str) -> i32 {
-    width(t, 13) as i32
+    Place::Room.width(&note_button(t)) as i32
 }

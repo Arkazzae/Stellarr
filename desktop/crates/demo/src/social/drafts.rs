@@ -373,7 +373,10 @@ mod tests {
         for (security, typed) in [
             (Security::Unlock, "KOD"),
             (Security::History, "KOD"),
-            (Security::Password("t".into()), "haslo"),
+            (
+                Security::Reset(Secret::new("N".into()), "t".into(), true),
+                "haslo",
+            ),
         ] {
             for end in 0..5 {
                 let mut scene = chat();
@@ -383,7 +386,7 @@ mod tests {
                 scene.social.security = Some(match &security {
                     Security::Unlock => Security::Unlock,
                     Security::History => Security::History,
-                    _ => Security::Password("t".into()),
+                    _ => Security::Reset(Secret::new("N".into()), "t".into(), true),
                 });
                 scene.event(Event::Text(typed.into()), 0);
                 assert_eq!(scene.social.field.body, typed);
@@ -531,13 +534,15 @@ mod tests {
         // The history's code takes the field: the draft and its file wait.
         for end in 0..3 {
             let mut scene = wide();
-            open(&mut scene, "a");
+            // An older message under encryption offers it.
+            scene.social_result(View::Conversation(three(), "a".into(), page(false)));
             scene.event(Event::Drop("mapa.png".into()), 0);
             scene.event(Event::Text("do Leona".into()), 0);
             press(&mut scene, Button::History);
             assert!(matches!(scene.social.security, Some(Security::History)));
             assert!(scene.social.field.body.is_empty());
-            scene.event(Event::Text("KOD".into()), 0);
+            let code = ["ABCDEF12"; 8].join("-");
+            scene.event(Event::Text(code), 0);
             assert_eq!(held(&scene), [pair("a", "do Leona")]);
             assert_eq!(held_files(&scene, "a"), ["mapa.png"]);
             match end {
@@ -560,11 +565,11 @@ mod tests {
         scene.social_result(View::Unlocked("dm".into(), page(true)));
         scene.event(Event::Text("szkic".into()), 0);
         press(&mut scene, Button::Disable);
-        assert!(matches!(scene.social.security, Some(Security::Disable(_))));
-        press(&mut scene, Button::Back);
+        assert!(matches!(scene.social.friends.ask, Some(Op::Disable(..))));
+        press(&mut scene, Button::Dismiss);
         assert_eq!(scene.social.field.body, "szkic");
         press(&mut scene, Button::Disable);
-        press(&mut scene, Button::Confirm);
+        press(&mut scene, Button::Agree);
         assert!(matches!(
             scene.take_action(),
             Some(Action::Social(Op::Disable(..)))
@@ -582,7 +587,7 @@ mod tests {
             scene.event(Event::Key(Key::Enter), 0);
             assert!(scene.social.pending);
             press(&mut scene, button);
-            assert!(scene.social.security.is_none());
+            assert!(scene.social.security.is_none() && scene.social.friends.ask.is_none());
             let mut sent = page(false).messages.remove(0);
             sent.channel_id = id.into();
             scene.social_result(View::Sent(sent));

@@ -3,15 +3,12 @@
 //! two answers. A sheet at the bottom edge on a phone. In a low window the
 //! question scrolls and the answers stay.
 use super::*;
-use friends::DANGER;
+use crate::controls::{Look, Place};
 use stellarr_client::social::User;
-use stellarr_ui::text::{Face, centred, centred_in};
+use stellarr_ui::text::{Face, centred_in};
 
 fn title_face() -> Face {
     Face::new(20, 700)
-}
-fn answer_face() -> Face {
-    Face::new(14, 550)
 }
 
 pub(super) struct Question<'a> {
@@ -148,31 +145,17 @@ impl ChatScene {
             let reach = Rect::new(x, l.body.y, w + 8, l.body.height);
             person::draw_thumb(s, reach, at, limit);
         }
-        let p = &self.social;
-        for (b, r, text, own) in [
-            (&q.cancel, l.cancel, web!("common.cancel"), None),
-            (
-                &q.agree.0,
-                l.agree,
-                q.agree.1,
-                Some(if q.danger { DANGER } else { BRAND }),
-            ),
+        let kit = self.kit(Place::Dialog, ROOM);
+        let agree = if q.danger {
+            Look::Destroy
+        } else {
+            Look::Primary
+        };
+        for (b, r, text, look) in [
+            (&q.cancel, l.cancel, web!("common.cancel"), Look::Plain),
+            (&q.agree.0, l.agree, q.agree.1, agree),
         ] {
-            let hot = p.hover.as_ref() == Some(b);
-            if let Some(look) = own {
-                friends::button_face(s, r, text, look, hot, answer_face());
-            } else {
-                // The text's own colour at 8 %, 13 % under the pointer.
-                s.rounded(r, 8, self.role_tint(4, if hot { 33 } else { 20 }));
-                let face = answer_face();
-                let left = r.x + (r.width as i32 - face.width(text) as i32) / 2;
-                let end = r.x + r.width as i32 - 6;
-                let top = r.y + centred(14, r.height);
-                view::label_face(s, left.max(r.x + 6), top, end, text, face, INK);
-            }
-            if p.home.focus.as_ref() == Some(b) {
-                self.focus_ring(s, r, 8);
-            }
+            kit.button(s, r, &controls::Button::new(look, text), self.held(b));
         }
     }
 }
@@ -210,6 +193,15 @@ mod tests {
         let (cancel, agree) = answers(&asked(360, 720));
         assert!(cancel.y > agree.y && cancel.width == agree.width && agree.width == 298);
         assert_eq!(cancel.y + cancel.height as i32 + 17 + 12, 720);
+    }
+
+    #[test]
+    fn tab_stays_between_the_answers() {
+        for (w, h) in [(1280, 800), (360, 720)] {
+            let scene = asked(w, h);
+            let (stops, _) = scene.dm_ring(&scene.social_buttons());
+            assert!(stops == [Button::Dismiss, Button::Agree], "{w}×{h}");
+        }
     }
 
     #[test]

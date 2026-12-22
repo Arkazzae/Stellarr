@@ -8,8 +8,8 @@
 //! The cards only draw [`Security`]: the state, the one secret field
 //! `Panel::field` and every rule about clearing it stay where they were.
 use super::*;
+use crate::controls::{Look, Place, State, Well};
 use stellarr_client::social::Moment;
-use stellarr_ui::icons::draw as icon;
 use stellarr_ui::text::{Face, baseline, centred, centred_in};
 
 /// As `.enc-dialog .am-card` on web.
@@ -26,10 +26,8 @@ const INPUT: i32 = 46;
 fn field_label() -> Face {
     Face::new(11, 700).tracking(90)
 }
-/// `.dlg-foot`'s buttons: 14 px at the button's own 600.
-fn foot_face() -> Face {
-    Face::new(14, 600)
-}
+/// Whose buttons answer in a step's foot.
+const FOOT: Place = Place::Room;
 /// `.enc-link`.
 fn link_face() -> Face {
     Face::new(13, 500)
@@ -64,7 +62,7 @@ struct Card {
     link: bool,
     /// Cancel first, then the step's button: its label, look and whether it
     /// can be pressed.
-    foot: Vec<(Button, &'static str, Color, bool)>,
+    foot: Vec<(Button, &'static str, Look, bool)>,
 }
 
 /// A part of the body.
@@ -139,7 +137,7 @@ impl Panel {
     fn card(&self) -> Option<Card> {
         let security = self.security.as_ref()?;
         let free = !self.pending;
-        let cancel = (Button::Back, web!("common.cancel"), OVER, free);
+        let cancel = (Button::Back, web!("common.cancel"), Look::Plain, free);
         let pin = self.pin();
         // The recovery code, or six boxes for an old PIN.
         let field = if pin {
@@ -165,7 +163,7 @@ impl Panel {
         // The step's button while its answer is on the way.
         let submit = |label, working| {
             let label = if free { label } else { working };
-            (Button::Submit, label, BRAND, filled && free)
+            (Button::Submit, label, Look::Primary, filled && free)
         };
         let activate = |look| {
             let label = if free {
@@ -186,8 +184,7 @@ impl Panel {
                     web!("e2ee.unlock.detail")
                 };
                 if self.dead() {
-                    card.foot
-                        .push((Button::Forgot, fresh, friends::DANGER, free));
+                    card.foot.push((Button::Forgot, fresh, Look::Destroy, free));
                 } else {
                     card.body = field;
                     card.link = true;
@@ -201,8 +198,7 @@ impl Panel {
                 card.title = web!("e2ee.forgot.title");
                 card.detail = web!("e2ee.forgot.detail");
                 card.body = Body::Note(web!("e2ee.forgot.note"));
-                card.foot
-                    .push((Button::Fresh, fresh, friends::DANGER, free));
+                card.foot.push((Button::Fresh, fresh, Look::Destroy, free));
             }
             Security::Backup(code) => {
                 card.title = web!("e2ee.setup.title");
@@ -211,7 +207,7 @@ impl Panel {
                     code: code.reveal().into(),
                     password: false,
                 };
-                card.foot.push(activate(BRAND));
+                card.foot.push(activate(Look::Primary));
             }
             Security::Replacement(code, _, legacy) => {
                 card.title = web!("e2ee.setup.title");
@@ -224,7 +220,7 @@ impl Panel {
                     code: code.reveal().into(),
                     password: true,
                 };
-                card.foot.push(activate(BRAND));
+                card.foot.push(activate(Look::Primary));
             }
             Security::Reset(code, _, password) => {
                 card.title = web!("e2ee.reset.title");
@@ -233,7 +229,7 @@ impl Panel {
                     code: code.reveal().into(),
                     password: *password,
                 };
-                card.foot.push(activate(friends::DANGER));
+                card.foot.push(activate(Look::Destroy));
             }
             Security::Compare(code) | Security::Review(code) => {
                 card.sticker = true;
@@ -242,11 +238,21 @@ impl Panel {
                 card.body = Body::Code(code.clone());
                 let ready = !code.is_empty() && free;
                 card.foot = if self.differs() {
-                    vec![(Button::Back, web!("e2ee.safety.close"), OVER, true)]
+                    vec![(Button::Back, web!("e2ee.safety.close"), Look::Plain, true)]
                 } else {
                     vec![
-                        (Button::Differ, web!("e2ee.safety.differ"), OVER, ready),
-                        (Button::Confirm, web!("e2ee.safety.same"), BRAND, ready),
+                        (
+                            Button::Differ,
+                            web!("e2ee.safety.differ"),
+                            Look::Plain,
+                            ready,
+                        ),
+                        (
+                            Button::Confirm,
+                            web!("e2ee.safety.same"),
+                            Look::Primary,
+                            ready,
+                        ),
                     ]
                 };
             }
@@ -619,29 +625,18 @@ impl ChatScene {
             s.rounded(f.card, 16, ROOM);
             s.border(f.card, 16, 1, tones.line_subtle);
         }
-        let hot = |b: &Button| p.hover.as_ref() == Some(b);
-        let focus = |b: &Button| p.home.focus.as_ref() == Some(b);
-        let fade = |c: Color, a: u8| Color::rgba(c.r, c.g, c.b, a);
         let slid = self.step_slide(&f);
         if f.rolls {
             s.with_clip(self.body_clip(&f), |s| self.draw_dialog_head(s, &f, slid));
         } else {
             self.draw_dialog_head(s, &f, 0);
         }
-        let over = hot(&Button::Dismiss) && !p.pending;
-        if over {
-            s.rounded(f.close, 10, OVER);
-        }
-        if focus(&Button::Dismiss) {
-            self.focus_ring(s, f.close, 10);
-        }
-        let ink = match (p.pending, over) {
-            (true, _) => fade(DIM, 102),
-            (_, true) => INK,
-            _ => DIM,
+        let kit = self.kit(FOOT, ROOM);
+        let state = |b: &Button, off| State {
+            off,
+            ..self.held(b)
         };
-        let at = (f.close.width as i32 - 20) / 2;
-        icon(s, "x", f.close.x + at, f.close.y + at, 20, ink);
+        kit.cross(s, f.close, state(&Button::Dismiss, p.pending));
 
         let limit = f.height - f.body.height as i32;
         s.with_clip(self.body_clip(&f), |s| {
@@ -659,27 +654,7 @@ impl ChatScene {
             person::draw_thumb(s, reach, slid, limit);
         }
         for ((b, t, look, ready), r) in card.foot.iter().zip(&f.foot) {
-            let size = foot_face().size();
-            let room = r.width.saturating_sub(12);
-            let words = crate::shell::ellipsize_face(t, foot_face(), room);
-            if *ready {
-                friends::button_face(s, *r, &words, *look, hot(b), foot_face());
-            } else {
-                // The step's own button keeps its colour at .45, the
-                // neutral one is at .5.
-                let (ground, ink) = if *look == OVER {
-                    (fade(OVER, 128), fade(INK, 128))
-                } else {
-                    (fade(*look, 115), fade(ON_BRAND, 115))
-                };
-                s.rounded(*r, 8, ground);
-                let x = r.x + (r.width as i32 - foot_face().width(&words) as i32) / 2;
-                let y = r.y + centred(size, r.height);
-                foot_face().draw(s, x, y, &words, ink);
-            }
-            if focus(b) {
-                self.focus_ring(s, *r, 8);
-            }
+            kit.button(s, *r, &controls::Button::new(*look, t), state(b, !ready));
         }
     }
     /// The mascot, the title and its sentence, `lift` higher than they start.
@@ -719,8 +694,6 @@ impl ChatScene {
         let p = &self.social;
         let tones = &self.appearance.tones;
         let (x, w) = (f.body.x, f.body.width);
-        let hot = |b: &Button| p.hover.as_ref() == Some(b);
-        let focus = |b: &Button| p.home.focus.as_ref() == Some(b);
         // Typing reaches the field while nothing else holds the keyboard.
         let typing = !p.pending && p.home.focus.as_ref().is_none_or(|b| *b == Button::Input);
         let notes = |s: &mut Surface, lines: &[String], centre: bool, ink: Color| {
@@ -766,7 +739,7 @@ impl ChatScene {
                     }
                     s.rounded(b, 10, fade(FIELD));
                     let edge = if wrong {
-                        self.danger_line()
+                        tones.danger_line
                     } else if current {
                         BRAND
                     } else {
@@ -818,19 +791,11 @@ impl ChatScene {
                 }
             }
             Piece::Tick(lines) => {
-                let b = Rect::new(x, y + 6, 13, 13);
-                s.rounded(b, 3, if p.saved { BRAND } else { FIELD });
-                if p.saved {
-                    icon(s, "check", b.x + 1, b.y + 1, 11, ON_BRAND);
-                } else {
-                    let edge = if hot(&Button::Saved) { BODY } else { DIM };
-                    s.border(b, 3, 1, edge);
-                }
+                let at = self.held(&Button::Saved);
+                let kit = self.kit(FOOT, ROOM);
+                kit.check(s, Rect::new(x, y + 6, 13, 13), p.saved, at);
                 for (i, t) in lines.iter().enumerate() {
                     draw(s, x + 17, y + 24 * i as i32 + centred(15, 24), t, 15, INK);
-                }
-                if focus(&Button::Saved) {
-                    self.focus_ring(s, b, 3);
                 }
             }
             Piece::Note(lines) => notes(s, lines, middle, DIM),
@@ -840,10 +805,11 @@ impl ChatScene {
                 let left = x + (w as i32 - wide as i32) / 2;
                 let top = y + centred(13, h as u32);
                 link_face().draw(s, left, top, t, LILAC);
-                if hot(&Button::Forgot) {
+                let at = self.held(&Button::Forgot);
+                if at.hot {
                     s.fill(Rect::new(left, top + baseline(13) + 3, wide, 1), LILAC);
                 }
-                if focus(&Button::Forgot) {
+                if at.focus {
                     self.focus_ring(s, Rect::new(left, y, wide, h as u32), 4);
                 }
             }
@@ -853,11 +819,11 @@ impl ChatScene {
     /// whatever it holds.
     fn draw_masked(&self, s: &mut Surface, r: Rect, typing: bool) {
         let p = &self.social;
-        s.rounded(r, 10, FIELD);
-        s.border(r, 10, 1, self.appearance.tones.line_subtle);
-        if typing {
-            self.focus_ring(s, r, 10);
-        }
+        let at = State {
+            focus: typing,
+            ..State::default()
+        };
+        self.kit(FOOT, ROOM).field(s, r, Well::Set, at, false);
         let dots = "•".repeat(p.field.body.chars().count());
         let caret = p.field.body[..p.field.caret].chars().count() * '•'.len_utf8();
         let offset = caret_x(&dots, 14, caret) as i32;

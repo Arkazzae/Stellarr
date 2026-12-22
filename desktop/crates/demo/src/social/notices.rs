@@ -9,6 +9,7 @@
 //! the rest are blank, and [`ChatScene::draw_note`] paints over them.
 use super::person::half_lines;
 use super::*;
+use crate::controls::{Look, Place};
 use stellarr_client::chat_ops::agenda::clock::{Timestamp, day_heading, profile_date, stamp};
 use stellarr_ui::icons::draw as icon;
 use stellarr_ui::text::{Face, baseline, centred, centred_in};
@@ -399,8 +400,6 @@ impl Panel {
         mut paint: Option<(&ChatScene, &mut Surface)>,
     ) -> (i32, Vec<(Button, Rect, &'static str)>) {
         let mut buttons = vec![];
-        let hot = |b: &Button| self.hover.as_ref() == Some(b);
-        let focus = |b: &Button| self.home.focus.as_ref() == Some(b);
         let w = w as i32;
         // The rows leave a rest, shared by what is over and under a notice.
         let middle = |height: i32| (rows_of(height) * ROW - height) / 2;
@@ -440,15 +439,11 @@ impl Panel {
                 }
                 if let Some((b, t)) = action {
                     at += 2 + 16;
-                    let r = Rect::new(x, at, (width(t, 13) as i32 + 52) as u32, 32);
+                    let face = small(Look::Plain, t).icon("lock", 15);
+                    let r = Rect::new(x, at, Place::Room.width(&face), 32);
                     if let Some((scene, s)) = paint.as_mut() {
-                        friends::button(s, r, "", OVER, hot(&b));
-                        icon(s, "lock", r.x + 14, r.y + 8, 15, INK);
-                        let y = r.y + centred(13, r.height);
-                        label(s, r.x + 36, y, r.x + r.width as i32 - 8, t, 13, INK);
-                        if focus(&b) {
-                            scene.focus_ring(s, r, 8);
-                        }
+                        let kit = scene.kit(Place::Room, ROOM);
+                        kit.button(s, r, &face, scene.held(&b));
                     }
                     buttons.push((b, r, t));
                     at += 32;
@@ -505,11 +500,11 @@ impl Panel {
                         let end = x + w;
                         let line = r.y + centred_in(13, 1950, 20);
                         view::label_face(s, r.x, line, end, t, act, ink);
-                        if hot(b) && !self.pending {
+                        if scene.held(b).hot && !self.pending {
                             let under = line + baseline(13) + 3;
                             s.fill(Rect::new(r.x, under, wide, 1), ink);
                         }
-                        if focus(b) {
+                        if scene.held(b).focus {
                             scene.focus_ring(s, r, 4);
                         }
                     }
@@ -526,7 +521,7 @@ impl Panel {
                 let body: Vec<&str> = wrap(web!("e2ee.card.body"), 13, inner as u32).collect();
                 let confirm = web!("e2ee.card.confirm");
                 let later = web!("e2ee.card.later");
-                let wide = |t| width(t, 13) as i32 + 28;
+                let wide = |t| Place::Room.width(&small(Look::Plain, t)) as i32;
                 // Side by side while they fit.
                 let beside = wide(confirm) + 8 + wide(later) <= inner;
                 let acts = if beside { 32 } else { 2 * 32 + 8 };
@@ -559,15 +554,16 @@ impl Panel {
                 };
                 let id = self.live_request().unwrap_or_default();
                 let answers = [
-                    (Button::Run(Op::Prepare), yes, confirm, BRAND),
-                    (Button::Later(id), no, later, OVER),
+                    (Button::Run(Op::Prepare), yes, confirm, Look::Primary),
+                    (Button::Later(id), no, later, Look::Plain),
                 ];
                 for (b, r, t, look) in answers {
                     if let Some((scene, s)) = paint.as_mut() {
-                        friends::button(s, r, t, look, hot(&b));
-                        if focus(&b) {
-                            scene.focus_ring(s, r, 8);
-                        }
+                        let mut at = scene.held(&b);
+                        // The web's answer waits; "not now" does not.
+                        at.off = self.pending && look == Look::Primary;
+                        let kit = scene.kit(Place::Room, PANEL);
+                        kit.button(s, r, &small(look, t), at);
                     }
                     buttons.push((b, r, t));
                 }
@@ -581,7 +577,8 @@ impl Panel {
                     _ => None,
                 };
                 let unlock = web!("e2ee.sealed.enterPin");
-                let button_w = open.map_or(0, |_| width(unlock, 13) as i32 + 28);
+                let face = small(Look::Plain, unlock);
+                let button_w = open.map_or(0, |_| Place::Room.width(&face) as i32);
                 let taken = open.map_or(0, |_| button_w + 12);
                 let inner = (w - 17 - 30 - 17 - taken).max(40) as u32;
                 let name = Face::new(14, 500);
@@ -612,10 +609,8 @@ impl Panel {
                     let left = x + w - 17 - button_w;
                     let r = Rect::new(left, top + (height - 32) / 2, button_w as u32, 32);
                     if let Some((scene, s)) = paint.as_mut() {
-                        friends::button(s, r, unlock, OVER, hot(b));
-                        if focus(b) {
-                            scene.focus_ring(s, r, 8);
-                        }
+                        let kit = scene.kit(Place::Room, ROOM);
+                        kit.button(s, r, &face, scene.held(b));
                     }
                     buttons.push((b.clone(), r, unlock));
                 }
@@ -646,6 +641,11 @@ impl Panel {
             }
         })
     }
+}
+
+/// `size="sm"`.
+fn small(look: Look, label: &str) -> controls::Button<'_> {
+    controls::Button::new(look, label).small()
 }
 
 impl ChatScene {
