@@ -1221,6 +1221,8 @@ async fn a_frame_under_an_epoch_the_call_was_not_given_has_it_looked_up() {
     let mut sender =
         crate::voice::sframe::Session::new(key.0, key.1, sequence, &id, &peer, &me).unwrap();
     let frame = sender.seal(0, Codec::Opus, vec![1; 20]).unwrap();
+    let voice = json!({"mid":"m","userId":peer,"kind":"audio","streamId":"voice"});
+    call.bind(&[voice]).unwrap();
     assert!(call.open("m", &peer, Codec::Opus, &frame).is_none());
     assert_eq!(call.take_missing(), [named]);
     found.give_to(&mut call, &id, &peer).unwrap();

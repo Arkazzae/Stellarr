@@ -183,9 +183,13 @@ impl Section {
         }
     }
 }
+/// What a section carries by the media server's list: sound or pictures, and
+/// of which of the other person's streams.
+type Carried = (String, String);
 struct ReceiveKey {
     key: FrameKey,
-    mid: String,
+    /// The only stream it opens; none yet after a new session.
+    stream: Option<Carried>,
     codec: Codec,
     replay: Replay,
 }
@@ -219,7 +223,7 @@ pub(crate) struct Session {
     sending: u64,
     peer: String,
     pub(super) local_id: String,
-    bindings: HashMap<String, (String, String)>,
+    bindings: HashMap<String, Carried>,
     send: [Sender; 4],
     recv: HashMap<u64, ReceiveKey>,
     sections: HashMap<String, Section>,
@@ -298,9 +302,16 @@ impl Session {
     pub(crate) fn take_missing(&mut self) -> Vec<u16> {
         std::mem::take(&mut self.missing)
     }
-    // Never let a reassigned MID inherit a decoder, identity or replay state.
-    // Keep retired entries pinned until teardown to detect later reuse.
+    /// Takes the media server's list of what each section carries.
+    ///
+    /// A section that came free carries something else the next time, and a
+    /// camera turned off and on may come back on another. So a key is pinned
+    /// to the stream its frames came in and not to the section: its replay
+    /// window goes where the stream goes, and it opens no other stream. A key
+    /// whose stream is gone from the list is pinned again by its next frame,
+    /// for the web may send another stream under it.
     pub fn bind(&mut self, tracks: &[Value]) -> ResultWire<()> {
+        let mut bindings = HashMap::new();
         for track in tracks {
             if track["userId"] != self.peer {
                 return Err(LOST);
@@ -311,30 +322,35 @@ impl Session {
             if mid.is_empty() || stream.is_empty() || !matches!(kind, "audio" | "video") {
                 return Err(INVALID);
             }
-            let binding = (kind.to_owned(), stream.to_owned());
-            if let Some(old) = self.bindings.get(mid) {
-                if old != &binding {
-                    return Err(LOST);
-                }
-            } else {
-                if self.bindings.len() >= 64 {
-                    return Err(LOST);
-                }
-                self.bindings.insert(mid.to_owned(), binding);
+            let carried = (kind.to_owned(), stream.to_owned());
+            if bindings.insert(mid.to_owned(), carried).is_some() {
+                return Err(INVALID);
             }
         }
+        if bindings.len() > 64 {
+            return Err(LOST);
+        }
+        // What a section carries now starts with nothing against it.
+        self.sections.retain(|mid, _| {
+            bindings.contains_key(mid) && bindings.get(mid) == self.bindings.get(mid)
+        });
+        for key in self.recv.values_mut() {
+            key.stream
+                .take_if(|stream| !bindings.values().any(|b| b == stream));
+        }
+        self.bindings = bindings;
         Ok(())
     }
     /// A new media session names its sections afresh: what each carried
     /// on the last one binds nothing on this one, and a key frames opened
-    /// under there is pinned again to the section its next frame opens on,
-    /// as the web's keys never were to one (frameWorker.ts 291). The
-    /// senders' counters, the replay windows and the epochs go on.
+    /// under there is pinned again by its next frame, as the web's keys never
+    /// were (frameWorker.ts 291). The senders' counters, the replay windows
+    /// and the epochs go on.
     pub fn unbind(&mut self) {
         self.bindings.clear();
         self.sections.clear();
         for key in self.recv.values_mut() {
-            key.mid.clear()
+            key.stream = None
         }
     }
     /// What the next frame of a track is sealed under: its key id and the
@@ -351,8 +367,11 @@ impl Session {
     pub fn failing(&self, mid: &str) -> bool {
         self.sections.get(mid).is_some_and(|s| s.failing)
     }
+    /// Opens a frame that came on a section. One from a section the media
+    /// server no longer lists is what was still on its way, and says nothing.
     pub fn open(&mut self, mid: &str, user: &str, codec: Codec, data: &[u8]) -> Option<Vec<u8>> {
-        let opened = self.unseal(mid, user, codec, data);
+        let carried = self.bindings.get(mid)?.clone();
+        let opened = self.unseal(carried, user, codec, data);
         let now = Instant::now();
         if let Some(section) = self.sections.get_mut(mid) {
             section.note(opened.as_ref().err(), now)
@@ -365,7 +384,7 @@ impl Session {
     }
     fn unseal(
         &mut self,
-        mid: &str,
+        carried: Carried,
         user: &str,
         codec: Codec,
         data: &[u8],
@@ -386,8 +405,8 @@ impl Session {
             return Err(Broken);
         }
         let pending = if let Some(existing) = self.recv.get(&id) {
-            let section = existing.mid.is_empty() || existing.mid == mid;
-            if !section || existing.codec != codec {
+            let stream = existing.stream.as_ref().is_none_or(|s| *s == carried);
+            if !stream || existing.codec != codec {
                 return Err(Broken);
             }
             if !existing.replay.accepts(counter) {
@@ -414,7 +433,7 @@ impl Session {
             self.remaining -= 1;
             Some(ReceiveKey {
                 key: ctx.derive(&self.room, user, id).map_err(|_| Broken)?,
-                mid: mid.into(),
+                stream: None,
                 codec,
                 replay: Replay::default(),
             })
@@ -440,9 +459,7 @@ impl Session {
         }
         let key = self.recv.get_mut(&id).ok_or(Broken)?;
         key.replay.commit(counter);
-        if key.mid.is_empty() {
-            key.mid = mid.into();
-        }
+        key.stream = Some(carried);
         Ok(plain)
     }
 }
@@ -454,10 +471,22 @@ pub(super) fn fixture(me: &str, peer: &str) -> Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+    // The media server's list, all of it the other person's.
+    fn list(rx: &mut Session, sections: &[(&str, &str, &str)]) {
+        let user = rx.peer.clone();
+        let tracks: Vec<_> = (sections.iter())
+            .map(|(mid, kind, stream)| json!({"mid":mid,"userId":user,"kind":kind,"streamId":stream}))
+            .collect();
+        rx.bind(&tracks).unwrap()
+    }
     #[test]
     fn framing_rejects_tampering_replays_and_cross_track_delivery() {
         let mut tx = fixture("alice", "bob");
         let mut rx = fixture("bob", "alice");
+        list(
+            &mut rx,
+            &[("m", "video", "camera"), ("x", "video", "screen")],
+        );
         let codec = Codec::Vp8;
         let frames: Vec<_> = (0..135)
             .map(|_| tx.seal(1, codec, vec![0; 25]).unwrap())
@@ -491,6 +520,10 @@ mod tests {
         let codec = Codec::Opus;
         let mut tx = fixture("alice", "bob");
         let mut rx = fixture("bob", "alice");
+        list(
+            &mut rx,
+            &[("m", "audio", "voice"), ("n", "audio", "screen")],
+        );
         assert!(!rx.failing("m"));
         // Nothing has opened yet: the first frame that does not says so.
         assert!(rx.open("m", "alice", codec, b"plain").is_none());
@@ -521,8 +554,8 @@ mod tests {
         rx.unbind();
         assert!(!rx.failing("n"));
     }
-    // After a new media session a key opens on the section its next frame
-    // comes on, and stays there, while what it opened before stays opened.
+    // After a new media session a key opens the stream its next frame comes
+    // in, and no other, while what it opened before stays opened.
     #[test]
     fn a_new_session_pins_each_key_again_and_keeps_its_replays() {
         let mut tx = fixture("alice", "bob");
@@ -531,18 +564,61 @@ mod tests {
         let frames: Vec<_> = (0..3)
             .map(|n| tx.seal(0, codec, vec![n; 20]).unwrap())
             .collect();
+        list(
+            &mut rx,
+            &[("m", "audio", "voice"), ("n", "audio", "screen")],
+        );
         assert!(rx.open("m", "alice", codec, &frames[0]).is_some());
         assert!(rx.open("n", "alice", codec, &frames[1]).is_none());
         rx.unbind();
+        assert!(rx.open("n", "alice", codec, &frames[1]).is_none());
+        list(
+            &mut rx,
+            &[("n", "audio", "voice"), ("m", "audio", "screen")],
+        );
         assert!(rx.open("n", "alice", codec, &frames[0]).is_none());
         assert_eq!(rx.open("n", "alice", codec, &frames[1]), Some(vec![1; 20]));
         assert!(rx.open("m", "alice", codec, &frames[2]).is_none());
         assert_eq!(rx.open("n", "alice", codec, &frames[2]), Some(vec![2; 20]));
     }
+    // The media server hands a section that came free to the next picture
+    // of the same person: a camera turned off, a screen shared in its place,
+    // and the camera on again beside it.
+    #[test]
+    fn a_stream_takes_its_key_to_whatever_section_it_comes_on() {
+        let mut tx = fixture("alice", "bob");
+        let mut rx = fixture("bob", "alice");
+        let codec = Codec::Vp8;
+        let mut seal = |track| tx.seal(track, codec, vec![0; 25]).unwrap();
+        let (first, second) = (seal(1), seal(1));
+        list(&mut rx, &[("m", "video", "camera")]);
+        assert!(rx.open("m", "alice", codec, &first).is_some());
+        // Off: what was still on its way opens nowhere and pins nothing.
+        list(&mut rx, &[]);
+        assert!(rx.open("m", "alice", codec, &second).is_none());
+        assert!(!rx.failing("m"));
+        list(&mut rx, &[("m", "video", "screen")]);
+        assert!(rx.open("m", "alice", codec, &seal(2)).is_some());
+        list(
+            &mut rx,
+            &[("m", "video", "screen"), ("n", "video", "camera")],
+        );
+        assert!(rx.open("n", "alice", codec, &seal(1)).is_some());
+        // The camera's window came along, and its key opens no screen.
+        assert!(rx.open("n", "alice", codec, &first).is_none());
+        assert!(rx.open("m", "alice", codec, &seal(1)).is_none());
+        // One section cannot carry two things, nor another person's.
+        let track = json!({"mid":"m","userId":"alice","kind":"video","streamId":"screen"});
+        assert!(rx.bind(&[track.clone(), track.clone()]).is_err());
+        let mut other = track;
+        other["userId"] = json!("carol");
+        assert!(rx.bind(&[other]).is_err());
+    }
     #[test]
     fn a_switch_moves_the_senders_while_frames_under_both_epochs_open() {
         let mut tx = fixture("alice", "bob");
         let mut rx = fixture("bob", "alice");
+        list(&mut rx, &[("m", "audio", "voice")]);
         let codec = Codec::Opus;
         let before = tx.seal(0, codec, vec![1; 20]).unwrap();
         // An epoch the call was not given: no switch, and its frames drop.
@@ -630,6 +706,14 @@ mod tests {
         assert_eq!(packets.len(), expected.len());
         let mut rx = fixture("native", "web");
         rx.give(&[43; 32], "later", 65540).unwrap();
+        list(
+            &mut rx,
+            &[
+                ("0", "audio", "voice"),
+                ("1", "video", "camera"),
+                ("2", "video", "screen"),
+            ],
+        );
         for (packet, (track, codec, plain)) in packets.into_iter().zip(expected) {
             assert_eq!(
                 rx.open(&track.to_string(), "web", codec, &packet).unwrap(),

@@ -828,7 +828,7 @@ fn direct_calls_have_a_temporary_seat_and_wait_for_plain_peer() {
 }
 
 #[test]
-fn encrypted_seat_requires_exact_participants_and_stable_mids() {
+fn encrypted_seat_requires_exact_participants_and_their_tracks() {
     let mut d = Directory::new("remote".into(), true);
     d.local_id = Some("me".into());
     let joined = json!({"name":"VoiceParticipantChanged","data":{"channelId":"dm","sequence":1,"participants":[{"userId":"me","displayName":"A","muted":true},{"userId":"remote","displayName":"B","muted":false}]}});
@@ -850,11 +850,15 @@ fn encrypted_seat_requires_exact_participants_and_stable_mids() {
     let mut session = sframe::fixture("me", "remote");
     session.bind(&tracks).unwrap();
     session.bind(&[]).unwrap();
-    for field in ["streamId", "userId", "kind"] {
+    let changed = |field: &str| {
         let mut changed = track.clone();
         changed[field] = json!("other");
-        assert!(session.bind(&[changed]).is_err());
-    }
+        [changed]
+    };
+    // A section goes on to another stream, and only ever of theirs.
+    session.bind(&changed("streamId")).unwrap();
+    assert!(session.bind(&changed("userId")).is_err());
+    assert!(session.bind(&changed("kind")).is_err());
 }
 
 #[test]
