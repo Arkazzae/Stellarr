@@ -283,6 +283,20 @@ fn grown(r: Rect, by: u32) -> Rect {
     )
 }
 
+/// `transition: background, color` at `var(--dur-fast)`, which nearly every
+/// control of the web's has: the ground and the ink on their way from what
+/// `id` wore last. No ground is a see-through one.
+pub(crate) fn turning(
+    s: &mut Surface,
+    name: &str,
+    id: impl std::hash::Hash,
+    ground: Option<Color>,
+    ink: Color,
+) -> (Color, Color) {
+    let ground = s.ease(name, ("ground", &id), ground.unwrap_or_default(), FAST);
+    (ground, s.ease(name, ("ink", &id), ink, FAST))
+}
+
 /// How a button is painted, before it fades.
 struct Coat {
     fill: Option<Color>,
@@ -536,15 +550,13 @@ impl<'a> Kit<'a> {
     /// 44 on a phone, that shows only under the pointer.
     pub fn cross(&self, s: &mut Surface, r: Rect, at: State) {
         let hot = at.hot && !at.off;
-        let tile = if hot { OVER } else { Color::default() };
-        let tile = s.ease("cross tile", s.spot(r), tile, FAST);
-        s.rounded(r, 10, tile);
         let ink = match (at.off, hot) {
             (true, _) => wash(self.ground, self.real(DIM), 40),
             (_, true) => INK,
             _ => DIM,
         };
-        let ink = s.ease("cross ink", s.spot(r), ink, FAST);
+        let (tile, ink) = turning(s, "cross", s.spot(r), hot.then_some(OVER), ink);
+        s.rounded(r, 10, tile);
         let (x, y) = (r.width as i32 - 20, r.height as i32 - 20);
         icon(s, "x", r.x + x / 2, r.y + y / 2, 20, ink);
         if at.focus {

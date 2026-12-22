@@ -1347,6 +1347,48 @@ fn a_conversation_comes_in_from_friends_and_not_from_another() {
     }
 }
 
+/// The controls of a conversation that the kit does not paint change in the
+/// 90 ms the web's take, and are at rest when those are over.
+#[test]
+fn what_the_pointer_is_on_changes_in_the_webs_time() {
+    use stellarr_ui::motion::{Pose, Reduce};
+    let refused = || {
+        let mut scene = dm(1440, 800, held("requested", Some("leon")));
+        press(&mut scene, |b| *b == Button::Refused("camera"));
+        scene
+    };
+    let open = || dm(1440, 800, plain(friends()));
+    let cases: [(ChatScene, Button); 4] = [
+        (open(), Button::Call),
+        (open(), Button::HideProfile),
+        (open(), Button::Ask(Op::Block("maja".into()))),
+        (refused(), Button::CloseNotice),
+    ];
+    for (i, (mut scene, b)) in cases.into_iter().enumerate() {
+        scene.steady_caret();
+        scene.event(Event::Leave, 0);
+        let mut s = Surface::recorder(1440, 800);
+        let mut moves = |scene: &ChatScene, now| {
+            s.frame(now, Reduce::Off);
+            s.reset();
+            scene.draw_social(&mut s, Pose::REST);
+            s.next_frame() == Some(now)
+        };
+        moves(&scene, 1000);
+        assert!(!moves(&scene, 2000), "{i}");
+        let r = at(&scene, |c| *c == b).unwrap();
+        scene.event(Event::Move(r.x + 4, r.y + 4), 0);
+        let on_its_way = [3000, 3045, 3090].map(|now| moves(&scene, now));
+        assert_eq!(on_its_way, [true, true, false], "{i}");
+        if b == Button::CloseNotice {
+            // It sinks onto its edge in 100.
+            scene.event(Event::Down, 0);
+            let on_its_way = [4000, 4095, 4100].map(|now| moves(&scene, now));
+            assert_eq!(on_its_way, [true, true, false]);
+        }
+    }
+}
+
 #[test]
 fn a_call_that_cannot_be_made_says_why_under_the_header() {
     for (w, h) in [(320, 640), (621, 640), (1280, 720)] {

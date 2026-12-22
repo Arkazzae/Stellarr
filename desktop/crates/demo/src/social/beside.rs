@@ -9,8 +9,9 @@
 //! working in `social_area`. What arrives meanwhile stays unread, and the
 //! chat's button in the header counts it.
 use super::*;
+use crate::controls::turning;
 use stellarr_ui::icons::draw as icon;
-use stellarr_ui::motion::{BASE, FAST, Pose};
+use stellarr_ui::motion::{BASE, Pose};
 use stellarr_ui::text::{Face, centred_in};
 
 type Controls = Vec<(Button, Rect, &'static str)>;
@@ -397,28 +398,25 @@ impl ChatScene {
             Face::new(18, 600),
             INK,
         );
-        // `IconButton`, quiet and 32 px. On a phone its mark is a step
-        // stronger and stays that under the pointer.
-        let p = &self.social;
-        let own = |b: &Option<Button>| b.as_ref() == Some(&Button::HideChat);
-        let back = if own(&p.hover) {
-            OVER
-        } else {
-            Color::default()
-        };
-        let ink = match own(&p.hover) {
+        self.side_cross(s, &Button::HideChat, close, 7);
+    }
+    /// The way out of a side panel, its mark `inset` from the left:
+    /// `IconButton`, quiet and 32 px. On a phone the mark is a step stronger
+    /// and stays that under the pointer.
+    pub(super) fn side_cross(&self, s: &mut Surface, b: &Button, r: Rect, inset: i32) {
+        let at = self.held(b);
+        let ink = match at.hot {
             _ if self.phone() => BODY,
             true => INK,
             false => DIM,
         };
-        let back = s.ease("beside.close.back", (), back, FAST);
-        let ink = s.ease("beside.close.ink", (), ink, FAST);
-        s.rounded(close, 6, back);
-        if self.keyed(own(&p.home.focus)) {
-            self.kit(crate::controls::Place::Room, PANEL)
-                .ring(s, close, 6);
+        let id = std::mem::discriminant(b);
+        let (ground, ink) = turning(s, "side.cross", id, at.hot.then_some(OVER), ink);
+        s.rounded(r, 6, ground);
+        if at.focus {
+            self.focus_ring(s, r, 6);
         }
-        icon(s, "x", close.x + 7, close.y + 7, 17, ink);
+        icon(s, "x", r.x + inset, r.y + 7, 17, ink);
     }
     /// `.dm-chat-toggle .ch-unread`: the count on the button's shoulder,
     /// ringed with the header's own colour.

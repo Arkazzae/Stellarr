@@ -5,7 +5,7 @@
 //! where it was made, except on what the card hangs off.
 use super::*;
 use crate::accessibility::{Snapshot, Target, typed::Wrap};
-use crate::controls::Place;
+use crate::controls::{Place, turning};
 use crate::dialog::VIEW_IN;
 use crate::inline::profile::{Leads, Profile};
 use crate::select::{CardWords, List, Page};
@@ -16,6 +16,7 @@ use stellarr_client::chat_ops::appearance::color::css;
 use stellarr_client::chat_ops::integration::{Card as Details, Integration};
 use stellarr_client::chat_ops::safe_link;
 use stellarr_client::social::{Membership, Op, Secret};
+use stellarr_ui::motion::FAST;
 use stellarr_ui::paint::Picture;
 use stellarr_ui::text::LineBox;
 
@@ -1098,12 +1099,14 @@ impl ChatScene {
             for (b, r, glyph) in &sheet.tools {
                 let r = l.put(*r);
                 let hot = l.hit(self.pointer) == Some(b);
-                s.rounded(r, r.width / 2, if hot { VEIL_HOT } else { VEIL });
-                let (size, ink) = match b {
-                    Button::Relation(Op::Accept(_)) => (17, if hot { MINT } else { INK }),
-                    Button::Relation(Op::Dismiss(_)) => (17, if hot { RED } else { INK }),
+                let (size, lit) = match b {
+                    Button::Relation(Op::Accept(_)) => (17, MINT),
+                    Button::Relation(Op::Dismiss(_)) => (17, RED),
                     _ => (16, INK),
                 };
+                let (veil, ink) = if hot { (VEIL_HOT, lit) } else { (VEIL, INK) };
+                let (veil, ink) = turning(s, "card.tool", *glyph, Some(veil), ink);
+                s.rounded(r, r.width / 2, veil);
                 let inset = (r.width as i32 - size as i32) / 2;
                 // An odd mark is half a pixel off, which goes to the right.
                 let x = r.x + (r.width as i32 + 1 - size as i32) / 2;
@@ -1157,6 +1160,7 @@ impl ChatScene {
         } else {
             LINE
         };
+        let line = s.ease("card.field", (), line, FAST);
         let field = l.put(field);
         s.rounded(field, 10, FIELD);
         s.border(field, 10, 1, line);
@@ -1166,15 +1170,14 @@ impl ChatScene {
         self.paint_draft(s, input, &c.draft, l.hand, &hint, typing);
         let send = l.put(send);
         let ready = !c.draft.body.trim().is_empty();
-        let hot = l.hit(self.pointer) == Some(&Button::Send);
-        if hot {
-            s.rounded(send, send.width / 2, OVER);
-        }
+        let hot = ready && l.hit(self.pointer) == Some(&Button::Send);
         let ink = match (ready, hot) {
             (false, _) => Color::rgba(DIM.r, DIM.g, DIM.b, 140),
             (_, true) => LILAC,
             _ => DIM,
         };
+        let (ground, ink) = turning(s, "card.send", ready, hot.then_some(OVER), ink);
+        s.rounded(send, send.width / 2, ground);
         let inset = (send.width as i32 - 15) / 2;
         icon(s, "send", send.x + inset, send.y + inset, 15, ink);
     }

@@ -835,6 +835,13 @@ fn a_card_comes_in_and_is_gone_at_once() {
     assert!(!draw(&scene, 0).1);
     assert_eq!(draw(&scene, 70), (half.clone(), true, true));
     assert_eq!(draw(&scene, 140), rests);
+    // A button on the banner turns in 90 ms.
+    let l = scene.card_layout().unwrap();
+    let invite = |b: &Button| matches!(b, Button::Relation(Op::Invite(_)));
+    let r = l.buttons.iter().find(|(_, b)| invite(b)).unwrap().0;
+    scene.event(Event::Move(r.x + 5, r.y + 5), 0);
+    let turns = [1000, 1045, 1090].map(|now| draw(&scene, now).2);
+    assert_eq!(turns, [true, true, false]);
     // Another person's card comes in anew.
     scene.pointer = None;
     scene.show_card(2);

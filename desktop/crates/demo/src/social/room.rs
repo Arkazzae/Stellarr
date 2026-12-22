@@ -4,7 +4,7 @@
 //! right, and the encryption switch with the safety code at the top of the
 //! profile's actions.
 use super::*;
-use crate::controls::{Look, Place, State};
+use crate::controls::{Look, Place, State, turning};
 use crate::error_notice::{ErrorNotice, Hands, Laid};
 use friends::{custom, presence};
 use stellarr_ui::icons::draw as icon;
@@ -412,18 +412,18 @@ impl ChatScene {
                         _ => false,
                     };
                     let refused = matches!(b, Button::Refused(_));
-                    if (hover(b) || pressed) && !refused {
-                        s.rounded(*r, r.width / 2, OVER)
-                    }
-                    if focus(b) {
-                        self.focus_ring(s, *r, r.width / 2);
-                    }
                     let ink = match b {
                         _ if refused => DIM,
                         _ if pressed => LILAC,
                         _ if hover(b) => INK,
                         _ => BODY,
                     };
+                    let lit = (hover(b) || pressed) && !refused;
+                    let (ground, ink) = turning(s, "dm.pill", *glyph, lit.then_some(OVER), ink);
+                    s.rounded(*r, r.width / 2, ground);
+                    if focus(b) {
+                        self.focus_ring(s, *r, r.width / 2);
+                    }
                     let at = (r.width as i32 - 16) / 2;
                     icon(s, glyph, r.x + at, r.y + at, 16, ink);
                     if *b == Button::Chat {

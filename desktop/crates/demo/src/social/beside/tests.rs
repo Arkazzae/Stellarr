@@ -320,9 +320,10 @@ fn the_drawer_slides_and_a_column_does_not() {
     paint(&scene, &mut s, 1000);
     assert_eq!(paint(&scene, &mut s, 1200), None);
     press(&mut scene, Button::Chat);
-    // The pointer has left the header, whose buttons fade by themselves.
+    // Only its button in the header changes, in 90 ms.
     send(&mut scene, Event::Leave);
-    assert_eq!(paint(&scene, &mut s, 2000), None);
+    assert_eq!(paint(&scene, &mut s, 2000), Some(2000));
+    assert_eq!(paint(&scene, &mut s, 2090), None);
 }
 
 /// The profile's drawer takes as long, leaves with the person on it, and

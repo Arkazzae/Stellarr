@@ -3,7 +3,7 @@
 //! then what can be done here, the encryption switch first. One layout at
 //! every size; what does not fit scrolls under the header.
 use super::*;
-use crate::controls::{Place, SWITCH};
+use crate::controls::{Place, SWITCH, turning};
 use friends::custom;
 use stellarr_client::social::User;
 use stellarr_ui::icons::draw as icon;
@@ -215,7 +215,6 @@ impl ChatScene {
         self.social.slid = (key, at);
     }
     pub(super) fn draw_person(&self, s: &mut Surface, u: &User) {
-        let p = &self.social;
         let tones = &self.appearance.tones;
         let r = self.side_rect();
         let (x, w) = self.person_span();
@@ -230,8 +229,7 @@ impl ChatScene {
         let head = self.person_head();
         s.fill(Rect::new(x, head - 1, w as u32, 1), tones.line_subtle);
         icon(s, "user", x + 16, (head - 18) / 2, 18, BODY);
-        let phone = self.phone();
-        let end = x + w - if phone { 12 } else { 8 } - 32;
+        let end = x + w - if self.phone() { 12 } else { 8 } - 32;
         let title = web!("common.profile");
         label(
             s,
@@ -243,21 +241,7 @@ impl ChatScene {
             INK,
         );
         let close = Rect::new(end, (head - 32) / 2, 32, 32);
-        let hot = p.hover.as_ref() == Some(&Button::HideProfile);
-        if hot {
-            s.rounded(close, 6, OVER);
-        }
-        if self.held(&Button::HideProfile).focus {
-            self.focus_ring(s, close, 6);
-        }
-        // Over a phone the way out is no fainter than the rest, and stays so.
-        let ink = match (phone, hot) {
-            (true, _) => BODY,
-            (_, true) => INK,
-            _ => DIM,
-        };
-        // The head's rule leaves it half a pixel less.
-        icon(s, "x", close.x + 8, close.y + 7, 17, ink);
+        self.side_cross(s, &Button::HideProfile, close, 8);
 
         let (body, sheet, at) = self.person_view(u);
         s.with_clip(body, |s| {
@@ -323,19 +307,14 @@ impl ChatScene {
         // The switch's row is no button: nothing in it answers but the switch.
         let lit = at.hot && row.switch.is_none();
         let danger = matches!(b, Button::Ask(Op::Block(_)));
-        let (ink, mark) = match (lit, danger) {
-            (true, true) => (RED, RED),
-            (true, false) => (INK, BODY),
-            _ => (if two { INK } else { BODY }, DIM),
+        // The icon has a colour of its own, which turns at once.
+        let (ground, ink, mark) = match (lit, danger) {
+            (true, true) => (Some(self.appearance.tones.danger_soft), RED, RED),
+            (true, false) => (Some(OVER), INK, BODY),
+            _ => (None, if two { INK } else { BODY }, DIM),
         };
-        if lit {
-            let ground = if danger {
-                self.appearance.tones.danger_soft
-            } else {
-                OVER
-            };
-            s.rounded(r, 10, ground);
-        }
+        let (ground, ink) = turning(s, "profile.row", row.label, ground, ink);
+        s.rounded(r, 10, ground);
         let left = r.x + 32;
         let end = r.x + r.width as i32 - 8;
         if !two {
