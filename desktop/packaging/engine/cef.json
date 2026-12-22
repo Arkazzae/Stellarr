@@ -6,6 +6,7 @@
   "apiVersion": 15800,
   "apiHash": {
     "linux64": "8897ebe542a667ae7611766e9f5be0d6d3d4d471",
+    "macosarm64": "ef54ab815fa59ca460eb89037ac5fbab8c2f6299",
     "windows64": "30117326d4dc19db39e31a890ef52c85b8680e76"
   },
   "archives": {
@@ -14,6 +15,12 @@
       "bytes": 339832832,
       "sha1": "8254a68ce46a6eff19c76ad964dcab5f5d50b02d",
       "sha256": "c3000d1c405d083ecc8607908a1c211a1ea069c208a129de32d1fdf462381085"
+    },
+    "macosarm64": {
+      "name": "cef_binary_158.0.7+g8900448+chromium-158.0.8127.108_macosarm64_minimal.tar.bz2",
+      "bytes": 140860980,
+      "sha1": "065a3f6ef3b792f634a000043e66904435a40b9f",
+      "sha256": "45a375d112040bd5b1aa38df1dedb6152b5bc44fd5cf5ee5fca85a3050aa7647"
     },
     "windows64": {
       "name": "cef_binary_158.0.7+g8900448+chromium-158.0.8127.108_windows64_minimal.tar.bz2",
