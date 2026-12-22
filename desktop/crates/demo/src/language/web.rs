@@ -199,6 +199,7 @@ macro_rules! web {
     ("auth.enroll.otherWays") => { tr!("Inne sposoby", "Other ways", "Weitere Möglichkeiten") };
     ("auth.enroll.passkeyName") => { tr!("Klucz dostępu", "Passkey", "Passkey") };
     ("auth.enroll.preparing") => { tr!("Przygotowuję klucz…", "Preparing a key…", "Schlüssel wird vorbereitet…") };
+    ("auth.enroll.qrLabel") => { tr!("Kod QR z kluczem do aplikacji uwierzytelniającej", "QR code with the key for your authenticator app", "QR-Code mit dem Schlüssel für Ihre Authenticator App") };
     ("auth.enroll.recoveryDescription") => { tr!("Administrator zresetował zabezpieczenia konta. Ustaw nową metodę, żeby wrócić do Stellarr.", "An administrator reset this account's security. Set up a new method to get back into Stellarr.", "Ein Administrator setzt die Sicherheit dieses Kontos zurück. Richten Sie eine neue Methode ein, um wieder in Stellarr einzusteigen.") };
     ("auth.enroll.recoveryTitle") => { tr!("Ustaw nowe zabezpieczenie", "Set up new security", "Neue Sicherheit einrichten") };
     ("auth.enroll.scan") => { tr!("Zeskanuj kod w aplikacji uwierzytelniającej.", "Scan the code with your authenticator app.", "Scannen Sie den Code mit Ihrer Authenticator-App.") };

@@ -189,6 +189,24 @@ fn a_provider_that_did_not_confirm_is_asked_again() {
     assert!(login.problem.is_none());
 }
 
+#[test]
+fn a_key_can_be_copied_while_its_code_is_checked() {
+    let mut login = dialog(390, 844);
+    login.enrollment(choose(true, true));
+    login.enrollment(key());
+    let at = |l: &Login, id| l.rect(id).unwrap();
+    let copy = at(&login, Id::Copy);
+    click(&mut login, Id::Field(Field::Code));
+    login.event(Event::Text("123456".into()));
+    assert!(click(&mut login, Id::Submit).is_some() && login.busy);
+    // Only what does not touch the request.
+    let left = ids(&login);
+    assert!(left.contains(&Id::Copy) && !left.contains(&Id::Submit));
+    assert_eq!(at(&login, Id::Copy), copy);
+    let copied = click(&mut login, Id::Copy);
+    assert!(matches!(copied, Some(LoginAction::Copy(_))) && login.busy);
+}
+
 /// A window that lost the keyboard forgets where the pointer was, and may get
 /// a press before it hears of it again.
 #[test]

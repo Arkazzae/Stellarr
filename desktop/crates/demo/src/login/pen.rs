@@ -24,6 +24,8 @@ pub(super) const fn body(size: u32) -> i32 {
 /// `opacity` of a field that waits for an answer, and of the rows that do.
 const WAITS: f32 = 0.55;
 const FADED: f32 = 0.65;
+/// A browser's own `select:disabled`.
+const LISTED: f32 = 0.7;
 
 /// Text in the app's face or, where the web sets a login, a code, a link or
 /// a key, in a monospaced one.
@@ -950,20 +952,19 @@ impl<'a> Pen<'a> {
         let mut state = self.state(id, self.busy);
         // A browser's select shows the ring only for the keyboard.
         state.hot = false;
+        let off = Pose::faded(if self.busy { LISTED } else { 1. });
         if let Some(p) = &mut self.paper {
-            p.kit.field(p.s, r, Well::Auth, state, false);
-            let face = Face::new(15, 400);
-            let room = r.width.saturating_sub(24 + 24);
-            let value = crate::shell::ellipsize_face(value, face, room);
-            face.draw(
-                p.s,
-                r.x + 12,
-                LineBox::centred(15, r.y, r.height),
-                &value,
-                INK,
-            );
-            let arrow = r.x + r.width as i32 - 28;
-            icons::draw(p.s, "caret", arrow, r.y + 14, 16, INK);
+            let kit = &p.kit;
+            p.s.group(off, r, |s| {
+                kit.field(s, r, Well::Auth, state, false);
+                let face = Face::new(15, 400);
+                let room = r.width.saturating_sub(24 + 24);
+                let value = crate::shell::ellipsize_face(value, face, room);
+                let line = LineBox::centred(15, r.y, r.height);
+                face.draw(s, r.x + 12, line, &value, INK);
+                let arrow = r.x + r.width as i32 - 28;
+                icons::draw(s, "caret", arrow, r.y + 14, 16, INK);
+            });
         }
     }
 
@@ -1071,7 +1072,7 @@ impl<'a> Pen<'a> {
         }
         let y = px(self.y + (high - 100 * CONTROL) / 2);
         let at = Rect::new(self.x + boxed as i32 + 8, y, wide, CONTROL as u32);
-        self.button_at(id, at, &b, self.busy);
+        self.button_at(id, at, &b, false);
         self.y += high;
     }
 

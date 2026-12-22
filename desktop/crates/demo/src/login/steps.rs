@@ -704,7 +704,9 @@ impl Login {
         if let Some(qr) = qr {
             p.note(web!("auth.enroll.scan"));
             p.space(16);
+            let top = p.y;
             p.qr(qr);
+            p.say(top, Kind::Copy, web!("auth.enroll.qrLabel"));
             p.space(16);
         }
         // "ABCD EFGH IJKL", which is easier to copy by eye than one long run.

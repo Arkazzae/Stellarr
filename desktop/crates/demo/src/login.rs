@@ -576,7 +576,7 @@ impl Login {
     }
     /// Whether a control works while a request runs.
     fn answers(&self, id: Id) -> bool {
-        id.leaves()
+        id.leaves() || (id == Id::Copy && self.page == Page::Enroll)
     }
 
     /// Shows the certificate the server presented, to be compared and
