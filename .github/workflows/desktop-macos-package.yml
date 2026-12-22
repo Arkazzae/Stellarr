@@ -53,14 +53,15 @@ jobs:
           # A release carries FFmpeg, or fails.
           STELLARR_PACKAGES_COMPLETE: ${{ inputs.release && '1' || '' }}
         run: bash packaging/macos/package.sh
-      - name: Check the disk image as a download
-        timeout-minutes: 15
-        run: bash packaging/macos/check.sh
+      # Before the check, so that an image that fails it can be looked at.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Stellarr-macOS-arm64
           path: desktop/target/dist/Stellarr-arm64.dmg
           if-no-files-found: error
+      - name: Check the disk image as a download
+        timeout-minutes: 15
+        run: bash packaging/macos/check.sh
 
   # The oldest macOS GitHub has machines with.
   start:

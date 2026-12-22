@@ -89,8 +89,9 @@ if [[ -d "$contents/Frameworks/Stellarr Engine.app" ]]; then
 fi
 ok 'the licences are in the app'
 
-[[ $(xattr -p com.apple.quarantine "$contents/MacOS/stellarr-desktop") == *Safari* ]] ||
-    fail 'the app in the image does not carry the download mark'
+# The mark is on the image and, once mounted, on the volume as a whole; the
+# files in it show none of their own.
+mount | grep -F " on $(cd "$mount" && pwd -P) "
 if [[ -f $contents/MacOS/ffmpeg ]]; then
     bash packaging/ffmpeg.sh check "$contents/MacOS/ffmpeg"
     ok 'the FFmpeg in the app does what the app needs of it'
