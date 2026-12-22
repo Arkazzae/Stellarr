@@ -311,7 +311,8 @@ impl ChatScene {
                 } else {
                     icon(s, item.icon, r.x + 8, r.y + 8, 16, ink);
                 }
-                let y = r.y + centred_in(14, 2000, r.height);
+                // Its line of 1.25 / .875 is a hair under 20 px.
+                let y = r.y + centred_in(14, 1998, r.height);
                 let room = r.width.saturating_sub(item.indent() + 8);
                 let label = crate::shell::ellipsize_face(&item.label, TEXT, room);
                 TEXT.draw(s, r.x + item.indent() as i32, y, &label, ink);

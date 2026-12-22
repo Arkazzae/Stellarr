@@ -95,6 +95,24 @@ fn a_menu_stays_in_the_window_and_scrolls_to_what_is_lit() {
     assert!(last.y >= card.y && last.y + last.height as i32 <= card.y + card.height as i32);
 }
 
+/// `.ui-menu-item`: 6 px over a line that leaves none over its letters.
+#[test]
+fn the_words_of_a_menu_stand_where_the_webs_do() {
+    let s = roles(1280, 800);
+    let mut window = Surface::new(1280, 800);
+    window.frame(0, stellarr_ui::motion::Reduce::Setting);
+    s.draw_sheet_menu(&mut window, &s.sheet_frame());
+    let menu = s.sheet_frame().menu.unwrap();
+    let (r, item) = (menu.row(0), &menu.items[0]);
+    assert_eq!(item.label, "Moderator");
+    let from = r.x + item.indent() as i32;
+    let inked = |y: &i32| {
+        let row = (from..from + 60).map(|x| ((r.y + y) * 1280 + x) as usize * 4);
+        row.filter(|i| window.pixels()[*i] > 128).count() > 5
+    };
+    assert_eq!((0..r.height as i32).rfind(inked), Some(6 + 14 - 1));
+}
+
 #[test]
 fn a_menu_goes_the_way_it_came() {
     use stellarr_ui::motion::{EASE, Reduce};
