@@ -64,13 +64,15 @@ impl Side {
             match event {
                 Event::Voice(update) => {
                     match &update {
-                        Update::Failed(_, why) => panic!("the call ended: {why}"),
                         Update::Unheard(_, true) => panic!("the other side is not heard"),
                         Update::Connected(_) => self.connected += 1,
                         Update::Reconnecting(_, away) => self.lost += usize::from(*away),
                         _ => {}
                     }
-                    self.voice.update(update);
+                    // Of a call that was left meanwhile this says nothing.
+                    if let Some(why) = self.voice.update(update) {
+                        panic!("the call failed: {why}")
+                    }
                 }
                 Event::ChannelLayout {
                     context: Some(context),
