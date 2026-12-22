@@ -13,7 +13,7 @@ $Dist = (Resolve-Path $Dist).Path
 $exe = Join-Path $Dist 'stellarr-desktop.exe'
 $setup = Join-Path $Dist 'Stellarr-Setup-x64.exe'
 $files = 'stellarr-desktop.exe', 'LICENSE', 'OFL.txt', 'OPUS.txt', 'TURN.txt', 'ACCESSKIT.txt',
-    'SONORA.txt', 'SPEEXDSP.txt', 'RNNOISE.txt', 'GTCRN.txt', 'PFFFT.txt', 'OGG.txt', 'SYMPHONIA.txt'
+    'SONORA.txt', 'SPEEXDSP.txt', 'RNNOISE.txt', 'GTCRN.txt', 'PFFFT.txt', 'OGG.txt', 'SYMPHONIA.txt', 'CSSPARSER.txt'
 # The activity engine is in both packages when the build has it.
 $helper = Join-Path $Dist 'stellarr-engine-helper.exe'
 $engine = Test-Path $helper

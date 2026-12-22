@@ -10,7 +10,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 
-$licences = 'OPUS', 'TURN', 'ACCESSKIT', 'SONORA', 'SPEEXDSP', 'RNNOISE', 'GTCRN', 'PFFFT', 'OGG', 'SYMPHONIA', 'FFMPEG' |
+$licences = 'OPUS', 'TURN', 'ACCESSKIT', 'SONORA', 'SPEEXDSP', 'RNNOISE', 'GTCRN', 'PFFFT', 'OGG', 'SYMPHONIA', 'CSSPARSER', 'FFMPEG' |
     ForEach-Object { "packaging/$_.txt" }
 $files = @($Exe, '../LICENSE', '../web/public/fonts/OFL.txt') + $licences
 # The activity engine, when the build has it: the helper (CEF's bootstrap,
