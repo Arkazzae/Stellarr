@@ -42,9 +42,11 @@ impl ChatScene {
             .into_iter()
             .map(|i| stops[i].clone())
             .collect();
-        // Beside a call the field holds the keyboard by itself.
+        // The conversation's field holds the keyboard by itself, though what
+        // answers a ringing call comes before it.
         let home = &self.social.home;
-        let field = home.typing || self.chat_open() && self.field_has_keys();
+        let own = self.dm_composing() && ring.first() != Some(&Button::Answer);
+        let field = home.typing || self.field_has_keys() && (self.chat_open() || own);
         let from = (home.focus.as_ref())
             .or(home.find.then_some(&Button::Find))
             .or(field.then_some(&Button::Input));
@@ -120,8 +122,10 @@ mod tests {
         scene.event(Event::Tab { reverse: false }, 0);
         assert!(scene.social.home.focus == Some(Button::Input));
         assert!(scene.dm_pastes());
+        // Also once something is written in it.
+        scene.event(Event::Text("Hej".into()), 0);
         scene.event(Event::Tab { reverse: false }, 0);
-        assert!(scene.social.home.focus == Some(Button::Emoji));
+        assert!(scene.social.home.focus == Some(Button::Write(Control::Format)));
         assert!(!scene.dm_pastes());
         let tree = Snapshot::new(1., None, Some(&scene));
         let label = |b: Button| {
@@ -143,5 +147,11 @@ mod tests {
         assert!(plus < field && field < emoji);
         assert!(name.starts_with("Napisz do @"), "{name}");
         assert_eq!(emoji_name, web!("emoji.open"));
+        scene.event(Event::Tab { reverse: true }, 0);
+        scene.event(Event::Key(Key::Enter), 0);
+        assert!(matches!(
+            scene.take_action(),
+            Some(Action::Social(Op::Send { .. }))
+        ));
     }
 }

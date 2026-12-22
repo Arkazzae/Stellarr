@@ -1471,10 +1471,12 @@ impl ChatScene {
                 return;
             }
             Event::Key(Key::Escape) => Button::Back,
+            // In the message's field it sends, however the keys came there.
             Event::Key(Key::Enter) => p
                 .home
                 .focus
                 .clone()
+                .filter(|b| !(composing && *b == Button::Input))
                 // Scrolled out of sight, part of a message keeps the focus.
                 .filter(|b| {
                     matches!(b, Button::Row(..) | Button::Older)
