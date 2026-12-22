@@ -1648,6 +1648,13 @@ impl ChatScene {
             }
         }
         let asked = self.shell.share_warning;
+        // Space presses a button as Enter does.
+        let pressed = asked
+            && match event {
+                Event::Key(key) => *key == Key::Enter,
+                Event::Text(text) => text == " ",
+                _ => false,
+            };
         let action = match event {
             Event::Key(Key::Escape) if asked => Media,
             Event::Tab { reverse } if asked => {
@@ -1655,7 +1662,7 @@ impl ChatScene {
                 self.shell.media_focus = media::ring_step(ring, self.shell.media_focus, *reverse);
                 return true;
             }
-            Event::Key(Key::Enter) if asked => {
+            _ if pressed => {
                 let Some(c) = self.shell.media_focus else {
                     return true;
                 };

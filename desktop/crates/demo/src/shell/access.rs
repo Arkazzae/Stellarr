@@ -245,7 +245,8 @@ fn the_question_before_a_share_is_read_and_answered() {
     let audio = find(&c, ShareAudio);
     assert_eq!(audio.node.label(), Some("Usuń dźwięk"));
     assert!(audio.focused);
-    // Cancelled, it hands the keyboard back.
-    press(&mut c, Media);
+    // Cancelled, with Space as with Enter, it hands the keyboard back.
+    assert!(find(&c, Media).focus(None, Some(&mut c)));
+    c.event(Event::Text(" ".into()), 0);
     assert!(!c.shell.share_warning && find(&c, Share).focused);
 }
