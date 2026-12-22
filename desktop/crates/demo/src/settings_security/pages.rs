@@ -141,7 +141,7 @@ impl Pane {
         if v.account.email_code_available && v.me.email.is_some() {
             ways.push(Way::Email)
         }
-        if v.account.passkey_available {
+        if v.account.passkey_available && crate::login::PASSKEYS {
             ways.push(Way::Passkey)
         }
         ways

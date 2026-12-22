@@ -43,6 +43,7 @@ messages! {
     ("Nie użyto klucza dostępu. Spróbuj ponownie albo wybierz inny sposób.", "No passkey was used. Try again or choose another way.", "Es wurde kein Passkey verwendet. Versuchen Sie es noch einmal oder wählen Sie einen anderen Weg."),
     ("Klucz dostępu wymaga zgodnej domeny HTTPS instancji.", "Passkeys require a matching HTTPS instance domain.", "Passkeys erfordern die passende HTTPS-Domain."),
     ("Klucze dostępu nie działają na tym serwerze.", "Passkeys don't work on this server.", "Passkeys funktionieren auf diesem Server nicht."),
+    ("Stellarr na macOS nie obsługuje jeszcze kluczy dostępu. Wybierz inny sposób.", "Stellarr on macOS does not support passkeys yet. Choose another way.", "Stellarr unterstützt Passkeys auf macOS noch nicht. Wählen Sie einen anderen Weg."),
     ("Błąd lokalnej pamięci wiadomości.", "Local message cache error.", "Fehler im lokalen Nachrichtenspeicher."),
     ("Koniec sesji. Nie usunięto lokalnej historii.", "Session ended. Local history was not deleted.", "Sitzung beendet. Lokaler Verlauf nicht gelöscht."),
     ("Nie można wysłać wiadomości na ten kanał.", "Cannot post in this channel.", "Senden in diesem Kanal nicht möglich."),

@@ -19,6 +19,10 @@ const REJECTED: &str = "Ten klucz dostępu nie został przyjęty.";
 const CLOSED: &str = "Nie użyto klucza dostępu. Spróbuj ponownie albo wybierz inny sposób.";
 const ORIGIN: &str = "Klucz dostępu wymaga zgodnej domeny HTTPS instancji.";
 const UNAVAILABLE: &str = "Klucze dostępu nie działają na tym serwerze.";
+/// macOS gives an app its passkeys only with a signature this one lacks.
+#[cfg(not(any(windows, target_os = "linux")))]
+const NOT_HERE: &str =
+    "Stellarr na macOS nie obsługuje jeszcze kluczy dostępu. Wybierz inny sposób.";
 /// What a second step says when a key did not confirm it, as the web's
 /// `passkeyMessage`: the key's own reasons stay, the rest is a try that failed.
 pub(super) fn said(error: &'static str) -> &'static str {
@@ -254,7 +258,7 @@ fn native(options: Options, pin: Secret) -> ResultWire<Value> {
     #[cfg(not(any(windows, target_os = "linux")))]
     {
         let _ = (options, pin);
-        Err(UNAVAILABLE)
+        Err(NOT_HERE)
     }
 }
 
