@@ -162,6 +162,11 @@ impl ChatScene {
         let x = self.dm_rail_span().0 + 8;
         Some(Rect::new(x, y, width as u32, height as u32))
     }
+    /// A server's tile where the server side has it, in view or not.
+    pub(super) fn server_place(&self, i: usize) -> Rect {
+        let x = (self.dm_rail_span().0 - 46) / 2 - self.servers_shift();
+        Rect::new(x, 79 + 56 * i as i32 - self.shell.server_y, 46, 46)
+    }
     fn side_key(&self, b: &Button) -> Option<SideKey> {
         Some(match b {
             Button::Exit => SideKey::Exit,
@@ -196,16 +201,15 @@ impl ChatScene {
     /// the keyboard.
     pub(super) fn rail_list(&self, out: &mut Controls, whole: bool) {
         let p = &self.social;
-        let h = self.geometry.h.saturating_sub(self.voice_inset()) as i32;
         let x = self.dm_rail_span().0;
         // The column keeps the server side's places, so switching sides
         // leaves every tile where it was.
         let tile = (x - 46) / 2;
         out.push((Button::Exit, Rect::new(tile, 12, 46, 46), "home"));
         for i in 0..self.shell.servers.len() {
-            let y = 79 + 56 * i as i32 - self.shell.server_y;
-            if y >= 73 && y + 46 < h {
-                out.push((Button::Server(i), Rect::new(tile, y, 46, 46), ""))
+            let r = self.server_place(i);
+            if let Some(r) = r.intersection(self.server_clip()).or(whole.then_some(r)) {
+                out.push((Button::Server(i), r, ""))
             }
         }
         out.push((
@@ -269,9 +273,8 @@ impl ChatScene {
                 draw(s, x + 16, y, line, 13, DIM);
             }
         });
-        if self.over(view) {
-            scroll_mark(s, view, self.dm_rail_scroll(), self.rail_max_scroll(), LINE);
-        }
+        self.paint_side_bar(s, List::Rail);
+        self.paint_side_bar(s, List::Servers);
         self.paint_rail_activity(s);
         self.paint_dock(s);
         self.paint_account(s);
@@ -312,8 +315,15 @@ impl ChatScene {
                 }
             }
             Button::Server(i) => {
-                self.column_tile(s, r, false, hot, pressed);
-                self.server_face(s, r, *i, hot, pressed);
+                let r = self.server_place(*i);
+                s.with_clip(self.server_clip(), |s| {
+                    self.column_tile(s, r, false, hot, pressed);
+                    self.server_face(s, r, *i, hot, pressed);
+                    if focused {
+                        self.tile_ring(s, r, pressed)
+                    }
+                });
+                return true;
             }
             Button::NewChat => {
                 self.rail_wash(s, r, 16, OVER, hot);
@@ -323,10 +333,14 @@ impl ChatScene {
             _ => return false,
         }
         if focused {
-            let tile = Rect::new(r.x, r.y + i32::from(pressed) * 3 / 255, r.width, r.height);
-            self.rail_ring(s, tile, 16, 2, false);
+            self.tile_ring(s, r, pressed)
         }
         true
+    }
+    /// The outline of a column's tile, which sinks with it.
+    fn tile_ring(&self, s: &mut Surface, r: Rect, pressed: u8) {
+        let tile = Rect::new(r.x, r.y + i32::from(pressed) * 3 / 255, r.width, r.height);
+        self.rail_ring(s, tile, 16, 2, false);
     }
     /// Find, Friends and the conversations, painted at their full place.
     fn paint_rail_item(&self, s: &mut Surface, b: &Button, r: Rect, hot: u8, focused: bool) {

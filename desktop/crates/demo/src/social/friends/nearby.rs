@@ -146,9 +146,7 @@ impl ChatScene {
                 self.nearby_row(s, u, *r, view)
             }
         });
-        if self.over(view) {
-            home::scroll_mark(s, view, self.nearby_scroll(), self.nearby_max(), LINE);
-        }
+        self.paint_side_bar(s, home::List::Nearby);
     }
     fn nearby_row(&self, s: &mut Surface, u: &User, r: Rect, view: Rect) {
         let p = &self.social;

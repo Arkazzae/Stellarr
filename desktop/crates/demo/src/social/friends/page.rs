@@ -348,7 +348,7 @@ impl ChatScene {
                 self.page_item(s, &b, r, t)
             }
         });
-        home::scroll_mark(s, view, self.page_scroll(), self.page_max(), LINE);
+        self.paint_side_bar(s, home::List::Page);
     }
     fn draw_form(&self, s: &mut Surface) {
         let bar = self.page_bar();

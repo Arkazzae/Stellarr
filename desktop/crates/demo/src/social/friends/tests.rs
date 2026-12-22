@@ -416,6 +416,39 @@ fn each_list_scrolls_alone_and_the_last_person_around_can_be_reached() {
 }
 
 #[test]
+fn a_thumb_drags_its_list_and_a_press_past_it_turns_a_page() {
+    use home::List;
+    let mut scene = crowd(1280, 400, 30);
+    // As Chrome paints it, beside the column of people.
+    let mark = scene.side_bar(List::Page).unwrap().mark();
+    assert_eq!((mark.x, mark.width), (1011, 3));
+    for list in [List::Page, List::Nearby] {
+        let bar = |s: &ChatScene| s.side_bar(list).unwrap();
+        let (thumb, track) = (bar(&scene).thumb(), bar(&scene).track());
+        let x = thumb.x + 4;
+        scene.event(Event::Move(x, thumb.y + 10), 0);
+        scene.event(Event::Down, 0);
+        // The hand may leave the bar and the window while it holds.
+        scene.event(Event::Move(640, thumb.y + 40), 0);
+        assert!(scene.social.hover.is_none());
+        scene.event(Event::Leave, 0);
+        scene.event(Event::Move(640, thumb.y + 60), 0);
+        let held = bar(&scene).at;
+        assert!(held > 0 && held == bar(&scene).under(thumb.y + 50));
+        scene.event(Event::Up, 0);
+        scene.event(Event::Move(x, thumb.y + 90), 0);
+        assert_eq!(bar(&scene).at, held, "let go");
+        scene.event(Event::Scroll(-50_000), 0);
+        scene.event(Event::Move(x, track.y + track.height as i32 - 2), 0);
+        scene.event(Event::Down, 0);
+        scene.event(Event::Up, 0);
+        assert_eq!(bar(&scene).at, track.height as i32 * 7 / 8);
+        paint(&scene);
+    }
+    assert!(scene.take_action().is_none());
+}
+
+#[test]
 fn the_keyboard_walks_whole_lists_and_brings_each_row_into_view() {
     let mut scene = crowd(1280, 400, 30);
     let last = Button::Menu("p29".into());

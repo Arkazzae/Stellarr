@@ -8,7 +8,7 @@ const WIDTH: u32 = 8;
 
 /// What scrolls beside the room.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Scrolled {
+pub(crate) enum Scrolled {
     Rail,
     Servers,
 }
@@ -23,42 +23,42 @@ pub(super) struct Bars {
 /// One bar: the box it scrolls, the height of what is in it and how far
 /// down that is.
 #[derive(Clone, Copy, Debug)]
-struct Bar {
-    view: Rect,
-    tall: i32,
-    at: i32,
+pub(crate) struct Bar {
+    pub view: Rect,
+    pub tall: i32,
+    pub at: i32,
 }
 impl Bar {
     fn most(&self) -> i32 {
         self.tall - self.view.height as i32
     }
-    fn track(&self) -> Rect {
+    pub fn track(&self) -> Rect {
         let v = self.view;
         Rect::new(v.x + (v.width - WIDTH) as i32, v.y, WIDTH, v.height)
     }
     /// As long as the share in view.
-    fn thumb(&self) -> Rect {
+    pub fn thumb(&self) -> Rect {
         let track = self.track();
         let high = track.height as f32;
         let long = (high * high / self.tall as f32).round().max(1.);
         let down = self.at as f32 * (high - long) / self.most() as f32;
         Rect::new(track.x, track.y + down as i32, WIDTH, long as u32)
     }
-    fn mark(&self) -> Rect {
+    pub fn mark(&self) -> Rect {
         let thumb = self.thumb();
         let long = thumb.height.min(48);
         let down = (thumb.height - long) as i32 / 2;
         Rect::new(thumb.x + 3, thumb.y + down, 3, long)
     }
     /// How far the content is scrolled with the thumb's top at `y`.
-    fn under(&self, y: i32) -> i32 {
+    pub fn under(&self, y: i32) -> i32 {
         let (track, thumb) = (self.track(), self.thumb());
         let run = (track.height - thumb.height).max(1) as f32;
         let at = (y - track.y) as f32 * self.most() as f32 / run;
         (at.round() as i32).clamp(0, self.most())
     }
     /// A page towards `y`: seven eighths of the view.
-    fn paged(&self, y: i32) -> i32 {
+    pub fn paged(&self, y: i32) -> i32 {
         let page = self.view.height as i32 * 7 / 8;
         let by = if y < self.thumb().y { -page } else { page };
         (self.at + by).clamp(0, self.most())
@@ -86,11 +86,11 @@ impl ChatScene {
         Rect::new(v.x + 8, y, v.width.saturating_sub(16 + bar), 0)
     }
     /// How far left the server tiles move for their scrollbar.
-    pub(super) fn servers_shift(&self) -> i32 {
+    pub(crate) fn servers_shift(&self) -> i32 {
         i32::from(self.scroll_bar(Scrolled::Servers).is_some()) * WIDTH as i32 / 2
     }
     /// None while everything fits.
-    fn scroll_bar(&self, what: Scrolled) -> Option<Bar> {
+    pub(crate) fn scroll_bar(&self, what: Scrolled) -> Option<Bar> {
         let (view, tall, at) = match what {
             Scrolled::Rail => (self.rail_box(), self.nav(|_, _| {}), self.shell.rail_y),
             Scrolled::Servers => {

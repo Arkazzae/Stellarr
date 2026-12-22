@@ -3,7 +3,9 @@ use stellarr_client::social::User;
 use stellarr_ui::icons::draw as icon;
 use stellarr_ui::motion::{BASE, FAST, Pose};
 use stellarr_ui::text::Face;
+mod bars;
 mod rail;
+pub(super) use bars::List;
 
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Tab {
@@ -38,6 +40,8 @@ pub(super) struct Home {
     rail_scroll: i32,
     /// The pointer, while it is over the window.
     pub mouse: Option<(i32, i32)>,
+    /// The scroll bar's thumb it holds, and how far below its top.
+    held: Option<(List, i32)>,
 }
 impl Home {
     /// The side as it opens: on the tab it was left on.
@@ -75,21 +79,6 @@ pub(super) fn glow(s: &mut Surface, name: &str, id: impl std::hash::Hash, on: bo
 }
 /// The room a scroll bar takes beside what it scrolls.
 pub(super) const BAR: i32 = 8;
-/// The web's scroll bar: a 3 px mark, 48 px at most, in the middle of the
-/// thumb a browser would draw for `view` moved by `at` out of `most`.
-pub(super) fn scroll_mark(s: &mut Surface, view: Rect, at: i32, most: i32, ink: Color) {
-    if most <= 0 || view.height == 0 {
-        return;
-    }
-    let track = view.height as i32;
-    let thumb = (track * track / (track + most)).max(BAR);
-    let mark = thumb.min(48);
-    let y = view.y + (track - thumb) * at / most + (thumb - mark) / 2;
-    s.fill(
-        Rect::new(view.x + view.width as i32 - 6, y, 3, mark as u32),
-        ink,
-    );
-}
 type Controls = Vec<(Button, Rect, &'static str)>;
 #[derive(Clone, Copy)]
 pub(super) enum Kind<'a> {
@@ -242,14 +231,18 @@ impl ChatScene {
             .find(|(_, r, _)| r.contains(x, y))
             .map(|(b, ..)| b)
     }
-    /// Whether the pointer is over `view`, with nothing lying between.
+    /// Whether the pointer is over `view`, with nothing lying between, and
+    /// not busy with a scroll bar.
     pub(super) fn over(&self, view: Rect) -> bool {
         let p = &self.social;
+        let (rail, width) = self.dm_rail_span();
+        let in_drawer = view.x + view.width as i32 <= rail + width as i32;
         p.home.mouse.is_some_and(|(x, y)| {
             view.contains(x, y)
+                && p.home.held.is_none()
                 && p.security.is_none()
                 && p.friends.ask.is_none()
-                && (!self.rail_only() || view == self.rail_view())
+                && (!self.rail_only() || in_drawer)
                 && !self.floating()
                 && self.shell.card.is_none()
                 && !self.menu_card().is_some_and(|card| card.contains(x, y))
@@ -395,7 +388,9 @@ impl ChatScene {
             // Its outline stands 4 px out of it.
             if top < 4 { top - 4 } else { (foot + 4).max(0) }
         };
-        if self.dm_rail_shown()
+        if let Button::Server(i) = b {
+            self.shell.server_y += into(self.server_place(*i), self.server_clip());
+        } else if self.dm_rail_shown()
             && let Some(r) = self.rail_place(b)
         {
             self.social.home.rail_scroll = self.dm_rail_scroll() + into(r, self.rail_view());
@@ -411,12 +406,19 @@ impl ChatScene {
     /// Keeps every list within its reach, as a browser does when what it
     /// scrolls gets shorter, and the highlight on what is under the pointer.
     pub(super) fn settle(&mut self) {
+        let tiles = self.shell.servers.len() as i32 * 56;
+        let most = (tiles - self.server_clip().height as i32).max(0);
+        self.shell.server_y = self.shell.server_y.clamp(0, most);
         self.social.home.rail_scroll = self.dm_rail_scroll();
         if self.social.conversation.is_none() {
             self.social.home.page = self.page_scroll();
             self.social.home.nearby = self.nearby_scroll();
         }
-        self.social.hover = self.under_pointer();
+        // A held thumb lights nothing it passes over.
+        self.social.hover = match self.social.home.held {
+            Some(_) => None,
+            None => self.under_pointer(),
+        };
     }
     /// Moves what lies under (`x`, `y`) by `d` pixels. False leaves it to
     /// the open conversation.
@@ -424,9 +426,7 @@ impl ChatScene {
         let drawer = self.rail_only();
         let (rail, width) = self.dm_rail_span();
         if self.dm_rail_shown() && x < rail {
-            let tiles = self.shell.servers.len() as i32 * 56;
-            let most = (tiles - self.server_clip().height as i32).max(0);
-            self.shell.server_y = self.shell.server_y.saturating_add(d).clamp(0, most);
+            self.shell.server_y = self.shell.server_y.saturating_add(d);
         } else if self.dm_rail_shown() && x < rail + width as i32 {
             self.social.home.rail_scroll = self.dm_rail_scroll().saturating_add(d);
         } else if self.social.conversation.is_some() && !drawer {
@@ -528,6 +528,9 @@ impl ChatScene {
         event: Event,
         controls: &[(Button, Rect, &'static str)],
     ) -> Option<Event> {
+        if self.side_bar_event(&event) {
+            return None;
+        }
         let drawer = self.rail_only();
         let floating = self.floating();
         let keys = self.field_has_keys();

@@ -358,6 +358,30 @@ fn everything_below_the_header_scrolls_until_the_last_row_shows() {
 }
 
 #[test]
+fn servers_past_the_columns_foot_are_cut_and_the_keyboard_reaches_them() {
+    let mut s = scene(1280, 400);
+    let before = rect(&s, &Button::Server(0));
+    s.shell.servers = (0..9).map(|i| format!("Serwer {i}")).collect();
+    // The column's bar moves the tiles, as on the server side.
+    let first = rect(&s, &Button::Server(0));
+    assert_eq!((first.x, first.y), (before.x - 4, before.y));
+    // 249 px of the column show the servers: four tiles and 25 px.
+    assert_eq!(rect(&s, &Button::Server(4)).height, 25);
+    let shown = |s: &ChatScene, i| {
+        let all = s.social_buttons();
+        all.iter().any(|(b, ..)| *b == Button::Server(i))
+    };
+    assert!(!shown(&s, 8));
+    s.focus_on(Button::Server(7));
+    s.event(Event::Tab { reverse: false }, 0);
+    assert!(s.social.home.focus == Some(Button::Server(8)));
+    assert_eq!(rect(&s, &Button::Server(8)).height, 46);
+    assert!(!shown(&s, 0));
+    let mut surface = Surface::new(1280, 400);
+    s.draw(&mut surface);
+}
+
+#[test]
 fn rows_paint_unread_pill_lock_and_call() {
     let mut s = scene(1280, 800);
     roster(&mut s, "dm3", 1, &["ola"]);
