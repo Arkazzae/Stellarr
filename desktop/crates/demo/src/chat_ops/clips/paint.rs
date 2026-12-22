@@ -699,8 +699,12 @@ impl ChatScene {
         }
     }
 
-    /// The video over the whole window, while it is open.
+    /// The video over the whole window, a message's own or a provider's,
+    /// while it is open.
     pub(crate) fn paint_clip_viewer(&self, s: &mut Surface) -> bool {
+        if self.paint_full_player(s) {
+            return true;
+        }
         if !self.clip_viewer_open() {
             return false;
         }

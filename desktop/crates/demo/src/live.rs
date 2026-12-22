@@ -158,6 +158,7 @@ impl Row {
             measured: vec![],
             poll_card: None,
             event_card: None,
+            playing: 0,
             band: false,
         };
         row.follow_poll();

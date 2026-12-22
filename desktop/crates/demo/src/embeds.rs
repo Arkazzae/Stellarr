@@ -1,15 +1,17 @@
 //! What a message shows for its links, after the web's `.att-embed`,
 //! `.att-vembed` and `.att-giphy`: a page's card, a video's picture with a
 //! play mark and a GIF that is the whole message. A card stands in for an
-//! address no longer written out, so a press on it opens that address.
+//! address no longer written out, so a press on it opens that address; a
+//! video plays in its card where the app has a player for it (`players`).
 use super::*;
+use crate::chat_ops::Film;
 use crate::chat_ops::parts::{Shape, boxed};
 use crate::transcript::Front;
 use crate::view::label_face;
 use std::{cell::Cell, sync::Arc};
 use stellarr_client::{
     Message as Wire,
-    chat_ops::{Embed, preview_destination},
+    chat_ops::{Embed, players, preview_destination},
     images,
 };
 use stellarr_ui::{
@@ -89,6 +91,8 @@ enum Act {
     Open,
     /// Plays a video's link.
     Play,
+    /// Gives the keyboard to the player in the video's place.
+    Player,
     /// Opens a GIF over the whole window.
     View,
     /// Loads the one GIF while GIPHY is off.
@@ -97,7 +101,9 @@ enum Act {
 /// A press on a card, ready to be carried out.
 pub(super) enum Press {
     Open(String),
-    Play(String),
+    Play(Film),
+    /// The message whose player gets the keyboard, and which card of it.
+    Player(String, usize),
     /// A GIF, what it shows and its page.
     View(String, String, String),
     Show(String),
@@ -116,8 +122,8 @@ struct Layout {
     /// is not there.
     acts: [(Act, Rect); 2],
 }
-/// What a [Layout] was made for.
-type Fitted = (u32, Type, Option<Shape>);
+/// What a [Layout] was made for, and whether its video plays in it.
+type Fitted = (u32, Type, Option<Shape>, bool);
 
 /// What a GIF's card shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -239,6 +245,8 @@ pub(super) struct Card {
     description: String,
     /// The server's copy of the page's picture.
     thumb: Option<String>,
+    /// The address of a video's player, where the app has one.
+    player: Option<String>,
     layout: Cell<Option<(Fitted, Layout)>>,
 }
 fn clean(value: &str, max: usize) -> String {
@@ -268,6 +276,7 @@ impl Card {
             title: String::new(),
             description: String::new(),
             thumb: None,
+            player: None,
             layout: Cell::default(),
         }
     }
@@ -302,6 +311,7 @@ impl Card {
             url,
             host,
             thumb,
+            player: video.then(|| players::address(e)).flatten(),
             layout: Cell::default(),
         })
     }
@@ -320,6 +330,17 @@ impl Card {
             Kind::Video(label) if self.title.is_empty() => label.clone(),
             Kind::Video(label) => format!("{} ({label})", self.title),
             Kind::Gif(g) => g.notice(None).map_or_else(|| g.alt(), str::to_owned),
+        }
+    }
+    /// The address of its video's player, where the app has one.
+    pub(super) fn player(&self) -> Option<&str> {
+        self.player.as_deref()
+    }
+    /// What its video is called: its title, else its provider.
+    pub(super) fn film_title(&self) -> &str {
+        match &self.kind {
+            Kind::Video(label) if self.title.is_empty() => label,
+            _ => &self.title,
         }
     }
     /// The server's copy of the page's picture, by its path.
@@ -345,8 +366,8 @@ impl Card {
         self.picture() == Some(id)
     }
 
-    fn layout(&self, column: u32, style: Type, shape: Option<Shape>) -> Layout {
-        let fitted = (column, style, shape);
+    fn layout(&self, column: u32, style: Type, shape: Option<Shape>, plays: bool) -> Layout {
+        let fitted = (column, style, shape, plays);
         if let Some((had, l)) = self.layout.get()
             && had == fitted
         {
@@ -354,7 +375,7 @@ impl Card {
         }
         let l = match &self.kind {
             Kind::Page(full) => self.page(column, style, shape, *full),
-            Kind::Video(label) => self.video(column, style, label),
+            Kind::Video(label) => self.video(column, style, label, plays),
             Kind::Gif(g) => g.layout(column, style, shape),
         };
         self.layout.set(Some((fitted, l)));
@@ -454,26 +475,27 @@ impl Card {
             }
         }
     }
-    /// `.att-vembed`: a 16:9 picture over the words, or the words and a
-    /// button when the provider gave no picture (`.compact`).
-    fn video(&self, column: u32, style: Type, label: &str) -> Layout {
+    /// `.att-vembed`: a 16:9 picture or player over the words, or the words
+    /// and a button when the provider gave no picture (`.compact`).
+    fn video(&self, column: u32, style: Type, label: &str, plays: bool) -> Layout {
         let (pad_x, pad_y) = META_PAD;
         let width = column.min(MOST);
         let inside = width.saturating_sub(2);
         let stage = match self.thumb {
-            Some(_) => (inside * 9 + 8) / 16,
-            None => 0,
+            None if !plays => 0,
+            _ => (inside * 9 + 8) / 16,
         };
         let max = inside.saturating_sub(2 * pad_x);
         let top = 1 + stage + pad_y;
         let mut text = Lines::default();
-        self.video_words(&mut text, style, max, |_, _, _, _| {});
+        self.video_words(&mut text, style, max, stage > 0, |_, _, _, _| {});
+        let act = if plays { Act::Player } else { Act::Play };
         let mut l = Layout {
             width,
             height: 0,
             art: Rect::new(1, 1, inside, stage),
             words: ((1 + pad_x) as i32, top as i32, max),
-            acts: [(Act::Play, Rect::default()), Default::default()],
+            acts: [(act, Rect::default()), Default::default()],
         };
         if stage > 0 {
             l.acts[0].1 = l.art;
@@ -492,13 +514,14 @@ impl Card {
         l.acts[1].1 = Rect::new(0, 0, width, l.height);
         l
     }
-    /// [Self::page_words] for a video. Its domain stands on a line of the
-    /// message's own size.
+    /// [Self::page_words] for a video, all of them under its `stage`. Its
+    /// domain stands on a line of the message's own size.
     fn video_words(
         &self,
         text: &mut Lines,
         style: Type,
         max: u32,
+        stage: bool,
         mut line: impl FnMut(i32, Face, Word, &str),
     ) {
         let size = style.measure().0;
@@ -517,7 +540,7 @@ impl Card {
             }
             text.skip(2);
         }
-        if self.thumb.is_some() && !self.description.is_empty() {
+        if stage && !self.description.is_empty() {
             for words in WORDS.wrap(&self.description, max) {
                 line(text.place(12, 1800), WORDS, Word::Description, words);
             }
@@ -542,21 +565,22 @@ impl Row {
     pub(super) fn cards(&self) -> &[Card] {
         self.rich.as_ref().map_or(&[], |r| r.cards.as_slice())
     }
-    fn card_layout(&self, card: &Card, column: u32, style: Type) -> Layout {
+    /// The layout of its `n`th card.
+    fn card_layout(&self, n: usize, card: &Card, column: u32, style: Type) -> Layout {
         let shape = card.picture().and_then(|id| self.found(id));
-        card.layout(column, style, shape)
+        card.layout(column, style, shape, self.plays(n))
     }
     pub(super) fn preview_height(&self, column: u32, style: Type) -> u32 {
-        self.cards()
-            .iter()
-            .map(|card| GAP + self.card_layout(card, column, style).height)
+        let cards = self.cards().iter().enumerate();
+        cards
+            .map(|(n, card)| GAP + self.card_layout(n, card, column, style).height)
             .sum()
     }
     /// The cards under a message's text and where each is.
     fn card_rects(&self, area: Rect, style: Type) -> impl Iterator<Item = (&Card, Layout, Rect)> {
         let mut y = area.y;
-        self.cards().iter().map(move |card| {
-            let l = self.card_layout(card, area.width, style);
+        self.cards().iter().enumerate().map(move |(n, card)| {
+            let l = self.card_layout(n, card, area.width, style);
             let r = Rect::new(area.x, y + GAP as i32, l.width, l.height);
             y += (GAP + l.height) as i32;
             (card, l, r)
@@ -664,12 +688,32 @@ impl ChatScene {
         self.card_act(&self.front(), i, k)
             .is_none_or(|(_, act)| act == Act::Rest)
     }
+    /// Whether target `k` of the cards of row `i` of `front` is a link,
+    /// which takes Enter alone; the others are buttons.
+    pub(super) fn preview_links(&self, front: &Front, i: usize, k: usize) -> bool {
+        self.card_act(front, i, k)
+            .is_none_or(|(_, act)| act == Act::Open)
+    }
+    /// The card of row `i` of `front` whose player is its target `k`.
+    pub(super) fn player_card(&self, front: &Front, i: usize, k: usize) -> Option<usize> {
+        let row = front.messages.get(i)?;
+        let (n, act, _) = *self.row_targets(row, front.material(i)).get(k)?;
+        (act == Act::Player).then_some(n)
+    }
+    /// The target of the player in card `n` of row `i` of `front`, and where
+    /// the player is.
+    pub(super) fn player_target(&self, front: &Front, i: usize, n: usize) -> Option<(usize, Rect)> {
+        let targets = self.row_targets(front.messages.get(i)?, front.material(i));
+        let mut targets = targets.into_iter().enumerate();
+        targets.find_map(|(k, (of, act, r))| (of == n && act == Act::Player).then_some((k, r)))
+    }
     /// What a reader hears for target `k` of the cards of row `i` of `front`.
     pub(super) fn preview_name(&self, front: &Front, i: usize, k: usize) -> Option<String> {
         let (card, act) = self.card_act(front, i, k)?;
         Some(match (&card.kind, act) {
             (_, Act::Rest) => return None,
             (Kind::Page(_), _) => format!("{} ({})", card.title, card.host),
+            (_, Act::Player) => card.film_title().to_owned(),
             (Kind::Video(label), _) if card.thumb.is_none() => play_in(label),
             (Kind::Video(label), _) if card.title.is_empty() => tr_fmt!(
                 "Odtwórz materiał z {}",
@@ -708,7 +752,14 @@ impl ChatScene {
         let url = card.url.clone();
         Some(match (act, &card.kind) {
             (Act::Rest, _) => return None,
-            (Act::Play, _) => Press::Play(url),
+            (Act::Play, _) => Press::Play(Film {
+                message: row.wire().map_or_else(String::new, |m| m.id.clone()),
+                card: n,
+                player: card.player.clone().filter(|_| row.wire().is_some()),
+                title: card.film_title().to_owned(),
+                url,
+            }),
+            (Act::Player, _) => Press::Player(row.wire()?.id.clone(), n),
             (Act::Show, _) => Press::Show(url),
             (Act::View, Kind::Gif(g)) => Press::View(g.id.clone(), self.gif_alt(g), url),
             _ => Press::Open(url),
@@ -729,7 +780,10 @@ impl ChatScene {
         match press {
             None => {}
             Some(Press::Open(url)) => self.action = Some(Action::OpenWeb(url)),
-            Some(Press::Play(url)) => self.play_video(url),
+            Some(Press::Play(film)) => self.play_video(film, thread.is_some()),
+            Some(Press::Player(message, card)) => {
+                self.enter_player(thread.is_some(), &message, card)
+            }
             Some(Press::Show(page)) => self.show_giphy(&page),
             Some(Press::View(id, name, page)) => {
                 self.open_gif(&id, name, page);
@@ -739,10 +793,12 @@ impl ChatScene {
             }
         }
     }
-    /// The one place a video's link starts to play: in the browser, as there
-    /// is no player for it here.
-    fn play_video(&mut self, url: String) {
-        self.action = Some(Action::OpenWeb(url))
+    /// The one place a video's link starts to play: in its card, or in the
+    /// browser where the app has no player for it.
+    fn play_video(&mut self, film: Film, thread: bool) {
+        if let Err(film) = self.play_film(film, thread) {
+            self.action = Some(Action::OpenWeb(film.url))
+        }
     }
 
     /// Draws the cards of `row`, which is row `channel_index` of the channel
@@ -805,6 +861,9 @@ impl ChatScene {
                 Some((Act::Play, at)) if card.thumb.is_some() => {
                     self.rail_ring(s, at, 9, -2, false)
                 }
+                // The page shows what of it has the keyboard itself.
+                Some((Act::Player, _)) if self.player_keyed() => {}
+                Some((Act::Player, at)) => self.rail_ring(s, at, 9, -2, false),
                 Some((Act::Play, at)) => self.rail_ring(s, at, 6, 2, false),
                 Some((Act::View, _)) => self.rail_ring(s, moved(l.art, r), 10, 2, false),
                 Some((Act::Open, at)) if at == r => self.rail_ring(s, r, 10, 2, false),
@@ -864,56 +923,38 @@ impl ChatScene {
     }
     fn paint_video(&self, s: &mut Surface, v: Shown, label: &str) {
         let tones = &self.appearance.tones;
-        // Text over a picture stays light where the web's turns dark.
-        let on_veil = if self.appearance.light() {
-            ON_VEIL
-        } else {
-            INK
-        };
         s.rounded(v.r, 10, PANEL);
         let hot = v.hot == Some(Act::Play);
         let stage = moved(v.l.art, v.r);
         if stage.height > 0 {
             let shade = if hot { VEIL_SOFT } else { SHADE };
             let shade = s.ease("video shade", v.id, shade, BASE);
-            bleed(s, stage, true, 9, |s, radius| {
-                s.rounded(stage, radius, CANVAS);
-                if let Some(picture) = self.thumb_picture(v.card) {
-                    s.kept_cover(stage, picture, radius);
-                } else if self.thumb_absent(v.card) {
-                    crate::images::absent::paint(s, stage, radius, "");
-                }
-                s.rounded(stage, radius, shade);
-            });
-            // In the middle of a stage 9/16 as tall as wide, to the nearest
-            // pixel.
-            let down = f64::from(stage.width) * 9. / 32. - 26.;
-            let mark = Rect::new(
-                stage.x + (stage.width as i32 - 52) / 2,
-                stage.y + down.round() as i32,
-                52,
-                52,
-            );
-            let grown = s.ease("video mark size", v.id, if hot { 1.08 } else { 1. }, BASE);
-            let ground = if hot { self.rail_tone(BRAND) } else { VEIL };
-            let ground = s.ease("video mark", v.id, ground, BASE);
-            s.group(Pose::REST.scaled(grown), mark, |s| {
-                s.rounded(mark, 26, ground);
-                let ink = if hot { ON_BRAND } else { on_veil };
-                icon(s, "play", mark.x + 17, mark.y + 17, 18, ink);
-            });
-            let words = label.to_uppercase();
-            let badge = Rect::new(stage.x + 8, stage.y + 8, HOST.width(&words) + 12, 22);
-            s.rounded(badge, 6, Color::rgba(10, 10, 10, 204));
-            let y = badge.y + centred(11, badge.height);
-            HOST.draw(s, badge.x + 6, y, &words, on_veil);
+            let poster = |s: &mut Surface| {
+                bleed(s, stage, true, 9, |s, radius| {
+                    s.rounded(stage, radius, CANVAS);
+                    if let Some(picture) = self.thumb_picture(v.card) {
+                        s.kept_cover(stage, picture, radius);
+                    } else if self.thumb_absent(v.card) {
+                        crate::images::absent::paint(s, stage, radius, "");
+                    }
+                    s.rounded(stage, radius, shade);
+                })
+            };
+            if v.l.acts[0].0 == Act::Player {
+                let (message, channel, n) = v.id;
+                self.paint_player(s, stage, (!channel, message, n), poster);
+            } else {
+                poster(s);
+                self.paint_play_mark(s, v, stage, hot, label);
+            }
         }
         let (x, y, max) = v.l.words;
         let (x, y) = (x + v.r.x, y + v.r.y);
         let style = self.appearance.style;
         let mut text = Lines::default();
+        let staged = stage.height > 0;
         v.card
-            .video_words(&mut text, style, max, |at, face, word, line| {
+            .video_words(&mut text, style, max, staged, |at, face, word, line| {
                 let color = match word {
                     Word::Host => DIM,
                     Word::Title => INK,
@@ -931,6 +972,37 @@ impl ChatScene {
         };
         let edge = s.ease("card edge", v.id, edge, FAST);
         s.border(v.r, 10, 1, edge);
+    }
+    /// `.overlay-play` and `.ve-badge` over a video's picture.
+    fn paint_play_mark(&self, s: &mut Surface, v: Shown, stage: Rect, hot: bool, label: &str) {
+        // Text over a picture stays light where the web's turns dark.
+        let on_veil = if self.appearance.light() {
+            ON_VEIL
+        } else {
+            INK
+        };
+        // In the middle of a stage 9/16 as tall as wide, to the nearest
+        // pixel.
+        let down = f64::from(stage.width) * 9. / 32. - 26.;
+        let mark = Rect::new(
+            stage.x + (stage.width as i32 - 52) / 2,
+            stage.y + down.round() as i32,
+            52,
+            52,
+        );
+        let grown = s.ease("video mark size", v.id, if hot { 1.08 } else { 1. }, BASE);
+        let ground = if hot { self.rail_tone(BRAND) } else { VEIL };
+        let ground = s.ease("video mark", v.id, ground, BASE);
+        s.group(Pose::REST.scaled(grown), mark, |s| {
+            s.rounded(mark, 26, ground);
+            let ink = if hot { ON_BRAND } else { on_veil };
+            icon(s, "play", mark.x + 17, mark.y + 17, 18, ink);
+        });
+        let words = label.to_uppercase();
+        let badge = Rect::new(stage.x + 8, stage.y + 8, HOST.width(&words) + 12, 22);
+        s.rounded(badge, 6, Color::rgba(10, 10, 10, 204));
+        let y = badge.y + centred(11, badge.height);
+        HOST.draw(s, badge.x + 6, y, &words, on_veil);
     }
     /// `.ve-play-inline`: the accent button on its darker edge, which a
     /// press pushes in.
@@ -1153,27 +1225,27 @@ mod tests {
         // A picture column beside the words: 118 px, as tall as the words
         // want or 104 px, and never under the picture's own shape.
         let rich = Card::new(&card()).unwrap();
-        let wide = rich.layout(700, style(1280), known(280, 100));
+        let wide = rich.layout(700, style(1280), known(280, 100), false);
         assert_eq!((wide.width, wide.art.width), (420, 118));
         assert!(wide.height >= 2 + 104);
-        let square = rich.layout(700, style(1280), known(300, 600));
+        let square = rich.layout(700, style(1280), known(300, 600), false);
         assert_eq!(square.art.height, 236);
         // In a small window 88 px, by the window and not by the column.
-        let slim = rich.layout(700, style(520), known(280, 100));
+        let slim = rich.layout(700, style(520), known(280, 100), false);
         assert_eq!((slim.width, slim.art.width), (420, 88));
-        assert_eq!(rich.layout(400, style(521), None).art.width, 118);
+        assert_eq!(rich.layout(400, style(521), None, false).art.width, 118);
         // Words alone: the title is never cut, the description stops at two
         // lines.
         let mut e = card();
         e.thumbnail_url = None;
         e.title = Some("Nocna wyprawa ".repeat(18));
         e.description = Some("Spokojna trasa przez las. ".repeat(40));
-        let long = Card::new(&e).unwrap().layout(700, style(1280), None);
+        let long = Card::new(&e).unwrap().layout(700, style(1280), None, false);
         assert_eq!(long.art.width, 0);
         let lines = TITLE.wrap(&e.title.clone().unwrap(), long.words.2).count() as u32;
         assert!(lines > 3);
         e.title = Some("Nocna wyprawa".into());
-        let short = Card::new(&e).unwrap().layout(700, style(1280), None);
+        let short = Card::new(&e).unwrap().layout(700, style(1280), None, false);
         let more = f64::from(lines - 1) * 18.9;
         assert!((f64::from(long.height - short.height) - more).abs() <= 1.);
     }
@@ -1185,18 +1257,18 @@ mod tests {
         e.description = None;
         let full = Card::new(&e).unwrap();
         let known = |w, h| Some(Shape::Known(w, h));
-        let l = full.layout(700, style(1280), known(200, 100));
+        let l = full.layout(700, style(1280), known(200, 100), false);
         assert_eq!((l.width, l.art), (202, Rect::new(1, 1, 200, 100)));
         // At most 280 px tall and never wider than the column.
-        let l = full.layout(700, style(1280), known(400, 560));
+        let l = full.layout(700, style(1280), known(400, 560), false);
         assert_eq!(l.art, Rect::new(1, 1, 200, 280));
-        let l = full.layout(300, style(1280), known(1000, 500));
+        let l = full.layout(300, style(1280), known(1000, 500), false);
         assert_eq!((l.width, l.art), (300, Rect::new(1, 1, 298, 149)));
         // Narrower than the words it stands in the middle over them.
-        let l = full.layout(700, style(1280), known(20, 20));
+        let l = full.layout(700, style(1280), known(20, 20), false);
         assert!(l.width < 202 && l.art.x > 10);
         // Nothing is held for a picture that is not in.
-        let bare = full.layout(700, style(1280), None);
+        let bare = full.layout(700, style(1280), None, false);
         assert_eq!(bare.height + 20, l.height);
     }
     #[test]
@@ -1206,12 +1278,12 @@ mod tests {
         e.provider = "youtube".into();
         e.provider_id = Some("x".into());
         let video = Card::new(&e).unwrap();
-        let l = video.layout(700, style(1280), None);
+        let l = video.layout(700, style(1280), None, false);
         assert_eq!(l.art, Rect::new(1, 1, 418, 235));
         assert_eq!(l.acts[0], (Act::Play, l.art));
         e.thumbnail_url = None;
         let bare = Card::new(&e).unwrap();
-        let play = |w| bare.layout(700, style(w), None).acts[0].1.height;
+        let play = |w| bare.layout(700, style(w), None, false).acts[0].1.height;
         assert_eq!((play(1280), play(700)), (31, 44));
         // A press plays it and one beside the picture does nothing.
         let mut c = scene(1280, 800);
@@ -1244,15 +1316,15 @@ mod tests {
     fn a_gif_keeps_its_shape_in_what_the_window_leaves_it() {
         let gif = |state| Card::gif("https://giphy.com/gifs/a", "a", None, state);
         let shown = gif(GifState::Shown);
-        let l = shown.layout(700, style(1280), Some(Shape::Known(480, 480)));
+        let l = shown.layout(700, style(1280), Some(Shape::Known(480, 480)), false);
         assert_eq!((l.art.width, l.art.height), (400, 400));
         let low = Type::default().within(1280, 500, false);
-        let l = shown.layout(700, low, Some(Shape::Known(480, 480)));
+        let l = shown.layout(700, low, Some(Shape::Known(480, 480)), false);
         assert_eq!(l.art.height, 250);
         // Its place before it is in: 4:3 with the line under it, and nothing
         // to press.
-        let l = shown.layout(700, style(1280), None);
-        let four_three = shown.layout(700, style(1280), Some(Shape::Known(400, 300)));
+        let l = shown.layout(700, style(1280), None, false);
+        let four_three = shown.layout(700, style(1280), Some(Shape::Known(400, 300)), false);
         assert_eq!((l.art.width, l.art.height), (420, 316));
         assert_eq!(
             l.height - l.art.height,
@@ -1261,10 +1333,10 @@ mod tests {
         assert!(l.acts.iter().all(|(_, r)| r.width == 0));
         // GIPHY off: the words with both actions, one when it cannot come.
         for (state, count) in [(GifState::Held, 2), (GifState::Gone, 1)] {
-            let l = gif(state).layout(700, style(1280), None);
+            let l = gif(state).layout(700, style(1280), None, false);
             assert_eq!(l.acts.iter().filter(|(_, r)| r.width > 0).count(), count);
         }
-        let gone = shown.layout(700, style(1280), Some(Shape::Broken));
+        let gone = shown.layout(700, style(1280), Some(Shape::Broken), false);
         assert_eq!(gone.acts[1].0, Act::Open);
     }
     #[test]

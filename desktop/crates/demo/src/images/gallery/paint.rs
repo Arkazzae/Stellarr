@@ -261,6 +261,9 @@ impl ChatScene {
     /// Puts the keyboard on control `k` of the picture or the video over the
     /// whole window, or on entry `k` of the picture's menu.
     pub(crate) fn focus_viewer(&mut self, k: usize) -> bool {
+        if self.player_full() {
+            return self.focus_full_player();
+        }
         if self.clip_viewer_open() {
             return self.focus_clip_screen(k);
         }

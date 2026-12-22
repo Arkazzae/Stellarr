@@ -741,9 +741,10 @@ impl ChatScene {
     pub(crate) fn clip_viewer_open(&self) -> bool {
         self.clips.full.is_some()
     }
-    /// Whether the window is to be full screen for a message's video.
+    /// Whether the window is to be full screen for a message's video or for
+    /// a player in its card.
     pub fn clip_fullscreen(&self) -> bool {
-        self.clip_viewer_open()
+        self.clip_viewer_open() || self.player_full()
     }
     /// Opens the video over the whole window, or closes it and gives the
     /// keyboard back to the card's button.

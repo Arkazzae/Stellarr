@@ -148,6 +148,12 @@ impl ChatScene {
             _ => Layer::Off,
         }
     }
+    /// An activity fills the window or the room's column, so nothing of the
+    /// messages shows.
+    pub(crate) fn activity_hides_room(&self) -> bool {
+        let full = |side| self.mode_on(side) == Some(Mode::Full);
+        self.activity_enlarged() || Side::BOTH.into_iter().any(full)
+    }
     /// The side in front of the rest: the one in full screen, or your own
     /// where it shows.
     pub(super) fn front_side(&self) -> Option<Side> {

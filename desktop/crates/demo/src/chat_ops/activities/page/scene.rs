@@ -3,6 +3,7 @@
 //! whenever the app is woken, the keys and the pointer a page holds, and a
 //! stop at the app's exit.
 use super::*;
+use stellarr_client::chat_ops::players;
 use window::Target;
 
 impl ChatScene {
@@ -14,11 +15,27 @@ impl ChatScene {
             wake: Some(Arc::new(wake)),
         };
     }
-    /// Takes in what the running activities raised since the last call: a
-    /// new picture, its focus leaving past an edge, a dock peek, a notice,
-    /// its own full screen, a copy.
+    /// A page for a video's player at `src`, where an engine is installed to
+    /// run it and the instance has an origin for the page to stand at.
+    pub(in crate::chat_ops) fn player_page(&self, src: &str, title: &str) -> Option<PageBody> {
+        let pages = &self.activity.pages;
+        pages.setup.as_ref()?;
+        let origin = players::home(&self.home)?;
+        Some(PageBody::player(origin, src.into(), title.into(), pages))
+    }
+    /// The display's scale, for a page's picture.
+    pub(in crate::chat_ops) fn page_scale(&self) -> f32 {
+        self.activity.scale.unwrap_or(1.0)
+    }
+    /// Takes in what the running activities and the players in messages
+    /// raised since the last call: a new picture, its focus leaving past an
+    /// edge, a dock peek, a notice, its own full screen, a copy.
     /// True when the screen changed. The app calls it whenever it is woken.
     pub fn receive_activity(&mut self, now: u64) -> bool {
+        let played = self.receive_players(now);
+        self.receive_sides(now) || played
+    }
+    fn receive_sides(&mut self, now: u64) -> bool {
         let asks = Side::BOTH.map(|side| {
             let s = self.activity.sessions.on_mut(side);
             s.map_or_else(Vec::new, |s| s.body.asks())
@@ -65,7 +82,7 @@ impl ChatScene {
     /// input sends each key going down and coming up. Asked for every key.
     pub fn wants_raw_keys(&self) -> bool {
         let menu = self.shell.menu.is_some();
-        !menu && Side::BOTH.into_iter().any(|side| self.raw_keys_on(side))
+        !menu && Side::BOTH.into_iter().any(|side| self.raw_keys_on(side)) || self.player_raw_keys()
     }
     fn raw_keys_on(&self, side: Side) -> bool {
         let running = self.activity.sessions.on(side);
@@ -127,13 +144,15 @@ impl ChatScene {
         self.pointer_held(false);
         escape
     }
-    /// Stops what the running activities run, waiting up to `patience`: for
-    /// the app's exit, when a helper left to stop by itself would be cut off.
+    /// Stops what the running activities and the players in messages run,
+    /// waiting up to `patience`: for the app's exit, when a helper left to
+    /// stop by itself would be cut off.
     pub fn stop_activities(&mut self, patience: Duration) {
         // Both are told before either is waited for, a little longer than
         // the helpers have.
         let running = self.activity.sessions.both_mut();
-        let ends: Vec<_> = running.filter_map(|s| s.body.stop(patience)).collect();
+        let mut ends: Vec<_> = running.filter_map(|s| s.body.stop(patience)).collect();
+        ends.extend(self.stop_players(patience));
         let until = Instant::now() + patience + Duration::from_millis(500);
         for end in ends {
             let _ = end.recv_timeout(until.saturating_duration_since(Instant::now()));

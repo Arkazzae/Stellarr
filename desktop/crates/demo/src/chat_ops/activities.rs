@@ -31,7 +31,11 @@ mod swap;
 mod tests;
 mod window;
 pub(crate) use access::{Layer, Stop};
+pub(super) use body::{Ask, Dock};
 pub(crate) use body::{Body, Tab};
+#[cfg(test)]
+pub(super) use page::stand_in::StandIn;
+pub(super) use page::{Failure, PageBody};
 pub(crate) use stage::ActivityPart;
 
 pub(super) const PERSONAL: &str = "personal";

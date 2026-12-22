@@ -784,6 +784,9 @@ impl ChatScene {
             return;
         }
         // A picture or a message's video over the whole window is all there is.
+        if self.accessible_full_player(tree) {
+            return;
+        }
         if self.clip_viewer_open() {
             return self.accessible_clip_viewer(tree);
         }

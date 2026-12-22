@@ -37,6 +37,8 @@ mod real;
 mod scene;
 mod setup;
 #[cfg(test)]
+pub(in crate::chat_ops) mod stand_in;
+#[cfg(test)]
 mod tests;
 
 pub(crate) use setup::Setup;
@@ -82,12 +84,6 @@ enum Lock {
 pub(crate) struct Pages {
     pub(super) setup: Option<Arc<Setup>>,
     pub(super) wake: Option<Waker>,
-}
-impl Pages {
-    /// Whether an engine is installed to run them.
-    pub(in crate::chat_ops) fn run(&self) -> bool {
-        self.setup.is_some()
-    }
 }
 
 /// The pixels a page on this box asks for.
@@ -458,6 +454,11 @@ impl PageBody {
                 }
             })
         }
+    }
+
+    /// The page holds a press, wherever the pointer went since.
+    pub(in crate::chat_ops) fn held(&self) -> bool {
+        self.pressed.is_some()
     }
 
     /// Why the page cannot be used, once it cannot.

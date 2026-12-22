@@ -309,7 +309,7 @@ impl ChatScene {
             };
             let role = match c {
                 Control::EditField(_) => Role::MultilineTextInput,
-                Control::Preview(..) => Role::Link,
+                Control::Preview(i, k) if self.preview_links(front, i, k) => Role::Link,
                 _ => Role::Button,
             };
             let (at, focused) = self.row_node(front, c);

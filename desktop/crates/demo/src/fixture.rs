@@ -112,6 +112,7 @@ fn row(author: usize, time: String, body: String, likes: u32) -> Row {
         measured: vec![],
         poll_card: None,
         event_card: None,
+        playing: 0,
         band: false,
     }
 }

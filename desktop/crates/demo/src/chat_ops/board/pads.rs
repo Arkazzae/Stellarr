@@ -200,7 +200,7 @@ impl ChatScene {
                     || self.tools.is_open()
                     || self.sheet.open
                     || self.gallery_open()
-                    || self.clip_viewer_open());
+                    || self.clip_fullscreen());
         let channel = self.live.is_some()
             && self
                 .voice

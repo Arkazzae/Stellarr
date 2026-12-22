@@ -52,7 +52,7 @@ impl ChatScene {
         self.shell.stage_full = false;
         self.shell.stage.screen_full = false;
         // The stage's own window shows no messages.
-        if !self.in_popout() {
+        if !self.in_popout() && !self.leave_full_player() {
             self.clip_viewer_event(&Event::Key(Key::Escape));
         }
     }
@@ -81,7 +81,7 @@ impl ChatScene {
                     || self.tools.is_open()
                     || self.sheet.open
                     || self.gallery_open()
-                    || self.clip_viewer_open()
+                    || self.clip_fullscreen()
                     || self.drawn_over(self.stage_rect())
                     || if self.social.open {
                         self.dm_call_covered()

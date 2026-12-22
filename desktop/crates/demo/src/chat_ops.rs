@@ -34,6 +34,8 @@ mod live;
 mod memo;
 mod moderation;
 pub(crate) mod person;
+mod players;
+pub(crate) use players::{Film, Players};
 mod poll;
 pub(crate) use poll::{Card as PollCard, Part as PollPart, Place as PollPlace, Polls};
 mod rail;

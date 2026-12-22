@@ -476,6 +476,7 @@ impl ChatScene {
         let arrived = !previous.is_empty()
             && last.is_some_and(|m| !previous.iter().any(|row| row.has_id(&m.id)));
         r.timeline = Timeline::new(&[], 0);
+        self.mark_thread_players();
         self.retain_gallery();
         self.reflow_thread();
         let r = self.panel.reader.as_mut().unwrap();

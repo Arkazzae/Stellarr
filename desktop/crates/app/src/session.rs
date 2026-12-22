@@ -2268,11 +2268,12 @@ impl Session {
                     chat.face_came(path, side, rgba);
                 }
             }
-            Update::Wants(pictures, sounds, faces) => {
+            Update::Wants(pictures, sounds, faces, playing) => {
                 if let Some(chat) = &mut self.chat {
                     chat.picture_wants(pictures);
                     chat.sound_wants(sounds);
                     chat.face_asks(faces);
+                    chat.player_rows(playing);
                 }
             }
             Update::Still(path, picture) => {

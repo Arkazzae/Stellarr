@@ -114,6 +114,22 @@ impl ChatScene {
             Some(Hit::Entry(_)) => None,
         }
     }
+    /// The message and the target of its cards at a point, unless something
+    /// of the panel's lies over it.
+    pub(crate) fn thread_card_under(&self, (x, y): (i32, i32)) -> Option<(usize, usize)> {
+        let reader = self.panel.reader.as_ref()?;
+        let over = |r: Rect| r.contains(x, y);
+        let laid = self.thread_box(self.thread_rect());
+        if self.thread_jump().is_some_and(over)
+            || reader.format && over(composer::bar_area(&self.thread_format(&laid)))
+        {
+            return None;
+        }
+        match self.transcript_hit(x, y)? {
+            (n, RowTarget::Card(k)) => Some((n, k)),
+            _ => None,
+        }
+    }
     /// The cursor over the reader, at a place inside it.
     pub(in crate::channel_panel) fn thread_cursor(&self, x: i32, y: i32) -> Cursor {
         let r = self.thread_rect();
@@ -192,7 +208,14 @@ impl ChatScene {
         }
         if let Hit::Entry(c) = stop {
             // A link takes Enter alone, as in a browser.
-            let link = matches!(c, Control::Preview(..) | Control::Words(_, Stop::Link(_)));
+            let link = match c {
+                Control::Words(_, stop) => matches!(stop, Stop::Link(_)),
+                Control::Preview(n, k) => {
+                    let front = self.thread_front();
+                    front.is_none_or(|front| self.preview_links(&front, n, k))
+                }
+                _ => false,
+            };
             if !(space && link) {
                 self.press_thread_entry(c);
             }

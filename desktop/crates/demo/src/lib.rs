@@ -109,6 +109,8 @@ struct Row {
     poll_card: Option<Box<chat_ops::PollCard>>,
     /// The event the message announces, as the scene knows it.
     event_card: Option<Box<chat_ops::EventCard>>,
+    /// Its link cards whose video plays in their place, a bit for each.
+    playing: u64,
     /// The first row while older history exists: the older-history button
     /// sits over it (`.tr-older`).
     band: bool,
@@ -391,6 +393,8 @@ pub struct ChatScene {
     images: images::Images,
     /// The videos and sound files that play in messages.
     clips: chat_ops::Clips,
+    /// The providers' players in the cards of video links.
+    players: chat_ops::Players,
     polls: chat_ops::Polls,
     /// The newest copies of the events on its cards.
     meetings: chat_ops::Meetings,
@@ -485,6 +489,7 @@ impl ChatScene {
             timing: Default::default(),
             images: Default::default(),
             clips: Default::default(),
+            players: Default::default(),
             polls: Default::default(),
             meetings: Default::default(),
             given: Default::default(),
@@ -670,6 +675,7 @@ impl ChatScene {
             return over.unwrap_or_else(|| self.pick_cursor(select::List::Private));
         }
         let over = self.command_cursor().or_else(|| self.chip_cursor());
+        let over = over.or_else(|| self.player_cursor());
         if let Some(cursor) = over.or_else(|| self.panel_cursor()) {
             return cursor;
         }
@@ -744,7 +750,7 @@ impl ChatScene {
         self.place_activity();
         self.follow_voice_pane();
         self.settle_voice();
-        redraw
+        self.follow_players(used) || redraw
     }
     /// Gives an open dialog its input. False leaves it to what lies under
     /// it: a press beside the inbox or the soundboard closes them and still
@@ -788,6 +794,7 @@ impl ChatScene {
             || self.stage_fullscreen() && self.call_view_event(&event, now_ms)
             || self.gallery_event(&event)
             || self.clip_viewer_event(&event)
+            || self.full_player_event(&event)
         {
             return true;
         }
@@ -882,7 +889,7 @@ impl ChatScene {
         if matches!(event, Event::Down) {
             self.close_popovers_outside()
         }
-        if self.carry_channel_chip(&event) {
+        if self.carry_channel_chip(&event) || self.player_event(&event) {
             return true;
         }
         if self.rail_drag(&event, now_ms)
@@ -1079,8 +1086,8 @@ impl ChatScene {
             // Space presses what has the keyboard, as in a browser; a link
             // takes Enter alone.
             Event::Text(t) if t == " " => match focused {
-                Some(Control::Preview(..) | Control::Words(_, inline::stops::Stop::Link(_)))
-                | None => {
+                Some(Control::Words(_, inline::stops::Stop::Link(_))) | None => return false,
+                Some(Control::Preview(i, k)) if self.preview_links(&self.front(), i, k) => {
                     return false;
                 }
                 Some(c) => self.activate(c),
@@ -1179,6 +1186,7 @@ impl ChatScene {
             | self.settings_tick(now_ms)
             | self.activity_tick(now_ms)
             | self.clip_tick(now_ms)
+            | self.settle_players()
             | self.tick_tape(now_ms)
             | self.guess_tick(now_ms)
             | self.poll_tick(now_ms)
