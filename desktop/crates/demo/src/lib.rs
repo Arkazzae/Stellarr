@@ -756,7 +756,8 @@ impl ChatScene {
         // What the pointer leaves in the channel panel goes out.
         let lit = self.panel_hover();
         let pressed = matches!(event, Event::Down);
-        if pressed || matches!(event, Event::Secondary) {
+        let used = pressed || matches!(event, Event::Secondary);
+        if used {
             self.hush_titles(pressed)
         }
         let let_go = matches!(event, Event::Up | Event::Leave | Event::Blur);
