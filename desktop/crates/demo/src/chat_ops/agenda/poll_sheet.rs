@@ -882,7 +882,9 @@ impl ChatScene {
                     self.paint_well(s, r, Well { lit, refused });
                     let hint = web!("composer.poll.questionPlaceholder");
                     let ime = if lit { &self.preedit } else { "" };
-                    typed(&sheet.question, ime).paint(s, poll_words(part, r), hint, lit);
+                    let words = poll_words(part, r);
+                    let blink = lit && self.caret_lit(s);
+                    typed(&sheet.question, ime).paint(s, words, hint, lit, blink);
                 }
                 Part::Row(i) => {
                     let away = sheet.carried == Some(i);
@@ -993,7 +995,9 @@ impl ChatScene {
         let hint = tr_fmt!("Odpowiedź {number}", "Answer {number}", "Antwort {number}");
         let lit = sheet.focus == part;
         let ime = if lit { &self.preedit } else { "" };
-        typed(&answer.words, ime).paint(s, poll_words(part, at), &hint, lit);
+        let words = poll_words(part, at);
+        let blink = lit && self.caret_lit(s);
+        typed(&answer.words, ime).paint(s, words, &hint, lit, blink);
     }
     /// An answer's emoji: the character, or the server's own by its name.
     fn paint_poll_emoji(&self, s: &mut Surface, emoji: &str, r: Rect) {
