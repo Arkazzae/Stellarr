@@ -24,7 +24,7 @@ pub(super) const READING: u32 = 44;
 /// `GROUPS`: the roles in the order a palette is built up.
 const GROUPS: [&str; 4] = ["backgrounds", "text", "borders", "semantic"];
 
-fn group_name(group: &str) -> &'static str {
+pub(super) fn group_name(group: &str) -> &'static str {
     match group {
         "backgrounds" => web!("theme.paletteBackgrounds"),
         "text" => web!("theme.paletteText"),

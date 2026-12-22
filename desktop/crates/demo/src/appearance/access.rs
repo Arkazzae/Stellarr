@@ -2,8 +2,12 @@
 //! sheet, the pane tabs, and every control of the open pane with its state
 //! and what is typed in it, built from the same layout that is drawn.
 use super::notifications::Cell;
+use super::notifications::access::Table;
 use super::pane::{Decor, Layout, Target};
+use super::voice::Knob as Voice;
 use super::*;
+use crate::accessibility::groups::{Group, Groups};
+use crate::accessibility::states::current;
 use crate::accessibility::typed::Wrap;
 use crate::accessibility::words::{Word, Words};
 use crate::accessibility::{Snapshot, Target as Access};
@@ -47,6 +51,24 @@ fn words(l: &Layout) -> Vec<Word> {
     all
 }
 
+/// The web's named group a control of a pane stands in.
+fn group(target: Target) -> Option<Group> {
+    use stellarr_client::voice::Dial::{Air, Compression, Mud, Presence, Warmth};
+    Some(match target {
+        Target::Nav(_) => (Role::Navigation, web!("settings.sections")),
+        Target::Language(_) => (Role::RadioGroup, web!("language.interface.title")),
+        Target::Format(_) => (Role::Toolbar, web!("account.formatting")),
+        Target::Voice(Voice::Talk(_)) => (Role::RadioGroup, web!("voice.inputMode")),
+        Target::Voice(Voice::Noise(_)) => (Role::RadioGroup, web!("voice.noiseReduction")),
+        Target::Voice(Voice::Profile(_)) => (Role::RadioGroup, web!("voice.playbackProfile")),
+        Target::Voice(Voice::Dial(Warmth | Mud | Presence | Air | Compression)) => {
+            (Role::Group, web!("voice.eq.title"))
+        }
+        Target::Looks(knob) => return super::looks::group(knob),
+        _ => return None,
+    })
+}
+
 impl ChatScene {
     /// The bio's emoji grid, which takes every key while it is open.
     pub(crate) fn accessible_bio_emoji(&self, tree: &mut Snapshot) -> bool {
@@ -87,13 +109,27 @@ impl ChatScene {
         let top = (l.view.y - l.dialog.y).max(0) as u32;
         let head = Rect::new(l.view.x, l.dialog.y, l.view.width, top);
         let mut words = Words::on(sheet, Some((head, title, about)), words(&l));
+        let mut groups = Groups::default();
+        let mut table = None;
         for (k, item) in l.items.iter().enumerate() {
-            if item.scrolling {
-                let end = item.rect.y + item.rect.height as i32;
-                words.over(tree, end);
-            } else if matches!(item.target, Target::Revert | Target::Commit) {
-                words.rest(tree);
+            groups.turn(tree, group(item.target));
+            match item.target {
+                Target::Cell(i) | Target::Fact(i) => table
+                    .get_or_insert_with(|| Table::open(tree, &l, &mut words))
+                    .go(tree, i, item.rect),
+                target => {
+                    if table.take().is_some() {
+                        tree.leave(sheet);
+                    }
+                    if item.scrolling {
+                        let end = item.rect.y + item.rect.height as i32;
+                        words.over(tree, end);
+                    } else if matches!(target, Target::Revert | Target::Commit) {
+                        words.rest(tree);
+                    }
+                }
             }
+            groups.hold(tree, item.rect);
             let focused = a.focus == Some(item.target);
             // The security panes name their controls from what they drew.
             if let Target::Slot(Page::Security | Page::Sessions, id) = item.target
@@ -110,7 +146,7 @@ impl ChatScene {
             let (role, name) = self.setting_role(item.target, item.label);
             let node = tree.control(Access::Setting(k), item.rect, role, name, focused);
             match item.target {
-                Target::Nav(_) => node.set_selected(self.setting_active(item.target)),
+                Target::Nav(_) => current(node, self.setting_active(item.target)),
                 Target::Language(_) => {
                     node.set_toggled(Toggled::from(self.setting_active(item.target)))
                 }
@@ -214,7 +250,7 @@ impl ChatScene {
     fn setting_role(&self, target: Target, label: &'static str) -> (Role, &'static str) {
         let named = |fallback: &'static str| if label.is_empty() { fallback } else { label };
         match target {
-            Target::Nav(page) => (Role::Tab, named(page.labels().0)),
+            Target::Nav(page) => (Role::Button, named(page.labels().0)),
             Target::Language(_) => (Role::RadioButton, label),
             Target::Switch(_) | Target::Giphy | Target::Startup | Target::Cell(_) => {
                 (Role::Switch, label)
@@ -307,8 +343,19 @@ mod tests {
             .unwrap_or_else(|| panic!("{role:?} {name}"))
     }
 
+    /// What stands in the group of this role and name.
+    fn within<'a>(t: &'a Snapshot, role: Role, name: &str) -> Vec<&'a crate::accessibility::Item> {
+        let named =
+            |i: &crate::accessibility::Item| i.node.role() == role && i.node.label() == Some(name);
+        let at = t.items.iter().position(named);
+        let at = at.unwrap_or_else(|| panic!("{role:?} {name}"));
+        let own = t.items.iter().filter(|i| i.inside == Some(at));
+        own.filter(|i| matches!(i.node.role(), Role::Button | Role::RadioButton))
+            .collect()
+    }
+
     #[test]
-    fn the_sheet_is_a_dialog_of_tabs_and_controls_with_their_state() {
+    fn the_sheet_is_a_dialog_of_panes_and_controls_with_their_state() {
         let mut c = sheet(Page::Privacy, &["allowDirectMessages"]);
         let t = tree(&c);
         assert_eq!(t.items[0].node.role(), Role::Dialog);
@@ -319,18 +366,14 @@ mod tests {
                 .iter()
                 .all(|i| i.node.role() != Role::Dialog && i.node.role() != Role::Window)
         );
-        let tabs: Vec<_> = t
-            .items
-            .iter()
-            .filter(|i| i.node.role() == Role::Tab)
+        // The panes are the web's navigation, with the open one marked.
+        let panes = within(&t, Role::Navigation, web!("settings.sections"));
+        assert_eq!(panes.len(), 12);
+        let open: Vec<_> = (panes.iter())
+            .filter(|i| i.node.aria_current() == Some(accesskit::AriaCurrent::Page))
+            .map(|i| i.node.label())
             .collect();
-        assert_eq!(tabs.len(), 12);
-        assert_eq!(
-            tabs.iter()
-                .filter(|i| i.node.is_selected() == Some(true))
-                .count(),
-            1
-        );
+        assert_eq!(open, [Some(Page::Privacy.labels().0)]);
         // The pane names its switches with its own row titles.
         let name = |key: &str| match key {
             "allowDirectMessages" => web!("preference.directMessages"),
@@ -361,7 +404,7 @@ mod tests {
                 Op::Admin(Request::Preference("showPresence", true))
             ))
         );
-        // The switch shows the value it is saving, and the tab moves the pane.
+        // The switch shows the value it is saving, and a pane's name opens it.
         assert_eq!(
             find(&tree(&c), Role::Switch, name("showPresence"))
                 .node
@@ -369,7 +412,7 @@ mod tests {
             Some(Toggled::True)
         );
         let t = tree(&c);
-        let notifications = find(&t, Role::Tab, Page::Notifications.labels().0);
+        let notifications = find(&t, Role::Button, Page::Notifications.labels().0);
         assert!(notifications.focus(None, Some(&mut c)));
         c.event(Event::Key(Key::Enter), 0);
         assert_eq!(c.appearance.page, Page::Notifications);
@@ -410,9 +453,10 @@ mod tests {
         let head = head.unwrap();
         assert_eq!(t.items[head].node.label(), Some(title));
         assert_eq!(t.items[head + 1].node.value(), Some(about));
-        // It comes after the panes' tabs, where the pane begins.
-        let tab = t.items.iter().rposition(|i| i.node.role() == Role::Tab);
-        assert!(tab.unwrap() < head);
+        // It comes after the panes' names, where the pane begins.
+        let last = Page::Advanced.labels().0;
+        let last = |i: &crate::accessibility::Item| i.node.label() == Some(last);
+        assert!(t.items.iter().position(last).unwrap() < head);
     }
 
     #[test]
@@ -437,6 +481,68 @@ mod tests {
             )
             .focused
         );
+        // Each stands in its cell, under a head and after its event's name.
+        let tables = t.items.iter().filter(|i| i.node.role() == Role::Table);
+        assert_eq!(tables.count(), 1);
+        let place = |i: &crate::accessibility::Item| {
+            let cell = i.inside.unwrap();
+            assert_eq!(t.items[cell].node.role(), Role::Cell);
+            t.items[cell].inside.unwrap()
+        };
+        let row = place(ring);
+        assert_eq!(t.items[row].node.role(), Role::Row);
+        assert_ne!(row, place(inbox), "another event has another row");
+        let mine = |role: Role| {
+            let own = t.items.iter().filter(move |i| i.inside == Some(row));
+            own.filter(move |i| i.node.role() == role)
+        };
+        assert_eq!(mine(Role::Cell).count(), 3);
+        let heads: Vec<_> = mine(Role::RowHeader).collect();
+        let event = ChatScene::cell_name(0);
+        let event = event.split_once(": ").unwrap().1;
+        assert!(heads.len() == 1 && heads[0].node.label().unwrap().starts_with(event));
+        let columns = t.items.iter();
+        let columns = columns.filter(|i| i.node.role() == Role::ColumnHeader);
+        assert_eq!(columns.count(), 4);
+        // The names over and beside the cells are not read a second time.
+        let loose = |i: &&crate::accessibility::Item| i.node.value() == Some(event);
+        assert!(!t.items.iter().any(|i| loose(&i)));
+    }
+
+    /// The choices of one question are its group, and a colour that is none
+    /// says how it is written.
+    #[test]
+    fn choices_stand_in_their_question_and_a_wrong_colour_says_so() {
+        use super::super::looks::Knob;
+        let mut c = sheet(Page::Appearance, &[]);
+        c.looks_action(Knob::Board);
+        let t = tree(&c);
+        for name in ["theme.theme", "theme.accentColor", "theme.density"] {
+            let name = match name {
+                "theme.theme" => web!("theme.theme"),
+                "theme.accentColor" => web!("theme.accentColor"),
+                _ => web!("theme.density"),
+            };
+            let all = within(&t, Role::RadioGroup, name);
+            assert!(all.len() > 1, "{name}");
+            let on = |i: &&crate::accessibility::Item| i.node.toggled() == Some(Toggled::True);
+            assert!(all.into_iter().filter(on).count() <= 1, "{name}");
+        }
+        let code = Target::Looks(Knob::Code(0));
+        let at = c.settings_layout().items;
+        let at = at.iter().position(|i| i.target == code).unwrap();
+        let field = |c: &ChatScene| {
+            let node = tree(c).items.into_iter();
+            let mut node = node.filter(|i| *i.target() == Access::Setting(at));
+            node.next().unwrap().node
+        };
+        assert_eq!(field(&c).invalid(), None);
+        c.appearance.focus = Some(code);
+        c.event(Event::Key(Key::SelectAll), 0);
+        c.event(Event::Text("zielony".into()), 0);
+        let field = field(&c);
+        assert_eq!(field.invalid(), Some(accesskit::Invalid::True));
+        assert_eq!(field.description(), Some(web!("theme.colorHexHint")));
     }
 
     #[test]

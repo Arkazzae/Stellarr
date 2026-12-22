@@ -19,7 +19,7 @@ mod paint;
 mod stage;
 #[cfg(test)]
 mod tests;
-pub(super) use access::role;
+pub(super) use access::{group, role};
 pub(super) use paint::Part;
 use stage::Dress;
 

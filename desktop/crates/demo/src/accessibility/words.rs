@@ -60,6 +60,10 @@ impl Words {
             }
         }
     }
+    /// Leaves out those that begin over `y`: something else reads them.
+    pub fn skip(&mut self, y: i32) {
+        while self.left.next_if(|word| word.r.y < y).is_some() {}
+    }
     /// Reads what is left, and leaves the last section.
     pub fn rest(&mut self, tree: &mut Snapshot) {
         self.over(tree, i32::MAX);

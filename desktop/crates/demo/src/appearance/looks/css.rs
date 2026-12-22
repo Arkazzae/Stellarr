@@ -2,6 +2,7 @@
 //! as a style sheet to change by hand. Nothing is taken from it until "Zapisz".
 use super::write;
 use super::*;
+use crate::accessibility::states::refuse;
 use crate::accessibility::typed::Wrap;
 use crate::accessibility::{Snapshot, Target as Access};
 use crate::controls::{Button, Look, Place, Screen, State, Well};
@@ -526,6 +527,9 @@ impl ChatScene {
                 node.add_action(accesskit::Action::Click);
             }
             if spot == Spot::Text {
+                if let Some(why) = &editor.problem {
+                    refuse(node, why);
+                }
                 tree.typed(&editor.words, Wrap::Paragraphs);
             }
         }

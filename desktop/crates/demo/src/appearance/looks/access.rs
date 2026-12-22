@@ -1,10 +1,12 @@
 //! The pane for assistive technology: what each control is, what it holds
 //! and what a row says when something was done or refused.
-use super::layout::{choice_name, role_name};
+use super::layout::{choice_name, group_name, role_name};
 use super::paint::pick_name;
 use super::*;
 use crate::accessibility::Snapshot;
-use accesskit::{Live, Node, Role, Toggled};
+use crate::accessibility::groups::Group;
+use accesskit::{Invalid, Live, Node, Role, Toggled};
+use stellarr_client::chat_ops::appearance::ROLES;
 
 pub(in crate::appearance) fn role(knob: Knob) -> Role {
     match knob {
@@ -15,6 +17,20 @@ pub(in crate::appearance) fn role(knob: Knob) -> Role {
         _ if knob.rung() => Role::RadioButton,
         _ => Role::Button,
     }
+}
+
+/// The web's named group a control stands in.
+pub(in crate::appearance) fn group(knob: Knob) -> Option<Group> {
+    let of = match knob {
+        Knob::Tile(_) => web!("theme.theme"),
+        Knob::Scheme(_) => web!("theme.brightness"),
+        Knob::Accent(_) => web!("theme.accentColor"),
+        Knob::Size(_) => web!("theme.textSize"),
+        Knob::Density(_) => web!("theme.density"),
+        Knob::Chip(i) | Knob::Code(i) => return Some((Role::Region, group_name(ROLES[i].0))),
+        _ => return None,
+    };
+    Some((Role::RadioGroup, of))
 }
 
 impl ChatScene {
@@ -42,12 +58,19 @@ impl ChatScene {
                 node.set_label(pick_name(i));
                 node.set_value(self.look_kept(Knob::Code(i)));
             }
-            Knob::Code(i) => node.set_label(tr_fmt!(
-                "{}, kod koloru",
-                "{}, color code",
-                "{}, Farbcode",
-                role_name(i)
-            )),
+            Knob::Code(i) => {
+                node.set_label(tr_fmt!(
+                    "{}, kod koloru",
+                    "{}, color code",
+                    "{}, Farbcode",
+                    role_name(i)
+                ));
+                let typed = self.appearance.looks.typed.as_ref();
+                if typed.is_some_and(|(k, words)| *k == knob && code(&words.body).is_none()) {
+                    node.set_invalid(Invalid::True);
+                }
+                node.set_description(web!("theme.colorHexHint"));
+            }
             _ => {}
         }
         if let Some(range) = knob.range() {

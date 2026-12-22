@@ -10,6 +10,8 @@ use stellarr_client::chat_ops::admin::{self, Request};
 use stellarr_ui::icons::draw as icon;
 use stellarr_ui::motion::{FAST, Pose, STANDARD, Timing};
 
+pub(super) mod access;
+
 /// Whether this system shows Stellarr's notifications, as the app last found.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Popups {
