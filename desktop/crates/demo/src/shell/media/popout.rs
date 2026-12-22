@@ -672,6 +672,7 @@ mod tests {
         // An activity takes the stage in the main window, as it draws there.
         scene.shell.stage.activity = Some(StageActivity {
             key: "a".into(),
+            install: "quiz".into(),
             name: "Quiz".into(),
         });
         assert!(!scene.windows().popout && scene.stage_panel());

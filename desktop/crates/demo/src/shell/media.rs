@@ -96,7 +96,6 @@ impl ChatScene {
         let had = self.stage_had();
         let keyboard = self.shell.media_focus == Some(c);
         let Some(v) = self.voice.as_mut() else { return };
-        v.save_notice = "";
         self.shell.media_focus = None;
         if c != Media && !v.connected {
             return;
@@ -241,7 +240,7 @@ impl ChatScene {
         let end = r.x + r.width as i32 - 12;
         s.fill(
             Rect::new(0, 0, self.geometry.w, self.geometry.h),
-            Color::rgba(0, 0, 0, 165),
+            self.appearance.tones.scrim_strong,
         );
         s.rounded(r, 15, PANEL);
         s.border(r, 15, 1, LINE);

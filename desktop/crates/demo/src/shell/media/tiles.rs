@@ -7,6 +7,7 @@
 //! `access`.
 use super::stage::{Button, fit, fit_face};
 use super::*;
+use crate::controls::Place;
 use crate::view::label_face;
 use stellarr_client::voice::{Controller, Member, Tile as Seat};
 use stellarr_ui::icons::draw as icon;
@@ -40,16 +41,19 @@ const ROW_H: f32 = 100.;
 const ROW_TILE: f32 = 150.;
 /// Narrower than this, grid tiles are square and a focus stacks its strip.
 const NARROW: u32 = 600;
+/// `.t-mic` and the gap after it, before a name on its veil.
+const MARK: i32 = 18;
 /// Wider than this, a control over a picture says its name.
 const WORDS: u32 = 560;
 pub(crate) const IDLE_MS: u64 = 2500;
 /// `WATCH_FRESH_MS`: for this long after watching starts, a held-back
 /// picture is the first on its way rather than a link without room.
 const WATCH_FRESH_MS: u64 = 10_000;
-const VEIL: Color = Color::rgba(9, 9, 11, 191);
-const VEIL_HOT: Color = Color::rgba(9, 9, 11, 232);
-const ON_VEIL: Color = rgb(244, 244, 245);
-const ON_VEIL_DIM: Color = rgb(161, 161, 170);
+/// `--veil`, `--veil-strong`, `--on-veil` and `--on-veil-muted`.
+const VEIL: Color = Color::rgba(10, 10, 10, 191);
+const VEIL_HOT: Color = Color::rgba(6, 6, 6, 235);
+const ON_VEIL: Color = rgb(242, 242, 242);
+const ON_VEIL_DIM: Color = rgb(196, 196, 196);
 /// `.st-chip` and `.tile .t-name` on their veils, and `.st-action`.
 fn chip_face() -> Face {
     Face::new(12, 550)
@@ -61,10 +65,10 @@ fn action_face() -> Face {
 fn live_face() -> Face {
     Face::new(10, 650).tracking(20)
 }
-const LIVE: Color = rgb(214, 48, 64);
+/// `--on-live`, the same on every theme.
+const ON_LIVE: Color = rgb(0, 28, 11);
 /// The volume over a watched screen: its mark, a 96 px track, the level.
 const VOLUME_W: u32 = 10 + 15 + 7 + 96 + 7 + 36 + 10;
-const BRAND_EDGE: Color = rgb(76, 67, 160);
 
 /// The activity you are inside, as the stage places it. The activities view
 /// sets it, and draws itself into the part of the stage it is given.
@@ -72,6 +76,7 @@ const BRAND_EDGE: Color = rgb(76, 67, 160);
 pub(crate) struct StageActivity {
     /// Its session: a new one takes the stage, whatever had it before.
     pub key: String,
+    pub install: String,
     pub name: String,
 }
 
@@ -149,6 +154,9 @@ fn lines(
 
 pub(super) struct StageLayout {
     pub area: Rect,
+    /// The part of the room the tiles show and scroll in, the stage's
+    /// padding included.
+    pub port: Rect,
     /// Index in `tiles()` and rectangle, the focused tile first. The
     /// activity, while it waits in the strip, has the index `tiles().len()`.
     pub tiles: Vec<(usize, Rect)>,
@@ -411,10 +419,11 @@ impl ChatScene {
             )
         };
         let rects: Vec<_> = out.into_iter().map(|(i, r)| (i, place(r))).collect();
+        let port = self.stage_port(v);
         let seen: Vec<_> = rects
             .iter()
             .filter(|(i, r)| {
-                Some(*i) != focused && *i < tiles.len() && r.intersection(area).is_some()
+                Some(*i) != focused && *i < tiles.len() && r.intersection(port).is_some()
             })
             .map(|(i, _)| i - usize::from(focused.is_some_and(|f| f < *i)))
             .collect();
@@ -424,6 +433,7 @@ impl ChatScene {
         };
         StageLayout {
             area,
+            port,
             focus: focused.and(rects.first().map(|t| t.1)),
             focused,
             tiles: rects,
@@ -441,7 +451,7 @@ impl ChatScene {
     /// and inside an activity only a screen does.
     pub(super) fn stage_controls(&self, v: &Controller, layout: &StageLayout) -> Vec<Button> {
         let tiles = &layout.seats;
-        let area = layout.area;
+        let (area, port) = (layout.area, layout.port);
         let full = self.screen_full();
         let act = self.shell.stage.activity.as_ref();
         let me = &self.shell.me_id;
@@ -506,7 +516,12 @@ impl ChatScene {
                     right -= 6;
                 }
                 if volume {
-                    let b = Rect::new(f.x + 12, bottom - 32, VOLUME_W, 32);
+                    // Short of room its chip gives up the padding at its
+                    // end, as the web's shrinks.
+                    let left = f.x + 12;
+                    let space = (right + 6 - 8 - left).max(0) as u32;
+                    let w = space.clamp(VOLUME_W - 10, VOLUME_W);
+                    let b = Rect::new(left, bottom - 32, w, 32);
                     out.push((ShareVolume, b, web!("voice.volume")));
                 }
                 if let Some(title) = handle {
@@ -554,7 +569,7 @@ impl ChatScene {
             {
                 out.push((SharePreview, b, web!("share.showPreview")));
             }
-            out.retain(|(_, b, _)| b.intersection(area) == Some(*b));
+            out.retain(|(_, b, _)| b.intersection(port) == Some(*b));
             if full {
                 return out;
             }
@@ -570,7 +585,7 @@ impl ChatScene {
                 let title = web!("share.stopWatching");
                 let w = if r.width <= WORDS { 32 } else { chip(title) };
                 let b = Rect::new(r.x + r.width as i32 - 8 - w as i32, r.y + 8, w, 32);
-                if w + 16 <= r.width && r.height >= 48 && b.intersection(area) == Some(b) {
+                if w + 16 <= r.width && r.height >= 48 && b.intersection(port) == Some(b) {
                     out.push((Unwatch, b, title));
                 }
             }
@@ -597,7 +612,7 @@ impl ChatScene {
                         right -= w as i32;
                         let b = Rect::new(right, r.y + 8, w, 32);
                         right -= 6;
-                        if b.x >= r.x + 8 && b.intersection(area) == Some(b) {
+                        if b.x >= r.x + 8 && b.intersection(port) == Some(b) {
                             placed.push((c, b, title));
                         }
                     }
@@ -606,13 +621,13 @@ impl ChatScene {
                 let small = layout.focused.is_some() || layout.activity.is_some() || layout.direct;
                 if hidden
                     && let Some(b) = show_preview_button(r, small)
-                    && b.intersection(area) == Some(b)
+                    && b.intersection(port) == Some(b)
                 {
                     out.push((SharePreview, b, web!("share.showPreview")));
                 }
             }
             if self.takes_click(v, layout, tiles, i)
-                && let Some(hit) = r.intersection(area)
+                && let Some(hit) = r.intersection(port)
             {
                 out.push((Tile(i), hit, ""));
             }
@@ -687,7 +702,7 @@ impl ChatScene {
             .is_some_and(|t| t.screen);
         // The stage's own controls show while the pointer moves over it; a
         // focused picture's, while it moves over the picture.
-        let stage_awake = (inside(layout.area) && !st.idle) || keyboard(&[Grid, Strip]);
+        let stage_awake = (inside(layout.port) && !st.idle) || keyboard(&[Grid, Strip]);
         let screen_awake = layout.focus.is_some_and(|f| inside(f) && !st.idle)
             || keyboard(&[
                 Grid,
@@ -700,7 +715,7 @@ impl ChatScene {
             ]);
         let strip = layout.focused.is_some() || layout.activity.is_some();
         let full = self.screen_full();
-        s.with_clip(layout.area, |s| {
+        s.with_clip(layout.port, |s| {
             if let Some(r) = layout.activity {
                 self.paint_stage_activity(s, r);
             }
@@ -709,7 +724,7 @@ impl ChatScene {
             }
             for &(i, r) in &layout.tiles {
                 // Tiles scrolled out of view cost nothing.
-                if r.intersection(layout.area).is_none() {
+                if r.intersection(layout.port).is_none() {
                     continue;
                 }
                 let focus = Some(i) == layout.focused;
@@ -728,7 +743,15 @@ impl ChatScene {
                     Some(t) => self.paint_person(s, v, t, r, look),
                 }
                 if self.shell.media_focus == Some(Tile(i)) {
-                    s.border(r, if small { 10 } else { 14 }, 2, LILAC);
+                    // `.tile-hit`: the ring lies 3 px inside the tile.
+                    let at = Rect::new(
+                        r.x + 1,
+                        r.y + 1,
+                        r.width.saturating_sub(2),
+                        r.height.saturating_sub(2),
+                    );
+                    let radius = if small { 9 } else { 13 };
+                    s.border(at, radius, 2, self.appearance.tones.accent_quiet);
                 }
             }
         });
@@ -762,7 +785,7 @@ impl ChatScene {
             let radius = if c == Strip { 15 } else { 8 };
             s.rounded(b, radius, if inside(b) { VEIL_HOT } else { VEIL });
             if self.shell.media_focus == Some(c) {
-                s.border(b, radius, 2, LILAC);
+                self.kit(Place::Room, ROOM).ring(s, b, radius);
             }
             let glyph = match c {
                 Grid => "apps",
@@ -779,8 +802,9 @@ impl ChatScene {
                 icon(s, glyph, b.x + 8, b.y + 8, 16, ON_VEIL);
                 continue;
             }
-            let y = b.y + (b.height as i32 - 14) / 2;
-            icon(s, glyph, b.x + 10, y, 14, ON_VEIL_DIM);
+            let size = if c == Strip { 14 } else { 15 };
+            let y = b.y + (b.height as i32 - size as i32) / 2;
+            icon(s, glyph, b.x + 10, y, size, ON_VEIL_DIM);
             let end = b.x + chip(title) as i32 - 8;
             label_face(
                 s,
@@ -815,7 +839,7 @@ impl ChatScene {
         let end = b.x + b.width as i32 - 12;
         label_face(s, b.x + 12, ty, end, title, action_face(), INK);
         if self.shell.media_focus == Some(SharePreview) {
-            s.border(b, 8, 2, LILAC);
+            self.kit(Place::Room, ROOM).ring(s, b, 8);
         }
     }
 
@@ -826,7 +850,7 @@ impl ChatScene {
             return;
         };
         s.rounded(b, 8, if hot { VEIL_HOT } else { VEIL });
-        icon(s, "speaker", b.x + 10, b.y + 9, 14, ON_VEIL_DIM);
+        icon(s, "speaker", b.x + 10, b.y + 8, 15, ON_VEIL_DIM);
         let level = v.level(owner);
         let t = volume_track(b);
         let mid = t.y + t.height as i32 / 2;
@@ -839,7 +863,7 @@ impl ChatScene {
         // `.st-volume output`: 11 px with tabular figures, at the chip's 550.
         let face = Face::new(11, 550).tabular();
         let text = format!("{level}%");
-        let end = b.x + b.width as i32 - 10;
+        let end = b.x + VOLUME_W as i32 - 10;
         label_face(
             s,
             end - face.width(&text) as i32,
@@ -850,7 +874,7 @@ impl ChatScene {
             ON_VEIL,
         );
         if self.shell.media_focus == Some(ShareVolume) {
-            s.border(b, 8, 2, LILAC);
+            self.kit(Place::Room, ROOM).ring(s, b, 8);
         }
     }
 
@@ -1002,11 +1026,12 @@ impl ChatScene {
         let Some(a) = &self.shell.stage.activity else {
             return;
         };
-        s.rounded(r, 10, ROOM);
+        s.rounded(r, 10, PANEL);
         let x = r.x + r.width as i32 / 2;
-        let side: i32 = if r.height >= 80 { 24 } else { 18 };
-        let top = r.y + (r.height as i32 - side - 6 - 16) / 2;
-        icon(s, "apps", x - side / 2, top, side as u32, LILAC);
+        let side: i32 = 32;
+        let gap = (r.height as f32 * 0.05).clamp(6., 14.) as i32;
+        let top = r.y + (r.height as i32 - side - gap - 18) / 2;
+        self.activity_mark(s, &a.install, &a.name, x - side / 2, top, side as u32);
         // A strip tile's `.t-name` without a picture: 12 px at 500.
         let face = Face::new(12, 500);
         let text = fit_face(&a.name, face, r.width.saturating_sub(16));
@@ -1014,13 +1039,13 @@ impl ChatScene {
         label_face(
             s,
             tx,
-            top + side + 7,
+            top + side + gap + 1,
             r.x + r.width as i32,
             &text,
             face,
             INK,
         );
-        s.border(r, 10, 1, LINE);
+        s.border(r, 10, 1, self.appearance.tones.line_subtle);
     }
 
     fn paint_person(&self, s: &mut Surface, v: &Controller, t: &Seat, r: Rect, look: Look) {
@@ -1042,7 +1067,7 @@ impl ChatScene {
         let picture = v.frame(t);
         let note = self.tile_note(v, t);
         let frame = look == Look::Frame;
-        s.rounded(r, radius, if frame { CANVAS } else { ROOM });
+        s.rounded(r, radius, if frame { CANVAS } else { PANEL });
         let h = r.height as f32;
         let playing = v
             .activity
@@ -1125,6 +1150,7 @@ impl ChatScene {
                 _ => 10,
             };
             let face = chip_face();
+            let marks = if muted { MARK as u32 } else { 0 } + if playing { 20 } else { 0 };
             let space = r.width.saturating_sub(2 * inset as u32 + 16 + marks);
             let text = fit_face(name, face, space);
             let by = r.y + r.height as i32 - inset - 22;
@@ -1133,7 +1159,7 @@ impl ChatScene {
             let mut x = veil.x + 8;
             if muted {
                 icon(s, "micSlash", x, by + 4, 14, RED);
-                x += 20;
+                x += MARK;
             }
             let after = x + face.width(&text) as i32;
             label_face(s, x, by + 3, after, &text, face, ON_VEIL);
@@ -1142,9 +1168,16 @@ impl ChatScene {
             }
         }
         if speaking {
-            s.border(r, radius, 2, BRAND);
+            // The edge itself, and a line as wide outside it.
+            let out = Rect::new(r.x - 1, r.y - 1, r.width + 2, r.height + 2);
+            s.border(
+                if bare { r } else { out },
+                radius + u32::from(!bare),
+                2,
+                BRAND,
+            );
         } else if !bare {
-            s.border(r, radius, 1, LINE);
+            s.border(r, radius, 1, self.appearance.tones.line_subtle);
         }
     }
 
@@ -1169,8 +1202,15 @@ impl ChatScene {
         } else {
             14
         };
-        s.rounded(r, radius, CANVAS);
         let picture = if ended { None } else { v.frame(t) };
+        let tones = &self.appearance.tones;
+        // `--surface-stage` until there is a picture, which lies on black.
+        let ground = if picture.is_some() {
+            CANVAS
+        } else {
+            tones.surface_stage
+        };
+        s.rounded(r, radius, ground);
         let (x, y) = (r.x + r.width as i32 / 2, r.y + r.height as i32 / 2);
         let end = r.x + r.width as i32;
         let note = |s: &mut Surface, glyph: &str, text: &str| {
@@ -1240,7 +1280,8 @@ impl ChatScene {
                 icon(s, "screencast", x - 11, pill.y - 32, 22, DIM);
             }
             if pill.width + 8 <= r.width && ph + 8 <= r.height as i32 {
-                s.rounded(Rect::new(pill.x, pill.y + 3, pw, ph as u32), 10, BRAND_EDGE);
+                let under = Rect::new(pill.x, pill.y + 3, pw, ph as u32);
+                s.rounded(under, 10, tones.accent_edge);
                 s.rounded(pill, 10, BRAND);
                 let left = pill.x + pad as i32;
                 icon(s, "play", left, pill.y + (ph - 13) / 2, 13, ON_BRAND);
@@ -1269,7 +1310,7 @@ impl ChatScene {
             let color = if ended { ON_VEIL_DIM } else { ON_VEIL };
             label_face(s, tx, by + 2, bx, &text, face, color);
             if !ended {
-                s.rounded(Rect::new(bx, by + 2, live, 16), 4, LIVE);
+                s.rounded(Rect::new(bx, by + 2, live, 16), 4, tones.live_line);
                 let end = bx + live as i32;
                 label_face(
                     s,
@@ -1278,7 +1319,7 @@ impl ChatScene {
                     end,
                     web!("share.live"),
                     live_face(),
-                    WHITE,
+                    ON_LIVE,
                 );
             }
         } else if focus && chrome && !ended {
@@ -1290,7 +1331,7 @@ impl ChatScene {
             icon(s, "screencast", c.x + 10, c.y + 9, 14, ON_VEIL_DIM);
             let bx = c.x + 38 + face.width(&text) as i32;
             label_face(s, c.x + 31, c.y + 8, bx, &text, face, ON_VEIL);
-            s.rounded(Rect::new(bx, c.y + 8, live, 16), 4, LIVE);
+            s.rounded(Rect::new(bx, c.y + 8, live, 16), 4, tones.live_line);
             let end = bx + live as i32;
             label_face(
                 s,
@@ -1299,14 +1340,14 @@ impl ChatScene {
                 end,
                 web!("share.live"),
                 live_face(),
-                WHITE,
+                ON_LIVE,
             );
             if watched && !me && !v.sounding(t) {
                 // Where the volume would be: this screen comes without sound.
                 let (c, words) = silent_chip(r);
                 s.rounded(c, 8, VEIL);
                 let ix = if words { c.x + 10 } else { c.x + 9 };
-                icon(s, "volumeCross", ix, c.y + 9, 14, ON_VEIL_DIM);
+                icon(s, "volumeCross", ix, c.y + 8, 15, ON_VEIL_DIM);
                 if words {
                     let end = c.x + c.width as i32 - 8;
                     let text = web!("share.noAudio");
@@ -1315,7 +1356,7 @@ impl ChatScene {
             }
         }
         if !bare {
-            s.border(r, radius, 1, LINE);
+            s.border(r, radius, 1, tones.line_subtle);
         }
     }
 
@@ -1621,7 +1662,15 @@ mod tests {
         let l = layout(&scene);
         let rows: Vec<_> = l.tiles.iter().map(|(_, r)| (r.y, r.width)).collect();
         assert_eq!(rows.iter().filter(|r| r.0 == rows[0].0).count(), 3);
-        assert!(rows.iter().all(|r| r.1 == 412));
+        assert!(rows.iter().all(|r| (405..=406).contains(&r.1)));
+        // Three people in 904 px, as in the web's own picture: 426 px wide,
+        // the first row 150 px down.
+        let scene = crowd(1280, 800, 1, 0);
+        let l = layout(&scene);
+        assert_eq!(scene.stage_rect(), Rect::new(316, 52, 904, 748));
+        let (first, second) = (l.tiles[0].1, l.tiles[1].1);
+        assert_eq!((first.x, first.width, second.x), (336, 426, 774));
+        assert!((149..=150).contains(&first.y), "{first:?}");
         // A phone: square tiles at their floor, one to a row.
         let l = layout(&crowd(320, 600, 13, 0));
         assert!(
@@ -2100,6 +2149,7 @@ mod tests {
         scene.media_action(Tile(person));
         scene.shell.stage.activity = Some(StageActivity {
             key: "quiz-1".into(),
+            install: "quiz".into(),
             name: "Quiz".into(),
         });
         scene.sync_stage_tiles();
@@ -2171,6 +2221,7 @@ mod tests {
             scene.media_action(Grid);
             scene.shell.stage.activity = Some(StageActivity {
                 key: "quiz".into(),
+                install: "quiz".into(),
                 name: "Quiz".into(),
             });
             scene.sync_stage_tiles();

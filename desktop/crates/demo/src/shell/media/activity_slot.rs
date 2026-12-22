@@ -205,12 +205,9 @@ impl ChatScene {
             return None;
         }
         let r = self.stage_rect();
-        let size = self.call_bar_height(r);
-        let top = r.y + r.height as i32 - 10 - size as i32;
-        let row_x = r.x + 16;
-        let row_w = r.width.saturating_sub(32);
+        let line = self.bar_line(r);
         if own > 0 {
-            let row = Rect::new(row_x, top - own as i32, row_w, own - 8);
+            let row = Rect::new(line.x, line.y - own as i32, line.width, own - 8);
             return Some(ActivityBar {
                 row,
                 call: None,
@@ -222,7 +219,7 @@ impl ChatScene {
         let left = rects.clone().map(|b| b.x).min().unwrap_or(r.x);
         let right = rects.map(|b| b.x + b.width as i32).max().unwrap_or(r.x);
         Some(ActivityBar {
-            row: Rect::new(row_x, top, row_w, size),
+            row: line,
             call: Some((left, right)),
             width: r.width,
         })
@@ -433,6 +430,7 @@ mod tests {
         scene.media_action(Media);
         scene.shell.stage.activity = Some(StageActivity {
             key: "quiz-1".into(),
+            install: "quiz".into(),
             name: "Quiz".into(),
         });
         scene.sync_stage_tiles();

@@ -211,6 +211,7 @@ pub(crate) fn ellipsize_face(text: &str, face: Face, space: u32) -> String {
     out
 }
 /// The talk key as a legend shows it, or that none is chosen yet.
+#[cfg(test)]
 pub(crate) fn talk_key(v: &Controller) -> String {
     v.keys
         .talk()

@@ -210,7 +210,6 @@ pub struct Controller {
     board_level: u8,
     board_next: Option<Instant>,
     playing: Vec<(String, Instant, Duration)>,
-    pub save_notice: &'static str,
     choices: Option<devices::Choices>,
     /// The microphone's level for an activity, and the microphone open for
     /// it while there is no call.
@@ -323,7 +322,6 @@ fn fresh_controller(
             file: None,
             keeper: Default::default(),
             choices: None,
-            save_notice: "",
             meter: None,
             gauge: None,
             cameras: None,
@@ -565,6 +563,10 @@ impl Controller {
         self.muted = !self.routes.ptt || self.chose_mute;
         self.release_key();
         self.send();
+    }
+    /// Push to talk lets the microphone through: its key is down.
+    pub fn talking(&self) -> bool {
+        self.routes.ptt && self.held && !self.muted
     }
     /// The talk key as a seat or a mode starts with it.
     fn release_key(&mut self) {
@@ -839,7 +841,6 @@ impl Controller {
                         } =>
             {
                 self.stop(kind);
-                self.save_notice = video::ERROR;
                 self.problem = Some(problem::Problem::video(kind, video::ERROR));
             }
             Update::VideoEnded(g, epoch, kind)

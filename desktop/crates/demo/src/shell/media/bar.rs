@@ -7,12 +7,32 @@
 //! and full screen give way to More, as the web's compact bar, and the own
 //! window is not offered.
 use super::*;
+use crate::controls::Place;
 use stellarr_client::voice::Controller;
 use stellarr_ui::icons::draw as icon;
 
 type Button = (Control, Rect, &'static str);
-const HANG: Color = rgb(171, 48, 62);
+/// `room-view`: this wide and narrower, the bar is compact.
 pub(super) const COMPACT: u32 = 920;
+/// `.vc-hang`'s height, whatever the room's width.
+const HANG: u32 = 48;
+
+/// The bar's measures in a room, as the web's `.vc-bar` and what is in it.
+struct Sizes {
+    /// The padding over, under and beside the controls.
+    above: u32,
+    below: u32,
+    side: u32,
+    /// A button's width and height, a caret's width, and the hang-up's.
+    button: u32,
+    tall: u32,
+    caret: u32,
+    hang: u32,
+    /// A group's padding, the gap in it and between groups.
+    pad: u32,
+    inner: u32,
+    gap: u32,
+}
 
 impl ChatScene {
     /// The view's own controls at the bar's right end, ending at `end`, as
@@ -47,8 +67,8 @@ impl ChatScene {
             side.push((PopOut, web!("voiceBar.popOut")));
         }
         let size = if self.shell.coarse { 44 } else { 40 };
-        let bar = self.call_bar_height(r);
-        let y = r.y + r.height as i32 - 10 - bar as i32 + (bar as i32 - size as i32) / 2;
+        let line = self.bar_line(r);
+        let y = line.y + (line.height as i32 - size as i32) / 2;
         let mut x = end - (side.len() as i32 * (size as i32 + 4) - 4);
         side.into_iter()
             .map(|(c, title)| {
@@ -84,14 +104,8 @@ impl ChatScene {
         } else {
             DIM
         };
-        let (x, y) = (
-            b.x + (b.width as i32 - size) / 2,
-            b.y + (b.height as i32 - size) / 2,
-        );
-        icon(s, glyph, x, y, size as u32, fg);
-        if self.shell.media_focus == Some(c) {
-            s.border(b, 12, 1, LILAC);
-        }
+        centred_icon(s, glyph, b, size, fg);
+        self.ring_control(s, c, b, 12);
     }
     /// The web's invite in a call: a channel call, for whoever may manage
     /// the server, as the rail header's invite and `CallStage`'s
@@ -178,99 +192,130 @@ impl ChatScene {
         groups.retain(|g| !g.is_empty());
         groups
     }
-    /// The bar's button width, button height, padding and gap between groups
-    /// on a stage this wide. A finger gets 44 px targets, carets included, as
-    /// the web's coarse rule.
-    fn bar_metrics(&self, r: Rect) -> (u32, u32, u32, u32) {
-        match (self.shell.coarse, r.width <= 540) {
-            (true, true) => (44, 44, 3, 4),
-            (true, false) => (44, 44, 4, 10),
-            (false, true) => (32, 32, 3, 4),
-            (false, false) => (44, 40, 4, 10),
+    /// The web's rules by the room's width; a finger gets 44 px targets,
+    /// carets included.
+    fn bar_sizes(&self, r: Rect) -> Sizes {
+        let (w, coarse) = (r.width, self.shell.coarse);
+        let compact = w <= COMPACT;
+        Sizes {
+            above: if compact { 8 } else { 12 },
+            below: if compact { 12 } else { 18 },
+            side: match w {
+                0..=351 => 0,
+                352..=400 => 6,
+                401..=COMPACT => 12,
+                _ => 20,
+            },
+            button: 44,
+            tall: if compact || coarse { 44 } else { 40 },
+            caret: if coarse { 44 } else { 22 },
+            hang: match w {
+                0..=400 => 44,
+                401..=COMPACT => 56,
+                _ => 72,
+            },
+            pad: match w {
+                0..=351 => 0,
+                352..=400 => 3,
+                _ => 4,
+            },
+            inner: if w <= 351 { 0 } else { 2 },
+            gap: match w {
+                0..=351 => 2,
+                352..=400 => 4,
+                401..=COMPACT => 8,
+                _ => 10,
+            },
         }
     }
-    /// The bar's height, which the stage keeps clear under its tiles and hint.
-    pub(super) fn call_bar_height(&self, r: Rect) -> u32 {
-        let (_, tall, pad, _) = self.bar_metrics(r);
-        tall + 2 * pad + 2
+    /// Where the bar's controls stand, between its paddings: as high as its
+    /// groups, or as the hang-up where that is higher.
+    pub(super) fn bar_line(&self, r: Rect) -> Rect {
+        let m = self.bar_sizes(r);
+        let height = (m.tall + 2 * m.pad + 2).max(HANG);
+        Rect::new(
+            r.x + m.side as i32,
+            r.y + r.height as i32 - (m.below + height) as i32,
+            r.width.saturating_sub(2 * m.side),
+            height,
+        )
     }
-    /// The bar's controls, the pills its two groups sit in, and its height.
+    /// What the bar takes of the room's foot, with the activity's own row
+    /// over it.
+    pub(super) fn bar_space(&self, v: &Controller, r: Rect) -> u32 {
+        let m = self.bar_sizes(r);
+        m.above + self.bar_line(r).height + m.below + self.activity_row(v)
+    }
+    /// The bar's controls, the pills its two groups sit in, and the height
+    /// of their line. They stand in the middle of the room, or short of the
+    /// view's own controls where those need the space.
     pub(super) fn bar_layout(&self, v: &Controller, r: Rect) -> (Vec<Button>, Vec<Rect>, u32) {
-        let compact = r.width <= COMPACT;
-        let narrow = r.width <= 540;
-        let coarse = self.shell.coarse;
-        let (button, tall, pad, gap) = self.bar_metrics(r);
-        let size = self.call_bar_height(r);
-        let groups = self.bar_groups(v, compact);
-        let widths: Vec<Vec<u32>> = groups
-            .iter()
-            .map(|g| {
-                g.iter()
-                    .map(|(c, _)| match c {
-                        Control::Call(Call::Menu(Menu::More)) => button,
-                        Control::Call(_) if coarse => 44,
-                        Control::Call(_) => 22,
-                        Hangup if narrow => 48,
-                        Hangup if compact => 56,
-                        Hangup => 72,
-                        _ => button,
-                    })
-                    .collect()
-            })
-            .collect();
-        let pill =
-            |g: &[(Control, &str)]| g.len() > 1 || matches!(g[0].0, MicToggle | Share | StopScreen);
-        let mut fixed = gap * (groups.len() as u32 - 1);
-        let mut flex = 0;
-        for (g, w) in groups.iter().zip(&widths) {
-            if pill(g) {
-                fixed += 2 * pad + 2 + 2 * (g.len() as u32 - 1);
-            }
-            for (c, w) in g.iter().zip(w) {
-                if c.0 == Hangup { fixed += w } else { flex += w }
-            }
+        let line = self.bar_line(r);
+        let groups = self.bar_groups(v, r.width <= COMPACT);
+        let mut m = self.bar_sizes(r);
+        let mut laid = self.lay_call_bar(&groups, &m, line);
+        if laid.2 > line.width {
+            // The web wraps here; one line narrows its buttons instead.
+            let n = groups.iter().map(Vec::len).sum::<usize>() as u32 - 1;
+            let less = (laid.2 - line.width).div_ceil(n.max(1));
+            m.button = m.button.saturating_sub(less);
+            laid = self.lay_call_bar(&groups, &m, line);
         }
-        let room = r.width.saturating_sub(16);
-        let scale = |w: u32| {
-            if fixed + flex <= room {
-                w
-            } else {
-                w * room.saturating_sub(fixed) / flex.max(1)
-            }
-        };
-        let total = fixed
-            + groups
-                .iter()
-                .zip(&widths)
-                .flat_map(|(g, w)| g.iter().zip(w))
-                .map(|(c, w)| if c.0 == Hangup { 0 } else { scale(*w) })
-                .sum::<u32>();
-        let top = r.y + r.height as i32 - 10 - size as i32;
-        let mut x = r.x + (r.width.saturating_sub(total) / 2) as i32;
+        let (mut list, mut pills, wide) = laid;
+        let end = line.x + line.width as i32;
+        let side = self.bar_side(r, end);
+        let most = side.first().map_or(end, |b| b.1.x - 12) - wide as i32;
+        let x = line.x + (line.width.saturating_sub(wide) / 2) as i32;
+        let x = x.min(most).max(line.x);
+        for r in list.iter_mut().map(|b| &mut b.1).chain(&mut pills) {
+            r.x += x
+        }
+        (list, pills, line.height)
+    }
+    /// The groups from 0 on, their pills, and how wide they are.
+    fn lay_call_bar(
+        &self,
+        groups: &[Vec<(Control, &'static str)>],
+        m: &Sizes,
+        line: Rect,
+    ) -> (Vec<Button>, Vec<Rect>, u32) {
+        let mid = |h: u32| line.y + (line.height - h) as i32 / 2;
         let (mut list, mut pills) = (vec![], vec![]);
-        for (g, w) in groups.into_iter().zip(widths) {
-            let boxed = pill(&g);
+        let mut x = 0;
+        for (i, group) in groups.iter().enumerate() {
+            if i > 0 {
+                x += m.gap as i32;
+            }
+            // The microphone's and the screen's group have a pill.
             let start = x;
+            let boxed = matches!(group[0].0, MicToggle | Share | StopScreen | Tune(26, _));
             if boxed {
-                x += pad as i32 + 1;
+                x += m.pad as i32 + 1;
             }
-            for ((c, title), w) in g.into_iter().zip(w) {
-                let w = if c == Hangup { w } else { scale(w) };
-                let (y, h) = if c == Hangup {
-                    (top + 1, size - 2)
-                } else {
-                    (top + (size - tall) as i32 / 2, tall)
+            for (k, &(c, title)) in group.iter().enumerate() {
+                if k > 0 {
+                    x += m.inner as i32;
+                }
+                let caret = matches!(c, Control::Call(Call::Menu(n)) if n != Menu::More);
+                let (w, h) = match c {
+                    Hangup => (m.hang, HANG),
+                    _ if caret => (m.caret, m.tall),
+                    _ => (m.button, m.tall),
                 };
-                list.push((c, Rect::new(x, y, w, h), title));
-                x += w as i32 + if boxed { 2 } else { 0 };
+                list.push((c, Rect::new(x, mid(h), w, h), title));
+                x += w as i32;
+                // `margin-right` of a caret for a mouse.
+                if caret && !self.shell.coarse {
+                    x += 2;
+                }
             }
             if boxed {
-                x += pad as i32 + 1 - 2;
-                pills.push(Rect::new(start, top, (x - start) as u32, size));
+                x += m.pad as i32 + 1;
+                let h = m.tall + 2 * m.pad + 2;
+                pills.push(Rect::new(start, mid(h), (x - start) as u32, h));
             }
-            x += gap as i32;
         }
-        (list, pills, size)
+        (list, pills, x as u32)
     }
     /// The open panel's rows, which go before the stage's tiles so they take
     /// the pointer first, and the bar's controls.
@@ -279,87 +324,82 @@ impl ChatScene {
     }
     pub(super) fn paint_call_bar(&self, s: &mut Surface, v: &Controller) {
         let (bar, pills, _) = self.bar_layout(v, self.stage_rect());
-        let narrow = self.stage_rect().width <= 540;
-        let radius = if narrow { 9 } else { 12 };
+        let tones = &self.appearance.tones;
         for p in pills {
-            s.rounded(p, radius + 4, FIELD);
-            s.border(p, radius + 4, 1, LINE);
+            s.rounded(p, 16, tones.surface_pop);
+            s.border(p, 16, 1, LINE);
         }
         let pointer = self
             .stage_pointer()
             .filter(|&(x, y)| !self.pop_covers(x, y));
         for (c, b, _) in bar {
             let hot = pointer.is_some_and(|(x, y)| b.contains(x, y));
-            let size = if narrow { 16 } else { 20 };
             if c == Hangup {
-                s.rounded(b, radius + 4, if hot { rgb(190, 58, 72) } else { HANG });
-                icon(
-                    s,
-                    "phoneX",
-                    b.x + (b.width as i32 - size as i32) / 2,
-                    b.y + (b.height as i32 - size as i32) / 2,
-                    size,
-                    WHITE,
-                );
-            } else {
-                let open = match c {
-                    Tune(24, _) | Control::Call(Call::Menu(Menu::More)) if self.board_open() => {
-                        true
-                    }
-                    Control::Call(Call::Menu(m)) => self.shell.pop.menu == Some(m),
-                    _ => false,
-                };
-                let (glyph, state) = match c {
-                    MicToggle if v.muted => ("micSlash", 2),
-                    MicToggle => ("mic", 0),
-                    SoundToggle if v.deaf => ("headphonesSlash", 2),
-                    SoundToggle => ("headphones", 0),
-                    PublishCamera => ("broadcast", 3),
-                    StopCamera if v.preview_only() => ("camera", 1),
-                    StopCamera => ("camera", 3),
-                    Camera => ("camera", 0),
-                    StopScreen => ("screencast", 3),
-                    Share => ("screencast", 0),
-                    Tune(26, _) => ("game", 0),
-                    Tune(..) => ("board", u8::from(open)),
-                    Control::Call(Call::Menu(Menu::More)) => ("dots", u8::from(open)),
-                    _ if open => ("caretUp", 4),
-                    _ => ("caret", 0),
-                };
-                let (bg, fg) = match state {
-                    2 => (Some(self.appearance.tones.danger_soft), RED),
-                    3 => (Some(BRAND), ON_BRAND),
-                    1 => (Some(OVER), INK),
-                    4 => (Some(OVER), LILAC),
-                    _ if hot => (Some(OVER), INK),
-                    _ if matches!(c, Control::Call(_)) => (None, DIM),
-                    _ => (None, BODY),
-                };
-                if let Some(bg) = bg {
-                    s.rounded(b, radius, bg);
-                }
-                let size = if matches!(c, Control::Call(Call::Menu(m)) if m != Menu::More) {
-                    12
-                } else {
-                    size
-                };
-                icon(
-                    s,
-                    glyph,
-                    b.x + (b.width as i32 - size as i32) / 2,
-                    b.y + (b.height as i32 - size as i32) / 2,
-                    size,
-                    fg,
-                );
+                let fill = if hot { tones.hang_hover } else { tones.hang };
+                s.rounded(b, 16, fill);
+                centred_icon(s, "phoneX", b, 20, tones.on_hang);
+                self.ring_control(s, c, b, 16);
+                continue;
             }
-            if self.shell.media_focus == Some(c) {
-                s.border(b, radius, 1, LILAC);
+            let open = match c {
+                Tune(24, _) | Control::Call(Call::Menu(Menu::More)) if self.board_open() => true,
+                Control::Call(Call::Menu(m)) => self.shell.pop.menu == Some(m),
+                _ => false,
+            };
+            let (glyph, size, state) = match c {
+                MicToggle if v.muted => ("micSlash", 19, 2),
+                // Push to talk lets it through while its key is down.
+                MicToggle => ("mic", 19, u8::from(v.talking()) * 3),
+                SoundToggle if v.deaf => ("headphonesSlash", 19, 2),
+                SoundToggle => ("headphones", 19, 0),
+                PublishCamera => ("broadcast", 19, 3),
+                StopCamera if v.preview_only() => ("camera", 19, 1),
+                StopCamera => ("camera", 19, 3),
+                Camera => ("camera", 19, 0),
+                StopScreen => ("screencast", 22, 3),
+                Share => ("screencast", 22, 0),
+                Tune(26, _) => ("game", 20, 0),
+                Tune(..) => ("board", 19, u8::from(open)),
+                Control::Call(Call::Menu(Menu::More)) => ("dots", 19, u8::from(open)),
+                _ if open => ("caretUp", 12, 4),
+                _ => ("caret", 12, 0),
+            };
+            let (bg, fg) = match state {
+                2 => (Some(tones.danger_soft), RED),
+                3 => (Some(BRAND), ON_BRAND),
+                1 => (Some(OVER), INK),
+                4 => (Some(OVER), LILAC),
+                _ if hot => (Some(OVER), INK),
+                _ if size == 12 => (None, DIM),
+                _ => (None, BODY),
+            };
+            if let Some(bg) = bg {
+                s.rounded(b, 12, bg);
             }
+            centred_icon(s, glyph, b, size, fg);
+            self.ring_control(s, c, b, 12);
         }
         // The activity's controls, under the call's open panel.
         self.paint_stage_controls(s);
         self.paint_pop(s);
     }
+    /// The keyboard's ring round a control of the bar.
+    fn ring_control(&self, s: &mut Surface, c: Control, b: Rect, radius: u32) {
+        if self.shell.media_focus == Some(c) {
+            self.kit(Place::Room, ROOM).ring(s, b, radius);
+        }
+    }
+}
+
+fn centred_icon(s: &mut Surface, glyph: &str, b: Rect, size: u32, color: Color) {
+    icon(
+        s,
+        glyph,
+        b.x + (b.width as i32 - size as i32) / 2,
+        b.y + (b.height as i32 - size as i32) / 2,
+        size,
+        color,
+    );
 }
 
 #[cfg(test)]
@@ -422,6 +462,42 @@ mod tests {
                 buttons.iter().map(|b| (b.0, b.1)).collect::<Vec<_>>()
             );
         }
+    }
+    /// `.vc-bar` and its container rules, read off the web's own pictures at
+    /// 964 and 420 px: where the bar stands and how much of the room it takes.
+    #[test]
+    fn voice_bar_has_the_webs_measures() {
+        let scene = stage(1600, 900);
+        let v = scene.voice.as_ref().unwrap();
+        // The room's width; the bar's left end and width; its pills' height
+        // and how far they stand off the foot; the hang-up; the whole bar.
+        for (w, x, wide, pill, foot, hang, all) in [
+            (964, 297, 370, 50, 18, 72, 80),
+            (921, 275, 370, 50, 18, 72, 80),
+            (920, 298, 324, 54, 12, 56, 74),
+            (420, 48, 324, 54, 12, 56, 74),
+            (400, 52, 296, 52, 12, 44, 72),
+            (352, 28, 296, 52, 12, 44, 72),
+            (351, 38, 274, 46, 13, 44, 68),
+        ] {
+            let r = Rect::new(0, 52, w, 748);
+            let (list, pills, _) = scene.bar_layout(v, r);
+            let last = list.last().unwrap();
+            assert_eq!((last.0, last.1.width, last.1.height), (Hangup, hang, 48));
+            assert_eq!(pills.len(), 2, "{w}");
+            let end = last.1.x + last.1.width as i32;
+            assert_eq!((pills[0].x, end - pills[0].x), (x, wide), "{w}");
+            for p in pills {
+                assert_eq!(p.height, pill, "{w}");
+                assert_eq!(800 - (p.y + p.height as i32), foot, "{w}");
+            }
+            assert_eq!(scene.bar_space(v, r), all, "{w}");
+        }
+        // Too little room for a line: the buttons get narrower, all of them
+        // stay on it.
+        let (list, ..) = scene.bar_layout(v, Rect::new(0, 0, 200, 300));
+        let end = list.last().unwrap().1;
+        assert!(list[0].1.x >= 0 && end.x + end.width as i32 <= 200);
     }
     #[test]
     fn voice_bar_keeps_web_order_and_gives_carets_way_to_more() {
@@ -519,7 +595,7 @@ mod tests {
             find(&scene, PopOut),
         );
         assert!(hang.x + hang.width as i32 <= full.x && full.x < out.x);
-        assert_eq!(out.x + out.width as i32, r.x + r.width as i32 - 16);
+        assert_eq!(out.x + out.width as i32, r.x + r.width as i32 - 20);
         let mid = |b: Rect| b.y + b.height as i32 / 2;
         assert_eq!(mid(full), mid(hang));
         assert_eq!((full.width, full.height), (40, 40));

@@ -4,7 +4,7 @@
 //! lasted, or their camera instead of the face. You are the small tile in
 //! the corner. A shared screen takes the middle and the other person moves
 //! to a small tile above yours.
-use super::stage::{fit, fit_face};
+use super::stage::fit_face;
 use super::tiles::{NOTE_ROW, StageLayout, note_lines, paint_note};
 use super::*;
 use stellarr_client::voice::{Controller, Tile as Seat};
@@ -16,6 +16,10 @@ const NARROW: u32 = 768;
 /// The ring round a face that speaks or rings, outside it with a gap.
 const RING: i32 = 3;
 const RING_GAP: i32 = 6;
+/// Under the face: its margin and the row's gap, then the name's row, as high
+/// as the button that ends it.
+const UNDER: i32 = 24;
+const NAME_ROW: i32 = 36;
 
 /// Minutes and seconds, as the web's call clock shows them.
 pub(super) fn clock(ms: u64) -> String {
@@ -109,17 +113,22 @@ impl ChatScene {
         }
         let n = corner.len() as i32;
         let x = area.x + area.width as i32 - inset - cw as i32;
+        // Wide, the corner is the room's own, beside the bar.
+        let room = self.stage_rect();
+        let foot = room.y + room.height as i32;
         for (k, &i) in corner.iter().enumerate() {
             let k = k as i32;
             let y = if narrow {
                 area.y + inset + k * (ch as i32 + gap)
             } else {
-                area.y + area.height as i32 - inset - (n - k) * ch as i32 - (n - k - 1) * gap
+                foot - inset - (n - k) * ch as i32 - (n - k - 1) * gap
             };
             out.push((i, Rect::new(x, y, cw, ch)));
         }
+        let port = Rect::new(area.x, area.y, area.width, (foot - area.y) as u32);
         StageLayout {
             area,
+            port,
             tiles: out,
             focused: middle,
             focus,
@@ -199,13 +208,13 @@ impl ChatScene {
             0 => 0,
             n => 4 + n * NOTE_ROW,
         };
-        let lines = if meta.is_empty() { 28 } else { 28 + 4 + 20 } + noted;
-        let top = r.y + (r.height as i32 - (side + 20 + lines)).max(0) / 2;
+        let lines = if meta.is_empty() { 0 } else { 4 + 20 } + NAME_ROW + noted;
+        let top = r.y + (r.height as i32 - (side + UNDER + lines)).max(0) / 2;
         let x = r.x + r.width as i32 / 2;
         let ring = if speaking {
             Some(BRAND)
         } else if ringing {
-            Some(DIM)
+            Some(self.appearance.tones.line_strong)
         } else {
             None
         };
@@ -215,24 +224,22 @@ impl ChatScene {
             s.border(at, out as u32 / 2, RING as u32, color);
         }
         crate::view::avatar(self, s, x - side / 2, top, side as u32, peer, None);
-        let mark = if muted { 24 } else { 0 };
-        let text = fit(name, 20, r.width.saturating_sub(16 + mark));
-        let line = width(&text, 20) + mark;
-        let nx = x - line as i32 / 2;
-        let ny = top + side + 20;
-        label(s, nx, ny + 2, nx + width(&text, 20) as i32, &text, 20, INK);
+        // `.t-name` in the face: 20 px at 600. The web's grid keeps a gap for
+        // the mute mark also when there is none, so the name stands off the
+        // middle by half of it.
+        let face = Face::new(20, 600);
+        let mark = if muted { 8 + 14 } else { 8 };
+        let text = fit_face(name, face, r.width.saturating_sub(16 + mark));
+        let wide = face.width(&text) as i32;
+        let nx = x - (wide + mark as i32) / 2;
+        let ny = top + side + UNDER;
+        let y = ny + (NAME_ROW - 28) / 2 + centred_in(20, 2800, 28);
+        crate::view::label_face(s, nx, y, nx + wide, &text, face, INK);
         if muted {
-            icon(
-                s,
-                "micSlash",
-                nx + width(&text, 20) as i32 + 8,
-                ny + 6,
-                16,
-                RED,
-            );
+            icon(s, "micSlash", nx + wide + 8, ny + 11, 14, RED);
         }
         // Under the name, over the meta line, as the web's note in the face.
-        paint_note(s, x, ny + 32, &note, BODY);
+        paint_note(s, x, ny + NAME_ROW + 4, &note, BODY);
         if !meta.is_empty() {
             // `.dm-call-meta`: 13 px with tabular figures.
             let face = Face::regular(13).tabular();
@@ -242,11 +249,11 @@ impl ChatScene {
             crate::view::label_face(
                 s,
                 mx,
-                ny + 32 + noted + centred_in(13, 2000, 20),
+                ny + NAME_ROW + noted + 4 + centred_in(13, 2000, 20),
                 end,
                 &meta,
                 face,
-                DIM,
+                BODY,
             );
         }
     }
@@ -316,17 +323,11 @@ mod tests {
         scene.tick(1_000);
         let l = layout(&scene);
         assert!(l.direct && l.who.is_some() && l.focused.is_none());
-        let (area, me) = (l.area, l.tiles[0].1);
         assert_eq!(l.tiles.len(), 1);
-        assert_eq!(
-            me,
-            Rect::new(
-                area.x + area.width as i32 - 212,
-                area.y + area.height as i32 - 140,
-                192,
-                120
-            )
-        );
+        // Beside the bar, 20 px off the room's edges.
+        let r = scene.stage_rect();
+        let (x, y) = (r.x + r.width as i32 - 212, 800 - 140);
+        assert_eq!(l.tiles[0].1, Rect::new(x, y, 192, 120));
         let encrypted = web!("dm.callEncrypted");
         assert_eq!(
             meta(&scene),
@@ -407,6 +408,37 @@ mod tests {
         assert_eq!(f.width * 9 / 16, f.height);
         let mut s = Surface::new(1280, 800);
         scene.draw(&mut s);
+    }
+
+    /// The corner lies at the bar's right end, where the web's covers the
+    /// view's own controls. They stand beside it where the room has the
+    /// width, and nothing is offered under it.
+    #[test]
+    fn voice_direct_call_corner_covers_no_control() {
+        for (w, room, shown) in [(1340, 964, false), (1920, 1340, true)] {
+            for shared in [false, true] {
+                let mut scene = direct(w, 800);
+                assert_eq!(scene.stage_rect().width, room);
+                if shared {
+                    scene.voice.as_mut().unwrap().fixture_crowd(1, 1);
+                }
+                let l = layout(&scene);
+                let buttons = scene.media_buttons();
+                for c in [Cinema, FullStage] {
+                    assert_eq!(has(&scene, c), shown, "{w} {c:?}");
+                }
+                for (i, &(c, b, _)) in buttons.iter().enumerate() {
+                    let under = |t: &&(usize, Rect)| t.1.intersection(b).is_some();
+                    let tile = l.tiles[usize::from(shared)..].iter().find(under);
+                    assert!(tile.is_none() || matches!(c, Tile(_)), "{w} {c:?}");
+                    let clear = |o: &(Control, Rect, _)| {
+                        matches!(o.0, Tile(_)) || o.1.intersection(b).is_none()
+                    };
+                    let tiles = matches!(c, Tile(_) | ScreenFull | Pip);
+                    assert!(tiles || buttons[..i].iter().all(clear), "{w} {c:?}");
+                }
+            }
+        }
     }
 
     /// Cinema takes the header with nobody sharing, and the padding and the

@@ -10,8 +10,6 @@ use stellarr_client::voice::{
 use stellarr_ui::icons::draw as icon;
 use stellarr_ui::text::{Face, LineBox};
 
-const DANGER_SOFT: Color = Color::rgba(255, 131, 136, 36);
-const DANGER_LINE: Color = rgb(196, 64, 76);
 const EDGE: Color = rgb(18, 18, 21);
 /// `.error-notice-copy strong` and `.error-notice-action`.
 fn title_face() -> Face {
@@ -277,8 +275,9 @@ impl ChatScene {
         hover: Option<Control>,
         focus: Option<Control>,
     ) {
-        s.rounded(n.card, 10, DANGER_SOFT);
-        s.border(n.card, 10, 1, DANGER_LINE);
+        let tones = &self.appearance.tones;
+        s.rounded(n.card, 10, tones.danger_soft);
+        s.border(n.card, 10, 1, tones.danger_line);
         s.rounded(n.glyph, 8, OVER);
         icon(s, glyph(p.kind), n.glyph.x + 7, n.glyph.y + 7, 18, RED);
         let (x, mut y) = n.copy;
@@ -303,7 +302,7 @@ impl ChatScene {
             } else {
                 s.rounded(Rect::new(b.x, b.y + 2, b.width, b.height), 6, EDGE);
                 s.rounded(*b, 6, if hot { ROOM } else { OVER });
-                s.border(*b, 6, 1, if i == 0 { DANGER_LINE } else { LINE });
+                s.border(*b, 6, 1, if i == 0 { tones.danger_line } else { LINE });
                 let face = action_face();
                 let tw = face.width(text) as i32;
                 let text = super::dock::ellipsize_face(text, face, b.width.saturating_sub(20));

@@ -98,8 +98,12 @@ impl ChatScene {
             .session
             .as_ref()
             .filter(|s| s.voice())
-            .map(|s| (s.handle.id.clone(), s.handle.title.clone()));
-        let Some((key, name)) = want else {
+            .map(|s| StageActivity {
+                key: s.handle.id.clone(),
+                install: s.handle.install.clone(),
+                name: s.handle.title.clone(),
+            });
+        let Some(want) = want else {
             if std::mem::take(&mut self.activity.staged) {
                 self.shell.stage.activity = None;
                 self.sync_stage_tiles();
@@ -107,11 +111,10 @@ impl ChatScene {
             return;
         };
         let staged = self.activity.staged;
-        let now = self.shell.stage.activity.as_ref().filter(|_| staged);
-        if now.is_some_and(|a| a.key == key && a.name == name) {
+        if staged && self.shell.stage.activity.as_ref() == Some(&want) {
             return;
         }
-        self.shell.stage.activity = Some(StageActivity { key, name });
+        self.shell.stage.activity = Some(want);
         self.activity.staged = true;
         self.sync_stage_tiles();
     }

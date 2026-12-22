@@ -62,35 +62,42 @@ impl ChatScene {
     pub(crate) fn stage_panel(&self) -> bool {
         self.stage_shown() && !self.shell.share_warning
     }
-    /// The tiles' part of the stage: over the hint and the bar. A screen in
-    /// full screen has the whole window.
+    /// The tiles' part of the stage, inside its padding. A screen in full
+    /// screen has the whole window.
     pub(super) fn stage_area(&self, v: &Controller) -> Rect {
         if self.screen_full() {
             return Rect::new(0, 0, self.geometry.w, self.geometry.h);
         }
-        let r = self.stage_rect();
-        if self.edge_to_edge(v) {
-            let above = self.problem_inset(v);
-            let below = 20 + self.call_bar_height(r) + self.activity_row(v);
-            return Rect::new(
-                r.x,
-                r.y + above as i32,
-                r.width,
-                r.height.saturating_sub(above + below),
-            );
-        }
-        // A notice on top, the bar 10 px over the edge, the activity's own
-        // row over it when it has one, and the hint over that.
-        let above = 10 + self.problem_inset(v);
-        let below = 10
-            + self.call_bar_height(r)
-            + self.activity_row(v)
-            + if r.width > 540 { 28 } else { 26 };
+        let r = self.stage_port(v);
+        // The stage's padding. An activity keeps its margins and its row of
+        // people their own; a private call pads what it has in the middle.
+        let (top, side, bottom) = if v.direct().is_some() || self.edge_to_edge(v) {
+            (0, 0, 0)
+        } else if self.shell.stage.activity.is_some() && self.stage_focus(v).is_none() {
+            (12, 16, 0)
+        } else {
+            (16, 20, 4)
+        };
         Rect::new(
-            r.x + 10,
+            r.x + side as i32,
+            r.y + top as i32,
+            r.width.saturating_sub(2 * side),
+            r.height.saturating_sub(top + bottom),
+        )
+    }
+    /// What the stage has of the room, padding included, which is where its
+    /// tiles scroll: under a notice and over the bar.
+    pub(super) fn stage_port(&self, v: &Controller) -> Rect {
+        if self.screen_full() {
+            return Rect::new(0, 0, self.geometry.w, self.geometry.h);
+        }
+        let r = self.stage_rect();
+        let above = self.problem_inset(v);
+        Rect::new(
+            r.x,
             r.y + above as i32,
-            r.width.saturating_sub(20),
-            r.height.saturating_sub(above + below),
+            r.width,
+            r.height.saturating_sub(above + self.bar_space(v, r)),
         )
     }
     pub(super) fn stage_buttons(&self, v: &Controller) -> Vec<Button> {
@@ -117,15 +124,28 @@ impl ChatScene {
         buttons.extend(first);
         buttons.extend(bar);
         // The view's controls at the bar's right end, before the
-        // activity's way out there, in the web's order.
-        let mid = r.y + r.height as i32 - 10 - self.call_bar_height(r) as i32 / 2;
+        // activity's way out there, in the web's order. The web's corner of
+        // a private call lies over them; here they stand beside it where
+        // there is room.
+        let line = self.bar_line(r);
+        let mid = line.y + line.height as i32 / 2;
+        let crosses = |b: Rect| b.y <= mid && mid < b.y + b.height as i32;
+        let corner = layout.tiles.iter().filter(|_| layout.direct);
+        let corner = corner.filter(|t| Some(t.0) != layout.focused);
         let end = last
             .iter()
-            .filter(|b| b.1.y <= mid && mid < b.1.y + b.1.height as i32)
+            .filter(|b| crosses(b.1))
             .map(|b| b.1.x - 4)
+            .chain(corner.filter(|t| crosses(t.1)).map(|t| t.1.x - 12))
             .min()
-            .unwrap_or(r.x + r.width as i32 - 16);
-        buttons.extend(self.bar_side(r, end));
+            .unwrap_or(line.x + line.width as i32);
+        let mut side = self.bar_side(r, end);
+        let taken = buttons.iter().filter(|b| crosses(b.1));
+        let taken = taken.map(|b| b.1.x + b.1.width as i32).max();
+        if layout.direct && side.first().is_some_and(|b| Some(b.1.x) < taken) {
+            side.clear()
+        }
+        buttons.append(&mut side);
         buttons.extend(last);
         buttons
     }
@@ -150,69 +170,42 @@ impl ChatScene {
             })
             .or(self.shell.media_focus);
         self.paint_tiles(s, v, &layout, &buttons);
-        let mut hint = if v.preview_only() {
-            tr!(
+        // The tiles, the bar and the activity paint their own controls.
+        for &(c, b, _) in &buttons {
+            if matches!(c, Cinema | FullStage | PopOut | Control::Call(Call::Invite)) {
+                self.paint_side(s, c, b, hover == Some(c));
+            }
+        }
+        if v.preview_only() {
+            // Between the tiles and the bar, while the camera is yours alone.
+            let words = tr!(
                 "Podgląd kamery · tylko dla Ciebie",
                 "Camera preview · only you can see this",
                 "Kameravorschau · nur für dich"
-            )
-            .to_string()
-        } else if v.sharing_audio() {
-            tr!(
-                "Udostępniasz ekran i dźwięk systemu",
-                "Sharing screen and system audio",
-                "Bildschirm und Systemton geteilt"
-            )
-            .to_string()
-        } else if v.push_to_talk() {
-            tr_fmt!(
-                "Mów · {}",
-                "Talk · {}",
-                "Sprechen · {}",
-                super::dock::talk_key(v)
-            )
-        } else {
-            if v.save_notice.is_empty() {
-                v.activity.as_ref().map_or_else(String::new, |a| {
-                    tr_fmt!("Trwa · {}", "Playing · {}", "Läuft · {}", a.name)
-                })
-            } else {
-                v.save_notice.to_string()
-            }
-        };
-        // The tiles, the bar and the activity paint their own controls.
-        for (c, b, title) in buttons {
-            if super::tiles::on_tiles(c) {
-                continue;
-            }
-            let hot = hover == Some(c);
-            if hot {
-                hint = title.into()
-            }
-            if matches!(c, Cinema | FullStage | PopOut | Control::Call(Call::Invite)) {
-                self.paint_side(s, c, b, hot);
-            }
-        }
-        let over = 10
-            + self.call_bar_height(r)
-            + self.activity_row(v)
-            + if r.width > 540 { 18 } else { 16 };
-        let top = r.y + r.height as i32 - over as i32;
-        if !self.edge_to_edge(v) {
-            label(
-                s,
-                r.x + (r.width.saturating_sub(width(&hint, 12)) / 2) as i32,
-                top + 1,
-                r.x + r.width as i32 - 5,
-                &hint,
-                12,
-                BODY,
             );
+            let port = self.stage_port(v);
+            let x = r.x + (r.width.saturating_sub(width(words, 12)) / 2) as i32;
+            let y = port.y + port.height as i32 - 3;
+            label(s, x, y, r.x + r.width as i32 - 5, words, 12, BODY);
         }
         self.paint_call_bar(s, v);
         if let (Some(p), Some(n)) = (&v.problem, self.room_problem(v)) {
             self.paint_problem(s, p, &n, hover, self.shell.media_focus);
         }
+        if let Some((at, title)) = self.stage_title(&buttons) {
+            self.title_note(s, ("stage", title), at, title)
+        }
+    }
+    /// What the control under the pointer says, as the web's `title`. A
+    /// chip that has the words on it needs none.
+    fn stage_title(&self, buttons: &[Button]) -> Option<(Rect, &'static str)> {
+        let (x, y) = self.stage_pointer()?;
+        if self.pop_covers(x, y) {
+            return None;
+        }
+        let &(c, b, title) = buttons.iter().find(|b| b.1.contains(x, y))?;
+        let bare = !super::tiles::on_tiles(c) || b.width == 32;
+        (bare && !title.is_empty()).then_some((b, title))
     }
 }
 
@@ -239,6 +232,31 @@ mod tests {
                 assert!(text.ends_with('…'))
             }
         }
+    }
+    /// What a control does stands over it while the pointer rests there,
+    /// with no line of its own under the tiles.
+    #[test]
+    fn voice_controls_say_what_they_do_under_the_pointer() {
+        let mut scene = stage(1280, 800);
+        let mut says = |c: Control| {
+            let all = scene.media_buttons();
+            let b = all.iter().find(|b| b.0 == c).unwrap().1;
+            scene.event(Event::Move(b.x + 2, b.y + b.height as i32 / 2), 0);
+            scene.stage_title(&scene.media_buttons())
+        };
+        let words = |of: Option<(Rect, &'static str)>| of.map(|t| t.1);
+        assert_eq!(words(says(MicToggle)), Some(web!("voiceBar.unmute")));
+        assert_eq!(words(says(Share)), Some(web!("voiceBar.shareScreen")));
+        assert_eq!(words(says(Hangup)), Some(web!("voiceBar.disconnect")));
+        // A tile's click has no words.
+        assert_eq!(says(Tile(0)), None);
+        // The tiles have the room to the bar, inside the web's padding.
+        let v = scene.voice.as_ref().unwrap();
+        let (r, area) = (scene.stage_rect(), scene.stage_area(v));
+        let foot = r.y + r.height as i32 - scene.bar_space(v, r) as i32;
+        assert_eq!((area.x, area.y), (r.x + 20, r.y + 16));
+        assert_eq!(area.y + area.height as i32, foot - 4);
+        assert_eq!(area.width, r.width - 40);
     }
     #[test]
     fn voice_grid_focus_keyboard_and_capture() {

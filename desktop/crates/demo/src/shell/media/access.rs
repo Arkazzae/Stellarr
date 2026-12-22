@@ -211,7 +211,7 @@ impl ChatScene {
         }
         let v = self.voice.as_ref()?;
         let layout = self.stage_layout(v, self.stage_area(v));
-        let area = layout.area;
+        let area = layout.port;
         let tile = match at {
             Some((x, y)) if !area.contains(x, y) => return None,
             Some((x, y)) => layout.tiles.iter().find(|t| t.1.contains(x, y)),
@@ -316,7 +316,7 @@ impl ChatScene {
         }
         for &(i, r) in &layout.tiles {
             let Some(t) = tiles.get(i) else { continue };
-            let Some(rect) = r.intersection(layout.area) else {
+            let Some(rect) = r.intersection(layout.port) else {
                 continue;
             };
             if self.takes_click(v, &layout, &tiles, i) {
