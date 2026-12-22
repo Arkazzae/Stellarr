@@ -1604,9 +1604,17 @@ mod tests {
         assert!(find(&c, web!("composer.event.name")).focused);
         c.event(Event::Text("Piknik".into()), 0);
         press(&mut c, "Gdzie indziej Adres albo link");
-        // Both the choice and its field say what they are part of.
-        let place = find(&c, web!("composer.event.place"));
-        assert_eq!(place.node.description(), Some("Gdzie"));
+        // Both the choice and its field stand in what they are part of.
+        let tree = read(&c);
+        for name in [
+            "Gdzie indziej Adres albo link",
+            web!("composer.event.place"),
+        ] {
+            let mut all = tree.iter();
+            let own = all.find(|i| i.node.label() == Some(name)).expect(name);
+            let group = &tree[own.inside.unwrap()].node;
+            assert_eq!(group.label(), Some("Gdzie"));
+        }
         // Out of view, a button is there all the same.
         press(&mut c, "Co tydzień");
         assert!(find(&c, "Co tydzień").node.toggled() == Some(accesskit::Toggled::True));

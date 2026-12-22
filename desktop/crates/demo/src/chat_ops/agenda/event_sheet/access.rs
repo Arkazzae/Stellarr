@@ -2,6 +2,7 @@
 //! field by its label and what is typed or chosen in it, with the hints and
 //! what the server refused where they stand. The open month is read alone.
 use super::*;
+use crate::accessibility::groups::Groups;
 use crate::accessibility::live::Line;
 use crate::accessibility::typed::Wrap;
 use crate::accessibility::{Snapshot, Target as Access};
@@ -106,13 +107,13 @@ impl ChatScene {
         let (Some(sheet), Some(l)) = (sheet, self.event_layout()) else {
             return false;
         };
-        let stop = |tree: &mut Snapshot, field: Field, r: Rect| {
+        let mut groups = Groups::default();
+        let mut stop = |tree: &mut Snapshot, field: Field, r: Rect| {
             let (role, name, group) = sheet.told(t, field);
+            groups.turn(tree, group.map(|name| (Role::Group, name)));
+            groups.hold(tree, r);
             let focused = sheet.focus == field;
             let node = tree.control(Access::EventForm(Stop(field)), r, role, &name, focused);
-            if let Some(group) = group {
-                node.set_description(group);
-            }
             if role == Role::ComboBox {
                 node.add_action(Request::Click);
                 let open = sheet.list.is_open() && sheet.listing == Some(field);

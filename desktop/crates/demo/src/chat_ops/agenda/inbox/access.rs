@@ -3,6 +3,7 @@
 //! Every loaded notice is in the tree, also one scrolled out of view: moving
 //! to it scrolls it in, as Tab does.
 use super::*;
+use crate::accessibility::groups::Groups;
 use crate::accessibility::live::Line;
 use crate::accessibility::{Snapshot, Target as Access};
 use accesskit::{Live, Node, Role};
@@ -50,6 +51,8 @@ impl ChatScene {
         };
         let node = say(tree, head, count);
         node.set_live(Live::Polite);
+        let mut groups = Groups::default();
+        let tabs = (Role::TabList, web!("notifications.title"));
         for spot in inbox.spots() {
             let Some(r) = l.rect(spot) else { continue };
             // Over the scheduled tab, the list holds the focus, the head's too.
@@ -76,11 +79,14 @@ impl ChatScene {
                 Spot::Retry => (Role::Button, web!("common.retry").into()),
                 _ => continue,
             };
+            groups.turn(tree, (role == Role::Tab).then_some(tabs));
+            groups.hold(tree, r);
             let node = tree.control(Access::Notice(Stop(spot)), r, role, &name, focused);
             if let Spot::Tab(on) = spot {
                 node.set_selected(on == inbox.scheduled);
             }
         }
+        groups.turn(tree, None);
         if inbox.scheduled {
             self.accessible_queue(tree);
             return true;
