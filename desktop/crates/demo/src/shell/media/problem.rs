@@ -3,6 +3,7 @@
 //! cause's glyph, a title, the sentence and its actions, the first one
 //! primary. The dock and the call view place it in a width they choose.
 use super::*;
+use crate::lines::pretty;
 use stellarr_client::voice::{
     Controller,
     problem::{Kind, Problem, Seat},
@@ -192,12 +193,14 @@ impl ChatScene {
         let beside: i32 = actions.iter().map(|a| a.2 + 6).sum();
         let side = !actions.is_empty() && end - left - beside >= 180;
         let span = ((if side { end - beside } else { end }) - left).max(40) as u32;
-        let lines_of =
-            |text: &str, face: Face| face.wrap(text, span).map(str::to_owned).collect::<Vec<_>>();
-        let (title, lines) = (
-            lines_of(title(p.kind), title_face()),
-            lines_of(message(p), Face::regular(13)),
-        );
+        let title: Vec<String> = title_face()
+            .wrap_strictly(title(p.kind), span)
+            .map(str::to_owned)
+            .collect();
+        let lines: Vec<String> = pretty(Face::regular(13), message(p), span)
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
         let text_h = title.len() as i32 * 18 + 2 + lines.len() as i32 * 20;
         let row = text_h.max(32).max(if side { tall } else { 0 });
         let mut buttons = vec![];

@@ -4,6 +4,7 @@
 use super::rows::{COUNT, Column, TITLE, laid, px};
 use super::*;
 use crate::controls::{Button, Look};
+use crate::lines::pretty;
 use stellarr_client::voice::check::Trouble;
 use stellarr_ui::text::Face;
 
@@ -148,15 +149,18 @@ impl Column {
         self.left = left + 21 + tile as i32;
         self.room = room.saturating_sub(32 + tile + if below { 0 } else { 10 + wide });
         let (bold, plain) = (Face::new(12, 600), STATUS);
+        let message = pretty(plain, message, self.room);
         let words = bold.strict_count(title, self.room) as i32 * laid(1680)
             + 200
-            + plain.strict_count(message, self.room) as i32 * laid(1800);
+            + message.len() as i32 * laid(1800);
         let least = if below { tile } else { tile.max(high) };
         let row = words.max(100 * least as i32);
         self.y = top + 1100 + (row - words) / 2;
         self.text(title, bold, 1680, RED);
         self.y += 200;
-        self.text(message, plain, 1800, INK);
+        for line in message {
+            self.text(line, plain, 1800, INK);
+        }
         let y = top + 1100 + (row - 100 * tile as i32) / 2;
         let r = Rect::new(left + 11, px(y), tile, tile);
         self.decor.push(Decor::Voice(r, Part::Tile(icon)));
