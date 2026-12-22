@@ -1268,6 +1268,45 @@ mod tests {
         }
     }
 
+    #[test]
+    #[ignore = "needs a GPU, or lavapipe through VK_ICD_FILENAMES and WGPU_BACKEND=vulkan"]
+    fn a_closed_overlay_goes_out_as_the_cpu_draws_it() {
+        use stellarr_ui::motion::{Pose, Reduce};
+        let (device, queue, name) = headless();
+        println!("adapter: {name}");
+        let (photo, video) = (photo(64, 64, 40), picture(1280, 720, 1, 1));
+        let area = Rect::new(0, 0, 560, 420);
+        // Another room under it, whose sprite takes the first one's place.
+        let room = |s: &mut Surface, side: i32| {
+            s.clear(Color::rgb(90, 20, 40));
+            let at = Rect::new(500, 8, side as u32, side as u32);
+            assert!(s.bitmap(at, 64, 64, &photo, true));
+        };
+        for scale in [1., 1.5] {
+            let mut quads = Quads::new(&device);
+            let mut list = Surface::scaled_recorder(560, 420, scale, 8192);
+            let target = canvas(&device, list.device_width(), list.device_height());
+            for (now, open) in [(0, true), (16, false), (32, false)] {
+                list.frame(now, Reduce::Off);
+                list.reset();
+                room(&mut list, 10 + now as i32);
+                let pose = Pose::faded(1. - now as f32 / 64.);
+                list.group(pose, area, |s| {
+                    s.again("card", 0, open, |s| grouped(s, &photo, &video))
+                });
+                render((&device, &queue), &mut quads, &target, &list);
+                let mut cpu = Surface::scaled(560, 420, scale);
+                room(&mut cpu, 10 + now as i32);
+                cpu.group(pose, area, |s| grouped(s, &photo, &video));
+                let (delta, differ, at) = compare(&read(&device, &queue, &target), &cpu);
+                println!(
+                    "exit at {scale}, {now} ms: max channel delta {delta}, {differ} pixels differ; worst at {at}"
+                );
+                assert!(delta <= 3, "GPU differs from the CPU by {delta} at {at}");
+            }
+        }
+    }
+
     /// Opaque pixels no two neighbours share, so a picture read one texel
     /// off shows.
     fn photo(width: u32, height: u32, seed: u32) -> Vec<u8> {

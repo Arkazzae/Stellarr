@@ -21,7 +21,7 @@ mod held;
 mod store;
 mod surface;
 pub use held::Held;
-pub(crate) use store::Store;
+pub(crate) use store::{Store, key};
 
 use crate::animation::Bezier;
 use crate::paint::Color;

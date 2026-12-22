@@ -1,5 +1,6 @@
 //! What a window's elements are in the middle of, by name and element.
 use super::{Animate, Curve, Lanes, Next, Reduce, Timing, mix};
+use crate::paint::Print;
 use std::{
     any::Any,
     collections::HashMap,
@@ -29,6 +30,8 @@ enum Track {
     Play(u64),
     /// What it last showed, and since when it has been leaving.
     Linger(Arc<dyn Any + Send + Sync>, Option<u64>),
+    /// What it drew last, for its way out.
+    Print(Arc<Print>),
 }
 
 /// One transition, running or at rest at its target.
@@ -129,7 +132,7 @@ pub(crate) struct Store {
     due: Option<u64>,
 }
 
-fn key(name: &str, id: impl Hash) -> u64 {
+pub(crate) fn key(name: &str, id: impl Hash) -> u64 {
     let mut hash = DefaultHasher::new();
     (name, id).hash(&mut hash);
     hash.finish()
@@ -248,6 +251,28 @@ impl Store {
         let last = last.downcast_ref::<T>()?.clone();
         self.wake(end);
         Some((last, false))
+    }
+
+    /// What the overlay `key` drew last: taken with `make` when it starts to
+    /// leave, and kept while it is asked for every frame.
+    pub(crate) fn print(
+        &mut self,
+        key: u64,
+        make: impl FnOnce() -> Option<Print>,
+    ) -> Option<Arc<Print>> {
+        self.now?;
+        if let Some((seen, track)) = self.tracks.get_mut(&key) {
+            let Track::Print(print) = track else {
+                debug_assert!(false, "an overlay's picture is something else already");
+                return None;
+            };
+            *seen = self.frame;
+            return Some(print.clone());
+        }
+        let print = Arc::new(make()?);
+        let track = Track::Print(print.clone());
+        self.tracks.insert(key, (self.frame, track));
+        Some(print)
     }
 
     pub(crate) fn play<T: Animate>(&mut self, since: u64, frames: &super::Keyframes<T>) -> T {

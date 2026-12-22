@@ -74,8 +74,12 @@ pub(super) struct Recorder {
     /// This frame's blurs of what lies behind, held the same way.
     pub(super) behinds: Vec<super::Behind>,
     /// This frame's groups, inner ones first.
-    layers: Vec<super::Layer>,
-    commands: Vec<Command>,
+    pub(super) layers: Vec<super::Layer>,
+    pub(super) commands: Vec<Command>,
+    /// What this frame drew that may be drawn again, and the frame before
+    /// it; see [Surface::again].
+    pub(super) marks: Vec<super::print::Mark>,
+    pub(super) last: super::print::Last,
     /// Tells apart every packing of every atlas.
     pub(super) packed: u64,
     atlas: Vec<u8>,
@@ -108,6 +112,8 @@ impl Recorder {
             behinds: Vec::new(),
             layers: Vec::new(),
             commands: Vec::with_capacity(1024),
+            marks: Vec::new(),
+            last: Default::default(),
             packed: packing(),
             atlas: vec![0; (SIDE * rows) as usize],
             hot: vec![CachedGlyph::default(); HOT].into_boxed_slice(),
@@ -215,6 +221,7 @@ impl Recorder {
             self.layers.truncate(inside);
             self.behinds.retain(|b| b.command < from);
             self.videos.retain(|v| v.command < from);
+            self.marks.retain(|m| m.before(from));
         }
     }
 
@@ -325,6 +332,7 @@ impl Surface {
     /// Retain command capacity and the glyph atlas between text-only frames.
     pub fn reset(&mut self) {
         let rec = self.recording.as_mut().expect("requires recorder");
+        rec.put_aside();
         rec.commands.clear();
         rec.images.clear();
         rec.kept.begin();
