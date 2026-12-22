@@ -68,7 +68,7 @@ fn reach(update: &Update) -> Option<Cause> {
         // theme has been on screen since it was chosen.
         Update::Read(_) | Update::Appearance(_) => return None,
         // It is told outside the windows, if at all.
-        Update::Entry(_) => return None,
+        Update::Entry(_) | Update::Badge(_) => return None,
         // The theme colours every window.
         Update::Bootstrap { .. } => Cause::Input,
         Update::Chat(_, stellarr_client::chat_ops::ResultView::Theme(_)) => Cause::Input,
@@ -300,6 +300,7 @@ struct Attempt {
 
 pub struct Session {
     notices: crate::notices::Notices,
+    icon: crate::notices::Icon,
     light: bool,
     login: Option<Login>,
     chat: Option<ChatScene>,
@@ -451,6 +452,7 @@ impl Session {
             w,
             h,
             notices: Default::default(),
+            icon: Default::default(),
             light: false,
             wake,
             login: (!demo).then(|| {
@@ -1276,6 +1278,10 @@ impl Session {
     pub fn notifications(&mut self, window: &winit::window::Window, hidden: bool, now: u64) {
         if self.signing_out {
             self.notices = Default::default();
+            self.icon.set(0);
+        }
+        self.icon.show(window);
+        if self.signing_out {
             return;
         }
         if self.switching {
@@ -1286,7 +1292,14 @@ impl Session {
             return;
         };
         self.notices.hidden = hidden || window.is_minimized() == Some(true);
-        self.notices.away = self.notices.hidden || !window.has_focus();
+        let away = self.notices.hidden || !window.has_focus();
+        // Back in front the count is asked for again, as the web's is.
+        if std::mem::replace(&mut self.notices.away, away)
+            && !away
+            && let Some(client) = &self.client
+        {
+            client.command(Command::Badge);
+        }
         if self.login.is_some() {
             return;
         }
@@ -1453,6 +1466,7 @@ impl Session {
         self.follow_after = None;
         self.created_after = None;
         self.notices = Default::default();
+        self.icon.set(0);
         self.me.clear();
         self.members.clear();
         self.servers.clear();
@@ -1528,6 +1542,10 @@ impl Session {
                     self.notices
                         .post(post, me, chat, (&server, index), &self.wake)
                 }
+            }
+            Update::Badge(badge) => {
+                self.icon.set(badge.unread);
+                self.notices.counted(badge);
             }
             Update::Entry(entry) => {
                 if let Some(client) = &self.client

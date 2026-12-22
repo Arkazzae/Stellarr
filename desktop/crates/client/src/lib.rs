@@ -2,6 +2,7 @@
 //! UI calls never block on a queue, network request or disk operation.
 pub mod attention;
 mod auth;
+pub mod badge;
 pub use auth::{Access, CODE_SENT, Enroll, Enrollment, Qr, Recovery, Way, WayKind};
 pub mod chat_ops;
 pub mod drafts;
@@ -109,6 +110,8 @@ pub enum Compose {
 }
 
 pub enum Command {
+    /// Count again what the app's icon shows.
+    Badge,
     Refresh(Vec<live::Read>),
     Language(Option<language::Locale>),
     /// Saves the theme without a dialog; `Event::Appearance` answers.
@@ -165,6 +168,8 @@ pub enum Event {
     Post(attention::Post),
     /// An inbox entry was added, read or deleted, on any server.
     Entry(attention::Entry),
+    /// What the app's icon counts.
+    Badge(badge::Badge),
     Changed(live::Changes),
     /// One of the author's scheduled messages, in the order the hub sent it.
     Scheduled(live::Queued),

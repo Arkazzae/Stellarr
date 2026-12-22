@@ -957,6 +957,8 @@ impl Chat<'_> {
         let mut status = None;
         let mut next_status = None::<String>;
         let mut social_dirty = true;
+        let mut badge_due = true;
+        let mut badge = None;
         let social_api = self.api.clone();
         let mut snapshot = None;
         let (activity, mut activity_events) = mpsc::channel(4);
@@ -989,6 +991,10 @@ impl Chat<'_> {
                     tokio::time::sleep(Duration::from_millis(180)).await;
                     social::state(&social_api).await
                 }));
+            }
+            if badge_due && badge.is_none() {
+                badge_due = false;
+                badge = Some(Box::pin(crate::badge::read(self.api.clone())));
             }
             if reading.is_none()
                 && let Some(read) = reads.pop_front()
@@ -1038,10 +1044,11 @@ impl Chat<'_> {
                 }
                 update = updates.recv() => {
                     let update = update.ok_or(NETWORK)?;
-                    if let Update::Event(name, data) = &update
-                        && let Some(entry) = crate::attention::Entry::heard(name, data)
-                    {
-                        self.out.emit(Event::Entry(entry)).await;
+                    if let Update::Event(name, data) = &update {
+                        badge_due |= crate::badge::stirred(name);
+                        if let Some(entry) = crate::attention::Entry::heard(name, data) {
+                            self.out.emit(Event::Entry(entry)).await;
+                        }
                     }
                     match update {
                         Update::Joined(channel) if channel == self.channel() => {
@@ -1065,6 +1072,7 @@ impl Chat<'_> {
                             }
                             joined = true;
                             social_dirty=true;
+                            badge_due = true;
                             if rehydrate && !channel.is_empty() { self.rehydrate().await?; }
                             self.reconcile(true).await?;
                         }
@@ -1076,6 +1084,8 @@ impl Chat<'_> {
                             notify_at = None;
                             snapshot = None;
                             social_dirty = false;
+                            badge = None;
+                            badge_due = false;
                             if !disconnected && (self.vault.tracked() || self.vault.opened.is_some()) {
                                 self.out.emit(Event::Social(self.vault.invalidate())).await;
                             }
@@ -1205,6 +1215,16 @@ impl Chat<'_> {
                     }
                     continue;
                 }
+                result=async {badge.as_mut().unwrap().await}, if badge.is_some()=>{
+                    badge=None;
+                    match result{
+                        Ok(count)=>self.out.emit(Event::Badge(count)).await,
+                        Err(SESSION)=>return Err(SESSION),
+                        // The next change or a look at the window asks again.
+                        Err(_)=>{}
+                    }
+                    continue;
+                }
                 result=async {snapshot.as_mut().unwrap().await}, if snapshot.is_some()=>{
                     snapshot=None;
                     match result{
@@ -1299,6 +1319,7 @@ impl Chat<'_> {
                         _ => self.out.emit(Event::SwitchFailed).await,
                     }
                 }
+                Some(Command::Badge) => badge_due = true,
                 Some(Command::Refresh(batch)) => {
                     if !disconnected {
                         for read in batch {

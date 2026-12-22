@@ -32,12 +32,13 @@ impl Server {
         // Account preferences, social badges and what is counted of channels
         // nobody opened race channel sync. Match complete request lines so
         // unrelated requests still fail the script.
-        const BACKGROUND: [&str; 5] = [
+        const BACKGROUND: [&str; 6] = [
             "GET /api/emoji",
             "GET /api/config/gifs",
             "GET /api/social",
             "GET /api/me",
             "GET /api/me/settings",
+            "GET /api/me/app-badge",
         ];
         'next: loop {
             let socket = self.socket.accept().unwrap().0;
@@ -1272,6 +1273,82 @@ fn account_echo_timeout_and_reconnect_revalidation() {
             other => panic!("unexpected {other:?}"),
         }
     }
+}
+
+#[test]
+fn what_the_icon_counts_is_asked_for_after_a_burst_and_again_on_request() {
+    let server = Server::new();
+    let (client, rx) = server.client(None);
+    let worker = std::thread::spawn(move || {
+        let (history, hub) = bootstrap(&server);
+        server.reply(
+            history,
+            "GET /api/channels/general/messages",
+            json!({"messages":[],"syncCursor":"1","nextCursor":null}),
+        );
+        let mut ws = server.join(hub);
+        server.reply(
+            server.accept(),
+            "GET /api/channels/general/messages/sync?after=1",
+            json!({"changes":[],"nextCursor":"1","hasMore":false,"resetRequired":false}),
+        );
+        let count = |unread| {
+            let path = "GET /api/me/app-badge";
+            server.reply(
+                server.accept_foreground(path),
+                path,
+                json!({"unread":unread}),
+            );
+        };
+        count(0);
+        for (name, data) in [
+            (
+                "NotificationInboxChanged",
+                json!({"serverId":"other","sequence":4}),
+            ),
+            ("SocialChanged", json!({})),
+            (
+                "ChannelReadChanged",
+                json!({"channelId":"elsewhere","serverId":"other"}),
+            ),
+        ] {
+            let frame = json!({"type":"event","name":name,"data":data}).to_string();
+            ws.send(Message::text(frame)).unwrap();
+        }
+        count(120);
+        count(3);
+        // The socket stays live until the last answer is consumed.
+        let call: Value = serde_json::from_str(ws.read().unwrap().to_text().unwrap()).unwrap();
+        assert_eq!(call["method"], "SendTyping");
+    });
+    let deadline = Instant::now() + LIMIT;
+    let mut counts = vec![];
+    loop {
+        match channel_event(&client, &rx, deadline) {
+            Event::Badge(badge) => {
+                assert!(badge.asked <= Instant::now());
+                // A count asked for before the hub joined may come twice.
+                if counts.last() != Some(&badge.unread) {
+                    counts.push(badge.unread);
+                }
+                match badge.unread {
+                    120 => assert!(client.command(Command::Badge)),
+                    3 => {
+                        assert!(client.command(Command::Typing("general".into(), Instant::now())));
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+            Event::Status(_)
+            | Event::Entry(_)
+            | Event::Bootstrap { .. }
+            | Event::Snapshot { .. } => {}
+            other => panic!("unexpected event {other:?}"),
+        }
+    }
+    worker.join().unwrap();
+    assert_eq!(counts, [0, 120, 3]);
 }
 
 #[test]

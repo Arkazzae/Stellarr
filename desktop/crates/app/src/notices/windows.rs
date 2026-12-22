@@ -50,6 +50,21 @@ pub(super) fn probe(answer: Answer) {
 /// Taking a toast back is a call of its own here, nothing is left to wait for.
 pub(super) fn settle(_: std::time::Duration) {}
 
+/// The number over the taskbar button, at the size of a small icon there.
+pub(super) fn count(window: &winit::window::Window, unread: u32) {
+    use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    let Ok(RawWindowHandle::Win32(handle)) = window.window_handle().map(|h| h.as_raw()) else {
+        return;
+    };
+    let size = (16. * window.scale_factor()).round() as u32;
+    let picture = (unread > 0).then(|| alerts::count(unread, size));
+    stellarr_client::badge::overlay(
+        handle.hwnd.get(),
+        picture.as_deref().map(|rgba| (size, rgba)),
+        &alerts::counted(unread),
+    );
+}
+
 const TOAST: &str = r#"<toast><visual><binding template="ToastGeneric"><text/><text/></binding></visual><audio silent="true"/></toast>"#;
 /// The system keeps a toast up only as a reminder, and a reminder only with
 /// a button; this one is the system's own "dismiss", in its own words.

@@ -3,6 +3,7 @@
 //! limits, one paragraph, and nothing that could pass for something else.
 use super::*;
 use stellarr_client::attention::Happening;
+use stellarr_ui::text::{Face, LineBox};
 
 /// The two lines of a system notification.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -150,6 +151,32 @@ pub fn event(what: Happening) -> Words {
     )
 }
 
+/// The number on the app's icon, as straight RGBA in a square of `px`: a
+/// disc in the colour of the rail's own counts.
+pub fn count(unread: u32, px: u32) -> Vec<u8> {
+    let text = if unread > 99 {
+        String::from("99+")
+    } else {
+        unread.to_string()
+    };
+    let face = Face::new(11, 700).tabular();
+    // More digits are laid out in a larger square and drawn smaller.
+    let wide = face.width(&text);
+    let side = (wide + 5).max(16);
+    let mut s = Surface::scaled(side, side, px as f32 / side as f32);
+    s.rounded(Rect::new(0, 0, side, side), side / 2, BRAND);
+    let y = LineBox::centred(11, 0, side);
+    face.draw(&mut s, (side - wide) as i32 / 2, y, &text, ON_BRAND);
+    s.pixels().to_vec()
+}
+/// That number for those who hear the taskbar read out.
+pub fn counted(unread: u32) -> String {
+    if unread == 0 {
+        return String::new();
+    }
+    tr_fmt!("Nieprzeczytane: {}", "Unread: {}", "Ungelesen: {}", unread)
+}
+
 impl ChatScene {
     /// The name of a text channel of this server.
     pub fn alert_channel_name(&self, index: usize) -> Option<&str> {
@@ -237,6 +264,29 @@ mod tests {
                 assert_eq!(event(what), say(title, "EventPushBody"));
             }
         });
+    }
+
+    #[test]
+    fn a_count_fills_its_square_and_leaves_the_corners_clear() {
+        for (unread, px) in [(1, 16), (12, 16), (100, 16), (4000, 40), (7, 24)] {
+            let rgba = count(unread, px);
+            assert_eq!(rgba.len() as u32, px * px * 4, "{unread} at {px}");
+            let alpha = |x: u32, y: u32| rgba[((y * px + x) * 4 + 3) as usize];
+            let last = px - 1;
+            for (x, y) in [(0, 0), (last, 0), (0, last), (last, last)] {
+                assert!(alpha(x, y) < 64, "{unread} at {px}");
+            }
+            assert_eq!(alpha(px / 2, px / 2), 255);
+            // There is a number on the disc, however thin.
+            let (pixels, _) = rgba.as_chunks::<4>();
+            assert!(
+                pixels
+                    .iter()
+                    .any(|p| p[0] > 170 && p[1] > 170 && p[3] == 255)
+            );
+        }
+        assert_eq!(count(100, 32), count(5000, 32));
+        assert_ne!(count(99, 32), count(100, 32));
     }
 
     #[test]

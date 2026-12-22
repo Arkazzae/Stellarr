@@ -6,10 +6,12 @@
 use std::{
     collections::VecDeque,
     sync::{Arc, mpsc},
+    time::Instant,
 };
 use stellarr_client::{
     Member,
     attention::{Entry, News, Post, Settings},
+    badge::Badge,
     social,
     voice::memo::Playback,
 };
@@ -35,6 +37,7 @@ mod platform {
         answer.send(super::Popups::Missing)
     }
     pub(super) fn settle(_: std::time::Duration) {}
+    pub(super) fn count(_: &winit::window::Window, _: u32) {}
 }
 /// Takes back what is still up before the process goes: some desktops keep
 /// a call's notification until it is answered.
@@ -135,6 +138,37 @@ pub enum Place {
 pub fn conversation(message: &social::Message, me: &str) -> Option<String> {
     (message.author.id != me && message.system.is_none()).then(|| message.channel_id.clone())
 }
+/// A message told about.
+struct Told {
+    place: Place,
+    /// It stands for something the server counts as unread and said so in
+    /// the words of its push.
+    pushed: bool,
+    at: Instant,
+    popup: Popup,
+}
+/// The count on the app's icon.
+#[derive(Default)]
+pub struct Icon {
+    shown: u32,
+    next: Option<u32>,
+}
+impl Icon {
+    pub fn set(&mut self, unread: u32) {
+        // An icon that never had a count is left to the system.
+        if unread != 0 || self.shown != 0 || self.next.is_some() {
+            self.next = Some(unread);
+        }
+    }
+    /// Puts the last count there, also the same one again: a taskbar that
+    /// started since, or a window that was away from it, shows none.
+    pub fn show(&mut self, window: &winit::window::Window) {
+        if let Some(unread) = self.next.take() {
+            self.shown = unread;
+            platform::count(window, unread);
+        }
+    }
+}
 /// How many messages stay up at once: past it the oldest goes, as the
 /// systems' own lists do.
 const LIVE: usize = 20;
@@ -147,7 +181,7 @@ pub struct Notices {
     /// The inbox entries looked at.
     entries: VecDeque<Entry>,
     /// The messages told about, oldest first.
-    messages: VecDeque<(Place, Popup)>,
+    messages: VecDeque<Told>,
     tick: Option<Playback>,
     call: Option<(Place, Popup)>,
     ringing: Option<String>,
@@ -190,6 +224,11 @@ fn decide(s: &Settings, p: &Post, me: &Member, away: bool, open: bool) -> Decisi
 fn pushed(s: &Settings, away: bool) -> bool {
     away && s.push_notifications
 }
+/// Whether a notice shown at `at` tells of something read by `asked`, when
+/// nothing was left unread.
+fn settled(pushed: bool, place: &Place, at: Instant, asked: Instant) -> bool {
+    pushed && at < asked && !matches!(place, Place::Event { .. })
+}
 /// What an inbox entry of this server tells, `here` when that is the server
 /// the app shows.
 fn told(s: &Settings, news: News, server: String, here: bool) -> Option<(Place, Words)> {
@@ -219,8 +258,8 @@ impl Notices {
         }
         // The words are the same every time, so the newest stands for all.
         let place = Place::Direct(conversation);
-        self.messages.retain(|(p, _)| *p != place);
-        self.tell(place, alerts::private_message(), wake);
+        self.messages.retain(|told| told.place != place);
+        self.tell(place, alerts::private_message(), true, wake);
     }
     /// Whether to read this inbox entry: once, and only where it could be
     /// told. The hub names it again when it is read or deleted.
@@ -245,7 +284,7 @@ impl Notices {
         if pushed(&self.settings, self.away)
             && let Some((place, words)) = told(&self.settings, news, server, here)
         {
-            self.tell(place, words, wake);
+            self.tell(place, words, true, wake);
         }
     }
     /// A message that just arrived in the channel at `index` of the open
@@ -276,24 +315,45 @@ impl Notices {
                 server: server.into(),
                 id: p.channel,
             };
-            self.tell(place, words, wake);
+            self.tell(place, words, false, wake);
         }
         self.recent.push_back(p.id);
     }
     /// Where the system shows nothing, nothing is said: the inbox and the
     /// unread counts carry it, as on the web.
-    fn tell(&mut self, place: Place, words: Words, wake: &EventLoopProxy<crate::Wake>) {
+    fn tell(
+        &mut self,
+        place: Place,
+        words: Words,
+        pushed: bool,
+        wake: &EventLoopProxy<crate::Wake>,
+    ) {
         if let Some(popup) = Popup::show(words, false, wake) {
             if self.messages.len() == LIVE {
                 self.messages.pop_front();
             }
-            self.messages.push_back((place, popup));
+            self.messages.push_back(Told {
+                place,
+                pushed,
+                at: Instant::now(),
+                popup,
+            });
+        }
+    }
+    /// With nothing left to read, here or on another device, the private
+    /// messages and mentions told before that was asked are taken back, as
+    /// the web dismisses its push notices. The count leaves events out, so
+    /// it says nothing about theirs.
+    pub fn counted(&mut self, badge: Badge) {
+        if badge.unread == 0 {
+            self.messages
+                .retain(|told| !settled(told.pushed, &told.place, told.at, badge.asked));
         }
     }
     pub fn sync(&mut self, chat: &mut ChatScene, wake: &EventLoopProxy<crate::Wake>) {
         // What the person no longer wants told is taken back.
         let settings = &self.settings;
-        self.messages.retain(|(place, _)| match place {
+        self.messages.retain(|told| match &told.place {
             Place::Channel { id, .. } => settings.mention_popups && !muted(settings, id),
             Place::Direct(_) | Place::Event { .. } => settings.push_notifications,
             Place::Call(_) => true,
@@ -375,11 +435,11 @@ impl Notices {
             }
         }
         let mut opened = None;
-        self.messages.retain(|(place, popup)| match popup.fate() {
+        self.messages.retain(|told| match told.popup.fate() {
             None => true,
             Some(fate) => {
                 if fate == Fate::Opened {
-                    opened = Some(place.clone());
+                    opened = Some(told.place.clone());
                 }
                 false
             }
@@ -489,6 +549,39 @@ fn what_came_while_away_is_told_once_and_only_with_push_on() {
         let (at, words) = told(s, news, "s".into(), here).unwrap();
         assert_eq!((at, words), (place, alerts::event(Happening::Seat)));
     }
+}
+#[test]
+fn nothing_unread_takes_back_what_was_told_before_it_was_asked() {
+    let at = Instant::now();
+    let later = at + std::time::Duration::from_secs(1);
+    let direct = Place::Direct("dm".into());
+    assert!(settled(true, &direct, at, later));
+    // It came while the answer was on its way.
+    assert!(!settled(true, &direct, later, at));
+    let (server, id) = ("s".to_string(), "x".to_string());
+    // The count knows nothing of events, and a mention told with its words
+    // stays as the web's does.
+    let event = Place::Event {
+        server: server.clone(),
+        id: id.clone(),
+    };
+    assert!(!settled(true, &event, at, later));
+    assert!(!settled(false, &Place::Channel { server, id }, at, later));
+}
+#[test]
+fn an_icon_without_a_count_is_left_alone_and_a_count_is_taken_off() {
+    let mut icon = Icon::default();
+    icon.set(0);
+    assert_eq!(icon.next, None);
+    icon.set(3);
+    icon.set(0);
+    assert_eq!(icon.next, Some(0));
+    icon.next = None;
+    icon.shown = 3;
+    icon.set(3);
+    assert_eq!(icon.next.take(), Some(3));
+    icon.set(0);
+    assert_eq!(icon.next, Some(0));
 }
 #[test]
 fn a_private_message_gives_a_notice_its_conversation_and_nothing_else() {

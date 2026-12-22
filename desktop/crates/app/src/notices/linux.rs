@@ -29,6 +29,7 @@ enum Order {
     /// Something was withdrawn.
     Close,
     Probe(Answer),
+    Count(u32),
     Settle(mpsc::SyncSender<()>),
 }
 static QUEUE: OnceLock<Option<Sender<Order>>> = OnceLock::new();
@@ -66,6 +67,12 @@ pub(super) fn show(notice: Notice, reply: Reply) -> Option<Handle> {
 /// Asks the session bus whether a notification service answers.
 pub(super) fn probe(answer: Answer) {
     order(Order::Probe(answer));
+}
+/// The launcher's count. The docks that show one (KDE Plasma's, Ubuntu's and
+/// Dash to Dock's among them) listen for it on the session bus and forget it
+/// with the connection it came from.
+pub(super) fn count(_: &winit::window::Window, unread: u32) {
+    order(Order::Count(unread));
 }
 pub(super) fn settle(patience: Duration) {
     let (done, wait) = mpsc::sync_channel(1);
@@ -112,6 +119,11 @@ async fn take(desk: &mut Option<Desk>, order: Order) {
         }
         Order::Settle(done) => {
             let _ = done.try_send(());
+        }
+        Order::Count(unread) => {
+            if let Some(desk) = open(desk).await {
+                let _ = desk.count(unread).await;
+            }
         }
         Order::Probe(answer) => {
             let there = match open(desk).await {
@@ -181,6 +193,22 @@ impl Desk {
     }
     async fn capabilities(&self) -> Option<Vec<String>> {
         self.service.call("GetCapabilities", &()).await.ok()
+    }
+    async fn count(&self, unread: u32) -> zbus::Result<()> {
+        let app = format!("application://{}.desktop", crate::instance::NAME);
+        let entry = HashMap::from([
+            ("count", Value::from(i64::from(unread))),
+            ("count-visible", Value::from(unread > 0)),
+        ]);
+        let bus = self.service.connection();
+        bus.emit_signal(
+            None::<&str>,
+            "/com/canonical/unity/launcherentry/stellarr",
+            "com.canonical.Unity.LauncherEntry",
+            "Update",
+            &(app, entry),
+        )
+        .await
     }
     async fn show(&self, notice: &Notice, open: &str) -> zbus::Result<u32> {
         // Asked each time: another service may have taken over since.
@@ -329,10 +357,71 @@ mod tests {
         (handle.unwrap(), fate)
     }
 
-    /// Against a real bus with a service of the test's own on it, so never
+    /// Runs the ignored tests here on a session bus made for them, so never
     /// on the bus of the person running the tests.
     #[test]
-    #[ignore = "dbus-run-session -- cargo test -p stellarr-desktop a_desktop -- --ignored"]
+    fn the_desktop_hears_and_answers_over_a_real_bus() {
+        let ran = std::process::Command::new("dbus-run-session")
+            .arg("--")
+            .arg(std::env::current_exe().unwrap())
+            .args(["notices::platform::tests::", "--ignored"])
+            .arg("--test-threads=1")
+            .output();
+        match ran {
+            Ok(out) => {
+                let said = String::from_utf8_lossy(&out.stdout);
+                assert!(out.status.success(), "{said}");
+                assert!(said.contains("2 passed"), "{said}");
+            }
+            Err(e) if std::env::var_os("CI").is_none() => eprintln!("skipped: {e}"),
+            Err(e) => panic!("dbus-run-session: {e}"),
+        }
+    }
+
+    #[test]
+    #[ignore = "needs a session bus of its own, see above"]
+    fn a_dock_hears_the_count() {
+        let (tx, heard) = mpsc::channel();
+        let (ready, listens) = mpsc::channel();
+        std::thread::spawn(move || {
+            pollster::block_on(async {
+                let bus = Builder::session()?.build().await?;
+                let rule = zbus::MatchRule::builder()
+                    .msg_type(zbus::message::Type::Signal)
+                    .interface("com.canonical.Unity.LauncherEntry")?
+                    .member("Update")?
+                    .build();
+                let mut signals = zbus::MessageStream::for_match_rule(rule, &bus, None).await?;
+                let _ = ready.send(());
+                while let Some(signal) = signals.next().await {
+                    let signal = signal?;
+                    let body = signal.body();
+                    let update: (String, HashMap<String, OwnedValue>) = body.deserialize()?;
+                    let _ = tx.send(update);
+                }
+                zbus::Result::Ok(())
+            })
+            .unwrap()
+        });
+        let wait = Duration::from_secs(5);
+        listens.recv_timeout(wait).unwrap();
+        for (unread, shown) in [(7, true), (0, false)] {
+            order(Order::Count(unread));
+            let (app, entry) = heard.recv_timeout(wait).unwrap();
+            assert_eq!(app, "application://online.stellarr.Stellarr.desktop");
+            assert_eq!(
+                entry["count"].downcast_ref::<i64>().unwrap(),
+                i64::from(unread)
+            );
+            assert_eq!(
+                entry["count-visible"].downcast_ref::<bool>().unwrap(),
+                shown
+            );
+        }
+    }
+
+    #[test]
+    #[ignore = "needs a session bus of its own, see above"]
     fn a_desktop_hears_the_words_and_answers() {
         let wait = Duration::from_secs(5);
         let (bus, heard) = service(&["body", "body-markup", "actions"]);
