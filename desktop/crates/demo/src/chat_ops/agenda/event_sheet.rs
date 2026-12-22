@@ -14,6 +14,8 @@ use stellarr_client::chat_ops::agenda::{
 };
 use stellarr_ui::icons::draw as icon;
 use stellarr_ui::text::Face;
+mod access;
+pub(crate) use access::Stop;
 
 pub(in crate::chat_ops) const REPEATS: [&str; 4] = ["none", "weekly", "biweekly", "monthly"];
 const MAX_NAME: usize = 100;
@@ -1579,5 +1581,45 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_reader_fills_the_form_in_field_by_field() {
+        use crate::accessibility::{Item, Snapshot};
+        crate::language::sign_in(crate::language::Locale::Pl);
+        let mut c = ChatScene::connected(680, 480, "S".into(), "Me".into(), vec!["general".into()]);
+        super::super::events::editor_at(
+            &mut c.tools,
+            editor(None),
+            warsaw(),
+            Some(at("2026-11-26T15:30:00Z")),
+        );
+        let read = |c: &ChatScene| Snapshot::new(1., None, Some(c)).items;
+        let find = |c: &ChatScene, name: &str| {
+            let named = |i: &Item| i.node.label() == Some(name);
+            read(c).into_iter().find(named).expect(name)
+        };
+        let press = |c: &mut ChatScene, name: &str| {
+            assert!(find(c, name).focus(None, Some(c)), "{name}");
+            c.event(Event::Key(Key::Enter), 0);
+        };
+        assert!(find(&c, web!("composer.event.name")).focused);
+        c.event(Event::Text("Piknik".into()), 0);
+        press(&mut c, "Gdzie indziej Adres albo link");
+        // Both the choice and its field say what they are part of.
+        let place = find(&c, web!("composer.event.place"));
+        assert_eq!(place.node.description(), Some("Gdzie"));
+        // Out of view, a button is there all the same.
+        press(&mut c, "Co tydzień");
+        assert!(find(&c, "Co tydzień").node.toggled() == Some(accesskit::Toggled::True));
+        // The month is read alone, by the day the keyboard is on.
+        press(&mut c, "Dzień: pt., 27 listopada");
+        assert_eq!(read(&c)[0].node.label(), Some("Listopad 2026"));
+        assert!(find(&c, "piątek, 27 listopada 2026").focused);
+        c.event(Event::Key(Key::Right), 0);
+        press(&mut c, "sobota, 28 listopada 2026");
+        assert!(find(&c, "Dzień: sob., 28 listopada").focused);
+        // What is missing keeps the form from being saved.
+        assert!(find(&c, web!("composer.event.create")).node.is_disabled());
     }
 }

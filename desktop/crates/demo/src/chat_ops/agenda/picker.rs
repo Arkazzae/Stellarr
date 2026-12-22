@@ -254,6 +254,14 @@ impl Picker {
     pub(crate) fn can_on(&self) -> bool {
         clock::ordinal(self.view) < clock::ordinal(first_of(self.last()))
     }
+    /// The part takes a press now: a month's arrow with days to show.
+    pub(crate) fn can(&self, part: Part) -> bool {
+        match part {
+            Part::Prev => self.can_back(),
+            Part::Next => self.can_on(),
+            _ => true,
+        }
+    }
     pub(crate) fn shift(&mut self, by: i64) {
         if (by < 0 && self.can_back()) || (by > 0 && self.can_on()) {
             self.view = first_of(clock::add_days(clock::add_days(self.view, 14), by * 30));
@@ -287,7 +295,7 @@ impl Picker {
             Some(Problem::Past | Problem::TooSoon) => Err(web!("composer.schedule.passed")),
         }
     }
-    fn note(&self) -> (String, bool) {
+    pub(super) fn note(&self) -> (String, bool) {
         match self.checked() {
             Ok(at) => (
                 format!(
@@ -411,6 +419,22 @@ impl Picker {
     }
     fn zone_name(&self) -> String {
         self.zone.iana_name().unwrap_or("UTC").replace('_', " ")
+    }
+    /// Where its parts stand in `r`, the days as one.
+    pub(crate) fn parts(&self, r: Rect) -> [(Part, Rect); 4] {
+        [
+            (Part::Prev, Self::prev_rect(r)),
+            (Part::Next, Self::next_rect(r)),
+            (Part::Grid, self.grid_rect(r)),
+            (Part::Time, self.time_rect(r)),
+        ]
+    }
+    /// The chosen day as the web names the grid's focused button:
+    /// "poniedziałek, 30 listopada 2026".
+    pub(crate) fn day_name(&self) -> String {
+        let weekday = super::queue::weekday_name(self.day);
+        let date = clock::day_month(self.day, language::current());
+        format!("{weekday}, {date} {}", self.day.year())
     }
     pub(crate) fn hit(&self, r: Rect, x: i32, y: i32) -> Option<Hit> {
         if Self::prev_rect(r).contains(x, y) {

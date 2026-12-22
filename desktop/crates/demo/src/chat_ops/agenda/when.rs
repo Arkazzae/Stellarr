@@ -9,8 +9,10 @@
 //! **Zaplanuj** gives the draft its time; nothing is sent until the draft is.
 use super::picker::{self, Hit, Part, Picker};
 use super::*;
+use crate::accessibility::{Snapshot, Target, live::Line, typed::Wrap};
 use crate::composer::{Look, POP_IN};
 use crate::controls::{self, Place, State};
+use accesskit::{Live, Node, Role};
 use stellarr_client::chat_ops::agenda::clock::{self, Timestamp};
 use stellarr_ui::text::{Face, LineBox};
 
@@ -186,41 +188,75 @@ impl When {
             (top - gap - tall as i32).max(8)
         })
     }
-    /// The controls for the accessibility tree, in Tab's order, with the
-    /// web's names; the grid's name is its focused day's, `day_name`.
-    pub(crate) fn controls(&self, card: &Card) -> Vec<(Spot, Rect, &'static str)> {
-        let p = &self.picker;
-        let area = card.area;
-        let (prev, next) = (Picker::prev_rect(area), Picker::next_rect(area));
-        let (grid, time) = (p.grid_rect(area), p.time_rect(area));
-        self.order()
-            .into_iter()
-            .map(|spot| {
-                let (r, label) = match spot {
-                    Spot::Pick(Part::Prev) => (prev, web!("composer.schedule.previousMonth")),
-                    Spot::Pick(Part::Next) => (next, web!("composer.schedule.nextMonth")),
-                    Spot::Pick(Part::Grid) => (grid, ""),
-                    Spot::Pick(Part::Time) => (time, web!("composer.schedule.time")),
-                    Spot::Cancel => (card.cancel, web!("common.cancel")),
-                    Spot::Confirm => (card.confirm, web!("composer.schedule.confirm")),
-                };
-                (spot, r, label)
-            })
-            .collect()
+    /// The six controls where they lie, with the web's names, one that can't
+    /// be pressed now included; the grid's name is its focused day's,
+    /// `day_name`.
+    fn places(&self, card: &Card) -> [(Spot, Rect, &'static str); 6] {
+        let [prev, next, grid, time] = self.picker.parts(card.area).map(|(_, r)| r);
+        [
+            (
+                Spot::Pick(Part::Prev),
+                prev,
+                web!("composer.schedule.previousMonth"),
+            ),
+            (
+                Spot::Pick(Part::Next),
+                next,
+                web!("composer.schedule.nextMonth"),
+            ),
+            (Spot::Pick(Part::Grid), grid, ""),
+            (Spot::Pick(Part::Time), time, web!("composer.schedule.time")),
+            (Spot::Cancel, card.cancel, web!("common.cancel")),
+            (
+                Spot::Confirm,
+                card.confirm,
+                web!("composer.schedule.confirm"),
+            ),
+        ]
     }
-    /// The chosen day as the web names the grid's focused button:
-    /// "poniedziałek, 30 listopada 2026".
-    pub(crate) fn day_name(&self) -> String {
-        let day = self.picker.day;
-        let i = clock::weekday(day);
-        let locale = language::current();
-        let weekday = match locale {
-            language::Locale::Pl => clock::PL_WEEKDAYS[i],
-            language::Locale::En => clock::EN_WEEKDAYS[i],
-            language::Locale::De => clock::DE_WEEKDAYS[i],
-        };
-        let date = clock::day_month(day, locale);
-        format!("{weekday}, {date} {}", day.year())
+    /// The ones Tab stops at, in its order.
+    pub(crate) fn controls(&self, card: &Card) -> Vec<(Spot, Rect, &'static str)> {
+        let order = self.order();
+        let mut places = self.places(card).to_vec();
+        places.retain(|(spot, ..)| order.contains(spot));
+        places
+    }
+    /// The popover as a modal dialog named by its month, with its controls
+    /// under the targets `at` gives them, and what the picked time means,
+    /// said as it changes.
+    pub(crate) fn read(&self, tree: &mut Snapshot, card: &Card, at: impl Fn(Spot) -> Target) {
+        let p = &self.picker;
+        let mut node = Node::new(Role::Dialog);
+        node.set_label(p.month());
+        node.set_modal();
+        tree.plain(Target::Month, card.frame, node);
+        tree.enter();
+        let order = self.order();
+        for (spot, r, label) in self.places(card) {
+            let (role, name) = match spot {
+                Spot::Pick(Part::Grid) => (Role::Button, p.day_name()),
+                Spot::Pick(Part::Time) => (Role::TextInput, label.to_owned()),
+                _ => (Role::Button, label.to_owned()),
+            };
+            let node = tree.control(at(spot), r, role, &name, self.focus == spot);
+            if !order.contains(&spot) {
+                node.set_disabled();
+            }
+            if spot == Spot::Pick(Part::Time)
+                && let Some(time) = &p.time
+            {
+                tree.typed(time, Wrap::One);
+            }
+        }
+        tree.live(Line::When, p.note().0, Live::Polite);
+    }
+    /// A reader moved the focus to `spot`.
+    pub(crate) fn aim(&mut self, spot: Spot) -> bool {
+        let there = self.order().contains(&spot);
+        if there {
+            self.focus = spot;
+        }
+        there
     }
     fn spot_at(&self, card: &Card, x: i32, y: i32) -> Option<Spot> {
         if card.cancel.contains(x, y) {

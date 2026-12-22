@@ -11,15 +11,15 @@ use accesskit::{Live, Node, Role};
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) struct Stop(Spot);
 
-fn say(tree: &mut Snapshot, r: Rect, words: String) -> &mut Node {
+pub(in crate::chat_ops::agenda) fn say(tree: &mut Snapshot, r: Rect, words: String) -> &mut Node {
     let mut node = Node::new(Role::Label);
     node.set_value(words);
     tree.push(Access::Read, r, node, false)
 }
 
 impl ChatScene {
-    /// The inbox; under the tab of scheduled messages only its head. False
-    /// while it is not open.
+    /// The inbox, with the scheduled messages under their tab. False while
+    /// it is not open.
     pub(in crate::chat_ops) fn accessible_inbox(&self, tree: &mut Snapshot) -> bool {
         let t = &self.tools;
         let inbox = t.agenda.as_deref().and_then(|a| a.inbox.as_deref());
@@ -28,7 +28,7 @@ impl ChatScene {
         };
         // A new time lies over the card.
         if self.queue().is_some_and(|q| q.moving.is_some()) {
-            return true;
+            return self.accessible_queue(tree);
         }
         let listed = self.queue().and_then(|q| q.focus);
         let mut card = Node::new(Role::Dialog);
@@ -82,6 +82,7 @@ impl ChatScene {
             }
         }
         if inbox.scheduled {
+            self.accessible_queue(tree);
             return true;
         }
         if !l.error.is_empty() {
@@ -158,14 +159,12 @@ impl ChatScene {
             return false;
         };
         if inbox.scheduled {
-            // Over the scheduled tab, the list holds the focus, the head's too.
             let head = match spot {
                 Spot::Close => queue::Spot::Close,
                 Spot::Tab(on) => queue::Spot::Tab(on),
                 _ => return false,
             };
-            let queue = self.queue_mut();
-            return queue.map(|q| q.focus = Some(head)).is_some();
+            return self.focus_scheduled(queue::Stop::at(head));
         }
         let there = inbox.spots().contains(&spot);
         if there {

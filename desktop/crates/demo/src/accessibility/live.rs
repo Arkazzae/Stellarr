@@ -42,6 +42,8 @@ pub(crate) enum Line {
     /// What the list dialog is doing, and why it could not.
     Dialog,
     Refused,
+    /// What a new time for a scheduled message comes to.
+    When,
 }
 
 /// What words of a sign-in page are.

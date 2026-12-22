@@ -855,3 +855,47 @@ fn a_threads_list_changes_its_replies_through_the_authors_list() {
     assert!(!c.tools.is_open());
     assert!(c.panel.reading());
 }
+
+#[test]
+fn a_reader_has_each_message_its_time_and_the_question() {
+    use crate::accessibility::{Item, Snapshot};
+    use accesskit::Role;
+    sign_in(Locale::Pl);
+    let mut c = sized(1280, 800);
+    opened(
+        &mut c,
+        vec![row("a", TOMORROW), failed("b", TODAY, "other")],
+    );
+    let read = |c: &ChatScene| Snapshot::new(1., None, Some(c)).items;
+    let press = |c: &mut ChatScene, name: &str| {
+        let named = |i: &Item| i.node.label() == Some(name);
+        let item = read(c).into_iter().find(named).expect(name);
+        assert!(item.focus(None, Some(c)));
+        c.event(Event::Key(Key::Enter), 0);
+    };
+    let tree = read(&c);
+    let said = |words: &str| tree.iter().any(|i| i.node.value() == Some(words));
+    assert!(said("9:00\nWords a\n# general"));
+    assert!(said(
+        "cz 19:00\nWords b\n# general · nie udało się jej wysłać"
+    ));
+    let days = tree.iter().filter(|i| i.node.role() == Role::Heading);
+    let days: Vec<_> = days.map(|i| i.node.label().unwrap()).collect();
+    assert_eq!(
+        days,
+        ["Jutro, piątek 27 listopada", web!("scheduled.failedGroup")]
+    );
+    // The buttons a row shows only under the pointer are there too.
+    press(&mut c, web!("scheduled.reschedule"));
+    let tree = read(&c);
+    assert!(tree[0].node.is_modal() && tree[0].node.label() == Some("Listopad 2026"));
+    let day = tree.iter().find(|i| i.focused).unwrap();
+    assert_eq!(day.node.label(), Some("piątek, 27 listopada 2026"));
+    press(&mut c, web!("common.cancel"));
+    press(&mut c, web!("scheduled.delete"));
+    let tree = read(&c);
+    assert_eq!(tree[0].node.label(), Some(web!("scheduled.deleteTitle")));
+    assert!(tree.iter().any(|i| i.focused && i.inside == Some(0)));
+    press(&mut c, web!("common.cancel"));
+    assert!(c.tools.ask.is_none() && c.queue().is_some());
+}

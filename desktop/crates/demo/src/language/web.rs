@@ -591,11 +591,14 @@ macro_rules! web {
     ("composer.disableCode") => { tr!("Wyłącz tryb kodu", "Disable code mode", "Codemodus deaktivieren") };
     ("composer.event.announce") => { tr!("Ogłoś na kanale", "Announce in a channel", "In einem Kanal ankündigen") };
     ("composer.event.announceNone") => { tr!("Nie ogłaszaj", "Do not announce", "Nicht ankündigen") };
+    ("composer.event.channel") => { tr!("Kanał głosowy", "Voice channel", "Sprachkanal") };
     ("composer.event.create") => { tr!("Utwórz wydarzenie", "Create event", "Veranstaltung erstellen") };
+    ("composer.event.date") => { tr!("Dzień", "Day", "Tag") };
     ("composer.event.description") => { tr!("Opis", "Description", "Beschreibung") };
     ("composer.event.editTitle") => { tr!("Zmień wydarzenie", "Change the event", "Veranstaltung ändern") };
     ("composer.event.elsewhere") => { tr!("Gdzie indziej", "Somewhere else", "Woanders") };
     ("composer.event.elsewhereDetail") => { tr!("Adres albo link", "An address or a link", "Adresse oder Link") };
+    ("composer.event.end") => { tr!("Koniec", "End", "Ende") };
     ("composer.event.endHint") => { tr!("Koniec jest opcjonalny przy kanale głosowym: wydarzenie kończy się, gdy wszyscy wyjdą.", "The end is optional on a voice channel: the event ends when everyone has left.", "Das Ende ist bei einem Sprachkanal optional: Die Veranstaltung endet, wenn alle gegangen sind.") };
     ("composer.event.endRequired") => { tr!("Podaj, o której się kończy.", "Say when it ends.", "Gib an, wann sie endet.") };
     ("composer.event.limit") => { tr!("Limit", "Limit", "Grenze") };
@@ -605,6 +608,7 @@ macro_rules! web {
     ("composer.event.noLimit") => { tr!("Bez limitu", "No limit", "Ohne Grenze") };
     ("composer.event.noVoiceChannels") => { tr!("Ten serwer nie ma kanałów głosowych.", "This server has no voice channels.", "Dieser Server hat keine Sprachkanäle.") };
     ("composer.event.optional") => { tr!("opcjonalnie", "optional", "optional") };
+    ("composer.event.place") => { tr!("Adres albo link", "Address or link", "Adresse oder Link") };
     ("composer.event.placePlaceholder") => { tr!("Na przykład Kawiarnia Kafka, ul. Długa 5", "For example Café Kafka, 5 Long Street", "Zum Beispiel Café Kafka, Lange Straße 5") };
     ("composer.event.problem.announce") => { tr!("Nie wszyscy na tym kanale widzą kanał głosowy wydarzenia. Wybierz inny kanał albo nie ogłaszaj.", "Not everyone in this channel sees the event's voice channel. Choose another channel or do not announce it.", "Nicht alle in diesem Kanal sehen den Sprachkanal der Veranstaltung. Wähle einen anderen Kanal oder kündige sie nicht an.") };
     ("composer.event.problem.description") => { tr!("Opis może mieć najwyżej 1000 znaków.", "The description can have at most 1000 characters.", "Die Beschreibung kann höchstens 1000 Zeichen haben.") };
@@ -624,9 +628,11 @@ macro_rules! web {
     ("composer.event.repeat.none") => { tr!("Nie", "No", "Nein") };
     ("composer.event.repeat.weekly") => { tr!("Co tydzień", "Every week", "Jede Woche") };
     ("composer.event.save") => { tr!("Zapisz zmiany", "Save changes", "Änderungen speichern") };
+    ("composer.event.seatCount") => { tr!("Liczba miejsc", "Number of seats", "Anzahl der Plätze") };
     ("composer.event.seats") => { tr!("Miejsca", "Seats", "Plätze") };
     ("composer.event.seatsHint") => { tr!("Po zapełnieniu kolejne osoby trafiają na listę rezerwową. Gdy ktoś się wypisze, pierwsza osoba z listy dostaje miejsce i powiadomienie.", "Once it is full, more people go on the waitlist. When someone signs out, the first on the list gets the seat and a notification.", "Ist sie voll, kommen weitere Personen auf die Warteliste. Meldet sich jemand ab, bekommt die erste Person der Liste den Platz und eine Benachrichtigung.") };
     ("composer.event.seatsUnit") => { tr!("osób", "people", "Personen") };
+    ("composer.event.start") => { tr!("Początek", "Start", "Beginn") };
     ("composer.event.title") => { tr!("Nowe wydarzenie", "New event", "Neue Veranstaltung") };
     ("composer.event.until") => { tr!("do", "to", "bis") };
     ("composer.event.voice") => { tr!("Kanał głosowy", "Voice channel", "Sprachkanal") };
@@ -644,6 +650,8 @@ macro_rules! web {
     ("composer.mentionPeople") => { tr!("Oznacz osobę lub bota", "Mention a person or bot", "Erwähnen Sie eine Person oder einen Bot") };
     ("composer.noPrivateAttachments") => { tr!("Załączniki w wiadomościach prywatnych nie są jeszcze dostępne", "Attachments in private messages are not available yet", "Anhänge in privaten Nachrichten sind noch nicht verfügbar") };
     ("composer.poll.addAnswer") => { tr!("Dodaj odpowiedź", "Add answer", "Antwort hinzufügen") };
+    ("composer.poll.addEmoji") => { tr!("Dodaj emoji", "Add emoji", "Emoji hinzufügen") };
+    ("composer.poll.answerEmoji") => { tr!("Emoji odpowiedzi", "Answer emoji", "Emoji der Antwort") };
     ("composer.poll.answers") => { tr!("Odpowiedzi", "Answers", "Antworten") };
     ("composer.poll.duration") => { tr!("Czas na głosowanie", "Voting time", "Abstimmungsdauer") };
     ("composer.poll.duration.1d") => { tr!("1 dzień", "1 day", "1 Tag") };
@@ -652,6 +660,8 @@ macro_rules! web {
     ("composer.poll.duration.3d") => { tr!("3 dni", "3 days", "3 Tage") };
     ("composer.poll.duration.4h") => { tr!("4 godz.", "4 hours", "4 Std.") };
     ("composer.poll.duration.8h") => { tr!("8 godz.", "8 hours", "8 Std.") };
+    ("composer.poll.moveAnswer") => { tr!("Przesuń odpowiedź", "Move answer", "Antwort verschieben") };
+    ("composer.poll.moveHint") => { tr!("Strzałki w górę i w dół zmieniają kolejność.", "The up and down arrows change the order.", "Die Pfeiltasten nach oben und unten ändern die Reihenfolge.") };
     ("composer.poll.multiple") => { tr!("Kilka odpowiedzi", "Several answers", "Mehrere Antworten") };
     ("composer.poll.noEmoji") => { tr!("Bez emoji", "No emoji", "Kein Emoji") };
     ("composer.poll.problem.answer") => { tr!("Tej odpowiedzi serwer nie przyjął: do 55 znaków i jedno emoji.", "The server did not take this answer: up to 55 characters and one emoji.", "Diese Antwort hat der Server nicht angenommen: bis zu 55 Zeichen und ein Emoji.") };
@@ -662,6 +672,7 @@ macro_rules! web {
     ("composer.poll.problem.question") => { tr!("Pytanie może mieć od 1 do 300 znaków.", "The question can have 1 to 300 characters.", "Die Frage kann 1 bis 300 Zeichen haben.") };
     ("composer.poll.question") => { tr!("Pytanie", "Question", "Frage") };
     ("composer.poll.questionPlaceholder") => { tr!("O co chcesz zapytać?", "What do you want to ask?", "Was möchtest du fragen?") };
+    ("composer.poll.removeAnswer") => { tr!("Usuń odpowiedź", "Remove answer", "Antwort entfernen") };
     ("composer.poll.send") => { tr!("Wyślij ankietę", "Send poll", "Umfrage senden") };
     ("composer.poll.title") => { tr!("Nowa ankieta", "New poll", "Neue Umfrage") };
     ("composer.recordVoice") => { tr!("Nagraj wiadomość głosową", "Record a voice message", "Sprachnachricht aufnehmen") };
@@ -1296,6 +1307,7 @@ macro_rules! web {
     ("scheduled.deleteDescription") => { tr!("Nie zostanie wysłana, a jej treść zniknie.", "It will not be sent, and its text will be gone.", "Sie wird nicht gesendet, und ihr Text ist weg.") };
     ("scheduled.deleteTitle") => { tr!("Usunąć zaplanowaną wiadomość?", "Delete this scheduled message?", "Diese geplante Nachricht löschen?") };
     ("scheduled.edit") => { tr!("Edytuj", "Edit", "Bearbeiten") };
+    ("scheduled.editLabel") => { tr!("Treść zaplanowanej wiadomości", "Text of the scheduled message", "Text der geplanten Nachricht") };
     ("scheduled.empty") => { tr!("Tu pojawią się wiadomości zaplanowane na później.", "Messages you schedule for later appear here.", "Nachrichten, die Sie für später planen, erscheinen hier.") };
     ("scheduled.failedGroup") => { tr!("Nie wyszły", "Did not go out", "Nicht gesendet") };
     ("scheduled.failure.encrypted") => { tr!("rozmowa jest teraz szyfrowana", "the conversation is encrypted now", "die Unterhaltung ist jetzt verschlüsselt") };

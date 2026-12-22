@@ -8,11 +8,10 @@
 //! field takes a time the same way, from its plus menu's **Zaplanuj
 //! wiadomość**.
 use super::*;
-use crate::accessibility::typed::Wrap;
 use crate::accessibility::{Snapshot, Target};
 use crate::chat_ops::agenda::picker;
 use crate::chat_ops::agenda::send_menu::{self, Item, SendMenu};
-use crate::chat_ops::agenda::when::{self, Card, Outcome, Over, Spot, When};
+use crate::chat_ops::agenda::when::{self, Card, Outcome, Over, When};
 use crate::composer::chips::{Chip, Place};
 use accesskit::{Node, Role};
 use stellarr_client::chat_ops::agenda::clock::{self, Timestamp};
@@ -479,10 +478,8 @@ impl ChatScene {
     pub(crate) fn channel_timing_focus(&mut self, c: Control) -> bool {
         match c {
             Control::TimeSpot(spot) => {
-                if let Some(when) = self.timing.when.as_deref_mut() {
-                    when.focus = spot;
-                }
-                true
+                let when = self.timing.when.as_deref_mut();
+                when.is_some_and(|when| when.aim(spot))
             }
             Control::LaterRow(i) => {
                 if let Some(menu) = self.timing.menu.as_deref_mut() {
@@ -497,31 +494,8 @@ impl ChatScene {
     /// as the web's, with their controls. False while neither is open.
     pub(crate) fn accessible_channel_timing(&self, tree: &mut Snapshot) -> bool {
         if let (Some(when), Some(card)) = (self.later_when(), self.later_when_card()) {
-            let mut node = Node::new(Role::Dialog);
-            node.set_label(when.picker.month());
-            node.set_modal();
-            tree.plain(Target::Month, card.frame, node);
-            tree.enter();
-            for (spot, r, label) in when.controls(&card) {
-                let (role, name) = match spot {
-                    Spot::Pick(picker::Part::Grid) => (Role::Button, when.day_name()),
-                    Spot::Pick(picker::Part::Time) => (Role::TextInput, label.to_owned()),
-                    _ => (Role::Button, label.to_owned()),
-                };
-                let focused = when.focus == spot;
-                tree.control(
-                    Target::Shell(Control::TimeSpot(spot)),
-                    r,
-                    role,
-                    &name,
-                    focused,
-                );
-                if spot == Spot::Pick(picker::Part::Time)
-                    && let Some(time) = &when.picker.time
-                {
-                    tree.typed(time, Wrap::One);
-                }
-            }
+            let at = |spot| Target::Shell(Control::TimeSpot(spot));
+            when.read(tree, &card, at);
             return true;
         }
         let (Some(menu), Some(layout)) = (self.later_menu(), self.later_menu_layout()) else {
@@ -575,7 +549,7 @@ fn later_request(ids: Vec<String>, content: String, at: Timestamp) -> Request {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::chat_ops::agenda::send_menu::presets;
+    use crate::chat_ops::agenda::{send_menu::presets, when::Spot};
 
     /// A channel with "Lunch" in its field.
     fn scene(w: u32) -> ChatScene {
@@ -650,6 +624,11 @@ mod tests {
             let dialog = tree.items.iter().find(|i| i.node.label() == Some(&month));
             assert_eq!(dialog.expect("the dialog").node.role(), Role::Dialog);
             assert_eq!(tree.around(), Some(month.as_str()));
+            // An arrow that leads nowhere is there all the same.
+            let back = web!("composer.schedule.previousMonth");
+            let back = tree.items.iter().find(|i| i.node.label() == Some(back));
+            let off = back.expect("the arrow").node.is_disabled();
+            assert_eq!(off, !popover.picker.can_back());
             assert!(
                 tree.items
                     .iter()

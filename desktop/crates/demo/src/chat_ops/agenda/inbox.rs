@@ -11,6 +11,7 @@ mod paint;
 use crate::language::filled;
 use crate::shell::Bar;
 pub(crate) use access::Stop as NoticeStop;
+pub(super) use access::say;
 use marks::Mark;
 pub(crate) use marks::Marks;
 use queue::{Queue, Source};

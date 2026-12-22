@@ -10,6 +10,8 @@ use stellarr_client::chat_ops::polls::Written;
 use stellarr_ui::icons::draw as icon;
 use stellarr_ui::motion::Pose;
 use stellarr_ui::text::Face;
+mod access;
+pub(crate) use access::Stop;
 
 /// `POLL_LIMITS`.
 const QUESTION: usize = 300;
@@ -36,6 +38,18 @@ fn duration(i: usize) -> &'static str {
         web!("composer.poll.duration.3d"),
         web!("composer.poll.duration.1w"),
     ][i % 6]
+}
+
+/// How much of the question is written.
+fn question_used(sheet: &PollSheet) -> String {
+    format!("{} / {QUESTION}", units(&sheet.question.body))
+}
+fn answers_used(count: usize) -> String {
+    tr_fmt!("{} z {}", "{} of {}", "{} von {}", count, MOST)
+}
+fn answer_name(i: usize) -> String {
+    let number = i + 1;
+    tr_fmt!("Odpowiedź {number}", "Answer {number}", "Antwort {number}")
 }
 
 /// What takes the pointer or the keyboard, an answer's by its place.
@@ -257,15 +271,13 @@ impl PollSheet {
     /// The sheet from top to bottom.
     fn write(&self, c: &mut Column<Part>, phone: bool, coarse: bool, error: &str) {
         c.head(web!("composer.poll.title"), &self.place);
-        let used = format!("{} / {QUESTION}", units(&self.question.body));
-        c.label_with(web!("composer.poll.question"), &used, true);
+        c.label_with(web!("composer.poll.question"), &question_used(self), true);
         c.field(Part::Question, INPUT);
         if self.refused.question {
             c.problem(12, web!("composer.poll.problem.question"));
         }
         let count = self.answers.len();
-        let used = tr_fmt!("{} z {}", "{} of {}", "{} von {}", count, MOST);
-        c.label_with(web!("composer.poll.answers"), &used, true);
+        c.label_with(web!("composer.poll.answers"), &answers_used(count), true);
         for i in 0..count {
             if i > 0 {
                 c.y += 600;
@@ -991,8 +1003,7 @@ impl ChatScene {
         }
         let part = Part::Answer(i);
         let Some(at) = paper.rect(part) else { return };
-        let number = i + 1;
-        let hint = tr_fmt!("Odpowiedź {number}", "Answer {number}", "Antwort {number}");
+        let hint = answer_name(i);
         let lit = sheet.focus == part;
         let ime = if lit { &self.preedit } else { "" };
         let words = poll_words(part, at);
@@ -1305,5 +1316,65 @@ mod tests {
             c.resize(w, h);
             assert!(c.draw_poll_sheet(&mut Surface::new(w, h)));
         }
+    }
+
+    #[test]
+    fn a_reader_writes_a_poll_field_by_field() {
+        use crate::accessibility::{Item, Snapshot};
+        use accesskit::{Invalid, Toggled};
+        crate::language::sign_in(crate::language::Locale::Pl);
+        let mut c = filled(1280, 900, &["Dziś"]);
+        let read = |c: &ChatScene| Snapshot::new(1., None, Some(c)).items;
+        let find = |c: &ChatScene, name: &str| {
+            let named = |i: &Item| i.node.label() == Some(name);
+            read(c).into_iter().find(named).expect(name)
+        };
+        let press = |c: &mut ChatScene, name: &str| {
+            assert!(find(c, name).focus(None, Some(c)), "{name}");
+            key(c, Key::Enter);
+        };
+        assert_eq!(read(&c)[0].node.label(), Some("Nowa ankieta"));
+        let first = find(&c, "Odpowiedź 1");
+        assert!(first.focused && first.node.value() == Some("Dziś"));
+        // One answer is not enough, and a reader cannot go to the button.
+        let send = find(&c, web!("composer.poll.send"));
+        assert!(send.node.is_disabled() && !send.focus(None, Some(&mut c)));
+        // Every answer has its buttons, also away from the pointer.
+        let moves = web!("composer.poll.moveAnswer");
+        let moves = |i: &&Item| i.node.label() == Some(moves);
+        assert_eq!(read(&c).iter().filter(moves).count(), 2);
+        press(&mut c, web!("composer.poll.addAnswer"));
+        assert!(find(&c, "Odpowiedź 3").focused);
+        write(&mut c, "Jutro");
+        let several = web!("composer.poll.multiple");
+        press(&mut c, several);
+        assert_eq!(find(&c, several).node.toggled(), Some(Toggled::True));
+        // The open list says the row the arrows are on, and goes with the
+        // keyboard.
+        let time = web!("composer.poll.duration");
+        press(&mut c, time);
+        key(&mut c, Key::Down);
+        let list = find(&c, time).node;
+        assert_eq!(
+            (list.value(), list.is_expanded()),
+            (Some("3 dni"), Some(true))
+        );
+        press(&mut c, web!("composer.poll.send"));
+        assert!(!sheet(&c).list.is_open());
+        assert!(matches!(
+            c.take_action(),
+            Some(Action::Chat(_, Op::Poll { .. }))
+        ));
+        // What the server would not take stands on its answer: the second
+        // one that was sent.
+        c.tools.refused(&["poll.answers[1]".into()]);
+        let tree = read(&c);
+        let third = tree
+            .iter()
+            .position(|i| i.node.label() == Some("Odpowiedź 3"));
+        let third = third.unwrap();
+        assert_eq!(tree[third].node.invalid(), Some(Invalid::True));
+        let why = web!("composer.poll.problem.answer");
+        assert_eq!(tree[third + 1].node.value(), Some(why));
     }
 }

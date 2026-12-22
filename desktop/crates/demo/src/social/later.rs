@@ -73,7 +73,7 @@ impl ChatScene {
     /// The chosen day as the web names the grid's focused button:
     /// "poniedziałek, 30 listopada 2026".
     pub(super) fn dm_when_day(&self) -> Option<String> {
-        Some(self.dm_when()?.day_name())
+        Some(self.dm_when()?.picker.day_name())
     }
     /// Takes every event while the popover is open. A press beside it, or
     /// Escape, cancels; the field keeps the time it had.

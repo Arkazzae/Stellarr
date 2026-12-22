@@ -21,6 +21,8 @@ use stellarr_client::live::Queued;
 use stellarr_client::social::State;
 use stellarr_ui::text::{Face, centred};
 use when::{Card, Outcome, When};
+mod access;
+pub(crate) use access::Stop;
 
 /// Which of the author's messages a list shows, as the web's dialog keeps
 /// to the place it opened from.
@@ -175,7 +177,7 @@ fn capital(word: &str) -> String {
         c.to_uppercase().collect::<String>() + chars.as_str()
     })
 }
-fn weekday_name(day: Date) -> &'static str {
+pub(super) fn weekday_name(day: Date) -> &'static str {
     let i = clock::weekday(day);
     match language::current() {
         language::Locale::Pl => clock::PL_WEEKDAYS[i],
@@ -436,19 +438,22 @@ impl Queue {
     fn moving_row(&self) -> Option<usize> {
         self.index(&self.moving.as_ref()?.0)
     }
+    /// The stops on a row: its edit's while its words are changed, then its
+    /// buttons.
+    fn stops(&self, i: usize) -> Vec<Spot> {
+        let mut list = vec![];
+        if self.editing_row() == Some(i) {
+            list.extend([Spot::Field, Spot::Discard, Spot::Save]);
+        }
+        list.extend(self.actions(i));
+        list
+    }
     /// Keyboard order: the head, then each row with its edit and its
     /// buttons.
     fn order(&self, head: &[Spot]) -> Vec<Spot> {
         let mut list = head.to_vec();
-        let editing = self.editing_row();
-        for (_, items) in self.groups() {
-            for i in items {
-                if editing == Some(i) {
-                    list.extend([Spot::Field, Spot::Discard, Spot::Save]);
-                }
-                list.extend(self.actions(i));
-            }
-        }
+        let rows = self.groups().into_iter().flat_map(|(_, items)| items);
+        list.extend(rows.flat_map(|i| self.stops(i)));
         list
     }
     /// The row a spot belongs to, the edit's controls included.

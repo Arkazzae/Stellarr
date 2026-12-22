@@ -78,8 +78,11 @@ pub(super) enum Target {
     Tool(usize),
     /// A place in the panel of GIFs.
     Gif(gifs::GifStop),
-    /// A place in the inbox.
+    /// A place in the inbox, and one in the list of scheduled messages.
     Notice(chat_ops::agenda::NoticeStop),
+    Scheduled(chat_ops::agenda::ScheduledStop),
+    EventForm(chat_ops::agenda::EventStop),
+    PollForm(chat_ops::agenda::PollStop),
     /// A control of an event's window or of the list of events, in the order
     /// of Tab.
     Meeting(usize),
@@ -331,6 +334,9 @@ impl Item {
             (Target::Tool(i), None, Some(chat)) => return chat.focus_tool(*i),
             (Target::Gif(stop), None, Some(chat)) => return chat.focus_gif(*stop),
             (Target::Notice(stop), None, Some(chat)) => return chat.focus_notice(*stop),
+            (Target::Scheduled(stop), None, Some(chat)) => return chat.focus_scheduled(*stop),
+            (Target::EventForm(stop), None, Some(chat)) => return chat.focus_event_form(*stop),
+            (Target::PollForm(stop), None, Some(chat)) => return chat.focus_poll_form(*stop),
             (Target::Meeting(k), None, Some(chat)) => return chat.focus_meeting(*k),
             (Target::Setting(k), None, Some(chat)) => return chat.settings_focus(*k),
             (Target::SecurityStepControl(k), None, Some(chat)) => {

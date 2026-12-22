@@ -29,6 +29,7 @@ impl Sheet {
     /// None of its own cards is open.
     pub(in crate::chat_ops) fn is_empty(&self) -> bool {
         self.event.is_none()
+            && self.poll.is_none()
             && self.inbox.is_none()
             && self.card.is_none()
             && self.list.is_none()
