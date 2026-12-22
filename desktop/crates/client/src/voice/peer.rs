@@ -392,6 +392,14 @@ impl Peer {
         let time = MediaTime::new(spoken.time, Frequency::FORTY_EIGHT_KHZ);
         self.write_sound(time, spoken.recorded, packet, false)
     }
+    /// Keeps the sound of an unmuted seat arriving while its microphone gives
+    /// nothing, so nobody's client takes the quiet for a fault.
+    fn keep(&mut self, now: Instant) -> ResultWire<()> {
+        match self.mixer.idle(now) {
+            Some(spoken) => self.speak(spoken),
+            None => Ok(()),
+        }
+    }
     fn write_sound(
         &mut self,
         time: MediaTime,
@@ -982,6 +990,9 @@ pub(super) async fn run(
                     report(&mut devices,out,target.generation).await;
                 }
                 if deaf{peer.mixer.clear()}
+                // The first packet goes before the word that the seat is
+                // unmuted, after which the others expect one.
+                if session_up && !muted && (!target.direct || link.directory.ready()){peer.keep(Instant::now())?;}
                 if changed{link.state(muted,published,peer.watching.as_ref()).await?;}
             }
             call=shown.next_call()=>{
@@ -1140,6 +1151,7 @@ pub(super) async fn run(
                         for spoken in spoken{if session_up{peer.speak(spoken)?;}}
                         if peer.mixer.speaking{active_voices.insert(String::new(),now);}
                     }
+                    if session_up && !muted{peer.keep(now)?;}
                     if voice_tick.elapsed()>=Duration::from_millis(100){
                         voice_tick=Instant::now();
                         active_voices.retain(|id,t| !deaf && (!id.is_empty() || talk.transmits(&current,now)) && t.elapsed()<Duration::from_millis(320));
@@ -1338,8 +1350,15 @@ mod tests {
     // the same SFU core used by the server, advancing a deterministic clock.
     #[test]
     fn two_desktop_peers_exchange_opus_over_sfu() {
-        exchange(None, false);
-        exchange(None, true);
+        exchange(None, false, false);
+        exchange(None, true, false);
+    }
+    // An open microphone that lets nothing through still arrives, sealed in
+    // an encrypted call like the voice.
+    #[test]
+    fn a_quiet_seat_arrives_over_sfu() {
+        exchange(None, false, true);
+        exchange(None, true, true);
     }
     #[test]
     #[ignore = "optional system FFmpeg; synthetic frames only"]
@@ -1348,11 +1367,15 @@ mod tests {
         for kind in [Source::Camera, Source::Screen] {
             for encrypted in [false, true] {
                 let codec = video::profile::codec(kind, encrypted);
-                exchange(Some((kind, codec, video::keyframe(codec))), encrypted);
+                exchange(
+                    Some((kind, codec, video::keyframe(codec))),
+                    encrypted,
+                    false,
+                );
             }
         }
     }
-    fn exchange(video: Option<(Source, Codec, Vec<u8>)>, encrypted: bool) {
+    fn exchange(video: Option<(Source, Codec, Vec<u8>)>, encrypted: bool, quiet: bool) {
         let end = if encrypted { 4 } else { 5 };
         let mut received = std::collections::HashSet::new();
         let mut sounds = std::collections::HashSet::new();
@@ -1453,14 +1476,18 @@ mod tests {
             }
             for (addr, _, peer, got) in &mut peers {
                 if ms % 20 == 0 && peer.rtc.is_connected() {
-                    let packet = peer
-                        .mixer
-                        .encode_frame(&mut [0.; audio::N], None, now)
-                        .unwrap();
-                    if with_sound {
-                        peer.send(ms, now, packet.clone(), true).unwrap();
+                    if quiet {
+                        peer.keep(now).unwrap();
+                    } else {
+                        let packet = peer
+                            .mixer
+                            .encode_frame(&mut [0.; audio::N], None, now)
+                            .unwrap();
+                        if with_sound {
+                            peer.send(ms, now, packet.clone(), true).unwrap();
+                        }
+                        peer.send(ms, now, packet, false).unwrap();
                     }
-                    peer.send(ms, now, packet, false).unwrap();
                     peer.mixer.mix_once(now);
                     *got = peer.mixer.voices_played() > 0;
                     if let Some((source, codec, frame)) = &video

@@ -444,6 +444,12 @@ const SHUT: Duration = Duration::from_millis(200);
 /// The most silence the capture catches up on after it: enough for the
 /// longest hangover and the gate's lookahead to run out.
 const IDLE_MOST: Duration = Duration::from_millis(1500);
+/// How often a microphone that is open but lets nothing through sends a
+/// frame of silence. The web's never stops sending, and its call warns that
+/// a person's sound is not arriving once no packet of theirs came between
+/// two looks at least 500 ms apart (webrtcSfuHealth.ts), with this pause of
+/// Opus's own silence in mind.
+const STILL: Duration = Duration::from_millis(400);
 pub(super) struct Mixer {
     /// The capture's detector hears speech in the frame just sent.
     pub speaking: bool,
@@ -462,6 +468,11 @@ pub(super) struct Mixer {
     /// dropped since.
     clock: Option<(u64, Instant)>,
     dropped: u64,
+    /// Whether that frame was the microphone's, which the next follows on
+    /// from; one made while it gave none is a point on the clock alone.
+    flowing: bool,
+    /// When what was last sent was recorded.
+    sent: Option<Instant>,
     /// The link's loss, as the encoder's in-band FEC plans for it.
     loss: f32,
     epoch: u64,
@@ -483,6 +494,8 @@ impl Mixer {
             heard: None,
             clock: None,
             dropped: 0,
+            flowing: false,
+            sent: None,
             loss: 0.,
             epoch: u64::MAX,
             encoder: {
@@ -738,7 +751,15 @@ impl Mixer {
             let after = Duration::from_micros(frames.available() as u64 * 1_000 / 48);
             let recorded = now.checked_sub(after).unwrap_or(now);
             let time = self.stamp(recorded);
-            let packet = self.encode_frame(&mut pcm, held, recorded);
+            self.flowing = true;
+            // Silence takes the place of a frame the gate held back, so the
+            // voice's own frames keep their packets and their times.
+            let packet = self
+                .encode_frame(&mut pcm, held, recorded)
+                .or_else(|| self.silence(recorded));
+            if packet.is_some() {
+                self.sent = Some(recorded);
+            }
             spoken.push(Spoken {
                 time,
                 recorded,
@@ -746,6 +767,38 @@ impl Mixer {
             });
         }
         spoken
+    }
+    /// A frame of silence, made here and not of what the microphone hears,
+    /// once nothing was sent for a while before `at`. It goes through the
+    /// voice's encoder, as the web's silence does, so the decoders on the
+    /// other side stay in step with it.
+    fn silence(&mut self, at: Instant) -> Option<Vec<u8>> {
+        if self
+            .sent
+            .is_some_and(|then| at.saturating_duration_since(then) < STILL)
+        {
+            return None;
+        }
+        self.encoder.encode_vec_float(&[0.; N], 1275).ok()
+    }
+    /// The same for an open microphone that gives no frames to put it in
+    /// place of: its device is still opening, or went away.
+    pub fn idle(&mut self, now: Instant) -> Option<Spoken> {
+        if self.flowing
+            && self
+                .clock
+                .is_some_and(|(_, then)| now.saturating_duration_since(then) <= SHUT)
+        {
+            return None;
+        }
+        let packet = self.silence(now)?;
+        let time = self.stamp(now);
+        (self.flowing, self.sent) = (false, Some(now));
+        Some(Spoken {
+            time,
+            recorded: now,
+            packet: Some(packet),
+        })
     }
     /// The media time of a frame recorded `at`: the next one after the last
     /// while the samples flow, past any that were dropped; after a gap, as
@@ -755,7 +808,7 @@ impl Mixer {
         let time = match self.clock {
             Some((last, then)) => {
                 let gap = at.saturating_duration_since(then);
-                if gap > SHUT {
+                if gap > SHUT || !self.flowing {
                     last + (gap.as_micros() as u64 * 48 / 1_000).max(N as u64)
                 } else {
                     last + N as u64 + self.dropped
@@ -1136,6 +1189,138 @@ fn a_microphone_shut_a_while_lets_out_nothing_from_before() {
     mix.heard = Instant::now().checked_sub(Duration::from_secs(1));
     let at = Instant::now();
     assert!(mix.encode_frame(&mut [0.; N], None, at).is_none() && !mix.speaking);
+}
+
+/// Reads `pcm` as the call does, a frame at a time, with the talk key in
+/// `held` for each: what goes out of it.
+#[cfg(test)]
+fn sent_of(mix: &mut Mixer, pcm: &[f32], held: impl Fn(usize) -> Option<bool>) -> Vec<Spoken> {
+    let (mut mic, mut frames) = ring::ring(48_000);
+    let start = Instant::now();
+    let mut sent = vec![];
+    for (i, frame) in pcm.as_chunks::<N>().0.iter().enumerate() {
+        mic.write(frame);
+        sent.extend(mix.encode(&mut frames, held(i), start + i as u32 * FRAME_TIME));
+    }
+    sent
+}
+/// The loudest sample a listener gets of `packets`.
+#[cfg(test)]
+fn loudest<'a>(packets: impl Iterator<Item = &'a Vec<u8>>) -> f32 {
+    let mut decoder = opus::Decoder::new(48_000, opus::Channels::Mono).unwrap();
+    let mut out = [0.; N];
+    packets.fold(0., |most, packet| {
+        decoder.decode_float(packet, &mut out, false).unwrap();
+        out.iter().fold(most, |most, x| most.max(x.abs()))
+    })
+}
+#[cfg(test)]
+fn talking(ptt: bool) -> Mixer {
+    let mut mix = Mixer::new().unwrap();
+    let mut r = super::devices::Routes::default();
+    (r.ptt, r.tuning.noise, r.tuning.echo_cancellation) = (ptt, Noise::Off, false);
+    mix.configure(&r).unwrap();
+    mix
+}
+
+#[test]
+fn a_microphone_behind_a_shut_gate_sends_silence_of_its_own() {
+    let every = STILL.as_millis() as usize / 20;
+    let pattern = |sent: &[Spoken], until: usize| {
+        for (i, spoken) in sent[..until].iter().enumerate() {
+            assert_eq!(spoken.time, (i * N) as u64);
+            assert_eq!(spoken.packet.is_some(), i % every == 0, "frame {i}");
+        }
+        loudest(sent[..until].iter().filter_map(|s| s.packet.as_ref()))
+    };
+    // The key is up and the microphone hears a loud tone: not a trace of it
+    // goes out, and the seat is quiet for a second longer than it talks.
+    let tone: Vec<f32> = (0..100 * N)
+        .map(|j| (j as f32 * 0.05).sin() * 0.5)
+        .collect();
+    let sent = sent_of(&mut talking(true), &tone, |_| Some(false));
+    assert!(pattern(&sent, 100) < 1e-4);
+    // Voice activity: the room is held back, then the voice opens the gate
+    // and has every frame's place from there on, silence or not before it.
+    let mut mix = talking(false);
+    let sent = sent_of(&mut mix, &processing::room_then_voice(120, 90), |_| None);
+    assert!(pattern(&sent, 90) < 1e-4 && mix.speaking);
+    let voice = sent[90..].iter().position(|s| s.packet.is_some()).unwrap();
+    assert!(voice < 10 && sent[90 + voice..].iter().all(|s| s.packet.is_some()));
+    assert!(loudest(sent[90..].iter().filter_map(|s| s.packet.as_ref())) > 0.05);
+    assert!(
+        sent.iter()
+            .enumerate()
+            .all(|(i, s)| s.time == (i * N) as u64)
+    );
+}
+
+#[test]
+fn a_voice_starts_no_later_and_no_quieter_after_sent_silence() {
+    // The microphone hears a tone all along; the key goes down at `press`.
+    let tone: Vec<f32> = (0..110 * N)
+        .map(|j| (j as f32 * 0.05).sin() * 0.5)
+        .collect();
+    let heard = |press: usize, still: bool| {
+        let sent = sent_of(&mut talking(true), &tone, |i| Some(i >= press));
+        let mut listener = Mixer::new().unwrap();
+        let start = Instant::now();
+        let (mut out, mut seq) = (vec![], 0);
+        for (i, spoken) in sent.into_iter().enumerate() {
+            let now = start + i as u32 * FRAME_TIME;
+            if let Some(payload) = spoken.packet.filter(|_| still || i >= press) {
+                let packet = Packet {
+                    seq,
+                    time: spoken.time,
+                    arrival: now,
+                    payload,
+                };
+                seq += 1;
+                listener.push("mic", packet, Default::default(), false);
+            }
+            out.extend(listener.mix_once(now));
+        }
+        let stats = listener.peers["mic"].jitter.stats;
+        assert_eq!((stats.late, stats.dropped, stats.resets), (0, 0, 0));
+        let onset = out.iter().position(|x| x.abs() > 0.02).unwrap();
+        assert!(onset >= press * N);
+        // The first 300 ms after the press, by the clock on the wall.
+        let first = &out[press * N..(press + 15) * N];
+        (onset, first.iter().map(|x| x * x).sum::<f32>())
+    };
+    let every = STILL.as_millis() as usize / 20;
+    let worse = (60..60 + every)
+        .map(|press| (press, heard(press, false), heard(press, true)))
+        .filter(|(_, (plain, loud), (onset, power))| *onset > plain + N / 4 || *power < loud * 0.9)
+        .collect::<Vec<_>>();
+    assert!(
+        worse.is_empty(),
+        "press, onset and power without and with it: {worse:?}"
+    );
+}
+
+#[test]
+fn an_open_microphone_that_gives_nothing_keeps_the_clock() {
+    let mut mix = Mixer::ungated();
+    let (mut mic, mut frames) = ring::ring(48_000);
+    let start = Instant::now();
+    let at = |ms| start + Duration::from_millis(ms);
+    // Its device is still opening: silence at once, then in its own time.
+    let spoken = mix.idle(start).unwrap();
+    assert!(spoken.time == 0 && loudest(spoken.packet.iter()) < 1e-4);
+    assert!(mix.idle(at(20)).is_none() && mix.idle(at(380)).is_none());
+    assert_eq!(mix.idle(at(400)).unwrap().time, 400 * 48);
+    // The first frame it gives has the time it was recorded at, soon as it
+    // comes after that, and the next follows on.
+    for (ms, time) in [(550, 550 * 48), (570, 570 * 48)] {
+        mic.write(&[0.; N]);
+        let spoken = mix.encode(&mut frames, None, at(ms));
+        assert!(spoken.len() == 1 && spoken[0].time == time && spoken[0].packet.is_some());
+    }
+    // While it gives frames their own silence stands in; once it is gone
+    // the seat goes on.
+    assert!(mix.idle(at(770)).is_none() && mix.idle(at(960)).is_none());
+    assert_eq!(mix.idle(at(970)).unwrap().time, 970 * 48);
 }
 
 #[test]
