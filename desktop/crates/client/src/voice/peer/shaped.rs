@@ -156,12 +156,13 @@ struct Run {
 /// One member sends its voice, and its camera in the seconds given; another
 /// watches it large.
 fn run(steps: &[Step], seconds: u64, camera: &[Span], simulcast: bool) -> Run {
-    run_over(DELAY, 0, steps, seconds, camera, simulcast)
+    run_over(DELAY, (0, false), steps, seconds, camera, simulcast)
 }
-/// The same with another delay and choice of the voice's quality.
+/// The same with another delay and voice: the choice of its quality, and
+/// whether the call is encrypted.
 fn run_over(
     delay: Duration,
-    quality: u8,
+    (quality, encrypted): (u8, bool),
     steps: &[Step],
     seconds: u64,
     camera: &[Span],
@@ -183,6 +184,10 @@ fn run_over(
         let session = core.create_session(start, ROOM, &user(n)).unwrap();
         let (mut peer, offer) = Peer::new(client, start, simulcast).unwrap();
         peer.mixer = audio::Mixer::ungated_at(quality);
+        if encrypted {
+            peer.encrypt(sframe::fixture(&user(n), &user(5 - n)))
+                .unwrap();
+        }
         peer.large = true;
         let sdp = offer["sdp"].as_str().unwrap();
         core.offer(start, &session.session_id, sdp).unwrap();
@@ -268,7 +273,12 @@ fn run_over(
                 let tone = |h: u8| (t * 140. * f32::from(h)).sin() / f32::from(h);
                 *x = (0.05 + 0.1 * (t * 4.).sin().abs()) * (1..12).map(tone).sum::<f32>();
             }
-            if ms / 1_000 % 12 < 8
+            // An encrypted call sends its silence too, in packets as large.
+            let speaks = ms / 1_000 % 12 < 8;
+            if !speaks {
+                pcm = [0.; audio::N]
+            }
+            if (speaks || encrypted)
                 && let Some(packet) = sender.mixer.encode_frame(&mut pcm, None, now)
             {
                 out.coded[ms as usize / 1_000] += packet.len();
@@ -463,7 +473,7 @@ fn a_call_without_video_costs_what_its_voice_does() {
 #[test]
 fn a_call_rests_beside_a_near_media_server() {
     let near = Duration::from_millis(1);
-    let run = run_over(near, 0, &[(0, 0, 0.)], 14, &[], true);
+    let run = run_over(near, (0, false), &[(0, 0, 0.)], 14, &[], true);
     assert!(run.looks < 14 * 150, "{} looks", run.looks);
 }
 
@@ -495,7 +505,7 @@ fn a_weak_uplink_keeps_the_voice_whole_and_a_small_picture() {
 // heavy; some of it is lost until then, and nothing after.
 #[test]
 fn a_voice_too_heavy_for_its_uplink_comes_down() {
-    let run = run_over(DELAY, 5, &[(0, 250_000, 0.)], 14, &[], true);
+    let run = run_over(DELAY, (5, false), &[(0, 250_000, 0.)], 14, &[], true);
     let rates: Vec<_> = run.rates.iter().map(|r| r.1).collect();
     assert_eq!(rates, [256_000, 179_200]);
     assert!(run.rates[1].0 < 5_000, "{:?}", run.rates);
@@ -580,10 +590,19 @@ fn voice_figures() {
     ];
     std::thread::scope(|scope| {
         for (name, steps) in uplinks {
-            for (quality, camera) in [(0, false), (0, true), (4, true), (5, false), (5, true)] {
+            let voices = [
+                (0, false, false),
+                (0, false, true),
+                (0, true, true),
+                (4, false, true),
+                (5, false, false),
+                (5, false, true),
+            ];
+            for (quality, encrypted, camera) in voices {
                 scope.spawn(move || {
                     let camera: &[Span] = if camera { &[(2, 100)] } else { &[] };
-                    let run = run_over(DELAY, quality, steps, 48, camera, true);
+                    let voice = (quality, encrypted);
+                    let run = run_over(DELAY, voice, steps, 48, camera, !encrypted);
                     let spans = [(0, 4), (4, 8), (12, 20), (24, 32), (36, 44)];
                     let of = |(from, to)| {
                         let f = run.figures(from, to);
@@ -598,7 +617,7 @@ fn voice_figures() {
                         )
                     };
                     println!(
-                        "{name}, quality {quality}, camera {}: rates {:?}; {}",
+                        "{name}, quality {quality}, encrypted {encrypted}, camera {}: rates {:?}; {}",
                         !camera.is_empty(),
                         run.rates,
                         spans.map(of).join("; ")

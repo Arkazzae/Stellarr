@@ -113,6 +113,13 @@ impl Peer {
         self.mixer.clear();
         Ok(offer)
     }
+    /// Encrypts all that is sent from now on. The pictures go in one layer
+    /// then, as the web's do, and what the voice shows from outside no longer
+    /// follows the speech.
+    fn encrypt(&mut self, session: sframe::Session) -> ResultWire<()> {
+        (self.crypto, self.simulcast) = (Some(session), false);
+        self.mixer.seal()
+    }
     fn refresh(&mut self, directory: &Directory) -> bool {
         let sources = directory.video(&self.entries);
         let changed = sources != self.sources;
@@ -642,7 +649,9 @@ pub(super) async fn run(
         return Err(INVALID);
     }
     let (mut peer, first) = Peer::new(local, start, link.simulcast && crypto.is_none())?;
-    peer.crypto = crypto;
+    if let Some(session) = crypto {
+        peer.encrypt(session)?;
+    }
     link.signal("offer", first).await?;
     // The call is up once its first session was; each session's own
     // connection may be down meanwhile, while its replacement is made.
@@ -731,7 +740,7 @@ pub(super) async fn run(
             if let Some(session) = follows {
                 // An encrypted call sends its pictures in one layer, as the
                 // web's does.
-                (peer.crypto, peer.simulcast) = (Some(session), false);
+                peer.encrypt(session)?;
                 restate = true;
                 replacements.fresh(now);
             } else if replacements.lost(now, renewal::random()) {
@@ -1030,6 +1039,7 @@ pub(super) async fn run(
                 devices.route(&current.routes);
                 peer.mixer.configure(&current.routes)?;
                 let mut changed=muted!=talk::Talk::signalled(&current);
+                let unmuted=muted && changed;
                 for (i,next) in [current.capture.as_ref(),current.sharing.as_ref()].into_iter().enumerate(){
                     if old[i].as_ref().is_some_and(|p|next.is_none_or(|q|!Arc::ptr_eq(p,q))){
                         captures[i]=None;published[i]=false;changed=true;
@@ -1069,7 +1079,7 @@ pub(super) async fn run(
                 if deaf{peer.mixer.clear()}
                 // The first packet goes before the word that the seat is
                 // unmuted, after which the others expect one.
-                if session_up && !muted && (!target.direct || link.directory.ready()){peer.keep(Instant::now())?;}
+                if session_up && unmuted && (!target.direct || link.directory.ready()){peer.keep(Instant::now())?;}
                 if changed{link.state(muted,published,peer.watching.as_ref()).await?;}
             }
             call=shown.next_call()=>{
@@ -1232,6 +1242,8 @@ pub(super) async fn run(
                         if let Some(meter)=current.meter.as_ref().filter(|_| !spoken.is_empty()){meter.hear(peer.mixer.level())}
                         for spoken in spoken{if session_up{peer.speak(spoken)?;}}
                         if peer.mixer.speaking{active_voices.insert(String::new(),now);}
+                    }else{
+                        peer.mixer.unfed();
                     }
                     if session_up && !muted{peer.keep(now)?;}
                     if voice_tick.elapsed()>=Duration::from_millis(100){
@@ -1299,7 +1311,7 @@ pub(super) async fn run(
                             _=>failed=true,
                         }
                         if !failed && i==1 && published[i] && let Some(screen)=captures[i].as_mut(){
-                            match screen.sound(){
+                            match screen.sound(peer.crypto.is_some()){
                                 Ok(Some(packet)) if !permit.revoked() && session_up=>peer.send(media_ms,Instant::now(),packet,true)?,
                                 Err(_)=>failed=true,
                                 _=>{}
@@ -1490,7 +1502,8 @@ mod tests {
             peer.mixer = audio::Mixer::ungated();
             let user = |n| format!("00000000-0000-4000-8000-{n:012x}");
             if encrypted {
-                peer.crypto = Some(sframe::fixture(&user(n), &user(5 - n)));
+                peer.encrypt(sframe::fixture(&user(n), &user(5 - n)))
+                    .unwrap();
             }
             core.offer(start, &id, offer["sdp"].as_str().unwrap())
                 .unwrap();
@@ -1683,7 +1696,8 @@ mod tests {
             let (mut peer, offer) = Peer::new(client, start, simulcast).unwrap();
             peer.mixer = audio::Mixer::ungated();
             if encrypted {
-                peer.crypto = Some(sframe::fixture(&user(n), &user(5 - n)));
+                peer.encrypt(sframe::fixture(&user(n), &user(5 - n)))
+                    .unwrap();
             }
             core.offer(start, &id, offer["sdp"].as_str().unwrap())
                 .unwrap();
@@ -2179,5 +2193,7 @@ mod tests {
 mod browser;
 #[cfg(test)]
 mod handed;
+#[cfg(test)]
+mod sealed;
 #[cfg(test)]
 mod shaped;

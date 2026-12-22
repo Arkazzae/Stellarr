@@ -8,6 +8,7 @@ pub(in crate::voice) struct Share {
     encoder: opus::Encoder,
     samples: Samples,
     failed: Flag,
+    sealed: bool,
 }
 
 impl Share {
@@ -34,19 +35,28 @@ impl Share {
             encoder,
             samples,
             failed,
+            sealed: false,
         })
     }
-    pub fn packet(&mut self, permit: &Permit) -> ResultWire<Option<Vec<u8>>> {
+    /// The next 20 ms, asked for as often. In an encrypted call, `sealed`,
+    /// neither its size nor its time tells what plays, as on the web: silence
+    /// goes out while the system gives nothing, as when nothing plays.
+    pub fn packet(&mut self, permit: &Permit, sealed: bool) -> ResultWire<Option<Vec<u8>>> {
         if !permit.system || permit.revoked() || self.failed.load(Ordering::Acquire) {
             return Err(DEVICE);
         }
-        let mut q = self.samples.lock().unwrap();
-        if q.len() < N {
-            return Ok(None);
+        if sealed != self.sealed {
+            self.encoder.set_vbr(!sealed).map_err(|_| DEVICE)?;
+            self.sealed = sealed;
         }
         let mut frame = [0.; N];
-        for (out, sample) in frame.iter_mut().zip(q.drain(..N)) {
-            *out = sample;
+        let mut q = self.samples.lock().unwrap();
+        if q.len() >= N {
+            for (out, sample) in frame.iter_mut().zip(q.drain(..N)) {
+                *out = sample;
+            }
+        } else if !sealed {
+            return Ok(None);
         }
         drop(q);
         let packet = self
@@ -130,8 +140,35 @@ fn muted_monitor_never_opens_and_stop_discards_buffered_audio() {
         encoder: opus::Encoder::new(48000, opus::Channels::Mono, opus::Application::Audio).unwrap(),
         samples: queue(),
         failed: Default::default(),
+        sealed: false,
     };
     share.samples.lock().unwrap().extend([0.; N]);
-    assert!(share.packet(&permit).is_err());
+    assert!(share.packet(&permit, false).is_err());
     assert!(Share::start(Arc::new(permit)).is_err());
+}
+
+#[test]
+fn a_shared_sound_in_an_encrypted_call_looks_the_same_whatever_plays() {
+    let permit = Permit::publish(true);
+    let mut share = Share {
+        encoder: opus::Encoder::new(48000, opus::Channels::Mono, opus::Application::Audio).unwrap(),
+        samples: queue(),
+        failed: Default::default(),
+        sealed: false,
+    };
+    // Music for a second, then nothing comes from the system.
+    let mut sizes = |sealed: bool| {
+        (0..100)
+            .map(|i| {
+                if i < 50 {
+                    let tone = |j: usize| ((i * N + j) as f32 * 0.05).sin() * 0.3;
+                    share.samples.lock().unwrap().extend((0..N).map(tone));
+                }
+                (share.packet(&permit, sealed).unwrap()).map(|packet| packet.len())
+            })
+            .collect::<Vec<_>>()
+    };
+    assert!(sizes(false)[50..].iter().all(Option::is_none));
+    let sealed = sizes(true);
+    assert!(sealed[0].is_some() && sealed.iter().all(|size| *size == sealed[0]));
 }

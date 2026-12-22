@@ -418,7 +418,7 @@ impl Capture {
 
 /// A quiet room, and a voice with a pitch over it from `voice` on.
 #[cfg(test)]
-pub(super) fn room_then_voice(frames: usize, voice: usize) -> Vec<f32> {
+pub(in crate::voice) fn room_then_voice(frames: usize, voice: usize) -> Vec<f32> {
     let mut seed = 11u32;
     (0..frames * N)
         .map(|i| {

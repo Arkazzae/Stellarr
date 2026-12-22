@@ -26,6 +26,8 @@ use cpal::{
 };
 pub(super) use opener::names;
 use opener::{Answer, Ask, Listing, Opened, Request};
+#[cfg(test)]
+pub(super) use processing::room_then_voice;
 pub(super) use processing::{Noise, Tuning};
 pub(super) use share::Share;
 use std::{
@@ -528,6 +530,10 @@ pub(super) struct Mixer {
     /// confirmed tier, which the voice's rate follows.
     loss: f32,
     link: Quality,
+    /// The call is encrypted: neither the size of a packet nor its time may
+    /// tell when somebody speaks, as on the web (encryptedMedia.ts). One
+    /// goes out every 20 ms, and the rate alone gives its size.
+    sealed: bool,
     epoch: u64,
     encoder: opus::Encoder,
     peers: HashMap<String, TrackAudio>,
@@ -551,6 +557,7 @@ impl Mixer {
             sent: None,
             loss: 0.,
             link: Quality::Unknown,
+            sealed: false,
             epoch: u64::MAX,
             encoder: {
                 let mut encoder =
@@ -817,21 +824,32 @@ impl Mixer {
         }
         spoken
     }
+    /// The call encrypts from now on, for good.
+    pub fn seal(&mut self) -> ResultWire<()> {
+        self.sealed = true;
+        self.encoder.set_vbr(false).map_err(|_| DEVICE)
+    }
     /// A frame of silence, made here and not of what the microphone hears,
-    /// once nothing was sent for a while before `at`. It goes through the
-    /// voice's encoder, as the web's silence does, so the decoders on the
-    /// other side stay in step with it.
+    /// once nothing was sent for a while before `at`; in an encrypted call
+    /// for every frame the voice does not take. It goes through the voice's
+    /// encoder, as the web's silence does, so the decoders on the other side
+    /// stay in step with it.
     fn silence(&mut self, at: Instant) -> Option<Vec<u8>> {
-        if self
-            .sent
-            .is_some_and(|then| at.saturating_duration_since(then) < STILL)
+        if !self.sealed
+            && self
+                .sent
+                .is_some_and(|then| at.saturating_duration_since(then) < STILL)
         {
             return None;
         }
         self.encoder.encode_vec_float(&[0.; N], 1275).ok()
     }
+    /// No microphone is open: its device is still opening, or went away.
+    pub fn unfed(&mut self) {
+        self.flowing = false
+    }
     /// The same for an open microphone that gives no frames to put it in
-    /// place of: its device is still opening, or went away.
+    /// place of. Asked for every 20 ms, at the call's tick.
     pub fn idle(&mut self, now: Instant) -> Option<Spoken> {
         if self.flowing
             && self
@@ -858,7 +876,14 @@ impl Mixer {
             Some((last, then)) => {
                 let gap = at.saturating_duration_since(then);
                 if gap > SHUT || !self.flowing {
-                    last + (gap.as_micros() as u64 * 48 / 1_000).max(N as u64)
+                    let n = N as u64;
+                    let mut on = gap.as_micros() as u64 * 48 / 1_000;
+                    if self.sealed {
+                        // The media time of silence is told in whole frames,
+                        // as a microphone's is.
+                        on = (on + n / 2) / n * n;
+                    }
+                    last + on.max(n)
                 } else {
                     last + N as u64 + self.dropped
                 }
@@ -943,6 +968,12 @@ impl Mixer {
         (r.tuning.input_gate, r.tuning.opus) = (false, opus);
         mix.configure(&r).unwrap();
         mix
+    }
+    /// One frame of a microphone, as `encode` takes it from the device.
+    pub fn hear(&mut self, pcm: &[f32; N], held: Option<bool>, now: Instant) -> Vec<Spoken> {
+        let (mut mic, mut frames) = ring::ring(48_000);
+        mic.write(pcm);
+        self.encode(&mut frames, held, now)
     }
     /// The next frame as the speaker would get it, with no soundboard or
     /// call sounds: voices alone, which are the same on both sides.
@@ -1303,7 +1334,7 @@ fn loudest<'a>(packets: impl Iterator<Item = &'a Vec<u8>>) -> f32 {
     })
 }
 #[cfg(test)]
-fn talking(ptt: bool) -> Mixer {
+pub(super) fn talking(ptt: bool) -> Mixer {
     let mut mix = Mixer::new().unwrap();
     let mut r = super::devices::Routes::default();
     (r.ptt, r.tuning.noise, r.tuning.echo_cancellation) = (ptt, Noise::Off, false);
