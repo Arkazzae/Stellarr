@@ -1,8 +1,10 @@
 # Własna paleta na pulpicie
 
-W **Wyglądzie** wybierz paletę i **Kopiuj**. Powstanie szkic w miejscu jednej własnej palety. Aby wrócić do zapisanej palety, wybierz ją w sekcji **Moja paleta**, a następnie **Edytuj**. Tab i Shift+Tab przenoszą fokus między polami. Wpisz lub wklej sześć cyfr szesnastkowych, opcjonalnie dwie kolejne dla krycia. Akcent pozostaje nieprzezroczysty.
+Każda zmiana w **Wyglądzie** działa od razu w całej aplikacji i sama zapisuje się na koncie. Miniatura na górze pokazuje ją bez zamykania ustawień. Zapis pobiera świeżą sekcję wyglądu i zmienia w niej tylko to, co ustawiono tutaj, więc zmiany z innych urządzeń zostają. API zastępuje całą sekcję i pozostaje możliwa równoczesna zmiana między GET i PUT. **Przywróć domyślne** na końcu wraca do Midnight, wyłącza tapetę i **Ogranicz animacje**, a zapisany obraz i własną paletę zostawia.
 
-Pole **Kolory CSS** przyjmuje pojedynczy blok `:root` z nazwami zmiennych z [rejestru WWW](../../web/src/stellarr/design/themes.ts). Przykładowy fragment zmienia tło i akcent.
+Konto ma jedną własną paletę. Powstaje, gdy pod **Pełna paleta** zmienisz kolor gotowego motywu, i dostaje kafelek za gotowymi. Następna zastąpi poprzednią, a aplikacja najpierw o to zapyta. Kolor wybierzesz w próbniku albo wpiszesz jako `#` i sześć cyfr szesnastkowych, z opcjonalnymi dwiema na krycie. Akcent pozostaje nieprzezroczysty. Tam też zmienisz nazwę palety i użyjesz **Usuń własny motyw**.
+
+**Edytuj CSS** otwiera pole na pojedynczy blok `:root` z nazwami zmiennych z [rejestru WWW](../../web/src/stellarr/design/themes.ts). Przykładowy fragment zmienia tło i akcent.
 
 ```css
 :root {
@@ -11,11 +13,9 @@ Pole **Kolory CSS** przyjmuje pojedynczy blok `:root` z nazwami zmiennych z [rej
 }
 ```
 
-**Zastosuj** lub Ctrl+Enter (na Macu Cmd+Enter) odtwarza brakujące kolory z palety bazowej i otwiera ciemny podgląd. Tekst wraz z kodowaniem JSON może zająć do 4096 bajtów. Klient odczytuje wyłącznie deklaracje znanych kolorów. Nie uruchamia arkuszy, skryptów ani zapytań pod wskazane adresy. Ręczna zmiana koloru zastępuje źródło CSS pełnym zestawem deklaracji.
+**Zapisz** odtwarza brakujące kolory z palety bazowej. Tekst wraz z kodowaniem JSON może zająć do 4096 bajtów. Klient odczytuje wyłącznie deklaracje znanych kolorów. Nie uruchamia arkuszy, skryptów ani zapytań pod wskazane adresy. Zmiana koloru w palecie zastępuje źródło CSS pełnym zestawem deklaracji.
 
-**Zapisz** zapisuje wygląd na koncie. Esc cofa podgląd. **Domyślne** przywraca Midnight, zachowując własną paletę. Zapis pobiera świeżą sekcję wyglądu i odrzuca modyfikację własnej palety zmienionej w międzyczasie na innym urządzeniu. API zastępuje całą sekcję i pozostaje możliwa równoczesna zmiana między GET i PUT.
-
-**Import** odczytuje plik `.stellarr-theme.json` do 12 MiB. Osadzony PNG, JPEG lub WebP do 8 MiB i 4096 × 4096 pikseli można wyświetlić podczas tej sesji. Zapis synchronizuje przyciemnienie i rozmycie, obraz pozostaje w pamięci. **Eksport** zapisuje samą paletę z akcentem i metadanymi pod nową nazwą. Nie dołącza tapety, deklaracji CSS ani ustawień czytelności. Brakuje konwersji BetterDiscord. Natywny interfejs korzysta z 16 wspólnych kolorów, więc część z 18 ról jest dostępna tylko w edytorze i pliku.
+**Zapisz do pliku** zapisuje paletę z akcentem jako `.stellarr-theme.json`, bez źródła CSS i ustawień czytelności. Przełącznik **Tapeta w pliku** dołącza obraz z konta razem z przyciemnieniem i rozmyciem. **Wczytaj z pliku** przyjmuje plik do 12 MiB. O tapetę z pliku aplikacja pyta osobno, bo obraz trafia na konto i zastępuje poprzedni. Natywny interfejs korzysta z 16 wspólnych kolorów, więc część z 18 ról widać tylko w palecie i w pliku.
 
 ## Weryfikacja z katalogu desktop
 
