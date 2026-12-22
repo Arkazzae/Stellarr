@@ -22,7 +22,7 @@ use super::profile::{self, Profile};
 use super::*;
 use std::sync::{
     Condvar,
-    atomic::{AtomicU64, Ordering},
+    atomic::{AtomicBool, AtomicU64, Ordering},
 };
 
 /// The encoders' clock: ticks a second.
@@ -168,6 +168,12 @@ struct Shared {
     asked: AtomicU64,
     /// The newest picture, as captured, for the local preview.
     preview: Mutex<Option<Arc<Picture>>>,
+    /// The camera gave way to the system's, told once; and that one is only
+    /// opening, which may take as long as the first did.
+    gave_way: AtomicBool,
+    opening: AtomicBool,
+    /// The camera being read hangs and is to be left for the system's.
+    leave: AtomicBool,
     /// The generation of each layer's encoder; packets of an older one are
     /// dropped.
     live: [AtomicU64; 2],
@@ -198,6 +204,12 @@ pub(in crate::voice) struct Capture {
     epoch: Instant,
     pictures: u64,
     deadline: Instant,
+    /// Whether a camera that fails gives way to the system's, whether it
+    /// was one the person chose, and whether it was told to since the last
+    /// picture.
+    gives_way: bool,
+    chosen: bool,
+    left: bool,
 }
 
 impl Capture {
@@ -214,7 +226,30 @@ impl Capture {
     ) -> ResultWire<Self> {
         let input = Input::of(source, routes)?;
         let screen = (source == Source::Screen).then(|| routes.screen.clone());
-        Self::with_input(source, permit, screen, input, plan, epoch)
+        Self::with_input(source, permit, screen, input, plan, epoch, false)
+    }
+    /// The same for a call, whose camera gives way as the web's does
+    /// (webrtcLocalVideo.ts): a chosen one that will not open, and any that
+    /// goes away in use, is tried once more as the system's camera.
+    pub fn in_call(
+        source: Source,
+        permit: Arc<Permit>,
+        routes: &devices::Routes,
+        plan: Plan,
+        epoch: Instant,
+    ) -> ResultWire<Self> {
+        if source != Source::Camera {
+            return Self::start(source, permit, routes, plan, epoch);
+        }
+        let input = Input::of(source, routes);
+        // A choice that names no camera of this system gives way at once.
+        let gave_way = input.is_err();
+        let input = input.unwrap_or(Input::Camera(None));
+        let capture = Self::with_input(source, permit, None, input, plan, epoch, true)?;
+        if gave_way {
+            capture.shared.gave_way.store(true, Ordering::Release);
+        }
+        Ok(capture)
     }
     fn with_input(
         source: Source,
@@ -223,6 +258,7 @@ impl Capture {
         input: Input,
         plan: Plan,
         epoch: Instant,
+        gives_way: bool,
     ) -> ResultWire<Self> {
         command()?;
         let (orders, inbox) = mpsc::channel();
@@ -233,8 +269,10 @@ impl Capture {
             Input::Portal => CHOICE,
             _ => FIRST,
         };
+        let chosen = input.chosen();
         let job = Job {
             source,
+            gives_way,
             permit: permit.clone(),
             plan: plan.clone(),
             inbox,
@@ -263,6 +301,9 @@ impl Capture {
             epoch,
             pictures: 0,
             deadline: Instant::now() + first,
+            gives_way,
+            chosen,
+            left: false,
         })
     }
     /// Sends from now on by `plan`. A new preset size or rate reopens the
@@ -310,6 +351,10 @@ impl Capture {
     pub fn ended(&self) -> bool {
         self.process.0.revoked() || self.screen.as_ref().is_some_and(|s| !s.valid())
     }
+    /// Whether the camera gave way to the system's since the last call.
+    pub fn gave_way(&self) -> bool {
+        self.shared.gave_way.swap(false, Ordering::AcqRel)
+    }
     /// Why the capture failed, once it has: the device or FFmpeg failed, or
     /// no picture came in time.
     pub fn failure(&mut self) -> Option<&'static str> {
@@ -320,8 +365,29 @@ impl Capture {
         if pictures != self.pictures {
             self.pictures = pictures;
             self.deadline = Instant::now() + STALL;
+            self.left = false;
         }
-        (Instant::now() > self.deadline).then_some(ERROR)
+        if self.shared.opening.swap(false, Ordering::AcqRel) {
+            self.deadline = Instant::now() + FIRST;
+        }
+        if Instant::now() <= self.deadline {
+            return None;
+        }
+        // A camera that hangs is left as one that went away; the pictures'
+        // reader finds it gone.
+        let used = self.pictures > 0;
+        if self.gives_way && !self.left && (used || self.chosen) {
+            self.left = true;
+            self.deadline = Instant::now() + FIRST;
+            self.shared.leave.store(true, Ordering::Release);
+            self.process.0.end_producer();
+            return None;
+        }
+        Some(if self.gives_way && used {
+            CAMERA_LOST
+        } else {
+            ERROR
+        })
     }
     /// The shared screen's sound, when the share includes it.
     pub fn sound(&mut self) -> ResultWire<Option<Vec<u8>>> {
@@ -338,19 +404,40 @@ impl Capture {
 
 /// Where the pictures come from.
 enum Input {
-    /// A camera by its DirectShow name or V4L2 device; on Windows without a
-    /// name, the first camera DirectShow lists.
+    /// A camera by its DirectShow name or V4L2 device; without a name, the
+    /// first the system lists.
     Camera(Option<String>),
     /// The whole desktop or one window through gdigrab, or an X11 display.
     Screen(String),
     /// A screen or window chosen in the desktop portal.
     #[cfg(target_os = "linux")]
     Portal,
-    /// FFmpeg's test pictures, at their own rate.
+    /// FFmpeg's test pictures, at their own rate: each source gives way to
+    /// the next.
     #[cfg(test)]
-    Lavfi(String),
+    Lavfi(Vec<String>),
 }
 impl Input {
+    /// A camera other than the system's.
+    fn chosen(&self) -> bool {
+        match self {
+            Self::Camera(name) => name.is_some(),
+            #[cfg(test)]
+            Self::Lavfi(sources) => sources.len() > 1,
+            _ => false,
+        }
+    }
+    /// The system's camera in place of this one.
+    fn give_way(&mut self) {
+        #[cfg(test)]
+        if let Self::Lavfi(sources) = self
+            && sources.len() > 1
+        {
+            sources.remove(0);
+            return;
+        }
+        *self = Self::Camera(None);
+    }
     fn of(source: Source, routes: &devices::Routes) -> ResultWire<Self> {
         if source == Source::Screen && routes.screen.portal() {
             #[cfg(target_os = "linux")]
@@ -364,14 +451,13 @@ impl Input {
         match source {
             Source::Camera if cfg!(windows) => Ok(Self::Camera(selected)),
             Source::Camera if cfg!(target_os = "linux") => {
-                let device = selected.unwrap_or_else(|| "/dev/video0".into());
-                if !device
-                    .strip_prefix("/dev/video")
-                    .is_some_and(|n| n.parse::<u32>().is_ok())
-                {
+                let numbered = |d: &String| {
+                    (d.strip_prefix("/dev/video")).is_some_and(|n| n.parse::<u32>().is_ok())
+                };
+                if selected.as_ref().is_some_and(|d| !numbered(d)) {
                     return Err(ERROR);
                 }
-                Ok(Self::Camera(Some(device)))
+                Ok(Self::Camera(selected))
             }
             Source::Screen if cfg!(windows) => Ok(Self::Screen(routes.screen.gdi_input()?)),
             Source::Screen if cfg!(target_os = "linux") => {
@@ -522,6 +608,7 @@ struct Encoder {
 
 struct Job {
     source: Source,
+    gives_way: bool,
     permit: Arc<Permit>,
     plan: Plan,
     inbox: Receiver<Order>,
@@ -533,7 +620,7 @@ struct Job {
 }
 
 impl Job {
-    fn run(mut self, input: Input) -> ResultWire<()> {
+    fn run(mut self, mut input: Input) -> ResultWire<()> {
         let mut encoders: [Option<Encoder>; 2] = [None, None];
         let mut limits = [Limit::default(); 2];
         let mut generation = 0;
@@ -543,7 +630,10 @@ impl Job {
         let fixed = matches!(input, Input::Portal);
         #[cfg(not(target_os = "linux"))]
         let fixed = false;
-        let mut frames = self.open(&input)?;
+        let mut frames = match self.open(&input) {
+            Err(_) if self.gives_way && input.chosen() => self.instead(&mut input)?,
+            frames => frames?,
+        };
         loop {
             let mut reopen = false;
             while let Ok(order) = self.inbox.try_recv() {
@@ -581,14 +671,25 @@ impl Job {
                     self.retire(encoder);
                 }
                 self.permit.end_producer();
-                frames = self.open(&input)?;
+                frames = match self.open(&input) {
+                    Err(_) if self.gives_way => {
+                        self.instead(&mut input).map_err(|_| CAMERA_LOST)?
+                    }
+                    frames => frames?,
+                };
             }
             let Some(data) = frames.next() else {
-                return if self.permit.revoked() {
-                    Ok(())
-                } else {
-                    Err(ERROR)
-                };
+                if self.permit.revoked() {
+                    return Ok(());
+                }
+                if !self.gives_way {
+                    return Err(ERROR);
+                }
+                for encoder in &mut encoders {
+                    self.retire(encoder);
+                }
+                frames = self.instead(&mut input).map_err(|_| CAMERA_LOST)?;
+                continue;
             };
             if self.permit.revoked() {
                 return Ok(());
@@ -654,6 +755,20 @@ impl Job {
         }
     }
 
+    /// Opens the system's camera in place of the one that will not open or
+    /// went away.
+    fn instead(&self, input: &mut Input) -> ResultWire<Frames> {
+        self.permit.end_producer();
+        if self.permit.revoked() {
+            return Err("");
+        }
+        input.give_way();
+        self.shared.leave.store(false, Ordering::Release);
+        self.shared.opening.store(true, Ordering::Release);
+        self.shared.gave_way.store(true, Ordering::Release);
+        self.open(input)
+    }
+
     /// Opens the device for the plan and reads the first header.
     fn open(&self, input: &Input) -> ResultWire<Frames> {
         if self.permit.revoked() {
@@ -669,7 +784,7 @@ impl Job {
             #[cfg(test)]
             Input::Lavfi(spec) => {
                 let mut cmd = command()?;
-                cmd.args(["-re", "-f", "lavfi", "-i", spec]);
+                cmd.args(["-re", "-f", "lavfi", "-i", &spec[0]]);
                 self.produce(cmd, p)
             }
             Input::Screen(input) => {
@@ -683,17 +798,22 @@ impl Job {
                 self.produce(cmd, p)
             }
             Input::Camera(name) => {
-                let name = match name {
-                    Some(name) => name.clone(),
-                    None => cameras().into_iter().next().ok_or(ERROR)?,
+                let (name, modes) = match name {
+                    Some(name) => (name.clone(), modes(name)),
+                    None => system_camera(cameras(), modes).ok_or(ERROR)?,
                 };
-                let modes = modes(&name);
-                if let Some(mode) = profile::choose(&modes, p) {
+                let left = || self.shared.leave.load(Ordering::Acquire);
+                if !left()
+                    && let Some(mode) = profile::choose(&modes, p)
+                {
                     let cmd = camera(&name, Some(mode), p)?;
                     if let Ok(frames) = self.produce(cmd, p) {
                         return Ok(frames);
                     }
                     self.permit.end_producer();
+                }
+                if left() {
+                    return Err(ERROR);
                 }
                 // A mode the driver lists but will not open: its default.
                 self.produce(camera(&name, None, p)?, p)
@@ -945,6 +1065,24 @@ pub(in crate::voice) fn keyframe(codec: Codec, data: &[u8]) -> bool {
     }
 }
 
+/// The camera the system would give, with its modes: the first listed that
+/// takes pictures at all, for on Linux a camera has more devices than the
+/// one that does, and its modes are how they differ.
+fn system_camera(
+    listed: Vec<String>,
+    modes: impl Fn(&str) -> Vec<profile::Mode>,
+) -> Option<(String, Vec<profile::Mode>)> {
+    let mut first = None;
+    for name in listed {
+        let modes = modes(&name);
+        if !modes.is_empty() {
+            return Some((name, modes));
+        }
+        first.get_or_insert((name, modes));
+    }
+    first
+}
+
 /// The modes a camera lists, read from FFmpeg's description of it.
 fn modes(name: &str) -> Vec<profile::Mode> {
     let Ok(mut cmd) = command() else {
@@ -1167,6 +1305,7 @@ mod tests {
         let (tx, packets) = mpsc::sync_channel(64);
         let job = Job {
             source: Source::Camera,
+            gives_way: false,
             permit,
             plan,
             inbox,
@@ -1176,6 +1315,75 @@ mod tests {
             stream: 0,
         };
         (job, orders, packets)
+    }
+
+    #[test]
+    fn the_systems_camera_is_the_first_that_takes_pictures() {
+        let mode = || {
+            let text = "[v4l2 @ 0x5] Compressed: mjpeg : Motion-JPEG : 1280x720\n";
+            profile::v4l2_modes(text)
+        };
+        assert_eq!(mode().len(), 1);
+        let listed = |names: &[&str]| names.iter().map(|n| n.to_string()).collect();
+        let modes = |name: &str| if name == "b" { mode() } else { vec![] };
+        let found = |names: &[&str]| system_camera(listed(names), modes);
+        assert_eq!(found(&["a", "b", "c"]), Some(("b".into(), mode())));
+        // One whose modes cannot be read may still open as it is.
+        assert_eq!(found(&["a", "c"]), Some(("a".into(), vec![])));
+        assert_eq!(found(&[]), None);
+    }
+
+    /// A camera of a call whose sources go one after another; what the call
+    /// sees until it fails, and why it does.
+    fn swapped(sources: &[&str]) -> (Vec<bool>, u64, &'static str) {
+        let permit = Arc::new(Permit::publish(false));
+        let plan = Plan {
+            main: profile::preset(Source::Camera, 0),
+            thumb: None,
+            codec: Codec::Vp8,
+        };
+        let input = Input::Lavfi(sources.iter().map(|s| s.to_string()).collect());
+        let epoch = Instant::now();
+        let mut capture =
+            Capture::with_input(Source::Camera, permit, None, input, plan, epoch, true).unwrap();
+        // Whether pictures had come each time it gave way, and all sent.
+        let (mut swaps, mut sent) = (vec![], 0);
+        loop {
+            // Before the pictures: those of the source that took over may
+            // have come since the last look too.
+            let why = capture.failure();
+            if capture.gave_way() {
+                swaps.push(sent > 0);
+            }
+            sent += capture.packets().len() as u64;
+            if let Some(why) = why {
+                return (swaps, sent, why);
+            }
+            assert!(epoch.elapsed() < Duration::from_secs(40));
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+    /// Without a camera on the machine, for the last source gives way to it.
+    #[test]
+    #[ignore = "needs FFmpeg"]
+    fn a_calls_camera_gives_way_as_the_webs() {
+        if !bundled() || !cameras().is_empty() {
+            return;
+        }
+        let (short, broken) = ("testsrc2=s=320x240:r=24:d=2", "nothing_like_it");
+        // Gone in use: the system's is tried, and there is none.
+        assert_eq!(swapped(&[short]).2, CAMERA_LOST);
+        // The system's goes on in its place, till it goes too.
+        let (swaps, one, why) = swapped(&[short, short]);
+        assert_eq!((swaps, why), (vec![true, true], CAMERA_LOST));
+        assert!(one > 40, "{one} pictures of two sources");
+        // A chosen one that will not open gives way with nothing sent yet.
+        let (swaps, sent, _) = swapped(&[broken, short]);
+        assert!(swaps == [false, true] && sent > 20, "{swaps:?} {sent}");
+        // Neither opens: it never worked, so it is not lost.
+        assert_eq!(swapped(&[broken, broken]), (vec![false], 0, ERROR));
+        // The system's own that will not open is not tried twice.
+        assert_eq!(swapped(&[broken]), (vec![], 0, ERROR));
     }
 
     /// Needs FFmpeg with libvpx; the bundled one has it.
@@ -1294,10 +1502,18 @@ mod tests {
             thumb: Some(profile::thumb(Source::Camera)),
             codec: Codec::Vp8,
         };
-        let input = Input::Lavfi("testsrc2=s=1920x1080:r=30".into());
+        let input = Input::Lavfi(vec!["testsrc2=s=1920x1080:r=30".into()]);
         let epoch = Instant::now();
-        let mut capture =
-            Capture::with_input(Source::Camera, permit.clone(), None, input, plan, epoch).unwrap();
+        let mut capture = Capture::with_input(
+            Source::Camera,
+            permit.clone(),
+            None,
+            input,
+            plan,
+            epoch,
+            false,
+        )
+        .unwrap();
         assert!(capture.preview().is_none());
         // Each layer's pictures keep the call's time through restarts.
         let mut times: Vec<(Layer, u64)> = Vec::new();
@@ -1456,7 +1672,7 @@ mod tests {
             codec: profile::codec(Source::Screen, false),
         };
         assert_eq!(plan.codec, Codec::Vp9);
-        let input = Input::Lavfi("testsrc2=s=2560x1080:r=15".into());
+        let input = Input::Lavfi(vec!["testsrc2=s=2560x1080:r=15".into()]);
         let mut capture = Capture::with_input(
             Source::Screen,
             permit.clone(),
@@ -1464,6 +1680,7 @@ mod tests {
             input,
             plan,
             Instant::now(),
+            false,
         )
         .unwrap();
         let seen = follow(&mut capture, Duration::from_secs(20), |e| e.keyframe);
@@ -1489,7 +1706,7 @@ mod tests {
             thumb: None,
             codec: Codec::Vp8,
         };
-        let input = Input::Lavfi("testsrc2=s=640x360:r=24".into());
+        let input = Input::Lavfi(vec!["testsrc2=s=640x360:r=24".into()]);
         let mut capture = Capture::with_input(
             Source::Camera,
             permit.clone(),
@@ -1497,6 +1714,7 @@ mod tests {
             input,
             plan,
             Instant::now(),
+            false,
         )
         .unwrap();
         let started = Instant::now();

@@ -105,6 +105,7 @@ messages! {
     ("Ten adres jest zajęty.", "Address already in use.", "Adresse bereits vergeben."),
     ("Wysyłka poczty jest niedostępna.", "Email delivery unavailable.", "E-Mail-Versand nicht verfügbar."),
     ("Wideo niedostępne. Sprawdź FFmpeg, urządzenie i uprawnienia.", "Video unavailable. Check FFmpeg, device and permissions.", "Video nicht verfügbar. FFmpeg, Gerät und Rechte prüfen."),
+    ("Kamera została odłączona i nie znaleziono urządzenia zastępczego. Podłącz kamerę i włącz obraz ponownie.", "The camera was disconnected and no replacement was found. Plug in a camera and turn the video on again.", "Die Kamera wurde getrennt und kein Ersatz gefunden. Schließen Sie eine Kamera an und schalten Sie das Video erneut ein."),
     ("Urządzenie audio jest niedostępne. Sprawdź uprawnienia i ustawienia systemu.", "Audio device unavailable. Check permissions and system settings.", "Audiogerät nicht verfügbar. Rechte und Systemeinstellungen prüfen."),
     ("Wybrany mikrofon jest niedostępny. Rozmowa korzysta z domyślnego mikrofonu systemu.", "The selected microphone is unavailable. The call uses the system's default microphone.", "Das gewählte Mikrofon ist nicht verfügbar. Der Anruf nutzt das Standardmikrofon des Systems."),
     ("Moderator zmienił Twój kanał. Rozłączono głos. Wybierz kanał, aby dołączyć.", "A moderator moved you. Voice disconnected. Select a channel to join.", "Moderator hat dich verschoben. Sprachverbindung getrennt. Kanal zum Beitreten wählen."),

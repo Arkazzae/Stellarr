@@ -1228,11 +1228,15 @@ pub(super) async fn run(
                         let plan=video::Plan::new(kind,&current.routes,peer.crypto.is_some(),peer.simulcast);
                         match captures[i].as_mut(){
                             Some(capture)=>capture.retune(plan),
-                            None=>captures[i]=video::Capture::start(kind,permit.clone(),&current.routes,plan,clock).ok(),
+                            None=>captures[i]=video::Capture::in_call(kind,permit.clone(),&current.routes,plan,clock).ok(),
                         }
-                        let healthy=captures[i].as_mut().is_some_and(|capture|capture.failure().is_none());
+                        let trouble=captures[i].as_mut().map_or(Some(video::ERROR),|capture|capture.failure());
+                        // The camera's switch is only remembered, as on the web.
+                        if i==0 && captures[0].as_ref().is_some_and(|capture|capture.gave_way()) && current.routes.selected[2].take().is_some(){
+                            out.emit(Event::Voice(Update::Device(target.generation,devices::DeviceKind::Camera,devices::Fallback::Switched))).await;
+                        }
                         match captures[i].as_mut(){
-                            Some(capture) if healthy=>{
+                            Some(capture) if trouble.is_none()=>{
                                 let mut sent=false;
                                 if i==0{
                                     shown.follow(peer.uplink.sends_main());
@@ -1273,7 +1277,7 @@ pub(super) async fn run(
                             captures[i]=None;
                             published[i]=false;
                             link.state(muted,published,peer.watching.as_ref()).await?;
-                            out.emit(Event::Voice(Update::VideoError(target.generation,epoch,kind))).await;
+                            out.emit(Event::Voice(Update::VideoError(target.generation,epoch,kind,trouble.filter(|why|*why==video::CAMERA_LOST).unwrap_or(video::ERROR)))).await;
                         }
                     }
                     // The uplink's estimate shared out among the layers

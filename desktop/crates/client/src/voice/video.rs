@@ -32,6 +32,9 @@ use std::{
 use str0m::format::Codec;
 
 pub(super) const ERROR: &str = "Wideo niedostępne. Sprawdź FFmpeg, urządzenie i uprawnienia.";
+/// The camera went away in a call and no other took its place
+/// (voiceClient.cameraLost).
+pub(super) const CAMERA_LOST: &str = "Kamera została odłączona i nie znaleziono urządzenia zastępczego. Podłącz kamerę i włącz obraz ponownie.";
 const LIMIT: usize = 2 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -354,16 +357,20 @@ pub(super) fn keyframe(codec: Codec) -> Vec<u8> {
 
 pub(super) fn cameras() -> Vec<String> {
     if cfg!(target_os = "linux") {
-        return std::fs::read_dir("/dev")
+        let mut numbers = std::fs::read_dir("/dev")
             .into_iter()
             .flatten()
             .flatten()
             .filter_map(|entry| {
-                let path = entry.path().to_str()?.to_owned();
-                path.strip_prefix("/dev/video")?.parse::<u32>().ok()?;
-                Some(path)
+                let name = entry.file_name();
+                name.to_str()?.strip_prefix("video")?.parse::<u32>().ok()
             })
+            .collect::<Vec<_>>();
+        numbers.sort_unstable();
+        return numbers
+            .into_iter()
             .take(64)
+            .map(|n| format!("/dev/video{n}"))
             .collect();
     }
     if !cfg!(windows) {

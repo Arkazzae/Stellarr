@@ -109,7 +109,8 @@ pub enum Update {
     Preview(u64, u64, Arc<Picture>),
     /// Your own shared screen as the others see it, for its tile.
     SharePreview(u64, u64, Arc<Picture>),
-    VideoError(u64, u64, Source),
+    /// The camera or share stopped, and why.
+    VideoError(u64, u64, Source, &'static str),
     /// The system ended a capture, as a cancelled screen picker does.
     VideoEnded(u64, u64, Source),
     Speakers(u64, Vec<String>),
@@ -863,7 +864,7 @@ impl Controller {
             Update::Speakers(g, ids) if g == self.generation => self.stage.speakers = ids,
             Update::Link(g, rtt, loss) if g == self.generation => self.link.observe(rtt, loss),
             Update::Unsteady(g, broken) if g == self.generation => self.unsteady = broken,
-            Update::VideoError(g, epoch, kind)
+            Update::VideoError(g, epoch, kind, why)
                 if g == self.generation
                     && epoch
                         == if kind == Source::Camera {
@@ -873,7 +874,7 @@ impl Controller {
                         } =>
             {
                 self.stop(kind);
-                self.problem = Some(problem::Problem::video(kind, video::ERROR));
+                self.problem = Some(problem::Problem::video(kind, why));
             }
             Update::VideoEnded(g, epoch, kind)
                 if g == self.generation

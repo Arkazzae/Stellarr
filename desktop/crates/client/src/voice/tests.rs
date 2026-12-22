@@ -191,6 +191,15 @@ fn a_device_the_call_gave_up_is_forgotten_and_the_microphones_told() {
     ui.update(Update::Device(1, DeviceKind::Speaker, Fallback::Switched));
     assert_eq!(ui.routes.selected[1], None);
     assert!(ui.problem.is_none());
+    // So does the camera, which goes on as the one it was.
+    ui.routes.selected[2] = Some("Webcam".into());
+    ui.capture(Some(Source::Camera));
+    let running = ui.capture.clone().unwrap();
+    ui.update(Update::Device(1, DeviceKind::Camera, Fallback::Switched));
+    let sent = rx.borrow().clone().unwrap();
+    assert!(sent.routes.selected[2].is_none() && ui.problem.is_none());
+    assert!(Arc::ptr_eq(&running, &sent.capture.unwrap()) && !running.revoked());
+    ui.capture(None);
     // The microphone's switch is told, the call going on.
     ui.update(Update::Device(
         1,
@@ -293,6 +302,7 @@ fn a_failed_seat_keeps_its_problem_until_tried_again() {
         ui.generation,
         ui.video_epoch,
         Source::Camera,
+        video::CAMERA_LOST,
     ));
     assert_eq!(ui.problem.as_ref().map(|p| p.kind), Some(Kind::Camera));
     ui.capture(Some(Source::Camera));
@@ -332,7 +342,7 @@ fn sound_that_does_not_arrive_is_told_until_it_does() {
     ui.update(Update::Unheard(1, false));
     // A camera's trouble keeps the notice until it is put away, and is not
     // taken away with this one.
-    let failed = Update::VideoError(1, ui.video_epoch, Source::Camera);
+    let failed = Update::VideoError(1, ui.video_epoch, Source::Camera, video::ERROR);
     ui.update(failed);
     ui.update(Update::Unheard(1, true));
     assert_eq!(kind(&ui), Some(Kind::Camera));
