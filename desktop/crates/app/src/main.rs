@@ -1117,7 +1117,7 @@ impl State {
             // A covered or minimized window draws nothing; it draws again
             // when it shows.
             WindowEvent::RedrawRequested if main.drawable && !main.hidden => {
-                self.render(events, Role::Main, mode, now)?
+                self.render(events, Role::Main, mode)?
             }
             WindowEvent::HoveredFile(_) | WindowEvent::HoveredFileCancelled
                 if mode == Mode::Interactive =>
@@ -1216,7 +1216,7 @@ impl State {
                 win.resize(&mut self.scene)?
             }
             WindowEvent::RedrawRequested if win.drawable && !win.hidden => {
-                self.render(events, role, mode, now)?
+                self.render(events, role, mode)?
             }
             _ if mode != Mode::Interactive => {}
             _ if role == Role::Popout => {
@@ -1677,21 +1677,18 @@ impl State {
         }
     }
 
-    fn render(&mut self, events: &ActiveEventLoop, role: Role, mode: Mode, now: u64) -> Result<()> {
-        let now = if mode.live() {
-            now
-        } else {
-            self.main.frames as u64 * 16
-        };
+    fn render(&mut self, events: &ActiveEventLoop, role: Role, mode: Mode) -> Result<()> {
+        // The scripted runs draw the same frames whatever they take.
+        let scripted = (!mode.live()).then_some(self.main.frames as u64 * 16);
         let stage_bench = self.stage_bench && mode == Mode::Benchmark;
         if role == Role::Main && stage_bench {
             stage_bench::feed(&mut self.scene, self.main.frames);
         }
         // A held clock moves by the script's steps only.
         #[cfg(feature = "shots")]
-        let held = self.shots.held().is_some();
+        let held = self.shots.held();
         #[cfg(not(feature = "shots"))]
-        let held = false;
+        let held = None;
         let Self {
             main,
             popout,
@@ -1740,6 +1737,11 @@ impl State {
             }
         };
         let started = Instant::now();
+        // The surface may have kept the frame waiting for most of a refresh,
+        // by another time for each, so what moves is drawn as it stands now.
+        let now = held
+            .or(scripted)
+            .unwrap_or_else(|| (started - *start).as_millis() as u64);
         let number = pacing.as_ref().map_or(0, |pacing| pacing.number());
         if role == Role::Main {
             if mode == Mode::Smoke {
@@ -1853,7 +1855,7 @@ impl State {
             }
             _ => win.window.request_redraw(),
         }
-        if mode.live() && !held {
+        if mode.live() && held.is_none() {
             for (win, behind) in [Some(&self.main), self.popout.as_ref()]
                 .into_iter()
                 .zip(behind)

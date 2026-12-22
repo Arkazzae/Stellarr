@@ -224,13 +224,13 @@ impl State {
                 self.main.canvas.height(),
                 self.main.canvas.scale(),
             )),
-            "frame" => self.shots_frame(events, now).map(|()| String::new()),
+            "frame" => self.shots_frame(events).map(|()| String::new()),
             "quit" => {
                 events.exit();
                 Ok(String::new())
             }
             "shot" => {
-                self.shots_frame(events, now)?;
+                self.shots_frame(events)?;
                 let gpu = self.main.gpu.as_ref().ok_or("no GPU device")?;
                 let (width, height, rgba) = gpu.read()?;
                 std::fs::write(rest, rgba)?;
@@ -240,10 +240,10 @@ impl State {
         }
     }
     /// Draws a frame of the main window, waiting for the surface if it must.
-    fn shots_frame(&mut self, events: &ActiveEventLoop, now: u64) -> Result<()> {
+    fn shots_frame(&mut self, events: &ActiveEventLoop) -> Result<()> {
         let before = self.main.frames;
         for _ in 0..50 {
-            self.render(events, Role::Main, Mode::Interactive, now)?;
+            self.render(events, Role::Main, Mode::Interactive)?;
             if self.main.frames > before {
                 break;
             }
