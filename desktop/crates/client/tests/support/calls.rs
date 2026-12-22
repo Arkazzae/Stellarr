@@ -10,6 +10,27 @@ use stellarr_client::{
 use stellarr_media::{config::Config, server as media};
 
 const SECRET: &str = "disposable-media-control";
+
+/// A media server on this machine, and what an API needs to be set to for it.
+pub(super) async fn media_server() -> (media::Server, [(&'static str, String); 3]) {
+    let config = Config::from_lookup(|k| match k {
+        "STELLARR_MEDIA_BIND" | "STELLARR_MEDIA_CONTROL_BIND" => Some("127.0.0.1:0".into()),
+        "STELLARR_MEDIA_CONTROL_SECRET" => Some(SECRET.into()),
+        _ => None,
+    });
+    let media = media::start(config.unwrap()).await.unwrap();
+    let control = format!("http://{}", media.control_addr());
+    let settings = [
+        ("Rtc__MediaControlUrl", control),
+        ("Rtc__MediaControlSecret", SECRET.into()),
+        // Voice waits for its workers, which a test server runs by name.
+        (
+            "Testing__Workers",
+            "voice-media-events,voice-media-closer,realtime-sessions".into(),
+        ),
+    ];
+    (media, settings)
+}
 /// How long the server stays away: long enough to notice a sound that stopped.
 const AWAY: Duration = Duration::from_secs(8);
 
@@ -179,7 +200,7 @@ async fn through_a_restart(
     assert!(!both(sides, Duration::from_secs(6), |s| s.lost > 1).await);
 }
 
-async fn registered(server: &Server, account: Value) -> Http {
+pub(super) async fn registered(server: &Server, account: Value) -> Http {
     let url = format!("{}/api/auth/register", server.origin);
     let answer = http(&server.origin, None).post(url).json(&account);
     let answer = answer.send().await.unwrap().error_for_status().unwrap();
@@ -192,7 +213,7 @@ async fn registered(server: &Server, account: Value) -> Http {
     cookie.set_sensitive(true);
     http(&server.origin, Some(cookie))
 }
-async fn made(client: &Http, url: String, body: Value) -> Value {
+pub(super) async fn made(client: &Http, url: String, body: Value) -> Value {
     let answer = client.post(url).json(&body).send().await.unwrap();
     answer.error_for_status().unwrap().json().await.unwrap()
 }
@@ -200,22 +221,8 @@ async fn made(client: &Http, url: String, body: Value) -> Value {
 #[tokio::test(flavor = "current_thread")]
 #[ignore = "requires a local STELLARR_API_BIN and loopback sockets"]
 async fn a_call_of_two_goes_on_through_a_restart_of_the_server() {
-    let config = Config::from_lookup(|k| match k {
-        "STELLARR_MEDIA_BIND" | "STELLARR_MEDIA_CONTROL_BIND" => Some("127.0.0.1:0".into()),
-        "STELLARR_MEDIA_CONTROL_SECRET" => Some(SECRET.into()),
-        _ => None,
-    });
-    let media = media::start(config.unwrap()).await.unwrap();
-    let control = format!("http://{}", media.control_addr());
-    let settings = [
-        ("Rtc__MediaControlUrl", control.as_str()),
-        ("Rtc__MediaControlSecret", SECRET),
-        // Voice waits for its workers, which a test server runs by name.
-        (
-            "Testing__Workers",
-            "voice-media-events,voice-media-closer,realtime-sessions",
-        ),
-    ];
+    let (media, settings) = media_server().await;
+    let settings = settings.each_ref().map(|(k, v)| (*k, v.as_str()));
     let (mut server, code) = server_with(&settings);
     let origin = server.origin.clone();
     let password = format!("Qa7!{}", new_message_id());

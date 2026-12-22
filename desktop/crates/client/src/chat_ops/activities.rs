@@ -541,7 +541,7 @@ async fn launch(
     updates: mpsc::Sender<Event>,
     answered: &Arc<AtomicU16>,
 ) -> ResultWire<View> {
-    if !api.origin.starts_with("https://") && !cfg!(test) {
+    if !api.origin.starts_with("https://") && !cfg!(any(test, feature = "fixtures")) {
         return Err("Katalog aktywności wymaga HTTPS.");
     }
     let (place, wanted, replace) = match request {

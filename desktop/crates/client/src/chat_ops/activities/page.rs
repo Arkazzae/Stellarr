@@ -61,8 +61,8 @@ impl std::fmt::Debug for Page {
 
 /// The instance's origin, where it serves pages. Tests reach their server on
 /// a loopback port while its answers name `https://chat.test`.
-fn own_origin(api: &Api) -> &str {
-    #[cfg(test)]
+pub(super) fn own_origin(api: &Api) -> &str {
+    #[cfg(any(test, feature = "fixtures"))]
     if api.origin.starts_with("http://127.0.0.1:") {
         return "https://chat.test";
     }

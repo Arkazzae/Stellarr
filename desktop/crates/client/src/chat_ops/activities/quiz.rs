@@ -178,13 +178,7 @@ impl Quiz {
         let launch = &room.launch;
         let install = launch["install"].as_str().ok_or(INVALID)?;
         let api = &room.host.api;
-        let origin = &api.origin;
-        #[cfg(test)]
-        let origin = if origin.starts_with("http://127.0.0.1:") {
-            "https://chat.test"
-        } else {
-            origin.as_str()
-        };
+        let origin = super::page::own_origin(api);
         let key = asset_key(origin, launch["src"].as_str().ok_or(INVALID)?)?;
         let access = launch["access"]
             .as_str()
