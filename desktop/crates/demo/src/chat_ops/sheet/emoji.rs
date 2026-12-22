@@ -1,16 +1,19 @@
 //! The server's own emoji, the web's `EmojiPane`: a grid of them, and the
 //! editor of the one being added, which starts from its picture and offers
 //! the file's name as its code.
+use super::form::{field_face, field_tall};
 use super::frame::{Frame, Paint, sized};
 use super::panes::{Block, Tone, button};
 use super::piece::{Drawn, Piece, Said};
 use super::rows::Words;
+use super::typing::words_in;
 use super::*;
+use crate::chat_ops::card::Entry;
 use crate::controls::{Place, State, Well};
 use std::path::Path;
 use stellarr_client::images::emoji::Icon;
 use stellarr_ui::icons::draw as icon;
-use stellarr_ui::text::{Face, centred_in, in_input, mono};
+use stellarr_ui::text::{Face, centred_in, mono};
 
 /// An emoji being added.
 #[derive(Default)]
@@ -326,8 +329,9 @@ impl Piece for Editor {
             let look = Rect::new(at.x, start, at.width, 104);
             (look, at.x, start + 104 + 16)
         } else {
-            (Rect::new(at.x, start + 6, 80, 80), at.x + 96, start)
+            (Rect::new(at.x, start + 8, 80, 80), at.x + 96, start)
         };
+        let tall = field_tall(f);
         f.paint
             .push(Paint::Own(look, Box::new(Preview(self.picture))));
         let w = (right - x).max(60) as u32;
@@ -336,14 +340,15 @@ impl Piece for Editor {
         };
         let caption = web!("settings.emojiName").to_uppercase();
         line(f, Rect::new(x, y, w, 18), caption, LABEL, 18);
-        let row = Rect::new(x, y + 27, w, 42);
+        let row = Rect::new(x, y + 27, w, tall);
         f.paint.push(Paint::Own(row, Box::new(Colons)));
-        let field = Rect::new(row.x + 13, row.y, w.saturating_sub(26), 42);
+        let field = Rect::new(row.x + 13, row.y, w.saturating_sub(26), tall);
         f.targets.push((field, Hit::Field(LOOSE), true));
         f.paint.push(Paint::Own(field, Box::new(Code)));
         let file = crate::shell::ellipsize_face(&self.file, SMALL, w);
-        line(f, Rect::new(x, y + 75, w, 18), file, SMALL, 18);
-        let y = y + 93 + 12;
+        let y = y + 27 + tall as i32 + 6;
+        line(f, Rect::new(x, y, w, 18), file, SMALL, 18);
+        let y = y + 18 + 12;
         let help = web!("settings.emojiNameHelp");
         let x = if f.full { at.x } else { x };
         let w = (right - x).max(60) as u32;
@@ -402,25 +407,15 @@ impl Drawn for Code {
         };
         c.kit(Place::Sheet, CARD)
             .field(s, r, Well::Set, state, false);
-        let Some(draft) = c.sheet.field(LOOSE) else {
-            return;
-        };
-        let inner = Rect::new(
-            r.x + 14,
-            r.y + 4,
-            r.width.saturating_sub(28),
-            r.height.saturating_sub(8),
-        );
-        let caret = draft.caret.min(draft.body.len());
-        let before = mono::width(&draft.body[..caret], 14);
-        let left = inner.x - before.saturating_sub(inner.width.saturating_sub(4)) as i32;
-        let y = r.y + in_input(14, r.height);
-        s.with_clip(inner, |s| {
-            mono::draw(s, left, y, &draft.body, 14, INK);
-            if focus {
-                s.fill(Rect::new(left + before as i32, y - 1, 1, 20), INK);
-            }
-        });
+        if let Some((words, entry)) = self.entry(c, r) {
+            c.paint_entry(s, words, &entry, focus);
+        }
+    }
+    fn entry(&self, c: &ChatScene, r: Rect) -> Option<(Rect, Entry<Hit>)> {
+        let draft = c.sheet.field(LOOSE);
+        let mut entry = Entry::new(Hit::Field(LOOSE), draft, "", field_face(c.geometry.w));
+        entry.code = true;
+        Some((words_in(r, 15), entry))
     }
     fn said(&self) -> Said {
         Said {

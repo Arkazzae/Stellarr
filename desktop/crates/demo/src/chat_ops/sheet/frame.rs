@@ -1,8 +1,10 @@
 //! What stands in the server's, a channel's and a category's settings, which
 //! have the frame of [`SettingsShell`]: the blocks of the open pane, the save
 //! bar and the question over it.
+use super::typing::words_in;
 use super::*;
 use crate::appearance::rows::{Words, px, snap};
+use crate::chat_ops::card::{Area, Entry};
 use crate::controls::{Choice, Place, State, Well};
 use crate::dialog::VIEW_IN;
 use crate::settings_frame::{Danger, Dragged, PaneList, PaneTab, SaveBar, Scroller, SettingsShell};
@@ -10,7 +12,7 @@ use crate::shell::Bar;
 use panes::Block;
 use sorting::Sort;
 use stellarr_ui::icons::draw as icon;
-use stellarr_ui::text::{Face, centred_in, in_input, line_count};
+use stellarr_ui::text::{Face, centred_in, line_count};
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Hit {
@@ -42,8 +44,8 @@ pub(super) enum Paint {
     Text(Rect, String, u32, Color),
     /// Text in a web weight, wrapped at the given line pitch.
     Faced(Rect, String, Face, u32, Color),
-    /// A field; a few take their row's type for what is typed and the hint.
-    Field(Rect, usize, bool, &'static str, Option<(Face, Face)>),
+    /// A field, whether it takes several lines, its hint and its type.
+    Field(Rect, usize, bool, &'static str, Face),
     /// The field that searches.
     Search(Rect),
     Switch(Rect, bool, bool),
@@ -68,6 +70,35 @@ impl Paint {
             | Paint::Segment(at, ..)
             | Paint::Field(at, ..)
             | Paint::Own(at, _) => Some(*at),
+            _ => None,
+        }
+    }
+    /// What is typed in it and the box of its words, for a field.
+    pub(super) fn entry(&self, c: &ChatScene) -> Option<(Rect, Entry<Hit>)> {
+        match self {
+            Paint::Field(r, i, area, hint, face) => {
+                let mut entry = Entry::new(Hit::Field(*i), c.sheet.field(*i), *hint, *face);
+                let mut words = words_in(*r, 15);
+                if *area {
+                    // `.set-area`
+                    entry.ink = BODY;
+                    entry.area = Some(Area {
+                        pitch: face.size() * 155,
+                        pad: 11,
+                        down: c.sheet.down,
+                    });
+                    words.y += 1;
+                    words.height = words.height.saturating_sub(2);
+                }
+                Some((words, entry))
+            }
+            Paint::Search(r) => {
+                let (hint, face) = (web!("srv.members.search"), form::field_face(c.geometry.w));
+                let entry = Entry::new(Hit::Query, Some(&c.sheet.query), hint, face);
+                // `.ss-search`: the words start after the glass.
+                Some((words_in(*r, 39), entry))
+            }
+            Paint::Own(r, own) => own.entry(c, *r),
             _ => None,
         }
     }
@@ -129,6 +160,7 @@ impl Frame {
         match what {
             Scroller::List => self.shell.list_bar(&self.list),
             Scroller::Pane => self.shell.pane_bar(self.max, at),
+            Scroller::Field => None,
         }
     }
     pub(super) fn rect(&self, hit: &Hit) -> Option<(Rect, bool)> {
@@ -551,34 +583,21 @@ impl ChatScene {
                             face.draw(s, r.x, top + i as i32 * *pitch as i32, line, *color);
                         }
                     }
-                    Paint::Field(r, i, area, hint, faces) => {
-                        let on = focus == Some(&Hit::Field(*i));
-                        let draft = sheet.field(*i);
-                        let body = draft.map_or("", |d| d.body.as_str());
-                        let caret = draft.map_or(0, |d| d.caret);
-                        let faces = faces.unwrap_or((Face::regular(14), Face::regular(14)));
+                    Paint::Field(r, ..) | Paint::Search(r) => {
+                        let Some((words, entry)) = p.entry(self) else {
+                            continue;
+                        };
+                        let on = focus == Some(&entry.hit);
                         let state = State {
                             focus: on,
                             ..at(*r)
                         };
                         kit.field(s, *r, Well::Set, state, false);
-                        typing(s, *r, (body, caret), on, *area, hint, faces);
-                    }
-                    Paint::Search(r) => {
-                        let on = focus == Some(&Hit::Query);
-                        let state = State {
-                            focus: on,
-                            ..at(*r)
-                        };
-                        kit.field(s, *r, Well::Set, state, false);
-                        let y = r.y + (r.height as i32 - 16) / 2;
-                        icon(s, "search", r.x + 13, y, 16, DIM);
-                        // `.ss-search`: the words start 38 px in, after it.
-                        let room = Rect::new(r.x + 24, r.y, r.width - 24, r.height);
-                        let query = (sheet.query.body.as_str(), sheet.query.caret);
-                        let face = Face::regular(14);
-                        let hint = web!("srv.members.search");
-                        typing(s, room, query, on, false, hint, (face, face));
+                        if let Paint::Search(r) = p {
+                            let y = r.y + (r.height as i32 - 16) / 2;
+                            icon(s, "search", r.x + 13, y, 16, DIM);
+                        }
+                        self.paint_entry(s, words, &entry, on);
                     }
                     Paint::Switch(r, on, enabled) => {
                         let off = !*enabled;
@@ -738,22 +757,24 @@ impl ChatScene {
             return;
         }
         match e {
-            Event::Move(x, y) => self.pointer = Some((*x, *y)),
+            Event::Move(x, y) => {
+                self.pointer = Some((*x, *y));
+                self.drag_in_sheet();
+            }
             Event::Leave | Event::Blur => {
                 self.pointer = None;
                 self.sheet.pressed = None;
             }
             Event::Down => {
                 let hit = self.pointer.and_then(|(x, y)| f.hit(x, y));
-                if matches!(hit, Some(Hit::Field(_) | Hit::Query)) {
-                    self.sheet.focus = hit.clone();
-                }
+                self.point_in_sheet(hit.as_ref());
                 self.sheet.pressed = hit;
             }
             Event::Up => {
                 let hit = self.pointer.and_then(|(x, y)| f.hit(x, y));
+                let pressed = self.sheet.pressed.take();
                 if let Some(h) = hit
-                    && self.sheet.pressed.take().as_ref() == Some(&h)
+                    && pressed.as_ref() == Some(&h)
                 {
                     self.sheet.focus = Some(h.clone());
                     self.sheet_activate(h);
@@ -764,7 +785,10 @@ impl ChatScene {
                 if over(f.shell.nav) {
                     let at = i64::from(f.list.at) + d;
                     self.sheet.strip = Some(at.clamp(0, i64::from(f.list.most)) as i32);
-                } else {
+                    return;
+                }
+                let hit = self.pointer.and_then(|(x, y)| f.hit(x, y));
+                if !self.roll_in_sheet(hit.as_ref(), *d) {
                     self.sheet.scroll =
                         (self.sheet.scroll as i64 + d).clamp(0, f.max as i64) as i32;
                 }
@@ -795,8 +819,12 @@ impl ChatScene {
                 self.reach_sheet_stop(&f, r, h, scrolls);
             }
             Event::Key(Key::Escape) => self.sheet_close_requested(),
-            Event::Key(Key::Enter | Key::Submit) => match self.sheet.focus.clone() {
-                Some(Hit::Field(i)) if self.sheet_area(i) => self.sheet_text("\n"),
+            Event::Key(k @ (Key::Enter | Key::Submit)) => match self.sheet.focus.clone() {
+                Some(Hit::Field(_)) if self.sheet_takes_lines() => {
+                    if *k == Key::Enter {
+                        self.type_in_sheet("\n")
+                    }
+                }
                 Some(Hit::Field(LOOSE)) if self.sheet.pane == Pane::Webhooks => {
                     self.sheet_act(Act::CreateHook)
                 }
@@ -810,21 +838,19 @@ impl ChatScene {
                 Some(Hit::Field(_) | Hit::Query) | None => {}
                 Some(h) => self.sheet_activate(h),
             },
-            Event::Text(t) => self.sheet_text(t),
-            Event::Key(Key::SelectAll) => {
-                if let Some(d) = self.sheet_draft() {
-                    d.anchor = Some(0);
-                    d.caret = d.body.len();
-                }
+            Event::Text(t) => match self.sheet.focus.clone() {
+                Some(Hit::Field(_) | Hit::Query) => self.type_in_sheet(t),
+                Some(h) if t == " " => self.sheet_activate(h),
+                _ => {}
+            },
+            Event::Key(Key::SelectAll) => self.pick_all_in_sheet(),
+            Event::Key(k @ (Key::Copy | Key::Cut)) => self.take_from_sheet(*k == Key::Cut),
+            Event::Extend(k) => {
+                self.edit_in_sheet(*k, true);
             }
-            Event::Key(
-                k @ (Key::Left | Key::Right | Key::Delete | Key::Backspace | Key::Home | Key::End),
-            ) if self.sheet_draft().is_some() => {
-                if let Some(d) = self.sheet_draft() {
-                    d.edit(*k)
-                }
-                self.sheet.saved = false;
-            }
+            Event::Key(k) if self.edit_in_sheet(*k, false) => {}
+            Event::Key(Key::Home) => self.sheet.scroll = 0,
+            Event::Key(Key::End) => self.sheet.scroll = f.max,
             Event::Key(Key::Up) => self.sheet.scroll = (self.sheet.scroll - 48).max(0),
             Event::Key(Key::Down) => self.sheet.scroll = (self.sheet.scroll + 48).min(f.max),
             Event::Key(Key::PageUp) => {
@@ -839,12 +865,20 @@ impl ChatScene {
     /// Drags the scrollbars of the list and the pane.
     fn sheet_bar_event(&mut self, e: &Event, f: &Frame) -> bool {
         let at = self.sheet.scroll;
-        let bar = |what| f.scroll_bar(what, at);
+        // A press only finds the textarea's where the pane shows it.
+        let on = self.pointer.and_then(|(x, y)| f.hit(x, y));
+        let seen = !matches!(e, Event::Down) || matches!(on, Some(Hit::Field(_)));
+        let typed = self.sheet_field_bar(f).filter(|_| seen);
+        let bar = |what| match what {
+            Scroller::Field => typed,
+            _ => f.scroll_bar(what, at),
+        };
         match self.sheet.grip.hear(e, self.pointer, bar) {
             Dragged::No => return false,
             Dragged::Used => {}
             Dragged::To(Scroller::List, at) => self.sheet.strip = Some(at),
             Dragged::To(Scroller::Pane, at) => self.sheet.scroll = at,
+            Dragged::To(Scroller::Field, at) => self.sheet.down = at,
         }
         if let Event::Move(x, y) = e {
             self.pointer = Some((*x, *y))
@@ -865,84 +899,21 @@ impl ChatScene {
             self.show_sheet_tab(p)
         }
         self.sheet.focus = Some(h);
+        self.tabbed_in_sheet();
         if scrolls {
-            let (top, bottom) = (
-                f.body.y + 8,
-                f.body.y + f.body.height as i32 - f.save.map_or(16, |s| s.height as i32 + 32),
-            );
-            if r.y < top {
-                self.sheet.scroll = (self.sheet.scroll - (top - r.y)).max(0);
-            } else if r.y + r.height as i32 > bottom {
-                self.sheet.scroll =
-                    (self.sheet.scroll + (r.y + r.height as i32 - bottom)).min(f.max);
-            }
+            self.show_in_pane(f, r);
         }
     }
-    /// Whether a field holds more than a line.
-    fn sheet_area(&self, i: usize) -> bool {
-        // The server's description, or a channel's topic.
-        matches!(self.sheet.pane, Pane::Overview | Pane::Room) && i == 1
-    }
-    fn sheet_draft(&mut self) -> Option<&mut Draft> {
-        let sound = self.sheet.sound.is_some() && self.sheet.waiting(Wait::Save);
-        if self.sheet.adding.sending || sound {
-            // A name on its way stays as it was sent.
-            return None;
+    /// Scrolls the pane as little as shows the control at `r`.
+    pub(super) fn show_in_pane(&mut self, f: &Frame, r: Rect) {
+        let foot = f.save.map_or(16, |s| s.height as i32 + 32);
+        let (top, bottom) = (f.body.y + 8, f.body.y + f.body.height as i32 - foot);
+        let end = r.y + r.height as i32;
+        if r.y < top {
+            self.sheet.scroll = (self.sheet.scroll - (top - r.y)).max(0);
+        } else if end > bottom {
+            self.sheet.scroll = (self.sheet.scroll + end - bottom).min(f.max);
         }
-        let s = &mut self.sheet;
-        match s.focus {
-            Some(Hit::Field(i)) if i >= LOOSE => {
-                s.loose
-                    .resize_with(s.loose.len().max(i - LOOSE + 1), Draft::default);
-                s.loose.get_mut(i - LOOSE)
-            }
-            Some(Hit::Field(i)) => s.form.fields.get_mut(i),
-            Some(Hit::Query) => Some(&mut s.query),
-            _ => None,
-        }
-    }
-    fn sheet_text(&mut self, text: &str) {
-        let limit: usize = match (self.sheet.focus.clone(), self.sheet.pane) {
-            (Some(Hit::Field(0)), Pane::Overview) => 80,
-            (Some(Hit::Field(_)), Pane::Overview) => overview::ABOUT_MOST,
-            (Some(Hit::Field(_)), Pane::Emoji) => 32,
-            (Some(Hit::Field(_)), Pane::Webhooks) => 64,
-            (Some(Hit::Field(_)), Pane::Roles) => 32,
-            (Some(Hit::Field(_)), Pane::Sounds) => sounds::NAME_LIMIT,
-            (Some(Hit::Field(1)), Pane::Room) => overview::ABOUT_MOST,
-            (Some(Hit::Field(_)), Pane::Room) => 60,
-            _ => 100,
-        };
-        let area = matches!(self.sheet.focus, Some(Hit::Field(i)) if self.sheet_area(i));
-        let mut value = text
-            .replace("\r\n", "\n")
-            .replace('\r', "\n")
-            .replace('\t', " ");
-        if !area {
-            value = value.replace('\n', " ");
-        }
-        value.retain(|c| !c.is_control() || c == '\n');
-        if self.sheet.pane == Pane::Emoji {
-            value = emoji::sanitised(&value);
-        }
-        let Some(d) = self.sheet_draft() else { return };
-        // The web's `maxlength` counts UTF-16 units.
-        let count = |t: &str| t.encode_utf16().count();
-        let mut room = limit.saturating_sub(count(&d.body) - count(&d.body[d.selection()]));
-        let value: String = value
-            .chars()
-            .take_while(|c| {
-                let n = c.len_utf16();
-                let fits = n <= room;
-                room = room.saturating_sub(n);
-                fits
-            })
-            .collect();
-        if !value.is_empty() {
-            d.insert(&value);
-        }
-        self.sheet.saved = false;
-        self.sheet.blocked &= self.sheet.dirty();
     }
     pub(super) fn sheet_activate(&mut self, hit: Hit) {
         match hit {
@@ -972,75 +943,4 @@ impl ChatScene {
             Hit::Item(i) => self.choose_sheet_item(i),
         }
     }
-}
-/// The lines of a text area `w` wide: words wrap, and a line break breaks.
-fn written(text: &str, face: Face, w: u32) -> Vec<&str> {
-    let mut lines = vec![];
-    for part in text.split('\n') {
-        let before = lines.len();
-        lines.extend(face.wrap(part, w.max(1)));
-        if lines.len() == before {
-            lines.push("")
-        }
-    }
-    lines
-}
-/// What stands in the box of a text field, and its caret while `on`.
-pub(super) fn typing(
-    s: &mut Surface,
-    r: Rect,
-    (body, caret): (&str, usize),
-    on: bool,
-    area: bool,
-    hint: &str,
-    (face, hint_face): (Face, Face),
-) {
-    let inner = Rect::new(
-        r.x + 14,
-        r.y + 4,
-        r.width.saturating_sub(28),
-        r.height.saturating_sub(8),
-    );
-    // `.set-area` sets its lines at 1.55 under 12 px of edge and padding; the
-    // caret stands a pixel out of the text at either end.
-    let first = |face: Face| {
-        r.y + if area {
-            let line = face.size() * 155;
-            12 + centred_in(face.size(), line, line / 100)
-        } else {
-            in_input(face.size(), r.height)
-        }
-    };
-    let caret_bar = |x: i32, y: i32, face: Face| Rect::new(x, y - 1, 1, face.size() + 6);
-    s.with_clip(inner, |s| {
-        if body.is_empty() {
-            let y = first(hint_face);
-            hint_face.draw(s, inner.x, y, hint, DIM);
-            if on {
-                s.fill(caret_bar(inner.x, y, hint_face), INK);
-            }
-            return;
-        }
-        if area {
-            let row = |i: usize| first(face) + i as i32 * (face.size() * 155) as i32 / 100;
-            let lines = |text| written(text, face, inner.width);
-            for (i, line) in lines(body).into_iter().enumerate() {
-                face.draw(s, inner.x, row(i), line, BODY);
-            }
-            if on {
-                let before = lines(&body[..caret.min(body.len())]);
-                let last = before.last().copied().unwrap_or("");
-                let x = inner.x + face.width(last) as i32;
-                s.fill(caret_bar(x, row(before.len().max(1) - 1), face), INK);
-            }
-            return;
-        }
-        let at = face.caret_x(body, caret);
-        let left = inner.x - at.saturating_sub(inner.width.saturating_sub(4)) as i32;
-        let y = first(face);
-        face.draw(s, left, y, body, INK);
-        if on {
-            s.fill(caret_bar(left + at as i32, y, face), INK);
-        }
-    });
 }

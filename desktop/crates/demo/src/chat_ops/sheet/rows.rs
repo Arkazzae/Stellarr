@@ -1,10 +1,13 @@
 //! The rows of the lists of people, bans and links, the web's `.sec-row`:
 //! who or what at the start, its name over a line of detail, and what can
 //! be done with it at the end.
-use super::frame::{Frame, Paint, sized, typing};
+use super::form::{field_face, field_tall};
+use super::frame::{Frame, Paint, sized};
 use super::panes::{Block, Button};
 use super::piece::{Drawn, Piece, Said};
+use super::typing::words_in;
 use super::*;
+use crate::chat_ops::card::Entry;
 use crate::controls::{Place, State, Well};
 use stellarr_ui::icons::draw as icon;
 use stellarr_ui::motion::{FAST, Pose};
@@ -87,13 +90,15 @@ struct Body {
     title: String,
     code: bool,
     detail: (String, Color),
+    /// How tall the field in the name's place is.
+    field: Option<u32>,
     at: Rect,
 }
 impl Row {
     /// The name's height in tenths of a pixel: 1.6 of its size a line.
-    fn title_height(&self, w: u32) -> u32 {
+    fn title_height(&self, f: &Frame, w: u32) -> u32 {
         if self.field.is_some() {
-            420
+            10 * field_tall(f)
         } else if self.code {
             208 * mono::wrap(&self.title, 13, w).count() as u32
         } else {
@@ -118,7 +123,7 @@ impl Piece for Row {
             "" => 0,
             text => 20 + 174 * DETAIL.line_count(text, copy_w),
         };
-        let exact = self.title_height(copy_w) + detail;
+        let exact = self.title_height(f, copy_w) + detail;
         let copy = (exact + 5) / 10;
         let tall = sizes.iter().map(|s| s.1).max().unwrap_or(0);
         let mut high = copy.max(if face > 0 { 32 } else { 0 });
@@ -139,11 +144,12 @@ impl Piece for Row {
                 title: self.title,
                 code: self.code,
                 detail: (self.detail, if self.field.is_some() { RED } else { DIM }),
+                field: self.field.is_some().then(|| field_tall(f)),
                 at: text,
             }),
         ));
         if let Some((slot, name)) = self.field {
-            let r = Rect::new(text.x, text.y, copy_w, 42);
+            let r = Rect::new(text.x, text.y, copy_w, field_tall(f));
             f.targets.push((r, Hit::Field(slot), true));
             f.paint.push(Paint::Own(r, Box::new(Typed { slot, name })));
         }
@@ -186,8 +192,8 @@ impl Drawn for Body {
         // Lines are set in tenths of a pixel, as their pitch is.
         let mut y = at.y * 10;
         let (detail, ink) = &self.detail;
-        if self.title.is_empty() {
-            y += 420;
+        if let Some(tall) = self.field {
+            y += 10 * tall as i32;
         } else if self.code {
             for line in mono::wrap(&self.title, 13, w) {
                 let lead = centred_in(13, 13 * 160, 21);
@@ -220,10 +226,14 @@ impl Drawn for Typed {
         let state = State { focus, ..at };
         c.kit(Place::Sheet, CARD)
             .field(s, r, Well::Set, state, false);
+        if let Some((words, entry)) = self.entry(c, r) {
+            c.paint_entry(s, words, &entry, focus);
+        }
+    }
+    fn entry(&self, c: &ChatScene, r: Rect) -> Option<(Rect, Entry<Hit>)> {
         let draft = c.sheet.field(self.slot);
-        let typed = draft.map_or(("", 0), |d| (d.body.as_str(), d.caret));
-        let face = Face::regular(14);
-        typing(s, r, typed, focus, false, "", (face, face));
+        let entry = Entry::new(Hit::Field(self.slot), draft, "", field_face(c.geometry.w));
+        Some((words_in(r, 15), entry))
     }
     fn said(&self) -> Said {
         Said {

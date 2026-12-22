@@ -3,7 +3,7 @@
 //! preview shows the server where it will live. After the web's
 //! `ServerCreateModal`; what the steps hold and send is `making`'s.
 use super::*;
-use crate::chat_ops::card::{Deed, Glyph, Tile, end, initials};
+use crate::chat_ops::card::{Area, Deed, Glyph, Tile, end, initials};
 use crate::chat_ops::sheet::making::{ABOUT, By, Link, NAME, TEXT, VOICE};
 
 const SMALL: Face = Face::regular(13);
@@ -457,14 +457,18 @@ impl ChatScene {
         let (face, _) = step_text(full);
         let hit = Hit::Field(ABOUT);
         let at = Rect::new(p.x, p.top(), p.w, 76);
-        let text = Rect::new(at.x + 15, at.y + 11, at.width.saturating_sub(30), 64);
+        let text = Rect::new(at.x + 15, at.y + 1, at.width.saturating_sub(30), 74);
         let busy = self.creating();
         let label = web!("shell.serverDescription");
         let said = Said::new(Role::MultilineTextInput, label);
         p.stop(at, hit.clone(), busy, said);
         let hint = web!("shell.serverDescriptionPlaceholder");
         let mut entry = Entry::new(hit.clone(), self.sheet.field(ABOUT), hint, face);
-        entry.area = Some(face.size() * 150);
+        entry.area = Some(Area {
+            pitch: face.size() * 150,
+            pad: 10,
+            down: self.sheet.down,
+        });
         let pieces = vec![
             Piece::Well(at, hit, Well::Step, false),
             Piece::Entry(text, entry),

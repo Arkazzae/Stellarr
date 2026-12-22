@@ -523,6 +523,7 @@ impl ChatScene {
             match dragged {
                 Dragged::To(Scroller::List, at) => a.nav_scroll = at,
                 Dragged::To(Scroller::Pane, at) => a.scroll = at,
+                Dragged::To(Scroller::Field, _) => {}
                 _ => {}
             }
             if let Event::Move(x, y) = e {

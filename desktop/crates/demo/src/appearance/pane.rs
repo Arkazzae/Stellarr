@@ -225,6 +225,7 @@ impl Layout {
         match what {
             Scroller::List => self.shell.list_bar(&self.list),
             Scroller::Pane => self.shell.pane_bar(self.max, self.offset),
+            Scroller::Field => None,
         }
     }
     /// How far up a decoration is drawn from where it was laid out.

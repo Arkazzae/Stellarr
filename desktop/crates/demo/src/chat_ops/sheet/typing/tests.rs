@@ -1,0 +1,109 @@
+use super::super::tests::{ADMIN, act, click, opened};
+use super::*;
+
+/// The settings with the pointer `x` px into the field's words and `y` px
+/// under the top of its box.
+fn at(s: &mut ChatScene, field: &Hit, x: i32, y: i32) {
+    let (words, _) = s.sheet_entry(field).expect("the field");
+    let (r, _) = s.sheet_frame().rect(field).expect("the field");
+    s.event(Event::Move(words.x + x, r.y + y), 0);
+}
+fn draft(s: &ChatScene, i: usize) -> (&str, usize, &str) {
+    let d = s.sheet.field(i).expect("a draft");
+    (&d.body, d.caret, &d.body[d.selection()])
+}
+const NAME: Hit = Hit::Field(0);
+const ABOUT: Hit = Hit::Field(1);
+
+#[test]
+fn words_in_the_settings_are_picked_with_the_pointer_and_copied() {
+    let mut s = opened(1280, 800, ADMIN, "owner", Pane::Overview);
+    let face = form::field_face(1280);
+    let upto = |text: &str| face.width(text) as i32;
+    at(&mut s, &NAME, upto("Ogn"), 20);
+    s.event(Event::Down, 0);
+    assert_eq!(draft(&s, 0), ("Ognisko", 3, ""));
+    at(&mut s, &NAME, upto("Ognis"), 20);
+    assert_eq!(draft(&s, 0).2, "is");
+    // Let go beside the field, it is held no more.
+    s.event(Event::Move(5, 5), 0);
+    let picked = draft(&s, 0).2.to_owned();
+    s.event(Event::Up, 0);
+    at(&mut s, &NAME, upto("Ognisk"), 20);
+    assert_eq!(draft(&s, 0).2, picked);
+    // The keys pick on from there, and copy or cut it.
+    s.event(Event::Key(Key::Home), 0);
+    s.event(Event::Extend(Key::Right), 0);
+    s.event(Event::Extend(Key::Right), 0);
+    s.event(Event::Key(Key::Copy), 0);
+    assert!(matches!(s.take_action(), Some(Action::Copy(t)) if t == "Og"));
+    assert!(!s.sheet.dirty());
+    s.event(Event::Key(Key::Cut), 0);
+    assert!(matches!(s.take_action(), Some(Action::Copy(t)) if t == "Og"));
+    assert_eq!(draft(&s, 0), ("nisko", 0, ""));
+    assert!(s.sheet.dirty());
+    // A press on nothing takes the keyboard from the field.
+    let body = s.sheet_frame().body;
+    s.event(Event::Move(body.x + 2, body.y + 2), 0);
+    s.event(Event::Down, 0);
+    s.event(Event::Up, 0);
+    s.event(Event::Text("x".into()), 0);
+    assert_eq!(draft(&s, 0).0, "nisko");
+}
+
+#[test]
+fn a_long_description_scrolls_in_its_own_box() {
+    let mut s = opened(1280, 800, ADMIN, "owner", Pane::Overview);
+    click(&mut s, ABOUT);
+    s.event(Event::Key(Key::SelectAll), 0);
+    s.event(Event::Text("1\n2\n3\n4\n5\n6".into()), 0);
+    let (end, pane) = (s.sheet.down, s.sheet.scroll);
+    assert!(end > 0);
+    // Up goes a line up, not up the pane, and the box follows it.
+    for _ in 0..5 {
+        s.event(Event::Key(Key::Up), 0);
+    }
+    assert_eq!(draft(&s, 1).1, 1);
+    assert!(s.sheet.down < end && s.sheet.scroll == pane);
+    // The wheel turns the box to its end before it turns the pane.
+    at(&mut s, &ABOUT, 40, 44);
+    s.event(Event::Scroll(500), 0);
+    assert!(s.sheet.down >= end && s.sheet.scroll == pane);
+    s.event(Event::Scroll(40), 0);
+    assert_eq!(s.sheet.scroll, (pane + 40).min(s.sheet_frame().max));
+    // Its scrollbar is dragged up again.
+    let bar = s.sheet_field_bar(&s.sheet_frame()).expect("a scrollbar");
+    let thumb = bar.thumb();
+    s.event(Event::Move(thumb.x + 4, thumb.y + 4), 0);
+    s.event(Event::Down, 0);
+    s.event(Event::Move(thumb.x + 4, 0), 0);
+    s.event(Event::Up, 0);
+    assert_eq!(s.sheet.down, 0);
+    // Another pane begins at its top.
+    s.sheet.down = 9;
+    s.sheet.form.reset();
+    click(&mut s, Hit::Nav(Pane::Members));
+    assert_eq!((s.sheet.pane, s.sheet.down), (Pane::Members, 0));
+}
+
+#[test]
+fn tab_picks_a_line_and_leaves_a_textareas_caret() {
+    let mut s = opened(1280, 800, ADMIN, "owner", Pane::Overview);
+    while s.sheet.focus != Some(NAME) {
+        s.event(Event::Tab { reverse: false }, 0);
+    }
+    assert_eq!(draft(&s, 0).2, "Ognisko");
+    while s.sheet.focus != Some(ABOUT) {
+        s.event(Event::Tab { reverse: false }, 0);
+    }
+    assert_eq!(draft(&s, 1).2, "");
+}
+
+#[test]
+fn space_presses_the_focused_control() {
+    let mut s = opened(1280, 800, ADMIN, "owner", Pane::Bans);
+    let unban = act(&s, |a| matches!(a, Act::Unban(..)));
+    s.sheet.focus = Some(unban);
+    s.event(Event::Text(" ".into()), 0);
+    assert!(s.take_action().is_some() || s.sheet.confirm.is_some());
+}

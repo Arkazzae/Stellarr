@@ -227,6 +227,7 @@ impl ChatScene {
     /// Each step opens on its first field or its chosen answer, as the
     /// web's does.
     fn making_focus(&mut self) {
+        self.sheet.down = 0;
         let m = &self.sheet.making;
         self.sheet.focus = Some(match m.step {
             1 => Hit::Field(NAME),

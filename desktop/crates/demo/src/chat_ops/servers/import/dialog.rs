@@ -1067,6 +1067,7 @@ impl ChatScene {
                 match what {
                     Scroller::List => w.list = at,
                     Scroller::Pane => w.scroll = at,
+                    Scroller::Field => {}
                 }
                 return true;
             }

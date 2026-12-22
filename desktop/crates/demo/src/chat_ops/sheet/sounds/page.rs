@@ -1,9 +1,12 @@
 //! `.sound-editor`: one sound on a page of its own: the way back, its symbol
 //! and name, the stretch of the recording that plays, and saving.
-use super::super::frame::{Frame, Paint, sized, typing};
+use super::super::form::field_face;
+use super::super::frame::{Frame, Paint, sized};
 use super::super::panes::Button;
 use super::super::piece::{Drawn, Piece, Said};
+use super::super::typing::words_in;
 use super::*;
+use crate::chat_ops::card::Entry;
 use crate::controls::{Place, State, Well};
 use stellarr_ui::icons::draw as icon;
 use stellarr_ui::motion::{FAST, Pose};
@@ -293,14 +296,18 @@ impl Drawn for Called {
         let state = State { focus, ..at };
         c.kit(Place::Sheet, SHEET)
             .field(s, r, Well::Set, state, false);
-        let draft = c.sheet.field(LOOSE);
-        let typed = draft.map_or(("", 0), |d| (d.body.as_str(), d.caret));
-        let face = Face::regular(14);
-        // 56 px stay free at the end for the count.
-        let room = Rect::new(r.x, r.y, r.width.saturating_sub(42), r.height);
-        typing(s, room, typed, focus, false, "", (face, face));
+        if let Some((words, entry)) = self.entry(c, r) {
+            c.paint_entry(s, words, &entry, focus);
+        }
         let x = r.x + r.width as i32 - 12 - COUNT.width(&self.count) as i32;
         COUNT.draw(s, x, r.y + centred(11, r.height), &self.count, DIM);
+    }
+    fn entry(&self, c: &ChatScene, r: Rect) -> Option<(Rect, Entry<Hit>)> {
+        let draft = c.sheet.field(LOOSE);
+        let entry = Entry::new(Hit::Field(LOOSE), draft, "", field_face(c.geometry.w));
+        // 56 px stay free at the end for the count.
+        let room = Rect::new(r.x, r.y, r.width.saturating_sub(42), r.height);
+        Some((words_in(room, 15), entry))
     }
     fn said(&self) -> Said {
         Said {

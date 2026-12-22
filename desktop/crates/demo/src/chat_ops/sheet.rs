@@ -35,6 +35,7 @@ mod sorting;
 mod sounds;
 #[cfg(test)]
 mod tests;
+mod typing;
 mod unread;
 use super::confirm::Confirm;
 use crate::settings_frame::{Grip, flashed};
@@ -368,6 +369,8 @@ pub(crate) struct Sheet {
     focus: Option<Hit>,
     pressed: Option<Hit>,
     scroll: i32,
+    /// How far the textarea in the pane is scrolled: there is one at most.
+    down: i32,
     /// How far the list of panes is scrolled; none shows the open pane.
     strip: Option<i32>,
     /// The scrollbar the pointer holds, on a dialog's card too.
@@ -715,6 +718,7 @@ impl ChatScene {
             c.sheet.pane = pane;
             c.sheet.role = None;
             c.sheet.scroll = 0;
+            c.sheet.down = 0;
             c.sheet.error.clear();
             c.sheet.saved = false;
             c.sheet.confirm = None;

@@ -356,6 +356,8 @@ fn tab_face(phone: bool, on: bool) -> Face {
 pub(crate) enum Scroller {
     List,
     Pane,
+    /// A textarea in the pane.
+    Field,
 }
 /// What the pointer made of the scrollbars.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -398,7 +400,7 @@ impl Grip {
         let (Event::Down, Some((x, y))) = (e, pointer) else {
             return Dragged::No;
         };
-        for what in [Scroller::List, Scroller::Pane] {
+        for what in [Scroller::Field, Scroller::List, Scroller::Pane] {
             let Some(b) = bar(what).filter(|b| b.track().contains(x, y)) else {
                 continue;
             };
@@ -683,6 +685,7 @@ mod tests {
         let bars = |what| match what {
             Scroller::List => shell.list_bar(&list),
             Scroller::Pane => shell.pane_bar(500, 0),
+            Scroller::Field => None,
         };
         let thumb = bars(Scroller::Pane).unwrap().thumb();
         let mut grip = Grip::default();

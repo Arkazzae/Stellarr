@@ -1,6 +1,7 @@
 //! Everyone on the server with their role, the web's `MembersPane`. The
 //! role is a pill that opens the list of roles; kicking and banning are in
 //! the menu beside it.
+use super::form::field_tall;
 use super::frame::{Frame, Paint};
 use super::menu::Item;
 use super::panes::{Block, Tone, button, tint};
@@ -13,10 +14,10 @@ use stellarr_client::chat_ops::agenda::clock;
 struct Find;
 impl Piece for Find {
     fn place(self: Box<Self>, f: &mut Frame, at: Rect) -> u32 {
-        let r = Rect::new(at.x, at.y + 16, at.width, 46);
+        let r = Rect::new(at.x, at.y + 16, at.width, field_tall(f));
         f.paint.push(Paint::Search(r));
         f.targets.push((r, Hit::Query, true));
-        68
+        16 + r.height + 6
     }
     fn ruled(&self) -> bool {
         false

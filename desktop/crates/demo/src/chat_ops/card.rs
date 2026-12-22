@@ -6,12 +6,13 @@ use super::*;
 use crate::accessibility::{Snapshot, Target, typed::Wrap};
 use crate::controls::{Button, Look, Place, State, Well};
 use crate::settings_frame::{Dragged, Scroller};
-use crate::shell::Bar;
+use crate::shell::{BAR, Bar};
 use accesskit::{Action as Request, Node, Role, Toggled};
 use std::ops::Range;
 use stellarr_ui::icons::draw as icon;
 use stellarr_ui::motion::{BASE, FAST, Keyframes, Pose, SLOW, STANDARD};
-use stellarr_ui::text::{Face, LineBox, centred_in, in_input};
+use stellarr_ui::text::{Face, LineBox, centred_in, in_input, mono};
+use unicode_segmentation::UnicodeSegmentation;
 mod hold;
 pub(crate) use hold::{Heard, Hold};
 
@@ -75,6 +76,26 @@ impl Deed {
     }
 }
 
+/// How a textarea lays its lines in its box, which is all within its edge.
+#[derive(Clone, Copy)]
+pub(crate) struct Area {
+    /// Their height in hundredths of a pixel.
+    pub pitch: u32,
+    /// What stays free over the first and under the last.
+    pub pad: i32,
+    /// How far it is scrolled.
+    pub down: i32,
+}
+impl Area {
+    /// How far down the letters of its `i`th line stand.
+    fn line(self, face: Face, i: usize) -> i32 {
+        let first = centred_in(face.size(), self.pitch, self.pitch / 100);
+        self.pad + first + (i as u32 * self.pitch / 100) as i32
+    }
+}
+/// What stays free beside a textarea's words.
+const ASIDE: u32 = 14;
+
 /// What is typed in a field, or its hint, and the caret.
 #[derive(Clone)]
 pub(crate) struct Entry<H> {
@@ -85,10 +106,13 @@ pub(crate) struct Entry<H> {
     pub hint: String,
     pub face: Face,
     pub hint_face: Face,
+    pub ink: Color,
     /// `text-transform: uppercase`, which leaves what was typed alone.
     pub upper: bool,
-    /// A textarea's line height in hundredths of a pixel.
-    pub area: Option<u32>,
+    /// In the code font, on its grid.
+    pub code: bool,
+    /// Set where it takes several lines.
+    pub area: Option<Area>,
 }
 impl<H> Entry<H> {
     pub fn new(hit: H, draft: Option<&Draft>, hint: impl Into<String>, face: Face) -> Self {
@@ -100,7 +124,9 @@ impl<H> Entry<H> {
             hint: hint.into(),
             face,
             hint_face: face,
+            ink: INK,
             upper: false,
+            code: false,
             area: None,
         }
     }
@@ -115,12 +141,28 @@ impl<H> Entry<H> {
             ..Self::new(hit, None, "", face)
         }
     }
+    /// How far into `text` the caret before byte `at` stands.
+    fn along_to(&self, text: &str, at: usize) -> u32 {
+        if self.code {
+            mono::width(&text[..at], self.face.size())
+        } else {
+            self.face.caret_x(text, at)
+        }
+    }
+    /// The byte of `text` that a press `x` into it is nearest to.
+    fn byte_at(&self, text: &str, x: u32) -> usize {
+        if self.code {
+            mono::caret_at(text, self.face.size(), x)
+        } else {
+            self.face.caret_at(text, x)
+        }
+    }
     /// How far what is typed is pushed left to keep the caret in `width`.
     fn pushed(&self, on: bool, width: u32) -> i32 {
         if !on {
             return 0;
         }
-        let at = self.face.caret_x(&self.shown(&self.body), self.shown_at());
+        let at = self.along_to(&self.shown(&self.body), self.shown_at(self.caret));
         at.saturating_sub(width.saturating_sub(2)) as i32
     }
     fn shown(&self, text: &str) -> String {
@@ -130,19 +172,18 @@ impl<H> Entry<H> {
             text.to_owned()
         }
     }
-    fn shown_at(&self) -> usize {
-        self.shown(&self.body[..self.caret.min(self.body.len())])
-            .len()
+    /// Where byte `at` of `body` is in what is shown of it.
+    fn shown_at(&self, at: usize) -> usize {
+        self.shown(&self.body[..at.min(self.body.len())]).len()
     }
     /// The byte of `body` a press at `x` and `y` puts the caret before.
     pub fn at(&self, r: Rect, on: bool, x: i32, y: i32) -> usize {
-        if let Some(pitch) = self.area {
-            let lines = self.lines(r.width);
-            let row = (y - r.y).max(0) as u32 * 100 / pitch.max(1);
-            let row = row as usize + self.skipped(&lines, r, on, pitch);
-            let line = lines[row.min(lines.len() - 1)].clone();
+        if let Some(area) = self.area {
+            let (lines, most) = self.laid(r, area);
+            let far = y - r.y - area.pad + area.down.clamp(0, most);
+            let row = (far.max(0) as u32 * 100 / area.pitch) as usize;
             let past = (x - r.x).max(0) as u32;
-            return line.start + self.face.caret_at(&self.body[line], past);
+            return self.on_line(&lines, row.min(lines.len() - 1), past);
         }
         let from = r.x - self.pushed(on, r.width);
         let past = (x - from).max(0) as u32;
@@ -156,26 +197,57 @@ impl<H> Entry<H> {
                 .last()
                 .unwrap_or(0);
         }
-        self.face.caret_at(&self.body, past)
+        self.byte_at(&self.body, past)
     }
-    /// The lines of a textarea `width` wide, as ranges of `body`: words wrap
-    /// and a written line break always breaks.
+    /// The lines of a textarea with `width` for its words, as ranges of
+    /// `body`: a written line break always breaks.
     fn lines(&self, width: u32) -> Vec<Range<usize>> {
-        let start = self.body.as_ptr() as usize;
         let mut lines = vec![];
+        let mut from = 0;
         for part in self.body.split('\n') {
-            let from = part.as_ptr() as usize - start;
-            let mut any = false;
-            for line in self.face.wrap(part, width.max(1)) {
-                let at = line.as_ptr() as usize - start;
-                lines.push(at..at + line.len());
-                any = true;
+            let end = from + part.len();
+            let mut at = from;
+            while at < end {
+                let next = at + broken(self.face, &self.body[at..end], width);
+                lines.push(at..next);
+                at = next;
             }
-            if !any {
+            if part.is_empty() {
                 lines.push(from..from);
             }
+            from = end + 1;
         }
         lines
+    }
+    /// The lines of a textarea in `r`, and how far it scrolls. While it does,
+    /// its scrollbar takes its width from the words.
+    fn laid(&self, r: Rect, area: Area) -> (Vec<Range<usize>>, i32) {
+        let most = |lines: &[Range<usize>]| {
+            let tall = lines.len() as u32 * area.pitch / 100;
+            (tall as i32 + 2 * area.pad - r.height as i32).max(0)
+        };
+        let lines = self.lines(r.width);
+        if most(&lines) == 0 {
+            return (lines, 0);
+        }
+        let lines = self.lines(r.width.saturating_sub(BAR));
+        let most = most(&lines);
+        (lines, most)
+    }
+    /// The byte that `x` into the `i`th of `lines` is nearest to.
+    fn on_line(&self, lines: &[Range<usize>], i: usize, x: u32) -> usize {
+        let line = lines[i].clone();
+        (line.start + self.byte_at(&self.body[line], x)).min(self.last(lines, i))
+    }
+    /// The furthest the caret gets on the `i`th of `lines`: one that goes on
+    /// in the next ends before the space it breaks at.
+    fn last(&self, lines: &[Range<usize>], i: usize) -> usize {
+        let line = lines[i].clone();
+        if lines.get(i + 1).is_none_or(|next| next.start > line.end) {
+            return line.end;
+        }
+        let mut letters = self.body[line.clone()].grapheme_indices(true);
+        line.start + letters.next_back().map_or(0, |(at, _)| at)
     }
     /// The line the caret is on among `lines`.
     fn caret_line(&self, lines: &[Range<usize>]) -> usize {
@@ -184,99 +256,124 @@ impl<H> Entry<H> {
             .rposition(|l| l.start <= self.caret)
             .unwrap_or(0)
     }
-    /// How many lines of a textarea are out of sight over the caret's.
-    fn skipped(&self, lines: &[Range<usize>], r: Rect, on: bool, pitch: u32) -> usize {
-        let shown = (r.height * 100 / pitch.max(1)).max(1) as usize;
-        if on {
-            (self.caret_line(lines) + 1).saturating_sub(shown)
-        } else {
-            0
-        }
+    /// How far a textarea in `r` is scrolled once its caret shows.
+    pub fn reveal(&self, r: Rect) -> i32 {
+        let Some(area) = self.area else { return 0 };
+        let (lines, most) = self.laid(r, area);
+        let top = area.line(self.face, self.caret_line(&lines)) - 1;
+        let foot = top + self.face.size() as i32 + 6;
+        let down = area.down.min(top).max(foot - r.height as i32);
+        down.clamp(0, most)
+    }
+    /// How far a textarea in `r` is scrolled once the wheel has turned by
+    /// `by`, unless it goes no further that way.
+    pub fn rolled(&self, r: Rect, by: i64) -> Option<i32> {
+        let area = self.area?;
+        let (_, most) = self.laid(r, area);
+        let down = area.down.clamp(0, most);
+        let to = (i64::from(down) + by).clamp(0, i64::from(most)) as i32;
+        (to != down).then_some(to)
+    }
+    /// The scrollbar of a textarea in `r`, while it scrolls.
+    pub fn bar(&self, r: Rect) -> Option<Bar> {
+        let area = self.area?;
+        let (_, most) = self.laid(r, area);
+        let view = Rect::new(r.x - ASIDE as i32, r.y, r.width + 2 * ASIDE, r.height);
+        bar(view, area.down.clamp(0, most), most)
     }
     /// Where the caret lands from a key that moves it by lines, in a textarea
-    /// `width` wide.
-    pub fn along(&self, width: u32, key: Key) -> usize {
-        let lines = self.lines(width);
+    /// in `r`.
+    pub fn along(&self, r: Rect, key: Key) -> usize {
+        let Some(area) = self.area else {
+            return self.caret;
+        };
+        let (lines, _) = self.laid(r, area);
         let i = self.caret_line(&lines);
-        let line = &lines[i];
+        let line = lines[i].clone();
         let to = match key {
             Key::Home => return line.start,
-            Key::End => return line.end,
+            Key::End => return self.last(&lines, i),
             Key::Up if i == 0 => return 0,
             Key::Up => i - 1,
             _ if i + 1 == lines.len() => return self.body.len(),
             _ => i + 1,
         };
         let at = self.caret.min(line.end) - line.start;
-        let x = self.face.caret_x(&self.body[line.clone()], at);
-        let line = lines[to].clone();
-        line.start + self.face.caret_at(&self.body[line], x)
+        let x = self.along_to(&self.body[line], at);
+        self.on_line(&lines, to, x)
     }
     fn paint(&self, s: &mut Surface, r: Rect, on: bool) {
-        let bar =
-            |x: i32, y: i32, face: Face| Rect::new(x, y - 1, 1, face.size() + 6).intersection(r);
         s.with_clip(r, |s| {
-            let first = |face: Face| {
-                r.y + match self.area {
-                    Some(pitch) => centred_in(face.size(), pitch, pitch / 100),
-                    None => in_input(face.size(), r.height),
-                }
-            };
             if self.body.is_empty() {
-                let y = first(self.hint_face);
-                let hint = self.shown(&self.hint);
-                self.hint_face.draw(s, r.x, y, &hint, DIM);
-                if on && let Some(bar) = bar(r.x, y, self.hint_face) {
-                    s.fill(bar, INK);
+                let face = self.hint_face;
+                let y = r.y
+                    + match self.area {
+                        Some(area) => area.line(face, 0),
+                        None => in_input(face.size(), r.height),
+                    };
+                face.draw(s, r.x, y, &self.shown(&self.hint), DIM);
+                if on {
+                    s.fill(Rect::new(r.x, y - 1, 1, face.size() + 6), INK);
                 }
                 return;
             }
-            let y = first(self.face);
-            if let Some(pitch) = self.area {
-                let lines = self.lines(r.width);
-                let caret = self.caret_line(&lines);
-                let skip = self.skipped(&lines, r, on, pitch);
-                for (i, line) in lines.iter().enumerate().skip(skip) {
-                    let y = y + ((i - skip) as u32 * pitch / 100) as i32;
-                    let text = &self.body[line.clone()];
-                    let picked = self.picked.start.max(line.start)..self.picked.end.min(line.end);
-                    if on && picked.start < picked.end {
-                        let x = |at: usize| r.x + self.face.caret_x(text, at - line.start) as i32;
-                        let (a, b) = (x(picked.start), x(picked.end));
-                        s.fill(
-                            Rect::new(a, y - 1, (b - a) as u32, self.face.size() + 6),
-                            SOFT,
-                        );
-                    }
-                    self.face.draw(s, r.x, y, text, INK);
-                    if on && i == caret && self.picked.is_empty() {
-                        let at = self.caret.min(line.end) - line.start;
-                        let x = r.x + self.face.caret_x(text, at) as i32;
-                        s.fill(Rect::new(x, y - 1, 1, self.face.size() + 6), INK);
-                    }
-                }
-                return;
-            }
-            let text = self.shown(&self.body);
-            let left = r.x - self.pushed(on, r.width);
-            let x = |at: usize| {
-                let at = self.shown(&self.body[..at]).len();
-                left + self.face.caret_x(&text, at) as i32
+            let Some(area) = self.area else {
+                let y = r.y + in_input(self.face.size(), r.height);
+                let left = r.x - self.pushed(on, r.width);
+                return self.paint_line(s, (left, y), 0..self.body.len(), on, on);
             };
-            if on && !self.picked.is_empty() {
-                let (a, b) = (x(self.picked.start), x(self.picked.end));
-                s.fill(
-                    Rect::new(a, y - 1, (b - a).max(0) as u32, self.face.size() + 6),
-                    SOFT,
-                );
-            }
-            self.face.draw(s, left, y, &text, INK);
-            if on && self.picked.is_empty() {
-                let at = x(self.caret.min(self.body.len()));
-                s.fill(Rect::new(at, y - 1, 1, self.face.size() + 6), INK);
+            let (lines, most) = self.laid(r, area);
+            let caret = self.caret_line(&lines);
+            let top = r.y - area.down.clamp(0, most);
+            for (i, line) in lines.into_iter().enumerate() {
+                let y = top + area.line(self.face, i);
+                if y < r.y + r.height as i32 && y + area.pitch as i32 / 100 > r.y {
+                    self.paint_line(s, (r.x, y), line, on, on && i == caret);
+                }
             }
         });
     }
+    /// One line of the words, over what is picked of it while the field is
+    /// `on`, and the caret where it stands on it.
+    fn paint_line(
+        &self,
+        s: &mut Surface,
+        (x, y): (i32, i32),
+        line: Range<usize>,
+        on: bool,
+        caret: bool,
+    ) {
+        let (face, tall) = (self.face, self.face.size() + 6);
+        let text = self.shown(&self.body[line.clone()]);
+        let from = self.shown_at(line.start);
+        let stands = |at: usize| x + self.along_to(&text, self.shown_at(at) - from) as i32;
+        let picked = self.picked.start.max(line.start)..self.picked.end.min(line.end);
+        if on && picked.start < picked.end {
+            let (a, b) = (stands(picked.start), stands(picked.end));
+            s.fill(Rect::new(a, y - 1, (b - a).max(0) as u32, tall), SOFT);
+        }
+        if self.code {
+            mono::draw(s, x, y, &text, face.size(), self.ink);
+        } else {
+            face.draw(s, x, y, &text, self.ink);
+        }
+        if caret && self.picked.is_empty() {
+            let at = stands(self.caret.min(line.end));
+            s.fill(Rect::new(at, y - 1, 1, tall), INK);
+        }
+    }
+}
+/// How much of `text` one line of a textarea takes: up to the last space with
+/// room before it and every space after that, which hang over the end, or as
+/// much of a word as fits where it is longer than the line.
+fn broken(face: Face, text: &str, width: u32) -> usize {
+    let blank = |t: &str| t.len() - t.trim_start_matches(' ').len();
+    let lead = blank(text);
+    let room = width.saturating_sub(face.caret_x(text, lead)).max(1);
+    let words = face.wrap(&text[lead..], room).next().map_or(0, str::len);
+    let end = lead + words;
+    let first = text.graphemes(true).next().map_or(1, str::len);
+    (end + blank(&text[end..])).max(first)
 }
 
 /// Types `text` over what is selected, as far as `limit` lets it: the web's
@@ -634,6 +731,7 @@ impl<H: Clone + PartialEq> Card<H> {
         fn look<H>(all: &[Piece<H>], what: Scroller) -> Option<Bar> {
             all.iter().find_map(|p| match p {
                 Piece::Thumb(r, of, at, max) if *of == what => bar(*r, *at, *max),
+                Piece::Entry(r, entry) if what == Scroller::Field => entry.bar(*r),
                 Piece::Scroll(_, inner) | Piece::Group(_, _, inner) => look(inner, what),
                 _ => None,
             })
@@ -1063,6 +1161,11 @@ impl ChatScene {
         }
         dragged
     }
+    /// What is typed in a field, and the scrollbar of a textarea.
+    pub(crate) fn paint_entry<H>(&self, s: &mut Surface, r: Rect, entry: &Entry<H>, on: bool) {
+        entry.paint(s, r, on);
+        self.paint_settings_bar(s, entry.bar(r), Scroller::Field, &self.sheet.grip);
+    }
     /// Paints a card alone: its scrim and its way in and out are
     /// [`crate::dialog::show`]'s.
     pub(crate) fn paint_on_card<H: Clone + PartialEq>(
@@ -1136,7 +1239,7 @@ impl ChatScene {
                     kit(Place::Dialog).field(s, *r, *well, at, *bad)
                 }
                 Piece::Entry(r, entry) => {
-                    entry.paint(s, *r, now.focus == Some(&entry.hit));
+                    self.paint_entry(s, *r, entry, now.focus == Some(&entry.hit));
                 }
                 Piece::Tile {
                     at,

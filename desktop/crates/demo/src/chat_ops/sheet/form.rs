@@ -20,6 +20,11 @@ pub(super) fn field_height(window: u32) -> i32 {
     px(24) + Words::new(field_face(window).size(), 400, 160, INK).line()
 }
 
+/// The same in whole pixels, for a field in a row of its own.
+pub(super) fn field_tall(f: &Frame) -> u32 {
+    if f.full { 50 } else { 46 }
+}
+
 /// The words of a row, from its top in 64ths of a pixel down.
 pub(super) struct Label {
     y: i32,
@@ -181,10 +186,10 @@ impl ChatScene {
         label.y += lead;
         f.paint
             .push(Paint::Label(boxed(x, label.y, room, words), label));
-        let faces = Some((field_face(window), field_face(window)));
+        let face = field_face(window);
         let mut field = |tall: i32, i: usize, area: bool, hint, open: bool| {
             let r = boxed(cx, y, cw, tall);
-            f.paint.push(Paint::Field(r, i, area, hint, faces));
+            f.paint.push(Paint::Field(r, i, area, hint, face));
             if open {
                 f.targets.push((r, Hit::Field(i), true));
             }

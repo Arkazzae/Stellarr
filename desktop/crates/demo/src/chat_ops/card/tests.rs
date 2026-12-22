@@ -1,17 +1,23 @@
 use super::*;
 
-fn typing(body: &str, area: Option<u32>) -> Entry<u8> {
-    Entry {
-        hit: 0,
+fn typing(body: &str, area: Option<Area>) -> Entry<u8> {
+    let draft = Draft {
         body: body.into(),
         caret: body.len(),
-        picked: 0..0,
-        hint: "Nazwa".into(),
-        face: Face::regular(14),
-        hint_face: Face::regular(14),
-        upper: false,
+        ..Draft::default()
+    };
+    Entry {
         area,
+        ..Entry::new(0, Some(&draft), "Nazwa", Face::regular(14))
     }
+}
+/// Lines of 21 px in a box with `pad` over and under them.
+fn area(pad: i32) -> Option<Area> {
+    Some(Area {
+        pitch: 2100,
+        pad,
+        down: 0,
+    })
 }
 
 #[test]
@@ -36,18 +42,77 @@ fn a_press_puts_the_caret_where_it_lands() {
     assert_eq!(caption.at(r, false, 500, 30), caption.body.len());
 }
 #[test]
-fn a_textarea_breaks_where_it_was_told_to_and_keeps_the_caret_in_sight() {
-    let r = Rect::new(0, 0, 90, 42);
-    let mut e = typing("raz dwa trzy cztery\n\npięć", Some(2100));
-    let lines = e.lines(r.width);
-    assert!(lines.len() >= 4, "{lines:?}");
-    assert_eq!(&e.body[lines.last().unwrap().clone()], "pięć");
-    // Two lines fit: the last two while it has the keyboard, the first two
-    // while it has not.
-    assert_eq!(e.at(r, true, 80, 30), e.body.len());
-    assert_eq!(e.at(r, false, 0, 5), 0);
+fn a_textarea_breaks_after_spaces_and_where_it_was_told_to() {
+    let room = Face::regular(14).width("trzy cztery") - 1;
+    let e = typing("raz   dwa trzy   cztery\n\n  pięć  ", area(0));
+    let lines = e.lines(room);
+    let said: Vec<_> = lines.iter().map(|l| &e.body[l.clone()]).collect();
+    assert_eq!(said.concat(), e.body.replace('\n', ""));
+    // The spaces a line ends in hang over its end; the ones a paragraph
+    // begins or ends in stand where they were typed.
+    assert!(
+        said.contains(&"trzy   ") && said.contains(&"cztery"),
+        "{said:?}"
+    );
+    assert_eq!(said[said.len() - 2..], ["", "  pięć  "]);
+    // A word longer than the line is cut, and a stray return ends too.
+    let long = typing(&"Ż".repeat(40), area(0));
+    assert!(long.lines(room).len() > 2);
+    assert_eq!(typing("a\rb", area(0)).lines(room).len(), 3);
+}
+/// What stands before the caret once `key` has moved it.
+fn after(e: &Entry<u8>, r: Rect, key: Key) -> &str {
+    &e.body[..e.along(r, key)]
+}
+#[test]
+fn a_caret_goes_by_the_lines_of_a_textarea() {
+    let r = Rect::new(0, 0, Face::regular(14).width("trzy cztery") - 1, 200);
+    let mut e = typing("trzy cztery\npięć", area(10));
+    assert_eq!(after(&e, r, Key::Home), "trzy cztery\n");
+    e.caret = after(&e, r, Key::Up).len();
+    assert_eq!(e.caret_line(&e.lines(r.width)), 1);
+    e.caret = after(&e, r, Key::Up).len();
+    assert!(e.caret <= "trzy".len());
+    // The end of a line that goes on is before its space: after it the caret
+    // stands on the next one.
+    assert_eq!(after(&e, r, Key::End), "trzy");
+    assert_eq!(after(&e, r, Key::Up), "");
+    e.caret = e.body.len();
+    assert_eq!(after(&e, r, Key::Down), e.body);
+    // A press past a line's end stays on it, and one under the last line
+    // lands on that.
+    assert_eq!(e.at(r, true, 500, 15), "trzy".len());
+    assert_eq!(e.at(r, true, 500, 190), e.body.len());
+}
+#[test]
+fn a_textarea_scrolls_only_as_far_as_its_caret_needs() {
+    // Three lines and a bit fit.
+    let r = Rect::new(0, 0, 200, 86);
+    let mut e = typing("1\n2\n3\n4\n5\n6", area(11));
+    let scrolled = |e: &mut Entry<u8>, down| {
+        e.area.as_mut().unwrap().down = down;
+        e.reveal(r)
+    };
+    let end = scrolled(&mut e, 0);
+    assert!(end > 0 && scrolled(&mut e, end) == end);
+    // The line over the caret's is in sight already.
+    e.caret = "1\n2\n3\n4\n5".len();
+    assert_eq!(scrolled(&mut e, end), end);
     e.caret = 0;
-    assert_eq!(e.at(r, true, 0, 5), 0);
+    assert!(scrolled(&mut e, end) < 21);
+    // A press counts from what is scrolled away.
+    scrolled(&mut e, 42);
+    assert_eq!(&e.body[..e.at(r, true, 0, 12)], "1\n2\n");
+    // The wheel stops at both ends, and there leaves the turn to the pane.
+    assert_eq!(e.rolled(r, 1000), Some(6 * 21 + 22 - 86));
+    assert_eq!(e.rolled(r, -1000), Some(0));
+    scrolled(&mut e, 0);
+    assert_eq!(e.rolled(r, -10), None);
+    // Its scrollbar is there while there is something to scroll, and the
+    // words make room for it.
+    assert!(e.bar(r).is_some());
+    let short = typing("1\n2\n3", area(11));
+    assert!(short.bar(r).is_none() && short.rolled(r, 10).is_none());
 }
 #[test]
 fn a_long_view_scrolls_to_the_stop_reached() {

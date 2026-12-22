@@ -5,11 +5,11 @@
 use super::*;
 use crate::accessibility::Snapshot;
 use crate::chat_ops::card::{
-    BIG, Card, Entry, Fit, Mark, Now, Pen, Piece, Row, Said, Stir, Stop, end, foot, type_in,
+    BIG, Card, Entry, Fit, Mark, Now, Pen, Piece, Row, Said, Stir, Stop, end, foot,
 };
 use crate::controls::{Look, Place, Well};
 use crate::dialog::{CREATE, Entrance, SHORT, show};
-use crate::settings_frame::Dragged;
+use crate::settings_frame::{Dragged, Scroller};
 use crate::shell::ellipsize_face;
 use accesskit::{Live, Role};
 use stellarr_ui::text::Face;
@@ -221,6 +221,10 @@ impl ChatScene {
         match self.card_bar_event(e, &card) {
             Dragged::No => {}
             Dragged::Used => return true,
+            Dragged::To(Scroller::Field, at) => {
+                self.sheet.down = at;
+                return true;
+            }
             Dragged::To(_, at) => {
                 self.sheet.scroll = at;
                 return true;
@@ -229,14 +233,7 @@ impl ChatScene {
         match e {
             Event::Move(x, y) => {
                 self.pointer = Some((*x, *y));
-                if let Some(hit) = self.sheet.pressed.clone()
-                    && let Some((r, entry)) = card.entry(&hit)
-                {
-                    let at = entry.at(r, true, *x, *y);
-                    if let Some(d) = self.dialog_draft() {
-                        d.caret = at.min(d.body.len());
-                    }
-                }
+                self.drag_in_sheet();
             }
             Event::Leave | Event::Blur => {
                 self.pointer = None;
@@ -244,18 +241,7 @@ impl ChatScene {
             }
             Event::Down => {
                 let hit = self.dialog_under(&card);
-                if let Some(hit) = &hit
-                    && let Some((r, entry)) = card.entry(hit)
-                    && let Some((x, y)) = self.pointer
-                {
-                    let on = self.sheet.focus.as_ref() == Some(hit);
-                    let at = entry.at(r, on, x, y);
-                    self.sheet.focus = Some(hit.clone());
-                    if let Some(d) = self.dialog_draft() {
-                        d.caret = at.min(d.body.len());
-                        d.anchor = Some(d.caret);
-                    }
-                }
+                self.point_in_sheet(hit.as_ref());
                 self.sheet.pressed = hit;
             }
             Event::Up => {
@@ -273,6 +259,10 @@ impl ChatScene {
                 }
             }
             Event::Scroll(d) => {
+                let hit = self.dialog_under(&card);
+                if self.roll_in_sheet(hit.as_ref(), *d) {
+                    return true;
+                }
                 if self.pointer.is_none_or(|(x, y)| card.wheel.contains(x, y)) {
                     self.dialog_scroll(&card, *d)
                 }
@@ -292,7 +282,7 @@ impl ChatScene {
             Event::Key(k @ (Key::Enter | Key::Submit)) => match self.sheet.focus.clone() {
                 Some(hit) if card.entry(&hit).is_some_and(|(_, e)| e.area.is_some()) => {
                     if *k == Key::Enter {
-                        self.dialog_text("\n")
+                        self.type_in_sheet("\n")
                     }
                 }
                 Some(Hit::Field(_)) => self.dialog_submit(),
@@ -300,16 +290,11 @@ impl ChatScene {
                 Some(hit) => self.dialog_press(&card, hit),
             },
             Event::Text(t) => match self.sheet.focus.clone() {
-                Some(hit) if card.entry(&hit).is_some() => self.dialog_text(t),
+                Some(hit) if card.entry(&hit).is_some() => self.type_in_sheet(t),
                 Some(hit) if t == " " => self.dialog_press(&card, hit),
                 _ => {}
             },
-            Event::Key(Key::SelectAll) => {
-                if let Some(d) = self.dialog_draft() {
-                    d.anchor = Some(0);
-                    d.caret = d.body.len();
-                }
-            }
+            Event::Key(Key::SelectAll) => self.pick_all_in_sheet(),
             Event::Key(k @ (Key::Copy | Key::Cut)) => self.dialog_take(*k == Key::Cut),
             Event::Key(k) => {
                 let from = self.sheet.focus.as_ref();
@@ -318,10 +303,14 @@ impl ChatScene {
                         self.dialog_reach(&card, &stop);
                         self.dialog_activate(stop.hit)
                     }
-                    None => self.dialog_edit(&card, *k, false),
+                    None => {
+                        self.edit_in_sheet(*k, false);
+                    }
                 }
             }
-            Event::Extend(k) => self.dialog_edit(&card, *k, true),
+            Event::Extend(k) => {
+                self.edit_in_sheet(*k, true);
+            }
             _ => {}
         }
         true
@@ -335,11 +324,7 @@ impl ChatScene {
     fn dialog_reach(&mut self, card: &Card<Hit>, stop: &Stop<Hit>) {
         self.sheet.scroll = card.reveal(stop, self.sheet.scroll.min(card.max));
         self.sheet.focus = Some(stop.hit.clone());
-        // Tab picks what a field holds, as a browser does.
-        if let Some(d) = self.dialog_draft() {
-            d.anchor = Some(0);
-            d.caret = d.body.len();
-        }
+        self.tabbed_in_sheet();
     }
     /// Moves the focus to the dialog's k-th control for assistive technology.
     pub(super) fn dialog_focus(&mut self, k: usize) -> bool {
@@ -363,31 +348,6 @@ impl ChatScene {
         }
     }
 
-    /// The draft of the focused field, unless what it says was sent.
-    fn dialog_draft(&mut self) -> Option<&mut Draft> {
-        // The invite dialog's address is only there to be copied, and the
-        // search waits for a list.
-        let query = self.sheet.focus == Some(Hit::Query);
-        let fixed = match self.sheet.scope {
-            Scope::Invite => !query,
-            Scope::Discover if query => self.sheet.listing.is_none(),
-            _ => self.dialog_locked(),
-        };
-        if fixed {
-            return None;
-        }
-        let s = &mut self.sheet;
-        match s.focus {
-            Some(Hit::Field(i)) if i >= LOOSE => {
-                let count = s.loose.len().max(i - LOOSE + 1);
-                s.loose.resize_with(count, Draft::default);
-                s.loose.get_mut(i - LOOSE)
-            }
-            Some(Hit::Field(i)) => s.form.fields.get_mut(i),
-            Some(Hit::Query) => Some(&mut s.query),
-            _ => None,
-        }
-    }
     /// Whether the dialog waits for what it makes, with its fields as they
     /// were sent.
     pub(super) fn dialog_locked(&self) -> bool {
@@ -398,33 +358,8 @@ impl ChatScene {
             _ => self.sheet.busy(),
         }
     }
-    /// `maxlength` of the focused field, in the UTF-16 units it counts.
-    fn dialog_limit(&self) -> usize {
-        match (&self.sheet.scope, &self.sheet.focus) {
-            (Scope::NewChannel | Scope::NewSection, _) => 60,
-            (Scope::NewServer, Some(Hit::Field(making::NAME))) => 80,
-            (Scope::NewServer, Some(Hit::Field(making::ABOUT))) => 280,
-            (Scope::NewServer, _) => 60,
-            (Scope::Discover, Some(Hit::Field(_))) => 512,
-            _ => 100,
-        }
-    }
-    fn dialog_text(&mut self, text: &str) {
-        let limit = self.dialog_limit();
-        let about = self.sheet.focus == Some(Hit::Field(making::ABOUT));
-        let lines = about && self.sheet.scope == Scope::NewServer;
-        let mut value = text.replace("\r\n", "\n").replace(['\r', '\t'], " ");
-        if !lines {
-            value = value.replace('\n', " ");
-        }
-        value.retain(|c| c == '\n' || !c.is_control());
-        let Some(d) = self.dialog_draft() else { return };
-        if type_in(d, &value, limit) {
-            self.dialog_typed();
-        }
-    }
     /// A new letter takes back the refusal of the words before it.
-    fn dialog_typed(&mut self) {
+    pub(super) fn dialog_typed(&mut self) {
         let field = matches!(self.sheet.focus, Some(Hit::Field(_)));
         if self.sheet.scope.creates() || self.sheet.scope == Scope::Discover && field {
             self.sheet.error.clear();
@@ -448,30 +383,6 @@ impl ChatScene {
             self.sheet.scroll = card.reveal(stop, self.sheet.scroll.min(card.max));
         }
     }
-    fn dialog_edit(&mut self, card: &Card<Hit>, key: Key, extend: bool) {
-        use Key::{Backspace, Delete, Down, End, Home, Left, Right, Up};
-        // In several lines the arrows, Home and End go by them.
-        let area = self.sheet.focus.as_ref().and_then(|hit| card.entry(hit));
-        if let Some((r, entry)) = area.filter(|(_, e)| e.area.is_some())
-            && matches!(key, Up | Down | Home | End)
-        {
-            let to = entry.along(r.width, key);
-            if let Some(d) = self.dialog_draft() {
-                d.anchor = extend.then_some(d.anchor.unwrap_or(d.caret));
-                d.caret = to;
-            }
-            return;
-        }
-        if !matches!(key, Backspace | Delete | End | Home | Left | Right) {
-            return;
-        }
-        if let Some(d) = self.dialog_draft() {
-            d.move_key(key, extend);
-            if matches!(key, Backspace | Delete) {
-                self.dialog_typed();
-            }
-        }
-    }
     fn dialog_take(&mut self, cut: bool) {
         if self.sheet.scope == Scope::Invite && self.sheet.focus == Some(invite::LINK) {
             if let Some((text, _)) = self.invite_shown() {
@@ -479,16 +390,7 @@ impl ChatScene {
             }
             return;
         }
-        let Some(d) = self.dialog_draft() else { return };
-        let picked = d.body[d.selection()].to_owned();
-        if picked.is_empty() {
-            return;
-        }
-        if cut {
-            d.insert("");
-            self.dialog_typed();
-        }
-        self.action = Some(Action::Copy(picked));
+        self.take_from_sheet(cut);
     }
 
     /// Enter or Space on a control, unless it cannot be used now.

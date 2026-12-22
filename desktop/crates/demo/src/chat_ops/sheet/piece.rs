@@ -2,6 +2,7 @@
 //! shape for it.
 use super::frame::Frame;
 use super::*;
+use crate::chat_ops::card::Entry;
 use crate::controls::State;
 
 /// A row of a card, or a strip between two of them.
@@ -37,6 +38,10 @@ pub(super) trait Drawn {
     /// How far over and under `r` it may paint, as when it is carried.
     fn strays(&self) -> i32 {
         0
+    }
+    /// What is typed in it at `r` and the box of its words, for a field.
+    fn entry(&self, _: &ChatScene, _: Rect) -> Option<(Rect, Entry<Hit>)> {
+        None
     }
     /// How a reader meets it, for one that can be pressed.
     fn said(&self) -> Said {

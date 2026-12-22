@@ -4,6 +4,7 @@ use super::frame::{Frame, Paint};
 use super::panes::{Block, Control, Tone, button};
 use super::piece::{Drawn, Piece};
 use super::rows::{End, Row, Words};
+use super::typing::words_in;
 use super::*;
 use crate::controls::{Place, State, Well};
 use stellarr_client::chat_ops::agenda::clock;
@@ -304,15 +305,15 @@ struct Address {
 }
 impl Piece for Address {
     fn place(self: Box<Self>, f: &mut Frame, at: Rect) -> u32 {
-        let field = Rect::new(at.x, at.y + 16, at.width, 42);
+        let field = Rect::new(at.x, at.y + 16, at.width, 45);
         f.paint
             .push(Paint::Own(field, Box::new(Url(self.url.clone()))));
         // `.fld-note`: 13 px at 1.5, 10 px over what follows.
         let face = Face::regular(13);
         let high = 20 * face.line_count(&self.note, at.width.max(1));
-        let note = Rect::new(at.x, field.y + 42 + 16, at.width, high);
+        let note = Rect::new(at.x, field.y + 45 + 16, at.width, high);
         f.paint.push(Paint::Faced(note, self.note, face, 20, DIM));
-        16 + 42 + 16 + high + 10
+        16 + 45 + 16 + high + 10
     }
     #[cfg(test)]
     fn words(&self) -> String {
@@ -323,7 +324,7 @@ struct Url(String);
 impl Drawn for Url {
     fn draw(&self, c: &ChatScene, s: &mut Surface, r: Rect, at: State) {
         c.kit(Place::Sheet, CARD).field(s, r, Well::Set, at, false);
-        let inner = Rect::new(r.x + 14, r.y, r.width.saturating_sub(28), r.height);
+        let inner = words_in(r, 15);
         s.with_clip(inner, |s| {
             mono::draw(s, inner.x, r.y + in_input(13, r.height), &self.0, 13, INK);
         });
