@@ -777,7 +777,13 @@ impl Chat<'_> {
                     if message.encrypted.is_some() {
                         self.vault.protect(&message.channel_id)
                     }
-                    self.vault.present(&mut message);
+                    // Only the conversation on screen shows more than its
+                    // newest message.
+                    if self.vault.opened.as_ref() == Some(&message.channel_id) {
+                        self.vault.present(&mut message);
+                    } else {
+                        self.vault.present_newest(&mut message);
+                    }
                     message.queue_previews(&self.images);
                     self.out.emit(Event::Direct(message)).await;
                 }
@@ -975,6 +981,7 @@ impl Chat<'_> {
         let mut badge = None;
         let social_api = self.api.clone();
         let mut snapshot = None;
+        let mut newest = None;
         let (activity, mut activity_events) = mpsc::channel(4);
         let mut transfer: Option<chat_ops::Transfer> = None;
         // The composer's chips upload side by side, apart from the one
@@ -1013,6 +1020,11 @@ impl Chat<'_> {
             if badge_due && badge.is_none() {
                 badge_due = false;
                 badge = Some(Box::pin(crate::badge::read(self.api.clone())));
+            }
+            if newest.is_none()
+                && let Some(wanted) = self.vault.next_newest()
+            {
+                newest = Some(Box::pin(wanted.fetch(self.api.clone())));
             }
             if reading.is_none()
                 && let Some(read) = reads.pop_front()
@@ -1309,6 +1321,22 @@ impl Chat<'_> {
                             self.out.emit(Event::Social(view)).await;
                         }
                         Err(SESSION)=>return Err(SESSION),
+                        Err(_)=>{}
+                    }
+                    continue;
+                }
+                found=async {newest.as_mut().unwrap().await}, if newest.is_some()=>{
+                    newest=None;
+                    match found{
+                        Ok(found)=>{
+                            let me=&self.cache.scope().user_id;
+                            if let Some(message)=self.vault.open_newest(me,found).await{
+                                self.out.emit(Event::Social(View::Newest(message))).await;
+                            }
+                        }
+                        Err(SESSION)=>return Err(SESSION),
+                        // It stays sealed in the rail until the next sign-in
+                        // or connection, or until its conversation is opened.
                         Err(_)=>{}
                     }
                     continue;

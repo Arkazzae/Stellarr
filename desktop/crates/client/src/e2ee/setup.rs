@@ -210,6 +210,14 @@ pub(super) async fn rotate(api: &Api, keys: &Value) -> ResultWire<Value> {
     Ok(updated)
 }
 
+/// A page of a conversation's epochs, those after the sequence `after`.
+pub(super) async fn epochs(api: &Api, id: &str, after: u64) -> ResultWire<Value> {
+    http::read(api.session(api.client.get(format!(
+        "{}/api/social/conversations/{id}/encryption/epochs?after={after}",
+        api.origin
+    ))))
+    .await
+}
 pub(super) async fn history(
     api: &Api,
     private: &Account,
@@ -223,11 +231,7 @@ pub(super) async fn history(
     let mut older = HashMap::new();
     let mut seen = HashSet::new();
     for _ in 0..128 {
-        let page: Value = http::read(api.session(api.client.get(format!(
-            "{}/api/social/conversations/{id}/encryption/epochs?after={after}",
-            api.origin
-        ))))
-        .await?;
+        let page = epochs(api, id, after).await?;
         if &page["currentEpochId"] != current {
             return Err(MOVED);
         }

@@ -5,6 +5,7 @@
 mod calls;
 mod files;
 pub(crate) mod locker;
+mod newest;
 mod settings;
 mod setup;
 use crate::{
@@ -636,6 +637,7 @@ pub(crate) struct Vault {
     // itself; switching encryption off ends it on its own socket.
     pub(crate) ends: tokio::sync::watch::Sender<()>,
     older: HashMap<String, Epoch>,
+    newest: newest::Newest,
     // The copy of each encrypted message first read in this session, by
     // message id, as a digest: one id stands for one message.
     delivered: HashMap<String, Vec<u8>>,
@@ -774,6 +776,7 @@ impl Vault {
     /// transfers stop and an encrypted call ends.
     pub fn lock(&mut self) {
         self.shut();
+        self.newest = Default::default();
         self.ends.send_replace(());
     }
     // A conversation's keys or switch changed: what is open goes and the
@@ -1338,6 +1341,11 @@ impl Vault {
     /// another time, from another author or with other bytes, is that
     /// message delivered again and stays unread, as one that does not open.
     pub fn present(&mut self, message: &mut Message) {
+        self.read(message, false)
+    }
+    // Also with the epoch read for the conversation's newest message, for
+    // that message alone.
+    fn read(&mut self, message: &mut Message, newest: bool) {
         let Some(data) = &message.encrypted else {
             return;
         };
@@ -1358,7 +1366,11 @@ impl Vault {
         let listed: HashSet<&str> = (message.attachments.iter())
             .filter_map(|a| a["id"].as_str())
             .collect();
-        if let Ok(epoch) = self.reader(&message.channel_id, data)
+        let mut epoch = self.reader(&message.channel_id, data);
+        if newest && epoch.is_err() {
+            epoch = self.newest_reader(&message.channel_id, data);
+        }
+        if let Ok(epoch) = epoch
             && let Ok(body) = epoch.decrypt(&message.author.id, &message.id, data)
             && (body.attachments.iter())
                 .flat_map(files::File::ids)
@@ -1369,15 +1381,6 @@ impl Vault {
             message.decrypted = true;
             self.delivered
                 .insert(message.id.clone(), copy.as_ref().to_vec());
-        }
-    }
-    /// [Vault::present] for the newest message of every conversation in
-    /// `list`: what is open here is readable in the messages rail too.
-    pub(crate) fn present_last(&mut self, list: &mut crate::social::State) {
-        for c in &mut list.conversations {
-            if let Some(last) = &mut c.last_message {
-                self.present(last)
-            }
         }
     }
     // As the web's send path: a kept verification must still match `pin`.

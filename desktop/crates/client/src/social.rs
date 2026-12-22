@@ -229,6 +229,8 @@ pub enum View {
     Conversation(State, String, Page),
     Older(String, Page),
     Sent(Message),
+    /// The newest message of a conversation, now readable in the rail.
+    Newest(Message),
     Marked(String),
     Encryption(crate::encryption::Report),
     BackupState(crate::encryption::Backup),

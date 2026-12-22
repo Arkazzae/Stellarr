@@ -735,6 +735,15 @@ impl ChatScene {
         }
         // Shaped runs can contain an entire decrypted line or private draft.
         // Evict before early returns, including stale or background key events.
+        if let View::Newest(message) = view {
+            let list = &mut self.social.list.conversations;
+            let last = (list.iter_mut().find(|c| c.id == message.channel_id))
+                .and_then(|c| c.last_message.as_mut());
+            if let Some(last) = last.filter(|last| last.id == message.id) {
+                *last = message;
+            }
+            return None;
+        }
         if matches!(
             &view,
             View::AccountChanged
@@ -995,6 +1004,7 @@ impl ChatScene {
             View::AccountChanged
             | View::Changed(..)
             | View::Sync(_)
+            | View::Newest(_)
             | View::Profile(..)
             | View::Encryption(_)
             | View::BackupState(_)

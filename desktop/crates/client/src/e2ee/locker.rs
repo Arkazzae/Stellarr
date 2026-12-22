@@ -232,6 +232,8 @@ pub(crate) struct Locker {
     wrap: Option<Bytes>,
     // The sealed entries when nothing is written to disk.
     sealed: Option<Value>,
+    // How many account keys were kept here since the sign-in.
+    kept: u32,
     pub(super) trust: Trust,
 }
 impl Default for Locker {
@@ -248,6 +250,7 @@ impl Locker {
             storage: Storage::Session(fault),
             wrap: None,
             sealed: None,
+            kept: 0,
             trust: Trust::default(),
         }
     }
@@ -286,6 +289,7 @@ impl Locker {
             storage: Storage::System,
             wrap: None,
             sealed: None,
+            kept: 0,
         };
         match timed(locker.store.load(&locker.item)).await {
             Ok(Some(key)) if key.len() == 32 => locker.wrap = Some(key),
@@ -402,6 +406,17 @@ impl Locker {
         self.sealed = Some(sealed);
     }
 
+    /// Counts up with every account key kept here.
+    pub(super) fn kept(&self) -> u32 {
+        self.kept
+    }
+    /// Whether the account key kept here is the one `own` names.
+    pub(super) fn holds(&self, own: &Value) -> bool {
+        (self.entries().0).is_some_and(|k| {
+            own["keyId"] == k.key_id.as_str() && own["publicKey"] == k.public_key.as_str()
+        })
+    }
+
     /// The account key kept for `own`, the server's current account key. A
     /// copy for any other key is deleted: a reset elsewhere left it behind.
     pub(super) async fn account(&mut self, own: &Value) -> ResultWire<Option<Account>> {
@@ -431,6 +446,7 @@ impl Locker {
         };
         let (_, device) = self.entries();
         self.write(Some(&account), device.as_ref()).await;
+        self.kept += 1;
     }
 
     pub(super) fn device(&self) -> Option<(PrivateKey, String)> {

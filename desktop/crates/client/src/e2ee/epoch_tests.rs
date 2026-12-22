@@ -1347,3 +1347,74 @@ async fn the_chat_task_answers_each_thing_a_call_asks() {
     );
     assert_eq!(refused.await.unwrap().err(), Some(LOCKED));
 }
+
+#[tokio::test]
+async fn the_newest_message_reads_without_opening_its_conversation() {
+    let f = fixture();
+    // Under the current epoch, then under one that a newer replaced.
+    for replaced in [false, true] {
+        let mut chat = Chat::new(false).await;
+        if replaced {
+            chat.stand.lock().unwrap().theirs();
+        }
+        let user = json!({"id":chat.peer,"username":"peer","displayName":"Peer"});
+        let last = json!({"id":f["messageId"],"channelId":chat.id,"author":user,"content":"",
+            "createdAt":"2026-01-01T00:00:00Z","encrypted":f["message"],"system":null,
+            "attachments":[]});
+        let list = || -> social::State {
+            let row = json!({"id":chat.id,"peer":user,"unread":0,"encryption":null,
+                "lastMessage":last});
+            let list = json!({"friends":[],"requests":[],"blocked":[],"conversations":[row]});
+            serde_json::from_value(list).unwrap()
+        };
+        let said = |vault: &mut Vault| {
+            let mut list = list();
+            vault.present_last(&mut list);
+            let last = list.conversations.remove(0).last_message.unwrap();
+            last.decrypted.then_some(last.content)
+        };
+        assert_eq!(said(&mut chat.vault), None);
+        let wanted = chat.vault.next_newest().unwrap();
+        assert!(chat.vault.next_newest().is_none(), "asked for once");
+        let found = wanted.fetch(chat.api.clone()).await.unwrap();
+        let read = chat.vault.open_newest(&chat.me, found).await.unwrap();
+        assert_eq!(read.content, "Zażółć 🌌");
+        assert_eq!(said(&mut chat.vault), Some(read.content));
+        // It opened nothing: its history stays sealed, and nothing is sent.
+        let mut shown: Message = serde_json::from_value(last.clone()).unwrap();
+        chat.vault.present(&mut shown);
+        assert!(!shown.decrypted && chat.vault.revoked(&chat.id));
+        // Codes said to differ, or keys that went, seal it again.
+        chat.vault.differ(&chat.peer).unwrap();
+        assert_eq!(said(&mut chat.vault), None);
+    }
+}
+
+#[tokio::test]
+async fn the_newest_message_waits_for_an_account_key_on_this_device() {
+    let f = fixture();
+    let mut chat = Chat::new(false).await;
+    let kept = std::mem::take(&mut chat.vault.locker);
+    let sealed = |vault: &mut Vault, epoch: &Value| {
+        let user = json!({"id":chat.peer,"username":"peer","displayName":"Peer"});
+        let mut encrypted = f["message"].clone();
+        encrypted["epochId"] = epoch.clone();
+        let mut message: Message = serde_json::from_value(
+            json!({"id":crate::new_message_id(),"channelId":chat.id,"author":user,"content":"",
+                "createdAt":"2026-01-01T00:00:00Z","encrypted":encrypted,"system":null,
+                "attachments":[]}),
+        )
+        .unwrap();
+        vault.present_newest(&mut message);
+        assert!(!message.decrypted);
+    };
+    sealed(&mut chat.vault, &f["message"]["epochId"]);
+    let wanted = chat.vault.next_newest().unwrap();
+    let found = wanted.fetch(chat.api.clone()).await.unwrap();
+    assert!(chat.vault.open_newest(&chat.me, found).await.is_none());
+    // Without a key here nothing more is asked for.
+    sealed(&mut chat.vault, &json!(crate::new_message_id()));
+    assert!(chat.vault.next_newest().is_none());
+    chat.vault.locker = kept;
+    assert!(chat.vault.next_newest().is_some());
+}

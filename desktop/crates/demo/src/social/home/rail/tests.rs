@@ -955,3 +955,28 @@ fn the_keyboard_opens_the_launcher_and_escape_returns_to_its_tile() {
     assert!(!s.launcher_open() && s.social.open);
     assert!(s.social.home.focus == Some(Button::Footer(Control::Directory)));
 }
+
+#[test]
+fn a_sealed_newest_message_is_said_once_it_can_be_read() {
+    let mut s = scene(1280, 800);
+    let list = &mut s.social.list.conversations;
+    list.retain(|c| (c.last_message.as_ref()).is_some_and(|m| m.encrypted.is_some()));
+    list.truncate(1);
+    let sealed = list[0].last_message.clone().unwrap();
+    let id = list[0].id.clone();
+    let said = |s: &ChatScene| s.preview(&s.social.list.conversations[0], false);
+    assert_eq!(said(&s), web!("e2ee.preview.sealed"));
+    let read = |message: &str| {
+        let mut read = sealed.clone();
+        read.id = message.into();
+        read.channel_id = id.clone();
+        read.content = "Do jutra".into();
+        read.decrypted = true;
+        View::Newest(read)
+    };
+    // An older one: what came since is still sealed.
+    s.social_result(read("older"));
+    assert_eq!(said(&s), web!("e2ee.preview.sealed"));
+    s.social_result(read(&sealed.id));
+    assert_eq!(said(&s), "Do jutra");
+}
