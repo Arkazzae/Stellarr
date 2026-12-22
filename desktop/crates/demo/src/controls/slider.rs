@@ -76,7 +76,7 @@ impl Kit<'_> {
             // Over the track as well as the ground, so it stays see-through.
             let halo = if at.hot && !at.off { 64 } else { 0 };
             let halo = glass(self.real(BRAND), halo);
-            let halo = s.ease("slider halo", (r.x, r.y), halo, FAST);
+            let halo = s.ease("slider halo", s.spot(r), halo, FAST);
             s.rounded(grown(thumb, 5), round + 5, halo);
             let shade = if at.off { 90 } else { 179 };
             s.shadow(thumb, round, 1, 3, glass(self.real(CANVAS), shade));

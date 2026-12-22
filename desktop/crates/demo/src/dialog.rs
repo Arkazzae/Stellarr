@@ -134,7 +134,7 @@ pub(crate) fn show<T>(
         s.group(pose, card, |s| {
             s.again("dialog", name, open, |s| {
                 if let Some(what) = what {
-                    paint(s, what)
+                    s.place(name, (card.x, card.y), |s| paint(s, what))
                 }
             })
         });
@@ -324,6 +324,28 @@ mod tests {
         at(0, true);
         let half = STANDARD.at(0.5);
         assert_eq!(at(70, true).0, vec![1., half]);
+    }
+
+    /// The knob of a switch, on a card that a row more makes taller.
+    #[test]
+    fn a_control_goes_on_moving_on_a_card_that_grows() {
+        let mut s = Surface::recorder(100, 80);
+        let mut at = |now, name, grown: i32, on| {
+            s.frame(now, Reduce::Off);
+            s.reset();
+            let card = Rect::new(20, 20 - grown, 60, 40 + 2 * grown as u32);
+            let mut knob = 0.;
+            show(&mut s, name, &QUESTION, SCRIM, Some((card, ())), |s, ()| {
+                let spot = s.spot(Rect::new(card.x + 5, card.y + 5, 44, 26));
+                knob = s.ease("knob", spot, if on { 1f32 } else { 0. }, BASE);
+            });
+            knob
+        };
+        assert_eq!(at(0, "one", 0, false), 0.);
+        assert_eq!(at(1000, "one", 0, true), 0.);
+        assert_eq!(at(1070, "one", 10, true), STANDARD.at(0.5));
+        // The one in its place on another dialog did not move there.
+        assert_eq!(at(1080, "two", 10, false), 0.);
     }
 
     #[test]

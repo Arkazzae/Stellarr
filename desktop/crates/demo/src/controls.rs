@@ -451,7 +451,7 @@ impl<'a> Kit<'a> {
         }
         let (edge, sunk) = (b.edge(), hot && at.down);
         let radius = self.radius(r, b);
-        let id = (r.x, r.y, r.width, b.label);
+        let id = (s.spot(r), r.width, b.label);
         let fast = if self.place == Place::Auth {
             Timing::new(100, STANDARD)
         } else {
@@ -535,14 +535,14 @@ impl<'a> Kit<'a> {
     pub fn cross(&self, s: &mut Surface, r: Rect, at: State) {
         let hot = at.hot && !at.off;
         let tile = if hot { OVER } else { Color::default() };
-        let tile = s.ease("cross tile", (r.x, r.y), tile, FAST);
+        let tile = s.ease("cross tile", s.spot(r), tile, FAST);
         s.rounded(r, 10, tile);
         let ink = match (at.off, hot) {
             (true, _) => wash(self.ground, self.real(DIM), 40),
             (_, true) => INK,
             _ => DIM,
         };
-        let ink = s.ease("cross ink", (r.x, r.y), ink, FAST);
+        let ink = s.ease("cross ink", s.spot(r), ink, FAST);
         let (x, y) = (r.width as i32 - 20, r.height as i32 - 20);
         icon(s, "x", r.x + x / 2, r.y + y / 2, 20, ink);
         if at.focus {
@@ -558,7 +558,7 @@ impl<'a> Kit<'a> {
         } else {
             (OVER, LINE, DIM, 3)
         };
-        let id = (r.x, r.y);
+        let id = s.spot(r);
         let fill = s.ease("switch fill", id, fill, FAST);
         let line = s.ease("switch line", id, line, FAST);
         let knob = s.ease("switch knob", id, knob, FAST);
@@ -649,7 +649,7 @@ impl<'a> Kit<'a> {
             _ => self.tones.line_subtle,
         };
         let line = if glows {
-            s.ease("field line", (r.x, r.y), line, FAST)
+            s.ease("field line", s.spot(r), line, FAST)
         } else {
             line
         };
@@ -665,7 +665,7 @@ impl<'a> Kit<'a> {
                 (_, true) => self.soft(),
                 _ => Color::default(),
             };
-            let glow = s.ease("field glow", (r.x, r.y), glow, FAST);
+            let glow = s.ease("field glow", s.spot(r), glow, FAST);
             s.border(grown(r, 3), 13, 3, glow);
         } else if glows && at.focus && !refused {
             let glow = over(self.ground, self.soft());
@@ -704,7 +704,7 @@ impl<'a> Kit<'a> {
             (true, ..) | (_, true, _) => (Some(self.tones.surface_pop), INK),
             _ => (None, DIM),
         };
-        let id = (r.x, r.y, label);
+        let id = (s.spot(r), label);
         let fill = s.ease("cell fill", id, fill.unwrap_or_default(), FAST);
         s.rounded(r, r.height / 2, fill);
         let face = Face::new(12, 600);
@@ -728,7 +728,7 @@ impl<'a> Kit<'a> {
 pub(crate) fn spinner(s: &mut Surface, r: Rect, ink: Color) {
     const TURN: Keyframes<f32> =
         Keyframes::new(1000, Curve::Linear, 0., &[(0., 0.), (1., 360.)]).forever();
-    let turn = s.play("spinner", (r.x, r.y), &TURN);
+    let turn = s.play("spinner", s.spot(r), &TURN);
     s.group(Pose::REST.turned(turn), r, |s| {
         // 19 of its 24 parts wide, open from one o'clock to three.
         let inset = (r.width * 5 / 48) as i32;

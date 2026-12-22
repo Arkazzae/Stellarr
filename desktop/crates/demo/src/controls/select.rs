@@ -483,7 +483,7 @@ impl Kit<'_> {
             (_, true) => LINE,
             _ => self.tones.line_subtle,
         };
-        let line = s.ease("select line", (r.x, r.y), fade(line), FAST);
+        let line = s.ease("select line", s.spot(r), fade(line), FAST);
         s.border(r, 10, 1, line);
         let face = Face::new(if self.phone { 15 } else { 14 }, 500);
         let small = Face::new(13, 400);
@@ -501,7 +501,7 @@ impl Kit<'_> {
             small.draw(s, x + used as i32, y + drop, &detail, fade(DIM));
         }
         let turn = if open { 180. } else { 0. };
-        let turn = s.ease("select caret", (r.x, r.y), turn, BASE);
+        let turn = s.ease("select caret", s.spot(r), turn, BASE);
         let at_caret = Rect::new(caret, r.y + (r.height as i32 - 14) / 2, 14, 14);
         s.group(Pose::REST.turned(turn), at_caret, |s| {
             icon(s, "caret", at_caret.x, at_caret.y, 14, fade(DIM));
@@ -520,7 +520,7 @@ impl Kit<'_> {
         // `ui-dropdown-in`: it comes 4 px from the field.
         let up = card.y < at.field.y;
         let frames = if up { &FROM_BELOW } else { &FROM_ABOVE };
-        let pose = s.play("select list", (card.x, card.y), frames);
+        let pose = s.play("select list", s.spot(card), frames);
         s.group(pose, card, |s| self.rows(s, select, at, &laid));
     }
     fn rows(&self, s: &mut Surface, select: &Select, at: &Spot, laid: &Laid) {

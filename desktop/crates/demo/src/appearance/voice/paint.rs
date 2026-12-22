@@ -214,7 +214,7 @@ impl ChatScene {
         } else {
             SOFT
         };
-        let fill = s.ease("running", (r.x, r.y), fill, FAST);
+        let fill = s.ease("running", s.spot(r), fill, FAST);
         s.rounded(face, 8, fill);
         s.border(face, 8, 1, tones.accent_quiet);
         let font = Face::new(13, 550);
@@ -236,7 +236,7 @@ impl ChatScene {
             (_, true) => (OVER, tones.line_strong),
             _ => (PANEL, tones.danger_line),
         };
-        let id = (r.x, r.y);
+        let id = s.spot(r);
         let fill = s.ease("answer fill", id, fill, FAST);
         let line = s.ease("answer line", id, line, FAST);
         let face = Rect::new(r.x, r.y + if sunk { 2 } else { 0 }, r.width, r.height);

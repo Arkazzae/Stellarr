@@ -1552,7 +1552,7 @@ impl ChatScene {
                     off,
                 } => {
                     let hot = now.over(*at, clip) && !off;
-                    let id = (at.x, at.y, at.width);
+                    let id = (s.spot(*at), at.width);
                     let fill = thin(if hot { fill.1 } else { fill.0 });
                     let fill = s.ease("tile fill", id, fill, FAST);
                     s.rounded(*at, *radius, fill);
@@ -1612,8 +1612,11 @@ impl ChatScene {
                     };
                     let still = matches!(stir, Stir::Faded(_));
                     let clip = if still { Rect::default() } else { clip };
-                    s.group(pose, *r, |s| {
-                        self.paint_card_pieces(s, inner, ground, now, clip)
+                    s.group(pose, *r, |s| match stir {
+                        Stir::Faded(_) => self.paint_card_pieces(s, inner, ground, now, clip),
+                        Stir::Rise(name) => s.place(name.as_str(), (r.x, r.y), |s| {
+                            self.paint_card_pieces(s, inner, ground, now, clip)
+                        }),
                     });
                 }
                 Piece::Steps(x, y, lit) => steps(s, *x, *y, *lit),
@@ -1625,8 +1628,8 @@ impl ChatScene {
                         _ => self.appearance.tones.line_subtle,
                     };
                     let fill = if *on { soft } else { FIELD };
-                    let fill = s.ease("choice fill", (r.x, r.y), fill, FAST);
-                    let line = s.ease("choice line", (r.x, r.y), line, FAST);
+                    let fill = s.ease("choice fill", s.spot(*r), fill, FAST);
+                    let line = s.ease("choice line", s.spot(*r), line, FAST);
                     s.rounded(*r, 10, fill);
                     s.border(*r, 10, 1, line);
                     if at.focus {
@@ -1688,7 +1691,7 @@ impl ChatScene {
                         true => (soft, INK, LILAC),
                         false => (Color::default(), BODY, DIM),
                     };
-                    let id = (r.x, r.y);
+                    let id = s.spot(*r);
                     let fill = s.ease("slot fill", id, fill, BASE);
                     let ink = s.ease("slot ink", id, ink, BASE);
                     let mark = s.ease("slot mark", id, mark, BASE);

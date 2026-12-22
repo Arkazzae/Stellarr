@@ -191,14 +191,14 @@ impl Surface {
             let below = below.expect("put there above").pixels;
             let group = std::mem::replace(&mut self.pixels, below);
             let clip = bounds(inner, map.there, map.moved);
-            self.place(&group, inner, clip, &map, opacity);
+            self.compose(&group, inner, clip, &map, opacity);
         }
         out
     }
 
     /// Draws a group's picture where it goes, as layer.wgsl does: the four
     /// pixels around each point, mixed with their alpha multiplied in.
-    fn place(&mut self, group: &[u8], area: Rect, clip: Rect, map: &Map, opacity: f32) {
+    fn compose(&mut self, group: &[u8], area: Rect, clip: Rect, map: &Map, opacity: f32) {
         let pixels = group.as_chunks::<4>().0;
         let texel = |x: i64, y: i64| -> [f32; 4] {
             if x < 0 || y < 0 || x >= area.width.into() || y >= area.height.into() {

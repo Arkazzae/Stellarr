@@ -378,7 +378,7 @@ impl Kit<'_> {
     /// Pointed at, it grows by 1.08.
     fn dot(&self, s: &mut Surface, r: Rect, at: State, draw: impl FnOnce(&mut Surface)) {
         let by = if at.hot && !at.off { 1.08 } else { 1. };
-        let by = s.ease("swatch", (r.x, r.y), by, FAST);
+        let by = s.ease("swatch", s.spot(r), by, FAST);
         s.group(Pose::REST.scaled(by), grown(r, 6), draw);
         if at.focus {
             self.ring(s, grown(r, 2), r.width / 2 + 2);
@@ -389,7 +389,7 @@ impl Kit<'_> {
         let laid = at.laid();
         let up = laid.card.y < at.field.y;
         let frames = if up { &FROM_BELOW } else { &FROM_ABOVE };
-        let pose = s.play("colour card", (laid.card.x, laid.card.y), frames);
+        let pose = s.play("colour card", s.spot(laid.card), frames);
         s.group(pose, laid.card, |s| self.card(s, colour, &laid, keyed));
     }
     fn card(&self, s: &mut Surface, colour: &Colour, laid: &Laid, keyed: bool) {

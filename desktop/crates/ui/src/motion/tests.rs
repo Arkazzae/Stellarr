@@ -1,5 +1,5 @@
 use super::*;
-use crate::paint::Surface;
+use crate::paint::{Rect, Surface};
 
 const LINE: Timing = Timing::new(100, Curve::Linear);
 
@@ -269,4 +269,32 @@ fn an_overlay_lingers_with_what_it_showed_last() {
     assert_eq!(at(320, Some("three")), (Some(("three", true)), None));
     // Without a clock there is no exit to wait for.
     assert_eq!(window().linger("card", (), None::<u8>, 200), None);
+}
+
+#[test]
+fn a_place_keeps_its_elements_apart_from_anothers() {
+    let mut s = window();
+    let mut at = |now, place: &str, down: i32, target: f32| {
+        s.frame(now, Reduce::Off);
+        let outside = s.ease("x", (3, 3), 0., LINE);
+        assert_eq!(outside, 0.);
+        s.place(place, (0, down), |s| {
+            let spot = s.spot(Rect::new(3, 3 + down, 1, 1));
+            assert_eq!(spot, (3, 3));
+            s.ease("x", spot, target, LINE)
+        })
+    };
+    assert_eq!(at(0, "one", 0, 0.), 0.);
+    // Scrolled meanwhile, it is still the same element.
+    assert_eq!(at(10, "one", 0, 1.), 0.);
+    assert_eq!(at(60, "one", -40, 1.), 0.5);
+    // What another place has at that spot has not moved.
+    assert_eq!(at(70, "two", 0, 0.), 0.);
+    assert_eq!(at(80, "one", 0, 1.), 1.);
+    // One in another is told apart by both.
+    s.frame(90, Reduce::Off);
+    let inner = |s: &mut Surface, target| s.place("in", (0, 0), |s| s.ease("x", 0, target, LINE));
+    assert_eq!(s.place("one", (0, 0), |s| inner(s, 1.)), 1.);
+    assert_eq!(s.place("two", (0, 0), |s| inner(s, 0.)), 0.);
+    assert_eq!(s.spot(Rect::new(3, 3, 1, 1)), (3, 3));
 }

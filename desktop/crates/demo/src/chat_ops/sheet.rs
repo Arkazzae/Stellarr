@@ -74,7 +74,7 @@ pub(crate) enum Pane {
     Access,
 }
 /// What the sheet is open on.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub(crate) enum Scope {
     #[default]
     Server,

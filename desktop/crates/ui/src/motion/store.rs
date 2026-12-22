@@ -130,6 +130,10 @@ pub(crate) struct Store {
     /// Counts frames, to tell which elements the last one drew.
     frame: u64,
     due: Option<u64>,
+    /// What tells the elements of the place being drawn from another's, and
+    /// where that place begins.
+    place: u64,
+    origin: (i32, i32),
 }
 
 pub(crate) fn key(name: &str, id: impl Hash) -> u64 {
@@ -147,6 +151,32 @@ impl Store {
         self.now = Some(now);
         self.reduce = reduce;
         self.due = None;
+        (self.place, self.origin) = Default::default();
+    }
+
+    /// The element `id` of `name` in the place being drawn.
+    fn key(&self, name: &str, id: impl Hash) -> u64 {
+        match self.place {
+            0 => key(name, id),
+            place => key(name, (place, id)),
+        }
+    }
+
+    /// Goes into the place `id` that begins at `origin`, and says where the
+    /// one around it does, for [Store::leave].
+    pub(crate) fn enter(&mut self, id: impl Hash, origin: (i32, i32)) -> (u64, (i32, i32)) {
+        let place = self.key("place", id).max(1);
+        let around = (self.place, self.origin);
+        (self.place, self.origin) = (place, origin);
+        around
+    }
+
+    pub(crate) fn leave(&mut self, around: (u64, (i32, i32))) {
+        (self.place, self.origin) = around;
+    }
+
+    pub(crate) fn origin(&self) -> (i32, i32) {
+        self.origin
     }
 
     pub(crate) fn now(&self) -> Option<u64> {
@@ -183,7 +213,8 @@ impl Store {
             return target;
         };
         let raw = target.raw();
-        let (seen, track) = self.tracks.entry(key(name, id)).or_insert_with(|| {
+        let key = self.key(name, id);
+        let (seen, track) = self.tracks.entry(key).or_insert_with(|| {
             let start = from.unwrap_or(target);
             (0, Track::Ease(Ease::settled(start.raw(), start.lane())))
         });
@@ -209,10 +240,8 @@ impl Store {
     /// When the element `id` of `name` appeared: now, if it is new.
     pub(crate) fn since(&mut self, (name, id): (&str, impl Hash)) -> Option<u64> {
         let now = self.now?;
-        let (seen, track) = self
-            .tracks
-            .entry(key(name, id))
-            .or_insert((0, Track::Play(now)));
+        let key = self.key(name, id);
+        let (seen, track) = self.tracks.entry(key).or_insert((0, Track::Play(now)));
         *seen = self.frame;
         let Track::Play(since) = track else {
             debug_assert!(false, "{name:?} is something else already");
@@ -232,7 +261,7 @@ impl Store {
         let Some(now) = self.now else {
             return value.map(|v| (v, true));
         };
-        let key = key(name, id);
+        let key = self.key(name, id);
         if let Some(value) = value {
             let track = Track::Linger(Arc::new(value.clone()), None);
             self.tracks.insert(key, (self.frame, track));

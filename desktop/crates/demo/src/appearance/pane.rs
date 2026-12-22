@@ -7,7 +7,6 @@ use crate::shell::Bar;
 use std::borrow::Cow;
 use stellarr_client::chat_ops::admin::assets::Picture;
 use stellarr_ui::icons::draw as icon;
-use stellarr_ui::motion::Pose;
 use stellarr_ui::text::{Face, centred, centred_in};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Target {
@@ -396,12 +395,17 @@ impl ChatScene {
             self.paint_settings_owner(s, shell, name, web!("settings.userSettings"));
         }
         self.paint_settings_captions(s, shell, &l.list);
-        let pane = s.play("account pane", a.page as u8, &VIEW_IN);
-        s.group_in(l.view, pane, |s| self.paint_decor(s, &l));
+        let page = a.page as u8;
+        let pane = s.play("account pane", page, &VIEW_IN);
         let saves = |i: &&Item| matches!(i.target, Target::Revert | Target::Commit);
-        for item in l.items.iter().filter(|i| !saves(i)) {
-            let pose = if item.scrolling { pane } else { Pose::REST };
-            s.group_in(l.clip(item), pose, |s| self.paint_item(s, &l, item));
+        s.place(("account", page), (0, -l.offset), |s| {
+            s.group_in(l.view, pane, |s| self.paint_decor(s, &l));
+            for item in l.items.iter().filter(|i| i.scrolling && !saves(i)) {
+                s.group_in(l.clip(item), pane, |s| self.paint_item(s, &l, item));
+            }
+        });
+        for item in l.items.iter().filter(|i| !i.scrolling && !saves(i)) {
+            s.with_clip(l.clip(item), |s| self.paint_item(s, &l, item));
         }
         for what in [Scroller::List, Scroller::Pane] {
             self.paint_settings_bar(s, l.scroll_bar(what), what, &a.grip);

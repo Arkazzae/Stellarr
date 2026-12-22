@@ -643,7 +643,7 @@ impl ChatScene {
         };
         let pane = (std::mem::discriminant(&sheet.scope), sheet.pane as u8);
         let pose = s.play("sheet pane", pane, &VIEW_IN);
-        s.group_in(f.body, pose, |s| {
+        let paint = |s: &mut Surface| {
             for p in &f.paint {
                 match p {
                     Paint::Card(r) => {
@@ -742,7 +742,11 @@ impl ChatScene {
                     }
                 }
             }
-        });
+        };
+        // A role and a sound are edited in place of the list they are in.
+        let edits = (sheet.role.is_some(), sheet.sound.is_some());
+        let place = (&sheet.scope, sheet.pane as u8, edits);
+        s.group_in(f.body, pose, |s| s.place(place, (0, -sheet.scroll), paint));
         // What stands outside the scrolling column.
         let bar_at = |r: Rect| {
             let hot = hover_at(r);

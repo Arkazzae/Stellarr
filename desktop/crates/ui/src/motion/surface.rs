@@ -1,6 +1,6 @@
 //! A surface's clock and what it asks of its elements' motion.
 use super::{Animate, Keyframes, Reduce, Timing};
-use crate::paint::Surface;
+use crate::paint::{Rect, Surface};
 use std::hash::Hash;
 
 impl Surface {
@@ -31,6 +31,30 @@ impl Surface {
     /// Asks for a frame at `at` on the host's clock.
     pub fn wake(&mut self, at: u64) {
         self.motion.wake(at)
+    }
+
+    /// Draws a place of its own, like one pane of the settings or a dialog,
+    /// that begins at `origin`: nothing in it goes on from what moved at the
+    /// same spot of another `id`, as an element of the web that was not
+    /// there before has nothing to move from. With [Surface::spot] what is
+    /// in it stays itself while the place scrolls or its window grows.
+    pub fn place<T>(
+        &mut self,
+        id: impl Hash,
+        origin: (i32, i32),
+        draw: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        let around = self.motion.enter(id, origin);
+        let out = draw(self);
+        self.motion.leave(around);
+        out
+    }
+
+    /// Where `r` is in its [place](Surface::place), to tell an element by
+    /// that has no name of its own.
+    pub fn spot(&self, r: Rect) -> (i32, i32) {
+        let (x, y) = self.motion.origin();
+        (r.x - x, r.y - y)
     }
 
     /// CSS `transition` on one property: `target`, or the way there from
