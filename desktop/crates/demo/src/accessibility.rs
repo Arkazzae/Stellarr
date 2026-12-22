@@ -801,9 +801,13 @@ impl ChatScene {
             let role = match c {
                 Input => Role::MultilineTextInput,
                 Query => Role::SearchInput,
+                RailMenu(_) => Role::MenuItem,
                 _ => Role::Button,
             };
-            let focused = self.focus.focused == Some(c) && !self.panel_has_focus();
+            let focused = match self.channel_menu_lit() {
+                Some(k) => c == RailMenu(k as u8),
+                None => self.focus.focused == Some(c) && !self.panel_has_focus(),
+            };
             let node = tree.control(Target::Shell(c), r, role, name, focused);
             match c {
                 Input if self.room().draft.body.is_empty() => {

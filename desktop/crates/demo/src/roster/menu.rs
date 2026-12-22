@@ -3,6 +3,7 @@
 //! Entries are rebuilt from live state for every frame and again before an
 //! item runs, so a member who left or a right that was withdrawn never acts.
 use super::*;
+use crate::context_menu::{Entry, Part, Place};
 use stellarr_client::social::Op as SocialOp;
 use stellarr_ui::text::centred;
 
@@ -64,6 +65,14 @@ impl Item {
             self,
             Item::Block | Item::KickChannel | Item::Kick | Item::Ban
         )
+    }
+    fn entry(self) -> Entry<'static> {
+        Entry {
+            icon: Some(self.icon()),
+            label: self.label(),
+            danger: self.danger(),
+            ..Entry::default()
+        }
     }
 }
 
@@ -252,82 +261,42 @@ impl ChatScene {
         if entries.is_empty() && !volume {
             return None;
         }
-        let touch = self.menu_touch();
-        let sheet = g.w < 768;
-        let pad: i32 = if sheet { 8 } else { 5 };
-        let item_h: u32 = if touch { 44 } else { 34 };
-        let slider_h: u32 = if touch { 44 } else { 20 };
+        let slider_h: u32 = if self.menu_touch() { 44 } else { 20 };
         let head_h = 7 + 18 + 6 + slider_h;
-        let block_h = head_h + 2 * SWITCH_ROW + 8;
-        let widest = entries
-            .iter()
-            .flatten()
-            .map(|i| width(i.label(), 14))
-            .max()
-            .unwrap_or(0);
-        let mut w = (widest + 16 + 10 + 18 + 2 * pad as u32).clamp(188, 260);
+        // The strip's own rows, the last with the 8 px under them.
+        let mut slots = vec![];
+        let mut parts = vec![];
         if volume {
-            w = w.max(224 + 2 * pad as u32);
-        }
-        let mut h = 2 * pad as u32;
-        if volume {
-            h += block_h + if entries.is_empty() { 0 } else { 11 };
-        }
-        for e in &entries {
-            h += if e.is_some() { item_h } else { 11 };
-        }
-        let h = h.min(g.h.saturating_sub(16));
-        let rect = if sheet {
-            Rect::new(12, g.h as i32 - h as i32 - 12, g.w.saturating_sub(24), h)
-        } else {
-            let (x, y) = menu.at;
-            let left = if x + w as i32 + 8 > g.w as i32 {
-                (x - w as i32).max(8)
-            } else {
-                x
-            };
-            let top = if y + h as i32 + 8 > g.h as i32 {
-                (y - h as i32).max(8)
-            } else {
-                y
-            };
-            Rect::new(left, top, w, h)
-        };
-        let inner = rect.width.saturating_sub(2 * pad as u32);
-        let x = rect.x + pad;
-        let mut y = rect.y + pad;
-        let mut rows = vec![];
-        let mut track = None;
-        if volume {
-            rows.push((Rect::new(x, y, inner, head_h), Some(Slot::Volume)));
-            track = Some(Rect::new(x + 9, y + 31, inner.saturating_sub(18), slider_h));
-            y += head_h as i32;
-            for slot in [Slot::Gate, Slot::Suppression] {
-                rows.push((Rect::new(x, y, inner, SWITCH_ROW), Some(slot)));
-                y += SWITCH_ROW as i32;
-            }
-            y += 8;
+            slots.extend([Slot::Volume, Slot::Gate, Slot::Suppression].map(Some));
+            parts.extend([head_h, SWITCH_ROW, SWITCH_ROW + 8].map(Part::Own));
             if !entries.is_empty() {
-                rows.push((Rect::new(x, y, inner, 11), None));
-                y += 11;
+                slots.push(None);
+                parts.push(Part::Rule);
             }
         }
-        for e in entries {
-            let h = if e.is_some() { item_h } else { 11 };
-            rows.push((Rect::new(x, y, inner, h), e.map(Slot::Item)));
-            y += h as i32;
-        }
+        parts.extend(entries.iter().map(|e| match e {
+            Some(_) => Part::Item,
+            None => Part::Rule,
+        }));
+        let items = entries.iter().flatten();
+        let wide = items.map(|i| i.entry().width()).max().unwrap_or(0);
+        let wide = if volume { wide.max(224) } else { wide };
+        slots.extend(entries.into_iter().map(|e| e.map(Slot::Item)));
         // In a window shorter than the menu the rows scroll to keep the
         // cursor in view; paint and hits stay inside the menu.
-        let bottom = rect.y + rect.height as i32 - pad;
-        let shift = rows
-            .iter()
-            .find(|(_, s)| *s == Some(menu.cursor))
-            .map_or(0, |(r, _)| (r.y + r.height as i32 - bottom).max(0));
-        for r in rows.iter_mut().map(|(r, _)| r).chain(track.as_mut()) {
-            r.y -= shift
-        }
-        Some(Layout { rect, rows, track })
+        let place = Place::new((g.w, g.h), self.shell.coarse, menu.at, wide, parts);
+        let lit = slots.iter().position(|s| *s == Some(menu.cursor));
+        let scroll = lit.map_or(0, |k| place.showing(k));
+        let place = place.scrolled(scroll);
+        let track = volume.then(|| {
+            let r = place.rows[0];
+            Rect::new(r.x + 9, r.y + 31, r.width.saturating_sub(18), slider_h)
+        });
+        Some(Layout {
+            rect: place.card,
+            rows: place.rows.into_iter().zip(slots).collect(),
+            track,
+        })
     }
 
     /// Opens the menu for `id`. The call stage raises it with `Origin::Tile`
@@ -603,9 +572,10 @@ impl ChatScene {
             Event::Leave => self.pointer = None,
             Event::Down => {
                 let inside = self.pointer.is_some_and(|(x, y)| l.rect.contains(x, y));
+                // A press beside it closes it and still lands.
                 if !inside {
                     self.close_menu(false);
-                    return true;
+                    return false;
                 }
                 let switch = switch_under(self.pointer);
                 let hit = switch
@@ -728,18 +698,16 @@ impl ChatScene {
         let Some(l) = self.menu_layout(menu) else {
             return;
         };
-        let r = l.rect;
-        let shade = Rect::new(r.x, r.y + 4, r.width, r.height);
-        s.rounded(shade, 10, Color::rgba(0, 0, 0, 90));
-        s.rounded(r, 8, PANEL);
-        s.border(r, 8, 1, LINE);
-        s.with_clip(r, |s| self.paint_menu_rows(s, menu, &l));
+        let id = (&menu.id, menu.at);
+        self.paint_context_menu(s, "person menu", id, l.rect, |s| {
+            self.paint_menu_rows(s, menu, &l)
+        });
     }
     fn paint_menu_rows(&self, s: &mut Surface, menu: &Menu, l: &Layout) {
-        for (row, slot) in &l.rows {
+        for (k, (row, slot)) in l.rows.iter().enumerate() {
             let on = *slot == Some(menu.cursor);
             match slot {
-                None => s.fill(Rect::new(row.x + 4, row.y + 5, row.width - 8, 1), LINE),
+                None => self.paint_context_rule(s, *row),
                 Some(Slot::Volume) => {
                     let level = self.menu_volume(&menu.id).unwrap_or(100);
                     let end = row.x + row.width as i32 - 9;
@@ -794,37 +762,8 @@ impl ChatScene {
                     paint_menu_switch(s, Rect::new(hit.x, top, 44, 26), switch, on, hot);
                 }
                 Some(Slot::Item(item)) => {
-                    let danger = item.danger();
-                    if on {
-                        let soft = self.appearance.tones.danger_soft;
-                        s.rounded(*row, 6, if danger { soft } else { OVER });
-                    }
-                    let ink = if danger {
-                        RED
-                    } else if on {
-                        INK
-                    } else {
-                        BODY
-                    };
-                    let mark = if danger {
-                        RED
-                    } else if on {
-                        BODY
-                    } else {
-                        DIM
-                    };
-                    let mid = row.y + row.height as i32 / 2;
-                    icon(s, item.icon(), row.x + 9, mid - 8, 16, mark);
-                    let end = row.x + row.width as i32 - 9;
-                    label(
-                        s,
-                        row.x + 35,
-                        row.y + centred(14, row.height),
-                        end,
-                        item.label(),
-                        14,
-                        ink,
-                    );
+                    let id = ("person menu", &menu.id, menu.at, k);
+                    self.paint_context_entry(s, id, *row, &item.entry(), on);
                 }
             }
         }

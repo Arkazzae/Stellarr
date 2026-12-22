@@ -2,18 +2,19 @@
 //! items follow the current layout and permissions on every frame, and the
 //! chosen one is checked again before it runs.
 use super::*;
+use crate::context_menu::{Entry, Part, Place};
 use stellarr_client::chat_ops::admin::{
     Request,
     order::{Change, Target},
 };
-use stellarr_ui::icons::draw as icon;
-use stellarr_ui::motion::{FAST, Keyframes, Pose, STANDARD};
-use stellarr_ui::text::LineBox;
 
 pub(in crate::shell) struct ChannelMenu {
     id: String,
     at: (i32, i32),
-    pub(super) cursor: Option<usize>,
+    /// The one lit entry, which the arrows and the pointer both move.
+    pub(super) cursor: usize,
+    /// How far entries that do not fit are scrolled up.
+    scroll: i32,
     /// The entries as last shown. An entry runs only while it is unchanged.
     shown: Vec<Option<Item>>,
 }
@@ -42,11 +43,15 @@ impl Item {
             Item::CopyId => "clipboard",
         }
     }
+    fn entry(self, label: &str) -> Entry<'_> {
+        Entry {
+            icon: Some(self.icon()),
+            label,
+            danger: self == Item::Delete,
+            ..Entry::default()
+        }
+    }
 }
-const PAD: i32 = 5;
-/// Each entry's row; `None` rows are the rules between groups.
-type Rows = Vec<(Rect, Option<Item>)>;
-const RULE: u32 = 11;
 
 impl ChatScene {
     fn menu_room(&self) -> Option<(&Navigation, usize)> {
@@ -147,55 +152,29 @@ impl ChatScene {
             Item::CopyId => web!("common.copyId").into(),
         }
     }
-    /// The card and each entry's row; `None` rows are the rules between groups.
-    fn channel_menu_layout(&self) -> Option<(Rect, Rows)> {
+    /// Where the menu and its entries lie; `None` is a rule between groups.
+    fn channel_menu_layout(&self) -> Option<(Place, Vec<Option<Item>>)> {
         let menu = self.shell.channel_menu.as_ref()?;
         let entries = self.channel_entries();
-        if entries.is_empty() {
-            return None;
-        }
+        let labels = entries.iter().flatten().map(|&item| {
+            let label = self.channel_item_label(item);
+            item.entry(&label).width()
+        });
+        let wide = labels.max()?;
+        let parts = entries.iter().map(|e| match e {
+            Some(_) => Part::Item,
+            None => Part::Rule,
+        });
         let g = &self.geometry;
-        let item_h: u32 = if self.shell.coarse { 44 } else { 34 };
-        let widest = entries
-            .iter()
-            .flatten()
-            .map(|&i| width(&self.channel_item_label(i), 14))
-            .max()
-            .unwrap_or(0);
-        let w = (widest + 44 + 2 * PAD as u32).clamp(188, 260);
-        let h = 2 * PAD as u32
-            + entries
-                .iter()
-                .map(|e| if e.is_some() { item_h } else { RULE })
-                .sum::<u32>();
-        let (x, y) = menu.at;
-        let left = if x + w as i32 + 8 > g.w as i32 {
-            (x - w as i32).max(8)
-        } else {
-            x
-        };
-        let top = if y + h as i32 + 8 > g.h as i32 {
-            (y - h as i32).max(8)
-        } else {
-            y
-        };
-        let card = Rect::new(left, top, w, h);
-        let mut y = top + PAD;
-        let rows = entries
-            .into_iter()
-            .map(|e| {
-                let h = if e.is_some() { item_h } else { RULE };
-                let row = Rect::new(left + PAD, y, w - 2 * PAD as u32, h);
-                y += h as i32;
-                (row, e)
-            })
-            .collect();
-        Some((card, rows))
+        let place = Place::new((g.w, g.h), self.shell.coarse, menu.at, wide, parts);
+        Some((place.scrolled(menu.scroll), entries))
     }
     pub(crate) fn channel_menu_controls(&self, mut visit: impl FnMut(Control, Rect)) {
-        if let Some((_, rows)) = self.channel_menu_layout() {
-            for (k, (r, e)) in rows.into_iter().enumerate() {
-                if e.is_some() {
+        if let Some((place, entries)) = self.channel_menu_layout() {
+            for (k, (r, e)) in place.rows.iter().zip(entries).enumerate() {
+                if e.is_some()
+                    && let Some(r) = r.intersection(place.card)
+                {
                     visit(RailMenu(k as u8), r);
                 }
             }
@@ -244,7 +223,8 @@ impl ChatScene {
         self.shell.channel_menu = Some(ChannelMenu {
             id: nav.layout.rooms[j].id.clone(),
             at,
-            cursor: None,
+            cursor: 0,
+            scroll: 0,
             shown: vec![],
         });
         let shown = self.channel_entries();
@@ -253,15 +233,15 @@ impl ChatScene {
             return false;
         }
         if let Some(m) = &mut self.shell.channel_menu {
-            m.cursor = keyboard
-                .then(|| shown.iter().position(Option::is_some))
-                .flatten();
             m.shown = shown;
+        }
+        if keyboard {
+            self.pointer = None;
         }
         self.focus.hovered = None;
         true
     }
-    fn close_channel_menu(&mut self) {
+    pub(crate) fn close_channel_menu(&mut self) {
         let Some(menu) = self.shell.channel_menu.take() else {
             return;
         };
@@ -289,7 +269,7 @@ impl ChatScene {
         }
     }
     /// Right click and the menu key open the menu over rail rows. While it is
-    /// open it takes the keyboard and closes on a press outside it.
+    /// open it takes the keyboard.
     pub(crate) fn channel_menu_event(&mut self, e: &Event) -> bool {
         if self.shell.channel_menu.is_none() {
             let target = match e {
@@ -315,33 +295,28 @@ impl ChatScene {
             };
             return self.open_channel_menu(c, at, matches!(e, Event::Key(_)));
         }
-        let Some((card, rows)) = self.channel_menu_layout() else {
+        let Some((place, entries)) = self.channel_menu_layout() else {
             self.close_channel_menu();
             return false;
         };
-        let items: Vec<usize> = rows
-            .iter()
-            .enumerate()
-            .filter(|(_, (_, e))| e.is_some())
-            .map(|(k, _)| k)
-            .collect();
-        let inside = |p: Option<(i32, i32)>| p.is_some_and(|(x, y)| card.contains(x, y));
-        let current: Vec<_> = rows.iter().map(|(_, e)| *e).collect();
-        if let Some(m) = &mut self.shell.channel_menu
-            && matches!(e, Event::Move(..) | Event::Key(Key::Up | Key::Down))
-        {
-            m.shown = current;
+        let is_item = |k: usize| entries.get(k).copied().flatten().is_some();
+        let inside = |p: Option<(i32, i32)>| p.is_some_and(|(x, y)| place.card.contains(x, y));
+        let Some(m) = &mut self.shell.channel_menu else {
+            return false;
+        };
+        if matches!(e, Event::Move(..) | Event::Key(Key::Up | Key::Down)) {
+            m.shown.clone_from(&entries);
         }
         match e {
             Event::Move(x, y) => {
                 self.pointer = Some((*x, *y));
-                if let Some(m) = &mut self.shell.channel_menu {
-                    m.cursor = None;
-                }
-                self.focus.hovered = rows
-                    .iter()
-                    .position(|(r, e)| e.is_some() && r.contains(*x, *y))
-                    .map(|k| RailMenu(k as u8));
+                let over = place.row_at(*x, *y).filter(|&k| is_item(k));
+                m.cursor = over.unwrap_or(m.cursor);
+                self.focus.hovered = over.map(|k| RailMenu(k as u8));
+                true
+            }
+            Event::Scroll(by) if inside(self.pointer) => {
+                m.scroll = place.after(*by as i32);
                 true
             }
             Event::Down if inside(self.pointer) => {
@@ -354,34 +329,32 @@ impl ChatScene {
                 }
                 true
             }
+            // A press beside it closes it and still lands.
             Event::Down | Event::Scroll(_) | Event::Blur | Event::Tab { .. } => {
                 self.close_channel_menu();
-                matches!(e, Event::Down)
+                false
             }
             Event::Secondary => {
                 self.close_channel_menu();
                 self.channel_menu_event(e);
                 true
             }
-            Event::Key(Key::Up | Key::Down) => {
-                let up = matches!(e, Event::Key(Key::Up));
-                let Some(m) = &mut self.shell.channel_menu else {
-                    return true;
-                };
-                let at = m.cursor.and_then(|c| items.iter().position(|&k| k == c));
-                let next = match (at, up) {
-                    (None, false) => 0,
-                    (None, true) => items.len() - 1,
-                    (Some(p), false) => (p + 1) % items.len(),
-                    (Some(p), true) => (p + items.len() - 1) % items.len(),
-                };
-                m.cursor = Some(items[next]);
+            Event::Key(k @ (Key::Up | Key::Down)) => {
+                let n = entries.len();
+                let step = if *k == Key::Up { n - 1 } else { 1 };
+                let mut next = (1..=n).map(|i| (m.cursor + i * step) % n);
+                m.cursor = next.find(|&k| is_item(k)).unwrap_or(0);
+                m.scroll = place.showing(m.cursor);
                 true
             }
             Event::Key(Key::Enter) => {
-                if let Some(k) = self.shell.channel_menu.as_ref().and_then(|m| m.cursor) {
-                    self.activate(RailMenu(k as u8));
-                }
+                let k = m.cursor as u8;
+                self.activate(RailMenu(k));
+                true
+            }
+            Event::Text(t) if t == " " => {
+                let k = m.cursor as u8;
+                self.activate(RailMenu(k));
                 true
             }
             Event::Key(Key::Escape | Key::Menu) => {
@@ -441,64 +414,27 @@ impl ChatScene {
             seen,
         })));
     }
-    /// The one highlighted item: the keyboard's cursor, else the pointer's.
-    pub(in crate::shell) fn channel_menu_lit(&self) -> Option<u8> {
-        let m = self.shell.channel_menu.as_ref()?;
-        m.cursor.map(|k| k as u8).or(match self.focus.hovered {
-            Some(RailMenu(k)) => Some(k),
-            _ => None,
-        })
+    /// The one highlighted entry.
+    pub(crate) fn channel_menu_lit(&self) -> Option<usize> {
+        self.shell.channel_menu.as_ref().map(|m| m.cursor)
     }
-    /// `.ctx`: the raised surface on the web's pop shadow, coming in as
-    /// `ctxIn` says. It closes at once, as on the web.
     pub(crate) fn paint_channel_menu(&self, s: &mut Surface) {
-        const CTX_IN: Keyframes<Pose> = Keyframes::new(
-            110,
-            STANDARD,
-            Pose::REST,
-            &[(0., Pose::faded(0.).scaled(0.97)), (1., Pose::REST)],
-        );
-        let Some((card, rows)) = self.channel_menu_layout() else {
+        let Some((place, entries)) = self.channel_menu_layout() else {
             return;
         };
         // One opened elsewhere while this one shows is another menu.
         let at = self.shell.channel_menu.as_ref().map(|m| m.at);
-        let pose = s.play("channel menu", at, &CTX_IN);
-        s.group(pose, card, |s| self.paint_menu_card(s, at, card, rows));
-    }
-    fn paint_menu_card(&self, s: &mut Surface, at: Option<(i32, i32)>, card: Rect, rows: Rows) {
-        self.rail_pop_shadow(s, card, 10, 255);
-        s.rounded(card, 10, PANEL);
         let lit = self.channel_menu_lit();
-        for (k, (row, entry)) in rows.into_iter().enumerate() {
-            let Some(item) = entry else {
-                s.fill(Rect::new(row.x + 4, row.y + 5, row.width - 8, 1), LINE);
-                continue;
-            };
-            let on = lit == Some(k as u8);
-            let danger = item == Item::Delete;
-            let (wash, ink, mark) = match (danger, on) {
-                (true, true) => (self.appearance.tones.danger_soft, RED, RED),
-                (true, false) => (Color::default(), RED, RED),
-                (false, true) => (OVER, INK, BODY),
-                (false, false) => (Color::default(), BODY, DIM),
-            };
-            let wash = s.ease("channel menu wash", (at, k), wash, FAST);
-            let ink = s.ease("channel menu ink", (at, k), ink, FAST);
-            let mark = s.ease("channel menu mark", (at, k), mark, FAST);
-            s.rounded(row, 6, wash);
-            let mid = row.y + row.height as i32 / 2;
-            icon(s, item.icon(), row.x + 9, mid - 8, 16, mark);
-            let end = row.x + row.width as i32 - 9;
-            view::label(
-                s,
-                row.x + 35,
-                LineBox::centred(14, row.y, row.height),
-                end,
-                &self.channel_item_label(item),
-                14,
-                ink,
-            );
-        }
+        self.paint_context_menu(s, "channel menu", at, place.card, |s| {
+            for (k, (&r, entry)) in place.rows.iter().zip(entries).enumerate() {
+                let Some(item) = entry else {
+                    self.paint_context_rule(s, r);
+                    continue;
+                };
+                let label = self.channel_item_label(item);
+                let id = ("channel menu", at, k);
+                self.paint_context_entry(s, id, r, &item.entry(&label), lit == Some(k));
+            }
+        });
     }
 }

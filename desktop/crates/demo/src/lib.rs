@@ -41,6 +41,7 @@ mod channel_panel;
 mod chat_ops;
 mod code;
 mod composer;
+mod context_menu;
 mod controls;
 mod dialog;
 pub mod drafts;
@@ -370,6 +371,7 @@ impl ChatScene {
         if (width, height) != (self.geometry.w, self.geometry.h) {
             self.cancel_rail_drag();
             self.shell.menu = None;
+            self.close_channel_menu();
         }
         if width >= 768 {
             self.shell.drawer = false;

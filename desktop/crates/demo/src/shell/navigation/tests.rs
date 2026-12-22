@@ -1079,8 +1079,17 @@ fn channel_menu_keyboard_and_removed_channel() {
     s.focus.focused = Some(Channel(1));
     s.event(Event::Key(Key::Menu), 0);
     let first = entries(&s).iter().position(Option::is_some).unwrap();
-    assert_eq!(s.shell.channel_menu.as_ref().unwrap().cursor, Some(first));
+    let lit = |s: &ChatScene| s.shell.channel_menu.as_ref().unwrap().cursor;
+    assert_eq!((lit(&s), first), (0, 0));
+    // Over the rule, and round from the last entry to the first.
+    let last = entries(&s).len() - 1;
     s.event(Event::Key(Key::Down), 0);
+    assert_eq!(entries(&s)[..2], [Some(Mute(false)), None]);
+    assert_eq!(lit(&s), last);
+    s.event(Event::Key(Key::Down), 0);
+    assert_eq!(lit(&s), 0);
+    s.event(Event::Key(Key::Up), 0);
+    assert_eq!(lit(&s), last);
     s.event(Event::Key(Key::Escape), 0);
     assert!(s.shell.channel_menu.is_none());
     assert_eq!(s.focus.focused, Some(Channel(1)));
@@ -1102,9 +1111,17 @@ fn channel_menu_closes_on_a_press_outside_and_leaves_occupants_alone() {
     open_menu(&mut s, Channel(0));
     assert!(s.shell.channel_menu.is_some());
     s.event(Event::Move(900, 500), 0);
-    assert!(s.event(Event::Down, 0));
+    s.event(Event::Down, 0);
     assert!(s.shell.channel_menu.is_none());
     s.event(Event::Up, 0);
+    // The press goes on to what it was made on.
+    s.activate(Channel(1));
+    open_menu(&mut s, Channel(1));
+    for e in [point(&s, Channel(0), 10), Event::Down, Event::Up] {
+        s.event(e, 0);
+    }
+    assert!(s.shell.channel_menu.is_none());
+    assert_eq!(s.active, 0);
     // A seat's own menu belongs to the member list.
     s.event(point(&s, Voice(0), 44), 0);
     assert!(matches!(s.focus.hovered, Some(Occupant(0, 0))));
@@ -1221,14 +1238,15 @@ fn the_channel_menu_rises_and_its_highlight_fades() {
     frame(&s, 500);
     assert_eq!(frame(&s, 900), (None, None));
     open_menu(&mut s, Channel(1));
-    // Not there yet, then half its time gone, then at rest.
+    // Not there yet, then half its time gone, then at rest, with its first
+    // entry lit.
     assert_eq!(frame(&s, 1000), (None, Some(1000)));
     assert_eq!(frame(&s, 1055), (Some(STANDARD.at(0.5)), Some(1055)));
     assert_eq!(frame(&s, 1110), (None, None));
     let item = s
         .controls()
         .into_iter()
-        .find(|(c, _)| *c == RailMenu(0))
+        .find(|(c, _)| *c == RailMenu(2))
         .unwrap()
         .1;
     s.event(Event::Move(item.x + 10, item.y + 5), 1200);
@@ -1239,6 +1257,34 @@ fn the_channel_menu_rises_and_its_highlight_fades() {
     s.event(Event::Key(Key::Escape), 1300);
     open_menu(&mut s, Channel(0));
     assert_eq!(frame(&s, 1300), (None, Some(1300)));
+}
+
+#[test]
+fn on_a_phone_the_channel_menu_is_a_sheet_at_the_foot() {
+    let mut s = scene();
+    s.composer_permissions(vec!["manageChannels".into(), "manageServer".into()]);
+    s.resize(420, 720);
+    s.activate(Menu);
+    open_menu(&mut s, Channel(0));
+    let rows = |s: &ChatScene| -> Vec<Rect> {
+        let menu = |(c, r)| matches!(c, RailMenu(_)).then_some(r);
+        s.controls().into_iter().filter_map(menu).collect()
+    };
+    let shown = rows(&s);
+    // 12 px from the window's edges and 8 more to its entries.
+    assert!(shown.iter().all(|r| (r.x, r.width) == (20, 380)));
+    let last = shown.last().unwrap();
+    assert_eq!(last.y + last.height as i32, 720 - 20);
+    assert_eq!(last.height, 44);
+    // It goes with the window it was opened in.
+    s.resize(420, 300);
+    assert!(s.shell.channel_menu.is_none());
+    // In a low one the arrows bring what does not fit into view.
+    open_menu(&mut s, Channel(0));
+    assert_eq!(rows(&s)[0].y, 300 - 12 - 210 + 8);
+    s.event(Event::Key(Key::Up), 0);
+    let last = *rows(&s).last().unwrap();
+    assert_eq!((last.y + last.height as i32, last.height), (288, 44));
 }
 
 #[test]

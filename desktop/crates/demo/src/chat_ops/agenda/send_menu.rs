@@ -10,8 +10,8 @@
 //! closing it.
 use super::picker::{self, short_date};
 use super::*;
+use crate::context_menu::{Entry, Part, Place, title_face};
 use stellarr_client::chat_ops::agenda::clock::{self, Date, TimeZone, Timestamp};
-use stellarr_ui::text::centred;
 
 /// The web's `schedulePresets`: today at 18:00 while the hour is before 17,
 /// tomorrow at 9:00, and Monday at 9:00 unless today is Sunday.
@@ -63,6 +63,16 @@ struct Row {
     label: String,
     detail: Option<String>,
 }
+impl Row {
+    fn entry(&self) -> Entry<'_> {
+        Entry {
+            label: &self.label,
+            detail: self.detail.as_deref(),
+            more: (self.item == Item::Pick).then_some("calendar"),
+            ..Entry::default()
+        }
+    }
+}
 
 pub(crate) struct SendMenu {
     /// The send button's right edge and top, where the web opens it.
@@ -80,10 +90,6 @@ pub(crate) struct Layout {
     pub title: Rect,
     pub rows: Vec<(Rect, Option<usize>)>,
 }
-
-const PAD: i32 = 5;
-const TITLE: u32 = 26;
-const RULE: u32 = 11;
 
 impl SendMenu {
     /// The menu for a send button `send`, with the presets of `now`.
@@ -123,56 +129,30 @@ impl SendMenu {
     /// Opened at the send button's right edge and top, flipped against the
     /// window's edges as the web's menu is: up and to the left of it.
     pub(crate) fn layout(&self, window: (u32, u32), coarse: bool) -> Layout {
-        let item_h: u32 = if coarse { 44 } else { 34 };
-        let widest = self
-            .rows
-            .iter()
-            .map(|r| {
-                let detail = match (&r.detail, r.item) {
-                    (Some(d), _) => 12 + width(d, 12),
-                    (None, Item::Pick) => 12 + 15,
-                    _ => 0,
-                };
-                width(&r.label, 14) + detail
-            })
-            .chain([width(web!("composer.schedule.menu"), 12)])
-            .max()
-            .unwrap_or(0);
-        let w = (widest + 18 + 2 * PAD as u32).clamp(188, 260);
-        let h = 2 * PAD as u32 + TITLE + RULE + item_h * self.rows.len() as u32;
-        let (x, y) = self.at;
-        let left = if x + w as i32 + 8 > window.0 as i32 {
-            (x - w as i32).max(8)
-        } else {
-            x
-        };
-        let top = if y + h as i32 + 8 > window.1 as i32 {
-            (y - h as i32).max(8)
-        } else {
-            y
-        };
-        let card = Rect::new(left, top, w, h);
-        let inner = w - 2 * PAD as u32;
-        let title = Rect::new(left + PAD, top + PAD, inner, TITLE);
-        let mut y = title.y + TITLE as i32;
+        let widths = self.rows.iter().map(|r| r.entry().width());
+        let title = 18 + title_face().width(web!("composer.schedule.menu"));
+        let wide = widths.fold(title, u32::max);
         let last = self.rows.len() - 1;
-        let mut rows = Vec::with_capacity(self.rows.len() + 1);
-        for i in 0..self.rows.len() {
-            if i == last {
-                rows.push((Rect::new(left + PAD, y, inner, RULE), None));
-                y += RULE as i32;
-            }
-            rows.push((Rect::new(left + PAD, y, inner, item_h), Some(i)));
-            y += item_h as i32;
+        let slots = (0..last).map(Some).chain([None, Some(last)]);
+        let parts = slots.clone().map(|i| match i {
+            Some(_) => Part::Item,
+            None => Part::Rule,
+        });
+        let parts = [Part::Title].into_iter().chain(parts);
+        let place = Place::new(window, coarse, self.at, wide, parts);
+        let lit = slots.clone().position(|i| i == Some(self.cursor));
+        let scroll = lit.map_or(0, |k| place.showing(k + 1));
+        let place = place.scrolled(scroll);
+        Layout {
+            card: place.card,
+            title: place.rows[0],
+            rows: place.rows.into_iter().skip(1).zip(slots).collect(),
         }
-        Layout { card, title, rows }
     }
     fn row_at(layout: &Layout, x: i32, y: i32) -> Option<usize> {
-        layout
-            .rows
-            .iter()
-            .find(|(r, i)| i.is_some() && r.contains(x, y))
-            .and_then(|(_, i)| *i)
+        let mut rows = layout.rows.iter();
+        let (_, i) = rows.find(|(r, _)| r.contains(x, y))?;
+        i.filter(|_| layout.card.contains(x, y))
     }
     /// Takes every event while the menu is open; `pointer` is where the
     /// pointer is after it.
@@ -234,41 +214,20 @@ impl SendMenu {
 }
 
 impl ChatScene {
-    /// `.ctx`: the raised surface on the web's pop shadow, the faint title,
-    /// the rows with their short dates on the right, the rule, and the
-    /// calendar after **Wybierz termin…**.
+    /// The name, the rows with their short dates on the right, the rule, and
+    /// the calendar after **Wybierz termin…**.
     pub(crate) fn paint_send_menu(&self, s: &mut Surface, menu: &SendMenu, layout: &Layout) {
-        let card = layout.card;
-        self.rail_pop_shadow(s, card, 10, 255);
-        s.rounded(card, 10, PANEL);
-        let t = layout.title;
-        draw(s, t.x + 9, t.y + 6, web!("composer.schedule.menu"), 12, DIM);
-        for &(r, i) in &layout.rows {
-            let Some(i) = i else {
-                s.fill(Rect::new(r.x + 4, r.y + 5, r.width - 8, 1), LINE);
-                continue;
-            };
-            let row = &menu.rows[i];
-            let on = menu.cursor == i;
-            if on {
-                s.rounded(r, 6, OVER);
+        self.paint_context_menu(s, "send menu", menu.at, layout.card, |s| {
+            self.paint_context_title(s, layout.title, web!("composer.schedule.menu"));
+            for &(r, i) in &layout.rows {
+                let Some(i) = i else {
+                    self.paint_context_rule(s, r);
+                    continue;
+                };
+                let (id, on) = (("send menu", menu.at, i), menu.cursor == i);
+                self.paint_context_entry(s, id, r, &menu.rows[i].entry(), on);
             }
-            let mid = r.y + r.height as i32 / 2;
-            let end = r.x + r.width as i32 - 9;
-            let ink = if on { INK } else { BODY };
-            let mut right = end;
-            if let Some(detail) = &row.detail {
-                right = end - width(detail, 12) as i32;
-                draw(s, right, r.y + centred(12, r.height), detail, 12, DIM);
-                right -= 12;
-            } else if row.item == Item::Pick {
-                right = end - 15;
-                stellarr_ui::icons::draw(s, "calendar", right, mid - 7, 15, DIM);
-                right -= 12;
-            }
-            let y = r.y + centred(14, r.height);
-            view::label(s, r.x + 9, y, right, &row.label, 14, ink);
-        }
+        });
     }
 }
 
