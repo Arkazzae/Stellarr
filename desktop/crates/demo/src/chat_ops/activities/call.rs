@@ -115,7 +115,6 @@ impl ChatScene {
     /// Into the activity on this voice channel of the open server, from
     /// wherever you are, as the web's `join`: back to it when you are inside,
     /// at once when you are in its call, and otherwise into the call first.
-    #[allow(dead_code)] // The rail's rows press it.
     pub(crate) fn join_channel_activity(&mut self, channel: &str) {
         let a = &self.activity;
         if a.launching.is_some() || a.toward.is_some() {

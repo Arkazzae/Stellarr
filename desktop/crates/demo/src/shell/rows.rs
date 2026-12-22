@@ -63,7 +63,7 @@ impl ChatScene {
     fn rail_row_hot(&self, row: Control) -> bool {
         let hot = |c: Option<Control>| match (c, row) {
             (Some(Channel(i) | ThreadList(i) | ChannelCog(i)), Channel(j)) => i == j,
-            (Some(Voice(i) | VoiceCog(i)), Voice(j)) => i == j,
+            (Some(Voice(i) | VoiceCog(i) | VoiceMark(i)), Voice(j)) => i == j,
             _ => false,
         };
         hot(self.focus.hovered) || hot(self.focus.focused)
@@ -94,11 +94,11 @@ impl ChatScene {
     /// `.channel-main`: the row up to its buttons, which is what opens it.
     pub(super) fn row_main(&self, c: Control, r: Rect) -> Rect {
         let cog = self.row_cog(c, r).map_or(0, |_| 20);
-        let toggle = match c {
+        let other = match c {
             Channel(i) => self.thread_toggle(i, r).map_or(0, |_| 20),
-            _ => 0,
+            _ => self.voice_mark(c, r).map_or(0, |_| 26),
         };
-        Rect::new(r.x, r.y, r.width - cog - toggle, 32)
+        Rect::new(r.x, r.y, r.width - cog - other, 32)
     }
     /// The room shows this channel itself, not a thread of it nor the call.
     pub(crate) fn channel_shown(&self, i: usize) -> bool {

@@ -23,9 +23,10 @@ pub(in crate::shell) struct Launcher {
 }
 /// A name shows once the pointer has rested this long, as the browser's own
 /// tooltips do.
-const NAMED: Keyframes<f32> = Keyframes::new(1, Curve::Linear, 1., &[(0., 0.), (1., 1.)])
-    .after(500)
-    .both();
+pub(super) const NAMED: Keyframes<f32> =
+    Keyframes::new(1, Curve::Linear, 1., &[(0., 0.), (1., 1.)])
+        .after(500)
+        .both();
 const RISE_MS: u64 = 180;
 const STAGGER_MS: u64 = 40;
 const ITEMS: u8 = 3;
@@ -317,6 +318,9 @@ impl ChatScene {
     pub(crate) fn paint_column_tip(&self, s: &mut Surface, list: &[(Control, Rect)]) {
         let (hovered, held) = self.column_hot();
         let Some(c) = hovered else { return };
+        if let VoiceMark(i) = c {
+            return self.paint_voice_mark_tip(s, i);
+        }
         let Some(&(_, r)) = list.iter().find(|(row, _)| *row == c) else {
             return;
         };

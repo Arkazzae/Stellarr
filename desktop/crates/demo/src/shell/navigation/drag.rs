@@ -840,6 +840,7 @@ impl ChatScene {
                     | Occupant(..)
                     | ChannelCog(_)
                     | VoiceCog(_)
+                    | VoiceMark(_)
                     | RailSettings(Some(_))
             ) {
                 r.y += lift.moves(r.y - origin);

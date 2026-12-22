@@ -23,6 +23,7 @@ mod picker;
 mod question;
 mod quiz;
 mod rail;
+mod running;
 mod settings;
 mod stage;
 mod swap;
@@ -53,6 +54,8 @@ pub(crate) struct Activities {
     launching: Option<(String, String)>,
     /// The room a swap ends; it goes without a word.
     replacing: Option<String>,
+    /// What runs on the server's voice channels, by their ids.
+    running: stellarr_client::chat_ops::activities::Running,
     /// Icons the lists named, by install, for marks outside the picker.
     icons: std::collections::HashMap<String, String>,
     notice: Option<Notice>,
@@ -120,15 +123,18 @@ impl Activities {
             .map(|e| (&e.install, &e.artwork.icon))
             .chain(library.live.iter().map(|l| (&l.install, &l.icon)));
         for (install, icon) in named {
-            let key = install.to_ascii_lowercase();
-            match icon {
-                Some(url) if self.icons.len() < 256 || self.icons.contains_key(&key) => {
-                    self.icons.insert(key, url.clone());
-                }
-                Some(_) => {}
-                None => {
-                    self.icons.remove(&key);
-                }
+            self.remember_icon(install, icon);
+        }
+    }
+    fn remember_icon(&mut self, install: &str, icon: &Option<String>) {
+        let key = install.to_ascii_lowercase();
+        match icon {
+            Some(url) if self.icons.len() < 256 || self.icons.contains_key(&key) => {
+                self.icons.insert(key, url.clone());
+            }
+            Some(_) => {}
+            None => {
+                self.icons.remove(&key);
             }
         }
     }

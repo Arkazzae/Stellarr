@@ -698,7 +698,9 @@ impl ChatScene {
             }
             let clip = match c {
                 Events | Group(_) | VoiceGroup | Voice(_) | Occupant(..) | Channel(_)
-                | ThreadList(_) | ThreadRow(..) | ChannelCog(_) | VoiceCog(_) => g.rail,
+                | ThreadList(_) | ThreadRow(..) | ChannelCog(_) | VoiceCog(_) | VoiceMark(_) => {
+                    g.rail
+                }
                 Server(_) => self.server_clip(),
                 Person(_) | PersonMore(_) => Rect::new(
                     g.roster.x,
@@ -804,6 +806,13 @@ impl ChatScene {
                     }
                 },
                 ChannelCog(_) | VoiceCog(_) => web!("voiceBar.channelSettings"),
+                VoiceMark(i) => {
+                    let Some(words) = self.voice_mark_words(i) else {
+                        continue;
+                    };
+                    item = words;
+                    &item
+                }
                 RailMenu(k) => {
                     let Some(Some(entry)) = self.channel_entries().get(usize::from(k)).copied()
                     else {

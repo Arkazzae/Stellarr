@@ -5,6 +5,7 @@ mod navigation;
 mod rows;
 mod scroll_bar;
 mod servers;
+mod voice_mark;
 use super::*;
 use Control::*;
 use rows::threads_height;
@@ -98,6 +99,8 @@ pub(super) enum Control {
     Invite,
     ChannelCog(usize),
     VoiceCog(usize),
+    /// What runs on a voice channel, at the end of its row.
+    VoiceMark(usize),
     RailMenu(u8),
     Query,
     Prev,
@@ -874,7 +877,14 @@ impl ChatScene {
                 && [self.focus.hovered, self.focus.focused].iter().any(|c| {
                     matches!(
                         c,
-                        Some(Channel(_) | ThreadList(_) | ChannelCog(_) | Voice(_) | VoiceCog(_))
+                        Some(
+                            Channel(_)
+                                | ThreadList(_)
+                                | ChannelCog(_)
+                                | Voice(_)
+                                | VoiceCog(_)
+                                | VoiceMark(_)
+                        )
                     )
                 });
             self.nav(|c, r| {
@@ -883,6 +893,7 @@ impl ChatScene {
                     if cogs && let Some(cog) = self.row_cog(c, r) {
                         list.push(cog);
                     }
+                    list.extend(self.voice_mark(c, r));
                     if let Some((button, r)) = self.caption_button(c, r)
                         && r.intersection(g.rail).is_some()
                     {
@@ -962,6 +973,7 @@ impl ChatScene {
                 | Occupant(..)
                 | ChannelCog(_)
                 | VoiceCog(_)
+                | VoiceMark(_)
                 | RailSettings(Some(_)) => g.rail.contains(x, y),
                 Voice(_) => g.rail.contains(x, y) && y < r.y + 32,
                 Person(_) | PersonMore(_) => y >= self.roster_top(),
@@ -975,7 +987,11 @@ impl ChatScene {
     }
     pub(super) fn next(&self, current: Option<Control>, reverse: bool) -> Option<Control> {
         let mut list = self.controls();
-        list.retain(|(c, _)| *c != Call(media::Call::Pop));
+        list.retain(|&(c, _)| match c {
+            Call(media::Call::Pop) => false,
+            VoiceMark(i) => !self.voice_mark_full(i),
+            _ => true,
+        });
         // The messages come before the pill under them and the composer, as
         // the transcript does in the web's page.
         let mut stops = vec![];
@@ -1257,6 +1273,7 @@ impl ChatScene {
             }
             Invite => self.open_server_invites(),
             ChannelCog(_) | VoiceCog(_) => self.rail_cog(c),
+            VoiceMark(i) => self.press_voice_mark(i),
             RailMenu(k) => self.run_channel_item(k),
             Admin => {
                 self.close_drawers();

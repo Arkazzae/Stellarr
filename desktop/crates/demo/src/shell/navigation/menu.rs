@@ -184,7 +184,7 @@ impl ChatScene {
     fn menu_target(&self, c: Control) -> Option<Control> {
         match c {
             Channel(i) | ThreadList(i) | ChannelCog(i) => Some(Channel(i)),
-            Voice(i) | VoiceCog(i) => Some(Voice(i)),
+            Voice(i) | VoiceCog(i) | VoiceMark(i) => Some(Voice(i)),
             _ => None,
         }
     }

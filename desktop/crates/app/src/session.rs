@@ -87,6 +87,8 @@ fn reach(update: &Update) -> Option<Cause> {
         | Update::Post(_)
         | Update::Gif(_)
         | Update::Presence(..)
+        | Update::Running(_)
+        | Update::RunningChanged(..)
         | Update::Direct(_)
         | Update::Still(..)
         | Update::Wave(..)
@@ -1978,6 +1980,16 @@ impl Session {
                     && let Some(chat) = &mut self.chat
                 {
                     chat.channel_threads(i, threads)
+                }
+            }
+            Update::Running(running) => {
+                if let Some(chat) = &mut self.chat {
+                    chat.activities_running(running)
+                }
+            }
+            Update::RunningChanged(channel, live) => {
+                if let Some(chat) = &mut self.chat {
+                    chat.activity_running(channel, live)
                 }
             }
             Update::ThreadMetadata(channel, message) => {

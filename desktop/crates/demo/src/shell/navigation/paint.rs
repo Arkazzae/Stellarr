@@ -443,6 +443,12 @@ impl ChatScene {
             self.paint_cog(s, cog, r);
             self.rail_focus(s, cog, r);
         }
+        if let Voice(i) = c
+            && let Some((mark, r)) = self.voice_mark(c, r)
+        {
+            self.paint_voice_mark(s, i, r);
+            self.rail_focus(s, mark, r);
+        }
         if let Some((button, r)) = self.caption_button(c, r) {
             self.paint_caption_button(s, button, r);
             self.rail_focus(s, button, r);

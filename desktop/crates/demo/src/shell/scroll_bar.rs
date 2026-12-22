@@ -204,6 +204,7 @@ impl ChatScene {
                     | Occupant(..)
                     | ChannelCog(_)
                     | VoiceCog(_)
+                    | VoiceMark(_)
                     | RailSettings(Some(_))
             ),
             Scrolled::Servers => true,

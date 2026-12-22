@@ -72,7 +72,7 @@ fn byte(level: f32) -> u8 {
 fn rail_row_of(c: Control) -> Control {
     match c {
         ThreadList(i) | ChannelCog(i) => Channel(i),
-        VoiceCog(i) => Voice(i),
+        VoiceCog(i) | VoiceMark(i) => Voice(i),
         RailSettings(Some(i)) => Group(i),
         RailActivityClose => RailActivity,
         other => other,
@@ -277,6 +277,7 @@ impl ChatScene {
             ThreadList(_) | Occupant(..) => {
                 s.with_clip(rail, |s| self.rail_focus_ring(s, r, 6, 1, true))
             }
+            VoiceMark(_) => s.with_clip(rail, |s| self.rail_focus_ring(s, r, 7, 1, true)),
             Group(_) | VoiceGroup => {
                 let caption = rows::caption_box(r);
                 s.with_clip(rail, |s| self.rail_focus_ring(s, caption, 6, 2, false));
