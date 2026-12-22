@@ -1,0 +1,96 @@
+#!/usr/bin/env bash
+# Checks Stellarr-arm64.dmg as someone who downloaded it meets it: the image
+# carries a browser's download mark, and the app in it is looked over and
+# started from the mounted image.
+#
+#   bash packaging/macos/check.sh [image]
+#
+# Run from desktop/ on a Mac with Apple silicon that may be thrown away, as CI
+# does: the app starts for a moment, with its smoke test.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+image=${1:-target/dist/Stellarr-arm64.dmg}
+
+fail() {
+    echo "::error::$*" >&2
+    exit 1
+}
+ok() {
+    echo "ok: $*"
+}
+
+tmp=$(mktemp -d)
+mount=$tmp/mount
+trap 'hdiutil detach -quiet -force "$mount" 2>/dev/null || true; rm -rf "$tmp"' EXIT
+cp "$image" "$tmp/Stellarr-arm64.dmg"
+xattr -w com.apple.quarantine "0083;$(printf %x "$(date +%s)");Safari;$(uuidgen)" "$tmp/Stellarr-arm64.dmg"
+hdiutil attach -quiet -readonly -nobrowse -mountpoint "$mount" "$tmp/Stellarr-arm64.dmg"
+
+app=$mount/Stellarr.app
+contents=$app/Contents
+[[ $(ls "$mount") == $'Applications\nStellarr.app' ]] || fail "the image holds $(ls "$mount")"
+[[ $(readlink "$mount/Applications") == /Applications ]] || fail 'the link does not lead to Applications'
+ok 'the image holds the app and a link to Applications'
+
+codesign --verify --deep --strict --verbose=2 "$app"
+signature=$(codesign --display --verbose=2 "$app" 2>&1)
+grep -qx 'Identifier=online.stellarr.Stellarr' <<< "$signature" || fail "the app is signed as another: $signature"
+ok 'the signature covers the app and all within it'
+
+value() {
+    plutil -extract "$1" raw -o - "$contents/Info.plist"
+}
+version=$(sed -n 's/^version = "\(.*\)"$/\1/p' crates/app/Cargo.toml | head -n 1)
+system=$(sed -n 's/^MACOSX_DEPLOYMENT_TARGET = "\(.*\)"$/\1/p' .cargo/config.toml)
+[[ $(value CFBundleShortVersionString) == "$version" && $(value CFBundleVersion) == "$version" ]] ||
+    fail "Info.plist does not say version $version"
+[[ $("$contents/MacOS/stellarr-desktop" --version) == *" $version" ]] || fail "the app does not say version $version"
+[[ $(value LSMinimumSystemVersion) == "$system" ]] || fail "Info.plist does not ask for macOS $system"
+ok "version $version for macOS $system"
+texts=$(plutil -convert json -o - "$contents/Info.plist" | grep -oE 'NS[A-Za-z]+UsageDescription' | sort)
+[[ $texts == *NSCameraUsageDescription*NSMicrophoneUsageDescription* ]] || fail "Info.plist explains only $texts"
+for language in en de pl; do
+    translated=$(plutil -convert json -o - "$contents/Resources/$language.lproj/InfoPlist.strings" |
+        grep -oE 'NS[A-Za-z]+UsageDescription' | sort)
+    [[ $translated == "$texts" ]] || fail "$language does not explain every permission"
+done
+ok 'every permission is explained in English, German and Polish'
+iconutil --convert iconset --output "$tmp/icon.iconset" "$contents/Resources/$(value CFBundleIconFile).icns"
+[[ -f $tmp/icon.iconset/icon_512x512.png ]] || fail 'the icon has no 512 px picture'
+ok 'the icon can be read'
+
+# What each file links to must come with macOS or with the app, for Apple
+# silicon and from a macOS no newer than the app asks for.
+count=0
+while IFS= read -r file; do
+    [[ $(file -b "$file") == Mach-O* ]] || continue
+    count=$((count + 1))
+    name=${file#"$app/"}
+    [[ $(lipo -archs "$file") == arm64 ]] || fail "$name is not for Apple silicon alone"
+    foreign=$(otool -L "$file" | tail -n +2 | awk '{ print $1 }' |
+        grep -vE '^(/usr/lib/|/System/Library/|@rpath/|@executable_path/|@loader_path/)' || true)
+    [[ -z $foreign ]] || fail "$name links to $foreign"
+    needs=$(vtool -show-build "$file" | awk '$1 == "minos" { print $2 }')
+    [[ $(printf '%s\n' "$needs" "$system" | sort -V | tail -n 1) == "$system" ]] || fail "$name needs macOS $needs"
+done < <(find "$contents" -type f)
+(( count > 0 )) || fail 'found no executable'
+own=$(otool -L "$contents/MacOS/stellarr-desktop" | tail -n +2)
+[[ $own != *@* ]] || fail "the app's own executable links to $own"
+ok "$count executables and libraries link to nothing outside macOS and the app"
+
+for text in SONORA SPEEXDSP RNNOISE GTCRN PFFFT OGG SYMPHONIA CSSPARSER OPUS TURN ACCESSKIT FFMPEG macos/MACOS; do
+    cmp "packaging/$text.txt" "$contents/Resources/licences/$(basename "$text").txt"
+done
+cmp ../LICENSE "$contents/Resources/licences/LICENSE"
+cmp ../web/public/fonts/OFL.txt "$contents/Resources/licences/OFL.txt"
+if [[ -d "$contents/Frameworks/Stellarr Engine.app" ]]; then
+    [[ -s $contents/Resources/licences/CEF-LICENSE.txt && -s $contents/Resources/licences/CHROMIUM-CREDITS.html ]] ||
+        fail "the engine's licences are missing"
+fi
+ok 'the licences are in the app'
+
+[[ $(xattr -p com.apple.quarantine "$contents/MacOS/stellarr-desktop") == *Safari* ]] ||
+    fail 'the app in the image does not carry the download mark'
+"$contents/MacOS/stellarr-desktop" --smoke-test | tee "$tmp/smoke.txt"
+grep -q '^smoke-test OK' "$tmp/smoke.txt" || fail 'the smoke test presents no frames'
+ok 'the smoke test passes from the mounted image'

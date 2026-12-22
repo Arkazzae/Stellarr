@@ -1,0 +1,4 @@
+NSCameraUsageDescription = "Damit andere im Anruf Sie sehen, wenn Sie Ihre Kamera einschalten.";
+NSLocalNetworkUsageDescription = "Um einen Stellarr-Server und Personen im Anruf in Ihrem eigenen Netzwerk zu erreichen.";
+NSMicrophoneUsageDescription = "Damit andere im Anruf Sie hören und um Sprachnachrichten aufzunehmen.";
+NSScreenCaptureUsageDescription = "Um im Anruf Ihren Bildschirm oder ein Fenster zu teilen, auf Wunsch mit Ton.";

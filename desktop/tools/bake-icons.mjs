@@ -1,7 +1,8 @@
 // Run with Node 22+ from any directory. Bakes the application icon in the
-// sizes Windows and the Linux desktops ask for from the web client's 512 px
-// icon, the one the AppImage and the installed web app already show. Own PNG reading, scaling
-// and writing, so no image library or browser is needed.
+// sizes Windows, macOS and the Linux desktops ask for from the web client's
+// 512 px icon, the one the AppImage and the installed web app already show.
+// Own PNG reading, scaling and writing, so no image library or browser is
+// needed.
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { deflateSync, inflateSync } from 'node:zlib';
 
@@ -14,6 +15,13 @@ const sizes = [16, 20, 24, 32, 40, 48, 64, 256];
 // and 512 px files.
 const linux = new URL('../packaging/linux/icons/', import.meta.url);
 const linuxSizes = [16, 24, 32, 48, 64, 128, 256];
+// The Mac's, by the icon file's own names: a size, or half of it on a Retina
+// screen. The 1024 px image is left out, because the source has 512.
+const mac = new URL('../packaging/icons/stellarr.icns', import.meta.url);
+const macSizes = {
+  icp4: 16, icp5: 32, ic07: 128, ic08: 256, ic09: 512,
+  ic11: 32, ic12: 64, ic13: 256, ic14: 512,
+};
 
 const crcTable = Array.from({ length: 256 }, (_, n) => {
   let c = n;
@@ -176,7 +184,32 @@ function icon(images) {
   return Buffer.concat([head, ...images.map(i => i.png)]);
 }
 
+// The Mac's icons stand on a tile of 824 in a picture of 1024, with nothing
+// around it.
+function inset({ width, height, pixels }) {
+  const margin = Math.round((width * (1024 / 824 - 1)) / 2);
+  const size = width + 2 * margin;
+  const out = Buffer.alloc(size * size * 4);
+  for (let y = 0; y < height; y++) {
+    pixels.copy(out, ((y + margin) * size + margin) * 4, y * width * 4, (y + 1) * width * 4);
+  }
+  return { width: size, height: size, pixels: out };
+}
+
+// A Mac icon file: each PNG behind its name and length.
+function icns(images) {
+  const entry = (name, body) => {
+    const head = Buffer.alloc(8);
+    head.write(name, 0, 'latin1');
+    head.writeUInt32BE(8 + body.length, 4);
+    return Buffer.concat([head, body]);
+  };
+  return entry('icns', Buffer.concat(images.map(({ name, png }) => entry(name, png))));
+}
+
 const original = decode(readFileSync(source));
 writeFileSync(output, icon(sizes.map(size => ({ size, png: encode(scale(original, size)) }))));
 mkdirSync(linux, { recursive: true });
 for (const size of linuxSizes) writeFileSync(new URL(`${size}.png`, linux), encode(scale(original, size)));
+const tile = inset(original);
+writeFileSync(mac, icns(Object.entries(macSizes).map(([name, size]) => ({ name, png: encode(scale(tile, size)) }))));

@@ -1,0 +1,4 @@
+NSCameraUsageDescription = "Aby osoby w rozmowie widziały Cię, gdy włączysz kamerę.";
+NSLocalNetworkUsageDescription = "Aby połączyć się z serwerem Stellarr i osobami w rozmowie w Twojej sieci.";
+NSMicrophoneUsageDescription = "Aby osoby w rozmowie Cię słyszały i aby nagrywać wiadomości głosowe.";
+NSScreenCaptureUsageDescription = "Aby udostępnić w rozmowie ekran lub okno, także z dźwiękiem, jeśli tak wybierzesz.";

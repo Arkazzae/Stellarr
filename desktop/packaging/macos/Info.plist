@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- package.sh fills in @VERSION@ and @SYSTEM@. The texts macOS shows when it
+     asks for a permission stand in English here and in every language in
+     *.lproj/InfoPlist.strings. Without its text, macOS ends the app at the
+     first question for the camera or the microphone. -->
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleDisplayName</key>
+	<string>Stellarr</string>
+	<key>CFBundleExecutable</key>
+	<string>stellarr-desktop</string>
+	<key>CFBundleIconFile</key>
+	<string>stellarr</string>
+	<key>CFBundleIdentifier</key>
+	<string>online.stellarr.Stellarr</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>Stellarr</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>@VERSION@</string>
+	<key>CFBundleVersion</key>
+	<string>@VERSION@</string>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.social-networking</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>@SYSTEM@</string>
+	<key>NSCameraUsageDescription</key>
+	<string>So that people in a call can see you when you turn your camera on.</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>To reach a Stellarr server, and people in a call, on your own network.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>So that people in a call can hear you, and to record voice messages.</string>
+	<key>NSPrincipalClass</key>
+	<string>NSApplication</string>
+	<key>NSScreenCaptureUsageDescription</key>
+	<string>To share your screen or a window in a call, with its sound if you choose.</string>
+</dict>
+</plist>

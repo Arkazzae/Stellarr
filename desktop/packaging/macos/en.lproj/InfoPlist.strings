@@ -1,0 +1,4 @@
+NSCameraUsageDescription = "So that people in a call can see you when you turn your camera on.";
+NSLocalNetworkUsageDescription = "To reach a Stellarr server, and people in a call, on your own network.";
+NSMicrophoneUsageDescription = "So that people in a call can hear you, and to record voice messages.";
+NSScreenCaptureUsageDescription = "To share your screen or a window in a call, with its sound if you choose.";
