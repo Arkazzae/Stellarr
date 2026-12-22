@@ -1662,7 +1662,7 @@ impl State {
         let now = Instant::now();
         for win in self.windows_mut().filter(|w| w.shows()) {
             if win.beat.late().is_some_and(|at| at <= now) {
-                win.beat.missed();
+                win.beat.missed(now);
                 win.window.request_redraw();
             }
         }
