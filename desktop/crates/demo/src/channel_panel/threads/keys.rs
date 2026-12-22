@@ -306,7 +306,7 @@ impl ChatScene {
             .thread_place()
             .is_some_and(|place| self.chips.blocked(place));
         let schedules = self.thread_later_key().is_some();
-        let mut picked = None;
+        let (mut picked, mut listed) = (None, false);
         for (i, stop) in self.thread_stops(&laid).into_iter().enumerate() {
             // Expand and Close stand in the header, over the messages.
             if i == 2 {
@@ -320,7 +320,9 @@ impl ChatScene {
                     tree.push(Access::Thread(usize::MAX), at, node, true);
                     tree.typed(&edit.draft, Wrap::Message(field, edit.hand()));
                 }
+                let before = tree.items.len();
                 picked = self.accessible_suggestions(tree);
+                listed = tree.items.len() > before;
             }
             // A command stands in the field in place of the draft.
             if stop.is_none() && self.accessible_arguments(tree, picked) {
@@ -408,6 +410,7 @@ impl ChatScene {
                 let hand = self.draft_hand(draft, self.geometry.w);
                 tree.typed(draft, Wrap::Message(at, hand));
                 tree.leads(picked);
+                tree.offers(listed);
             }
         }
         let told = self.thread_told();

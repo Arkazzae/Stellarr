@@ -268,6 +268,14 @@ impl Snapshot {
         self.items.last_mut().unwrap().leads = place;
     }
 
+    /// The field pushed last is the web's `combobox`: it offers people after
+    /// "@" and commands after a slash, `open` while the list is there.
+    pub(super) fn offers(&mut self, open: bool) {
+        let node = &mut self.items.last_mut().unwrap().node;
+        node.set_has_popup(HasPopup::Listbox);
+        node.set_expanded(open);
+    }
+
     /// A live status line, read when its text changes.
     pub(super) fn notice(&mut self, r: Rect, text: &str, live: Live) {
         let mut node = Node::new(Role::Status);
@@ -818,7 +826,7 @@ impl ChatScene {
             self.accessible_title(tree);
         }
         let heads = self.roster_heads();
-        let (mut log, mut picked) = (None, None);
+        let (mut log, mut picked, mut listed) = (None, None, false);
         for &(c, mut r) in list {
             let part = Part::of(c, members);
             // The messages stand under the header, before the field and the
@@ -834,7 +842,9 @@ impl ChatScene {
                 tree.inside = room;
                 log = Some(self.accessible_part(tree, Part::Log, g.viewport));
                 if !self.panel.reading() {
+                    let before = tree.items.len();
                     picked = self.accessible_suggestions(tree);
+                    listed = tree.items.len() > before;
                 }
             }
             tree.inside = parts.at(part);
@@ -1154,6 +1164,9 @@ impl ChatScene {
                     let hand = self.channel_hand(g.w);
                     tree.typed(&room.draft, typed::Wrap::Message(g.text, hand));
                     tree.leads(picked);
+                    if !room.draft.is_code() {
+                        tree.offers(listed);
+                    }
                 }
                 Query => tree.typed(&self.shell.query, typed::Wrap::One),
                 _ => {}

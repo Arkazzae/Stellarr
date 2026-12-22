@@ -96,6 +96,7 @@ fn a_reader_keeps_the_field_and_hears_the_picked_row() {
         let tree = Snapshot::new(1., None, Some(c));
         let field = tree.items.iter().find(|i| i.focused).unwrap();
         assert_eq!(field.node.value(), Some("hej @ma"));
+        assert_eq!(field.node.is_expanded(), Some(true));
         let row = &tree.items[field.leads.unwrap()].node;
         assert_eq!(row.is_selected(), Some(true));
         row.label().unwrap().to_owned()
@@ -110,6 +111,9 @@ fn a_reader_keeps_the_field_and_hears_the_picked_row() {
     assert!(marta.focus(None, Some(&mut c)));
     c.event(Event::Key(Key::Enter), 0);
     assert_eq!(c.room().draft.body, "hej @marta ");
+    let tree = Snapshot::new(1., None, Some(&c));
+    let field = tree.items.iter().find(|i| i.focused).unwrap();
+    assert_eq!(field.node.is_expanded(), Some(false));
 }
 /// A click from a reader: it moves to what has the name, and Enter follows.
 fn click(c: &mut ChatScene, name: &str) {
