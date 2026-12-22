@@ -435,3 +435,27 @@ fn less_motion_stills_only_the_controls_with_a_rule_for_it() {
         assert_eq!(moves(&|s, at| kit.button(s, r, &go, at)), soft);
     }
 }
+
+/// A button one pixel wider moves its words by half a one, as in the browser.
+#[test]
+fn a_buttons_words_stand_in_its_very_middle() {
+    let kit = Kit::fresh(Place::Sheet, ROOM);
+    let middle = |width: u32| {
+        let mut s = Surface::new(400, 72);
+        s.fill(Rect::new(0, 0, 400, 72), ROOM);
+        let b = Button::new(Look::Quiet, "Save");
+        kit.button(&mut s, Rect::new(20, 20, width, 32), &b, State::default());
+        let ground = i64::from(s.pixels()[0]);
+        let (mut ink, mut along) = (0, 0);
+        for (i, pixel) in s.pixels().chunks(4).enumerate() {
+            let here = (i64::from(pixel[0]) - ground).abs();
+            ink += here;
+            along += here * (i % 400) as i64;
+        }
+        along as f64 / ink as f64
+    };
+    let at = [200, 201, 202].map(middle);
+    for step in at.windows(2) {
+        assert!((step[1] - step[0] - 0.5).abs() < 0.1, "{at:?}");
+    }
+}

@@ -509,13 +509,24 @@ impl<'a> Kit<'a> {
             self.place.radius(r)
         }
     }
-    /// The icon and the label, centred together.
+    /// The icon and the label, centred together: the icon on the pixel nearest
+    /// to its place, the letters from their own part of one.
     fn words(&self, s: &mut Surface, r: Rect, b: &Button, ink: Color, mark: Color) {
         let face = self.place.face(b);
-        let wide = self.place.content(b) as i32;
-        // A label too long for its button ends 8 px inside it.
-        let least = if b.label.is_empty() { 0 } else { 16 };
-        let mut x = r.x + (r.width as i32 - wide).max(least) / 2;
+        let (words, least) = if b.label.is_empty() {
+            (0, 0)
+        } else {
+            // A label too long for its button ends 8 px inside it.
+            (face.run_advance(b.label) as i64, 16 * 64)
+        };
+        let lead = match b.lead() {
+            Some((_, size)) if words > 0 => size + self.place.gap(),
+            lead => lead.map_or(0, |(_, size)| size),
+        };
+        let lead = i64::from(lead) << 6;
+        let free = (i64::from(r.width) << 6) - lead - words;
+        let pen = (i64::from(r.x) << 6) + free.max(least) / 2;
+        let x = ((pen + 32) >> 6) as i32;
         s.with_clip(r, |s| {
             if let Some((name, size)) = b.lead() {
                 let over = 32 * (r.height as i32 - size as i32);
@@ -524,13 +535,11 @@ impl<'a> Kit<'a> {
                     Some(name) => icon(s, name, x, y, size, mark),
                     None => spinner(s, Rect::new(x, y, size, size), ink),
                 }
-                x += (size + self.place.gap()) as i32;
             }
             if !b.label.is_empty() {
-                let room = (r.x + r.width as i32 - 8 - x).max(0) as u32;
                 let y = face.line_from(r.y, b.rest, r.height);
-                let label = crate::shell::ellipsize_face(b.label, face, room);
-                face.draw(s, x, y, &label, ink);
+                let end = r.x + r.width as i32 - 8;
+                view::label_run(s, pen + lead, y, end, b.label, face, ink);
             }
         });
     }
