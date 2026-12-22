@@ -334,13 +334,8 @@ impl ChatScene {
         let mut out = vec![];
         if let Some(rect) = layout.who {
             let name = v.current.map_or("", |i| v.rooms[i].name.as_str());
-            let state = if !v.connected {
-                Some(web!("shell.voiceConnecting"))
-            } else if !super::call::peer_joined(v) {
-                Some(web!("dm.calling"))
-            } else {
-                None
-            };
+            let waits = || (!super::call::peer_joined(v)).then(|| web!("dm.calling"));
+            let state = super::dock::not_up(v).map(|s| s.0).or_else(waits);
             let lock = v.encrypted().then(|| web!("dm.callEncrypted"));
             let note = self.peer_note(v);
             let about: Vec<&str> = [state, lock, note.as_deref()]

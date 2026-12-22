@@ -169,8 +169,8 @@ impl ChatScene {
     /// protected, behind a dot.
     pub(super) fn dm_meta(&self, v: &Controller) -> String {
         let st = &self.shell.stage;
-        let time = if !v.connected {
-            web!("shell.voiceConnecting").to_string()
+        let time = if let Some((words, _)) = super::dock::not_up(v) {
+            words.to_string()
         } else if !peer_joined(v) {
             web!("dm.calling").to_string()
         } else {
@@ -189,7 +189,8 @@ impl ChatScene {
         let v = self.voice.as_ref()?;
         let st = &self.shell.stage;
         let since = st.since?;
-        (self.stage_shown() && v.direct().is_some() && peer_joined(v))
+        let up = super::dock::not_up(v).is_none() && peer_joined(v);
+        (self.stage_shown() && v.direct().is_some() && up)
             .then(|| st.now.saturating_sub(since) / 1000)
     }
 
@@ -423,6 +424,24 @@ mod tests {
         assert_eq!(scene.stage_deadline(), Some(63_000));
         scene.tick(62_900);
         assert_eq!(scene.clock_second(), Some(61));
+        // The server is away: that stands in for the clock, which runs on.
+        scene.voice_update(Update::Reconnecting(1, true));
+        assert_eq!(
+            meta(&scene),
+            format!("{} · {encrypted}", web!("shell.voiceReconnecting"))
+        );
+        let who = scene
+            .stage_nodes()
+            .into_iter()
+            .find(|n| n.control.is_none());
+        let about = who.and_then(|n| n.description).unwrap();
+        assert!(
+            about.starts_with(web!("shell.voiceReconnecting")),
+            "{about}"
+        );
+        assert_eq!(scene.clock_deadline(), None);
+        scene.voice_update(Update::Reconnecting(1, false));
+        assert_eq!(meta(&scene), format!("01:01 · {encrypted}"));
         // They leave: as on the web, the call rings for them again.
         scene.voice_update(Update::Roster(Roster {
             channel_id: "dm".into(),

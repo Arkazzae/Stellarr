@@ -1642,6 +1642,7 @@ macro_rules! web {
     ("shell.voiceQualityGood") => { tr!("dobra", "good", "Gut") };
     ("shell.voiceQualityMeasuringDetail") => { tr!("Trwa pomiar jakości połączenia.", "Measuring connection quality.", "Messung der Verbindungsqualität.") };
     ("shell.voiceQualityPoor") => { tr!("słaba", "poor", "schlecht") };
+    ("shell.voiceReconnecting") => { tr!("Ponowne łączenie…", "Reconnecting…", "Verbindung wird wiederhergestellt…") };
     ("shell.voiceScreen") => { tr!("Twój ekran", "Your screen", "Ihr Bildschirm") };
     ("soundboard.loadFailed") => { tr!("Nie udało się pobrać dźwięków serwera.", "Could not load the server's sounds.", "Die Sounds des Servers konnten nicht geladen werden.") };
     ("soundboard.playFailed") => { tr!("Nie udało się odtworzyć dźwięku.", "Could not play the sound.", "Ich konnte den Sound nicht spielen.") };

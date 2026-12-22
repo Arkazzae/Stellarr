@@ -145,14 +145,29 @@ fn mic_title(v: &Controller) -> String {
     }
 }
 
-/// What the status says in place of the clock, if anything.
-pub(crate) fn headline(v: &Controller) -> Option<(&'static str, Tone)> {
-    if v.connected && v.sharing() {
-        Some((web!("shell.voiceScreen"), Tone::Acc))
-    } else if v.media_lost() || v.lost().is_some() {
+/// Your screen is out, over a connection that works.
+fn screen_out(v: &Controller) -> bool {
+    v.connected && !v.reconnecting() && v.sharing()
+}
+/// Why the call is not up, said in place of its time in the dock and in a
+/// private call's room.
+pub(super) fn not_up(v: &Controller) -> Option<(&'static str, Tone)> {
+    if v.media_lost() || v.lost().is_some() {
         Some((web!("shell.voiceFailed"), Tone::Bad))
+    } else if v.reconnecting() {
+        Some((web!("shell.voiceReconnecting"), Tone::Warn))
     } else if !v.connected {
         Some((web!("shell.voiceConnecting"), Tone::Busy))
+    } else {
+        None
+    }
+}
+/// What the status says in place of the clock, if anything.
+pub(crate) fn headline(v: &Controller) -> Option<(&'static str, Tone)> {
+    if screen_out(v) {
+        Some((web!("shell.voiceScreen"), Tone::Acc))
+    } else if let Some(state) = not_up(v) {
+        Some(state)
     } else if v.unsteady() || v.unheard() {
         Some((web!("shell.voiceDegraded"), Tone::Warn))
     } else if v.direct().is_some() && !super::call::peer_joined(v) {
@@ -193,7 +208,7 @@ fn others<'a>(v: &'a Controller, me: &str) -> Vec<(&'a str, bool)> {
 /// screen reader: the line itself says words only when something is wrong.
 /// None while it says that the call is not up, or that your screen is out.
 pub(crate) fn link_words(v: &Controller) -> Option<String> {
-    if !v.connected || v.sharing() || v.media_lost() {
+    if not_up(v).is_some() || v.sharing() {
         return None;
     }
     let quality = match v.link_quality() {
@@ -660,7 +675,7 @@ impl ChatScene {
     /// out or the call's activity goes on, out of view. Otherwise it is plain
     /// words, as on the web.
     pub(super) fn line_leads(&self) -> bool {
-        let sharing = self.live_call().is_some_and(|v| v.connected && v.sharing());
+        let sharing = self.live_call().is_some_and(screen_out);
         sharing && !self.stage_shown() || self.activity_away().is_some()
     }
     /// Where the clock stands in the status line, unless words are there.
@@ -1176,7 +1191,19 @@ pub(super) mod tests {
             headline(scene.voice.as_ref().unwrap()),
             Some((web!("shell.voiceScreen"), Tone::Acc))
         );
+        // While the server is away that comes first, your screen or not, and
+        // the line is no way back.
+        assert!(link_words(scene.voice.as_ref().unwrap()).is_none());
+        assert!(listed(&scene, Call::Status));
+        scene.voice_update(Update::Reconnecting(2, true));
+        assert_eq!(
+            headline(scene.voice.as_ref().unwrap()),
+            Some((web!("shell.voiceReconnecting"), Tone::Warn))
+        );
+        assert!(!listed(&scene, Call::Status));
         scene.voice.as_mut().unwrap().capture(None);
+        assert!(link_words(scene.voice.as_ref().unwrap()).is_none());
+        scene.voice_update(Update::Reconnecting(2, false));
         scene.voice_update(Update::Unsteady(2, false));
         assert_eq!(headline(scene.voice.as_ref().unwrap()), None);
     }

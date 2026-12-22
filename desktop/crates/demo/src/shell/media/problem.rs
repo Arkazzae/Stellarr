@@ -121,7 +121,9 @@ pub(crate) fn diagnostics(v: &Controller, p: &Problem) -> String {
         Kind::Screen => "screen-share",
         Kind::Encryption => "encryption",
     };
-    let connection = if v.connected {
+    let connection = if v.reconnecting() {
+        "reconnecting"
+    } else if v.connected {
         "connected"
     } else if v.current.is_some() {
         "connecting"
@@ -397,6 +399,23 @@ mod tests {
         assert_eq!(fixes(v, &camera), [Fix::Retry, Fix::Settings, Fix::Close]);
         let report = diagnostics(v, &p);
         assert!(report.contains("\"problem\": \"transport\"") && report.contains("failed"));
+    }
+
+    /// The server gives the seat back only on its next connection: the line
+    /// goes on saying that the call tries, and the notice joins it anew.
+    #[test]
+    fn a_seat_that_is_refused_says_so_beside_the_docks_line() {
+        let mut scene = call(1280, 800);
+        scene.voice_update(Update::Reconnecting(1, true));
+        assert!(scene.voice.as_ref().unwrap().problem.is_none());
+        scene.voice_update(Update::RejoinFailed(1));
+        let v = scene.voice.as_ref().unwrap();
+        let p = v.problem.clone().unwrap();
+        assert_eq!(fixes(v, &p), [Fix::Reconnect, Fix::Copy, Fix::Close]);
+        assert!(diagnostics(v, &p).contains("\"connection\": \"reconnecting\""));
+        let line = super::super::dock::headline(v).map(|(text, _)| text);
+        assert_eq!(line, Some(web!("shell.voiceReconnecting")));
+        assert!(scene.dock_problem(0).is_some());
     }
 
     #[test]
