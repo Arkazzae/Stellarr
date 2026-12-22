@@ -244,7 +244,7 @@ mod tests {
             ["Wiederherstellungscode", "ja"]
         );
     }
-    /// Chrome breaks what is wider than its room by any part of a pixel.
+    /// Chrome breaks what is less than half a pixel wider than its room.
     #[test]
     fn a_line_a_hair_too_wide_is_broken() {
         let face = Face::regular(14);

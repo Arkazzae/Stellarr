@@ -1145,8 +1145,11 @@ fn fits(line: &str, font: Font, max_width: u32) -> Option<usize> {
 }
 
 /// Greedily wraps, returning borrowed lines. A line ends where the browser
-/// lets it, see [breaks()], and as in the browser it does not fit when it is
-/// wider than `max_width` by any part of a pixel.
+/// lets it, see [breaks()], and it does not fit when it is wider than
+/// `max_width` by any part of a pixel. Chrome lets one be 1/64 px wider, but
+/// it adds the letters up unrounded. Here each is rounded to 1/64 px, which
+/// puts a whole line up to some 6/64 px off, so that the same allowance would
+/// keep words that Chrome sends to the next line.
 ///
 /// LF, CR and CRLF force breaks. Empty input yields one empty line, and a
 /// trailing break yields a final empty line. ASCII spaces are trimmed at
@@ -1881,7 +1884,7 @@ mod tests {
     }
 
     #[test]
-    fn a_line_takes_no_part_of_a_pixel_more_than_its_room() {
+    fn a_line_is_broken_a_part_of_a_pixel_over_its_room() {
         // The foot of the sign-in page at 420 px, which Chrome breaks: it is
         // less than half a pixel wider than its 380.
         let face = Face::regular(14);
@@ -1890,6 +1893,31 @@ mod tests {
         let (first, rest) = foot.split_at(foot.find("z\u{a0}").unwrap());
         assert!(face.wrap(foot, 380).eq([first.trim_end(), rest]));
         assert_eq!(face.wrap(foot, 381).count(), 1);
+    }
+
+    /// Labels of the app that are up to 4/64 px too wide in Chrome, which
+    /// breaks them.
+    #[test]
+    fn lines_a_hair_over_their_room_are_broken() {
+        for (size, room, line) in [
+            (
+                14,
+                358,
+                "Hier beginnt Ihr Gespräch. Seit 2026 ist es Ende-zu-Ende-",
+            ),
+            (
+                14,
+                358,
+                "This is the start of your conversation. Messages are stored",
+            ),
+            (14, 280, "Since 2026 it is end-to-end encrypted; earlier"),
+            (13, 179, "Gerät, um diese Nachrichten zu"),
+        ] {
+            let face = Face::regular(size);
+            assert_eq!((face.line_count(line, room), face.fit(line)), (2, room + 1));
+            assert_eq!(face.wrap(line, room).count(), 2);
+            assert_eq!(face.wrap(line, room + 1).count(), 1);
+        }
     }
 
     #[test]
