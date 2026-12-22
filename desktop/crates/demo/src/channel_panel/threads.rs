@@ -421,14 +421,15 @@ impl ChatScene {
             .and_then(|(n, _)| r.rows.get(n).map(|row| row.id(n)));
         r.down = None;
         let mut previous = std::mem::take(&mut r.rows);
-        // An editor open on a message stays open over its new copy, and a
-        // poll keeps what was picked in it.
+        // An editor open on a message stays open over its new copy, a poll
+        // keeps what was picked in it and an event what was pressed on it.
         let mut kept: HashMap<String, _> = previous
             .iter_mut()
             .filter_map(|row| {
                 let id = row.wire()?.id.clone();
-                let kept = (row.edit.take(), row.poll_card.take());
-                (kept.0.is_some() || kept.1.is_some()).then_some((id, kept))
+                let kept = (row.edit.take(), row.poll_card.take(), row.event_card.take());
+                let any = kept.0.is_some() || kept.1.is_some() || kept.2.is_some();
+                any.then_some((id, kept))
             })
             .collect();
         match result {
@@ -457,10 +458,14 @@ impl ChatScene {
                     if let Some(old) = revealed.get(row.wire().unwrap().id.as_str()) {
                         row.keep_revealed(old);
                     }
-                    if let Some((edit, poll)) = kept.remove(row.wire().unwrap().id.as_str()) {
+                    if let Some((edit, poll, event)) = kept.remove(row.wire().unwrap().id.as_str())
+                    {
                         row.edit = edit;
                         if let Some(poll) = poll {
                             row.keep_poll(*poll)
+                        }
+                        if let Some(event) = event {
+                            row.keep_event(*event)
                         }
                     }
                     let date = row.time.get(..10);

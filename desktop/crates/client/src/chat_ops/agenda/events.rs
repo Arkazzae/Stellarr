@@ -1,4 +1,5 @@
 use super::*;
+pub use stellarr_cache::Person;
 use stellarr_cache::Scope;
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Version {
@@ -6,12 +7,12 @@ pub struct Version {
     pub occurrence: String,
     pub revision: u64,
 }
-impl Meeting {
-    pub fn version(&self) -> Version {
-        Version {
-            id: self.id.clone(),
-            occurrence: self.occurrence_id.clone(),
-            revision: self.revision,
+impl From<&Meeting> for Version {
+    fn from(e: &Meeting) -> Self {
+        Self {
+            id: e.id.clone(),
+            occurrence: e.occurrence_id.clone(),
+            revision: e.revision,
         }
     }
 }
@@ -59,12 +60,6 @@ pub struct Entry {
     pub user: Person,
     pub state: String,
     pub position: Option<u32>,
-}
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Person {
-    pub id: String,
-    pub display_name: String,
 }
 /// The refusals an event's card words as the web does.
 pub const GONE: &str = "Tego wydarzenia już nie ma.";
@@ -119,7 +114,7 @@ async fn load(api: &Api, scope: &Scope, id: &str) -> ResultWire<Meeting> {
 }
 async fn fresh(api: &Api, scope: &Scope, v: &Version) -> ResultWire<Meeting> {
     let e = load(api, scope, &v.id).await?;
-    if e.version() != *v || !matches!(e.state.as_str(), "upcoming" | "live") {
+    if Version::from(&e) != *v || !matches!(e.state.as_str(), "upcoming" | "live") {
         return Err("Wydarzenie się zmieniło. Otwórz je ponownie.");
     }
     Ok(e)

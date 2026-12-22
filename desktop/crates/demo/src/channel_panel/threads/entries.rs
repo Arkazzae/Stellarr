@@ -3,18 +3,20 @@
 //! toolbar over the message the pointer or the keyboard is on, the wash
 //! under it, and the reaction picker it raises.
 use super::*;
-use crate::chat_ops::{PollPart, PollPlace};
+use crate::chat_ops::{EventPart, EventPlace, PollPart, PollPlace};
 use crate::transcript::{BarKey, Button, EditPart, Source, bar_layout};
 
 /// What of a message's entry the pointer is on: one of its toolbar's
 /// buttons, the toolbar between them, one of its reaction chips, a part of
-/// its poll, or a part of the editor rewriting it.
+/// its poll or its event, or a part of the editor rewriting it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Part {
     Button(Button),
     Bar,
     Chip(u8),
     Poll(PollPart),
+    /// A part of its event, where it is drawn: its menu opens there.
+    Event(EventPart, Rect),
     Edit(EditPart),
 }
 
@@ -59,6 +61,21 @@ impl Reader {
         { parts }
             .find(|(_, r)| r.contains(x, y))
             .map(|(part, _)| part)
+    }
+    /// The part of message `n`'s event under `(x, y)`: the card stands
+    /// under the poll.
+    pub(super) fn event_part(
+        &self,
+        b: Rect,
+        n: usize,
+        style: Type,
+        (x, y): (i32, i32),
+    ) -> Option<(EventPart, Rect)> {
+        self.rows[n].event_card.as_ref()?;
+        let (left, top, w) = self.poll(b, n, style);
+        let top = top + self.rows[n].poll_height(w) as i32;
+        let parts = self.rows[n].event_parts((left, top), w).into_iter();
+        { parts }.find(|(_, r)| r.contains(x, y))
     }
     /// The row of message `id`.
     pub(super) fn position(&self, id: &str) -> Option<usize> {
@@ -152,6 +169,9 @@ impl ChatScene {
         if let Some(part) = t.poll_part(b, n, self.appearance.style, (x, y)) {
             return Some((n, Some(Part::Poll(part))));
         }
+        if let Some((part, r)) = t.event_part(b, n, self.appearance.style, (x, y)) {
+            return Some((n, Some(Part::Event(part, r))));
+        }
         t.entry(b, n).contains(x, y).then_some((n, None))
     }
     /// The part of a poll under the pointer in the thread, and its message.
@@ -173,6 +193,23 @@ impl ChatScene {
             y: area.y,
             w: area.width,
             pointer: self.panel.pointer.filter(|_| hovered.is_some()),
+            focus: None,
+        }
+    }
+    /// Where the thread draws the event of `row`, whose corner is `area`'s.
+    pub(crate) fn thread_event_place(&self, row: &Row, area: Rect) -> EventPlace {
+        let t = self.shown_thread();
+        let hovered = t.and_then(|t| match t.hover? {
+            (n, Some(Part::Event(..))) => t.rows.get(n),
+            _ => None,
+        });
+        let hovered = hovered.is_some_and(|hovered| std::ptr::eq(hovered, row));
+        EventPlace {
+            x: area.x,
+            y: area.y,
+            w: area.width,
+            pointer: self.panel.pointer.filter(|_| hovered),
+            down: hovered && t.is_some_and(|t| t.down.is_some()),
             focus: None,
         }
     }

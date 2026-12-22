@@ -99,6 +99,8 @@ struct Row {
     measured: Vec<(String, chat_ops::parts::Shape)>,
     /// What the card of the poll it holds remembers.
     poll_card: Option<Box<chat_ops::PollCard>>,
+    /// The event the message announces, as the scene knows it.
+    event_card: Option<Box<chat_ops::EventCard>>,
     /// The first row while older history exists: the older-history button
     /// sits over it (`.tr-older`).
     band: bool,
@@ -282,6 +284,8 @@ pub struct ChatScene {
     /// The videos and sound files that play in messages.
     clips: chat_ops::Clips,
     polls: chat_ops::Polls,
+    /// The newest copies of the events on its cards.
+    meetings: chat_ops::Meetings,
     rooms: Vec<Room>,
     live: Option<live::Session>,
     active: usize,
@@ -355,6 +359,7 @@ impl ChatScene {
             images: Default::default(),
             clips: Default::default(),
             polls: Default::default(),
+            meetings: Default::default(),
             rooms,
             geometry,
             active: 1,
@@ -891,7 +896,8 @@ impl ChatScene {
             | self.settings_tick(now_ms)
             | self.activity_tick(now_ms)
             | self.clip_tick(now_ms)
-            | self.poll_tick(now_ms);
+            | self.poll_tick(now_ms)
+            | self.event_tick(now_ms);
         let (stage, apart) = (self.stage_tick(now_ms), self.parked());
         Advance {
             moving,

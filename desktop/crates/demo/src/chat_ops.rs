@@ -13,6 +13,13 @@ pub(crate) mod cards;
 mod clips;
 pub(crate) mod parts;
 pub(crate) use clips::{Clips, Part as ClipPart, plays};
+mod event;
+#[cfg(test)]
+pub(crate) use event::tests::meeting;
+pub(crate) use event::{
+    Card as EventCard, Home as EventHome, Meetings, Part as EventPart, Place as EventPlace,
+    words::coming as coming_events,
+};
 mod form;
 mod integration;
 mod live;
@@ -38,9 +45,10 @@ impl Row {
     pub(super) fn wire(&self) -> Option<&Arc<Wire>> {
         self.remote.as_ref()?.raw.as_ref()
     }
-    /// The previews, the files and the poll under the message's text.
+    /// The previews, the files, the poll and the event under the message's
+    /// text.
     pub(super) fn material_height(&self, column: u32, style: Type) -> u32 {
-        self.files_height(column, style) + self.poll_height(column)
+        self.files_height(column, style) + self.poll_height(column) + self.event_height(column)
     }
     /// Everything under the message's text in the channel: its material,
     /// then the reaction chips.
@@ -582,11 +590,12 @@ impl ChatScene {
         self.tools.watch == Some(stellarr_client::live::Target::Events)
     }
     pub fn chat_result(&mut self, i: usize, result: ResultView) {
-        // A move in the rail, a vote, a list of voters and a message for
-        // later are each settled by their own answer and no other.
+        // A move in the rail, a vote, a list of voters, a place in an event
+        // and a message for later are each settled by their own answer.
         if let ResultView::Tagged(tag, view) = result {
             if !self.rail_move_answer(tag, &view)
                 && let Some(view) = self.poll_answer(tag, *view)
+                && let Some(view) = self.event_answer(tag, view)
             {
                 self.channel_later_answer(tag, view)
             }
@@ -724,6 +733,7 @@ impl ChatScene {
                 };
                 let refresh = matches!(view, View::Changed(..));
                 agenda::show(&mut self.tools, view, self.geometry.w);
+                self.sync_events();
                 // A saved event closes its sheet; nothing is left to watch.
                 self.tools.watch = watch.filter(|_| self.tools.is_open());
                 self.want_scheduled_count();
@@ -1206,6 +1216,10 @@ impl ChatScene {
         if !self.tools.is_open() {
             return false;
         }
+        if matches!(e, Event::Move(..) | Event::Leave) {
+            // The pointer is on what is open, and lights nothing behind it.
+            self.focus.hovered = None;
+        }
         if self.tools.busy {
             if self.agenda_busy_event(e) {
                 return true;
@@ -1527,6 +1541,8 @@ impl ChatScene {
             }
             y += row.files_height(w, style) as i32;
             self.draw_poll(s, row, channel_index, Rect { y, ..area });
+            y += row.poll_height(w) as i32;
+            self.draw_event(s, row, channel_index, Rect { y, ..area });
         })
     }
 }

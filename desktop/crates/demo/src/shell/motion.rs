@@ -232,9 +232,12 @@ impl ChatScene {
         };
         s.border(ring, (radius as i32 + out).max(0) as u32, 2, color);
     }
-    /// The page's default outline round `r` while the keyboard is on `c`.
+    /// The page's default outline round `r` while the keyboard is on `c`. A
+    /// dialog has the keyboard to itself; the list of events leaves it on
+    /// its row.
     pub(crate) fn rail_focus_in(&self, s: &mut Surface, c: Control, r: Rect, radius: u32) {
-        if self.shell_focus() == Some(c) {
+        let taken = self.tools.is_open() && !self.events_listed();
+        if self.shell_focus() == Some(c) && !taken {
             self.rail_focus_ring(s, r, radius, 2, false);
         }
     }

@@ -101,6 +101,25 @@ impl Queued {
     }
 }
 
+/// What the hub says of an event: how it stands for everyone, or the
+/// reader's own place in it. A card on screen takes it as it comes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Heard {
+    Event(Box<agenda::Meeting>),
+    Signup(agenda::Signup),
+}
+impl Heard {
+    /// None for another event, or for one that does not hold together: the
+    /// lists open then are still read again.
+    pub(crate) fn of(name: &str, data: &Value) -> Option<Self> {
+        match name {
+            "EventChanged" => serde_json::from_value(data.clone()).ok().map(Self::Event),
+            "EventSignupChanged" => serde_json::from_value(data.clone()).ok().map(Self::Signup),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Target {
     Inbox(Option<u64>),
@@ -353,4 +372,32 @@ fn burst_coalesces_and_invites_cross_servers_without_retargeting_reads() {
     read.target = Target::AccountQueue;
     read.server = "here".into();
     assert!(!read.matches(&s));
+}
+#[test]
+fn an_events_change_and_a_place_in_it_reach_the_cards_as_they_are() {
+    use serde_json::json;
+    let event = json!({
+        "id": "e", "serverId": "here", "name": "Gramy", "description": null,
+        "place": {"kind": "voice", "channelId": "v"}, "timeZone": "UTC", "repeat": "none",
+        "seats": 4, "createdBy": "a", "announceMessageId": "m", "occurrenceId": "o",
+        "startsAt": "2026-04-05T18:00:00Z", "endsAt": null, "state": "live",
+        "liveSince": "2026-04-05T18:01:00Z", "endedAt": null, "signedUp": 3, "waiting": 0,
+        "faces": [], "mine": null, "myPosition": null, "revision": 7,
+    });
+    let Some(Heard::Event(heard)) = Heard::of("EventChanged", &event) else {
+        panic!("the event is taken")
+    };
+    assert_eq!((heard.revision, heard.signed_up, heard.mine), (7, 3, None));
+    let place = json!({
+        "eventId": "e", "occurrenceId": "o", "mine": "waiting", "myPosition": 2, "revision": 8,
+    });
+    let Some(Heard::Signup(heard)) = Heard::of("EventSignupChanged", &place) else {
+        panic!("the place is taken")
+    };
+    assert_eq!(
+        (heard.mine.as_str(), heard.my_position),
+        ("waiting", Some(2))
+    );
+    assert_eq!(Heard::of("EventChanged", &json!({"id": "e"})), None);
+    assert_eq!(Heard::of("BoardChanged", &event), None);
 }

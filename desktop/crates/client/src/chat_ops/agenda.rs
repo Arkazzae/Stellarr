@@ -3,6 +3,7 @@ pub mod account;
 pub mod clock;
 pub mod events;
 use super::*;
+pub use stellarr_cache::{Meeting, Place, Signup};
 use time::{Duration, OffsetDateTime};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -136,44 +137,6 @@ pub struct Destination {
     #[serde(skip)]
     pub channel_index: Option<usize>,
 }
-#[derive(Debug, Deserialize, Clone)]
-#[serde(rename_all = "camelCase")]
-pub struct Meeting {
-    pub revision: u64,
-    pub time_zone: String,
-    pub repeat: String,
-    pub seats: Option<u32>,
-    pub announce_message_id: Option<String>,
-    pub my_position: Option<u32>,
-    pub id: String,
-    pub server_id: String,
-    pub occurrence_id: String,
-    pub name: String,
-    pub description: Option<String>,
-    pub place: Place,
-    pub starts_at: String,
-    pub ends_at: Option<String>,
-    pub mine: Option<String>,
-    pub signed_up: u64,
-    pub waiting: u64,
-    pub state: String,
-    /// When a running event started; the card says "since" this time.
-    #[serde(default)]
-    pub live_since: Option<String>,
-    /// The first people signed up, for the card's faces.
-    #[serde(default)]
-    pub faces: Vec<events::Person>,
-    /// Who made it; they may change and cancel it.
-    #[serde(default)]
-    pub created_by: Option<String>,
-}
-#[derive(Debug, Deserialize, Clone)]
-pub struct Place {
-    #[serde(rename = "channelId")]
-    pub channel_id: Option<String>,
-    pub text: Option<String>,
-}
-
 #[derive(Debug, Clone, Deserialize)]
 pub struct Failure {
     pub code: String,

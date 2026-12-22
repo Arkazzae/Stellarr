@@ -412,7 +412,10 @@ impl ChatScene {
         let Some(l) = self.menu_layout(menu) else {
             return;
         };
-        let name = self.person_name(&menu.id).unwrap_or_default();
+        let name = match menu.origin {
+            roster::Origin::Event => web!("event.manage"),
+            _ => self.person_name(&menu.id).unwrap_or_default(),
+        };
         let mut node = Node::new(Role::Menu);
         node.set_label(name);
         tree.push(Target::Menu, l.rect, node, false);
@@ -928,6 +931,7 @@ impl ChatScene {
             self.accessible_clips(tree, i, v);
             self.accessible_pictures(tree, i, v);
             self.accessible_poll(tree, i, v);
+            self.accessible_event(tree, i, v);
         }
         // The older-history button, the toolbars, the editor and the chips,
         // in the order Tab visits them.

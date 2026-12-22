@@ -82,6 +82,7 @@ fn reach(update: &Update) -> Option<Cause> {
         | Update::Threads(..)
         | Update::ThreadChanged(..)
         | Update::Scheduled(_)
+        | Update::Meeting(_)
         | Update::Post(_)
         | Update::Gif(_)
         | Update::Presence(..)
@@ -1945,6 +1946,11 @@ impl Session {
                         place_scheduled(row, &self.ids, here);
                     }
                     chat.hear_scheduled(change);
+                }
+            }
+            Update::Meeting(heard) => {
+                if let Some(chat) = &mut self.chat {
+                    chat.hear_meeting(heard);
                 }
             }
             Update::Refreshed(response) => {

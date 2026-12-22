@@ -80,6 +80,7 @@ impl Row {
         if rich_changed {
             meta.raw = msg.raw.cloned();
             self.follow_poll();
+            self.follow_event();
         }
         let meta = self.remote.as_mut()?;
         if meta.name != msg.name {
@@ -137,9 +138,11 @@ impl Row {
             edit: None,
             measured: vec![],
             poll_card: None,
+            event_card: None,
             band: false,
         };
         row.follow_poll();
+        row.follow_event();
         row
     }
 }
@@ -338,6 +341,9 @@ impl ChatScene {
         }
         if self.action.is_none() {
             self.flush_polls();
+        }
+        if self.action.is_none() {
+            self.flush_events();
         }
         let action = self.action.take();
         if let Some(action) = &action {

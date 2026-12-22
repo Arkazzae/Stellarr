@@ -4,9 +4,6 @@ use stellarr_client::{
     live::{Changes, Page, Read, Target},
 };
 
-/// The card's own read of who holds a seat, apart from any list it opens.
-const SEATS: &str = "seats";
-
 impl ChatScene {
     pub fn invalidate(&mut self, c: Changes) {
         // At connect and after a reconnect, when events may have been missed.
@@ -38,23 +35,19 @@ impl ChatScene {
         channels: &[String],
     ) {
         let changes = self.pending_changes;
-        let seats = self.seats_wanted().is_some();
-        let quiet = !seats && !self.scheduled_stale && !self.delivery_wanted();
+        let quiet = !self.scheduled_stale && !self.delivery_wanted();
         if changes == Changes::default() && quiet {
             return;
         }
         let busy = self.tools.busy || self.social.refresh_pending();
         let reads = self.reads(user, server, channels, busy);
         if reads.is_empty() || client.command(stellarr_client::Command::Refresh(reads)) {
-            self.refresh_sent(changes, seats, busy);
+            self.refresh_sent(changes, busy);
         }
     }
     /// What the reads just sent answer for. The background ones go once;
     /// a busy dialog keeps the changes its own lists still have to read.
-    pub(in crate::chat_ops) fn refresh_sent(&mut self, changes: Changes, seats: bool, busy: bool) {
-        if seats {
-            self.seats_asked();
-        }
+    pub(in crate::chat_ops) fn refresh_sent(&mut self, changes: Changes, busy: bool) {
         self.scheduled_stale = false;
         self.delivery_asked();
         if busy {
@@ -109,17 +102,6 @@ impl ChatScene {
         // A badge-only read has no authority to open or replace a menu.
         if !self.tools.busy && (busy || !matches!(self.tools.watch, Some(Target::Inbox(_)))) {
             add(Target::Inbox(None), "");
-        }
-        // Who holds a seat on a running voice event, for its card's count
-        // of those not on the channel yet: once per change of sign-ups.
-        if let Some(version) = self.seats_wanted() {
-            reads.push(Read {
-                target: Target::People(version, None),
-                nonce: SEATS.into(),
-                user: user.into(),
-                server: server.into(),
-                channel: channels.get(self.active).cloned().unwrap_or_default(),
-            });
         }
         // What the instance can send this account, once per opened settings.
         if self.delivery_wanted() {
@@ -195,9 +177,6 @@ impl ChatScene {
             return;
         }
         match (&read.target, result) {
-            (Target::People(..), Ok(Page::Agenda(View::People(page)))) if read.nonce == SEATS => {
-                self.seats_read(&page)
-            }
             (Target::Suggestions(token), Ok(Page::Admin(Panel::Commands(list)))) => {
                 self.receive_commands(*token, list)
             }
@@ -220,7 +199,9 @@ impl ChatScene {
                 let first = self.tools.first;
                 match result {
                     Ok(Page::Agenda(view)) => {
+                        self.hear_events(&view);
                         agenda::show(&mut self.tools, view, self.geometry.w);
+                        self.sync_events();
                         self.tools.watch = Some(read.target);
                     }
                     Ok(Page::Soundboard(board)) if read.target == Target::Soundboard => {

@@ -617,15 +617,11 @@ impl ChatScene {
                             },
                         )
                     });
-                    label(
-                        s,
-                        left + span as i32 + 8,
-                        top + 5,
-                        end - 44,
-                        row.stamp(),
-                        12,
-                        DIM,
-                    );
+                    let mut after = left + span as i32 + 8;
+                    if let Some(tag) = row.tag().or(row.event_tag()) {
+                        after = view::draw_tag(s, after, top + 3, tag) + 8;
+                    }
+                    label(s, after, top + 5, end - 44, row.stamp(), 12, DIM);
                     // A phone keeps the dots in the toolbar's place.
                     if self.geometry.compact_actions && !row.outgoing() {
                         if t.selected == Some(n) {

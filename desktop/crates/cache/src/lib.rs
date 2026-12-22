@@ -4,6 +4,9 @@
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
+mod event;
+pub use event::{Meeting, Person, Place, Signup};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Integration {
@@ -87,6 +90,13 @@ pub struct Message {
     #[serde(default)]
     pub embeds: Vec<Embed>,
     pub poll: Option<Poll>,
+    /// The server event the message announces.
+    #[serde(
+        default,
+        deserialize_with = "event::lenient",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub event: Option<Box<Meeting>>,
     pub pinned_at: Option<String>,
 }
 
@@ -234,6 +244,7 @@ impl Message {
                         .map(|a| a.text.len() + a.emoji.as_ref().map_or(0, String::len))
                         .sum::<usize>()
             })
+            + self.event.as_ref().map_or(0, |e| e.weight())
     }
 }
 
@@ -439,7 +450,7 @@ impl Cache {
         }
     }
 
-    // Pins, poll totals and link previews can change independently of editedAt.
+    // Pins, poll totals, events and link previews can change independently of editedAt.
     pub fn metadata(&mut self, mut m: Message) -> bool {
         if !self.accepts(&m) {
             return false;
@@ -455,12 +466,20 @@ impl Cache {
         {
             poll.mine = slot.poll.as_ref().and_then(|p| p.mine.clone());
         }
-        if slot.poll == m.poll && slot.pinned_at == m.pinned_at && slot.embeds == m.embeds {
+        let event = event::merged(slot.event.as_deref(), m.event.as_deref());
+        if slot.poll == m.poll
+            && event.is_none()
+            && slot.pinned_at == m.pinned_at
+            && slot.embeds == m.embeds
+        {
             return false;
         }
         self.content_bytes -= slot.weight();
         let row = Arc::make_mut(slot);
         row.poll = m.poll;
+        if event.is_some() {
+            row.event = event;
+        }
         row.embeds = m.embeds;
         row.pinned_at = m.pinned_at;
         self.content_bytes += row.weight();
@@ -486,11 +505,13 @@ impl Cache {
             }
             if let Some(existing) = self.get(&m.id)
                 && (existing.poll != m.poll
+                    || existing.event != m.event
                     || existing.embeds != m.embeds
                     || existing.pinned_at != m.pinned_at)
             {
                 let mut next = existing.clone();
                 next.poll = m.poll;
+                next.event = m.event;
                 if existing.edited_at == m.edited_at && existing.content == m.content {
                     next.embeds = m.embeds;
                 }

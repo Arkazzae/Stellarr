@@ -22,6 +22,11 @@ pub(in crate::chat_ops) struct Ask {
     op: Op,
     asking: Asking,
 }
+impl Ask {
+    pub(in crate::chat_ops) fn op(&self) -> &Op {
+        &self.op
+    }
+}
 
 impl Tools {
     /// Puts a question over what is open.

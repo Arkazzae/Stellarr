@@ -365,7 +365,7 @@ fn the_authors_list_is_read_at_connect_then_takes_each_row_the_hub_sends() {
         ..Default::default()
     });
     let read = account(&c).expect("the first read");
-    c.refresh_sent(c.pending_changes, false, false);
+    c.refresh_sent(c.pending_changes, false);
     assert!(account(&c).is_none(), "sent once, never on a timer");
     // What the hub says while the read is out is applied over its answer,
     // so the read cannot undo it.
@@ -405,14 +405,14 @@ fn the_authors_list_is_read_at_connect_then_takes_each_row_the_hub_sends() {
         account_queue: true,
         ..Default::default()
     });
-    c.refresh_sent(c.pending_changes, false, false);
+    c.refresh_sent(c.pending_changes, false);
     heard(&mut c, gone);
     c.invalidate(Changes {
         account_queue: true,
         ..Default::default()
     });
     let read = account(&c).expect("read again after a reconnect");
-    c.refresh_sent(c.pending_changes, false, false);
+    c.refresh_sent(c.pending_changes, false);
     c.refreshed(
         &channels,
         read,
@@ -435,7 +435,7 @@ fn a_lost_read_is_asked_again_when_a_list_opens() {
         ..Default::default()
     });
     assert!(account(&c).is_some());
-    c.refresh_sent(c.pending_changes, false, false);
+    c.refresh_sent(c.pending_changes, false);
     // The answer never comes; what the hub says meanwhile is kept.
     heard(&mut c, row("b", MONDAY));
     c.open_scheduled();
@@ -605,7 +605,7 @@ fn the_tab_loads_its_list_when_no_count_came() {
     };
     // A read that fails says so in the list that waited for it...
     let read = account(&c).expect("the author's list is read");
-    c.refresh_sent(c.pending_changes, false, false);
+    c.refresh_sent(c.pending_changes, false);
     c.refreshed(&channels, read, Err("Brak połączenia z serwerem."));
     assert!(!c.queue().unwrap().loading);
     assert!(!c.tools.error.is_empty());

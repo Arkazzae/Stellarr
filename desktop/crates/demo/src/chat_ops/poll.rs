@@ -685,7 +685,7 @@ impl ChatScene {
             .find(|row| row.wire().is_some_and(|m| m.id == id))
     }
     /// Fits the row to its card after the card changed.
-    fn poll_refit(&mut self, room: usize, thread: bool, id: &str) {
+    pub(super) fn poll_refit(&mut self, room: usize, thread: bool, id: &str) {
         if thread {
             return self.reflow_thread();
         }

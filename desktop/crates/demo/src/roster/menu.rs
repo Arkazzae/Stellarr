@@ -19,6 +19,8 @@ pub(crate) enum Origin {
     Author,
     /// A participant tile on the call stage.
     Tile,
+    /// The three dots on an event's card; the menu is the event's.
+    Event,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -33,6 +35,8 @@ pub(crate) enum Item {
     Kick,
     Ban,
     CopyId,
+    EditEvent,
+    CancelEvent,
 }
 impl Item {
     pub(crate) fn label(self) -> &'static str {
@@ -47,6 +51,8 @@ impl Item {
             Item::Kick => web!("common.kickFromServer"),
             Item::Ban => web!("common.ban"),
             Item::CopyId => web!("common.copyId"),
+            Item::EditEvent => web!("event.edit"),
+            Item::CancelEvent => web!("event.cancel"),
         }
     }
     fn icon(self) -> &'static str {
@@ -58,12 +64,14 @@ impl Item {
             Item::Block | Item::Ban => "ban",
             Item::KickChannel | Item::Kick => "signout",
             Item::CopyId => "clipboard",
+            Item::EditEvent => "edit",
+            Item::CancelEvent => "trash",
         }
     }
     fn danger(self) -> bool {
         matches!(
             self,
-            Item::Block | Item::KickChannel | Item::Kick | Item::Ban
+            Item::Block | Item::KickChannel | Item::Kick | Item::Ban | Item::CancelEvent
         )
     }
     fn entry(self) -> Entry<'static> {
@@ -182,6 +190,9 @@ impl ChatScene {
                         && origin != Origin::Tile
                         && (member.is_some() || self.seat_of(id).is_some())
                 }
+                Item::EditEvent | Item::CancelEvent => {
+                    origin == Origin::Event && self.manages_event(id)
+                }
             }
     }
 
@@ -216,6 +227,8 @@ impl ChatScene {
         if has(CopyId) {
             out.extend([None, Some(CopyId)]);
         }
+        let event = [EditEvent, CancelEvent].into_iter();
+        out.extend(event.filter(|&i| has(i)).map(Some));
         let mut kept: Vec<Option<Item>> = Vec::with_capacity(out.len());
         for entry in out {
             if entry.is_some() || kept.last().is_some_and(Option::is_some) {
@@ -332,6 +345,14 @@ impl ChatScene {
         });
         true
     }
+    /// The menu of event `id`, from the dots at `anchor` on its card.
+    pub(crate) fn event_menu(&mut self, id: &str, anchor: Rect) {
+        self.member_menu(id, Origin::Event, anchor);
+        if let Some(menu) = &mut self.shell.menu {
+            let Rect { width, height, .. } = anchor;
+            menu.at = (anchor.x + width as i32, anchor.y + height as i32);
+        }
+    }
     /// Entry point for the call stage: the menu of a participant tile.
     pub(crate) fn tile_menu(&mut self, id: &str, anchor: Rect) -> bool {
         self.member_menu(id, Origin::Tile, anchor)
@@ -439,7 +460,7 @@ impl ChatScene {
                     Some(Occupant(i, n))
                 })
             }),
-            Origin::Author | Origin::Tile => None,
+            Origin::Author | Origin::Tile | Origin::Event => None,
         };
         if let Some(c) = target.filter(|c| self.controls().iter().any(|(k, _)| k == c)) {
             self.focus.focused = Some(c);
@@ -647,6 +668,9 @@ impl ChatScene {
         let id = menu.id.clone();
         if !self.offers(&id, menu.origin, item) {
             self.menu_return(&menu);
+            if menu.origin == Origin::Event {
+                return;
+            }
             self.notice(tr!(
                 "Profil zmienił się. Otwórz go ponownie.",
                 "Profile changed. Open it again.",
@@ -676,6 +700,12 @@ impl ChatScene {
                 self.action = Some(Action::Copy(id));
                 self.menu_return(&menu);
             }
+            Item::EditEvent => {
+                if let Some(e) = self.meetings.get(&id).cloned() {
+                    self.edit_event(&e)
+                }
+            }
+            Item::CancelEvent => self.ask_event_cancel(id),
             Item::RemoveFriend | Item::Block | Item::KickChannel | Item::Kick | Item::Ban => {
                 self.menu_return(&menu);
                 self.confirm_deed(item, id, menu.origin);

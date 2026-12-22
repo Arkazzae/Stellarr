@@ -1,5 +1,5 @@
 use super::*;
-use crate::chat_ops::cards;
+use crate::chat_ops::{EventCard, EventHome, cards};
 
 #[derive(PartialEq)]
 pub(crate) enum Target {
@@ -82,6 +82,15 @@ impl ChannelPanel {
         self.reader
             .iter()
             .flat_map(|t| t.timeline.visible().map(|n| &t.rows[n]))
+    }
+    /// The open thread's messages, on screen or not.
+    pub(crate) fn thread_rows(&self) -> &[Row] {
+        self.reader.as_ref().map_or(&[], |t| &t.rows)
+    }
+    /// The event of the open thread's `n`th message.
+    pub(crate) fn thread_event_mut(&mut self, n: usize) -> Option<&mut EventCard> {
+        let row = self.reader.as_mut()?.rows.get_mut(n)?;
+        row.event_card.as_deref_mut()
     }
     pub(crate) fn shown_thread_rows_mut(&mut self) -> impl Iterator<Item = &mut Row> {
         self.reader.iter_mut().flat_map(|t| {
@@ -263,8 +272,11 @@ impl ChatScene {
                 .then_some(Target::CardAction(cards::Hit::Download(i)))
                 .and_then(hit);
         }
-        let part = t.poll_part(b, n, style, (x, y))?;
-        hit(Target::Entry(Part::Poll(part)))
+        if let Some(part) = t.poll_part(b, n, style, (x, y)) {
+            return hit(Target::Entry(Part::Poll(part)));
+        }
+        let (part, r) = t.event_part(b, n, style, (x, y))?;
+        hit(Target::Entry(Part::Event(part, r)))
     }
     pub(super) fn activate_thread_row(&mut self, n: usize, target: Target, b: Rect) {
         let Some(t) = &mut self.panel.reader else {
@@ -310,6 +322,9 @@ impl ChatScene {
                 }
             }
             Target::Entry(Part::Poll(part)) => self.poll_press(true, &m.id, part),
+            Target::Entry(Part::Event(part, r)) => {
+                self.event_press(EventHome::Thread(m.id.clone()), part, r)
+            }
             Target::Entry(Part::Bar) => {}
             Target::Entry(Part::Edit(part)) => self.press_thread_edit(n, part, b),
             Target::More => self.open_thread_more(&m.id),

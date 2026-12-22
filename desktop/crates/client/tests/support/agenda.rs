@@ -107,7 +107,7 @@ pub(super) async fn exercise(reader: &mut Reader, dir: &std::path::Path) {
 async fn recurring(reader: &mut Reader) {
     use stellarr_client::chat_ops::{
         admin,
-        agenda::events::{Action, Draft},
+        agenda::events::{Action, Draft, Version},
     };
     let op = |action| Op::Agenda(Calendar(action));
     let voice = std::cell::RefCell::new(None);
@@ -142,7 +142,7 @@ async fn recurring(reader: &mut Reader) {
             let ResultView::Agenda(View::Meeting(e)) = v else {
                 return false;
             };
-            latest.replace(Some(e.version()));
+            latest.replace(Some(Version::from(&**e)));
             e.announce_message_id.is_some()
                 && e.place.channel_id == draft.voice
                 && e.repeat == "weekly"
@@ -157,7 +157,7 @@ async fn recurring(reader: &mut Reader) {
                 let ResultView::Agenda(View::Meeting(e)) = r else {
                     return false;
                 };
-                latest.replace(Some(e.version()));
+                latest.replace(Some(Version::from(&**e)));
                 e.signed_up == 1
             },
         )
@@ -173,7 +173,7 @@ async fn recurring(reader: &mut Reader) {
             let ResultView::Agenda(View::Meeting(e)) = r else {
                 return false;
             };
-            latest.replace(Some(e.version()));
+            latest.replace(Some(Version::from(&**e)));
             e.name == "Weekly revised" && e.time_zone == "Europe/Warsaw"
         })
         .await;
@@ -184,7 +184,7 @@ async fn recurring(reader: &mut Reader) {
             let ResultView::Agenda(View::Meeting(e)) = r else {
                 return false;
             };
-            latest.replace(Some(e.version()));
+            latest.replace(Some(Version::from(&**e)));
             e.time_zone == "America/New_York"
         })
         .await;
@@ -287,7 +287,7 @@ pub(super) async fn notification(
 }
 
 async fn waitlist(reader: &mut Reader, host: &Http, origin: &str) {
-    use stellarr_client::chat_ops::agenda::events::{Action, Draft};
+    use stellarr_client::chat_ops::agenda::events::{Action, Draft, Version};
     let op = |action| Op::Agenda(Calendar(action));
     let draft = Draft {
         original: None,
@@ -308,7 +308,7 @@ async fn waitlist(reader: &mut Reader, host: &Http, origin: &str) {
             let ResultView::Agenda(View::Meeting(e)) = r else {
                 return false;
             };
-            saved.replace(Some(e.version()));
+            saved.replace(Some(Version::from(&**e)));
             true
         })
         .await;

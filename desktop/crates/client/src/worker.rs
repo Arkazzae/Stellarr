@@ -1114,6 +1114,9 @@ impl Chat<'_> {
                             }
                         }
                         Update::Event(name,data) if changes.record(self.cache.scope(),&name,&data)=>{
+                            if let Some(heard)=crate::live::Heard::of(&name,&data){
+                                self.out.emit(Event::Meeting(heard)).await;
+                            }
                             notify_at.get_or_insert_with(||Instant::now()+Duration::from_millis(120));
                         }
                         Update::Event(name,data)=>self.event(&name,data,joined).await?,

@@ -424,8 +424,8 @@ impl Op {
         }
     }
     /// What a scene may number: a message saved for later, in a channel or
-    /// one of its threads, a move in the rail, and what a poll's card asks
-    /// beside any dialog. Their answers come straight back.
+    /// one of its threads, a move in the rail, and what the card of a poll or
+    /// an event asks beside any dialog. Their answers come straight back.
     pub fn numbered(&self) -> bool {
         let op = if let Self::ThreadPost(_, inner) = self {
             inner.as_ref()
@@ -438,6 +438,8 @@ impl Op {
                 agenda::Request::Save(..)
                     | agenda::Request::Attached(..)
                     | agenda::Request::Voters(..)
+                    | agenda::Request::Attend(..)
+                    | agenda::Request::Calendar(agenda::events::Action::People(..))
             ) | Self::Vote(..)
                 | Self::End(_)
                 | Self::Admin(

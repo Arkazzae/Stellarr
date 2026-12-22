@@ -120,6 +120,7 @@ pub(super) enum Control {
     Fetch(usize, usize),
     /// A part of the card of the poll a row holds.
     Poll(usize, chat_ops::PollPart),
+    Meeting(usize, chat_ops::EventPart),
     Reply(usize),
     Edit(usize),
     Delete(usize),
@@ -895,8 +896,9 @@ impl ChatScene {
             if let Some(c) = self.file_at(i, x, y) {
                 return Some(c);
             }
-            if let Some((c, _)) =
-                (self.poll_controls(i).into_iter()).find(|(_, r)| r.contains(x, y))
+            if let Some((c, _)) = (self.poll_controls(i).into_iter())
+                .chain(self.event_controls(i))
+                .find(|(_, r)| r.contains(x, y))
             {
                 return Some(c);
             }
@@ -1129,6 +1131,7 @@ impl ChatScene {
                 }
             }
             Poll(i, part) => return self.poll_activate(i, part),
+            Meeting(i, part) => return self.event_activate(i, part),
             // The call carries on as it was, as the web's messages rail
             // leaves it: the rail holds the call's dock.
             Social => self.open_social(),
@@ -1352,6 +1355,7 @@ impl ChatScene {
                         edit: None,
                         measured: vec![],
                         poll_card: None,
+                        event_card: None,
                         band: false,
                     };
                     row.group(room.messages.last());

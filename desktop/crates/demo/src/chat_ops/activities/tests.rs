@@ -597,7 +597,7 @@ fn bar_reads(c: &mut ChatScene, live: Option<Live>) {
     let reads = c.reads("me", "s", &channels, false);
     let target = Target::Activities(VOICE.into());
     let read = reads.into_iter().find(|r| r.target == target).unwrap();
-    c.refresh_sent(c.pending_changes, false, false);
+    c.refresh_sent(c.pending_changes, false);
     c.refreshed(&channels, read, Ok(Page::Activities(library(live))));
 }
 

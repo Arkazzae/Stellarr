@@ -5,7 +5,6 @@
 use super::*;
 use picker::{Hit, Part, Picker, read_time};
 use stellarr_client::chat_ops::agenda::{
-    Meeting,
     clock::{self, Date, TimeZone, Timestamp},
     events::{Draft as Data, Editor, Version},
 };
@@ -156,7 +155,7 @@ impl EventSheet {
         let text = |value: Option<&str>| picker::draft(value.unwrap_or_default().into());
         Self {
             calendar: Picker::days(zone.clone(), fixed, day, DAYS_AHEAD),
-            original: e.map(Meeting::version),
+            original: e.map(Version::from),
             kept: starts.map(|s| (s, ends)),
             announced: e.is_some_and(|e| e.announce_message_id.is_some()),
             name: text(e.map(|e| e.name.as_str())),
@@ -1203,7 +1202,7 @@ impl ChatScene {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use stellarr_client::chat_ops::admin::Room;
+    use stellarr_client::chat_ops::{admin::Room, agenda::Meeting};
     fn warsaw() -> TimeZone {
         TimeZone::get("Europe/Warsaw").unwrap()
     }
@@ -1253,6 +1252,7 @@ mod tests {
             live_since: None,
             faces: vec![],
             created_by: None,
+            mine_revision: None,
         }
     }
     #[test]

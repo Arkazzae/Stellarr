@@ -204,6 +204,13 @@ pub(super) fn name_face(msg: &Row) -> Face {
 fn tag_face() -> Face {
     Face::new(11, 600)
 }
+/// `.msg-tag`, what sent the message, from (`x`, `y`). Returns its right end.
+pub(super) fn draw_tag(s: &mut Surface, x: i32, y: i32, tag: &str) -> i32 {
+    let r = Rect::new(x, y, tag_face().width(tag) + 12, 18);
+    s.rounded(r, 5, OVER);
+    tag_face().draw(s, r.x + 6, r.y + 1, tag, DIM);
+    r.x + r.width as i32
+}
 fn time_face() -> Face {
     Face::new(12, 400).tabular()
 }
@@ -386,7 +393,7 @@ impl ChatScene {
         }
         let top = y + msg.author_top(style) as i32;
         let stamp = msg.stamp();
-        let tag = msg.tag();
+        let tag = msg.tag().or(msg.event_tag());
         // `.msg-tag`: 11 px at 600, faint on the overlay, 6 px inside.
         let badge = tag.map_or(0, |name| tag_face().width(name) + 12);
         let span = front
@@ -411,10 +418,7 @@ impl ChatScene {
         let author = shell::ellipsize_face(author, name, span);
         name.draw(s, x, top + 2, &author, ink);
         if let Some(tag) = tag {
-            let r = Rect::new(after + 8, top + 3, badge, 18);
-            s.rounded(r, 5, OVER);
-            tag_face().draw(s, r.x + 6, r.y + 1, tag, DIM);
-            after = r.x + r.width as i32;
+            after = draw_tag(s, after + 8, top + 3, tag);
         }
         // `.msg-head` sets its items on one baseline: the time on the name's.
         let line = top + 2 + stellarr_ui::text::baseline(15) - stellarr_ui::text::baseline(12);

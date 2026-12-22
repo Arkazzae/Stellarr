@@ -3,7 +3,7 @@
 //! stay `Tools` choices, so busy state and results follow the shared
 //! dialog path.
 use super::*;
-use event_card::{Card, List};
+use event_card::{List, Window};
 use event_sheet::EventSheet;
 use inbox::Inbox;
 use queue::Queue;
@@ -16,7 +16,7 @@ pub(in crate::chat_ops) struct Sheet {
     /// The inbox card, drawn in place of the dialog.
     pub inbox: Option<Box<Inbox>>,
     /// One event's card over the room.
-    pub card: Option<Box<Card>>,
+    pub card: Option<Box<Window>>,
     /// The list of coming events.
     pub list: Option<Box<List>>,
     /// The channel's scheduled messages as a dialog.
@@ -32,7 +32,7 @@ impl Sheet {
     pub(in crate::chat_ops) fn loading_inbox() -> Self {
         Self::inbox(Inbox::loading())
     }
-    pub(in crate::chat_ops) fn card(card: Card) -> Self {
+    pub(in crate::chat_ops) fn card(card: Window) -> Self {
         Self {
             card: Some(Box::new(card)),
             ..Self::default()

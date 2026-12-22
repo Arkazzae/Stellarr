@@ -136,7 +136,8 @@ pub(crate) fn entry_of(c: Control) -> Option<usize> {
         | Control::EditField(i)
         | Control::EditCancel(i)
         | Control::EditSave(i)
-        | Control::Poll(i, _) => Some(i),
+        | Control::Poll(i, _)
+        | Control::Meeting(i, _) => Some(i),
         _ => None,
     }
 }
@@ -158,6 +159,7 @@ pub(crate) fn entry_moved(c: Control, j: usize) -> Control {
         EditCancel(_) => EditCancel(j),
         EditSave(_) => EditSave(j),
         Poll(_, part) => Poll(j, part),
+        Meeting(_, part) => Meeting(j, part),
         other => other,
     }
 }
@@ -601,6 +603,7 @@ impl ChatScene {
             list.extend(self.clip_controls(i).into_iter().filter(|(_, r)| seen(r)));
             list.extend(self.file_buttons(i).into_iter().filter(|(_, r)| seen(r)));
             list.extend(self.poll_controls(i).into_iter().filter(|(_, r)| seen(r)));
+            list.extend(self.event_controls(i).into_iter().filter(|(_, r)| seen(r)));
             list.extend(self.chip_rects(i).into_iter().filter(|(_, r)| seen(r)));
         }
     }

@@ -1,7 +1,7 @@
 //! The row over the rail's channels: how many of the server's events are
 //! coming, or that one runs now. It opens their list beside the rail.
 use super::*;
-use crate::chat_ops::agenda::coming;
+use crate::chat_ops::coming_events;
 use stellarr_client::chat_ops::agenda::{Meeting, clock::Timestamp};
 use stellarr_ui::icons::draw as icon;
 use stellarr_ui::text::{Face, LineBox};
@@ -36,7 +36,7 @@ impl ChatScene {
     fn count_events(&mut self, now: Timestamp) -> Option<Timestamp> {
         let row = &mut self.shell.events;
         let next;
-        (row.upcoming, row.live, next) = coming(&row.meetings, now);
+        (row.upcoming, row.live, next) = coming_events(&row.meetings, now);
         next
     }
     /// Counts again once an event starts or ends, and at no other time.
@@ -128,7 +128,7 @@ impl ChatScene {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::chat_ops::agenda::meeting;
+    use crate::chat_ops::meeting;
 
     fn scene() -> ChatScene {
         let mut s = ChatScene::connected(
@@ -184,6 +184,10 @@ mod tests {
         // Its press asks for the list, which stands past the rail.
         s.activate(Events);
         assert!(s.tools.is_open() && s.take_action().is_some());
+        // The list has the pointer from then on, so the row goes out.
+        s.focus.hovered = Some(Events);
+        s.event(Event::Move(900, 700), 0);
+        assert!(s.focus.hovered.is_none());
     }
 
     #[test]
