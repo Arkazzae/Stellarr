@@ -902,13 +902,13 @@ mod tests {
         let send = scene.geometry.send;
         scene.event(Event::Move(send.x + 4, send.y + 4), 0);
         scene.event(Event::Secondary, 0);
-        // Up and to the left of the button's top right corner.
-        let layout = scene.later_menu_layout().expect("the menu");
-        assert_eq!(
-            layout.card.x + layout.card.width as i32,
-            send.x + send.width as i32
-        );
-        assert_eq!(layout.card.y + layout.card.height as i32, send.y);
+        // Up and to the left of the button's top right corner, as far over
+        // it as the web's.
+        use crate::context_menu::reach;
+        let card = scene.later_menu_layout().expect("the menu").card;
+        let corner = (send.x + send.width as i32, send.y);
+        assert_eq!(card.x + card.width as i32, corner.0 + reach(card.width));
+        assert_eq!(card.y + card.height as i32, corner.1 + reach(card.height));
         // A screen reader hears a menu named as the web's, its rows inside
         // and the first lit; the page under it is out of reach.
         let tree = Snapshot::new(1., None, Some(&scene));
@@ -983,8 +983,9 @@ mod tests {
         for month in [false, true] {
             let mut scene = scene(1280);
             let send = scene.geometry.send;
+            // The menu lies over the first pixels of the row it is raised in.
             let open = |scene: &mut ChatScene| {
-                scene.event(Event::Move(send.x + 4, send.y + 4), 0);
+                scene.event(Event::Move(send.x + 4, send.y + 16), 0);
                 if month {
                     scene.open_later_when()
                 } else {
@@ -995,7 +996,7 @@ mod tests {
             open(&mut scene);
             let mut slots = scene.geometry.slots.iter();
             let (_, aa) = *slots.find(|s| s.0 == Control::Format).unwrap();
-            for e in [Event::Move(aa.x + 4, aa.y + 4), Event::Down, Event::Up] {
+            for e in [Event::Move(aa.x + 4, aa.y + 16), Event::Down, Event::Up] {
                 scene.event(e, 0);
             }
             assert!(!scene.timing_open());
@@ -1006,7 +1007,7 @@ mod tests {
             scene.event(Event::Secondary, 0);
             assert!(scene.later_when().is_none() && scene.later_menu().is_some());
             // One elsewhere only closes it.
-            scene.event(Event::Move(aa.x + 4, aa.y + 4), 0);
+            scene.event(Event::Move(aa.x + 4, aa.y + 16), 0);
             scene.event(Event::Secondary, 0);
             assert!(!scene.timing_open());
         }

@@ -5,6 +5,7 @@
 //! comes in is the same for all of them, and is here.
 use super::*;
 use crate::appearance::Tones;
+use crate::appearance::rows::{px, snap};
 use std::hash::Hash;
 use stellarr_ui::icons::draw as icon;
 use stellarr_ui::motion::{Calm, FAST, Keyframes, Pose, STANDARD};
@@ -58,16 +59,39 @@ pub(crate) enum Part {
     Own(u32),
 }
 impl Part {
-    /// Its height in tenths of a pixel: words are 1.6 of their size high.
-    fn height(self, touch: bool) -> u32 {
+    /// Its height in 1/64 px: words are 1.6 of their size high.
+    fn height(self, touch: bool) -> i32 {
         match self {
-            Part::Title => 292,
-            Part::Item if touch => 440,
-            Part::Item => 364,
-            Part::Rule => 110,
-            Part::Own(h) => 10 * h,
+            Part::Title => px(10) + 1228,
+            Part::Item if touch => px(44),
+            Part::Item => px(14) + 1433,
+            Part::Rule => px(11),
+            Part::Own(h) => px(h as i32),
         }
     }
+}
+
+/// How much of its size a card has as it begins to come in, in hundredths.
+/// The web measures it then, so one opened against an edge reaches over the
+/// pointer by the rest.
+const MEASURED: i32 = 97;
+/// Where a card `size` 1/64 px long begins, in 1/64 px, when it is raised
+/// `at` in a window that ends at `end`: there, or before it where it would
+/// cross that edge. No part of it lies past the window.
+fn beginning(at: i32, size: i32, end: i32) -> i32 {
+    let seen = MEASURED * size;
+    let begins = if 100 * px(at + MARGIN) + seen > 100 * px(end) {
+        (100 * px(at) - seen).div_euclid(100).max(px(MARGIN))
+    } else {
+        px(at)
+    };
+    begins.min(px(end) - size)
+}
+/// How many pixels a card `long` ones long reaches over what it was raised
+/// at, away from an edge of the window.
+#[cfg(test)]
+pub(crate) fn reach(long: u32) -> i32 {
+    ((100 - MEASURED) * long as i32 + 50) / 100
 }
 
 /// Where a menu lies.
@@ -93,43 +117,41 @@ impl Place {
         let sheet = vw < SHEET_UNDER;
         let (vw, vh) = (vw as i32, vh as i32);
         let pad = if sheet { 8 } else { 5 };
-        // Whole pixels, as the browser rounds each edge.
-        let round = |tenths: u32| ((tenths + 5) / 10) as i32;
-        let mut end = 10 * pad as u32;
-        let spans: Vec<_> = parts
+        // The rows' edges from the card's top, all in 1/64 px, which land on
+        // the pixels nearest to them as in the browser.
+        let mut end = px(pad);
+        let edges: Vec<_> = parts
             .into_iter()
             .map(|part| {
-                let top = round(end);
+                let top = end;
                 end += part.height(sheet || coarse);
-                (top, round(end) - top)
+                (top, end)
             })
             .collect();
-        let whole = round(end) + pad;
+        let whole = end + px(pad);
         let (x, y, w, h) = if sheet {
-            let h = whole.min(vh * 7 / 10).min(vh - 2 * SHEET_MARGIN).max(0);
-            let w = (vw - 2 * SHEET_MARGIN).max(0);
-            (SHEET_MARGIN, vh - SHEET_MARGIN - h, w, h)
+            let most = (vh * 7 / 10).min(vh - 2 * SHEET_MARGIN).max(0);
+            let (w, h) = ((vw - 2 * SHEET_MARGIN).max(0), whole.min(px(most)));
+            (px(SHEET_MARGIN), px(vh - SHEET_MARGIN) - h, w, h)
         } else {
             let w = (wide + 2 * pad as u32).clamp(NARROWEST, WIDEST) as i32;
-            let h = whole.min(vh - 2 * MARGIN).max(0);
-            let place = |at: i32, size: i32, end: i32| {
-                if at + size + MARGIN > end {
-                    (at - size).max(MARGIN)
-                } else {
-                    at
-                }
-            };
-            (place(at.0, w, vw), place(at.1, h, vh), w, h)
+            let h = whole.min(px((vh - 2 * MARGIN).max(0)));
+            let (x, y) = (beginning(at.0, px(w), vw), beginning(at.1, h, vh));
+            (x, y, w, h)
         };
-        let inner = (w - 2 * pad).max(0) as u32;
-        let rows = spans.into_iter();
+        let across = |y: i32, end: i32, x: i32, w: i32| {
+            let top = snap(y);
+            Rect::new(x, top, w.max(0) as u32, (snap(end) - top) as u32)
+        };
+        let (left, inner) = (snap(x), w - 2 * pad);
+        let rows = edges.into_iter();
         Self {
-            card: Rect::new(x, y, w as u32, h as u32),
+            card: across(y, y + h, left, w),
             rows: rows
-                .map(|(top, tall)| Rect::new(x + pad, y + top, inner, tall as u32))
+                .map(|(top, end)| across(y + top, y + end, left + pad, inner))
                 .collect(),
             scroll: 0,
-            most: whole - h,
+            most: snap(whole - h),
         }
     }
     /// The same menu with its rows scrolled up by `scroll`, or as far as
@@ -310,8 +332,24 @@ mod tests {
         assert_eq!(p.rows[0].x, 305);
         assert_eq!(p.rows[0].width, 200);
         let p = place((1280, 800), (1200, 700));
-        assert_eq!((p.card.x, p.card.y), (990, 570));
+        assert_eq!((p.card.x, p.card.y), (996, 574));
         assert_eq!(place((1280, 800), (100, 790)).card.x, 100);
+        // In the corner itself it keeps inside the window.
+        let r = place((1280, 800), (1279, 799)).card;
+        assert_eq!((r.x + 210, r.y + r.height as i32), (1280, 800));
+    }
+
+    #[test]
+    fn over_the_pointer_it_stands_where_the_web_puts_what_it_measured() {
+        // Chrome's: a message's menu at 384.453, 213.953 high, and a
+        // person's at 962.625, 188 wide.
+        let parts = [Item, Item, Item, Rule, Item, Rule, Item];
+        let p = Place::new((1280, 800), false, (468, 592), 176, parts);
+        assert_eq!(p.card, Rect::new(468, 384, 188, 214));
+        let rows: Vec<_> = p.rows.iter().map(|r| r.y).collect();
+        assert_eq!(rows, [389, 426, 462, 499, 510, 546, 557]);
+        let p = Place::new((1280, 800), false, (1145, 195), 162, parts);
+        assert_eq!((p.card.x, p.card.y), (963, 195));
     }
 
     #[test]

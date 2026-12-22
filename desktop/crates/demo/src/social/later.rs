@@ -431,6 +431,8 @@ mod tests {
         let mut slots = row(&scene).slots.into_iter();
         let format = Some(Button::Write(Control::Format));
         let (_, aa) = slots.find(|s| s.0 == format).unwrap();
+        // The menu lies over the first pixels of the row it is raised in.
+        let aa = Rect { y: aa.y + 12, ..aa };
         let send = row(&scene).send.unwrap();
         for menu in [false, true] {
             scene.event(Event::Move(send.x + 4, send.y + 4), 0);
@@ -610,11 +612,14 @@ mod tests {
             .collect();
         assert_eq!(items, want);
         assert_eq!(menu.cursor, 0, "the first row is lit, as on the web");
-        // It opens up and to the left of the button's top right corner.
+        // It opens up and to the left of the button's top right corner, as
+        // far over it as the web's.
+        use crate::context_menu::reach;
         let layout = scene.dm_menu_layout().unwrap();
         let card = layout.card;
-        assert_eq!(card.x + card.width as i32, send.x + send.width as i32);
-        assert_eq!(card.y + card.height as i32, send.y);
+        let corner = (send.x + send.width as i32, send.y);
+        assert_eq!(card.x + card.width as i32, corner.0 + reach(card.width));
+        assert_eq!(card.y + card.height as i32, corner.1 + reach(card.height));
         assert_eq!(layout.rows.iter().filter(|(_, i)| i.is_none()).count(), 1);
         // A screen reader hears a menu named as the web's, its rows inside.
         let tree = Snapshot::new(1., None, Some(&scene));

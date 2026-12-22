@@ -5,6 +5,7 @@
 //! again before it runs. Under 768 px it is a sheet at the window's foot.
 use super::*;
 use crate::chat_ops::parts::is_picture;
+use crate::context_menu::{Entry, Part, Place};
 use stellarr_client::images::{Photo, Want};
 use stellarr_ui::motion::{Calm, FAST, Keyframes, Pose, STANDARD};
 use stellarr_ui::text::LineBox;
@@ -82,19 +83,15 @@ impl Item {
             Item::Delete => web!("message.action.deleteMessage"),
         }
     }
+    fn entry(self) -> Entry<'static> {
+        Entry {
+            icon: Some(self.icon()),
+            label: self.label(),
+            danger: self == Item::Delete,
+            ..Entry::default()
+        }
+    }
 }
-/// `.ctx`'s padding, and as a sheet.
-const PAD: i32 = 5;
-const SHEET_PAD: i32 = 8;
-/// The sheet's distance from the window's edges.
-const SHEET_SIDE: i32 = 12;
-/// The least room a card leaves to the window's edges.
-const MARGIN: i32 = 8;
-/// An entry's height in tenths of a pixel: 14 px on the page's 1.6 and 7
-/// over and under it.
-const ITEM: u32 = 364;
-/// And where it has to take a finger.
-const TOUCH_ITEM: u32 = 440;
 /// `ctxIn` and, for the sheet, `ctxMobileIn`.
 const IN: Keyframes<Pose> = Keyframes::new(
     110,
@@ -115,8 +112,6 @@ type MenuRows = Vec<(Rect, Option<Item>)>;
 /// An entry for readers: its place in the list, where it is, its name and
 /// whether the keyboard is on it.
 pub(crate) type MenuStop = (u8, Rect, &'static str, bool);
-/// `.ctx-sep` and the 5 px over and under it, in tenths of a pixel.
-const RULE: u32 = 110;
 
 /// Where attachment `id` stands in `row`'s message.
 fn attachment(row: &Row, id: &str) -> Option<usize> {
@@ -222,56 +217,21 @@ impl ChatScene {
     /// The card and each entry's row; `None` rows are the rules. Entries
     /// that do not fit are scrolled under the card's edges.
     fn message_menu_layout(&self) -> Option<(Rect, MenuRows)> {
+        let (place, entries) = self.message_menu_place()?;
+        Some((place.card, place.rows.into_iter().zip(entries).collect()))
+    }
+    fn message_menu_place(&self) -> Option<(Place, Vec<Option<Item>>)> {
         let menu = self.entries.menu.as_ref()?;
         let entries = self.open_menu_entries()?;
-        let (vw, vh) = (self.geometry.w as i32, self.geometry.h as i32);
-        let sheet = self.menu_is_sheet();
-        let pad = if sheet { SHEET_PAD } else { PAD };
-        let item = if sheet || self.shell.coarse {
-            TOUCH_ITEM
-        } else {
-            ITEM
-        };
-        // Whole pixels, as the browser rounds each edge.
-        let mut at = 10 * pad as u32;
-        let round = |tenths: u32| ((tenths + 5) / 10) as i32;
-        let spans: Vec<_> = entries
-            .iter()
-            .map(|e| {
-                let top = round(at);
-                at += if e.is_some() { item } else { RULE };
-                (top, round(at) - top)
-            })
-            .collect();
-        let whole = round(at) + pad;
-        let (x, y, w, h) = if sheet {
-            let h = whole.min(vh * 7 / 10).min(vh - 2 * SHEET_SIDE);
-            let w = vw - 2 * SHEET_SIDE;
-            (SHEET_SIDE, vh - SHEET_SIDE - h, w, h)
-        } else {
-            let widest = entries.iter().flatten().map(|i| width(i.label(), 14));
-            let w = widest.max().unwrap_or(0) as i32 + 43 + 2 * PAD;
-            let (w, h) = (w.clamp(188, 260), whole.min(vh - 2 * MARGIN));
-            // It flips against an edge it would cross.
-            let place = |at: i32, size: i32, end: i32| {
-                if at + size + MARGIN > end {
-                    (at - size).max(MARGIN)
-                } else {
-                    at
-                }
-            };
-            (place(menu.at.0, w, vw), place(menu.at.1, h, vh), w, h)
-        };
-        let scroll = menu.scroll.clamp(0, whole - h);
-        let rows = entries
-            .into_iter()
-            .zip(spans)
-            .map(|(e, (top, tall))| {
-                let row = Rect::new(x + pad, y + top - scroll, (w - 2 * pad) as u32, tall as u32);
-                (row, e)
-            })
-            .collect();
-        Some((Rect::new(x, y, w as u32, h as u32), rows))
+        let widths = entries.iter().flatten().map(|i| i.entry().width());
+        let wide = widths.max().unwrap_or(0);
+        let parts = entries.iter().map(|e| match e {
+            Some(_) => Part::Item,
+            None => Part::Rule,
+        });
+        let window = (self.geometry.w, self.geometry.h);
+        let place = Place::new(window, self.shell.coarse, menu.at, wide, parts);
+        Some((place.scrolled(menu.scroll), entries))
     }
     /// Under 768 px the menu lies at the window's foot, as a sheet.
     fn menu_is_sheet(&self) -> bool {
@@ -287,28 +247,16 @@ impl ChatScene {
     }
     /// Scrolls the entries by `by`, or as far as shows the lit one.
     fn scroll_menu(&mut self, by: Option<i32>) {
-        let Some((card, rows)) = self.message_menu_layout() else {
+        let Some((place, _)) = self.message_menu_place() else {
             return;
         };
-        let pad = if self.menu_is_sheet() { SHEET_PAD } else { PAD };
-        let (Some((first, _)), Some((last, _))) = (rows.first(), rows.last()) else {
-            return;
-        };
-        let bottom = |r: &Rect| r.y + r.height as i32;
-        let now = card.y + pad - first.y;
-        let most = (now + bottom(last) + pad - bottom(&card)).max(0);
-        let Some(m) = &mut self.entries.menu else {
-            return;
-        };
-        let to = match by {
-            Some(by) => now + by,
-            None => match m.cursor.and_then(|k| rows.get(k)) {
-                Some((r, _)) if r.y < card.y => now + r.y - card.y,
-                Some((r, _)) if bottom(r) > bottom(&card) => now + bottom(r) - bottom(&card),
-                _ => now,
-            },
-        };
-        m.scroll = to.clamp(0, most);
+        if let Some(m) = &mut self.entries.menu {
+            m.scroll = match (by, m.cursor) {
+                (Some(by), _) => place.after(by),
+                (None, Some(k)) => place.showing(k),
+                (None, None) => place.after(0),
+            }
+        }
     }
     fn open_message_menu(&mut self, i: usize, at: (i32, i32), file: Option<usize>) -> bool {
         let Some(row) = self.room().messages.get(i) else {

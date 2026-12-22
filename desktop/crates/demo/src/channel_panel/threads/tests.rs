@@ -2064,7 +2064,8 @@ fn the_thread_send_button_offers_the_send_later_menu() {
     c.event(Event::Secondary, 0);
     let layout = c.later_menu_layout().expect("the menu");
     assert_eq!(layout.card.x, button.x + button.width as i32);
-    assert_eq!(layout.card.y + layout.card.height as i32, button.y);
+    let over = crate::context_menu::reach(layout.card.height);
+    assert_eq!(layout.card.y + layout.card.height as i32, button.y + over);
     assert!(thread_nodes(&c).is_empty(), "the reader is out of reach");
     // The first preset gives the reply its time; nothing is sent.
     let offered = presets(Timestamp::now(), &clock::zone());
