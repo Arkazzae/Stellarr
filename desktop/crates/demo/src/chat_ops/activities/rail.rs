@@ -6,8 +6,8 @@
 //! The messages rail has the row too.
 use super::window::Target;
 use super::*;
-use crate::shell::{ellipsize, fade};
-use stellarr_ui::text::centred;
+use crate::shell::fade;
+use stellarr_ui::text::{Face, LineBox};
 
 /// The row: its line, 8 px, the 30 px its button keeps, 8 px.
 const ROW: u32 = 47;
@@ -26,12 +26,18 @@ impl ChatScene {
             0
         }
     }
+    /// Where the row starts and how wide it is: beside the room a line runs
+    /// down the rail's edge, as next to the account row.
+    fn rail_activity_span(&self) -> (i32, u32) {
+        let (x, span) = self.footer_span(self.social.open);
+        (x, span.saturating_sub(u32::from(self.geometry.w >= 768)))
+    }
     /// The row's button and the cross beside it, between the rail's list
     /// and the call's dock, as the web's `.rail-activity` lays them out.
     fn rail_activity_parts(&self) -> Option<(Rect, Rect)> {
         self.own_activity()?;
         let h = self.rail_activity_height_at(self.geometry.w, self.social.open);
-        let (x, span) = self.footer_span(self.social.open);
+        let (x, span) = self.rail_activity_span();
         if h == 0 || span < 80 {
             return None;
         }
@@ -116,8 +122,9 @@ impl ChatScene {
         else {
             return;
         };
-        let (x, span) = self.footer_span(self.social.open);
-        s.fill(Rect::new(x, self.footer_top(), span, 1), LINE);
+        let (x, span) = self.rail_activity_span();
+        let line = Rect::new(x, self.footer_top(), span, 1);
+        s.fill(line, self.appearance.tones.line_subtle);
         let row = Control::RailActivity;
         self.rail_wash(s, main, 10, OVER, self.rail_hover(row));
         let mid = main.y + main.height as i32 / 2;
@@ -133,16 +140,11 @@ impl ChatScene {
         let end = main.x + main.width as i32 - 6;
         let (place, _) = self.rail_activity_place(session);
         let pw = width(place, 12) as i32;
-        let y = main.y + centred(12, main.height);
+        // `.ds-name` at 13.5 px stands on the baseline of the place beside it.
+        let y = LineBox::centred(12, main.y, main.height);
         view::label(s, end - pw, y, end, place, 12, DIM);
-        let from = x + 22 + 8;
-        let name = ellipsize(
-            &session.handle.title,
-            13,
-            (end - pw - 8 - from).max(0) as u32,
-        );
-        let y = main.y + centred(13, main.height);
-        view::label(s, from, y, end - pw - 8, &name, 13, INK);
+        let (name, title) = (Face::new(13, 600).and_a_half(), &session.handle.title);
+        view::label_face(s, x + 30, y, end - pw - 8, title, name, INK);
         // The cross shows with the pointer on the row or the keyboard in
         // it, and always on a touch screen, as the web's.
         let cross = Control::RailActivityClose;

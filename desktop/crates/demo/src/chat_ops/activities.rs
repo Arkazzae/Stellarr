@@ -8,6 +8,7 @@ use stellarr_client::chat_ops::activities::{
 };
 use stellarr_client::live::Target;
 use stellarr_ui::icons::draw as icon;
+use stellarr_ui::text::{Face, centred};
 
 mod access;
 mod body;
@@ -317,13 +318,6 @@ pub(crate) fn initials(name: &str) -> String {
             .to_uppercase(),
     }
 }
-/// The nearest size the glyph atlas holds.
-pub(super) fn font(px: u32) -> u32 {
-    [12u32, 13, 14, 15, 16, 18, 19, 20, 25, 28]
-        .into_iter()
-        .min_by_key(|s| s.abs_diff(px))
-        .unwrap()
-}
 pub(super) const LIGHT: Color = rgb(245, 245, 245);
 /// An activity's mark: its initials on its own tone.
 pub(super) fn mark(s: &mut Surface, install: &str, name: &str, x: i32, y: i32, size: u32) {
@@ -333,15 +327,15 @@ pub(super) fn mark(s: &mut Surface, install: &str, name: &str, x: i32, y: i32, s
         oklch(0.5, 0.08, tone(install)),
     );
     let text = initials(name);
-    let f = font(size * 42 / 100);
-    draw(
-        s,
-        x + (size.saturating_sub(width(&text, f)) / 2) as i32,
-        y + stellarr_ui::text::centred(f, size),
-        &text,
-        f,
-        LIGHT,
-    );
+    // `.act-icon-tone`: 0.42 of the side, to half a pixel.
+    let halves = (size * 84 + 50) / 100;
+    let px = halves / 2;
+    let mut face = Face::new(px, 700).tracking(20);
+    if halves % 2 == 1 {
+        face = face.and_a_half()
+    }
+    let x = x + (size.saturating_sub(face.width(&text)) / 2) as i32;
+    face.draw(s, x, y + centred(px, size), &text, LIGHT);
 }
 impl ChatScene {
     /// An activity's mark: its icon once it arrived, its initials on its
@@ -1193,25 +1187,23 @@ impl ChatScene {
             self.paint_session(s)
         }
     }
+    /// `.act-personal-ended`, over the foot of the window.
     fn paint_notice(&self, s: &mut Surface, text: &str) {
         let g = &self.geometry;
-        let w = (width(text, 13) + 24).min(g.w.saturating_sub(32));
-        let r = Rect::new((g.w.saturating_sub(w) / 2) as i32, g.h as i32 - 50, w, 34);
-        s.rounded(
-            Rect::new(r.x - 1, r.y + 1, r.width + 2, r.height + 3),
-            11,
-            Color::rgba(0, 0, 0, 80),
-        );
-        s.rounded(r, 10, OVER);
-        s.border(r, 10, 1, LINE);
-        view::label(
-            s,
-            r.x + 12,
-            r.y + stellarr_ui::text::centred(13, r.height),
-            r.x + r.width as i32 - 12,
-            text,
-            13,
-            INK,
-        );
+        let face = Face::regular(13);
+        let space = g.w.saturating_sub(32 + 24);
+        let lines: Vec<_> = face.wrap(text, space).collect();
+        let wide = lines.iter().map(|l| face.width(l)).max().unwrap_or(0) + 24;
+        // Its lines are 20.8 px apart.
+        let row = |i: usize| (i as u32 * 104 + 2) / 5;
+        let h = row(lines.len()) + 16;
+        let x = (g.w.saturating_sub(wide) / 2) as i32;
+        let r = Rect::new(x, g.h as i32 - 16 - h as i32, wide, h);
+        s.shadow(r, 10, 34, 90, self.appearance.tones.elev_modal);
+        s.rounded(r, 10, PANEL);
+        for (i, line) in lines.iter().enumerate() {
+            let y = r.y + 8 + row(i) as i32 + centred(13, 21);
+            face.draw(s, r.x + 12, y, line, INK);
+        }
     }
 }
