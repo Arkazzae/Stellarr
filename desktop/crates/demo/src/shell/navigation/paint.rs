@@ -189,9 +189,12 @@ impl ChatScene {
                 }
             }
             if !still {
-                let shown = ((y - top) as f32 * height).round() as i32;
-                visit(Spot::Shut(row(top, shown as u32), level));
-                y = top + shown;
+                let tall = (y - top) as f32 * height;
+                // The web's body is a grid row of less than 1fr in a box as
+                // tall as that row: its share is taken of it once more.
+                let clip = (tall * height).round() as u32;
+                visit(Spot::Shut(row(top, clip), level));
+                y = top + tall.round() as i32;
             }
         }
         if let Some(words) = &self.shell.move_error {
@@ -518,9 +521,11 @@ impl ChatScene {
             }
             _ => s.ease("rail.caret", (server, row_key(c)), to, BASE),
         };
-        if turn == 0. || turn == -90. {
-            let name = if folded { "caretR" } else { "caret" };
-            return icon(s, name, x, y, 10, ink);
+        if turn == 0. {
+            return icon(s, "caret", x, y, 10, ink);
+        }
+        if turn == -90. {
+            return stellarr_ui::icons::draw_turned(s, "caret", x, y, 10, ink);
         }
         let turned = Pose::REST.turned(turn);
         s.group(turned, Rect::new(x, y, 10, 10), |s| {
