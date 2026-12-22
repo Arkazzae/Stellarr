@@ -637,7 +637,8 @@ impl ChatScene {
         }
 
         let (left, right) = (end(rail), end(at) - 1);
-        let mut q = Pen::new(left, at.y + 5, (right - left).max(0) as u32);
+        let mut q = Pen::new(left, 0, (right - left).max(0) as u32);
+        q.y = p.y + 5.;
         let (shown, ink) = match name.as_str() {
             "" => (web!("auth.setup.emptyName"), DIM),
             name => (name, INK),
@@ -651,15 +652,11 @@ impl ChatScene {
         q.skip(1 + 4);
         let caption = Face::new(11, 600).tracking(80);
         for (glyph, title, slug) in rows {
-            let row = Rect::new(left, q.top() + 10, q.w, 20);
-            q.label(
-                left + 14,
-                row,
-                right - 12,
-                &title.to_uppercase(),
-                caption,
-                DIM,
-            );
+            // 17.6 px in the middle of 20.
+            let row = Row::at(q.y + 11.2, 1760);
+            let room = (right - 12 - left - 14).max(0) as u32;
+            let title = ellipsize_face(&title.to_uppercase(), caption, room);
+            q.text(left + 14, row, title, caption, DIM);
             q.skip(30);
             let label = if slug.is_empty() {
                 web!("auth.setup.channelPlaceholder").to_owned()
@@ -682,7 +679,8 @@ impl ChatScene {
         let line = self.appearance.tones.line_subtle;
         let (name, about) = self.making_named();
         let (top, first) = (p.y, p.top());
-        let mut q = Pen::new(p.x + 21, first + 21, p.w.saturating_sub(42));
+        let mut q = Pen::new(p.x + 21, 0, p.w.saturating_sub(42));
+        q.y = top + 21.;
         let kicker = if m.public && m.made.is_none() {
             web!("shell.createServerPreviewDiscover")
         } else {
@@ -705,13 +703,12 @@ impl ChatScene {
         };
         // Lines of 20.4 and 20.8 px, 2 apart, in the tile's middle.
         let left = end(tile) + 12;
-        let until = q.x + q.w as i32;
-        let row = Rect::new(left, tile.y + 2, 0, 21);
-        // 17/650 is not baked.
-        q.label(left, row, until, shown, Face::new(17, 650), INK);
-        let row = Rect::new(left, tile.y + 25, 0, 21);
+        let room = (q.x + q.w as i32 - left).max(0) as u32;
+        let large = Face::new(17, 650);
+        let shown = ellipsize_face(shown, large, room);
+        q.text(left, Row::at(q.y + 2.4, 2040), shown, large, INK);
         let one = tr!("1 osoba", "1 person", "1 Person");
-        q.label(left, row, until, one, SMALL, DIM);
+        q.text(left, Row::at(q.y + 24.8, 2080), one, SMALL, DIM);
         q.skip(48 + 12);
         let (text, ink) = match about.as_str() {
             "" => (web!("shell.publicServerNoDescription"), DIM),

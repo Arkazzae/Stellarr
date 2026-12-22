@@ -1637,7 +1637,7 @@ impl ChatScene {
                             icon(s, "speaker", r.x + 9, r.y + (high - 14) / 2, 14, mark)
                         }
                     }
-                    let face = Face::regular(13);
+                    let face = Face::regular(13).and_a_half();
                     let room = r.width.saturating_sub(42);
                     let label = crate::shell::ellipsize_face(label, face, room);
                     let y = face.line(r.y, r.height);

@@ -255,6 +255,24 @@ fn the_preview_shows_the_server_at_the_foot_of_the_rail() {
     assert!(card(&s).says(web!("shell.createServerPreviewDiscover")));
 }
 
+/// In Chrome the preview begins 0.2 px under 148, and what is in it adds that
+/// to parts of its own: the line under the name takes row 198.
+#[test]
+fn the_preview_stands_where_the_browser_has_it() {
+    let s = creating(1280, 800);
+    let caption = web!("shell.textChannels").to_uppercase();
+    assert_eq!((line(&s, &caption), line(&s, "ogólny")), (213, 233));
+    let rule = |p: &Piece<Hit>| matches!(p, Piece::Plate(r, 0, ..) if r.height == 1);
+    let rules = deep(card(&s).pieces).into_iter().filter(rule);
+    let rules: Vec<_> = rules
+        .filter_map(|p| match p {
+            Piece::Plate(r, ..) if r.x > 640 => Some(r.y),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(rules, [198]);
+}
+
 #[test]
 fn the_steps_fill_a_phone_and_scroll_in_a_low_window() {
     for (w, h) in [(1440, 900), (1000, 560), (768, 700), (767, 700), (390, 600)] {
