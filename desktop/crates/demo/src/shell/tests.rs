@@ -43,6 +43,16 @@ fn the_view_is_what_the_columns_leave() {
     c.resize(1279, 720);
     assert_eq!(c.geometry.view.width, 903);
 }
+/// The rail beside a room ends in a line of 1 px, which a drawer has not.
+#[test]
+fn the_rails_header_keeps_12_px_to_its_edge() {
+    for (w, apart) in [(1280, 13), (420, 12)] {
+        let c = scene(w);
+        let (rail, r) = (c.geometry.rail, c.header_button(0));
+        let end = rail.x + rail.width as i32;
+        assert_eq!(end - r.x - r.width as i32, apart, "{w}");
+    }
+}
 #[test]
 fn a_view_goes_without_the_members_and_its_header_and_a_lone_one_without_columns() {
     let mut g = Geometry::new(1440, 900, Members::Gone, false, 0);

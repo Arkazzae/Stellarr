@@ -152,9 +152,11 @@ impl ChatScene {
         (seats.collect(), y + 4)
     }
     /// Header buttons from the right: invite, edit, create, round with 4 px
-    /// between them and 12 px to the rail's edge.
+    /// between them and 12 px to the rail's edge, which has a line of its own
+    /// where the rail is no drawer.
     pub(super) fn header_button(&self, slot: u8) -> Rect {
-        let end = self.geometry.rail.x + self.geometry.rail.width as i32;
+        let line = i32::from(self.geometry.w >= 768);
+        let end = self.geometry.rail.x + self.geometry.rail.width as i32 - line;
         let shown = [
             self.suggestions.allowed("manageServer"),
             self.can_open_server_settings(),
@@ -268,8 +270,10 @@ impl ChatScene {
             _ => ("plus", 16),
         };
         let ink = self.rail_lit(DIM, if c == Invite { LILAC } else { INK }, hover);
-        let at = (r.width as i32 - size) / 2;
-        icon(s, name, r.x + at, r.y + at, size as u32, ink);
+        // An odd mark is half a pixel off, which goes to the right. The
+        // button starts half a pixel over its box, so down it is even.
+        let (x, y) = (r.width as i32 + 1 - size, r.height as i32 - size);
+        icon(s, name, r.x + x / 2, r.y + y / 2, size as u32, ink);
     }
     /// `.group-caption`: 11 px at 600, spaced 0.08 em, cut with an ellipsis.
     pub(crate) fn spaced(

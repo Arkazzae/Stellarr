@@ -435,7 +435,9 @@ impl ChatScene {
             }
             let inset = (b.width as i32 - 15) / 2;
             let ink = self.rail_lit(DIM, INK, hot);
-            icon(s, "dots", b.x + inset, b.y + inset, 15, ink);
+            // Half a pixel more goes to the right.
+            let x = b.x + (b.width as i32 + 1 - 15) / 2;
+            icon(s, "dots", x, b.y + inset, 15, ink);
         });
         self.rail_focus_in(s, more, b, 6);
     }

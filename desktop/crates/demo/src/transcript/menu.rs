@@ -744,7 +744,9 @@ impl ChatScene {
                     let wash = s.ease("msg-menu-ground", (id, k), wash, FAST);
                     let ink = s.ease("msg-menu-ink", (id, k), ink, FAST);
                     s.rounded(row, 6, wash);
-                    let mid = row.y + (row.height as i32 - 15) / 2;
+                    // A finger's row is 44 px, which leaves half a pixel more.
+                    let half = i32::from(row.height == 44);
+                    let mid = row.y + (row.height as i32 + half - 15) / 2;
                     icon(s, item.icon(), row.x + 9, mid, 15, mark);
                     view::label(
                         s,

@@ -242,7 +242,7 @@ impl ChatScene {
             INK,
         );
         let close = Rect::new(end, (head - 32) / 2, 32, 32);
-        self.side_cross(s, &Button::HideProfile, close, 8);
+        self.side_cross(s, &Button::HideProfile, close);
 
         let (body, sheet, at) = self.person_view(u);
         s.with_clip(body, |s| {

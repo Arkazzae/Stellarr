@@ -3,6 +3,7 @@
 //! allocates nothing.
 use super::*;
 use Control::*;
+use appearance::rows::{px, snap};
 use shell::mix;
 use stellarr_ui::icons::draw as icon;
 use stellarr_ui::motion::FAST;
@@ -122,12 +123,20 @@ impl ChatScene {
             255 => accent,
             _ => mix(self.rail_lit(BODY, INK, hover), accent, on),
         };
-        // The bell's 17 px stand half a pixel in, which rounds up from the
-        // toolbar's whole pixel. In Friends the button's own place is a
-        // fraction, short of a whole one by the words on the button after it.
-        let up = u32::from(!self.friends_shown());
-        let x = r.x + (r.width - size + up) as i32 / 2;
-        icon(s, name, x, r.y + (r.height - size) as i32 / 2, size, color);
+        // The bell's 17 px stand half a pixel in, which rounds up. In Friends
+        // the button's own place is a fraction, short of a whole one by the
+        // words on the button after it.
+        let rest = if c == Notifications {
+            self.dm_bell_rest()
+        } else {
+            0
+        };
+        let x = snap(px(r.x) + rest + px((r.width - size) as i32) / 2);
+        // The toolbar's middle is half a pixel over a whole one, but not that
+        // of a phone's first row in Friends.
+        let low = u32::from(self.friends_shown() && r.height == 44);
+        let y = r.y + (r.height - size + low) as i32 / 2;
+        icon(s, name, x, y, size, color);
     }
     /// The inbox's bell and the count on its shoulder, on the header of
     /// either side.

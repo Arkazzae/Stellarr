@@ -400,12 +400,11 @@ impl ChatScene {
             Face::new(18, 600),
             INK,
         );
-        self.side_cross(s, &Button::HideChat, close, 7);
+        self.side_cross(s, &Button::HideChat, close);
     }
-    /// The way out of a side panel, its mark `inset` from the left:
-    /// `IconButton`, quiet and 32 px. On a phone the mark is a step stronger
-    /// and stays that under the pointer.
-    pub(super) fn side_cross(&self, s: &mut Surface, b: &Button, r: Rect, inset: i32) {
+    /// The way out of a side panel: `IconButton`, quiet and 32 px. On a phone
+    /// the mark is a step stronger and stays that under the pointer.
+    pub(super) fn side_cross(&self, s: &mut Surface, b: &Button, r: Rect) {
         let at = self.held(b);
         let ink = match at.hot {
             _ if self.phone() => BODY,
@@ -418,7 +417,9 @@ impl ChatScene {
         if at.focus {
             self.focus_ring(s, r, 6);
         }
-        icon(s, "x", r.x + inset, r.y + 7, 17, ink);
+        // The mark is 7.5 px in, which goes to the right. The button starts
+        // half a pixel over its box, so its mark is 7 px down in that.
+        icon(s, "x", r.x + 8, r.y + 7, 17, ink);
     }
     /// `.dm-chat-toggle .ch-unread`: the count on the button's shoulder,
     /// ringed with the header's own colour.

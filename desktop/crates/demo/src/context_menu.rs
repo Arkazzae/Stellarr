@@ -232,7 +232,9 @@ pub(crate) fn paint_entry(
     let wash = s.ease("menu entry wash", id, wash, FAST);
     let ink = s.ease("menu entry ink", id, ink, FAST);
     s.rounded(r, 6, wash);
-    let middle = |size: u32| r.y + (r.height as i32 - size as i32) / 2;
+    // A finger's row is 44 px, where an odd icon is half a pixel lower.
+    let half = i32::from(r.height == 44);
+    let middle = |size: u32| r.y + (r.height as i32 + half - size as i32) / 2;
     let (mut x, mut end) = (r.x + 9, r.x + r.width as i32 - 9);
     if let Some(name) = entry.icon {
         icon(s, name, x, middle(ICON), ICON, mark);

@@ -292,7 +292,8 @@ impl ChatScene {
         let strong = self.appearance.tones.line_strong;
         s.border(t, 14, 1, mix(self.rail_tone(LINE), strong, hover));
         let ink = self.rail_lit(BODY, INK, hover);
-        icon(s, Self::launch_item(k).0, t.x + 12, t.y + 12, 19, ink);
+        // 12.5 px in, which the browser rounds up.
+        icon(s, Self::launch_item(k).0, t.x + 13, t.y + 13, 19, ink);
         if self.shell_focus() == Some(c) {
             self.rail_focus_ring(s, t, 14, 2, true);
         }

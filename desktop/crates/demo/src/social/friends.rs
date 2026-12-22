@@ -307,7 +307,8 @@ impl ChatScene {
         let fill = s.ease("friends.add", (), fill, FAST);
         s.rounded(r, r.height / 2, fill);
         if self.phone() {
-            icon(s, "userAdd", r.x + 14, r.y + 14, 15, ON_BRAND);
+            // 14.5 px in, which the browser rounds up.
+            icon(s, "userAdd", r.x + 15, r.y + 15, 15, ON_BRAND);
         } else {
             icon(s, "userAdd", r.x + 14, r.y + 8, 15, ON_BRAND);
             let words = web!("friends.addFriend");
