@@ -1708,6 +1708,25 @@ fn a_certificate_is_trusted_only_by_its_own_button() {
 }
 
 #[test]
+fn a_light_page_gets_a_dark_mark_and_an_edge_round_its_sticker() {
+    for light in [false, true] {
+        let theme = DeviceTheme::new(stellarr_client::chat_ops::appearance::Theme {
+            light,
+            ..Default::default()
+        });
+        let mut list = Surface::recorder(680, 900);
+        signing_in(680, 900).draw(&mut list, &theme);
+        let drawn = list.commands();
+        let mark = drawn.iter().find(|c| c.color == theme.tones.mark);
+        assert_eq!(mark.expect("the mark").color.r < 128, light);
+        let cast = |c: &Color| c.a > 0 && theme.tones.sticker.contains(c);
+        let shadow = drawn.iter().rposition(|c| cast(&c.color));
+        let sticker = drawn.iter().position(|c| c.picture.is_some());
+        assert_eq!(shadow.is_some_and(|at| Some(at) < sticker), light);
+    }
+}
+
+#[test]
 #[ignore = "measures the first sign-in frame; run with --nocapture"]
 fn first_frame_cost() {
     use std::time::{Duration, Instant};

@@ -50,6 +50,11 @@ pub(crate) struct Tones {
     pub elev_pop: Color,
     /// The colour of `--elev-modal`, cast 34 px down over 90.
     pub elev_modal: Color,
+    /// The bubble of the Stellarr mark.
+    pub mark: Color,
+    /// The edge and the soft shadow under a sticker, whose white body would
+    /// melt into a light page. Nothing on the dark scheme.
+    pub sticker: [Color; 2],
     /// `--danger-line`: the danger colour as chosen, under what destroys and
     /// round what refuses.
     pub danger_line: Color,
@@ -181,6 +186,8 @@ impl Tones {
             elev_drawer: cast(128, 46),
             elev_pop: cast(115, 36),
             elev_modal: cast(158, 61),
+            mark: color(if light { 0x09090b } else { 0xf3f4f6 }),
+            sticker: [cast(0, 179), cast(0, 31)],
             danger_line: color(danger),
             warn_line: color(warning),
             // High contrast leaves this one as it is.

@@ -957,7 +957,9 @@ impl ChatScene {
                     };
                     self.card_server(s, *r, name, picture.as_deref(), &tile)
                 }
-                Piece::Sticker(r, name) => crate::login::sticker(s, name, *r),
+                Piece::Sticker(r, name) => {
+                    crate::login::sticker(s, name, *r, &self.appearance.tones)
+                }
                 Piece::Scroll(r, inner) => {
                     let seen = clip.intersection(*r).unwrap_or_default();
                     s.with_clip(*r, |s| self.paint_card_pieces(s, inner, ground, now, seen));

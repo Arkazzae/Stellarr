@@ -303,7 +303,7 @@ impl<'a> Pen<'a> {
     pub fn lockup(&mut self) {
         let r = self.block(32);
         if let Some(p) = &mut self.paper {
-            icons::draw(p.s, "brand", r.x, r.y, 32, INK);
+            icons::draw(p.s, "brand", r.x, r.y, 32, p.tones.mark);
             let y = LineBox::centred_in(19, 1900, r.y, 32);
             let face = Face::new(19, 600).tracking(-10);
             face.draw(p.s, r.x + 39, y, "Stellarr", INK);
@@ -315,7 +315,8 @@ impl<'a> Pen<'a> {
     pub fn sticker(&mut self, name: &str) {
         let r = Rect::new(self.x - 8, px(self.y) - 6, 104, 104);
         if let Some(p) = &mut self.paper {
-            rise(p.s, name, r);
+            let tones = p.tones;
+            rise(p.s, name, r, |s| sticker(s, name, r, tones));
         }
         self.y += 8800;
     }
@@ -1280,18 +1281,16 @@ pub(super) fn initials(name: &str) -> String {
 }
 
 /// A picture of an account screen, fading in on its way up into place.
-pub(super) fn rise(s: &mut Surface, name: &str, r: Rect) {
+pub(super) fn rise(s: &mut Surface, name: &str, r: Rect, draw: impl FnOnce(&mut Surface)) {
     const RISE: Timing = Timing::new(350, STANDARD);
     let shown = s.ease_in("auth art", name, 0., 1f32, RISE);
-    s.group(Pose::faded(shown).moved(0., 8. * (1. - shown)), r, |s| {
-        art(s, name, r)
-    });
+    s.group(Pose::faded(shown).moved(0., 8. * (1. - shown)), r, draw);
 }
 
 /// Pictures of the account screens: the sign-in scene and welcome sticker come
 /// from the static atlas so the first frame decodes nothing; the rest decode
 /// from the embedded web files on first use.
-pub(crate) fn art(s: &mut Surface, name: &str, r: Rect) {
+pub(super) fn art(s: &mut Surface, name: &str, r: Rect) {
     match name {
         "69-late-night-chat" => icons::login_scene(s, r),
         "01-welcome" => icons::welcome(s, r),
@@ -1301,4 +1300,21 @@ pub(crate) fn art(s: &mut Surface, name: &str, r: Rect) {
             }
         }
     }
+}
+
+/// A sticker with the shadow that draws its edge on a light page.
+pub(crate) fn sticker(s: &mut Surface, name: &str, r: Rect, tones: &Tones) {
+    let [edge, soft] = tones.sticker;
+    if edge.a > 0 {
+        let picture = match name {
+            "01-welcome" => Some(icons::welcome_picture()),
+            _ => stellarr_client::mascot::rgba(name).map(|(w, h, rgba)| Picture::fixed(w, h, rgba)),
+        };
+        if let Some(picture) = picture {
+            s.drop_shadow(r, &picture, 3, 8., soft);
+            // The browser spreads the 0.8 px asked for as far as this.
+            s.drop_shadow(r, &picture, 0, 1.1, edge);
+        }
+    }
+    art(s, name, r)
 }

@@ -560,6 +560,45 @@ fn a_shadow_falls_off_without_a_step_and_records_one_command() {
 }
 
 #[test]
+fn a_pictures_shadow_follows_its_shape_and_is_made_once() {
+    // An L: the left half, and the lower right quarter.
+    let rgba: Vec<u8> = (0..40 * 40)
+        .flat_map(|i| [9, 9, 9, if i % 40 < 20 || i >= 800 { 255 } else { 0 }])
+        .collect();
+    let picture = Picture {
+        id: 1,
+        version: 0,
+        width: 40,
+        height: 40,
+        rgba: &rgba,
+    };
+    let draw = |s: &mut Surface, blur| {
+        s.clear(WHITE);
+        let black = Color::rgba(0, 0, 0, 102);
+        s.drop_shadow(Rect::new(20, 20, 40, 40), &picture, 3, blur, black);
+    };
+    let mut cpu = Surface::new(80, 80);
+    draw(&mut cpu, 4.);
+    let ink = |x: usize, y: usize| 255 - i32::from(pixel(&cpu, x, y)[0]);
+    // The full alpha well inside, half of it on an edge, 3 px further down
+    // than the picture's own, and next to nothing two blurs away.
+    assert!((ink(30, 45) - 102).abs() <= 2, "{}", ink(30, 45));
+    let edge = (ink(30, 22) + ink(30, 23)) / 2;
+    assert!((edge - 51).abs() <= 2, "{edge}");
+    assert!(ink(30, 14) <= 3 && ink(11, 45) <= 3);
+    // Nothing falls where the picture is empty, far from what it holds.
+    assert!(ink(54, 28) <= 3, "{}", ink(54, 28));
+    let mut gpu = Surface::recorder(80, 80);
+    draw(&mut gpu, 4.);
+    let made = gpu.atlas_revision();
+    gpu.reset();
+    draw(&mut gpu, 4.);
+    assert_eq!(gpu.atlas_revision(), made);
+    draw(&mut gpu, 2.);
+    assert_ne!(gpu.atlas_revision(), made);
+}
+
+#[test]
 fn a_picture_at_the_display_pixels_lands_one_to_one_and_is_cut_to_its_box() {
     // At 150 % a box of 3 logical pixels at x = 1 lands on 4 device ones
     // (2 to 6); a picture made for it at 5 × 5 is one larger each way.

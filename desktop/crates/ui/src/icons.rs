@@ -1,5 +1,5 @@
 //! Native coverage masks and artwork baked by desktop/tools/bake-art.mjs.
-use crate::paint::{Color, ICON_SLOT, Rect, Surface};
+use crate::paint::{Color, ICON_SLOT, Picture, Rect, Surface};
 use std::sync::OnceLock;
 const SIZES: [u32; 11] = [10, 12, 13, 14, 15, 16, 18, 20, 22, 24, 32];
 const MASKS: &[u8] = include_bytes!("art/icons.bin");
@@ -27,8 +27,9 @@ pub(crate) const COUNT: usize = {
 };
 /// The slots all of them take in the glyph cache, see paint::ICON_SLOT.
 pub(crate) const SLOTS: usize = COUNT * SIZES.len();
-/// @stellarr/icons names in the web client's default broken style. The brand
-/// mark from website/src/images/logo/small.svg keeps its original two colours.
+/// @stellarr/icons names in the web client's default broken style. Of the
+/// brand mark, from website/src/images/logo/small.svg, `color` is only the
+/// bubble's; its bars stay indigo.
 pub fn draw(s: &mut Surface, name: &str, x: i32, y: i32, size: u32, color: Color) {
     let Some(id) = find(name) else { return };
     // Off scale 1, and at a size nothing was baked at, an icon is stroked at
@@ -59,7 +60,7 @@ pub fn draw(s: &mut Surface, name: &str, x: i32, y: i32, size: u32, color: Color
         s.glyph(r, slot, baked(rank, id), s.resolve(c));
     };
     if name == "brand" {
-        stamp(id, Color::rgb(243, 244, 246));
+        stamp(id, color);
         stamp(id + 1, Color::rgb(111, 101, 209));
     } else {
         stamp(id, color)
@@ -218,7 +219,14 @@ pub fn login_scene(s: &mut Surface, r: Rect) {
     s.picture(r, Rect::new(0, 0, 400, 600));
 }
 pub fn welcome(s: &mut Surface, r: Rect) {
-    s.picture(r, Rect::new(400, 0, 104, 104));
+    s.picture(r, WELCOME);
+}
+const WELCOME: Rect = Rect::new(400, 0, 104, 104);
+/// The picture [welcome] draws, for what needs its shape.
+pub fn welcome_picture() -> Picture<'static> {
+    static PIXELS: OnceLock<Vec<u8>> = OnceLock::new();
+    let pixels = PIXELS.get_or_init(|| crate::paint::artwork(WELCOME));
+    Picture::fixed(WELCOME.width, WELCOME.height, pixels)
 }
 
 #[cfg(test)]

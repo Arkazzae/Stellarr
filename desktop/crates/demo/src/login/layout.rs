@@ -191,7 +191,8 @@ impl Login {
         s.clear(CANVAS);
         let (frame, scroll) = (self.frame(), self.scrolled());
         if let Some(r) = frame.scene {
-            pen::rise(s, self.scene(), r);
+            let name = self.scene();
+            pen::rise(s, name, r, |s| pen::art(s, name, r));
         }
         let mut pen = self.pen(Some((s, theme)), frame.x, frame.w);
         pen.hover = self.hovered();

@@ -478,7 +478,7 @@ impl ChatScene {
             s.fill(Rect::new(end - 1, 0, 1, g.h), LINE);
         }
         if self.live.is_none() {
-            icon(s, "brand", (x - 32) / 2, 19, 32, INK);
+            icon(s, "brand", (x - 32) / 2, 19, 32, self.appearance.tones.mark);
         }
         s.fill(Rect::new((x - 28) / 2, 68, 28, 1), LINE);
         let server = self

@@ -6,11 +6,13 @@
 
 use std::ops::Range;
 mod backdrop;
+mod cast;
 mod kept;
 mod layer;
 mod print;
 mod record;
 pub use backdrop::{Backdrop, Behind, Shrunk};
+pub(crate) use cast::artwork;
 pub use kept::{Picture, SPRITE_ROWS, SPRITE_SIDE};
 pub use layer::Layer;
 pub(crate) use print::Print;

@@ -22,7 +22,7 @@ pub(crate) use check::local_invite;
 mod instead;
 mod joining;
 mod layout;
-pub(crate) use pen::art as sticker;
+pub(crate) use pen::sticker;
 mod pages;
 mod pen;
 mod steps;
