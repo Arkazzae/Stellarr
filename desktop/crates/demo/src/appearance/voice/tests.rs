@@ -2,7 +2,7 @@ use super::*;
 use crate::controls::select_height;
 use stellarr_client::chat_ops::admin::{Account, Panel, Request as Admin};
 use stellarr_client::voice::board::{Group, Library, Sound};
-use stellarr_client::voice::check::Trouble;
+use stellarr_client::voice::check::{Reading, Trouble};
 use stellarr_client::voice::{Update, fixture};
 
 const MIC: DeviceKind = DeviceKind::Microphone;
@@ -235,6 +235,30 @@ fn a_check_that_failed_says_why_and_offers_another_try() {
     // One that was chosen by name is gone; none at all is something else.
     let [gone, none] = [true, false].map(|chosen| checks::refusal(MIC, Trouble::Missing, chosen));
     assert_ne!(gone[1], none[1]);
+}
+
+/// A running check is asked all the time, a frame goes only to what is new.
+#[test]
+fn a_check_with_nothing_new_asks_for_no_frame() {
+    let mut c = sheet(Page::Voice, 1280);
+    let hears = |c: &mut ChatScene, level: f32| {
+        let reading = Reading {
+            level,
+            ..Reading::default()
+        };
+        c.voice.as_mut().unwrap().stage_checks(Shown {
+            microphone: Check::On(reading),
+            ..Shown::default()
+        });
+    };
+    hears(&mut c, 0.2);
+    assert!(c.advance(1000).main);
+    assert_eq!(c.next_check(), Some(1050));
+    assert!(c.next_frame().is_none_or(|at| at > 1050));
+    assert!(!c.recheck(1049) && !c.recheck(1050));
+    assert_eq!(c.next_check(), Some(1100));
+    hears(&mut c, 0.4);
+    assert!(c.recheck(1100) && !c.recheck(1150));
 }
 
 /// The checks belong to the pane on screen, whichever way it is left.

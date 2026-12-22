@@ -1217,16 +1217,24 @@ impl State {
         if self.shots.held().is_some() {
             return;
         }
-        let main = &self.main;
-        let main_due = (main.drawable && !main.hidden)
-            .then(|| self.scene.next_frame())
-            .flatten();
+        let shown = self.main.drawable && !self.main.hidden;
+        let main_due = shown.then(|| self.scene.next_frame()).flatten();
+        // Only what a check brings is worth a frame.
+        let at = self.now();
+        let (fresh, check) = if shown {
+            self.scene.recheck(at)
+        } else {
+            Default::default()
+        };
+        if fresh {
+            self.main.window.request_redraw();
+        }
         let popout_due = match (&self.popout, self.scene.shortcut_scene()) {
             (Some(win), Some(chat)) if win.drawable && !win.hidden => chat.popout_deadline(),
             _ => None,
         };
         let now = Instant::now();
-        let mut next: Option<Instant> = None;
+        let mut next = check.map(|ms| self.start + Duration::from_millis(ms));
         // What moves in a window, by what its last frame drew.
         let moving = |win: Option<&Win>| {
             win.filter(|w| w.drawable && !w.hidden && w.retry.is_none())

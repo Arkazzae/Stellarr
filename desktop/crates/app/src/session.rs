@@ -524,6 +524,15 @@ impl Session {
             .chain(chat.encryption_deadline())
             .min()
     }
+    /// [ChatScene::recheck], and when to ask next.
+    pub fn recheck(&mut self, now: u64) -> (bool, Option<u64>) {
+        match &mut self.chat {
+            Some(chat) if self.login.is_none() && !self.switching && !self.signing_out => {
+                (chat.recheck(now), chat.next_check())
+            }
+            _ => (false, None),
+        }
+    }
     pub fn advance(&mut self, now: u64) -> Advance {
         if !self.switching
             && !self.signing_out

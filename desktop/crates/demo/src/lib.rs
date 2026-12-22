@@ -850,6 +850,23 @@ impl ChatScene {
         }
         true
     }
+    /// The settings' checks bring a level and a picture as they run, and the
+    /// devices they show come and go. True when there is something to show.
+    fn ask_checks(&mut self, now_ms: u64) -> bool {
+        let checks = self.voice.as_mut().map(|v| v.poll_checks());
+        let (changed, next) = checks.unwrap_or_default();
+        self.shell.probe_due = next.map(|ms| now_ms + ms);
+        changed
+    }
+    /// When to [ChatScene::recheck] next.
+    pub fn next_check(&self) -> Option<u64> {
+        self.shell.probe_due
+    }
+    /// Asks what is due to be asked again and mostly brings nothing, so no
+    /// frame is spent on it. True when the main window has something to show.
+    pub fn recheck(&mut self, now_ms: u64) -> bool {
+        self.next_check().is_some_and(|at| at <= now_ms) && self.ask_checks(now_ms)
+    }
     /// [ChatScene::advance]; true when it did anything.
     pub fn tick(&mut self, now_ms: u64) -> bool {
         self.advance(now_ms) != Advance::default()
@@ -862,12 +879,8 @@ impl ChatScene {
         self.animate_gallery(now_ms);
         self.tick_gifs(now_ms);
         self.tick_stills(now_ms);
-        // The settings' checks bring a level and a picture as they run, and
-        // the devices they show come and go.
         self.follow_voice_pane();
-        let checks = self.voice.as_mut().map(|v| v.poll_checks());
-        let (checked, next) = checks.unwrap_or_default();
-        self.shell.probe_due = next.map(|ms| now_ms + ms);
+        let checked = self.ask_checks(now_ms);
         self.sound_tick(now_ms);
         self.invite_tick(now_ms);
         self.memo_tick(now_ms);
