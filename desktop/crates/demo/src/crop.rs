@@ -24,9 +24,8 @@ const ZOOM: Range = Range {
     max: Framing::ZOOM.1,
     step: 1,
 };
-/// The browser's own slider, which the web leaves as it is.
-const THUMB: u32 = 16;
-const TRACK: u32 = 8;
+/// The height of the browser's own slider.
+const SLIDER: u32 = 16;
 
 /// What takes the keyboard, in the order Tab walks it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -196,9 +195,7 @@ impl Layout {
     }
     /// The zoom with the thumb's middle under the pointer.
     fn zoom_at(&self, x: i32) -> i32 {
-        let way = (self.zoom.width.saturating_sub(THUMB) as i32).max(1);
-        let along = (x - self.zoom.x - THUMB as i32 / 2).clamp(0, way);
-        ZOOM.min + (along * (ZOOM.max - ZOOM.min) + way / 2) / way
+        ZOOM.plain_at(self.zoom, x)
     }
 }
 fn grown(r: Rect, by: u32) -> Rect {
@@ -452,7 +449,7 @@ impl ChatScene {
                 window,
             ),
             corners: card.radius(window),
-            zoom: Rect::new(left + label as i32, top + adjust + 8, slider, THUMB),
+            zoom: Rect::new(left + label as i32, top + adjust + 8, slider, SLIDER),
             centre: Rect::new(end - centre as i32, top + adjust, centre, 32),
             hint,
             original: Rect::new(end - whole as i32, top + original, whole, 32),
@@ -630,8 +627,10 @@ impl ChatScene {
             self.paint_crop_window(s, card, l);
             let words = l.centre.y + centred(13, l.centre.height);
             small().draw(s, x, words, web!("avatar.zoom"), INK);
-            self.paint_crop_zoom(s, card, l, state(Zoom));
             let kit = self.kit(Kind::Sheet, ROOM);
+            let zoom = card.framing.map_or(ZOOM.min, |f| f.zoom) - ZOOM.min;
+            let share = zoom as f32 / (ZOOM.max - ZOOM.min) as f32;
+            kit.range(s, l.zoom, share, card.pointer, state(Zoom));
             kit.button(s, l.centre, &centre_button(), state(Centre));
             for (y, line) in &l.hint {
                 let y = top + y + centred_in(13, LEADING, 19);
@@ -689,29 +688,6 @@ impl ChatScene {
         s.border(grown(r, 1), radius + 1, 1, line);
         if self.keyed(card.focus == Picture) {
             self.kit(Kind::Sheet, ROOM).ring(s, r, radius);
-        }
-    }
-    /// Chrome's slider in the accent: the same track in either scheme, its
-    /// line half see-through, and paler where it cannot be used.
-    fn paint_crop_zoom(&self, s: &mut Surface, card: &Card, l: &Layout, at: State) {
-        let r = l.zoom;
-        let zoom = card.framing.map_or(ZOOM.min, |f| f.zoom);
-        let way = r.width.saturating_sub(THUMB) as i32;
-        let along = way * (zoom - ZOOM.min) / (ZOOM.max - ZOOM.min);
-        let track = Rect::new(r.x, r.y + (THUMB - TRACK) as i32 / 2, r.width, TRACK);
-        let pale = if at.off { 77 } else { 255 };
-        s.rounded(track, TRACK / 2, Color::rgba(239, 239, 239, pale));
-        if !at.off {
-            let filled = Rect::new(track.x, track.y, (along + THUMB as i32 / 2) as u32, TRACK);
-            s.with_clip(filled, |s| s.rounded(track, TRACK / 2, BRAND));
-        }
-        let line = if at.off { 77 } else { 128 };
-        s.border(track, TRACK / 2, 1, Color::rgba(118, 118, 118, line));
-        let thumb = Rect::new(r.x + along, r.y, THUMB, THUMB);
-        let ink = if at.off { rgb(203, 203, 203) } else { BRAND };
-        s.rounded(thumb, THUMB / 2, ink);
-        if at.focus && !at.off {
-            self.kit(Kind::Sheet, ROOM).ring(s, r, 0);
         }
     }
     /// The card alone, for a reader: nothing under it can be reached.

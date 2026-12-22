@@ -834,7 +834,7 @@ impl ChatScene {
                     return true;
                 }
                 let hit = self.hit();
-                let seen = self.bars_changed();
+                let seen = self.bars_changed() | self.range_pointed();
                 if self.focus.hovered == hit {
                     return seen || self.spot_moved();
                 }

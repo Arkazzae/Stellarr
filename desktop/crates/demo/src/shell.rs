@@ -203,6 +203,8 @@ pub(super) struct Shell {
     navigation: Option<navigation::Navigation>,
     launcher: servers::Launcher,
     bars: scroll_bar::Bars,
+    /// The slider under the pointer, and whether its thumb is.
+    pub ranged: Option<bool>,
     motion: motion::Motion,
     channel_menu: Option<navigation::ChannelMenu>,
     pub muted: std::collections::HashSet<String>,

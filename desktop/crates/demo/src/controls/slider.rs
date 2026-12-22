@@ -19,15 +19,23 @@ impl Range {
         let top = (self.max - self.min) / step;
         self.min + steps.min(top) * step
     }
-    /// Where the thumb's middle travels: half a thumb inside either end.
-    fn travel(r: Rect) -> i64 {
-        i64::from(r.width as i32 - THUMB).max(1)
+    /// Where a thumb's middle travels: half a thumb inside either end.
+    fn travel(r: Rect, thumb: i32) -> i64 {
+        i64::from(r.width as i32 - thumb).max(1)
     }
     /// The value under a pointer at `x` over a slider that fills `r`.
     pub fn at(&self, r: Rect, x: i32) -> i32 {
-        let along = i64::from(x - r.x - THUMB / 2).clamp(0, Self::travel(r));
+        self.under(r, THUMB, x)
+    }
+    /// The same over the browser's own, see [`Kit::range`].
+    pub fn plain_at(&self, r: Rect, x: i32) -> i32 {
+        self.under(r, range::THUMB as i32, x)
+    }
+    fn under(&self, r: Rect, thumb: i32, x: i32) -> i32 {
+        let way = Self::travel(r, thumb);
+        let along = i64::from(x - r.x - thumb / 2).clamp(0, way);
         let span = i64::from(self.max - self.min);
-        self.snapped(self.min + ((along * span + Self::travel(r) / 2) / Self::travel(r)) as i32)
+        self.snapped(self.min + ((along * span + way / 2) / way) as i32)
     }
     /// What a key makes of `value`, as in Chrome: an arrow moves it a step, a
     /// page a tenth of the range. None for a key that is not the slider's.
@@ -59,7 +67,7 @@ impl Kit<'_> {
         let filled = (i64::from(r.width) * along / span) as u32;
         let part = Rect::new(r.x, track.y, filled, 6);
         s.with_clip(part, |s| s.rounded(track, 3, fade(BRAND)));
-        let x = r.x + (Range::travel(r) * along / span) as i32;
+        let x = r.x + (Range::travel(r, THUMB) * along / span) as i32;
         let thumb = Rect::new(x, middle - THUMB / 2, THUMB as u32, THUMB as u32);
         let round = THUMB as u32 / 2;
         if at.focus && !at.off {

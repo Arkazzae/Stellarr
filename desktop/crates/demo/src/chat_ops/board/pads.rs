@@ -6,9 +6,8 @@
 //! landed.
 use super::*;
 mod access;
-mod range;
 use crate::{
-    controls::Range,
+    controls::{Place, Range, State},
     shell::{Bar, Call, CallMenu, Hung, POP_RISE},
     view::label_face,
 };
@@ -593,7 +592,7 @@ impl ChatScene {
     }
     fn board_slid(&mut self, l: &Laid, x: i32) {
         if let Some(r) = l.rect(Part::Volume) {
-            self.board_set_level(LEVELS.at(r, x));
+            self.board_set_level(LEVELS.plain_at(r, x));
         }
     }
     /// The pointer moved with something held. Nothing held leaves the move
@@ -756,6 +755,23 @@ impl ChatScene {
         p.scroll = 0;
     }
 
+    /// The panel's volume while it is out: its field and the share it is at.
+    pub(crate) fn board_range(&self) -> Option<(Rect, f32)> {
+        if !self.shell.board.panel.level {
+            return None;
+        }
+        let r = self.board_layout()?.rect(Part::Volume)?;
+        let level = self.voice.as_ref()?.board_volume();
+        Some((self.board_field(r), f32::from(level) / 100.))
+    }
+    /// The volume's own box in its row: the web gives it 18 px, or a
+    /// finger's 44.
+    fn board_field(&self, r: Rect) -> Rect {
+        if self.shell.coarse {
+            return r;
+        }
+        Rect::new(r.x, r.y + r.height as i32 / 2 - 9, r.width, 18)
+    }
     /// The pointer holds the panel's volume.
     pub(crate) fn board_volume_held(&self) -> bool {
         let held = self.shell.board.panel.held;
@@ -924,15 +940,15 @@ impl ChatScene {
             14,
             DIM,
         );
-        let hot = self.pointer.is_some_and(|(x, y)| r.contains(x, y));
-        let held = self.board_volume_held();
-        let (share, accent) = (f32::from(volume) / 100., self.rail_tone(BRAND));
-        range::paint(s, r, share, accent, hot, held);
-        // The page's own outline, round the 18 px the web gives the field.
-        if self.keyed(p.focus == Some(Part::Volume)) {
-            let top = r.y + r.height as i32 / 2 - 9;
-            self.rail_ring(s, Rect::new(r.x + 2, top, r.width - 4, 18), 0, 2, false);
-        }
+        let at = State {
+            hot: self.pointer.is_some_and(|(x, y)| r.contains(x, y)),
+            down: self.board_volume_held(),
+            focus: self.keyed(p.focus == Some(Part::Volume)),
+            off: false,
+        };
+        let (field, share) = (self.board_field(r), f32::from(volume) / 100.);
+        let kit = self.kit(Place::Room, PANEL);
+        kit.range(s, field, share, self.pointer, at);
         let (text, face) = (format!("{volume}%"), Face::new(12, 400).tabular());
         let x = r.x + r.width as i32 + 44 - face.width(&text) as i32;
         face.draw(s, x, line(12, 1920, middle - 9.6), &text, DIM);

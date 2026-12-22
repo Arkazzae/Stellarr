@@ -18,6 +18,7 @@ mod colour;
     reason = "the settings' questions with a field take it next"
 )]
 mod question;
+mod range;
 #[allow(dead_code, reason = "the panes with a list of choices take it next")]
 mod select;
 #[allow(dead_code, reason = "the voice and wallpaper panes take it next")]

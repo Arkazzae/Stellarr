@@ -5,6 +5,7 @@
 use super::consent::{device_icon, device_name, device_stop};
 use super::window::{Parts, Target};
 use super::*;
+use crate::controls::{Place, State};
 use stellarr_client::chat_ops::activities::Device;
 use stellarr_client::voice::{Controller, Dial};
 use stellarr_ui::motion::{Calm, Keyframes, Pose, STANDARD};
@@ -235,14 +236,14 @@ impl ChatScene {
             Face::new(12, 600).draw(s, at.x, y, name, BODY);
             let face = Face::new(12, 500).tabular();
             face.draw(s, end - face.width(value) as i32, y, value, DIM);
-            let line = Rect::new(at.x, at.y + 6, at.width, 4);
-            s.rounded(line, 2, tones.surface_active);
-            let knob = (at.width - TRACK) * u32::from(level) / 100;
-            s.rounded(Rect::new(at.x, line.y, knob + 8, 4), 2, BRAND);
-            s.rounded(Rect::new(at.x + knob as i32, at.y, TRACK, TRACK), 8, BRAND);
-            if session.rings(t) {
-                self.rail_ring(s, at, 0, 2, false);
-            }
+            let state = State {
+                hot: hover == Some(t),
+                down: session.drag.is_some_and(|(held, ..)| held == t),
+                focus: self.keyed(session.rings(t)),
+                off: false,
+            };
+            let kit = self.kit(Place::Room, PANEL);
+            kit.range(s, at, f32::from(level) / 100., self.pointer, state);
         };
         // A box to tick, its name, and what it means under it.
         let check = |s: &mut Surface, t: Target, at: Rect, on: bool, name: &str, lines: &[&str]| {

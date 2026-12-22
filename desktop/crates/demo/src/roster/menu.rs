@@ -4,7 +4,7 @@
 //! item runs, so a member who left or a right that was withdrawn never acts.
 use super::*;
 use crate::context_menu::{Entry, Part, Place};
-use crate::controls::{Place as Kind, State};
+use crate::controls::{Place as Kind, Range, State};
 use stellarr_client::social::Op as SocialOp;
 use stellarr_ui::text::centred;
 
@@ -96,6 +96,12 @@ pub(crate) enum Slot {
     Item(Item),
 }
 
+/// How loud somebody is heard, in per cent.
+const LEVELS: Range = Range {
+    min: 0,
+    max: 200,
+    step: 5,
+};
 /// A switch row under the volume, as the web's `.ctx-gate`: a rule 8 px
 /// down and 8 px above the row's 26 px switch.
 const SWITCH_ROW: u32 = 8 + 1 + 8 + 26;
@@ -559,9 +565,7 @@ impl ChatScene {
         let Some(id) = self.shell.menu.as_ref().map(|m| m.id.clone()) else {
             return;
         };
-        let span = track.width.saturating_sub(14).max(1) as i32;
-        let value = ((x - track.x - 7) * 200 + span / 2) / span;
-        self.set_volume(&id, (value + 2) / 5 * 5);
+        self.set_volume(&id, LEVELS.plain_at(track, x));
     }
 
     /// Input while the menu is open. False passes the event on, which closes
@@ -802,16 +806,12 @@ impl ChatScene {
                         BODY,
                     );
                     if let Some(t) = l.track {
-                        let mid = t.y + t.height as i32 / 2;
-                        let span = t.width.saturating_sub(14);
-                        let knob = t.x + 7 + (span * u32::from(level) / 200) as i32;
-                        let bar = Rect::new(t.x + 7, mid - 2, span, 4);
-                        s.rounded(bar, 2, LINE);
-                        s.rounded(Rect::new(bar.x, bar.y, (knob - bar.x) as u32, 4), 2, BRAND);
-                        s.rounded(Rect::new(knob - 7, mid - 7, 14, 14), 7, INK);
-                        if state.focus {
-                            kit.ring(s, t, 0);
-                        }
+                        let at = State {
+                            hot: self.pointer.is_some_and(|(x, y)| t.contains(x, y)),
+                            down: menu.sliding,
+                            ..state
+                        };
+                        kit.range(s, t, f32::from(level) / 200., self.pointer, at);
                     }
                 }
                 Some(slot @ (Slot::Gate | Slot::Suppression)) => {

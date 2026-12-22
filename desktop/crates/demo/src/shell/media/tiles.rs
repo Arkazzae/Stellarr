@@ -8,7 +8,7 @@
 use super::bar::button;
 use super::stage::{Button, fit, fit_face};
 use super::*;
-use crate::controls::Place;
+use crate::controls::{Place, Range, State};
 use crate::view::label_face;
 use stellarr_client::voice::{Controller, Member, Tile as Seat};
 use stellarr_ui::icons::draw as icon;
@@ -262,10 +262,12 @@ fn volume_track(b: Rect) -> Rect {
 
 /// The level a press at `x` on the volume's chip asks for, in steps of 5.
 fn slide_level(b: Rect, x: i32) -> i32 {
-    let t = volume_track(b);
-    let span = t.width.saturating_sub(14).max(1) as i32;
-    let value = ((x - t.x - 7) * 200 + span / 2) / span;
-    (value + 2).div_euclid(5) * 5
+    let levels = Range {
+        min: 0,
+        max: 200,
+        step: 5,
+    };
+    levels.plain_at(volume_track(b), x)
 }
 
 /// Where a watched screen that came without sound says so, in its volume's
@@ -1150,14 +1152,15 @@ impl ChatScene {
         s.rounded(b, 8, VEIL);
         icon(s, "speaker", b.x + 10, b.y + 8, 15, ON_VEIL_DIM);
         let level = v.level(owner);
-        let t = volume_track(b);
-        let mid = t.y + t.height as i32 / 2;
-        let span = t.width.saturating_sub(14);
-        let knob = t.x + 7 + (span * u32::from(level) / 200) as i32;
-        let bar = Rect::new(t.x + 7, mid - 2, span, 4);
-        s.rounded(bar, 2, ON_VEIL_DIM);
-        s.rounded(Rect::new(bar.x, bar.y, (knob - bar.x) as u32, 4), 2, BRAND);
-        s.rounded(Rect::new(knob - 7, mid - 7, 14, 14), 7, ON_VEIL);
+        let (t, pointer) = (volume_track(b), self.stage_pointer());
+        let at = State {
+            hot: pointer.is_some_and(|(x, y)| t.contains(x, y)),
+            down: self.shell.stage.sliding,
+            focus: self.shell.media_focus == Some(ShareVolume),
+            off: false,
+        };
+        let kit = self.kit(Place::Room, ROOM);
+        kit.range(s, t, f32::from(level) / 200., pointer, at);
         // `.st-volume output`: 11 px with tabular figures, at the chip's 550.
         let face = Face::new(11, 550).tabular();
         let text = format!("{level}%");
@@ -1171,9 +1174,6 @@ impl ChatScene {
             face,
             ON_VEIL,
         );
-        if self.shell.media_focus == Some(ShareVolume) {
-            self.kit(Place::Room, ROOM).ring(s, b, 8);
-        }
     }
 
     fn share_volume_rect(&self) -> Option<Rect> {
@@ -1183,6 +1183,13 @@ impl ChatScene {
             .map(|b| b.1)
     }
 
+    /// The watched screen's volume: its field and the share it is at.
+    pub(crate) fn share_range(&self) -> Option<(Rect, f32)> {
+        let v = self.voice.as_ref()?;
+        let level = v.level(&v.watching()?.user);
+        let field = volume_track(self.share_volume_rect()?);
+        Some((field, f32::from(level) / 200.))
+    }
     /// The pointer holds the watched screen's volume.
     pub(crate) fn share_volume_held(&self) -> bool {
         self.shell.stage.sliding
