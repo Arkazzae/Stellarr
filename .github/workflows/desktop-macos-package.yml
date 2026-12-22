@@ -4,7 +4,8 @@ name: Desktop macOS package
 # on and on an older one, and uploads it as the Stellarr-macOS-arm64 artifact.
 # desktop-macos.yml calls it for every desktop change, and desktop-release.yml
 # for a desktop tag with release set, so that a release never comes from a
-# cache another run wrote.
+# cache another run wrote. The FFmpeg in the image comes from
+# desktop-ffmpeg.yml, which the caller runs first with macos set.
 on:
   workflow_call:
     inputs:
@@ -42,8 +43,15 @@ jobs:
           key: ship
       - name: Build the executable
         run: cargo build --locked --profile ship -p stellarr-desktop
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: FFmpeg-macOS-arm64
+          path: desktop/target/ship
       - name: Package the app
         timeout-minutes: 15
+        env:
+          # A release carries FFmpeg, or fails.
+          STELLARR_PACKAGES_COMPLETE: ${{ inputs.release && '1' || '' }}
         run: bash packaging/macos/package.sh
       - name: Check the disk image as a download
         timeout-minutes: 15

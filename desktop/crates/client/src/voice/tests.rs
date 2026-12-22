@@ -941,7 +941,6 @@ fn encrypted_seat_requires_exact_participants_and_their_tracks() {
 /// The web's `toggleCamera`: the camera is sent as soon as it opens, and until
 /// then it is neither on nor to be pressed again.
 #[test]
-#[cfg_attr(target_os = "macos", ignore = "no camera there yet")]
 fn the_cameras_button_turns_it_on_for_everybody_and_off() {
     let (mut ui, rx) = controls();
     let asked = |rx: &Receiver| rx.borrow().as_ref().and_then(|t| t.capture.clone());

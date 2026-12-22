@@ -108,14 +108,15 @@ To remove the app, quit it and drag it from **Applications** to the Bin. Your se
 
 ## Video support
 
-Every package carries FFmpeg 9.1 for video: `ffmpeg` beside `stellarr-desktop` (in `/usr/lib/stellarr` for the deb and rpm, in `usr/bin` inside the AppImage) and `ffmpeg.exe` beside `stellarr-desktop.exe` in the installer and the portable ZIP. [`ffmpeg.sh`](ffmpeg.sh) builds it from pinned, checksummed sources: LGPL 2.1 or later, linked statically, needing only glibc on Linux and Windows' own DLLs, without network protocols. It holds what the client uses: libvpx VP8 and VP9 for calls, the capture inputs below, and decoders for videos in messages, which can be WebM, Matroska, MP4, MOV or Ogg with VP8, VP9, H.264 or Theora pictures and Opus, Vorbis, MP3, FLAC, AAC or PCM sound. It also reads the sound files the client does not decode whole itself, such as HE-AAC and AAC with more than two channels in M4A. It decodes H.264 and AAC but cannot encode them, and has no HEVC or AV1. [FFMPEG.txt](FFMPEG.txt) holds its licences, sources and configure lines, and each release carries the sources themselves in `stellarr-desktop-X.Y.Z-ffmpeg-libfuse-sources.tar`.
+Every package carries FFmpeg 9.1 for video: `ffmpeg` beside `stellarr-desktop` (in `/usr/lib/stellarr` for the deb and rpm, in `usr/bin` inside the AppImage, in `Contents/MacOS` inside `Stellarr.app`) and `ffmpeg.exe` beside `stellarr-desktop.exe` in the installer and the portable ZIP. [`ffmpeg.sh`](ffmpeg.sh) builds it from pinned, checksummed sources: LGPL 2.1 or later, linked statically, needing only glibc on Linux and what Windows and macOS bring themselves, without network protocols. It holds what the client uses: libvpx VP8 and VP9 for calls, the capture inputs below, and decoders for videos in messages, which can be WebM, Matroska, MP4, MOV or Ogg with VP8, VP9, H.264 or Theora pictures and Opus, Vorbis, MP3, FLAC, AAC or PCM sound. It also reads the sound files the client does not decode whole itself, such as HE-AAC and AAC with more than two channels in M4A. It decodes H.264 and AAC but cannot encode them, and has no HEVC or AV1. [FFMPEG.txt](FFMPEG.txt) holds its licences, sources and configure lines, and each release carries the sources themselves in `stellarr-desktop-X.Y.Z-ffmpeg-libfuse-sources.tar`.
 
 | Platform | Capture |
 | --- | --- |
 | Linux | V4L2 cameras, the selected one or else the first listed that takes pictures. Screen capture on X11, and through the XDG ScreenCast portal on Wayland or X11, which also needs GStreamer with its PipeWire plug-in. |
 | Windows | DirectShow cameras, the selected one or else the first listed that takes pictures, and GDI for the desktop or one window. |
+| macOS | The system's own capture, without FFmpeg: AVFoundation for cameras, ScreenCaptureKit for a display or one window, with the system's sound. |
 
-The client runs the first FFmpeg it finds: the one beside it, then the file `STELLARR_FFMPEG` names, then `/usr/bin/ffmpeg` or `/usr/local/bin/ffmpeg` on Linux and `%ProgramFiles%\ffmpeg\bin\ffmpeg.exe` on Windows. It does not search PATH. A video in a message that one FFmpeg cannot decode, such as HEVC, is tried with the next, so an FFmpeg of your own adds formats. Calls are tested only with the shipped build. To pick a camera, set `STELLARR_CAMERA` to the Linux device path or the Windows DirectShow name. Check device permissions and capture drivers if video is unavailable.
+The client runs the first FFmpeg it finds: the one beside it, then the file `STELLARR_FFMPEG` names, then `/usr/bin/ffmpeg` or `/usr/local/bin/ffmpeg` on Linux, `/usr/local/bin/ffmpeg` or `/opt/homebrew/bin/ffmpeg` on macOS and `%ProgramFiles%\ffmpeg\bin\ffmpeg.exe` on Windows. It does not search PATH. A video in a message that one FFmpeg cannot decode, such as HEVC, is tried with the next, so an FFmpeg of your own adds formats. Calls are tested only with the shipped build. To pick a camera, set `STELLARR_CAMERA` to the Linux device path or the Windows DirectShow name. Check device permissions and capture drivers if video is unavailable.
 
 The [media guide](../docs/media.md) covers the optional Linux GStreamer and PipeWire packages, Windows capture drivers, system audio, and privacy.
 
@@ -223,10 +224,11 @@ Install Xcode's command line tools (`xcode-select --install`) and CMake.
 export OPUS_NO_PKG=1
 export CMAKE_POLICY_VERSION_MINIMUM=3.5
 cargo build --locked --profile ship -p stellarr-desktop
+bash packaging/ffmpeg.sh build macos target/ship
 bash packaging/macos/package.sh
 ```
 
-[`macos/package.sh`](macos/package.sh) puts `Stellarr.app` together, signs it and writes `target/dist/Stellarr-arm64.dmg`. It takes `ffmpeg` and `Stellarr Engine.app` from `target/ship/` when they are there and warns when they are not. The lowest macOS it runs on stands once, in [`.cargo/config.toml`](../.cargo/config.toml). The texts macOS shows when it asks for a permission are in [`macos/Info.plist`](macos/Info.plist) and, in each language, in `macos/*.lproj`. The same files give the same app, but not the same disk image byte for byte: macOS writes the time and a new identifier into each.
+[`macos/package.sh`](macos/package.sh) puts `Stellarr.app` together, signs it and writes `target/dist/Stellarr-arm64.dmg`. It takes `ffmpeg` and `Stellarr Engine.app` from `target/ship/` when they are there and warns when they are not; with `STELLARR_PACKAGES_COMPLETE=1`, as for a release, a missing FFmpeg is an error. The lowest macOS it runs on stands once, in [`.cargo/config.toml`](../.cargo/config.toml). The texts macOS shows when it asks for a permission are in [`macos/Info.plist`](macos/Info.plist) and, in each language, in `macos/*.lproj`. The same files give the same app, but not the same disk image byte for byte: macOS writes the time and a new identifier into each.
 
 The signature is ad hoc: Apple silicon runs nothing without one, and this one names nobody. macOS therefore knows the app by the digest of this very build, so every update is a new app to the keychain and to the permissions. A certificate from Apple would end that, and the way through **Open Anyway** with it.
 

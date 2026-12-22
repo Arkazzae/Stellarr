@@ -68,7 +68,7 @@ cargo test --locked -p stellarr-client --lib -- --ignored --test-threads=1 video
 
 CI runs these checks when a change touches `desktop/` or the web and API files they depend on: the workspace checks and the video tests on Ubuntu and Windows, the API and encryption tests on Ubuntu. It also builds the [packages](packaging/README.md) and installs, starts and removes them on each system they are tested on.
 
-macOS goes through the same checks, but for the video tests, in a run of its own, [`desktop-macos.yml`](../.github/workflows/desktop-macos.yml). GitHub does not always have a Mac free and drops a job it found none for within a quarter of an hour. [`desktop-macos-again.yml`](../.github/workflows/desktop-macos-again.yml) then asks for it again, six times in all. If that one is red, there was no Mac and nothing was checked; if `desktop-macos.yml` is red and it is not, the checks failed. To ask by hand, run `gh run rerun RUN_ID --failed`.
+macOS goes through the same checks in a run of its own, [`desktop-macos.yml`](../.github/workflows/desktop-macos.yml). GitHub does not always have a Mac free and drops a job it found none for within a quarter of an hour. [`desktop-macos-again.yml`](../.github/workflows/desktop-macos-again.yml) then asks for it again, six times in all. If that one is red, there was no Mac and nothing was checked; if `desktop-macos.yml` is red and it is not, the checks failed. To ask by hand, run `gh run rerun RUN_ID --failed`.
 
 Whether the code compiles for macOS shows without a Mac: on Linux, `bash tools/check-macos.sh` runs clippy for Apple silicon over the whole workspace. It links nothing and compiles no C, so it needs clang but no Apple SDK. CI does the same in its Linux checks.
 

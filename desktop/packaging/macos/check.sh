@@ -91,6 +91,10 @@ ok 'the licences are in the app'
 
 [[ $(xattr -p com.apple.quarantine "$contents/MacOS/stellarr-desktop") == *Safari* ]] ||
     fail 'the app in the image does not carry the download mark'
+if [[ -f $contents/MacOS/ffmpeg ]]; then
+    bash packaging/ffmpeg.sh check "$contents/MacOS/ffmpeg"
+    ok 'the FFmpeg in the app does what the app needs of it'
+fi
 "$contents/MacOS/stellarr-desktop" --smoke-test | tee "$tmp/smoke.txt"
 grep -q '^smoke-test OK' "$tmp/smoke.txt" || fail 'the smoke test presents no frames'
 ok 'the smoke test passes from the mounted image'
