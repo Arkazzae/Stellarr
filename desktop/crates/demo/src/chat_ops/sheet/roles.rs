@@ -77,7 +77,7 @@ pub(super) fn roles(c: &Context, off: bool, b: &mut Vec<Block>) {
     }
     let others: Vec<_> = c.roles.iter().filter(|r| !fallback(r)).collect();
     let title = web!("server.roles");
-    b.push(Block::Section(format!("{title} · {}", others.len())));
+    b.push(Block::Counted(title.into(), others.len().to_string()));
     b.push(Block::Own(Box::new(Columns)));
     b.extend(others.into_iter().map(|r| row(r, "")));
     let new = button(web!("settings.newRole"), Act::NewRole, Tone::Plain);

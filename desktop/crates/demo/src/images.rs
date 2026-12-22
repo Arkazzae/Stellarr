@@ -58,19 +58,33 @@ impl ChatScene {
         }
     }
 
+    /// A server's picture as the tile of the rail, 16 px round at 46 px.
     pub(super) fn draw_server_icon(&self, s: &mut Surface, path: &str, r: Rect) -> bool {
+        self.draw_server_tile(s, path, r, r.width * 16 / 46)
+    }
+    pub(super) fn draw_server_tile(
+        &self,
+        s: &mut Surface,
+        path: &str,
+        r: Rect,
+        radius: u32,
+    ) -> bool {
         let Some((_, 64, 64, data, serial)) =
             self.images.entries.iter().rev().find(|e| e.0 == path)
         else {
             return false;
         };
-        // Preserve the shared source pixels. The server tile has a 16 px
-        // radius at 46 px, unlike the circular avatars in the same cache.
+        // The shared pixels stay whole, and the tile has round corners.
         let mut tile = [0u8; 64 * 64 * 4];
         tile.copy_from_slice(data);
-        for y in 0..22 {
-            for x in 0..22 {
-                if (43 - x * 2) * (43 - x * 2) + (43 - y * 2) * (43 - y * 2) > 44 * 44 {
+        let round = ((radius * 64 + r.width / 2) / r.width.max(1)).min(32) as usize;
+        let far = |at: usize| {
+            let far = 2 * (round - at) - 1;
+            far * far
+        };
+        for y in 0..round {
+            for x in 0..round {
+                if far(x) + far(y) > 4 * round * round {
                     for index in [
                         y * 64 + x,
                         y * 64 + 63 - x,
@@ -83,7 +97,7 @@ impl ChatScene {
             }
         }
         let picture = Picture {
-            id: picture_id("server icon", path),
+            id: picture_id("server icon", (path, round)),
             version: *serial,
             width: 64,
             height: 64,

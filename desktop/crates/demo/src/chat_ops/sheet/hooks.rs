@@ -78,7 +78,7 @@ impl ChatScene {
                 ("limit", &h.limit.to_string()),
             ],
         );
-        b.push(Block::Section(format!("{title} · {count}")));
+        b.push(Block::Counted(title.into(), count));
         if h.list.is_empty() {
             b.push(Words::empty(web!("srv.webhooks.empty")));
         }

@@ -8,8 +8,6 @@ use stellarr_client::voice::board::Request as Board;
 pub(super) enum Act {
     Public(bool),
     PickIcon,
-    RemoveIcon(String),
-    Upload(Image, PathBuf),
     Transfer,
     /// The transfer card's pick: who the server goes to.
     HandOver(Option<String>),
@@ -185,7 +183,6 @@ pub(super) fn button(label: impl Into<String>, act: Act, tone: Tone) -> Button {
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Mark {
     None,
-    Avatar(String),
     /// A person's face with the web's status dot: their id and presence.
     Person(String, String),
     Icon(&'static str),
@@ -198,6 +195,10 @@ pub(super) enum Control {
     /// A field that cannot be typed in now.
     Locked(usize),
     Area(usize, &'static str),
+    /// One that says how much of its most is typed.
+    Counted(usize, &'static str, usize),
+    /// The server's picture, and what a press on it does.
+    Picture(Act),
     Switch(bool, Option<Act>),
     Buttons(Vec<Button>),
     /// A picked value shown as a field that opens its options.
@@ -208,6 +209,8 @@ pub(super) enum Control {
 pub(super) enum Block {
     /// A heading over a lifted group; the rows after it sit in the group.
     Section(String),
+    /// One with how many there are after its heading.
+    Counted(String, String),
     /// One whose heading starts with an icon in a colour.
     Marked(&'static str, Color, String),
     /// One with a button at the end of its heading.
@@ -301,6 +304,8 @@ impl ChatScene {
         // These say it in their list, once they have it.
         let own = match s.pane {
             Pane::Members | Pane::Invites | Pane::Bans => true,
+            // These say it under what was refused.
+            Pane::Overview | Pane::Room => !s.scope.dialog(),
             Pane::Access => s.role.is_some(),
             _ => false,
         };
@@ -327,75 +332,6 @@ impl ChatScene {
         }
         b
     }
-    fn overview(&self, c: &Context, b: &mut Vec<Block>) {
-        let server = &c.menu.server;
-        b.push(Block::Section(web!("srv.profile").into()));
-        b.push(Block::Row(
-            web!("srv.name").into(),
-            web!("settings.serverNameDetail").into(),
-            Control::Input(0, ""),
-        ));
-        let mut icon = vec![button(
-            if server.icon_url.is_some() {
-                web!("srv.iconChange")
-            } else {
-                web!("srv.iconAdd")
-            },
-            Act::PickIcon,
-            Tone::Plain,
-        )];
-        if let Some(url) = &server.icon_url {
-            icon.push(button(
-                web!("common.remove"),
-                Act::RemoveIcon(url.clone()),
-                Tone::Danger,
-            ))
-        }
-        b.push(Block::Row(
-            web!("srv.icon").into(),
-            web!("srv.iconDetail").into(),
-            Control::Buttons(icon),
-        ));
-        b.push(Block::Row(
-            web!("settings.description").into(),
-            web!("srv.descriptionDetail").into(),
-            Control::Area(1, web!("settings.serverDescriptionPlaceholder")),
-        ));
-        b.push(Block::Section(web!("srv.visibility").into()));
-        b.push(Block::Row(
-            web!("settings.publicServer").into(),
-            web!("srv.publicDetail").into(),
-            Control::Switch(server.is_public, Some(Act::Public(!server.is_public))),
-        ));
-        if let Some(owner) = c.owner() {
-            let me = self.owner();
-            b.push(Block::Section(web!("srv.ownership").into()));
-            b.push(Block::Item {
-                mark: Mark::Avatar(owner.user.id.clone()),
-                title: if me {
-                    web!("srv.ownerYou").into()
-                } else {
-                    tr_fmt!(
-                        "Właściciel: {}",
-                        "Owner: {}",
-                        "Eigentümer: {}",
-                        owner.user.display_name
-                    )
-                },
-                detail: web!("srv.ownerDetail").into(),
-                tag: None,
-                buttons: if me {
-                    vec![button(
-                        web!("srv.transfer.button"),
-                        Act::Transfer,
-                        Tone::Plain,
-                    )]
-                } else {
-                    vec![]
-                },
-            });
-        }
-    }
 
     pub(super) fn sheet_act(&mut self, act: Act) {
         if self.sheet.scope == Scope::Invite {
@@ -407,7 +343,8 @@ impl ChatScene {
         let busy = self.sheet.busy();
         match act {
             Act::Public(public) if !busy => {
-                self.sheet_send(Wait::Write, Op::Admin(Request::Visibility(public)))
+                self.sheet_send(Wait::Write, Op::Admin(Request::Visibility(public)));
+                self.sheet.refusal = Some(web!("srv.visibilityFailed"));
             }
             Act::PickIcon => {
                 let current = self
@@ -420,20 +357,6 @@ impl ChatScene {
             }
             Act::UploadEmoji | Act::SaveEmoji if !busy => self.emoji_acts(act),
             Act::CancelEmoji => self.emoji_acts(act),
-            Act::RemoveIcon(url) => self.sheet_ask(
-                tr!(
-                    "Usunąć ikonę serwera?",
-                    "Delete server icon?",
-                    "Serversymbol löschen?"
-                ),
-                tr!(
-                    "Serwer będzie pokazywany z inicjałami.",
-                    "The server will show its initials instead.",
-                    "Der Server zeigt dann seine Initialen."
-                ),
-                tr!("Usuń ikonę", "Delete icon", "Symbol löschen"),
-                Act::Upload(Image::Icon(Some(url)), PathBuf::new()),
-            ),
             Act::DeleteEmoji(e) => self.sheet_ask(
                 tr_fmt!("Usunąć :{}:?", "Delete :{}:?", ":{}: löschen?", e.shortcode),
                 tr!(
@@ -666,14 +589,6 @@ impl ChatScene {
         }
         self.apply_locally(&q.act);
         let (wait, op) = match q.act {
-            Act::Upload(Image::Icon(Some(url)), path) if path.as_os_str().is_empty() => (
-                Wait::Write,
-                Op::Admin(Request::Assets(Assets::RemoveIcon(url))),
-            ),
-            Act::Upload(image, path) => (
-                Wait::Write,
-                Op::Admin(Request::Assets(Assets::Upload(image, path))),
-            ),
             Act::DeleteEmoji(e) => (
                 Wait::Write,
                 Op::Admin(Request::Assets(Assets::DeleteEmoji(e))),

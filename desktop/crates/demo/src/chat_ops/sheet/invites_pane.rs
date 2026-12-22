@@ -52,7 +52,7 @@ impl ChatScene {
             return self.sheet.unread(title, b);
         };
         let busy = self.sheet.busy();
-        b.push(Block::Section(format!("{title} · {}", list.len())));
+        b.push(Block::Counted(title.into(), list.len().to_string()));
         self.sheet.refused(b);
         if list.is_empty() {
             b.push(Words::empty(web!("srv.invites.empty")));

@@ -118,7 +118,8 @@ impl Piece for Row {
             "" => 0,
             text => 20 + 174 * DETAIL.line_count(text, copy_w),
         };
-        let copy = (self.title_height(copy_w) + detail + 5) / 10;
+        let exact = self.title_height(copy_w) + detail;
+        let copy = (exact + 5) / 10;
         let tall = sizes.iter().map(|s| s.1).max().unwrap_or(0);
         let mut high = copy.max(if face > 0 { 32 } else { 0 });
         if fold.is_none() {
@@ -154,7 +155,14 @@ impl Piece for Row {
             end.place(f, Rect::new(x, y, w, h));
             x += w as i32 + GAP;
         }
+        // Its lines are 22.4 and 17.4 px tall.
+        if high == copy {
+            f.spare = (exact as i32 - 10 * copy as i32) * 64 / 10;
+        }
         row.height + fold.map_or(0, |_| GAP as u32 + tall)
+    }
+    fn under_rule(&self) -> bool {
+        true
     }
     #[cfg(test)]
     fn words(&self) -> String {

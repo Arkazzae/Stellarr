@@ -144,13 +144,10 @@ impl ChatScene {
             return b.push(Block::Loose(Box::new(self.sound_page(d, wave))));
         }
         let busy = self.sounds_busy();
-        b.push(Block::Section(tr_fmt!(
-            "{} · {}",
-            "{} · {}",
-            "{} · {}",
-            web!("srv.sounds.title"),
-            board.sounds.len()
-        )));
+        b.push(Block::Counted(
+            web!("srv.sounds.title").into(),
+            board.sounds.len().to_string(),
+        ));
         if board.sounds.is_empty() {
             b.push(Words::empty(web!("srv.sounds.empty")));
         } else {

@@ -30,11 +30,10 @@ impl ChatScene {
         if !assigns {
             b.push(Block::Note(web!("settings.membersUnsupported").into()));
         }
-        b.push(Block::Section(format!(
-            "{} · {}",
-            web!("srv.nav.members"),
-            c.members.len()
-        )));
+        b.push(Block::Counted(
+            web!("srv.nav.members").into(),
+            c.members.len().to_string(),
+        ));
         self.sheet.refused(b);
         if c.members.is_empty() {
             return b.push(Words::empty(web!("settings.noMembers")));

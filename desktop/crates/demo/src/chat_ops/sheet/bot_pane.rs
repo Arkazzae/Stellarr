@@ -163,7 +163,8 @@ impl ChatScene {
                 Some(_) => self.bot_manage(entry, &list.channels, b),
             };
         }
-        b.push(Block::Section(format!("{title} · {}", list.bots.len())));
+        let count = list.bots.len().to_string();
+        b.push(Block::Counted(title.into(), count));
         if list.bots.is_empty() {
             b.push(Words::empty(web!("srv.bots.empty")));
         }

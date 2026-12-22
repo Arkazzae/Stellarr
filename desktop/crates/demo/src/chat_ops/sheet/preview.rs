@@ -3,8 +3,14 @@
 //! for a channel or what the section holds. It follows the draft before it
 //! is saved.
 use super::frame::mix;
+use super::piece::Drawn;
 use super::*;
+use crate::appearance::rows::{SENTENCE, Words, px, snap};
+use crate::controls::State;
+use crate::shell::ellipsize_face;
 use stellarr_client::chat_ops::admin::Room;
+use stellarr_ui::icons::draw as icon;
+use stellarr_ui::motion::Pose;
 use stellarr_ui::text::{Face, centred};
 
 /// How many of a group's channels the slice draws on each side of the one
@@ -142,142 +148,193 @@ impl ChatScene {
     }
 }
 
-/// The preview's height for a width: the slice's lines or the room, which
-/// ever is taller.
-pub(super) fn height(p: &Preview) -> u32 {
-    let lines: u32 = p
-        .rail
-        .iter()
-        .enumerate()
-        .map(|(i, l)| match l {
-            Line::Caption(..) if i > 0 => 26 + 12,
-            Line::Caption(..) => 26,
-            _ => 30,
-        })
-        .sum();
-    (lines + 24).max(if p.room.is_some() { 140 } else { 110 })
+/// `.ch-place-cap` and `.ch-place-row`, what is over a later caption, and the
+/// slice's padding.
+const CAPTION: i32 = 26;
+const ROW: i32 = 32;
+const APART: i32 = 12;
+const PAD: i32 = 12;
+/// `.pv-head`, and under it the three lines 9 px tall in 18 px of padding.
+const HEAD: i32 = 52;
+const ROOM_TALL: i32 = HEAD + 2 * 18 + 3 * 9 + 2 * 12;
+/// `.pv-side`: how many channels a section has over what it means.
+const HOLDS: Words = Words::new(15, 600, 160, INK);
+
+impl Preview {
+    fn lines(&self) -> i32 {
+        let tall = |(i, line): (usize, &Line)| match line {
+            Line::Caption(..) if i > 0 => APART + CAPTION,
+            Line::Caption(..) => CAPTION,
+            _ => ROW,
+        };
+        self.rail.iter().enumerate().map(tall).sum()
+    }
+    fn rail_wide(&self) -> u32 {
+        if self.side.is_some() { 300 } else { 236 }
+    }
+    /// The words of `.pv-side` in 64ths of a pixel, `w` wide.
+    fn side_tall(detail: &str, w: u32) -> i32 {
+        HOLDS.line() + px(6) + SENTENCE.tall(detail, w)
+    }
+    /// How tall it is in `w`: the slice beside the room, or over it on a
+    /// phone.
+    pub(super) fn tall(&self, w: u32, phone: bool) -> u32 {
+        let rail = self.lines() + 2 * PAD;
+        let room = match &self.side {
+            Some((_, detail)) if phone => {
+                snap(px(32) + Self::side_tall(detail, w.saturating_sub(34)))
+            }
+            Some((_, detail)) => {
+                let w = w.saturating_sub(self.rail_wide() + 2 + 56);
+                snap(Self::side_tall(detail, w))
+            }
+            None => ROOM_TALL,
+        };
+        let inside = if phone {
+            rail + 1 + room
+        } else {
+            rail.max(room)
+        };
+        inside as u32 + 2
+    }
+    fn draw_line(s: &mut Surface, r: Rect, line: &Line) {
+        match line {
+            // The rail's `.group-caption`: 11/600, 0.08 em apart.
+            Line::Caption(text, shade) => {
+                let face = Face::new(11, 600).tracking(80);
+                let room = r.width.saturating_sub(12);
+                let text = ellipsize_face(&text.to_uppercase(), face, room);
+                let ink = if *shade == Shade::On { INK } else { DIM };
+                face.draw(s, r.x + 8, r.y + centred(11, r.height), &text, ink);
+            }
+            Line::Row(voice, name, shade) => {
+                let on = *shade == Shade::On;
+                if on {
+                    s.rounded(r, 6, CARD);
+                }
+                // `.ch-place-mark`: 16 px, 8 before and after it.
+                let face = Face::regular(13);
+                let y = r.y + centred(13, r.height);
+                if *voice {
+                    icon(s, "speaker", r.x + 9, r.y + 9, 14, DIM);
+                } else {
+                    let x = r.x + 8 + (16 - face.width("#") as i32) / 2;
+                    face.draw(s, x, y, "#", DIM);
+                }
+                let name = ellipsize_face(name, face, r.width.saturating_sub(40));
+                face.draw(s, r.x + 32, y, &name, if on { INK } else { BODY });
+            }
+            Line::Empty(text) => {
+                let face = Face::regular(13);
+                let text = ellipsize_face(text, face, r.width.saturating_sub(16));
+                face.draw(s, r.x + 8, r.y + centred(13, r.height), &text, DIM);
+            }
+        }
+    }
+    /// The room's header with the name and the topic, and what is said there.
+    fn draw_room(s: &mut Surface, r: Rect, room: &(bool, String, String), c: &ChatScene) {
+        let (voice, name, topic) = room;
+        s.fill(Rect::new(r.x, r.y + HEAD - 1, r.width, 1), LINE);
+        let glyph = if *voice { "speaker" } else { "hash2" };
+        icon(s, glyph, r.x + 20, r.y + 16, 18, DIM);
+        let (x, end) = (r.x + 50, r.x + r.width as i32 - 20);
+        let face = Face::new(16, 550);
+        let y = r.y + centred(16, HEAD as u32 - 1);
+        s.with_clip(
+            Rect::new(x, r.y, (end - x).max(0) as u32, HEAD as u32),
+            |s| face.draw(s, x, y, name, INK),
+        );
+        let x = x + face.width(name) as i32 + 12;
+        if !topic.is_empty() && x + 13 < end {
+            s.fill(
+                Rect::new(x, r.y + 15, 1, 21),
+                c.appearance.tones.line_subtle,
+            );
+            let face = Face::regular(13);
+            let topic = ellipsize_face(topic, face, (end - x - 13) as u32);
+            let y = r.y + centred(13, HEAD as u32 - 1);
+            face.draw(s, x + 13, y, &topic, DIM);
+        }
+        let tones = &c.appearance.colors;
+        let ink = mix(tones[3], tones[0], 50);
+        for (i, part) in [62, 84, 48].into_iter().enumerate() {
+            let w = r.width.saturating_sub(40) * part / 100;
+            let y = r.y + HEAD + 18 + i as i32 * 21;
+            s.rounded(Rect::new(r.x + 20, y, w, 9), 5, ink);
+        }
+    }
+}
+impl Drawn for Preview {
+    fn draw(&self, c: &ChatScene, s: &mut Surface, r: Rect, _: State) {
+        let phone = c.geometry.w < 768;
+        let line = c.appearance.tones.line_subtle;
+        let inner = Rect::new(r.x + 1, r.y + 1, r.width - 2, r.height - 2);
+        // The slice, on the sheet's own ground, squared where the room is.
+        let rail = if phone {
+            Rect::new(r.x, r.y, r.width, (self.lines() + 2 * PAD + 2) as u32)
+        } else {
+            Rect::new(r.x, r.y, self.rail_wide() + 1, r.height)
+        };
+        let (right, under) = (rail.x + rail.width as i32, rail.y + rail.height as i32);
+        s.rounded(r, 14, CARD);
+        s.rounded(rail, 14, SHEET);
+        if phone {
+            s.fill(Rect::new(rail.x, under - 14, rail.width, 14), SHEET);
+            s.fill(Rect::new(rail.x, under - 1, rail.width, 1), line);
+        } else {
+            s.fill(Rect::new(right - 14, rail.y, 14, rail.height), SHEET);
+            s.fill(Rect::new(right - 1, rail.y, 1, rail.height), line);
+        }
+        let mut y = inner.y + PAD;
+        let w = (right - 9 - inner.x - 8).max(0) as u32;
+        for (i, line) in self.rail.iter().enumerate() {
+            let (tall, dim) = match line {
+                Line::Caption(_, shade) => (CAPTION, *shade == Shade::Dim),
+                Line::Row(_, _, shade) => (ROW, *shade == Shade::Dim),
+                Line::Empty(_) => (ROW, false),
+            };
+            if i > 0 && tall == CAPTION {
+                y += APART;
+            }
+            let at = Rect::new(inner.x + 8, y, w, tall as u32);
+            let pose = Pose::faded(if dim { 0.55 } else { 1. });
+            s.group(pose, at, |s| Self::draw_line(s, at, line));
+            y += tall;
+        }
+        let end = r.y + r.height as i32 - 1;
+        let room = if phone {
+            Rect::new(inner.x, under, inner.width, (end - under).max(0) as u32)
+        } else {
+            let w = (inner.x + inner.width as i32 - right).max(0) as u32;
+            Rect::new(right, inner.y, w, inner.height)
+        };
+        if let Some(shown) = &self.room {
+            Self::draw_room(s, room, shown, c);
+        }
+        if let Some((count, detail)) = &self.side {
+            let pad = if phone { 16 } else { 28 };
+            let (x, w) = (room.x + pad, room.width.saturating_sub(2 * pad as u32));
+            let tall = Self::side_tall(detail, w);
+            let y = px(room.y) + (px(room.height as i32) - tall) / 2;
+            HOLDS.face().draw(s, x, HOLDS.at(y), count, INK);
+            let y = y + HOLDS.line() + px(6);
+            for (y, line) in SENTENCE.lines(detail, y, w) {
+                SENTENCE.face().draw(s, x, y, line, DIM);
+            }
+        }
+        s.border(r, 14, 1, line);
+    }
 }
 
-/// Draws the preview in `r`: the slice on the left, the room or what the
-/// section holds on the right. Narrow, the slice takes half.
-pub(super) fn draw_preview(s: &mut Surface, r: Rect, p: &Preview, c: &[Color; 16]) {
-    use stellarr_ui::icons::draw as icon;
-    s.rounded(r, 14, CARD);
-    let rail_w = if p.side.is_some() { 300 } else { 236 }.min(r.width / 2);
-    let rail = Rect::new(r.x, r.y, rail_w, r.height);
-    s.with_clip(r, |s| {
-        s.rounded(rail, 14, SHEET);
-        s.fill(
-            Rect::new(rail.x + rail.width as i32 - 1, rail.y, 1, rail.height),
-            LINE,
-        );
-        let mut y = r.y + 12;
-        let x = rail.x + 8;
-        let w = rail_w.saturating_sub(16);
-        for (i, line) in p.rail.iter().enumerate() {
-            match line {
-                Line::Caption(text, shade) => {
-                    if i > 0 {
-                        y += 12;
-                    }
-                    let color = match shade {
-                        Shade::On => INK,
-                        Shade::Dim => mix(DIM, SHEET, 45),
-                        Shade::Plain => DIM,
-                    };
-                    // The rail's `.group-caption`: 11/600, 0.08 em apart.
-                    s.with_clip(Rect::new(x, y, w, 26), |s| {
-                        Face::new(11, 600).tracking(80).draw(
-                            s,
-                            x + 8,
-                            y + centred(11, 26),
-                            &text.to_uppercase(),
-                            color,
-                        )
-                    });
-                    y += 26;
-                }
-                Line::Row(voice, name, shade) => {
-                    let row = Rect::new(x, y, w, 28);
-                    if *shade == Shade::On {
-                        s.rounded(row, 6, CARD);
-                    }
-                    let (mark, text) = match shade {
-                        Shade::On => (DIM, INK),
-                        Shade::Dim => (mix(DIM, SHEET, 45), mix(BODY, SHEET, 45)),
-                        Shade::Plain => (DIM, BODY),
-                    };
-                    if *voice {
-                        icon(s, "speaker", row.x + 8, row.y + 6, 14, mark);
-                    } else {
-                        draw(s, row.x + 10, row.y + 6, "#", 13, mark);
-                    }
-                    s.with_clip(
-                        Rect::new(row.x + 30, row.y, row.width.saturating_sub(34), 28),
-                        |s| draw(s, row.x + 30, row.y + 6, name, 13, text),
-                    );
-                    y += 30;
-                }
-                Line::Empty(text) => {
-                    s.with_clip(Rect::new(x, y, w, 28), |s| {
-                        draw(s, x + 10, y + 6, text, 13, DIM)
-                    });
-                    y += 30;
-                }
-            }
-        }
-        let right = Rect::new(
-            rail.x + rail_w as i32,
-            r.y,
-            r.width.saturating_sub(rail_w),
-            r.height,
-        );
-        if let Some((voice, name, topic)) = &p.room {
-            s.fill(Rect::new(right.x, right.y + 52, right.width, 1), LINE);
-            let mut x = right.x + 20;
-            if *voice {
-                icon(s, "speaker", x, right.y + 17, 18, DIM);
-            } else {
-                icon(s, "hash2", x, right.y + 17, 18, DIM);
-            }
-            x += 30;
-            // Centred over the rule, the last of the 52 px.
-            let head = Face::new(16, 550);
-            let nw = head.width(name).min(right.width.saturating_sub(60));
-            s.with_clip(Rect::new(x, right.y, nw, 52), |s| {
-                head.draw(s, x, right.y + centred(16, 51), name, INK)
-            });
-            x += nw as i32 + 12;
-            let end = right.x + right.width as i32 - 20;
-            if !topic.is_empty() && x + 24 < end {
-                s.fill(Rect::new(x, right.y + 16, 1, 20), LINE);
-                s.with_clip(Rect::new(x + 12, right.y, (end - x - 12) as u32, 52), |s| {
-                    draw(s, x + 12, right.y + centred(13, 51), topic, 13, DIM)
-                });
-            }
-            let lines = [62, 84, 48];
-            for (i, pct) in lines.into_iter().enumerate() {
-                let lw = right.width.saturating_sub(40) * pct / 100;
-                s.rounded(
-                    Rect::new(right.x + 20, right.y + 70 + i as i32 * 21, lw, 9),
-                    5,
-                    mix(c[3], c[0], 50),
-                );
-            }
-        }
-        if let Some((count, detail)) = &p.side {
-            let x = right.x + 28;
-            let w = right.width.saturating_sub(56);
-            let lines = wrap(detail, 13, w.max(1)).count() as i32;
-            // `.pv-side`: 24 px, a gap of 6, then lines of 18.85.
-            let mut y = right.y + (right.height as i32 - 29 - lines * 19) / 2;
-            Face::new(15, 600).draw(s, x, y + 2, count, INK);
-            y += 31;
-            for line in wrap(detail, 13, w.max(1)) {
-                draw(s, x, y, line, 13, DIM);
-                y += 19;
-            }
-        }
-    });
-    s.border(r, 14, 1, LINE);
+#[cfg(test)]
+mod tests {
+    use super::super::tests::{ADMIN, full, scoped};
+
+    /// Chrome's heights, with the room under the slice on a phone.
+    #[test]
+    fn a_channels_preview_is_as_tall_as_in_the_browser() {
+        let s = scoped(ADMIN, |s| s.open_channel_settings("c1"));
+        let p = s.channel_preview(&full(ADMIN), "c1").unwrap();
+        assert_eq!((p.tall(778, false), p.tall(380, true)), (154, 294));
+    }
 }

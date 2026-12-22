@@ -633,8 +633,6 @@ impl ChatScene {
             d.point_single(r, x)
         }
     }
-    /// The bar floating over the foot of the pane, while it has something
-    /// to say.
     /// What the save bar says, while there is one.
     fn unsaved(&self) -> Option<SaveBar> {
         let p = &self.appearance.profile;

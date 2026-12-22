@@ -14,6 +14,11 @@ pub(super) trait Piece {
     fn ruled(&self) -> bool {
         true
     }
+    /// Whether the rule over it is a pixel of its own, as in a row that is
+    /// as tall as what is in it.
+    fn under_rule(&self) -> bool {
+        false
+    }
     /// Whether the rows after it begin anew, without a rule over the first.
     fn begins(&self) -> bool {
         false

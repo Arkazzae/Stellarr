@@ -12,6 +12,7 @@ mod dialog;
 mod directory;
 mod emoji;
 mod exceptions;
+mod form;
 mod frame;
 mod hooks;
 mod invite;
@@ -19,6 +20,7 @@ mod invites_pane;
 mod making;
 mod members;
 mod menu;
+mod overview;
 mod panes;
 mod picks;
 mod piece;
@@ -301,10 +303,11 @@ impl Form {
             v.sort();
             v
         };
+        // Spaces round a text are not kept, and are no change.
         self.fields
             .iter()
-            .map(|f| f.body.as_str())
-            .ne(self.base.iter().map(String::as_str))
+            .map(|f| f.body.trim())
+            .ne(self.base.iter().map(|v| v.trim()))
             || self.color != self.base_color
             || sorted(&self.perms) != sorted(&self.base_perms)
             || self.numbers != self.base_numbers
@@ -978,7 +981,8 @@ impl ChatScene {
             (Wait::Load, ResultView::Error(_)) if s.context.is_none() => {}
             (Wait::List(pane), ResultView::Error(_)) if pane == Pane::Audit || s.missing(pane) => {}
             (_, ResultView::Error(e)) => {
-                let own = s.refusal.filter(|_| wait == Wait::Write);
+                let own = s.refusal;
+                let own = own.filter(|_| matches!(wait, Wait::Save | Wait::Write));
                 s.error = own.unwrap_or(language::worker_message(e)).into();
                 if matches!(wait, Wait::Save | Wait::Write) {
                     s.adding.sending = false;
@@ -1273,6 +1277,12 @@ impl ChatScene {
         };
         self.sheet.blocked = false;
         self.sheet_send(Wait::Save, Op::Admin(request));
+        self.sheet.refusal = match (&self.sheet.scope, self.sheet.pane) {
+            (Scope::Server, Pane::Overview) => Some(web!("settings.serverSaveFailed")),
+            (Scope::Channel(_), Pane::Room) => Some(web!("channel.settingsSaveFailed")),
+            (Scope::Section(_), Pane::Room) => Some(web!("section.saveFailed")),
+            _ => None,
+        };
     }
     fn sheet_ask(
         &mut self,

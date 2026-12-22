@@ -1,0 +1,455 @@
+//! The server's overview: the server as somebody with its link meets it,
+//! then what it is called and shows, whether it is public and whose it is.
+use super::frame::{Frame, Paint};
+use super::panes::{Block, Control, Tone, button};
+use super::piece::{Drawn, Piece, Said};
+use super::*;
+use crate::appearance::rows::{SENTENCE, Words, px, snap};
+use crate::controls::{self, Look, Place, State};
+use crate::view::initials;
+use stellarr_client::chat_ops::agenda::clock;
+use stellarr_ui::icons::draw as icon;
+use stellarr_ui::motion::{FAST, Pose};
+use stellarr_ui::text::{Face, centred};
+
+/// `.ss-meet-k`, the name, how many people there are, and the description.
+const KEY: Words = Words::new(12, 600, 160, DIM);
+const NAME: Words = Words::new(18, 650, 120, INK);
+const PEOPLE: Words = Words::new(13, 400, 160, DIM);
+const ABOUT: Words = Words::new(13, 400, 150, BODY);
+/// `.ss-meet-txt > b`, and a chip under its sentence.
+const TITLE: Words = Words::new(15, 600, 160, INK);
+const CHIP: Words = Words::new(12, 550, 160, BODY);
+/// `--veil` and `--on-veil`.
+const VEIL: Color = Color::rgba(9, 9, 11, 191);
+const ON_VEIL: Color = rgb(244, 244, 245);
+/// The card, and what is between it and the words beside it.
+const CARD_WIDE: u32 = 380;
+const APART: u32 = 28;
+/// The least room the words can be read in beside the card. The web lets
+/// them shrink to a word a line in windows a little wider than a phone.
+const LEAST: u32 = 160;
+
+/// `.ss-meet`: the card of an invitation, beside what it says. It follows the
+/// form before that is saved.
+pub(super) struct Meet {
+    name: String,
+    icon: Option<String>,
+    /// Empty without a description.
+    about: String,
+    people: String,
+    /// What is told of the server, and whether it stands out.
+    chips: Vec<(String, bool)>,
+}
+/// Where it all stands, down from the top in 64ths of a pixel.
+struct Met {
+    card: (i32, i32),
+    inner: u32,
+    identity: i32,
+    about: i32,
+    join: i32,
+    copy: Rect,
+    copy_top: i32,
+    detail: i32,
+    chips: Vec<(i32, i32, u32)>,
+    tall: i32,
+}
+impl Meet {
+    fn new(c: &Context, form: &Form) -> Self {
+        let server = &c.menu.server;
+        let name = match form.value(0) {
+            "" => server.name.clone(),
+            typed => typed.to_owned(),
+        };
+        let people = language::counted(
+            c.members.len() as u64,
+            ["osoba", "osoby", "osób"],
+            ["person", "people"],
+            ["Person", "Personen"],
+        );
+        let rooms = language::counted(
+            c.menu.channels.len() as u64,
+            ["kanał", "kanały", "kanałów"],
+            ["channel", "channels"],
+            ["Kanal", "Kanäle"],
+        );
+        let open = if server.is_public {
+            web!("srv.public")
+        } else {
+            web!("srv.inviteOnly")
+        };
+        let mut chips = vec![
+            (people.clone(), false),
+            (rooms, false),
+            (open.to_owned(), server.is_public),
+        ];
+        let made = clock::short_date(&server.created_at);
+        if !made.is_empty() {
+            let since = language::filled(web_form!("srv.since"), &[("date", &made)]);
+            chips.push((since, false));
+        }
+        Self {
+            name,
+            icon: server.icon_url.clone(),
+            about: form.value(1).to_owned(),
+            people,
+            chips,
+        }
+    }
+    fn about(&self) -> &str {
+        match self.about.as_str() {
+            "" => web!("srv.noDescription"),
+            about => about,
+        }
+    }
+    fn lay(&self, w: u32) -> Met {
+        let beside = w >= CARD_WIDE + APART + LEAST;
+        let wide = if beside { CARD_WIDE } else { w };
+        let inner = wide.saturating_sub(42);
+        // The card: 20 px in from its line all round, 12 px between its parts.
+        let named = NAME.tall(&self.name, inner.saturating_sub(60)) + px(2) + PEOPLE.line();
+        let identity = px(21) + KEY.line() + px(12);
+        let about = identity + named.max(px(48)) + px(12);
+        let join = about + ABOUT.tall(self.about(), inner) + px(12);
+        let card = join + px(38 + 21);
+        // The words beside it, or under it.
+        let (x, room) = if beside {
+            ((CARD_WIDE + APART) as i32, w - CARD_WIDE - APART)
+        } else {
+            (0, w)
+        };
+        let detail = TITLE.tall(web!("srv.invitePreview.title"), room) + px(6);
+        let sentence = SENTENCE.tall(web!("srv.invitePreview.detail"), room);
+        let mut at = (0, detail + sentence + px(6 + 8));
+        let row = CHIP.line() + px(6);
+        let mut chips = vec![];
+        for (chip, _) in &self.chips {
+            let chip = (CHIP.face().width(chip) + 20).min(room);
+            if at.0 > 0 && at.0 + chip as i32 > room as i32 {
+                at = (0, at.1 + row + px(6));
+            }
+            chips.push((at.0, at.1, chip));
+            at.0 += chip as i32 + 6;
+        }
+        let copy = at.1 + row;
+        let (card_top, copy_top, tall) = if beside {
+            let tall = card.max(copy);
+            ((tall - card) / 2, (tall - copy) / 2, tall)
+        } else {
+            (0, card + px(16), card + px(16) + copy)
+        };
+        Met {
+            card: (card_top, card),
+            inner,
+            identity,
+            about,
+            join,
+            copy: Rect::new(x, 0, room, 0),
+            copy_top,
+            detail,
+            chips,
+            tall,
+        }
+    }
+}
+impl Piece for Meet {
+    fn place(self: Box<Self>, f: &mut Frame, at: Rect) -> u32 {
+        let tall = self.lay(at.width).tall;
+        let r = Rect::new(at.x, at.y, at.width, snap(tall) as u32);
+        f.paint.push(Paint::Own(r, self));
+        snap(tall + px(24)) as u32
+    }
+    #[cfg(test)]
+    fn words(&self) -> String {
+        let chips: Vec<_> = self.chips.iter().map(|c| c.0.as_str()).collect();
+        format!("{} | {} | {}", self.name, self.about(), chips.join(" | "))
+    }
+}
+impl Drawn for Meet {
+    fn draw(&self, c: &ChatScene, s: &mut Surface, r: Rect, _: State) {
+        let met = self.lay(r.width);
+        let tones = &c.appearance.tones;
+        let top = px(r.y) + met.card.0;
+        let end = snap(top + met.card.1);
+        let card = Rect::new(r.x, snap(top), met.inner + 42, (end - snap(top)) as u32);
+        s.rounded(card, 14, CARD);
+        s.border(card, 14, 1, tones.line_subtle);
+        let x = r.x + 21;
+        let label = web!("srv.invitePreview.label");
+        KEY.face().draw(s, x, KEY.at(top + px(21)), label, DIM);
+        // The tile, and the name over the people in the middle of it.
+        let y = top + met.identity;
+        let tall = NAME.tall(&self.name, met.inner - 60) + px(2) + PEOPLE.line();
+        let row = tall.max(px(48));
+        let tile = Rect::new(x, snap(y + (row - px(48)) / 2), 48, 48);
+        let icon = self.icon.as_deref();
+        if !icon.is_some_and(|path| c.draw_server_tile(s, path, tile, 15)) {
+            s.rounded(tile, 15, tones.accent_soft);
+            letters(s, tile, &self.name, Face::new(16, 700).tracking(10), INK);
+        }
+        let mut y = y + (row - tall) / 2;
+        for (at, line) in NAME.lines(&self.name, y, met.inner - 60) {
+            NAME.face().draw(s, x + 60, at, line, INK);
+        }
+        y += NAME.tall(&self.name, met.inner - 60) + px(2);
+        let people = PEOPLE.at(y);
+        PEOPLE.face().draw(s, x + 60, people, &self.people, DIM);
+        let ink = if self.about.is_empty() { DIM } else { BODY };
+        for (at, line) in ABOUT.lines(self.about(), top + met.about, met.inner) {
+            ABOUT.face().draw(s, x, at, line, ink);
+        }
+        // It joins nothing here, and is a picture of the one that does.
+        let join = Rect::new(x, snap(top + met.join), met.inner, 38);
+        let deed = controls::Button::new(Look::Primary, web!("shell.joinServer"));
+        let at = State {
+            hot: c.sheet_points_at(join),
+            ..State::default()
+        };
+        c.kit(Place::Sheet, CARD).button(s, join, &deed, at);
+
+        let (x, w) = (r.x + met.copy.x, met.copy.width);
+        let top = px(r.y) + met.copy_top;
+        for (at, line) in TITLE.lines(web!("srv.invitePreview.title"), top, w) {
+            TITLE.face().draw(s, x, at, line, INK);
+        }
+        let detail = web!("srv.invitePreview.detail");
+        for (at, line) in SENTENCE.lines(detail, top + met.detail, w) {
+            SENTENCE.face().draw(s, x, at, line, DIM);
+        }
+        for ((chip, on), (left, down, wide)) in self.chips.iter().zip(&met.chips) {
+            let (from, to) = (snap(top + down), snap(top + down + CHIP.line() + px(6)));
+            let r = Rect::new(x + left, from, *wide, (to - from) as u32);
+            let (ground, ink) = if *on {
+                (tones.accent_soft, LILAC)
+            } else {
+                (OVER, BODY)
+            };
+            s.rounded(r, r.height / 2, ground);
+            let face = CHIP.face();
+            let chip = crate::shell::ellipsize_face(chip, face, wide - 20);
+            face.draw(s, r.x + 10, CHIP.at(top + down + px(3)), &chip, ink);
+        }
+    }
+}
+/// A server's letters in the middle of its tile.
+pub(super) fn letters(s: &mut Surface, r: Rect, name: &str, face: Face, ink: Color) {
+    let letters = initials(name);
+    let x = r.x + (r.width as i32 - face.width(&letters) as i32) / 2;
+    face.draw(s, x, r.y + centred(face.size(), r.height), &letters, ink);
+}
+
+/// The server's picture among its settings, by what a press on it does.
+pub(super) struct Icon(pub &'static str);
+impl Drawn for Icon {
+    fn draw(&self, c: &ChatScene, s: &mut Surface, r: Rect, at: State) {
+        c.server_mark(s, r, 14, Face::new(15, 700));
+        let up = if at.hot || at.focus { 1. } else { 0. };
+        let up = s.ease("server icon veil", (), up, FAST);
+        if up > 0. {
+            s.group(Pose::faded(up), r, |s| {
+                s.rounded(r, 14, VEIL);
+                icon(s, "camera", r.x + 13, r.y + 13, 18, ON_VEIL);
+            });
+        }
+        if at.focus {
+            c.kit(Place::Sheet, CARD).ring(s, r, 14);
+        }
+    }
+    fn said(&self) -> Said {
+        Said {
+            name: self.0.into(),
+            ..Said::default()
+        }
+    }
+}
+/// `.asset-count`: how many there are, after a heading.
+pub(super) struct Count(pub String);
+impl Count {
+    pub const WORDS: Words = Words::new(11, 650, 160, DIM);
+    /// The pill whose middle is `middle`, in 64ths of a pixel.
+    pub fn at(&self, x: i32, middle: i32) -> Rect {
+        let tall = Self::WORDS.line() + px(4);
+        let (top, end) = (snap(middle - tall / 2), snap(middle + tall / 2));
+        let wide = 14 + Self::WORDS.face().tabular().width(&self.0);
+        Rect::new(x, top, wide, (end - top) as u32)
+    }
+}
+impl Drawn for Count {
+    fn draw(&self, _: &ChatScene, s: &mut Surface, r: Rect, _: State) {
+        s.rounded(r, r.height / 2, OVER);
+        let face = Self::WORDS.face().tabular();
+        face.draw(s, r.x + 7, Self::WORDS.at(px(r.y + 2)), &self.0, DIM);
+    }
+}
+
+impl ChatScene {
+    /// The server's picture, or its letters on the accent, `radius` round.
+    pub(super) fn server_mark(&self, s: &mut Surface, r: Rect, radius: u32, face: Face) {
+        let path = self.shell.server_icons.get(&self.shell.server);
+        if path.is_some_and(|path| self.draw_server_tile(s, path, r, radius)) {
+            return;
+        }
+        s.rounded(r, radius, BRAND);
+        let name = self.live.as_ref().map_or("", |l| l.server.as_str());
+        letters(s, r, name, face, ON_BRAND);
+    }
+    pub(super) fn overview(&self, c: &Context, b: &mut Vec<Block>) {
+        let (server, sheet) = (&c.menu.server, &self.sheet);
+        // What the server refused is said under what was asked for.
+        let unseen = sheet.error == web!("srv.visibilityFailed");
+        b.push(Block::Loose(Box::new(Meet::new(c, &sheet.form))));
+        b.push(Block::Section(web!("srv.profile").into()));
+        b.push(Block::Row(
+            web!("srv.name").into(),
+            web!("settings.serverNameDetail").into(),
+            Control::Input(0, ""),
+        ));
+        b.push(Block::Row(
+            web!("srv.icon").into(),
+            web!("srv.iconDetail").into(),
+            Control::Picture(Act::PickIcon),
+        ));
+        b.push(Block::Row(
+            web!("settings.description").into(),
+            web!("srv.descriptionDetail").into(),
+            Control::Counted(1, web!("settings.serverDescriptionPlaceholder"), ABOUT_MOST),
+        ));
+        if !unseen {
+            sheet.refused(b);
+        }
+        b.push(Block::Section(web!("srv.visibility").into()));
+        b.push(Block::Row(
+            web!("settings.publicServer").into(),
+            web!("srv.publicDetail").into(),
+            Control::Switch(server.is_public, Some(Act::Public(!server.is_public))),
+        ));
+        if unseen {
+            sheet.refused(b);
+        }
+        let Some(owner) = c.owner() else { return };
+        b.push(Block::Section(web!("srv.ownership").into()));
+        let (title, ends) = if self.owner() {
+            let give = button(web!("srv.transfer.button"), Act::Transfer, Tone::Plain);
+            (
+                web!("srv.ownerYou").to_owned(),
+                vec![rows::End::Button(give)],
+            )
+        } else {
+            let name = [("name", owner.user.display_name.as_str())];
+            (language::filled(web_form!("srv.ownerIs"), &name), vec![])
+        };
+        b.push(Block::Own(Box::new(rows::Row {
+            face: Some((owner.user.id.clone(), true)),
+            title,
+            detail: web!("srv.ownerDetail").into(),
+            ends,
+            ..rows::Row::default()
+        })));
+    }
+    /// What a press on the server's picture does.
+    pub(super) fn icon_said(&self) -> &'static str {
+        let c = self.sheet.context.as_ref();
+        if c.is_some_and(|c| c.menu.server.icon_url.is_some()) {
+            web!("srv.iconChange")
+        } else {
+            web!("srv.iconAdd")
+        }
+    }
+}
+/// How long a server's description, and a channel's topic, can be.
+pub(super) const ABOUT_MOST: usize = 280;
+
+#[cfg(test)]
+mod tests {
+    use super::super::frame::Hit;
+    use super::super::tests::{ADMIN, click, full, next, opened, scoped, shown, typed};
+    use super::*;
+
+    #[test]
+    fn the_card_follows_what_is_typed() {
+        let mut s = opened(1280, 800, ADMIN, "owner", Pane::Overview);
+        let open = web!("srv.inviteOnly");
+        assert!(shown(&s).starts_with(&format!(
+            "Ognisko | Przy ogniu | 3 osoby | 2 kanały | {open}"
+        )));
+        typed(&mut s, Hit::Field(0), "Klub");
+        click(&mut s, Hit::Field(1));
+        s.event(Event::Key(Key::SelectAll), 0);
+        s.event(Event::Key(Key::Backspace), 0);
+        let none = web!("srv.noDescription");
+        assert!(shown(&s).starts_with(&format!("Klub | {none} | ")));
+    }
+
+    #[test]
+    fn a_refusal_stands_under_what_was_asked() {
+        let mut s = opened(1280, 800, ADMIN, "owner", Pane::Overview);
+        let said = |s: &ChatScene| {
+            let mut under = String::new();
+            for b in s.blocks() {
+                match b {
+                    Block::Section(title) => under = title,
+                    Block::Alert(why) => return Some((under, why)),
+                    _ => {}
+                }
+            }
+            None
+        };
+        s.sheet_act(Act::Public(true));
+        assert!(next(&mut s).is_some());
+        s.chat_result(0, ResultView::Error("Brak uprawnień."));
+        let why = web!("srv.visibilityFailed").to_owned();
+        assert_eq!(said(&s), Some((web!("srv.visibility").into(), why)));
+        typed(&mut s, Hit::Field(0), "Klub");
+        s.save_sheet();
+        assert!(said(&s).is_none());
+        // The sheet reads again after the first refusal, then saves.
+        for answer in [
+            ResultView::Admin(Panel::Sheet(full(ADMIN))),
+            ResultView::Error("Brak uprawnień."),
+        ] {
+            assert!(next(&mut s).is_some());
+            s.chat_result(0, answer);
+        }
+        let why = web!("settings.serverSaveFailed").to_owned();
+        assert_eq!(said(&s), Some((web!("srv.profile").into(), why)));
+        assert_eq!(s.sheet.form.value(0), "Klub");
+    }
+
+    #[test]
+    fn spaces_round_a_name_are_no_change() {
+        let mut s = opened(1280, 800, ADMIN, "owner", Pane::Overview);
+        typed(&mut s, Hit::Field(0), " Ognisko ");
+        assert!(!s.sheet.dirty());
+        typed(&mut s, Hit::Field(0), "Ognisko 2");
+        assert!(s.sheet.dirty());
+    }
+
+    /// As many UTF-16 units as the browser's `maxlength` lets in.
+    #[test]
+    fn a_topic_has_lines_and_an_end() {
+        let mut s = scoped(ADMIN, |s| s.open_channel_settings("c1"));
+        typed(&mut s, Hit::Field(1), "Plany");
+        s.event(Event::Key(Key::Enter), 0);
+        s.event(Event::Text("i gry".into()), 0);
+        assert_eq!(s.sheet.form.value(1), "Plany\ni gry");
+        assert!(s.take_action().is_none());
+        typed(&mut s, Hit::Field(1), &"🔥".repeat(200));
+        assert_eq!(s.sheet.form.value(1).chars().count(), ABOUT_MOST / 2);
+    }
+
+    #[test]
+    fn a_count_stands_beside_its_heading() {
+        let s = opened(1280, 800, ADMIN, "owner", Pane::Members);
+        let f = s.sheet_frame();
+        let beside = f.paint.windows(2).find_map(|p| match p {
+            [Paint::Own(pill, _), Paint::Heading(x, y, title)] => {
+                let end = x + Face::new(14, 600).width(title) as i32;
+                Some((*pill, end, y + 7))
+            }
+            _ => None,
+        });
+        let (pill, end, middle) = beside.unwrap();
+        assert_eq!(pill.x, end + 8);
+        assert!((pill.y + pill.height as i32 / 2 - middle).abs() <= 2);
+    }
+}

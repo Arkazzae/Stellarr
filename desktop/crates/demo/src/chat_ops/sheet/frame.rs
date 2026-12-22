@@ -9,7 +9,7 @@ use crate::settings_frame::{Danger, Dragged, PaneList, PaneTab, SaveBar, Scrolle
 use crate::shell::Bar;
 use panes::{Block, Control, Mark, Tone};
 use sorting::Sort;
-use stellarr_ui::icons::{avatar, avatar_index, draw as icon};
+use stellarr_ui::icons::draw as icon;
 use stellarr_ui::motion::Pose;
 use stellarr_ui::text::{
     Face, centred, centred_in, draw_weighted, in_input, line_count, weighted_width,
@@ -44,6 +44,8 @@ pub(super) enum Paint {
     Heading(i32, i32, String),
     /// A row's title in its web weight over its wrapped detail.
     Copy(Rect, String, String, Face),
+    /// The same in a row of the settings, in exact places.
+    Label(Rect, form::Label),
     Text(Rect, String, u32, Color),
     /// Text in a web weight, wrapped at the given line pitch.
     Faced(Rect, String, Face, u32, Color),
@@ -67,7 +69,6 @@ pub(super) enum Paint {
     Rail(Rect, bool, String),
     Glyph(Rect, bool),
     Fresh(Rect),
-    Preview(Rect, Box<preview::Preview>),
     Grip(Rect, bool),
     /// The row being carried, held in its place.
     Lifted(Rect),
@@ -128,6 +129,9 @@ pub(super) struct Frame {
     /// A short dialog's title and sentence, wrapped.
     pub head: Vec<HeadLine>,
     pub menu: Option<super::menu::Placed>,
+    /// What the height of the piece placed last leaves out, in 64ths of a
+    /// pixel.
+    pub spare: i32,
 }
 impl Frame {
     /// Whether a control can be used now: a question and an open menu each
@@ -194,7 +198,7 @@ fn tall(buttons: &[panes::Button], place: Place) -> u32 {
     heights.max().unwrap_or(0)
 }
 /// Lays out buttons from the right edge, wrapping into rows 8 px apart.
-fn row_of(
+pub(super) fn row_of(
     buttons: &[panes::Button],
     right: i32,
     left: i32,
@@ -358,6 +362,7 @@ impl ChatScene {
             aside,
             head,
             menu: None,
+            spare: 0,
         };
         let close = if full {
             Rect::new(bar.x + bar.width as i32 - 52, bar.y + 12, 44, 44)
@@ -453,6 +458,7 @@ impl ChatScene {
             aside: None,
             head: vec![],
             menu: None,
+            spare: 0,
             shell: Some((shell, list)),
         };
         self.place_body(&mut f);
@@ -656,7 +662,9 @@ impl ChatScene {
             *y = snap(end);
             *rest = end - px(*y);
         };
-        let inner = if f.full { 16 } else { 20 };
+        // The line round a settings group is part of its box.
+        let edge = i32::from(f.shell.is_some());
+        let inner = if f.full { 16 } else { 20 } + edge;
         let ix = x0 + inner;
         let iw = w.saturating_sub(2 * inner as u32);
         let place = self.place();
@@ -664,9 +672,19 @@ impl ChatScene {
         let mut rows_in_card = 0;
         let close = |paint: &mut Vec<Paint>, card: &mut Option<(usize, i32)>, y: &mut i32| {
             if let Some((i, top)) = card.take() {
+                *y += edge;
                 paint[i] = Paint::Card(Rect::new(x0, top, w, (*y - top).max(0) as u32));
                 *y += gap;
             }
+        };
+        let open = |paint: &mut Vec<Paint>,
+                    card: &mut Option<(usize, i32)>,
+                    rows: &mut u32,
+                    y: &mut i32| {
+            *card = Some((paint.len(), *y));
+            paint.push(Paint::Rule(Rect::default()));
+            *rows = 0;
+            *y += edge;
         };
         for block in self.blocks() {
             let (sort, block) = match block {
@@ -686,9 +704,19 @@ impl ChatScene {
                     let at = HEADING.at(px(y) + rest);
                     f.paint.push(Paint::Heading(x0 + lead, at, title));
                     headed(&mut y, &mut rest);
-                    card = Some((f.paint.len(), y));
-                    f.paint.push(Paint::Rule(Rect::default()));
-                    rows_in_card = 0;
+                    open(&mut f.paint, &mut card, &mut rows_in_card, &mut y);
+                }
+                Block::Counted(title, count) => {
+                    close(&mut f.paint, &mut card, &mut y);
+                    let top = px(y) + rest;
+                    let count = overview::Count(count);
+                    let x = x0 + lead + HEADING.face().width(&title) as i32 + 8;
+                    let pill = count.at(x, top + HEADING.line() / 2);
+                    f.paint.push(Paint::Own(pill, Box::new(count)));
+                    let at = HEADING.at(top);
+                    f.paint.push(Paint::Heading(x0 + lead, at, title));
+                    headed(&mut y, &mut rest);
+                    open(&mut f.paint, &mut card, &mut rows_in_card, &mut y);
                 }
                 Block::Marked(mark, color, title) => {
                     close(&mut f.paint, &mut card, &mut y);
@@ -699,9 +727,7 @@ impl ChatScene {
                     let at = HEADING.at(px(y) + rest);
                     f.paint.push(Paint::Heading(r.x + 26, at, title));
                     headed(&mut y, &mut rest);
-                    card = Some((f.paint.len(), y));
-                    f.paint.push(Paint::Rule(Rect::default()));
-                    rows_in_card = 0;
+                    open(&mut f.paint, &mut card, &mut rows_in_card, &mut y);
                 }
                 Block::Headed(title, b) => {
                     close(&mut f.paint, &mut card, &mut y);
@@ -721,21 +747,20 @@ impl ChatScene {
                     f.targets.push((r, Hit::Act(b.act.clone()), true));
                     f.paint.push(Paint::Button(r, b));
                     y += bh as i32 + 8;
-                    card = Some((f.paint.len(), y));
-                    f.paint.push(Paint::Rule(Rect::default()));
-                    rows_in_card = 0;
+                    open(&mut f.paint, &mut card, &mut rows_in_card, &mut y);
                 }
                 Block::Own(piece) => {
                     if card.is_none() {
-                        card = Some((f.paint.len(), y));
-                        f.paint.push(Paint::Rule(Rect::default()));
-                        rows_in_card = 0;
+                        open(&mut f.paint, &mut card, &mut rows_in_card, &mut y);
                     }
                     if piece.ruled() {
+                        let under = rows_in_card > 0;
                         rule(&mut f.paint, &mut rows_in_card, y);
+                        y += i32::from(under && piece.under_rule()) * edge;
                     }
                     let begins = piece.begins();
                     y += piece.place(f, Rect::new(ix, y, iw, 0)) as i32;
+                    rest += std::mem::take(&mut f.spare);
                     if begins {
                         rows_in_card = 0;
                     }
@@ -768,11 +793,11 @@ impl ChatScene {
                 }
                 Block::Foot(note, buttons) => {
                     if card.is_none() {
-                        card = Some((f.paint.len(), y));
-                        f.paint.push(Paint::Rule(Rect::default()));
-                        rows_in_card = 0;
+                        open(&mut f.paint, &mut card, &mut rows_in_card, &mut y);
                     }
+                    let under = i32::from(rows_in_card > 0) * edge;
                     rule(&mut f.paint, &mut rows_in_card, y);
+                    y += under;
                     // `.ss-foot`: the note stays beside its buttons while it
                     // has 240 px, and stands over them when it would not.
                     let need: u32 = buttons.iter().map(|b| sized(b, place) + 8).sum();
@@ -822,8 +847,8 @@ impl ChatScene {
                 }
                 Block::Preview(p) => {
                     close(&mut f.paint, &mut card, &mut y);
-                    let h = preview::height(&p);
-                    f.paint.push(Paint::Preview(Rect::new(x0, y, w, h), p));
+                    let h = p.tall(w, f.full);
+                    f.paint.push(Paint::Own(Rect::new(x0, y, w, h), p));
                     y += h as i32 + 24;
                 }
                 Block::Server(name) => {
@@ -889,7 +914,7 @@ impl ChatScene {
                 Block::Alert(text) if card.is_some() => {
                     // Inside a card it keeps the rows' inset and sits under
                     // the row it refuses, as the web's line under a field.
-                    let pad = if rows_in_card == 0 { 14 } else { 0 };
+                    let pad = if rows_in_card == 0 { 14 } else { -4 * edge };
                     let h = text_height(&text, 13, iw, 19);
                     f.paint
                         .push(Paint::Text(Rect::new(ix, y + pad, iw, h), text, 13, RED));
@@ -916,9 +941,18 @@ impl ChatScene {
                 }
                 Block::Row(title, detail, control) => {
                     if card.is_none() {
-                        card = Some((f.paint.len(), y));
-                        f.paint.push(Paint::Rule(Rect::default()));
-                        rows_in_card = 0;
+                        open(&mut f.paint, &mut card, &mut rows_in_card, &mut y);
+                    }
+                    if f.shell.is_some() {
+                        // The rule over a row is a pixel of it.
+                        let under = px(i32::from(rows_in_card > 0));
+                        rule(&mut f.paint, &mut rows_in_card, y);
+                        let top = px(y) + rest + under;
+                        let end =
+                            top + self.place_form_row(f, (ix, top, iw), (title, detail), control);
+                        y = snap(end);
+                        rest = end - px(y);
+                        continue;
                     }
                     rule(&mut f.paint, &mut rows_in_card, y);
                     let switch = matches!(control, Control::Switch(..) | Control::Radio(..));
@@ -955,7 +989,7 @@ impl ChatScene {
                             f.paint.push(Paint::Field(r, *i, false, "", None));
                             42
                         }
-                        Control::Area(i, hint) => {
+                        Control::Area(i, hint) | Control::Counted(i, hint, _) => {
                             let r = Rect::new(cx, cy, cw, 96);
                             f.paint.push(Paint::Field(r, *i, true, hint, None));
                             f.targets.push((r, Hit::Field(*i), true));
@@ -1003,6 +1037,8 @@ impl ChatScene {
                             f.targets.push((r, Hit::Act(act.clone()), true));
                             lh
                         }
+                        // The server's own, which no dialog has.
+                        Control::Picture(_) => 0,
                     };
                     let content = if below {
                         label_h + 10 + control_h
@@ -1035,9 +1071,7 @@ impl ChatScene {
                     buttons,
                 } => {
                     if card.is_none() {
-                        card = Some((f.paint.len(), y));
-                        f.paint.push(Paint::Rule(Rect::default()));
-                        rows_in_card = 0;
+                        open(&mut f.paint, &mut card, &mut rows_in_card, &mut y);
                     }
                     rule(&mut f.paint, &mut rows_in_card, y);
                     // A sorted row is carried by the handle at its start.
@@ -1099,6 +1133,10 @@ impl ChatScene {
                     y += h;
                 }
             }
+            // A row that ends between two pixels hands that on.
+            let end = px(y) + rest;
+            y = snap(end);
+            rest = end - px(y);
             if let Some(sort) = sort {
                 f.sorts
                     .push((Rect::new(x0, top, w, (y - top).max(0) as u32), sort));
@@ -1201,7 +1239,7 @@ impl ChatScene {
             let (title, detail) = self.bar_text();
             self.paint_settings_sheet(s, shell, (&title, detail), sheet.scroll);
             if let Some(mark) = shell.owner() {
-                self.server_mark(s, mark);
+                self.server_mark(s, mark, 11, Face::new(13, 700));
             }
             let (name, caption) = self.sheet_heading();
             self.paint_settings_owner(s, shell, &name, caption);
@@ -1283,6 +1321,7 @@ impl ChatScene {
                             draw(s, r.x, r.y + 22 + i as i32 * 19, line, 13, DIM);
                         }
                     }),
+                    Paint::Label(r, label) => label.paint(s, *r),
                     Paint::Text(r, text, size, color) => {
                         let pitch = *size + 6;
                         let top = r.y + centred_in(*size, 100 * pitch, pitch);
@@ -1408,6 +1447,11 @@ impl ChatScene {
                         s.rounded(*r, 10, SOFT);
                         tag_face().draw(s, r.x + 7, r.y + 2, text, LILAC);
                     }
+                    Paint::Choice(r, label) if matches!(sheet.scope, Scope::Channel(_)) => {
+                        kit.field(s, *r, Well::Set, at(*r), false);
+                        let face = form::field_face(self.geometry.w);
+                        form::paint_native(s, *r, label, face);
+                    }
                     Paint::Choice(r, label) => {
                         let open = self
                             .open_pick()
@@ -1461,7 +1505,6 @@ impl ChatScene {
                     Paint::Fresh(r) => {
                         s.rounded(*r, 10, SOFT);
                     }
-                    Paint::Preview(r, p) => preview::draw_preview(s, *r, p, c),
                     Paint::Grip(r, on) => {
                         let hot = *on || hover_at(*r) && f.body.contains(r.x + 1, r.y + 1);
                         if hot {
@@ -1762,7 +1805,6 @@ impl ChatScene {
                                 | Act::DeleteRole(_)
                                 | Act::DeleteEmoji(_)
                                 | Act::RemoveSound(..)
-                                | Act::RemoveIcon(_)
                                 | Act::DeleteChannel(_)
                                 | Act::DeleteSection(_)
                                 | Act::DeleteServer
@@ -1795,35 +1837,9 @@ impl ChatScene {
             kit.ring(s, r, 8);
         }
     }
-    fn server_mark(&self, s: &mut Surface, r: Rect) {
-        if let Some(path) = self.shell.server_icons.get(&self.shell.server)
-            && self.draw_server_icon(s, path, r)
-        {
-            return;
-        }
-        s.rounded(r, 11, BRAND);
-        let name = self.live.as_ref().map_or("", |l| l.server.as_str());
-        let initials = name
-            .split_whitespace()
-            .filter_map(|w| w.chars().next())
-            .take(2)
-            .collect::<String>()
-            .to_uppercase();
-        // `.sv-brand .ss-mark`, 13/700.
-        let face = Face::new(13, 700);
-        let tw = face.width(&initials) as i32;
-        face.draw(
-            s,
-            r.x + (r.width as i32 - tw) / 2,
-            r.y + centred(13, r.height),
-            &initials,
-            ON_BRAND,
-        );
-    }
     fn mark(&self, s: &mut Surface, r: Rect, mark: &Mark) {
         match mark {
             Mark::None => {}
-            Mark::Avatar(id) => avatar(s, avatar_index(id), r.x, r.y, r.width),
             Mark::Person(id, presence) => {
                 // `.av-sm`: the picture or mascot on the person's colour,
                 // drained while away, and the status dot.
@@ -2051,11 +2067,13 @@ impl ChatScene {
             }
         }
     }
+    /// Whether a field holds more than a line.
     fn sheet_area(&self, i: usize) -> bool {
         if self.sheet.scope == Scope::NewServer {
             return i == making::ABOUT;
         }
-        self.sheet.pane == Pane::Overview && i == 1
+        // The server's description, or a channel's topic.
+        matches!(self.sheet.pane, Pane::Overview | Pane::Room) && i == 1
     }
     fn sheet_draft(&mut self) -> Option<&mut Draft> {
         let sound = self.sheet.sound.is_some() && self.sheet.waiting(Wait::Save);
@@ -2083,15 +2101,17 @@ impl ChatScene {
         let limit: usize = match (self.sheet.focus.clone(), self.sheet.pane) {
             (Some(Hit::Field(_)), _) if self.sheet.scope == Scope::Discover => 512,
             (Some(Hit::Field(making::NAME)), _) if self.sheet.scope == Scope::NewServer => 80,
-            (Some(Hit::Field(making::ABOUT)), _) if self.sheet.scope == Scope::NewServer => 280,
+            (Some(Hit::Field(making::ABOUT)), _) if self.sheet.scope == Scope::NewServer => {
+                overview::ABOUT_MOST
+            }
             (Some(Hit::Field(_)), _) if self.sheet.scope == Scope::NewServer => 60,
             (Some(Hit::Field(0)), Pane::Overview) => 80,
-            (Some(Hit::Field(_)), Pane::Overview) => 280,
+            (Some(Hit::Field(_)), Pane::Overview) => overview::ABOUT_MOST,
             (Some(Hit::Field(_)), Pane::Emoji) => 32,
             (Some(Hit::Field(_)), Pane::Webhooks) => 64,
             (Some(Hit::Field(_)), Pane::Roles) => 32,
             (Some(Hit::Field(_)), Pane::Sounds) => sounds::NAME_LIMIT,
-            (Some(Hit::Field(1)), Pane::Room) => 1024,
+            (Some(Hit::Field(1)), Pane::Room) => overview::ABOUT_MOST,
             (Some(Hit::Field(_)), Pane::Room) => 60,
             (Some(Hit::Typed), _) => 200,
             _ => 100,
@@ -2108,21 +2128,14 @@ impl ChatScene {
         if self.sheet.pane == Pane::Emoji {
             value = emoji::sanitised(&value);
         }
-        // A sound's name counts UTF-16 units, as the web and the API do.
-        let units = self.sheet.pane == Pane::Sounds;
         let Some(d) = self.sheet_draft() else { return };
-        let count = |t: &str| {
-            if units {
-                t.encode_utf16().count()
-            } else {
-                t.chars().count()
-            }
-        };
+        // The web's `maxlength` counts UTF-16 units.
+        let count = |t: &str| t.encode_utf16().count();
         let mut room = limit.saturating_sub(count(&d.body) - count(&d.body[d.selection()]));
         let value: String = value
             .chars()
             .take_while(|c| {
-                let n = if units { c.len_utf16() } else { 1 };
+                let n = c.len_utf16();
                 let fits = n <= room;
                 room = room.saturating_sub(n);
                 fits
@@ -2180,8 +2193,18 @@ impl ChatScene {
         }
     }
 }
-/// A `.set-input`; `faces` sets the one-line text and the hint where the
-/// web types a field as the row it stands for.
+/// The lines of a text area `w` wide: words wrap, and a line break breaks.
+fn written(text: &str, face: Face, w: u32) -> Vec<&str> {
+    let mut lines = vec![];
+    for part in text.split('\n') {
+        let before = lines.len();
+        lines.extend(face.wrap(part, w.max(1)));
+        if lines.len() == before {
+            lines.push("")
+        }
+    }
+    lines
+}
 /// What stands in the box of a text field, and its caret while `on`.
 pub(super) fn typing(
     s: &mut Surface,
@@ -2202,7 +2225,8 @@ pub(super) fn typing(
     // caret stands a pixel out of the text at either end.
     let first = |face: Face| {
         r.y + if area {
-            12 + centred_in(14, 14 * 155, 14 * 155 / 100)
+            let line = face.size() * 155;
+            12 + centred_in(face.size(), line, line / 100)
         } else {
             in_input(face.size(), r.height)
         }
@@ -2218,26 +2242,16 @@ pub(super) fn typing(
             return;
         }
         if area {
-            let mut y = first(face);
-            for line in body
-                .split('\n')
-                .flat_map(|p| wrap(p, 14, inner.width.max(1)).collect::<Vec<_>>())
-            {
-                draw(s, inner.x, y, line, 14, INK);
-                y += 20;
+            let row = |i: usize| first(face) + i as i32 * (face.size() * 155) as i32 / 100;
+            let lines = |text| written(text, face, inner.width);
+            for (i, line) in lines(body).into_iter().enumerate() {
+                face.draw(s, inner.x, row(i), line, BODY);
             }
             if on {
-                let before = &body[..caret.min(body.len())];
-                let lines: Vec<_> = before
-                    .split('\n')
-                    .flat_map(|p| {
-                        let v: Vec<_> = wrap(p, 14, inner.width.max(1)).collect();
-                        if v.is_empty() { vec![""] } else { v }
-                    })
-                    .collect();
-                let row = lines.len().saturating_sub(1) as i32;
-                let cx = width(lines.last().copied().unwrap_or(""), 14) as i32;
-                s.fill(caret_bar(inner.x + cx, first(face) + row * 20, face), INK);
+                let before = lines(&body[..caret.min(body.len())]);
+                let last = before.last().copied().unwrap_or("");
+                let x = inner.x + face.width(last) as i32;
+                s.fill(caret_bar(x, row(before.len().max(1) - 1), face), INK);
             }
             return;
         }

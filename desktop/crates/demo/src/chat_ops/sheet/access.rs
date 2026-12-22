@@ -358,11 +358,12 @@ impl ChatScene {
         f.paint
             .iter()
             .filter_map(|p| match p {
-                Paint::Copy(at, title, _, _) if !title.is_empty() => Some((*at, title)),
+                Paint::Copy(at, title, _, _) if !title.is_empty() => Some((*at, title.as_str())),
+                Paint::Label(at, label) => Some((*at, label.title())),
                 _ => None,
             })
             .filter(|(at, _)| at.y <= middle && at.y + at.height as i32 + 12 >= r.y)
             .max_by_key(|(at, _)| at.y)
-            .map(|(_, title)| title.clone())
+            .map(|(_, title)| title.to_owned())
     }
 }

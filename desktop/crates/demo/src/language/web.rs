@@ -397,6 +397,7 @@ macro_rules! web {
     ("channel.placeHint") => { tr!("Nazwij go tam, gdzie stanie.", "Name it where it will sit.", "Nennen Sie es, wo es sitzen wird.") };
     ("channel.placeHow") => { tr!("Znak przełącza tekstowy i głosowy, a + przenosi go do innej grupy.", "The mark switches text and voice, and + moves it to another group.", "Die Markierung schaltet Text und Stimme und + bewegt sie in eine andere Gruppe.") };
     ("channel.settings") => { tr!("Ustawienia kanału", "Channel settings", "Kanaleinstellungen") };
+    ("channel.settingsSaveFailed") => { tr!("Nie udało się zapisać zmian kanału.", "The channel changes could not be saved.", "Die Kanalwechsel konnten nicht gespeichert werden.") };
     ("channel.slowMode") => { tr!("Tryb powolny", "Slow mode", "Langsamer Modus") };
     ("channel.slowMode.10") => { tr!("10 sekund", "10 seconds", "10 Sekunden") };
     ("channel.slowMode.30") => { tr!("30 sekund", "30 seconds", "30 Sekunden") };
@@ -1202,6 +1203,7 @@ macro_rules! web {
     ("section.permissionsDetailText") => { tr!("Kanały w tej sekcji dziedziczą to ustawienie, chyba że kanał ma własny wyjątek. Wyjątek kanału zawsze wygrywa.", "Channels in this section inherit this setting unless the channel has its own exception. The channel's exception always wins.", "Kanäle in diesem Abschnitt erben diese Einstellung, es sei denn, der Kanal hat eine eigene Ausnahme. Die Ausnahme des Kanals gewinnt immer.") };
     ("section.previewDetail") => { tr!("Kanały przenosisz z menu kanału albo przeciągając je w szynie. Usunąć można tylko pustą sekcję.", "Move channels from a channel's menu, or by dragging them in the rail. Only an empty section can be deleted.", "Verschieben Sie Kanäle aus dem Menü eines Kanals oder ziehen Sie sie in die Schiene. Nur ein leerer Abschnitt kann gelöscht werden.") };
     ("section.removeFromSection") => { tr!("Usuń z sekcji", "Remove from section", "Aus dem Bereich entfernen") };
+    ("section.saveFailed") => { tr!("Nie udało się zapisać zmian sekcji.", "The section changes could not be saved.", "Die Abschnittsänderungen konnten nicht gespeichert werden.") };
     ("section.settings") => { tr!("Ustawienia sekcji", "Section settings", "Bereichseinstellungen") };
     ("section.title") => { tr!("Sekcja", "Section", "Bereich") };
     ("security.codes.none") => { tr!("Nie masz już kodów zapasowych. Gdy stracisz drugi krok, nic innego Cię nie wpuści.", "None left. If you lose your second step, nothing else gets you in.", "Keine Codes mehr übrig. Geht Ihr zweiter Faktor verloren, können Sie sich nicht mehr anmelden.") };
@@ -1358,6 +1360,7 @@ macro_rules! web {
     ("settings.security.title") => { tr!("Logowanie i bezpieczeństwo", "Login and security", "Anmeldung und Sicherheit") };
     ("settings.serverDescriptionPlaceholder") => { tr!("O czym jest ten serwer?", "What is this server about?", "Worum geht es bei diesem Server?") };
     ("settings.serverNameDetail") => { tr!("Widoczna wszędzie tam, gdzie widać ten serwer.", "Visible anywhere this server appears.", "Überall sichtbar, wo dieser Server angezeigt wird.") };
+    ("settings.serverSaveFailed") => { tr!("Nie udało się zapisać ustawień serwera.", "Server settings could not be saved.", "Server-Einstellungen konnten nicht gespeichert werden.") };
     ("settings.sessions.detail") => { tr!("Gdzie jesteś zalogowany i co działo się z kontem", "Where you are signed in and what happened to the account", "Aktive Sitzungen und letzte Kontoaktivitäten") };
     ("settings.sessions.title") => { tr!("Sesje i urządzenia", "Sessions and devices", "Sitzungen und Geräte") };
     ("settings.shortcuts.detail") => { tr!("Co aplikacja rozumie z klawiatury", "How the app responds to your keyboard", "Wie die App auf Ihre Tastatur reagiert") };
@@ -1646,6 +1649,10 @@ macro_rules! web {
     ("srv.iconAdd") => { tr!("Dodaj ikonę serwera", "Add server icon", "Server-Symbol hinzufügen") };
     ("srv.iconChange") => { tr!("Zmień ikonę serwera", "Change server icon", "Server-Symbol ändern") };
     ("srv.iconDetail") => { tr!("JPEG, PNG, GIF lub WebP, do 4 MB. Ustaw kadr przed zapisaniem.", "JPEG, PNG, GIF or WebP, up to 4 MB. Frame the icon before saving.", "JPEG, PNG, GIF oder WebP, bis zu 4 MB. Rahmen Sie das Symbol vor dem Speichern.") };
+    ("srv.inviteOnly") => { tr!("Tylko z zaproszeniem", "Invite only", "Nur mit Einladung") };
+    ("srv.invitePreview.detail") => { tr!("Gdy serwer jest publiczny, tę samą kartę widać w Odkrywaniu. Podgląd zmienia się, zanim zapiszesz.", "When the server is public, the same card shows in Discover. The preview changes before you save.", "Wenn der Server öffentlich ist, wird dieselbe Karte in Discover angezeigt. Die Vorschau ändert sich, bevor Sie speichern.") };
+    ("srv.invitePreview.label") => { tr!("W zaproszeniu", "In an invite", "In einer Einladung") };
+    ("srv.invitePreview.title") => { tr!("Tak zobaczy go osoba z linkiem", "What someone with the link sees", "Was jemand mit dem Link sieht") };
     ("srv.invites.copy") => { tr!("Kopiuj link", "Copy link", "Link kopieren") };
     ("srv.invites.empty") => { tr!("Brak linków. Utwórz link i wyślij go osobom, które chcesz tu mieć.", "No invite links. Make one and send it to the people you want here.", "Keine Einladungslinks. Machen Sie einen und schicken Sie ihn an die Leute, die Sie hier wollen.") };
     ("srv.invites.note") => { tr!("Nowy link działa 7 dni albo 25 użyć, zależnie od tego, co nastąpi pierwsze.", "A new link works for 7 days or 25 uses, whichever comes first.", "Ein neuer Link funktioniert für 7 Tage oder 25 Verwendungen, je nachdem, was zuerst eintritt.") };
@@ -1665,6 +1672,7 @@ macro_rules! web {
     ("srv.nav.roles") => { tr!("Role", "Roles", "Rollen") };
     ("srv.nav.soundboard") => { tr!("Soundboard", "Soundboard", "Soundboard") };
     ("srv.nav.webhooks") => { tr!("Webhooki", "Webhooks", "Webhooks") };
+    ("srv.noDescription") => { tr!("Brak opisu", "No description yet", "Noch keine Beschreibung") };
     ("srv.ownerDetail") => { tr!("Tylko właściciel może usunąć serwer albo go przekazać. Po przekazaniu dostajesz rolę domyślną.", "Only the owner can delete the server or hand it over. After a transfer you get the default role.", "Nur der Eigentümer kann den Server löschen oder übergeben. Nach einer Übertragung erhalten Sie die Standardrolle.") };
     ("srv.ownerYou") => { tr!("Jesteś właścicielem serwera", "You own this server", "Sie besitzen diesen Server") };
     ("srv.ownership") => { tr!("Własność", "Ownership", "Eigentum") };
@@ -1687,6 +1695,7 @@ macro_rules! web {
     ("srv.perm.viewAuditLog") => { tr!("Podgląd, kto co zmienił na serwerze.", "See who changed what on the server.", "Nachsehen, wer was auf dem Server geändert hat.") };
     ("srv.perm.viewChannel") => { tr!("Widzenie kanałów i czytanie tego, co się na nich mówi. Kanał, do którego ktoś nie ma dostępu, dla niego nie istnieje.", "See channels and read what is said in them. A channel denied to someone does not exist for them.", "Kanäle sehen und deren Nachrichten lesen. Ohne diese Berechtigung bleibt der betreffende Kanal unsichtbar.") };
     ("srv.profile") => { tr!("Profil", "Profile", "Profil") };
+    ("srv.public") => { tr!("Publiczny · w Odkrywaniu", "Public · in Discover", "Öffentlich · in Discover") };
     ("srv.publicDetail") => { tr!("Każdy znajdzie go w Odkrywaniu i dołączy bez zaproszenia. Wyłączony: dołączyć można tylko przez zaproszenie.", "Anyone can find it in Discover and join without an invite. When off, people join only through an invite.", "Jeder kann es in Discover finden und ohne Einladung mitmachen. Wenn sie aus sind, schließen sich die Leute nur durch eine Einladung an.") };
     ("srv.roles.back") => { tr!("Wszystkie role", "All roles", "Alle Rollen") };
     ("srv.roles.colMembers") => { tr!("Członkowie", "Members", "Mitglieder") };
@@ -1727,6 +1736,7 @@ macro_rules! web {
     ("srv.transfer.placeholder") => { tr!("Wybierz osobę", "Choose a member", "Wählen Sie ein Mitglied") };
     ("srv.transfer.title") => { tr!("Przekazać serwer?", "Transfer ownership", "Inhaberschaft übertragen") };
     ("srv.visibility") => { tr!("Widoczność", "Visibility", "Sichtbarkeit") };
+    ("srv.visibilityFailed") => { tr!("Nie udało się zmienić widoczności.", "The visibility could not be changed.", "Die Sichtbarkeit konnte nicht verändert werden.") };
     ("srv.webhooks.channel") => { tr!("Kanał", "Channel", "Kanal") };
     ("srv.webhooks.channelUnknown") => { tr!("nieznany kanał", "unknown channel", "unbekannter Kanal") };
     ("srv.webhooks.create") => { tr!("Utwórz webhook", "Create webhook", "Webhook erstellen") };
@@ -2179,10 +2189,12 @@ macro_rules! web_form {
     ("srv.members.joined") => { tr!("Dołączył(a) {date}", "Joined {date}", "Beigetreten am {date}") };
     ("srv.members.more") => { tr!("Więcej dla {name}", "More for {name}", "Mehr für {name}") };
     ("srv.members.role") => { tr!("Rola {name}: {role}", "Role of {name}: {role}", "Rolle von {name}: {role}") };
+    ("srv.ownerIs") => { tr!("{name} jest właścicielem serwera", "{name} owns this server", "{name} besitzt diesen Server") };
     ("srv.roles.andMore") => { tr!("{names} i jeszcze {count}", "{names} and {count} more", "{names} und {count} weitere") };
     ("srv.roles.deleteFallback") => { tr!("Osoby z tą rolą ({people}) dostaną rolę domyślną.", "The {people} with it get the default role.", "Die {people} mit ihr erhält die Standardrolle.") };
     ("srv.roles.edit") => { tr!("Edytuj rolę {name}", "Edit role {name}", "Rolle {name} bearbeiten") };
     ("srv.roles.holders") => { tr!("{people} z tą rolą.", "{people} with this role.", "{people} mit dieser Rolle.") };
+    ("srv.since") => { tr!("Od {date}", "Since {date}", "Seit {date}") };
     ("srv.webhooks.count") => { tr!("{count} z {limit}", "{count} of {limit}", "{count} von {limit}") };
     ("srv.webhooks.deleteLabel") => { tr!("Usuń webhook {name}", "Delete {name}", "{name} löschen") };
     ("srv.webhooks.err.name") => { tr!("Podaj nazwę do {bytes} bajtów, bez znaków sterujących.", "Give it a name of at most {bytes} bytes, without control characters.", "Geben Sie einen Namen mit höchstens {bytes} Bytes ohne Steuerzeichen ein.") };

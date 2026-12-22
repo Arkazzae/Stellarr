@@ -339,7 +339,7 @@ impl ChatScene {
                     b.push(Block::Row(
                         web!("channel.topic").into(),
                         web!("channel.topicDetail").into(),
-                        Control::Input(1, web!("channel.topicPlaceholder")),
+                        Control::Area(1, web!("channel.topicPlaceholder")),
                     ));
                     b.push(Block::Row(
                         web!("channel.slowMode").into(),
@@ -352,6 +352,7 @@ impl ChatScene {
                     web!("channel.hideAfterInactivityDetail").into(),
                     Control::Choice(2, hide_label(number(2))),
                 ));
+                s.refused(b);
             }
             (Scope::Section(id), Pane::Room) => {
                 if let Some(p) = self.section_preview(c, id) {
@@ -363,6 +364,7 @@ impl ChatScene {
                     web!("section.nameDetail").into(),
                     Control::Input(0, ""),
                 ));
+                s.refused(b);
             }
             (_, Pane::Alerts) => {
                 let title = web!("channel.notifications");

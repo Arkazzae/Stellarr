@@ -171,6 +171,7 @@ pub(super) fn shown(s: &ChatScene) -> String {
             Block::Section(t) | Block::Marked(_, _, t) | Block::Note(t) | Block::Alert(t) => {
                 out += &t
             }
+            Block::Counted(t, n) => out += &format!("{t} {n}"),
             Block::Row(t, d, c) => {
                 out += &t;
                 out += &d;
