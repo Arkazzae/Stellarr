@@ -2581,6 +2581,33 @@ fn a_thread_message_is_rewritten_in_place_with_the_channels_editor() {
     assert_eq!(c.thread_caption(), "ok!");
 }
 
+/// The thread's editor sends a long edit as the channel's does.
+#[test]
+fn a_long_edit_in_a_thread_goes_as_code_and_one_too_long_stays() {
+    use crate::code::{fenced, languages::Language};
+    let mut c = scene(1440, 900);
+    load(&mut c, false, 4);
+    c.open_thread_edit("3");
+    let rewrite = |c: &mut ChatScene, text: String| {
+        c.event(Event::Key(Key::SelectAll), 0);
+        c.event(Event::Text(text), 0);
+        c.event(Event::Key(Key::Enter), 0);
+        c.take_action()
+    };
+    let height = |c: &ChatScene| c.panel.reader.as_ref().unwrap().timeline.height(3);
+    c.event(Event::Text("a\n".repeat(20)), 0);
+    let before = height(&c);
+    assert_eq!(rewrite(&mut c, "a\n".repeat(60_000)), None);
+    let t = c.panel.reader.as_ref().unwrap();
+    let edit = t.rows[3].edit.as_ref().unwrap();
+    assert!(edit.problem().is_some() && !edit.saving());
+    assert!(height(&c) > before);
+    let code = "fn f() {\n\tg();\n}\n".repeat(1_500);
+    let block = fenced(Language::guess(&code).id(), &code);
+    let sent = Some(Action::Edit(0, "3".into(), block));
+    assert_eq!(rewrite(&mut c, code), sent);
+}
+
 #[test]
 #[ignore = "writes thread entry previews to STELLARR_PREVIEW_DIR"]
 fn preview_thread_entries() {

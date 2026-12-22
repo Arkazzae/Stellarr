@@ -1486,6 +1486,44 @@ fn an_editor_says_what_its_keys_do_on_two_lines_in_a_narrow_window() {
     assert_eq!(foot(&c), (8, wide));
 }
 
+/// More words than a message takes go as a block of code, tabs and all. What
+/// no message holds, the fence counted, stays in the editor, which says why.
+#[test]
+fn a_long_edit_goes_as_code_and_one_too_long_stays() {
+    use crate::code::{fenced, languages::Language};
+    let mut c = scene(1280, 800);
+    sync(&mut c, &[wire("a", ME, "Hej")]);
+    let rewrite = |c: &mut ChatScene, text: String| {
+        c.event(Event::Key(Key::SelectAll), 0);
+        c.event(Event::Text(text), 0);
+        c.event(Event::Key(Key::Enter), 0);
+        c.take_action()
+    };
+    let sent = |text: String| Some(Action::Edit(0, "a".into(), text));
+    let code = "fn f() {\n\tg();\n}\n".repeat(1_500);
+    c.activate(Edit(0));
+    let block = fenced(Language::guess(&code).id(), &code);
+    assert_eq!(rewrite(&mut c, code), sent(block));
+    c.finish_send(0, None);
+    c.activate(Edit(0));
+    let tall = |c: &ChatScene| c.room().timeline.height(0);
+    // Up to what a message of words takes they go as they are.
+    let most = "a".repeat(20_000);
+    assert_eq!(rewrite(&mut c, most.clone()), sent(most));
+    c.finish_send(0, Some("refused"));
+    for units in [99_999, 100_001] {
+        c.event(Event::Text("b".into()), 0);
+        let before = tall(&c);
+        assert_eq!(rewrite(&mut c, "a".repeat(units)), None);
+        let edit = c.room().messages[0].edit.as_ref().unwrap();
+        assert_eq!(edit.problem(), Draft::refused(&"a".repeat(100_001)));
+        assert!(edit.problem().is_some() && !edit.saving());
+        assert_eq!(edit.draft.body.len(), units);
+        assert!(tall(&c) > before);
+    }
+    assert_eq!(rewrite(&mut c, "Cześć".into()), sent("Cześć".into()));
+}
+
 #[test]
 fn a_drag_in_the_editor_marks_words_and_the_input_method_follows_its_caret() {
     let mut c = scene(1280, 800);

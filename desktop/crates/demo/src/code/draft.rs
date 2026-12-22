@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use stellarr_ui::text::mono;
 
 /// The most a message of words holds, in UTF-16 units: `MESSAGE_MAX_LENGTH`.
-const WORDS: usize = 20_000;
+pub(super) const WORDS: usize = 20_000;
 /// The most a block of code holds, its fence included:
 /// `CODE_MESSAGE_MAX_LENGTH`.
 pub(crate) const MOST: usize = 100_000;
@@ -121,7 +121,7 @@ impl Read {
         (4 * cell).max(digits * cell + 14 * cell / 10)
     }
 }
-fn units(text: &str) -> usize {
+pub(super) fn units(text: &str) -> usize {
     text.encode_utf16().count()
 }
 

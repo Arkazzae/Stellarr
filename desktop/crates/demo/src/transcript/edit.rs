@@ -3,6 +3,7 @@
 //! A refusal keeps the editor open with the text intact, and the composer's
 //! own draft is never touched.
 use super::*;
+use crate::composer::LineMemo;
 use crate::controls::{self, Look, Place, State};
 use stellarr_ui::motion::Pose;
 use stellarr_ui::text::{Face, LineBox};
@@ -36,6 +37,8 @@ const SAID_GAP: u32 = 8;
 
 pub(crate) struct Editing {
     pub(crate) draft: Draft,
+    /// How many lines the draft takes, asked several times a frame.
+    wrapped: LineMemo,
     /// What the message said when the editor opened.
     original: String,
     saving: bool,
@@ -81,6 +84,8 @@ pub(crate) enum EditSave {
     Wait,
     /// The words are unchanged: the editor just closes.
     Close,
+    /// No message holds as much: the editor stays and says this.
+    Refuse(&'static str),
     Send(String),
 }
 impl Editing {
@@ -91,6 +96,7 @@ impl Editing {
         draft.remember();
         Self {
             draft,
+            wrapped: LineMemo::default(),
             original: text,
             saving: false,
             error: None,
@@ -121,15 +127,19 @@ impl Editing {
     pub(crate) fn saving(&self) -> bool {
         self.saving
     }
+    /// More than a message of words takes goes as a block of code, in the
+    /// language it looks like, as a new message does.
     pub(crate) fn save(&self) -> EditSave {
         if self.saving || self.empty() {
             return EditSave::Wait;
         }
-        let text = self.draft.body.trim().to_owned();
-        if text == self.original.trim() {
-            EditSave::Close
-        } else {
-            EditSave::Send(text)
+        if self.draft.body.trim() == self.original.trim() {
+            return EditSave::Close;
+        }
+        let content = self.draft.content();
+        match Draft::refused(&content) {
+            Some(why) => EditSave::Refuse(why),
+            None => EditSave::Send(content),
         }
     }
     /// The words went out; the editor waits for the answer.
@@ -137,14 +147,19 @@ impl Editing {
         self.saving = true;
         self.error = None;
     }
-    /// What the editor says when the server refused.
+    /// Why the last save did not go through.
     pub(crate) fn problem(&self) -> Option<&'static str> {
         self.error
     }
-    /// The server refused: the editor stays with the words and says so.
-    pub(crate) fn refused(&mut self) {
+    /// The words did not go out, or the server refused them: the editor
+    /// stays with them and says why.
+    pub(crate) fn refuse(&mut self, why: &'static str) {
         self.saving = false;
-        self.error = Some(web!("message.edit.failed"));
+        self.error = Some(why);
+    }
+    /// The server's refusal.
+    pub(crate) fn failed(&mut self) {
+        self.refuse(web!("message.edit.failed"))
     }
     /// A key or words for the field at `field`, and what a copy took. The
     /// keys are the composer's: Enter saves, Shift+Enter breaks a line,
@@ -166,9 +181,8 @@ impl Editing {
             }
             Event::Text(value) if !saving => {
                 preedit.clear();
-                let mut value = value.replace("\r\n", "\n").replace(['\r', '\t'], " ");
-                value.retain(|c| !c.is_control() || c == '\n');
-                self.draft.insert_limited(&value, 32768);
+                let value = self.draft.taken(value);
+                self.draft.write(&value);
                 self.error = None;
                 EditInput::Changed
             }
@@ -231,7 +245,7 @@ impl Editing {
     }
     fn field(&self, x: i32, y: i32) -> Rect {
         let w = self.inside();
-        let lines = self.draft.lines(w, self.hand()).len();
+        let lines = self.wrapped.count(&self.draft, w, self.hand());
         let high = self.hand().tall(lines).min(MOST);
         Rect::new(x + INSIDE_X, y + TOP + INSIDE_Y, w, high)
     }
@@ -380,6 +394,12 @@ impl ChatScene {
         let text = match edit.save() {
             EditSave::Wait => return,
             EditSave::Close => return self.close_inline_edit(i),
+            EditSave::Refuse(why) => {
+                if let Some(edit) = &mut self.rooms[a].messages[i].edit {
+                    edit.refuse(why)
+                }
+                return self.refit_row(i);
+            }
             EditSave::Send(text) => text,
         };
         let id = self.rooms[a].messages[i].id(i);
@@ -421,7 +441,7 @@ impl ChatScene {
         let row = &mut self.rooms[index].messages[i];
         if error.is_some() {
             if let Some(edit) = &mut row.edit {
-                edit.refused();
+                edit.failed();
             }
         } else {
             row.edit = None;

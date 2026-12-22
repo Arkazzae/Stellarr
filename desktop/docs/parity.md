@@ -81,7 +81,6 @@ Known differences:
 
 - The web's translation of messages is missing.
 - A message on its way offers only **Kopiuj tekst** before the server has it, where the web's other actions ask the server for an ID it does not know. A channel sends one message at a time.
-- An edit of more than 20,000 characters is refused by the server, where the web sends it as a block of code. A long new message goes as code in both.
 - A message inside a thread does not offer **Wątek**. The thread it opens on the web can never hold an answer.
 - A selection keeps the blank lines of a copied code block, which the web loses. A drag that begins on a link selects its words, where Chrome drags the link. Files, cards and players inside a selection leave nothing in the copied text. Chinese and Japanese words are taken sign by sign. Shift with the arrow keys does not extend a selection. Ctrl+A does nothing while a profile card is open.
 - Bold inside inline code is drawn in the regular weight, and a link under a spoiler gets no card.

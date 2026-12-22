@@ -76,7 +76,7 @@ impl ChatScene {
     /// Saves what the editor holds; unchanged words just close it.
     fn save_thread_edit(&mut self) {
         let a = self.active;
-        let Some(t) = self.panel.reader.as_ref().filter(|t| t.target.0 == a) else {
+        let Some(t) = self.panel.reader.as_mut().filter(|t| t.target.0 == a) else {
             return;
         };
         let Some(n) = t.editing() else {
@@ -85,10 +85,17 @@ impl ChatScene {
         let Some(id) = t.rows[n].wire().map(|m| m.id.clone()) else {
             return;
         };
-        let text = match t.rows[n].edit.as_ref().map(|edit| edit.save()) {
-            Some(EditSave::Send(text)) => text,
-            Some(EditSave::Close) => return self.close_thread_edit(),
-            Some(EditSave::Wait) | None => return,
+        let Some(edit) = t.rows[n].edit.as_mut() else {
+            return;
+        };
+        let text = match edit.save() {
+            EditSave::Wait => return,
+            EditSave::Close => return self.close_thread_edit(),
+            EditSave::Refuse(why) => {
+                edit.refuse(why);
+                return self.reflow_thread();
+            }
+            EditSave::Send(text) => text,
         };
         let Some(l) = &mut self.live else {
             return;
@@ -126,7 +133,7 @@ impl ChatScene {
         };
         if failed {
             if let Some(edit) = t.rows[n].edit.as_mut() {
-                edit.refused();
+                edit.failed();
             }
         } else {
             t.rows[n].edit = None;
