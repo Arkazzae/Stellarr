@@ -3,3 +3,9 @@ name = "stellarr-downloads"
 version = "0.1.0"
 edition = "2024"
 publish = false
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["fs"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_Storage_FileSystem"] }

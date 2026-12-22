@@ -17,12 +17,13 @@ use crate::{
     http::{Api, checked, read, valid_id},
 };
 use reqwest::multipart::{Form, Part};
+pub(crate) use saves::download;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
     io::Read,
     path::{Path, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
+    time::Duration,
 };
 pub use stellarr_cache::{Answer, Attachment, Embed, Poll, Reaction, Seconds};
 use stellarr_cache::{Cache, Quote};
@@ -1006,7 +1007,7 @@ impl UploadedPost {
 
 // 64 MiB can take almost nine minutes on a 1 Mbit/s uplink. Keep the
 // ordinary 15-second deadline for metadata requests and the message POST.
-pub(crate) const TRANSFER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(600);
+pub(crate) const TRANSFER_TIMEOUT: Duration = Duration::from_secs(600);
 pub const MAX_ATTACHMENTS: usize = 10;
 fn valid_batch(paths: &[PathBuf]) -> bool {
     (1..=MAX_ATTACHMENTS).contains(&paths.len())
@@ -1062,34 +1063,11 @@ pub(crate) async fn upload(api: &Api, source: uploads::Source) -> ResultWire<Att
     Ok(file)
 }
 
-/// Saves `file` in `dir`, counting into `got` the bytes that are in.
-pub(crate) async fn download(
-    api: &Api,
-    file: &Attachment,
-    dir: &Path,
-    got: &AtomicU64,
-) -> ResultWire<PathBuf> {
-    let bytes = read_counted(api, file, got).await?;
-    let (dir, file) = (dir.to_owned(), file.clone());
-    // The disk may be slow, and everything else here runs on one thread.
-    let save = move || stellarr_downloads::save(&dir, &file.name, &file.content_type, &bytes);
-    let saved = tokio::task::spawn_blocking(save).await;
-    let path = saved.ok().and_then(Result::ok);
-    path.ok_or("Nie udało się zapisać pliku w folderze Pobrane.")
-}
 async fn read_asset(api: &Api, file: &Attachment) -> ResultWire<Vec<u8>> {
-    read_counted(api, file, &AtomicU64::new(0)).await
-}
-async fn read_counted(api: &Api, file: &Attachment, got: &AtomicU64) -> ResultWire<Vec<u8>> {
-    if !valid_id(&file.id) || file.size > LIMIT {
+    if file.size > LIMIT {
         return Err(FILE_ERROR);
     }
-    // Never use a URL supplied by a message. The API client refuses redirects.
-    let req = api
-        .client
-        .get(format!("{}/assets/{}", api.origin, file.id))
-        .timeout(TRANSFER_TIMEOUT);
-    let mut res = checked(api.session(req)).await?;
+    let mut res = asset(api, file, TRANSFER_TIMEOUT).await?;
     // Its whole room at once: one that grows takes up to twice as much.
     let mut bytes = Vec::with_capacity(file.size as usize);
     while let Some(chunk) = res.chunk().await.map_err(|_| NETWORK)? {
@@ -1097,12 +1075,20 @@ async fn read_counted(api: &Api, file: &Attachment, got: &AtomicU64) -> ResultWi
             return Err(INVALID);
         }
         bytes.extend_from_slice(&chunk);
-        got.store(bytes.len() as u64, Ordering::Relaxed);
     }
     if bytes.len() as u64 != file.size {
         return Err(INVALID);
     }
     Ok(bytes)
+}
+/// The server's answer with `file`, which has to be in within `limit`.
+async fn asset(api: &Api, file: &Attachment, limit: Duration) -> ResultWire<reqwest::Response> {
+    if !valid_id(&file.id) {
+        return Err(FILE_ERROR);
+    }
+    // Never use a URL supplied by a message. The API client refuses redirects.
+    let address = format!("{}/assets/{}", api.origin, file.id);
+    checked(api.session(api.client.get(address).timeout(limit))).await
 }
 
 #[cfg(test)]

@@ -1899,6 +1899,7 @@ fn run(mode: Mode) -> Result<()> {
     // Only an interactive session keeps encryption keys between sign-ins.
     if matches!(mode, Mode::Interactive) {
         stellarr_client::keep_on_device();
+        stellarr_client::chat_ops::saves::tidy();
     }
     let events = EventLoop::<Wake>::with_user_event().build()?;
     events.set_control_flow(ControlFlow::Wait);

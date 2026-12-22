@@ -6,7 +6,7 @@
 //! internet. Nothing here opens a file.
 
 use std::{
-    fs::OpenOptions,
+    fs::{File, OpenOptions},
     io::{self, Write},
     path::{Path, PathBuf},
 };
@@ -18,6 +18,8 @@ const LONGEST: usize = 200;
 const LONGEST_EXTENSION: usize = 16;
 /// How many files of one name are kept side by side.
 const MOST: u32 = 9999;
+/// How many files may be on their way into one folder.
+const ARRIVING: u32 = 64;
 
 /// Whether `c` has no place in a file's name: what separates folders or means
 /// something to a system, control characters, and characters that cannot be
@@ -169,34 +171,143 @@ pub fn free_path(dir: &Path, name: &str, busy: impl Fn(&Path) -> bool) -> Option
         .find(|path| !busy(path) && std::fs::symlink_metadata(path).is_err())
 }
 
-/// Saves `bytes` in `dir`, which is made when it is missing, under the
-/// `suggested` name or the next free one, and returns where. What cannot be
-/// written whole does not stay.
-pub fn save(dir: &Path, suggested: &str, mime: &str, bytes: &[u8]) -> io::Result<PathBuf> {
-    std::fs::create_dir_all(dir)?;
-    let name = safe_name(suggested, mime);
-    for n in 0..=MOST {
-        let path = dir.join(numbered(&name, n));
+/// Makes the first of `names` that is not in `dir` yet, for the person alone
+/// and never a program. Only a file made here is written: not one another
+/// program makes meanwhile, nor what a link of that name points to.
+fn claim(dir: &Path, names: impl Iterator<Item = String>) -> io::Result<(File, PathBuf)> {
+    for name in names {
+        let path = dir.join(name);
         let mut options = OpenOptions::new();
-        // For the person alone, and never a program.
         #[cfg(unix)]
         std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-        // Only a file made here is written: not one another program makes
-        // meanwhile, nor what a link of that name points to.
-        let mut file = match options.write(true).create_new(true).open(&path) {
-            Ok(file) => file,
-            Err(_) if path.symlink_metadata().is_ok() => continue,
+        match options.write(true).create_new(true).open(&path) {
+            Ok(file) => return Ok((file, path)),
+            Err(_) if path.symlink_metadata().is_ok() => {}
             Err(e) => return Err(e),
-        };
+        }
+    }
+    Err(io::ErrorKind::AlreadyExists.into())
+}
+
+/// What a file is called until it is whole. No name [safe_name] gives starts
+/// with a dot, so no saved file is ever taken for one of these.
+fn arriving(n: u32) -> String {
+    format!(".stellarr-{n}.part")
+}
+
+/// How many bytes more the person may put on the disk of the folder `dir`,
+/// where the system tells it.
+fn room(dir: &Path) -> Option<u64> {
+    #[cfg(unix)]
+    {
+        let disk = rustix::fs::statvfs(dir).ok()?;
+        // Some that cannot tell say that they have no size at all.
+        (disk.f_blocks > 0).then(|| disk.f_bavail.saturating_mul(disk.f_frsize))
+    }
+    #[cfg(windows)]
+    {
+        use std::{os::windows::ffi::OsStrExt, ptr::null_mut};
+        use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+        // A folder on another machine has to end with a separator.
+        let dir = dir.join("");
+        let dir: Vec<u16> = dir.as_os_str().encode_wide().chain([0]).collect();
+        let mut free = 0;
+        // SAFETY: a NUL-terminated name and a place for the answer, both there
+        // until it returns; the two answers nobody needs may be null.
+        let told = unsafe { GetDiskFreeSpaceExW(dir.as_ptr(), &mut free, null_mut(), null_mut()) };
+        (told != 0).then_some(free)
+    }
+}
+
+/// A file on its way into a folder. It is written beside its place and takes
+/// it once it is whole; one that is dropped before leaves nothing.
+pub struct Saving {
+    name: String,
+    /// Locked as long as it is written, which tells it from one that a closed
+    /// app left. None once it is in its place.
+    part: Option<(File, PathBuf)>,
+}
+impl Saving {
+    /// Starts a file of `size` bytes in `dir`, which is made when it is
+    /// missing, to be saved under the `suggested` name or the next free one.
+    /// One the disk has no room for is not started.
+    pub fn start(dir: &Path, suggested: &str, mime: &str, size: u64) -> io::Result<Self> {
+        std::fs::create_dir_all(dir)?;
+        if room(dir).is_some_and(|room| room < size) {
+            return Err(io::ErrorKind::StorageFull.into());
+        }
+        let (file, path) = claim(dir, (0..ARRIVING).map(arriving))?;
+        // A disk without locks has [tidy] leave the file alone.
+        let _ = file.try_lock();
         mark(&path);
-        if let Err(e) = file.write_all(bytes).and_then(|()| file.flush()) {
-            drop(file);
+        Ok(Self {
+            name: safe_name(suggested, mime),
+            part: Some((file, path)),
+        })
+    }
+    /// Puts the whole file in its place and returns where that is.
+    pub fn finish(mut self) -> io::Result<PathBuf> {
+        self.flush()?;
+        let Some((_, part)) = &self.part else {
+            return Err(io::ErrorKind::NotFound.into());
+        };
+        // An empty file takes the name first: a rename alone would take the
+        // place of whatever has it.
+        let dir = part.parent().unwrap_or(Path::new(""));
+        let names = (0..=MOST).map(|n| numbered(&self.name, n));
+        let (place, path) = claim(dir, names)?;
+        drop(place);
+        if let Err(e) = std::fs::rename(part, &path) {
             let _ = std::fs::remove_file(&path);
             return Err(e);
         }
-        return Ok(path);
+        self.part = None;
+        Ok(path)
     }
-    Err(io::ErrorKind::AlreadyExists.into())
+}
+impl Write for Saving {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        match &mut self.part {
+            Some((file, _)) => file.write(bytes),
+            None => Err(io::ErrorKind::NotFound.into()),
+        }
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        match &mut self.part {
+            Some((file, _)) => file.flush(),
+            None => Err(io::ErrorKind::NotFound.into()),
+        }
+    }
+}
+impl Drop for Saving {
+    fn drop(&mut self) {
+        if let Some((file, path)) = self.part.take() {
+            drop(file);
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
+/// Saves `bytes` in `dir` as [Saving] does.
+pub fn save(dir: &Path, suggested: &str, mime: &str, bytes: &[u8]) -> io::Result<PathBuf> {
+    let mut saving = Saving::start(dir, suggested, mime, bytes.len() as u64)?;
+    saving.write_all(bytes)?;
+    saving.finish()
+}
+
+/// Removes what an app that was closed left half written in `dir`. A file
+/// another copy of the app still writes stays.
+pub fn tidy(dir: &Path) {
+    for path in (0..ARRIVING).map(|n| dir.join(arriving(n))) {
+        // Nothing a link leads to is opened.
+        if !path.symlink_metadata().is_ok_and(|m| m.is_file()) {
+            continue;
+        }
+        let left = OpenOptions::new().write(true).open(&path);
+        if left.is_ok_and(|file| file.try_lock().is_ok()) {
+            let _ = std::fs::remove_file(&path);
+        }
+    }
 }
 
 /// Marks a file as one from the internet, as browsers do on Windows, so the
@@ -344,6 +455,56 @@ mod tests {
             assert!(!dir.join("elsewhere").exists());
         }
         std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
+    }
+
+    fn inside(dir: &Path) -> Vec<String> {
+        let entries = std::fs::read_dir(dir).unwrap();
+        let name = |e: io::Result<std::fs::DirEntry>| e.unwrap().file_name();
+        let mut names: Vec<_> = entries.map(|e| name(e).into_string().unwrap()).collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn a_file_is_in_its_place_only_once_it_is_whole() {
+        let dir = folder("whole");
+        let mut first = Saving::start(&dir, "a.txt", "", 3).unwrap();
+        let mut second = Saving::start(&dir, "a.txt", "", 3).unwrap();
+        first.write_all(b"on").unwrap();
+        second.write_all(b"two").unwrap();
+        assert_eq!(inside(&dir), [".stellarr-0.part", ".stellarr-1.part"]);
+        // The one that is whole first has the plain name.
+        assert_eq!(second.finish().unwrap(), dir.join("a.txt"));
+        first.write_all(b"e").unwrap();
+        assert_eq!(first.finish().unwrap(), dir.join("a (1).txt"));
+        let broken = Saving::start(&dir, "b.txt", "", 3).unwrap();
+        assert_eq!(inside(&dir).len(), 3);
+        drop(broken);
+        assert_eq!(inside(&dir), ["a (1).txt", "a.txt"]);
+        assert_eq!(std::fs::read(dir.join("a.txt")).unwrap(), b"two");
+        assert_eq!(std::fs::read(dir.join("a (1).txt")).unwrap(), b"one");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn only_what_a_closed_app_left_is_tidied_away() {
+        let dir = folder("tidy");
+        let mut going = Saving::start(&dir, "a.txt", "", 9).unwrap();
+        going.write_all(b"half").unwrap();
+        for name in [".stellarr-1.part", ".stellarr-x.part", "stellarr-2.part"] {
+            std::fs::write(dir.join(name), "left").unwrap();
+        }
+        #[cfg(unix)]
+        std::os::unix::fs::symlink("stellarr-2.part", dir.join(".stellarr-3.part")).unwrap();
+        tidy(&dir);
+        let mut left = inside(&dir);
+        left.retain(|name| name != ".stellarr-3.part");
+        let stays = [".stellarr-0.part", ".stellarr-x.part", "stellarr-2.part"];
+        assert_eq!(left, stays);
+        assert_eq!(std::fs::read(dir.join("stellarr-2.part")).unwrap(), b"left");
+        assert_eq!(going.finish().unwrap(), dir.join("a.txt"));
+        tidy(&dir.join("nowhere"));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

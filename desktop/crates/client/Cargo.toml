@@ -43,6 +43,7 @@ ring = "0.17"
 jiff = "0.2.46"
 
 [dev-dependencies]
+tokio = { version = "1", features = ["test-util"] }
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs"] }
 turn-server-proto = "0.8"
 stellarr-media = { path = "../../../media" }
