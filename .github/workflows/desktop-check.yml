@@ -61,17 +61,33 @@ jobs:
         run: cargo test --locked -p stellarr-client --lib linux_passkey_symbols -- --ignored
       # The FFmpeg the packages carry, built by desktop-ffmpeg.yml. The video
       # tests run on it and nothing else: FFmpeg's options change between
-      # versions, and this is the one users get.
+      # versions, and this is the one users get. On macOS it is built here, as
+      # a job for it alone would wait for another Mac first.
       - name: Fetch the FFmpeg build
+        if: runner.os != 'macOS'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: FFmpeg-${{ runner.os }}-${{ runner.os == 'macOS' && 'arm64' || 'x64' }}
+          name: FFmpeg-${{ runner.os }}-x64
           path: desktop/target/ffmpeg-ci
+      - id: ffmpeg
+        if: runner.os == 'macOS'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: desktop/target/ffmpeg/macos
+          key: ffmpeg-macos-macos-26-${{ hashFiles('desktop/packaging/ffmpeg.sh') }}
+      - name: Build FFmpeg for macOS
+        if: runner.os == 'macOS' && steps.ffmpeg.outputs.cache-hit != 'true'
+        timeout-minutes: 15
+        run: bash packaging/ffmpeg.sh build macos
       - name: Give the video tests the FFmpeg build
         shell: bash
         run: |
           ff=$PWD/target/ffmpeg-ci/ffmpeg
-          if [[ $RUNNER_OS == Windows ]]; then ff=$(cygpath -w "$ff.exe"); else chmod 755 "$ff"; fi
+          case $RUNNER_OS in
+            Windows) ff=$(cygpath -w "$ff.exe") ;;
+            macOS) ff=$PWD/target/ffmpeg/macos/ffmpeg ;;
+            *) chmod 755 "$ff" ;;
+          esac
           echo "STELLARR_FFMPEG=$ff" >> "$GITHUB_ENV"
       - name: Exercise synthetic VP8 capture and SFU relay without hardware
         shell: bash

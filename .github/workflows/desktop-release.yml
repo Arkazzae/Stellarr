@@ -176,15 +176,8 @@ jobs:
           retention-days: 2
           compression-level: 0
 
-  macos-ffmpeg:
-    needs: check
-    uses: ./.github/workflows/desktop-ffmpeg.yml
-    with:
-      release: true
-      macos: true
-
   macos:
-    needs: macos-ffmpeg
+    needs: check
     uses: ./.github/workflows/desktop-macos-package.yml
     with:
       release: true

@@ -34,19 +34,11 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # The FFmpeg the app carries, for the video tests and the disk image.
-  ffmpeg:
-    uses: ./.github/workflows/desktop-ffmpeg.yml
-    with:
-      macos: true
-
   check:
-    needs: ffmpeg
     uses: ./.github/workflows/desktop-check.yml
     with:
       os: macos-26
 
   # Builds, checks and uploads the disk image, beside the tests above.
   package:
-    needs: ffmpeg
     uses: ./.github/workflows/desktop-macos-package.yml
