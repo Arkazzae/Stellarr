@@ -99,7 +99,6 @@ pub enum Op {
         limit: u8,
     },
     Pins,
-    Threads,
     Thread(String),
     ThreadPost(String, Box<Op>),
     Emoji(String),
@@ -209,7 +208,6 @@ pub enum ResultView {
     Agenda(agenda::View),
     Rows(Vec<Message>, Option<Op>),
     Thread(String, Vec<Message>),
-    Threads(Vec<Thread>),
     Emoji(String, Vec<String>),
     Memo(Clip),
     Posting,
@@ -810,7 +808,6 @@ pub(crate) async fn run(
             verify(channel, &rows.messages)?;
             return Ok(ResultView::Rows(rows.messages, None));
         }
-        Op::Threads => return catalogue(api, channel).await.map(ResultView::Threads),
         Op::Thread(id) => {
             return Ok(ResultView::Thread(
                 id.clone(),

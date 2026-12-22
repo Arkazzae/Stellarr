@@ -1587,14 +1587,7 @@ impl Chat<'_> {
                     }
                 }
                 Some(Command::Lookup(id, token, op)) => {
-                    let result = if self.authorized
-                        && matches!(op, Some(Op::Threads))
-                        && self.ids.contains(&id)
-                    {
-                        chat_ops::catalogue(&self.api, &id)
-                            .await
-                            .map(ResultView::Threads)
-                    } else if self.authorized && id == self.channel() && !id.is_empty() {
+                    let result = if self.authorized && id == self.channel() && !id.is_empty() {
                         match op {
                             None => {
                                 let before = self.cache.older_cursor().map(str::to_owned);
@@ -1605,9 +1598,7 @@ impl Chat<'_> {
                                     Ok(ResultView::Done)
                                 }
                             }
-                            Some(
-                                read @ (Op::Index { .. } | Op::Threads | Op::Thread(_) | Op::Pins),
-                            ) => {
+                            Some(read @ (Op::Index { .. } | Op::Thread(_) | Op::Pins)) => {
                                 chat_ops::run(
                                     &self.api,
                                     &mut self.cache,

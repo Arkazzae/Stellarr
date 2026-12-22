@@ -168,6 +168,19 @@ impl Reader {
         .await;
     }
 
+    /// The channel's threads hold the one under `root`, answered so often.
+    async fn threads(&mut self, root: &str, replies: u32) {
+        let channel = self.channel.clone();
+        assert!(self.client.command(Command::Threads(channel.clone())));
+        self.wait(|event, _| match event {
+            Event::Threads(id, rows) if *id == channel => rows
+                .iter()
+                .any(|t| t.root.id == root && t.reply_count == replies),
+            _ => false,
+        })
+        .await;
+    }
+
     fn count(&self, text: &str) -> usize {
         self.rows.iter().filter(|m| m.content == text).count()
     }
@@ -276,34 +289,26 @@ async fn real_api() {
     assert_eq!(reader.count("seed 52"), 1);
     assert_eq!(reader.count("seed 0"), 0);
     use stellarr_client::chat_ops::{Op, ResultView};
-    for (token, op) in [(31, Op::Threads), (32, Op::Thread(old_id.into()))] {
-        assert!(
-            reader
-                .client
-                .command(Command::Lookup(channel.into(), token, Some(op)))
-        );
+    reader.threads(old_id, 1).await;
+    let op = Op::Thread(old_id.into());
+    assert!(
         reader
-            .wait(|event, _| match event {
-                Event::Lookup(id, n, view) => {
-                    assert_eq!((id.as_str(), *n), (channel, token));
-                    match view {
-                        ResultView::Threads(rows) => assert!(
-                            rows.iter()
-                                .any(|t| t.root.id == old_id && t.reply_count == 1)
-                        ),
-                        ResultView::Thread(id, rows) => {
-                            assert_eq!(id, old_id);
-                            assert_eq!(rows.len(), 2);
-                            assert_eq!(rows[1].content, "old reply");
-                        }
-                        _ => panic!("{view:?}"),
-                    }
-                    true
-                }
-                _ => false,
-            })
-            .await;
-    }
+            .client
+            .command(Command::Lookup(channel.into(), 32, Some(op)))
+    );
+    reader
+        .wait(|event, _| match event {
+            Event::Lookup(id, n, ResultView::Thread(root, rows)) => {
+                assert_eq!((id.as_str(), *n), (channel, 32));
+                assert_eq!(root, old_id);
+                assert_eq!(rows.len(), 2);
+                assert_eq!(rows[1].content, "old reply");
+                true
+            }
+            Event::Lookup(_, _, view) => panic!("{view:?}"),
+            _ => false,
+        })
+        .await;
     assert!(reader.older && reader.count("old reply") == 0);
     let reply_id = old_reply["id"].as_str().unwrap();
     reader
@@ -391,12 +396,7 @@ async fn real_api() {
             |r| matches!(r,ResultView::Thread(id,rows) if id==&parent && rows.len()==2),
         )
         .await;
-    reader
-        .operation(
-            Op::Threads,
-            |r| matches!(r,ResultView::Threads(rows) if rows.iter().any(|t|t.root.id==parent)),
-        )
-        .await;
+    reader.threads(&parent, 1).await;
     reader
         .operation(
             Op::Index {
