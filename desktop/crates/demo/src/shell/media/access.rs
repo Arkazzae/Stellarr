@@ -383,9 +383,10 @@ impl ChatScene {
         if let (Some(f), Some(t)) = (layout.focus, middle) {
             let watched = v.watching().is_some_and(|w| t.screen && w.user == t.user);
             if watched && &t.user != me && !v.ended(t) && !v.sounding(t) {
+                let high = super::tiles::over_picture(self.shell.coarse);
                 out.push(StageNode {
                     control: None,
-                    rect: super::tiles::silent_chip(f).0,
+                    rect: super::tiles::silent_chip(f, high).0,
                     label: web!("share.noAudio").to_owned(),
                     description: None,
                     identity: Some("silent".into()),

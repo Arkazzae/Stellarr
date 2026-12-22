@@ -257,7 +257,7 @@ impl ChatScene {
         if c == MicToggle {
             return Some((b, Call::Mic.title(v)?.into()));
         }
-        let bare = !super::tiles::on_tiles(c) || b.width == 32;
+        let bare = !super::tiles::on_tiles(c) || b.width <= 44;
         (bare && !title.is_empty()).then_some((b, title.into()))
     }
 }
