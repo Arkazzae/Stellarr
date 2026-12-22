@@ -419,6 +419,7 @@ fn a_name_two_commands_share_waits_for_a_choice() {
         bot: Bot {
             name: name.into(),
             slug: String::new(),
+            author_id: installation.into(),
         },
         options: vec![Field {
             name: "days".into(),
@@ -502,6 +503,76 @@ fn a_name_two_commands_share_waits_for_a_choice() {
     c.take_action();
     assert!(!c.commanding());
 }
+/// The bot whose card was asked for last, and is open.
+fn asked_about(c: &mut ChatScene) -> Option<String> {
+    let action = c.take_action();
+    c.shell.card.as_ref()?;
+    match action {
+        Some(Action::Chat(_, Op::BotCard(author))) => Some(author),
+        _ => None,
+    }
+}
+#[test]
+fn a_bots_name_beside_its_command_opens_its_card() {
+    let mut c = scene(1600);
+    c.resize(1600, 700);
+    c.suggestions.request = Some((0, 1));
+    let option = |name: &str| Field {
+        name: name.into(),
+        kind: "string".into(),
+        required: true,
+        description: "Gdzie?".into(),
+    };
+    let bot = BotCommand {
+        installation_id: "one".into(),
+        name: "pogoda".into(),
+        description: "Prognoza".into(),
+        bot: Bot {
+            name: "Chmurka".into(),
+            slug: "chmurka".into(),
+            author_id: "a-chmurka".into(),
+        },
+        options: vec![option("miasto"), option("dni")],
+    };
+    c.receive_commands(1, vec![bot]);
+    write(&mut c, "/pogoda");
+    c.take_action();
+    // In the hint beside the list, which stays as it was.
+    let (_, name) = c.hinted_bot().expect("the hint has room");
+    press(&mut c, name);
+    assert_eq!(asked_about(&mut c).as_deref(), Some("a-chmurka"));
+    // The name it hangs off closes it, and asks for nothing.
+    press(&mut c, name);
+    assert!(c.shell.card.is_none() && c.take_action().is_none());
+    assert!(c.choosing());
+    click(&mut c, "Otwórz kartę bota Chmurka");
+    assert_eq!(asked_about(&mut c).as_deref(), Some("a-chmurka"));
+    key(&mut c, Key::Escape);
+    // In the field, before the first thing the command is told.
+    key(&mut c, Key::Enter);
+    assert!(c.commanding());
+    let (_, name) = c.argument_bot().expect("its name");
+    press(&mut c, name);
+    assert_eq!(asked_about(&mut c).as_deref(), Some("a-chmurka"));
+    key(&mut c, Key::Escape);
+    // Shift+Tab goes back to it from the first field, and Tab on from it.
+    c.event(Event::Tab { reverse: true }, 0);
+    write(&mut c, "x");
+    key(&mut c, Key::Enter);
+    assert_eq!(asked_about(&mut c).as_deref(), Some("a-chmurka"));
+    key(&mut c, Key::Escape);
+    c.event(Event::Tab { reverse: false }, 0);
+    write(&mut c, "Gdynia");
+    c.event(Event::Tab { reverse: false }, 0);
+    write(&mut c, "2");
+    let tree = Snapshot::new(1., None, Some(&c));
+    let value = |label: &str| {
+        let item = tree.items.iter().find(|i| i.node.label() == Some(label));
+        item.and_then(|i| i.node.value()).map(str::to_owned)
+    };
+    assert_eq!(value("miasto").as_deref(), Some("Gdynia"));
+    assert_eq!(value("dni").as_deref(), Some("2"));
+}
 #[test]
 fn a_command_without_options_stands_in_the_phones_field() {
     let mut c = scene(390);
@@ -515,6 +586,7 @@ fn a_command_without_options_stands_in_the_phones_field() {
             bot: Bot {
                 name: "Kostka".into(),
                 slug: String::new(),
+                author_id: "kostka".into(),
             },
             options: vec![],
         }],

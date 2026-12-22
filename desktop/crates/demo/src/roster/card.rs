@@ -38,6 +38,8 @@ pub(crate) enum Anchor {
     Row,
     /// The author's face or name on a message of the open room.
     Post { message: String, face: bool },
+    /// The bot's name beside its command, see [`ChatScene::bot_name_shown`].
+    Command,
     /// A control of the messages side, see [`ChatScene::social_anchor`].
     Social,
 }
@@ -460,6 +462,7 @@ impl ChatScene {
                 let r = if *face { at } else { name };
                 (r.intersection(self.geometry.viewport)).map(|_| r)
             }
+            Anchor::Command => self.bot_name_shown(&c.id),
             Anchor::Social => self.social_anchor(),
         }
     }

@@ -115,7 +115,10 @@ fn only_an_invite_to_the_same_server_is_its_own() {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Op {
+    /// The card of the webhook or bot that wrote a message.
     Integration(String),
+    /// The card of a bot known by its author's id, before it writes.
+    BotCard(String),
     Board(Box<crate::voice::board::Request>),
     /// Decodes a recording for the sound editor.
     Waveform(crate::voice::board::Source),
@@ -734,6 +737,7 @@ pub(crate) async fn run(
     let mut polling = false;
     let body = match op {
         Op::Integration(id) => return integration::load(api, cache, &id).await,
+        Op::BotCard(author) => return integration::of_bot(api, &author).await,
         Op::Board(r) => {
             return crate::voice::board::execute(api, *r)
                 .await

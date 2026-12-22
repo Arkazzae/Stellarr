@@ -1,5 +1,6 @@
 use super::*;
 use crate::roster::{Anchor, Answer, Posted};
+use stellarr_client::chat_ops::admin::Bot;
 use stellarr_client::chat_ops::integration::{Card, Integration};
 
 pub(super) fn tag(kind: Integration) -> &'static str {
@@ -70,13 +71,8 @@ impl ChatScene {
                 name: who.name,
                 answer: Answer::Waiting,
             };
-            let ask = Action::Chat(self.active, Op::Integration(who.message));
-            self.show_posted(who.id, posted, anchor);
-            if self.action.is_none() {
-                self.action = Some(ask);
-            } else {
-                self.integration_refused();
-            }
+            let ask = Op::Integration(who.message);
+            self.ask_integration(who.id, posted, anchor, ask);
             return true;
         }
         let Some(index) = self.shell.members.iter().position(|m| m.id == who.id) else {
@@ -84,6 +80,27 @@ impl ChatScene {
         };
         self.show_profile(index, anchor);
         true
+    }
+    /// The card of a bot whose command is chosen, beside its name there.
+    pub(crate) fn open_command_bot(&mut self, bot: &Bot) {
+        let posted = Posted {
+            kind: Integration::Bot,
+            name: bot.name.clone(),
+            answer: Answer::Waiting,
+        };
+        let author = bot.author_id.clone();
+        let ask = Op::BotCard(author.clone());
+        self.ask_integration(author, posted, Anchor::Command, ask);
+    }
+    /// Shows what is known of an integration and asks the server for the
+    /// rest of its card.
+    fn ask_integration(&mut self, author: String, posted: Posted, anchor: Anchor, ask: Op) {
+        self.show_posted(author, posted, anchor);
+        if self.action.is_none() {
+            self.action = Some(Action::Chat(self.active, ask));
+        } else {
+            self.integration_refused();
+        }
     }
     /// The server's answer about the integration whose card is open. One
     /// about another, asked for before, is dropped.

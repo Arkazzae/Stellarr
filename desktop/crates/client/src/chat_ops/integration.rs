@@ -26,6 +26,15 @@ fn source<'a>(cache: &'a Cache, id: &str) -> ResultWire<(&'a str, Integration)> 
 
 pub(super) async fn load(api: &Api, cache: &Cache, id: &str) -> ResultWire<ResultView> {
     let (author, kind) = source(cache, id)?;
+    card(api, author, kind).await
+}
+pub(super) async fn of_bot(api: &Api, author: &str) -> ResultWire<ResultView> {
+    if !valid_id(author) {
+        return Err(INVALID);
+    }
+    card(api, author, Integration::Bot).await
+}
+async fn card(api: &Api, author: &str, kind: Integration) -> ResultWire<ResultView> {
     let url = format!("{}/api/integrations/{author}", api.origin);
     let card: Card = read(api.session(api.client.get(url))).await?;
     if card.id != author

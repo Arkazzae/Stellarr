@@ -2,7 +2,8 @@
 //! chip for each thing it is told, the web's `CommandArgs`. Tab and
 //! Shift+Tab move between the chips. A person is picked from the list "@"
 //! opens; typing over a picked person lets go of them.
-use super::commands::{Base, Flow, SLIDE};
+use super::bot_name::BotName;
+use super::commands::{Base, Flow, Hint, SLIDE};
 use super::registry::{Entry, What};
 use super::*;
 use crate::accessibility::typed::Wrap;
@@ -22,6 +23,8 @@ const HINT: u32 = 360;
 /// What a press in the box reaches.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Part {
+    /// The name of the bot the command is of.
+    Bot,
     Chip(usize),
     Cancel,
     Run,
@@ -49,7 +52,8 @@ pub(super) struct Active {
     seen: Option<(usize, String)>,
     dismissed: bool,
     pressed: Option<Part>,
-    /// The button a reader moved to, which the next Enter presses.
+    /// The button with the keys, which the next Enter presses: one a reader
+    /// moved to, or the bot's name Shift+Tab went back to.
     held: Option<Part>,
 }
 
@@ -74,11 +78,16 @@ struct Laid {
     /// The room for the name and the chips.
     view: Rect,
     name: (i32, i32),
+    bot: Option<BotName>,
     /// Each chip with the words' part of it.
     chips: Vec<(Rect, Rect)>,
     cancel: Rect,
     run: Rect,
 }
+
+/// What stands after a command's name: its left edge and its width in 64ths
+/// of a pixel, and its line.
+type Spread = (i32, i32, i32);
 
 /// The row of a command's box in `frame`: the plus, the arguments, the
 /// cross and send. The cross is as large as send, small for a mouse at any
@@ -224,17 +233,29 @@ impl Active {
             (arg.optional || given) && self.entry.problem(i, &field.words.body).is_none()
         })
     }
+    /// In 64ths of a pixel.
     fn label(&self, i: usize) -> i32 {
-        9 + LABEL.width(&self.entry.args[i].label) as i32 + 6
+        LABEL.run_advance(&self.entry.args[i].label) as i32 + 15 * 64
     }
-    /// The left edge, the line and the width of each chip in `space` pixels,
-    /// after the name, and the number of lines.
-    fn flow(&self, space: i32, fit: Fit, ime: &str) -> (Vec<(i32, i32, i32)>, i32) {
-        let face = fit.face();
-        let least = 4 * face.width("0") as i32;
-        let pad = if fit.narrow { 4 } else { 0 };
-        let name = NAME.width(&format!("/{}", self.entry.name)) as i32;
-        let (mut x, mut line) = (pad + name + GAP, 0);
+    /// The bot's name and each chip in `space` pixels, after the command's
+    /// name, and the number of lines.
+    fn flow(&self, space: i32, fit: Fit, ime: &str) -> (Option<Spread>, Vec<Spread>, i32) {
+        let (face, gap, space) = (fit.face(), GAP * 64, space * 64);
+        let wide = |face: Face, text: &str| face.run_advance(text) as i32;
+        let least = 4 * wide(face, "0");
+        let pad = if fit.narrow { 4 * 64 } else { 0 };
+        let mut x = pad + wide(NAME, &format!("/{}", self.entry.name)) + gap;
+        let mut line = 0;
+        let mut put = |wide: i32| {
+            if !fit.narrow && x + wide > space {
+                (x, line) = (0, line + 1);
+            }
+            let at = (x, line, wide);
+            x += wide + gap;
+            at
+        };
+        let bot = BotName::words(&self.entry, (space / 64) as u32);
+        let bot = bot.map(|words| put(BotName::wide(&words)));
         let mut chips = Vec::with_capacity(self.fields.len());
         for i in 0..self.fields.len() {
             let typed = self.typed(i, ime, face);
@@ -244,15 +265,12 @@ impl Active {
             } else {
                 &text
             };
-            let words = (7 + face.width(shown) as i32 + 1 + 9).max(least);
-            let wide = (2 + self.label(i) + words).min(space - 2 * pad);
-            if !fit.narrow && x + wide > space {
-                (x, line) = (0, line + 1);
-            }
-            chips.push((x, line, wide));
-            x += wide + GAP;
+            let words = (wide(face, shown) + 17 * 64).max(least);
+            chips.push(put((2 * 64 + self.label(i) + words).min(space - 2 * pad)));
         }
-        (chips, line + 1)
+        let last = chips.last().or(bot.as_ref());
+        let lines = last.map_or(1, |(_, line, _)| line + 1);
+        (bot, chips, lines)
     }
     fn lay(&self, frame: Rect, fit: Fit, ime: &str) -> Laid {
         let strip = command_row(frame, fit.row);
@@ -263,30 +281,51 @@ impl Active {
             frame.height.saturating_sub(2),
         );
         let space = view.width as i32;
-        let (chips, lines) = self.flow(space, fit, ime);
+        let (bot, chips, lines) = self.flow(space, fit, ime);
         let high = fit.chip();
         let top = frame.y + (frame.height as i32 - lines * (high + GAP) + GAP) / 2;
-        // The line scrolls so that the chip with the keys is whole.
-        let scroll = match chips.get(self.current) {
-            Some(&(x, _, wide)) if fit.narrow => (x + wide + 4 - space).max(0).min(x - 4),
+        let px = |v: i32| (v + 32).div_euclid(64);
+        // The line scrolls so that what has the keys is whole.
+        let with_keys = match self.held {
+            Some(Part::Bot) => bot.as_ref(),
+            _ => chips.get(self.current),
+        };
+        let scroll = match with_keys {
+            Some(&(x, _, wide)) if fit.narrow => {
+                px(x + wide + 4 * 64 - space * 64).max(0).min(px(x) - 4)
+            }
             _ => 0,
         };
         let pad = if fit.narrow { 4 } else { 0 };
-        let chip = |(i, (x, line, wide)): (usize, (i32, i32, i32))| {
-            let x = view.x + x - scroll;
-            let r = Rect::new(x, top + line * (high + GAP), wide as u32, high as u32);
-            let label = 1 + self.label(i) + 7;
-            let words = Rect::new(
-                r.x + label,
-                r.y + 1,
-                (wide - label - 10).max(0) as u32,
-                r.height - 2,
-            );
-            (r, words)
+        let left = |x: i32| 64 * (view.x - scroll) + x;
+        let chip = |(i, (x, line, wide)): (usize, Spread)| {
+            let x = left(x);
+            let (from, end) = (px(x), px(x + wide));
+            let words = px(x + self.label(i) + 8 * 64);
+            let y = top + line * (high + GAP);
+            (
+                Rect::new(from, y, (end - from) as u32, high as u32),
+                Rect::new(
+                    words,
+                    y + 1,
+                    (end - 10 - words).max(0) as u32,
+                    high as u32 - 2,
+                ),
+            )
         };
+        // It stands at the top of its line, which without a chip is as tall
+        // as the command's name.
+        let slack = if chips.is_empty() { (high - 24) / 2 } else { 0 };
+        let bot = BotName::words(&self.entry, view.width)
+            .zip(bot)
+            .map(|(words, (x, line, _))| {
+                let y = top + slack + line * (high + GAP);
+                BotName::at(words, left(x), 100 * y)
+            });
         Laid {
             view,
             name: (view.x + pad - scroll, top + centred(15, high as u32)),
+            bot,
             chips: chips.into_iter().enumerate().map(chip).collect(),
             cancel: strip.actions[0],
             run: strip.send,
@@ -317,7 +356,7 @@ impl ChatScene {
         let fit = self.argument_fit(window);
         let probe = Rect::new(0, 0, width, 54);
         let space = command_row(probe, fit.row).text.width;
-        let (_, lines) = active.flow(space as i32, fit, &self.preedit);
+        let (_, _, lines) = active.flow(space as i32, fit, &self.preedit);
         let high = (8 + lines * (fit.chip() + GAP) - GAP) as u32;
         Some(composer::box_height(high, fit.row))
     }
@@ -334,9 +373,23 @@ impl ChatScene {
         if laid.run.contains(x, y) {
             return self.runs(active).then_some(Part::Run);
         }
+        if !laid.view.contains(x, y) {
+            return None;
+        }
+        if laid.bot.is_some_and(|name| name.rect().contains(x, y)) {
+            return Some(Part::Bot);
+        }
         let mut chips = laid.chips.iter();
-        let i = chips.position(|(r, _)| r.contains(x, y))?;
-        laid.view.contains(x, y).then_some(Part::Chip(i))
+        chips.position(|(r, _)| r.contains(x, y)).map(Part::Chip)
+    }
+    /// The command in the field and where its bot's name is, with no size
+    /// while that is scrolled out of sight.
+    pub(super) fn argument_bot(&self) -> Option<(&Entry, Rect)> {
+        let active = self.command()?;
+        let laid = self.argument_laid(active);
+        let view = laid.view;
+        let at = laid.bot?.rect().intersection(view);
+        Some((&active.entry, at.unwrap_or(Rect::new(view.x, view.y, 0, 0))))
     }
     /// It can be run: everything is there, and no command is on its way.
     fn runs(&self, active: &Active) -> bool {
@@ -541,11 +594,18 @@ impl ChatScene {
                 return true;
             }
             Event::Secondary if over.is_some() => return true,
-            _ if !self.field_keys() => return false,
-            _ => {}
+            Event::Key(_) | Event::Extend(_) | Event::Text(_) | Event::Preedit(_) => {}
+            Event::Tab { .. } => {}
+            _ => return false,
+        }
+        if !self.field_keys() {
+            return false;
         }
         let active = self.suggestions.active.as_mut();
         let held = active.and_then(|active| active.held.take());
+        if held == Some(Part::Bot) {
+            return self.bot_name_event(event);
+        }
         match event {
             Event::Key(Key::Enter | Key::Submit) if held.is_some() => {
                 held.into_iter().for_each(|part| self.press_part(part))
@@ -580,6 +640,8 @@ impl ChatScene {
             }
             Event::Key(Key::Find | Key::PageUp | Key::PageDown) => return false,
             Event::Key(_) | Event::Extend(_) | Event::Tab { .. } if !self.preedit.is_empty() => {}
+            // Back from the first field is the bot's name.
+            Event::Tab { reverse: true } if self.after_bot_name() => self.hold_bot_name(),
             Event::Tab { reverse } => self.go_to_argument(!reverse),
             Event::Key(Key::Escape) => self.leave_command(true),
             Event::Key(Key::Enter | Key::Submit) => self.run_active(),
@@ -609,8 +671,43 @@ impl ChatScene {
         }
         true
     }
+    /// The keys are in the first field of a bot's command.
+    fn after_bot_name(&self) -> bool {
+        self.command().is_some_and(|active| {
+            let bot = matches!(active.entry.what, What::Bot(_));
+            bot && active.current == 0 && !active.fields.is_empty()
+        })
+    }
+    /// The keys go to the bot's name.
+    fn hold_bot_name(&mut self) {
+        if let Some(active) = &mut self.suggestions.active {
+            active.held = Some(Part::Bot);
+        }
+    }
+    /// The keys while the bot's name has them. Tab leads on to the first
+    /// field, and back out of the command's box.
+    fn bot_name_event(&mut self, event: &Event) -> bool {
+        match event {
+            Event::Tab { reverse: true } => return false,
+            Event::Tab { .. } => self.go_to(0),
+            Event::Key(Key::Escape) => self.leave_command(true),
+            Event::Key(Key::Find | Key::PageUp | Key::PageDown) => {
+                self.hold_bot_name();
+                return false;
+            }
+            _ => {
+                self.hold_bot_name();
+                let space = matches!(event, Event::Text(text) if text == " ");
+                if space || matches!(event, Event::Key(Key::Enter | Key::Submit)) {
+                    self.press_command_bot()
+                }
+            }
+        }
+        true
+    }
     fn press_part(&mut self, part: Part) {
         match part {
+            Part::Bot => self.press_command_bot(),
             Part::Cancel => self.leave_command(false),
             Part::Run => self.run_active(),
             Part::Chip(_) => {}
@@ -628,6 +725,7 @@ impl ChatScene {
         group.set_label(tr_fmt!("Komenda {name}", "Command {name}", "Befehl {name}"));
         tree.plain(Target::Read, self.field_box(), group);
         let outer = tree.enter();
+        self.accessible_command_bot(tree, keys && active.held == Some(Part::Bot));
         for (i, arg) in active.entry.args.iter().enumerate() {
             let (view, words) = (laid.view, &active.fields[i].words);
             let out = Rect::new(view.x, view.y, 0, 0);
@@ -668,7 +766,11 @@ impl ChatScene {
     }
     /// A reader moved to a part of the command.
     pub(crate) fn focus_argument(&mut self, part: Part) -> bool {
+        if part == Part::Bot && self.choosing() {
+            return self.point_hinted_bot();
+        }
         let there = self.command().is_some_and(|active| match part {
+            Part::Bot => matches!(active.entry.what, What::Bot(_)),
             Part::Chip(i) => i < active.fields.len(),
             Part::Cancel => true,
             Part::Run => self.runs(active),
@@ -762,6 +864,11 @@ impl ChatScene {
         s.with_clip(laid.view, |s| {
             let (x, y) = laid.name;
             NAME.draw(s, x, y, &format!("/{}", active.entry.name), LILAC);
+            let named = active.held == Some(Part::Bot);
+            if let Some(name) = &laid.bot {
+                self.paint_command_bot(s, name, keys && named)
+            }
+            let keys = keys && !named;
             for (i, &(r, words)) in laid.chips.iter().enumerate() {
                 let here = i == active.current;
                 if here {
@@ -770,7 +877,7 @@ impl ChatScene {
                 }
                 // `--text` at 8 %, and at 6 % more under the label.
                 s.rounded(r, 6, self.role_tint(4, 20));
-                let label = Rect::new(r.x, r.y, 1 + active.label(i) as u32, r.height);
+                let label = Rect::new(r.x, r.y, (words.x - 7 - r.x) as u32, r.height);
                 s.with_clip(label, |s| s.rounded(r, 6, self.role_tint(4, 15)));
                 if here {
                     s.border(r, 6, 1, BRAND);
@@ -808,7 +915,7 @@ impl ChatScene {
     }
     /// What goes in the argument with the keys, over the box: where the list
     /// of people is not.
-    pub(super) fn argument_hint(&self) -> Option<(Rect, Flow)> {
+    pub(super) fn argument_hint(&self) -> Option<Hint> {
         let active = self.command()?;
         let arg = active.entry.args.get(active.current)?;
         let (over, tones) = (self.field_box(), &self.appearance.tones);
@@ -823,20 +930,14 @@ impl ChatScene {
             flow.gap(10);
             flow.text(0, space, problem, Face::new(12, 400), tones.warn_text);
         }
-        let high = flow.high() + 30;
-        let y = (over.y - 7 - high as i32).max(4);
-        Some((Rect::new(over.x + 1, y, wide, high), flow))
+        let top = 100 * (over.y - 7) - Hint::high(&flow);
+        Some(Hint::new(over.x + 1, top.max(400), wide, flow))
     }
     pub(super) fn paint_argument_hint(&self, s: &mut Surface) {
-        let Some((r, flow)) = self.argument_hint() else {
+        let Some(hint) = self.argument_hint() else {
             return;
         };
-        let tones = &self.appearance.tones;
         let pose = s.play("argument.hint", (), &SLIDE);
-        s.group(pose, r, |s| {
-            people::floating(s, tones, r);
-            let space = r.width.saturating_sub(34);
-            flow.paint(s, (r.x + 17, r.y + 15), space, tones.line_subtle)
-        });
+        s.group(pose, hint.rect, |s| hint.paint(s, self));
     }
 }

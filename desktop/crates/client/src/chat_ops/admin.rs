@@ -302,10 +302,14 @@ pub struct BotCommand {
     pub options: Vec<Field>,
 }
 #[derive(Debug, Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
 pub struct Bot {
     pub name: String,
     #[serde(default)]
     pub slug: String,
+    /// Who its messages are from, whose card its name opens.
+    #[serde(default)]
+    pub author_id: String,
 }
 #[derive(Debug, Deserialize, Clone, PartialEq, Eq)]
 pub struct Field {

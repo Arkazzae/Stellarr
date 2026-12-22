@@ -11,6 +11,7 @@ use stellarr_client::chat_ops::agenda::clock::{self, Timestamp};
 use stellarr_client::chat_ops::{MAX_ATTACHMENTS, Op, admin::BotCommand};
 use stellarr_ui::text::{Face, baseline};
 mod arguments;
+mod bot_name;
 mod commands;
 mod giving;
 mod matching;
@@ -484,7 +485,7 @@ impl ChatScene {
         if self.suggesting() {
             return self.suggestion_rect().contains(x, y);
         }
-        (self.argument_hint()).is_some_and(|(r, _)| r.contains(x, y))
+        (self.argument_hint()).is_some_and(|hint| hint.rect.contains(x, y))
     }
     /// What a press at the pointer would reach in what is open here.
     pub(super) fn spot(&self) -> Option<Spot> {
@@ -496,6 +497,9 @@ impl ChatScene {
             && let Some(i) = self.suggestions.people.at(self.people_card(), at)
         {
             return Some(Spot::Person(i));
+        }
+        if self.over_command_bot() {
+            return Some(Spot::Command(Part::Bot));
         }
         if self.choosing() {
             let i = self.row_at(at)?;
@@ -571,6 +575,9 @@ impl ChatScene {
             }
         }
         tree.leave(outer);
+        if !naming {
+            self.accessible_command_bot(tree, false)
+        }
         selected.map(|i| first + i)
     }
     /// A reader picked the `i`th row; the Enter that follows takes it.
