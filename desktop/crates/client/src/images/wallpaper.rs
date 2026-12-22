@@ -24,24 +24,26 @@ pub enum Wall {
 }
 
 /// A picture to lie behind the app. An opaque one is kept as video is, in
-/// three eighths of the memory its pixels would take.
+/// three eighths of the memory its pixels would take. A clone shares them.
+#[derive(Clone)]
 pub struct Wallpaper {
     size: (u32, u32),
     pixels: Pixels,
 }
+#[derive(Clone)]
 enum Pixels {
     /// The picture, then halved again and again: a wide blur is made of a
     /// small copy.
     Solid(Vec<Picture>),
     /// See-through parts show what it lies on, which is the theme's.
-    Clear(RgbaImage),
+    Clear(Arc<RgbaImage>),
 }
 impl Wallpaper {
     /// Straight RGBA, `width` by `height`.
     pub fn new(width: u32, height: u32, rgba: Vec<u8>) -> Option<Self> {
         let image = RgbaImage::from_raw(width, height, rgba)?;
         let pixels = if image.pixels().any(|p| p[3] < 255) {
-            Pixels::Clear(image)
+            Pixels::Clear(Arc::new(image))
         } else {
             Pixels::Solid(halves(&image)?)
         };
@@ -61,6 +63,10 @@ impl Wallpaper {
     }
     pub fn size(&self) -> (u32, u32) {
         self.size
+    }
+    /// Whether what it lies on shows through parts of it.
+    pub fn clear(&self) -> bool {
+        matches!(self.pixels, Pixels::Clear(_))
     }
     /// The picture as it is drawn: on `ground`, which only see-through
     /// parts let through, and blurred by `sigma` of its own pixels, the
@@ -159,18 +165,17 @@ fn blur(plane: &[u8], width: usize, sigma: f32, out: &mut Vec<u8>) {
     let bell: Vec<f32> = (0..=reach)
         .map(|i| bell(i) / whole / if i == 0 { 2. } else { 1. })
         .collect();
-    let mut across = Vec::with_capacity(plane.len());
-    for row in plane.chunks(width) {
-        for x in 0..width {
-            let pair = |i: usize| {
-                f32::from(row[x.saturating_sub(i)]) + f32::from(row[(x + i).min(width - 1)])
-            };
-            across.push(
-                bell.iter()
-                    .enumerate()
-                    .map(|(i, b)| b * pair(i))
-                    .sum::<f32>(),
-            );
+    let mut across = vec![0f32; plane.len()];
+    // A row with its ends going on.
+    let mut long = vec![0f32; width + 2 * reach];
+    for (row, line) in plane.chunks(width).zip(across.chunks_mut(width)) {
+        long[..reach].fill(row[0].into());
+        for (to, from) in long[reach..].iter_mut().zip(row) {
+            *to = (*from).into()
+        }
+        long[reach + width..].fill(row[width - 1].into());
+        for (i, b) in bell.iter().enumerate() {
+            add(line, *b, &long[reach - i..], &long[reach + i..])
         }
     }
     let rows: Vec<&[f32]> = across.chunks(width).collect();
@@ -178,12 +183,16 @@ fn blur(plane: &[u8], width: usize, sigma: f32, out: &mut Vec<u8>) {
     for y in 0..rows.len() {
         line.fill(0.5);
         for (i, b) in bell.iter().enumerate() {
-            let (above, below) = (rows[y.saturating_sub(i)], rows[(y + i).min(rows.len() - 1)]);
-            for ((v, a), c) in line.iter_mut().zip(above).zip(below) {
-                *v += b * (a + c);
-            }
+            let below = (y + i).min(rows.len() - 1);
+            add(&mut line, *b, rows[y.saturating_sub(i)], rows[below])
         }
         out.extend(line.iter().map(|v| *v as u8));
+    }
+}
+/// Two rows of pixels at once: the compiler makes it many at a time.
+fn add(line: &mut [f32], weight: f32, one: &[f32], other: &[f32]) {
+    for ((v, a), b) in line.iter_mut().zip(one).zip(other) {
+        *v += weight * (a + b)
     }
 }
 

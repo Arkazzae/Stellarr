@@ -2,6 +2,7 @@
 //! account's picture, its stand-in until it is here, and the shade.
 use super::*;
 use std::cell::RefCell;
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use stellarr_client::chat_ops::appearance::Backdrop;
 use stellarr_client::images::{Wall, Wallpaper};
 use stellarr_client::voice::Picture;
@@ -28,24 +29,40 @@ enum Place {
     Sample,
 }
 
+/// What a wall is made into a picture for.
+#[derive(Clone, Copy)]
+struct Look {
+    ground: [u8; 3],
+    /// The blur in the picture's own pixels.
+    sigma: f32,
+}
+impl Look {
+    /// While the window's size changes a picture is made again only once
+    /// its blur is visibly another.
+    fn near(self, other: Self) -> bool {
+        self.ground == other.ground && (self.sigma - other.sigma).abs() <= other.sigma * 0.03
+    }
+}
+
 /// A picture as it is drawn, made once for all frames that show it so.
 struct Made {
     place: Place,
     stand_in: bool,
-    ground: [u8; 3],
-    /// The blur in the picture's own pixels.
-    sigma: f32,
     /// The textures it takes on the screen, from one copy to the next.
     stream: u64,
     picture: Option<Picture>,
+    look: Option<Look>,
+    /// The next one, on its way from a thread of its own.
+    coming: Option<(Look, Receiver<Option<Picture>>)>,
 }
 
 impl Layer {
     /// `wall` blurred by `blur` pixels of the screen where it covers
-    /// `area`. While the window's size changes it is made again only once
-    /// the blur is visibly another.
+    /// `area`. Blurring a large picture takes longer than a frame may, so
+    /// the last copy, or none, is shown until the next one is made.
     fn made(
         &self,
+        s: &mut Surface,
         (place, area): (Place, Rect),
         (wall, stand_in): (&Wallpaper, bool),
         ground: [u8; 3],
@@ -53,28 +70,57 @@ impl Layer {
     ) -> Option<Picture> {
         let (w, h) = wall.size();
         let cover = (area.width as f32 / w as f32).max(area.height as f32 / h as f32);
-        let sigma = blur / cover;
+        let clear = wall.clear();
+        let look = Look {
+            ground: if clear { ground } else { [0; 3] },
+            sigma: blur / cover,
+        };
         let mut made = self.made.borrow_mut();
-        let old = made
-            .iter()
-            .position(|m| (m.place, m.stand_in) == (place, stand_in));
-        if let Some(m) = old.map(|i| &made[i])
-            && m.ground == ground
-            && (m.sigma - sigma).abs() <= sigma * 0.03
-        {
-            return m.picture.clone();
+        let kept = (made.iter()).position(|m| (m.place, m.stand_in) == (place, stand_in));
+        let i = kept.unwrap_or(made.len());
+        if kept.is_none() {
+            made.push(Made {
+                place,
+                stand_in,
+                stream: Picture::stream_id(),
+                picture: None,
+                look: None,
+                coming: None,
+            })
         }
-        let stream = old.map_or_else(Picture::stream_id, |i| made.swap_remove(i).stream);
-        let picture = wall.shown(ground, sigma, stream);
-        made.push(Made {
-            place,
-            stand_in,
-            ground,
-            sigma,
-            stream,
-            picture: picture.clone(),
-        });
-        picture
+        let m = &mut made[i];
+        let now = s.now();
+        if let Some((look, picture)) = &m.coming {
+            match picture.try_recv() {
+                Err(TryRecvError::Empty) => {}
+                done => {
+                    m.look = Some(*look);
+                    m.picture = done.ok().flatten();
+                    m.coming = None
+                }
+            }
+        }
+        if m.look.is_none_or(|made| !made.near(look)) {
+            // Without a clock a surface shows everything at rest, a
+            // stand-in is small, and an opaque picture is there as it is.
+            let ready = look.sigma <= 0. && !clear;
+            if now.is_none() || stand_in || ready {
+                m.look = Some(look);
+                m.picture = wall.shown(look.ground, look.sigma, m.stream);
+                m.coming = None
+            } else if m.coming.is_none() {
+                let (tx, rx) = channel();
+                let (wall, stream) = (wall.clone(), m.stream);
+                std::thread::spawn(move || {
+                    let _ = tx.send(wall.shown(look.ground, look.sigma, stream));
+                });
+                m.coming = Some((look, rx))
+            }
+        }
+        if let (Some(now), Some(_)) = (now, &m.coming) {
+            s.wake(now)
+        }
+        m.picture.clone()
     }
 }
 
@@ -139,12 +185,13 @@ impl ChatScene {
     fn paint_picture(&self, s: &mut Surface, at: (Place, Rect), shown: &Backdrop, ground: [u8; 3]) {
         let layer = &self.images.wallpaper;
         let (place, area) = at;
+        let blur = f32::from(shown.blur);
         let here = match &layer.wall {
-            Wall::Here(wall) => Some(wall),
+            Wall::Here(wall) => layer.made(s, at, (wall, false), ground, blur),
             _ => None,
         };
         // .wallpaper-picture: it fades in over the stand-in once loaded.
-        let seen = here.map_or(0., |_| {
+        let seen = here.as_ref().map_or(0., |_| {
             let key = (layer.serial, place);
             s.ease_in("wallpaper", key, 0., 1., SLOW.calm(Calm::None))
         });
@@ -157,15 +204,12 @@ impl ChatScene {
                 (layer.made.borrow_mut()).retain(|m| !m.stand_in);
             }
             if let Some((_, Some(wall))) = &*kept
-                && let Some(picture) = layer.made(at, (wall, true), ground, 32.)
+                && let Some(picture) = layer.made(s, at, (wall, true), ground, 32.)
             {
                 cover(s, area, &picture, 1.15);
             }
         }
-        let blur = f32::from(shown.blur);
-        if let Some(wall) = here
-            && let Some(picture) = layer.made(at, (wall, false), ground, blur)
-        {
+        if let Some(picture) = here {
             s.group(Pose::faded(seen), area, |s| {
                 cover(s, area, &picture, 1. + blur / 120.)
             });
@@ -314,6 +358,78 @@ mod tests {
         let clear = picture(&c, Place::App, window);
         assert_eq!((clear.width(), clear.height()), (640, 400));
         assert_eq!(picture(&c, Place::Sample, window), clear);
+    }
+    /// The app drawn at its clock, frame by frame.
+    struct Frames(Surface, u64);
+    impl Frames {
+        fn new() -> Self {
+            Self(Surface::recorder(640, 400), 0)
+        }
+        /// The blur and the picture the next one shows.
+        fn next(&mut self, c: &ChatScene) -> (Option<f32>, Option<Picture>) {
+            self.1 += 16;
+            self.0.frame(self.1, Reduce::Off);
+            self.0.reset();
+            c.paint_wall(&mut self.0, Rect::new(0, 0, 640, 400), Place::App);
+            let made = c.images.wallpaper.made.borrow();
+            let m = &made[0];
+            let again = self.0.next_frame() == Some(self.1);
+            assert!(m.coming.is_none() || again, "nothing asks for the copy");
+            (m.look.map(|l| l.sigma), m.picture.clone())
+        }
+        /// The first picture blurred by `sigma`.
+        fn until(&mut self, c: &ChatScene, sigma: f32) -> Picture {
+            for _ in 0..5000 {
+                if let (Some(is), Some(picture)) = self.next(c)
+                    && is == sigma
+                {
+                    return picture;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            panic!("the copy never came")
+        }
+    }
+    fn blur(c: &mut ChatScene, blur: u8) {
+        c.appearance.current.wallpaper.as_mut().unwrap().blur = blur;
+    }
+    /// The window goes on drawing while a copy is made, and shows the last
+    /// one until then.
+    #[test]
+    fn a_blur_is_made_beside_the_window() {
+        let (mut c, mut frames) = (window(12), Frames::new());
+        let first = frames.until(&c, 12.);
+        blur(&mut c, 24);
+        let second = frames.until(&c, 24.);
+        assert!(first != second && first.stream() == second.stream());
+        // Nothing to blur is there at once.
+        blur(&mut c, 0);
+        assert_eq!(frames.next(&c).0, Some(0.));
+    }
+    /// The last copy stays for another blur and other colours, and goes with
+    /// its picture: neither it nor one still being made shows again.
+    #[test]
+    fn another_wallpaper_takes_the_last_copy_away() {
+        let (mut c, mut frames) = (window(12), Frames::new());
+        let light = frames.until(&c, 12.);
+        c.apply_theme(Theme {
+            preset: 3,
+            ..c.appearance.current.clone()
+        });
+        assert_eq!(frames.next(&c), (Some(12.), Some(light)));
+        blur(&mut c, 24);
+        frames.next(&c);
+        let dark = [0, 0, 0, 255].repeat(640 * 400);
+        c.set_wallpaper(Wall::Here(Wallpaper::new(640, 400, dark).unwrap()));
+        let (_, at_once) = frames.next(&c);
+        assert!(at_once.is_none_or(|p| p.planes()[0][0] == 16));
+        assert_eq!(frames.until(&c, 24.).planes()[0][0], 16);
+        // Neither does it while the next one is still on its way.
+        c.set_wallpaper(Wall::Awaited);
+        frames.0.frame(frames.1 + 16, Reduce::Off);
+        frames.0.reset();
+        c.paint_wall(&mut frames.0, Rect::new(0, 0, 640, 400), Place::App);
+        assert!(frames.0.videos().is_empty());
     }
     #[test]
     fn another_server_leaves_the_wallpaper_as_it_stands() {
