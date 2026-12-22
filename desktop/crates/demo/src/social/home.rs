@@ -207,6 +207,10 @@ impl ChatScene {
         let p = &self.social;
         self.side_width() == 0 && p.home.drawer
     }
+    /// The Friends page is open, not a conversation.
+    pub(crate) fn friends_shown(&self) -> bool {
+        self.social.open && self.social.conversation.is_none()
+    }
     /// The profile as a drawer over the room.
     pub(super) fn floating(&self) -> bool {
         let shown = if self.call_has_room() {

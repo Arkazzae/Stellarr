@@ -91,7 +91,8 @@ impl ChatScene {
             list.push((Menu, Rect::new(12, (TOP - b as i32) / 2, b, b)));
         }
         let side = self.pill_size();
-        let mut right = self.header_end() - if compact { 12 } else { 20 };
+        // `.pill-bar` keeps its edge here, a clear pixel round the buttons.
+        let mut right = self.header_end() - if compact { 13 } else { 21 };
         let mut tool = |c, w: u32, h: u32| {
             right -= w as i32;
             list.push((c, Rect::new(right, (TOP - h as i32) / 2, w, h)));
@@ -129,7 +130,11 @@ impl ChatScene {
             255 => accent,
             _ => mix(self.rail_lit(BODY, INK, hover), accent, on),
         };
-        let x = r.x + (r.width - size) as i32 / 2;
+        // The bell's 17 px stand half a pixel in, which rounds up from the
+        // toolbar's whole pixel. In Friends the button's own place is a
+        // fraction, short of a whole one by the words on the button after it.
+        let up = u32::from(!self.friends_shown());
+        let x = r.x + (r.width - size + up) as i32 / 2;
         icon(s, name, x, r.y + (r.height - size) as i32 / 2, size, color);
     }
     /// The inbox's bell and the count on its shoulder, on the header of
@@ -194,7 +199,7 @@ impl ChatScene {
                 Notifications => self.paint_bell(s, r),
                 _ => continue,
             }
-            tools = tools.min(r.x);
+            tools = tools.min(r.x - 1);
         }
         let topic = self.shell.channels.get(self.active);
         let (glyph, name, topic) = if let Some((name, topic)) = self.call_title() {
@@ -300,7 +305,7 @@ mod tests {
                 assert_eq!(pair[0].1.x + 34 + 4, pair[1].1.x, "{w}");
             }
             let last = pills.last().unwrap().1;
-            let pad = if w < 768 { 12 } else { 20 };
+            let pad = if w < 768 { 13 } else { 21 };
             assert_eq!(last.x + last.width as i32 + pad, c.header_end(), "{w}");
             assert!(pills.iter().all(|(_, r)| r.width == 34 && r.y == 9));
             if burger {
