@@ -276,15 +276,23 @@ async fn a_closed_browser_is_left_by_cancelling() {
     let (tx, mut rx) = mpsc::channel(4);
     let driver = async {
         assert!(matches!(events.recv().await, Some(Event::Browser(_))));
-        // Other commands do not end the wait.
+        // Other commands do not end the wait: it asks on after one, by the
+        // second question surely having read it.
+        let asked = seen.lock().unwrap().len();
         tx.send(Command::Enroll(Enroll::Acknowledge)).await.unwrap();
-        tokio::time::sleep(Duration::from_millis(80)).await;
+        let asks = async {
+            while seen.lock().unwrap().len() < asked + 2 {
+                tokio::time::sleep(POLL).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(10), asks)
+            .await
+            .expect("it stopped asking");
         tx.send(Command::Enroll(Enroll::Cancel)).await.unwrap();
     };
     let http = client();
     let (result, ()) = tokio::join!(browser(&http, &origin, WORK, true, &mut rx, &out), driver);
     assert_eq!(result.err(), Some(say::CANCELLED));
-    assert!(seen.lock().unwrap().len() >= 3);
     // An app that drops the worker ends it the same way.
     drop(tx);
     assert_eq!(
