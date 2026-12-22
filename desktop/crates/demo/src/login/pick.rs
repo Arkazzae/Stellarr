@@ -174,7 +174,7 @@ impl Login {
         let cells = self.in_cells(f);
         let d = self.draft_mut(f);
         let before = d.body.len();
-        let copied = d.key_at(Rect::default(), false, false, key, extend);
+        let copied = d.key_at(Rect::default(), Hand::ONE, key, extend);
         if cells && d.selection().is_empty() {
             (d.caret, d.anchor) = (d.body.len(), None);
         }
