@@ -12,7 +12,7 @@
 use super::*;
 use crate::chat_ops::agenda::{picker, when};
 use crate::code::head::{self, Space};
-use crate::composer::{self, Go, Look, Site};
+use crate::composer::{self, Fit, Go, Look, Site};
 use stellarr_client::chat_ops::agenda::clock::{self, Timestamp};
 
 /// The space under the field, from its frame to the window's edge.
@@ -94,7 +94,10 @@ impl ChatScene {
         .flatten()
         .filter(|_| !alone)
         .collect();
-        let fit = self.fit();
+        let fit = Fit {
+            beside: self.chat_open() && !code,
+            ..self.fit()
+        };
         let probe = composer::row(
             Rect::new(x, 0, width, 54),
             1,

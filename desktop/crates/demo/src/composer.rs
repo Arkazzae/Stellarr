@@ -37,12 +37,18 @@ const BAR_IN: Keyframes<Pose> = Keyframes::new(
 pub(crate) struct Fit {
     pub compact: bool,
     pub coarse: bool,
+    /// Beside a private call, where the buttons stand further apart.
+    pub beside: bool,
 }
 impl Fit {
     /// The width and height of the round buttons, and of send.
     pub(crate) fn buttons(self) -> (u32, u32) {
         let size = |large| if large { 44 } else { 34 };
         (size(self.compact), size(self.coarse))
+    }
+    /// The room between two of the round buttons.
+    fn apart(self) -> i32 {
+        if self.beside { 4 } else { 2 }
     }
     /// The padding and edge over and under the row, and the box's least
     /// height.
@@ -116,10 +122,12 @@ pub(crate) fn row(
     // A send button folded away keeps the gap before it.
     let mut end = if send { send_rect.x - 4 } else { right - 2 };
     let mut list = Vec::with_capacity(actions);
-    for _ in 0..actions {
-        end -= size as i32;
+    for i in 0..actions {
+        end -= size as i32 + if i > 0 { fit.apart() } else { 0 };
         list.push(Rect::new(end, mid(size), size, size));
-        end -= 2;
+    }
+    if actions > 0 {
+        end -= 2
     }
     list.reverse();
     let lead_rect = Rect::new(frame.x + if touch { 11 } else { 17 }, mid(plus), plus, plus);
@@ -530,6 +538,7 @@ impl ChatScene {
         Fit {
             compact: live && (w < 768 || self.shell.coarse),
             coarse: live && self.shell.coarse,
+            beside: false,
         }
     }
     pub(crate) fn fit(&self) -> Fit {

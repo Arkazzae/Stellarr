@@ -510,6 +510,10 @@ fn the_row_beside_a_call_is_the_phones() {
             (names, send.is_some())
         };
         assert_eq!(row(&scene), (vec!["emoji", "mic"], false), "{w}");
+        // Its buttons stand 4 px apart, everywhere else 2.
+        let (x, width) = scene.dm_area();
+        let slots = scene.dm_row(x, width).slots;
+        assert_eq!(slots[1].1.x - right(slots[0].1), 4, "{w}");
         press(&mut scene, Button::Input);
         send(&mut scene, Event::Text("Już idę".into()));
         assert_eq!(row(&scene), (vec!["emoji"], true), "{w}");
