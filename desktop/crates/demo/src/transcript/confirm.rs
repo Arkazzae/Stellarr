@@ -183,7 +183,6 @@ impl ChatScene {
     fn remove_demo_row(&mut self, id: &str) {
         let Some(i) = self.row_of(id) else { return };
         let (col, style) = (self.geometry.column(), self.appearance.style);
-        let viewport = self.geometry.viewport.height;
         let room = &mut self.rooms[self.active];
         room.messages.remove(i);
         if i < room.messages.len() {
@@ -192,8 +191,8 @@ impl ChatScene {
         }
         let heights: Vec<_> = room.messages.iter().map(|m| m.height(col, style)).collect();
         let offset = room.timeline.offset();
-        let end = room.timeline.row_y(room.timeline.len()) <= i64::from(viewport);
-        room.timeline = Timeline::new(&heights, viewport);
+        let end = room.following();
+        room.timeline.refill(&heights);
         if !end {
             room.timeline.scroll_to(offset);
         }

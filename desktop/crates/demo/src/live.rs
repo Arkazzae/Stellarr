@@ -334,7 +334,8 @@ impl ChatScene {
             self.rooms.push(Room {
                 code: None,
                 messages: vec![],
-                timeline: Timeline::new(&[], self.geometry.viewport.height),
+                timeline: Timeline::new(&[], self.geometry.viewport.height)
+                    .padded(self.geometry.around(self.appearance.style)),
                 draft: Draft::default(),
                 mode: None,
                 send_at: None,
@@ -519,7 +520,6 @@ impl ChatScene {
     ) -> Landed {
         let column = self.geometry.column();
         let style = self.appearance.style;
-        let viewport = self.geometry.viewport.height;
         let older = self.live.as_ref().is_some_and(|l| l.older);
         let room = &mut self.rooms[index];
         let provider = self.gifs.active_provider();
@@ -615,7 +615,7 @@ impl ChatScene {
                 });
                 room.messages.push(row);
             }
-            room.timeline = Timeline::new(&heights, viewport);
+            room.timeline.refill(&heights);
             if !shared {
                 return Landed::Fresh;
             }
@@ -668,12 +668,11 @@ impl ChatScene {
         }
         let l = self.live.as_mut().unwrap();
         let room = &mut self.rooms[self.active];
-        let height = self.geometry.viewport.height;
         match self.focus.focused {
             Some(Control::Channel(i)) if i != self.active => {
                 l.reading.leave();
                 room.messages = Vec::new();
-                room.timeline = Timeline::new(&[], height);
+                room.timeline.refill(&[]);
                 self.typing.clear();
                 self.gifs.close();
                 self.active = i;

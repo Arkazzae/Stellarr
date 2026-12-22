@@ -9,7 +9,6 @@ use stellarr_ui::{
 
 const SIDE: i32 = 316;
 const TOP: i32 = 52;
-const FOOTER: i32 = 78;
 const ROOM: Color = rgb(34, 35, 39).role(0);
 const PANEL: Color = rgb(24, 24, 27).role(1);
 const FIELD: Color = rgb(30, 31, 35).role(2);
@@ -350,7 +349,8 @@ impl ChatScene {
                 Room {
                     code: None,
                     messages,
-                    timeline: Timeline::new(&heights, geometry.viewport.height),
+                    timeline: Timeline::new(&heights, geometry.viewport.height)
+                        .padded(geometry.around(Type::default())),
                     draft: Draft::default(),
                     mode: None,
                     send_at: None,
@@ -450,7 +450,9 @@ impl ChatScene {
         // The web's `max-width: 767px`: a phone's galleries have two columns.
         let narrow = width < 768;
         let turned = std::mem::replace(&mut self.appearance.style.narrow, narrow) != narrow;
+        let around = next.around(self.appearance.style);
         for room in &mut self.rooms {
+            room.timeline.set_padding(around);
             if turned || next.column() != self.geometry.column() {
                 let heights: Vec<_> = room
                     .messages

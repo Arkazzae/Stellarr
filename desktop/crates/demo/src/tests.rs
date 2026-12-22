@@ -262,10 +262,7 @@ fn live_more_than_four_channels_after_resize() {
         scene.snapshot(0, rows(&ids), true);
         assert!(scene.room().timeline.is_empty());
         scene.snapshot(i, rows(&ids), true);
-        assert_eq!(
-            scene.room().timeline.row_y(ids.len()),
-            i64::from(scene.geometry.viewport.height)
-        );
+        assert!(scene.room().following());
         let older = scene.older_rect().unwrap();
         click(&mut scene, older);
         assert!(matches!(scene.take_action(), Some(Action::Lookup(n, _, None)) if n == i));

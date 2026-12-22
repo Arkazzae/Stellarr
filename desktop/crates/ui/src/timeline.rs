@@ -17,6 +17,9 @@ pub struct Timeline {
     newer: Heights,
     offset: u64,
     viewport: u32,
+    /// Empty space over the first row and under the last.
+    lead: u32,
+    tail: u32,
 }
 
 impl Timeline {
@@ -27,9 +30,35 @@ impl Timeline {
             newer: Heights::default(),
             offset: 0,
             viewport: viewport_height,
+            lead: 0,
+            tail: 0,
         };
         timeline.append(heights);
         timeline
+    }
+
+    /// With `lead` empty pixels over the first row and `tail` under the
+    /// last, which scroll along with the rows.
+    pub fn padded(mut self, (lead, tail): (u32, u32)) -> Self {
+        self.set_padding((lead, tail));
+        self
+    }
+
+    /// Changes [Timeline::padded]'s space. The rows in view stay where they
+    /// are unless the history is at one of its ends, where it stays.
+    pub fn set_padding(&mut self, (lead, tail): (u32, u32)) {
+        let following = self.offset == self.max_offset();
+        if self.offset > 0 {
+            self.offset = (self.offset + u64::from(lead)).saturating_sub(self.lead.into());
+        }
+        (self.lead, self.tail) = (lead, tail);
+        self.restore(following);
+    }
+
+    /// Other rows in the same viewport with the same padding, opened at the
+    /// newest.
+    pub fn refill(&mut self, heights: &[u32]) {
+        *self = Self::new(heights, self.viewport).padded((self.lead, self.tail));
     }
 
     pub fn len(&self) -> usize {
@@ -42,7 +71,22 @@ impl Timeline {
 
     /// The furthest offset, with the newest message at the bottom.
     pub fn max_offset(&self) -> u64 {
-        (self.older.total + self.newer.total).saturating_sub(self.viewport.into())
+        self.full_height().saturating_sub(self.viewport.into())
+    }
+
+    fn rows_height(&self) -> u64 {
+        self.older.total + self.newer.total
+    }
+
+    /// The rows and the space around them.
+    pub fn full_height(&self) -> u64 {
+        self.rows_height() + u64::from(self.lead) + u64::from(self.tail)
+    }
+
+    /// What a history that fits leaves free. It stands at the bottom, so
+    /// its rows are this much lower than [Timeline::row_y] says.
+    pub fn slack(&self) -> u32 {
+        u64::from(self.viewport).saturating_sub(self.full_height()) as u32
     }
 
     /// Distance from the top of the history to the top of the viewport.
@@ -72,14 +116,22 @@ impl Timeline {
         }
     }
 
-    /// Includes partially visible rows. An empty or zero-height view returns 0..0.
+    /// How much of the rows is over the viewport's top.
+    fn passed(&self) -> u64 {
+        self.offset.saturating_sub(self.lead.into())
+    }
+
+    /// Includes partially visible rows. An empty or zero-height view, or one
+    /// with padding alone in it, returns 0..0.
     pub fn visible(&self) -> Range<usize> {
-        if self.viewport == 0 || self.is_empty() {
+        let top = self.passed();
+        let bottom = (self.offset + u64::from(self.viewport))
+            .saturating_sub(self.lead.into())
+            .min(self.rows_height());
+        if self.viewport == 0 || bottom <= top {
             return 0..0;
         }
-        let bottom =
-            (self.offset + u64::from(self.viewport)).min(self.older.total + self.newer.total);
-        self.row_at(self.offset)..self.row_at(bottom - 1) + 1
+        self.row_at(top)..self.row_at(bottom - 1) + 1
     }
 
     fn top(&self, index: usize) -> u64 {
@@ -92,9 +144,9 @@ impl Timeline {
     }
 
     /// Viewport-relative top, saturated to i64. Index `len()` gives the
-    /// history's bottom edge. Larger indices panic.
+    /// last row's bottom edge. Larger indices panic.
     pub fn row_y(&self, index: usize) -> i64 {
-        let y = i128::from(self.top(index)) - i128::from(self.offset);
+        let y = i128::from(self.top(index)) + i128::from(self.lead) - i128::from(self.offset);
         y.clamp(i64::MIN.into(), i64::MAX.into()) as i64
     }
 
@@ -119,11 +171,11 @@ impl Timeline {
         }
 
         let following = self.offset == self.max_offset();
-        let top = self.top(index);
-        if top + u64::from(old) <= self.offset {
+        let (top, passed) = (self.top(index), self.passed());
+        if top + u64::from(old) <= passed {
             self.offset = self.offset - u64::from(old) + u64::from(height);
-        } else if top < self.offset {
-            self.offset = self.offset.min(top + u64::from(height) - 1);
+        } else if top < passed {
+            self.offset = u64::from(self.lead) + passed.min(top + u64::from(height) - 1);
         }
 
         let split = self.older.rows.len();
@@ -165,11 +217,18 @@ impl Timeline {
     /// through reflow or following the end. Row count must remain unchanged.
     pub fn reflow(&mut self, heights: &[u32], viewport: u32) {
         assert_eq!(self.len(), heights.len());
-        let mut next = Self::new(heights, viewport);
+        let mut next = Self::new(heights, viewport).padded((self.lead, self.tail));
         if self.offset != self.max_offset() {
-            let row = self.row_at(self.offset);
-            let clipped = (self.offset - self.top(row)).min(u64::from(next.height(row) - 1));
-            next.scroll_to(next.top(row) + clipped);
+            let (passed, rows) = (self.passed(), self.rows_height());
+            next.scroll_to(if passed == 0 {
+                self.offset
+            } else if passed < rows {
+                let row = self.row_at(passed);
+                let clipped = (passed - self.top(row)).min(u64::from(next.height(row) - 1));
+                u64::from(self.lead) + next.top(row) + clipped
+            } else {
+                self.offset - rows + next.rows_height()
+            });
         }
         *self = next;
     }

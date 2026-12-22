@@ -28,7 +28,8 @@ impl ChatScene {
         let w = (width(self.older_label(), 12) + 20).min(v.width);
         Some(Rect::new(
             v.x + (v.width - w) as i32 / 2,
-            self.row_y(0),
+            // Under the space that would end a block before it.
+            self.row_y(0) + self.appearance.style.block as i32,
             w,
             BUTTON,
         ))

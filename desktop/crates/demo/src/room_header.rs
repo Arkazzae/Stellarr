@@ -420,7 +420,7 @@ mod tests {
                 .iter()
                 .map(|r| r.height(c.geometry.column(), c.appearance.style))
                 .collect::<Vec<_>>();
-            c.rooms[0].timeline = Timeline::new(&heights, c.geometry.viewport.height);
+            c.rooms[0].timeline.refill(&heights);
             let mut s = Surface::new(w, h);
             c.draw(&mut s);
             preview(&s, &format!("header-{w}"));

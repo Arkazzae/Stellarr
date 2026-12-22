@@ -270,7 +270,6 @@ impl ChatScene {
     }
     fn take_outgoing_away(&mut self, id: &str) {
         let (column, style) = (self.geometry.column(), self.appearance.style);
-        let viewport = self.geometry.viewport.height;
         let room = &mut self.rooms[self.active];
         if let Some(i) = room.messages.iter().rposition(|row| row.has_id(id)) {
             let was = &room.timeline;
@@ -283,7 +282,7 @@ impl ChatScene {
                 rest[0].group(before.last());
                 heights[i] = rest[0].height(column, style);
             }
-            room.timeline = Timeline::new(&heights, viewport);
+            room.timeline.refill(&heights);
             if let Some(y) = place {
                 room.timeline.scroll_to(y)
             }

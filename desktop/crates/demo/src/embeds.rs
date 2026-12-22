@@ -408,10 +408,7 @@ mod tests {
             c.scroll_by(i64::MAX);
             rows[59] = linked(59);
             sync(&mut c, &rows);
-            assert_eq!(
-                c.room().timeline.row_y(60),
-                c.geometry.viewport.height as i64
-            )
+            assert!(c.room().following())
         }
     }
     #[test]

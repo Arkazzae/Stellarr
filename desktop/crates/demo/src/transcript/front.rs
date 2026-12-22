@@ -36,8 +36,7 @@ impl Front<'_> {
     /// bottom.
     pub(crate) fn row_y(&self, i: usize) -> i32 {
         let t = self.timeline;
-        let short = i64::from(self.view.height) - t.row_y(t.len());
-        self.view.y + t.row_y(i) as i32 + short.max(0) as i32
+        self.view.y + t.row_y(i) as i32 + t.slack() as i32
     }
     /// The bottom of row `i`, its padding included.
     pub(crate) fn row_end(&self, i: usize) -> i32 {

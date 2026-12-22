@@ -357,12 +357,10 @@ impl Geometry {
             22,
         );
         let query = Rect::new(x + 20, TOP + 9, width.saturating_sub(148), 22);
-        let viewport = Rect::new(
-            x,
-            top,
-            width,
-            h.saturating_sub((top + FOOTER + if mode { 42 } else { 0 }) as u32),
-        );
+        // `.composer`'s padding keeps the messages this far over the box.
+        let over = if w >= 768 { 4 } else { 2 };
+        let foot = 66 + over + if mode { 42 } else { 0 };
+        let viewport = Rect::new(x, top, width, h.saturating_sub((top + foot) as u32));
         // Without the members the header steps aside too.
         let head = if members == Members::Gone { 0 } else { TOP };
         let (srv, rail) = if w < 360 { (60, 216) } else { (68, 248) };
@@ -386,6 +384,19 @@ impl Geometry {
     }
     pub fn padding(&self) -> i32 {
         if self.viewport.x == 0 { 16 } else { 20 }
+    }
+    /// `.transcript`'s padding over the first block and under the last. A
+    /// row brings both halves of the space between two blocks over its own
+    /// (`block_lead`), so the first has one too many and the last lacks one.
+    pub fn around(&self, style: Type) -> (u32, u32) {
+        let (lead, tail): (u32, u32) = if self.h <= 300 {
+            (8, 4)
+        } else if self.w < 768 {
+            (16, 8)
+        } else {
+            (24, 8)
+        };
+        (lead.saturating_sub(style.block), tail + style.block)
     }
     pub fn column(&self) -> u32 {
         self.viewport

@@ -143,6 +143,28 @@ fn unread_line_stays_on_its_message_while_the_window_slides() {
 }
 
 #[test]
+fn the_webs_space_lies_over_the_first_message_and_under_the_last() {
+    for (w, over, under) in [(1280, 24, 4), (420, 16, 2)] {
+        let mut c = scene();
+        c.resize(w, 800);
+        c.snapshot(0, History::new(80).rows(0..60), false);
+        let (v, field) = (c.geometry.viewport, c.geometry.field);
+        let half = c.appearance.style.block as i32;
+        let end = v.y + v.height as i32;
+        assert_eq!(field.y - end, under);
+        assert_eq!(end - c.row_y(60), 8 + half);
+        c.scroll_by(i64::MIN);
+        // A row brings the end of the block before it, which the first lacks.
+        assert_eq!(c.row_y(0) + half, v.y + over);
+        // A history that fits stands at the bottom.
+        c.focus.focused = Some(Control::Channel(1));
+        c.activate(Control::Channel(1));
+        c.snapshot(1, History::new(80).rows(0..1), false);
+        assert_eq!(end - c.row_y(1), 8 + half);
+    }
+}
+
+#[test]
 fn arrivals_below_name_the_way_back_until_the_end_is_reached() {
     let mut c = scene();
     let h = History::new(80);
@@ -171,8 +193,7 @@ fn arrivals_below_name_the_way_back_until_the_end_is_reached() {
     c.snapshot(0, h.rows(0..61), true);
     assert_eq!(c.below(), 40);
     c.snapshot(0, h.rows(0..62), false);
-    let t = &c.room().timeline;
-    assert_eq!(t.row_y(t.len()), i64::from(c.geometry.viewport.height));
+    assert!(c.room().following());
     assert!(!c.missed());
     // Scrolling down by hand clears it as well.
     c.scroll_by(-1000);

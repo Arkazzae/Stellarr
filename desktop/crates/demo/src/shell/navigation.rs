@@ -234,11 +234,10 @@ impl ChatScene {
     /// back, as on the web. Losing the open room moves to the first one left
     /// in the rail. A message on its way from a withheld room stays.
     fn forget_lost_rooms(&mut self, lost: &[usize], withheld: bool) {
-        let height = self.geometry.viewport.height;
         for &i in lost {
             if let Some(room) = self.rooms.get_mut(i) {
                 room.messages = Vec::new();
-                room.timeline = Timeline::new(&[], height);
+                room.timeline.refill(&[]);
                 room.cancel();
             }
             if !withheld

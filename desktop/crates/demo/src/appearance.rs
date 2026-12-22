@@ -309,7 +309,9 @@ impl ChatScene {
         if style != a.style {
             a.style = style;
             self.geometry.measure = style.line();
+            let around = self.geometry.around(style);
             for room in &mut self.rooms {
+                room.timeline.set_padding(around);
                 let heights: Vec<_> = room
                     .messages
                     .iter()
