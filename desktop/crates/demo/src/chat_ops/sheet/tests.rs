@@ -501,6 +501,14 @@ fn removals_wait_for_confirmation() {
     );
     assert!(s.sheet.confirm.is_some());
     assert!(s.take_action().is_none());
+    // The question takes all of the window back, the sheet with it.
+    let mut surface = Surface::recorder(1280, 800);
+    s.paint_server_sheet(&mut surface);
+    let behind: Vec<_> = (surface.backdrops().iter())
+        .map(|b| (b.sigma, b.rect))
+        .collect();
+    let window = Rect::new(0, 0, 1280, 800);
+    assert_eq!(behind, [(12., window), (8., window)]);
     click(&mut s, Hit::No);
     assert!(s.sheet.confirm.is_none());
     from_menu(&mut s, &Act::MemberMenu("kuba".into()), web!("common.ban"));

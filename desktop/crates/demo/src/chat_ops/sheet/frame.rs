@@ -1701,7 +1701,9 @@ impl ChatScene {
             return;
         };
         let c = &self.appearance.colors;
-        s.fill(f.dialog, Color::rgba(0, 0, 0, 120));
+        let window = Rect::new(0, 0, s.width(), s.height());
+        s.backdrop(window, 0, crate::dialog::NEAR);
+        s.fill(window, self.appearance.tones.scrim_strong);
         s.rounded(card, 16, OVER);
         s.border(card, 16, 1, LINE);
         let inner = card.width - 48;
