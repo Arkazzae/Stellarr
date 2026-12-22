@@ -49,6 +49,12 @@ impl Source {
         stream.play().map_err(failing(denied))?;
         Ok((stream, Self { _held: held, ring }))
     }
+    /// A microphone that hears what a test puts in the ring.
+    #[cfg(test)]
+    pub fn spoken(ring: Reader) -> Self {
+        let _held = Held::none();
+        Self { _held, ring }
+    }
     /// What the device has recorded and the call has not read yet.
     pub fn frames(&mut self) -> &mut Reader {
         &mut self.ring

@@ -62,7 +62,13 @@ pub(super) struct Devices {
 impl Default for Devices {
     fn default() -> Self {
         let (answer, answers) = channel();
-        opener::DEVICES.watch(&answer);
+        #[cfg(test)]
+        let listed = !stand_in::installed();
+        #[cfg(not(test))]
+        let listed = true;
+        if listed {
+            opener::DEVICES.watch(&answer);
+        }
         Self {
             speaker: side::Side::new(Route::speaker(None)),
             microphone: side::Side::new(Route::microphone(None)),
@@ -78,14 +84,58 @@ impl Default for Devices {
 /// Asks the device thread for an open, to be answered on `answer`.
 fn asking(answer: &Sender<Answer<Opened>>, input: bool) -> impl FnMut(Request) + '_ {
     move |request| {
-        opener::DEVICES.open(
-            Ask {
-                input,
-                everywhere: true,
-                request,
-            },
-            answer,
-        )
+        let ask = Ask {
+            input,
+            everywhere: true,
+            request,
+        };
+        #[cfg(test)]
+        if stand_in::installed() {
+            return stand_in::open(&ask, answer);
+        }
+        opener::DEVICES.open(ask, answer)
+    }
+}
+/// Stands in for the devices of the calls on a test's own thread: the test
+/// speaks into every microphone they open, and no speaker opens, neither
+/// theirs nor the one beside them.
+#[cfg(test)]
+pub(super) mod stand_in {
+    use super::*;
+    use std::cell::RefCell;
+    thread_local! {
+        static MICROPHONES: RefCell<Option<Vec<ring::Writer>>> = const { RefCell::new(None) };
+    }
+    /// Takes the devices' place from here on, with no microphone open.
+    pub fn install() {
+        MICROPHONES.set(Some(vec![]))
+    }
+    pub(super) fn installed() -> bool {
+        MICROPHONES.with_borrow(Option::is_some)
+    }
+    /// How many times a microphone was opened.
+    pub fn opened() -> usize {
+        MICROPHONES.with_borrow(|open| open.as_ref().map_or(0, Vec::len))
+    }
+    /// What the open microphone hears next.
+    pub fn say(samples: &[f32]) {
+        MICROPHONES.with_borrow_mut(|open| {
+            if let Some(newest) = open.as_mut().and_then(|open| open.last_mut()) {
+                newest.write(samples);
+            }
+        })
+    }
+    pub(super) fn open(ask: &Ask, answer: &Sender<Answer<Opened>>) {
+        let opened = ask.input.then(|| {
+            let (into, ring) = ring::ring(48_000);
+            MICROPHONES.with_borrow_mut(|open| open.get_or_insert_default().push(into));
+            Opened::Microphone(source::Source::spoken(ring))
+        });
+        let _ = answer.send(Answer::Opened {
+            input: ask.input,
+            ticket: ask.request.ticket,
+            opened,
+        });
     }
 }
 /// Moves a side to the person's choice, or reopens it for `reopen`. A choice

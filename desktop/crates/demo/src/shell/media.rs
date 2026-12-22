@@ -107,7 +107,9 @@ impl ChatScene {
         }
         let Some(v) = self.voice.as_mut() else { return };
         self.shell.media_focus = None;
-        if c != Media && !v.connected {
+        // Muting answers from the moment you join; the rest waits for the
+        // call to come up.
+        if !v.connected && !matches!(c, Media | MicToggle | SoundToggle) {
             return;
         }
         match c {
@@ -371,13 +373,7 @@ mod tests {
     #[test]
     fn voice_consent_keyboard_and_stop() {
         let mut scene = call(320, 300);
-        scene.leave_call_view();
-        // The line leads to the call's view, over which the drawer it is in
-        // stays until it is put away, as on the web.
-        scene.activate(Menu);
-        enter(&mut scene, Control::Call(Call::Status));
-        assert!(scene.stage_panel() && scene.shell.drawer);
-        scene.event(Event::Key(Key::Escape), 0);
+        assert!(scene.stage_panel());
         enter(&mut scene, Share);
         assert!(scene.shell.share_warning);
         assert_eq!(scene.voice.as_ref().unwrap().share_kind(), "Cały pulpit");
@@ -403,6 +399,14 @@ mod tests {
         assert!(scene.voice.as_ref().unwrap().sharing_audio());
         assert_eq!(scene.voice.as_ref().unwrap().source(), Some(Source::Screen));
         scene.leave_call_view();
+        // The line leads back to your screen in the call's view, over which
+        // the drawer it is in stays until it is put away, as on the web.
+        scene.activate(Menu);
+        enter(&mut scene, Control::Call(Call::Status));
+        assert!(scene.stage_panel() && scene.shell.drawer);
+        scene.event(Event::Key(Key::Escape), 0);
+        assert!(scene.stage_panel() && !scene.shell.drawer);
+        scene.leave_call_view();
         // The drawer's dock stops the share, its system sound with it.
         scene.activate(Menu);
         let stop = scene
@@ -417,12 +421,8 @@ mod tests {
         }
         assert!(scene.voice.as_ref().unwrap().source().is_none());
         assert!(!scene.voice.as_ref().unwrap().sharing_audio());
-        // The line leads to the call's view, over which the drawer it is in
-        // stays until it is put away, as on the web.
-        scene.activate(Menu);
-        enter(&mut scene, Control::Call(Call::Status));
-        assert!(scene.stage_panel() && scene.shell.drawer);
         scene.event(Event::Key(Key::Escape), 0);
+        scene.open_call_view();
         enter(&mut scene, Share);
         assert!(!scene.voice.as_ref().unwrap().sharing_audio());
         scene.event(Event::Key(Key::Escape), 0);

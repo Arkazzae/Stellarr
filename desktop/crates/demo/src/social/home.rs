@@ -354,11 +354,11 @@ impl ChatScene {
             }
         }
         // What only takes a press on a ground is no stop.
-        let pop = Button::Footer(Control::Call(crate::shell::Call::Pop));
         let stop = |b: &Button| match b {
             Button::Scrim | Button::Card => false,
             Button::Row(_, part) => part.stop(),
-            b => *b != pop,
+            Button::Footer(c) => !c.rests(),
+            _ => true,
         };
         out.into_iter().map(|(b, ..)| b).filter(stop).collect()
     }

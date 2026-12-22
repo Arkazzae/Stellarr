@@ -114,7 +114,7 @@ pub(in crate::voice) struct Held {
 impl Held {
     /// For a stream its opener keeps on a thread of its own, as a shared
     /// screen's sound on Windows: dropping this closes nothing.
-    #[cfg(windows)]
+    #[cfg(any(windows, test))]
     pub fn none() -> Self {
         Self { id: 0, close: None }
     }

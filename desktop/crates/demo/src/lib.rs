@@ -577,7 +577,7 @@ impl ChatScene {
                 Some(pressed) if pressed == c => Cursor::Grabbing,
                 _ => Cursor::Grab,
             },
-            Some(c) if self.preview_rests(c) => Cursor::Default,
+            Some(c) if c.rests() || self.preview_rests(c) => Cursor::Default,
             Some(_) => Cursor::Pointer,
             None => Cursor::Default,
         }
@@ -832,7 +832,7 @@ impl ChatScene {
                     return true;
                 }
                 let hit = self.hit();
-                let seen = self.bars_changed() | self.clock_pointed();
+                let seen = self.bars_changed();
                 if self.focus.hovered == hit {
                     return seen || self.spot_moved();
                 }
@@ -849,6 +849,9 @@ impl ChatScene {
                 self.focus.hovered = self.hit();
                 self.close_popovers_outside();
                 self.focus.press();
+                if self.focus.pressed.is_some_and(Control::rests) {
+                    (self.focus.focused, self.focus.pressed) = (None, None);
+                }
                 if matches!(self.focus.focused, Some(Input | Query))
                     && let Some((x, y)) = self.pointer
                 {

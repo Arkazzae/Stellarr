@@ -132,6 +132,11 @@ impl ChatScene {
             let Some(r) = r.intersection(window) else {
                 continue;
             };
+            if let Button::Footer(c) = b
+                && let Some((r, line)) = self.dock_words(*c, r)
+            {
+                tree.plain(Target::Read, r, line);
+            }
             let Some(name) = self.social_name(b, label) else {
                 continue;
             };

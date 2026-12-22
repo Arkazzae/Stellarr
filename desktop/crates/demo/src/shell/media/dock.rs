@@ -20,8 +20,11 @@ pub(crate) enum Call {
     Screen,
     Board,
     Hang,
-    /// The status line, the way to the call's own view.
+    /// The status line while it is the way back to the call's own view.
     Status,
+    /// The clock in that line, of which a pointer learns how the link is. It
+    /// takes no press.
+    Clock,
     /// A caret or More: opens or closes that panel.
     Menu(Menu),
     /// A row of a quality panel; see `menus::pick`.
@@ -63,8 +66,6 @@ pub(crate) struct Clock {
     since: Option<u64>,
     seconds: u64,
     next: Option<u64>,
-    /// The pointer is on it.
-    over: bool,
 }
 /// How the status line words the call: waiting, a warning, a failure or your own share.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -75,6 +76,14 @@ pub(crate) enum Tone {
     Acc,
 }
 
+impl Control {
+    /// Whether it only has the pointer: a panel's ground, which takes the
+    /// press from what is under it, or plain words that say more. No stop
+    /// for the keyboard, and nothing a reader could press.
+    pub(crate) fn rests(self) -> bool {
+        matches!(self, Control::Call(Call::Pop | Call::Clock))
+    }
+}
 impl Call {
     /// The control's name for a screen reader, as the web's `aria-label`.
     pub(crate) fn label(self, v: &Controller) -> &'static str {
@@ -91,7 +100,7 @@ impl Call {
             Call::Pick(id) => super::menus::pick_label(id),
             Call::More(id) => super::menus::action_label(id),
             Call::Footer => web!("voiceBar.moreSoundSettings"),
-            Call::Pop => "",
+            Call::Pop | Call::Clock => "",
             Call::Fix(f) => v.problem.as_ref().map_or("", |p| f.label(p, false)),
             Call::Invite => web!("voiceBar.inviteChannel"),
         }
@@ -281,7 +290,8 @@ impl ChatScene {
     }
     fn dock_problem_at(&self, dm: bool, y: i32) -> Option<super::problem::Notice> {
         // The call's room has it while it is on screen, and has it to itself
-        // where the dock's line says that the call is down and leads there.
+        // where the dock's line says that the call is down: the channel's row
+        // in the rail leads there.
         let v = self.voice.as_ref().filter(|_| !self.stage_shown())?;
         if v.media_lost() || matches!(v.lost(), Some(Seat::Room(_))) {
             return None;
@@ -411,6 +421,10 @@ impl ChatScene {
             );
         }
         let mut dock = self.dock_layout().0;
+        if !self.line_leads() {
+            dock.retain(|(c, _)| *c != Call::Status);
+            dock.extend(self.clock_rect().map(|r| (Call::Clock, r)));
+        }
         // Where a caret laps over its button the pointer is on the caret.
         for i in 1..dock.len() {
             let (next, r) = (dock[i].1, &mut dock[i - 1].1);
@@ -446,14 +460,8 @@ impl ChatScene {
         if c == Call::Hang {
             return self.leave_voice();
         }
-        // So does the line: to the room that says why it failed, or to the
-        // conversation.
         if c == Call::Status {
-            let lost = self.voice.as_ref().and_then(Controller::lost);
-            if let Some(Seat::Direct { id, .. }) = lost {
-                let id = id.clone();
-                self.go_to_conversation(id);
-            } else if self.kept_call().is_some() {
+            if self.line_leads() {
                 self.open_call_view()
             }
             return;
@@ -475,10 +483,11 @@ impl ChatScene {
             | Call::Fix(_)
             | Call::Hang
             | Call::Status
+            | Call::Clock
             | Call::Invite => {}
-            _ if !v.connected => {}
             Call::Mic => v.mute(),
             Call::Sound => v.deafen(),
+            _ if !v.connected => {}
             // Capture keeps its consent: a private preview first, a confirmed share.
             Call::Camera if v.camera() => v.stop(Source::Camera),
             Call::Screen if v.sharing() => v.stop(Source::Screen),
@@ -558,7 +567,13 @@ impl ChatScene {
         } else {
             (Color::default(), BODY)
         };
-        let fg = if v.connected { fg } else { DIM };
+        // What has to wait for the call to come up steps back until then.
+        let answers = match c {
+            Call::Mic | Call::Sound => v.current.is_some(),
+            Call::Menu(_) => true,
+            _ => v.connected,
+        };
+        let fg = if answers { fg } else { DIM };
         let bg = s.ease("dock fill", c, bg, FAST);
         let fg = s.ease("dock ink", c, fg, FAST);
         if bg.a > 0 {
@@ -628,6 +643,13 @@ impl ChatScene {
         }
         cx + 14
     }
+    /// Whether the status line is the way back to the call: your screen is
+    /// out or the call's activity goes on, out of view. Otherwise it is plain
+    /// words, as on the web.
+    pub(super) fn line_leads(&self) -> bool {
+        let sharing = self.live_call().is_some_and(|v| v.connected && v.sharing());
+        sharing && !self.stage_shown() || self.activity_away().is_some()
+    }
     /// Where the clock stands in the status line, unless words are there.
     fn clock_rect(&self) -> Option<Rect> {
         let v = self.live_call()?;
@@ -639,13 +661,6 @@ impl ChatScene {
         let w = CLOCK.width(&clock(self.shell.clock.seconds));
         let x = r.x + r.width as i32 - w as i32;
         Some(Rect::new(x, r.y + (r.height as i32 - 18) / 2, w, 18))
-    }
-    /// Whether the pointer came onto the clock or left it.
-    pub(crate) fn clock_pointed(&mut self) -> bool {
-        let over = self
-            .pointer
-            .is_some_and(|(x, y)| self.clock_rect().is_some_and(|r| r.contains(x, y)));
-        std::mem::replace(&mut self.shell.clock.over, over) != over
     }
     /// What the dock says of the part the pointer is on, and where that is:
     /// what a button does, how the link is on the clock, and where the
@@ -659,20 +674,20 @@ impl ChatScene {
             return None;
         };
         let (x, y) = self.pointer?;
-        if let Some(at) = self.clock_rect().filter(|r| r.contains(x, y)) {
-            return link_words(v).map(|words| (at, words));
-        }
         let words = match (c, self.activity_away()) {
+            (Call::Clock, _) => link_words(v)?,
             (Call::Status, Some(name)) => {
                 tr_fmt!("Wróć do {}", "Back to {}", "Zurück zu {}", name)
             }
-            (Call::Status, None) if v.sharing() && !self.stage_shown() => {
-                web!("shell.returnToChannel").into()
-            }
+            (Call::Status, None) => web!("shell.returnToChannel").into(),
             _ => c.title(v)?,
         };
-        let (list, _) = self.dock_layout();
-        let at = list.into_iter().find(|b| b.0 == c)?.1;
+        let at = if c == Call::Clock {
+            self.clock_rect()?
+        } else {
+            let (list, _) = self.dock_layout();
+            list.into_iter().find(|b| b.0 == c)?.1
+        };
         at.contains(x, y).then_some((at, words))
     }
     /// The dock's words on what the pointer rests on, over everything.
@@ -688,14 +703,13 @@ impl ChatScene {
         // The call's activity running on out of view makes the line a way
         // back to it, as your screen does.
         let away = self.activity_away();
-        let live = !self.stage_shown() && v.sharing() || away.is_some();
+        let live = self.line_leads();
         let tones = &self.appearance.tones;
-        // `.ds-link` has a ground while it is the way back. Otherwise the
-        // line still leads to the call here, which only a pointer is told.
+        // `.ds-link` has a ground while it is the way back.
         let fill = match (live, self.shell_hover() == Some(control)) {
             (true, true) => OVER,
-            (true, false) | (false, true) => tones.surface_hover,
-            (false, false) => Color::default(),
+            (true, false) => tones.surface_hover,
+            (false, _) => Color::default(),
         };
         let fill = s.ease("dock link", live, fill, FAST);
         // A finger's line is taller than its ground.
@@ -703,7 +717,9 @@ impl ChatScene {
         if fill.a > 0 {
             s.rounded(ground, 10, fill);
         }
-        self.rail_focus_in(s, control, ground, 10);
+        if live {
+            self.rail_focus_in(s, control, ground, 10);
+        }
         let mid = r.y + r.height as i32 / 2;
         let end = r.x + r.width as i32 - if live { 28 } else { 0 };
         // While the call is not up, the faces step back with it.
@@ -830,6 +846,10 @@ pub(super) mod tests {
         scene.leave_call_view();
         scene
     }
+    fn listed(scene: &ChatScene, c: Call) -> bool {
+        let c = Control::Call(c);
+        scene.controls().iter().any(|(o, _)| *o == c)
+    }
     fn press(scene: &mut ChatScene, c: Call) {
         let r = scene
             .controls()
@@ -892,11 +912,7 @@ pub(super) mod tests {
                 if matches!(c, Control::Call(_)) {
                     assert!(r.x >= 0 && r.x as u32 + r.width <= w, "{c:?} {r:?}");
                     for (o, q) in &list {
-                        if matches!(o, Control::Call(_))
-                            && o != c
-                            && *o != Control::Call(Call::Status)
-                            && *c != Control::Call(Call::Status)
-                        {
+                        if matches!(o, Control::Call(_)) && o != c {
                             assert!(r.intersection(*q).is_none(), "{c:?} {o:?}");
                         }
                     }
@@ -936,10 +952,12 @@ pub(super) mod tests {
             headline(scene.voice.as_ref().unwrap()),
             Some((web!("shell.voiceScreen"), Tone::Acc))
         );
-        press(&mut scene, Call::Screen);
-        assert!(!scene.voice.as_ref().unwrap().sharing());
         press(&mut scene, Call::Status);
         assert!(scene.stage_panel());
+        scene.leave_call_view();
+        press(&mut scene, Call::Screen);
+        assert!(!scene.voice.as_ref().unwrap().sharing());
+        scene.open_call_view();
         // The dock stands beside the call's room and ends the call there too.
         press(&mut scene, Call::Hang);
         assert!(scene.voice.as_ref().unwrap().current.is_none());
@@ -957,6 +975,7 @@ pub(super) mod tests {
         scene.voice.as_mut().unwrap().capture(Some(Source::Screen));
         press(&mut scene, Call::Screen);
         assert!(scene.voice.as_ref().unwrap().source().is_none());
+        scene.voice.as_mut().unwrap().capture(Some(Source::Screen));
         press(&mut scene, Call::Status);
         assert!(scene.stage_panel());
         scene.event(Event::Key(Key::Escape), 0);
@@ -988,10 +1007,10 @@ pub(super) mod tests {
         assert_eq!(clock(scene.shell.clock.seconds), "00:00");
     }
     const LOST: &str = "Połączenie głosowe zostało zakończone.";
-    /// The web keeps the seat of a call that failed: its line says so, and
-    /// the call's room says why and joins again.
+    /// The web keeps the seat of a call that failed: its line says so, the
+    /// channel's row joins again, and the call's room says why.
     #[test]
-    fn a_failed_call_keeps_its_dock_and_the_way_to_its_room() {
+    fn a_failed_call_keeps_its_dock_and_its_room_says_why() {
         use super::super::problem::Fix;
         let mut scene = call(1280, 800);
         let (before, rail) = (scene.dock_layout(), scene.geometry.rail.height);
@@ -1013,8 +1032,12 @@ pub(super) mod tests {
         scene.event(Event::Key(Key::Down), 0);
         assert_ne!(scene.voice.as_ref().unwrap().choice(3), was);
         scene.event(Event::Key(Key::Escape), 0);
-        press(&mut scene, Call::Status);
-        assert!(scene.stage_panel(), "in the room that says why");
+        assert!(!listed(&scene, Call::Status));
+        scene.activate(Voice(0));
+        assert!(scene.stage_panel() && scene.live_call().is_some());
+        // Failing there, it stays in the room that says why.
+        scene.voice_update(Update::Failed(3, LOST));
+        assert!(scene.live_call().is_none() && scene.stage_panel());
         assert_eq!(scene.dock_height(), LINE_ONLY);
         scene.call_action(Call::Fix(Fix::Reconnect));
         let v = scene.voice.as_ref().unwrap();
@@ -1022,7 +1045,7 @@ pub(super) mod tests {
         assert_eq!(scene.dock_height(), LINE_ONLY);
         // Hanging up leaves a call that failed as well.
         scene.leave_call_view();
-        scene.voice_update(Update::Failed(3, LOST));
+        scene.voice_update(Update::Failed(5, LOST));
         assert_eq!(scene.dock_height(), DOCK);
         press(&mut scene, Call::Hang);
         assert_eq!(scene.dock_height(), 0);
@@ -1052,9 +1075,10 @@ pub(super) mod tests {
         assert_eq!(scene.dock_height(), 0);
     }
     /// The conversation does not show a private call that failed, so the
-    /// dock says why itself. Its line leads to the conversation.
+    /// dock says why itself, with the way back to the call.
     #[test]
     fn a_failed_private_call_says_why_in_the_dock() {
+        use super::super::problem::Fix;
         let mut scene = call(1280, 800);
         let v = scene.voice.as_mut().unwrap();
         v.call("dm1", "Maja Nowak", "maja", false);
@@ -1064,11 +1088,12 @@ pub(super) mod tests {
         assert_eq!(call_name(scene.kept_call().unwrap()), "Maja Nowak");
         assert!(scene.dock_height() > DOCK && scene.dock_problem(0).is_some());
         assert!(!scene.dock_layout().0.iter().any(|b| b.0 == Call::Board));
-        press(&mut scene, Call::Status);
-        assert!(matches!(
-            scene.take_action(),
-            Some(Action::Social(stellarr_client::social::Op::Read(id, None))) if id == "dm1"
-        ));
+        assert!(!listed(&scene, Call::Status));
+        assert!(!scene.stage_shown());
+        press(&mut scene, Call::Fix(Fix::Reconnect));
+        assert!(scene.stage_shown());
+        let v = scene.voice.as_ref().unwrap();
+        assert!(v.direct() == Some("dm1") && v.problem.is_none());
     }
     #[test]
     fn voice_status_words_follow_connection_quality_and_sharing() {
@@ -1152,9 +1177,9 @@ pub(super) mod tests {
         let failed = Some((web!("shell.voiceFailed"), Tone::Bad));
         assert_eq!(headline(scene.voice.as_ref().unwrap()), failed);
         assert!(link_words(scene.voice.as_ref().unwrap()).is_none());
-        // Its room says why, where the line leads.
+        // Its room says why, where the channel's row leads.
         assert_eq!(scene.dock_height(), DOCK);
-        press(&mut scene, Call::Status);
+        scene.activate(Voice(0));
         assert!(scene.stage_panel() && scene.dock_height() == LINE_ONLY);
         scene.leave_call_view();
         scene.voice_update(Update::Connected(1));
@@ -1231,8 +1256,12 @@ pub(super) mod tests {
     #[test]
     fn voice_clock_tells_the_links_quality_and_round_trip() {
         let mut scene = call(1280, 800);
-        let status = Control::Call(Call::Status);
-        let read = |scene: &ChatScene| scene.footer_words(status).unwrap().1;
+        let read = |scene: &ChatScene| {
+            let hang = Control::Call(Call::Hang);
+            let at = scene.controls().into_iter().find(|(c, _)| *c == hang);
+            let (_, line) = scene.dock_words(hang, at?.1)?;
+            line.description().map(str::to_owned)
+        };
         let measuring = web!("shell.voiceQualityMeasuringDetail");
         assert_eq!(read(&scene).as_deref(), Some(measuring));
         for _ in 0..2 {
@@ -1244,14 +1273,84 @@ pub(super) mod tests {
         let at = scene.clock_rect().unwrap();
         let line = at.y + 9;
         scene.event(Event::Move(at.x - 20, line), 0);
-        assert!(!scene.shell.clock.over);
+        assert!(scene.dock_note().is_none());
         assert!(scene.event(Event::Move(at.x + 4, line), 0));
-        assert!(scene.shell.clock.over);
+        assert_eq!(scene.dock_note().map(|n| n.1).as_deref(), Some(words));
         assert!(scene.event(Event::Leave, 0));
-        assert!(!scene.shell.clock.over);
+        assert!(scene.dock_note().is_none());
         // Your screen's words are not the clock.
         scene.voice.as_mut().unwrap().capture(Some(Source::Screen));
         assert!(scene.clock_rect().is_none() && read(&scene).is_none());
+    }
+    /// The web's line is a button only while it leads back to what goes on
+    /// out of view, and otherwise words.
+    #[test]
+    fn the_line_is_a_button_only_while_it_leads_back() {
+        use crate::Cursor;
+        use crate::accessibility::Snapshot;
+        let mut scene = call(1280, 800);
+        let status = Control::Call(Call::Status);
+        let line = scene.dock_layout().0[0].1;
+        let on = (line.x + 40, line.y + 16);
+        let press = |scene: &mut ChatScene| {
+            for event in [Event::Move(on.0, on.1), Event::Down, Event::Up] {
+                scene.event(event, 0);
+            }
+        };
+        // Tab's stops from the first, once round.
+        let stops = |scene: &ChatScene| {
+            let first = scene.next(None, false);
+            let mut stops = vec![first.unwrap()];
+            loop {
+                let next = scene.next(stops.last().copied(), false);
+                if next == first {
+                    return stops;
+                }
+                stops.push(next.unwrap());
+            }
+        };
+        let read = |scene: &ChatScene| {
+            let tree = Snapshot::new(1., None, Some(scene));
+            let has = |label: &str, clicks: bool| {
+                tree.items.iter().any(|item| {
+                    item.node.label() == Some(label)
+                        && item.node.supports_action(accesskit::Action::Click) == clicks
+                        && item.node.bounds().is_some()
+                })
+            };
+            let words = scene.call_words().unwrap();
+            (has(&words, false), has(web!("shell.returnToChannel"), true))
+        };
+        press(&mut scene);
+        assert!(!scene.stage_shown() && scene.focus.focused.is_none());
+        assert_eq!(scene.cursor(), Cursor::Default);
+        assert!(!stops(&scene).contains(&status));
+        assert_eq!(read(&scene), (true, false));
+        // The clock says more to a pointer, and is no button either.
+        let clock = scene.clock_rect().unwrap();
+        for event in [
+            Event::Move(clock.x + 4, clock.y + 9),
+            Event::Down,
+            Event::Up,
+        ] {
+            scene.event(event, 0);
+        }
+        assert!(scene.dock_note().is_some() && scene.cursor() == Cursor::Default);
+        assert!(!scene.stage_shown() && scene.focus.focused.is_none());
+        assert!(stops(&scene).iter().all(|c| !c.rests()));
+        // With your screen out it leads back, for all three.
+        scene.voice.as_mut().unwrap().capture(Some(Source::Screen));
+        assert!(stops(&scene).contains(&status));
+        assert_eq!(read(&scene), (false, true));
+        press(&mut scene);
+        assert!(scene.stage_shown() && scene.focus.focused == Some(status));
+        // There it is words again, and the keyboard left on it does nothing.
+        assert!(!listed(&scene, Call::Status));
+        scene.leave_call_view();
+        scene.voice.as_mut().unwrap().capture(None);
+        scene.focus.focused = Some(status);
+        scene.event(Event::Key(Key::Enter), 0);
+        assert!(!scene.stage_shown());
     }
     #[test]
     fn a_link_reading_draws_only_where_it_is_read() {

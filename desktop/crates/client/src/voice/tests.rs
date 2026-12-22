@@ -29,7 +29,6 @@ fn controls() -> (Controller, Receiver) {
 fn joins_muted_deaf_stays_muted_stale_events_cannot_enable_capture() {
     let (mut ui, rx) = controls();
     ui.select(Some(0));
-    ui.mute();
     assert!(rx.borrow().as_ref().unwrap().muted);
     ui.update(Update::Connected(1));
     ui.mute();
@@ -52,12 +51,58 @@ fn joins_muted_deaf_stays_muted_stale_events_cannot_enable_capture() {
 }
 
 #[test]
+fn what_is_chosen_while_a_call_connects_stays_once_it_is_up() {
+    audio::stand_in::install();
+    let target = |rx: &Receiver| rx.borrow().clone().unwrap();
+    let state = |rx: &Receiver| (target(rx).muted, target(rx).deaf);
+    // Without a call there is nothing to mute.
+    let (mut ui, _rx) = controls();
+    ui.mute();
+    ui.deafen();
+    assert!(ui.muted && !ui.deaf);
+    for (presses, chosen) in [
+        (
+            &[Controller::mute as fn(&mut Controller)][..],
+            (false, false),
+        ),
+        (&[Controller::mute, Controller::mute], (true, false)),
+        (&[Controller::deafen], (true, true)),
+        (&[Controller::deafen, Controller::deafen], (true, false)),
+    ] {
+        let (mut ui, rx) = controls();
+        ui.select(Some(0));
+        presses.iter().for_each(|press| press(&mut ui));
+        assert_eq!(state(&rx), chosen);
+        ui.update(Update::Connected(1));
+        assert_eq!((ui.muted, ui.deaf), chosen);
+        assert_eq!(state(&rx), chosen);
+        // The next call begins as every call does.
+        ui.select(Some(1));
+        assert_eq!(state(&rx), (true, false));
+    }
+    // In push to talk the key opens nothing under a mute chosen before the
+    // call was up.
+    let (mut ui, rx) = controls();
+    ui.toggle_talk_mode();
+    ui.select(Some(0));
+    assert!(!target(&rx).muted);
+    ui.mute();
+    ui.update(Update::Connected(1));
+    ui.talk(true);
+    assert!(target(&rx).held && !talk::Talk::microphone(&target(&rx)));
+}
+
+#[test]
 fn toggles_hand_the_call_their_sounds_once_each() {
+    audio::stand_in::install();
     let (mut ui, rx) = controls();
     let sounds = |rx: &Receiver| rx.borrow().as_ref().unwrap().fx.clone();
     ui.select(Some(0));
+    // While the call joins they play beside it: it would play them late.
+    assert!(ui.chime.is_none());
     ui.mute();
-    assert!(sounds(&rx).is_empty());
+    ui.mute();
+    assert!(ui.chime.is_some() && sounds(&rx).is_empty());
     ui.update(Update::Connected(1));
     ui.mute();
     ui.deafen();
@@ -980,13 +1025,16 @@ async fn request(ws: &mut tokio_tungstenite::WebSocketStream<tokio::net::TcpStre
 }
 
 /// A room's seat up to its first offer: the clock, the seat, the session
-/// `sid`, the muted state and the offer.
-async fn seat_with_offer(ws: &mut tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>) {
+/// `sid`, the muted state and the offer, which it returns.
+async fn seat_with_offer(
+    ws: &mut tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>,
+) -> Value {
     ws.send(Message::text(r#"{"type":"ready"}"#)).await.unwrap();
     let clock = request(ws).await;
     assert_eq!(clock["method"], "GetRtcClock");
     let now = json!({"type":"result","id":1,"value":board::now_ms()});
     ws.send(Message::text(now.to_string())).await.unwrap();
+    let mut offer = Value::Null;
     for (id, method) in [
         (2, "JoinVoice"),
         (3, "OpenMediaSession"),
@@ -1004,6 +1052,201 @@ async fn seat_with_offer(ws: &mut tokio_tungstenite::WebSocketStream<tokio::net:
             let result = json!({"type":"result","id":id,"value":value});
             ws.send(Message::text(result.to_string())).await.unwrap();
         }
+        offer = req;
+    }
+    offer
+}
+
+/// How a call that comes up over loopback was muted on its way there.
+struct Way {
+    ptt: bool,
+    /// Presses of the microphone's button as you join, before the call has
+    /// asked for anything, and while it waits for the answer to its offer.
+    presses: (usize, usize),
+    /// Whether they leave the microphone open.
+    open: bool,
+}
+
+/// Brings a call up with the media server's own core, over loopback, while a
+/// voice speaks into its microphone. Shut, it sends no media at all and
+/// opens no microphone, and only then opens. Open, it is heard and told so.
+async fn comes_up(way: Way) {
+    use stellarr_media::core::{Core, CoreConfig};
+    let socket = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let api = Api {
+        origin: format!("http://{}", socket.local_addr().unwrap()),
+        cookie: "mock=only".parse().unwrap(),
+        server: "srv".into(),
+        client: Default::default(),
+    };
+    audio::stand_in::install();
+    let (mut ui, rx) = controls();
+    let (events, mut updates) = mpsc::channel(10);
+    let output = Output {
+        events,
+        wake: Box::new(|| {}),
+    };
+    let mail = outbox::Outbox::default();
+    if way.ptt {
+        ui.toggle_talk_mode();
+    }
+    ui.select(Some(0));
+    (0..way.presses.0).for_each(|_| ui.mute());
+    let (_ends, keys) = watch::channel(());
+    let (requests, _asked) = mpsc::channel::<crate::e2ee::CallKeys>(1);
+    let hub = async {
+        let (tcp, _) = socket.accept().await.unwrap();
+        tcp.set_nodelay(true).unwrap();
+        let mut ws = accept_hdr_async(tcp, |_: &Request, mut resp: Response| {
+            resp.headers_mut()
+                .insert("sec-websocket-protocol", "stellarr.v1".parse().unwrap());
+            Ok(resp)
+        })
+        .await
+        .unwrap();
+        let payload = |signal: &Value| -> Value {
+            serde_json::from_str(signal["args"][0]["payload"].as_str().unwrap()).unwrap()
+        };
+        let offer = seat_with_offer(&mut ws).await;
+        (0..way.presses.1).for_each(|_| ui.mute());
+        let media = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let config = CoreConfig {
+            candidates: vec![media.local_addr().unwrap()],
+            receive_label: None,
+        };
+        let mut core = Core::new(config, "test".into());
+        let id = "00000000-0000-4000-8000-000000000001";
+        let session = core.create_session(Instant::now(), id, id).unwrap();
+        let sdp = payload(&offer)["sdp"].as_str().unwrap().to_owned();
+        core.offer(Instant::now(), &session.session_id, &sdp)
+            .unwrap();
+        let voice: Vec<f32> = (0..480)
+            .map(|i| (i as f32 * std::f32::consts::TAU / 120.).sin() * 0.4)
+            .collect();
+        let mut tick = tokio::time::interval(Duration::from_millis(10));
+        let (mut seq, mut buf) = (0, [0; 2048]);
+        // Media packets, what the others are told, when the call came up and
+        // when the button was pressed after that.
+        let (mut sent, mut told) = (0, vec![]);
+        let (mut up, mut turned) = (None, None);
+        loop {
+            for event in core.events(Some("test"), seq).events {
+                seq = event.seq;
+                let v = serde_json::to_value(&*event).unwrap();
+                let signal = json!({"type":"event","name":"MediaSignal","data":{"sessionId":"sid","channelId":"room","protocolVersion":1,"kind":v["kind"],"payload":v["payload"].to_string()}});
+                ws.send(Message::text(signal.to_string())).await.unwrap();
+            }
+            for t in core.take_outgoing() {
+                media.send_to(&t.contents, t.destination).await.unwrap();
+            }
+            tokio::select! {
+                _ = tick.tick() => {
+                    let now = Instant::now();
+                    if core.poll_timeout().is_some_and(|t| t <= now) {
+                        core.handle_timeout(now);
+                    }
+                    audio::stand_in::say(&voice);
+                }
+                got = media.recv_from(&mut buf) => {
+                    let (n, from) = got.unwrap();
+                    // RTP, without the RTCP that shares its first bits.
+                    let rtp = buf[0] >> 6 == 2 && !(64..96).contains(&(buf[1] & 0x7f));
+                    sent += usize::from(rtp);
+                    core.handle_datagram(Instant::now(), from, &buf[..n]);
+                }
+                message = ws.next() => {
+                    let Message::Text(message) = message.unwrap().unwrap() else { continue };
+                    let signal: Value = serde_json::from_str(&message).unwrap();
+                    if signal["method"] == "SendVoiceSignal" {
+                        told.push(payload(&signal)["muted"].as_bool().unwrap());
+                    }
+                }
+                Some(event) = updates.recv() => {
+                    let Event::Voice(update) = event else { continue };
+                    assert!(!matches!(update, Update::Failed(..)), "{update:?}");
+                    let connected = matches!(update, Update::Connected(_));
+                    ui.update(update);
+                    if connected {
+                        up = Some(Instant::now());
+                        // The key opens nothing under a mute.
+                        ui.talk(true);
+                    }
+                }
+            }
+            if !way.open && turned.is_none() {
+                assert_eq!((sent, audio::stand_in::opened()), (0, 0));
+            }
+            let Some(up) = up else { continue };
+            let heard = sent > 0 && told.last() == Some(&false);
+            match (way.open, turned) {
+                (false, None) => {
+                    if up.elapsed() > Duration::from_millis(500) {
+                        assert_ne!(told.last(), Some(&false));
+                        ui.mute();
+                        turned = Some((Instant::now(), 0));
+                    }
+                }
+                // The same call is heard once its microphone opens, so the
+                // silence was the mute's.
+                (false, Some(_)) if heard => break,
+                (true, None) if heard => {
+                    assert_eq!(audio::stand_in::opened(), 1);
+                    ui.mute();
+                    turned = Some((Instant::now(), 0));
+                }
+                // Shut, it falls silent, but for what was on its way.
+                (true, Some((at, before))) => {
+                    let since = at.elapsed().as_millis();
+                    if since < 200 {
+                        turned = Some((at, sent));
+                    } else if since < 500 {
+                        assert_eq!(sent, before);
+                    } else {
+                        assert_eq!(told.last(), Some(&true));
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+    };
+    tokio::select! {
+        _=run_calls(Arc::new(api),rx,&mail,keys,requests)=>panic!(),
+        _=mail.forward(&output)=>unreachable!(),
+        _=hub=>{},
+        _=tokio::time::sleep(Duration::from_secs(8))=>panic!("hub timeout")
+    }
+}
+
+#[tokio::test]
+async fn a_call_muted_while_connecting_sends_no_sound_at_all_when_it_connects() {
+    // Unmuted and muted again on the way, at once, in between or while the
+    // offer waits; and in push to talk, where only the button mutes.
+    for (ptt, presses) in [
+        (false, (2, 0)),
+        (false, (1, 1)),
+        (false, (0, 2)),
+        (true, (1, 0)),
+        (true, (0, 1)),
+    ] {
+        comes_up(Way {
+            ptt,
+            presses,
+            open: false,
+        })
+        .await;
+    }
+}
+
+#[tokio::test]
+async fn a_call_unmuted_while_connecting_is_heard_and_told_so_when_it_connects() {
+    for presses in [(1, 0), (0, 1)] {
+        comes_up(Way {
+            ptt: false,
+            presses,
+            open: true,
+        })
+        .await;
     }
 }
 

@@ -297,6 +297,14 @@ impl Drop for Playback {
     }
 }
 impl Playback {
+    /// Nothing of its own: the sound plays elsewhere.
+    fn silent() -> Self {
+        Self {
+            stop: Flag::default(),
+            job: None,
+            feed: None,
+        }
+    }
     /// What `produce` gives, left and right, through a tap.
     fn through(
         tap: Tap,
@@ -339,11 +347,7 @@ impl Controller {
             AlertRoute::Call => {
                 self.sound(crate::voice::Fx::Notification);
                 self.send();
-                Ok(Playback {
-                    stop: Flag::default(),
-                    job: None,
-                    feed: None,
-                })
+                Ok(Playback::silent())
             }
             AlertRoute::Tap if ring => self.play_pairs(1., |feed| {
                 loop {
@@ -395,9 +399,9 @@ impl Controller {
     ) -> ResultWire<Playback> {
         self.play_pairs(f32::from(level) / 100., move |feed| feed(&pcm.0))
     }
-    /// A call sound outside a call, at its own level like the web's clips.
+    /// A call sound while no call is up, at its own level like the web's clips.
     pub(in crate::voice) fn play_fx(&self, fx: crate::voice::Fx) -> ResultWire<Playback> {
-        if self.current.is_some() {
+        if self.connected {
             return Err(DEVICE);
         }
         self.play_pairs(1., move |feed| feed(fx.samples()))
@@ -413,6 +417,10 @@ impl Controller {
     ) -> ResultWire<Playback> {
         if self.tx.is_closed() {
             return Err(DEVICE);
+        }
+        #[cfg(test)]
+        if super::stand_in::installed() {
+            return Ok(Playback::silent());
         }
         Playback::through(Tap::open(Kind::Media), gain, produce)
     }

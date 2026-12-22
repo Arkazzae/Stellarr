@@ -8,6 +8,7 @@
 //! direct call's face.
 use super::tiles::StageLayout;
 use super::*;
+use accesskit::{Node, Role};
 use stellarr_client::voice::{Controller, Tile as Seat};
 
 /// One thing on the stage a screen reader is told about.
@@ -261,6 +262,23 @@ impl ChatScene {
         let state = super::dock::headline(v)
             .map_or_else(|| language::connection("Połączono"), |(words, _)| words);
         Some(format!("{}, {state}", super::dock::call_name(v)))
+    }
+    /// The dock's line while it is no button, before the one beside it that
+    /// hangs up: plain words, with how the link is.
+    pub(crate) fn dock_words(&self, c: Control, r: Rect) -> Option<(Rect, Node)> {
+        let hang = Call::Hang;
+        if c != Control::Call(hang) || self.line_leads() {
+            return None;
+        }
+        let (list, _) = self.dock_layout();
+        let line = list.iter().find(|(c, _)| *c == Call::Status)?.1;
+        list.contains(&(hang, r)).then_some(())?;
+        let mut node = Node::new(Role::Label);
+        node.set_label(self.call_words()?);
+        if let Some(words) = super::dock::link_words(self.kept_call()?) {
+            node.set_description(words);
+        }
+        Some((line, node))
     }
     /// The call's problem as its card has it, without the buttons.
     pub(crate) fn call_trouble(&self) -> Option<String> {

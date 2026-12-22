@@ -989,9 +989,8 @@ impl ChatScene {
     pub(super) fn next(&self, current: Option<Control>, reverse: bool) -> Option<Control> {
         let mut list = self.controls();
         list.retain(|&(c, _)| match c {
-            Call(media::Call::Pop) => false,
             VoiceMark(i) => !self.voice_mark_full(i),
-            _ => true,
+            _ => !c.rests(),
         });
         // The messages come before the pill under them and the composer, as
         // the transcript does in the web's page.
@@ -1528,11 +1527,13 @@ impl ChatScene {
             match event {
                 Event::Key(Key::VoiceCommand(n)) => {
                     let free = !self.tools.is_open() && !self.social.open;
-                    if v.connected {
+                    if v.current.is_some() {
                         match n {
                             0 if !v.muted || free && v.can_toggle_by_key() => v.mute(),
                             0 if free && !shown => self.media_action(Media),
                             1 if !v.deaf || free => v.deafen(),
+                            // The camera waits for the call to come up.
+                            2 if !v.connected => {}
                             2 if v.camera() => self.media_action(StopCamera),
                             2 if free && !v.camera() && !self.shell.share_warning => {
                                 if self.parked() {

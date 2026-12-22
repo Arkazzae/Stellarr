@@ -2577,8 +2577,8 @@ fn the_rail_row_stands_over_the_call_dock_and_only_for_your_own_activity() {
     click(&mut c, hide);
     assert_eq!(c.footer_height(), footer + 47);
     let row = rail_control(&c, Control::RailActivity).unwrap();
-    let status = rail_control(&c, Control::Call(crate::shell::Call::Status)).unwrap();
-    assert!(row.y + row.height as i32 <= status.y);
+    let hang = rail_control(&c, Control::Call(crate::shell::Call::Hang)).unwrap();
+    assert!(row.y + row.height as i32 <= hang.y);
     // Its cross ends where the gear below does, beside the rail's edge line.
     let end = |k| rail_control(&c, k).map(|r| r.x + r.width as i32);
     assert_eq!(end(Control::RailActivityClose), end(Control::Admin));

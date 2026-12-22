@@ -635,12 +635,23 @@ pub(super) async fn run(
     let mut unsteady = false;
     let mut buf = [0; 4096];
     let mut active = false;
+    // What was chosen while the call was joining holds from its first packet.
+    // The others were told of a mute, so a microphone that is open already
+    // is told below as a change.
+    let mut current = settings
+        .borrow()
+        .clone()
+        .filter(|now| now.generation == target.generation)
+        .unwrap_or_else(|| target.clone());
+    if !talk::Talk::signalled(&current) {
+        settings.mark_changed();
+    }
     let mut muted = true;
     let mut talk = talk::Talk::default();
-    let mut deaf = false;
+    let mut deaf = current.deaf;
+    link.deaf = deaf;
     let mut last_message = Instant::now();
     let mut media_ms = 0;
-    let mut current = target.clone();
     let mut captures: [Option<video::Capture>; 2] = [None, None];
     // The call's video clock: a camera turned off and on goes on in time.
     let clock = Instant::now();
@@ -805,7 +816,10 @@ pub(super) async fn run(
                     {
                         sounds.play(sound)
                     }
-                    devices.update(!talk::Talk::microphone(&current), deaf, sounds.active())?;
+                    // No microphone while a private call still rings.
+                    let ringing = target.direct && !link.directory.ready();
+                    let closed = ringing || !talk::Talk::microphone(&current);
+                    devices.update(closed, deaf, sounds.active())?;
                     report(&mut devices, out, target.generation).await;
                     // A replacement's receivers start from a whole picture.
                     if active {

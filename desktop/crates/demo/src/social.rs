@@ -408,6 +408,7 @@ impl Panel {
         match self.hover {
             Some(Button::Input | Button::Find) => Cursor::Text,
             Some(Button::Scrim | Button::Card) => Cursor::Default,
+            Some(Button::Footer(c)) if c.rests() => Cursor::Default,
             Some(_) => Cursor::Pointer,
             None => Cursor::Default,
         }

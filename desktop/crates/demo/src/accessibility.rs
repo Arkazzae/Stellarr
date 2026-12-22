@@ -320,12 +320,12 @@ impl ChatScene {
                     shell::link_words(self.voice.as_ref()?),
                 ))
             }
-            // The open panel's background takes presses, not a name.
-            Control::Call(shell::Call::Pop) => None,
+            // The open panel's background takes presses, not a name, and the
+            // clock is told with the line it stands in.
+            c if c.rests() => None,
             Control::Call(call) => {
                 let v = self.voice.as_ref()?;
-                let about = (call == shell::Call::Status).then(|| shell::link_words(v));
-                Some((call.label(v).to_owned(), about.flatten()))
+                Some((call.label(v).to_owned(), None))
             }
             Control::Admin => Some((web!("common.openSettings").to_owned(), None)),
             Control::Notifications => Some((self.bell_words(), None)),
@@ -692,6 +692,9 @@ impl ChatScene {
         // The list over the message field comes before it.
         let picked = self.accessible_suggestions(tree);
         for &(c, mut r) in list {
+            if let Some((r, line)) = self.dock_words(c, r) {
+                tree.plain(Target::Read, r, line);
+            }
             // A command stands in the field in place of the draft.
             if c == Input && self.accessible_arguments(tree, picked) {
                 continue;

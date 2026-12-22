@@ -586,9 +586,8 @@ fn the_dock_and_your_activity_stand_over_the_rails_own_footer() {
     s.social_result(View::List(list()));
     assert_eq!(s.rail_view().height, view.height - 47 - 97);
     let row = footer(&s, Control::RailActivity).unwrap();
-    let status = footer(&s, Control::Call(Call::Status)).unwrap();
     let hang = footer(&s, Control::Call(Call::Hang)).unwrap();
-    assert!(row.y > end(s.rail_view()) && end(row) <= status.y);
+    assert!(row.y > end(s.rail_view()) && end(row) <= hang.y);
     assert!(end(hang) <= footer(&s, Control::AccountMenu).unwrap().y);
     // Each ends, and the list has its height back.
     press(&mut s, Control::Call(Call::Hang));
@@ -650,9 +649,13 @@ fn every_dock_control_works_from_the_messages_rail() {
     s.event(Event::Key(Key::Escape), 0);
     assert!(s.stage_panel());
     back(&mut s);
-    // The line leads back to the call.
+    // The line leads back to your screen in the call, and is words without.
+    let share = |s: &mut ChatScene, source| s.voice.as_mut().unwrap().capture(source);
+    assert!(footer(&s, Control::Call(Call::Status)).is_none());
+    share(&mut s, Some(stellarr_client::voice::Source::Screen));
     press(&mut s, Control::Call(Call::Status));
     assert!(s.stage_panel() && !s.social.open);
+    share(&mut s, None);
     back(&mut s);
     // The caret's panel opens over the rail, its rows answer, and it
     // closes as it opened.
@@ -713,16 +716,22 @@ fn the_soundboard_goes_with_the_rail_under_it() {
 }
 
 #[test]
-fn a_failed_call_keeps_its_line_in_the_rail_and_its_way_back() {
+fn a_failed_call_keeps_its_line_in_the_rail() {
     let mut s = in_call(1280, 800);
     s.voice_update(stellarr_client::voice::Update::Failed(
         1,
         "Połączenie głosowe zostało zakończone.",
     ));
     assert!(call(&s).current.is_none() && s.dock_height() > 0);
-    press(&mut s, Control::Call(Call::Status));
-    assert!(!s.social.open && s.stage_shown());
-    assert!(call(&s).problem.is_some());
+    assert!(footer(&s, Control::Call(Call::Status)).is_none());
+    let words = s.call_words().unwrap();
+    assert!(words.ends_with(web!("shell.voiceFailed")), "{words}");
+    let tree = crate::accessibility::Snapshot::new(1., None, Some(&s));
+    let line = (tree.items.iter())
+        .find(|item| item.node.label() == Some(&*words) && item.node.bounds().is_some());
+    assert!(line.is_some(), "a reader finds it in its place");
+    press(&mut s, Control::Call(Call::Hang));
+    assert!(s.social.open && s.dock_height() == 0);
 }
 
 #[test]
@@ -735,7 +744,7 @@ fn a_private_call_has_its_dock_here_without_a_soundboard() {
         .call("dm1", "Maja Nowak", "maja", false);
     s.voice_update(stellarr_client::voice::Update::Connected(1));
     assert_eq!(call(&s).direct(), Some("dm1"));
-    assert!(footer(&s, Control::Call(Call::Status)).is_some());
+    assert!(footer(&s, Control::Call(Call::Hang)).is_some());
     assert!(footer(&s, Control::Call(Call::Board)).is_none());
     press(&mut s, Control::Call(Call::Mic));
     assert!(!call(&s).muted);
@@ -803,7 +812,9 @@ fn the_footer_reads_and_tabs_as_on_the_server_rail() {
     s.take_action();
     s.social_result(View::List(list()));
     assert_eq!(read_footer(&s, true), server);
-    assert!(server.len() >= 10, "{server:?}");
+    // The activity's row and its cross, the way out of the call and six more;
+    // the call's line leads nowhere from its own room.
+    assert!(server.len() >= 9, "{server:?}");
     let mut keys = vec![Control::RailActivity];
     s.social.home.focus = Some(Button::Footer(Control::RailActivity));
     loop {

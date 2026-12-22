@@ -619,9 +619,11 @@ impl Controller {
         self.routes.ptt || !self.muted || self.opened_mic
     }
     /// The microphone's button. In push to talk it is the mute as well, and
-    /// the key opens nothing while it is on.
+    /// the key opens nothing while it is on. Like the sound's it answers
+    /// from the moment you join, as on the web, and the call comes up with
+    /// what was chosen.
     pub fn mute(&mut self) {
-        if self.connected && (self.routes.ptt || !self.deaf) {
+        if self.current.is_some() && (self.routes.ptt || !self.deaf) {
             self.routes.input_epoch += 1;
             self.muted = !self.muted;
             self.chose_mute = self.muted;
@@ -632,7 +634,7 @@ impl Controller {
         }
     }
     pub fn deafen(&mut self) {
-        if self.connected {
+        if self.current.is_some() {
             self.deaf = !self.deaf;
             self.playing.clear();
             // The talk key's mode has its own mute, which is the person's.
@@ -690,8 +692,13 @@ impl Controller {
         }
     }
     /// A toggle's sound for the call to play; the next `send` carries it.
-    /// Push to talk changes the microphone without one, as on the web.
+    /// Push to talk changes the microphone without one, as on the web. A
+    /// call that is not up yet would play it late, so it plays beside it.
     fn sound(&mut self, fx: Fx) {
+        if !self.connected {
+            self.chime = self.play_fx(fx).ok();
+            return;
+        }
         self.fx_seq += 1;
         if self.fx.len() == 4 {
             self.fx.pop_front();
