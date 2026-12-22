@@ -181,6 +181,12 @@ fn rows(ids: &[String]) -> impl Iterator<Item = Message<'_>> {
     })
 }
 
+/// Where the words of message `i` start in the viewport.
+fn words(scene: &ChatScene, i: usize) -> i64 {
+    let room = scene.room();
+    room.timeline.row_y(i) + i64::from(room.messages[i].head(scene.appearance.style))
+}
+
 #[test]
 fn live_snapshots_reuse_heights_and_anchor_across_pages_and_edits() {
     let ids = (0..100).map(|i| i.to_string()).collect::<Vec<_>>();
@@ -188,11 +194,11 @@ fn live_snapshots_reuse_heights_and_anchor_across_pages_and_edits() {
     scene.snapshot(0, rows(&ids[20..90]), true);
     scene.scroll_by(-1825);
     let at = scene.room().timeline.visible().start;
-    let y = scene.room().timeline.row_y(at);
+    let y = words(&scene, at);
     scene.snapshot(0, rows(&ids[20..]), true);
-    assert_eq!(scene.room().timeline.row_y(at), y);
+    assert_eq!(words(&scene, at), y);
     scene.snapshot(0, rows(&ids), false);
-    assert_eq!(scene.room().timeline.row_y(at + 20), y);
+    assert_eq!(words(&scene, at + 20), y);
     let long = "długi tekst ".repeat(120);
     scene.snapshot(
         0,
@@ -205,10 +211,10 @@ fn live_snapshots_reuse_heights_and_anchor_across_pages_and_edits() {
         }),
         false,
     );
-    assert_eq!(scene.room().timeline.row_y(at + 20), y);
+    assert_eq!(words(&scene, at + 20), y);
     assert!(scene.room().timeline.height(2) > 72);
     scene.snapshot(0, rows(&ids[1..]), false);
-    assert_eq!(scene.room().timeline.row_y(at + 19), y);
+    assert_eq!(words(&scene, at + 19), y);
     // Another channel, and this one again, open at the newest message.
     for i in [1, 0] {
         let r = control(&scene, Control::Channel(i));
@@ -349,10 +355,6 @@ fn a_message_deleted_at_the_top_leaves_the_next_one_where_it_is() {
     scene.scroll_by(-600);
     let at = scene.room().timeline.visible().start;
     assert!(at > 0);
-    let words = |scene: &ChatScene, i: usize| {
-        let room = scene.room();
-        room.timeline.row_y(i) + i64::from(room.messages[i].head(scene.appearance.style))
-    };
     let y = words(&scene, at + 1);
     scene.snapshot(0, rows(&ids[..at]).chain(rows(&ids[at + 1..])), false);
     assert_eq!(words(&scene, at), y);

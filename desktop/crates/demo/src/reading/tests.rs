@@ -168,9 +168,8 @@ fn arrivals_below_name_the_way_back_until_the_end_is_reached() {
     // that changes is.
     c.scroll_by(-40);
     assert!(c.latest_rect().is_none());
-    let at = offset(&c);
     c.snapshot(0, h.rows(0..61), true);
-    assert_eq!(offset(&c), at);
+    assert_eq!(c.below(), 40);
     c.snapshot(0, h.rows(0..62), false);
     let t = &c.room().timeline;
     assert_eq!(t.row_y(t.len()), i64::from(c.geometry.viewport.height));

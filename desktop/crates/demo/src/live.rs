@@ -506,6 +506,7 @@ impl ChatScene {
         let column = self.geometry.column();
         let style = self.appearance.style;
         let viewport = self.geometry.viewport.height;
+        let older = self.live.as_ref().is_some_and(|l| l.older);
         let room = &mut self.rooms[index];
         let provider = self.gifs.active_provider();
         let emoji = &self.images.emoji;
@@ -585,6 +586,8 @@ impl ChatScene {
                 let mut row = row;
                 let was = row.head(style);
                 row.group(room.messages.last());
+                // The button for older history stands over the first one.
+                row.band = older && room.messages.is_empty();
                 heights.push(if was != row.head(style) {
                     row.height(column, style)
                 } else {
