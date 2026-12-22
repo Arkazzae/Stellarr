@@ -1794,6 +1794,7 @@ macro_rules! web {
     ("voice.whatYouHear") => { tr!("Co słyszysz", "What you hear", "Was Sie hören") };
     ("voice.yourVoice") => { tr!("Twój głos", "Your voice", "Ihre Stimme") };
     ("voiceBar.audioQuality") => { tr!("Jakość dźwięku", "Audio quality", "Audioqualität") };
+    ("voiceBar.backToCallOptions") => { tr!("Wróć do opcji rozmowy", "Back to call options", "Zurück zu den Anrufoptionen") };
     ("voiceBar.cameraDrawerTitle") => { tr!("Kamera", "Camera", "Kamera") };
     ("voiceBar.cameraQuality") => { tr!("Jakość obrazu", "Video quality", "Videoqualität") };
     ("voiceBar.cameraQualityMenu") => { tr!("Jakość i ustawienia kamery", "Camera quality and settings", "Kameraqualität und Einstellungen") };

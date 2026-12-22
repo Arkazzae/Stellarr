@@ -5,6 +5,7 @@
 //! lands on it; a press beside it closes it and still counts where it
 //! landed.
 use super::*;
+mod access;
 mod range;
 use crate::{
     controls::Range,
@@ -142,6 +143,13 @@ fn line(size: u32, hundredths: u32, top: f32) -> LineBox {
     let whole = top.floor();
     let below = ((top - whole) * 100.).round() as i32;
     LineBox::below(size, hundredths, whole as i32, below)
+}
+fn cooling(seconds: u64) -> String {
+    tr_fmt!(
+        "Następny za {seconds} s",
+        "Next in {seconds} s",
+        "Weiter in {seconds} s"
+    )
 }
 fn level(lit: f32) -> u8 {
     (lit * 255.).round() as u8
@@ -888,11 +896,7 @@ impl ChatScene {
         };
         let mut end = button.x - 4;
         if cooldown > 0 {
-            let text = tr_fmt!(
-                "Następny za {cooldown} s",
-                "Next in {cooldown} s",
-                "Weiter in {cooldown} s"
-            );
+            let text = cooling(cooldown);
             let face = Face::new(12, 400).tabular();
             let x = end - face.width(&text) as i32;
             let at = LineBox::centred(12, button.y, button.height);

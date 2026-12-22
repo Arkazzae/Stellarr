@@ -341,6 +341,41 @@ fn it_opens_in_the_window_its_button_is_in() {
 }
 
 #[test]
+fn a_screen_reader_has_the_panel_beside_its_button() {
+    use crate::accessibility::{Snapshot, Target};
+    use accesskit::Role;
+    for (mut s, button) in [
+        (call(1280, 800, board(13)), DOCK),
+        (stage(1600, 900, board(13)), BAR),
+    ] {
+        open(&mut s, button);
+        let at = middle(part(&s, Part::Level));
+        press(&mut s, at);
+        let tree = Snapshot::new(1., None, Some(&s));
+        let expanded = |i: &&crate::accessibility::Item| {
+            *i.target() == Target::Shell(button) && i.node.is_expanded() == Some(true)
+        };
+        assert_eq!(tree.items.iter().filter(expanded).count(), 1);
+        let find = |tree: &Snapshot, part| {
+            let mut items = tree.items.iter();
+            items.position(|i| *i.target() == Target::Board(part))
+        };
+        let slider = &tree.items[find(&tree, Part::Volume).unwrap()].node;
+        assert_eq!(slider.role(), Role::Slider);
+        assert_eq!(slider.numeric_value(), Some(100.));
+        let pad = find(&tree, Part::Pad(3)).unwrap();
+        assert_eq!(tree.items[pad].node.label(), Some("Dźwięk 3"));
+        // Focused and pressed as a reader does, it plays; then all wait.
+        assert!(tree.items[pad].focus(None, Some(&mut s)));
+        key(&mut s, Key::Enter);
+        assert!(waits(&s));
+        let tree = Snapshot::new(1., None, Some(&s));
+        let pad = &tree.items[find(&tree, Part::Pad(3)).unwrap()];
+        assert!(pad.focused && pad.node.is_disabled());
+    }
+}
+
+#[test]
 fn it_goes_with_its_call_and_under_what_opens_over_it() {
     let mut s = call(1280, 800, board(3));
     open(&mut s, DOCK);

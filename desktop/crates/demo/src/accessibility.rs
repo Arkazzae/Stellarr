@@ -51,6 +51,8 @@ pub(super) enum Target {
     Social(usize),
     /// A control of the panel over the account row.
     Account(shell::AccountPart),
+    /// A control of the open soundboard.
+    Board(chat_ops::BoardPart),
     /// Words read beside the controls, never pressed.
     Read,
     /// A row of the list a slash or an "@" opens over the message field.
@@ -238,6 +240,7 @@ impl Item {
             (Target::Question(Some(stop)), None, Some(chat)) => return chat.ask_focus(*stop),
             (Target::Account(part), None, Some(chat)) => return chat.account_focus(*part),
             (Target::ActionStop(k), None, Some(chat)) => return chat.action_sheet_focus(*k),
+            (Target::Board(part), None, Some(chat)) => return chat.board_focus(*part),
             (Target::Shell(Control::EntryMenu(k)), None, Some(chat))
                 if chat.entries.menu.is_some() =>
             {
@@ -348,6 +351,15 @@ impl ChatScene {
                 "Open notifications (unread: {n})",
                 "Offene Benachrichtigungen (ungelesen: {n})"
             ),
+        }
+    }
+    /// Whether the panel that hangs off `c` is out; None where none does.
+    pub(crate) fn popover_open(&self, c: Control) -> Option<bool> {
+        match c {
+            Control::AccountMenu => Some(self.account_open()),
+            Control::Notifications => Some(self.inbox_open()),
+            Control::Call(shell::Call::Board) | Control::Tune(24, _) => Some(self.board_open()),
+            _ => None,
         }
     }
     /// The panel over the account row. What it stands over stays in reach,
@@ -518,6 +530,10 @@ impl ChatScene {
                         Role::Button
                     };
                     let node = tree.control(Target::Shell(c), r, role, &item.label, focused);
+                    if let Some(open) = self.popover_open(c) {
+                        node.set_has_popup(HasPopup::Dialog);
+                        node.set_expanded(open);
+                    }
                     if let Some(level) = item.value {
                         node.set_numeric_value(f64::from(level));
                         node.set_min_numeric_value(0.);
@@ -537,6 +553,7 @@ impl ChatScene {
             }
             tree.items.last_mut().unwrap().identity = item.identity;
         }
+        self.accessible_board(tree);
     }
 
     /// The stage where it stands, unless something lies over it or it is not
@@ -565,8 +582,8 @@ impl ChatScene {
         if self.accessible_entry_layers(tree) {
             return;
         }
-        // The stage's own window holds the stage alone. The call's panels
-        // over it are not described yet, as in the main window.
+        // The stage's own window holds the stage alone. Of the call's panels
+        // over it only the soundboard is described, as in the main window.
         if self.in_popout() {
             if self.stage_panel() {
                 self.accessible_stage(tree);
@@ -619,6 +636,10 @@ impl ChatScene {
             self.accessible_activity(tree);
         }
         self.accessible_account(tree);
+        // The call's view describes the one over it itself.
+        if !self.stage_shown() {
+            self.accessible_board(tree);
+        }
         // A dialog opened on the messages side lies over it.
         if self.direct_in_front() && !self.tools.is_open() {
             self.accessible_social(tree);
@@ -895,9 +916,9 @@ impl ChatScene {
                     node.set_has_popup(HasPopup::Listbox);
                     node.set_expanded(self.plus_open());
                 }
-                AccountMenu => {
+                AccountMenu | Call(shell::Call::Board) => {
                     node.set_has_popup(HasPopup::Dialog);
-                    node.set_expanded(self.account_open());
+                    node.set_expanded(self.popover_open(c) == Some(true));
                 }
                 History => node.set_toggled(Toggled::from(self.panel_pressed())),
                 Roster if !self.roster_shown() => node.set_toggled(Toggled::False),
