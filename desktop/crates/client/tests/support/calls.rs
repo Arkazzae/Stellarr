@@ -80,6 +80,7 @@ impl Side {
                 Event::Social(
                     View::Switched(..)
                     | View::Sync(_)
+                    | View::Back(_)
                     | View::Newest(_)
                     | View::AccountChanged
                     | View::Verification(..),
