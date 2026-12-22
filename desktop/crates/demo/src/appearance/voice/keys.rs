@@ -35,14 +35,9 @@ pub(super) fn action(i: usize) -> (&'static str, &'static str) {
             web!("keybinds.toggleDeafen"),
             web!("keybinds.toggleDeafenDetail"),
         ),
-        // The web's key sends the camera at once; here a preview comes first.
         2 => (
             web!("keybinds.toggleCamera"),
-            tr!(
-                "Pokazuje podgląd wybranej kamery albo ją wyłącza.",
-                "Previews the selected camera, or turns it off.",
-                "Zeigt die Vorschau der ausgewählten Kamera oder schaltet sie aus."
-            ),
+            web!("keybinds.toggleCameraDetail"),
         ),
         3 => (
             web!("keybinds.disconnect"),

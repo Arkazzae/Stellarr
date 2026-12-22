@@ -1088,6 +1088,7 @@ macro_rules! web {
     ("keybinds.seekMedia") => { tr!("Przewija odtwarzanie dźwięku i wideo", "Seeks through audio and video playback", "Suchen Sie durch Audio- und Videowiedergabe") };
     ("keybinds.sendMessage") => { tr!("Wysyła wiadomość", "Sends a message", "Sendet eine Nachricht") };
     ("keybinds.toggleCamera") => { tr!("Włącz lub wyłącz kamerę", "Turn camera on or off", "Kamera ein- oder ausschalten") };
+    ("keybinds.toggleCameraDetail") => { tr!("Przełącza obraz z wybranej kamery.", "Toggles video from the selected camera.", "Schaltet Video von der ausgewählten Kamera aus.") };
     ("keybinds.toggleDeafen") => { tr!("Wycisz lub włącz odsłuch", "Mute or unmute call audio", "Stummschalten oder Unstummschaltung von Anruf-Audio") };
     ("keybinds.toggleDeafenDetail") => { tr!("Przełącza dźwięk rozmowy i soundboardu.", "Toggles call and soundboard playback.", "Schaltet den Ton für Anrufe und Soundboard ein oder aus.") };
     ("keybinds.toggleMute") => { tr!("Wycisz lub włącz mikrofon", "Mute or unmute microphone", "Stummschalten oder unstummes Mikrofon") };
