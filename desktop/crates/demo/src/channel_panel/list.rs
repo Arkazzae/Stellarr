@@ -1060,7 +1060,8 @@ impl ChatScene {
         let p = &self.panel;
         let r = self.panel_rect();
         let docked = p.docked(self.geometry.w);
-        if !docked {
+        // A thread spread over the room from 1280 px is a column too.
+        if self.geometry.w < 1280 {
             self.drawer_shadow(s, r);
         }
         if let Some(reader) = &p.reader {

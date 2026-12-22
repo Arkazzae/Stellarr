@@ -1077,6 +1077,36 @@ fn poll_end_requires_the_author_and_confirmation() {
 }
 
 #[test]
+fn the_heads_buttons_spread_and_close_the_thread_where_the_web_has_them() {
+    // From 1280 px beside the room, below that over it.
+    for w in [1440, 1100, 420] {
+        let mut c = scene(w, 900);
+        load(&mut c, false, 3);
+        let r = c.panel_rect();
+        let right = r.x + r.width as i32;
+        for (coarse, side, y) in [(false, 32, 10), (true, 44, 4)] {
+            c.pointer_coarse(coarse);
+            let [(_, spread), (_, close)] = c.thread_head_buttons(r);
+            assert_eq!(
+                close,
+                Rect::new(right - 10 - side, y, side as u32, side as u32)
+            );
+            assert_eq!(spread.x, close.x - 2 - side);
+        }
+        c.pointer_coarse(false);
+        let press = |c: &mut ChatScene, n: usize| {
+            let b = c.thread_head_buttons(c.panel_rect())[n].1;
+            for e in [Event::Move(b.x + 1, b.y + 31), Event::Down, Event::Up] {
+                c.event(e, 0);
+            }
+        };
+        press(&mut c, 0);
+        assert_eq!(c.panel_rect().width, c.geometry.view.width, "{w}");
+        press(&mut c, 1);
+        assert!(!c.panel.open, "{w}");
+    }
+}
+#[test]
 fn tab_walks_the_reader_in_the_web_order_and_keys_press_its_buttons() {
     use crate::accessibility::{Snapshot, Target};
     let names = |c: &ChatScene| -> Vec<String> {

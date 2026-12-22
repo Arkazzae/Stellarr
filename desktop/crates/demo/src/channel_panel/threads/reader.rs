@@ -235,6 +235,7 @@ impl ChatScene {
         let laid = self.thread_box(r);
         let b = self.thread_body_over(r, &laid);
         let show = self.thread_waiting_show(laid.base());
+        let head = self.thread_head_buttons(r);
         let row_hit = if matches!(e, Event::Down | Event::Up) {
             self.panel
                 .pointer
@@ -260,18 +261,11 @@ impl ChatScene {
         let current = p.reader.as_mut().unwrap();
         let key = &current.target;
         let (x, y) = p.pointer.unwrap_or_default();
-        let end = r.x + r.width as i32;
         let on_bar = !bar.is_empty() && composer::bar_area(&bar).contains(x, y);
         let hit = if !inside {
             None
         } else if y < r.y + 52 {
-            if x >= end - 42 {
-                Some(Hit::Close)
-            } else if x >= end - 84 {
-                Some(Hit::Expand)
-            } else {
-                None
-            }
+            head.iter().find(|(_, b)| b.contains(x, y)).map(|b| b.0)
         } else if p.error.is_some()
             && self
                 .threads
@@ -551,23 +545,7 @@ impl ChatScene {
             if self.geometry.w >= 1280 {
                 s.fill(Rect::new(x, y, 1, r.height), LINE);
             }
-            s.fill(Rect::new(x, y + 51, r.width, 1), LINE);
-            stellarr_ui::text::draw_author(
-                s,
-                x + 16,
-                y + centred(15, 51),
-                web!("room.thread"),
-                INK,
-            );
-            icon(
-                s,
-                if t.expanded { "collapse" } else { "expand" },
-                end - 72,
-                y + 17,
-                18,
-                BODY,
-            );
-            icon(s, "x", end - 30, y + 17, 18, BODY);
+            self.paint_thread_head(s, r, t);
             if self.panel.error.is_some()
                 && self
                     .threads

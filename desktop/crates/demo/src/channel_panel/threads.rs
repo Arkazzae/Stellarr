@@ -5,6 +5,7 @@
 //! same-server rebuild and they are remapped by channel ID.
 mod edit;
 mod entries;
+mod head;
 mod keys;
 mod later;
 mod reader;

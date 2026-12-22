@@ -45,12 +45,11 @@ impl ChatScene {
     }
     /// Where a stop is: the place a press lands, and the ring around it.
     fn thread_stop_rect(&self, r: Rect, laid: &ThreadBox, stop: Option<Hit>) -> Option<Rect> {
-        let end = r.x + r.width as i32;
         let slot = |want: Control| laid.slots.iter().find(|(c, _)| *c == want).map(|s| s.1);
         match stop {
             None => Some(laid.text),
-            Some(Hit::Expand) => Some(Rect::new(end - 80, r.y + 9, 34, 34)),
-            Some(Hit::Close) => Some(Rect::new(end - 38, r.y + 9, 34, 34)),
+            Some(Hit::Expand) => Some(self.thread_head_buttons(r)[0].1),
+            Some(Hit::Close) => Some(self.thread_head_buttons(r)[1].1),
             Some(Hit::Extras) => Some(laid.lead),
             Some(Hit::Send) => laid.send,
             Some(Hit::Format) => slot(Control::Format),
