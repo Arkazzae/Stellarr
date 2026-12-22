@@ -78,9 +78,10 @@ impl Side {
                     context: Some(context),
                     ..
                 } => self.voice.seat_lists(context.voice),
-                // News, which answer nothing.
+                // News, which answer nothing and may follow an answer at once.
                 Event::Social(
-                    View::Switched(..)
+                    View::Changed(..)
+                    | View::Switched(..)
                     | View::Sync(_)
                     | View::Back(_)
                     | View::Newest(_)
@@ -100,10 +101,10 @@ impl Side {
         let answered = async {
             loop {
                 self.listen();
-                match self.answer.take() {
-                    Some(View::Changed(..)) | None => self.wake.notified().await,
-                    Some(view) => return view,
+                if let Some(view) = self.answer.take() {
+                    return view;
                 }
+                self.wake.notified().await;
             }
         };
         tokio::time::timeout(Duration::from_secs(60), answered)
