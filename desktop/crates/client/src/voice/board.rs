@@ -1,5 +1,5 @@
 //! Shared library over authenticated HTTP. Only the dedicated voice connection
-//! can request playback. Auditions use an isolated local stream outside calls.
+//! can request playback. Outside a call an audition plays on your speaker alone.
 use super::*;
 use crate::http::{checked, read, valid_id};
 use reqwest::multipart::{Form, Part};

@@ -3,8 +3,9 @@
 mod stream;
 mod webm;
 use super::{
-    player::{self, Feed},
-    sound::Each,
+    player::Feed,
+    sound::{Each, Pair},
+    tap::{Kind, Tap},
     *,
 };
 use crate::voice::Controller;
@@ -282,7 +283,7 @@ pub(super) fn decode(bytes: &[u8], each: Each) -> ResultWire<()> {
 pub struct Playback {
     stop: Flag,
     job: Option<JoinHandle<ResultWire<()>>>,
-    /// Plays on the speaker messages' sounds share instead.
+    /// Plays through a tap instead, as messages' sounds do.
     feed: Option<Feed>,
 }
 impl std::fmt::Debug for Playback {
@@ -296,6 +297,20 @@ impl Drop for Playback {
     }
 }
 impl Playback {
+    /// What `produce` gives, left and right, through a tap.
+    fn through(
+        tap: Tap,
+        gain: f32,
+        produce: impl FnOnce(&mut dyn FnMut(&[Pair]) -> ResultWire<()>) -> ResultWire<()>
+        + Send
+        + 'static,
+    ) -> ResultWire<Self> {
+        Ok(Self {
+            stop: Flag::default(),
+            job: None,
+            feed: Some(Feed::through(tap, 0., gain, produce)?),
+        })
+    }
     pub fn poll(&mut self) -> Option<ResultWire<()>> {
         if let Some(feed) = &mut self.feed {
             return feed.poll();
@@ -311,14 +326,14 @@ impl Playback {
 pub(in crate::voice) enum AlertRoute {
     /// The call's mixer, with the call's own sounds.
     Call,
-    /// A local stream on the chosen speaker.
-    Speaker,
+    /// A tap: the chosen speaker, or the mix of a call that is up.
+    Tap,
 }
 impl Controller {
     /// The web's message sound, or with `ring` its incoming-call ring over
     /// and over. As the web's `systemFx` they play at the clip's own level,
     /// whatever the voice volume, deafening or a call. Dropping the Playback
-    /// stops a local stream, also during a silent gap.
+    /// stops one that plays through a tap, also during a silent gap.
     pub fn alert(&mut self, ring: bool) -> ResultWire<Playback> {
         match self.alert_route(ring) {
             AlertRoute::Call => {
@@ -330,25 +345,25 @@ impl Controller {
                     feed: None,
                 })
             }
-            AlertRoute::Speaker if ring => self.speaker_stream(1., |feed| {
+            AlertRoute::Tap if ring => self.play_pairs(1., |feed| {
                 loop {
                     feed(crate::voice::fx::ring())?
                 }
             }),
-            AlertRoute::Speaker => {
-                self.speaker_stream(1., |feed| feed(crate::voice::Fx::Notification.samples()))
+            AlertRoute::Tap => {
+                self.play_pairs(1., |feed| feed(crate::voice::Fx::Notification.samples()))
             }
         }
     }
     /// In a connected call the message sound joins the call's own sounds,
     /// so the chosen speaker plays it and echo cancellation hears it. The
-    /// ring loops on a stream of its own, as does anything outside a call
+    /// ring loops through a tap of its own, as does anything outside a call
     /// or while one is still joining, when a queued sound would come late.
     pub(in crate::voice) fn alert_route(&self, ring: bool) -> AlertRoute {
         if !ring && self.connected {
             AlertRoute::Call
         } else {
-            AlertRoute::Speaker
+            AlertRoute::Tap
         }
     }
     pub fn play_clip(&self, clip: Clip) -> ResultWire<Playback> {
@@ -378,21 +393,31 @@ impl Controller {
         pcm: crate::voice::board::Pcm,
         level: u8,
     ) -> ResultWire<Playback> {
-        if self.tx.is_closed() {
-            return Err(DEVICE);
-        }
-        let gain = f32::from(level) / 100.;
-        let feed = Feed::start(player::Route::Tap, 0., gain, move |feed| feed(&pcm.0))?;
-        Ok(Playback {
-            stop: Flag::default(),
-            job: None,
-            feed: Some(feed),
-        })
+        self.play_pairs(f32::from(level) / 100., move |feed| feed(&pcm.0))
     }
     /// A call sound outside a call, at its own level like the web's clips.
     pub(in crate::voice) fn play_fx(&self, fx: crate::voice::Fx) -> ResultWire<Playback> {
-        self.local_stream(1., move |feed| feed(fx.samples()))
+        if self.current.is_some() {
+            return Err(DEVICE);
+        }
+        self.play_pairs(1., move |feed| feed(fx.samples()))
     }
+    /// Plays left and right on the chosen speaker, or in the mix of a call
+    /// that is up or joined meanwhile. A detached controller opens no device.
+    fn play_pairs(
+        &self,
+        gain: f32,
+        produce: impl FnOnce(&mut dyn FnMut(&[Pair]) -> ResultWire<()>) -> ResultWire<()>
+        + Send
+        + 'static,
+    ) -> ResultWire<Playback> {
+        if self.tx.is_closed() {
+            return Err(DEVICE);
+        }
+        Playback::through(Tap::open(Kind::Media), gain, produce)
+    }
+    /// Plays one channel on a stream of its own, outside a call. A detached
+    /// controller opens no device.
     fn local_stream(
         &self,
         gain: f32,
@@ -400,21 +425,7 @@ impl Controller {
         + Send
         + 'static,
     ) -> ResultWire<Playback> {
-        if self.current.is_some() {
-            return Err(DEVICE);
-        }
-        self.speaker_stream(gain, produce)
-    }
-    /// Plays on the chosen speaker beside a call too; a detached controller
-    /// opens no device.
-    fn speaker_stream(
-        &self,
-        gain: f32,
-        produce: impl FnOnce(&mut dyn FnMut(&[f32]) -> ResultWire<()>) -> ResultWire<()>
-        + Send
-        + 'static,
-    ) -> ResultWire<Playback> {
-        if self.tx.is_closed() {
+        if self.current.is_some() || self.tx.is_closed() {
             return Err(DEVICE);
         }
         let routes = self.routes.clone();

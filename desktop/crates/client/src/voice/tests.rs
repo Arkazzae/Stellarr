@@ -190,22 +190,16 @@ fn a_microphone_gone_while_muted_is_forgotten_without_a_word() {
 
 #[test]
 fn message_sounds_and_the_ring_play_during_a_call() {
-    use audio::memo::AlertRoute::{Call, Speaker};
+    use audio::memo::AlertRoute::{Call, Tap};
     let (mut ui, rx) = controls();
     let last = |rx: &Receiver| rx.borrow().as_ref().unwrap().fx.last().map(|f| f.1);
-    assert_eq!(
-        (ui.alert_route(false), ui.alert_route(true)),
-        (Speaker, Speaker)
-    );
+    assert_eq!((ui.alert_route(false), ui.alert_route(true)), (Tap, Tap));
     // While the call joins, a queued sound would come late.
     ui.select(Some(0));
-    assert_eq!(ui.alert_route(false), Speaker);
+    assert_eq!(ui.alert_route(false), Tap);
     ui.update(Update::Connected(1));
     // Up, a message joins the call's own sounds; the ring loops on its own.
-    assert_eq!(
-        (ui.alert_route(false), ui.alert_route(true)),
-        (Call, Speaker)
-    );
+    assert_eq!((ui.alert_route(false), ui.alert_route(true)), (Call, Tap));
     assert!(ui.alert(false).is_ok());
     assert_eq!(last(&rx), Some(Fx::Notification));
     // Deafened, it still sounds, as the web's clips ignore deafening, and
@@ -220,7 +214,7 @@ fn message_sounds_and_the_ring_play_during_a_call() {
         Some(&(4, Fx::Notification))
     );
     ui.select(None);
-    assert_eq!(ui.alert_route(false), Speaker);
+    assert_eq!(ui.alert_route(false), Tap);
 }
 
 #[test]

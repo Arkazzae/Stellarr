@@ -67,8 +67,6 @@ pub struct Feed {
     job: Option<JoinHandle<ResultWire<()>>>,
 }
 struct Shared {
-    /// The mixer's way to the queue, held while the clip may still play.
-    tap: Option<Tap>,
     stop: AtomicBool,
     paused: AtomicBool,
     /// The level as `f32` bits.
@@ -98,11 +96,19 @@ impl Feed {
     ) -> ResultWire<Self> {
         match route {
             Route::Held(queue) => Self::on(queue, None, from, level, produce),
-            Route::Tap => {
-                let tap = Tap::open(Kind::Media);
-                Self::on(tap.queue().clone(), Some(tap), from, level, produce)
-            }
+            Route::Tap => Self::through(Tap::open(Kind::Media), from, level, produce),
         }
+    }
+    /// The same through a tap, which whoever mixes it plays.
+    pub(super) fn through(
+        tap: Tap,
+        from: f64,
+        level: f32,
+        produce: impl FnOnce(&mut dyn FnMut(&[Pair]) -> ResultWire<()>) -> ResultWire<()>
+        + Send
+        + 'static,
+    ) -> ResultWire<Self> {
+        Self::on(tap.queue().clone(), Some(tap), from, level, produce)
     }
     /// Starts `produce` filling `queue`, which `tap`, if any, plays.
     fn on(
@@ -115,7 +121,6 @@ impl Feed {
         + 'static,
     ) -> ResultWire<Self> {
         let shared = Arc::new(Shared {
-            tap,
             stop: AtomicBool::new(false),
             paused: AtomicBool::new(false),
             level: AtomicU32::new(level.to_bits()),
@@ -126,7 +131,9 @@ impl Feed {
         let state = shared.clone();
         let job = thread::Builder::new()
             .name("media-sound".into())
-            .spawn(move || run(&state, produce))
+            // The mixer's way to the queue goes with the job, not with the
+            // clip: one that ended and is still held keeps no speaker open.
+            .spawn(move || run(&state, tap, produce))
             .map_err(|_| DEVICE)?;
         Ok(Self {
             shared,
@@ -198,6 +205,7 @@ fn room(s: &Shared, limit: usize) -> ResultWire<()> {
 
 fn run(
     s: &Shared,
+    tap: Option<Tap>,
     produce: impl FnOnce(&mut dyn FnMut(&[Pair]) -> ResultWire<()>) -> ResultWire<()>,
 ) -> ResultWire<()> {
     let result = produce(&mut |pcm| {
@@ -239,7 +247,7 @@ fn run(
         Err(e) if e == STOPPED => return Ok(()),
         other => other?,
     }
-    if s.tap.is_some() {
+    if tap.is_some() {
         std::thread::sleep(Duration::from_millis(60));
     }
     Ok(())

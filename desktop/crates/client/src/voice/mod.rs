@@ -180,7 +180,7 @@ pub struct Controller {
     me: String,
     fx: std::collections::VecDeque<(u64, Fx)>,
     fx_seq: u64,
-    /// Your own leave, on a local stream once the call is gone.
+    /// Your own leave, playing once the call is gone.
     chime: Option<audio::memo::Playback>,
     /// What last went wrong, until the next join or a retry clears it.
     pub problem: Option<problem::Problem>,
@@ -479,7 +479,7 @@ impl Controller {
         self.send();
     }
     /// Joins a room, or with nothing leaves the call. Leaving sounds once
-    /// the call is gone, through a short local stream.
+    /// the call is gone, on the speaker that messages' sounds share.
     pub fn select(&mut self, room: Option<usize>) {
         let leaving = self.current.is_some() && room.is_none();
         self.reset(room);

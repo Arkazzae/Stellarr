@@ -4,12 +4,13 @@
 //! the call is up. In a call they go through
 //! the call's mixer, after its output level as the web's clips ignore the
 //! voice volume, so the chosen speaker plays them and echo cancellation hears
-//! them. Your own leave comes after the call, on a short local stream.
+//! them. Your own leave comes after the call, on the speaker that messages'
+//! sounds share.
 use super::{
     Duration, HashMap, Instant,
     audio::{
         N,
-        sound::Pair,
+        sound::{self, Pair},
         tap::{self, Taps},
     },
 };
@@ -71,61 +72,31 @@ impl Fx {
             ),
         }
     }
-    /// The clip as mono 48 kHz samples at its level, decoded on first use.
-    pub(super) fn samples(self) -> &'static [f32] {
-        static CLIPS: [OnceLock<Vec<f32>>; ALL.len()] = [const { OnceLock::new() }; ALL.len()];
+    /// The clip, left and right at 48 kHz and at its level, decoded on
+    /// first use.
+    pub(super) fn samples(self) -> &'static [Pair] {
+        static CLIPS: [OnceLock<Vec<Pair>>; ALL.len()] = [const { OnceLock::new() }; ALL.len()];
         CLIPS[self as usize].get_or_init(|| {
             let (bytes, level) = self.file();
-            wav(bytes).into_iter().map(|s| s * level).collect()
+            clip(bytes, level)
         })
     }
 }
+const RING: &[u8] = include_bytes!("../../../../../web/public/sounds/calling.wav");
 /// The web's incoming-call ring, one two-second turn at its level.
-pub(super) fn ring() -> &'static [f32] {
-    static RING: OnceLock<Vec<f32>> = OnceLock::new();
-    RING.get_or_init(|| {
-        let bytes = include_bytes!("../../../../../web/public/sounds/calling.wav");
-        wav(bytes).into_iter().map(|s| s * 0.72).collect()
-    })
+pub(super) fn ring() -> &'static [Pair] {
+    static CLIP: OnceLock<Vec<Pair>> = OnceLock::new();
+    CLIP.get_or_init(|| clip(RING, 0.72))
 }
-/// 16-bit PCM at 48 kHz from a RIFF file, its channels folded to one. Anything
-/// else gives silence: the sound is optional, as on the web.
-fn wav(bytes: &[u8]) -> Vec<f32> {
-    let (mut at, mut channels, mut pcm) = (12, 0usize, None);
-    if bytes.get(..4) != Some(b"RIFF") || bytes.get(8..12) != Some(b"WAVE") {
-        return vec![];
-    }
-    while let Some(head) = bytes.get(at..at + 8) {
-        let size = u32::from_le_bytes(head[4..8].try_into().unwrap()) as usize;
-        let body = &bytes[at + 8..(at + 8 + size).min(bytes.len())];
-        match &head[..4] {
-            b"fmt " if body.len() >= 16 => {
-                let field = |i: usize| u16::from_le_bytes([body[i], body[i + 1]]);
-                let rate = u32::from_le_bytes(body[4..8].try_into().unwrap());
-                if field(0) != 1 || field(14) != 16 || rate != 48_000 {
-                    return vec![];
-                }
-                channels = field(2) as usize;
-            }
-            b"data" => pcm = Some(body),
-            _ => {}
-        }
-        at += 8 + size + size % 2;
-    }
-    let Some(pcm) = pcm.filter(|_| channels > 0) else {
-        return vec![];
-    };
-    pcm.chunks_exact(2 * channels)
-        .map(|frame| {
-            frame
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .map(|s| f32::from(i16::from_le_bytes(*s)) / 32768.)
-                .sum::<f32>()
-                / channels as f32
-        })
-        .collect()
+/// A file of the web's at `level`. What cannot be read of it is silence: the
+/// sound is optional, as on the web.
+fn clip(bytes: &[u8], level: f32) -> Vec<Pair> {
+    let mut clip = Vec::new();
+    let _ = sound::read(bytes, 0., |block| {
+        clip.extend(block.iter().map(|pair| pair.map(|x| x * level)));
+        Ok(())
+    });
+    clip
 }
 
 /// The clips under way in a call, one of each at most: a clip played again
@@ -176,8 +147,8 @@ impl Player {
             let clip = fx.samples();
             let end = (start + N).min(clip.len());
             for (pair, s) in frame.iter_mut().zip(&clip[start.min(end)..end]) {
-                pair[0] += s;
-                pair[1] += s;
+                pair[0] += s[0];
+                pair[1] += s[1];
             }
             sounding = true;
             *at = (end < clip.len()).then_some(end);
@@ -306,18 +277,23 @@ mod tests {
         list.iter().copied()
     }
     #[test]
-    fn web_clips_decode_to_mono_at_their_level() {
-        for fx in ALL {
-            let clip = fx.samples();
+    fn web_clips_keep_left_and_right_at_their_level() {
+        let clips = ALL.map(|fx| (fx.samples(), fx.file()));
+        for (clip, (file, level)) in clips.into_iter().chain([(ring(), (RING, 0.72))]) {
+            // 16-bit pairs after the header, which differ in every file.
+            let data = file.windows(4).position(|w| w == b"data").unwrap() + 8;
+            let pairs = file[data..].as_chunks::<4>().0;
             // The web's files run from a quarter second to three seconds.
-            assert!((12_000..=150_000).contains(&clip.len()), "{fx:?}");
-            let peak = clip.iter().fold(0f32, |m, s| m.max(s.abs()));
-            assert!(peak > 0.01 && peak <= fx.file().1 + 1e-3, "{fx:?} {peak}");
+            assert!((12_000..=150_000).contains(&clip.len()), "{}", clip.len());
+            assert!(clip.len() <= pairs.len());
+            for ([left, right], [a, b, c, d]) in clip.iter().zip(pairs) {
+                let side = |x: [u8; 2]| f32::from(i16::from_le_bytes(x)) / 32_768. * level;
+                assert!((left - side([*a, *b])).abs() < 1e-6);
+                assert!((right - side([*c, *d])).abs() < 1e-6);
+            }
+            assert!(clip.iter().any(|[l, r]| (l - r).abs() > 0.05));
         }
-        assert!(wav(b"RIFF\0\0\0\0WAVEdata").is_empty());
-        // The ring is two seconds a turn at the web's 0.72.
-        let peak = ring().iter().fold(0f32, |m, s| m.max(s.abs()));
-        assert!(ring().len() == 96_000 && peak > 0.01 && peak <= 0.721);
+        assert_eq!(ring().len(), 96_000);
     }
     #[test]
     fn a_call_waits_for_its_speaker_to_play_its_sounds_and_take_the_taps() {
@@ -352,8 +328,8 @@ mod tests {
         let mut frame = [[0.; 2]; N];
         sounds.mix(&mut frame);
         let chime = &Fx::Join.samples()[..N];
-        assert!(frame.iter().zip(chime).all(|([l, r], c)| {
-            (l - (c + 0.25)).abs() < 1e-6 && (r - (c + 0.125)).abs() < 1e-6
+        assert!(frame.iter().zip(chime).all(|([l, r], [left, right])| {
+            (l - (left + 0.25)).abs() < 1e-6 && (r - (right + 0.125)).abs() < 1e-6
         }));
         assert_eq!(tap.queued(), Duration::from_millis(180));
         // One that will not open lets them go, as before.
