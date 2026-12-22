@@ -282,9 +282,16 @@ impl ChatScene {
 
 const CAPTION: Face = Face::new(12, 600);
 const COUNT: Face = Face::new(13, 550).tabular();
-/// The width of the count and of what opens the role, with the 14 px before
-/// each.
-const COLUMNS: i32 = 14 + 64 + 14 + 32;
+/// The width of the count and of what opens the role, which is as wide as
+/// `edit`, with the 14 px before each.
+const fn columns(edit: u32) -> i32 {
+    14 + 64 + 14 + edit as i32
+}
+/// `.ss-role-edit`, larger for a finger. The head over it stays as it is.
+fn edit_side(touch: bool) -> u32 {
+    if touch { 44 } else { EDIT }
+}
+const EDIT: u32 = 32;
 /// `.ss-roles-head`: what the columns are.
 struct Columns;
 impl Piece for Columns {
@@ -292,7 +299,7 @@ impl Piece for Columns {
         let end = at.x + at.width as i32;
         let words = [
             (at.x, web!("srv.roles.colRole")),
-            (end - COLUMNS + 14, web!("srv.roles.colMembers")),
+            (end - columns(EDIT) + 14, web!("srv.roles.colMembers")),
         ];
         for (x, text) in words {
             let r = Rect::new(x, at.y + 14, (end - x).max(1) as u32, 19);
@@ -313,18 +320,19 @@ struct Line {
 }
 impl Line {
     /// Room for the name after the 20 px mark and 14 more.
-    fn copy(width: u32) -> u32 {
-        (width as i32 - 34 - COLUMNS).max(40) as u32
+    fn copy(width: u32, touch: bool) -> u32 {
+        (width as i32 - 34 - columns(edit_side(touch))).max(40) as u32
     }
 }
 impl Piece for Line {
     fn place(self: Box<Self>, f: &mut Frame, at: Rect) -> u32 {
         let lines = match self.detail {
             "" => 0,
-            text => rows::DETAIL.line_count(text, Self::copy(at.width)),
+            text => rows::DETAIL.line_count(text, Self::copy(at.width, f.touch)),
         };
         // 10 px over and under a name and what is under it.
-        let high = 56.max(20 + (224 + 20 + 174 * lines + 5) / 10);
+        let copy = (224 + 20 + 174 * lines + 5) / 10;
+        let high = 56.max(20 + copy.max(edit_side(f.touch)));
         let row = Rect::new(at.x - 10, at.y, at.width + 20, high);
         let act = Act::Role(self.id.clone());
         f.targets.push((row, Hit::Act(act), true));
@@ -340,7 +348,8 @@ impl Drawn for Line {
     fn draw(&self, c: &ChatScene, s: &mut Surface, r: Rect, at: State) {
         rows::pressable(c, s, r, &self.id, at);
         let middle = |high: i32| r.y + (r.height as i32 - high) / 2;
-        let (x, w) = (r.x + 10, Self::copy(r.width - 20));
+        let side = edit_side(c.shell.coarse);
+        let (x, w) = (r.x + 10, Self::copy(r.width - 20, c.shell.coarse));
         let copy = x + 34;
         if self.detail.is_empty() {
             icon(s, self.mark, x, middle(20), 20, self.color);
@@ -360,14 +369,14 @@ impl Drawn for Line {
                 rows::DETAIL.draw(s, copy, y + lead, line, DIM);
             }
         }
-        let x = r.x + r.width as i32 - 10 - COLUMNS + 14;
+        let x = r.x + r.width as i32 - 10 - columns(side) + 14;
         icon(s, "users", x, middle(16), 16, DIM);
         let count = self.count.to_string();
         COUNT.draw(s, x + 22, r.y + centred(13, r.height), &count, BODY);
-        let edit = Rect::new(x + 64 + 14, middle(32), 32, 32);
+        let edit = Rect::new(x + 64 + 14, middle(side as i32), side, side);
         let lit = at.hot || at.focus;
         if lit {
-            s.rounded(edit, 16, OVER);
+            s.rounded(edit, side / 2, OVER);
         }
         let name = if self.detail.is_empty() {
             "edit"
@@ -375,7 +384,8 @@ impl Drawn for Line {
             "caretR"
         };
         let ink = if lit { INK } else { DIM };
-        icon(s, name, edit.x + 8, edit.y + 8, 16, ink);
+        let inset = (side as i32 - 16) / 2;
+        icon(s, name, edit.x + inset, edit.y + inset, 16, ink);
     }
     fn said(&self) -> Said {
         Said {

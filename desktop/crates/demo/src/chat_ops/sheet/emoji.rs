@@ -2,7 +2,7 @@
 //! editor of the one being added, which starts from its picture and offers
 //! the file's name as its code.
 use super::form::{field_face, field_tall};
-use super::frame::{Frame, Paint, sized};
+use super::frame::{Frame, Paint};
 use super::panes::{Block, Tone, button};
 use super::piece::{Drawn, Piece, Said};
 use super::rows::Words;
@@ -351,14 +351,15 @@ impl Piece for Editor {
         let high = 20 * HELP.line_count(help, w);
         line(f, Rect::new(x, y, w, high), help.into(), HELP, 20);
         let y = y + high as i32 + 16;
-        let (sizes, tall) = if f.narrow() {
-            ([(at.width.saturating_sub(8)) / 2; 2], 44)
+        // They share the row on a narrow phone.
+        let sizes = if f.narrow() {
+            [(at.width.saturating_sub(8) / 2, 44); 2]
         } else {
-            let tall = Place::Sheet.height(&self.buttons[0].control());
-            (self.buttons.each_ref().map(sized), tall)
+            self.buttons.each_ref().map(|b| f.button(b))
         };
-        let mut x = right - (sizes[0] + 8 + sizes[1]) as i32;
-        for (b, w) in self.buttons.into_iter().zip(sizes) {
+        let tall = sizes[0].1;
+        let mut x = right - (sizes[0].0 + 8 + sizes[1].0) as i32;
+        for (b, (w, _)) in self.buttons.into_iter().zip(sizes) {
             let r = Rect::new(x, y, w, tall);
             f.targets.push((r, Hit::Act(b.act.clone()), true));
             f.paint.push(Paint::Button(r, b));
@@ -413,7 +414,7 @@ impl Drawn for Code {
     }
     fn entry(&self, c: &ChatScene, r: Rect) -> Option<(Rect, Entry<Hit>)> {
         let draft = c.sheet.field(LOOSE);
-        let mut entry = Entry::new(Hit::Field(LOOSE), draft, "", field_face(c.geometry.w));
+        let mut entry = Entry::new(Hit::Field(LOOSE), draft, "", field_face(c.sheet_large()));
         entry.code = true;
         Some((words_in(r, 15), entry))
     }

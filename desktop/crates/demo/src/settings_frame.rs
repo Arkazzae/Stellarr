@@ -40,10 +40,15 @@ const HEAD: i32 = px(26 + 3 + 18 + 1) + NAME.line() + SENTENCE.line();
 /// strip of tabs under it with its own line.
 const PHONE_HEAD: i32 = 69;
 const STRIP: i32 = 58;
+/// The least a control takes where a finger is the main pointer, the web's
+/// `pointer: coarse`.
+pub(crate) const FINGER: u32 = 44;
 /// `.sv-brand-txt`: whose settings these are, beside a face of 36 px.
 const OWNER: Words = Words::new(15, 600, 125, INK);
 const OWNER_NOTE: Words = Words::new(12, 400, 130, DIM);
 const OWNER_TALL: i32 = OWNER.line() + px(1) + OWNER_NOTE.line();
+/// `.sv-item`.
+const ROW: u32 = 34;
 /// `.sv-cap`: 6 px over the rows it names.
 const CAPTION: Words = Words::new(12, 600, 160, DIM);
 
@@ -51,6 +56,8 @@ const CAPTION: Words = Words::new(12, 600, 160, DIM);
 #[derive(Clone, Debug)]
 pub(crate) struct SettingsShell {
     size: Size,
+    /// A finger is the main pointer.
+    touch: bool,
     pub sheet: Rect,
     /// Inside the sheet's border, which a phone's does not have.
     inner: Rect,
@@ -149,6 +156,7 @@ impl SettingsShell {
         let main = inner.width.saturating_sub(side);
         Self {
             size,
+            touch: false,
             sheet,
             inner,
             side,
@@ -162,7 +170,7 @@ impl SettingsShell {
             marked: true,
             foot: foot.then(|| {
                 let y = inner.y + inner.height as i32 - 46;
-                Rect::new(inner.x + 12, y, side - 25, 34)
+                Rect::new(inner.x + 12, y, side - 25, ROW)
             }),
             cross: Rect::new(right - 54, inner.y + 16, 36, 36),
             view: Rect::new(
@@ -184,6 +192,7 @@ impl SettingsShell {
         let end = if foot { 57 } else { 0 };
         Self {
             size: Size::Phone,
+            touch: false,
             sheet,
             inner: sheet,
             side: 0,
@@ -224,6 +233,31 @@ impl SettingsShell {
             marked: false,
             ..self
         }
+    }
+    /// Where a finger is the main pointer its rows are as tall as a phone's.
+    pub fn touched(self, touch: bool) -> Self {
+        if !touch || self.phone() {
+            return Self { touch, ..self };
+        }
+        let more = FINGER - ROW;
+        let foot = self.foot.map(|r| {
+            let y = r.y - more as i32;
+            Rect::new(r.x, y, r.width, FINGER)
+        });
+        let nav = Rect {
+            height: self.nav.height.saturating_sub(foot.map_or(0, |_| more)),
+            ..self.nav
+        };
+        Self {
+            touch,
+            nav,
+            foot,
+            ..self
+        }
+    }
+    /// How tall a row of the list beside the pane is.
+    fn row(&self) -> u32 {
+        if self.touch { FINGER } else { ROW }
     }
     pub fn phone(&self) -> bool {
         self.size == Size::Phone
@@ -285,10 +319,14 @@ impl SettingsShell {
                     pos += long + px(4);
                 } else {
                     let y = nav.y + snap(pos);
-                    list.rows
-                        .push(Rect::new(nav.x + 12, y, nav.width.saturating_sub(24), 34));
+                    list.rows.push(Rect::new(
+                        nav.x + 12,
+                        y,
+                        nav.width.saturating_sub(24),
+                        self.row(),
+                    ));
                     list.rest.push(pos - px(snap(pos)));
-                    pos += px(34);
+                    pos += px(self.row() as i32);
                 }
             }
         }
@@ -635,6 +673,23 @@ mod tests {
         let one = shell.list([("Ogólne", [("Przegląd", true)])], 0);
         // 63.34 px of the name and 35.19 of the caption.
         assert_eq!(one.rows[0].y, 25 + 99);
+    }
+
+    /// A finger's rows, also the one at the foot, which the list makes room for.
+    #[test]
+    fn a_finger_has_taller_rows() {
+        let mouse = SettingsShell::of(1440, 900, true);
+        let touch = mouse.clone().touched(true);
+        assert_eq!(touch.foot, Some(Rect::new(173, 793, 227, 44)));
+        assert_eq!(touch.nav.height + 10, mouse.nav.height);
+        let (few, more) = (list(&mouse, 12, 0), list(&touch, 12, 0));
+        assert_eq!(more.rows[0], Rect::new(173, 150, 227, 44));
+        assert_eq!(more.rows[3].y - few.rows[3].y, 30);
+        let bar = touch.save_bar(SaveBar::default());
+        assert!(bar.buttons.unwrap().iter().all(|r| r.height == 44));
+        // A phone's are as tall with a mouse.
+        let phone = SettingsShell::of(390, 844, true);
+        assert_eq!(phone.clone().touched(true).foot, phone.foot);
     }
 
     /// `count` panes under two captions.

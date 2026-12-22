@@ -2,6 +2,7 @@
 //! first, a card per day. A line says it in the reader's language and opens
 //! to what changed. An older one, written before the server kept its parts,
 //! stays the sentence it was written as.
+use super::form::choice_height;
 use super::frame::{Frame, Paint};
 use super::panes::{Block, Tone, button, tint};
 use super::picks::Picked;
@@ -9,7 +10,7 @@ use super::piece::{Drawn, Piece, Said, flow};
 use super::prose::{Faces, Run, wrapped};
 use super::roles::permission_name;
 use super::*;
-use crate::controls::{Place, State, select_height};
+use crate::controls::State;
 use crate::language::{Part, filled, parts};
 use stellarr_client::chat_ops::admin::access::Change;
 use stellarr_client::chat_ops::agenda::clock::{self, TimeZone, Timestamp};
@@ -625,11 +626,10 @@ impl Drawn for Detail {
 /// on.
 struct Filters {
     fields: [(usize, String); 2],
-    window: u32,
 }
 impl Piece for Filters {
     fn place(self: Box<Self>, f: &mut Frame, at: Rect) -> u32 {
-        let high = select_height(self.window);
+        let high = choice_height(f);
         let half = at.width.saturating_sub(10) / 2;
         let (mut x, mut y) = (at.x, at.y);
         for (slot, label) in self.fields {
@@ -665,11 +665,11 @@ impl Piece for End {
         let middle = |w: u32| at.x + (at.width.saturating_sub(w) / 2) as i32;
         if self.more {
             let b = button(web!("srv.audit.older"), Act::Older, Tone::Plain).off(self.waiting);
-            let w = Place::Sheet.width(&b.control());
-            let r = Rect::new(middle(w), at.y + 2, w, Place::Sheet.height(&b.control()));
+            let (w, h) = f.button(&b);
+            let r = Rect::new(middle(w), at.y + 2, w, h);
             f.targets.push((r, Hit::Act(b.act.clone()), true));
             f.paint.push(Paint::Button(r, b));
-            return 44;
+            return h + 12;
         }
         let text = web!("srv.audit.end");
         let w = VALUE.width(text).min(at.width);
@@ -697,7 +697,6 @@ impl ChatScene {
         };
         b.push(Block::Loose(Box::new(Filters {
             fields: [(WHO, picked(WHO)), (WHAT, picked(WHAT))],
-            window: self.geometry.w,
         })));
         let log = &s.log;
         let (now, zone) = (Timestamp::now(), clock::zone());

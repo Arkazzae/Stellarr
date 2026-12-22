@@ -2,7 +2,7 @@
 //! who or what at the start, its name over a line of detail, and what can
 //! be done with it at the end.
 use super::form::{field_face, field_tall};
-use super::frame::{Frame, Paint, sized};
+use super::frame::{Frame, Paint};
 use super::panes::{Block, Button};
 use super::piece::{Drawn, Piece, Said, flow};
 use super::typing::words_in;
@@ -59,11 +59,11 @@ const GAP: i32 = 16;
 const PAD: i32 = 14;
 
 impl End {
-    fn size(&self) -> (u32, u32) {
+    fn size(&self, f: &Frame) -> (u32, u32) {
         match self {
             Self::Tag(text) => (16 + TAG.width(text), 20),
             Self::Role(role) => (pill_width(&role.name, role.menu.is_some()), 28),
-            Self::Button(b) => (sized(b), 32),
+            Self::Button(b) => f.button(b),
             Self::Space(w) => (*w, 0),
         }
     }
@@ -114,7 +114,7 @@ impl Piece for Row {
         } else {
             0
         };
-        let sizes: Vec<_> = self.ends.iter().map(End::size).collect();
+        let sizes: Vec<_> = self.ends.iter().map(|end| end.size(f)).collect();
         let beside: u32 = sizes.iter().map(|s| s.0 + GAP as u32).sum();
         let fold = self.fold.filter(|_| f.full && !sizes.is_empty());
         let beside = if fold.is_some() { 0 } else { beside };
@@ -240,7 +240,12 @@ impl Drawn for Typed {
     }
     fn entry(&self, c: &ChatScene, r: Rect) -> Option<(Rect, Entry<Hit>)> {
         let draft = c.sheet.field(self.slot);
-        let entry = Entry::new(Hit::Field(self.slot), draft, "", field_face(c.geometry.w));
+        let entry = Entry::new(
+            Hit::Field(self.slot),
+            draft,
+            "",
+            field_face(c.sheet_large()),
+        );
         Some((words_in(r, 15), entry))
     }
     fn said(&self) -> Said {

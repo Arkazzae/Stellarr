@@ -107,7 +107,8 @@ impl SettingsShell {
         if !detail.is_empty() {
             words += px(2) + DETAIL.tall(detail, room)
         }
-        let high = place.height(&buttons[1]);
+        let least = if self.touch { FINGER } else { 0 };
+        let high = place.height(&buttons[1]).max(least);
         let row = match (self.phone(), bar.saved) {
             (_, true) => words,
             (true, _) => words + px(8 + high as i32),

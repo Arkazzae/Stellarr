@@ -717,6 +717,41 @@ fn layouts_fit_narrow_and_wide_windows() {
 }
 
 #[test]
+fn a_fingers_controls_are_44_px_tall() {
+    use super::frame::Paint;
+    let mut s = opened(1280, 800, ADMIN, "owner", Pane::Webhooks);
+    s.pointer_coarse(true);
+    for pane in s.offered() {
+        s.sheet.pane = pane;
+        let f = s.sheet_frame();
+        assert!(f.tabs.iter().all(|(r, _)| r.height == 44), "{pane:?}");
+        for p in &f.paint {
+            let high = match p {
+                Paint::Button(r, _) | Paint::Choice(r, _) => r.height,
+                Paint::Field(r, ..) | Paint::Search(r) => r.height,
+                _ => continue,
+            };
+            assert!(high >= 44, "{pane:?}: {high}");
+        }
+        s.draw(&mut Surface::new(1280, 800));
+    }
+    // A press that misses a switch by a little still turns it.
+    s.sheet.pane = Pane::Overview;
+    let public = Hit::Act(Act::Public(true));
+    let over = |s: &mut ChatScene| {
+        let f = s.sheet_frame();
+        let r = f.rect(&public).unwrap().0;
+        s.reach_sheet_stop(&f, r, public.clone(), true);
+        let f = s.sheet_frame();
+        let r = f.rect(&public).unwrap().0;
+        f.hit(r.x + 10, r.y - 5)
+    };
+    assert_eq!(over(&mut s).as_ref(), Some(&public));
+    s.pointer_coarse(false);
+    assert_eq!(over(&mut s), None);
+}
+
+#[test]
 fn each_scrollbar_of_a_low_window_drags_its_own_part() {
     use crate::settings_frame::Scroller;
     let mut s = opened(1280, 420, ADMIN, "owner", Pane::Overview);

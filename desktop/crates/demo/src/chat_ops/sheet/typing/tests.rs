@@ -18,7 +18,7 @@ const ABOUT: Hit = Hit::Field(1);
 #[test]
 fn words_in_the_settings_are_picked_with_the_pointer_and_copied() {
     let mut s = opened(1280, 800, ADMIN, "owner", Pane::Overview);
-    let face = form::field_face(1280);
+    let face = form::field_face(false);
     let upto = |text: &str| face.width(text) as i32;
     at(&mut s, &NAME, upto("Ogn"), 20);
     s.event(Event::Down, 0);

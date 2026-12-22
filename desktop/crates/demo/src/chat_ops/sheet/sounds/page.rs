@@ -1,7 +1,7 @@
 //! `.sound-editor`: one sound on a page of its own: the way back, its symbol
 //! and name, the stretch of the recording that plays, and saving.
 use super::super::form::field_face;
-use super::super::frame::{Frame, Paint, sized};
+use super::super::frame::{Frame, Paint};
 use super::super::panes::Button;
 use super::super::piece::{Drawn, Piece, Said, flow};
 use super::super::typing::words_in;
@@ -134,7 +134,7 @@ impl Piece for Page {
             (web!("settings.soundLength"), self.end - self.start),
             (web!("settings.soundEnd"), self.end),
         ];
-        let hear = (sized(&self.listen), if touch { 44 } else { 32 });
+        let hear = f.button(&self.listen);
         let space = SMALL.width(" ") + 4;
         let words: Vec<_> = times
             .iter()
@@ -159,15 +159,14 @@ impl Piece for Page {
         y += 20 + 4;
 
         // The ways on share the row on a narrow phone.
-        let sizes = self.buttons.each_ref().map(sized);
-        let tall = Place::Sheet.height(&self.buttons[0].control());
-        let (sizes, tall) = if narrow {
-            ([(w - 8) / 2; 2], 44)
+        let sizes = if narrow {
+            [((w - 8) / 2, 44); 2]
         } else {
-            (sizes, tall)
+            self.buttons.each_ref().map(|b| f.button(b))
         };
-        let mut left = right - (sizes[0] + 8 + sizes[1]) as i32;
-        for (b, wide) in self.buttons.into_iter().zip(sizes) {
+        let tall = sizes[0].1;
+        let mut left = right - (sizes[0].0 + 8 + sizes[1].0) as i32;
+        for (b, (wide, _)) in self.buttons.into_iter().zip(sizes) {
             let r = Rect::new(left, y, wide, tall);
             f.targets.push((r, Hit::Act(b.act.clone()), true));
             f.paint.push(Paint::Button(r, b));
@@ -280,7 +279,7 @@ impl Drawn for Called {
     }
     fn entry(&self, c: &ChatScene, r: Rect) -> Option<(Rect, Entry<Hit>)> {
         let draft = c.sheet.field(LOOSE);
-        let entry = Entry::new(Hit::Field(LOOSE), draft, "", field_face(c.geometry.w));
+        let entry = Entry::new(Hit::Field(LOOSE), draft, "", field_face(c.sheet_large()));
         // 56 px stay free at the end for the count.
         let room = Rect::new(r.x, r.y, r.width.saturating_sub(42), r.height);
         Some((words_in(room, 15), entry))

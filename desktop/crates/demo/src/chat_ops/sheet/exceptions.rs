@@ -2,7 +2,7 @@
 //! server, the web's `PermissionOverrideEditor`: the roles with what is
 //! allowed and denied to them, and under them the editor of the open one.
 use super::form::boxed;
-use super::frame::{Frame, Paint, mix, sized};
+use super::frame::{Frame, Paint, mix};
 use super::panes::{Block, Button, Tone, button, tint};
 use super::piece::{Drawn, Piece};
 use super::prose::Prose;
@@ -10,7 +10,7 @@ use super::roles::permission;
 use super::rows::NAME;
 use super::*;
 use crate::appearance::rows::{SENTENCE, Words, px, snap};
-use crate::controls::{self, Place, State};
+use crate::controls::{self, State};
 use stellarr_client::chat_ops::admin::Role;
 use stellarr_ui::icons::draw as icon;
 use stellarr_ui::motion::FAST;
@@ -229,7 +229,7 @@ impl Piece for Line {
                 .push(Paint::Rule(Rect::new(at.x, at.y, at.width, 1)));
         }
         let b = self.button.clone();
-        let (w, h) = (sized(&b), Place::Sheet.height(&b.control()));
+        let (w, h) = f.button(&b);
         // `.int-row`: the 38 px mark, the words and the button, 14 px apart
         // with as much over and under them and 2 px beside.
         let x = at.x + 2 + 38 + 14;
@@ -429,9 +429,9 @@ impl Piece for Foot {
     fn place(self: Box<Self>, f: &mut Frame, at: Rect) -> u32 {
         // The last row's gap is part of the 14 px over it.
         let y = at.y + 12;
-        let sizes = self.buttons.each_ref().map(sized);
-        let tall = Place::Sheet.height(&self.buttons[0].control());
-        let mut x = at.x + at.width as i32 - (sizes[0] + 8 + sizes[1]) as i32;
+        let [cancel, save] = self.buttons.each_ref().map(|b| f.button(b));
+        let tall = cancel.1;
+        let mut x = at.x + at.width as i32 - (cancel.0 + 8 + save.0) as i32;
         let mut high = tall;
         if !self.why.is_empty() {
             let beside = (x - 8 - at.x).max(60) as u32;
@@ -442,7 +442,7 @@ impl Piece for Foot {
             f.paint.push(Paint::Faced(r, self.why, DETAIL, 19, RED));
         }
         let top = y + (high as i32 - tall as i32) / 2;
-        for (b, w) in self.buttons.into_iter().zip(sizes) {
+        for (b, (w, _)) in self.buttons.into_iter().zip([cancel, save]) {
             let r = Rect::new(x, top, w, tall);
             f.targets.push((r, Hit::Act(b.act.clone()), true));
             f.paint.push(Paint::Button(r, b));
@@ -463,7 +463,7 @@ impl Piece for Foot {
 struct Below(Button);
 impl Piece for Below {
     fn place(self: Box<Self>, f: &mut Frame, at: Rect) -> u32 {
-        let (w, h) = (sized(&self.0), Place::Sheet.height(&self.0.control()));
+        let (w, h) = f.button(&self.0);
         let r = Rect::new(at.x, at.y + 14, w.min(at.width), h);
         f.targets.push((r, Hit::Act(self.0.act.clone()), true));
         f.paint.push(Paint::Button(r, self.0));

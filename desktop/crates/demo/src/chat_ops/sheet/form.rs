@@ -1,10 +1,10 @@
 //! `.frm-row`: a setting's name with what it says, and its control beside
 //! them or, in a narrow window, under them.
-use super::frame::{Frame, Hit, Paint, sized};
+use super::frame::{Frame, Hit, Paint};
 use super::panes::{Button, Control};
 use super::*;
 use crate::appearance::rows::{LABEL, SENTENCE, Words, px, snap};
-use crate::controls::{Place, SWITCH, State, native_height, select_height};
+use crate::controls::{SWITCH, State, native_height, select_height};
 use stellarr_ui::text::Face;
 
 /// `.ss-count`: how much of a text is typed, of how much it may be.
@@ -12,19 +12,23 @@ const COUNT: Words = Words::new(12, 400, 160, DIM);
 /// `.ss-people-txt`: the names of who has a role.
 const PEOPLE: Words = Words::new(13, 400, 160, BODY);
 
-/// The face fields are typed in, larger on a phone.
-pub(super) fn field_face(window: u32) -> Face {
-    Face::new(if window < 768 { 16 } else { 14 }, 400)
+/// The face fields are typed in, larger on a phone and for a finger.
+pub(super) fn field_face(large: bool) -> Face {
+    Face::new(if large { 16 } else { 14 }, 400)
 }
 /// How tall a text field is, in 64ths of a pixel: its line at 1.6 in 11 px of
 /// padding and the line round it.
-pub(super) fn field_height(window: u32) -> i32 {
-    px(24) + Words::new(field_face(window).size(), 400, 160, INK).line()
+fn field_height(large: bool) -> i32 {
+    px(24) + Words::new(field_face(large).size(), 400, 160, INK).line()
+}
+/// How tall the field of a dropdown is.
+pub(super) fn choice_height(f: &Frame) -> u32 {
+    select_height(if f.large() { 767 } else { 768 })
 }
 
 /// The same in whole pixels, for a field in a row of its own.
 pub(super) fn field_tall(f: &Frame) -> u32 {
-    if f.full { 50 } else { 46 }
+    if f.large() { 50 } else { 46 }
 }
 
 /// A box whose top and height are in 64ths of a pixel, on whole ones.
@@ -97,10 +101,10 @@ impl ChatScene {
         buttons: Vec<Button>,
     ) -> i32 {
         const GAP: u32 = 16;
-        let mut lines: Vec<Vec<(Button, u32)>> = vec![vec![]];
+        let mut lines: Vec<Vec<(Button, u32, u32)>> = vec![vec![]];
         let mut used = 240;
         for b in buttons {
-            let wide = sized(&b);
+            let (wide, high) = f.button(&b);
             if used + GAP + wide > w {
                 lines.push(vec![]);
                 used = wide;
@@ -108,15 +112,14 @@ impl ChatScene {
                 used += GAP + wide;
             }
             if let Some(line) = lines.last_mut() {
-                line.push((b, wide));
+                line.push((b, wide, high));
             }
         }
         let mut note = Some(note);
         let mut y = top + px(14);
         for line in lines {
-            let taken: u32 = line.iter().map(|(_, wide)| wide + GAP).sum();
-            let high = |b: &Button| px(Place::Sheet.height(&b.control()) as i32);
-            let mut tall = line.iter().map(|(b, _)| high(b)).max().unwrap_or(0);
+            let taken: u32 = line.iter().map(|(_, wide, _)| wide + GAP).sum();
+            let mut tall = px(line.iter().map(|b| b.2).max().unwrap_or(0) as i32);
             let mut end = x + w as i32 - taken as i32 + GAP as i32;
             if let Some(note) = note.take().filter(|note| !note.is_empty()) {
                 let room = w.saturating_sub(taken);
@@ -127,9 +130,9 @@ impl ChatScene {
                 f.paint
                     .push(Paint::Own(at, Box::new(Lines(SENTENCE, from, note))));
             }
-            for (b, wide) in line {
-                let from = snap(y + (tall - high(&b)) / 2);
-                let r = Rect::new(end, from, wide, Place::Sheet.height(&b.control()));
+            for (b, wide, high) in line {
+                let from = snap(y + (tall - px(high as i32)) / 2);
+                let r = Rect::new(end, from, wide, high);
                 end += (wide + GAP) as i32;
                 f.targets.push((r, Hit::Act(b.act.clone()), true));
                 f.paint.push(Paint::Button(r, b));
@@ -190,7 +193,8 @@ impl ChatScene {
         label.y += lead;
         f.paint
             .push(Paint::Label(boxed(x, label.y, room, words), label));
-        let face = field_face(window);
+        let large = f.large();
+        let face = field_face(large);
         let mut field = |tall: i32, i: usize, area: bool, hint, open: bool| {
             let r = boxed(cx, y, cw, tall);
             f.paint.push(Paint::Field(r, i, area, hint, face));
@@ -200,8 +204,8 @@ impl ChatScene {
             tall
         };
         let tall = match control {
-            Control::Input(i, hint) => field(field_height(window), i, false, hint, true),
-            Control::Locked(i) => field(field_height(window), i, false, "", false),
+            Control::Input(i, hint) => field(field_height(large), i, false, hint, true),
+            Control::Locked(i) => field(field_height(large), i, false, "", false),
             Control::Area(i, hint) => field(px(88), i, true, hint, true),
             Control::Counted(i, hint, most) => {
                 let area = field(px(88), i, true, hint, true);
@@ -216,8 +220,8 @@ impl ChatScene {
             }
             Control::Choice(slot, value) => {
                 let h = px(match self.sheet.scope {
-                    Scope::Channel(_) => native_height(window),
-                    _ => select_height(window),
+                    Scope::Channel(_) => native_height(if large { 767 } else { 768 }),
+                    _ => choice_height(f),
                 } as i32);
                 let r = boxed(cx, y, cw, h);
                 f.paint.push(Paint::Choice(r, value));

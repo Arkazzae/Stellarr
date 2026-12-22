@@ -269,7 +269,7 @@ impl ChatScene {
         let g = &self.geometry;
         let a = &self.appearance;
         let live = self.live.is_some();
-        let shell = SettingsShell::of(g.w, g.h, live);
+        let shell = SettingsShell::of(g.w, g.h, live).touched(self.shell.coarse);
         let still = |rect, target, label, icon| Item {
             rect,
             target,

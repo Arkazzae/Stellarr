@@ -3,7 +3,7 @@
 //! handle to any place among the channels of its kind, a section to any
 //! among the sections with all it holds, and the rest makes room. Text and
 //! voice channels keep their own lists in each group, as they do in the rail.
-use super::frame::{Frame, Paint, sized};
+use super::frame::{Frame, Paint};
 use super::panes::{Block, Button, Tone, button};
 use super::piece::{Drawn, Piece, Said};
 use super::sorting::Sort;
@@ -44,8 +44,13 @@ fn words_at(w: u32, touch: bool, indent: i32, mark: bool) -> (i32, u32) {
     let (wide, _, out) = grip(touch);
     let mark = if mark { 16 + GAP } else { 0 };
     let from = indent + wide as i32 - 2 * out + GAP + mark;
-    let button = sized(&edit(Act::NewSection, String::new()));
-    (from, (w as i32 - from - GAP - button as i32).max(40) as u32)
+    (from, room_for(w, from))
+}
+/// The room for words from `from` on, before the button.
+fn room_for(w: u32, from: i32) -> u32 {
+    let edit = edit(Act::NewSection, String::new());
+    let button = Place::Sheet.width(&edit.control()) as i32;
+    (w as i32 - from - GAP - button).max(40) as u32
 }
 fn edit(act: Act, said: String) -> Button {
     button(web!("common.edit"), act, Tone::Plain).said(said)
@@ -663,9 +668,9 @@ impl Piece for Tree {
                 };
                 f.targets.push((r, Hit::Grip(sort), true));
                 paint.push(Paint::Own(r, Box::new(handle)));
-                let wide = sized(&deed);
+                let (wide, high) = f.button(&deed);
                 let end = at.x + at.width as i32 - wide as i32;
-                let r = Rect::new(end, snap(middle - px(32) / 2), wide, 32);
+                let r = Rect::new(end, snap(middle - px(high as i32) / 2), wide, high);
                 f.targets.push((r, Hit::Act(deed.act.clone()), true));
                 let deed = Edit {
                     of: of.clone(),
@@ -805,8 +810,7 @@ impl Drawn for Body {
             Inside::Row(words, mark, name, small) => (*words, mark, name, small),
         };
         let x = r.x + self.x;
-        let button = sized(&edit(Act::NewSection, String::new())) as i32;
-        let room = (r.width as i32 - self.x - GAP - button).max(40) as u32;
+        let room = room_for(r.width, self.x);
         let middle = self.middle(px(r.y));
         if let Some(mark) = mark {
             icon(s, mark, x - 16 - GAP, snap(middle - px(8)), 16, DIM);

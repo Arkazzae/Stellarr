@@ -7,7 +7,9 @@ use crate::appearance::rows::{Words, px, snap};
 use crate::chat_ops::card::{Area, Entry, tabbed, turned};
 use crate::controls::{Choice, Place, State, Well};
 use crate::dialog::VIEW_IN;
-use crate::settings_frame::{Danger, Dragged, PaneList, PaneTab, SaveBar, Scroller, SettingsShell};
+use crate::settings_frame::{
+    Danger, Dragged, FINGER, PaneList, PaneTab, SaveBar, Scroller, SettingsShell,
+};
 use crate::shell::Bar;
 use panes::Block;
 use sorting::Sort;
@@ -95,7 +97,10 @@ impl Paint {
                 Some((words, entry))
             }
             Paint::Search(r) => {
-                let (hint, face) = (web!("srv.members.search"), form::field_face(c.geometry.w));
+                let (hint, face) = (
+                    web!("srv.members.search"),
+                    form::field_face(c.sheet_large()),
+                );
                 let entry = Entry::new(Hit::Query, Some(&c.sheet.query), hint, face);
                 // `.ss-search`: the words start after the glass.
                 Some((words_in(*r, 39), entry))
@@ -142,6 +147,23 @@ impl Frame {
     pub fn narrow(&self) -> bool {
         self.full && self.dialog.width < 480
     }
+    /// Whether fields and lists are in the size a finger needs, which a phone
+    /// has as well.
+    pub fn large(&self) -> bool {
+        self.full || self.touch
+    }
+    /// How wide and tall a button is; an icon alone is a square.
+    pub fn button(&self, b: &panes::Button) -> (u32, u32) {
+        let control = b.control();
+        let least = if self.touch { FINGER } else { 0 };
+        let high = Place::Sheet.height(&control).max(least);
+        let wide = if b.label.is_empty() {
+            high
+        } else {
+            Place::Sheet.width(&control)
+        };
+        (wide, high)
+    }
     /// Whether a control can be used now: an open menu takes the input from
     /// everything else.
     pub(super) fn reaches(&self, h: &Hit) -> bool {
@@ -158,9 +180,19 @@ impl Frame {
                 Hit::Nav(_) => listed,
                 _ => !scrolls || open,
             })
-            .find(|(r, h, _)| r.contains(x, y) && self.reaches(h))
+            .find(|(r, h, _)| self.press_area(*r).contains(x, y) && self.reaches(h))
             .filter(|(r, ..)| !self.off(*r))
             .map(|(_, h, _)| h.clone())
+    }
+    /// Where a control takes a press: a finger may miss a switch by 9 px over
+    /// and under it.
+    fn press_area(&self, r: Rect) -> Rect {
+        let switch = |p: &Paint| matches!(p, Paint::Switch(at, ..) if *at == r);
+        if self.touch && self.paint.iter().any(switch) {
+            Rect::new(r.x, r.y - 9, r.width, r.height + 18)
+        } else {
+            r
+        }
     }
     /// What a press at the pointer means: a control, or the way out beside the
     /// settings.
@@ -227,14 +259,6 @@ pub(super) fn mix(a: Color, b: Color, p: u32) -> Color {
     let f = |x: u8, y: u8| ((x as u32 * (100 - p) + y as u32 * p + 50) / 100) as u8;
     rgb(f(a.r, b.r), f(a.g, b.g), f(a.b, b.b))
 }
-/// A button's width; an icon alone is a square.
-pub(super) fn sized(b: &panes::Button) -> u32 {
-    if b.label.is_empty() {
-        Place::Sheet.height(&b.control())
-    } else {
-        Place::Sheet.width(&b.control())
-    }
-}
 fn text_height(text: &str, size: u32, w: u32, leading: u32) -> u32 {
     if text.is_empty() {
         0
@@ -246,12 +270,16 @@ fn text_height(text: &str, size: u32, w: u32, leading: u32) -> u32 {
 pub(super) const HEADING: Words = Words::new(14, 600, 160, INK);
 
 impl ChatScene {
+    /// [`Frame::large`], for what is painted without the frame.
+    pub(super) fn sheet_large(&self) -> bool {
+        self.geometry.w < 768 || self.shell.coarse
+    }
     /// The settings of the server, a channel or a category in the frame every
     /// settings window has.
     pub(super) fn sheet_frame(&self) -> Frame {
         let (g, s) = (&self.geometry, &self.sheet);
         let delete = self.sheet_delete().is_some();
-        let mut shell = SettingsShell::of(g.w, g.h, delete);
+        let mut shell = SettingsShell::of(g.w, g.h, delete).touched(self.shell.coarse);
         if s.scope != Scope::Server {
             shell = shell.unmarked();
         }
@@ -411,7 +439,7 @@ impl ChatScene {
                 }
                 Block::Headed(title, b) => {
                     close(&mut f.paint, &mut card, &mut y);
-                    let (bw, bh) = (sized(&b), Place::Sheet.height(&b.control()));
+                    let (bw, bh) = f.button(&b);
                     // The button goes under a heading that leaves it no room.
                     let end = x0 + w as i32 - lead;
                     let named = Face::new(14, 600).width(&title);
@@ -672,7 +700,7 @@ impl ChatScene {
                     }
                     Paint::Rule(r) => s.fill(*r, edge),
                     Paint::Choice(r, label) if matches!(sheet.scope, Scope::Channel(_)) => {
-                        let face = form::field_face(self.geometry.w);
+                        let face = form::field_face(self.sheet_large());
                         kit.native(s, *r, (label, face, INK), 14, at(*r));
                     }
                     Paint::Choice(r, label) => {
