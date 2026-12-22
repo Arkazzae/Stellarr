@@ -49,7 +49,7 @@ const INLINE: Face = Face::new(12, 600);
 
 /// `--veil` and `--on-veil`, the same under every theme.
 const VEIL: Color = Color::rgba(10, 10, 10, 191);
-const ON_VEIL: Color = rgb(242, 242, 242);
+pub(super) const ON_VEIL: Color = rgb(242, 242, 242);
 /// The shade over a video's picture, and `--veil-soft` under the pointer.
 const SHADE: Color = Color::rgba(0, 0, 0, 51);
 const VEIL_SOFT: Color = Color::rgba(10, 10, 10, 31);

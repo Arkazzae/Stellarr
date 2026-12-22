@@ -85,9 +85,8 @@ pub(crate) struct Entries {
     /// first, with the channel it went to and, from a thread, the message
     /// whose thread reads it again; each answer settles the oldest.
     quiet: VecDeque<(usize, Quiet, Option<String>)>,
-    /// A file is being saved; its answer comes whenever the file is in,
-    /// past the answers in `quiet`.
-    pub(crate) saving: bool,
+    /// The files being saved from their messages.
+    pub(crate) saves: chat_ops::saves::Saves,
     pub(crate) menu: Option<MessageMenu>,
     pub(crate) deleting: Option<Deleting>,
     /// The phone's sheet of one message's actions.
@@ -449,25 +448,6 @@ impl ChatScene {
         if kind == Quiet::Pin && i == self.active && matches!(result, ResultView::Error(_)) {
             self.show_pin_failure();
         }
-        true
-    }
-    /// The answer to a file saved from its message, whatever channel is open
-    /// by then.
-    pub(crate) fn saving_result(&mut self, result: &ResultView) -> bool {
-        if !self.entries.saving {
-            return false;
-        }
-        let text = match result {
-            ResultView::Saved(_) => tr!(
-                "Zapisano w folderze Pobrane",
-                "Saved to Downloads",
-                "Im Download-Ordner gespeichert"
-            ),
-            ResultView::Error(e) if self.entries.quiet.is_empty() => language::worker_message(e),
-            _ => return false,
-        };
-        self.entries.saving = false;
-        self.notice(text);
         true
     }
     /// Toggles reaction `emoji` on row `i`: yours comes off, otherwise it is

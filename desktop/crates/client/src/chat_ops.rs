@@ -7,6 +7,7 @@ pub mod appearance;
 pub mod integration;
 pub mod moderation;
 pub mod polls;
+pub mod saves;
 pub mod security;
 pub mod servers;
 pub mod uploads;
@@ -21,6 +22,7 @@ use serde_json::{Value, json};
 use std::{
     io::Read,
     path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
 };
 pub use stellarr_cache::{Answer, Attachment, Embed, Poll, Reaction, Seconds};
 use stellarr_cache::{Cache, Quote};
@@ -208,7 +210,6 @@ pub enum ResultView {
     Thread(String, Vec<Message>),
     Threads(Vec<Thread>),
     Emoji(String, Vec<String>),
-    Saved(PathBuf),
     Memo(Clip),
     Posting,
     Cancelled,
@@ -408,7 +409,6 @@ fn validate_scope(
 pub(crate) enum Finished {
     Uploaded(Box<UploadedPost>),
     Scheduled(Box<agenda::Prepared>),
-    Saved(PathBuf),
     Memo(Clip),
 }
 pub(crate) type Transfer =
@@ -457,7 +457,6 @@ impl Op {
             op,
             Self::Upload(..)
                 | Self::Voice(..)
-                | Self::Download(..)
                 | Self::Listen(..)
                 | Self::Agenda(agenda::Request::Upload(..))
         )
@@ -530,7 +529,6 @@ pub(crate) fn transfer(api: &Api, cache: &Cache, op: Op) -> ResultWire<Transfer>
     let scope = validate_scope(api, cache, false)?;
     let api = api.clone();
     let (op, reply) = op.destination()?;
-    let listen = matches!(op, Op::Listen(..));
     match op {
         Op::Agenda(agenda::Request::Upload(paths, content, time)) => {
             agenda::transfer(api, scope, paths, content, time, reply)
@@ -596,34 +594,47 @@ pub(crate) fn transfer(api: &Api, cache: &Cache, op: Op) -> ResultWire<Transfer>
                 })))
             }))
         }
-        Op::Listen(message, id) | Op::Download(message, id) => {
-            if !valid_id(&message) || !valid_id(&id) {
-                return Err(INVALID);
-            }
-            let existing = cache.get(&message).cloned();
+        Op::Listen(message, id) => {
+            let file = carried(&api, cache, message, id)?;
             Ok(Box::pin(async move {
-                let m = match existing {
-                    Some(m) => m,
-                    None => thread(&api, &scope.channel_id, &message)
-                        .await?
-                        .into_iter()
-                        .find(|m| m.id == message)
-                        .ok_or(INVALID)?,
-                };
-                let file = m.attachments.iter().find(|a| a.id == id).ok_or(INVALID)?;
-                if listen {
-                    if !file.is_voice_message || file.size > 16 * 1024 * 1024 {
-                        return Err(FILE_ERROR);
-                    }
-                    let bytes = read_asset(&api, file).await?;
-                    return Clip::received(bytes).map(Finished::Memo);
+                let file = file.await?;
+                if !file.is_voice_message || file.size > 16 * 1024 * 1024 {
+                    return Err(FILE_ERROR);
                 }
-                let dir = crate::system::downloads().ok_or(FILE_ERROR)?;
-                download(&api, file, &dir).await.map(Finished::Saved)
+                let bytes = read_asset(&api, &file).await?;
+                Clip::received(bytes).map(Finished::Memo)
             }))
         }
         _ => Err(INVALID),
     }
+}
+
+/// File `id` of `message`: from the message as this device has it, or from
+/// the message's thread as the server has it now.
+fn carried(
+    api: &Api,
+    cache: &Cache,
+    message: String,
+    id: String,
+) -> ResultWire<impl Future<Output = ResultWire<Attachment>> + Send + use<>> {
+    if !valid_id(&message) || !valid_id(&id) {
+        return Err(INVALID);
+    }
+    let api = api.clone();
+    let channel = cache.scope().channel_id.clone();
+    let existing = cache.get(&message).cloned();
+    Ok(async move {
+        let m = match existing {
+            Some(m) => m,
+            None => thread(&api, &channel, &message)
+                .await?
+                .into_iter()
+                .find(|m| m.id == message)
+                .ok_or(INVALID)?,
+        };
+        let mut files = m.attachments.into_iter();
+        files.find(|f| f.id == id).ok_or(INVALID)
+    })
 }
 
 /// The attachment a player asks for, from the message as this server has
@@ -1048,12 +1059,21 @@ pub(crate) async fn upload(api: &Api, source: uploads::Source) -> ResultWire<Att
     Ok(file)
 }
 
-pub(crate) async fn download(api: &Api, file: &Attachment, dir: &Path) -> ResultWire<PathBuf> {
-    let bytes = read_asset(api, file).await?;
+/// Saves `file` in `dir`, counting into `got` the bytes that are in.
+pub(crate) async fn download(
+    api: &Api,
+    file: &Attachment,
+    dir: &Path,
+    got: &AtomicU64,
+) -> ResultWire<PathBuf> {
+    let bytes = read_counted(api, file, got).await?;
     stellarr_downloads::save(dir, &file.name, &file.content_type, &bytes)
         .map_err(|_| "Nie udało się zapisać pliku w folderze Pobrane.")
 }
 async fn read_asset(api: &Api, file: &Attachment) -> ResultWire<Vec<u8>> {
+    read_counted(api, file, &AtomicU64::new(0)).await
+}
+async fn read_counted(api: &Api, file: &Attachment, got: &AtomicU64) -> ResultWire<Vec<u8>> {
     if !valid_id(&file.id) || file.size > LIMIT {
         return Err(FILE_ERROR);
     }
@@ -1068,7 +1088,8 @@ async fn read_asset(api: &Api, file: &Attachment) -> ResultWire<Vec<u8>> {
         if (bytes.len() + chunk.len()) as u64 > file.size {
             return Err(INVALID);
         }
-        bytes.extend_from_slice(&chunk)
+        bytes.extend_from_slice(&chunk);
+        got.store(bytes.len() as u64, Ordering::Relaxed);
     }
     if bytes.len() as u64 != file.size {
         return Err(INVALID);

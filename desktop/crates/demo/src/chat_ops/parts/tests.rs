@@ -132,8 +132,6 @@ fn a_file_is_saved_from_its_button_without_a_dialog() {
         matches!(c.take_action(), Some(Action::Chat(0, Op::Download(m, f))) if m == "m0" && f == "plan")
     );
     assert!(!c.tools.is_open());
-    c.chat_result(0, ResultView::Saved("/tmp/plan.bin".into()));
-    assert!(!c.tools.is_open() && !c.live.as_ref().unwrap().notice.is_empty());
     // The keyboard reaches it, and a reader hears what it does.
     let mut at = None;
     let reached = (0..40).any(|_| {

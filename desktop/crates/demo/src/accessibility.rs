@@ -978,6 +978,11 @@ impl ChatScene {
             if role == Role::Link {
                 node.add_action(Request::Click);
             }
+            if let Fetch(i, n) = c
+                && let Some(m) = room.messages[i].wire()
+            {
+                self.save_node(node, &m.attachments[n].id);
+            }
             if let EditField(i) = c
                 && let Some(edit) = &room.messages[i].edit
             {

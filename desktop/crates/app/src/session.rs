@@ -89,6 +89,7 @@ fn reach(update: &Update) -> Option<Cause> {
         | Update::Presence(..)
         | Update::Direct(_)
         | Update::Still(..)
+        | Update::Saving(..)
         | Update::Error(_) => Cause::Room,
         Update::Voice(_)
         | Update::Alerts(_)
@@ -1149,10 +1150,22 @@ impl Session {
                     );
                     return true;
                 }
+                // A file's own button shows that its save did not start.
+                let file = match &op {
+                    stellarr_client::chat_ops::Op::Download(_, file) => Some(file.clone()),
+                    _ => None,
+                };
                 let refused = op.refused(busy());
                 let room = self.ids.get(i).cloned().unwrap_or_default();
                 if !client.command(Command::Chat(room, op)) {
-                    chat.chat_result(i, refused)
+                    match file {
+                        Some(file) => chat.saving(
+                            &file,
+                            stellarr_client::chat_ops::saves::Step::Failed(busy()),
+                            now,
+                        ),
+                        None => chat.chat_result(i, refused),
+                    }
                 }
             }
             Action::Server(i) => {
@@ -1974,6 +1987,11 @@ impl Session {
                 {
                     chat.lookup_result(i, token, result);
                     older_page(chat, self.client.as_ref(), &self.ids);
+                }
+            }
+            Update::Saving(file, step) => {
+                if let Some(chat) = &mut self.chat {
+                    chat.saving(&file, step, now)
                 }
             }
             Update::Chat(channel, mut result) => {

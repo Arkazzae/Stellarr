@@ -1,5 +1,6 @@
 use super::*;
 use crate::chat_ops::{EventCard, EventHome, cards};
+use stellarr_client::chat_ops::Attachment;
 
 #[derive(PartialEq)]
 pub(crate) enum Target {
@@ -271,8 +272,7 @@ impl ChatScene {
         if let Some(k) = self.card_at(row, area, (x, y)) {
             return hit(Target::Card(k));
         }
-        for (i, r) in row.parts(area.width, style).flat_map(|p| p.tiles(style)) {
-            let r = Rect::new(area.x + r.x, area.y + r.y, r.width, r.height);
+        for (i, r) in self.thread_files(b, n)? {
             if !r.contains(x, y) {
                 continue;
             }
@@ -295,6 +295,29 @@ impl ChatScene {
         }
         let (part, r) = t.event_part(b, n, style, (x, y))?;
         hit(Target::Entry(Part::Event(part, r)))
+    }
+    /// The files of the thread's row `n` where they lie in the window.
+    fn thread_files(&self, b: Rect, n: usize) -> Option<impl Iterator<Item = (usize, Rect)>> {
+        let t = self.panel.reader.as_ref()?;
+        let (row, style) = (&t.rows[n], self.appearance.style);
+        let mut area = t.extra(b, n, style);
+        area.y += 24 * i32::from(row.wire()?.pinned_at.is_some());
+        let tiles = row
+            .parts(area.width, style)
+            .flat_map(move |p| p.tiles(style));
+        Some(tiles.map(move |(i, r)| {
+            let r = Rect::new(area.x + r.x, area.y + r.y, r.width, r.height);
+            (i, r)
+        }))
+    }
+    /// The thread's file under the pointer and its card.
+    pub(crate) fn thread_file_at(&self) -> Option<(&Attachment, Rect)> {
+        let (x, y) = self.panel.pointer?;
+        let b = self.thread_body();
+        let t = self.panel.reader.as_ref().filter(|_| b.contains(x, y))?;
+        let n = t.row_at(b, y)?;
+        let (i, r) = self.thread_files(b, n)?.find(|(_, r)| r.contains(x, y))?;
+        Some((t.rows[n].wire()?.attachments.get(i)?, r))
     }
     pub(super) fn activate_thread_row(&mut self, n: usize, target: Target, b: Rect) {
         let Some(t) = &mut self.panel.reader else {

@@ -19,6 +19,8 @@ pub(crate) enum Line {
     Thread,
     Uploading,
     NotUploaded,
+    Saved,
+    NotSaved,
     Invite,
     /// More than one command has the name typed.
     Commands,
@@ -123,6 +125,13 @@ impl ChatScene {
         }
         if let Some(words) = self.stage_notes() {
             tree.live(Line::Missing, words, Live::Polite);
+        }
+        let (saved, not_saved) = self.saves_told();
+        if !saved.is_empty() {
+            tree.live(Line::Saved, saved, Live::Polite);
+        }
+        if !not_saved.is_empty() {
+            tree.live(Line::NotSaved, not_saved, Live::Assertive);
         }
         if self.social.open || self.stage_panel() || self.no_text() {
             return;

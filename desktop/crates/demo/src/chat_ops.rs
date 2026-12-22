@@ -29,6 +29,7 @@ pub(crate) mod person;
 mod poll;
 pub(crate) use poll::{Card as PollCard, Part as PollPart, Place as PollPlace, Polls};
 mod rail;
+pub(crate) mod saves;
 mod servers;
 mod settings;
 pub(crate) mod sheet;
@@ -559,9 +560,6 @@ impl ChatScene {
         if !self.tools.busy && self.panel_unpin_result(i, &result) {
             return;
         }
-        if !self.tools.busy && self.saving_result(&result) {
-            return;
-        }
         if !self.tools.busy && self.entry_quiet_result(i, &result) {
             return;
         }
@@ -700,23 +698,6 @@ impl ChatScene {
                 self.tools = Tools::default();
                 self.notice("");
             }
-            ResultView::Saved(path) => self.tools.show(
-                tr!(
-                    "Zapisano w folderze Pobrane",
-                    "Saved to Downloads",
-                    "Im Download-Ordner gespeichert"
-                ),
-                "",
-                vec![(
-                    tr_fmt!(
-                        "Kopiuj ścieżkę   ·   {}",
-                        "Copy path   ·   {}",
-                        "Pfad kopieren   ·   {}",
-                        path.display()
-                    ),
-                    Pick::Copy(path.display().to_string()),
-                )],
-            ),
             ResultView::Rows(rows, next) => {
                 let mut items = results(rows);
                 if let Some(next) = next {
@@ -910,6 +891,11 @@ impl ChatScene {
             Pick::Run(Op::Thread(id)) => {
                 self.tools = Tools::default();
                 self.open_thread(self.active, id, false);
+                return;
+            }
+            Pick::Run(Op::Download(message, file)) => {
+                self.tools = Tools::default();
+                self.start_save(&message, &file);
                 return;
             }
             Pick::Run(op) => op,

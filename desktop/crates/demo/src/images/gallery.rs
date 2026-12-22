@@ -205,6 +205,7 @@ impl ChatScene {
             .chain(self.stage_deadline())
             .chain(self.poll_deadline())
             .chain(self.event_deadline())
+            .chain(self.saves_deadline())
             .chain(self.invite_deadline())
             .chain(self.sound_deadline())
             .chain(self.memo_deadline())

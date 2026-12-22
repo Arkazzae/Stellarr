@@ -942,7 +942,8 @@ impl ChatScene {
             | self.activity_tick(now_ms)
             | self.clip_tick(now_ms)
             | self.poll_tick(now_ms)
-            | self.event_tick(now_ms);
+            | self.event_tick(now_ms)
+            | self.saves_tick(now_ms);
         let (stage, apart) = (self.stage_tick(now_ms), self.parked());
         Advance {
             moving,

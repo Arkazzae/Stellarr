@@ -350,16 +350,14 @@ impl ChatScene {
     }
     /// The parts of a player drawn at `card`, the picture first. A file that
     /// failed keeps only its download.
-    fn clip_parts(&self, f: &Attachment, card: Rect) -> Vec<(Part, Rect)> {
+    pub(super) fn clip_parts(&self, f: &Attachment, card: Rect) -> Vec<(Part, Rect)> {
         let clip = self.clip(&f.id);
         let style = self.appearance.style;
         let failed = clip.is_some_and(|c| c.state.failed);
         match plays(f) {
             Some(Kind::Video) if failed => {
-                vec![(
-                    Part::Download,
-                    paint::Fallback::of(f, clip, inner(card)).link,
-                )]
+                let fallback = self.clip_fallback(f, clip, inner(card));
+                vec![(Part::Download, fallback.link)]
             }
             Some(Kind::Video) => video_parts(inner(card), style.touch),
             Some(Kind::Sound) => {
@@ -439,12 +437,7 @@ impl ChatScene {
                 }
             }
             Part::Full => self.clip_full(m, n),
-            Part::Download => {
-                self.action = Some(Action::Chat(
-                    self.active,
-                    Op::Download(m.id.clone(), f.id.clone()),
-                ))
-            }
+            Part::Download => self.start_save(&m.id, &f.id),
         }
     }
     fn clip_player(&mut self, f: &Attachment, room: usize) -> &mut Player {
@@ -901,23 +894,6 @@ mod access {
     use crate::accessibility::{Snapshot, Target};
     use accesskit::{Node, Role};
 
-    /// A part's name and role.
-    fn describe(f: &Attachment, clip: Option<&Clip>, part: Part, full: bool) -> (String, Role) {
-        let name = spoken_name(f);
-        let level = clip.map_or(1., |c| c.state.volume());
-        match part {
-            Part::Surface | Part::Play => (play_label(clip, &name), Role::Button),
-            Part::Seek => (position_label(&name), Role::Slider),
-            Part::Mute if (level * 100.).round() == 0. => {
-                (web!("shell.unmuteSound").into(), Role::Button)
-            }
-            Part::Mute => (web!("shell.muteSound").into(), Role::Button),
-            Part::Volume => (web!("voice.volume").into(), Role::Slider),
-            Part::Full if full => (web!("voiceBar.leaveFullscreen").into(), Role::Button),
-            Part::Full => (web!("voiceBar.fullscreen").into(), Role::Button),
-            Part::Download => (download_label(&name), Role::Button),
-        }
-    }
     /// A slider's value, range, step and words.
     fn values(node: &mut Node, f: &Attachment, clip: Option<&Clip>, part: Part) {
         match part {
@@ -960,6 +936,29 @@ mod access {
     }
 
     impl ChatScene {
+        /// A part's name and role.
+        fn clip_name(
+            &self,
+            f: &Attachment,
+            clip: Option<&Clip>,
+            part: Part,
+            full: bool,
+        ) -> (String, Role) {
+            let name = spoken_name(f);
+            let level = clip.map_or(1., |c| c.state.volume());
+            match part {
+                Part::Surface | Part::Play => (play_label(clip, &name), Role::Button),
+                Part::Seek => (position_label(&name), Role::Slider),
+                Part::Mute if (level * 100.).round() == 0. => {
+                    (web!("shell.unmuteSound").into(), Role::Button)
+                }
+                Part::Mute => (web!("shell.muteSound").into(), Role::Button),
+                Part::Volume => (web!("voice.volume").into(), Role::Slider),
+                Part::Full if full => (web!("voiceBar.leaveFullscreen").into(), Role::Button),
+                Part::Full => (web!("voiceBar.fullscreen").into(), Role::Button),
+                Part::Download => (self.save_name(&f.id, &name), Role::Button),
+            }
+        }
         /// The players of row `i` inside `area`.
         pub(crate) fn accessible_clips(&self, tree: &mut Snapshot, i: usize, area: Rect) {
             let Some(m) = self.front().messages[i].wire() else {
@@ -974,10 +973,13 @@ mod access {
                 };
                 let f = &m.attachments[n];
                 let clip = self.clip(&f.id);
-                let (name, role) = describe(f, clip, part, false);
+                let (name, role) = self.clip_name(f, clip, part, false);
                 let focused = self.focus.focused == Some(c);
                 let node = tree.control(Target::Shell(c), r, role, &name, focused);
                 values(node, f, clip, part);
+                if part == Part::Download {
+                    self.save_node(node, &f.id);
+                }
             }
         }
         /// The video over the whole window: a dialog named for it and its
@@ -993,7 +995,7 @@ mod access {
             tree.plain(Target::Read, stage, dialog);
             let focus = self.clips.full.as_ref().and_then(|v| v.focus);
             for (part, r) in video_parts(stage, self.appearance.style.touch) {
-                let (name, role) = describe(f, clip, part, true);
+                let (name, role) = self.clip_name(f, clip, part, true);
                 let mut node = Node::new(role);
                 node.set_label(name);
                 values(&mut node, f, clip, part);

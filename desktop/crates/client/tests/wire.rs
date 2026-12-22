@@ -891,9 +891,10 @@ fn stalled_transfers_allow_cancellation_and_session_end() {
             "GET /api/channels/general/messages/sync?after=0",
             json!({"changes":[],"nextCursor":"0","hasMore":false,"resetRequired":false}),
         );
+        let mut open = Vec::new();
         for (i, expected) in [
-            "GET /assets/asset",
             "POST /api/uploads/images",
+            "GET /assets/asset",
             "POST /api/uploads/images",
         ]
         .iter()
@@ -906,18 +907,24 @@ fn stalled_transfers_allow_cancellation_and_session_end() {
             assert_eq!(line.trim(), format!("{expected} HTTP/1.1"));
             // Deliberately leave the request unanswered.
             ready.send(()).unwrap();
+            open.push(reader);
+            if i == 1 {
+                continue;
+            }
             if i == 2 {
                 ws.send(Message::text(
                     r#"{"type":"event","name":"SessionEnded","data":{}}"#,
                 ))
                 .unwrap();
             }
-            let mut discarded = Vec::new();
-            if let Err(e) = reader.read_to_end(&mut discarded) {
-                assert!(matches!(
-                    e.kind(),
-                    std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::ConnectionAborted
-                ));
+            for mut reader in open.drain(..) {
+                let mut discarded = Vec::new();
+                if let Err(e) = reader.read_to_end(&mut discarded) {
+                    assert!(matches!(
+                        e.kind(),
+                        std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::ConnectionAborted
+                    ));
+                }
             }
         }
     });
@@ -927,21 +934,19 @@ fn stalled_transfers_allow_cancellation_and_session_end() {
     std::fs::write(&path, b"fixture").unwrap();
     let next = || channel_event(&client, &rx, Instant::now() + LIMIT);
     while !matches!(next(), Event::Status("Live")) {}
-    for i in 0..3 {
-        let op = if i == 0 {
-            Op::Download("1".into(), "asset".into())
-        } else {
-            Op::Upload(vec![path.clone()], String::new(), new_message_id())
-        };
+    let start = |op| {
         assert!(client.command(Command::Chat("general".into(), op)));
         started.recv_timeout(LIMIT).unwrap();
-        if i == 2 {
-            assert!(matches!(next(), Event::Ended(_)));
-        } else {
-            assert!(client.command(Command::Chat("general".into(), Op::CancelTransfer)));
-            assert!(matches!(next(), Event::Chat(_, ResultView::Cancelled)));
-        }
-    }
+    };
+    let upload = || Op::Upload(vec![path.clone()], String::new(), new_message_id());
+    start(upload());
+    assert!(client.command(Command::Chat("general".into(), Op::CancelTransfer)));
+    assert!(matches!(next(), Event::Chat(_, ResultView::Cancelled)));
+    // A file being saved leaves room for an upload, and both end with the
+    // session.
+    start(Op::Download("1".into(), "asset".into()));
+    start(upload());
+    assert!(matches!(next(), Event::Ended(_)));
     std::fs::remove_dir_all(dir).unwrap();
     handle.join().unwrap();
 }

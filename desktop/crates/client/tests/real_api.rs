@@ -682,6 +682,7 @@ async fn real_api() {
         && r.reply_to.as_ref().unwrap().id == parent));
     #[cfg(unix)]
     {
+        use stellarr_client::chat_ops::saves::Step;
         let dir = PathBuf::from(std::env::var_os("STELLARR_TEST_HOME").unwrap());
         assert_eq!(std::env::home_dir().as_ref(), Some(&dir));
         let m = reader.rows.iter().find(|m| m.content == "sample").unwrap();
@@ -692,10 +693,16 @@ async fn real_api() {
             .unwrap()
             .id
             .clone();
-        let op = Op::Download(m.id.clone(), id);
+        let op = Op::Download(m.id.clone(), id.clone());
+        assert!(
+            reader
+                .client
+                .command(Command::Chat(reader.channel.clone(), op))
+        );
         reader
-            .operation(op, |v| match v {
-                ResultView::Saved(path) => {
+            .wait(|event, _| match event {
+                Event::Saving(file, Step::Saved(path)) => {
+                    assert_eq!(file, &id);
                     assert_eq!(path.parent(), Some(dir.join("Downloads").as_path()));
                     assert_eq!(
                         fs::read(path).unwrap(),
@@ -703,6 +710,7 @@ async fn real_api() {
                     );
                     true
                 }
+                Event::Saving(_, Step::Failed(reason)) => panic!("not saved: {reason}"),
                 _ => false,
             })
             .await;

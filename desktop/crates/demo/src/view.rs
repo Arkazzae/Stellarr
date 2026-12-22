@@ -740,6 +740,7 @@ impl ChatScene {
             self.paint_roster(s)
         }
         self.paint_suggestions(s);
+        self.paint_save_note(s);
         self.paint_card(s);
         // The settings draw the grid themselves when the bio opened it.
         if !self.appearance.open {

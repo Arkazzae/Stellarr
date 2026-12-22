@@ -3,6 +3,7 @@
 //! of controls along its foot, shown while the pointer or the keyboard is
 //! on it.
 use super::*;
+use crate::chat_ops::saves::Save;
 use stellarr_ui::icons::draw as icon;
 use stellarr_ui::motion::{Calm, FAST, Pose, STANDARD, Timing};
 use stellarr_ui::text::{baseline, centred};
@@ -56,23 +57,20 @@ pub(super) struct Fallback {
     lines: usize,
     top: i32,
     pub(super) link: Rect,
+    /// The download's own words: how it goes, or what a press does.
+    press: String,
 }
 impl Fallback {
     const LINE: u32 = 21;
 
-    pub(super) fn of(f: &Attachment, clip: Option<&Clip>, stage: Rect) -> Self {
-        // A format no FFmpeg here reads says so.
-        let words = if clip.is_some_and(|c| c.state.unsupported) {
-            web!("attachment.formatUnsupported").to_owned()
-        } else {
-            play_label(clip, &spoken_name(f))
-        };
+    fn new(words: String, press: String, stage: Rect) -> Self {
         let room = stage.width.saturating_sub(24);
         let lines = wrap(&words, 13, room).take(4).count();
         let tall = Self::LINE as i32 * (lines as i32 + 1);
         let top = stage.y + (stage.height as i32 - tall) / 2;
-        let w = width(web!("common.download"), 13);
+        let w = width(&press, 13).min(room);
         Self {
+            press,
             words,
             room,
             lines,
@@ -95,7 +93,8 @@ impl Fallback {
         }
         if link {
             let r = self.link;
-            draw(s, r.x, r.y + over, web!("common.download"), 13, ON_VEIL);
+            let end = r.x + r.width as i32;
+            view::label(s, r.x, r.y + over, end, &self.press, 13, ON_VEIL);
             let under = r.y + over + baseline(13) + 1;
             s.fill(Rect::new(r.x, under, r.width, 1), ON_VEIL);
         }
@@ -181,6 +180,27 @@ impl<'a> Shown<'a> {
 }
 
 impl ChatScene {
+    /// What stands on the stage of a video that does not play: why, or why
+    /// it could not be saved, and the download as it goes.
+    pub(super) fn clip_fallback(
+        &self,
+        f: &Attachment,
+        clip: Option<&Clip>,
+        stage: Rect,
+    ) -> Fallback {
+        if let Some(Save::Failed(reason)) = self.save_of(&f.id) {
+            return Fallback::new(reason.into(), web!("attachment.retry").into(), stage);
+        }
+        // A format no FFmpeg here reads says so.
+        let words = if clip.is_some_and(|c| c.state.unsupported) {
+            web!("attachment.formatUnsupported").to_owned()
+        } else {
+            play_label(clip, &spoken_name(f))
+        };
+        let save = self.save_words(&f.id).map(|(words, _)| words);
+        let press = save.unwrap_or_else(|| web!("common.download").into());
+        Fallback::new(words, press, stage)
+    }
     /// Draws a player in place of the file card; false when the file is
     /// not one that plays. `key` is the row and attachment of a channel
     /// row, whose parts take the keyboard.
@@ -254,7 +274,7 @@ impl ChatScene {
                 Part::Seek => self.paint_clip_wave(s, c, r, at.time),
                 Part::Mute | Part::Volume if failed => {}
                 Part::Mute | Part::Volume => self.paint_clip_volume(s, c, part, r, false),
-                _ => self.paint_clip_tool(s, c, part, r, "download", 14),
+                _ => self.paint_clip_download(s, c, r),
             }
         }
         // What the file is: a name that gives way, then its size.
@@ -271,6 +291,15 @@ impl ChatScene {
         } else {
             f.name.as_str()
         };
+        // A voice message has no button to show how its saving goes, and a
+        // failure needs the room of the whole line.
+        let unsaved = matches!(self.save_of(&f.id), Some(Save::Failed(_)));
+        if let Some((words, ink)) = self.save_words(&f.id)
+            && (unsaved || f.is_voice_message)
+        {
+            view::label_face(s, x, y, end, &words, NAME, ink);
+            return;
+        }
         let size = (!f.is_voice_message).then(|| channel_panel::bytes(f.size));
         let dot = TIME.width("·") as i32 + 7;
         let wide = size.as_ref().map_or(0, |v| 7 + dot + TIME.width(v) as i32);
@@ -316,18 +345,36 @@ impl ChatScene {
         size: u32,
     ) {
         let hot = self.clip_hot(c, part, r);
+        let ink = self.paint_clip_ground(s, c, part, r, hot);
+        // Half a pixel goes down and to the right, as in the browser.
+        let inset = (r.width as i32 - size as i32 + 1) / 2;
+        icon(s, name, r.x + inset, r.y + inset, size, ink);
+    }
+    /// The ground and the ring under a quiet icon, and the icon's colour.
+    fn paint_clip_ground(
+        &self,
+        s: &mut Surface,
+        c: Shown,
+        part: Part,
+        r: Rect,
+        hot: bool,
+    ) -> Color {
         let over = self.rail_tone(OVER);
         let ground = if hot { over } else { faint(over) };
         let ground = s.ease("clip tool ground", c.id(part), ground, FAST);
         s.rounded(r, r.width / 2, ground);
-        let ink = self.rail_tone(if hot { INK } else { DIM });
-        let ink = s.ease("clip tool", c.id(part), ink, FAST);
-        // Half a pixel goes down and to the right, as in the browser.
-        let inset = (r.width as i32 - size as i32 + 1) / 2;
-        icon(s, name, r.x + inset, r.y + inset, size, ink);
         if self.clip_focused(c, part) {
             self.rail_ring(s, r, r.width / 2, 2, false);
         }
+        let ink = self.rail_tone(if hot { INK } else { DIM });
+        s.ease("clip tool", c.id(part), ink, FAST)
+    }
+    /// The button that saves a sound, which shows how that goes.
+    fn paint_clip_download(&self, s: &mut Surface, c: Shown, r: Rect) {
+        let running = matches!(self.save_of(&c.f.id), Some(Save::Running(_)));
+        let hot = !running && self.clip_hot(c, Part::Download, r);
+        let ink = self.paint_clip_ground(s, c, Part::Download, r, hot);
+        self.save_mark(s, &c.f.id, c.id(Part::Download), r, 14, ink);
     }
     /// The waveform: what has played, what a click would add, what is
     /// ahead, a line where the pointer is, and the time.
@@ -442,7 +489,7 @@ impl ChatScene {
         }
         if state.is_some_and(|s| s.failed) {
             s.rounded(stage, radius, VEIL);
-            let fallback = Fallback::of(c.f, c.clip, stage);
+            let fallback = self.clip_fallback(c.f, c.clip, stage);
             fallback.draw(s, stage, !c.full);
             if self.clip_focused(c, Part::Download) {
                 self.rail_ring(s, fallback.link, 0, 2, false);

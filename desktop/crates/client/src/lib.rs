@@ -224,6 +224,8 @@ pub enum Event {
     },
     ChallengeMessage(&'static str),
     Chat(String, chat_ops::ResultView),
+    /// How the saving of a message's file goes on, by the file's id.
+    Saving(String, chat_ops::saves::Step),
     Lookup(String, u64, chat_ops::ResultView),
     /// Every thread of a channel, the one last answered first.
     Threads(String, Vec<chat_ops::Thread>),

@@ -70,6 +70,7 @@ pub async fn run(
     let mut own = presence::Own::default();
     // Calls run on a thread of their own, so the chat never holds up a frame.
     let voice_thread = crate::voice::VoiceThread::start();
+    let mut saves = crate::chat_ops::saves::Jobs::default();
     loop {
         let layout = crate::chat_ops::admin::order::navigation(&data);
         // Keep the worker's initial subscription at index zero. The rail
@@ -214,7 +215,7 @@ pub async fn run(
             _=async {crate::gifs::serve(gif_api,out).await; std::future::pending::<()>().await}=>unreachable!(),
             _=voice_thread.serve(voice_api,voice_rx,out,ends,key_requests)=>unreachable!(),
             _=crate::images::emoji::serve(emoji_api,emoji_updates,out)=>return Err(NETWORK),
-            result=chat.listen(&mut rx,emoji,&mut key_inbox,&mut own)=>result,
+            result=chat.listen(&mut rx,emoji,&mut key_inbox,&mut own,&mut saves)=>result,
             _=crate::images::wallpaper::serve(wallpaper_api,wallpaper_user,refresh,out)=>return Err(NETWORK),
             _=crate::images::gallery::serve(gallery_api,requests,out)=>return Err(NETWORK),
             _=crate::images::serve(image_api,downloads,out)=>return Err(NETWORK),
@@ -963,8 +964,9 @@ impl Chat<'_> {
         emoji: tokio::sync::watch::Sender<()>,
         call_keys: &mut mpsc::Receiver<crate::e2ee::CallKeys>,
         own: &mut presence::Own,
+        saves: &mut crate::chat_ops::saves::Jobs,
     ) -> ResultWire<Option<crate::http::Bootstrap>> {
-        use crate::chat_ops::{self, Finished, Op, ResultView};
+        use crate::chat_ops::{self, Finished, Op, ResultView, saves::Step};
         use crate::social::{self, View};
         let mut direct: Option<social::Transfer> = None;
         // A read marker also emits SocialChanged. Coalesce bursts without
@@ -1221,9 +1223,23 @@ impl Chat<'_> {
                     self.out.emit(Event::Chat(channel, view)).await;
                     continue;
                 }
-                _ = chip_clock.tick(), if uploads.busy() => {
+                done = saves.finished(), if saves.busy() => {
+                    let Some((file, result)) = done else { continue };
+                    let step = match result {
+                        Ok(path) => Step::Saved(path),
+                        Err(SESSION) => return Err(SESSION),
+                        Err(ACCESS) => Step::Failed("Brak dostępu do pliku."),
+                        Err(reason) => Step::Failed(reason),
+                    };
+                    self.out.emit(Event::Saving(file, step)).await;
+                    continue;
+                }
+                _ = chip_clock.tick(), if uploads.busy() || saves.busy() => {
                     for (channel, chip, sent, total) in uploads.progress() {
                         self.out.emit(Event::Chat(channel, ResultView::ChipProgress { chip, sent, total })).await;
+                    }
+                    for (file, step) in saves.progress() {
+                        self.out.emit(Event::Saving(file, step)).await;
                     }
                     continue;
                 }
@@ -1340,10 +1356,6 @@ impl Chat<'_> {
                         }
                         Ok(Finished::Memo(clip))=>{
                             self.out.emit(Event::Chat(id,ResultView::Memo(clip))).await;
-                            continue;
-                        }
-                        Ok(Finished::Saved(path)) => {
-                            self.out.emit(Event::Chat(id, ResultView::Saved(path))).await;
                             continue;
                         }
                         Err(SESSION) => return Err(SESSION),
@@ -1615,6 +1627,19 @@ impl Chat<'_> {
                     // Nor is a list of activities the channel's.
                     if let Op::Activity(chat_ops::activities::Request::List(place)) = op {
                         listing.ask(&self.api, self.cache.scope(), id, place);
+                        continue;
+                    }
+                    if let Op::Download(message, file) = op {
+                        let started = if self.authorized && id == self.channel() {
+                            saves.start(&self.api, &self.cache, message, file.clone())
+                        } else {
+                            Err("Brak dostępu do pliku.")
+                        };
+                        if let Err(reason) = started {
+                            self.out
+                                .emit(Event::Saving(file, Step::Failed(reason)))
+                                .await;
+                        }
                         continue;
                     }
                     if matches!(op, Op::CancelTransfer) {

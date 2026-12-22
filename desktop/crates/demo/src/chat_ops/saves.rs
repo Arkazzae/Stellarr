@@ -1,0 +1,307 @@
+//! A message's file on its way into the downloads folder, shown where it was
+//! asked for: its button fills while the bytes come in, wears a check mark
+//! for a while, and after a failure offers another try beside the reason.
+//! The web leaves all of this to the browser.
+use super::*;
+use crate::controls::Place;
+use std::{collections::HashMap, hash::Hash};
+use stellarr_client::chat_ops::{Attachment, saves::Step};
+use stellarr_ui::icons::draw as icon;
+use stellarr_ui::motion::{BASE, FAST, Pose};
+
+/// How long a saved file keeps its check mark, in milliseconds.
+const SHOWN: u64 = 4000;
+
+/// How the saving of one file stands.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Save {
+    /// The share of the file that is in, 0 to 1.
+    Running(f32),
+    /// In the folder; the mark goes at this time.
+    Saved(u64),
+    /// Why it is not, until another try.
+    Failed(&'static str),
+}
+
+/// The files saved from here, by their ids, so that a file reads the same
+/// wherever it shows.
+#[derive(Default)]
+pub(crate) struct Saves(HashMap<String, Save>);
+
+pub(crate) fn saved_words() -> &'static str {
+    tr!(
+        "Zapisano w folderze Pobrane",
+        "Saved to Downloads",
+        "Im Download-Ordner gespeichert"
+    )
+}
+
+impl ChatScene {
+    /// How the saving of `file` stands; none when it is at rest.
+    pub(crate) fn save_of(&self, file: &str) -> Option<Save> {
+        self.entries.saves.0.get(file).copied()
+    }
+    /// Saves `file` of `message` to the downloads folder. One that is on its
+    /// way goes on.
+    pub(crate) fn start_save(&mut self, message: &str, file: &str) {
+        // The server finds a file by its message, which it has yet to get.
+        let unsent = crate::outgoing::is_outgoing(message);
+        if unsent || matches!(self.save_of(file), Some(Save::Running(_))) {
+            return;
+        }
+        let saves = &mut self.entries.saves.0;
+        saves.insert(file.into(), Save::Running(0.));
+        self.action = Some(Action::Chat(
+            self.active,
+            Op::Download(message.into(), file.into()),
+        ));
+    }
+    /// The worker's word on a file being saved, whatever channel is open by
+    /// then.
+    pub fn saving(&mut self, file: &str, step: Step, now: u64) {
+        let save = match step {
+            Step::Got { got, size } => Save::Running((got as f32 / size.max(1) as f32).min(1.)),
+            Step::Saved(_) => Save::Saved(now + SHOWN),
+            Step::Failed(reason) => Save::Failed(language::worker_message(reason)),
+        };
+        self.entries.saves.0.insert(file.into(), save);
+    }
+    /// Takes the check marks off whose time is up; true when there were any.
+    pub(crate) fn saves_tick(&mut self, now: u64) -> bool {
+        let saves = &mut self.entries.saves.0;
+        let had = saves.len();
+        saves.retain(|_, save| !matches!(save, Save::Saved(until) if *until <= now));
+        saves.len() < had
+    }
+    pub(crate) fn saves_deadline(&self) -> Option<u64> {
+        let saves = self.entries.saves.0.values();
+        let marks = saves.filter_map(|save| match save {
+            Save::Saved(until) => Some(*until),
+            _ => None,
+        });
+        marks.min()
+    }
+    /// What the download button of `file`, called `name`, is called now.
+    pub(crate) fn save_name(&self, file: &str, name: &str) -> String {
+        match self.save_of(file) {
+            Some(Save::Failed(_)) => tr_fmt!(
+                "Ponów pobieranie: {name}",
+                "Download again: {name}",
+                "Erneut herunterladen: {name}"
+            ),
+            _ => clips::download_label(name),
+        }
+    }
+    /// How the saving of `file` stands, on the node of its button.
+    pub(crate) fn save_node(&self, node: &mut accesskit::Node, file: &str) {
+        match self.save_of(file) {
+            Some(Save::Running(_)) => node.set_busy(),
+            Some(Save::Saved(_)) => node.set_description(saved_words()),
+            Some(Save::Failed(reason)) => node.set_description(reason),
+            None => {}
+        }
+    }
+    /// What a reader is told as it comes: that a file is in the folder, and
+    /// why one is not.
+    pub(crate) fn saves_told(&self) -> (&'static str, &'static str) {
+        let mut told = ("", "");
+        for save in self.entries.saves.0.values() {
+            match save {
+                Save::Running(_) => {}
+                Save::Saved(_) => told.0 = saved_words(),
+                Save::Failed(reason) => told.1 = reason,
+            }
+        }
+        told
+    }
+    /// The download button of `file`, whose card is `r`.
+    fn save_button(&self, file: &Attachment, r: Rect) -> Option<Rect> {
+        if parts::is_card(file) {
+            return Some(cards::download_button(r, self.shell.coarse));
+        }
+        let mut parts = self.clip_parts(file, r).into_iter();
+        let (_, r) = parts.find(|(part, _)| *part == ClipPart::Download)?;
+        Some(r)
+    }
+    /// The download button under the pointer or the keyboard, with its file.
+    fn save_spot(&self) -> Option<(Rect, &str)> {
+        if let Some((file, r)) = self.thread_file_at() {
+            let (x, y) = self.panel.pointed()?;
+            let button = self.save_button(file, r)?;
+            return button.contains(x, y).then_some((button, &file.id));
+        }
+        let keyed = self.focus.focused.filter(|_| self.keyboard_led());
+        let (Control::Fetch(i, n) | Control::Clip(i, n, ClipPart::Download)) =
+            keyed.or(self.focus.hovered)?
+        else {
+            return None;
+        };
+        let file = self.front().messages.get(i)?.wire()?.attachments.get(n)?;
+        let (_, r) = self.placed_files(i).find(|(k, _)| *k == n)?;
+        Some((self.save_button(file, r)?, &file.id))
+    }
+    /// The note on a check mark, which says where the file went.
+    pub(crate) fn paint_save_note(&self, s: &mut Surface) {
+        if self.overlay() || self.tools.is_open() {
+            return;
+        }
+        let Some((r, file)) = self.save_spot() else {
+            return;
+        };
+        if !matches!(self.save_of(file), Some(Save::Saved(_))) {
+            return;
+        }
+        let shown = s.ease_in("save note", file, 0., 1., FAST.after(300));
+        if shown > 0. {
+            let window = (self.geometry.w, self.geometry.h);
+            let all = Rect::new(0, 0, window.0, window.1);
+            s.group(Pose::faded(shown), all, |s| {
+                self.kit(Place::Room, ROOM).tip(s, r, saved_words(), window)
+            });
+        }
+    }
+    /// The state of `file` in words, for a place without a button of its
+    /// own, and their colour.
+    pub(crate) fn save_words(&self, file: &str) -> Option<(String, Color)> {
+        Some(match self.save_of(file)? {
+            Save::Running(share) => {
+                let percent = (share * 100.) as u32;
+                let words = tr_fmt!(
+                    "Pobieranie: {percent}%",
+                    "Downloading: {percent}%",
+                    "Wird heruntergeladen: {percent} %"
+                );
+                (words, DIM)
+            }
+            Save::Saved(_) => (saved_words().into(), MINT),
+            Save::Failed(reason) => (reason.into(), RED),
+        })
+    }
+    /// The sign on the download button `r` of `file`, `size` wide: the
+    /// arrow, over a line that fills while the file comes in, the check mark
+    /// or the sign of another try.
+    pub(super) fn save_mark(
+        &self,
+        s: &mut Surface,
+        file: &str,
+        id: impl Hash,
+        r: Rect,
+        size: u32,
+        ink: Color,
+    ) {
+        let save = self.save_of(file);
+        let (name, ink) = match save {
+            None => ("download", ink),
+            Some(Save::Running(_)) => ("download", DIM),
+            Some(Save::Saved(_)) => ("tick", MINT),
+            Some(Save::Failed(_)) => ("refresh", ink),
+        };
+        // Half a pixel goes down and to the right, as in the browser.
+        let at = (r.width as i32 - size as i32 + 1) / 2;
+        icon(s, name, r.x + at, r.y + at, size, ink);
+        let Some(Save::Running(share)) = save else {
+            return;
+        };
+        let share = s.ease("file line", id, share, BASE);
+        let line = Rect::new(r.x + at, r.y + at + size as i32 + 2, size, 2);
+        s.rounded(line, 1, self.appearance.tones.line_strong);
+        let width = (share * size as f32).round() as u32;
+        if width > 0 {
+            s.rounded(Rect { width, ..line }, 1, LILAC);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::accessibility::{Snapshot, Target};
+    use clips::tests::{click, post, scene, upload};
+
+    /// A document, a sound and a voice message, each in its own message.
+    fn files() -> ChatScene {
+        let mut c = scene(1280, 800);
+        let document = upload("plan", "application/pdf", false);
+        let sound = upload("dzwonek", "audio/ogg", false);
+        let voice = upload("glos", "audio/ogg", true);
+        post(&mut c, vec![vec![document], vec![sound], vec![voice]]);
+        c
+    }
+    fn asked(c: &mut ChatScene, file: &str) -> bool {
+        matches!(c.take_action(), Some(Action::Chat(0, Op::Download(_, f))) if f == file)
+    }
+    fn got(got: u64) -> Step {
+        Step::Got { got, size: 48_000 }
+    }
+
+    #[test]
+    fn a_files_button_shows_how_its_saving_goes_and_rests_again() {
+        let mut c = files();
+        let (_, button) = c.file_buttons(0)[0];
+        click(&mut c, button);
+        assert!(asked(&mut c, "plan"));
+        c.saving("plan", got(12_000), 0);
+        assert_eq!(c.save_of("plan"), Some(Save::Running(0.25)));
+        // A press on the way asks for nothing, and the window may rest.
+        click(&mut c, button);
+        assert!(c.take_action().is_none() && c.next_frame().is_none());
+        c.saving("plan", Step::Saved("/tmp/plan.pdf".into()), 1000);
+        let tree = Snapshot::new(1., None, Some(&c));
+        let name = clips::download_label("plan.bin");
+        let node = tree.items.iter().find(|i| i.node.label() == Some(&*name));
+        assert_eq!(node.unwrap().node.description(), Some(saved_words()));
+        assert_eq!(c.saves_told(), (saved_words(), ""));
+        // The pointer never left the button, so its note comes up.
+        assert_eq!(c.save_spot(), Some((button, "plan")));
+        // Neither a dialog nor a notice, and the mark goes on its own.
+        assert!(!c.tools.is_open() && c.live.as_ref().unwrap().notice.is_empty());
+        let end = c.next_frame().unwrap();
+        c.tick(end - 1);
+        assert!(c.save_of("plan").is_some());
+        assert!(c.tick(end) && c.save_of("plan").is_none() && c.next_frame().is_none());
+    }
+
+    #[test]
+    fn a_failure_stays_on_the_card_until_another_try() {
+        let mut c = files();
+        let parts = c.clip_controls(1);
+        let is_download = |k: &Control| matches!(k, Control::Clip(_, _, ClipPart::Download));
+        let (control, button) = *parts.iter().find(|(k, _)| is_download(k)).unwrap();
+        click(&mut c, button);
+        assert!(asked(&mut c, "dzwonek"));
+        c.saving("dzwonek", Step::Failed("Brak dostępu do pliku."), 0);
+        c.tick(60_000);
+        let tree = Snapshot::new(1., None, Some(&c));
+        let node = tree
+            .items
+            .iter()
+            .find(|i| *i.target() == Target::Shell(control));
+        let node = &node.unwrap().node;
+        assert!(node.label().unwrap().starts_with("Ponów"));
+        assert_eq!(node.description(), Some("Brak dostępu do pliku."));
+        click(&mut c, button);
+        assert!(asked(&mut c, "dzwonek"));
+        assert_eq!(c.save_of("dzwonek"), Some(Save::Running(0.)));
+    }
+
+    #[test]
+    fn the_list_of_a_message_closes_as_it_starts_a_save() {
+        let mut c = files();
+        let m = c.room().messages[2].wire().unwrap().clone();
+        c.tools.detail(m, &c.shell);
+        let download = |(_, pick): &(String, Pick)| matches!(pick, Pick::Run(Op::Download(..)));
+        let k = c.tools.choices.iter().position(download).unwrap();
+        c.choose(k);
+        assert!(asked(&mut c, "glos") && !c.tools.is_open());
+        // Its player has no button for it: the words are on the card.
+        let card = |c: &ChatScene| {
+            let mut s = Surface::new(1280, 800);
+            c.draw(&mut s);
+            s.pixels().to_vec()
+        };
+        c.saving("glos", got(4_800), 0);
+        let some = card(&c);
+        c.saving("glos", got(43_200), 0);
+        assert!(some != card(&c));
+    }
+}

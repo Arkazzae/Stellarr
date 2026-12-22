@@ -1397,6 +1397,7 @@ impl ChatScene {
                 file,
                 preview,
                 video,
+                asset,
                 ..
             } => {
                 let id = (message.as_str(), *file);
@@ -1430,6 +1431,16 @@ impl ChatScene {
                     let ink = if hot { ON_BRAND } else { INK };
                     icon(s, "play", c.x + 7, c.y + 7, 14, ink);
                 }
+                // A video is saved by a press; the picture has no line for
+                // how that goes.
+                if let Some((words, ink)) = self.save_words(asset) {
+                    let foot = at.y + at.height as i32 - 22;
+                    let band = Rect::new(at.x, foot, at.width, 22);
+                    s.fill(band, Color::rgba(10, 10, 10, 191));
+                    let (x, end) = (at.x + 6, right(at) - 6);
+                    let ink = if ink == DIM { embeds::ON_VEIL } else { ink };
+                    room_header::elide(s, x, foot + centred(11, 22), end, &words, 11, ink);
+                }
                 let tones = &self.appearance.tones;
                 let line = if hot {
                     tones.line_strong
@@ -1450,6 +1461,8 @@ impl ChatScene {
                 size,
                 voice,
                 when,
+                asset,
+                ..
             } => {
                 wash(s, "panel.file", (message.as_str(), *file), at, 10, hot);
                 let b = Rect::new(at.x + 8, at.y + (at.height as i32 - 38) / 2, 38, 38);
@@ -1467,7 +1480,8 @@ impl ChatScene {
                         BODY,
                     )
                 }
-                self.paint_meta(s, at, name, size, when);
+                let (last, ink) = self.save_words(asset).unwrap_or((when.clone(), DIM));
+                self.paint_meta(s, at, name, size, (last.as_str(), ink));
                 if focused {
                     s.border(at, 10, 2, LILAC)
                 }
@@ -1488,19 +1502,26 @@ impl ChatScene {
                     icon(s, "link", b.x + 12, b.y + 12, 14, DIM)
                 }
                 s.border(b, 6, 1, LINE);
-                self.paint_meta(s, at, title, domain, when);
+                self.paint_meta(s, at, title, domain, (when.as_str(), DIM));
                 if focused {
                     s.border(at, 10, 2, LILAC)
                 }
             }
         }
     }
-    fn paint_meta(&self, s: &mut Surface, at: Rect, first: &str, second: &str, third: &str) {
+    fn paint_meta(
+        &self,
+        s: &mut Surface,
+        at: Rect,
+        first: &str,
+        second: &str,
+        (third, ink): (&str, Color),
+    ) {
         let x = at.x + 8 + 38 + 10;
         let end = right(at) - 8;
         let y = at.y + 8;
         room_header::elide(s, x, y, end, first, 13, INK);
         room_header::elide(s, x, y + 18, end, second, 12, DIM);
-        room_header::elide(s, x, y + 35, end, third, 12, DIM);
+        room_header::elide(s, x, y + 35, end, third, 12, ink);
     }
 }

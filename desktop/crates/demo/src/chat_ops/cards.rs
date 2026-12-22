@@ -2,9 +2,9 @@
 //! aligned with the preview cards and attachment controls.
 use super::*;
 use crate::accessibility::{Snapshot, Target as Access};
+use crate::chat_ops::saves::Save;
 use accesskit::{Node, Role};
 use stellarr_client::chat_ops::Attachment;
-use stellarr_ui::icons::draw as icon;
 use stellarr_ui::motion::FAST;
 use stellarr_ui::text::{Face, baseline, centred, centred_in};
 
@@ -64,7 +64,7 @@ impl ChatScene {
     /// What a reader hears of the download button of file `n` of row `i`.
     pub(crate) fn fetch_name(&self, i: usize, n: usize) -> Option<String> {
         let f = self.front().messages.get(i)?.wire()?.attachments.get(n)?;
-        Some(clips::download_label(&f.name))
+        Some(self.save_name(&f.id, &f.name))
     }
     /// The pictures of row `i` inside `area`, read by their names as the
     /// web's `alt` is. One that nobody measured takes no room until its file
@@ -153,7 +153,13 @@ impl ChatScene {
         let small = Face::new(12, 400).tabular();
         let body = size.round() as u32;
         let y = place(top + lines[0], body, lines[1]) + baseline(body) - baseline(12);
-        small.draw(s, left, y, &channel_panel::bytes(f.size), DIM);
+        let save = self.save_of(&f.id);
+        if let Some(Save::Failed(reason)) = save {
+            let reason = crate::shell::ellipsize_face(reason, small, room);
+            small.draw(s, left, y, &reason, RED);
+        } else {
+            small.draw(s, left, y, &channel_panel::bytes(f.size), DIM);
+        }
         let (hot, focused) = match key {
             Some((i, n)) => {
                 let c = Some(Control::Fetch(i, n));
@@ -161,7 +167,8 @@ impl ChatScene {
             }
             None => (over(button), false),
         };
-        let (back, ink) = if hot {
+        let running = matches!(save, Some(Save::Running(_)));
+        let (back, ink) = if hot && !running {
             (OVER, INK)
         } else {
             (Color::default(), DIM)
@@ -169,8 +176,7 @@ impl ChatScene {
         let back = s.ease("file fetch back", id, back, FAST);
         let ink = s.ease("file fetch ink", id, ink, FAST);
         s.rounded(button, 6, back);
-        let at = (button.width as i32 - 15) / 2;
-        icon(s, "download", button.x + at, button.y + at, 15, ink);
+        self.save_mark(s, &f.id, id, button, 15, ink);
         if focused {
             let ring = Rect::new(
                 button.x - 4,
@@ -183,13 +189,8 @@ impl ChatScene {
     }
     /// Saves file `n` of `m` to the downloads folder.
     pub(crate) fn save_file(&mut self, m: &Wire, n: usize) {
-        // The server finds a file by its message, which it has yet to get.
-        if let Some(f) = (m.attachments.get(n)).filter(|_| !outgoing::is_outgoing(&m.id)) {
-            self.entries.saving = true;
-            self.action = Some(Action::Chat(
-                self.active,
-                Op::Download(m.id.clone(), f.id.clone()),
-            ));
+        if let Some(f) = m.attachments.get(n) {
+            self.start_save(&m.id, &f.id);
         }
     }
 }

@@ -17,6 +17,7 @@ pub(super) enum Item {
     File {
         message: String,
         file: usize,
+        asset: String,
         name: String,
         ext: String,
         size: String,
@@ -138,6 +139,7 @@ pub(super) fn media<'a>(
                     Item::File {
                         message,
                         file: n,
+                        asset: f.id.clone(),
                         name: if f.is_voice_message {
                             tr!("Wiadomość głosowa", "Voice message", "Sprachnachricht").into()
                         } else {
