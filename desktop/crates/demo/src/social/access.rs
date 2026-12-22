@@ -173,6 +173,21 @@ impl ChatScene {
                     node.set_selected(p.current().is_some_and(|c| &c.id == id))
                 }
                 Button::Drawer => node.set_expanded(p.home.drawer),
+                Button::Write(Control::Format) => node.set_expanded(p.format),
+                Button::Write(Control::CodeMode) => {
+                    node.set_toggled(Toggled::from(p.language().is_some()))
+                }
+                Button::Write(Control::Language) => {
+                    if let Some(language) = p.language().filter(|l| !l.is_empty()) {
+                        node.set_value(language)
+                    }
+                }
+                Button::Browse if p.language().is_some() => {
+                    if let Some(Err(why)) = self.talk_files() {
+                        node.set_disabled();
+                        node.set_description(why)
+                    }
+                }
                 Button::Browse => {
                     node.set_has_popup(if self.phone_row() {
                         HasPopup::Dialog
@@ -218,7 +233,8 @@ impl ChatScene {
                 Button::Input if self.dm_composing() => {
                     let area = self.social_area();
                     let text = self.dm_row(area.x, area.width).text;
-                    Some((&p.field, Wrap::Message(text, false)))
+                    let code = p.language().is_some();
+                    Some((&p.field, Wrap::Message(text, code)))
                 }
                 Button::Input if p.security.is_some() || p.conversation.is_some() => None,
                 Button::Input if p.home.tab == Tab::Add => Some((&p.friends.add, Wrap::One)),
@@ -360,8 +376,9 @@ impl ChatScene {
             Button::When(later::Spot::Pick(Part::Grid)) => self.dm_when_day()?,
             Button::SendLater(i) => self.dm_menu()?.name(*i)?,
             Button::Emoji => web!("emoji.open").into(),
-            Button::Queue => web!("composer.schedule.menu").into(),
+            Button::Write(c) => crate::composer::writing_name(*c)?.into(),
             Button::ShowScheduled => web!("scheduled.bar.show").into(),
+            Button::Browse if p.language().is_some() => web!("composer.addAttachment").into(),
             Button::Browse => web!("composer.commands.open").into(),
             Button::Drawer => web!("dm.showConversations").into(),
             Button::Who => peer(),

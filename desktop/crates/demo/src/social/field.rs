@@ -1,13 +1,15 @@
 //! The message row of a direct conversation, laid out and painted like the
-//! channel composer: the plus opens the commands, emoji and scheduling sit on
-//! the right with a microphone that stays disabled, as on web, and send appears
-//! once there is text or a file to send. Touch drops the idle microphone to
-//! keep the clock, which has no other entry point here.
+//! channel composer: the plus opens the commands, formatting, code and emoji
+//! sit on the right with a microphone that stays disabled, as on web, and send
+//! appears once there is text or a file to send. The phone's row keeps emoji,
+//! and the microphone until send takes its place.
 //!
 //! A time chosen for the draft shows as the web's chip, in the row where the
 //! field has room for it and over the box where it does not; the box takes
 //! the accent edge and the send button says **Zaplanuj**. A command being
 //! told its arguments has the row to itself, between the plus and its run.
+//! Code has a head in the box, and its plus stands on the right.
+use super::writing::HEAD;
 use super::*;
 use crate::chat_ops::agenda::{picker, when};
 use crate::composer::{self, Look, ROW};
@@ -16,6 +18,8 @@ use stellarr_client::chat_ops::agenda::clock::{self, Timestamp};
 pub(super) struct Row {
     pub frame: Rect,
     pub lead: Rect,
+    /// The language over the code, where the draft is code.
+    pub language: Option<Rect>,
     pub text: Rect,
     /// `None` is the microphone: shown, never active.
     pub slots: Vec<(Option<Button>, Rect)>,
@@ -67,26 +71,27 @@ impl ChatScene {
         let alone = command.is_some();
         let payload = !alone && (!p.field.body.trim().is_empty() || !p.files.is_empty());
         let touch = self.compact_composer(&self.geometry);
-        let plain = p.current().is_some_and(Conversation::plain);
-        // Beside a call the row is the phone's, at any window width: emoji
-        // and the microphone, with send in its place once there is something
-        // to send. The time for a draft is in the send button's menu.
-        let beside = self.chat_open();
-        let mic = if beside { !payload } else { !touch };
+        let code = !alone && p.language().is_some();
+        // Beside a call the row is the phone's, at any window width.
+        let phone = touch || self.chat_open();
+        let write = |c: Control| Some(Button::Write(c));
         let slots: Vec<Option<Button>> = [
-            Some(Some(Button::Emoji)),
-            (plain && !beside).then_some(Some(Button::Queue)),
-            mic.then_some(None),
+            (!phone && !code).then(|| write(Control::Format)),
+            (!phone || code).then(|| write(Control::CodeMode)),
+            Some(Some(if code { Button::Browse } else { Button::Emoji })),
+            // The microphone, which gives way to send in the phone's row.
+            (!phone || !payload && !code).then_some(None),
         ]
         .into_iter()
         .flatten()
         .filter(|_| !alone)
         .collect();
+        let tray = if code { HEAD } else { 0 };
         let probe = composer::row(
             Rect::new(x, 0, width, 54),
             1,
             touch,
-            true,
+            !code,
             slots.len(),
             payload,
         );
@@ -97,7 +102,8 @@ impl ChatScene {
             Some(_) if payload => when::later_width().saturating_sub(probe.send.width),
             _ => 0,
         };
-        let inline = width >= when::ROOM_FOR_TIME;
+        // Over code it always waits over the box.
+        let inline = width >= when::ROOM_FOR_TIME && !code;
         let label = later
             .filter(|_| !(alone && inline))
             .map(|at| picker::when_label(at, Timestamp::now(), &clock::zone()));
@@ -117,20 +123,22 @@ impl ChatScene {
         };
         let foot = self.field_foot();
         let bottom = self.geometry.h as i32 - foot;
-        let room = (bottom - 54 - 95 - 120).max(0) as u32;
+        let room = (bottom - 54 - 95 - 120 - tray as i32).max(0) as u32;
         let text = narrowed(probe.text).width;
         let count = if p.field.body.is_empty() && text > 0 && text < 220 {
             wrap(&self.dm_hint(), 15, text).take(2).count().max(1)
         } else {
-            self.shell.wrapped.count(&p.field, narrowed(probe.text))
+            let text = narrowed(probe.text);
+            self.shell.wrapped.count_as(&p.field, text, code)
         };
         let rows = (count as u32)
             .min(composer::max_rows(self.geometry.h))
             .min(room / ROW + 1)
             .max(1);
-        let height = command.unwrap_or_else(|| composer::box_height(rows, touch));
+        let height = command.unwrap_or_else(|| composer::box_height(rows, touch) + tray);
         let frame = Rect::new(x, bottom - height as i32, width, height);
-        let mut row = composer::row(frame, rows, touch, true, slots.len(), payload);
+        let under = Rect::new(x, frame.y + tray as i32, width, height - tray);
+        let mut row = composer::row(under, rows, touch, !code, slots.len(), payload);
         // The send button widens to the left to say it schedules.
         row.send = Rect::new(
             row.send.x - grow as i32,
@@ -148,10 +156,20 @@ impl ChatScene {
         } else {
             0
         };
-        let chip = label.map(|label| when::chip_rects(frame, words.x, &label));
+        let chip = label.map(|label| {
+            // The strip is what a box too narrow for the time has.
+            let most = if inline {
+                width
+            } else {
+                when::ROOM_FOR_TIME - 1
+            };
+            let at = Rect::new(x, frame.y, width.min(most), height);
+            when::chip_rects(at, words.x, &label)
+        });
         Row {
             frame,
             lead: row.lead,
+            language: code.then(|| Rect::new(x + 10, frame.y + 6, 86, 26)),
             text: row.text,
             slots: slots.into_iter().zip(row.actions).collect(),
             send: payload.then_some(row.send),
@@ -183,18 +201,44 @@ impl ChatScene {
         if let (Some(chip), Some(at)) = (row.chip, self.dm_later_at()) {
             self.paint_time_chip(s, chip, at, look(&Button::DropTime));
         }
-        let lead = Look {
-            active: self.plus_open(),
-            ..look(&Button::Browse)
-        };
-        self.paint_lead(s, row.lead, lead, within);
+        if let Some(r) = row.language {
+            self.paint_code_header(s, r, row.frame.x + row.frame.width as i32 - 10);
+            if look(&Button::Write(Control::Language)).focus {
+                s.border(r, 7, 2, LILAC)
+            }
+        } else {
+            let lead = Look {
+                active: self.plus_open(),
+                ..look(&Button::Browse)
+            };
+            self.paint_lead(s, row.lead, lead, within);
+        }
         if self.commanding() {
             return self.paint_arguments(s);
         }
         for (button, r) in &row.slots {
             match button {
-                Some(Button::Emoji) => self.paint_round(s, *r, "smiley", look(&Button::Emoji)),
-                Some(b) => self.paint_round(s, *r, "clock", look(b)),
+                Some(b @ Button::Write(Control::Format)) => {
+                    let active = p.format;
+                    self.paint_round(s, *r, "textFormat", Look { active, ..look(b) })
+                }
+                Some(b @ Button::Write(_)) if p.language().is_some() => {
+                    Self::paint_code_on(s, *r, look(b).focus)
+                }
+                Some(b @ Button::Write(_)) => self.paint_round(s, *r, "code", look(b)),
+                Some(b @ Button::Browse) => {
+                    let disabled = !matches!(self.talk_files(), Some(Ok(())));
+                    self.paint_round(
+                        s,
+                        *r,
+                        "plus",
+                        Look {
+                            disabled,
+                            ..look(b)
+                        },
+                    )
+                }
+                Some(b) => self.paint_round(s, *r, "smiley", look(b)),
                 None => self.paint_round(
                     s,
                     *r,
@@ -225,10 +269,21 @@ impl ChatScene {
                 }
             });
         }
-        self.paint_draft(s, row.text, &p.field, "", keys, None);
+        let field = Some(Control::Input);
+        self.paint_draft(s, row.text, &p.field, "", keys, field);
+        let bar = self.talk_format(row);
+        if !bar.is_empty() {
+            self.paint_format_bar(s, &bar, |c| {
+                let look = look(&Button::Write(c));
+                (look.hover, look.focus)
+            });
+        }
     }
-    /// Web `dm.writeTo`.
+    /// Web `dm.writeTo`, or what code asks for.
     fn dm_hint(&self) -> String {
+        if self.social.language().is_some() {
+            return web!("composer.codePlaceholder").to_owned();
+        }
         let name = self
             .social
             .current()
@@ -253,7 +308,9 @@ impl ChatScene {
             .iter()
             .map(|(b, _)| match b {
                 Some(Button::Emoji) => "emoji",
-                Some(_) => "queue",
+                Some(Button::Write(Control::Format)) => "format",
+                Some(Button::Write(_)) => "code",
+                Some(_) => "plus",
                 None => "mic",
             })
             .collect();

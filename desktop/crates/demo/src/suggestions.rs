@@ -312,8 +312,10 @@ impl ChatScene {
     /// The composer on screen takes no plain words: there is no channel, or
     /// it holds code.
     fn wordless(&self) -> bool {
-        !self.social.open
-            && (self.no_text() || !self.panel.reading() && self.room().language().is_some())
+        if self.social.open {
+            return self.social.language().is_some();
+        }
+        self.no_text() || !self.panel.reading() && self.room().language().is_some()
     }
     /// Whether the keys are still in the field the list was opened for.
     fn in_place(&self) -> bool {

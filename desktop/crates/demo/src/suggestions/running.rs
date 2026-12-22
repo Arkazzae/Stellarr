@@ -87,6 +87,9 @@ impl ChatScene {
     /// The channel's field turns into the code editor. A thread's puts the
     /// draft in a block, in the language named or the one picked then.
     fn enter_code(&mut self, language: Option<usize>) {
+        if self.social.open {
+            return self.talk_code(Some(language.unwrap_or(0)));
+        }
         if self.panel.reading() {
             return match language {
                 Some(language) => self.thread_code(language),

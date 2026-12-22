@@ -12,11 +12,13 @@ pub(super) fn field_order(buttons: &[&Button], composing: bool) -> Vec<usize> {
     let mut order: Vec<usize> = (0..buttons.len()).collect();
     if composing
         && let Some(field) = buttons.iter().position(|b| **b == Button::Input)
-        && let Some(plus) = buttons.iter().position(|b| **b == Button::Browse)
+        && let Some(plus) = (buttons.iter())
+            .position(|b| **b == Button::Write(Control::Language))
+            .or(buttons.iter().position(|b| **b == Button::Browse))
         && plus < field
     {
         // The draft's time stands between the plus and the words, as the
-        // web's chip does.
+        // web's chip does; over code the language stands in the plus's place.
         let lead = buttons
             .iter()
             .position(|b| **b == Button::DropTime)

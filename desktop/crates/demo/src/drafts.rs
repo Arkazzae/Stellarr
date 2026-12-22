@@ -84,10 +84,7 @@ impl ChatScene {
                 };
                 if room.draft.body.is_empty() && !kept.text.is_empty() {
                     room.draft = Draft::kept(&kept.text);
-                    room.code = kept.code.as_deref().map(|lang| {
-                        let known = code::LANGUAGES.iter().position(|l| *l == lang);
-                        known.unwrap_or_default()
-                    });
+                    room.code = kept.code.as_deref().map(code::kept);
                     room.send_at = kept.at.or(room.send_at);
                 }
                 self.chips.restore(i, &kept.files);

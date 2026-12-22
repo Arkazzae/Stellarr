@@ -26,18 +26,25 @@ pub(crate) fn box_height(rows: u32, touch: bool) -> u32 {
 
 /// The wrapped line count of the last draft laid out. Thread and message
 /// rows are laid out several times per event and wrapping is the costly
-/// part, so the count is kept for one text and width.
+/// part, so the count is kept for one text and width, as words or code.
 #[derive(Default)]
-pub(crate) struct LineMemo(std::cell::RefCell<Option<(String, u32, usize)>>);
+pub(crate) struct LineMemo(std::cell::RefCell<Option<(String, u32, bool, usize)>>);
 
 impl LineMemo {
     pub(crate) fn count(&self, draft: &Draft, text: Rect) -> usize {
+        self.count_as(draft, text, false)
+    }
+    pub(crate) fn count_as(&self, draft: &Draft, text: Rect, code: bool) -> usize {
         let mut memo = self.0.borrow_mut();
         match &*memo {
-            Some((body, width, count)) if *width == text.width && *body == draft.body => *count,
+            Some((body, width, as_code, count))
+                if (*width, *as_code) == (text.width, code) && *body == draft.body =>
+            {
+                *count
+            }
             _ => {
-                let count = draft.lines(text, false).len();
-                *memo = Some((draft.body.clone(), text.width, count));
+                let count = draft.lines(text, code).len();
+                *memo = Some((draft.body.clone(), text.width, code, count));
                 count
             }
         }
@@ -108,6 +115,22 @@ pub(crate) fn format_bar(field: Rect, top: i32, touch: bool) -> Vec<(Control, Re
     .enumerate()
     .map(|(i, c)| (c, Rect::new(x + 4 + i as i32 * (b as i32 + 2), y + 4, b, b)))
     .collect()
+}
+
+/// What the controls for code and formatting are called, over any field.
+pub(crate) fn writing_name(c: Control) -> Option<&'static str> {
+    use Control::*;
+    Some(match c {
+        Format => web!("composer.format"),
+        CodeMode => web!("composer.sendAsCode"),
+        Language => tr!("Język", "Language", "Sprache"),
+        Spoiler => web!("composer.formatSpoiler"),
+        Style(Key::Bold) => web!("composer.formatBold"),
+        Style(Key::Italic) => web!("composer.formatItalic"),
+        Style(Key::Strike) => web!("composer.formatStrike"),
+        Style(_) => web!("composer.formatCode"),
+        _ => return None,
+    })
 }
 
 /// The formatting bar around its buttons.
@@ -212,6 +235,19 @@ impl ChatScene {
                 color,
             )
         }
+    }
+    /// The code button while the draft is code.
+    pub(crate) fn paint_code_on(s: &mut Surface, r: Rect, focus: bool) {
+        let c = circle(r);
+        s.rounded(c, c.width / 2, SOFT);
+        if focus {
+            Self::ring(s, r)
+        }
+        let (x, y) = (
+            c.x + (c.width as i32 - 18) / 2,
+            c.y + (c.height as i32 - 18) / 2,
+        );
+        icon(s, "code", x, y, 18, LILAC)
     }
     /// Send: an accent disc, dimmed while a send is in flight. A touch
     /// pointer gets the full 44 px disc, a narrow window keeps 34 px.
@@ -606,19 +642,7 @@ impl ChatScene {
                     },
                 ),
                 CodeMode if self.room().language().is_some() => {
-                    let c = circle(r);
-                    s.rounded(c, c.width / 2, SOFT);
-                    if look.focus {
-                        Self::ring(s, r)
-                    }
-                    icon(
-                        s,
-                        "code",
-                        c.x + (c.width as i32 - 18) / 2,
-                        c.y + (c.height as i32 - 18) / 2,
-                        18,
-                        LILAC,
-                    )
+                    Self::paint_code_on(s, r, look.focus)
                 }
                 CodeMode => self.paint_round(s, r, "code", look),
                 Gif => self.paint_round(
@@ -648,7 +672,7 @@ impl ChatScene {
                         ..look
                     },
                 ),
-                Language => self.paint_code_header(s, r),
+                Language => self.paint_code_header(s, r, g.field.x + g.field.width as i32 - 10),
                 Send if timed => {}
                 Send => self.paint_send(
                     s,

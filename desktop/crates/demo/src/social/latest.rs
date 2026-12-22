@@ -138,7 +138,7 @@ mod tests {
         let mut scene = open();
         wheel(&mut scene, -200);
         assert!(scene.dm_latest_rect().is_some());
-        scene.composer_action(Button::Queue);
+        scene.open_dm_when();
         assert!(scene.social.later.when.is_some(), "the time popover");
         assert_eq!(scene.dm_latest_rect(), None);
         assert!(

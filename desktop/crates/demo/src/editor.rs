@@ -431,7 +431,7 @@ impl ChatScene {
         let l = draft.layout(
             r,
             c == Control::Input,
-            control == Some(Control::Input) && self.room().language().is_some(),
+            control == Some(Control::Input) && self.source().is_some(),
         );
         let composition = l.composition(draft, ime);
         let caret = composition
@@ -484,7 +484,7 @@ impl ChatScene {
                 }
                 if control == Some(Control::Input)
                     && ime.is_empty()
-                    && let Some(language) = self.room().language()
+                    && let Some(language) = self.source()
                 {
                     code::highlight(s, x, y + 1, &draft.body[range.clone()], 15, language);
                     if focused && i == l.current {

@@ -156,12 +156,6 @@ impl ChatScene {
         }
     }
     pub(super) fn composer_action(&mut self, b: Button) {
-        // The clock opens the time popover over the field, as the web's
-        // "Wybierz termin…" does.
-        if b == Button::Queue {
-            self.open_dm_when();
-            return;
-        }
         let p = &mut self.social;
         let Some(c) = p.current() else { return };
         let allowed = p.can_call(c);

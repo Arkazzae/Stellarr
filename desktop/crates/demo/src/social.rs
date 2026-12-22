@@ -2,6 +2,7 @@ mod access;
 mod back;
 mod beside;
 mod commands;
+mod writing;
 pub(crate) use beside::Beside;
 #[cfg(test)]
 pub(crate) use beside::tests::call as in_call;
@@ -85,6 +86,10 @@ pub(super) struct Panel {
     pending: bool,
     transferring: bool,
     retry: Option<String>,
+    /// The draft is code, in this one of `code::LANGUAGES`.
+    source: Option<usize>,
+    /// The formatting bar is open over the field.
+    format: bool,
     /// The message that waits for the server's answer.
     out: Option<Outgoing>,
     notice: &'static str,
@@ -177,8 +182,10 @@ enum Button {
     Browse,
     RemoveFile(usize),
     Emoji,
+    /// What the row shares with the channel's: code and its language, the
+    /// formatting button and its bar.
+    Write(Control),
     Category(usize),
-    Queue,
     /// **Pokaż** on the bar of scheduled messages over the field.
     ShowScheduled,
     Cancel,
@@ -394,6 +401,8 @@ impl Panel {
         self.extra = Default::default();
         self.later = Default::default();
         self.field = Draft::default();
+        self.source = None;
+        self.format = false;
         self.retry = None;
         self.files.clear();
         self.friends.call = None;
@@ -1177,6 +1186,8 @@ impl ChatScene {
                 p.kept = None;
                 p.changed = false;
                 p.field = Draft::default();
+                p.source = None;
+                p.format = false;
                 p.later = Default::default();
                 p.retry = None;
                 p.files.clear();
@@ -1312,38 +1323,30 @@ impl ChatScene {
             if let Some(r) = self.dm_waiting_show(row.base()) {
                 controls.push((Button::ShowScheduled, r, web!("scheduled.bar.show")));
             }
-            controls.push((Button::Browse, row.lead, "plus"));
+            if row.language.is_none() {
+                controls.push((Button::Browse, row.lead, "plus"));
+            }
             if let Some((_, remove)) = row.chip {
                 controls.push((Button::DropTime, remove, "x"));
             }
-            for (button, r) in row.slots {
-                if let Some(button) = button {
-                    let icon = if button == Button::Emoji {
-                        "smiley"
-                    } else {
-                        "clock"
-                    };
-                    controls.push((button, r, icon));
-                }
+            if let Some(r) = row.language {
+                controls.push((Button::Write(Control::Language), r, ""));
             }
+            let bar = self.talk_format(&row);
+            let slots = row.slots.into_iter();
+            controls.extend(slots.filter_map(|(b, r)| Some((b?, r, ""))));
             if let Some(r) = row.send {
                 controls.push((Button::Submit, r, "send"));
             }
+            let bar = bar.into_iter();
+            controls.extend(bar.map(|(c, r)| (Button::Write(c), r, "")));
             controls.push((Button::Input, row.frame, ""));
         } else if p.editable() && p.security.is_none() {
-            let plain = p.current().is_some_and(Conversation::plain);
             controls.push((
                 Button::Emoji,
                 Rect::new(end - 82, bottom + 15, 36, 42),
                 "smiley",
             ));
-            if plain {
-                controls.push((
-                    Button::Queue,
-                    Rect::new(end - 122, bottom + 15, 36, 42),
-                    "clock",
-                ))
-            }
             controls.push((
                 Button::Browse,
                 Rect::new(x, bottom + 15, 38, 42),
@@ -1351,12 +1354,7 @@ impl ChatScene {
             ));
             controls.push((
                 Button::Input,
-                Rect::new(
-                    x + 42,
-                    bottom + 15,
-                    width.saturating_sub(if plain { 168 } else { 128 }),
-                    42,
-                ),
+                Rect::new(x + 42, bottom + 15, width.saturating_sub(128), 42),
                 "",
             ));
             controls.push((
@@ -1403,6 +1401,9 @@ impl ChatScene {
         if self.talk_command_event(&event) {
             return;
         }
+        let Some(event) = self.talk_write_event(event) else {
+            return;
+        };
         if self.dm_send_menu_opens(&event) {
             return;
         }
@@ -1516,15 +1517,14 @@ impl ChatScene {
                 if p.backup_input() && p.field.body.len() + text.len() > 128 {
                     return;
                 }
-                p.field.insert(&text);
-                p.retry = None;
-                p.notice = "";
+                p.write(&text);
                 return;
             }
             Event::Key(key) if p.takes_words() => {
                 // The message row moves by visual line like the channel field.
                 if let Some(r) = text {
-                    if let Some(data) = p.field.key_at(r, true, false, key, false) {
+                    let code = p.language().is_some();
+                    if let Some(data) = p.field.key_at(r, true, code, key, false) {
                         self.action = Some(Action::Copy(data))
                     }
                 } else {
@@ -1584,9 +1584,18 @@ impl ChatScene {
             },
             other => other,
         };
-        // The commands are there while a message is on its way.
+        // The commands are there while a message is on its way, and so are
+        // the ways to write the next.
         if action == Button::Browse {
-            self.open_commands();
+            if self.social.language().is_some() {
+                self.talk_browse()
+            } else {
+                self.open_commands()
+            }
+            return;
+        }
+        if let Button::Write(c) = action {
+            self.talk_write_press(c);
             return;
         }
         let p = &mut self.social;
@@ -1611,7 +1620,7 @@ impl ChatScene {
         if action == Button::Submit && self.schedule_dm_draft() {
             return;
         }
-        if self.social.extra.open() || matches!(action, Button::Queue | Button::Emoji) {
+        if self.social.extra.open() || action == Button::Emoji {
             self.composer_action(action);
             return;
         }
@@ -1902,7 +1911,13 @@ impl ChatScene {
             }
             Button::Submit if p.conversation.is_none() => return,
             Button::Submit if p.editable() => {
-                let text = p.field.body.trim().to_owned();
+                let text = match p.content() {
+                    Ok(text) => text,
+                    Err(why) => {
+                        p.notice = why;
+                        return;
+                    }
+                };
                 if text.is_empty() && p.files.is_empty() {
                     return;
                 }
@@ -2096,7 +2111,7 @@ impl ChatScene {
                     button,
                     Button::Browse
                         | Button::Emoji
-                        | Button::Queue
+                        | Button::Write(_)
                         | Button::Submit
                         | Button::Input
                         | Button::ShowScheduled
@@ -2144,7 +2159,7 @@ impl ChatScene {
             );
             if matches!(
                 text,
-                "paperclip" | "x" | "send" | "smiley" | "clock" | "history" | "phone"
+                "paperclip" | "x" | "send" | "smiley" | "history" | "phone"
             ) {
                 stellarr_ui::icons::draw(
                     s,
@@ -3081,15 +3096,9 @@ mod tests {
             !scene
                 .social_buttons()
                 .iter()
-                .any(|(b, ..)| matches!(b, Button::Queue | Button::Emoji))
+                .any(|(b, ..)| *b == Button::Emoji)
         );
         scene.social_result(View::Unlocked("dm".into(), page(true)));
-        assert!(
-            !scene
-                .social_buttons()
-                .iter()
-                .any(|(b, ..)| *b == Button::Queue)
-        );
         press(&mut scene, Button::Emoji);
         assert_eq!(scene.take_action(), Some(Action::Social(Op::Emoji)));
         scene.social_result(View::Emoji(vec![":wave:".into()]));
@@ -3108,8 +3117,8 @@ mod tests {
         assert_eq!(scene.social.field.body, ":wave:");
         scene.event(Event::Text("test".into()), 0);
         scene.event(Event::Drop("file.png".into()), 0);
-        // The clock opens the time over the field; nothing is read.
-        press(&mut scene, Button::Queue);
+        // The time is chosen over the field; nothing is read.
+        scene.open_dm_when();
         assert!(scene.take_action().is_none());
         press(&mut scene, Button::When(later::Spot::Confirm));
         press(&mut scene, Button::Submit);
@@ -3378,7 +3387,7 @@ mod tests {
                         scene.social_result(View::Emoji(vec![]));
                     } else {
                         scene.event(Event::Text("Spotkamy się w sobotę?".into()), 0);
-                        scene.composer_action(Button::Queue);
+                        scene.open_dm_when();
                     }
                 } else if name == "empty" {
                     scene.social_result(View::List(State::default()));

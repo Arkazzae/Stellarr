@@ -165,7 +165,7 @@ pub(super) mod tests {
         crate::language::sign_in(crate::language::Locale::Pl);
         let mut scene = dm_plain(1280, 800);
         dm_press(&mut scene, Button::Browse);
-        assert!(offers(&scene, &["/plik", "/zaplanuj", "/spoiler"]));
+        assert!(offers(&scene, &["/plik", "/zaplanuj", "/kod", "/spoiler"]));
         // The plus again puts them away, and Escape does.
         dm_press(&mut scene, Button::Browse);
         assert!(offered(&scene).is_empty());
@@ -183,7 +183,7 @@ pub(super) mod tests {
         // An encrypted message cannot wait on the server for its time.
         let mut scene = sealed();
         dm_press(&mut scene, Button::Browse);
-        assert!(offers(&scene, &["/plik", "/spoiler"]));
+        assert!(offers(&scene, &["/plik", "/kod", "/spoiler"]));
         key(&mut scene, Key::Enter);
         assert_eq!(scene.take_action(), Some(Action::Browse));
     }

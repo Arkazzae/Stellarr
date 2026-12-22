@@ -38,7 +38,7 @@ impl ChatScene {
         self.dm_schedule_place()?;
         self.social.later.when.as_deref()
     }
-    /// The clock opens the popover on the draft's time, or tomorrow at 9:00.
+    /// Opens the popover on the draft's time, or tomorrow at 9:00.
     pub(super) fn open_dm_when(&mut self) {
         if self.dm_schedule_place().is_none() {
             return;
@@ -206,7 +206,13 @@ impl ChatScene {
         let p = &mut self.social;
         let Some(c) = p.current() else { return true };
         let (id, peer) = (c.id.clone(), c.peer.id.clone());
-        let content = p.field.body.trim().to_owned();
+        let content = match p.content() {
+            Ok(content) => content,
+            Err(why) => {
+                p.notice = why;
+                return true;
+            }
+        };
         if content.is_empty() && p.files.is_empty() {
             return true;
         }
@@ -268,7 +274,7 @@ mod tests {
         crate::language::sign_in(crate::language::Locale::Pl);
         let mut scene = dm_plain(w, h);
         scene.event(Event::Text("Do jutra".into()), 0);
-        dm_press(&mut scene, Button::Queue);
+        scene.open_dm_when();
         assert!(scene.take_action().is_none(), "nothing is read");
         scene
     }
@@ -386,14 +392,14 @@ mod tests {
         assert!(scene.dm_when().is_none());
         assert_eq!(scene.social.later.at, None);
         // A press beside it cancels and goes no further.
-        dm_press(&mut scene, Button::Queue);
+        scene.open_dm_when();
         click(&mut scene, Rect::new(2, 2, 1, 1));
         assert!(scene.dm_when().is_none());
         assert!(scene.social.open);
         // A day pressed in the grid is chosen; Zaplanuj takes it. One after
         // tomorrow, whose 9:00 is still ahead, from the next month when this
         // one has none left.
-        dm_press(&mut scene, Button::Queue);
+        scene.open_dm_when();
         let later_day = |scene: &ChatScene| {
             let a = scene.dm_when_card().unwrap().area;
             let picker = &scene.dm_when().unwrap().picker;
@@ -420,7 +426,7 @@ mod tests {
         dm_press(&mut scene, Button::When(Spot::Confirm));
         let at = scene.social.later.at.expect("the time");
         // Reopened, it starts on the draft's time; Anuluj keeps it.
-        dm_press(&mut scene, Button::Queue);
+        scene.open_dm_when();
         assert_eq!(scene.dm_when().unwrap().picker.at(), Some(at));
         // A time that cannot be read cannot be taken: no stop, no press.
         tab(&mut scene, false);

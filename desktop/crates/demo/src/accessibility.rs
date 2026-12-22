@@ -855,14 +855,6 @@ impl ChatScene {
                 Record => web!("composer.recordVoice"),
                 Emoji => web!("emoji.open"),
                 Gif => "GIF",
-                Format => web!("composer.format"),
-                CodeMode => web!("composer.command.code.label"),
-                Language => tr!("Język", "Language", "Sprache"),
-                Spoiler => web!("composer.formatSpoiler"),
-                Style(Key::Bold) => web!("composer.formatBold"),
-                Style(Key::Italic) => web!("composer.formatItalic"),
-                Style(Key::Strike) => web!("composer.formatStrike"),
-                Style(_) => web!("composer.formatCode"),
                 Cancel if matches!(self.room().mode, Some(Mode::Reply(..))) => {
                     web!("composer.cancelReply")
                 }
@@ -876,7 +868,10 @@ impl ChatScene {
                     about = self.chip_words(i);
                     &item
                 }
-                _ => continue,
+                _ => match crate::composer::writing_name(c) {
+                    Some(name) => name,
+                    None => continue,
+                },
             };
             if under.is_some_and(|column| r.intersection(column) == Some(r)) {
                 continue;

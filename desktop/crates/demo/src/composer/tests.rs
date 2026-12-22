@@ -557,9 +557,9 @@ fn direct_row_keeps_lines_and_shows_send_only_with_something_to_send() {
         assert_eq!(frame.y + frame.height as i32, 700 - 16);
         assert!(send.is_none());
         if touch {
-            assert_eq!(slots, ["emoji", "queue"], "touch keeps the clock");
+            assert_eq!(slots, ["emoji", "mic"], "the rest is in the sheet");
         } else {
-            assert_eq!(slots, ["emoji", "queue", "mic"]);
+            assert_eq!(slots, ["format", "code", "emoji", "mic"]);
         }
         c.event(Event::Text("Hej".into()), 0);
         c.event(Event::Text("\n".into()), 0);
@@ -679,7 +679,7 @@ fn composer_buttons_carry_the_web_labels() {
         web!("composer.recordVoice"),
         web!("emoji.open"),
         web!("composer.format"),
-        web!("composer.command.code.label"),
+        web!("composer.sendAsCode"),
         web!("composer.formatBold"),
         web!("composer.formatItalic"),
         web!("composer.formatStrike"),

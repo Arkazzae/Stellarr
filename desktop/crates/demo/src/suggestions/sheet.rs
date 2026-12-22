@@ -177,12 +177,10 @@ impl ChatScene {
         let mut items = of(None, &tiles);
         let message = Some(Group::Message);
         items.extend(of(message, &[What::Code, What::Gif]));
-        if !self.social.open {
-            items.push(Item {
-                group: message,
-                entry: None,
-            });
-        }
+        items.push(Item {
+            group: message,
+            entry: None,
+        });
         items.extend(of(message, &[What::Spoiler]));
         let server = [What::Pinned, What::Status, What::Kick, What::Ban];
         items.extend(of(Some(Group::Server), &server));
@@ -305,6 +303,9 @@ impl ChatScene {
             return;
         };
         let Some(entry) = item.entry else {
+            if self.social.open {
+                return self.open_talk_format();
+            }
             if self.panel.reading() {
                 return self.open_thread_format();
             }

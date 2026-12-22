@@ -530,7 +530,7 @@ impl ChatScene {
                 self.dm_schedule_place()?;
                 None
             }
-            What::Spoiler => None,
+            What::Code | What::Spoiler => None,
             _ => return None,
         };
         Some(Entry {

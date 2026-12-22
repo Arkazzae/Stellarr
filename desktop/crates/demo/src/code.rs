@@ -23,6 +23,13 @@ pub(super) fn fenced(lang: &str, source: &str) -> String {
     format!("{fence}{lang}\n{source}\n{fence}")
 }
 
+/// The place of a kept draft's language: one this app does not know is left
+/// to a guess.
+pub(super) fn kept(lang: &str) -> usize {
+    let known = LANGUAGES.iter().position(|l| *l == lang);
+    known.unwrap_or_default()
+}
+
 impl Room {
     pub(super) fn language(&self) -> Option<&'static str> {
         self.code.map(|i| LANGUAGES[i])
@@ -43,8 +50,17 @@ impl ChatScene {
         self.focus.focused = Some(Control::Input);
         self.relayout();
     }
-    pub(super) fn paint_code_header(&self, s: &mut Surface, r: Rect) {
-        let lang = self.room().language().unwrap_or_default();
+    /// The language of the code in the field on screen, if it holds code.
+    pub(super) fn source(&self) -> Option<&'static str> {
+        if self.social.open {
+            self.social.language()
+        } else {
+            self.room().language()
+        }
+    }
+    /// The code's language at `r`, and the key that sends it, up to `right`.
+    pub(super) fn paint_code_header(&self, s: &mut Surface, r: Rect, right: i32) {
+        let lang = self.source().unwrap_or_default();
         s.rounded(r, 7, SOFT);
         // The quiet picker's label is 13 px at 550 and the key hint 12 px.
         view::label_face(
@@ -60,7 +76,6 @@ impl ChatScene {
             Face::new(13, 550),
             LILAC,
         );
-        let right = self.geometry.field.x + self.geometry.field.width as i32 - 10;
         let key = if cfg!(target_os = "macos") {
             "Cmd"
         } else {
@@ -148,7 +163,12 @@ pub(super) fn highlight(
 }
 impl ChatScene {
     pub(super) fn indent(&mut self, reverse: bool) {
-        let d = self.editor_mut();
+        self.editor_mut().indent(reverse)
+    }
+}
+impl Draft {
+    pub(super) fn indent(&mut self, reverse: bool) {
+        let d = self;
         let sel = d.selection();
         if sel.is_empty() && !reverse {
             d.insert_limited("    ", 300_000);
