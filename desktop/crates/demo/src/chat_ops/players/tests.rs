@@ -393,7 +393,19 @@ fn a_packages_player_asks_its_provider_from_the_sandbox_alone() {
     let pressed = std::time::Instant::now();
     press(&mut c, r);
     if std::env::var("STELLARR_ENGINE_SANDBOX_EXPECTED").unwrap() == "on" {
-        pages.until(&mut c, "the provider", |_| provider.accept().is_ok());
+        // Its name stands plain in the greeting of a connection to it.
+        let host = b"www.youtube-nocookie.com";
+        pages.until(&mut c, "the provider", |_| {
+            let Ok((mut asked, _)) = provider.accept() else {
+                return false;
+            };
+            let mut greeting = [0; 4096];
+            asked.set_nonblocking(false).unwrap();
+            let second = Some(Duration::from_secs(1));
+            asked.set_read_timeout(second).unwrap();
+            let read = std::io::Read::read(&mut asked, &mut greeting).unwrap_or(0);
+            greeting[..read].windows(host.len()).any(|w| w == host)
+        });
         assert_eq!((pages.started(), c.take_action()), (1, None));
         return;
     }
