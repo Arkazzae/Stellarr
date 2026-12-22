@@ -8,6 +8,7 @@
 //! changed elsewhere is refused instead of overwritten. The rows the hub
 //! sends change the lists in place, keeping scroll, focus and an open edit.
 use super::*;
+use crate::controls::{self, Button, Look, Place};
 use event_card::elide;
 use event_sheet::{area_box, put};
 use picker::{Hit, Part, button, button_width};
@@ -45,6 +46,18 @@ impl Source {
             Self::Account => true,
         }
     }
+}
+/// Back and delete, the two answers to the question before a message goes.
+fn answers(busy: bool) -> [(Spot, Button<'static>); 2] {
+    let delete = if busy {
+        web!("confirm.deleting")
+    } else {
+        web!("scheduled.delete")
+    };
+    [
+        (Spot::Back, Button::new(Look::Plain, web!("common.cancel"))),
+        (Spot::Confirm, Button::new(Look::Destroy, delete)),
+    ]
 }
 /// Applies what the hub said to the author's list, as the web's upsert and
 /// drop do.
@@ -820,13 +833,7 @@ impl ChatScene {
                 y += 18;
             }
         }
-        let confirm = if busy {
-            web!("confirm.deleting")
-        } else {
-            web!("scheduled.delete")
-        };
-        let cw = button_width(confirm);
-        let bw = button_width(web!("common.cancel"));
+        let [bw, cw] = answers(busy).map(|(_, b)| Place::Dialog.width(&b));
         let c = Rect::new(x + w as i32 - 24 - cw as i32, y, cw, 34);
         let b = Rect::new(c.x - 8 - bw as i32, y, bw, 34);
         y += 34 + 22;
@@ -1063,17 +1070,16 @@ impl ChatScene {
         for (y, line) in &question.error {
             draw(s, x, *y, line, 12, RED);
         }
-        let confirm = if busy {
-            web!("confirm.deleting")
-        } else {
-            web!("scheduled.delete")
-        };
-        for (spot, label, style) in [
-            (Spot::Back, web!("common.cancel"), 1),
-            (Spot::Confirm, confirm, 2),
-        ] {
+        let kit = self.kit(Place::Dialog, PANEL);
+        for (spot, b) in answers(busy) {
             if let Some(r) = l.rect(spot) {
-                button(s, r, label, style, focus == Some(spot), busy);
+                let state = controls::State {
+                    hot: self.pointer.is_some_and(|(x, y)| r.contains(x, y)),
+                    focus: self.keyed(focus == Some(spot)),
+                    off: busy,
+                    down: false,
+                };
+                kit.button(s, r, &b, state);
             }
         }
     }

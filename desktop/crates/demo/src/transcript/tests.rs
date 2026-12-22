@@ -794,6 +794,28 @@ fn deleting_waits_for_the_server_and_says_when_it_failed() {
     assert!(!c.delete_question_open());
 }
 
+/// The danger colour that fills is stronger than the one words are written
+/// in, which is pale on dark and deep on light.
+#[test]
+fn the_button_that_deletes_is_red_in_both_schemes() {
+    for light in [false, true] {
+        let mut c = scene(1280, 800);
+        c.receive_theme(Some(stellarr_client::chat_ops::appearance::Theme {
+            system: true,
+            ..Default::default()
+        }));
+        c.system_scheme(light);
+        sync(&mut c, &[wire("a", ME, "Hej")]);
+        c.activate(Delete(0));
+        let r = c.delete_question_nodes().unwrap().1[1].0;
+        let mut s = Surface::new(1280, 800);
+        c.draw(&mut s);
+        let i = ((r.y + r.height as i32 / 2) * 1280 + r.x + 6) as usize * 4;
+        let red = c.appearance.tones.danger_line;
+        assert_eq!(s.pixels()[i..][..3], [red.r, red.g, red.b]);
+    }
+}
+
 #[test]
 fn a_refused_reaction_does_not_answer_for_the_deletion() {
     let mut c = scene(1280, 800);

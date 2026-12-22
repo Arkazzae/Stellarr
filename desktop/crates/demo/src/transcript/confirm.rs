@@ -3,7 +3,8 @@
 //! first and focused, and Delete in the danger colour. The card stays while
 //! the server answers and says so when it refuses.
 use super::*;
-use stellarr_ui::text::{centred, wrap};
+use crate::controls::{Button, Look, Place, State};
+use stellarr_ui::text::wrap;
 
 pub(crate) struct Deleting {
     id: String,
@@ -43,8 +44,13 @@ fn delete_labels(d: &Deleting) -> [&'static str; 2] {
         },
     ]
 }
-fn button_width(label: &str) -> u32 {
-    width(label, 13) + 28
+/// Back and delete, as painted.
+fn answers(d: &Deleting) -> [Button<'static>; 2] {
+    let [back, delete] = delete_labels(d);
+    [
+        Button::new(Look::Plain, back),
+        Button::new(Look::Destroy, delete),
+    ]
 }
 
 impl ChatScene {
@@ -135,13 +141,7 @@ impl ChatScene {
             y += 22;
             at
         });
-        let confirm = if d.busy {
-            web!("confirm.deleting")
-        } else {
-            web!("message.action.delete")
-        };
-        let cw = button_width(confirm);
-        let bw = button_width(web!("common.cancel"));
+        let [bw, cw] = answers(d).map(|b| Place::Dialog.width(&b));
         let c = Rect::new(x + w as i32 - 24 - cw as i32, y, cw, 34);
         let b = Rect::new(c.x - 8 - bw as i32, y, bw, 34);
         y += 34 + 22;
@@ -340,23 +340,15 @@ impl ChatScene {
                 RED,
             );
         }
-        let labels = delete_labels(d);
-        for (k, r) in card.buttons.into_iter().enumerate() {
-            let (bg, ink) = if k == 0 { (OVER, INK) } else { (RED, CANVAS) };
-            s.rounded(r, 8, bg);
-            if k == 0 {
-                s.border(r, 8, 1, LINE);
-            }
-            if d.hover == Some(k as u8) && !d.busy {
-                s.rounded(r, 8, Color::rgba(255, 255, 255, 20));
-            }
-            if d.focus == k as u8 {
-                self.rail_ring(s, r, 8, 0, false);
-            }
-            let label = labels[k];
-            let ink = if d.busy { DIM } else { ink };
-            let lx = r.x + (r.width.saturating_sub(width(label, 13)) / 2) as i32;
-            draw(s, lx, r.y + centred(13, r.height), label, 13, ink);
+        let kit = self.kit(Place::Dialog, PANEL);
+        for (k, (r, b)) in card.buttons.into_iter().zip(answers(d)).enumerate() {
+            let state = State {
+                hot: d.hover == Some(k as u8),
+                focus: self.keyed(d.focus == k as u8),
+                off: d.busy,
+                down: false,
+            };
+            kit.button(s, r, &b, state);
         }
     }
     /// Why the deletion did not happen, read as soon as it is known.

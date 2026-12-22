@@ -110,13 +110,11 @@ pub(crate) fn when_phrase(at: Timestamp, now: Timestamp, zone: &TimeZone) -> Str
 pub(crate) fn button_width(label: &str) -> u32 {
     width(label, 13) + 28
 }
-/// Paints a card's button: 0 primary, 1 secondary, 2 danger; `dim` while it
-/// cannot be pressed.
+/// Paints a card's button: 0 primary, 1 secondary; `dim` while it cannot be
+/// pressed.
 pub(crate) fn button(s: &mut Surface, r: Rect, label: &str, style: u8, focused: bool, dim: bool) {
-    // 0 primary, 1 secondary, 2 danger.
     let (bg, ink) = match style {
         0 => (BRAND, ON_BRAND),
-        2 => (RED, CANVAS),
         _ => (OVER, INK),
     };
     s.rounded(r, 8, bg);

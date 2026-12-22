@@ -3,6 +3,7 @@
 //! that says what pressing it does. What the card says is decided here from
 //! the event, the time and what the client knows of its voice channel.
 use super::*;
+use crate::controls::{Button, Look, Place, State};
 use stellarr_client::chat_ops::agenda::{
     Meeting,
     clock::{Date, TimeZone, Timestamp},
@@ -806,7 +807,7 @@ impl ChatScene {
             web!("event.cancel")
         };
         let back = web!("common.cancel");
-        let cw = button_width(confirm, false);
+        let cw = Place::Dialog.width(&Button::new(Look::Destroy, confirm));
         let bw = button_width(back, false);
         let c = Rect::new(x + w as i32 - 24 - cw as i32, y, cw, 34);
         let b = Rect::new(c.x - 8 - bw as i32, y, bw, 34);
@@ -856,7 +857,17 @@ impl ChatScene {
                         Style::Primary => (BRAND, ON_BRAND),
                         Style::Secondary => (OVER, INK),
                         Style::Signed => (Color::rgba(61, 214, 140, 40), MINT),
-                        Style::Danger => (RED, CANVAS),
+                        Style::Danger => {
+                            let state = State {
+                                hot: self.pointer.is_some_and(|(x, y)| r.contains(x, y)),
+                                focus: self.keyed(focused),
+                                off: busy,
+                                down: false,
+                            };
+                            let kit = self.kit(Place::Dialog, PANEL);
+                            kit.button(s, *r, &Button::new(Look::Destroy, label), state);
+                            continue;
+                        }
                         Style::Item(c) => (if focused { OVER } else { FIELD }, *c),
                     };
                     let color = if busy && !matches!(style, Style::Item(_)) {
