@@ -114,7 +114,7 @@ pub(crate) struct Menu {
     pub(crate) id: String,
     pub(crate) origin: Origin,
     anchor: Rect,
-    at: (i32, i32),
+    pub(crate) at: (i32, i32),
     pub(crate) cursor: Slot,
     pressed: Option<Slot>,
     sliding: bool,
@@ -168,7 +168,11 @@ impl ChatScene {
         let staff = !me && origin != Origin::Tile;
         self.live.is_some()
             && match item {
-                Item::Profile => member.is_some(),
+                // The other person of a private call may share no server
+                // with you.
+                Item::Profile => {
+                    member.is_some() || origin == Origin::Tile && self.social.user(id).is_some()
+                }
                 Item::Message => member.is_some() && !me && origin != Origin::Tile,
                 Item::Unblock => social && blocked,
                 Item::RemoveFriend => social && !blocked && friend,
@@ -353,9 +357,25 @@ impl ChatScene {
             menu.at = (anchor.x + width as i32, anchor.y + height as i32);
         }
     }
+    /// Whether somebody's tile on the call stage has a menu: their volume, or
+    /// their profile. A private call gives you none on your own.
+    pub(crate) fn has_tile_menu(&self, id: &str) -> bool {
+        let direct = self.voice.as_ref().is_some_and(|v| v.direct().is_some());
+        !(direct && id == self.shell.me_id)
+            && (self.menu_volume(id).is_some() || self.offers(id, Origin::Tile, Item::Profile))
+    }
     /// Entry point for the call stage: the menu of a participant tile.
     pub(crate) fn tile_menu(&mut self, id: &str, anchor: Rect) -> bool {
         self.member_menu(id, Origin::Tile, anchor)
+    }
+    /// The same menu from the tile's "more" button at `anchor`: it hangs off
+    /// the button's lower right corner wherever the pointer is.
+    pub(crate) fn tile_menu_under(&mut self, id: &str, anchor: Rect) {
+        self.member_menu(id, Origin::Tile, anchor);
+        if let Some(menu) = &mut self.shell.menu {
+            let Rect { width, height, .. } = anchor;
+            menu.at = (anchor.x + width as i32, anchor.y + height as i32 + 4);
+        }
     }
     pub(crate) fn raise_row_menu(&mut self, i: usize, more: bool) {
         let control = if more {
@@ -682,6 +702,8 @@ impl ChatScene {
             Item::Profile => {
                 if let Some(i) = self.shell.members.iter().position(|m| m.id == id) {
                     self.show_profile(i, menu.anchor);
+                } else if let Some(person) = self.known_person(&id) {
+                    self.show_person(person, menu.anchor);
                 }
             }
             Item::Message => self.relationship(id.clone(), SocialOp::Open(id)),

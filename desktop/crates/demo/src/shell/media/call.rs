@@ -12,7 +12,7 @@ use stellarr_ui::icons::draw as icon;
 use stellarr_ui::text::{Face, centred_in};
 
 /// Narrower than this, the corner moves to the top and shrinks.
-const NARROW: u32 = 768;
+pub(super) const NARROW: u32 = 768;
 /// The ring round a face that speaks or rings, outside it with a gap.
 const RING: i32 = 3;
 const RING_GAP: i32 = 6;
@@ -20,6 +20,23 @@ const RING_GAP: i32 = 6;
 /// as the button that ends it.
 const UNDER: i32 = 24;
 const NAME_ROW: i32 = 36;
+
+/// The face in the middle: where it stands and what stands under it.
+pub(super) struct WhoFace {
+    side: i32,
+    /// The avatar's top and the middle it is centred on.
+    top: i32,
+    x: i32,
+    /// The name as it fits, where it starts and ends, and its row.
+    name: String,
+    from: i32,
+    to: i32,
+    row: Rect,
+    note: Vec<String>,
+    /// The "more" button after the name, and all of the web's tile.
+    pub more: Rect,
+    pub tile: Rect,
+}
 
 /// Minutes and seconds, as the web's call clock shows them.
 pub(super) fn clock(ms: u64) -> String {
@@ -189,18 +206,18 @@ impl ChatScene {
         self.tile_note(v, seat)
     }
 
-    /// The other person's face in the middle, ringed while they speak or
-    /// while you call them, their name with the mute mark, the note when
-    /// their picture or sound is missing, and the meta line.
-    pub(super) fn paint_who(&self, s: &mut Surface, v: &Controller, r: Rect, call: u32) {
-        let side: i32 = if call < NARROW { 112 } else { 128 };
+    /// Whether the other person is there with their microphone off.
+    fn peer_muted(&self, v: &Controller) -> bool {
         let peer = v.peer().unwrap_or_default();
         let member = v.participants().iter().find(|m| m.user_id == peer);
-        let muted = member.is_some_and(|m| m.muted);
-        let speaking = member.is_some() && !muted && v.speaking(peer);
-        let ringing = v.connected && !self.peer_joined(v);
+        member.is_some_and(|m| m.muted)
+    }
+
+    /// Lays the other person's face out in the middle `r` of a room `call`
+    /// wide: the face, the name's row and the note, over the meta line.
+    pub(super) fn who_face(&self, v: &Controller, r: Rect, call: u32) -> WhoFace {
+        let side: i32 = if call < NARROW { 112 } else { 128 };
         let name = v.current.map_or("", |i| v.rooms[i].name.as_str());
-        let meta = self.dm_meta(v);
         let note = self.peer_note(v).map_or_else(Vec::new, |text| {
             note_lines(&text, r.width.saturating_sub(16), 3)
         });
@@ -208,9 +225,70 @@ impl ChatScene {
             0 => 0,
             n => 4 + n * NOTE_ROW,
         };
-        let lines = if meta.is_empty() { 0 } else { 4 + 20 } + NAME_ROW + noted;
-        let top = r.y + (r.height as i32 - (side + UNDER + lines)).max(0) / 2;
+        let button: u32 = if self.shell.coarse { 44 } else { 36 };
+        let high = NAME_ROW.max(button as i32);
+        let meta = if self.dm_meta(v).is_empty() {
+            0
+        } else {
+            4 + 20
+        };
+        let block = side + UNDER + high + noted;
+        let top = r.y + (r.height as i32 - block - meta).max(0) / 2;
         let x = r.x + r.width as i32 / 2;
+        // `.t-name` in the face: 20 px at 600. The web's grid keeps a gap for
+        // the mute mark also when there is none, so the name stands off the
+        // middle by half of it. The button follows, and as much is empty
+        // before the name.
+        let face = Face::new(20, 600);
+        let mark: u32 = if self.peer_muted(v) { 8 + 14 } else { 8 };
+        let name = fit_face(name, face, r.width.saturating_sub(16 + mark + 8 + button));
+        let wide = face.width(&name) as i32;
+        let from = x - (wide + mark as i32) / 2;
+        let row = Rect::new(r.x, top + side + UNDER, r.width, high as u32);
+        let more = Rect::new(
+            from + wide + mark as i32 + 8,
+            row.y + (high - button as i32) / 2,
+            button,
+            button,
+        );
+        let line = wide as u32 + mark + 2 * (8 + button);
+        let noted_w = note.iter().map(|n| width(n, 12)).max().unwrap_or(0);
+        let across = line.max(side as u32).max(noted_w).min(r.width);
+        WhoFace {
+            side,
+            top,
+            x,
+            name,
+            from,
+            to: from + wide,
+            row,
+            note,
+            more,
+            tile: Rect::new(x - across as i32 / 2, top, across, block as u32),
+        }
+    }
+
+    /// The other person's face in the middle, ringed while they speak or
+    /// while you call them, their name with the mute mark, the note when
+    /// their picture or sound is missing, and the meta line.
+    pub(super) fn paint_who(&self, s: &mut Surface, v: &Controller, r: Rect, call: u32) {
+        let WhoFace {
+            side,
+            top,
+            x,
+            name,
+            from,
+            to,
+            row,
+            note,
+            tile,
+            ..
+        } = self.who_face(v, r, call);
+        let peer = v.peer().unwrap_or_default();
+        let muted = self.peer_muted(v);
+        let joined = self.peer_joined(v);
+        let speaking = joined && !muted && v.speaking(peer);
+        let ringing = v.connected && !joined;
         let ring = if speaking {
             Some(BRAND)
         } else if ringing {
@@ -224,22 +302,15 @@ impl ChatScene {
             s.border(at, out as u32 / 2, RING as u32, color);
         }
         crate::view::avatar(self, s, x - side / 2, top, side as u32, peer, None);
-        // `.t-name` in the face: 20 px at 600. The web's grid keeps a gap for
-        // the mute mark also when there is none, so the name stands off the
-        // middle by half of it.
-        let face = Face::new(20, 600);
-        let mark = if muted { 8 + 14 } else { 8 };
-        let text = fit_face(name, face, r.width.saturating_sub(16 + mark));
-        let wide = face.width(&text) as i32;
-        let nx = x - (wide + mark as i32) / 2;
-        let ny = top + side + UNDER;
-        let y = ny + (NAME_ROW - 28) / 2 + centred_in(20, 2800, 28);
-        crate::view::label_face(s, nx, y, nx + wide, &text, face, INK);
+        let high = row.height as i32;
+        let y = row.y + (high - 28) / 2 + centred_in(20, 2800, 28);
+        crate::view::label_face(s, from, y, to, &name, Face::new(20, 600), INK);
         if muted {
-            icon(s, "micSlash", nx + wide + 8, ny + 11, 14, RED);
+            icon(s, "micSlash", to + 8, row.y + (high - 14) / 2, 14, RED);
         }
         // Under the name, over the meta line, as the web's note in the face.
-        paint_note(s, x, ny + NAME_ROW + 4, &note, BODY);
+        paint_note(s, x, row.y + high + 4, &note, BODY);
+        let meta = self.dm_meta(v);
         if !meta.is_empty() {
             // `.dm-call-meta`: 13 px with tabular figures.
             let face = Face::regular(13).tabular();
@@ -249,7 +320,7 @@ impl ChatScene {
             crate::view::label_face(
                 s,
                 mx,
-                ny + NAME_ROW + noted + 4 + centred_in(13, 2000, 20),
+                tile.y + tile.height as i32 + 4 + centred_in(13, 2000, 20),
                 end,
                 &meta,
                 face,

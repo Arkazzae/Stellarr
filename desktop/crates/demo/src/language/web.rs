@@ -1860,6 +1860,7 @@ macro_rules! web_form {
     ("activities.fullDetail") => { tr!("Komplet, {count} z {seats}. Spróbuj, gdy ktoś wyjdzie.", "Full, {count} of {seats}. Try again when someone leaves.", "Voll, {count} von {seats}. Versuchen Sie es erneut, wenn jemand geht.") };
     ("activities.inActivity") => { tr!("W {name}", "In {name}", "In {name}") };
     ("activities.joinNamed") => { tr!("Dołącz do {name}", "Join {name}", "An {name} teilnehmen") };
+    ("common.moreActions") => { tr!("Więcej działań: {name}", "More actions: {name}", "Weitere Aktionen: {name}") };
     ("settings.copyInvite") => { tr!("Kopiuj zaproszenie {url}", "Copy invite {url}", "Einladungslink {url} kopieren") };
     ("settings.deleteEmoji") => { tr!("Usuń emoji {name}", "Delete emoji {name}", "Emoji {name} löschen") };
     ("settings.deleteSound") => { tr!("Usuń dźwięk {name}", "Delete sound {name}", "Sound {name} löschen") };

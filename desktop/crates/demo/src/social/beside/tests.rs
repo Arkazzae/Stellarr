@@ -119,6 +119,57 @@ fn the_chat_takes_a_column_from_1024_and_a_drawer_below() {
     }
 }
 
+/// The other person's face has its menu after the name, before they answer
+/// and with the microphone off, and the menu leads to their profile. Your own
+/// tile has none.
+#[test]
+fn a_private_calls_face_has_its_menu_after_the_name() {
+    crate::language::sign_in(crate::language::Locale::Pl);
+    let mut scene = call(1280, 800);
+    let dots = |scene: &ChatScene| {
+        let all = scene.media_buttons().into_iter();
+        let mut dots = all.filter(|b| matches!(b.0, Control::TileMore(_)));
+        let one = dots.next().expect("the face's dots");
+        assert!(one.0 == Control::TileMore(None) && dots.next().is_none());
+        one.1
+    };
+    let ringing = dots(&scene);
+    let room = scene.dm_call_room();
+    let middle = room.x + room.width as i32 / 2;
+    assert!(
+        ringing.x > middle && ringing.x < middle + 120,
+        "{ringing:?}"
+    );
+    scene.voice_update(Update::Roster(stellarr_client::voice::Roster {
+        channel_id: "dm".into(),
+        sequence: 1,
+        participants: vec![stellarr_client::voice::Member {
+            user_id: "maja".into(),
+            display_name: "Maja Nowak".into(),
+            muted: true,
+            ..Default::default()
+        }],
+    }));
+    // The mute mark stands between them: half of it moves the name.
+    assert_eq!(dots(&scene).x, ringing.x + 7);
+    let r = dots(&scene);
+    for e in [Event::Move(r.x + 4, r.y + 4), Event::Down, Event::Up] {
+        send(&mut scene, e);
+    }
+    let menu = scene.shell.menu.as_ref().expect("their menu");
+    assert_eq!((menu.id.as_str(), menu.at.0), ("maja", r.x + 36));
+    assert!(scene.menu_volume("maja").is_some());
+    // Down past the volume and its switches to the profile.
+    for _ in 0..3 {
+        send(&mut scene, Event::Key(Key::Down));
+    }
+    send(&mut scene, Event::Key(Key::Enter));
+    assert!(scene.card_rect().is_some());
+    send(&mut scene, Event::Key(Key::Escape));
+    assert!(scene.card_rect().is_none() && scene.stage_shown());
+    assert!(scene.voice.as_ref().unwrap().current.is_some());
+}
+
 /// The stage goes by the room it has left, so beside the open chat it is
 /// the one a window that much narrower has.
 #[test]

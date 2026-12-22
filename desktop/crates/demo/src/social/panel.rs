@@ -288,6 +288,10 @@ impl ChatScene {
             self.draw_person(s, u)
         }
     }
+    /// Somebody the friends lists know, as the card shows a person.
+    pub(crate) fn known_person(&self, id: &str) -> Option<stellarr_client::Member> {
+        self.social.user(id).map(person_of)
+    }
     /// A row in the friends lists, or "Pełny profil" in a conversation's
     /// profile, opens the person's card beside it, as web's `MiniProfile`.
     /// Focus stays on the row for when the card closes.

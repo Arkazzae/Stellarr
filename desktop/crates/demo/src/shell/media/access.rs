@@ -38,24 +38,25 @@ fn identity(t: &Seat) -> String {
 
 impl ChatScene {
     /// The stage's Tab order: its controls as drawn, with every tile that
-    /// takes a click in layout order, scrolled out of view or not.
+    /// takes a click and its menu's button in layout order, scrolled out of
+    /// view or not.
     fn stage_tab_order(&self, v: &Controller, layout: &StageLayout) -> Vec<Control> {
         let mut order = vec![];
         let mut done = false;
         let tiles = &layout.seats;
         for (c, _, _) in self.media_buttons() {
             match c {
-                Tile(_) if done => {}
-                Tile(_) => {
+                Tile(_) | TileMore(Some(_)) if done => {}
+                Tile(_) | TileMore(Some(_)) => {
                     done = true;
-                    order.extend(
-                        layout
-                            .tiles
-                            .iter()
-                            .map(|t| t.0)
-                            .filter(|&i| self.takes_click(v, layout, tiles, i))
-                            .map(Tile),
-                    );
+                    for &(i, _) in &layout.tiles {
+                        if self.takes_click(v, layout, tiles, i) {
+                            order.push(Tile(i))
+                        }
+                        if self.tile_has_more(v, layout, Some(i)) {
+                            order.push(TileMore(Some(i)))
+                        }
+                    }
                 }
                 c => order.push(c),
             }
@@ -91,7 +92,7 @@ impl ChatScene {
             (Some(i), true) => (i + n - 1) % n,
         };
         self.shell.media_focus = Some(order[next]);
-        if let Tile(i) = order[next] {
+        if let Tile(i) | TileMore(Some(i)) = order[next] {
             self.reveal_tile(&layout, i)
         }
         self.follow_keyboard();
@@ -102,9 +103,13 @@ impl ChatScene {
     /// when a share starts or someone joins. If its tile has gone it keeps
     /// its place in the order.
     pub(super) fn follow_keyboard(&mut self) {
-        let Some(Tile(i)) = self.shell.media_focus else {
-            self.shell.stage.keyed = None;
-            return;
+        let (i, more) = match self.shell.media_focus {
+            Some(Tile(i)) => (i, false),
+            Some(TileMore(Some(i))) => (i, true),
+            _ => {
+                self.shell.stage.keyed = None;
+                return;
+            }
         };
         let Some(v) = self.voice.as_ref() else {
             return;
@@ -117,7 +122,7 @@ impl ChatScene {
             _ => i,
         };
         self.shell.stage.keyed = tiles.get(at).map(|t| (at, t.clone()));
-        self.shell.media_focus = Some(Tile(at));
+        self.shell.media_focus = Some(if more { TileMore(Some(at)) } else { Tile(at) });
     }
 
     /// Scrolls the tiles until the one at `i` is whole in view.
@@ -216,15 +221,15 @@ impl ChatScene {
             Some((x, y)) if !area.contains(x, y) => return None,
             Some((x, y)) => layout.tiles.iter().find(|t| t.1.contains(x, y)),
             None => match self.shell.media_focus {
-                Some(Tile(i)) => layout.tiles.iter().find(|t| t.0 == i),
+                Some(Tile(i) | TileMore(Some(i))) => layout.tiles.iter().find(|t| t.0 == i),
+                Some(TileMore(None)) => None,
                 _ => return None,
             },
         };
         let Some(&(i, r)) = tile else {
-            let who = layout.who?;
-            let (x, y) = at?;
-            let peer = v.peer().filter(|_| who.contains(x, y))?;
-            return Some((peer.to_owned(), who));
+            let face = self.who_face(v, layout.who?, layout.area.width).tile;
+            let on = at.is_none_or(|(x, y)| face.contains(x, y));
+            return Some((v.peer().filter(|_| on)?.to_owned(), face));
         };
         let t = v.tiles().into_iter().nth(i)?;
         (!t.screen).then(|| (t.user, r.intersection(area).unwrap_or(r)))
@@ -239,10 +244,11 @@ impl ChatScene {
         if menu.origin != crate::roster::Origin::Tile {
             return;
         }
-        let seated = self
-            .voice
-            .as_ref()
-            .is_some_and(|v| v.tiles().iter().any(|t| !t.screen && t.user == menu.id));
+        // The face of someone you call stands there before they join.
+        let seated = self.voice.as_ref().is_some_and(|v| {
+            v.peer() == Some(menu.id.as_str())
+                || v.tiles().iter().any(|t| !t.screen && t.user == menu.id)
+        });
         if !seated || !self.stage_shown() {
             self.shell.menu = None;
         }
@@ -410,6 +416,15 @@ impl ChatScene {
                         (label, Some(identity(t)))
                     }
                 },
+                TileMore(at) => {
+                    let t = at.and_then(|i| tiles.get(i));
+                    let room = v.current.map_or("", |i| v.rooms[i].name.as_str());
+                    let name = t.map_or(room, |t| self.tile_name(v, t));
+                    let user = t.map_or("", |t| t.user.as_str());
+                    let words =
+                        language::filled(web_form!("common.moreActions"), &[("name", name)]);
+                    (words, Some(format!("more:{user}")))
+                }
                 Slot => {
                     let act = self.shell.stage.activity.as_ref();
                     (
@@ -794,6 +809,80 @@ mod tests {
         scene.event(Event::Move(area.x + 4, area.y - 8), 0);
         scene.event(Event::Secondary, 0);
         assert!(scene.shell.menu.is_none());
+    }
+
+    /// The dots on a person's tile open the same menu under themselves, for
+    /// the pointer and from the keyboard, which reaches them after the tile.
+    #[test]
+    fn a_tiles_dots_open_its_menu() {
+        let mut scene = crate::roster::tests::people(1280, 800);
+        scene.activate(Voice(0));
+        scene.voice_update(Update::Connected(1));
+        let find = |scene: &ChatScene, user: &str| {
+            let i = index(scene, user, false);
+            let all = scene.media_buttons();
+            let dots = all.iter().position(|b| b.0 == TileMore(Some(i)));
+            let tile = all.iter().position(|b| b.0 == Tile(i));
+            // Over the tile's own click, in its top corner.
+            assert!(dots < tile, "{user}");
+            let (r, t) = (all[dots.unwrap()].1, all[tile.unwrap()].1);
+            assert_eq!((r.y, r.width), (t.y + 6, 36));
+            assert_eq!(r.x + 42, t.x + t.width as i32);
+            (i, r)
+        };
+        let (_, r) = find(&scene, "Mira Lis");
+        for event in [Event::Move(r.x + 4, r.y + 4), Event::Down, Event::Up] {
+            scene.event(event, 0);
+        }
+        let menu = scene.shell.menu.as_ref().unwrap();
+        assert_eq!(
+            (menu.id.as_str(), menu.at),
+            ("Mira Lis", (r.x + 36, r.y + 40))
+        );
+        assert!(scene.voice.as_ref().unwrap().focused().is_none());
+        scene.event(Event::Key(Key::Escape), 0);
+        assert!(scene.shell.menu.is_none() && scene.shell.media_focus.is_none());
+        // Your own has them too, without a volume.
+        let (mine, _) = find(&scene, "Ada Nowak");
+        assert!(scene.menu_volume("Ada Nowak").is_none());
+        let screens: Vec<_> = {
+            let v = scene.voice.as_ref().unwrap();
+            let tiles = v.tiles();
+            (0..tiles.len()).filter(|&i| tiles[i].screen).collect()
+        };
+        for i in screens {
+            assert!(
+                !scene
+                    .media_buttons()
+                    .iter()
+                    .any(|b| b.0 == TileMore(Some(i)))
+            );
+        }
+        tab_to(&mut scene, Tile(mine), false);
+        scene.event(Event::Tab { reverse: false }, 0);
+        assert_eq!(scene.shell.media_focus, Some(TileMore(Some(mine))));
+        let (norbert, r) = find(&scene, "Norbert Rak");
+        tab_to(&mut scene, TileMore(Some(norbert)), false);
+        let all = labels(&scene);
+        assert!(
+            all.iter().any(|l| l == "Więcej działań: Norbert Rak"),
+            "{all:?}"
+        );
+        scene.event(Event::Key(Key::Enter), 0);
+        let menu = scene.shell.menu.as_ref().unwrap();
+        assert_eq!(
+            (menu.id.as_str(), menu.at),
+            ("Norbert Rak", (r.x + 36, r.y + 40))
+        );
+        scene.event(Event::Key(Key::Escape), 0);
+        assert!(scene.shell.menu.is_none() && scene.stage_panel());
+        assert_eq!(scene.shell.media_focus, Some(TileMore(Some(norbert))));
+        // A finger has a larger target.
+        scene.shell.coarse = true;
+        scene.relayout();
+        let all = scene.media_buttons();
+        let dots = all.iter().find(|b| b.0 == TileMore(Some(norbert))).unwrap();
+        assert_eq!((dots.1.width, dots.1.height), (44, 44));
     }
 
     /// On a phone the same menu comes up at the foot of the window.

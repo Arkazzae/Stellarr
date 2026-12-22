@@ -534,6 +534,9 @@ impl ChatScene {
                         node.set_has_popup(HasPopup::Dialog);
                         node.set_expanded(open);
                     }
+                    if matches!(c, Control::TileMore(_)) {
+                        node.set_has_popup(HasPopup::Menu);
+                    }
                     if let Some(level) = item.value {
                         node.set_numeric_value(f64::from(level));
                         node.set_min_numeric_value(0.);

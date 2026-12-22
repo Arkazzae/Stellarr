@@ -100,6 +100,11 @@ impl ChatScene {
         }
         let had = self.stage_had();
         let keyboard = self.shell.media_focus == Some(c);
+        if let TileMore(at) = c {
+            // The keyboard waits on the button while the menu is open.
+            self.shell.media_focus = keyboard.then_some(c);
+            return self.open_tile_more(at);
+        }
         let Some(v) = self.voice.as_mut() else { return };
         self.shell.media_focus = None;
         if c != Media && !v.connected {

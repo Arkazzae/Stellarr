@@ -102,7 +102,7 @@ fn contains(u: &User, q: &str) -> bool {
         || u.display_name.to_lowercase().contains(q)
 }
 impl Panel {
-    pub(super) fn user(&self, id: &str) -> Option<&User> {
+    pub(crate) fn user(&self, id: &str) -> Option<&User> {
         self.list
             .friends
             .iter()

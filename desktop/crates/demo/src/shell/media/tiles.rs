@@ -281,6 +281,7 @@ pub(super) fn on_tiles(c: Control) -> bool {
     matches!(
         c,
         Tile(_)
+            | TileMore(_)
             | Slot
             | Grid
             | Unwatch
@@ -291,6 +292,15 @@ pub(super) fn on_tiles(c: Control) -> bool {
             | ScreenFull
             | Strip
     )
+}
+
+/// Where a person's tile has its "more" button: in the top corner, a target
+/// of 36 px, 44 for a finger.
+fn tile_more(r: Rect, direct: bool, coarse: bool) -> Rect {
+    let side = if coarse { 44 } else { 36 };
+    let inset = if direct { 8 } else { 6 };
+    let x = r.x + r.width as i32 - inset - side as i32;
+    Rect::new(x, r.y + inset, side, side)
 }
 
 /// The emoji of a sound somebody plays, after their name.
@@ -480,6 +490,12 @@ impl ChatScene {
         if let Some(r) = layout.activity {
             out.push((Slot, r, ""));
         }
+        if let Some(r) = layout.who
+            && self.tile_has_more(v, layout, None)
+        {
+            let face = self.who_face(v, r, area.width);
+            out.push((TileMore(None), face.more, ""));
+        }
         let middle = layout.focused.and_then(|i| tiles.get(i));
         if let (Some(f), Some(t)) = (layout.focus, middle) {
             let ended = v.ended(t);
@@ -645,6 +661,17 @@ impl ChatScene {
                     out.push((SharePreview, b, web!("share.showPreview")));
                 }
             }
+            // Over the tile, so it comes before the tile's own click.
+            if self.tile_has_more(v, layout, Some(i)) {
+                let b = tile_more(r, layout.direct, self.shell.coarse);
+                let under = |t: &(usize, Rect)| t.0 != i && t.1.intersection(b).is_some();
+                if b.intersection(port) == Some(b)
+                    && b.intersection(r) == Some(b)
+                    && !(layout.direct && layout.tiles.iter().any(under))
+                {
+                    out.push((TileMore(Some(i)), b, ""));
+                }
+            }
             if self.takes_click(v, layout, tiles, i)
                 && let Some(hit) = r.intersection(port)
             {
@@ -739,7 +766,9 @@ impl ChatScene {
             // The actions at the other end come first.
             let edge = tile.x + tile.width as i32 - if focus { 12 } else { 8 };
             let taken = controls.iter().filter(|(c, b, _)| {
-                !matches!(c, Tile(_) | Slot) && tile.contains(b.x, b.y) && b.y < chip.y + 32
+                !matches!(c, Tile(_) | TileMore(_) | Slot)
+                    && tile.contains(b.x, b.y)
+                    && b.y < chip.y + 32
             });
             let end = taken.map(|b| b.1.x - 8).min().unwrap_or(edge);
             (chip.x + w as i32 <= end && chip.intersection(layout.port) == Some(chip)).then_some(
@@ -862,6 +891,19 @@ impl ChatScene {
             if matches!(c, Tile(_) | Slot) {
                 continue;
             }
+            if let TileMore(at) = c {
+                let tile = match at {
+                    Some(i) => layout.tiles.iter().find(|t| t.0 == i).map(|t| t.1),
+                    None => layout
+                        .who
+                        .map(|r| self.who_face(v, r, layout.area.width).tile),
+                };
+                let on = tile.is_some_and(inside) || keyboard(&[c]);
+                if self.shell.coarse || on || at.is_some_and(|i| keyboard(&[Tile(i)])) {
+                    self.paint_tile_more(s, c, b, inside(b));
+                }
+                continue;
+            }
             // The note's own button shows with the note, chrome or not.
             if c == SharePreview && v.share_preview_hidden() {
                 self.paint_show_preview(s, b, title, inside(b));
@@ -931,6 +973,59 @@ impl ChatScene {
                     x += 14;
                 }
             }
+        }
+    }
+
+    /// `.tile-more`: three dots on a disc of veil, inside its target.
+    fn paint_tile_more(&self, s: &mut Surface, c: Control, b: Rect, hot: bool) {
+        let side = if self.shell.coarse { 34 } else { 32 };
+        let inset = (b.width - side) as i32 / 2;
+        let disc = Rect::new(b.x + inset, b.y + inset, side, side);
+        s.rounded(disc, side / 2, if hot { VEIL_HOT } else { VEIL });
+        let dots = (b.width as i32 - 16) / 2;
+        let ink = if hot { INK } else { BODY };
+        icon(s, "dots", b.x + dots, b.y + dots, 16, ink);
+        if self.shell.media_focus == Some(c) {
+            self.kit(Place::Room, ROOM).ring(s, b, b.width / 2);
+        }
+    }
+
+    /// Whether the person of a tile, or of the face in a private call's
+    /// middle, has a menu here. A private call gives you none on your own
+    /// tile, and a phone's small tiles have no room for the button.
+    pub(super) fn tile_has_more(
+        &self,
+        v: &Controller,
+        layout: &StageLayout,
+        at: Option<usize>,
+    ) -> bool {
+        let id = match at {
+            None => v.peer(),
+            Some(i) => {
+                let small = layout.direct && layout.focused != Some(i);
+                layout
+                    .seats
+                    .get(i)
+                    .filter(|t| !t.screen)
+                    .filter(|_| !(small && layout.area.width < super::call::NARROW))
+                    .map(|t| t.user.as_str())
+            }
+        };
+        id.is_some_and(|id| self.has_tile_menu(id))
+    }
+
+    /// A press on a tile's "more" button.
+    pub(super) fn open_tile_more(&mut self, at: Option<usize>) {
+        let button = self
+            .media_buttons()
+            .into_iter()
+            .find(|b| b.0 == TileMore(at));
+        let id = self.voice.as_ref().and_then(|v| match at {
+            Some(i) => v.tiles().into_iter().nth(i).map(|t| t.user),
+            None => v.peer().map(str::to_owned),
+        });
+        if let (Some((_, r, _)), Some(id)) = (button, id) {
+            self.tile_menu_under(&id, r);
         }
     }
 
@@ -1544,7 +1639,7 @@ impl ChatScene {
                 ) else {
                     return false;
                 };
-                self.tile_menu(&id, anchor)
+                self.has_tile_menu(&id) && self.tile_menu(&id, anchor)
             }
             _ => false,
         }

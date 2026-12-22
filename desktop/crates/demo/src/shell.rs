@@ -48,6 +48,9 @@ pub(super) enum Control {
     ShareAudio,
     ConfirmShare,
     Tile(usize),
+    /// The "more" button of a person's tile; none for the face in the middle
+    /// of a private call.
+    TileMore(Option<usize>),
     /// The activity's part of the stage, as a keyboard stop.
     Slot,
     /// One of the activity's own controls in the call's bar, or in its
@@ -1162,8 +1165,8 @@ impl ChatScene {
         let pending = self.live.as_ref().is_some_and(|l| l.pending[a].is_some());
         match c {
             Media | Tune(..) | StopVideo | Camera | PublishCamera | Share | ShareTarget
-            | ShareAudio | ConfirmShare | Tile(_) | Slot | Act(_) | Cinema | Grid | FullStage
-            | Strip | Unwatch | ScreenFull | StopCamera | StopScreen | ShareVolume
+            | ShareAudio | ConfirmShare | Tile(_) | TileMore(_) | Slot | Act(_) | Cinema | Grid
+            | FullStage | Strip | Unwatch | ScreenFull | StopCamera | StopScreen | ShareVolume
             | SharePreview | ShareStop | MicToggle | SoundToggle | PopOut | Pip => {
                 self.media_action(c)
             }
@@ -1599,8 +1602,8 @@ impl ChatScene {
             match action {
                 Hangup => self.leave_voice(),
                 Media | Tune(..) | StopVideo | Camera | PublishCamera | Share | ShareTarget
-                | ShareAudio | ConfirmShare | Tile(_) | Slot | Act(_) | Cinema | Grid
-                | FullStage | Strip | Unwatch | ScreenFull | StopCamera | StopScreen
+                | ShareAudio | ConfirmShare | Tile(_) | TileMore(_) | Slot | Act(_) | Cinema
+                | Grid | FullStage | Strip | Unwatch | ScreenFull | StopCamera | StopScreen
                 | ShareVolume | SharePreview | ShareStop | MicToggle | SoundToggle | PopOut
                 | Pip | Call(_) => self.media_action(action),
                 Mute if !v.muted => v.mute(),

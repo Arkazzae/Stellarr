@@ -2344,6 +2344,12 @@ fn the_stage_hands_the_body_its_input_and_takes_the_keyboard_back() {
     assert!(at(Control::Slot) < at(part(T::Sound)));
     assert!(at(part(T::Settings)) < at(Control::MicToggle));
     assert!(at(Control::Hangup) < at(part(T::Leave)));
+    // The dots on the tiles beside it lie between the two, as on the web.
+    let dots = at(part(T::Sound)) - at(Control::Slot) - 1;
+    for _ in 0..dots {
+        c.event(Event::Tab { reverse: false }, 0);
+        assert!(matches!(c.shell.media_focus, Some(Control::TileMore(_))));
+    }
     c.event(Event::Tab { reverse: false }, 0);
     assert_eq!(c.shell.media_focus, Some(part(T::Sound)));
     c.event(Event::Key(Key::Enter), 0);
