@@ -105,10 +105,11 @@ fn lone(shape: Shape, name: &str, column: u32) -> (u32, f64) {
     }
 }
 /// A picture's box, hairline included: as large as the picture, or less
-/// where it passes `most`, always in its shape.
-pub(crate) fn boxed(shape: (u32, u32), most: (u32, u32)) -> (u32, u32) {
+/// where it passes `most`, always in its shape. Then its height once more,
+/// as it is laid out, in 1/64 px.
+pub(crate) fn boxed(shape: (u32, u32), most: (u32, u32)) -> ((u32, u32), i32) {
     let (w, h) = inside(shape, most);
-    (side(w), side(h))
+    ((side(w), side(h)), (64. * (h.max(1.) + 2.) + 1e-6) as i32)
 }
 /// The picture itself in that box.
 fn inside((w, h): (u32, u32), most: (u32, u32)) -> (f64, f64) {
@@ -215,9 +216,11 @@ impl Row {
             Some(part)
         })
     }
-    /// What the files take beyond their whole pixels, in 1/64 px.
+    /// What the link cards and the files take beyond their whole pixels, in
+    /// 1/64 px.
     pub(crate) fn files_rest(&self, column: u32, style: Type) -> i32 {
-        self.parts(column, style).map(|part| part.rest).sum()
+        let files = self.parts(column, style).map(|part| part.rest);
+        self.preview_rest(column, style) + files.sum::<i32>()
     }
     /// The link cards and the files, without what follows them.
     pub(crate) fn files_height(&self, column: u32, style: Type) -> u32 {

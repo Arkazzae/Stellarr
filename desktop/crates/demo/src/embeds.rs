@@ -4,6 +4,7 @@
 //! address no longer written out, so a press on it opens that address; a
 //! video plays in its card where the app has a player for it (`players`).
 use super::*;
+use crate::appearance::rows::{px, snap};
 use crate::chat_ops::Film;
 use crate::chat_ops::parts::{Shape, boxed};
 use crate::transcript::Front;
@@ -114,6 +115,8 @@ pub(super) enum Press {
 struct Layout {
     width: u32,
     height: u32,
+    /// What it is taller than that, or lower, in 1/64 px.
+    rest: i32,
     /// The picture, empty without one.
     art: Rect,
     /// The words' corner and how wide they may get.
@@ -170,20 +173,28 @@ impl Gif {
         if let Some(words) = self.notice(shape) {
             return self.fallback(width, style, words);
         }
-        let caption = leading(11., style);
-        let (art, seen) = match shape {
+        // As much of a pixel as the browser keeps of a line's height.
+        let caption = (64 * leading(11., style) / 100) as i32;
+        let ((art, tall), seen) = match shape {
             Some(Shape::Known(w, h)) => (boxed((w, h), (width, style.gif_tall)), true),
             // A guess, 4:3 inside the hairline, until the size is known.
-            _ => ((width, (width.saturating_sub(2) * 3 + 2) / 4 + 2), false),
+            _ => {
+                let inside = width.saturating_sub(2);
+                let art = (width, (inside * 3 + 2) / 4 + 2);
+                ((art, px(2) + 48 * inside as i32), false)
+            }
         };
+        let whole = tall + px(4) + caption;
+        let height = snap(whole);
         let mut l = Layout {
             width,
-            height: art.1 + 4 + (caption + 50) / 100,
+            height: height as u32,
+            rest: whole - px(height),
             art: Rect::new(0, 0, art.0, art.1),
             ..Layout::default()
         };
         if seen {
-            let link = Rect::new(0, art.1 as i32 + 4, width, l.height - art.1 - 4);
+            let link = Rect::new(0, art.1 as i32 + 4, width, snap(caption) as u32);
             l.acts = [(Act::View, l.art), (Act::Open, link)];
         }
         l
@@ -433,6 +444,7 @@ impl Card {
         Layout {
             width,
             height,
+            rest: 0,
             art,
             words: ((1 + tile + pad_x) as i32, over as i32, max),
             acts: [
@@ -493,6 +505,7 @@ impl Card {
         let mut l = Layout {
             width,
             height: 0,
+            rest: 0,
             art: Rect::new(1, 1, inside, stage),
             words: ((1 + pad_x) as i32, top as i32, max),
             acts: [(act, Rect::default()), Default::default()],
@@ -574,6 +587,13 @@ impl Row {
         let cards = self.cards().iter().enumerate();
         cards
             .map(|(n, card)| GAP + self.card_layout(n, card, column, style).height)
+            .sum()
+    }
+    /// What they are over that, in 1/64 px.
+    pub(super) fn preview_rest(&self, column: u32, style: Type) -> i32 {
+        let cards = self.cards().iter().enumerate();
+        cards
+            .map(|(n, card)| self.card_layout(n, card, column, style).rest)
             .sum()
     }
     /// The cards under a message's text and where each is.
@@ -1324,13 +1344,15 @@ mod tests {
         // Its place before it is in: 4:3 with the line under it, and nothing
         // to press.
         let l = shown.layout(700, style(1280), None, false);
-        let four_three = shown.layout(700, style(1280), Some(Shape::Known(400, 300)), false);
         assert_eq!((l.art.width, l.art.height), (420, 316));
-        assert_eq!(
-            l.height - l.art.height,
-            four_three.height - four_three.art.height
-        );
         assert!(l.acts.iter().all(|(_, r)| r.width == 0));
+        // Chrome's heights: 315.5 px of it, or a GIF's own 242, and 21.594
+        // of the line under it.
+        let tall = |l: Layout| f64::from(px(l.height as i32) + l.rest) / 64.;
+        assert_eq!(tall(l), 337.09375);
+        let l = shown.layout(700, style(1280), Some(Shape::Known(320, 240)), false);
+        assert_eq!(tall(l), 263.59375);
+        assert_eq!((l.acts[1].1.y, l.acts[1].1.height), (246, 18));
         // GIPHY off: the words with both actions, one when it cannot come.
         for (state, count) in [(GifState::Held, 2), (GifState::Gone, 1)] {
             let l = gif(state).layout(700, style(1280), None, false);

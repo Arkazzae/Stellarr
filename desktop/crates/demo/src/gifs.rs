@@ -944,7 +944,8 @@ fn a_gif_takes_its_own_room_and_opens_with_its_address() {
     c.gifs.enabled = true;
     c.apply_gif_cards(0);
     c.tick_gifs(0);
-    let held = c.room().timeline.height(0);
+    let tall = |c: &ChatScene| c.room().timeline.tall(0).in_parts();
+    let held = tall(&c);
     let item = stellarr_client::gifs::fixture().1.items.remove(1);
     let file = item.full.clone();
     let picture = Picture {
@@ -958,7 +959,8 @@ fn a_gif_takes_its_own_room_and_opens_with_its_address() {
     };
     let media = stellarr_client::gifs::Media { picture, item };
     c.gif_update(Update::Media(c.gifs.serial, Some(media)));
-    assert_eq!(held - c.room().timeline.height(0), 316 - 170);
+    // From the 315.5 px of its place to its own 170.
+    assert_eq!(held - tall(&c), 64 * 145 + 32);
     press_card_part(&mut c, 0);
     assert!(c.gallery_open());
     assert_eq!(c.images.gallery.as_ref().unwrap().source(), file);
