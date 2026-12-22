@@ -203,8 +203,7 @@ impl ChatScene {
     pub(crate) fn listed_threads(&self, i: usize) -> usize {
         let count = self.thread_count(i);
         let reader = self.panel.reader.as_ref().filter(|r| r.target.0 == i);
-        let shown =
-            |r: &Reader| (0..count).any(|n| self.thread_root(i, n) == Some(r.target.1.as_str()));
+        let shown = |r: &Reader| self.rail_row_of_thread(i, &r.target.1).is_some();
         if self.threads.open.contains(&i) || reader.is_some_and(shown) {
             count
         } else {
@@ -234,9 +233,8 @@ impl ChatScene {
         change(self.threads.lists.entry(i).or_default());
         let [pressed, focused] = held.map(|id| {
             id.map(|id| {
-                let mut rows = 0..self.thread_count(i);
-                let at = rows.find(|&n| self.thread_root(i, n) == Some(id.as_str()));
-                at.map(|n| ThreadRow(i, n))
+                let row = self.rail_row_of_thread(i, &id);
+                row.map(|n| ThreadRow(i, n))
             })
         });
         if let Some(row) = pressed {

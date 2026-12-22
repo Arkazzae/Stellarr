@@ -1089,6 +1089,11 @@ impl ChatScene {
 }
 
 impl ChatScene {
+    /// While the room holds the keyboard its own layers close first, as the
+    /// web composer handles Escape before the panel.
+    pub(super) fn room_has_layers(&self) -> bool {
+        self.suggesting() || self.shell.format || self.shell.search || self.room().mode.is_some()
+    }
     pub(crate) fn channel_panel_event(&mut self, e: &Event, now: u64) -> bool {
         // A drawer and its dimmer lie over a thread that lies over the room.
         if !self.panel.open || self.shell.drawer || self.overlay() || self.room_in_call() {
@@ -1182,14 +1187,7 @@ impl ChatScene {
                 return true;
             }
             Event::Key(Key::Escape) => {
-                // While the room holds the keyboard its own layers close
-                // first, as the web composer handles Escape before the panel.
-                let room = !self.panel.focused
-                    && (self.suggesting()
-                        || self.shell.format
-                        || self.shell.search
-                        || self.room().mode.is_some());
-                if room {
+                if !self.panel.focused && self.room_has_layers() {
                     return false;
                 }
                 let keyboard = self.panel.focused;

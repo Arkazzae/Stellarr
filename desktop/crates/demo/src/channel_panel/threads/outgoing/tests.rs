@@ -27,6 +27,7 @@ fn open() -> ChatScene {
         panic!()
     };
     c.lookup_result(0, token, ResultView::Thread(id, vec![root()]));
+    c.thread_field_focus();
     c
 }
 fn thread_words(c: &ChatScene) -> Vec<&str> {

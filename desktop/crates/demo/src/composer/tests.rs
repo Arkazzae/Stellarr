@@ -71,6 +71,7 @@ pub(super) fn thread(w: u32, h: u32) -> ChatScene {
         panic!("thread lookup")
     };
     c.lookup_result(0, token, ResultView::Thread(id, thread_rows()));
+    c.thread_field_focus();
     c
 }
 

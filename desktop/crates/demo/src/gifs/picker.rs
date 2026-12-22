@@ -899,6 +899,7 @@ fn thread_gif_is_a_reply_and_preserves_both_drafts() {
             }],
         ),
     );
+    c.thread_field_focus();
     c.event(Event::Text("private".into()), 0);
     c.open_gifs();
     c.tick_gifs(0);

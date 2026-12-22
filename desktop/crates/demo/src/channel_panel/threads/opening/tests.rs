@@ -20,9 +20,9 @@ fn has(c: &ChatScene, want: Control) -> bool {
     c.controls().iter().any(|(at, _)| *at == want)
 }
 
-#[test]
-fn a_message_opens_its_thread_with_what_the_room_has() {
-    let mut c = scene(1440, 900);
+/// The room with the first messages of a thread in it.
+fn room(w: u32, h: u32) -> ChatScene {
+    let mut c = scene(w, h);
     let posts: Vec<_> = rows(3).into_iter().map(Arc::new).collect();
     let post = posts.iter().map(|m| Message {
         raw: Some(m),
@@ -38,6 +38,17 @@ fn a_message_opens_its_thread_with_what_the_room_has() {
         liked: false,
     });
     c.snapshot(0, post, false);
+    c
+}
+/// The words typed now, if they go to the thread's field.
+fn typed(c: &mut ChatScene) -> String {
+    c.event(Event::Text("a".into()), 0);
+    c.thread_caption().to_owned()
+}
+
+#[test]
+fn a_message_opens_its_thread_with_what_the_room_has() {
+    let mut c = room(1440, 900);
     c.open_thread(0, "0".into(), false);
     assert!(c.in_thread() && held(&c) == 3);
     assert!(c.panel.reply_target().is_some());
@@ -54,6 +65,74 @@ fn a_message_opens_its_thread_with_what_the_room_has() {
     let (token, id) = asked(&mut c);
     c.lookup_result(0, token, ResultView::Thread(id, first("older")));
     assert!(c.in_thread() && !c.panel.expanded());
+}
+
+/// The web's `useThreadFocus`: the keyboard goes to the thread's row in the
+/// rail, whether its message opened it or the row itself.
+#[test]
+fn an_opened_thread_leaves_its_field_alone() {
+    let mut c = room(1440, 900);
+    c.channel_threads(0, threads(&[("b", 1), ("0", 1)]));
+    c.focus.focused = Some(Control::Input);
+    c.activate(Control::Thread(0));
+    let row = Some(ThreadRow(0, 1));
+    assert!(c.in_thread() && c.focus.focused == row);
+    assert!(c.bar_shown(crate::shell::Scrolled::Rail));
+    assert!(typed(&mut c).is_empty() && c.thread_editor().is_none());
+    // The row leaves with the thread, and the keyboard with it.
+    c.event(Event::Key(Key::Escape), 0);
+    assert!(!c.in_thread() && c.focus.focused.is_none());
+    c.toggle_threads(0);
+    c.focus.focused = row;
+    c.activate(ThreadRow(0, 1));
+    let (token, id) = asked(&mut c);
+    c.lookup_result(0, token, ResultView::Thread(id, rows(3)));
+    assert!(c.panel.expanded() && c.focus.focused == row);
+    assert!(typed(&mut c).is_empty());
+    // A press in the field is what gives it the keys.
+    let text = c.thread_box(c.thread_rect()).text;
+    click(&mut c, text.x + 4, text.y + 4);
+    assert_eq!(typed(&mut c), "a");
+}
+
+/// A thread without a row on screen: nobody has answered yet, or the rail
+/// is a drawer.
+#[test]
+fn without_its_row_a_thread_leaves_the_keyboard_on_its_button() {
+    let button = Some(Control::Thread(0));
+    let open = |c: &mut ChatScene| {
+        c.focus.focused = button;
+        c.activate(Control::Thread(0));
+        assert!(c.in_thread() && typed(c).is_empty());
+    };
+    let mut c = room(1440, 900);
+    open(&mut c);
+    assert_eq!(c.focus.focused, button);
+    // From its menu, which takes the keyboard with it, it is nowhere.
+    c.close_channel_panel();
+    c.focus.focused = Some(Control::Input);
+    c.open_entry_thread(0);
+    assert!(c.in_thread() && c.focus.focused.is_none());
+    // The button is out of sight under a thread as wide as the room, and
+    // the keys that scrolled the room turn the thread.
+    let mut c = room(420, 720);
+    c.channel_threads(0, threads(&[("0", 40)]));
+    open(&mut c);
+    assert!(c.room_covered() && c.focus.focused.is_none());
+    c.thread_result(ResultView::Thread("0".into(), rows(40)));
+    let at = |c: &ChatScene| c.panel.reader.as_ref().unwrap().timeline.offset();
+    let (room, end) = (c.room().timeline.offset(), at(&c));
+    c.event(Event::Key(Key::PageUp), 0);
+    assert!(at(&c) < end);
+    c.event(Event::Key(Key::End), 0);
+    assert_eq!((c.room().timeline.offset(), at(&c)), (room, end));
+    // Ctrl+A takes the thread's words too, not the hidden room's.
+    c.event(Event::Key(Key::SelectAll), 0);
+    c.event(Event::Key(Key::Copy), 0);
+    let Some(Action::Copy(words)) = c.take_action() else {
+        panic!("nothing is copied")
+    };
+    assert!(words.matches("Kto idzie").count() > 1, "{words}");
 }
 
 /// A thread is no drawer on the web: the settings open over it at every

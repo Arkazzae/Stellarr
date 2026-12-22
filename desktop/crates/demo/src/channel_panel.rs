@@ -399,6 +399,12 @@ impl ChatScene {
             self.preedit.clear()
         }
         self.panel.clear();
+        // Its row in the rail goes with it unless the list was open.
+        if let Some(Control::ThreadRow(i, n)) = self.focus.focused
+            && n >= self.listed_threads(i)
+        {
+            self.focus.focused = None
+        }
         self.relayout()
     }
     /// Shows message `id` of text channel `channel` in the transcript, as the

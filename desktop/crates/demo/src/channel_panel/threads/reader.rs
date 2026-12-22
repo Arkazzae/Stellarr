@@ -5,7 +5,7 @@ use crate::code::keys::Typed;
 use crate::composer::chips::{self, Strip};
 use crate::composer::{self, Go, Look, Site};
 use crate::select::List;
-use crate::smooth::page_step;
+use crate::smooth::{key_step, page_step};
 use crate::transcript::EditPart;
 use stellarr_client::chat_ops::agenda::clock::Timestamp;
 
@@ -395,6 +395,14 @@ impl ChatScene {
         let empty = Draft::new();
         let draft = self.thread_draft().unwrap_or(&empty);
         let hand = self.draft_hand(draft, self.geometry.w);
+        let covered = self.room_covered() && self.focus.focused != Some(Control::Query);
+        // Escape closes a thread from where opening it leaves the keyboard.
+        let left = matches!(
+            self.focus.focused,
+            None | Some(Control::ThreadRow(..) | Control::Thread(_))
+        );
+        let escapes =
+            left && matches!(e, Event::Key(Key::Escape)) && (covered || !self.room_has_layers());
         let p = &mut self.panel;
         if !matches!(e, Event::Move(..)) {
             p.selecting = false
@@ -626,7 +634,13 @@ impl ChatScene {
                 return false;
             }
             Event::Up | Event::Scroll(_) | Event::Aside(_) => return false,
-            _ if !p.focused => return false,
+            // Nothing of the room shows then, so what scrolls it by keys
+            // scrolls the thread.
+            Event::Key(k) if covered && !p.focused && key_step(*k, b.height).is_some() => {
+                let step = key_step(*k, b.height).unwrap_or_default();
+                current.timeline.scroll_by(step)
+            }
+            _ if !p.focused && !escapes => return false,
             // There is no field to write in meanwhile.
             Event::Text(_) | Event::Preedit(_) | Event::Extend(_) if taping => {}
             Event::Key(k) if taping && !matches!(k, Key::PageUp | Key::PageDown) => {}

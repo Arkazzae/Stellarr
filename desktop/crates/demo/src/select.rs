@@ -491,7 +491,10 @@ impl ChatScene {
     }
     /// Ctrl+A outside a field takes all the words of the transcript.
     pub(crate) fn pick_all(&mut self) -> bool {
-        let Some(words) = self.pick_words(List::Front) else {
+        // A thread that covers the room is all there is to see.
+        let covered = self.room_covered();
+        let list = if covered { List::Thread } else { List::Front };
+        let Some(words) = self.pick_words(list) else {
             return false;
         };
         let has = |i: &usize| words.rows[*i].has_words();
@@ -500,7 +503,7 @@ impl ChatScene {
             return false;
         };
         let (from, to) = ((first, At::default()), (last, words.rows[last].words_end()));
-        self.picked.selection = self.pick_new(List::Front, By::Letters, from..from, to..to);
+        self.picked.selection = self.pick_new(list, By::Letters, from..from, to..to);
         true
     }
 

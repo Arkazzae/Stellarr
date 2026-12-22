@@ -125,12 +125,14 @@ pub(super) fn rows(count: usize) -> Vec<Wire> {
         })
         .collect()
 }
+/// The thread read, with the keyboard in its field, as after a press there.
 pub(super) fn load(c: &mut ChatScene, expanded: bool, count: usize) {
     c.open_thread(0, "0".into(), expanded);
     let Some(Action::Lookup(0, token, Some(Op::Thread(id)))) = c.take_action() else {
         panic!()
     };
-    c.lookup_result(0, token, ResultView::Thread(id, rows(count)))
+    c.lookup_result(0, token, ResultView::Thread(id, rows(count)));
+    c.thread_field_focus()
 }
 /// Goes on with Tab until the keyboard is on `stop`.
 fn tab_to(c: &mut ChatScene, reverse: bool, stop: Hit) {
@@ -218,6 +220,7 @@ fn a_thread_of_another_channel_opens_there_and_revocation_discards_results() {
     };
     assert!(c.thread_read_due().is_none());
     c.lookup_result(1, token, ResultView::Thread(id, rows(3)));
+    c.thread_field_focus();
     c.event(Event::Text("private".into()), 0);
     c.shell.order = vec![0];
     c.retain_threads();
@@ -691,6 +694,7 @@ fn rail_click_and_lost_access_never_resurrect_a_draft_or_attachment() {
     };
     scene.lookup_result(0, token, ResultView::Thread(id, rows(2)));
     assert!(scene.panel.reader.as_ref().unwrap().expanded);
+    scene.thread_field_focus();
     scene.event(Event::Text("secret".into()), 0);
     scene.event(Event::Drop("file.png".into()), 0);
     assert!(scene.chips.any(thread_place()));

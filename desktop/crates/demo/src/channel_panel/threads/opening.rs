@@ -81,6 +81,7 @@ impl ChatScene {
         rows.iter().any(|m| m.id == id).then_some(rows)
     }
     fn show_thread(&mut self, target: Target, expanded: bool) {
+        let from = self.focus.focused;
         if self.panel.reading() {
             self.close_channel_panel()
         }
@@ -92,7 +93,6 @@ impl ChatScene {
         self.preedit.clear();
         self.panel.clear();
         self.panel.open = true;
-        self.panel.focused = true;
         self.panel.channel = target.0;
         self.panel.reader = Some(Reader {
             down: None,
@@ -113,6 +113,22 @@ impl ChatScene {
             error: None,
         });
         self.relayout();
+        self.focus_opened_thread(from);
+    }
+    /// The web's `useThreadFocus`: however a thread was opened, the keyboard
+    /// goes to its row in the rail and never to its field. Without a row on
+    /// screen it stays on the message's button `from`, if that opened the
+    /// thread and still shows.
+    fn focus_opened_thread(&mut self, from: Option<Control>) {
+        let Some((i, id)) = self.panel.thread_place() else {
+            return;
+        };
+        let row = self.rail_row_of_thread(i, id).map(|n| ThreadRow(i, n));
+        if let Some(row) = row.filter(|_| self.rail_shown()) {
+            return self.focus_shown(Some(row));
+        }
+        let button = from.filter(|c| matches!(c, Control::Thread(_)));
+        self.focus.focused = button.filter(|_| !self.room_covered());
     }
     /// The read of a thread in another channel, once that channel is open.
     pub(super) fn thread_read_due(&mut self) -> Option<Action> {
@@ -191,6 +207,10 @@ impl ChatScene {
             Some(thread) => Some(&thread.root.id),
             None => self.unsent_threads(i).get(n - list.len()).copied(),
         }
+    }
+    /// The place of the thread under `id` among them.
+    pub(crate) fn rail_row_of_thread(&self, i: usize, id: &str) -> Option<usize> {
+        (0..self.thread_count(i)).find(|&n| self.thread_root(i, n) == Some(id))
     }
     /// What the rail says of the `n`th: the first message's words, then who
     /// wrote it and how many answers it has.
