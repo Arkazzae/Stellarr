@@ -138,7 +138,6 @@ async fn explicit_retry_after_lost_direct_ack_reuses_uploads_and_envelope() {
             let post = social::transfer(api.clone(), make(), &vault)
                 .unwrap()
                 .await
-                .unwrap()
                 .unwrap();
             let response = post.send(&api, &mut vault, me).await;
             if attempt == 0 {

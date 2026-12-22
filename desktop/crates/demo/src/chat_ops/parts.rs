@@ -23,8 +23,7 @@ pub(crate) fn is_picture(f: &Attachment) -> bool {
 
 /// A file of an encrypted message, whose bytes are opened on this device.
 pub(crate) fn sealed(f: &Attachment) -> bool {
-    let source = f.preview_url.as_deref();
-    source.is_some_and(|source| source.starts_with(stellarr_client::social::SEALED))
+    f.id.starts_with(stellarr_client::social::SEALED)
 }
 
 /// How a file stands under its message.
@@ -127,7 +126,7 @@ impl Row {
         let shut = sealed(f) && !matches!(self.known(f), Shape::Known(..));
         if is_picture(f) && !shut {
             Stands::Picture
-        } else if self.private().is_none() && clips::plays(f).is_some() {
+        } else if clips::plays(f).is_some() {
             Stands::Player
         } else {
             Stands::Card

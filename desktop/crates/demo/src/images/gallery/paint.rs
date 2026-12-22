@@ -135,15 +135,15 @@ impl ChatScene {
             COUNT.draw(s, end, at.bar.y + centred(12, 56), &count, dim);
             end -= 12;
         }
-        // A private picture is saved by its conversation, which tells how
-        // it went.
-        let note = match g.sealed {
-            Some(_) => self.social.told(),
-            None => g.note,
+        // A private picture is saved as its message's file is.
+        let saved = g.sealed.as_ref().and_then(|op| op.saves());
+        let note = match saved.and_then(|file| self.save_words(&file)) {
+            Some((words, _)) => words,
+            None => g.note.into(),
         };
         if !note.is_empty() {
-            end -= width(note, 12) as i32;
-            draw(s, end, at.bar.y + centred(12, 56), note, 12, body);
+            end -= width(&note, 12) as i32;
+            draw(s, end, at.bar.y + centred(12, 56), &note, 12, body);
             end -= 12;
         }
         view::label_face(

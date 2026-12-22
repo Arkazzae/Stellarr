@@ -2,6 +2,7 @@
 //! after a lost connection, and after a change it could not look at.
 use super::*;
 use stellarr_cache::{Cache, HistoryPage, Scope};
+use stellarr_client::social::{Op as Private, View};
 
 const OTHER: &str = "other";
 
@@ -313,39 +314,48 @@ fn social(state: &str) -> Value {
         {"id":"dm","peer":peer,"unread":0,"encryption":{"state":state}}]})
 }
 
-/// What the other person changed meanwhile is known before a word goes out.
-#[test]
-fn private_messages_wait_until_the_conversation_was_asked_for_again() {
-    use stellarr_client::social::{Op, View};
-    const LISTS: &str = "GET /api/social";
-    let mut live = Live::new();
-    let answer = |live: &Live, path: &str, data: Value| {
-        let asked = live.server.accept_foreground(path);
-        live.server.reply(asked, path, data);
-    };
-    let heard = |live: &Live| loop {
+const LISTS: &str = "GET /api/social";
+fn answer(live: &Live, path: &str, data: Value) {
+    let asked = live.server.accept_foreground(path);
+    live.server.reply(asked, path, data);
+}
+fn heard(live: &Live) -> View {
+    loop {
         match live.next() {
             Event::Social(view) => return view,
             Event::Ended(reason) | Event::Error(reason) => panic!("{reason}"),
             _ => {}
         }
-    };
-    let send = |live: &Live| {
-        let op = Op::Send {
-            conversation: "dm".into(),
-            peer: "them".into(),
-            text: "tajne".into(),
-            key: new_message_id(),
-        };
-        assert!(live.client.command(Command::Social(op)));
-    };
-    let read = Command::Social(Op::Read("dm".into(), None));
+    }
+}
+/// Opens the conversation, a plain one.
+fn open_plain(live: &Live) {
+    let read = Command::Social(Private::Read("dm".into(), None));
     assert!(live.client.command(read));
     let page = json!({"messages":[],"nextCursor":null});
-    answer(&live, "GET /api/social/conversations/dm/messages", page);
-    answer(&live, LISTS, social("off"));
-    let view = heard(&live);
+    answer(live, "GET /api/social/conversations/dm/messages", page);
+    answer(live, LISTS, social("off"));
+    let view = heard(live);
     assert!(matches!(&view, View::Conversation(list, ..) if list.conversations[0].plain()));
+}
+/// Sends a message there and returns the id it goes under.
+fn send(live: &Live) -> String {
+    let key = new_message_id();
+    let op = Private::Send {
+        conversation: "dm".into(),
+        peer: "them".into(),
+        text: "tajne".into(),
+        key: key.clone(),
+    };
+    assert!(live.client.command(Command::Social(op)));
+    key
+}
+
+/// What the other person changed meanwhile is known before a word goes out.
+#[test]
+fn private_messages_wait_until_the_conversation_was_asked_for_again() {
+    let mut live = Live::new();
+    open_plain(&live);
 
     live.reconnect();
     live.answer(seen(&["general", OTHER]));
@@ -407,4 +417,42 @@ fn a_file_being_saved_goes_on_while_away_and_ends_with_the_session() {
     if let Err(e) = asked.read_to_end(&mut Vec::new()) {
         assert!(matches!(e.kind(), ConnectionReset | ConnectionAborted));
     }
+}
+
+/// The same for one of a private message, which holds up nothing that is
+/// sent there meanwhile.
+#[test]
+fn a_private_file_being_saved_keeps_no_message_or_file_back() {
+    use stellarr_client::chat_ops::uploads::Source;
+    let live = Live::new();
+    open_plain(&live);
+    let file = json!({"id":"asset","name":"a.bin","size":10,
+        "contentType":"application/octet-stream"});
+    let file = Box::new(serde_json::from_value(file).unwrap());
+    let save = Command::Social(Private::SaveFile(file));
+    assert!(live.client.command(save));
+    let saved = live.server.accept_foreground("GET /assets/asset");
+
+    let key = send(&live);
+    answer(&live, LISTS, social("off"));
+    let author = json!({"id":"user","username":"user","displayName":"Test"});
+    let sent = json!({"id":key,"channelId":"dm","author":author,"content":"tajne",
+        "createdAt":"2025-01-01T10:00:01Z","encrypted":null,"system":null,"attachments":[]});
+    answer(&live, "POST /api/social/conversations/dm/messages", sent);
+    assert!(matches!(heard(&live), View::Sent(message) if message.id == key));
+    let source = Source::Bytes {
+        name: "b.txt".into(),
+        data: std::sync::Arc::from(*b"b"),
+    };
+    let op = Private::SendFile {
+        conversation: "dm".into(),
+        peer: "them".into(),
+        text: String::new(),
+        key: new_message_id(),
+        files: vec![source.into()],
+    };
+    assert!(live.client.command(Command::Social(op)));
+    answer(&live, LISTS, social("off"));
+    live.server.accept_foreground("POST /api/uploads/images");
+    drop(saved);
 }

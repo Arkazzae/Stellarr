@@ -221,7 +221,8 @@ pub enum View {
     Invited(String, Invite, State),
     Changed(String, Option<Encryption>),
     AccountChanged,
-    Saved,
+    /// The saving of this file did not start.
+    Unsaved(String, &'static str),
     Preview(String, String, crate::images::Picture),
     /// A file that was asked for to be played, or how that went.
     Media(crate::media::Fetched),
@@ -276,16 +277,22 @@ impl Op {
     pub fn is_transfer(&self) -> bool {
         matches!(
             self,
-            Self::Plan(..)
-                | Self::Download(..)
-                | Self::Preview(..)
-                | Self::SendFile { .. }
-                | Self::SaveFile(_)
-                | Self::Sealed { .. }
+            Self::Plan(..) | Self::Preview(..) | Self::SendFile { .. } | Self::Sealed { .. }
         )
+    }
+    /// The id of the file this saves, as its message's row knows it.
+    pub fn saves(&self) -> Option<String> {
+        match self {
+            Self::SaveFile(file) => Some(file.id.clone()),
+            Self::Download(.., file) => Some(format!("{SEALED}{file}")),
+            _ => None,
+        }
     }
     /// What answers for this operation when it was never sent.
     pub fn refused(&self, why: &'static str) -> View {
+        if let Some(file) = self.saves() {
+            return View::Unsaved(file, why);
+        }
         match self {
             // Scrolling asks for it, so its failure stops nothing else.
             Self::Read(id, Some(cursor)) => View::NoOlder(id.clone(), cursor.clone()),
@@ -434,14 +441,12 @@ impl Submission {
     }
 }
 
-pub(crate) type Transfer =
-    std::pin::Pin<Box<dyn Future<Output = ResultWire<Option<Submission>>> + Send>>;
+pub(crate) type Transfer = std::pin::Pin<Box<dyn Future<Output = ResultWire<Submission>> + Send>>;
 pub(crate) fn transfer(
     api: std::sync::Arc<Api>,
     op: Op,
     vault: &crate::e2ee::Vault,
 ) -> ResultWire<Transfer> {
-    let preview = matches!(op, Op::Preview(..));
     match op {
         Op::Plan(
             conversation,
@@ -462,20 +467,15 @@ pub(crate) fn transfer(
                     plain_call(&api, &conversation, &peer).await?;
                     files.push(crate::chat_ops::upload(&api, file.source).await?.id);
                 }
-                Ok(Some(Submission::Planned {
+                Ok(Submission::Planned {
                     conversation,
                     peer,
                     text,
                     at,
                     files,
-                }))
+                })
             })))
         }
-        Op::SaveFile(file) => Ok(Box::pin(vault.guarded(async move {
-            let dir = crate::system::downloads().ok_or(INVALID)?;
-            crate::chat_ops::download(&api, &file, &dir, &Default::default()).await?;
-            Ok(None)
-        }))),
         Op::SendFile {
             conversation,
             peer,
@@ -503,7 +503,7 @@ pub(crate) fn transfer(
                     }
                     ids
                 };
-                Ok(Some(Submission::Message {
+                Ok(Submission::Message {
                     conversation,
                     peer,
                     text,
@@ -511,16 +511,14 @@ pub(crate) fn transfer(
                     binding: Some(binding),
                     encrypted: None,
                     ids,
-                }))
+                })
             })))
         }
-        Op::Download(id, author, message, data, file)
-        | Op::Preview(id, author, message, data, file) => {
-            let download = vault.download(api, [&id, &author, &message], &data, &file, preview)?;
+        Op::Preview(id, author, message, data, file) => {
+            let found = vault.find([&id, &author, &message], &data, &file)?;
             Ok(Box::pin(vault.guarded(async move {
-                Ok(download
-                    .await?
-                    .map(|picture| Submission::Preview(id, file, picture)))
+                let picture = found.preview(&api).await?;
+                Ok(Submission::Preview(id, file, picture))
             })))
         }
         Op::Sealed {
@@ -545,7 +543,7 @@ pub(crate) fn transfer(
                     None => crate::e2ee::Outgoing::upload(&api, files).await?,
                 };
                 let ids = outgoing.ids();
-                Ok(Some(Submission::Message {
+                Ok(Submission::Message {
                     conversation,
                     peer,
                     text,
@@ -553,11 +551,43 @@ pub(crate) fn transfer(
                     binding: Some(binding),
                     encrypted: Some(outgoing),
                     ids,
-                }))
+                })
             })))
         }
         _ => Err(INVALID),
     }
+}
+
+/// Saves a file of a private message, beside everything else that goes on.
+/// One out of an encrypted message stops when its keys go.
+pub(crate) fn save(
+    api: std::sync::Arc<Api>,
+    op: Op,
+    vault: &crate::e2ee::Vault,
+    jobs: &mut crate::chat_ops::saves::Jobs,
+) -> ResultWire<()> {
+    let id = op.saves().ok_or(INVALID)?;
+    if jobs.saving(&id) {
+        return Ok(());
+    }
+    match op {
+        Op::SaveFile(file) => jobs.run(id, move |count| async move {
+            count
+                .size
+                .store(file.size, std::sync::atomic::Ordering::Relaxed);
+            let dir = crate::system::downloads().ok_or(INVALID)?;
+            crate::chat_ops::download(&api, &file, &dir, &count.got).await
+        }),
+        Op::Download(conversation, author, message, data, file) => {
+            let found = vault.find([&conversation, &author, &message], &data, &file)?;
+            let found = found.savable()?;
+            jobs.run(id, |count| {
+                vault.guarded(async move { found.save(&api, &count).await })
+            });
+        }
+        _ => return Err(INVALID),
+    }
+    Ok(())
 }
 
 // How long opening a conversation may read keys, the account, the backup and
@@ -985,7 +1015,9 @@ impl Message {
             .filter(|f| valid_id(&f.id))
     }
     /// The files of an encrypted message this device opened. None has an
-    /// address, only what stands for one, whatever the message says.
+    /// address, only what stands for one, whatever the message says; the id
+    /// its sender wrote is marked too, so it never passes for the id of
+    /// another message's file.
     pub fn private_files(&self) -> impl Iterator<Item = stellarr_cache::Attachment> + '_ {
         let files = self.attachments.iter().filter(|_| self.decrypted);
         files.filter_map(|file| {
@@ -1009,7 +1041,7 @@ impl Message {
                     .as_f64()
                     .map(stellarr_cache::Seconds),
                 poster_url: opened("posterUrl"),
-                id,
+                id: format!("{SEALED}{id}"),
             })
         })
     }

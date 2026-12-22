@@ -10,11 +10,12 @@ use super::beside::Place;
 use super::notices::{self, Stands, Strip};
 use super::panel::person_of;
 use super::*;
+use crate::chat_ops::ClipPart;
 use crate::reading::{AT_BOTTOM, OLDER_MARGIN};
 use crate::transcript::{Front, OLDER_BAND, Spot};
 use std::collections::HashMap;
 use stellarr_client::chat_ops::Attachment;
-use stellarr_client::social::PICTURE;
+use stellarr_client::social::{PICTURE, SEALED};
 
 /// A private message, as its row and what is pressed on it know it. The
 /// conversation's beginning, which is no message, has the empty one.
@@ -56,6 +57,8 @@ pub(super) enum RowPart {
     Open(usize),
     /// The button that saves a file.
     Fetch(usize),
+    /// A part of a sound's or a video's player.
+    Clip(usize, ClipPart),
     /// Whose it is, by the name, or by the face, where the keyboard has no
     /// second stop.
     Author(bool),
@@ -267,6 +270,10 @@ impl Panel {
         let (_, page) = self.conversation.as_ref()?;
         page.messages.iter().find(|m| m.id == id.0)
     }
+    /// File `n` under the message `id`, as its row has it.
+    pub(super) fn private_file(&self, id: &PrivateId, n: usize) -> Option<&Attachment> {
+        self.talk.rows[self.talk.place(id)?].files().get(n)
+    }
     /// Saving file `n` of the message, or opening it when `show`.
     pub(super) fn file_op(&self, id: &PrivateId, n: usize, show: bool) -> Option<Op> {
         let message = self.private_message(id)?;
@@ -274,13 +281,14 @@ impl Panel {
             return (message.plain_files().nth(n)).map(|f| Op::SaveFile(Box::new(f)));
         }
         let wanted = message.private_files().nth(n)?.id;
+        let wanted = wanted.strip_prefix(SEALED)?;
         let mut ops: Box<dyn Iterator<Item = (&str, Op)>> = if show {
             Box::new(message.private_previews())
         } else {
             Box::new(message.downloads())
         };
         ops.find_map(|(_, op)| match &op {
-            Op::Download(.., file) | Op::Preview(.., file) if *file == wanted => Some(op),
+            Op::Download(.., file) | Op::Preview(.., file) if file == wanted => Some(op),
             _ => None,
         })
     }
@@ -341,6 +349,7 @@ impl ChatScene {
         let (i, part) = match c {
             Control::Picture(i, n) => (i, RowPart::Picture(n)),
             Control::Fetch(i, n) => (i, RowPart::Fetch(n)),
+            Control::Clip(i, n, part) => (i, RowPart::Clip(n, part)),
             _ => return (false, false),
         };
         let p = &self.social;
@@ -350,6 +359,65 @@ impl ChatScene {
         let on =
             |b: &Option<Button>| matches!(b, Some(Button::Row(of, at)) if of == id && *at == part);
         (on(&p.hover), self.keyed(on(&p.home.focus)))
+    }
+    /// The control of a file that has the keyboard, or that the pointer is
+    /// on.
+    pub(crate) fn private_spot(&self) -> Option<Control> {
+        let p = &self.social;
+        let keyed = p.home.focus.as_ref().filter(|_| self.keyboard_led());
+        let Button::Row(id, part) = keyed.or(p.hover.as_ref())? else {
+            return None;
+        };
+        let i = p.talk.place(id)?;
+        match *part {
+            RowPart::Fetch(n) => Some(Control::Fetch(i, n)),
+            RowPart::Clip(n, part) => Some(Control::Clip(i, n, part)),
+            _ => None,
+        }
+    }
+    /// Saves file `n` of the message.
+    pub(crate) fn save_private_file(&mut self, id: &PrivateId, n: usize) {
+        if let Some(op) = self.social.file_op(id, n, false) {
+            self.save_private(op);
+        }
+    }
+    /// Gives the keyboard to a part of the player at file `n`.
+    pub(crate) fn focus_private_clip(&mut self, id: &PrivateId, n: usize, part: ClipPart) {
+        self.focus_on(Button::Row(id.clone(), RowPart::Clip(n, part)));
+    }
+    /// The pointer and the keys on a message's player, as a channel's row
+    /// takes them. True when it was theirs.
+    pub(super) fn talk_clip_event(&mut self, event: &Event) -> bool {
+        let held = match event {
+            Event::Move(..) | Event::Up if self.clip_dragged() => return self.clip_event(event),
+            Event::Down => &self.social.hover,
+            Event::Key(_) => &self.social.home.focus,
+            _ => return false,
+        };
+        let Some(button) = held.clone() else {
+            return false;
+        };
+        let Button::Row(id, RowPart::Clip(n, part)) = &button else {
+            return false;
+        };
+        let talk = &self.social.talk;
+        let row = talk.place(id).map(|i| &talk.rows[i]);
+        let Some(of) = row.and_then(|row| row.carried(*n)) else {
+            return false;
+        };
+        if let Event::Key(key) = event {
+            return self.clip_key(&of, *part, *key);
+        }
+        let mut controls = self.social_buttons().into_iter();
+        let Some((_, track, _)) = controls.find(|(b, ..)| *b == button) else {
+            return false;
+        };
+        if !self.clip_grab(&of, *part, track) {
+            return false;
+        }
+        self.social.pressed = None;
+        self.focus_on(button);
+        true
     }
     /// Where the conversation's rows go now, if they are on screen at all.
     fn talk_laid(&self) -> Option<Laid> {
@@ -695,8 +763,8 @@ impl ChatScene {
                     let front = self.private_front();
                     front.and_then(|f| f.author(i)).map(|[_, name]| (name, 4))
                 }
-                // The card draws its button's.
-                RowPart::Fetch(_) | RowPart::Text => None,
+                // The card draws its button's, and the player its parts'.
+                RowPart::Fetch(_) | RowPart::Clip(..) | RowPart::Text => None,
             };
             if let Some((r, radius)) = ring {
                 self.rail_ring(s, r, radius, 0, false);
@@ -797,6 +865,11 @@ impl ChatScene {
                     push(RowPart::Fetch(n), r);
                 }
             }
+            for (c, r) in self.clip_controls(i) {
+                if let Control::Clip(_, n, part) = c {
+                    push(RowPart::Clip(n, part), self.clip_reach(part, r));
+                }
+            }
             for (n, r) in self.placed_files(i) {
                 use crate::chat_ops::parts::{Stands, is_picture};
                 let f = &private.files[n];
@@ -838,7 +911,11 @@ impl ChatScene {
                 self.social.hover = None;
                 self.show_person(person, anchor);
             }
-            RowPart::Fetch(n) => return self.social.file_op(id, n, false),
+            RowPart::Fetch(n) => self.save_private_file(id, n),
+            RowPart::Clip(n, part) => {
+                let of = self.social.talk.rows[i].carried(n)?;
+                self.clip_press(&of, part);
+            }
             RowPart::Open(n) => return self.social.file_op(id, n, true),
             RowPart::Picture(n) => {
                 // The row has a smaller copy, and the file itself is opened
@@ -865,6 +942,9 @@ impl ChatScene {
     pub(super) fn row_part_name(&self, id: &PrivateId, part: RowPart) -> Option<String> {
         match part {
             RowPart::Fetch(n) => self.fetch_name(self.social.talk.place(id)?, n),
+            RowPart::Clip(n, part) => {
+                Some(self.clip_words(self.social.private_file(id, n)?, part).0)
+            }
             RowPart::Open(_) => {
                 Some(tr!("Pokaż podgląd", "Show preview", "Vorschau anzeigen").into())
             }

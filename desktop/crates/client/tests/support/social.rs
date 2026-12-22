@@ -1,6 +1,10 @@
 use super::*;
+use std::collections::HashSet;
 use stellarr_client::chat_ops::uploads::{Source, Waiting};
-use stellarr_client::social::{Op, Page, View};
+use stellarr_client::images::Wants;
+use stellarr_client::media::{Clip, Input, Kind, Source as Opened};
+use stellarr_client::social::{Message as Private, Op, Page, View};
+use stellarr_client::voice::clip;
 
 fn waiting(path: &std::path::Path) -> Waiting {
     Source::Path(path.to_owned()).into()
@@ -33,6 +37,138 @@ fn unlocked(answer: View) -> Page {
     match answer {
         View::Unlocked(_, page) => page,
         other => panic!("not unlocked: {other:?}"),
+    }
+}
+
+/// What `found` takes out of the first event it knows.
+async fn next<T>(client: &Client, notify: &Notify, found: impl Fn(Event) -> Option<T>) -> T {
+    let heard = async {
+        loop {
+            while let Some(event) = client.try_recv() {
+                if let Some(found) = found(event) {
+                    return found;
+                }
+            }
+            notify.notified().await;
+        }
+    };
+    let limit = Duration::from_secs(60);
+    let heard = tokio::time::timeout(limit, heard).await;
+    heard.expect("the event did not come")
+}
+/// A tenth of a second of sound that nothing else holds.
+fn noise() -> Vec<u8> {
+    let data: Vec<u8> = std::iter::repeat_with(new_message_id)
+        .flat_map(String::into_bytes)
+        .take(9600)
+        .collect();
+    let mut wav = b"RIFF\x00\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00".to_vec();
+    wav.extend(48_000u32.to_le_bytes());
+    wav.extend(96_000u32.to_le_bytes());
+    wav.extend(b"\x02\x00\x10\x00data");
+    wav.extend((data.len() as u32).to_le_bytes());
+    wav.extend(data);
+    let size = wav.len() as u32 - 8;
+    wav[4..8].copy_from_slice(&size.to_le_bytes());
+    wav
+}
+/// The files in the temporary folder.
+fn temporary() -> HashSet<PathBuf> {
+    let dir = std::fs::read_dir(std::env::temp_dir()).unwrap();
+    dir.flatten().map(|entry| entry.path()).collect()
+}
+/// What a press of play on `file` gets.
+async fn pressed(client: &Client, notify: &Notify, file: &stellarr_cache::Attachment) -> Opened {
+    assert!(client.command(Command::Social(Op::Play(Box::new(file.clone())))));
+    let came = next(client, notify, |e| match e {
+        Event::Social(View::Media(came)) if came.attachment == file.id => came.result,
+        _ => None,
+    });
+    came.await.expect("the file did not open")
+}
+
+/// A picture, a sound and a film to send in an encrypted message.
+struct Files {
+    paths: [PathBuf; 3],
+    sound: Vec<u8>,
+    film: Vec<u8>,
+}
+impl Files {
+    fn new(dir: &std::path::Path) -> Self {
+        let paths = ["sealed.png", "tone.wav", "film.webm"].map(|name| dir.join(name));
+        image::RgbImage::new(8, 8).save(&paths[0]).unwrap();
+        std::fs::write(&paths[1], noise()).unwrap();
+        if clip::ffmpeg_available() {
+            std::fs::rename(clip::synthetic(dir, 2).unwrap(), &paths[2]).unwrap();
+        } else {
+            std::fs::write(&paths[2], noise()).unwrap();
+        }
+        let [sound, film] = [1, 2].map(|n| std::fs::read(&paths[n]).unwrap());
+        Self { paths, sound, film }
+    }
+    fn waiting(&self) -> Vec<Waiting> {
+        self.paths.iter().map(|path| waiting(path)).collect()
+    }
+    /// `message` carries them: its row shows the picture, measures the sound
+    /// and plays both others, all out of memory, as no new file holds the
+    /// start of either. Without FFmpeg the film is opened and not played.
+    async fn open(
+        &self,
+        client: &Client,
+        notify: &Notify,
+        wants: &(Wants, Wants),
+        message: &Private,
+    ) {
+        let files: Vec<_> = message.private_files().collect();
+        let [photo, sound, film] = &files[..] else {
+            panic!("{files:?}")
+        };
+        let before = temporary();
+        let photo = photo.preview_url.clone().unwrap();
+        wants.0.set(vec![photo.clone()]);
+        let still = next(client, notify, |e| match e {
+            Event::Still(path, picture) if path == photo => Some(picture),
+            _ => None,
+        });
+        assert_eq!(still.await.unwrap().frames[0].rgba.len(), 8 * 8 * 4);
+        wants.1.set(vec![sound.id.clone()]);
+        let wave = next(client, notify, |e| match e {
+            Event::Wave(file, wave) if file == sound.id => Some(wave),
+            _ => None,
+        });
+        assert!((wave.await.unwrap().seconds - 0.1).abs() < 0.001);
+        // As the scene does once it has them, so that they can be asked for
+        // again.
+        wants.0.set(vec![]);
+        wants.1.set(vec![]);
+        let Opened::Sound(bytes) = pressed(client, notify, sound).await else {
+            panic!("the sound came as a film")
+        };
+        assert!(bytes[..] == self.sound[..]);
+        let opened = pressed(client, notify, film).await;
+        let Opened::Video(Input::Memory(bytes)) = &opened else {
+            panic!("the film is not in memory")
+        };
+        assert!(bytes[..] == self.film[..]);
+        if clip::ffmpeg_available() {
+            let mut player = Clip::new(Kind::Video, None);
+            assert!(player.toggle(None));
+            player.arrived(Ok(opened), None);
+            let shown = async {
+                while player.picture.is_none() {
+                    player.tick(None);
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            };
+            let shown = tokio::time::timeout(Duration::from_secs(30), shown).await;
+            shown.expect("the film showed no picture");
+        }
+        for path in temporary().difference(&before) {
+            let held = std::fs::read(path).unwrap_or_default();
+            for start in [&self.sound[..512], &self.film[..512]] {
+                assert!(!held.windows(512).any(|w| w == start), "{path:?}");
+            }
+        }
     }
 }
 
@@ -106,6 +242,11 @@ async fn exercise(encrypted: bool) {
         move || signal.notify_one(),
     )
     .unwrap();
+    let asked = |e: Event| match e {
+        Event::Wants(pictures, sounds) => Some((pictures, sounds)),
+        _ => None,
+    };
+    let wants = next(&client, &wake, asked).await;
     let submit = |op| call(&client, &wake, op);
     use stellarr_client::social::Invite;
     for (name, expected) in [("guestuser", Invite::Own), ("nobody-here", Invite::Unknown)] {
@@ -397,6 +538,18 @@ async fn exercise(encrypted: bool) {
         assert_eq!(room, id);
         assert_eq!(file, reply.attachments[1]["id"]);
         assert_eq!(decoded.frames[0].rgba.len(), 8 * 8 * 4);
+        let made = Files::new(&server.dir);
+        let files = submit(Op::Sealed {
+            files: made.waiting(),
+            conversation: id.clone(),
+            peer: peer.clone(),
+            text: String::new(),
+            key: new_message_id(),
+        });
+        let View::Sent(files) = files.await else {
+            panic!("the files were not sent")
+        };
+        made.open(&client, &wake, &wants, &files).await;
         let file_id = reply.attachments[0]["id"].as_str().unwrap();
         let bytes = owner
             .get(format!("{origin}/assets/{file_id}"))
@@ -699,6 +852,7 @@ async fn exercise(encrypted: bool) {
             move || notify.notify_one(),
         )
         .unwrap();
+        let owner_wants = next(&other, &signal, asked).await;
         let owner_call = |op| call(&other, &signal, op);
         let View::Prepared(Some(owner_code)) = owner_call(Op::Prepare).await else {
             panic!("prepare owner")
@@ -817,6 +971,19 @@ async fn exercise(encrypted: bool) {
         ));
         let open = Op::Unlock(id.clone(), request.user.id.clone(), code.clone());
         unlocked(submit(open).await);
+        // Files both sides open again after the other's keys have changed.
+        let made = Files::new(&server.dir);
+        let files = submit(Op::Sealed {
+            conversation: id.clone(),
+            peer: request.user.id.clone(),
+            text: String::new(),
+            key: new_message_id(),
+            files: made.waiting(),
+        });
+        let View::Sent(early) = files.await else {
+            panic!("the files were not sent")
+        };
+        made.open(&client, &wake, &wants, &early).await;
         // The owner signs in on another device, so the current epoch no
         // longer covers every key. Nothing locks: the guest's next message
         // makes a new epoch for today's keys, as the web does, and the
@@ -904,6 +1071,33 @@ async fn exercise(encrypted: bool) {
             View::Sent(_)
         ));
         heard(&client, &wake, &id, read("from the owner")).await;
+        // The files sent before open where they stood, and out of the
+        // history on both sides.
+        made.open(&client, &wake, &wants, &early).await;
+        let again = |page: Page| page.messages.into_iter().find(|m| m.id == early.id);
+        let open = Op::Unlock(id.clone(), request.user.id.clone(), code.clone());
+        let kept = again(unlocked(submit(open).await)).unwrap();
+        made.open(&client, &wake, &wants, &kept).await;
+        let open = Op::Unlock(id.clone(), guest_id.clone(), owner_code.clone());
+        let kept = again(unlocked(owner_call(open).await)).unwrap();
+        made.open(&other, &signal, &owner_wants, &kept).await;
+        // And so do those sealed for the new keys.
+        let made = Files::new(&server.dir);
+        let files = owner_call(Op::Sealed {
+            conversation: id.clone(),
+            peer: guest_id.clone(),
+            text: String::new(),
+            key: new_message_id(),
+            files: made.waiting(),
+        });
+        let View::Sent(late) = files.await else {
+            panic!("the files were not sent")
+        };
+        let late = next(&client, &wake, |e| match e {
+            Event::Direct(m) if m.id == late.id && m.decrypted => Some(m),
+            _ => None,
+        });
+        made.open(&client, &wake, &wants, &late.await).await;
         assert!(matches!(
             submit(Op::Safety(id.clone())).await,
             View::Safety(_)

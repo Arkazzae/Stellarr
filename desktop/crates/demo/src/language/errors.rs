@@ -225,6 +225,7 @@ messages! {
     ("Oznaczono jako przeczytane", "Marked as read", "Als gelesen markiert"),
     ("Zaplanowano wiadomość z załącznikami", "Message with attachments scheduled", "Nachricht mit Anhängen geplant"),
     ("Nie udało się przesłać pliku E2EE (limit 64 MiB).", "Encrypted file upload failed (64 MiB limit).", "Hochladen der verschlüsselten Datei fehlgeschlagen (max. 64 MiB)."),
+    ("Nie można zapisać pliku. Limit dla plików E2EE wynosi 64 MiB.", "Cannot save file. The limit for encrypted files is 64 MiB.", "Datei nicht speicherbar. Verschlüsselte Dateien: maximal 64 MiB."),
     ("Podgląd obrazu wymaga pliku do 16 MiB.", "Image previews require a file of up to 16 MiB.", "Bildvorschau nur für Dateien bis 16 MiB."),
     ("Nie można wyświetlić obrazu.", "Cannot display image.", "Bild kann nicht angezeigt werden."),
     ("Nie udało się uruchomić czatu.", "Cannot start chat.", "Chat konnte nicht gestartet werden."),

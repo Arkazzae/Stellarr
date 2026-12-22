@@ -1,11 +1,11 @@
 //! The waveforms of the sounds near the view, asked for before anyone
-//! presses play, as the web measures a sound when its card appears. A
-//! conversation asks for nothing: its files are fetched on a press.
+//! presses play, as the web measures a sound when its card appears.
 use super::*;
 use std::collections::HashMap;
 use stellarr_client::{
     images::Wants,
     media::{MAX_WAVE, Wave},
+    social::SEALED,
 };
 
 /// Rows over and under the view whose sounds are measured ahead.
@@ -19,6 +19,20 @@ pub(super) struct Waves {
     kept: HashMap<String, Option<Wave>>,
 }
 
+impl Waves {
+    /// Lets go of the sounds that `stays` says no to.
+    pub(super) fn keep(&mut self, stays: impl Fn(&str) -> bool) {
+        self.kept.retain(|id, _| stays(id));
+        let asked = self.asked.len();
+        self.asked.retain(|id| stays(id));
+        if self.asked.len() < asked
+            && let Some(wants) = &self.wants
+        {
+            wants.set(self.asked.clone());
+        }
+    }
+}
+
 impl ChatScene {
     pub fn sound_wants(&mut self, wants: Wants) {
         let waves = &mut self.clips.waves;
@@ -28,21 +42,33 @@ impl ChatScene {
         waves.wants = Some(wants);
     }
     pub fn wave(&mut self, file: String, wave: Option<Wave>) {
-        self.clips.waves.kept.insert(file, wave);
+        let waves = &mut self.clips.waves;
+        // It was on its way when its conversation closed.
+        if file.starts_with(SEALED) && !waves.asked.contains(&file) {
+            return;
+        }
+        waves.kept.insert(file, wave);
     }
     /// The sounds near the view whose shape no player has yet.
     fn sounds_unmeasured(&self) -> Vec<&Attachment> {
-        if self.social.open || self.rooms.is_empty() {
+        let private = self.social.open;
+        let shown = if private {
+            self.social.talk_rows()
+        } else {
+            let room = self.rooms.get(self.active);
+            room.map(|room| (room.messages.as_slice(), &room.timeline))
+        };
+        let Some((messages, timeline)) = shown else {
             return vec![];
-        }
-        let room = self.room();
-        let view = room.timeline.visible();
-        let near = view.start.saturating_sub(AHEAD)..(view.end + AHEAD).min(room.messages.len());
-        let rows = room.messages[near].iter();
-        rows.chain(self.panel.visible_thread_rows())
+        };
+        let view = timeline.visible();
+        let near = view.start.saturating_sub(AHEAD)..(view.end + AHEAD).min(messages.len());
+        let thread = (!private).then(|| self.panel.visible_thread_rows());
+        messages[near]
+            .iter()
+            .chain(thread.into_iter().flatten())
             .filter(|row| !row.outgoing())
-            .filter_map(Row::wire)
-            .flat_map(|m| &m.attachments)
+            .flat_map(Row::files)
             .filter(|f| f.size <= MAX_WAVE && plays(f) == Some(Kind::Sound))
             .filter(|f| self.clip(&f.id).is_none_or(|c| c.peaks.is_none()))
             .collect()
@@ -58,9 +84,9 @@ impl ChatScene {
                 None => missing.push(f.id.clone()),
             }
         }
-        let (room, any) = (self.active, !came.is_empty());
+        let any = !came.is_empty();
         for (f, wave) in came {
-            self.clip_player(&f, room).clip.learn(wave);
+            self.clip_player(&f).clip.learn(wave);
         }
         let waves = &mut self.clips.waves;
         if waves.asked != missing

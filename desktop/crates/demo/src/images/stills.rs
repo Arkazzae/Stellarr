@@ -69,16 +69,23 @@ fn pictures(row: &Row) -> impl Iterator<Item = Shown<'_>> {
         sent: parts::sealed(f).then(|| row.shape(f)),
         blur: f.placeholder.as_deref(),
     });
-    files.chain(row.cards().iter().filter_map(move |card| {
-        let path = card.thumb()?;
-        Some(Shown {
-            path: path.into(),
-            id: path,
-            known: row.found(path).unwrap_or(parts::Shape::Unknown),
-            sent: None,
-            blur: None,
-        })
+    let posters = row.private().into_iter().flat_map(|p| &p.files);
+    let posters = posters.filter_map(poster);
+    let thumbs = row.cards().iter().filter_map(|card| card.thumb());
+    files.chain(thumbs.chain(posters).map(move |path| Shown {
+        path: path.into(),
+        id: path,
+        known: row.found(path).unwrap_or(parts::Shape::Unknown),
+        sent: None,
+        blur: None,
     }))
+}
+/// Where the still of a conversation's video is, which shows before it
+/// plays. A channel's come with their messages.
+fn poster(f: &Attachment) -> Option<&str> {
+    let at = f.poster_url.as_deref()?;
+    let own = parts::sealed(f) && at.starts_with(SEALED);
+    (own || f.poster().is_some()).then_some(at)
 }
 
 impl Stills {
@@ -203,6 +210,15 @@ impl ChatScene {
         {
             wants.set(stills.asked.clone());
         }
+        self.forget_sealed_clips();
+    }
+    /// The still of a message's video, once it is in.
+    pub(crate) fn clip_poster(&self, f: &Attachment) -> Option<stellarr_ui::paint::Picture<'_>> {
+        let path = poster(f)?;
+        if self.social.open {
+            return self.images.stills.file(path).map(|(picture, _)| picture);
+        }
+        self.kept_picture(path)
     }
     /// Asks for the pictures near the view, runs the animated ones on it
     /// and gives a picture nobody measured its room.

@@ -257,7 +257,7 @@ impl ChatScene {
 
     fn paint_clip_sound(&self, s: &mut Surface, c: Shown, card: Rect) {
         let tones = self.appearance.tones;
-        let style = self.appearance.style;
+        let style = self.clip_style();
         let (f, state) = (c.f, c.state());
         s.rounded(card, 10, PANEL);
         s.border(card, 10, 1, tones.line_subtle);
@@ -378,7 +378,7 @@ impl ChatScene {
     /// The waveform: what has played, what a click would add, what is
     /// ahead, a line where the pointer is, and the time.
     fn paint_clip_wave(&self, s: &mut Surface, c: Shown, wave: Rect, time: Rect) {
-        let (f, state, style) = (c.f, c.state(), self.appearance.style);
+        let (f, state, style) = (c.f, c.state(), self.clip_style());
         let tones = self.appearance.tones;
         let seekable = self.clip_seekable(f);
         let hover = self.clip_held(c, Part::Seek).or_else(|| {
@@ -482,7 +482,7 @@ impl ChatScene {
         if let Some(p) = c.clip.and_then(|c| c.picture.as_ref()) {
             let r = contain(stage, p.width, p.height);
             s.cover(r, p.width, p.height, &p.rgba, round(r));
-        } else if let Some(p) = c.f.poster().and_then(|path| self.kept_picture(&path)) {
+        } else if let Some(p) = self.clip_poster(c.f) {
             let r = contain(stage, p.width, p.height);
             s.kept_cover(r, p, round(r));
         }
@@ -556,10 +556,15 @@ impl ChatScene {
             NEWS.draw(s, badge.x + 6, badge.y + centred(11, 20), words, ON_VEIL);
         }
         // The controls come with the pointer, and at once with the keyboard.
-        let near = self.clip_pointer(c).is_some_and(|(x, y)| stage.contains(x, y))
-            && c.key.is_none_or(|(i, n)| {
-                c.full || matches!(self.focus.hovered, Some(Control::Clip(a, b, _)) if (a, b) == (i, n))
-            });
+        let near = self.clip_pointer(c).is_some_and(|(x, y)| {
+            stage.contains(x, y)
+                && c.key.is_none_or(|(i, n)| match self.focus.hovered {
+                    _ if c.full => true,
+                    _ if self.social.open => self.private_row_at(x, y) == Some(i),
+                    Some(Control::Clip(a, b, _)) => (a, b) == (i, n),
+                    _ => false,
+                })
+        });
         let held = self.clips.drag.as_ref().is_some_and(|d| d.id == c.f.id);
         let reached = parts.iter().any(|(p, _)| self.clip_focused(c, *p));
         let level = s.ease(
@@ -648,11 +653,11 @@ impl ChatScene {
 
     /// The video over the whole window, while it is open.
     pub(crate) fn paint_clip_viewer(&self, s: &mut Surface) -> bool {
-        let Some((m, n, stage)) = self.clip_viewer_stage() else {
+        let Some((of, stage)) = self.clip_viewer_stage() else {
             return false;
         };
         s.clear(self.appearance.tones.surface_stage);
-        let f = &m.attachments[n];
+        let f = &of.file;
         let shown = Shown {
             f,
             clip: self.clip(&f.id),

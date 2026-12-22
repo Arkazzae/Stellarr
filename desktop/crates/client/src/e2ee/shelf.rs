@@ -3,6 +3,7 @@
 //! names a file by its id alone; what opens it stays here and goes with the
 //! conversation's keys. What was opened is handed on in memory and is
 //! written nowhere.
+pub(crate) use super::files::LIMIT;
 use super::{files::Sealed, *};
 use std::sync::{Arc, Mutex};
 
@@ -103,7 +104,7 @@ mod tests {
         let (events, mut heard) = tokio::sync::mpsc::channel(1);
         let api = Arc::new(api);
         let started = fetch::spawn_private(api.clone(), shelf.clone(), known, events);
-        assert!(started.attachment == FILM && started.result.is_none());
+        assert!(started.attachment == format!("sealed:{FILM}") && started.result.is_none());
         let Some(Event::Social(View::Media(came))) = heard.recv().await else {
             panic!("no answer")
         };
@@ -129,7 +130,20 @@ mod tests {
         assert_eq!(film.content_type, "video/webm");
         assert_eq!((film.width, film.height), (Some(640), None));
         assert_eq!(film.duration(), Some(2.5));
+        // Nor an id that any request to the server would take.
+        assert_eq!(film.id, format!("sealed:{FILM}"));
+        assert!(!crate::http::valid_id(&film.id));
         assert_eq!(film.preview_url, Some(format!("sealed:{FILM}")));
+        // What does not open here whole is saved or left, not played.
+        let sized = |id: &str, size| {
+            fetch::playable(&stellarr_cache::Attachment {
+                id: id.into(),
+                size,
+                ..film.clone()
+            })
+        };
+        assert!(sized(&film.id, LIMIT) && !sized(&film.id, LIMIT + 1));
+        assert!(sized(FILM, LIMIT + 1));
         assert_eq!(film.poster_url, Some(format!("sealed:{FRAME}")));
         assert_eq!(film.poster(), None);
         // Whatever the message says of itself.

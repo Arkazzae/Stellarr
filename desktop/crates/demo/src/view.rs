@@ -718,6 +718,7 @@ impl ChatScene {
             // The dock in the messages rail opens its panels as the server
             // rail's does.
             self.paint_dock_note(s);
+            self.paint_save_note(s);
             if !self.stage_shown() {
                 self.paint_pop(s);
             }

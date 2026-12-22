@@ -13,6 +13,8 @@ pub(crate) mod cards;
 mod clips;
 pub(crate) mod parts;
 pub(crate) use board::{Part as BoardPart, Soundboard};
+#[cfg(test)]
+pub(crate) use clips::tests as clip_tests;
 pub(crate) use clips::{Clips, Part as ClipPart, plays};
 mod event;
 #[cfg(test)]

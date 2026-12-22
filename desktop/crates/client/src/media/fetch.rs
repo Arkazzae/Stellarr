@@ -5,7 +5,7 @@
 use crate::{
     Event, NETWORK,
     chat_ops::{Attachment, ResultView, TRANSFER_TIMEOUT},
-    e2ee::shelf::Shelf,
+    e2ee::shelf::{self, Shelf},
     http::{Api, checked, valid_id},
     social::{SEALED, View},
     voice::{clip::Spool, input::Input},
@@ -58,6 +58,11 @@ pub fn playable(file: &Attachment) -> bool {
     } else {
         return false;
     };
+    let limit = if file.id.starts_with(SEALED) {
+        limit.min(shelf::LIMIT)
+    } else {
+        limit
+    };
     file.size > 0 && file.size <= limit
 }
 
@@ -96,11 +101,9 @@ pub(crate) fn spawn_private(
 ) -> Fetched {
     let attachment = file.id.clone();
     tokio::spawn(async move {
-        let address = file.preview_url.as_deref();
-        let result = if address.is_some_and(|at| at.starts_with(SEALED)) {
-            open(&api, &shelf, &file).await
-        } else {
-            fetch(&api, &file).await
+        let result = match file.id.strip_prefix(SEALED) {
+            Some(id) => open(&api, &shelf, id, &file).await,
+            None => fetch(&api, &file).await,
         };
         let fetched = Fetched {
             attachment: file.id,
@@ -113,11 +116,11 @@ pub(crate) fn spawn_private(
         result: None,
     }
 }
-async fn open(api: &Api, shelf: &Shelf, file: &Attachment) -> ResultWire<Source> {
+async fn open(api: &Api, shelf: &Shelf, id: &str, file: &Attachment) -> ResultWire<Source> {
     if !playable(file) {
         return Err(UNPLAYABLE);
     }
-    let bytes = shelf.open(api, &file.id, MAX_VIDEO).await?;
+    let bytes = shelf.open(api, id, MAX_VIDEO).await?;
     let bytes: Arc<[u8]> = bytes.as_slice().into();
     Ok(if file.content_type.starts_with("video/") {
         Source::Video(Input::memory(bytes))

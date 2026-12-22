@@ -28,7 +28,7 @@ const PIECES: usize = 8;
 /// file. A large one may take hours.
 const SILENCE: Duration = Duration::from_secs(60);
 const LONGEST: Duration = Duration::from_secs(24 * 60 * 60);
-const NOT_SAVED: &str = "Nie udało się zapisać pliku w folderze Pobrane.";
+pub(crate) const NOT_SAVED: &str = "Nie udało się zapisać pliku w folderze Pobrane.";
 
 /// Removes what was half saved when the app was closed. For its start.
 pub fn tidy() {
@@ -123,8 +123,8 @@ pub enum Step {
 /// What a save counts: the bytes in, and the size once the file is found.
 #[derive(Default)]
 pub(crate) struct Count {
-    pub(super) got: AtomicU64,
-    size: AtomicU64,
+    pub(crate) got: AtomicU64,
+    pub(crate) size: AtomicU64,
 }
 
 struct Job {
@@ -160,7 +160,7 @@ impl Jobs {
         message: String,
         id: String,
     ) -> ResultWire<()> {
-        if self.running.contains_key(&id) {
+        if self.saving(&id) {
             return Ok(());
         }
         validate_scope(api, cache, false)?;
@@ -174,7 +174,11 @@ impl Jobs {
         });
         Ok(())
     }
-    fn run<F>(&mut self, id: String, work: impl FnOnce(Arc<Count>) -> F)
+    pub(crate) fn saving(&self, id: &str) -> bool {
+        self.running.contains_key(id)
+    }
+    /// Saves the file known as `id`; `work` counts what is in.
+    pub(crate) fn run<F>(&mut self, id: String, work: impl FnOnce(Arc<Count>) -> F)
     where
         F: Future<Output = ResultWire<PathBuf>> + Send + 'static,
     {

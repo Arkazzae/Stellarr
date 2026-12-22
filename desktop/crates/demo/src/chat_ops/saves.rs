@@ -46,15 +46,25 @@ impl ChatScene {
     pub(crate) fn start_save(&mut self, message: &str, file: &str) {
         // The server finds a file by its message, which it has yet to get.
         let unsent = crate::outgoing::is_outgoing(message);
-        if unsent || matches!(self.save_of(file), Some(Save::Running(_))) {
-            return;
+        if !unsent && self.save_begins(file) {
+            let op = Op::Download(message.into(), file.into());
+            self.action = Some(Action::Chat(self.active, op));
         }
-        let saves = &mut self.entries.saves.0;
-        saves.insert(file.into(), Save::Running(0.));
-        self.action = Some(Action::Chat(
-            self.active,
-            Op::Download(message.into(), file.into()),
-        ));
+    }
+    /// Saves the file of a private message that `op` names.
+    pub(crate) fn save_private(&mut self, op: stellarr_client::social::Op) {
+        if op.saves().is_some_and(|file| self.save_begins(&file)) {
+            self.action = Some(Action::Social(op));
+        }
+    }
+    /// Marks `file` as on its way; false when it already is.
+    fn save_begins(&mut self, file: &str) -> bool {
+        let begins = !matches!(self.save_of(file), Some(Save::Running(_)));
+        if begins {
+            let saves = &mut self.entries.saves.0;
+            saves.insert(file.into(), Save::Running(0.));
+        }
+        begins
     }
     /// The worker's word on a file being saved, whatever channel is open by
     /// then.
@@ -116,7 +126,8 @@ impl ChatScene {
     }
     /// The download button of `file`, whose card is `r`.
     fn save_button(&self, file: &Attachment, r: Rect) -> Option<Rect> {
-        if !parts::is_picture(file) && plays(file).is_none() {
+        let picture = parts::is_picture(file) && !parts::sealed(file);
+        if !picture && plays(file).is_none() {
             return Some(cards::download_button(r, self.shell.coarse));
         }
         let mut parts = self.clip_parts(file, r).into_iter();
@@ -125,24 +136,29 @@ impl ChatScene {
     }
     /// The download button under the pointer or the keyboard, with its file.
     fn save_spot(&self) -> Option<(Rect, &str)> {
-        if let Some((file, r)) = self.thread_file_at() {
+        if !self.social.open
+            && let Some((file, r)) = self.thread_file_at()
+        {
             let (x, y) = self.panel.pointed()?;
             let button = self.save_button(file, r)?;
             return button.contains(x, y).then_some((button, &file.id));
         }
-        let keyed = self.focus.focused.filter(|_| self.keyboard_led());
-        let (Control::Fetch(i, n) | Control::Clip(i, n, ClipPart::Download)) =
-            keyed.or(self.focus.hovered)?
-        else {
+        let at = if self.social.open {
+            self.private_spot()
+        } else {
+            let keyed = self.focus.focused.filter(|_| self.keyboard_led());
+            keyed.or(self.focus.hovered)
+        };
+        let (Control::Fetch(i, n) | Control::Clip(i, n, ClipPart::Download)) = at? else {
             return None;
         };
-        let file = self.front().messages.get(i)?.wire()?.attachments.get(n)?;
+        let file = self.front().messages.get(i)?.files().get(n)?;
         let (_, r) = self.placed_files(i).find(|(k, _)| *k == n)?;
         Some((self.save_button(file, r)?, &file.id))
     }
     /// The note on a check mark, which says where the file went.
     pub(crate) fn paint_save_note(&self, s: &mut Surface) {
-        if self.overlay() || self.tools.is_open() {
+        if !self.social.open && self.overlay() || self.tools.is_open() {
             return;
         }
         let Some((r, file)) = self.save_spot() else {

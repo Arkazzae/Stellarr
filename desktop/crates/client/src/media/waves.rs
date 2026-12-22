@@ -1,11 +1,14 @@
 //! The waveforms of the sounds in messages, measured before anyone presses
 //! play, as the web's `useAudioPeaks`. The scene names the sounds near its
-//! view; each is fetched into memory, measured and let go.
+//! view; each is fetched into memory, one of an encrypted message opened
+//! there, measured and let go.
 use super::peaks::{self, Meter};
 use crate::{
     Event, Output,
+    e2ee::shelf::Shelf,
     http::{Api, valid_id},
     images::{download, stills::follow},
+    social::SEALED,
     voice::player,
 };
 use tokio::sync::watch;
@@ -35,7 +38,12 @@ pub(super) fn measured(bytes: &[u8]) -> Option<Wave> {
     })
 }
 
-async fn fetch(api: &Api, id: String) -> Option<Wave> {
+async fn fetch(api: &Api, shelf: &Shelf, id: String) -> Option<Wave> {
+    if let Some(id) = id.strip_prefix(SEALED) {
+        let bytes = shelf.open(api, id, MAX).await.ok()?;
+        let read = move || measured(&bytes);
+        return tokio::task::spawn_blocking(read).await.ok()?;
+    }
     if !valid_id(&id) {
         return None;
     }
@@ -44,6 +52,11 @@ async fn fetch(api: &Api, id: String) -> Option<Wave> {
         .await
         .ok()?
 }
-pub(crate) async fn serve(api: Api, wanted: watch::Receiver<Vec<String>>, out: &Output) {
-    follow(wanted, 2, |id| fetch(&api, id), Event::Wave, out).await
+pub(crate) async fn serve(
+    api: Api,
+    shelf: Shelf,
+    wanted: watch::Receiver<Vec<String>>,
+    out: &Output,
+) {
+    follow(wanted, 2, |id| fetch(&api, &shelf, id), Event::Wave, out).await
 }

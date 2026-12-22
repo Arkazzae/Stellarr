@@ -329,10 +329,6 @@ impl Panel {
     pub(super) fn callable(&self, c: &Conversation) -> bool {
         self.can_call(c) && !self.differs_from(c)
     }
-    /// How the last thing asked for went, in the line over the field.
-    pub(super) fn told(&self) -> &'static str {
-        self.notice
-    }
     /// The open card's refusal, with the attempts left after a wrong code.
     pub(super) fn refusal(&self) -> std::borrow::Cow<'static, str> {
         let wrong = language::worker_message(stellarr_client::encryption::WRONG_CODE);
@@ -619,7 +615,14 @@ impl ChatScene {
             self.social.older_landed(&id, &cursor, None);
             return None;
         }
-        if let View::Media(_) = view {
+        if let View::Media(fetched) = view {
+            self.clip_result(fetched);
+            return None;
+        }
+        // Its button tells the reason.
+        if let View::Unsaved(file, why) = view {
+            let step = stellarr_client::chat_ops::saves::Step::Failed(why);
+            self.saving(&file, step, 0);
             return None;
         }
         if let View::BackupState(backup) = view {
@@ -924,6 +927,7 @@ impl ChatScene {
             | View::Older(..)
             | View::NoOlder(..)
             | View::Media(_)
+            | View::Unsaved(..)
             | View::Verification(..) => {
                 unreachable!()
             }
@@ -973,13 +977,6 @@ impl ChatScene {
                         self.private_gallery(name, picture, save);
                     }
                 }
-            }
-            View::Saved => {
-                p.notice = tr!(
-                    "Zapisano plik w folderze Pobrane.",
-                    "Saved the file to Downloads.",
-                    "Datei im Download-Ordner gespeichert."
-                )
             }
             View::Prepared(code) => {
                 p.saved = false;
@@ -1419,6 +1416,9 @@ impl ChatScene {
             Event::Move(x, y) => self.pointer = Some((x, y)),
             Event::Leave => self.pointer = None,
             _ => {}
+        }
+        if self.talk_clip_event(&event) {
+            return;
         }
         let area = self.social_area();
         let controls = self.social_buttons();

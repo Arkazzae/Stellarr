@@ -203,6 +203,7 @@ pub async fn run(
         let voice_api = chat.api.clone();
         let ends = chat.vault.ends.subscribe();
         let shelf = chat.vault.shelf.clone();
+        let wave_shelf = shelf.clone();
         let (key_requests, mut key_inbox) = mpsc::channel(1);
         let wallpaper_api = chat.api.clone();
         let gallery_api = chat.api.clone();
@@ -223,7 +224,7 @@ pub async fn run(
             _=crate::images::gallery::serve(gallery_api,requests,out)=>return Err(NETWORK),
             _=crate::images::serve(image_api,downloads,out)=>return Err(NETWORK),
             _=crate::images::stills::serve(still_api,shelf,wanted,out)=>return Err(NETWORK),
-            _=crate::media::waves::serve(wave_api,wanted_sounds,out)=>return Err(NETWORK),
+            _=crate::media::waves::serve(wave_api,wave_shelf,wanted_sounds,out)=>return Err(NETWORK),
         };
         // An ended session takes this device's encryption keys, its kept
         // session and its drafts with it.
@@ -1376,8 +1377,7 @@ impl Chat<'_> {
                     // Commit the encrypted message only after pending key
                     // events and cancellation have had a chance to run.
                     let result=match result {
-                        Ok(Some(post))=>post.send(&self.api,&mut self.vault,&self.cache.scope().user_id).await,
-                        Ok(None)=>Ok(View::Saved),
+                        Ok(post)=>post.send(&self.api,&mut self.vault,&self.cache.scope().user_id).await,
                         Err(error)=>Err(error),
                     };
                     let view=match result {
@@ -1514,6 +1514,14 @@ impl Chat<'_> {
                         activity.clone(),
                     );
                     self.out.emit(Event::Social(View::Media(started))).await;
+                }
+                Some(Command::Social(op)) if op.saves().is_some() => {
+                    let file = op.saves().unwrap_or_default();
+                    if let Err(reason) = social::save(self.api.clone(), op, &self.vault, saves) {
+                        self.out
+                            .emit(Event::Saving(file, Step::Failed(reason)))
+                            .await;
+                    }
                 }
                 Some(Command::Social(op)) if op.is_transfer() => {
                     if direct.is_some() {

@@ -39,13 +39,6 @@ impl ChatScene {
             file: file.and_then(|(n, _)| p.file_op(id, n, false)),
         })
     }
-    /// Saves a file as the button on its card does.
-    pub(crate) fn run_dm_file(&mut self, op: Op) {
-        let button = Button::Run(op);
-        self.social.hover = Some(button.clone());
-        self.social.pressed = Some(button);
-        self.social_event(Event::Up);
-    }
 }
 
 #[cfg(test)]

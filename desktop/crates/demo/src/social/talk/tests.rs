@@ -2,7 +2,11 @@
 use super::super::tests::{chat, page, person, row_of, state, words_of};
 use super::*;
 use crate::accessibility::Snapshot;
+use crate::chat_ops::clip_tests::{held, player, wave};
+use crate::chat_ops::saves::Save;
+use stellarr_client::chat_ops::saves::Step;
 use stellarr_client::images::Wants;
+use stellarr_client::media::{Fetched, Source};
 use stellarr_client::social::Encryption;
 
 fn message(id: &str, minute: usize, words: &str) -> Message {
@@ -67,6 +71,19 @@ fn press_at(scene: &mut ChatScene, (x, y): (i32, i32)) {
 fn press_words(scene: &mut ChatScene, id: &str) {
     let at = words_of(scene, id);
     press_at(scene, at);
+}
+/// Where a part of the player under message `id` takes the pointer.
+fn clip(scene: &ChatScene, id: &str, part: ClipPart) -> Rect {
+    let wanted = RowPart::Clip(0, part);
+    let mut controls = scene.social_buttons().into_iter();
+    controls
+        .find(|(b, ..)| matches!(b, Button::Row(of, at) if of.text() == id && *at == wanted))
+        .map(|(_, r, _)| r)
+        .unwrap_or_else(|| panic!("no {part:?} under {id}"))
+}
+fn press_clip(scene: &mut ChatScene, id: &str, part: ClipPart) {
+    let r = clip(scene, id, part);
+    press_at(scene, (r.x + r.width as i32 / 2, r.y + r.height as i32 / 2));
 }
 /// The wheel over the messages.
 fn wheel(scene: &mut ChatScene, delta: i64) {
@@ -284,9 +301,150 @@ fn a_file_is_a_picture_or_a_card_that_saves_it() {
         scene.take_action(),
         Some(Action::Social(Op::SaveFile(f))) if f.id == "plan"
     ));
-    scene.social_result(View::Error("x"));
     press_at(&mut scene, (places[0].x + 20, places[0].y + 20));
     assert!(scene.gallery_open());
+}
+
+#[test]
+fn a_file_is_saved_beside_everything_else_and_its_button_tells_how() {
+    let mut with = message("1", 0, "");
+    with.attachments = vec![file("plan", "text/plain")];
+    let mut scene = open(vec![with], None);
+    let (_, r) = scene.file_buttons(row_of(&scene, "1"))[0];
+    let save = |scene: &mut ChatScene| {
+        press_at(scene, (r.x + 6, r.y + 6));
+        match scene.take_action() {
+            Some(Action::Social(op)) => Some(op),
+            None => None,
+            other => panic!("{other:?}"),
+        }
+    };
+    let op = save(&mut scene).unwrap();
+    // The conversation waits for nothing meanwhile, and the file goes once.
+    assert!(!scene.social.busy());
+    let half = Step::Got {
+        got: 256,
+        size: 512,
+    };
+    scene.saving("plan", half, 0);
+    assert_eq!(scene.save_of("plan"), Some(Save::Running(0.5)));
+    assert!(save(&mut scene).is_none());
+    // One that could not start says why, and may be tried again.
+    scene.social_result(op.refused("Poczekaj na ponowne połączenie."));
+    assert!(matches!(scene.save_of("plan"), Some(Save::Failed(_))));
+    assert!(scene.social.notice.is_empty());
+    assert!(save(&mut scene).is_some());
+    // Words and a file are sent while it goes on.
+    scene.social.home.focus = None;
+    scene.event(Event::Text("Dalej".into()), 0);
+    scene.event(Event::Drop("file".into()), 0);
+    scene.event(Event::Key(Key::Enter), 0);
+    assert!(matches!(
+        scene.take_action(),
+        Some(Action::Social(Op::SendFile { text, files, .. })) if text == "Dalej" && files.len() == 1
+    ));
+    assert!(matches!(scene.save_of("plan"), Some(Save::Running(_))));
+    scene.saving("plan", Step::Saved("plan.bin".into()), 0);
+    assert!(matches!(scene.save_of("plan"), Some(Save::Saved(_))));
+}
+
+#[test]
+fn an_encrypted_sound_plays_here_and_stops_with_the_keys() {
+    let mut scene = chat();
+    held(&mut scene);
+    let (wants, _kept) = Wants::new();
+    scene.sound_wants(wants.clone());
+    scene.open_social();
+    let opened = || {
+        let mut opened = page(true);
+        opened.messages[5].attachments = vec![serde_json::json!({
+            "id": "note", "name": "próba.wav", "contentType": "audio/wav",
+            "size": 512, "durationSeconds": 1.0
+        })];
+        View::Unlocked("dm".into(), opened)
+    };
+    scene.social_result(View::Conversation(state(), "dm".into(), page(false)));
+    scene.social_result(opened());
+    while scene.take_action().is_some() {}
+    scene.tick(16);
+    // Its shape is asked for by what opens it here, and by no address.
+    let sealed = "sealed:note";
+    assert_eq!(wants.list(), [sealed]);
+    press_clip(&mut scene, "5", ClipPart::Play);
+    let Some(Action::Social(Op::Play(f))) = scene.take_action() else {
+        panic!("the press asks for the file")
+    };
+    assert_eq!(f.id, sealed);
+    let came = |result| {
+        View::Media(Fetched {
+            attachment: sealed.into(),
+            result,
+        })
+    };
+    scene.social_result(came(None));
+    assert!(player(&scene, sealed).unwrap().loading);
+    scene.social_result(came(Some(Ok(Source::Sound(wave(1.))))));
+    assert!(player(&scene, sealed).unwrap().playing);
+    // The pointer takes the waveform, then the keys do.
+    let track = clip(&scene, "5", ClipPart::Seek);
+    let x = track.x + track.width as i32 * 3 / 4;
+    press_at(&mut scene, (x, track.y + 5));
+    let at = |scene: &ChatScene| player(scene, sealed).unwrap().position;
+    assert!((at(&scene) - 0.75).abs() < 0.02, "{}", at(&scene));
+    scene.event(Event::Key(Key::Home), 0);
+    assert_eq!(at(&scene), 0.);
+    // It is saved from here too, and is no file of a channel's.
+    press_clip(&mut scene, "5", ClipPart::Download);
+    let Some(Action::Social(Op::Download(.., id))) = scene.take_action() else {
+        panic!("the press saves the file")
+    };
+    assert_eq!(id, "note");
+    assert!(scene.save_of(sealed).is_some() && scene.save_of("note").is_none());
+    // Without the keys it is gone, and what comes late goes to nobody.
+    scene.social_result(View::AccountChanged);
+    scene.tick(32);
+    assert!(player(&scene, sealed).is_none() && wants.list().is_empty());
+    scene.social_result(came(Some(Ok(Source::Sound(wave(1.))))));
+    assert!(player(&scene, sealed).is_none());
+}
+
+#[test]
+fn a_video_fills_the_window_and_gives_the_keyboard_back() {
+    let mut film = file("film", "video/mp4");
+    film["posterUrl"] = "/assets/film/poster".into();
+    let mut with = message("1", 0, "Zobacz");
+    with.attachments = vec![film];
+    let mut scene = open(vec![with], None);
+    let (wants, _kept) = Wants::new();
+    scene.picture_wants(wants.clone());
+    scene.tick(16);
+    assert_eq!(wants.list(), ["/assets/film/poster"]);
+    // Between the controls their band takes the press.
+    let (seek, play) = (
+        clip(&scene, "1", ClipPart::Seek),
+        clip(&scene, "1", ClipPart::Play),
+    );
+    press_at(&mut scene, (seek.x + 4, play.y - 1));
+    assert!(scene.take_action().is_none());
+    press_clip(&mut scene, "1", ClipPart::Surface);
+    assert!(matches!(
+        scene.take_action(),
+        Some(Action::Social(Op::Play(f))) if f.id == "film"
+    ));
+    press_clip(&mut scene, "1", ClipPart::Full);
+    assert!(scene.clip_fullscreen());
+    let mut s = Surface::new(1100, 640);
+    scene.draw(&mut s);
+    scene.event(Event::Key(Key::Escape), 0);
+    assert!(!scene.clip_fullscreen() && scene.social.open);
+    let full = RowPart::Clip(0, ClipPart::Full);
+    assert!(scene.social.home.focus == Some(Button::Row(PrivateId("1".into()), full)));
+    scene.draw(&mut s);
+    // Another conversation on screen stops it.
+    assert!(player(&scene, "film").is_some());
+    scene.leave_direct();
+    scene.tick(32);
+    assert!(player(&scene, "film").is_none());
 }
 
 #[test]
@@ -299,7 +457,9 @@ fn an_encrypted_conversation_asks_nobody_for_what_it_holds() {
     let mut opened = page(true);
     opened.messages[2].content = "https://example.org/artykul".into();
     opened.messages[3].content = "https://orbit.example/g/star-1".into();
-    opened.messages[4].attachments = vec![file("photo", "image/png")];
+    let mut film = file("film", "video/mp4");
+    film["posterUrl"] = "sealed:frame".into();
+    opened.messages[4].attachments = vec![file("photo", "image/png"), film];
     // One that did not open shows nothing of what came with it.
     opened.messages[5].decrypted = false;
     opened.messages[5].content = "szyfrogram".into();
@@ -310,8 +470,9 @@ fn an_encrypted_conversation_asks_nobody_for_what_it_holds() {
     for now in [16, 32, 48] {
         scene.tick(now);
     }
-    // The one picture is asked for by what opens it here, and no address.
-    assert_eq!(wants.list(), ["sealed:photo"]);
+    // The picture and the video's still are asked for by what opens them
+    // here, and no address.
+    assert_eq!(wants.list(), ["sealed:photo", "sealed:frame"]);
     assert!(!scene.gifs.asking());
     assert!(scene.take_action().is_none());
     let front = scene.private_front().unwrap();
@@ -421,6 +582,7 @@ fn a_press_in_one_world_never_reaches_the_other() {
     let mut messages: Vec<_> = (words.iter().enumerate())
         .map(|(i, words)| message(&format!("d{i}"), 10 * i, words))
         .collect();
+    messages[2].attachments = vec![file("note", "audio/ogg"), file("film", "video/mp4")];
     messages[3].attachments = vec![file("photo", "image/png"), file("plan", "text/plain")];
     let mut scene = open(messages, None);
     // The channel under it has as many rows, some of them your own.

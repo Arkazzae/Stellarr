@@ -646,7 +646,7 @@ impl ChatScene {
         match item {
             Some(Item::Download) => {
                 if let Some(op) = menu.dm.and_then(|t| t.file) {
-                    self.run_dm_file(op)
+                    self.save_private(op)
                 }
             }
             Some(Item::CopyText) => {

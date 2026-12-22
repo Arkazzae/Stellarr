@@ -146,6 +146,10 @@ impl ChatScene {
                 Button::SendLater(_) => Role::MenuItem,
                 Button::Find => Role::SearchInput,
                 Button::Saved => Role::CheckBox,
+                Button::Row(id, talk::RowPart::Clip(n, part)) => match p.private_file(id, *n) {
+                    Some(f) => self.clip_words(f, *part).1,
+                    None => continue,
+                },
                 _ => Role::Button,
             };
             // Typing goes to the field while nothing else holds the focus.
@@ -208,6 +212,16 @@ impl ChatScene {
                     node.add_action(accesskit::Action::Click);
                 }
                 Button::Refused(_) => node.set_description(web!("voiceError.titleEncryption")),
+                Button::Row(id, talk::RowPart::Clip(n, part)) => {
+                    if let Some(f) = p.private_file(id, *n) {
+                        self.clip_node(node, f, *part)
+                    }
+                }
+                Button::Row(id, talk::RowPart::Fetch(n)) => {
+                    if let Some(f) = p.private_file(id, *n) {
+                        self.save_node(node, &f.id)
+                    }
+                }
                 // Web: the send button offers its menu wherever the field
                 // can schedule; open, the menu is all a reader is given.
                 Button::Submit if self.dm_schedule_place().is_some() => {

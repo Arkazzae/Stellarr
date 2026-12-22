@@ -586,7 +586,7 @@ impl ChatScene {
             return;
         };
         if let Some(op) = g.sealed.clone() {
-            self.run_dm_file(op)
+            self.save_private(op)
         } else if g.saves() {
             g.saving = true;
             g.note = web!("common.saving");

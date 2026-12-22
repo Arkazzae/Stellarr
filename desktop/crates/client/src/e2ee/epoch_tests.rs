@@ -440,9 +440,7 @@ impl Chat {
             key: crate::new_message_id(),
         };
         let post = social::transfer(self.api.clone(), op, &self.vault)?.await?;
-        post.unwrap()
-            .send(&self.api, &mut self.vault, &self.me)
-            .await
+        post.send(&self.api, &mut self.vault, &self.me).await
     }
     fn epochs(&self) -> Vec<Value> {
         self.stand.lock().unwrap().posts("/encryption/epochs")

@@ -351,7 +351,9 @@ impl ChatScene {
                 self.press_card(press, Some(m))
             }
             Target::CardAction(cards::Hit::Clip(i, part, along)) => {
-                self.clip_use(&m, i, part, Some(along))
+                if let Some(of) = row.carried(i) {
+                    self.clip_use(&of, part, Some(along))
+                }
             }
             Target::Entry(Part::Button(button)) => self.press_thread_button(n, button, b),
             Target::Entry(Part::Chip(k)) => {

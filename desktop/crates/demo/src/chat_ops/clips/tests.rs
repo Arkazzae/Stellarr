@@ -18,7 +18,7 @@ pub(in crate::chat_ops) fn scene(w: u32, h: u32) -> ChatScene {
 }
 
 /// Sound goes to a queue the test drains, as a speaker would.
-fn held(c: &mut ChatScene) -> Queue {
+pub(crate) fn held(c: &mut ChatScene) -> Queue {
     let queue: Queue = Arc::default();
     c.clips.route = Some(Route::Held(queue.clone()));
     queue
@@ -88,8 +88,13 @@ fn post_as(c: &mut ChatScene, messages: Vec<Wire>) {
     c.snapshot(0, rows, false);
 }
 
+/// How the player of file `id` stands, if it has one.
+pub(crate) fn player<'a>(c: &'a ChatScene, id: &str) -> Option<&'a media::Playback> {
+    Some(&c.clips.players.get(id)?.clip.state)
+}
+
 /// A mono WAV at 48 kHz: a tone for `seconds`.
-fn wave(seconds: f64) -> Arc<[u8]> {
+pub(crate) fn wave(seconds: f64) -> Arc<[u8]> {
     let n = (seconds * 48_000.) as usize;
     let data = (n * 2) as u32;
     let mut out = Vec::new();
@@ -758,7 +763,7 @@ fn preview_players() {
             .map(|k| (0.25 + 0.75 * ((k as f32 * 0.37).sin().abs())).min(1.))
             .collect();
         for (id, at, playing) in [("a1", 7.4, true), ("s1", 61., false)] {
-            let p = c.clip_player(&c.clip_attachment(id).unwrap(), 0);
+            let p = c.clip_player(&c.clip_attachment(id).unwrap());
             p.clip.fixture(None, Some(peaks.clone()));
             p.clip.state.playing = playing;
             p.clip.state.position = at;
@@ -775,12 +780,12 @@ fn preview_players() {
                 vec![video("v3", 720, 1280, 8.)],
             ],
         );
-        let p = c.clip_player(&c.clip_attachment("v2").unwrap(), 0);
+        let p = c.clip_player(&c.clip_attachment("v2").unwrap());
         p.clip.fixture(Some(picture(640, 360)), None);
         p.clip.state.playing = true;
         p.clip.state.position = 13.;
         p.clip.state.learn_duration(42.);
-        let p = c.clip_player(&c.clip_attachment("v3").unwrap(), 0);
+        let p = c.clip_player(&c.clip_attachment("v3").unwrap());
         p.clip.state.error();
         c.scroll_by(i64::MIN);
         let stage = c.clip_cards(0)[0].1;
@@ -788,8 +793,8 @@ fn preview_players() {
         shot(&c, "playing", w, h);
         // Full screen.
         if w == 1280 {
-            let m = c.room().messages[0].wire().unwrap().clone();
-            c.clip_use(&m, 0, Part::Full, None);
+            let of = c.room().messages[0].carried(0).unwrap();
+            c.clip_use(&of, Part::Full, None);
             c.event(Event::Move(640, 700), 0);
             shot(&c, "full", w, h);
         }

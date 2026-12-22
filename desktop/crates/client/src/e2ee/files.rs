@@ -1,12 +1,18 @@
 use super::*;
+use crate::chat_ops::saves::{Count, NOT_SAVED};
 use crate::images::{Picture, gallery};
 use crate::social::SEALED;
 use reqwest::multipart::{Form, Part};
-use std::path::PathBuf;
+use std::{
+    path::PathBuf,
+    sync::atomic::{AtomicU64, Ordering},
+};
 use zeroize::Zeroize;
 
 const ERROR: &str = "Nie udało się przesłać pliku E2EE (limit 64 MiB).";
-const LIMIT: u64 = 64 * 1024 * 1024;
+/// The most a file may have to be sealed or opened here, whole in memory.
+pub(crate) const LIMIT: u64 = 64 * 1024 * 1024;
+const TOO_LARGE: &str = "Nie można zapisać pliku. Limit dla plików E2EE wynosi 64 MiB.";
 
 #[derive(Deserialize, serde::Serialize)]
 pub(super) struct File {
@@ -72,6 +78,10 @@ impl Sealed {
     }
     /// The file's own bytes, opened. They are wiped when they go.
     pub(super) async fn fetch(&self, api: &Api) -> ResultWire<Bytes> {
+        self.counted(api, &AtomicU64::new(0)).await
+    }
+    /// The same, with the bytes that are in counted in `got`.
+    async fn counted(&self, api: &Api, got: &AtomicU64) -> ResultWire<Bytes> {
         if !http::valid_id(&self.id) || self.size > LIMIT {
             return Err(ERROR);
         }
@@ -84,7 +94,8 @@ impl Sealed {
             if data.len() + chunk.len() > size + 16 {
                 return Err(INVALID);
             }
-            data.extend_from_slice(&chunk)
+            data.extend_from_slice(&chunk);
+            got.store(data.len() as u64, Ordering::Relaxed);
         }
         let (key, iv) = (decode(&self.key)?, decode(&self.iv)?);
         tokio::task::spawn_blocking(move || -> ResultWire<Bytes> {
@@ -296,58 +307,73 @@ impl Drop for PendingSave {
     }
 }
 
-enum Opened {
-    Saved(PendingSave),
-    Preview(Picture),
+/// A file of an encrypted message, with the name it is saved under.
+pub(crate) struct Found {
+    name: String,
+    mime: String,
+    sealed: Sealed,
+}
+impl Found {
+    /// The picture as the viewer shows it.
+    pub(crate) async fn preview(self, api: &Api) -> ResultWire<Picture> {
+        if !self.mime.starts_with("image/") || self.sealed.size > gallery::MAX_FILE as u64 {
+            return Err("Podgląd obrazu wymaga pliku do 16 MiB.");
+        }
+        let plain = self.sealed.fetch(api).await?;
+        tokio::task::spawn_blocking(move || gallery::private_picture(&plain))
+            .await
+            .map_err(|_| ERROR)?
+            .ok_or("Nie można wyświetlić obrazu.")
+    }
+    /// The file, unless it is too large to be checked whole in memory, before
+    /// which nothing of it may go to the disk.
+    pub(crate) fn savable(self) -> ResultWire<Self> {
+        if self.sealed.size > LIMIT {
+            return Err(TOO_LARGE);
+        }
+        Ok(self)
+    }
+    /// Puts the file among the downloads. When this stops on the way, as it
+    /// does when the keys go, nothing of it stays there.
+    pub(crate) async fn save(self, api: &Api, count: &Count) -> ResultWire<PathBuf> {
+        count.size.store(self.sealed.size, Ordering::Relaxed);
+        let plain = self.sealed.counted(api, &count.got).await?;
+        let mut saved = tokio::task::spawn_blocking(move || {
+            let dir = crate::system::downloads().ok_or(NOT_SAVED)?;
+            let path = stellarr_downloads::save(&dir, &self.name, &self.mime, &plain);
+            path.map(|path| PendingSave(Some(path)))
+                .map_err(|_| NOT_SAVED)
+        })
+        .await
+        .map_err(|_| NOT_SAVED)??;
+        saved.0.take().ok_or(NOT_SAVED)
+    }
 }
 
 impl Vault {
     /// File `id` of the message `[conversation, author, message]` carries,
     /// whose key is in the encrypted `payload`.
-    pub fn download(
+    pub(crate) fn find(
         &self,
-        api: std::sync::Arc<Api>,
         [conversation, author, message]: [&str; 3],
         payload: &Value,
         id: &str,
-        preview: bool,
-    ) -> ResultWire<impl Future<Output = ResultWire<Option<Picture>>> + Send + use<>> {
+    ) -> ResultWire<Found> {
         let epoch = self.reader(conversation, payload)?;
         let body = epoch.decrypt(author, message, payload)?;
-        let file = body
+        let mut file = body
             .attachments
             .into_iter()
             .find(|f| f.id == id)
             .ok_or(INVALID)?;
-        if !http::valid_id(id) || file.size > LIMIT {
-            return Err(ERROR);
-        }
-        if preview && (!file.mime.starts_with("image/") || file.size > gallery::MAX_FILE as u64) {
-            return Err("Podgląd obrazu wymaga pliku do 16 MiB.");
+        if !http::valid_id(id) {
+            return Err(INVALID);
         }
         let sealed = Sealed::new(&file.id, file.size, &file.key, &file.iv);
-        Ok(async move {
-            let plain = sealed.fetch(&api).await?;
-            let opened = tokio::task::spawn_blocking(move || -> ResultWire<Opened> {
-                if preview {
-                    return gallery::private_picture(&plain)
-                        .map(Opened::Preview)
-                        .ok_or("Nie można wyświetlić obrazu.");
-                }
-                let dir = crate::system::downloads().ok_or(ERROR)?;
-                let path = stellarr_downloads::save(&dir, &file.name, &file.mime, &plain)
-                    .map_err(|_| ERROR)?;
-                Ok(Opened::Saved(PendingSave(Some(path))))
-            })
-            .await
-            .map_err(|_| ERROR)??;
-            match opened {
-                Opened::Preview(picture) => Ok(Some(picture)),
-                Opened::Saved(mut save) => {
-                    save.0 = None;
-                    Ok(None)
-                }
-            }
+        Ok(Found {
+            name: std::mem::take(&mut file.name),
+            mime: std::mem::take(&mut file.mime),
+            sealed,
         })
     }
 }
@@ -362,6 +388,16 @@ mod tests {
         for other in ["image/svg+xml", "text/html", "image/pngx", ""] {
             assert_eq!(shown(other), "application/octet-stream", "{other}");
         }
+    }
+    #[test]
+    fn a_file_too_large_to_be_checked_whole_says_so() {
+        let found = |size| Found {
+            name: "film.mp4".into(),
+            mime: "video/mp4".into(),
+            sealed: Sealed::new("0f0e-1", size, "", ""),
+        };
+        assert!(found(LIMIT).savable().is_ok());
+        assert_eq!(found(LIMIT + 1).savable().err(), Some(TOO_LARGE));
     }
     #[test]
     fn encrypted_transfers_override_short_api_deadline() {
