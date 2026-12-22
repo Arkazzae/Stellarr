@@ -14,6 +14,7 @@ pub(crate) mod cards;
 mod clips;
 mod confirm;
 pub(crate) mod parts;
+pub(crate) use agenda::Marks;
 pub(crate) use board::{Part as BoardPart, Soundboard};
 #[cfg(test)]
 pub(crate) use clips::tests as clip_tests;
@@ -494,12 +495,13 @@ impl ChatScene {
     }
     pub fn chat_result(&mut self, i: usize, result: ResultView) {
         // A move in the rail, a vote, a list of voters, a place in an event,
-        // a bot's command and a message for later are each settled by their
-        // own answer.
+        // a bot's command, a notice marked and a message for later are each
+        // settled by their own answer.
         if let ResultView::Tagged(tag, view) = result {
             if !self.rail_move_answer(tag, &view)
                 && let Some(view) = self.poll_answer(tag, *view)
                 && let Some(view) = self.event_answer(tag, view)
+                && let Some(view) = self.mark_answer(tag, view)
                 && let Some(view) = self.crop_answer(tag, view)
                 && let Some(view) = self.command_answer(tag, view)
                 && let Some(view) = self.given_answer(tag, view)
@@ -622,9 +624,6 @@ impl ChatScene {
             ResultView::Security(_) => {}
             ResultView::Activity(_) => unreachable!(),
             ResultView::Agenda(view) => {
-                let Some(view) = self.inbox_result(view) else {
-                    return;
-                };
                 let Some(view) = self.event_card_result(view) else {
                     return;
                 };

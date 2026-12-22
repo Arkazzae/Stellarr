@@ -5,9 +5,12 @@
 //! A second tab holds the author's scheduled messages, counted as soon as
 //! the inbox opens.
 use super::*;
+mod marks;
 mod paint;
 use crate::language::filled;
 use crate::shell::Bar;
+use marks::Mark;
+pub(crate) use marks::Marks;
 use queue::{Queue, Source};
 use std::collections::VecDeque;
 use stellarr_client::chat_ops::agenda::{Inbox as Page, Notification, clock::Timestamp};
@@ -27,12 +30,8 @@ pub(in crate::chat_ops) enum Spot {
 }
 #[derive(Debug, PartialEq, Eq)]
 enum Pending {
-    /// Marks a row read, then opens it when asked.
-    Read(String, bool),
-    Delete(String),
     /// Accepts the invitation a row holds.
     Join(String),
-    ReadAll,
     /// The newest page, once more.
     First,
     Older,
@@ -221,16 +220,15 @@ impl Inbox {
             f => f,
         });
     }
-    fn index(&self, id: &str) -> Option<usize> {
-        self.items.iter().position(|n| n.id == id)
-    }
-    fn mark_read(&mut self, i: usize, at: Option<String>) {
-        if let Some(n) = self.items.get_mut(i)
-            && n.read_at.is_none()
-        {
-            n.read_at =
-                Some(at.unwrap_or_else(|| self.now.unwrap_or_else(Timestamp::now).to_string()));
-            self.unread = self.unread.saturating_sub(1);
+    /// Keeps the focus on something after a change of the rows.
+    fn follow(&mut self, mark: &Mark) {
+        let last = self.items.len().saturating_sub(1);
+        self.focus = match (mark, self.focus) {
+            (Mark::Delete(_), Some(Spot::Row(i) | Spot::Tick(i) | Spot::Trash(i))) => {
+                (!self.items.is_empty()).then_some(Spot::Trash(i.min(last)))
+            }
+            (Mark::All, Some(Spot::MarkAll)) => Some(Spot::Close),
+            (_, focus) => focus,
         }
     }
     /// How many scheduled messages there are, once that is known and any.
@@ -837,23 +835,21 @@ impl ChatScene {
             inbox.failed = false
         }
     }
-    /// Opens what a row points at; an unread row is marked read first, but
-    /// for an invitation, which joining takes away.
-    fn open_notice(&mut self, i: usize, read_first: bool) {
+    /// Opens what a row points at. An unread one is marked read beside it,
+    /// but for an invitation, which joining takes away.
+    fn open_notice(&mut self, i: usize) {
         let Some(inbox) = self.inbox() else { return };
         if !inbox.opens(i) {
             return;
         }
         let joining = inbox.joining().is_some();
-        let Some(n) = inbox.items.get(i) else { return };
+        let Some(n) = inbox.items.get(i).cloned() else {
+            return;
+        };
         let id = n.id.clone();
         let invite = n.target.as_ref().is_some_and(|t| t.kind == "server-invite");
-        if read_first && n.read_at.is_none() && !invite {
-            self.inbox_run(
-                Op::Agenda(Request::Read(id.clone())),
-                Pending::Read(id, true),
-            );
-            return;
+        if n.read_at.is_none() && !invite {
+            self.mark_notice(Mark::Read(id.clone()))
         }
         let Some(t) = n.target.as_deref() else { return };
         match (
@@ -878,8 +874,7 @@ impl ChatScene {
             }
             ("event", _, _, Some(event)) => {
                 // Its card opens over its server's room, switching there first.
-                let (server, event) = (t.server_index, event.clone());
-                self.open_event_on(server, event);
+                self.open_marked_event(t.server_index, event.clone());
             }
             _ => {}
         }
@@ -889,30 +884,24 @@ impl ChatScene {
         match spot {
             Spot::Close => self.tools = Tools::default(),
             Spot::Tab(scheduled) => self.inbox_tab(scheduled),
-            Spot::MarkAll => self.inbox_run(Op::Agenda(Request::ReadAll), Pending::ReadAll),
+            Spot::MarkAll => self.mark_notice(Mark::All),
             Spot::Retry => {
                 inbox.loading = inbox.items.is_empty();
                 inbox.focus = None;
                 self.inbox_calm();
                 self.inbox_run(Op::Agenda(Request::Inbox(None)), Pending::First)
             }
-            Spot::Row(i) => self.open_notice(i, true),
+            Spot::Row(i) => self.open_notice(i),
             Spot::Tick(i) => {
                 if let Some(n) = inbox.items.get(i) {
-                    let id = n.id.clone();
-                    self.inbox_run(
-                        Op::Agenda(Request::Read(id.clone())),
-                        Pending::Read(id, false),
-                    )
+                    let mark = Mark::Read(n.id.clone());
+                    self.mark_notice(mark)
                 }
             }
             Spot::Trash(i) => {
                 if let Some(n) = inbox.items.get(i) {
-                    let id = n.id.clone();
-                    self.inbox_run(
-                        Op::Agenda(Request::DeleteNotice(id.clone())),
-                        Pending::Delete(id),
-                    )
+                    let mark = Mark::Delete(n.id.clone());
+                    self.mark_notice(mark)
                 }
             }
             Spot::Older => {
@@ -1074,19 +1063,6 @@ impl ChatScene {
         }
         true
     }
-    /// Replies to the inbox's own requests change its rows in place.
-    /// Returns the view when the inbox is not what asked for it.
-    pub(in crate::chat_ops) fn inbox_result(&mut self, view: View) -> Option<View> {
-        if self.inbox_ref().is_none() {
-            return Some(view);
-        }
-        let rest = self.inbox_changed(view);
-        if rest.is_none() {
-            self.inbox_calm();
-            self.inbox_answered();
-        }
-        rest
-    }
     /// After any answer the inbox took: its rows are kept for the next time
     /// it opens, and a press that waited goes out.
     pub(in crate::chat_ops) fn inbox_answered(&mut self) {
@@ -1114,57 +1090,6 @@ impl ChatScene {
         self.tools.watch = Some(stellarr_client::live::Target::Inbox(None));
         self.want_scheduled_count();
         true
-    }
-    fn inbox_changed(&mut self, view: View) -> Option<View> {
-        let Some(inbox) = self.inbox() else {
-            return Some(view);
-        };
-        match view {
-            View::Notification(n) => {
-                let open = match inbox.pending.take() {
-                    Some(Pending::Read(id, open)) if id == n.id => open,
-                    _ => false,
-                };
-                let i = inbox.index(&n.id)?;
-                inbox.mark_read(i, n.read_at.clone());
-                self.inbox_unread = inbox.unread;
-                if open {
-                    // It may close the inbox.
-                    self.keep_notices();
-                    self.open_notice(i, false)
-                }
-                None
-            }
-            View::Changed(_, Request::Inbox(None)) => {
-                match inbox.pending.take() {
-                    Some(Pending::Delete(id)) => {
-                        if let Some(i) = inbox.index(&id) {
-                            let n = inbox.items.remove(i);
-                            if n.read_at.is_none() {
-                                inbox.unread = inbox.unread.saturating_sub(1)
-                            }
-                        }
-                        let last = inbox.items.len().saturating_sub(1);
-                        if let Some(Spot::Row(i) | Spot::Tick(i) | Spot::Trash(i)) = inbox.focus {
-                            inbox.focus =
-                                (!inbox.items.is_empty()).then_some(Spot::Trash(i.min(last)));
-                        }
-                    }
-                    Some(Pending::ReadAll) => {
-                        let now = inbox.now().to_string();
-                        for n in &mut inbox.items {
-                            n.read_at.get_or_insert_with(|| now.clone());
-                        }
-                        inbox.unread = 0;
-                        inbox.focus = Some(Spot::Close);
-                    }
-                    _ => {}
-                }
-                self.inbox_unread = inbox.unread;
-                None
-            }
-            view => Some(view),
-        }
     }
 }
 impl ChatScene {
@@ -1283,6 +1208,20 @@ mod tests {
             c.event(e, 0);
         }
     }
+    /// What was marked, and its number.
+    pub(super) fn marked(c: &mut ChatScene) -> (u64, Request) {
+        match c.take_action() {
+            Some(Action::Chat(_, Op::Tagged(tag, op))) => match *op {
+                Op::Agenda(request) => (tag, request),
+                other => panic!("{other:?}"),
+            },
+            other => panic!("{other:?}"),
+        }
+    }
+    pub(super) fn settled(c: &mut ChatScene, tag: u64, view: View) {
+        let view = ResultView::Agenda(view);
+        c.chat_result(0, ResultView::Tagged(tag, Box::new(view)));
+    }
     #[test]
     fn rows_change_in_place_and_older_pages_stay() {
         let mut c =
@@ -1332,29 +1271,21 @@ mod tests {
         );
         // The tick marks one row read without leaving the card.
         press(&mut c, Spot::Tick(0));
-        let Some(Action::Chat(_, Op::Agenda(Request::Read(id)))) = c.take_action() else {
+        let (tag, Request::Read(id)) = marked(&mut c) else {
             panic!("the tick marks read")
         };
         let mut read = notice(&id, 10, true, None);
         read.read_at = Some("2026-11-26T15:31:00Z".into());
-        c.chat_result(0, ResultView::Agenda(View::Notification(Box::new(read))));
+        settled(&mut c, tag, View::Notification(Box::new(read)));
         let inbox = c.inbox().unwrap();
         assert!(inbox.items[0].read_at.is_some());
         assert_eq!(inbox.unread, 2);
         assert_eq!(c.inbox_unread, 2);
         // The bin removes a row at once, without a confirmation.
         press(&mut c, Spot::Trash(3));
-        assert!(matches!(
-            c.take_action(),
-            Some(Action::Chat(_, Op::Agenda(Request::DeleteNotice(id)))) if id == "c"
-        ));
-        c.chat_result(
-            0,
-            ResultView::Agenda(View::Changed(
-                "Usunięto powiadomienie",
-                Request::Inbox(None),
-            )),
-        );
+        let (tag, bin) = marked(&mut c);
+        assert_eq!(bin, Request::DeleteNotice("c".into()));
+        settled(&mut c, tag, View::Changed("", Request::Inbox(None)));
         assert_eq!(c.inbox().unwrap().items.len(), 3);
         assert!(c.tools.is_open());
         c.draw(&mut Surface::new(1280, 800));
@@ -1392,7 +1323,7 @@ mod tests {
         assert_eq!(c.inbox_title(), None);
     }
     #[test]
-    fn a_channel_row_is_read_then_opened_and_mark_all_clears() {
+    fn a_channel_row_opens_at_once_and_mark_all_clears() {
         let mut c = ChatScene::connected(680, 800, "S".into(), "Me".into(), vec!["general".into()]);
         open(
             &mut c,
@@ -1406,15 +1337,11 @@ mod tests {
         c.event(Event::Key(Key::Down), 0);
         assert_eq!(c.inbox().unwrap().focus, Some(Spot::Row(0)));
         c.event(Event::Key(Key::Enter), 0);
-        assert!(matches!(
-            c.take_action(),
-            Some(Action::Chat(_, Op::Agenda(Request::Read(id)))) if id == "a"
-        ));
-        c.chat_result(
-            0,
-            ResultView::Agenda(View::Notification(Box::new(notice("a", 2, true, None)))),
-        );
         assert!(!c.tools.is_open(), "the channel opened");
+        let (tag, read) = marked(&mut c);
+        assert_eq!(read, Request::Read("a".into()));
+        let done = notice("a", 2, true, None);
+        settled(&mut c, tag, View::Notification(Box::new(done)));
         open(
             &mut c,
             vec![notice("a", 2, false, None), notice("b", 1, false, None)],
@@ -1422,17 +1349,9 @@ mod tests {
             None,
         );
         press(&mut c, Spot::MarkAll);
-        assert!(matches!(
-            c.take_action(),
-            Some(Action::Chat(_, Op::Agenda(Request::ReadAll)))
-        ));
-        c.chat_result(
-            0,
-            ResultView::Agenda(View::Changed(
-                "Oznaczono jako przeczytane",
-                Request::Inbox(None),
-            )),
-        );
+        let (tag, all) = marked(&mut c);
+        assert_eq!(all, Request::ReadAll);
+        settled(&mut c, tag, View::Changed("", Request::Inbox(None)));
         let inbox = c.inbox().unwrap();
         assert!(inbox.items.iter().all(|n| n.read_at.is_some()));
         assert_eq!(inbox.unread, 0);

@@ -10,6 +10,7 @@ impl ChatScene {
         if c.account_queue {
             self.want_scheduled();
             self.delivery_again();
+            self.marks_again();
         }
         let p = &mut self.pending_changes;
         p.account_queue |= c.account_queue;
@@ -311,15 +312,14 @@ fn refresh_without_replaying_writes_or_replacing_drafts() {
     assert_eq!(unread(&c), Some(3));
     c.event(crate::Event::Tab { reverse: false }, 0);
     c.event(crate::Event::Key(crate::Key::Enter), 0);
+    let all = Op::Agenda(stellarr_client::chat_ops::agenda::Request::ReadAll);
     assert!(matches!(
         c.take_action(),
-        Some(Action::Chat(
-            _,
-            Op::Agenda(stellarr_client::chat_ops::agenda::Request::ReadAll)
-        ))
+        Some(Action::Chat(_, Op::Tagged(_, op))) if *op == all
     ));
+    // It goes on beside the reads, which still show what they bring.
     c.refreshed(&channels, menu.clone(), Ok(Page::Agenda(page(2))));
-    assert!(c.tools.busy);
+    assert_eq!(unread(&c), Some(2));
     assert!(c.take_action().is_none());
     c.tools = Default::default();
     agenda::choose(&mut c.tools, agenda::Step::Delete("n1".into()), 980);

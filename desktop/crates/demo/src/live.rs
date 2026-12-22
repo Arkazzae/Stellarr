@@ -394,6 +394,9 @@ impl ChatScene {
             self.flush_polls();
         }
         if self.action.is_none() {
+            self.flush_marks();
+        }
+        if self.action.is_none() {
             self.flush_events();
         }
         if self.action.is_none() {

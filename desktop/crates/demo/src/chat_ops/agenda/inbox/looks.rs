@@ -1,5 +1,5 @@
 //! The card's measures on the web, and what a press does while it waits.
-use super::tests::{notice, open, page, press};
+use super::tests::{marked, notice, open, page, press, settled};
 use super::*;
 
 fn scene(w: u32, h: u32) -> ChatScene {
@@ -13,11 +13,6 @@ fn sent(c: &mut ChatScene) -> Option<Request> {
         Action::Chat(_, Op::Agenda(request)) => Some(request),
         other => panic!("{other:?}"),
     }
-}
-/// As the server says that one notice was read.
-fn read(c: &mut ChatScene, id: &str) {
-    let read = notice(id, 1, true, None);
-    c.chat_result(0, ResultView::Agenda(View::Notification(Box::new(read))));
 }
 
 #[test]
@@ -57,7 +52,7 @@ fn on_a_phone_mark_all_is_a_tick_in_a_taller_header() {
     assert_eq!(l.rect(Spot::Close).unwrap().y - l.frame.y, 14);
     c.draw(&mut Surface::new(420, 800));
     press(&mut c, Spot::MarkAll);
-    assert_eq!(sent(&mut c), Some(Request::ReadAll));
+    assert_eq!(marked(&mut c).1, Request::ReadAll);
 }
 
 #[test]
@@ -120,23 +115,94 @@ fn a_failed_read_says_so_and_reads_again() {
     assert_eq!(c.inbox_ref().unwrap().items.len(), 1);
 }
 
+/// As on the web, no press waits for the answer to the one before, and what
+/// was asked for still counts once the card is closed.
 #[test]
-fn presses_go_out_one_after_another() {
+fn presses_go_out_at_once_and_count_after_the_card_closed() {
     let mut c = scene(1280, 800);
     let items = (0..3).map(|i| notice(&format!("n{i}"), 9 - i, false, None));
     open(&mut c, items.collect(), 3, None);
     press(&mut c, Spot::Tick(0));
     press(&mut c, Spot::Trash(1));
     press(&mut c, Spot::Trash(1));
-    assert_eq!(sent(&mut c), Some(Request::Read("n0".into())));
-    assert_eq!(sent(&mut c), None);
-    read(&mut c, "n0");
-    assert_eq!(sent(&mut c), Some(Request::DeleteNotice("n1".into())));
-    let gone = View::Changed("", Request::Inbox(None));
-    c.chat_result(0, ResultView::Agenda(gone));
-    assert_eq!(sent(&mut c), None);
+    c.keep_notices();
+    c.event(Event::Key(Key::Escape), 0);
+    assert!(!c.inbox_open());
+    let (first, read) = marked(&mut c);
+    assert_eq!(read, Request::Read("n0".into()));
+    let (second, bin) = marked(&mut c);
+    assert_eq!(bin, Request::DeleteNotice("n1".into()));
+    assert!(c.take_action().is_none());
+    settled(&mut c, second, View::Changed("", Request::Inbox(None)));
+    let done = notice("n0", 9, true, None);
+    settled(&mut c, first, View::Notification(Box::new(done)));
     let kept = c.notices.as_ref().unwrap();
     assert_eq!((kept.items.len(), kept.unread_count), (2, 1));
+    assert_eq!(c.inbox_unread, 1);
+}
+
+#[test]
+fn a_refused_mark_says_so_and_changes_no_row() {
+    let mut c = scene(1280, 800);
+    open(&mut c, vec![notice("a", 1, false, None)], 1, None);
+    press(&mut c, Spot::Tick(0));
+    let (tag, _) = marked(&mut c);
+    let refused = ResultView::Error("x");
+    c.chat_result(0, ResultView::Tagged(tag, Box::new(refused)));
+    let l = c.inbox_layout().unwrap();
+    assert!(!l.error.is_empty() && l.rect(Spot::Retry).is_some());
+    assert!(c.inbox_ref().unwrap().items[0].read_at.is_none());
+    // The tick is the way to try again, too.
+    press(&mut c, Spot::Tick(0));
+    assert_eq!(marked(&mut c).1, Request::Read("a".into()));
+}
+
+/// What the break took the answer of goes out again at the next press, and
+/// an answer that was only late still counts.
+#[test]
+fn a_mark_without_an_answer_goes_out_again_after_a_reconnect() {
+    let mut c = scene(1280, 800);
+    let items = (0..2).map(|i| notice(&format!("n{i}"), 9 - i, false, None));
+    open(&mut c, items.collect(), 2, None);
+    let read = Request::Read("n0".into());
+    press(&mut c, Spot::Tick(0));
+    let (lost, asked) = marked(&mut c);
+    assert_eq!(asked, read);
+    press(&mut c, Spot::Trash(1));
+    let (late, _) = marked(&mut c);
+    // Until then the same press waits for its answer.
+    press(&mut c, Spot::Tick(0));
+    assert!(c.take_action().is_none());
+    c.invalidate(stellarr_client::live::Changes {
+        inbox: true,
+        account_queue: true,
+        ..Default::default()
+    });
+    press(&mut c, Spot::Tick(0));
+    let (again, asked) = marked(&mut c);
+    assert!(asked == read && again != lost);
+    press(&mut c, Spot::Tick(0));
+    assert!(c.take_action().is_none());
+    settled(&mut c, late, View::Changed("", Request::Inbox(None)));
+    let done = notice("n0", 9, true, None);
+    settled(&mut c, again, View::Notification(Box::new(done)));
+    let inbox = c.inbox_ref().unwrap();
+    assert_eq!((inbox.items.len(), inbox.unread), (1, 0));
+    assert!(inbox.items[0].read_at.is_some());
+}
+
+/// Going to another server ends this one's requests, so the notice is
+/// marked read first.
+#[test]
+fn an_event_elsewhere_opens_once_its_notice_is_on_its_way() {
+    let mut c = scene(1280, 800);
+    let mut there = notice("a", 1, false, Some("event"));
+    there.target.as_mut().unwrap().server_index = Some(c.shell.server + 1);
+    open(&mut c, vec![there], 1, None);
+    press(&mut c, Spot::Row(0));
+    assert_eq!(marked(&mut c).1, Request::Read("a".into()));
+    let there = c.shell.server + 1;
+    assert_eq!(c.take_action(), Some(Action::Server(there)));
 }
 
 #[test]
