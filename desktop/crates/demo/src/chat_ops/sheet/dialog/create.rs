@@ -5,6 +5,7 @@
 use super::*;
 use crate::chat_ops::card::{Area, Deed, Glyph, Tile, end, initials};
 use crate::chat_ops::sheet::making::{ABOUT, By, Link, NAME, TEXT, VOICE};
+use stellarr_ui::motion::Calm;
 
 const SMALL: Face = Face::regular(13);
 /// The labels, 13/550.
@@ -77,7 +78,8 @@ impl ChatScene {
             None => format!("step {}", m.step),
         };
         let pieces = std::mem::take(&mut step.pieces);
-        p.pieces.push(Piece::Group(view, Stir::Rise(name), pieces));
+        p.pieces
+            .push(Piece::Group(view, Stir::Rise(name, Calm::None), pieces));
         p.add(step);
 
         // On a phone they stand one over another, the harmless one nearest

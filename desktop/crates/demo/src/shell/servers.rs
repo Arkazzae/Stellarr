@@ -5,7 +5,7 @@ use super::motion::mix;
 use super::*;
 use crate::appearance::blend;
 use stellarr_ui::icons::draw as icon;
-use stellarr_ui::motion::{Calm, Keyframes, Pose, STANDARD};
+use stellarr_ui::motion::{Calm, FAST, Keyframes, Pose, STANDARD};
 use stellarr_ui::text::{Face, LineBox};
 
 /// The launcher opens while the pointer or focus is on its tile or items. A
@@ -178,7 +178,7 @@ impl ChatScene {
         hot: u8,
         pressed: u8,
     ) -> u8 {
-        let lit = self.rail_on(s, "rail.tile", (r.x, r.y), on);
+        let lit = self.rail_on(s, "rail.tile", (r.x, r.y), on, FAST);
         let sink = i32::from(pressed) * 3 / 255;
         let face = Rect::new(r.x, r.y + sink, r.width, r.height);
         let radius = 16 - (u32::from(hot) * 2 + 127) / 255;

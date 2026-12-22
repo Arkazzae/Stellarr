@@ -11,7 +11,7 @@ use crate::{
     lines::{balance, pretty, px, tall, text_y},
 };
 use stellarr_ui::{
-    motion::{Curve, Keyframes, Pose, SLOW, STANDARD, Timing},
+    motion::{Calm, Curve, Keyframes, Pose, SLOW, STANDARD, Timing},
     paint::Picture,
     text::{Face, LineBox, in_input, mono},
 };
@@ -24,6 +24,9 @@ pub(super) const fn body(size: u32) -> i32 {
 /// `opacity` of a field that waits for an answer, and of the rows that do.
 const WAITS: f32 = 0.55;
 const FADED: f32 = 0.65;
+/// The bars and the avatar's face change in this time, and at once for whoever
+/// asked for less motion.
+const TINT: Timing = SLOW.calm(Calm::None);
 /// A browser's own `select:disabled`.
 const LISTED: f32 = 0.7;
 
@@ -795,7 +798,7 @@ impl<'a> Pen<'a> {
                     height as u32,
                 );
                 let color = if i < lit { BRAND } else { LINE };
-                let color = p.s.ease("auth bar", (what, i), color, SLOW);
+                let color = p.s.ease("auth bar", (what, i), color, TINT);
                 p.s.rounded(at, 3, color);
             }
             for (i, parts) in lines.iter().enumerate() {
@@ -1312,7 +1315,7 @@ impl Tile<'_> {
             Self::Face { name, color, small } => {
                 let none = name.trim().is_empty();
                 let fill = if none { Color::default() } else { *color };
-                let fill = s.ease("auth face", side, fill, SLOW);
+                let fill = s.ease("auth face", side, fill, TINT);
                 s.rounded(r, side / 2, fill);
                 if none {
                     s.border(r, side / 2, 1, tones.line_strong);
@@ -1365,7 +1368,7 @@ pub(super) fn initials(name: &str) -> String {
 
 /// A picture of an account screen, fading in on its way up into place.
 pub(super) fn rise(s: &mut Surface, name: &str, r: Rect, draw: impl FnOnce(&mut Surface)) {
-    const RISE: Timing = Timing::new(350, STANDARD);
+    const RISE: Timing = Timing::new(350, STANDARD).calm(Calm::None);
     let shown = s.ease_in("auth art", name, 0., 1f32, RISE);
     s.group(Pose::faded(shown).moved(0., 8. * (1. - shown)), r, draw);
 }

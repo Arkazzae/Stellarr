@@ -395,3 +395,43 @@ fn a_field_turns_to_the_keyboard_as_softly_as_on_the_web() {
         assert_ne!(done, rest, "{well:?}");
     }
 }
+
+/// Under the system's wish for less motion the web stills only the controls
+/// whose own rule says so: those of the account screens and of the steps to
+/// a new server.
+#[test]
+fn less_motion_stills_only_the_controls_with_a_rule_for_it() {
+    let c = ChatScene::connected(400, 300, "S".into(), "Ja".into(), vec!["a".into()]);
+    let (r, off) = (Rect::new(20, 20, 200, 40), State::default());
+    let moves = |draw: &dyn Fn(&mut Surface, State)| {
+        let mut s = Surface::recorder(400, 300);
+        let mut at = |now, state| {
+            s.frame(now, Reduce::System);
+            s.reset();
+            draw(&mut s, state);
+            s.next_frame().is_some()
+        };
+        assert!(!at(0, off));
+        at(
+            100,
+            State {
+                hot: true,
+                down: true,
+                focus: true,
+                ..off
+            },
+        )
+    };
+    for (well, soft) in [
+        (Well::Joined, true),
+        (Well::Step, false),
+        (Well::Auth, false),
+    ] {
+        let kit = c.kit(Place::Dialog, PANEL);
+        assert_eq!(moves(&|s, at| kit.field(s, r, well, at, false)), soft);
+    }
+    for (place, soft) in [(Place::Dialog, true), (Place::Auth, false)] {
+        let (kit, go) = (c.kit(place, PANEL), Button::new(Look::Primary, "Go"));
+        assert_eq!(moves(&|s, at| kit.button(s, r, &go, at)), soft);
+    }
+}

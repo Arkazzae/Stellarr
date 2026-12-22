@@ -8,7 +8,7 @@ use super::*;
 use stellarr_client::chat_ops::Op;
 use stellarr_client::chat_ops::admin::{self, Request};
 use stellarr_ui::icons::draw as icon;
-use stellarr_ui::motion::{FAST, Pose, STANDARD, Timing};
+use stellarr_ui::motion::{Calm, FAST, Pose, STANDARD, Timing};
 
 pub(super) mod access;
 
@@ -118,7 +118,7 @@ fn column(phone: bool) -> (u32, i32) {
     if phone { (58, 14) } else { (112, 20) }
 }
 /// `nt-turn`: a mark a change has turned over answers once.
-const TURN: Timing = Timing::new(700, STANDARD);
+const TURN: Timing = Timing::new(700, STANDARD).calm(Calm::None);
 /// The sentences between the rows, as the web's `nt-note` has them.
 const NOTE: Words = rows::NOTE;
 /// The button that asks again what the instance can send.

@@ -11,7 +11,7 @@ use super::*;
 use crate::appearance::{Tones, blend};
 use crate::settings_frame::FINGER;
 use stellarr_ui::icons::draw as icon;
-use stellarr_ui::motion::{BASE, Curve, FAST, Keyframes, Pose, STANDARD, Timing};
+use stellarr_ui::motion::{BASE, Calm, Curve, FAST, Keyframes, Pose, STANDARD, Timing};
 use stellarr_ui::text::{Face, LineBox, baseline, centred, centred_in};
 mod colour;
 mod question;
@@ -452,16 +452,18 @@ impl<'a> Kit<'a> {
         let (edge, sunk) = (b.edge(), hot && at.down);
         let radius = self.radius(r, b);
         let id = (s.spot(r), r.width, b.label);
-        let fast = if self.place == Place::Auth {
-            Timing::new(100, STANDARD)
+        // Only the account screens' own buttons have a rule for less motion.
+        let (tint, press) = if self.place == Place::Auth {
+            let press = Timing::new(100, STANDARD);
+            (FAST.calm(Calm::None), press.calm(Calm::None))
         } else {
-            FAST
+            (FAST, FAST)
         };
-        let fill = s.ease("button fill", id, coat.fill.unwrap_or_default(), FAST);
-        let line = s.ease("button line", id, coat.line.unwrap_or_default(), FAST);
-        let ink = s.ease("button ink", id, coat.ink, FAST);
+        let fill = s.ease("button fill", id, coat.fill.unwrap_or_default(), tint);
+        let line = s.ease("button line", id, coat.line.unwrap_or_default(), tint);
+        let ink = s.ease("button ink", id, coat.ink, tint);
         let sink = if sunk { edge as f32 } else { 0. };
-        let sink = s.ease("button sink", id, sink, fast).round() as i32;
+        let sink = s.ease("button sink", id, sink, press).round() as i32;
         let face = Rect::new(r.x, r.y + sink, r.width, r.height);
         if sink < edge {
             let under = Rect::new(r.x, r.y + edge, r.width, r.height);
@@ -656,13 +658,14 @@ impl<'a> Kit<'a> {
             return;
         }
         let spot = s.spot(r);
-        let drawn = s.ease("field line", spot, line, FAST);
+        let tint = if glows { FAST.calm(Calm::None) } else { FAST };
+        let drawn = s.ease("field line", spot, line, tint);
         s.border(r, 10, 1, drawn);
         if well == Well::Auth {
             // With the keyboard or refused the line is 1.5 px there.
             let share = if at.focus || refused { 50 } else { 0 };
             let half = wash(self.real(FIELD), self.real(line), share);
-            let half = s.ease("field half", spot, half, FAST);
+            let half = s.ease("field half", spot, half, tint);
             let inner = Rect::new(r.x + 1, r.y + 1, r.width - 2, r.height - 2);
             s.border(inner, 9, 1, half);
         }
@@ -673,7 +676,7 @@ impl<'a> Kit<'a> {
                 (_, false, true) => over(self.ground, self.soft()),
                 _ => Color::default(),
             };
-            let glow = s.ease("field glow", spot, glow, FAST);
+            let glow = s.ease("field glow", spot, glow, tint);
             s.border(grown(r, 3), 13, 3, glow);
         }
     }

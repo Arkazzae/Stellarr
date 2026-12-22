@@ -13,7 +13,7 @@ use stellarr_client::chat_ops::admin::{
 };
 use stellarr_client::chat_ops::{Op, ResultView};
 use stellarr_ui::icons::draw as icon;
-use stellarr_ui::motion::{FAST, Pose};
+use stellarr_ui::motion::{Calm, FAST, Pose};
 use stellarr_ui::text::{Face, centred};
 
 /// The API's limits in UTF-16 units, the unit the web's fields count in.
@@ -1127,8 +1127,10 @@ impl ChatScene {
                 let on = k == 3 && p.emoji || k == 4 && p.preview;
                 let lit = on || hot && !off;
                 let fill = if lit { OVER } else { Color::default() };
-                let fill = s.ease("bio tool fill", k, fill, FAST);
-                let ink = s.ease("bio tool ink", k, if lit { INK } else { DIM }, FAST);
+                let ink = if lit { INK } else { DIM };
+                let tint = FAST.calm(Calm::None);
+                let fill = s.ease("bio tool fill", k, fill, tint);
+                let ink = s.ease("bio tool ink", k, ink, tint);
                 let (name, side) = [
                     ("bold", 17),
                     ("italic", 17),
@@ -1152,7 +1154,10 @@ impl ChatScene {
                 // Without a pointer to rest on it, it is always up.
                 let still = self.shell.coarse;
                 let veil = if hot || keyed || still { 1f32 } else { 0. };
-                let veil = s.ease("pf veil", kind == Picture::Avatar, veil, FAST);
+                // The avatar's has a rule for less motion, the background's none.
+                let face = kind == Picture::Avatar;
+                let fade = FAST.calm(if face { Calm::None } else { Calm::Same });
+                let veil = s.ease("pf veil", face, veil, fade);
                 if kind == Picture::Banner {
                     self.paint_profile_banner(s, r, own);
                 } else {

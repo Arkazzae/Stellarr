@@ -9,7 +9,7 @@ use materials::Item;
 use std::hash::Hash;
 use std::ops::Range;
 use stellarr_client::chat_ops::Attachment;
-use stellarr_ui::motion::{BASE, FAST, Pose};
+use stellarr_ui::motion::{BASE, Calm, FAST, Pose};
 
 pub(super) const HEAD: i32 = 52;
 /// `.cp-tab.on`.
@@ -1340,7 +1340,8 @@ impl ChatScene {
             }
             return;
         }
-        let away = s.ease("panel.away", (), if p.open { 0. } else { 1. }, BASE);
+        let to = if p.open { 0. } else { 1. };
+        let away = s.ease("panel.away", (), to, BASE.calm(Calm::None));
         if away < 1. {
             let r = self.panel_rect();
             let pose = Pose::REST.moved(away * r.width as f32, 0.);

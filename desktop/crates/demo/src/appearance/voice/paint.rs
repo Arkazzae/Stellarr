@@ -6,7 +6,7 @@ use crate::appearance::rows::Seat;
 use crate::controls::{Button, Place, State};
 use crate::shell::video;
 use stellarr_ui::icons::draw as icon;
-use stellarr_ui::motion::{Curve, FAST, Pose, STANDARD, Timing};
+use stellarr_ui::motion::{Calm, Curve, FAST, Pose, STANDARD, Timing};
 use stellarr_ui::paint::Fit;
 use stellarr_ui::text::{Face, centred, centred_in};
 
@@ -238,9 +238,10 @@ impl ChatScene {
             _ => (PANEL, tones.danger_line),
         };
         let id = s.spot(r);
-        let fill = s.ease("answer fill", id, fill, FAST);
-        let line = s.ease("answer line", id, line, FAST);
-        let press = Timing::new(100, STANDARD);
+        let tint = FAST.calm(Calm::None);
+        let fill = s.ease("answer fill", id, fill, tint);
+        let line = s.ease("answer line", id, line, tint);
+        let press = Timing::new(100, STANDARD).calm(Calm::None);
         let sink = s.ease("answer sink", id, if sunk { 2f32 } else { 0. }, press);
         let sink = sink.round() as i32;
         let face = Rect::new(r.x, r.y + sink, r.width, r.height);

@@ -5,6 +5,7 @@ use super::*;
 use navigation::{LIFTED, Look};
 use stellarr_client::voice::{Member, Source};
 use stellarr_ui::icons::draw as icon;
+use stellarr_ui::motion::{Calm, FAST};
 use stellarr_ui::text::{Face, LineBox};
 use view::label_face;
 
@@ -432,8 +433,8 @@ impl ChatScene {
         let hover = self.rail_row(c);
         let unread = self.row_unread(i);
         let id = (self.shell.server, self.rail_room_id(c), i);
-        let ground = self.rail_on(s, "rail.on", id, on);
-        let lit = self.rail_on(s, "rail.ink", id, on || unread > 0);
+        let ground = self.rail_on(s, "rail.on", id, on, FAST);
+        let lit = self.rail_on(s, "rail.ink", id, on || unread > 0, FAST);
         self.paint_row_ground(s, r, ground, hover, look);
         let glyph = if on {
             INK
@@ -475,10 +476,11 @@ impl ChatScene {
         let root = self.thread_root(i, n);
         let shown = root.and_then(|id| self.shows_thread(i, id));
         let id = (self.shell.server, i, root);
-        let on = self.rail_on(s, "rail.thread.on", id, shown == Some(true));
+        let tint = FAST.calm(Calm::None);
+        let on = self.rail_on(s, "rail.thread.on", id, shown == Some(true), tint);
         self.paint_open(s, r, on, hover);
         // One being opened stands back until it is read.
-        let back = self.rail_on(s, "rail.thread.back", id, shown == Some(false));
+        let back = self.rail_on(s, "rail.thread.back", id, shown == Some(false), tint);
         let level = 255 - (u32::from(back) * 115 / 255) as u8;
         let ink = |from, to| fade(self.rail_lit(from, to, on.max(hover)), level);
         let end = r.x + r.width as i32 - 8;
@@ -555,8 +557,8 @@ impl ChatScene {
         let on = self.call_shown(i);
         let hover = self.rail_row(c);
         let id = (self.shell.server, self.rail_room_id(c), i);
-        let ground = self.rail_on(s, "rail.call.on", id, on);
-        let lit = self.rail_on(s, "rail.call.ink", id, on || look.taking);
+        let ground = self.rail_on(s, "rail.call.on", id, on, FAST);
+        let lit = self.rail_on(s, "rail.call.ink", id, on || look.taking, FAST);
         self.paint_row_ground(s, r, ground, hover, look);
         let quiet = if on { INK } else { DIM };
         icon(s, "speaker", r.x + 9, midway(r, 14), 14, quiet);

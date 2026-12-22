@@ -12,7 +12,7 @@ use crate::shell::{BAR, Bar};
 use accesskit::{Action as Request, Live, Node, Role, Toggled};
 use std::ops::Range;
 use stellarr_ui::icons::draw as icon;
-use stellarr_ui::motion::{BASE, FAST, Keyframes, Pose, SLOW, STANDARD};
+use stellarr_ui::motion::{BASE, Calm, FAST, Keyframes, Pose, SLOW, STANDARD};
 use stellarr_ui::text::{Face, LineBox, centred_in, in_input, mono};
 use unicode_segmentation::UnicodeSegmentation;
 mod hold;
@@ -544,8 +544,8 @@ pub(crate) enum Mark {
 #[derive(Clone)]
 pub(crate) enum Stir {
     /// `viewIn` and `stepIn`: they fade in 6 px low and rise. Another name
-    /// comes in again.
-    Rise(String),
+    /// comes in again. Only the second has a rule for less motion.
+    Rise(String, Calm),
     /// They are drawn this opaque, out of 100, and take no notice of the
     /// pointer: what they show cannot be used.
     Faded(u32),
@@ -1607,8 +1607,9 @@ impl ChatScene {
                 Piece::Group(r, stir, inner) => {
                     let pose = match stir {
                         Stir::Faded(share) => Pose::faded(*share as f32 / 100.),
-                        Stir::Rise(name) => {
-                            let there = s.play("card view", name.as_str(), &RISE);
+                        Stir::Rise(name, calm) => {
+                            let rise = RISE.calm(*calm);
+                            let there = s.play("card view", name.as_str(), &rise);
                             Pose::faded(there).moved(0., 6. * (1. - there))
                         }
                     };
@@ -1616,7 +1617,7 @@ impl ChatScene {
                     let clip = if still { Rect::default() } else { clip };
                     s.group(pose, *r, |s| match stir {
                         Stir::Faded(_) => self.paint_card_pieces(s, inner, ground, now, clip),
-                        Stir::Rise(name) => s.place(name.as_str(), (r.x, r.y), |s| {
+                        Stir::Rise(name, _) => s.place(name.as_str(), (r.x, r.y), |s| {
                             self.paint_card_pieces(s, inner, ground, now, clip)
                         }),
                     });
@@ -1630,8 +1631,9 @@ impl ChatScene {
                         _ => self.appearance.tones.line_subtle,
                     };
                     let fill = if *on { soft } else { FIELD };
-                    let fill = s.ease("choice fill", s.spot(*r), fill, FAST);
-                    let line = s.ease("choice line", s.spot(*r), line, FAST);
+                    let tint = FAST.calm(Calm::None);
+                    let fill = s.ease("choice fill", s.spot(*r), fill, tint);
+                    let line = s.ease("choice line", s.spot(*r), line, tint);
                     s.rounded(*r, 10, fill);
                     s.border(*r, 10, 1, line);
                     if at.focus {
@@ -1694,9 +1696,10 @@ impl ChatScene {
                         false => (Color::default(), BODY, DIM),
                     };
                     let id = s.spot(*r);
-                    let fill = s.ease("slot fill", id, fill, BASE);
-                    let ink = s.ease("slot ink", id, ink, BASE);
-                    let mark = s.ease("slot mark", id, mark, BASE);
+                    let tint = BASE.calm(Calm::None);
+                    let fill = s.ease("slot fill", id, fill, tint);
+                    let ink = s.ease("slot ink", id, ink, tint);
+                    let mark = s.ease("slot mark", id, mark, tint);
                     s.rounded(*r, 8, fill);
                     let high = r.height as i32;
                     match glyph {
@@ -1895,7 +1898,7 @@ fn dashed(s: &mut Surface, r: Rect, radius: u32, line: Color) {
 fn steps(s: &mut Surface, x: i32, y: i32, lit: usize) {
     for (i, tall) in [9, 16, 12].into_iter().enumerate() {
         let ink = if i < lit { BRAND } else { LINE };
-        let ink = s.ease("step", i, ink, SLOW);
+        let ink = s.ease("step", i, ink, SLOW.calm(Calm::None));
         let bar = Rect::new(x + i as i32 * 8, y + (16 - tall as i32) / 2, 5, tall);
         s.rounded(bar, 2, ink);
     }

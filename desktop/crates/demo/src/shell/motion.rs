@@ -5,7 +5,7 @@
 use super::*;
 use std::hash::Hash;
 use stellarr_ui::animation::Handoff;
-use stellarr_ui::motion::FAST;
+use stellarr_ui::motion::Timing;
 
 /// `--dur-fast`, for backgrounds and colours.
 pub(crate) const FAST_MS: u64 = 90;
@@ -166,8 +166,15 @@ impl ChatScene {
         byte(self.shell.motion.row.level(&row))
     }
     /// How far `id` of the rail has turned into the open one, out of 255.
-    pub(crate) fn rail_on(&self, s: &mut Surface, name: &str, id: impl Hash, on: bool) -> u8 {
-        byte(s.ease(name, id, if on { 1. } else { 0. }, FAST))
+    pub(crate) fn rail_on(
+        &self,
+        s: &mut Surface,
+        name: &str,
+        id: impl Hash,
+        on: bool,
+        tint: Timing,
+    ) -> u8 {
+        byte(s.ease(name, id, if on { 1. } else { 0. }, tint))
     }
     /// How far a column tile has sunk onto its edge.
     pub(crate) fn rail_press(&self, c: Control) -> u8 {

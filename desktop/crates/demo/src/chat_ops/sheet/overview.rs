@@ -9,7 +9,7 @@ use crate::controls::{self, Look, Place, State};
 use crate::view::initials;
 use stellarr_client::chat_ops::agenda::clock;
 use stellarr_ui::icons::draw as icon;
-use stellarr_ui::motion::{FAST, Pose};
+use stellarr_ui::motion::{Calm, FAST, Pose};
 use stellarr_ui::text::{Face, LineBox};
 
 /// `.ss-meet-k`, the name, how many people there are, and the description.
@@ -258,7 +258,7 @@ impl Drawn for Icon {
     fn draw(&self, c: &ChatScene, s: &mut Surface, r: Rect, at: State) {
         c.server_mark(s, r, 14, Face::new(15, 700));
         let up = if at.hot || at.focus { 1. } else { 0. };
-        let up = s.ease("server icon veil", (), up, FAST);
+        let up = s.ease("server icon veil", (), up, FAST.calm(Calm::None));
         if up > 0. {
             s.group(Pose::faded(up), r, |s| {
                 s.rounded(r, 14, VEIL);

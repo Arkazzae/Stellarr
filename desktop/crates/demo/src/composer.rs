@@ -994,7 +994,7 @@ impl ChatScene {
         state: impl Fn(Control) -> (bool, bool),
     ) {
         let pop = bar_area(rects);
-        let pose = s.play("composer.format", (), &POP_IN);
+        let pose = s.play("composer.format", (), &POP_IN.calm(Calm::Same));
         s.group(pose, pop, |s| self.paint_format(s, pop, rects, state));
     }
     fn paint_format(

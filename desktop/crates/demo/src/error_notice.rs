@@ -11,7 +11,7 @@ use crate::{
 use stellarr_client::chat_ops::appearance::color::mixed;
 use stellarr_ui::{
     icons,
-    motion::{FAST, STANDARD, Timing},
+    motion::{Calm, FAST, STANDARD, Timing},
     text::{Face, LineBox},
 };
 
@@ -142,7 +142,8 @@ impl<'a> ErrorNotice<'a> {
             WORDS.draw(s, x, text_y(13, top, WORDS_LINE), line, INK);
             top += WORDS_LINE;
         }
-        let press = Timing::new(100, STANDARD);
+        let tint = FAST.calm(Calm::None);
+        let press = Timing::new(100, STANDARD).calm(Calm::None);
         for (n, (label, &r)) in self.actions.iter().zip(&laid.actions).enumerate() {
             let hot = hands.hover == Some(n);
             let down = hot && hands.press == Some(n);
@@ -153,9 +154,9 @@ impl<'a> ErrorNotice<'a> {
                 _ => LINE,
             };
             let ink = if hot || n == 0 { INK } else { BODY };
-            let face = s.ease("error notice face", n, face, FAST);
-            let line = s.ease("error notice line", n, line, FAST);
-            let ink = s.ease("error notice ink", n, ink, FAST);
+            let face = s.ease("error notice face", n, face, tint);
+            let line = s.ease("error notice line", n, line, tint);
+            let ink = s.ease("error notice ink", n, ink, tint);
             let sunk = s.ease("error notice press", n, if down { 2. } else { 0. }, press);
             let b = Rect {
                 y: r.y + sunk.round() as i32,

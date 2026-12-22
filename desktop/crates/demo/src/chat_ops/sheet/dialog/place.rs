@@ -6,6 +6,7 @@ use crate::chat_ops::card::{Deed, Entry, Mark, Stir, end};
 use crate::settings_frame::Scroller;
 use crate::shell::ellipsize_face;
 use stellarr_client::chat_ops::admin::{Room as Channel, access::Section};
+use stellarr_ui::motion::Calm;
 
 /// A row of the slice.
 enum Line {
@@ -503,7 +504,8 @@ impl ChatScene {
         } else {
             pieces
         };
-        p.pieces.push(Piece::Group(round, Stir::Rise(name), pieces));
+        p.pieces
+            .push(Piece::Group(round, Stir::Rise(name, Calm::Same), pieces));
     }
     /// Scrolls to the new row: when its name gets the keyboard on opening,
     /// and after it moved.

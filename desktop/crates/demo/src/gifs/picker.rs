@@ -6,7 +6,7 @@ use crate::editor::caret_left;
 use crate::shell::ellipsize_face;
 use crate::suggestions::people::{pen_amid, scroll_mark};
 use stellarr_ui::icons::draw as icon;
-use stellarr_ui::motion::{FAST, Pose};
+use stellarr_ui::motion::{Calm, FAST, Pose};
 use stellarr_ui::text::{Face, centred, centred_in, in_input};
 
 pub(crate) mod access;
@@ -715,7 +715,7 @@ impl ChatScene {
                 clip.cover(s, r, 6);
                 // `brightness(1.12)` and `.92`, laid over: white lifts the
                 // dark parts a little more than the filter does.
-                let light = s.ease("gifs.light", &item.id, light, FAST);
+                let light = s.ease("gifs.light", &item.id, light, FAST.calm(Calm::None));
                 if light > 0. {
                     s.rounded(r, 6, Color::rgba(255, 255, 255, (20. * light) as u8))
                 } else if light < 0. {

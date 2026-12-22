@@ -1273,7 +1273,7 @@ impl ChatScene {
     fn paint_show_preview(&self, s: &mut Surface, b: Rect, title: &str, hot: bool) {
         let tones = &self.appearance.tones;
         let fill = if hot { OVER } else { tones.surface_active };
-        let fill = s.ease("call tile action", (), fill, FAST);
+        let fill = s.ease("call tile action", (), fill, FAST.calm(Calm::None));
         let held = hot && self.voice_press == Some(SharePreview);
         let b = standing(s, "preview", held, (b, 2, 8), CANVAS);
         s.rounded(b, 8, fill);
@@ -1768,7 +1768,7 @@ impl ChatScene {
             }
             if pill.width + 8 <= r.width && ph + 8 <= r.height as i32 {
                 let fill = if look.hot { tones.accent_hover } else { BRAND };
-                let fill = s.ease("call watch", &t.user, fill, FAST);
+                let fill = s.ease("call watch", &t.user, fill, FAST.calm(Calm::None));
                 let edge = tones.accent_edge;
                 let pill = standing(s, &t.user, look.down, (pill, 3, 10), edge);
                 s.rounded(pill, 10, fill);
