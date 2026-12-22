@@ -234,6 +234,10 @@ pub enum Event {
     Threads(String, Vec<chat_ops::Thread>),
     /// What happened to a channel's threads, in any channel of the server.
     ThreadChanged(String, chat_ops::ThreadChange),
+    /// What runs on the server's voice channels, all of them.
+    Running(chat_ops::activities::Running),
+    /// What one voice channel's activity is now, or that it has none.
+    RunningChanged(String, Option<chat_ops::activities::Live>),
     ThreadMetadata(String, String),
     Voice(voice::Update),
     Bootstrap {

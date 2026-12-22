@@ -749,6 +749,16 @@ impl Chat<'_> {
                 .emit(Event::ThreadChanged(channel.into(), change))
                 .await;
         }
+        if self.authorized
+            && name == "VoiceActivityChanged"
+            && let Some((channel, live)) = crate::chat_ops::activities::told(&data)
+        {
+            if let Some(path) = live.as_ref().and_then(|l| l.icon.as_deref()) {
+                crate::images::queue(&self.images, path, false);
+            }
+            self.catchup.told(&channel, &live);
+            self.out.emit(Event::RunningChanged(channel, live)).await;
+        }
         match name {
             "TypingChanged" => {
                 if joined
@@ -1268,6 +1278,11 @@ impl Chat<'_> {
                 command = commands.recv() => command,
                 Some(answer) = self.catchup.answer() => {
                     if let Some(event) = self.catchup.take(&mut self.marks, answer)? {
+                        if let Event::Running(all) = &event {
+                            for path in all.values().filter_map(|l| l.icon.as_deref()) {
+                                crate::images::queue(&self.images, path, false);
+                            }
+                        }
                         self.out.emit(event).await;
                     }
                     continue;

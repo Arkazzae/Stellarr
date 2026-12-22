@@ -12,6 +12,7 @@ mod page;
 #[cfg(test)]
 mod probe;
 mod quiz;
+mod running;
 mod stream;
 pub mod window;
 #[cfg(any(test, feature = "fixtures"))]
@@ -21,6 +22,8 @@ pub use page::{
     device_push, dock_push, level_push, local, stop_push, volume_push, volume_pushed,
 };
 pub use quiz::{Board, Move};
+pub use running::Running;
+pub(crate) use running::{running, told};
 
 const UNSUPPORTED: &str = "Ta wersja aktywności nie obsługuje natywnego quizu.";
 const ENDED: &str = "Sesja wygasła lub utracono dostęp do aktywności.";

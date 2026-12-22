@@ -29,16 +29,18 @@ impl Server {
         self.accept_foreground("")
     }
     fn accept_foreground(&self, expected: &str) -> TcpStream {
-        // Account preferences, social badges and what is counted of channels
-        // nobody opened race channel sync. Match complete request lines so
-        // unrelated requests still fail the script.
-        const BACKGROUND: [&str; 6] = [
+        // Account preferences, social badges, what runs on the voice channels
+        // and what is counted of channels nobody opened race channel sync.
+        // Match complete request lines so unrelated requests still fail the
+        // script.
+        const BACKGROUND: [&str; 7] = [
             "GET /api/emoji",
             "GET /api/config/gifs",
             "GET /api/social",
             "GET /api/me",
             "GET /api/me/settings",
             "GET /api/me/app-badge",
+            "GET /api/activities/live?server=srv",
         ];
         'next: loop {
             let socket = self.socket.accept().unwrap().0;
@@ -72,7 +74,7 @@ impl Server {
                 return socket;
             }
             let data = match path.as_str() {
-                "GET /api/emoji" => json!([]),
+                "GET /api/emoji" | "GET /api/activities/live?server=srv" => json!([]),
                 path if path.ends_with("/threads") => json!([]),
                 path if path.contains("/messages?limit=") => {
                     json!({"messages":[],"syncCursor":"0","nextCursor":null})
@@ -225,6 +227,8 @@ fn channel_event(client: &Client, rx: &mpsc::Receiver<()>, deadline: Instant) ->
             }
             // Every channel's threads arrive on their own, whatever is tested.
             Event::Threads(_, threads) => assert!(threads.is_empty()),
+            // So does what runs on the voice channels.
+            Event::Running(all) => assert!(all.is_empty()),
             Event::Wants(..) | Event::Gif(stellarr_client::gifs::Update::Off) => {}
             event => return event,
         }

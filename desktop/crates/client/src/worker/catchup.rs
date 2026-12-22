@@ -12,15 +12,21 @@
 //! The threads the rail lists under a channel are read whole, as the web reads
 //! them (useThreadCatalogue.ts): once for every channel, and again where a
 //! lost connection hid a change.
+//!
+//! What runs on the voice channels is read once for each connection
+//! (ActivitiesProvider.tsx), and what the hub says meanwhile goes over it.
 use super::unread::Marks;
 use crate::{
     ACCESS, Event, ResultWire, SESSION,
-    chat_ops::{self, Thread},
+    chat_ops::{
+        self, Thread,
+        activities::{Live, Running},
+    },
     http::Api,
 };
 use serde::Deserialize;
 use std::{
-    collections::{HashSet, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     sync::Arc,
 };
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
@@ -38,11 +44,12 @@ const LANES: usize = 6;
 /// open channel.
 const REPLAYS: usize = 8;
 
-/// What is read of a channel, by its id.
+/// What is read of a channel, by its id, and what runs on all of them.
 #[derive(Clone, PartialEq, Eq)]
 pub(super) enum Ask {
     Count(String),
     Threads(String),
+    Running,
 }
 
 #[derive(Deserialize)]
@@ -80,11 +87,13 @@ struct Journal {
     reset_required: bool,
 }
 
-/// What the server said of one channel, and the journal position it holds at.
+/// What the server said of one channel, with the journal position it holds
+/// at, or of all.
 pub(super) enum Found {
     Newest(Vec<Row>, String),
     Changes(Vec<(String, Option<Row>)>, String),
     Threads(Vec<Thread>),
+    Running(Running),
 }
 pub(super) type Answer = (Ask, ResultWire<Found>);
 
@@ -150,6 +159,9 @@ pub(super) struct Catchup {
     /// way: an answer read before that knows nothing of it.
     created: HashSet<String>,
     deleted: HashSet<String>,
+    /// What the hub said of the channels' activities while the answer about
+    /// all of them was on its way.
+    told: Option<HashMap<String, Option<Live>>>,
 }
 impl Catchup {
     pub fn busy(&self) -> bool {
@@ -179,6 +191,7 @@ impl Catchup {
     /// the others, which change the rail before anyone looks for a thread.
     /// Threads read earlier are read again only where a count finds a change.
     pub fn start(&mut self, ids: &[String], open: &str) {
+        self.add(Ask::Running);
         if !open.is_empty() {
             self.add(Ask::Threads(open.into()));
         }
@@ -202,6 +215,11 @@ impl Catchup {
     pub fn retry(&mut self) {
         for ask in std::mem::take(&mut self.failed) {
             self.add(ask);
+        }
+    }
+    pub fn told(&mut self, channel: &str, live: &Option<Live>) {
+        if let Some(told) = &mut self.told {
+            told.insert(channel.into(), live.clone());
         }
     }
     pub fn created(&mut self, message: &str) {
@@ -236,6 +254,13 @@ impl Catchup {
                         (Ask::Threads(id), found.map(Found::Threads))
                     });
                 }
+                Ask::Running => {
+                    self.told = Some(HashMap::new());
+                    self.running.spawn(async move {
+                        let found = chat_ops::activities::running(&api).await;
+                        (Ask::Running, found.map(Found::Running))
+                    });
+                }
             }
         }
     }
@@ -255,6 +280,7 @@ impl Catchup {
                 }
                 id.clone()
             }
+            Ask::Running => String::new(),
         };
         let event = match found {
             Ok(Found::Newest(rows, cursor)) => {
@@ -278,6 +304,15 @@ impl Catchup {
                 self.listed.insert(id.clone());
                 Some(Event::Threads(id, threads))
             }
+            Ok(Found::Running(mut all)) => {
+                for (channel, live) in self.told.take().unwrap_or_default() {
+                    match live {
+                        Some(live) => all.insert(channel, live),
+                        None => all.remove(&channel),
+                    };
+                }
+                Some(Event::Running(all))
+            }
             Err(SESSION) => return Err(SESSION),
             // The channel went, and the hub says so on its own.
             Err(ACCESS) => None,
@@ -289,6 +324,7 @@ impl Catchup {
         if !self.busy() {
             self.created.clear();
             self.deleted.clear();
+            self.told = None;
         }
         Ok(event)
     }
@@ -302,6 +338,7 @@ mod tests {
         let ask = |ask| match ask {
             Ask::Count(id) => format!("count {id}"),
             Ask::Threads(id) => format!("threads {id}"),
+            Ask::Running => "running".into(),
         };
         catchup.waiting.drain(..).map(ask).collect()
     }
@@ -322,7 +359,14 @@ mod tests {
         all.start(&ids, "b");
         assert_eq!(
             asked(&mut all),
-            ["threads b", "count a", "count c", "threads a", "threads c"]
+            [
+                "running",
+                "threads b",
+                "count a",
+                "count c",
+                "threads a",
+                "threads c"
+            ]
         );
         // The hub reports a change of a while its threads are being read.
         all.reading.insert("a".into());
@@ -345,7 +389,10 @@ mod tests {
         // The next connection: a has no change, c has one.
         all.stop();
         all.start(&ids, "b");
-        assert_eq!(asked(&mut all), ["threads b", "count a", "count c"]);
+        assert_eq!(
+            asked(&mut all),
+            ["running", "threads b", "count a", "count c"]
+        );
         let change = || Found::Changes(vec![("m".into(), None)], "2".into());
         count(
             &mut all,
@@ -362,7 +409,7 @@ mod tests {
         all.start(&ids, "b");
         assert_eq!(
             asked(&mut all),
-            ["threads b", "count a", "count c", "threads c"]
+            ["running", "threads b", "count a", "count c", "threads c"]
         );
     }
 
@@ -381,5 +428,38 @@ mod tests {
         assert_eq!(asked(&mut all), ["count a", "threads a"]);
         let ended = (Ask::Count("a".into()), Err(SESSION));
         assert!(all.take(&mut marks, ended).is_err());
+    }
+
+    #[test]
+    fn what_the_hub_says_meanwhile_goes_over_the_answer() {
+        let live = |name: &str| Live {
+            install: "i".into(),
+            participants: vec![],
+            host: String::new(),
+            name: name.into(),
+            seats: None,
+            icon: None,
+        };
+        let mut marks = Marks::new("me", Default::default());
+        let mut all = Catchup::default();
+        // Before the question nothing needs to be kept.
+        all.told("ended", &None);
+        all.told = Some(HashMap::new());
+        all.told("ended", &None);
+        all.told("swapped", &None);
+        all.told("swapped", &Some(live("new")));
+        all.told("begun", &Some(live("begun")));
+        let old = ["ended", "swapped", "kept"].map(|c| (c.to_owned(), live(c)));
+        let answer = (Ask::Running, Ok(Found::Running(old.into())));
+        let Some(Event::Running(now)) = all.take(&mut marks, answer).unwrap() else {
+            panic!("no answer")
+        };
+        let mut names: Vec<_> = now.iter().map(|(c, l)| (&**c, &*l.name)).collect();
+        names.sort_unstable();
+        assert_eq!(
+            names,
+            [("begun", "begun"), ("kept", "kept"), ("swapped", "new")]
+        );
+        assert!(all.told.is_none());
     }
 }
