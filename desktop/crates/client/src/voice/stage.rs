@@ -55,14 +55,13 @@ impl Controller {
         self.stage.focus.as_ref()
     }
     pub fn speaking(&self, user: &str) -> bool {
-        !self.deaf
-            && self.stage.speakers.iter().any(|id| {
-                if user == self.stage.me {
-                    id.is_empty() && !self.muted
-                } else {
-                    id == user
-                }
-            })
+        self.stage.speakers.iter().any(|id| {
+            if user == self.stage.me {
+                id.is_empty() && !self.muted
+            } else {
+                id == user && !self.deaf
+            }
+        })
     }
     /// The seat a failure on this side ended. It stays yours, without a
     /// call, until you leave it or join again.

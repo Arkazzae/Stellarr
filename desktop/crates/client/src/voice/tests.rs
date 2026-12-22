@@ -27,14 +27,16 @@ fn controls() -> (Controller, Receiver) {
 }
 
 #[test]
-fn joins_muted_deaf_stays_muted_stale_events_cannot_enable_capture() {
+fn joins_muted_and_stale_events_cannot_enable_capture() {
     let (mut ui, rx) = controls();
     ui.select(Some(0));
     assert!(rx.borrow().as_ref().unwrap().muted);
     ui.update(Update::Connected(1));
     ui.mute();
     assert!(!rx.borrow().as_ref().unwrap().muted);
+    // Deafening and the mute know nothing of each other.
     ui.deafen();
+    assert!(rx.borrow().as_ref().is_some_and(|s| !s.muted && s.deaf));
     ui.mute();
     assert!(rx.borrow().as_ref().is_some_and(|s| s.muted && s.deaf));
     ui.deafen();
@@ -69,6 +71,7 @@ fn what_is_chosen_while_a_call_connects_stays_once_it_is_up() {
         (&[Controller::mute, Controller::mute], (true, false)),
         (&[Controller::deafen], (true, true)),
         (&[Controller::deafen, Controller::deafen], (true, false)),
+        (&[Controller::mute, Controller::deafen], (false, true)),
     ] {
         let (mut ui, rx) = controls();
         ui.select(Some(0));
@@ -206,13 +209,15 @@ fn in_push_to_talk_the_button_is_the_mute_and_the_key_only_the_gate() {
     // Unmuting under the held key lets the voice through at once.
     ui.mute();
     assert!(sends(&target(&rx)));
-    // Deafened and back, the key works as before.
+    // Deafening leaves the held key and the mute as they were.
     ui.deafen();
-    assert!(target(&rx).deaf && !sends(&target(&rx)));
-    ui.deafen();
-    assert!(!ui.muted && !sends(&target(&rx)));
+    assert!(target(&rx).deaf && sends(&target(&rx)));
+    assert!(!Talk::signalled(&target(&rx)), "the others hear a voice");
+    ui.talk(false);
     ui.talk(true);
     assert!(sends(&target(&rx)));
+    ui.deafen();
+    assert!(!ui.muted && sends(&target(&rx)));
     // Voice activity would send at once, so it starts muted, and a mute the
     // person chose there stays in push to talk.
     ui.toggle_talk_mode();

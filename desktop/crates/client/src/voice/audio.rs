@@ -32,6 +32,9 @@ use opener::{Answer, Ask, Listing, Opened, Request};
 #[cfg(test)]
 pub(super) use processing::room_then_voice;
 pub(super) use processing::{Noise, Tuning};
+pub(super) use ring::Reader;
+#[cfg(test)]
+pub(super) use ring::ring;
 pub(super) use share::{SHARED_RATE, Share};
 use std::{
     collections::{HashMap, VecDeque},
@@ -174,12 +177,12 @@ impl Devices {
         follow(&mut self.speaker, speaker, &routes.selected[1], false);
     }
     /// Opens and closes the devices for the seat's state: the microphone
-    /// unless `closed` or deafened. A deafened seat keeps the speaker only
-    /// while a call sound plays, as the web's sounds ignore deafening. A
-    /// device that fails gives way or is retried while the call goes on;
-    /// only a join with no microphone at all ends it, as on the web. Opens
-    /// are made on the device thread, and what it answered since is taken
-    /// first.
+    /// unless `closed`, whether or not the seat hears. A deafened one keeps
+    /// the speaker only while a call sound plays, as the web's sounds ignore
+    /// deafening. A device that fails gives way or is retried while the call
+    /// goes on; only a join with no microphone at all ends it, as on the web.
+    /// Opens are made on the device thread, and what it answered since is
+    /// taken first.
     pub fn update(&mut self, closed: bool, deaf: bool, sounding: bool) -> ResultWire<()> {
         let now = Instant::now();
         let joining = !std::mem::replace(&mut self.started, true);
@@ -223,7 +226,7 @@ impl Devices {
             .extend(changes.drain(..).map(|c| (DeviceKind::Microphone, c)));
         self.changes
             .extend(speaker_changes.drain(..).map(|c| (DeviceKind::Speaker, c)));
-        if closed || deaf {
+        if closed {
             self.microphone.close();
         }
         if deaf && !sounding {
@@ -237,7 +240,7 @@ impl Devices {
             self.changes
                 .extend(changes.drain(..).map(|c| (DeviceKind::Speaker, c)));
         }
-        if !deaf && !closed {
+        if !closed {
             let mut ask = asking(answer, true);
             let failure = self.microphone.keep(joining, now, &mut ask, &mut changes);
             ended = ended.or(failure);

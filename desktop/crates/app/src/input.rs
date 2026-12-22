@@ -483,7 +483,6 @@ impl Input {
                     }
                     if v.connected
                         && v.push_to_talk()
-                        && !v.deaf
                         && !chat.block_talk()
                         && !(chord.single() && chat.typing())
                     {

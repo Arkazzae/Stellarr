@@ -3,7 +3,7 @@
 //! person's microphone, looked at every few seconds. Everyone who is not
 //! muted sends some, silent or not, and a packet counts before it is
 //! decrypted, so neither a quiet person nor one whose keys are missing is
-//! taken for lost. A muted person is excused, and a deafened one is muted.
+//! taken for lost. A muted person is excused.
 use std::{
     collections::{HashMap, HashSet},
     time::{Duration, Instant},
@@ -257,8 +257,7 @@ mod tests {
         }
     }
     #[test]
-    fn a_muted_or_deafened_person_is_not_missed() {
-        // A deafened person is told of as muted.
+    fn a_muted_person_is_not_missed() {
         let mut call = call(&[("a", true)]);
         assert_eq!(call.run(20_000), []);
         // Their sound is asked for once they unmute, and may take its time.

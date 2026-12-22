@@ -40,7 +40,7 @@ impl Talk {
     /// shows unmuted between presses, and the others' rings show the voice
     /// when it arrives.
     pub fn signalled(t: &Target) -> bool {
-        t.deaf || !Self::microphone(t)
+        !Self::microphone(t)
     }
     /// Whether what the microphone hears goes out: unmuted, and in push to
     /// talk the key down or its tail running.

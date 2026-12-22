@@ -626,7 +626,7 @@ impl Controller {
     /// first press opens the microphone; from then on a press only opens the
     /// gate, as on the web, and a release keeps it open for the tail.
     pub fn talk(&mut self, down: bool) {
-        if self.connected && self.routes.ptt && !self.deaf && self.held != down {
+        if self.connected && self.routes.ptt && self.held != down {
             self.held = down;
             self.talk_open |= down && !self.muted;
             self.cut = false;
@@ -651,7 +651,7 @@ impl Controller {
     /// from the moment you join, as on the web, and the call comes up with
     /// what was chosen.
     pub fn mute(&mut self) {
-        if self.current.is_some() && (self.routes.ptt || !self.deaf) {
+        if self.current.is_some() {
             self.routes.input_epoch += 1;
             self.muted = !self.muted;
             self.chose_mute = self.muted;
@@ -661,13 +661,12 @@ impl Controller {
             self.send();
         }
     }
+    /// Silences what you hear, and that alone: the microphone goes on as it
+    /// was, as on the web.
     pub fn deafen(&mut self) {
         if self.current.is_some() {
             self.deaf = !self.deaf;
             self.playing.clear();
-            // The talk key's mode has its own mute, which is the person's.
-            self.muted |= !self.routes.ptt;
-            (self.held, self.cut) = (false, true);
             self.sound(if self.deaf { Fx::Mute } else { Fx::Unmute });
             self.send();
         }

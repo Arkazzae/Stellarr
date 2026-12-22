@@ -981,7 +981,10 @@ pub(super) mod tests {
         assert!(!scene.voice.as_ref().unwrap().muted);
         press(&mut scene, Call::Sound);
         let v = scene.voice.as_ref().unwrap();
-        assert!(v.deaf && v.muted);
+        // What you hear is off; what you say goes on until you mute it.
+        assert!(v.deaf && !v.muted);
+        press(&mut scene, Call::Mic);
+        assert!(scene.voice.as_ref().unwrap().muted);
         press(&mut scene, Call::Sound);
         press(&mut scene, Call::Camera);
         let v = scene.voice.as_ref().unwrap();

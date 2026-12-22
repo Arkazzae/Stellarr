@@ -670,7 +670,7 @@ fn every_dock_control_works_from_the_messages_rail() {
     press(&mut s, Control::Call(Call::Mic));
     assert!(!call(&s).muted);
     press(&mut s, Control::Call(Call::Sound));
-    assert!(call(&s).deaf && call(&s).muted);
+    assert!(call(&s).deaf && !call(&s).muted);
     press(&mut s, Control::Call(Call::Sound));
     assert!(!call(&s).deaf);
     // The camera and the screen keep their consent on the call's stage,

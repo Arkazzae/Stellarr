@@ -252,8 +252,9 @@ mod tests {
         assert_eq!(level(&meter), Reading::Level(0.));
         v.mute();
         assert_eq!(level(&meter), Reading::Level(0.3));
+        // Deafening leaves the microphone as it is.
         v.deafen();
-        assert_eq!(level(&meter), Reading::Level(0.));
+        assert_eq!(level(&meter), Reading::Level(0.3));
         v.deafen();
         // Once the key opened the microphone it is heard between presses,
         // as the web's, which mutes nothing per press.

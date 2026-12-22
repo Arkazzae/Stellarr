@@ -414,6 +414,28 @@ impl Peer {
         let time = MediaTime::new(spoken.time, Frequency::FORTY_EIGHT_KHZ);
         self.write_sound(time, spoken.recorded, packet, false)
     }
+    /// Sends what the open microphone recorded. Between sessions, and with
+    /// nobody to hear it, the voice goes nowhere, and its clock and chain go
+    /// on. Whether a voice was in it.
+    fn say(
+        &mut self,
+        t: &Target,
+        talk: &talk::Talk,
+        frames: &mut audio::Reader,
+        up: bool,
+        now: Instant,
+    ) -> ResultWire<bool> {
+        let spoken = self.mixer.encode(frames, talk.hold(t, now), now);
+        if let Some(meter) = t.meter.as_ref().filter(|_| !spoken.is_empty()) {
+            meter.hear(self.mixer.level())
+        }
+        for spoken in spoken {
+            if up {
+                self.speak(spoken)?;
+            }
+        }
+        Ok(self.mixer.speaking)
+    }
     /// Keeps the sound of an unmuted seat arriving while its microphone gives
     /// nothing, so nobody's client takes the quiet for a fault.
     fn keep(&mut self, now: Instant) -> ResultWire<()> {
@@ -1344,20 +1366,15 @@ pub(super) async fn run(
                     // Push to talk keeps the microphone and its chain running
                     // between presses; the key holds the gate.
                     let now=Instant::now();
-                    if talk::Talk::microphone(&current) && !deaf && let Some(frames)=devices.microphone(){
-                        // Between sessions, and with nobody to hear it, the
-                        // voice goes nowhere, and its clock goes on.
-                        let spoken=peer.mixer.encode(frames,talk.hold(&current,now),now);
-                        if let Some(meter)=current.meter.as_ref().filter(|_| !spoken.is_empty()){meter.hear(peer.mixer.level())}
-                        for spoken in spoken{if session_up{peer.speak(spoken)?;}}
-                        if peer.mixer.speaking{active_voices.insert(String::new(),now);}
+                    if talk::Talk::microphone(&current) && let Some(frames)=devices.microphone(){
+                        if peer.say(&current,&talk,frames,session_up,now)?{active_voices.insert(String::new(),now);}
                     }else{
                         peer.mixer.unfed();
                     }
                     if session_up && !muted{peer.keep(now)?;}
                     if voice_tick.elapsed()>=Duration::from_millis(100){
                         voice_tick=Instant::now();
-                        active_voices.retain(|id,t| !deaf && (!id.is_empty() || talk.transmits(&current,now)) && t.elapsed()<Duration::from_millis(320));
+                        active_voices.retain(|id,t| (if id.is_empty(){talk.transmits(&current,now)}else{!deaf}) && t.elapsed()<Duration::from_millis(320));
                         let mut voices=active_voices.keys().cloned().collect::<Vec<_>>();
                         voices.sort();
                         if last_voices!=voices {
@@ -1596,15 +1613,46 @@ mod tests {
     // the same SFU core used by the server, advancing a deterministic clock.
     #[test]
     fn two_desktop_peers_exchange_opus_over_sfu() {
-        exchange(None, false, false);
-        exchange(None, true, false);
+        exchange(None, false, Says::Frames);
+        exchange(None, true, Says::Frames);
     }
     // An open microphone that lets nothing through still arrives, sealed in
     // an encrypted call like the voice.
     #[test]
     fn a_quiet_seat_arrives_over_sfu() {
-        exchange(None, false, true);
-        exchange(None, true, true);
+        exchange(None, false, Says::Nothing);
+        exchange(None, true, Says::Nothing);
+    }
+    // Deafening is about what you hear: the others hear you all the same.
+    #[test]
+    fn a_deafened_seats_voice_arrives_over_sfu() {
+        exchange(None, false, Says::Deafened);
+        exchange(None, true, Says::Deafened);
+    }
+    /// What the seats of an exchange send.
+    #[derive(Clone, Copy, PartialEq)]
+    enum Says {
+        Frames,
+        /// Their microphones are open and give nothing.
+        Nothing,
+        /// A tone, deafened and with the talk key held.
+        Deafened,
+    }
+    /// A deafened seat with its microphone open.
+    fn deafened() -> Target {
+        let room = Channel {
+            id: "room".into(),
+            name: "room".into(),
+        };
+        let (mut ui, rx) = fresh_controller(vec![room], HashMap::new());
+        ui.toggle_talk_mode();
+        ui.select(Some(0));
+        ui.update(Update::Connected(1));
+        ui.talk(true);
+        ui.deafen();
+        let target = rx.borrow().clone().unwrap();
+        assert!(target.deaf && talk::Talk::microphone(&target));
+        target
     }
     #[test]
     #[ignore = "optional system FFmpeg; synthetic frames only"]
@@ -1616,12 +1664,12 @@ mod tests {
                 exchange(
                     Some((kind, codec, video::keyframe(codec))),
                     encrypted,
-                    false,
+                    Says::Frames,
                 );
             }
         }
     }
-    fn exchange(video: Option<(Source, Codec, Vec<u8>)>, encrypted: bool, quiet: bool) {
+    fn exchange(video: Option<(Source, Codec, Vec<u8>)>, encrypted: bool, says: Says) {
         let end = if encrypted { 4 } else { 5 };
         let mut received = std::collections::HashSet::new();
         let mut sounds = std::collections::HashSet::new();
@@ -1647,7 +1695,10 @@ mod tests {
                 .unwrap()
                 .session_id;
             let (mut peer, offer) = Peer::new(client, start, false).unwrap();
-            peer.mixer = audio::Mixer::ungated();
+            peer.mixer = match says {
+                Says::Deafened => audio::talking(true),
+                _ => audio::Mixer::ungated(),
+            };
             let user = |n| format!("00000000-0000-4000-8000-{n:012x}");
             if encrypted {
                 peer.encrypt(sframe::fixture(&user(n), &user(5 - n)))
@@ -1662,6 +1713,8 @@ mod tests {
         for n in 2..end {
             directory.receive(&json!({"name":"VoiceSignal","data":{"fromUserId":format!("00000000-0000-4000-8000-{n:012x}"),"kind":"state","protocolVersion":1,"payload":json!({"cameraStreamId":"camera-1","screenStreamId":"screen-1"}).to_string()}})).unwrap();
         }
+        let seat = deafened();
+        let mut mics: Vec<_> = peers.iter().map(|_| audio::ring(48_000)).collect();
         let mut seq = 0;
         for ms in 0..4000 {
             let now = start + Duration::from_millis(ms);
@@ -1721,7 +1774,7 @@ mod tests {
             if core.poll_timeout().is_some_and(|t| t <= now) {
                 core.handle_timeout(now);
             }
-            for (addr, id, peer, got) in &mut peers {
+            for ((addr, id, peer, got), (mic, frames)) in peers.iter_mut().zip(&mut mics) {
                 if ms % 20 == 0 && peer.rtc.is_connected() {
                     if let Some((source, ..)) = &video {
                         let screen = (*source == Source::Screen).then_some(1);
@@ -1729,8 +1782,16 @@ mod tests {
                             core.offer(now, id, offer["sdp"].as_str().unwrap()).unwrap()
                         }
                     }
-                    if quiet {
+                    if says == Says::Nothing {
                         peer.keep(now).unwrap();
+                    } else if says == Says::Deafened {
+                        let at = ms as usize * 48;
+                        let tone: Vec<f32> = (at..at + audio::N)
+                            .map(|j| (j as f32 * 0.05).sin() * 0.5)
+                            .collect();
+                        mic.write(&tone);
+                        let talk = talk::Talk::default();
+                        peer.say(&seat, &talk, frames, true, now).unwrap();
                     } else {
                         let packet = peer
                             .mixer
@@ -1741,8 +1802,11 @@ mod tests {
                         }
                         peer.send(ms, now, packet, false).unwrap();
                     }
-                    peer.mixer.mix_once(now);
-                    *got = peer.mixer.voices_played() > 0;
+                    let heard = peer.mixer.mix_once(now);
+                    *got = match says {
+                        Says::Deafened => heard.iter().any(|x| x.abs() > 0.02),
+                        _ => peer.mixer.voices_played() > 0,
+                    };
                     if let Some((source, codec, frame)) = &video
                         && ms % 100 == 0
                     {
