@@ -12,6 +12,9 @@ impl ChatScene {
             return None;
         }
         let (x, y) = p.home.mouse?;
+        if let Some(note) = self.field_titled() {
+            return Some(note);
+        }
         let b = p.hover.as_ref()?;
         match b {
             // The parts of a conversation's row speak for themselves.
@@ -41,6 +44,8 @@ impl ChatScene {
         let (_, r, label) = self.social_buttons().into_iter().find(|(c, ..)| c == b)?;
         let words = match (b, label) {
             (Button::NewChat, _) => web!("dm.newConversation").into(),
+            (Button::Browse | Button::DropTime, _) => self.social_name(b, label)?,
+            (Button::Write(c), _) => self.box_title(*c)?,
             (Button::Menu(_), "dots") => web!("voiceBar.more").into(),
             (Button::Run(Op::Accept(_)), "tick") => web!("friends.accept").into(),
             (Button::Run(Op::Dismiss(_)), "x") => web!("friends.decline").into(),
@@ -49,6 +54,25 @@ impl ChatScene {
             _ => return None,
         };
         Some((r, words))
+    }
+    /// What has a `title` in the message's box and is no button of this side:
+    /// a command's two, and the microphone, which is off here.
+    fn field_titled(&self) -> Option<(Rect, String)> {
+        let (x, y) = self.talk_pointer().filter(|_| self.dm_composing())?;
+        let mut notes = self.argument_titles();
+        if notes.is_empty() {
+            let area = self.social_area();
+            let row = self.dm_row(area.x, area.width);
+            let off = if row.send.is_some() {
+                web!("composer.voiceMustBeSeparate")
+            } else {
+                web!("composer.recordingUnavailable")
+            };
+            let mut slots = row.slots.into_iter();
+            notes.extend(slots.find(|(b, _)| b.is_none()).map(|(_, r)| (r, off)));
+        }
+        let (r, words) = notes.into_iter().find(|(r, _)| r.contains(x, y))?;
+        Some((r, words.into()))
     }
     pub(crate) fn paint_dm_title(&self, s: &mut Surface) {
         if let Some((at, words)) = self.titled() {
@@ -60,6 +84,7 @@ impl ChatScene {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::social::composer::{dm_plain, dm_press};
     use crate::social::tests::{chat, friends};
 
     /// The words the pointer at the middle of `r` is told.
@@ -115,6 +140,38 @@ mod tests {
         // A press puts the note away.
         scene.event(Event::Down, 0);
         assert!(scene.titled().is_none());
+    }
+
+    #[test]
+    fn the_box_of_a_conversation_says_what_a_channels_does() {
+        let mut scene = dm_plain(1280, 800);
+        let button = |scene: &ChatScene, b: Button| {
+            let list = scene.social_buttons();
+            list.iter().find(|(c, ..)| *c == b).unwrap().1
+        };
+        let mic = |scene: &ChatScene| {
+            let area = scene.social_area();
+            let slots = scene.dm_row(area.x, area.width).slots;
+            slots.iter().find(|(b, _)| b.is_none()).unwrap().1
+        };
+        for (c, words) in [
+            (Control::Format, web!("composer.format")),
+            (Control::CodeMode, web!("composer.sendAsCode")),
+        ] {
+            let r = button(&scene, Button::Write(c));
+            assert_eq!(told(&mut scene, r).as_deref(), Some(words));
+        }
+        let r = mic(&scene);
+        let off = web!("composer.recordingUnavailable");
+        assert_eq!(told(&mut scene, r).as_deref(), Some(off));
+        scene.event(Event::Text("Hej".into()), 0);
+        let r = mic(&scene);
+        let apart = web!("composer.voiceMustBeSeparate");
+        assert_eq!(told(&mut scene, r).as_deref(), Some(apart));
+        // The grid of emoji lies over it.
+        dm_press(&mut scene, Button::Emoji);
+        scene.social_result(View::Emoji(vec![]));
+        assert!(told(&mut scene, r).is_none());
     }
 
     #[test]

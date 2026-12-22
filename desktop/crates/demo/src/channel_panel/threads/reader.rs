@@ -231,6 +231,25 @@ impl ChatScene {
         let corner = (r.x + r.width as i32 - 20, self.thread_field_top(b) - 4);
         composer::format_bar(corner, b.touch)
     }
+    /// The button of the thread's box under the pointer, by the channel's
+    /// name for it; none while one is held.
+    pub(crate) fn thread_button_under(&self) -> Option<(Control, Rect)> {
+        let reader = self.panel.reader.as_ref()?;
+        let (x, y) = self.panel.pointer?;
+        if self.panel.pressed.is_some() {
+            return None;
+        }
+        let laid = self.thread_box(self.panel_rect());
+        let mut list = if reader.format {
+            self.thread_format(&laid)
+        } else {
+            Vec::new()
+        };
+        list.push((Control::Attach, laid.lead));
+        list.extend(laid.time.map(|(_, remove)| (Control::DropTime, remove)));
+        list.extend(laid.slots);
+        list.into_iter().find(|(_, r)| r.contains(x, y))
+    }
     /// Opens the formatting bar from the touch plus menu.
     pub(crate) fn open_thread_format(&mut self) {
         if let Some(t) = self.panel.reader.as_mut() {

@@ -800,6 +800,7 @@ impl ChatScene {
         self.paint_frame_title(s, self.frame_title());
         self.paint_server_sheet(s);
         self.paint_dock_note(s);
+        self.paint_box_title(s);
         if !self.stage_shown() {
             self.paint_pop(s);
         }

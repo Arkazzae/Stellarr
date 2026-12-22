@@ -339,6 +339,17 @@ impl ChatScene {
         self.follow_argument();
         self.refit();
     }
+    /// The command's two buttons and what they do.
+    pub(crate) fn argument_titles(&self) -> Vec<(Rect, &'static str)> {
+        let Some(active) = self.command() else {
+            return Vec::new();
+        };
+        let laid = self.argument_laid(active);
+        vec![
+            (laid.cancel, web!("composer.commands.cancel")),
+            (laid.run, web!("composer.commands.run")),
+        ]
+    }
     /// Puts the command in the field to be given its arguments; `base` is
     /// the draft it leaves.
     pub(super) fn begin(&mut self, entry: Entry, base: Base, typed: bool) {

@@ -650,6 +650,7 @@ macro_rules! web {
     ("composer.poll.send") => { tr!("Wyślij ankietę", "Send poll", "Umfrage senden") };
     ("composer.poll.title") => { tr!("Nowa ankieta", "New poll", "Neue Umfrage") };
     ("composer.recordVoice") => { tr!("Nagraj wiadomość głosową", "Record a voice message", "Sprachnachricht aufnehmen") };
+    ("composer.recordingUnavailable") => { tr!("Nagrywanie jest niedostępne", "Recording is unavailable", "Die Aufnahme ist nicht verfügbar") };
     ("composer.replyingTo") => { tr!("Odpowiadasz", "Replying to", "Antwort an") };
     ("composer.schedule.confirm") => { tr!("Zaplanuj", "Schedule", "Planen") };
     ("composer.schedule.limit") => { tr!("Najpóźniej za 30 dni.", "At most 30 days ahead.", "Höchstens 30 Tage im Voraus.") };

@@ -170,22 +170,35 @@ impl ChatScene {
     /// A voice message goes alone: not beside words or files, nor while
     /// another message is on its way.
     pub(crate) fn recorder_available(&self) -> bool {
-        let Some(place) = self.chip_place() else {
-            return false;
-        };
+        self.recorder_off().is_none()
+            && self.chip_place().is_some()
+            && self.tapes.row.is_none()
+            && self
+                .live
+                .as_ref()
+                .is_some_and(|l| l.pending[self.active].is_none())
+    }
+    /// Why the microphone does nothing here, in the web's words.
+    pub(super) fn recorder_off(&self) -> Option<&'static str> {
+        let place = self.chip_place()?;
         let draft = if place.thread.is_some() {
             self.thread_draft()
         } else {
             Some(&self.room().draft)
         };
-        self.voice.is_some()
-            && self.tapes.row.is_none()
-            && draft.is_none_or(|d| d.body.trim().is_empty())
-            && !self.chips.any(&place)
-            && self
-                .live
-                .as_ref()
-                .is_some_and(|l| l.pending[self.active].is_none())
+        let words = draft.is_some_and(|d| !d.body.trim().is_empty());
+        if words || self.chips.any(&place) {
+            Some(web!("composer.voiceMustBeSeparate"))
+        } else if self.voice.is_none() {
+            Some(web!("composer.recordingUnavailable"))
+        } else {
+            None
+        }
+    }
+    /// A finished recording waits in the box to be heard or sent.
+    pub(super) fn reviewing_tape(&self) -> bool {
+        let row = self.tapes.row.as_ref();
+        row.is_some_and(|r| matches!(r.phase, Phase::Review(_)))
     }
     /// Starts a recording in the box of the open field.
     pub(crate) fn open_recorder(&mut self) {
@@ -523,9 +536,7 @@ impl ChatScene {
     pub(crate) fn tape_name(&self, knob: Knob) -> &'static str {
         let row = self.tapes.row.as_ref();
         match knob {
-            Knob::Drop if row.is_some_and(|r| matches!(r.phase, Phase::Review(_))) => {
-                web!("recorder.deleteRecording")
-            }
+            Knob::Drop if self.reviewing_tape() => web!("recorder.deleteRecording"),
             Knob::Drop => web!("recorder.cancelVoiceMessage"),
             Knob::Play if row.is_some_and(Row::playing) => web!("recorder.pausePreview"),
             Knob::Play => web!("recorder.playPreview"),

@@ -11,6 +11,7 @@ pub(crate) mod chips;
 mod emoji;
 mod intake;
 pub(crate) mod later;
+mod titles;
 pub(crate) mod voice;
 
 /// `emoPopIn` and `gifPanelIn`: how what stands over a field comes in.
