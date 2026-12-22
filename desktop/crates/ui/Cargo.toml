@@ -6,6 +6,7 @@ publish = false
 [dependencies]
 cosmic-text = "0.14"
 swash = "0.2"
+unicode-linebreak = "0.1"
 unicode-segmentation = "1"
 unicode-width = "0.2"
 

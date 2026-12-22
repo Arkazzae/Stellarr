@@ -4748,6 +4748,7 @@ version = "0.1.0"
 dependencies = [
  "cosmic-text",
  "swash",
+ "unicode-linebreak",
  "unicode-segmentation",
  "unicode-width",
 ]
