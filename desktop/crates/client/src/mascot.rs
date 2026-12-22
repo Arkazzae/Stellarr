@@ -46,6 +46,57 @@ art!(
     "41-avatar-online" "104",
 );
 
+macro_rules! faces {
+    ($($name:literal),* $(,)?) => {
+        /// The faces an id picks from, in the order of the web's list in
+        /// design/identity.ts: their names and their files, 256 px each.
+        const FACES: [(&str, &[u8]); 20] = [$((
+            $name,
+            include_bytes!(concat!(
+                "../../../../web/public/identity/avatars/", $name, ".webp"
+            )),
+        )),*];
+    };
+}
+
+faces!(
+    "01-pixel-cat",
+    "02-orbit-fox",
+    "03-skip-rabbit",
+    "04-honey-bear",
+    "05-bao-panda",
+    "06-radar-raccoon",
+    "07-ember-red-panda",
+    "08-koko-koala",
+    "09-echo-frog",
+    "10-nova-axolotl",
+    "11-aster-owl",
+    "12-nori-penguin",
+    "13-noct-bat",
+    "14-ocho-octopus",
+    "15-lumi-jellyfish",
+    "16-zeta-alien",
+    "17-leaf-sprout",
+    "18-comet",
+    "19-nimbus-cloud",
+    "20-draco-dragon",
+);
+
+/// The side of a face's file.
+pub const FACE: u32 = 256;
+
+/// The name of the face at `index`, which no path of the server's has.
+pub fn face_name(index: usize) -> &'static str {
+    FACES[index % FACES.len()].0
+}
+
+/// The face at `index` as RGBA, [FACE] px square, on nothing.
+pub fn face(index: usize) -> Option<Vec<u8>> {
+    let file = FACES[index % FACES.len()].1;
+    let image = image::load_from_memory_with_format(file, image::ImageFormat::WebP).ok()?;
+    (image.width() == FACE && image.height() == FACE).then(|| image.into_rgba8().into_raw())
+}
+
 /// The app's mark for title bars and window switchers, from the web's
 /// install icon, at a size every desktop takes as it is.
 pub fn window_icon() -> Option<(u32, u32, Vec<u8>)> {
@@ -71,6 +122,23 @@ mod tests {
         let (w, h, rgba) = super::window_icon().unwrap();
         assert_eq!((w, h, rgba.len()), (64, 64, 64 * 64 * 4));
         assert!(rgba.chunks(4).any(|p| p[3] == 255));
+    }
+
+    #[test]
+    fn every_face_decodes_and_follows_the_webs_list() {
+        let web = include_str!("../../../../web/src/stellarr/design/identity.ts");
+        let list = web.split("const AVATARS = [").nth(1).unwrap();
+        let names: Vec<_> = list.split(']').next().unwrap().split('"').collect();
+        assert_eq!(names.iter().skip(1).step_by(2).count(), 20);
+        for (i, name) in names.iter().skip(1).step_by(2).enumerate() {
+            assert_eq!(super::face_name(i), *name);
+            let face = super::face(i).unwrap();
+            assert_eq!(face.len(), 256 * 256 * 4, "{name}");
+            // Drawn on the person's colour: clear at the corners, there in
+            // the middle.
+            assert_eq!(face[3], 0, "{name}");
+            assert!(face[4 * (128 * 256 + 128) + 3] > 250, "{name}");
+        }
     }
 
     #[test]

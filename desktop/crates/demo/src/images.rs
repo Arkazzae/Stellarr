@@ -1,8 +1,12 @@
+mod faces;
 mod gallery;
 pub(crate) mod stills;
 use super::*;
 use std::collections::{HashMap, VecDeque};
 use stellarr_ui::paint::Picture;
+
+/// What the pictures kept here may take, the larger faces among them.
+const BUDGET: usize = 32 * 1024 * 1024;
 
 #[derive(Default)]
 pub(super) struct Images {
@@ -14,6 +18,7 @@ pub(super) struct Images {
     pub(super) calm: bool,
     pub(super) gallery: Option<gallery::Gallery>,
     pub(crate) stills: stills::Stills,
+    faces: faces::Faces,
     avatars: HashMap<String, String>,
     /// By path or URL: the size, the pixels and the serial they came with.
     entries: VecDeque<(String, u32, u32, Vec<u8>, u64)>,
@@ -53,64 +58,14 @@ impl ChatScene {
         entries.retain(|(key, ..)| *key != url);
         entries.push_back((url, w, h, rgba, self.images.serial));
         let mut total: usize = entries.iter().map(|e| e.3.len()).sum();
-        while entries.len() > 512 || total > 32 * 1024 * 1024 {
+        while entries.len() > 512 || total > BUDGET {
             total -= entries.pop_front().unwrap().3.len();
         }
     }
-
-    /// A server's picture as the tile of the rail, 16 px round at 46 px.
-    pub(super) fn draw_server_icon(&self, s: &mut Surface, path: &str, r: Rect) -> bool {
-        self.draw_server_tile(s, path, r, r.width * 16 / 46)
-    }
-    pub(super) fn draw_server_tile(
-        &self,
-        s: &mut Surface,
-        path: &str,
-        r: Rect,
-        radius: u32,
-    ) -> bool {
-        let Some((_, 64, 64, data, serial)) =
-            self.images.entries.iter().rev().find(|e| e.0 == path)
-        else {
-            return false;
-        };
-        // The shared pixels stay whole, and the tile has round corners.
-        let mut tile = [0u8; 64 * 64 * 4];
-        tile.copy_from_slice(data);
-        let round = ((radius * 64 + r.width / 2) / r.width.max(1)).min(32) as usize;
-        let far = |at: usize| {
-            let far = 2 * (round - at) - 1;
-            far * far
-        };
-        for y in 0..round {
-            for x in 0..round {
-                if far(x) + far(y) > 4 * round * round {
-                    for index in [
-                        y * 64 + x,
-                        y * 64 + 63 - x,
-                        (63 - y) * 64 + x,
-                        (63 - y) * 64 + 63 - x,
-                    ] {
-                        tile[index * 4 + 3] = 0;
-                    }
-                }
-            }
-        }
-        let picture = Picture {
-            id: picture_id("server icon", (path, round)),
-            version: *serial,
-            width: 64,
-            height: 64,
-            rgba: &tile,
-        };
-        s.kept_bitmap(r, picture, false)
-    }
-
-    pub(super) fn draw_avatar(&self, s: &mut Surface, id: &str, r: Rect) -> bool {
-        self.images
-            .avatars
-            .get(id)
-            .is_some_and(|url| self.draw_image(s, url, r, true))
+    /// Once a frame: the larger faces take what the pictures above leave.
+    pub(super) fn tick_faces(&mut self) {
+        let taken: usize = self.images.entries.iter().map(|e| e.3.len()).sum();
+        self.images.faces.turn(BUDGET.saturating_sub(taken));
     }
     /// A cached picture, as the GPU keeps it between frames.
     pub(super) fn kept_picture(&self, url: &str) -> Option<Picture<'_>> {
@@ -122,10 +77,6 @@ impl ChatScene {
             height: *h,
             rgba: data,
         })
-    }
-    pub(super) fn draw_image(&self, s: &mut Surface, url: &str, r: Rect, round: bool) -> bool {
-        self.kept_picture(url)
-            .is_some_and(|picture| s.kept_bitmap(r, picture, round))
     }
 }
 

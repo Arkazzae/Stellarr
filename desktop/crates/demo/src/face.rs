@@ -66,10 +66,7 @@ impl ChatScene {
     /// not ours to see: no colour behind it.
     pub(crate) fn drained_face(&self, s: &mut Surface, at: Rect, id: &str) {
         s.rounded(at, at.width / 2, self.appearance.tones.face_away);
-        if !self.draw_avatar(s, id, at) {
-            let mascot = stellarr_ui::icons::avatar_index(id);
-            stellarr_ui::icons::avatar(s, mascot, at.x, at.y, at.width);
-        }
+        self.paint_face(s, id, at);
     }
     /// The accent ring round the face at `at` while its owner speaks, 2 px
     /// wide and touching it. It fades with them, so call it in every frame

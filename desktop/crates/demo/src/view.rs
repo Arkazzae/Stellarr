@@ -1,6 +1,6 @@
 use super::*;
 use Control::*;
-use stellarr_ui::icons::{self, draw as icon};
+use stellarr_ui::icons::draw as icon;
 use stellarr_ui::motion::{BASE, Keyframes, Pose, SLOW, STANDARD};
 use stellarr_ui::text::{Face, LineBox, centred, centred_in};
 use transcript::Spot;
@@ -70,7 +70,6 @@ pub(super) fn avatar(
     name: &str,
     status: Option<bool>,
 ) {
-    let id = icons::avatar_index(name);
     s.rounded(
         Rect::new(x, y, size, size),
         size / 2,
@@ -80,9 +79,7 @@ pub(super) fn avatar(
             identity(name).0
         },
     );
-    if !scene.draw_avatar(s, name, Rect::new(x, y, size, size)) {
-        icons::avatar(s, id, x, y, size);
-    }
+    scene.paint_face(s, name, Rect::new(x, y, size, size));
     if let Some(online) = status {
         let x = x + size as i32 - 12;
         let y = y + size as i32 - 12;
@@ -254,7 +251,7 @@ impl ChatScene {
         let r = Rect::new(x, y, 40, 40);
         s.rounded(r, 20, self.appearance.tones.info_line);
         let icon = self.shell.server_icons.get(&self.shell.server);
-        if !icon.is_some_and(|path| self.draw_image(s, path, r, true)) {
+        if !icon.is_some_and(|path| self.paint_square(s, path, r, 20)) {
             let mark = initials(self.author_of(row));
             let face = Face::new(13, 600);
             let left = x + (40 - face.width(&mark) as i32) / 2;

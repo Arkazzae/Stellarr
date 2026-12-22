@@ -2,7 +2,9 @@
 mod banner;
 pub mod crop;
 pub mod emoji;
+pub(crate) mod faces;
 pub use banner::{Scene, default_banner, default_scene};
+pub use faces::Faces;
 pub mod film;
 pub(crate) mod gallery;
 pub(crate) mod measured;
@@ -12,7 +14,7 @@ pub(crate) mod wallpaper;
 use super::{Event, Output, http::Api};
 pub use film::{Film, Reel};
 pub use gallery::{Frame, Photo, PhotoResult, Picture, Want};
-use image::{ImageReader, Limits};
+use image::{DynamicImage, ImageReader, Limits};
 use std::{collections::VecDeque, io::Cursor};
 pub use stills::Wants;
 use tokio::sync::mpsc;
@@ -133,7 +135,7 @@ pub(crate) async fn download(api: &Api, path: &str, limit: usize) -> Option<Vec<
     }
     Some(data)
 }
-fn decode(url: String, data: Vec<u8>, fit: Fit) -> Option<Event> {
+fn open(data: Vec<u8>) -> Option<DynamicImage> {
     let mut reader = ImageReader::new(Cursor::new(data))
         .with_guessed_format()
         .ok()?;
@@ -142,9 +144,40 @@ fn decode(url: String, data: Vec<u8>, fit: Fit) -> Option<Event> {
     limits.max_image_height = Some(4096);
     limits.max_alloc = Some(48 * 1024 * 1024);
     reader.limits(limits);
-    let image = reader.decode().ok()?;
+    reader.decode().ok()
+}
+/// `image` covering a square of `side`, as RGBA.
+fn square(image: DynamicImage, side: u32) -> Vec<u8> {
+    let fill = |image: DynamicImage| {
+        image
+            .resize_to_fill(side, side, image::imageops::FilterType::Triangle)
+            .into_rgba8()
+    };
+    if !image.color().has_alpha() {
+        return fill(image).into_raw();
+    }
+    // Multiplied by their alpha, colours count as much as they show: what a
+    // clear pixel hides stays out of the edge beside it.
+    let mut image = image.into_rgba8();
+    for p in image.pixels_mut() {
+        let alpha = u32::from(p[3]);
+        for c in &mut p.0[..3] {
+            *c = ((u32::from(*c) * alpha + 127) / 255) as u8;
+        }
+    }
+    let mut small = fill(image.into());
+    for p in small.pixels_mut() {
+        let alpha = u32::from(p[3]).max(1);
+        for c in &mut p.0[..3] {
+            *c = ((u32::from(*c) * 255 + alpha / 2) / alpha).min(255) as u8;
+        }
+    }
+    small.into_raw()
+}
+fn decode(url: String, data: Vec<u8>, fit: Fit) -> Option<Event> {
+    let image = open(data)?;
     let bitmap = match fit {
-        Fit::Avatar => image.resize_to_fill(64, 64, image::imageops::FilterType::Triangle),
+        Fit::Avatar => return Some(Event::Image(url, 64, 64, square(image, 64))),
         // Square, as the marks and the cards crop it.
         Fit::Preview if activity_art(&url) == Some(Art::Icon) => {
             image.resize_to_fill(192, 192, image::imageops::FilterType::Triangle)
@@ -274,6 +307,38 @@ mod tests {
             Some(Event::Image(_, 64, 64, _))
         ));
         assert!(decode(String::new(), vec![0; 128], Fit::Preview).is_none());
+    }
+    #[test]
+    fn a_large_face_covers_the_square_it_was_asked_at() {
+        // Red to the left, blue to the right, green between: a square from
+        // the middle is green alone.
+        let picture = image::RgbaImage::from_fn(300, 100, |x, _| match x {
+            0..90 => image::Rgba([255, 0, 0, 255]),
+            90..210 => image::Rgba([0, 255, 0, 255]),
+            _ => image::Rgba([0, 0, 255, 255]),
+        });
+        let mut data = Cursor::new(Vec::new());
+        picture
+            .write_to(&mut data, image::ImageFormat::Png)
+            .unwrap();
+        let face = square(open(data.into_inner()).unwrap(), 256);
+        assert_eq!(face.len(), 256 * 256 * 4);
+        assert!(face.chunks(4).all(|c| c == [0, 255, 0, 255]));
+        assert!(open(vec![0; 128]).is_none());
+    }
+    #[test]
+    fn a_face_on_nothing_has_no_edge_of_what_the_file_hides() {
+        // White on clear pixels that hold black.
+        let picture = image::RgbaImage::from_fn(200, 200, |x, _| {
+            image::Rgba(if x < 101 { [255; 4] } else { [0; 4] })
+        });
+        let face = square(picture.into(), 64);
+        let mut half = 0;
+        for c in face.chunks(4) {
+            assert!(c[3] == 0 || c[..3] == [255; 3], "{c:?}");
+            half += usize::from(c[3] > 0 && c[3] < 255);
+        }
+        assert!(half > 0, "the edge is soft");
     }
     #[test]
     fn banners_keep_a_card_width_and_replace_previews() {

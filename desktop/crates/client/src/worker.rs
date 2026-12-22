@@ -211,9 +211,11 @@ async fn session(
         let emoji_api = chat.api.clone();
         let image_api = (*chat.api).clone();
         let (still_api, wave_api) = (image_api.clone(), image_api.clone());
+        let face_api = image_api.clone();
         let (pictures, wanted) = crate::images::Wants::new();
         let (sounds, wanted_sounds) = crate::images::Wants::new();
-        chat.out.emit(Event::Wants(pictures, sounds)).await;
+        let (faces, asked_faces) = crate::images::Faces::new();
+        chat.out.emit(Event::Wants(pictures, sounds, faces)).await;
         let result = tokio::select! {
             _=async {crate::gifs::serve(gif_api,out).await; std::future::pending::<()>().await}=>unreachable!(),
             _=voice_thread.serve(voice_api,voice_rx,out,ends,key_requests)=>unreachable!(),
@@ -223,6 +225,7 @@ async fn session(
             _=crate::images::gallery::serve(gallery_api,gallery_shelf,requests,out)=>return Err(NETWORK),
             _=crate::images::serve(image_api,downloads,out)=>return Err(NETWORK),
             _=crate::images::stills::serve(still_api,shelf,wanted,out)=>return Err(NETWORK),
+            _=crate::images::faces::serve(face_api,asked_faces,out)=>return Err(NETWORK),
             _=crate::media::waves::serve(wave_api,wave_shelf,wanted_sounds,out)=>return Err(NETWORK),
         };
         // An ended session takes this device's encryption keys, its kept

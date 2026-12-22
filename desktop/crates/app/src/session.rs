@@ -123,6 +123,7 @@ fn reach(update: &Update) -> Option<Cause> {
         | Update::Social(_)
         | Update::EmojiImages(_)
         | Update::Image(..)
+        | Update::Face(..)
         | Update::Wants(..)
         | Update::Browser(_)
         | Update::Challenge(_)
@@ -2235,10 +2236,16 @@ impl Session {
                     chat.image(url, w, h, rgba);
                 }
             }
-            Update::Wants(pictures, sounds) => {
+            Update::Face(path, side, rgba) => {
+                if let Some(chat) = &mut self.chat {
+                    chat.face_came(path, side, rgba);
+                }
+            }
+            Update::Wants(pictures, sounds, faces) => {
                 if let Some(chat) = &mut self.chat {
                     chat.picture_wants(pictures);
                     chat.sound_wants(sounds);
+                    chat.face_asks(faces);
                 }
             }
             Update::Still(path, picture) => {

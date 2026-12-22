@@ -241,8 +241,11 @@ pub enum Event {
     EmojiImages(images::emoji::Catalog),
     Image(String, u32, u32, Vec<u8>),
     /// Where the scene names the message pictures it wants to show, by their
-    /// paths, and the sounds whose waveforms it draws, by their ids.
-    Wants(images::Wants, images::Wants),
+    /// paths, and the sounds whose waveforms it draws, by their ids; and where
+    /// it asks for the faces it draws larger than the lists do.
+    Wants(images::Wants, images::Wants, images::Faces),
+    /// A face it asked for: its path, its side in pixels and its RGBA.
+    Face(String, u32, Vec<u8>),
     /// A picture it named; none when it cannot be read.
     Still(String, Option<images::Picture>),
     /// A sound it named, measured; none when it cannot be.

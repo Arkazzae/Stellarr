@@ -1759,7 +1759,7 @@ fn a_named_sound_comes_back_measured_and_a_lost_one_empty() {
     let deadline = Instant::now() + LIMIT;
     let sounds = loop {
         rx.recv_timeout(LIMIT).unwrap();
-        if let Event::Wants(_, sounds) = client.try_recv().unwrap() {
+        if let Event::Wants(_, sounds, _) = client.try_recv().unwrap() {
             break sounds;
         }
     };
@@ -1806,6 +1806,59 @@ fn a_named_sound_comes_back_measured_and_a_lost_one_empty() {
     let gone = server.accept();
     server.answer(gone, "GET /assets/gone", "404 Not Found", Some(json!({})));
     assert_eq!(measured(), ("gone".into(), None));
+    assert!(client.command(Command::Logout));
+    server.reply(server.accept(), "POST /api/auth/logout", json!({}));
+}
+
+#[test]
+fn a_face_comes_at_the_side_it_was_asked_for_and_a_lost_one_holds_up_none() {
+    let server = Server::new();
+    let (client, rx) = server.client(None);
+    let (history, hub) = bootstrap(&server);
+    let deadline = Instant::now() + LIMIT;
+    let faces = loop {
+        rx.recv_timeout(LIMIT).unwrap();
+        if let Event::Wants(_, _, faces) = client.try_recv().unwrap() {
+            break faces;
+        }
+    };
+    server.reply(
+        history,
+        "GET /api/channels/general/messages",
+        json!({"messages":[message("1")],"syncCursor":"1","nextCursor":null}),
+    );
+    let _ws = server.join(hub);
+    server.reply(
+        server.accept(),
+        "GET /api/channels/general/messages/sync?after=1",
+        json!({"changes":[],"nextCursor":"1","hasMore":false,"resetRequired":false}),
+    );
+    let next = || channel_event(&client, &rx, deadline);
+    while !matches!(next(), Event::Status("Live")) {}
+    // A path that is not this server's is never followed.
+    faces.ask("https://example.invalid/face.png", 128);
+    faces.ask("/assets/gone", 128);
+    let gone = server.accept();
+    server.answer(gone, "GET /assets/gone", "404 Not Found", Some(json!({})));
+    faces.ask("/assets/mira", 256);
+    let mut reader = BufReader::new(server.accept());
+    let mut headers = String::new();
+    while reader.read_line(&mut headers).unwrap() > 0 && !headers.ends_with("\r\n\r\n") {}
+    assert!(headers.starts_with("GET /assets/mira HTTP/1.1\r\n"));
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::new_rgb8(500, 400)
+        .write_to(&mut png, image::ImageFormat::Png)
+        .unwrap();
+    let mut stream = reader.into_inner();
+    write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",png.get_ref().len()).unwrap();
+    stream.write_all(png.get_ref()).unwrap();
+    let (path, side, rgba) = loop {
+        if let Event::Face(path, side, rgba) = next() {
+            break (path, side, rgba);
+        }
+    };
+    assert_eq!((path.as_str(), side), ("/assets/mira", 256));
+    assert!(rgba == [0, 0, 0, 255].repeat(256 * 256));
     assert!(client.command(Command::Logout));
     server.reply(server.accept(), "POST /api/auth/logout", json!({}));
 }

@@ -181,7 +181,7 @@ impl Drawn for Meet {
         let row = tall.max(px(48));
         let tile = Rect::new(x, snap(y + (row - px(48)) / 2), 48, 48);
         let icon = self.icon.as_deref();
-        if !icon.is_some_and(|path| c.draw_server_tile(s, path, tile, 15)) {
+        if !icon.is_some_and(|path| c.paint_square(s, path, tile, 15)) {
             s.rounded(tile, 15, tones.accent_soft);
             letters(s, tile, &self.name, Face::new(16, 700).tracking(10), INK);
         }
@@ -292,7 +292,7 @@ impl ChatScene {
         face: Face,
     ) {
         let path = self.shell.server_icons.get(&self.shell.server);
-        if path.is_some_and(|path| self.draw_server_tile(s, path, r, radius)) {
+        if path.is_some_and(|path| self.paint_square(s, path, r, radius)) {
             return;
         }
         s.rounded(r, radius, BRAND);

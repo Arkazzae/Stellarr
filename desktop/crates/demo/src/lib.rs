@@ -1028,6 +1028,7 @@ impl ChatScene {
         self.tick_gifs(now_ms);
         self.settle_talk();
         self.tick_stills(now_ms);
+        self.tick_faces();
         self.follow_voice_pane();
         self.settle_board();
         let checked = self.ask_checks(now_ms);

@@ -1179,7 +1179,7 @@ impl ChatScene {
                     kit(Place::Dialog).switch(s, *r, *on, state(*r, hit, false))
                 }
                 Piece::Person(r, id, presence) => {
-                    self.card_face(s, *r, id, presence, ground);
+                    self.person_face(s, *r, id, Some(presence), ground);
                 }
                 Piece::Server(r, name, picture, tile) => {
                     let tile = Tile {
@@ -1302,20 +1302,6 @@ impl ChatScene {
                 }
             }
         }
-    }
-    /// `.av-sm`: a face of 32 px with the person's state on it.
-    fn card_face(&self, s: &mut Surface, r: Rect, id: &str, presence: &str, ground: Color) {
-        if matches!(presence, "offline" | "invisible" | "") {
-            s.rounded(r, r.width / 2, self.appearance.tones.face_away);
-            if !self.draw_avatar(s, id, r) {
-                let index = stellarr_ui::icons::avatar_index(id);
-                stellarr_ui::icons::avatar(s, index, r.x, r.y, r.width);
-            }
-        } else {
-            view::avatar(self, s, r.x, r.y, r.width, id, None);
-        }
-        let tones = &self.appearance.tones;
-        view::presence_dot(s, r.x, r.y, r.width, presence, ground, tones);
     }
     /// A server's picture, or its letters on `tile`.
     fn card_server(
