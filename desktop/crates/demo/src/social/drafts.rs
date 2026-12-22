@@ -85,6 +85,7 @@ impl Panel {
             self.retry = parked.retry;
             self.later.at = parked.at;
             self.source = parked.source;
+            self.files_return();
         }
     }
     /// The open conversation's draft goes out as it stands. It stays in the
@@ -104,6 +105,7 @@ impl Panel {
         let Some(out) = self.out.take_if(own) else {
             return;
         };
+        self.files_sent(&out.files);
         let more = |file: &Waiting| !out.files.contains(&file.id);
         if self
             .conversation
@@ -213,6 +215,7 @@ impl Panel {
     pub(crate) fn adopt_drafts(&mut self, old: &mut Self) {
         old.park_dm_draft();
         self.parked.extend(old.parked.drain());
+        self.uploads = std::mem::take(&mut old.uploads);
         self.out = old.out.take();
     }
     /// Says `msg` in the open conversation, if it is `id`.
@@ -382,6 +385,7 @@ mod tests {
                 scene.event(Event::Text("pierwsza".into()), 0);
                 if way == Way::File {
                     scene.event(Event::Drop("mapa.png".into()), 0);
+                    files::all_up(&mut scene);
                 }
                 if way == Way::Planned {
                     let hour = std::time::Duration::from_secs(3600);

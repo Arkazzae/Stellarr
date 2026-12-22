@@ -962,16 +962,30 @@ impl Session {
         }
         redraw || sent || added
     }
-    /// Starts and stops the uploads the channels' chips asked for. They run
-    /// beside the scene's one request, so each file goes up as soon as it
-    /// is added, as on the web. True when there were any.
+    /// Starts and stops the uploads that the files over a field asked for,
+    /// a channel's or a conversation's. They run beside the scene's one
+    /// request, so each file goes up as soon as it is added, as on the web.
+    /// True when there were any.
     fn send_uploads(&mut self) -> bool {
         use stellarr_client::chat_ops::{Op, ResultView, uploads::Refusal};
+        use stellarr_client::social::{self, Upload, View};
         let Some(chat) = &mut self.chat else {
             return false;
         };
+        let private = chat.take_private_uploads();
         let uploads = chat.take_uploads();
-        let any = !uploads.is_empty();
+        let any = !uploads.is_empty() || !private.is_empty();
+        for op in private {
+            let file = match &op {
+                social::Op::Attach { file, .. } => Some(file.id.clone()),
+                _ => None,
+            };
+            let client = self.client.as_ref();
+            let sent = client.is_some_and(|client| client.command(Command::Social(op)));
+            if !sent && let Some(file) = file {
+                chat.social_result(View::Upload(file, Upload::Failed));
+            }
+        }
         for (i, op) in uploads {
             let chip = match &op {
                 Op::Attach(chip, _) => Some(*chip),

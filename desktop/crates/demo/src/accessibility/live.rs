@@ -151,7 +151,11 @@ impl ChatScene {
                 tree.live(Line::ActivityRefused, words, Live::Assertive);
             }
         }
-        if self.social.open || self.stage_panel() || self.no_text() {
+        if self.social.open {
+            self.live_uploads(tree);
+            return;
+        }
+        if self.stage_panel() || self.no_text() {
             return;
         }
         if let Some(words) = self.typing.sentence() {
@@ -168,6 +172,10 @@ impl ChatScene {
             tree.live(Line::Refusal, refusal, Live::Assertive);
         }
         self.accessible_tape(tree);
+        self.live_uploads(tree);
+    }
+    /// The files of the open field that go up, and those that did not.
+    fn live_uploads(&self, tree: &mut Snapshot) {
         let (uploading, failed) = self.uploads_told();
         for (line, words, live) in [
             (Line::Uploading, uploading, Live::Polite),

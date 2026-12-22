@@ -14,6 +14,7 @@ use crate::encryption::{
 };
 use crate::{
     INVALID, NETWORK, ResultWire,
+    chat_ops::uploads::Waiting,
     http::{self, Api},
     social::Message,
 };
@@ -29,6 +30,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 pub(crate) use setup::{prepare, setup};
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 use zeroize::Zeroizing;
 
 const LOCKED: &str = "Zmiana kluczy. Sprawdź zabezpieczenia rozmowy.";
@@ -439,13 +441,18 @@ impl Epoch {
             .collect();
         Ok(body)
     }
-    fn encrypt(&self, message: &str, text: &str, attachments: &[files::File]) -> ResultWire<Value> {
+    fn encrypt(
+        &self,
+        message: &str,
+        text: &str,
+        attachments: &[&files::File],
+    ) -> ResultWire<Value> {
         let aad = self.message_data(&self.me, message);
         #[derive(serde::Serialize)]
         struct Payload<'a> {
             v: u8,
             text: &'a str,
-            attachments: &'a [files::File],
+            attachments: &'a [&'a files::File],
         }
         let plain = Zeroizing::new(
             serde_json::to_vec(&Payload {
@@ -519,23 +526,29 @@ async fn coded<T: serde::de::DeserializeOwned>(
 /// newer one, as the web does.
 #[derive(Clone, Default)]
 pub(crate) struct Outgoing {
-    files: std::sync::Arc<Vec<files::File>>,
+    files: Arc<Vec<Arc<files::File>>>,
     sealed: Option<(String, Value)>,
 }
+/// The files of an encrypted message: those the server has sealed already,
+/// and those that have yet to go.
+pub(crate) struct Load(Vec<Result<Arc<files::File>, Waiting>>);
 impl Outgoing {
-    pub(crate) async fn upload(
-        api: &Api,
-        waiting: Vec<crate::chat_ops::uploads::Waiting>,
-    ) -> ResultWire<Self> {
-        if waiting.len() > crate::social::MAX_ATTACHMENTS {
+    pub(crate) async fn upload(api: &Api, load: Load) -> ResultWire<Self> {
+        if load.0.len() > crate::social::MAX_ATTACHMENTS {
             return Err(INVALID);
         }
-        let mut files = Vec::with_capacity(waiting.len());
-        for file in waiting {
-            files.push(files::upload(api, file.source).await?);
+        let mut files = Vec::with_capacity(load.0.len());
+        for file in load.0 {
+            files.push(match file {
+                Ok(there) => there,
+                Err(file) => {
+                    let source = file.source;
+                    Arc::new(files::upload(api, source, Arc::default(), Arc::default()).await?)
+                }
+            });
         }
         Ok(Self {
-            files: std::sync::Arc::new(files),
+            files: Arc::new(files),
             sealed: None,
         })
     }
@@ -550,9 +563,57 @@ impl Outgoing {
         {
             return Ok(sealed.clone());
         }
-        let sealed = epoch.encrypt(key, text, &self.files)?;
+        let files: Vec<_> = self.files.iter().map(|f| &**f).collect();
+        let sealed = epoch.encrypt(key, text, &files)?;
         self.sealed = Some((key.into(), sealed.clone()));
         Ok(sealed)
+    }
+}
+
+/// A file on the server for a message that has not gone out yet: as it is,
+/// or sealed under a key that only this device has.
+pub(crate) enum Uploaded {
+    Plain {
+        conversation: String,
+        id: String,
+        size: u64,
+    },
+    Sealed {
+        conversation: String,
+        file: Arc<files::File>,
+    },
+}
+impl Uploaded {
+    pub(crate) async fn seal(
+        api: &Api,
+        conversation: String,
+        source: crate::chat_ops::uploads::Source,
+        sent: Arc<std::sync::atomic::AtomicU64>,
+        total: Arc<std::sync::atomic::AtomicU64>,
+    ) -> ResultWire<Self> {
+        let file = Arc::new(files::upload(api, source, sent, total).await?);
+        Ok(Self::Sealed { conversation, file })
+    }
+    fn id(&self) -> &str {
+        match self {
+            Self::Plain { id, .. } => id,
+            Self::Sealed { file, .. } => file.id(),
+        }
+    }
+    fn size(&self) -> u64 {
+        match self {
+            Self::Plain { size, .. } => *size,
+            Self::Sealed { file, .. } => file.size(),
+        }
+    }
+    fn plain_in(&self, place: &str) -> bool {
+        matches!(self, Self::Plain { conversation, .. } if conversation == place)
+    }
+    fn sealed_in(&self, place: &str) -> Option<&Arc<files::File>> {
+        match self {
+            Self::Sealed { conversation, file } if conversation == place => Some(file),
+            _ => None,
+        }
     }
 }
 
@@ -636,6 +697,10 @@ struct Unlocked {
 #[derive(Default)]
 pub(crate) struct Vault {
     pub(crate) retry: Option<crate::social::Retry>,
+    // What the server has for the messages being written, by the id each
+    // file waits under. A message takes from here only what is in its own
+    // form: a file that went up before the switch goes up again.
+    uploaded: HashMap<String, Uploaded>,
     account: Option<Value>,
     pub(crate) opened: Option<String>,
     replacement: Option<setup::Pending>,
@@ -671,7 +736,9 @@ pub(crate) struct Vault {
     // The connection was lost and the account is yet to be read again:
     // nothing is sealed meanwhile.
     away: bool,
-    protected: HashSet<String>,
+    // The conversations that take no plaintext. A plain file on its way to
+    // one of them stops as soon as it is here.
+    protected: tokio::sync::watch::Sender<HashSet<String>>,
     confirmed_plain: HashSet<String>,
     /// What opens the files of the messages read here, while they are open.
     pub(crate) shelf: shelf::Shelf,
@@ -876,6 +943,8 @@ impl Vault {
     // transfers stop, while a call goes on with the epoch it has.
     fn shut(&mut self) {
         self.clear();
+        self.uploaded
+            .retain(|_, file| matches!(file, Uploaded::Plain { .. }));
         self.stops.send_replace(());
     }
     /// Navigation: history read with the recovery code closes, while a
@@ -1110,7 +1179,7 @@ impl Vault {
         self.locker.trust.verification(peer).is_some()
     }
     pub fn plain(&self, id: &str) -> bool {
-        self.reading.as_deref() != Some(id) && !self.protected.contains(id)
+        self.reading.as_deref() != Some(id) && !self.protected.borrow().contains(id)
     }
     /// Whether plaintext may go to `peer` in `id`: allowed in this session,
     /// and, with someone whose code was compared here, by the consent this
@@ -1128,7 +1197,7 @@ impl Vault {
         }
         self.locker.trust.allow_plain(peer, kept)?;
         self.shut();
-        self.protected.remove(id);
+        self.protected.send_if_modified(|all| all.remove(id));
         self.confirmed_plain.insert(id.into());
         Ok(())
     }
@@ -1153,8 +1222,78 @@ impl Vault {
         if self.retry.as_ref().is_some_and(|r| r.plain_for(id)) {
             self.retry = None;
         }
+        self.uploaded.retain(|_, file| !file.plain_in(id));
         self.confirmed_plain.remove(id);
-        self.protected.insert(id.into());
+        self.protected.send_if_modified(|all| all.insert(id.into()));
+    }
+    /// Ends once `id` takes no plaintext any more.
+    pub(crate) fn protection(&self, id: String) -> impl Future<Output = ()> + Send + use<> {
+        let mut all = self.protected.subscribe();
+        async move {
+            let _ = all.wait_for(|all| all.contains(&id)).await;
+        }
+    }
+    /// The size of the waiting file `id`, if the server has it in the form
+    /// that `conversation` takes.
+    pub(crate) fn uploaded(&self, conversation: &str, id: &str, sealed: bool) -> Option<u64> {
+        let file = self.uploaded.get(id)?;
+        let fits = if sealed {
+            file.sealed_in(conversation).is_some()
+        } else {
+            file.plain_in(conversation)
+        };
+        fits.then(|| file.size())
+    }
+    /// Keeps `file` for the message that will carry it and gives its size.
+    /// None when keys or a switch changed since `keys` was taken: such a
+    /// file goes up again, as a transfer does not outlive a lock.
+    pub(crate) fn keep_upload(
+        &mut self,
+        id: String,
+        file: Uploaded,
+        keys: &tokio::sync::watch::Receiver<()>,
+    ) -> Option<u64> {
+        let protected = |id: &str| self.protected.borrow().contains(id);
+        let late = matches!(&file, Uploaded::Plain { conversation, .. } if protected(conversation));
+        if late || keys.has_changed().unwrap_or(true) {
+            return None;
+        }
+        let size = file.size();
+        self.uploaded.insert(id, file);
+        Some(size)
+    }
+    /// The waiting file `id` was taken out of its message.
+    pub(crate) fn drop_upload(&mut self, id: &str) {
+        self.uploaded.remove(id);
+    }
+    /// The files the server knows as `ids` went out with their message.
+    pub(crate) fn uploads_sent(&mut self, ids: &[String]) {
+        self.uploaded
+            .retain(|_, file| !ids.iter().any(|id| id == file.id()));
+    }
+    /// The files of a plain message: the server's ids of those it has
+    /// unsealed, and the others.
+    pub(crate) fn plain_load(
+        &self,
+        conversation: &str,
+        files: Vec<Waiting>,
+    ) -> Vec<Result<String, Waiting>> {
+        let there = |file: &Waiting| {
+            let there = self.uploaded.get(&file.id)?;
+            let fits = there.plain_in(conversation);
+            fits.then(|| there.id().to_owned())
+        };
+        let each = files.into_iter();
+        each.map(|file| there(&file).ok_or(file)).collect()
+    }
+    /// The files of an encrypted message.
+    pub(crate) fn sealed_load(&self, conversation: &str, files: Vec<Waiting>) -> Load {
+        let there = |file: &Waiting| {
+            let there = self.uploaded.get(&file.id)?;
+            there.sealed_in(conversation).cloned()
+        };
+        let each = files.into_iter();
+        Load(each.map(|file| there(&file).ok_or(file)).collect())
     }
     /// Whether the backup is a legacy PIN backup and how many unlock
     /// attempts are left, read before the code is typed.
@@ -1774,7 +1913,7 @@ mod tests {
             files::File::sample("file-1", "../up\\name.txt", Some("poster-1")),
             files::File::sample("file-2", &"a".repeat(300), None),
         ];
-        let payload = epoch.encrypt("m", "hi", &files).unwrap();
+        let payload = epoch.encrypt("m", "hi", &files.each_ref()).unwrap();
         let mut vault = Vault::default();
         vault.open_with(epoch);
         let message = |listed: &[&str]| -> Message {
@@ -2055,6 +2194,8 @@ impl Epoch {
     }
 }
 
+#[cfg(test)]
+mod attach_tests;
 #[cfg(test)]
 mod epoch_tests;
 #[cfg(test)]

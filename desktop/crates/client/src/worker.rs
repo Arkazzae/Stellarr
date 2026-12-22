@@ -1063,7 +1063,9 @@ impl Chat<'_> {
         let mut transfer: Option<chat_ops::Transfer> = None;
         // The composer's chips upload side by side, apart from the one
         // transfer above, and outlive a change of channel as on the web.
-        let mut uploads = chat_ops::uploads::Jobs::default();
+        let mut uploads = chat_ops::uploads::Jobs::<_, chat_ops::Attachment>::default();
+        // The files of private messages, the same way.
+        let mut private = social::attach::Uploads::default();
         let mut chip_clock = tokio::time::interval(Duration::from_millis(120));
         chip_clock.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut listing = chat_ops::activities::listing::Listing::default();
@@ -1325,9 +1327,19 @@ impl Chat<'_> {
                     self.out.emit(Event::Saving(file, step)).await;
                     continue;
                 }
-                _ = chip_clock.tick(), if uploads.busy() || saves.busy() => {
+                done = async { private.finished().await }, if private.busy() => {
+                    if let Some(done) = done {
+                        let view = done.keep(&mut self.vault);
+                        self.out.emit(Event::Social(view)).await;
+                    }
+                    continue;
+                }
+                _ = chip_clock.tick(), if uploads.busy() || private.busy() || saves.busy() => {
                     for (channel, chip, sent, total) in uploads.progress() {
                         self.out.emit(Event::Chat(channel, ResultView::ChipProgress { chip, sent, total })).await;
+                    }
+                    for view in private.progress() {
+                        self.out.emit(Event::Social(view)).await;
                     }
                     for (file, step) in saves.progress() {
                         self.out.emit(Event::Saving(file, step)).await;
@@ -1491,6 +1503,7 @@ impl Chat<'_> {
                     }
                     transfer = None;
                     uploads.cancel_all();
+                    private.cancel_all();
                     if direct.take().is_some() {
                         self.out
                             .emit(Event::Social(View::Error("Transfer przerwany.")))
@@ -1561,6 +1574,27 @@ impl Chat<'_> {
                         self.out
                             .emit(Event::Social(View::Error("Transfer przerwany.")))
                             .await;
+                    }
+                }
+                Some(Command::Social(social::Op::Detach(file))) => {
+                    private.cancel(&file);
+                    self.vault.drop_upload(&file);
+                }
+                Some(Command::Social(social::Op::Attach {
+                    conversation,
+                    peer,
+                    file,
+                    sealed,
+                })) => {
+                    let id = file.id.clone();
+                    let place = [conversation, peer];
+                    let told = if self.offline {
+                        Some(social::Upload::Failed)
+                    } else {
+                        private.start(self.api.clone(), &self.vault, place, file, sealed)
+                    };
+                    if let Some(told) = told {
+                        self.out.emit(Event::Social(View::Upload(id, told))).await;
                     }
                 }
                 Some(Command::Social(op)) if self.offline => {
@@ -1744,7 +1778,7 @@ impl Chat<'_> {
                         continue;
                     }
                     if let Op::Detach(chip) = op {
-                        uploads.cancel(chip);
+                        uploads.cancel(&chip);
                         continue;
                     }
                     // Nor is a list of activities the channel's.

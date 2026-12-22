@@ -10,6 +10,7 @@ use http_body::{Frame, SizeHint};
 use std::{
     collections::HashMap,
     future::Future,
+    hash::Hash,
     pin::Pin,
     sync::{
         Arc,
@@ -268,6 +269,15 @@ impl http_body::Body for Counted {
     }
 }
 
+/// Bytes in memory as a request's body, counted into `sent`.
+pub(crate) fn counted(data: Bytes, sent: Arc<AtomicU64>) -> reqwest::Body {
+    reqwest::Body::wrap(Counted {
+        left: data.len() as u64,
+        sent,
+        from: Reader::Memory(data),
+    })
+}
+
 /// Opens a file for sending: its name, type, size and handle. Only a regular
 /// file is sent, never a link or a device.
 fn open(path: PathBuf) -> std::io::Result<(String, String, u64, std::fs::File)> {
@@ -416,7 +426,8 @@ pub(crate) async fn send_file(
 
 /// One chip's upload in flight.
 struct Job {
-    channel: String,
+    /// The channel or the conversation the chip was added in.
+    place: String,
     /// Tells a retried chip's new upload from the one it replaced.
     epoch: u64,
     abort: AbortHandle,
@@ -425,36 +436,61 @@ struct Job {
     told: u64,
 }
 
-/// A finished upload: the channel the chip was added in, the chip, the
-/// bytes counted and the server's answer.
-pub(crate) type Done = (String, u64, u64, Result<Attachment, Refusal>);
+/// A finished upload: the place the chip was added in, the chip, the bytes
+/// counted and what came of it.
+pub(crate) type Done<K, T> = (String, K, u64, Result<T, Refusal>);
 
 /// The chips' uploads, each its own task, so one slow file holds up no other
 /// and a removed chip closes its request at once. Dropping the set ends
 /// every upload, as signing out or leaving the server does.
-#[derive(Default)]
-pub(crate) struct Jobs {
-    set: JoinSet<(u64, u64, Result<Attachment, Refusal>)>,
-    running: HashMap<u64, Job>,
+pub(crate) struct Jobs<K, T> {
+    set: JoinSet<(K, u64, Result<T, Refusal>)>,
+    running: HashMap<K, Job>,
     epoch: u64,
 }
+impl<K: 'static, T: 'static> Default for Jobs<K, T> {
+    fn default() -> Self {
+        Self {
+            set: JoinSet::new(),
+            running: HashMap::new(),
+            epoch: 0,
+        }
+    }
+}
 
-impl Jobs {
+impl Jobs<u64, Attachment> {
     pub(crate) fn start(&mut self, api: Arc<Api>, channel: String, chip: u64, source: Source) {
-        self.cancel(chip);
+        let size = source.size();
+        self.run(channel, chip, size, |sent, total| async move {
+            send_file(&api, source, sent, total).await
+        });
+    }
+}
+
+impl<K: Clone + Eq + Hash + Send + 'static, T: Send + 'static> Jobs<K, T> {
+    /// Runs the chip's upload, in place of the one it may have already.
+    /// `job` gets the counters of the bytes sent and of the size, which is
+    /// `size` until it knows better.
+    pub(crate) fn run<F>(
+        &mut self,
+        place: String,
+        chip: K,
+        size: u64,
+        job: impl FnOnce(Arc<AtomicU64>, Arc<AtomicU64>) -> F,
+    ) where
+        F: Future<Output = Result<T, Refusal>> + Send + 'static,
+    {
+        self.cancel(&chip);
         self.epoch += 1;
         let epoch = self.epoch;
         let sent = Arc::new(AtomicU64::new(0));
-        let total = Arc::new(AtomicU64::new(source.size()));
-        let (counter, size) = (sent.clone(), total.clone());
-        let abort = self.set.spawn(async move {
-            let result = send_file(&api, source, counter, size).await;
-            (chip, epoch, result)
-        });
+        let total = Arc::new(AtomicU64::new(size));
+        let (job, name) = (job(sent.clone(), total.clone()), chip.clone());
+        let abort = self.set.spawn(async move { (name, epoch, job.await) });
         self.running.insert(
             chip,
             Job {
-                channel,
+                place,
                 epoch,
                 abort,
                 sent,
@@ -463,9 +499,12 @@ impl Jobs {
             },
         );
     }
+    pub(crate) fn running(&self, chip: &K) -> bool {
+        self.running.contains_key(chip)
+    }
     /// Closes the chip's request; its answer, if one still comes, is dropped.
-    pub(crate) fn cancel(&mut self, chip: u64) {
-        if let Some(job) = self.running.remove(&chip) {
+    pub(crate) fn cancel(&mut self, chip: &K) {
+        if let Some(job) = self.running.remove(chip) {
             job.abort.abort();
         }
     }
@@ -477,7 +516,7 @@ impl Jobs {
         !self.running.is_empty()
     }
     /// The next upload to finish that is still wanted.
-    pub(crate) async fn finished(&mut self) -> Option<Done> {
+    pub(crate) async fn finished(&mut self) -> Option<Done<K, T>> {
         while let Some(done) = self.set.join_next().await {
             let Ok((chip, epoch, result)) = done else {
                 continue;
@@ -488,22 +527,22 @@ impl Jobs {
                 .is_some_and(|job| job.epoch == epoch)
             {
                 let job = self.running.remove(&chip)?;
-                return Some((job.channel, chip, job.sent.load(Ordering::Relaxed), result));
+                return Some((job.place, chip, job.sent.load(Ordering::Relaxed), result));
             }
         }
         None
     }
-    /// The chips whose count moved since the last look: channel, chip, bytes
+    /// The chips whose count moved since the last look: place, chip, bytes
     /// sent and the file's size.
-    pub(crate) fn progress(&mut self) -> Vec<(String, u64, u64, u64)> {
+    pub(crate) fn progress(&mut self) -> Vec<(String, K, u64, u64)> {
         self.running
             .iter_mut()
-            .filter_map(|(&chip, job)| {
+            .filter_map(|(chip, job)| {
                 let sent = job.sent.load(Ordering::Relaxed);
                 (sent != job.told).then(|| {
                     job.told = sent;
                     let total = job.total.load(Ordering::Relaxed);
-                    (job.channel.clone(), chip, sent, total.max(sent))
+                    (job.place.clone(), chip.clone(), sent, total.max(sent))
                 })
             })
             .collect()

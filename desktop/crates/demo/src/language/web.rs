@@ -167,6 +167,7 @@ macro_rules! web {
     ("attachment.openGiphy") => { tr!("Otwórz w GIPHY", "Open in GIPHY", "Auf GIPHY öffnen") };
     ("attachment.playbackError") => { tr!("Błąd odtwarzania", "Playback error", "Wiedergabefehler") };
     ("attachment.retry") => { tr!("Ponów", "Retry", "Erneut versuchen") };
+    ("attachment.uploadFailed") => { tr!("Nie udało się przesłać", "Upload failed", "Upload fehlgeschlagen") };
     ("attachment.uploading") => { tr!("Przesyłanie…", "Uploading…", "Hochladen...") };
     ("attachment.voiceMessage") => { tr!("wiadomość głosową", "voice message", "Sprachnachricht") };
     ("attachment.voiceMessageLabel") => { tr!("Wiadomość głosowa", "Voice message", "Sprachnachricht") };
@@ -1185,7 +1186,6 @@ macro_rules! web {
     ("pwa.offlineBody") => { tr!("Stellarr otworzy rozmowy po odzyskaniu połączenia.", "Stellarr will open your conversations when the connection returns.", "Stellarr öffnet Ihre Gespräche, wenn die Verbindung zurückkehrt.") };
     ("pwa.offlineTitle") => { tr!("Jesteś offline", "You’re offline", "Sie sind offline") };
     ("pwa.prepare") => { tr!("Przygotuj plik", "Prepare file", "Datei vorbereiten") };
-    ("pwa.shareFull") => { tr!("Jedna wiadomość może zawierać do 10 plików.", "A message can contain up to 10 files.", "Eine Nachricht kann bis zu 10 Dateien enthalten.") };
     ("rail.reorderFailed") => { tr!("Nie udało się zapisać kolejności kanałów.", "The channel order could not be saved.", "Die Kanalreihenfolge konnte nicht gespeichert werden.") };
     ("rail.sectionOrderFailed") => { tr!("Nie udało się zapisać kolejności sekcji.", "The section order could not be saved.", "Die Reihenfolge der Bereiche konnte nicht gespeichert werden.") };
     ("recorder.cancelVoiceMessage") => { tr!("Anuluj wiadomość głosową", "Cancel voice message", "Sprachnachricht abbrechen") };

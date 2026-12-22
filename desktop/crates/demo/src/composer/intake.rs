@@ -127,7 +127,7 @@ impl ChatScene {
             rgba: rgba.into(),
         };
         if self.social.open {
-            self.social.add_file(picture)
+            self.social.add_file(picture);
         } else {
             self.add_chip(picture)
         }

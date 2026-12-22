@@ -86,7 +86,7 @@ mod tests {
     /// The wheel over the transcript, where it scrolls the history.
     fn wheel(scene: &mut ChatScene, delta: i64) {
         let area = scene.social_area();
-        scene.event(Event::Move(area.x + 100, room::TOP + 100), 0);
+        scene.event(Event::Move(area.x + 100, room::HEAD + 100), 0);
         scene.event(Event::Scroll(delta), 0);
     }
     fn press(scene: &mut ChatScene, r: Rect) {

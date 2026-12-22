@@ -42,7 +42,7 @@ impl Row {
 impl ChatScene {
     /// The conversation composer, as opposed to the recovery code, the
     /// username field or a security step.
-    pub(super) fn dm_composing(&self) -> bool {
+    pub(crate) fn dm_composing(&self) -> bool {
         let p = &self.social;
         p.conversation.is_some()
             && self.talk_shown()
@@ -210,6 +210,7 @@ impl ChatScene {
         let go = match row.send {
             None => Go::Away,
             Some(_) if busy => Go::Sending,
+            Some(_) if !p.files_up() => Go::Waiting,
             Some(_) => Go::Ready,
         };
         let timed = row.chip.is_some();

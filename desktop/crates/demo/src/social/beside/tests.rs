@@ -1,4 +1,5 @@
 use super::*;
+use crate::composer::chips::Part;
 use crate::social::composer::dm_plain;
 use crate::social::tests::{page, person, state, words_of};
 use stellarr_client::voice::{Update, fixture};
@@ -510,10 +511,10 @@ fn menus_and_files_of_the_panel_stay_in_the_window() {
         // Files stand in the panel, over the field, and come off again.
         let field = at(&scene, &Button::Input).unwrap();
         for n in 0..3 {
-            let r = at(&scene, &Button::RemoveFile(n)).unwrap();
+            let r = at(&scene, &Button::Chip(n, Part::Remove)).unwrap();
             assert!(inside(panel, r) && r.y + r.height as i32 <= field.y, "{w}");
         }
-        press(&mut scene, Button::RemoveFile(1));
+        press(&mut scene, Button::Chip(1, Part::Remove));
         assert_eq!(scene.social.files.len(), 2);
         // The send button's menu, and the time it opens on.
         let submit = at(&scene, &Button::Submit).unwrap();
@@ -548,6 +549,7 @@ fn an_encrypted_conversation_writes_sealed_beside_its_call() {
     press(&mut scene, Button::Input);
     send(&mut scene, Event::Text("Zgoda".into()));
     send(&mut scene, Event::Drop("/tmp/zdjecie.jpg".into()));
+    files::all_up(&mut scene);
     send(&mut scene, Event::Key(Key::Enter));
     assert!(matches!(
         scene.take_action(),

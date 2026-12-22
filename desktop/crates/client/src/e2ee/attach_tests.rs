@@ -1,0 +1,268 @@
+//! Files of private messages that go up ahead of their message.
+use super::*;
+use crate::chat_ops::uploads::{Source, Waiting};
+use crate::social::{self, Op, Upload, View, attach::Uploads};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpListener;
+use std::sync::mpsc;
+use std::time::Duration;
+
+const WORDS: &[u8] = b"bardzo tajna trasa";
+
+struct Place {
+    keys: Value,
+    me: String,
+    peer: String,
+    id: String,
+}
+impl Place {
+    fn new() -> (Self, Value) {
+        let f: Value =
+            serde_json::from_str(include_str!("../../tests/support/web-epoch.json")).unwrap();
+        let keys = f["keys"].clone();
+        let word = |v: &Value, name| field(v, name).unwrap().to_owned();
+        let place = Self {
+            me: word(&keys["self"], "userId"),
+            peer: word(&keys["peer"], "userId"),
+            id: word(&keys, "conversationId"),
+            keys,
+        };
+        (place, f)
+    }
+    fn both(&self) -> [String; 2] {
+        [self.id.clone(), self.peer.clone()]
+    }
+    /// The conversation open for sending under its keys.
+    fn open(&self, f: &Value, vault: &mut Vault) {
+        let (_, enc) = backup_keys(f["code"].as_str().unwrap(), &f["params"]).unwrap();
+        let own = &self.keys["self"]["accountKey"];
+        let private = account_key(&enc, &f["answer"], own).unwrap();
+        let epoch = Epoch::load(
+            &private.active,
+            self.keys.clone(),
+            &self.me,
+            &self.peer,
+            &self.id,
+        );
+        vault.open_with(epoch.unwrap());
+        vault.protect(&self.id);
+    }
+    /// The server: gives each request's path and body, and answers it, or
+    /// leaves an upload hanging while `hangs`.
+    fn serve(&self, hangs: bool) -> (Arc<Api>, mpsc::Receiver<(String, Vec<u8>)>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let api = Arc::new(Api {
+            origin: format!("http://{}", listener.local_addr().unwrap()),
+            cookie: "mock=only".parse().unwrap(),
+            server: "srv".into(),
+            client: reqwest::Client::builder()
+                .timeout(Duration::from_secs(5))
+                .build()
+                .unwrap(),
+        });
+        let (told, asked) = mpsc::channel();
+        let (keys, me, [id, peer]) = (self.keys.clone(), self.me.clone(), self.both());
+        std::thread::spawn(move || {
+            let mut hanging = vec![];
+            for stream in listener.incoming() {
+                let mut stream = BufReader::new(stream.unwrap());
+                let mut headers = String::new();
+                while !headers.ends_with("\r\n\r\n") {
+                    if stream.read_line(&mut headers).unwrap_or(0) == 0 {
+                        break;
+                    }
+                }
+                let lower = headers.to_lowercase();
+                let mut lines = lower.lines();
+                let len = lines.find_map(|l| l.strip_prefix("content-length: "));
+                let mut body = vec![0; len.map_or(0, |n| n.parse().unwrap())];
+                stream.read_exact(&mut body).unwrap();
+                let Some(path) = headers.split_whitespace().nth(1).map(str::to_owned) else {
+                    continue;
+                };
+                let upload = path.starts_with("/api/uploads/");
+                let reply = match &*path {
+                    "/api/social" => json!({
+                        "requests": [], "friends": [], "blocked": [],
+                        "conversations": [{
+                            "id": id, "unread": 0, "encryption": { "state": "off" },
+                            "peer": { "id": peer, "username": "other", "displayName": "Peer" },
+                        }],
+                    }),
+                    "/api/uploads/images" => json!({
+                        "id": "plain-1", "size": WORDS.len(),
+                        "name": "trasa.txt", "contentType": "text/plain",
+                    }),
+                    "/api/uploads/encrypted" => {
+                        json!({ "id": "sealed-1", "size": WORDS.len() + 16 })
+                    }
+                    p if p.ends_with("/encryption/keys") => keys.clone(),
+                    p if p.ends_with("/messages") => {
+                        let posted: Value = serde_json::from_slice(&body).unwrap();
+                        let files = posted["attachmentIds"].as_array().unwrap().iter();
+                        json!({
+                            "channelId": id, "id": posted["clientMessageId"],
+                            "author": { "id": me, "displayName": "Me", "username": "me" },
+                            "content": posted["content"].as_str().unwrap_or(""),
+                            "encrypted": posted["encrypted"],
+                            "attachments": files.map(|id| json!({ "id": id })).collect::<Vec<_>>(),
+                            "createdAt": "2026-01-01T00:00:00Z",
+                        })
+                    }
+                    _ => panic!("unexpected path {path}"),
+                }
+                .to_string();
+                if told.send((path, body)).is_err() {
+                    return;
+                }
+                if upload && hangs {
+                    hanging.push(stream);
+                    continue;
+                }
+                let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}", reply.len());
+                write!(
+                    stream.into_inner(),
+                    "{head}\r\nConnection: close\r\n\r\n{reply}"
+                )
+                .unwrap();
+            }
+        });
+        (api, asked)
+    }
+}
+fn file() -> Waiting {
+    Source::Bytes {
+        name: "trasa.txt".into(),
+        data: WORDS.to_vec().into(),
+    }
+    .into()
+}
+fn has(body: &[u8], words: &[u8]) -> bool {
+    body.windows(words.len()).any(|w| w == words)
+}
+/// What the next finished upload leaves with `vault`.
+async fn done(uploads: &mut Uploads, vault: &mut Vault) -> Upload {
+    match uploads.finished().await.unwrap().keep(vault) {
+        View::Upload(_, how) => how,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn a_file_leaves_an_encrypted_conversation_only_sealed_and_only_once() {
+    let (place, f) = Place::new();
+    let (api, asked) = place.serve(false);
+    let (mut vault, mut uploads) = (Vault::default(), Uploads::default());
+    place.open(&f, &mut vault);
+    let file = file();
+    // As it is, it never leaves.
+    let start = |vault: &Vault, uploads: &mut Uploads, sealed| {
+        uploads.start(api.clone(), vault, place.both(), file.clone(), sealed)
+    };
+    assert_eq!(start(&vault, &mut uploads, false), Some(Upload::Failed));
+    assert!(!uploads.busy() && asked.try_recv().is_err());
+    assert_eq!(start(&vault, &mut uploads, true), None);
+    // Asked again on its way, it goes up once.
+    assert_eq!(start(&vault, &mut uploads, true), None);
+    let ready = Upload::Ready(WORDS.len() as u64);
+    assert_eq!(done(&mut uploads, &mut vault).await, ready);
+    assert_eq!(start(&vault, &mut uploads, true), Some(ready));
+    let (path, body) = asked.try_recv().unwrap();
+    assert_eq!(path, "/api/uploads/encrypted");
+    assert!(!has(&body, WORDS) && !has(&body, b"trasa"));
+    assert!(asked.try_recv().is_err());
+    let op = Op::Sealed {
+        conversation: place.id.clone(),
+        peer: place.peer.clone(),
+        text: "hej".into(),
+        key: crate::new_message_id(),
+        files: vec![file.clone()],
+    };
+    let post = social::transfer(api.clone(), op, &vault).unwrap();
+    let post = post.await.unwrap();
+    let sent = post.send(&api, &mut vault, &place.me).await;
+    assert!(matches!(sent, Ok(View::Sent(_))), "{sent:?}");
+    // The message took the file that was up, and nothing keeps its key.
+    let rest: Vec<_> = asked.try_iter().collect();
+    assert!(rest.iter().all(|(path, _)| !path.contains("/uploads/")));
+    let (_, message) = rest.last().unwrap();
+    let message: Value = serde_json::from_slice(message).unwrap();
+    assert_eq!(message["attachmentIds"], json!(["sealed-1"]));
+    assert!(!message.to_string().contains("trasa"));
+    assert!(vault.uploaded.is_empty());
+}
+
+#[tokio::test]
+async fn a_plain_file_is_let_go_when_its_conversation_becomes_encrypted() {
+    let (place, _) = Place::new();
+    let (api, asked) = place.serve(false);
+    let (mut vault, mut uploads) = (Vault::default(), Uploads::default());
+    let file = file();
+    let both = || place.both();
+    let started = uploads.start(api.clone(), &vault, both(), file.clone(), true);
+    assert_eq!(started, Some(Upload::Failed), "no keys are open");
+    let started = uploads.start(api.clone(), &vault, both(), file.clone(), false);
+    assert_eq!(started, None);
+    let ready = Upload::Ready(WORDS.len() as u64);
+    assert_eq!(done(&mut uploads, &mut vault).await, ready);
+    // The conversation is read first, and only then the file goes.
+    let paths: Vec<_> = asked.try_iter().map(|(path, _)| path).collect();
+    assert_eq!(paths, ["/api/social", "/api/uploads/images"]);
+    let load = vault.plain_load(&place.id, vec![file.clone()]);
+    assert!(matches!(&load[..], [Ok(id)] if id == "plain-1"));
+    vault.protect(&place.id);
+    let load = vault.plain_load(&place.id, vec![file.clone()]);
+    assert!(matches!(&load[..], [Err(_)]) && vault.uploaded.is_empty());
+    let started = uploads.start(api.clone(), &vault, both(), file, false);
+    assert_eq!(started, Some(Upload::Failed));
+    assert!(asked.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn an_upload_ends_with_the_keys_or_the_plainness_it_began_under() {
+    for sealed in [true, false] {
+        let (place, f) = Place::new();
+        let (api, asked) = place.serve(true);
+        let (mut vault, mut uploads) = (Vault::default(), Uploads::default());
+        if sealed {
+            place.open(&f, &mut vault);
+        }
+        let started = uploads.start(api, &vault, place.both(), file(), sealed);
+        assert_eq!(started, None);
+        // The server has the bytes and says nothing.
+        let hung = tokio::task::spawn_blocking(move || {
+            let mut all = asked.iter();
+            all.any(|(path, _)| path.starts_with("/api/uploads/"))
+        });
+        let (hung, _) = tokio::join!(hung, async {
+            let wait = tokio::time::timeout(Duration::from_millis(500), uploads.finished());
+            assert!(wait.await.is_err());
+        });
+        assert!(hung.unwrap());
+        if sealed {
+            vault.lock();
+        } else {
+            vault.protect(&place.id);
+        }
+        let ended = tokio::time::timeout(Duration::from_secs(2), done(&mut uploads, &mut vault));
+        assert_eq!(ended.await.unwrap(), Upload::Failed);
+        assert!(vault.uploaded.is_empty());
+    }
+}
+
+/// The bytes were up, but the keys went before the vault had the file.
+#[tokio::test]
+async fn a_file_that_arrives_after_a_lock_is_not_kept() {
+    let (place, f) = Place::new();
+    let (api, _asked) = place.serve(false);
+    let (mut vault, mut uploads) = (Vault::default(), Uploads::default());
+    place.open(&f, &mut vault);
+    let waiting = file();
+    uploads.start(api, &vault, place.both(), waiting.clone(), true);
+    let finished = uploads.finished().await.unwrap();
+    vault.lock();
+    assert!(
+        matches!(finished.keep(&mut vault), View::Upload(id, Upload::Failed) if id == waiting.id)
+    );
+    assert!(vault.uploaded.is_empty());
+}

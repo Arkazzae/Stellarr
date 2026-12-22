@@ -5,7 +5,7 @@
 //! The chips belong to their channel, or to a thread in it, and wait there
 //! while another is open.
 use super::*;
-use std::collections::HashMap;
+use std::{borrow::Cow, collections::HashMap};
 use stellarr_client::chat_ops::{
     Attachment, MAX_ATTACHMENTS, Op, ResultView,
     uploads::{Refusal, Source, Waiting},
@@ -46,11 +46,15 @@ pub(crate) enum State {
     /// On the server, under this id.
     Ready(String),
     Failed(Refusal),
+    /// Did not go up in a private conversation, where the web gives every
+    /// failure one sentence.
+    Refused,
     /// Kept from an earlier run or another server's visit: it goes up once
     /// the person says so, as on the web.
     Restored,
 }
 
+#[derive(Clone)]
 pub(crate) struct Chip {
     pub(crate) id: u64,
     pub(crate) name: String,
@@ -61,7 +65,7 @@ pub(crate) struct Chip {
 }
 
 impl Chip {
-    fn new(id: u64, file: Waiting, state: State) -> Self {
+    pub(crate) fn new(id: u64, file: Waiting, state: State) -> Self {
         Self {
             id,
             name: file.source.name(),
@@ -88,6 +92,7 @@ impl Chip {
         match &self.state {
             State::Uploading { .. } => web!("attachment.uploading"),
             State::Failed(refusal) => refused(*refusal),
+            State::Refused => web!("attachment.uploadFailed"),
             State::Restored | State::Ready(_) => "",
         }
     }
@@ -102,13 +107,13 @@ impl Chip {
         }
     }
     fn failed(&self) -> bool {
-        matches!(self.state, State::Failed(_))
+        matches!(self.state, State::Failed(_) | State::Refused)
     }
     /// What the button that sends it up says, while it waits for a press:
     /// again after a failure, or for the first time since it was kept.
     fn press(&self) -> Option<&'static str> {
         match self.state {
-            State::Failed(_) => Some(web!("attachment.retry")),
+            State::Failed(_) | State::Refused => Some(web!("attachment.retry")),
             State::Restored => Some(web!("pwa.prepare")),
             _ => None,
         }
@@ -153,10 +158,28 @@ impl From<&Place> for Place {
     }
 }
 
+/// Whose files a strip shows: those a channel's or a thread's field has, or
+/// those of the open private conversation's draft.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Queue {
+    Room(Place),
+    Direct,
+}
+impl From<Place> for Queue {
+    fn from(place: Place) -> Self {
+        Self::Room(place)
+    }
+}
+impl From<&Place> for Queue {
+    fn from(place: &Place) -> Self {
+        Self::Room(place.clone())
+    }
+}
+
 /// A chip carried to another place in its row, as the web's chips move
 /// under a drag.
 pub(crate) struct Carry {
-    place: Place,
+    queue: Queue,
     from: usize,
     /// Where the press was, and where in the chip.
     start: (i32, i32),
@@ -302,9 +325,10 @@ impl Chips {
         }
         true
     }
-    /// Whether a chip of `place` is being carried.
-    pub(crate) fn carrying(&self, place: &Place) -> bool {
-        self.carry.as_ref().is_some_and(|c| c.place == *place)
+    /// Whether a chip of `queue` is being carried.
+    pub(crate) fn carrying(&self, queue: impl Into<Queue>) -> bool {
+        let queue = queue.into();
+        self.carry.as_ref().is_some_and(|c| c.queue == queue)
     }
     /// Moves the chip at `from` to `to`, as the web's `moveChip` does.
     pub(crate) fn reorder(&mut self, place: impl Into<Place>, from: usize, to: usize) -> bool {
@@ -572,6 +596,13 @@ pub(crate) fn lay(list: &[Chip], x: i32, bottom: i32, span: u32, limit: u32, tou
     strip
 }
 
+/// How tall a strip may be that ends at `bottom`, over a transcript that
+/// begins at `top`: all the chips show, as on the web, as long as they leave
+/// the transcript a line.
+pub(crate) fn most(bottom: i32, top: i32) -> u32 {
+    (bottom - GAP - top - LEAST).max(50) as u32
+}
+
 /// A chip's two buttons, by its place in its channel's list.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Part {
@@ -584,9 +615,8 @@ impl ChatScene {
     /// conversation's are: a file's name could say more than a reader should
     /// hear aloud.
     pub(crate) fn waiting_name(&self, n: usize, part: Part) -> String {
-        let place = self.chip_place();
-        let chip = place.and_then(|place| self.chips.list(place).get(n));
-        let kept = chip.is_some_and(|chip| chip.state == State::Restored);
+        let chips = self.open_chips();
+        let kept = (chips.get(n)).is_some_and(|chip| chip.state == State::Restored);
         let n = n + 1;
         match part {
             Part::Remove => tr_fmt!(
@@ -628,6 +658,21 @@ impl ChatScene {
         }
         self.thread_place()
     }
+    /// The files of `queue`, in their order.
+    pub(crate) fn queued(&self, queue: &Queue) -> Cow<'_, [Chip]> {
+        match queue {
+            Queue::Room(place) => self.chips.list(place).into(),
+            Queue::Direct => self.social.chips().into(),
+        }
+    }
+    /// The files over the field that is open now.
+    fn open_chips(&self) -> Cow<'_, [Chip]> {
+        if self.dm_composing() {
+            return self.queued(&Queue::Direct);
+        }
+        let place = self.chip_place();
+        place.map_or(Cow::Borrowed(&[]), |place| self.chips.list(place).into())
+    }
     /// The open thread's field, whose chips stand over it.
     pub(crate) fn thread_place(&self) -> Option<Place> {
         let (room, root) = self.panel.reply_target()?;
@@ -637,21 +682,19 @@ impl ChatScene {
         })
     }
     /// The strip over the channel's field, laid out for `field` in a room
-    /// whose transcript begins at `top`. All the chips show, as on the web,
-    /// as long as they leave the transcript a line.
+    /// whose transcript begins at `top`.
     pub(crate) fn chip_strip_at(&self, field: Rect, top: i32, touch: bool) -> Strip {
         if !self.takes_chips() {
             return Strip::default();
         }
         let bottom =
             field.y - self.channel_time_strip_at(field) as i32 - self.waiting_reserve() as i32;
-        let limit = (bottom - GAP - top - LEAST).max(50) as u32;
         lay(
             self.chips.list(self.active),
             field.x,
             bottom,
             field.width,
-            limit,
+            most(bottom, top),
             touch,
         )
     }
@@ -744,7 +787,8 @@ impl ChatScene {
     /// The words a reader hears for a chip's status: its place, the state
     /// and how far its upload has gone.
     pub(crate) fn chip_words(&self, n: usize) -> Option<String> {
-        let chip = self.chips.list(self.chip_place()?).get(n)?;
+        let chips = self.open_chips();
+        let chip = chips.get(n)?;
         let place = tr_fmt!("Załącznik {}", "Attachment {}", "Anhang {}", n + 1);
         Some(match chip.progress() {
             Some(done) => format!("{place}: {} {}%", chip.status(), (done * 100.).round()),
@@ -756,13 +800,10 @@ impl ChatScene {
     /// and the ones that did not.
     pub(crate) fn uploads_told(&self) -> (String, String) {
         let (mut going, mut failed) = (String::new(), String::new());
-        let Some(place) = self.chip_place() else {
-            return (going, failed);
-        };
-        for chip in self.chips.list(place) {
+        for chip in self.open_chips().iter() {
             let out = match chip.state {
                 State::Uploading { .. } => &mut going,
-                State::Failed(_) => &mut failed,
+                State::Failed(_) | State::Refused => &mut failed,
                 State::Ready(_) | State::Restored => continue,
             };
             if !out.is_empty() {
@@ -780,23 +821,24 @@ impl ChatScene {
         &mut self,
         e: &Event,
         strip: &Strip,
-        place: Place,
+        queue: impl Into<Queue>,
         pointer: Option<(i32, i32)>,
     ) -> bool {
+        let queue = queue.into();
         match e {
             Event::Down => {
                 self.chips.carry = None;
                 let Some((x, y)) = pointer else {
                     return false;
                 };
-                if self.chips.list(&place).len() < 2 || strip.hit(x, y).is_some() {
+                if self.queued(&queue).len() < 2 || strip.hit(x, y).is_some() {
                     return false;
                 }
                 let Some(placed) = strip.chips.iter().find(|p| p.frame.contains(x, y)) else {
                     return false;
                 };
                 self.chips.carry = Some(Carry {
-                    place,
+                    queue,
                     from: placed.n,
                     start: (x, y),
                     grab: (x - placed.frame.x, y - placed.frame.y),
@@ -823,8 +865,11 @@ impl ChatScene {
                     return false;
                 };
                 if let Some(to) = c.over
-                    && c.place == place
-                    && self.chips.reorder(&place, c.from, to)
+                    && c.queue == queue
+                    && match &queue {
+                        Queue::Room(place) => self.chips.reorder(place, c.from, to),
+                        Queue::Direct => self.social.reorder_file(c.from, to),
+                    }
                 {
                     self.chips_moved();
                 }
@@ -857,7 +902,7 @@ impl ChatScene {
     }
     pub(crate) fn paint_chips(&self, s: &mut Surface) {
         let strip = self.chip_strip();
-        self.paint_strip(s, &strip, &self.active.into(), |n, part, _| {
+        self.paint_strip(s, &strip, Place::from(self.active), |n, part, _| {
             let c = Control::Chip(n, part);
             (
                 self.focus.hovered == Some(c),
@@ -870,15 +915,19 @@ impl ChatScene {
         if self.chips.carry.as_ref().is_some_and(|c| c.active) {
             return Some(Cursor::Grabbing);
         }
-        let place = self.chip_place()?;
-        if self.chips.list(&place).is_empty() || self.overlay() || self.shell.drawer {
-            return None;
-        }
-        let (strip, (x, y)) = if place.thread.is_some() {
-            let strip = self.thread_box(self.panel_rect()).chips;
-            (strip, self.panel.pointed()?)
+        let (strip, (x, y)) = if let Some(strip) = self.dm_strip_in_reach() {
+            (strip, self.pointer?)
         } else {
-            (self.chip_strip(), self.pointer?)
+            let place = self.chip_place()?;
+            if self.chips.list(&place).is_empty() || self.overlay() || self.shell.drawer {
+                return None;
+            }
+            if place.thread.is_some() {
+                let strip = self.thread_box(self.panel_rect()).chips;
+                (strip, self.panel.pointed()?)
+            } else {
+                (self.chip_strip(), self.pointer?)
+            }
         };
         (strip.hit(x, y).is_none() && strip.chip_at(x, y).is_some()).then_some(Cursor::Grab)
     }
@@ -891,19 +940,20 @@ impl ChatScene {
         &self,
         s: &mut Surface,
         strip: &Strip,
-        place: &Place,
+        queue: impl Into<Queue>,
         look: impl Fn(usize, Part, Rect) -> (bool, bool),
     ) {
-        let list = self.chips.list(place);
+        let queue = queue.into();
+        let list = self.queued(&queue);
         let carry = self
             .chips
             .carry
             .as_ref()
-            .filter(|c| c.active && c.place == *place);
+            .filter(|c| c.active && c.queue == queue);
         for placed in &strip.chips {
             if let Some(chip) = list.get(placed.n) {
                 let lifted = carry.is_some_and(|c| c.from == placed.n);
-                let pose = s.play("composer.chip", chip.id, &CHIP_IN);
+                let pose = s.play("composer.chip", &chip.file.id, &CHIP_IN);
                 s.group(pose, placed.frame, |s| {
                     self.paint_chip(s, placed, chip, lifted, &look)
                 });

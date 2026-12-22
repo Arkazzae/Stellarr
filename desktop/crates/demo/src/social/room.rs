@@ -12,8 +12,6 @@ use stellarr_ui::text::{Face, baseline, centred_in};
 type Controls = Vec<(Button, Rect, &'static str)>;
 /// The header's height, as `--header-h` on web.
 pub(super) const HEAD: i32 = 52;
-/// Where the transcript starts under the header.
-pub(super) const TOP: i32 = HEAD + 8;
 
 /// `.dm-lock`: its 14 px and the 12 px before it.
 const LOCK: i32 = 26;

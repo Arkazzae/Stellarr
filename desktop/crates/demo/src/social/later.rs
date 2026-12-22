@@ -221,6 +221,10 @@ impl ChatScene {
         if content.is_empty() && p.files.is_empty() {
             return true;
         }
+        if !p.files_up() {
+            p.notice = web!("composer.waitForAttachments");
+            return true;
+        }
         if let Some(problem) = clock::problem(at, Timestamp::now()) {
             p.notice = if matches!(problem, clock::Problem::TooFar) {
                 web!("composer.schedule.tooFar")

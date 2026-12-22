@@ -12,6 +12,7 @@ mod dialogs;
 mod drafts;
 mod emoji;
 mod field;
+mod files;
 pub(crate) mod follow;
 mod friends;
 pub(crate) use friends::anchored;
@@ -64,6 +65,8 @@ pub(super) struct Panel {
     unlocked: bool,
     history: bool,
     files: Vec<Waiting>,
+    /// How far every draft's files are on their way to the server.
+    uploads: files::Uploads,
     security: Option<Security>,
     /// What this device keeps about each person's safety code, as the core
     /// last answered. A code said to differ blocks writing and calls until
@@ -180,7 +183,8 @@ enum Button {
     Back,
     Call,
     Browse,
-    RemoveFile(usize),
+    /// A button of a file over the field, by the file's place in the draft.
+    Chip(usize, crate::composer::chips::Part),
     Emoji,
     /// What the row shares with the channel's: code and its language, the
     /// formatting button and its bar.
@@ -246,23 +250,6 @@ struct BoxArea {
     width: u32,
     end: i32,
     bottom: i32,
-}
-
-impl BoxArea {
-    fn file_grid(&self, n: usize) -> (usize, i32, i32) {
-        let available = (self.bottom - room::TOP - 22).max(1);
-        let rows = (available / 22).max(1) as usize;
-        let columns = (self.width as usize / 185)
-            .clamp(1, 4)
-            .max(n.div_ceil(rows))
-            .min(n.max(1));
-        let height = n.div_ceil(columns) as i32 * 22;
-        (
-            columns,
-            self.bottom - 22 - height,
-            (available - height).max(0),
-        )
-    }
 }
 impl Panel {
     pub(super) fn private_fields(&self) -> bool {
@@ -374,6 +361,7 @@ impl Panel {
             calls: std::mem::take(&mut self.calls),
             declined: self.declined.take(),
             parked: std::mem::take(&mut self.parked),
+            uploads: std::mem::take(&mut self.uploads),
             out: self.out.take(),
             keyless: self.keyless,
             home: Home::on(self.home.tab),
@@ -604,6 +592,11 @@ impl ChatScene {
         // state alone.
         if let View::Verification(peer, kept) = view {
             self.social.standing.insert(peer, kept);
+            return None;
+        }
+        // Files go up beside whatever else is under way.
+        if let View::Upload(file, how) = view {
+            self.social.file_told(&file, how);
             return None;
         }
         // The card went when it was pressed. What is under way in the open
@@ -933,6 +926,7 @@ impl ChatScene {
             | View::NoOlder(..)
             | View::Media(_)
             | View::Unsaved(..)
+            | View::Upload(..)
             | View::Verification(..) => {
                 unreachable!()
             }
@@ -1238,10 +1232,12 @@ impl ChatScene {
     }
     fn social_area(&self) -> BoxArea {
         let (x, w) = self.talk_span();
-        // A taller message row lifts the transcript, file list and status.
+        // A taller message row, and what stands on it, lift the transcript
+        // and the status.
         let lift = if self.row_shown() {
             let row = self.dm_row(x, w);
-            row.frame.height as i32 - 42 + row.strip + self.dm_waiting_reserve()
+            let over = row.strip + self.dm_waiting_reserve() + self.dm_strip(&row).height as i32;
+            row.frame.height as i32 - 42 + over
         } else {
             // A note whose button label wraps.
             self.composer_off_lift(w)
@@ -1325,6 +1321,7 @@ impl ChatScene {
             if let Some(r) = self.dm_waiting_show(row.base()) {
                 controls.push((Button::ShowScheduled, r, web!("scheduled.bar.show")));
             }
+            self.dm_chip_controls(&row, controls);
             if row.language.is_none() {
                 controls.push((Button::Browse, row.lead, "plus"));
             }
@@ -1365,20 +1362,6 @@ impl ChatScene {
                 "send",
             ));
         }
-        if p.conversation.is_none() {
-            return;
-        }
-        let (columns, start, _) = self.social_area().file_grid(p.files.len());
-        let cell = width / columns as u32;
-        for i in 0..p.files.len() {
-            let left = x + (i % columns) as i32 * cell as i32;
-            let top = start + (i / columns) as i32 * 22;
-            controls.push((
-                Button::RemoveFile(i),
-                Rect::new(left, top, cell.saturating_sub(3), 20),
-                "",
-            ));
-        }
     }
     pub(super) fn social_event(&mut self, event: Event) {
         match event {
@@ -1412,7 +1395,7 @@ impl ChatScene {
         if self.dm_message_menu_event(&event) {
             return;
         }
-        if self.slide_event(&event) {
+        if self.slide_event(&event) || self.carry_dm_chip(&event) {
             return;
         }
         // What lies under the pointer is looked up where it is now. A
@@ -1434,7 +1417,7 @@ impl ChatScene {
                 .chat_rect()
                 .zip(self.pointer)
                 .is_some_and(|(r, (x, y))| r.contains(x, y));
-        let shown = self.talk_shown() && !self.floating();
+        let takes_files = self.takes_files();
         let event = match self.home_event(event, &controls) {
             Some(e) => e,
             None => return self.follow_row(),
@@ -1518,15 +1501,7 @@ impl ChatScene {
                 self.scroll_talk(delta);
                 return;
             }
-            Event::Drop(path)
-                if !p.pending
-                    && p.security.is_none()
-                    && p.current().is_some_and(|c| p.can_call(c))
-                    && p.editable()
-                    && !p.home.drawer
-                    && !p.home.find
-                    && shown =>
-            {
+            Event::Drop(path) if takes_files => {
                 p.add_file(Source::Path(path));
                 return;
             }
@@ -1602,6 +1577,11 @@ impl ChatScene {
             }
             other => other,
         };
+        // Nor do the files of the next message.
+        if let Button::Chip(n, part) = action {
+            self.press_dm_chip(n, part);
+            return;
+        }
         // Nor does an incoming call wait for what is under way.
         if action == Button::Answer {
             self.answer_call();
@@ -1675,13 +1655,6 @@ impl ChatScene {
         }
         let p = &mut self.social;
         let op = match action {
-            Button::RemoveFile(index) if index < p.files.len() => {
-                p.files.remove(index);
-                p.notice = "";
-                p.retry = None;
-                p.hover = None;
-                return;
-            }
             Button::Disable => {
                 let Some(c) = p.current().filter(|c| !c.plain()) else {
                     return;
@@ -1967,6 +1940,10 @@ impl ChatScene {
                 if text.is_empty() && p.files.is_empty() {
                     return;
                 }
+                if !p.files_up() {
+                    p.notice = web!("composer.waitForAttachments");
+                    return;
+                }
                 if let Some(c) = p.current() {
                     let conversation = c.id.clone();
                     let peer = c.peer.id.clone();
@@ -2076,10 +2053,7 @@ impl ChatScene {
     fn draw_talk(&self, s: &mut Surface, controls: Vec<(Button, Rect, &'static str)>) {
         let p = &self.social;
         let BoxArea {
-            x,
-            width: w,
-            end,
-            bottom,
+            x, width: w, end, ..
         } = self.social_area();
         self.draw_messages(s);
         self.paint_dm_latest(s);
@@ -2108,20 +2082,10 @@ impl ChatScene {
             let line = y + centred(12, 26);
             label(s, x + 10, line, end - 10, status, 12, LILAC);
         }
-        if !p.files.is_empty() && p.security.is_none() {
-            let words = match p.hover.as_ref().or(p.home.focus.as_ref()) {
-                Some(Button::RemoveFile(i)) if *i < p.files.len() => tr_fmt!(
-                    "Usuń · {}",
-                    "Remove · {}",
-                    "Entfernen · {}",
-                    p.files[*i].source.name()
-                ),
-                _ => tr_fmt!("Pliki {}/10", "Files {}/10", "Dateien {}/10", p.files.len()),
-            };
-            label(s, x, bottom - 17, end, &words, 13, LILAC);
-        }
         if self.row_shown() {
-            self.paint_dm_row(s, &self.dm_row(x, w));
+            let row = self.dm_row(x, w);
+            self.paint_dm_strip(s, &row);
+            self.paint_dm_row(s, &row);
         }
         self.draw_layer(s, controls);
         self.paint_commands(s);
@@ -2145,6 +2109,7 @@ impl ChatScene {
                 && matches!(
                     button,
                     Button::Browse
+                        | Button::Chip(..)
                         | Button::Emoji
                         | Button::Write(_)
                         | Button::Submit
@@ -2165,22 +2130,6 @@ impl ChatScene {
             }
             let hovered =
                 p.hover.as_ref() == Some(&button) || p.home.focus.as_ref() == Some(&button);
-            if let Button::RemoveFile(i) = button {
-                s.rounded(r, 6, if hovered { LINE } else { FIELD });
-                let file = p.files[i].source.name();
-                let right = r.x + r.width as i32;
-                label(
-                    s,
-                    r.x + 6,
-                    r.y + centred(12, r.height),
-                    right - 21,
-                    &file,
-                    12,
-                    INK,
-                );
-                stellarr_ui::icons::draw(s, "x", right - 18, r.y + 3, 14, LILAC);
-                continue;
-            }
             s.rounded(
                 r,
                 9,
@@ -2712,6 +2661,7 @@ mod tests {
         scene.social_result(View::Unlocked("dm".into(), page(true)));
         scene.event(Event::Text("draft".into()), 0);
         scene.event(Event::Drop("file".into()), 0);
+        files::all_up(&mut scene);
         scene.event(Event::Key(Key::Enter), 0);
         assert!(scene.social.transferring);
         scene.social_result(View::AccountChanged);
@@ -2750,56 +2700,6 @@ mod tests {
         assert!(scene.social.security.is_none() && scene.social.field.body.is_empty());
     }
     #[test]
-    fn encrypted_chips_cap_deduplicate_and_remove_each_file_at_every_width() {
-        for (w, h) in [(320, 300), (390, 844), (1280, 720)] {
-            let mut scene = chat();
-            scene.resize(w, h);
-            scene.open_social();
-            scene.social_result(View::Conversation(state(), "dm".into(), page(false)));
-            scene.social_result(View::Unlocked("dm".into(), page(true)));
-            for i in 0..11 {
-                for _ in 0..2 {
-                    scene.event(Event::Drop(format!("photo-{i}.png").into()), 0);
-                }
-            }
-            assert_eq!(scene.social.files.len(), 10);
-            let controls = scene.social_buttons();
-            for index in 0..10 {
-                let (_, r, _) = controls
-                    .iter()
-                    .find(|(b, ..)| *b == Button::RemoveFile(index))
-                    .unwrap();
-                assert!(r.x >= 0 && r.y >= room::TOP && r.x + r.width as i32 <= w as i32);
-                assert!(
-                    !controls
-                        .iter()
-                        .any(|(b, other, _)| *b != Button::RemoveFile(index)
-                            && r.intersection(*other).is_some())
-                );
-            }
-            click(
-                &mut scene,
-                controls
-                    .iter()
-                    .find(|(b, ..)| *b == Button::RemoveFile(4))
-                    .unwrap()
-                    .1,
-            );
-            scene.event(Event::Key(Key::Enter), 0);
-            let Some(Action::Social(Op::Sealed { files, key, .. })) = scene.take_action() else {
-                panic!()
-            };
-            assert_eq!(files.len(), 9);
-            assert!(files.iter().all(|f| f.source.name() != "photo-4.png"));
-            scene.social_result(View::Error("cancelled"));
-            scene.event(Event::Key(Key::Enter), 0);
-            assert!(
-                matches!(scene.take_action(),Some(Action::Social(Op::Sealed{key:retry,files:again,..})) if key == retry && files==again)
-            );
-        }
-    }
-
-    #[test]
     fn escape_cancels_an_encrypted_file_transfer_and_preserves_draft() {
         let mut scene = chat();
         scene.open_social();
@@ -2807,6 +2707,7 @@ mod tests {
         scene.social_result(View::Unlocked("dm".into(), page(true)));
         scene.event(Event::Text("draft".into()), 0);
         scene.event(Event::Drop("file".into()), 0);
+        files::all_up(&mut scene);
         scene.event(Event::Key(Key::Enter), 0);
         assert!(matches!(
             scene.take_action(),
@@ -3153,6 +3054,7 @@ mod tests {
         assert_eq!(scene.social.field.body, ":wave: ");
         scene.event(Event::Text("test".into()), 0);
         scene.event(Event::Drop("file.png".into()), 0);
+        files::all_up(&mut scene);
         // The time is chosen over the field; nothing is read.
         scene.open_dm_when();
         assert!(scene.take_action().is_none());
@@ -3258,14 +3160,15 @@ mod tests {
         let remove = scene
             .social_buttons()
             .into_iter()
-            .find(|(b, ..)| *b == Button::RemoveFile(2))
+            .find(|(b, ..)| *b == Button::Chip(0, crate::composer::chips::Part::Remove))
             .unwrap()
             .1;
         click(&mut scene, remove);
         // A pasted picture goes in as a file, under the browser's name.
         assert!(scene.pastes_files() && scene.paste_picture(1, 1, vec![0; 4]));
-        let names = ["first.png", "second.png", "image.png"];
+        let names = ["second.png", "third.png", "image.png"];
         assert_eq!(scene.social.file_names(), names);
+        files::all_up(&mut scene);
         scene.event(Event::Key(Key::Enter), 0);
         assert!(
             matches!(scene.take_action(),Some(Action::Social(Op::SendFile{conversation,peer,files,..}))if conversation=="dm"&&peer=="maja"&&files==scene.social.files)

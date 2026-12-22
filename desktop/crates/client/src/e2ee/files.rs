@@ -1,5 +1,6 @@
 use super::*;
 use crate::chat_ops::saves::{Count, NOT_SAVED};
+use crate::chat_ops::uploads::{self, Source};
 use crate::images::{Picture, gallery};
 use crate::social::SEALED;
 use reqwest::multipart::{Form, Part};
@@ -15,7 +16,7 @@ pub(crate) const LIMIT: u64 = 64 * 1024 * 1024;
 const TOO_LARGE: &str = "Nie można zapisać pliku. Limit dla plików E2EE wynosi 64 MiB.";
 
 #[derive(Deserialize, serde::Serialize)]
-pub(super) struct File {
+pub(crate) struct File {
     id: String,
     name: String,
     size: u64,
@@ -226,16 +227,28 @@ impl File {
     pub(super) fn id(&self) -> &str {
         &self.id
     }
+    pub(super) fn size(&self) -> u64 {
+        self.size
+    }
 }
 
 fn transfer(request: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
     request.timeout(crate::chat_ops::TRANSFER_TIMEOUT)
 }
 
+/// A sealed file is in memory whole until it has gone out, so only a few go
+/// at a time.
+static ROOM: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(3);
+
+/// Seals `source` under a key of its own and sends it. `sent` counts the
+/// bytes the connection took, of `total` once the file is sealed.
 pub(super) async fn upload(
     api: &Api,
-    source: crate::chat_ops::uploads::Source,
+    source: Source,
+    sent: Arc<AtomicU64>,
+    total: Arc<AtomicU64>,
 ) -> ResultWire<File> {
+    let _room = ROOM.acquire().await.map_err(|_| ERROR)?;
     let (mut file, data) = tokio::task::spawn_blocking(move || -> ResultWire<_> {
         let mut data = source
             .read(LIMIT)
@@ -277,7 +290,9 @@ pub(super) async fn upload(
     })
     .await
     .map_err(|_| ERROR)??;
-    let part = Part::bytes(data)
+    let size = data.len() as u64;
+    total.store(size, Ordering::Relaxed);
+    let part = Part::stream_with_length(uploads::counted(data.into(), sent), size)
         .file_name("encrypted.bin")
         .mime_str("application/octet-stream")
         .map_err(|_| INVALID)?;

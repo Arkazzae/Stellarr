@@ -406,6 +406,7 @@ fn a_file_is_saved_beside_everything_else_and_its_button_tells_how() {
     scene.social.home.focus = None;
     scene.event(Event::Text("Dalej".into()), 0);
     scene.event(Event::Drop("file".into()), 0);
+    files::all_up(&mut scene);
     scene.event(Event::Key(Key::Enter), 0);
     assert!(matches!(
         scene.take_action(),

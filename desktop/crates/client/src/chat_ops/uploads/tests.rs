@@ -266,7 +266,7 @@ fn removing_a_chip_closes_its_request_and_reports_nothing() {
         let moved = jobs.progress();
         assert!(matches!(moved.as_slice(), [(room, 7, sent, total)]
             if room == "room" && *sent > 0 && *total == SIZE as u64));
-        jobs.cancel(7);
+        jobs.cancel(&7);
         assert!(!jobs.busy());
         let next = tokio::time::timeout(Duration::from_secs(5), jobs.finished()).await;
         assert!(matches!(next, Ok(None)), "{next:?}");

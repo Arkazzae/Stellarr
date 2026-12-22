@@ -71,42 +71,15 @@ impl ChatScene {
     }
 }
 
-impl Panel {
-    /// Adds a file to the open conversation's message, unless it is there
-    /// already or the message is full.
-    pub(crate) fn add_file(&mut self, source: Source) {
-        if self.files.iter().any(|file| file.source == source) {
-            self.notice = tr!(
-                "Ten plik jest już na liście.",
-                "File already added.",
-                "Datei bereits hinzugefügt."
-            );
-            return;
-        }
-        if self.files.len() >= stellarr_client::social::MAX_ATTACHMENTS {
-            self.notice = web!("pwa.shareFull");
-            return;
-        }
-        self.notice = "";
-        self.files.push(source.into());
-        self.retry = None;
-    }
-}
-
 impl ChatScene {
     /// Whether a paste in the conversation brings files: the field has the
     /// keyboard and takes them as a drop would.
     pub(crate) fn dm_pastes(&self) -> bool {
         let p = &self.social;
-        self.dm_composing()
+        self.takes_files()
             && !p.extra.open()
             && self.field_has_keys()
-            && !self.floating()
-            && !p.pending
             && matches!(p.home.focus, None | Some(Button::Input))
-            && !p.home.find
-            && !p.home.drawer
-            && p.current().is_some_and(|c| p.can_call(c))
     }
 }
 

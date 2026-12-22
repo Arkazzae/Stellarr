@@ -1,5 +1,6 @@
 //! Account-scoped social data never enters the channel cache.
 mod ago;
+pub(crate) mod attach;
 pub(crate) mod plan;
 use crate::chat_ops::uploads::Waiting;
 use crate::{
@@ -7,6 +8,7 @@ use crate::{
     http::{Api, checked, read, valid_id},
 };
 pub use ago::short_ago;
+pub use attach::Upload;
 pub use plan::Plan;
 pub const MAX_ATTACHMENTS: usize = 10;
 use serde::Deserialize;
@@ -134,6 +136,18 @@ pub enum Op {
     Profile(String, Option<String>),
     Emoji,
     Plan(String, String, Plan),
+    /// Sends a file ahead of its message, sealed in an encrypted
+    /// conversation. Answers with `View::Upload`s under the file's id. Asked
+    /// again for one the server has, it only says so, and one on its way
+    /// goes on.
+    Attach {
+        conversation: String,
+        peer: String,
+        file: Waiting,
+        sealed: bool,
+    },
+    /// Takes the file out again: its upload stops, and its key goes.
+    Detach(String),
     CancelTransfer,
     SendFile {
         conversation: String,
@@ -214,6 +228,8 @@ pub enum View {
     Profile(String, Option<String>, Option<Membership>),
     Emoji(Vec<String>),
     Queued(String),
+    /// How far the file waiting under this id is.
+    Upload(String, Upload),
     Sync(State),
     /// The lists as they stand after an outage, when the hub may have left
     /// something out.
@@ -377,7 +393,12 @@ impl Submission {
                 text,
                 at,
                 files,
-            } => return plan::create(api, vault, conversation, peer, text, at, files).await,
+            } => {
+                let ids = files.clone();
+                let view = plan::create(api, vault, conversation, peer, text, at, files).await?;
+                vault.uploads_sent(&ids);
+                return Ok(view);
+            }
             Self::Message {
                 conversation,
                 peer,
@@ -416,6 +437,7 @@ impl Submission {
             read(api.session(request)).await
         };
         vault.retry = None;
+        let sent = ids.clone();
         let mut message = match response {
             Err(crate::NETWORK) if binding.is_some() => {
                 vault.retry = binding.map(|binding| Retry {
@@ -428,6 +450,7 @@ impl Submission {
             }
             other => other?,
         };
+        vault.uploads_sent(&sent);
         vault.present(&mut message);
         if message.channel_id != conversation
             || message.author.id != me
@@ -461,12 +484,10 @@ pub(crate) fn transfer(
                 return Err(INVALID);
             }
             let at = crate::chat_ops::agenda::utc(&at)?;
+            let waiting = vault.plain_load(&conversation, waiting);
             Ok(Box::pin(vault.guarded(async move {
-                let mut files = vec![];
-                for file in waiting {
-                    plain_call(&api, &conversation, &peer).await?;
-                    files.push(crate::chat_ops::upload(&api, file.source).await?.id);
-                }
+                let place = [&*conversation, &*peer];
+                let files = attach::plain_files(&api, place, waiting).await?;
                 Ok(Submission::Planned {
                     conversation,
                     peer,
@@ -492,16 +513,12 @@ pub(crate) fn transfer(
                 .as_ref()
                 .filter(|r| r.binding.as_ref() == binding.as_ref() && r.plain_for(&conversation))
                 .cloned();
+            let files = vault.plain_load(&conversation, files);
             Ok(Box::pin(vault.guarded(async move {
                 let ids = if let Some(retry) = retry {
                     retry.ids
                 } else {
-                    let mut ids = Vec::with_capacity(files.len());
-                    for file in files {
-                        plain_call(&api, &conversation, &peer).await?;
-                        ids.push(crate::chat_ops::upload(&api, file.source).await?.id);
-                    }
-                    ids
+                    attach::plain_files(&api, [&conversation, &peer], files).await?
                 };
                 Ok(Submission::Message {
                     conversation,
@@ -535,6 +552,7 @@ pub(crate) fn transfer(
                 .as_ref()
                 .filter(|r| r.binding.as_ref() == binding.as_ref())
                 .and_then(|r| r.encrypted.clone());
+            let files = vault.sealed_load(&conversation, files);
             Ok(Box::pin(vault.guarded(async move {
                 // Files go up under keys of their own. The epoch that
                 // carries those keys is decided when the message is posted.
@@ -681,6 +699,8 @@ async fn execute(api: &Api, op: Op, vault: &mut crate::e2ee::Vault, me: &str) ->
         | Op::SendFile { .. }
         | Op::SaveFile(_)
         | Op::Play(_)
+        | Op::Attach { .. }
+        | Op::Detach(_)
         | Op::CancelTransfer => {
             return Err(INVALID);
         }

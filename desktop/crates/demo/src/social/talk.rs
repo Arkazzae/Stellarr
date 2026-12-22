@@ -450,12 +450,10 @@ impl ChatScene {
             None => self.room_span(),
         };
         let area = self.social_area();
-        // The field and the note in its place start 15 px under the area;
-        // the web's composer keeps 4 px of its own over the field. Files
-        // that wait to be sent stand between the two.
-        let bottom = if !p.files.is_empty() {
-            area.file_grid(p.files.len()).1 - 4
-        } else if self.row_shown() {
+        // The field with the files over it, and the note in its place, start
+        // 15 px under the area; the web's composer keeps 4 px of its own
+        // over them.
+        let bottom = if self.row_shown() {
             area.bottom + 11
         } else {
             area.bottom + 15

@@ -193,7 +193,8 @@ impl ChatScene {
         let a = self.social_area();
         let p = &self.social;
         let row = self.dm_row(a.x, a.width);
-        let foot = row.base().y - self.dm_waiting_reserve();
+        let over = self.dm_waiting_reserve() + self.dm_strip(&row).height as i32;
+        let foot = row.base().y - over;
         let keys = p.home.focus.is_none();
         let Some(panel) = self.chat_rect() else {
             let corner = (row.frame.x + row.frame.width as i32, foot);
@@ -386,6 +387,17 @@ fn the_message_row_stays_under_the_emoji_grid() {
         }
         assert!(grid.y >= room::HEAD, "{w}");
     }
+    // The files stand between the grid and the field.
+    let mut scene = dm_plain(1280, 800);
+    scene.event(Event::Drop("a.png".into()), 0);
+    files::all_up(&mut scene);
+    dm_press(&mut scene, Button::Emoji);
+    scene.social_result(View::Emoji(vec![]));
+    let a = scene.social_area();
+    let strip = scene.dm_strip(&scene.dm_row(a.x, a.width));
+    let grid = scene.dm_grid().place.rect;
+    let foot = grid.y + grid.height as i32;
+    assert!(strip.height > 0 && foot == row(&scene).y - strip.height as i32);
 }
 
 #[test]

@@ -228,6 +228,11 @@ impl ChatScene {
                         self.save_node(node, &f.id)
                     }
                 }
+                Button::Chip(n, _) => {
+                    if let Some(about) = self.chip_words(*n) {
+                        node.set_description(about)
+                    }
+                }
                 // Web: the send button offers its menu wherever the field
                 // can schedule; open, the menu is all a reader is given.
                 Button::Submit if self.dm_schedule_place().is_some() => {
@@ -389,6 +394,7 @@ impl ChatScene {
                     "Nachricht an @{name}"
                 )
             }
+            Button::Submit if !p.files_up() => web!("composer.waitForAttachments").into(),
             Button::Submit if self.dm_later_at().is_some() => web!("composer.schedule.send").into(),
             Button::Submit => web!("composer.send").into(),
             Button::DropTime => web!("composer.schedule.remove").into(),
@@ -463,14 +469,7 @@ impl ChatScene {
                 person(&c.peer.id)
             }
             Button::Preview(_) => tr!("Pokaż podgląd", "Show preview", "Vorschau anzeigen").into(),
-            Button::RemoveFile(i) => {
-                let n = i + 1;
-                tr_fmt!(
-                    "Usuń załącznik {n}",
-                    "Remove attachment {n}",
-                    "Anhang {n} entfernen"
-                )
-            }
+            Button::Chip(n, part) => self.waiting_name(*n, *part),
             Button::ClearSearch => web!("friends.clearSearch").into(),
             Button::Latest if self.dm_missed() => web!("message.unread").into(),
             Button::Latest => web!("message.goLatest").into(),
