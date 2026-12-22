@@ -153,8 +153,7 @@ impl ChatScene {
         } else {
             Rect::new(x + w as i32 + 14 - 36, y - 8, 36, 36)
         };
-        // 13/500 is not baked.
-        let strong = LABEL;
+        let strong = Face::new(13, 500);
         let row = Rect::new(x, y, w, high as u32);
         let left = x + 31;
         let after = left + strong.width(&label) as i32;
