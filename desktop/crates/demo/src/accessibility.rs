@@ -1467,6 +1467,10 @@ mod tests {
         // Another way says where its code comes from, as on its button.
         let email = named(web!("auth.mfa.wayEmail")).unwrap();
         assert_eq!(email.node.description(), Some("Na adres ada@example.test"));
+        // The other ways stand in a part named by their heading.
+        let ways = &tree.items[email.inside.unwrap()].node;
+        assert_eq!(ways.role(), Role::Region);
+        assert_eq!(ways.label(), Some(web!("auth.mfa.otherWays")));
         // A recovery code is typed like a password.
         assert!(
             named(web!("auth.mfa.wayRecovery"))

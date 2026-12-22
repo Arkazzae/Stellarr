@@ -1642,7 +1642,22 @@ impl Login {
                 );
             }
         };
+        let way = |hit: &Hit| matches!(hit.id, Id::Way(_));
+        let mut outer = None;
         for (i, hit) in hits.iter().enumerate() {
+            // The other ways are a part of the page, named by their heading.
+            if !way(hit) {
+                outer.take().into_iter().for_each(|outer| tree.leave(outer));
+            } else if outer.is_none()
+                && let Some(head) = said.iter().rfind(|w| w.after == i)
+            {
+                let rows = hits[i..].iter().take_while(|hit| way(hit));
+                let mut part = accesskit::Node::new(Role::Region);
+                part.set_label(head.words.as_str());
+                let r = rows.map(|hit| hit.rect).fold(head.rect, Rect::union);
+                tree.plain(accessibility::Target::Read, r, part);
+                outer = Some(tree.enter());
+            }
             speak(tree, i);
             let role = match hit.id {
                 Id::Field(f) if f.secret() || (f == Field::Code && self.code_is_text()) => {
@@ -1697,6 +1712,7 @@ impl Login {
                 tree.typed(self.draft(f), accessibility::typed::Wrap::One);
             }
         }
+        outer.into_iter().for_each(|outer| tree.leave(outer));
         speak(tree, hits.len());
     }
 
