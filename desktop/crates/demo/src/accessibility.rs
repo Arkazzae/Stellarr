@@ -865,7 +865,19 @@ impl ChatScene {
                         &item
                     }
                 },
-                ChannelCog(_) | VoiceCog(_) => web!("voiceBar.channelSettings"),
+                ChannelCog(_) | VoiceCog(_) => {
+                    let name = match (c, &self.voice) {
+                        (ChannelCog(i), _) => self.channel(i),
+                        (VoiceCog(i), Some(v)) => &v.rooms[i].name,
+                        _ => continue,
+                    };
+                    item = tr_fmt!(
+                        "Ustawienia kanału: {name}",
+                        "Channel settings: {name}",
+                        "Kanaleinstellungen: {name}"
+                    );
+                    &item
+                }
                 VoiceMark(i) => {
                     let Some(words) = self.voice_mark_words(i) else {
                         continue;
@@ -952,6 +964,8 @@ impl ChatScene {
                 Input => Role::MultilineTextInput,
                 Query => Role::SearchInput,
                 RailMenu(_) => Role::MenuItem,
+                // A full activity is a picture on the web.
+                VoiceMark(i) if self.voice_mark_full(i) => Role::Image,
                 _ => Role::Button,
             };
             let focused = match self.channel_menu_lit() {
@@ -969,6 +983,7 @@ impl ChatScene {
                     node.set_has_popup(HasPopup::Dialog);
                     node.set_expanded(self.events_listed());
                 }
+                VoiceMark(_) if role == Role::Image => node.remove_action(Request::Focus),
                 Server(i) => node.set_selected(self.shell.server == i),
                 Channel(i) => node.set_selected(self.channel_shown(i)),
                 ThreadList(i) => node.set_expanded(self.listed_threads(i) > 0),
@@ -997,7 +1012,12 @@ impl ChatScene {
                 }
                 CodeMode => node.set_toggled(Toggled::from(self.room().language().is_some())),
                 History => node.set_toggled(Toggled::from(self.panel_pressed())),
-                Roster if !self.roster_shown() => node.set_toggled(Toggled::False),
+                Roster => node.set_toggled(Toggled::from(self.roster_shown())),
+                Person(_) => node.set_has_popup(HasPopup::Dialog),
+                PersonMore(_) => {
+                    node.set_has_popup(HasPopup::Menu);
+                    node.set_expanded(false);
+                }
                 Directory => node.set_expanded(self.launcher_open()),
                 Social if self.direct_unread() > 0 => node.set_description(format!(
                     "{}{}",
@@ -1022,11 +1042,11 @@ impl ChatScene {
                 }
                 _ => {}
             }
-            if let Some(about) = about {
-                node.set_description(about);
-            }
-            if let Some(hint) = hint.filter(|_| focused) {
-                node.set_description(hint);
+            let about = about.or_else(|| self.row_state(c));
+            let told = [about.as_deref(), hint.filter(|_| focused)];
+            let told: Vec<&str> = told.into_iter().flatten().collect();
+            if !told.is_empty() {
+                node.set_description(told.join(". "));
             }
             tree.items.last_mut().unwrap().identity = identity;
             match c {
@@ -1092,6 +1112,7 @@ impl ChatScene {
             {
                 self.save_node(node, &m.attachments[n].id);
             }
+            self.entry_state(c, node);
             if let EditField(i) = c
                 && let Some(edit) = &front.messages[i].edit
             {

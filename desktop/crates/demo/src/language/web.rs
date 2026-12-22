@@ -1596,7 +1596,9 @@ macro_rules! web {
     ("shell.joinServer") => { tr!("Dołącz", "Join", "Beitreten") };
     ("shell.joiningServer") => { tr!("Dołączanie…", "Joining…", "Beitritt läuft…") };
     ("shell.micOff") => { tr!("Mikrofon wyłączony", "Microphone off", "Mikrofon aus") };
+    ("shell.moving") => { tr!("Przenoszenie", "Moving", "Wird verschoben") };
     ("shell.muteSound") => { tr!("Wycisz dźwięk", "Mute sound", "Ton stummschalten") };
+    ("shell.muted") => { tr!("Wyciszony", "Muted", "Gedämpft") };
     ("shell.newSpace") => { tr!("Nowa przestrzeń, tylko Twoja", "A new space, just for you", "Ein neuer Bereich nur für Sie") };
     ("shell.noConversations") => { tr!("Nie masz jeszcze żadnej rozmowy.", "You do not have any conversations yet.", "Sie führen noch keine Gespräche.") };
     ("shell.noPublicServers") => { tr!("Nie ma jeszcze publicznych serwerów", "There are no public servers yet", "Öffentliche Server gibt es noch nicht") };

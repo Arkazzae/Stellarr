@@ -1,4 +1,4 @@
-//! Keyboard entry and screen reader nodes for the channel panel: the five
+//! Keyboard entry and screen reader nodes for the channel panel: the
 //! tabs, the close button, the search field and what is typed in it, one button per
 //! result with the words of its card, and the current notice.
 use super::list::{Kind, Target};

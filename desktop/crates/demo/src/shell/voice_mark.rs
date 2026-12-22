@@ -21,7 +21,7 @@ impl ChatScene {
     }
     /// No seat is left there for you: the mark tells so and takes no press,
     /// which would seat you in the call and then fail at the activity.
-    pub(super) fn voice_mark_full(&self, i: usize) -> bool {
+    pub(crate) fn voice_mark_full(&self, i: usize) -> bool {
         (self.runs_on(i)).is_some_and(|live| live.full(&self.shell.me_id))
     }
     /// What the mark is called: the activity, who is inside and what a press
@@ -77,6 +77,8 @@ impl ChatScene {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::accessibility::Snapshot;
+    use accesskit::{Action as Does, Role};
 
     fn scene() -> ChatScene {
         let mut c = ChatScene::connected(1280, 800, "Test".into(), "Ja".into(), vec!["a".into()]);
@@ -168,5 +170,13 @@ mod tests {
             next = c.next(Some(stop), false);
         }
         assert!(stops.contains(&Voice(0)) && !stops.contains(&VoiceMark(0)));
+        // A reader has it as the web's picture, with nothing to press.
+        let tree = Snapshot::new(1., None, Some(&c)).items;
+        let full = c.voice_mark_words(0);
+        let mark = tree.iter().find(|i| i.node.label() == full.as_deref());
+        let node = &mark.unwrap().node;
+        assert_eq!(node.role(), Role::Image);
+        let does = |action| node.supports_action(action);
+        assert!(!does(Does::Click) && !does(Does::Focus));
     }
 }

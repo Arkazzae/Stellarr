@@ -6,7 +6,7 @@ use crate::accessibility::{Snapshot, Target};
 use crate::chat_ops::{parts::Stands, plays};
 use crate::inline::access::headed;
 use crate::inline::stops::Stop;
-use accesskit::{Action as Request, Node, Role};
+use accesskit::{Action as Request, HasPopup, Node, Role, Toggled};
 use stellarr_client::chat_ops::Attachment;
 
 /// A line over a message, read on its own as the web's page has it.
@@ -223,6 +223,34 @@ impl ChatScene {
                 let lit = self.lit_language(front.list(), i, stop);
                 word(tree, at, r, row, stop, focused, lit);
             }
+        }
+    }
+
+    /// Which reactions are yours and whether the message is pinned, as the
+    /// web's buttons say it, and what opens something.
+    pub(crate) fn entry_state(&self, c: Control, node: &mut Node) {
+        let row = |i: usize| self.room().messages.get(i);
+        let mine = |i, emoji: &str| {
+            row(i).is_some_and(|r| r.reactions().any(|(e, _, mine)| mine && e == emoji))
+        };
+        match c {
+            Control::Quick(i, k) => {
+                let quick = self.quick_reactions();
+                let on = quick.get(usize::from(k)).is_some_and(|e| mine(i, e));
+                node.set_toggled(Toggled::from(on));
+            }
+            Control::ReactionChip(i, n) => {
+                let chip = row(i).and_then(|r| r.reactions().nth(usize::from(n)));
+                node.set_toggled(Toggled::from(chip.is_some_and(|(_, _, mine)| mine)));
+            }
+            Control::Pin(i) => {
+                node.set_toggled(Toggled::from(row(i).is_some_and(Row::pinned)));
+            }
+            Control::Pick(_) | Control::More(_) => {
+                node.set_has_popup(HasPopup::Dialog);
+                node.set_expanded(false);
+            }
+            _ => {}
         }
     }
 
