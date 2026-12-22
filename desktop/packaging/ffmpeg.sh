@@ -6,9 +6,12 @@
 #   packaging/ffmpeg.sh build linux [OUT]    on x86-64 Linux, for the AppImage
 #   packaging/ffmpeg.sh build windows [OUT]  on x86-64 Linux with MinGW-w64,
 #                                            for the Windows packages
+#   packaging/ffmpeg.sh build macos [OUT]    on Apple silicon with Xcode's
+#                                            tools, for Stellarr.app
 #   packaging/ffmpeg.sh check FILE           proves a built executable on its
 #                                            own OS: licence, parts, round trips
-#   packaging/ffmpeg.sh line linux|windows   the configure line, one argument a line
+#   packaging/ffmpeg.sh line linux|windows|macos
+#                                            the configure line, one argument a line
 #   packaging/ffmpeg.sh fetch                downloads the sources and stops
 #   packaging/ffmpeg.sh sources FILE.tar     packs the downloaded sources with
 #                                            this script, FFMPEG.txt and what
@@ -18,7 +21,8 @@
 # OUT defaults to target/ffmpeg/<os>, relative to desktop/. Sources download
 # to $FFMPEG_WORK/downloads (default target/ffmpeg-work) and must match the
 # pins below before they unpack. Every library is linked statically: the
-# Linux executable needs only glibc, the Windows one only system DLLs.
+# Linux executable needs only glibc, the Windows one only system DLLs, the
+# macOS one only what macOS 13 and later bring.
 # FFMPEG.txt carries the licences and the configure lines that ship; check
 # compares the executable's own configuration with it.
 set -euo pipefail
@@ -152,6 +156,14 @@ WINDOWS=(
     # No link time in the header, so the same sources give the same bytes.
     --extra-ldflags=-Wl,--no-insert-timestamp
 )
+# No capture input: the client reads cameras and screens itself there, since
+# avfoundation asks for no permission and waits for ever for a camera that
+# was refused or unplugged. No VideoToolbox: calls are encoded by libvpx.
+MACOS=(
+    --enable-pthreads
+)
+# The oldest macOS the app runs on, which is the activity engine's.
+MACOS_TARGET=13.0
 # Configure's base: nothing it is not told, no GPL, nothing non-free, no
 # network, no documentation. Everything else is a list above.
 BASE=(
@@ -176,6 +188,7 @@ line() {
     case $os in
     linux) set -- "${BASE[@]}" "${COMMON[@]}" "${LINUX[@]}" ;;
     windows) set -- "${BASE[@]}" "${COMMON[@]}" "${WINDOWS[@]}" ;;
+    macos) set -- "${BASE[@]}" "${COMMON[@]}" "${MACOS[@]}" ;;
     *) die "unknown OS $os" ;;
     esac
     for arg; do printf '%s\n' "$arg"; done
@@ -254,15 +267,21 @@ unpack() {
 
 build() {
     local os=$1 out=$2
-    local jobs=${JOBS:-$(nproc)}
+    local jobs=${JOBS:-$(getconf _NPROCESSORS_ONLN)}
     local src="$work/src-$os" prefix="$work/prefix-$os" tools="$work/tools"
-    fetch_all "${PINS[@]}"
+    if [[ $os == macos ]]; then
+        fetch_all FFMPEG LIBVPX
+        export MACOSX_DEPLOYMENT_TARGET=$MACOS_TARGET
+    else
+        fetch_all "${PINS[@]}"
+    fi
     [[ $(gzip -dc "$work/downloads/${LIBVPX[0]}" | git get-tar-commit-id) == "$LIBVPX_COMMIT" ]] ||
         die "the libvpx archive is not commit $LIBVPX_COMMIT"
     rm -rf "$src" "$prefix"
     mkdir -p "$src" "$prefix" "$out"
 
-    if [[ ! -x $tools/bin/nasm ]]; then
+    # NASM is for x86 code; clang assembles the arm64 code.
+    if [[ $os != macos && ! -x $tools/bin/nasm ]]; then
         unpack "${NASM[0]}" "$src/nasm"
         (cd "$src/nasm" && ./configure -q --prefix="$tools" && make -j"$jobs" nasm && mkdir -p "$tools/bin" && cp nasm "$tools/bin/")
     fi
@@ -274,7 +293,8 @@ build() {
     # in, so the line names no folder: make gets the install place instead.
     local vpx=(--enable-static --disable-shared --disable-examples --disable-tools
         --disable-docs --disable-unit-tests --disable-install-docs --disable-install-bins
-        --disable-install-srcs --enable-vp8 --enable-vp9 --as=nasm)
+        --disable-install-srcs --enable-vp8 --enable-vp9)
+    [[ $os == macos ]] || vpx+=(--as=nasm)
     local vpxdir=(PREFIX="$prefix" DIST_DIR="$prefix")
     unpack "${LIBVPX[0]}" "$src/libvpx"
     case $os in
@@ -309,11 +329,17 @@ build() {
         (cd "$src/libvpx" && CROSS=x86_64-w64-mingw32- ./configure --target=x86_64-win64-gcc "${vpx[@]}" &&
             make -j"$jobs" "${vpxdir[@]}" && make install "${vpxdir[@]}")
         ;;
+    macos)
+        # Darwin 22 is macOS 13.
+        (cd "$src/libvpx" && ./configure --target=arm64-darwin22-gcc "${vpx[@]}" &&
+            make -j"$jobs" "${vpxdir[@]}" && make install "${vpxdir[@]}")
+        ;;
     esac
 
     unpack "${FFMPEG[0]}" "$src/ffmpeg"
-    local args
-    mapfile -t args < <(line "$os")
+    # macOS brings bash 3.2, which has no mapfile.
+    local args=() arg
+    while IFS= read -r arg; do args+=("$arg"); done < <(line "$os")
     (cd "$src/ffmpeg" && ./configure "${args[@]}" | tee "$work/configure-$os.txt")
     grep -q '^License: LGPL version 2.1 or later$' "$work/configure-$os.txt" ||
         die 'configure did not settle on LGPL version 2.1 or later'
@@ -330,11 +356,15 @@ build() {
     # From the linker's output, not make's stripped copy: strip writes the
     # time into a Windows header unless SOURCE_DATE_EPOCH names one.
     SOURCE_DATE_EPOCH=0 "$strip" -o "$out/$exe" "$src/ffmpeg/$linked"
+    # Apple silicon runs nothing unsigned, and stripping broke the linker's
+    # own signature. The app's package signs it again with the rest.
+    [[ $os != macos ]] || codesign --force --sign - "$out/$exe"
     imports "$os" "$out/$exe"
     ls -l "$out/$exe"
 }
 
-# The libraries the executable loads: glibc on Linux, system DLLs on Windows.
+# The libraries the executable loads: glibc on Linux, system DLLs on Windows,
+# the system's own on macOS, and there the oldest macOS it starts on.
 imports() {
     local os=$1 file=$2 needed
     case $os in
@@ -353,6 +383,15 @@ imports() {
                 die "imports $lib, which is not part of Windows"
         done
         ;;
+    macos)
+        needed=$(otool -L "$file" | sed -n '2,$s/^[[:space:]]*\(.*\) (compat.*/\1/p' | sort | tr '\n' ' ')
+        echo "needs: $needed"
+        for lib in $needed; do
+            [[ $lib == /usr/lib/* || $lib == /System/Library/Frameworks/* ]] || die "links $lib, which is not part of macOS"
+        done
+        needed=$(otool -l "$file" | awk '$1 == "minos" {print $2}')
+        [[ $needed == "$MACOS_TARGET" ]] || die "needs macOS $needed, not $MACOS_TARGET"
+        ;;
     esac
 }
 
@@ -365,7 +404,8 @@ check() {
     case $(uname -s) in
     Linux) os=linux ;;
     MINGW* | MSYS* | CYGWIN*) os=windows ;;
-    *) die "check runs on Linux or Windows" ;;
+    Darwin) os=macos ;;
+    *) die "check runs on Linux, Windows or macOS" ;;
     esac
     tmp=$(mktemp -d)
     trap 'rm -rf "$tmp"' EXIT
@@ -380,7 +420,7 @@ check() {
     # The executable's configuration is exactly the one FFMPEG.txt lists.
     # -buildconf quotes an argument with a comma, and prints the argument
     # after one that ends in "pkg-config" on the same line.
-    run -buildconf | sed -n 's/^ *\(--.*\)$/\1/p' | sed 's/ --/\n--/g' | tr -d "'" >"$tmp/built"
+    run -buildconf | sed -n 's/^ *\(--.*\)$/\1/p' | sed $'s/ --/\\\n--/g' | tr -d "'" >"$tmp/built"
     sed -n "/^Configure line ($os):$/,/^$/p" "$here/FFMPEG.txt" | sed -n 's/^    \(--.*\)$/\1/p' >"$tmp/listed"
     [[ -s $tmp/listed ]] || die "FFMPEG.txt lists no configure line for $os"
     diff -u "$tmp/listed" "$tmp/built" || die "the executable's configuration differs from FFMPEG.txt"
@@ -427,6 +467,7 @@ check() {
         need devices lavfi dshow gdigrab vfwcap
         need filters ddagrab hwdownload
         ;;
+    macos) need devices lavfi ;;
     esac
 
     # The call path: a camera's frames to VP8 or VP9 in IVF, then back to RGBA.
@@ -466,8 +507,11 @@ cmd=${1:-}
 case $cmd in
 build)
     os=${2:-}
-    [[ $os == linux || $os == windows ]] || die 'usage: ffmpeg.sh build linux|windows [OUT]'
-    [[ $(uname -s) == Linux && $(uname -m) == x86_64 ]] || die 'builds run on x86-64 Linux'
+    case $os in
+    linux | windows) [[ $(uname -s) == Linux && $(uname -m) == x86_64 ]] || die 'builds for Linux and Windows run on x86-64 Linux' ;;
+    macos) [[ $(uname -s) == Darwin && $(uname -m) == arm64 ]] || die 'the macOS build runs on Apple silicon' ;;
+    *) die 'usage: ffmpeg.sh build linux|windows|macos [OUT]' ;;
+    esac
     enter_work
     out=$(mkdir -p "${3:-target/ffmpeg/$os}" && cd "${3:-target/ffmpeg/$os}" && pwd)
     build "$os" "$out"
@@ -487,5 +531,5 @@ sources)
     mkdir -p "$(dirname "$2")"
     sources "$2"
     ;;
-*) die 'usage: ffmpeg.sh build linux|windows [OUT] | check FILE | line linux|windows | fetch | sources FILE.tar' ;;
+*) die 'usage: ffmpeg.sh build linux|windows|macos [OUT] | check FILE | line linux|windows|macos | fetch | sources FILE.tar' ;;
 esac

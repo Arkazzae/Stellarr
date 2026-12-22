@@ -9,11 +9,18 @@ name: Desktop FFmpeg
 # uploads FFmpeg-Libfuse-Sources, one archive of the sources it used and those
 # of the AppImage runtime with its libfuse, which desktop-release.yml puts in
 # the release; a run that takes the cache has downloaded none and uploads none.
+#
+# With `macos` it builds the one Stellarr.app carries and nothing else, and
+# uploads it as FFmpeg-macOS-arm64.
 on:
   workflow_call:
     inputs:
       release:
         description: Build from scratch, without the cache
+        type: boolean
+        default: false
+      macos:
+        description: Build the one for macOS, and only that
         type: boolean
         default: false
 
@@ -22,6 +29,7 @@ permissions:
 
 jobs:
   build:
+    if: ${{ !inputs.macos }}
     strategy:
       fail-fast: false
       matrix:
@@ -92,4 +100,40 @@ jobs:
         with:
           name: FFmpeg-Libfuse-Sources
           path: desktop/target/ffmpeg-sources/
+          if-no-files-found: error
+
+  # Asked for by itself: GitHub does not always have a Mac, and the packages
+  # for the other systems must not wait for one. FFmpeg-Libfuse-Sources holds
+  # the sources of this build too.
+  macos:
+    if: ${{ inputs.macos }}
+    runs-on: macos-26
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - id: cache
+        if: ${{ !inputs.release }}
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: desktop/target/ffmpeg/macos
+          key: ffmpeg-macos-macos-26-${{ hashFiles('desktop/packaging/ffmpeg.sh') }}
+      # Xcode's tools are on the image, and the script sets the oldest macOS
+      # the build runs on.
+      - name: Build FFmpeg
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          started=$SECONDS
+          bash packaging/ffmpeg.sh build macos
+          echo "Built in $((SECONDS - started)) s" >> "$GITHUB_STEP_SUMMARY"
+      - run: bash packaging/ffmpeg.sh check target/ffmpeg/macos/ffmpeg
+      - run: ls -l target/ffmpeg/macos/ffmpeg | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: FFmpeg-macOS-arm64
+          path: desktop/target/ffmpeg/macos/ffmpeg
           if-no-files-found: error

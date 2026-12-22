@@ -1,8 +1,9 @@
 FFmpeg in Stellarr Desktop
 
 The packages carry an ffmpeg executable (ffmpeg.exe on Windows) beside
-stellarr-desktop. The client runs it as a separate program for the camera,
-screen sharing, call video and video files in messages.
+stellarr-desktop, on macOS in Stellarr.app/Contents/MacOS. The client runs
+it as a separate program for the camera, screen sharing, call video and
+video files in messages.
 
 It is FFmpeg 9.1, under the GNU Lesser General Public License version 2.1
 or later (below). Linked into it are libvpx 1.17.0 (BSD-3-Clause, with
@@ -36,9 +37,11 @@ ship. In the unpacked folder, this builds from them without the network:
   FFMPEG_WORK="$PWD" bash ffmpeg.sh build linux "$PWD/out"
 
 The Windows build is cross-compiled with Ubuntu 24.04's MinGW-w64
-packages, whose sources Ubuntu publishes. You may take these sources,
+packages, whose sources Ubuntu publishes. The macOS build is made on Apple
+silicon with Xcode's command line tools. You may take these sources,
 change them, build ffmpeg with the script and put your build in place of
-the ffmpeg file beside stellarr-desktop.
+the ffmpeg file beside stellarr-desktop. On macOS sign the app again after
+that: codesign --force --sign - Stellarr.app
 
 H.264 and AAC are decoded only, for video files in messages. No encoder
 for them, and nothing for HEVC, is included. These formats may be covered
@@ -140,6 +143,45 @@ Configure line (windows):
     --enable-filter=ddagrab,hwdownload
     --extra-ldflags=-static
     --extra-ldflags=-Wl,--no-insert-timestamp
+
+Configure line (macos):
+    --disable-everything
+    --disable-autodetect
+    --disable-gpl
+    --disable-nonfree
+    --disable-version3
+    --disable-network
+    --disable-doc
+    --disable-debug
+    --disable-ffplay
+    --disable-ffprobe
+    --disable-shared
+    --enable-static
+    --pkg-config-flags=--static
+    --enable-protocol=file,pipe
+    --enable-indev=lavfi
+    --enable-decoder=wrapped_avframe
+    --enable-libvpx
+    --enable-encoder=libvpx_vp8,libvpx_vp9,rawvideo,wrapped_avframe
+    --enable-decoder=vp8,vp9,mjpeg,rawvideo
+    --enable-parser=vp8,vp9,mjpeg
+    --enable-demuxer=ivf,rawvideo,yuv4mpegpipe
+    --enable-muxer=ivf,rawvideo,yuv4mpegpipe,nut
+    --enable-muxer=null
+    --enable-demuxer=mov,matroska,ogg,mp3,wav,image2pipe
+    --enable-decoder=theora,opus,vorbis,mp3float,flac
+    --enable-decoder=pcm_s16le,pcm_s16be,pcm_s24le,pcm_s24be,pcm_s32le,pcm_f32le,pcm_f32be,pcm_u8,pcm_alaw,pcm_mulaw
+    --enable-parser=opus,vorbis,flac,mpegaudio,vp3
+    --enable-encoder=pam,pcm_f32le
+    --enable-muxer=image2pipe,pcm_f32le
+    --enable-encoder=pcm_s16le
+    --enable-muxer=matroska
+    --enable-filter=scale,fps,format,null,setsar,pad,crop,split,setpts,transpose,hflip,vflip,rotate,trim,alphamerge
+    --enable-filter=aresample,aformat,anull,atrim,asetpts
+    --enable-filter=color,testsrc2,sine
+    --enable-decoder=h264,aac
+    --enable-parser=h264,aac
+    --enable-pthreads
 
 
 FFmpeg: GNU Lesser General Public License, version 2.1
