@@ -350,7 +350,7 @@ impl Piece for Editor {
         let high = 20 * HELP.line_count(help, w);
         line(f, Rect::new(x, y, w, high), help.into(), HELP, 20);
         let y = y + high as i32 + 16;
-        let sizes = self.buttons.each_ref().map(|b| sized(b, Place::Sheet));
+        let sizes = self.buttons.each_ref().map(|b| sized(b));
         let tall = Place::Sheet.height(&self.buttons[0].control());
         let mut x = right - (sizes[0] + 8 + sizes[1]) as i32;
         for (b, w) in self.buttons.into_iter().zip(sizes) {

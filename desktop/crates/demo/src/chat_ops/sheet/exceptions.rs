@@ -218,7 +218,7 @@ impl Piece for Line {
         }
         let row = Rect::new(at.x, at.y, at.width, 70);
         let b = self.button.clone();
-        let (w, h) = (sized(&b, Place::Sheet), Place::Sheet.height(&b.control()));
+        let (w, h) = (sized(&b), Place::Sheet.height(&b.control()));
         let r = Rect::new(
             at.x + at.width as i32 - 2 - w as i32,
             at.y + (70 - h as i32) / 2,
@@ -251,7 +251,7 @@ impl Drawn for Line {
         s.rounded(mark, 12, mix(c.appearance.colors[10], self.color, 20));
         icon(s, "shield", mark.x + 10, mark.y + 10, 17, self.color);
         let x = mark.x + 38 + 14;
-        let end = r.x + r.width as i32 - 2 - sized(&self.button, Place::Sheet) as i32 - 14;
+        let end = r.x + r.width as i32 - 2 - sized(&self.button) as i32 - 14;
         let room = (end - x).max(1) as u32;
         // The name at 1.3, 4 px and what is changed, in the middle.
         let top = r.y + 14;
@@ -399,7 +399,7 @@ impl Piece for Foot {
     fn place(self: Box<Self>, f: &mut Frame, at: Rect) -> u32 {
         // The last row's gap is part of the 14 px over it.
         let y = at.y + 12;
-        let sizes = self.buttons.each_ref().map(|b| sized(b, Place::Sheet));
+        let sizes = self.buttons.each_ref().map(|b| sized(b));
         let tall = Place::Sheet.height(&self.buttons[0].control());
         let mut x = at.x + at.width as i32 - (sizes[0] + 8 + sizes[1]) as i32;
         let mut high = tall;
@@ -433,10 +433,7 @@ impl Piece for Foot {
 struct Below(Button);
 impl Piece for Below {
     fn place(self: Box<Self>, f: &mut Frame, at: Rect) -> u32 {
-        let (w, h) = (
-            sized(&self.0, Place::Sheet),
-            Place::Sheet.height(&self.0.control()),
-        );
+        let (w, h) = (sized(&self.0), Place::Sheet.height(&self.0.control()));
         let r = Rect::new(at.x, at.y + 14, w.min(at.width), h);
         f.targets.push((r, Hit::Act(self.0.act.clone()), true));
         f.paint.push(Paint::Button(r, self.0));

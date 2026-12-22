@@ -76,18 +76,10 @@ impl ChatScene {
         let s = &self.sheet;
         let mut dialog = Node::new(Role::Dialog);
         dialog.set_modal();
-        if s.scope.dialog() {
-            let (title, detail) = self.bar_text();
-            dialog.set_label(title);
-            if !detail.is_empty() {
-                dialog.set_description(detail);
-            }
-        } else {
-            let (name, kind) = self.sheet_heading();
-            dialog.set_label(kind);
-            if !name.is_empty() {
-                dialog.set_description(name);
-            }
+        let (name, kind) = self.sheet_heading();
+        dialog.set_label(kind);
+        if !name.is_empty() {
+            dialog.set_description(name);
         }
         tree.plain(Access::ServerSheet, f.dialog, dialog);
         for (k, (r, hit, _)) in Self::sheet_stops(&f).into_iter().enumerate() {
@@ -97,22 +89,8 @@ impl ChatScene {
             let (role, name, click) = match (&hit, painted) {
                 (Hit::Nav(p), _) => (Role::Tab, p.label().to_owned(), true),
                 (Hit::Close, _) => (Role::Button, web!("common.close").to_owned(), true),
-                (Hit::Save | Hit::Reset | Hit::Now, _)
-                    if s.scope == Scope::NewServer || hit == Hit::Now =>
-                {
-                    let foot = self.making_footer();
-                    let name = match hit {
-                        Hit::Save => foot.next.to_owned(),
-                        Hit::Now => foot.now.unwrap_or_default().to_owned(),
-                        _ => foot.back.unwrap_or_default(),
-                    };
-                    (Role::Button, name, true)
-                }
-                (Hit::Save | Hit::Reset | Hit::Now, _) => {
-                    let (reset, save) = self.bar_labels();
-                    let name = if hit == Hit::Save { save } else { reset };
-                    (Role::Button, name.to_owned(), true)
-                }
+                (Hit::Save, _) => (Role::Button, web!("common.saveChanges").to_owned(), true),
+                (Hit::Reset, _) => (Role::Button, web!("common.reset").to_owned(), true),
                 (Hit::Delete, _) => (
                     Role::Button,
                     self.sheet_delete()
@@ -125,9 +103,6 @@ impl ChatScene {
                     tr!("Szukaj", "Search", "Suchen").to_owned(),
                     false,
                 ),
-                (Hit::Field(0), _) if s.scope == Scope::NewChannel => {
-                    (Role::TextInput, web!("channel.name").to_owned(), false)
-                }
                 (Hit::Field(_), Some(Paint::Field(_, _, area, hint, _))) => (
                     if *area {
                         Role::MultilineTextInput
@@ -164,9 +139,6 @@ impl ChatScene {
                 (Hit::Act(_), Some(Paint::Switch(..))) => {
                     (Role::Switch, title.clone().unwrap_or_default(), true)
                 }
-                (Hit::Act(_), Some(Paint::Radio(..))) => {
-                    (Role::RadioButton, title.clone().unwrap_or_default(), true)
-                }
                 (Hit::Act(_), Some(Paint::Segment(_, label, ..))) => {
                     (Role::RadioButton, label.clone(), true)
                 }
@@ -192,38 +164,13 @@ impl ChatScene {
                     };
                     (role, own.name, true)
                 }
-                (Hit::Act(_), Some(Paint::Glyph(_, voice))) => (
-                    Role::Button,
-                    if *voice {
-                        web!("channel.makeText")
-                    } else {
-                        web!("channel.makeVoice")
-                    }
-                    .to_owned(),
-                    true,
-                ),
-                (Hit::Act(_), Some(Paint::Plus(_))) => {
-                    let group = f.paint.iter().find_map(|p| match p {
-                        Paint::Caption(at, text) if at.y == r.y => Some(text.as_str()),
-                        _ => None,
-                    });
-                    let group = group.unwrap_or_default();
-                    let name = tr_fmt!(
-                        "Przenieś nowy kanał do grupy {group}",
-                        "Move the new channel to {group}",
-                        "Den neuen Kanal nach {group} verschieben"
-                    );
-                    (Role::Button, name, true)
+                (Hit::Act(_) | Hit::Now, _) => {
+                    (Role::Button, title.clone().unwrap_or_default(), true)
                 }
-                (Hit::Act(_), _) => (Role::Button, title.clone().unwrap_or_default(), true),
             };
             let node = tree.control(Access::SheetStop(k), r, role, &name, focused);
             match (&hit, painted) {
                 (Hit::Nav(p), _) => node.set_selected(*p == s.pane),
-                // What is being made holds its dialog until the answer.
-                (Hit::Close | Hit::Reset, _) if s.scope.creates() && s.busy() => {
-                    node.set_disabled()
-                }
                 (_, Some(Paint::Button(_, b))) if b.off => node.set_disabled(),
                 (_, Some(Paint::Switch(_, on, enabled))) => {
                     node.set_toggled(Toggled::from(*on));
@@ -231,7 +178,6 @@ impl ChatScene {
                         node.set_disabled();
                     }
                 }
-                (_, Some(Paint::Radio(_, on))) => node.set_toggled(Toggled::from(*on)),
                 (_, Some(Paint::Segment(_, _, _, picked))) => {
                     node.set_toggled(Toggled::from(*picked));
                     if let Some(row) = &title {

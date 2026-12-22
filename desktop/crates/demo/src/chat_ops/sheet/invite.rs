@@ -2,7 +2,6 @@
 //! an invitation to, then the server's link for everyone else. Friends
 //! already on the server stay on the list, marked, so their absence does not
 //! read as having no such friend.
-use super::panes::{Block, Mark, Tone, button};
 use super::*;
 use stellarr_client::chat_ops::servers::{Expiry, invite_expiry};
 use stellarr_client::social::User;
@@ -181,113 +180,6 @@ impl ChatScene {
         } else {
             web!("invite.subtitle")
         }
-    }
-    pub(super) fn invite_blocks(&self) -> Vec<Block> {
-        let s = &self.sheet;
-        let v = &s.inviting;
-        let people = self.invitable();
-        let link = s.invites.as_ref().and_then(|l| l.first());
-        let mut b = vec![];
-        if !people.is_empty() {
-            b.push(Block::Search);
-            if !s.error.is_empty() {
-                b.push(Block::Alert(s.error.clone()));
-            }
-            let needle = s.query.body.trim().to_lowercase();
-            let shown: Vec<_> = people
-                .iter()
-                .filter(|(u, _)| {
-                    needle.is_empty() || u.display_name.to_lowercase().contains(&needle)
-                })
-                .collect();
-            if shown.is_empty() {
-                b.push(Block::Item {
-                    mark: Mark::None,
-                    title: web!("invite.noMatches").into(),
-                    detail: web!("invite.noMatchesDetail").into(),
-                    tag: None,
-                    buttons: vec![],
-                });
-            }
-            for (u, member) in shown {
-                let sent = v.sent.contains(&u.id);
-                let sending = v.sending.as_deref() == Some(u.id.as_str());
-                let label = if sent {
-                    web!("invite.sent")
-                } else if sending {
-                    web!("invite.sending")
-                } else {
-                    web!("invite.button")
-                };
-                let tone = if sent {
-                    Tone::Sent
-                } else {
-                    Tone::Soft(link.is_some() && !sending)
-                };
-                b.push(Block::Item {
-                    mark: Mark::Person(u.id.clone(), u.presence.clone()),
-                    title: u.display_name.clone(),
-                    detail: presence(u).into(),
-                    tag: member.then(|| web!("invite.alreadyMember").into()),
-                    buttons: if *member {
-                        vec![]
-                    } else {
-                        vec![button(label, Act::SendInvite(u.id.clone()), tone)]
-                    },
-                });
-            }
-        }
-        let code = link.and_then(|l| crate::login::local_invite(&l.url));
-        b.push(Block::Section(
-            if code.is_some() {
-                web!("auth.invite.codeLabel")
-            } else if people.is_empty() {
-                web!("invite.linkField")
-            } else {
-                web!("invite.linkLabel")
-            }
-            .into(),
-        ));
-        match (link, &s.invites) {
-            (_, None) => b.push(Block::Note(web!("common.loading").into())),
-            (None, Some(_)) => b.push(Block::Foot(
-                web!("invite.noLink").into(),
-                vec![
-                    button(web!("settings.newInvite"), Act::CreateInvite, Tone::Primary)
-                        .off(s.waiting(Wait::Mint)),
-                ],
-            )),
-            (Some(l), _) => {
-                let shown = code.clone().unwrap_or_else(|| l.url.clone());
-                let copied = v.copied.is_some();
-                b.push(Block::Item {
-                    mark: Mark::Icon("link"),
-                    title: shown.clone(),
-                    detail: String::new(),
-                    tag: None,
-                    buttons: vec![button(
-                        if copied {
-                            web!("invite.copied")
-                        } else {
-                            web!("invite.copy")
-                        },
-                        Act::Copy(shown),
-                        Tone::Primary,
-                    )],
-                });
-                let left = self.invite_lifetime();
-                let note = if code.is_some() {
-                    web!("auth.setup.localInvite")
-                } else {
-                    web!("invite.linkNote")
-                };
-                b.push(Block::Note(format!("{left} {note}")));
-            }
-        }
-        if v.failed {
-            b.push(Block::Alert(web!("invite.createFailed").into()));
-        }
-        b
     }
     pub(super) fn invite_acts(&mut self, act: Act) {
         let link = self

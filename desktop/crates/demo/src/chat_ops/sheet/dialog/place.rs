@@ -178,7 +178,7 @@ impl ChatScene {
         let mut under = Pen::new(x, 0, w);
         under.skip(14);
         let hint = if channel {
-            self.create_footer().0
+            self.channel_hint()
         } else {
             web!("section.moveHint").into()
         };

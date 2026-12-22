@@ -22,11 +22,7 @@ impl Sheet {
     /// Why the open pane has nothing to show, once no answer that could
     /// bring it is awaited.
     pub(super) fn failure(&self) -> Option<&'static str> {
-        // These dialogs do not wait for the server's own settings.
-        if matches!(
-            self.scope,
-            Scope::Discover | Scope::Invite | Scope::NewServer
-        ) || self
+        if self
             .waits()
             .any(|w| matches!(w, Wait::Load | Wait::Stale) || w == Wait::List(self.pane))
         {
@@ -51,12 +47,9 @@ impl Sheet {
             ),
         })
     }
-    /// The open pane under `title` without its list, or a short dialog,
-    /// which has its title already, without anything.
+    /// The open pane under `title` without its list.
     pub(super) fn unread(&self, title: &str, b: &mut Vec<Block>) {
-        if !title.is_empty() {
-            b.push(Block::Section(title.into()));
-        }
+        b.push(Block::Section(title.into()));
         let Some(why) = self.failure() else {
             return b.push(Block::Note(
                 match self.pane {
@@ -69,11 +62,7 @@ impl Sheet {
         };
         b.push(Block::Note(why.into()));
         let again = button(web!("common.retry"), Act::Reread, Tone::Plain);
-        b.push(if title.is_empty() {
-            Block::Head(vec![again])
-        } else {
-            Block::Foot(String::new(), vec![again])
-        });
+        b.push(Block::Foot(String::new(), vec![again]));
     }
 }
 impl ChatScene {

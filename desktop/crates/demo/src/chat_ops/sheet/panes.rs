@@ -114,10 +114,6 @@ pub(super) enum Tone {
     Danger,
     /// Bare until pointed at.
     Quiet,
-    /// `.inv-send`: the accent's soft pill, faded while it cannot be used.
-    Soft(bool),
-    /// `.inv-send.sent`: done, a tick and the faint label on no ground.
-    Sent,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Button {
@@ -146,20 +142,20 @@ impl Button {
     pub fn said(self, said: String) -> Self {
         Self { said, ..self }
     }
-    /// At its full height, as in a dialog's foot.
+    /// At its full height, as in a page's foot.
     pub fn full(self) -> Self {
         Self {
             small: false,
             ..self
         }
     }
-    /// The shared control it is, unless it is `.inv-send`.
+    /// The shared control it is.
     pub fn control(&self) -> controls::Button<'_> {
         let look = match self.tone {
             Tone::Primary => Look::Primary,
             Tone::Danger => Look::Danger,
             Tone::Quiet => Look::Quiet,
-            Tone::Plain | Tone::Soft(_) | Tone::Sent => Look::Plain,
+            Tone::Plain => Look::Plain,
         };
         controls::Button {
             small: self.small,
@@ -179,16 +175,6 @@ pub(super) fn button(label: impl Into<String>, act: Act, tone: Tone) -> Button {
         said: String::new(),
     }
 }
-#[derive(Clone, Debug, PartialEq)]
-pub(super) enum Mark {
-    None,
-    /// A person's face with the web's status dot: their id and presence.
-    Person(String, String),
-    Icon(&'static str),
-    /// A server by its name and picture: the picture once it has loaded,
-    /// the initials of its name until then or without one.
-    Server(String, Option<String>),
-}
 pub(super) enum Control {
     Input(usize, &'static str),
     /// A field that cannot be typed in now.
@@ -199,11 +185,8 @@ pub(super) enum Control {
     /// The server's picture, and what a press on it does.
     Picture(Act),
     Switch(bool, Option<Act>),
-    Buttons(Vec<Button>),
     /// A picked value shown as a field that opens its options.
     Choice(usize, String),
-    /// One choice of a group: picked or not, and what picks it.
-    Radio(bool, Act),
 }
 pub(super) enum Block {
     /// A heading over a lifted group; the rows after it sit in the group.
@@ -215,37 +198,13 @@ pub(super) enum Block {
     /// One with a button at the end of its heading.
     Headed(String, Button),
     Row(String, String, Control),
-    Item {
-        mark: Mark,
-        title: String,
-        detail: String,
-        tag: Option<String>,
-        buttons: Vec<Button>,
-    },
-    /// Buttons above the groups, aligned to the end of the column.
-    Head(Vec<Button>),
     Back(String),
-    Search,
     Note(String),
     Alert(String),
-    /// The rail slice of the create dialogs: the server's name, a caption
-    /// with the "+" that moves the new row there, an existing row, the new
-    /// channel's row and the new section's caption.
-    Server(String),
-    Caption(String, Option<Act>),
-    Rail(bool, String),
-    Fresh(bool),
-    FreshCaption,
     /// The channel or section where it lives, following the draft.
     Preview(Box<super::preview::Preview>),
-    /// Ends a card without a heading over the next one.
-    Break,
-    /// A page's own heading, outside the cards.
-    Title(String),
     /// The last row of a card: a muted note with buttons at its end.
     Foot(String, Vec<Button>),
-    /// One of the web's stickers, over a page's title.
-    Sticker(&'static str),
     /// A row of a card that lays itself out.
     Own(Box<dyn super::piece::Piece>),
     /// One that stands between the cards.
@@ -279,26 +238,16 @@ pub(super) fn tint(value: &str) -> Option<Color> {
 impl ChatScene {
     pub(super) fn blocks(&self) -> Vec<Block> {
         let s = &self.sheet;
-        if s.scope == Scope::Discover {
-            return self.discover_blocks();
-        }
-        if s.scope == Scope::Invite {
-            return self.invite_blocks();
-        }
-        if s.scope == Scope::NewServer {
-            return self.making_blocks();
-        }
         let mut b = vec![];
         let Some(c) = &s.context else {
-            let dialog = s.scope.creates();
-            s.unread(if dialog { "" } else { s.pane.label() }, &mut b);
+            s.unread(s.pane.label(), &mut b);
             return b;
         };
         // These say it in their list, once they have it.
         let own = match s.pane {
             Pane::Members | Pane::Invites | Pane::Bans => true,
             // These say it under what was refused.
-            Pane::Overview | Pane::Room => !s.scope.dialog(),
+            Pane::Overview | Pane::Room => true,
             Pane::Access => s.role.is_some(),
             _ => false,
         };

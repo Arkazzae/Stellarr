@@ -114,7 +114,7 @@ impl ChatScene {
         let place = if slot == HEIR {
             Place::Dialog
         } else {
-            self.place()
+            Place::Sheet
         };
         if let Some(at) = self.pick_spot(f, slot, &options, &choices) {
             self.kit(place, PANEL).list(s, &self.sheet.picks.list, &at);

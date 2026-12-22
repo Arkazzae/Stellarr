@@ -174,10 +174,6 @@ pub(super) fn shown(s: &ChatScene) -> String {
                     out += &v
                 }
             }
-            Block::Item { title, detail, .. } => {
-                out += &title;
-                out += &detail
-            }
             Block::Own(piece) | Block::Loose(piece) => out += &piece.words(),
             _ => {}
         }
@@ -641,8 +637,8 @@ fn layouts_fit_narrow_and_wide_windows() {
             for (r, hit, scrolls) in &f.targets {
                 assert!(
                     !*scrolls
-                        || (r.x >= f.main.x
-                            && r.x + r.width as i32 <= f.main.x + f.main.width as i32),
+                        || (r.x >= f.body.x
+                            && r.x + r.width as i32 <= f.body.x + f.body.width as i32),
                     "{w} {pane:?} {hit:?}"
                 );
             }
@@ -689,7 +685,7 @@ fn each_scrollbar_of_a_low_window_drags_its_own_part() {
     let (r, hit, _) = f.targets[1].clone();
     s.reach_sheet_stop(&f, r, hit, false);
     let f = s.sheet_frame();
-    assert_eq!(f.tabs[0].0.y, f.shell.as_ref().unwrap().0.nav.y);
+    assert_eq!(f.tabs[0].0.y, f.shell.nav.y);
 }
 
 #[test]
@@ -1059,14 +1055,12 @@ fn entry_points_open_on_what_they_name() {
 }
 
 #[test]
-fn channel_dialogs_fit_narrow_and_wide_windows() {
+fn channel_settings_fit_narrow_and_wide_windows() {
     for (w, h) in [(320, 640), (680, 760), (1280, 800)] {
-        let opens: [&dyn Fn(&mut ChatScene) -> bool; 4] = [
-            &|s| s.open_channel_settings("c1"),
-            &|s| s.open_section_settings("g1"),
-            &|s| s.open_channel_create("text", None),
-            &|s| s.open_section_create(),
-        ];
+        let opens: [&dyn Fn(&mut ChatScene) -> bool; 2] =
+            [&|s| s.open_channel_settings("c1"), &|s| {
+                s.open_section_settings("g1")
+            }];
         for open in opens {
             let mut s = scene(w, h, ADMIN, "me");
             assert!(open(&mut s));
@@ -1078,8 +1072,8 @@ fn channel_dialogs_fit_narrow_and_wide_windows() {
                 for (r, hit, scrolls) in &f.targets {
                     assert!(
                         !*scrolls
-                            || (r.x >= f.main.x
-                                && r.x + r.width as i32 <= f.main.x + f.main.width as i32),
+                            || (r.x >= f.body.x
+                                && r.x + r.width as i32 <= f.body.x + f.body.width as i32),
                         "{w} {pane:?} {hit:?}"
                     );
                 }
@@ -1385,19 +1379,6 @@ fn overview_previews_the_draft_where_it_lives() {
         let mut surface = Surface::new(w, 800);
         s.draw(&mut surface);
     }
-}
-
-#[test]
-fn a_settings_title_keeps_to_one_line() {
-    // The short dialogs wrap theirs; settings cut it, as the web's bar does.
-    let mut s = scene(320, 680, &["manageServer"], "me");
-    let i = s.shell.server;
-    s.shell.servers[i] = "Klub miłośników planszówek i długich wieczorów".into();
-    assert!(s.open_server_settings(Pane::Room));
-    let f = s.sheet_frame();
-    assert!(f.head.is_empty());
-    s.shell.servers[i] = "Klub".into();
-    assert_eq!(f.bar, s.sheet_frame().bar);
 }
 
 #[test]

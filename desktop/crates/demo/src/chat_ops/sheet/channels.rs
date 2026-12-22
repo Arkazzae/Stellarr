@@ -44,7 +44,7 @@ fn words_at(w: u32, touch: bool, indent: i32, mark: bool) -> (i32, u32) {
     let (wide, _, out) = grip(touch);
     let mark = if mark { 16 + GAP } else { 0 };
     let from = indent + wide as i32 - 2 * out + GAP + mark;
-    let button = sized(&edit(Act::NewSection, String::new()), Place::Sheet);
+    let button = sized(&edit(Act::NewSection, String::new()));
     (from, (w as i32 - from - GAP - button as i32).max(40) as u32)
 }
 fn edit(act: Act, said: String) -> Button {
@@ -663,7 +663,7 @@ impl Piece for Tree {
                 };
                 f.targets.push((r, Hit::Grip(sort), true));
                 paint.push(Paint::Own(r, Box::new(handle)));
-                let wide = sized(&deed, Place::Sheet);
+                let wide = sized(&deed);
                 let end = at.x + at.width as i32 - wide as i32;
                 let r = Rect::new(end, snap(middle - px(32) / 2), wide, 32);
                 f.targets.push((r, Hit::Act(deed.act.clone()), true));
@@ -805,7 +805,7 @@ impl Drawn for Body {
             Inside::Row(words, mark, name, small) => (*words, mark, name, small),
         };
         let x = r.x + self.x;
-        let button = sized(&edit(Act::NewSection, String::new()), Place::Sheet) as i32;
+        let button = sized(&edit(Act::NewSection, String::new())) as i32;
         let room = (r.width as i32 - self.x - GAP - button).max(40) as u32;
         let middle = self.middle(px(r.y));
         if let Some(mark) = mark {

@@ -11,9 +11,6 @@ const SLOW: [u32; 8] = [0, 5, 10, 30, 60, 300, 900, 3600];
 const LIMITS: [u32; 9] = [0, 2, 4, 6, 8, 10, 16, 25, 50];
 /// Hours of silence before a channel leaves the rail; 0 means never.
 const HIDE: [u32; 5] = [0, 1, 24, 72, 168];
-/// A rail group of the create dialog: caption, section, kind outside
-/// sections, and its rows as voice flags and names.
-type Group = (String, Option<String>, &'static str, Vec<(bool, String)>);
 
 fn slow_label(n: u32) -> String {
     match n {
@@ -257,26 +254,12 @@ impl ChatScene {
             ),
         }
     }
-    /// The bar's title and detail.
-    pub(super) fn bar_text(&self) -> (String, &'static str) {
-        if self.sheet.scope == Scope::Invite {
-            return (self.invite_title(), self.invite_detail());
-        }
-        if self.sheet.scope == Scope::NewServer {
-            let (_, label, name) = self.making_steps();
-            return (format!("{label} · {name}"), "");
-        }
-        let (title, detail) = self.bar_words();
-        (title.into(), detail)
-    }
-    fn bar_words(&self) -> (&'static str, &'static str) {
+    /// The title over the open pane and what it says.
+    pub(super) fn bar_words(&self) -> (&'static str, &'static str) {
         let s = &self.sheet;
         let voice = matches!(&s.scope, Scope::Channel(id)
             if s.context.as_deref().and_then(|c| room(c, id)).is_some_and(|r| r.kind == "voice"));
         match (&s.scope, s.pane) {
-            (Scope::NewChannel, _) => (web!("channel.new"), web!("channel.placeHint")),
-            (Scope::Discover, _) => (web!("shell.findServers"), web!("shell.findServersDetail")),
-            (Scope::NewSection, _) => (web!("section.newTitle"), web!("section.newDetail")),
             (Scope::Section(_), Pane::Room) => {
                 (web!("server.overview"), web!("section.overviewDetail"))
             }
@@ -290,32 +273,26 @@ impl ChatScene {
             (_, pane) => (pane.label(), pane.detail()),
         }
     }
-    /// The footer of a create dialog: its hint, Cancel and the action.
-    pub(super) fn create_footer(&self) -> (String, &'static str) {
+    /// What the server makes of a new channel's name, once that is something
+    /// else, or how to name one.
+    pub(super) fn channel_hint(&self) -> String {
         let s = &self.sheet;
-        if s.scope == Scope::NewSection {
-            return (web!("section.moveHint").into(), web!("section.new"));
-        }
         let typed = s.form.value(0);
         let made = slug(typed);
-        let hint = if made.is_empty() || made == typed {
-            web!("channel.placeHow").into()
-        } else {
-            let mark = if s.kind == "voice" { "" } else { "#" };
-            tr_fmt!(
-                "Powstanie {mark}{made}",
-                "Will create {mark}{made}",
-                "Wird erstellt: {mark}{made}"
-            )
-        };
-        (hint, web!("channel.create"))
+        if made.is_empty() || made == typed {
+            return web!("channel.placeHow").into();
+        }
+        let mark = if s.kind == "voice" { "" } else { "#" };
+        tr_fmt!(
+            "Powstanie {mark}{made}",
+            "Will create {mark}{made}",
+            "Wird erstellt: {mark}{made}"
+        )
     }
 
     pub(super) fn scope_blocks(&self, c: &Context, b: &mut Vec<Block>) {
         let s = &self.sheet;
         match (&s.scope, s.pane) {
-            (Scope::NewChannel, _) => self.place_channel(c, b),
-            (Scope::NewSection, _) => self.place_section(c, b),
             (Scope::Channel(id), Pane::Room) => {
                 let Some(r) = room(c, id) else { return };
                 let f = &s.form;
@@ -380,103 +357,6 @@ impl ChatScene {
             }
             _ => {}
         }
-    }
-    /// The rail as it is, with the new channel's row where it will sit.
-    fn place_channel(&self, c: &Context, b: &mut Vec<Block>) {
-        let s = &self.sheet;
-        let voice = s.kind == "voice";
-        b.push(Block::Server(c.menu.server.name.clone()));
-        let rows = |section: Option<&str>, kind: Option<&str>| -> Vec<(bool, String)> {
-            let mut v: Vec<_> = c
-                .menu
-                .channels
-                .iter()
-                .filter(|r| r.section_id.as_deref() == section)
-                .filter(|r| kind.is_none_or(|k| (r.kind == "voice") == (k == "voice")))
-                .map(|r| (r.kind == "voice", r.name.clone()))
-                .collect();
-            // The rail lists a section's text channels before its voice ones.
-            v.sort_by_key(|r| r.0);
-            v
-        };
-        let mut groups: Vec<Group> = vec![
-            (
-                web!("shell.textChannels").into(),
-                None,
-                "text",
-                rows(None, Some("text")),
-            ),
-            (
-                web!("shell.voiceChannels").into(),
-                None,
-                "voice",
-                rows(None, Some("voice")),
-            ),
-        ];
-        for x in &c.menu.sections {
-            groups.push((
-                x.name.clone(),
-                Some(x.id.clone()),
-                "",
-                rows(Some(&x.id), None),
-            ));
-        }
-        for (caption, section, kind, list) in groups {
-            let here = match &s.place {
-                Some(id) => section.as_ref() == Some(id),
-                None => section.is_none() && kind == s.kind,
-            };
-            let kind = if kind.is_empty() { s.kind } else { kind };
-            b.push(Block::Caption(
-                caption,
-                (!here).then(|| Act::Move(section.clone(), kind)),
-            ));
-            let at = if !here {
-                usize::MAX
-            } else if section.is_some() && !voice {
-                list.iter().filter(|r| !r.0).count()
-            } else {
-                list.len()
-            };
-            for (i, (v, name)) in list.into_iter().enumerate() {
-                if i == at {
-                    b.push(Block::Fresh(voice));
-                }
-                b.push(Block::Rail(v, name));
-            }
-            if here && !b.iter().any(|x| matches!(x, Block::Fresh(_))) {
-                b.push(Block::Fresh(voice));
-            }
-        }
-    }
-    /// The rail's groups, each with one channel for context, and the new
-    /// section's caption under them.
-    fn place_section(&self, c: &Context, b: &mut Vec<Block>) {
-        b.push(Block::Server(c.menu.server.name.clone()));
-        let first = |section: Option<&str>, kind: Option<&str>| {
-            c.menu
-                .channels
-                .iter()
-                .filter(|r| r.section_id.as_deref() == section)
-                .find(|r| kind.is_none_or(|k| r.kind == k))
-                .map(|r| Block::Rail(r.kind == "voice", r.name.clone()))
-        };
-        if c.menu.sections.is_empty() {
-            for (caption, kind) in [
-                (web!("shell.textChannels"), "text"),
-                (web!("shell.voiceChannels"), "voice"),
-            ] {
-                b.push(Block::Caption(caption.into(), None));
-                b.extend(first(None, Some(kind)));
-            }
-        } else {
-            for x in &c.menu.sections {
-                b.push(Block::Caption(x.name.clone(), None));
-                b.extend(first(Some(&x.id), None));
-            }
-        }
-        b.push(Block::FreshCaption);
-        b.push(Block::Note(web!("section.emptyYet").into()));
     }
 
     /// The write the open scope's save bar sends.

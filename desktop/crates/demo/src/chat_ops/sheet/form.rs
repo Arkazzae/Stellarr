@@ -1,10 +1,10 @@
 //! `.frm-row`: a setting's name with what it says, and its control beside
 //! them or, in a narrow window, under them.
-use super::frame::{Frame, Hit, Paint, row_of, sized};
+use super::frame::{Frame, Hit, Paint, sized};
 use super::panes::{Button, Control};
 use super::*;
 use crate::appearance::rows::{LABEL, SENTENCE, Words, px, snap};
-use crate::controls::{SWITCH, State, select_height};
+use crate::controls::{Place, SWITCH, State, select_height};
 use stellarr_ui::icons::draw as icon;
 use stellarr_ui::text::{Face, in_input};
 
@@ -93,11 +93,10 @@ impl ChatScene {
         buttons: Vec<Button>,
     ) -> i32 {
         const GAP: u32 = 16;
-        let place = self.place();
         let mut lines: Vec<Vec<(Button, u32)>> = vec![vec![]];
         let mut used = 240;
         for b in buttons {
-            let wide = sized(&b, place);
+            let wide = sized(&b);
             if used + GAP + wide > w {
                 lines.push(vec![]);
                 used = wide;
@@ -112,7 +111,7 @@ impl ChatScene {
         let mut y = top + px(14);
         for line in lines {
             let taken: u32 = line.iter().map(|(_, wide)| wide + GAP).sum();
-            let high = |b: &Button| px(place.height(&b.control()) as i32);
+            let high = |b: &Button| px(Place::Sheet.height(&b.control()) as i32);
             let mut tall = line.iter().map(|(b, _)| high(b)).max().unwrap_or(0);
             let mut end = x + w as i32 - taken as i32 + GAP as i32;
             if let Some(note) = note.take().filter(|note| !note.is_empty()) {
@@ -130,7 +129,7 @@ impl ChatScene {
             }
             for (b, wide) in line {
                 let from = snap(y + (tall - high(&b)) / 2);
-                let r = Rect::new(end, from, wide, place.height(&b.control()));
+                let r = Rect::new(end, from, wide, Place::Sheet.height(&b.control()));
                 end += (wide + GAP) as i32;
                 f.targets.push((r, Hit::Act(b.act.clone()), true));
                 f.paint.push(Paint::Button(r, b));
@@ -159,29 +158,16 @@ impl ChatScene {
             title,
             detail,
         };
-        if let Control::Switch(..) | Control::Radio(..) = control {
+        if let Control::Switch(on, act) = control {
             // Both stand in the row's middle, the control at its end.
-            let (sw, sh) = match control {
-                Control::Switch(..) => SWITCH,
-                _ => (22, 22),
-            };
+            let (sw, sh) = SWITCH;
             let room = w.saturating_sub(28 + sw);
             let words = label.tall(room);
             let tall = words.max(px(sh as i32));
             label.y += (tall - words) / 2;
             let y = begins + (tall - px(sh as i32)) / 2;
             let r = Rect::new(x + (w - sw.min(w)) as i32, snap(y), sw, sh);
-            let act = match control {
-                Control::Switch(on, act) => {
-                    f.paint.push(Paint::Switch(r, on, act.is_some()));
-                    act
-                }
-                Control::Radio(on, act) => {
-                    f.paint.push(Paint::Radio(r, on));
-                    Some(act)
-                }
-                _ => None,
-            };
+            f.paint.push(Paint::Switch(r, on, act.is_some()));
             f.targets.extend(act.map(|act| (r, Hit::Act(act), true)));
             f.paint
                 .push(Paint::Label(boxed(x, label.y, room, words), label));
@@ -229,14 +215,6 @@ impl ChatScene {
                 f.paint.push(Paint::Own(at, Box::new(count)));
                 area + px(6) + COUNT.line()
             }
-            Control::Buttons(buttons) => {
-                let (rects, h) = row_of(&buttons, cx + cw as i32, cx, snap(y), self.place());
-                for (r, b) in rects.into_iter().zip(buttons) {
-                    f.targets.push((r, Hit::Act(b.act.clone()), true));
-                    f.paint.push(Paint::Button(r, b));
-                }
-                px(h as i32)
-            }
             Control::Choice(slot, value) => {
                 let h = px(match self.sheet.scope {
                     Scope::Channel(_) => 44,
@@ -254,7 +232,7 @@ impl ChatScene {
                 f.targets.push((r, Hit::Act(act), true));
                 px(44)
             }
-            Control::Switch(..) | Control::Radio(..) => 0,
+            Control::Switch(..) => 0,
         };
         let content = if beside {
             (lead + words).max(tall)

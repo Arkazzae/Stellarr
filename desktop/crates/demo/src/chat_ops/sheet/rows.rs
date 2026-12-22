@@ -59,7 +59,7 @@ impl End {
         match self {
             Self::Tag(text) => (16 + TAG.width(text), 20),
             Self::Role(role) => (pill_width(&role.name, role.menu.is_some()), 28),
-            Self::Button(b) => (sized(b, Place::Sheet), 32),
+            Self::Button(b) => (sized(b), 32),
             Self::Space(w) => (*w, 0),
         }
     }

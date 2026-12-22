@@ -1468,7 +1468,6 @@ macro_rules! web {
     ("shell.joinInvite") => { tr!("Dołącz z zaproszenia", "Join with invite", "Mit Einladung beitreten") };
     ("shell.joinServer") => { tr!("Dołącz", "Join", "Beitreten") };
     ("shell.joiningServer") => { tr!("Dołączanie…", "Joining…", "Beitritt läuft…") };
-    ("shell.loadingServers") => { tr!("Wczytywanie publicznych serwerów…", "Loading public servers…", "Öffentliche Server laden...") };
     ("shell.micOff") => { tr!("Mikrofon wyłączony", "Microphone off", "Mikrofon aus") };
     ("shell.muteSound") => { tr!("Wycisz dźwięk", "Mute sound", "Ton stummschalten") };
     ("shell.newSpace") => { tr!("Nowa przestrzeń, tylko Twoja", "A new space, just for you", "Ein neuer Bereich nur für Sie") };
