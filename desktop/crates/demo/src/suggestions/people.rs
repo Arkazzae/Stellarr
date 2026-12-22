@@ -218,11 +218,6 @@ pub(crate) fn floating(s: &mut Surface, tones: &crate::appearance::Tones, card: 
     s.rounded(card, 14, PANEL);
     s.border(card, 14, 1, tones.line_subtle);
 }
-/// How long the thumb of a scrollbar is that shows `track` pixels of `high`,
-/// to the nearest one.
-pub(crate) const fn thumb(track: i32, high: i32) -> i32 {
-    (2 * track * track + high) / (2 * high)
-}
 /// The mark in the web's scrollbar for `high` pixels of rows in `view`: 3 px
 /// wide and at most 48 long, in the middle of the thumb.
 pub(crate) fn scroll_mark(s: &mut Surface, view: Rect, high: i32, scroll: i32) {
@@ -230,9 +225,9 @@ pub(crate) fn scroll_mark(s: &mut Surface, view: Rect, high: i32, scroll: i32) {
     if high <= room || room < 1 {
         return;
     }
-    let thumb = thumb(room, high).max(16).min(room);
-    let mark = thumb.min(48);
-    let top = view.y + (room - thumb) * scroll / (high - room) + (thumb - mark + 1) / 2;
+    let thumb = shell::thumb_in(room, high).max(16).min(room);
+    let (down, mark) = shell::mark_in(thumb);
+    let top = view.y + (room - thumb) * scroll / (high - room) + down;
     s.fill(
         Rect::new(view.x + view.width as i32 - 5, top, 3, mark as u32),
         LINE,

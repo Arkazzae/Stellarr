@@ -5,6 +5,7 @@
 //! browser: the language and the address.
 use super::*;
 use crate::lines::px;
+use crate::shell::{mark_in, thumb_in};
 use pen::Paper;
 
 /// The narrowest window with the scene beside the column.
@@ -256,11 +257,11 @@ impl Login {
         drop(pen);
         if let Some(thumb) = self.thumb(frame.limit) {
             // A short mark in the middle of the part that can be dragged.
-            let tall = thumb.height.min(48);
-            let y = thumb.y + (thumb.height - tall) as i32 / 2;
+            let (down, tall) = mark_in(thumb.height as i32);
             let held = self.drag.is_some() || thumb.contains(self.pointer.0, self.pointer.1);
             let ink = if held { theme.tones.line_strong } else { LINE };
-            s.fill(Rect::new(thumb.x + 3, y, 3, tall), ink);
+            let mark = Rect::new(thumb.x + 3, thumb.y + down, 3, tall as u32);
+            s.fill(mark, ink);
         }
         self.draw_apps(s, &kit());
         self.paint_field_menu(s, theme);
@@ -318,7 +319,7 @@ impl Login {
             return None;
         }
         let h = self.h as i32;
-        let tall = (h * h / (h + limit)).clamp(16.min(h), h);
+        let tall = thumb_in(h, h + limit).clamp(16.min(h), h);
         let y = self.scrolled() * (h - tall) / limit;
         let x = self.w as i32 - SCROLLBAR as i32;
         Some(Rect::new(x, y, SCROLLBAR, tall as u32))

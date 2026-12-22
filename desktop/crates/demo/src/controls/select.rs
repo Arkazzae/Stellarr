@@ -3,6 +3,7 @@
 //! The scene keeps a [`Select`] for the list, gives it the events first while
 //! it is open and draws it last, over everything around the field.
 use super::*;
+use crate::shell::{mark_in, thumb_in};
 use stellarr_ui::icons::{FIELD_ARROW, field_arrow};
 use stellarr_ui::text::in_input;
 
@@ -602,12 +603,11 @@ impl Kit<'_> {
         if laid.limit > 0 {
             // The mark in the middle of the browser's proportional thumb.
             let (view, all) = (card.height, card.height + laid.limit);
-            let thumb = (view * view / all).max(16);
+            let thumb = thumb_in(view as i32, all as i32).max(16) as u32;
             let y = card.y + ((view - thumb) * scroll / laid.limit) as i32;
-            let mark = thumb.min(48);
+            let (down, mark) = mark_in(thumb as i32);
             let x = card.x + card.width as i32 - 6;
-            let y = y + (thumb - mark) as i32 / 2;
-            s.fill(Rect::new(x, y, 3, mark), LINE);
+            s.fill(Rect::new(x, y + down, 3, mark as u32), LINE);
         }
     }
 }

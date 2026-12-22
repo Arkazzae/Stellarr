@@ -4,6 +4,7 @@
 //! every size; what does not fit scrolls under the header.
 use super::*;
 use crate::controls::{Place, SWITCH, turning};
+use crate::shell::{mark_in, thumb_in};
 use friends::custom;
 use stellarr_client::social::User;
 use stellarr_ui::icons::draw as icon;
@@ -382,14 +383,11 @@ pub(super) fn half_lines(n: usize) -> i32 {
 /// The web's scrollbar: a short mark 3 px wide in the middle of its 8.
 pub(crate) fn draw_thumb(s: &mut Surface, body: Rect, at: i32, limit: i32) {
     let h = body.height as i32;
-    let native = (h * h / (h + limit)).max(16);
-    let y = body.y + (h - native) * at / limit.max(1);
-    let mark = native.min(48);
+    let thumb = thumb_in(h, h + limit).max(16);
+    let y = body.y + (h - thumb) * at / limit.max(1);
+    let (down, mark) = mark_in(thumb);
     let x = body.x + body.width as i32 - 6;
-    s.fill(
-        Rect::new(x, y + (native - mark) / 2, 3, mark.max(0) as u32),
-        LINE,
-    );
+    s.fill(Rect::new(x, y + down, 3, mark as u32), LINE);
 }
 
 #[cfg(test)]

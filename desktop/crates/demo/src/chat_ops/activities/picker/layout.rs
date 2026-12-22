@@ -3,6 +3,7 @@
 //! in a row over one card to a row.
 use super::*;
 use crate::controls::{Button, Look, Place};
+use crate::shell::{mark_in, thumb_in};
 use stellarr_ui::text::Face;
 
 /// `.act-pick-nav` with its line.
@@ -139,8 +140,8 @@ impl Bar {
             BAR,
             view.height,
         );
-        let h = u64::from(view.height);
-        let tall = (h * h / (h + u64::from(most))).clamp(18.min(h), h) as u32;
+        let h = view.height as i32;
+        let tall = thumb_in(h, h + most as i32).clamp(18.min(h), h) as u32;
         let free = u64::from(view.height - tall);
         let y = (free * u64::from(at.min(most)) / u64::from(most)) as i32;
         Some(Self {
@@ -152,9 +153,8 @@ impl Bar {
     /// The painted mark: 3 px in the middle of the thumb, at most 48 long.
     pub(super) fn mark(&self) -> Rect {
         let t = self.thumb;
-        let h = t.height.min(48);
-        let y = t.y + (t.height - h) as i32 / 2;
-        Rect::new(t.x + (BAR as i32 - 3) / 2, y, 3, h)
+        let (down, h) = mark_in(t.height as i32);
+        Rect::new(t.x + (BAR as i32 - 3) / 2, t.y + down, 3, h as u32)
     }
     /// How far it is scrolled once the thumb's top is at `y`.
     pub(super) fn at(&self, y: i32) -> u32 {

@@ -70,6 +70,19 @@ pub(crate) fn pull(
     Some(None)
 }
 
+/// How long the thumb is in a `track` of a scrollbar over `high` pixels, to
+/// the nearest one.
+pub(crate) const fn thumb_in(track: i32, high: i32) -> i32 {
+    (2 * track * track + high) / (2 * high)
+}
+/// Where the mark begins in a thumb `long` pixels long, and how long it is.
+/// The half a pixel that its middle may ask for goes over it, as in the
+/// browser.
+pub(crate) const fn mark_in(long: i32) -> (i32, i32) {
+    let mark = if long < 48 { long } else { 48 };
+    ((long - mark + 1) / 2, mark)
+}
+
 impl Bar {
     /// The bar once the content overflows its box.
     pub fn over(self) -> Option<Self> {
@@ -93,9 +106,8 @@ impl Bar {
     }
     pub fn mark(&self) -> Rect {
         let thumb = self.thumb();
-        let long = thumb.height.min(48);
-        let down = (thumb.height - long) as i32 / 2;
-        Rect::new(thumb.x + 3, thumb.y + down, 3, long)
+        let (down, long) = mark_in(thumb.height as i32);
+        Rect::new(thumb.x + 3, thumb.y + down, 3, long as u32)
     }
     /// How far the content is scrolled with the thumb's top at `y`.
     pub fn under(&self, y: i32) -> i32 {
@@ -324,6 +336,10 @@ mod tests {
         assert_eq!(bar(0).mark(), Rect::new(310, 306, 3, 48));
         assert_eq!(bar(37).mark().y, 336);
         assert_eq!(bar(138).mark().y, 420);
+        // A half over the mark is a whole pixel over it: 670 of 676 leave
+        // a thumb of 664, and 670 of 677 one of 663.
+        assert_eq!([664, 663].map(mark_in), [(308, 48), (308, 48)]);
+        assert_eq!([676, 677].map(|high| thumb_in(670, high)), [664, 663]);
         // A thumb shorter than the mark is all mark.
         let long = Bar {
             tall: 20_000,
