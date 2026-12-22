@@ -374,6 +374,9 @@ fn unsaved_draft_holds_navigation_and_closing() {
 fn saving_the_profile_renames_the_server() {
     let mut s = opened(1280, 800, ADMIN, "me", Pane::Overview);
     typed(&mut s, Hit::Field(0), "Nowa nazwa");
+    // As in the web's pane, which has no form, Enter leaves it to the bar.
+    s.event(Event::Key(Key::Enter), 0);
+    assert!(s.take_action().is_none() && s.sheet.dirty());
     click(&mut s, Hit::Save);
     assert!(matches!(
         s.take_action(),
@@ -392,9 +395,6 @@ fn saving_the_profile_renames_the_server() {
     // An empty name never leaves the dialog.
     typed(&mut s, Hit::Field(0), " ");
     assert!(s.sheet_frame().rect(&Hit::Save).is_none());
-    s.event(Event::Key(Key::Enter), 0);
-    assert!(s.take_action().is_none());
-    assert!(!s.sheet.error.is_empty());
 }
 
 #[test]

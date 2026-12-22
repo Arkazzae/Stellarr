@@ -1248,27 +1248,13 @@ impl ChatScene {
         }
         let f = &self.sheet.form;
         let request = match (self.sheet.pane, &self.sheet.role) {
-            (Pane::Overview, _) => {
-                if f.value(0).is_empty() {
-                    self.sheet.error =
-                        tr!("Wpisz nazwę.", "Enter a name.", "Namen eingeben.").into();
-                    return;
-                }
-                Request::Server(f.value(0).into(), f.value(1).into())
-            }
-            (Pane::Roles, Some(id)) => {
-                if f.value(0).is_empty() {
-                    self.sheet.error =
-                        tr!("Wpisz nazwę.", "Enter a name.", "Namen eingeben.").into();
-                    return;
-                }
-                Request::Role(
-                    Some(id.clone()),
-                    f.value(0).into(),
-                    f.color.clone(),
-                    f.perms.clone(),
-                )
-            }
+            (Pane::Overview, _) => Request::Server(f.value(0).into(), f.value(1).into()),
+            (Pane::Roles, Some(id)) => Request::Role(
+                Some(id.clone()),
+                f.value(0).into(),
+                f.color.clone(),
+                f.perms.clone(),
+            ),
             (Pane::Room | Pane::Access, _) => match self.scope_request() {
                 Ok(request) => request,
                 Err(e) => {

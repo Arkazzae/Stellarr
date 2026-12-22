@@ -1797,9 +1797,9 @@ impl ChatScene {
                 Some(Hit::Field(LOOSE)) if self.sheet.pane == Pane::Emoji => {
                     self.sheet_act(Act::SaveEmoji)
                 }
-                Some(Hit::Field(i)) if i >= LOOSE => {}
-                Some(Hit::Field(_)) => self.save_sheet(),
-                Some(Hit::Query) | None => {}
+                Some(Hit::Field(_)) if self.sheet.scope.creates() => self.save_sheet(),
+                // A pane's fields stand in no form: the bar saves them.
+                Some(Hit::Field(_) | Hit::Query) | None => {}
                 Some(h) => self.sheet_activate(h),
             },
             Event::Text(t) => self.sheet_text(t),
