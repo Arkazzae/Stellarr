@@ -369,7 +369,8 @@ impl ChatScene {
             return true;
         }
         let steps = self.account.steps.as_ref();
-        steps.map(|steps| steps.read_dialog(tree)).is_some()
+        let shared = self.sharing();
+        steps.map(|steps| steps.read_dialog(tree, shared)).is_some()
     }
     /// Moves the keyboard to the step's `k`-th control, as assistive
     /// technology asks.

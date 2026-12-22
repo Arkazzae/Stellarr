@@ -171,14 +171,6 @@ fn tick(p: &mut Pen<Hit>, text: &'static str, on: bool, off: bool) {
         off,
     });
 }
-/// What stands in the new code's place while the screen is shared.
-fn hidden() -> &'static str {
-    tr!(
-        "Ukryto podczas udostępniania ekranu.",
-        "Hidden while sharing your screen.",
-        "Während der Bildschirmfreigabe verborgen."
-    )
-}
 /// The new code's lines in a box `room` px wide inside: a line breaks after
 /// a dash, as it does in the browser. Joined they are the code.
 pub(super) fn code_lines(code: &str, face: Face, room: u32) -> Vec<&str> {
@@ -446,7 +438,7 @@ impl ChatScene {
         let (x, line) = (r.x + 15, 160 * face.size());
         let row = |i: usize| Row::at(r.y as f32 + 12. + (line * i as u32) as f32 / 100., line);
         let Some(code) = self.visible_code() else {
-            return face.draw(s, x, row(0).on(face), hidden(), DIM);
+            return face.draw(s, x, row(0).on(face), code_hidden(), DIM);
         };
         let picked = self.appearance.encryption.hold.focus == Some(Hit::Code);
         let room = r.width.saturating_sub(30);
@@ -618,7 +610,7 @@ impl ChatScene {
         };
         tree.items[place].node.set_read_only();
         let Some(code) = self.visible_code() else {
-            return tree.items[place].node.set_value(hidden());
+            return tree.items[place].node.set_value(code_hidden());
         };
         let mut shown = Draft::kept(code.reveal());
         shown.anchor = tree.items[place].focused.then_some(0);

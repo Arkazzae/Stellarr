@@ -157,7 +157,8 @@ impl Login {
         hits
     }
     /// The hits of the page, and the words between them for a reader.
-    pub(super) fn reading(&self) -> (Vec<Hit>, Vec<pen::Said>) {
+    /// `shared` says that the screen is.
+    pub(super) fn reading(&self, shared: bool) -> (Vec<Hit>, Vec<pen::Said>) {
         let hits = self.hits();
         if self.instead() {
             return (hits, Vec::new());
@@ -165,6 +166,7 @@ impl Login {
         let mut pen = if self.dialog.is_some() {
             let sheet = self.sheet();
             let mut pen = self.pen(None, sheet.x, sheet.w);
+            pen.shared = shared;
             pen.said = Some(Vec::new());
             pen.y = sheet.top;
             self.compose(&mut pen);

@@ -302,7 +302,7 @@ impl ChatScene {
         let foot = entry.composing(&self.preedit).caret_foot(words);
         (!self.account.masked(target)).then_some(foot)
     }
-    fn sharing(&self) -> bool {
+    pub(crate) fn sharing(&self) -> bool {
         self.voice
             .as_ref()
             .is_some_and(|v| v.source() == Some(stellarr_client::voice::Source::Screen))

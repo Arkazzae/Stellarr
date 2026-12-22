@@ -1603,21 +1603,31 @@ impl Login {
     /// The page's words and its controls in the order drawn. Controls have
     /// their visible labels and fields what is typed in them, but for the
     /// secret ones. Secrets and recovery codes are password inputs; the code
-    /// cells are one input named by their label.
+    /// cells are one input named by their label. New recovery codes are read,
+    /// as they are shown this once to be written down.
     pub(super) fn accessible_login(&self, tree: &mut accessibility::Snapshot) {
         self.accessible_instead(tree);
-        self.read(tree, accessibility::Target::Login);
+        self.read(tree, accessibility::Target::Login, false);
     }
     /// Reads the page with each control as the target `at` its place.
-    fn read(&self, tree: &mut accessibility::Snapshot, at: fn(usize) -> accessibility::Target) {
+    /// `shared` says that the screen is.
+    fn read(
+        &self,
+        tree: &mut accessibility::Snapshot,
+        at: fn(usize) -> accessibility::Target,
+        shared: bool,
+    ) {
         use accessibility::live::Kind;
         use accesskit::{Action, Invalid, Live, Role, Toggled};
-        let (hits, said) = self.reading();
+        let (hits, said) = self.reading(shared);
         let speak = |tree: &mut accessibility::Snapshot, after: usize| {
+            let mut outer = None;
             for (n, words) in said.iter().enumerate().filter(|(_, w)| w.after == after) {
                 let (role, live) = match words.kind {
                     Kind::Heading => (Role::Heading, None),
                     Kind::Copy => (Role::Label, None),
+                    Kind::List => (Role::List, None),
+                    Kind::Item => (Role::ListItem, None),
                     Kind::Status => (Role::Status, Some(Live::Polite)),
                     Kind::Alert => (Role::Alert, Some(Live::Assertive)),
                 };
@@ -1634,13 +1644,20 @@ impl Login {
                 if words.kind == Kind::Status && self.checking() {
                     node.set_busy();
                 }
+                if words.kind != Kind::Item {
+                    outer.take().into_iter().for_each(|outer| tree.leave(outer));
+                }
                 let n = said[..n].iter().filter(|w| w.kind == words.kind).count();
                 tree.plain(
                     accessibility::Target::LoginWords(words.kind, n),
                     words.rect,
                     node,
                 );
+                if words.kind == Kind::List {
+                    outer = Some(tree.enter());
+                }
             }
+            outer.into_iter().for_each(|outer| tree.leave(outer));
         };
         let way = |hit: &Hit| matches!(hit.id, Id::Way(_));
         let mut outer = None;

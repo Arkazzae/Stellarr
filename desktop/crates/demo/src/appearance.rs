@@ -33,6 +33,15 @@ use pages::Page;
 use pane::Target;
 pub use switches::describe_app;
 
+/// What stands in place of a code to write down while the screen is shared.
+pub(crate) fn code_hidden() -> &'static str {
+    tr!(
+        "Ukryto podczas udostępniania ekranu.",
+        "Hidden while sharing your screen.",
+        "Während der Bildschirmfreigabe verborgen."
+    )
+}
+
 /// Where a key leads from one of `n` choices beside each other, after the
 /// web's `useRovingRadio`.
 fn rove(key: Key, from: usize, n: usize) -> Option<usize> {

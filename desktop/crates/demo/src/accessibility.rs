@@ -1499,7 +1499,7 @@ mod tests {
     }
 
     #[test]
-    fn saved_codes_and_voice_are_toggles() {
+    fn new_codes_are_a_list_and_their_box_a_toggle() {
         let mut login = Login::new(320, 640, String::new());
         login.enrollment(stellarr_client::Enrollment::Save(vec![
             stellarr_client::social::Secret::new("CANARY-CODE".into()),
@@ -1512,6 +1512,15 @@ mod tests {
             .unwrap();
         assert_eq!(saved.node.toggled(), Some(accesskit::Toggled::False));
         assert!(saved.node.supports_action(Request::Click));
-        assert!(tree.items.iter().all(|i| !words(i).contains("CANARY")));
+        // The codes are shown this once, in a list by the page's name.
+        let holds = |i: &&Item| words(i).contains("CANARY");
+        let codes: Vec<_> = tree.items.iter().filter(holds).collect();
+        assert_eq!(codes.len(), 1);
+        assert_eq!(codes[0].node.role(), Role::ListItem);
+        assert_eq!(codes[0].node.label(), Some("CANARY-CODE"));
+        let list = &tree.items[codes[0].inside.unwrap()].node;
+        assert_eq!(list.role(), Role::List);
+        assert_eq!(list.label(), Some(web!("auth.codes.title")));
+        assert!(saved.inside != codes[0].inside);
     }
 }

@@ -182,7 +182,7 @@ pub(super) struct Paper<'a> {
 }
 
 /// Words of the page that are no control's name, as a screen reader has
-/// them. What is typed, the setup key and the codes are never among them.
+/// them. What is typed and the setup key are never among them.
 pub(super) struct Said {
     /// The hits drawn before the words.
     pub after: usize,
@@ -216,6 +216,8 @@ pub(super) struct Pen<'a> {
     pub keyed: bool,
     /// A request runs: what the web disables meanwhile is faded.
     pub busy: bool,
+    /// The screen is shared, so no code to write down is shown or said.
+    pub shared: bool,
 }
 
 /// One of several looks in a line that wraps as one.
@@ -270,6 +272,7 @@ impl<'a> Pen<'a> {
             press: None,
             keyed: false,
             busy: false,
+            shared: false,
         }
     }
     /// Whether `id` waits while a request runs.
@@ -1058,8 +1061,38 @@ impl<'a> Pen<'a> {
     pub fn plate(&mut self, lines: &[&str], gap: i32) {
         self.plate_tracked(lines, gap, 0)
     }
-    /// The same with the letters' `tracking`, as recovery codes have.
-    pub fn plate_tracked(&mut self, lines: &[&str], gap: i32, tracking: u32) {
+    /// The plate of `codes` to write down, for a reader a list called `name`.
+    pub fn codes(&mut self, name: &str, codes: &[&str]) {
+        const GAP: i32 = 600;
+        const TRACKING: u32 = 20;
+        const EDGE: i32 = 1500;
+        let room = plate_room(self.w);
+        let lines = |code| mono::wrap_tracked(code, 13, TRACKING, room);
+        let mut all: Vec<&str> = codes.iter().copied().flat_map(lines).collect();
+        if self.shared {
+            all.fill("");
+        }
+        let (top, x, w) = (self.y, self.x, self.w);
+        self.plate_tracked(&all, GAP, TRACKING);
+        let end = self.y;
+        if self.shared {
+            (self.x, self.w, self.y) = (x + 17, room, top + EDGE);
+            self.note(crate::appearance::code_hidden());
+            (self.x, self.w, self.y) = (x, w, end);
+            return;
+        }
+        self.say(top, Kind::List, name);
+        let mut at = top + EDGE;
+        for &code in codes {
+            let n = lines(code).count() as i32;
+            self.y = at + n * (body(13) + GAP) - GAP;
+            self.say(at, Kind::Item, code);
+            at = self.y + GAP;
+        }
+        self.y = end;
+    }
+    /// A plate with the letters' `tracking`.
+    fn plate_tracked(&mut self, lines: &[&str], gap: i32, tracking: u32) {
         let line = body(13);
         let n = lines.len() as i32;
         let high = 3000 + n * line + (n - 1).max(0) * gap;

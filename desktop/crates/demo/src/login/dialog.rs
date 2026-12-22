@@ -352,6 +352,7 @@ impl Login {
             };
             let mut pen = self.pen(Some(paper), x, w);
             pen.hover = self.hovered();
+            pen.shared = chat.sharing();
             pen.y = top;
             self.compose(&mut pen);
         });
@@ -359,8 +360,8 @@ impl Login {
         self.keep_moving(s);
     }
     /// The dialog for a screen reader: its title and sentence, then the
-    /// page's words and controls.
-    pub(crate) fn read_dialog(&self, tree: &mut Snapshot) {
+    /// page's words and controls. `shared` says that the screen is.
+    pub(crate) fn read_dialog(&self, tree: &mut Snapshot, shared: bool) {
         let card = self.sheet().card;
         let mut whole = Node::new(Role::Dialog);
         whole.set_modal();
@@ -371,7 +372,7 @@ impl Login {
         }
         tree.plain(Target::SecurityStep, card.at, whole);
         tree.enter();
-        self.read(tree, Target::SecurityStepControl);
+        self.read(tree, Target::SecurityStepControl, shared);
     }
 }
 

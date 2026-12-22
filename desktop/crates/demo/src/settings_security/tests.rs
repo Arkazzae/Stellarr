@@ -1233,7 +1233,7 @@ fn every_control_of_the_panes_has_a_name_and_typing_stays_out() {
 }
 
 #[test]
-fn a_step_is_read_as_a_dialog_without_the_key_or_the_codes() {
+fn a_step_is_read_as_a_dialog_without_the_key_and_with_new_codes() {
     use accesskit::Role;
     let mut c = scene(1280, 800, Page::Login);
     click(&mut c, Target::Way(Way::Totp));
@@ -1257,11 +1257,16 @@ fn a_step_is_read_as_a_dialog_without_the_key_or_the_codes() {
     reach(&mut c, web!("common.cancel"));
     c.event(Event::Key(Key::Enter), 0);
     assert_eq!(c.take_action(), Some(Action::Ceremony(Ceremony::Cancel)));
-    // Recovery codes: named controls, never the codes.
+    // Recovery codes, which come once: each is read to be written down.
     c.security_told(ten_codes());
     assert_eq!(title(&c), web!("auth.codes.title"));
     let t = tree(&c);
-    assert!(!said(&t).contains("sample-"));
+    let codes = t.items.iter().filter(|i| i.node.role() == Role::ListItem);
+    let codes: Vec<_> = codes.map(|i| i.node.label().unwrap()).collect();
+    assert_eq!(
+        (codes.len(), codes[0], codes[9]),
+        (10, "sample-0000", "sample-0009")
+    );
     let saved = named(&t, web!("auth.codes.saved"));
     assert_eq!(saved.node.role(), Role::CheckBox);
     assert_eq!(saved.node.toggled(), Some(accesskit::Toggled::False));
@@ -1271,6 +1276,35 @@ fn a_step_is_read_as_a_dialog_without_the_key_or_the_codes() {
     let saved = named(&t, web!("auth.codes.saved"));
     assert_eq!(saved.node.toggled(), Some(accesskit::Toggled::True));
     named(&t, web!("security.codesDone"));
+}
+
+/// A share that starts while the codes are up hides them from the screen and
+/// from what may read it aloud there, and moves nothing.
+#[test]
+fn new_codes_are_neither_shown_nor_read_on_a_shared_screen() {
+    let shot = |shared: bool, code: &str| {
+        let mut c = scene(1280, 800, Page::Login);
+        c.security_told(Told::Step(Enrollment::Save(vec![Secret::new(code.into())])));
+        if shared {
+            let mut voice = stellarr_client::voice::fixture();
+            voice.connected = true;
+            voice.capture(Some(stellarr_client::voice::Source::Screen));
+            c.voice = Some(voice);
+        }
+        let mut s = Surface::new(1280, 800);
+        c.paint_security_step(&mut s);
+        let t = tree(&c);
+        let saved = named(&t, web!("auth.codes.saved")).node.bounds();
+        (s.pixels().to_vec(), said(&t), saved)
+    };
+    let (one, words, saved) = shot(false, "AAAA-1111");
+    assert!(words.contains("AAAA-1111"));
+    assert!(one != shot(false, "BBBB-2222").0);
+    let (one, words, shared) = shot(true, "AAAA-1111");
+    assert!(!words.contains("AAAA-1111"));
+    assert!(words.contains(crate::appearance::code_hidden()));
+    assert!(one == shot(true, "BBBB-2222").0);
+    assert_eq!(saved, shared);
 }
 
 #[test]

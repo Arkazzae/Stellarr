@@ -2090,7 +2090,7 @@ fn the_page_puts_its_words_on_the_browsers_rows() {
                 .find(|&y| (x..x + wide).any(|x| ink(x, y)));
             assert_eq!(row, Some(last), "{w}");
         }
-        let (_, said) = login.reading();
+        let (_, said) = login.reading(false);
         let foot = said.iter().find(|s| s.words.starts_with("Nie masz konta?"));
         assert_eq!(foot.unwrap().rect.height, 21 * lines, "{w}");
     }

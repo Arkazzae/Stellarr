@@ -115,7 +115,7 @@ Known differences:
 
 **Web:** `components/room/panels/`, `containers/useThreadLayout.ts`. **Desktop:** `channel_panel.rs`, `channel_panel/`. See [threads](threads.md).
 
-In a thread, the author, toolbar, links, spoilers, code, cards, players, files, polls, events and reactions of each message on screen are Tab stops and are read to screen readers, and Tab leaves a docked thread at both ends.
+In a thread, the author, toolbar, links, spoilers, code, cards, players, files, polls, events and reactions of each message on screen are Tab stops and are read to screen readers, and Tab leaves a docked thread at both ends. A thread or a channel panel that covers the room whole leaves the room out of the Tab order and of what a screen reader reads; on the web both still go through it.
 
 Known differences:
 
@@ -156,7 +156,7 @@ Known differences:
 
 - The account's key stays on the device between runs in a file sealed under a key that the system's key store holds, where a browser keeps it in its own storage. Without a key store it stays in memory until sign-out or quitting.
 - A record of confirmed codes that does not read is never written over: every contact counts as reported different until a code is confirmed, every conversation asks before plaintext, and a consent given meanwhile holds only until the app quits.
-- A new recovery code is never shown on a shared screen: the settings hold it back, and the messages side stops the share before it shows a recovery code or a safety code.
+- A new recovery code is never shown on a shared screen: the settings hold it back, as they do new backup codes, and the messages side stops the share before it shows a recovery code or a safety code.
 
 ## Voice, video and sharing
 

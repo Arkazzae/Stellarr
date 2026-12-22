@@ -771,13 +771,8 @@ impl Login {
 
     pub(super) fn codes_page(&self, p: &mut Pen) {
         self.header(p, web!("auth.codes.title"), web!("auth.codes.description"));
-        const TRACKING: u32 = 20;
-        let room = pen::plate_room(p.w);
-        let codes = self.codes.iter();
-        let lines: Vec<&str> = codes
-            .flat_map(|c| mono::wrap_tracked(c.reveal(), 13, TRACKING, room))
-            .collect();
-        p.plate_tracked(&lines, 600, TRACKING);
+        let codes: Vec<&str> = self.codes.iter().map(|c| c.reveal()).collect();
+        p.codes(web!("auth.codes.title"), &codes);
         p.space(16);
         let copy = if self.copied {
             web!("auth.codes.copied")

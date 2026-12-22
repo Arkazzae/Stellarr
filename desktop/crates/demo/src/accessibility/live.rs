@@ -60,6 +60,9 @@ pub(crate) enum Line {
 pub(crate) enum Kind {
     Heading,
     Copy,
+    /// A list by its name, and each of what stands in it.
+    List,
+    Item,
     /// Said as it appears: politely, or at once.
     Status,
     Alert,
