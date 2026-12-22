@@ -267,12 +267,7 @@ impl ChatScene {
         let x = r.x + look.pad;
         let y = r.y + in_input(size, r.height);
         let right = r.x + r.width as i32 - 9;
-        // At 16 px only the heavy cuts are baked: the message text's 16.5 px
-        // stands in.
-        let face = match size {
-            16 => Face::regular(size).and_a_half(),
-            _ => Face::regular(size),
-        };
+        let face = Face::new(size, 400);
         let at = face.caret_x(&d.body, d.caret) as i32;
         // A long text moves under the caret at the field's end.
         let start = x - (x + at + 1 - right).max(0);
