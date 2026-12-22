@@ -236,18 +236,19 @@ async fn a_call_of_two_goes_on_through_a_restart_of_the_server() {
 
     // A private call, and a server that is killed. Whoever is back first
     // waits for the other.
-    let View::Invited(_, _, list) = sides[1].ask(Op::Invite("owner".into())).await else {
-        panic!("invite")
+    let list = match sides[1].ask(Op::Invite("owner".into())).await {
+        View::Invited(_, _, list) => list,
+        other => panic!("invite: {other:?}"),
     };
     let request = list.requests[0].id.clone();
     let accepted = sides[0].ask(Op::Accept(request)).await;
     assert!(matches!(accepted, View::List(_)), "{accepted:?}");
     let mut conversation = String::new();
     for (side, peer) in sides.iter_mut().zip(&peers) {
-        let View::Conversation(_, id, _) = side.ask(Op::Open(peer.clone())).await else {
-            panic!("open")
+        conversation = match side.ask(Op::Open(peer.clone())).await {
+            View::Conversation(_, id, _) => id,
+            other => panic!("open: {other:?}"),
         };
-        conversation = id;
     }
     for (side, peer) in sides.iter_mut().zip(&peers) {
         side.voice.call(&conversation, "Rozmowa", peer, false);
@@ -260,8 +261,9 @@ async fn a_call_of_two_goes_on_through_a_restart_of_the_server() {
     // The same with encryption, under keys this device keeps meanwhile.
     let mut codes = vec![];
     for side in &mut sides {
-        let View::Prepared(Some(code)) = side.ask(Op::Prepare).await else {
-            panic!("prepare")
+        let code = match side.ask(Op::Prepare).await {
+            View::Prepared(Some(code)) => code,
+            other => panic!("prepare: {other:?}"),
         };
         let set = side.ask(Op::Setup(code.clone())).await;
         assert!(matches!(set, View::Prepared(None)), "{set:?}");
@@ -288,7 +290,11 @@ async fn a_call_of_two_goes_on_through_a_restart_of_the_server() {
     let end = Instant::now() + Duration::from_secs(20);
     let ended = |event| matches!(event, Event::Voice(Update::Failed(..)));
     while !sides[0].client.try_recv().is_some_and(ended) {
-        assert!(Instant::now() < end, "the call was not declined");
+        if Instant::now() > end {
+            let said = std::iter::from_fn(|| sides[1].client.try_recv());
+            let said: Vec<_> = said.filter(|e| matches!(e, Event::Social(_))).collect();
+            panic!("the call was not declined: {said:?}");
+        }
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
     drop(sides);
