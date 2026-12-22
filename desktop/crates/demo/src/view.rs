@@ -685,6 +685,7 @@ impl ChatScene {
             self.draw_social(s);
             // The dock in the messages rail opens its panel and the
             // soundboard as the server rail's does.
+            self.paint_link_note(s);
             if !self.stage_shown() {
                 self.paint_pop(s);
             }
@@ -757,6 +758,7 @@ impl ChatScene {
         self.paint_account_panel(s);
         self.paint_activity_overlay(s);
         self.paint_server_sheet(s);
+        self.paint_link_note(s);
         if !self.stage_shown() {
             self.paint_pop(s);
         }

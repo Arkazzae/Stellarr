@@ -39,6 +39,8 @@ pub(crate) enum Call {
 const HANG: Color = rgb(171, 48, 62);
 const WARN: Color = rgb(232, 179, 76);
 const DANGER_SOFT: Color = Color::rgba(255, 131, 136, 40);
+/// `.ds-time`, but for its accent tone.
+const CLOCK: Face = Face::new(12, 400).tabular();
 /// The dock while the call's view is up, which has its controls: the status
 /// line alone.
 const LINE_ONLY: u32 = 52;
@@ -52,6 +54,8 @@ pub(crate) struct Clock {
     since: Option<u64>,
     seconds: u64,
     next: Option<u64>,
+    /// The pointer is on it.
+    over: bool,
 }
 /// How the status line words the call: waiting, a warning, a failure or your own share.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -88,15 +92,40 @@ impl Call {
 pub(crate) fn headline(v: &Controller) -> Option<(&'static str, Tone)> {
     if !v.connected {
         Some((web!("shell.voiceConnecting"), Tone::Busy))
-    } else if v.link_quality() == Quality::Poor {
-        Some((web!("shell.voiceDegraded"), Tone::Warn))
     } else if v.sharing() {
         Some((web!("shell.voiceScreen"), Tone::Acc))
+    } else if v.unsteady() {
+        Some((web!("shell.voiceDegraded"), Tone::Warn))
     } else if v.direct().is_some() && v.participants().len() < 2 {
         Some((web!("dm.calling"), Tone::Busy))
     } else {
         None
     }
+}
+
+/// The link's quality and round trip, for a pointer on the clock and for a
+/// screen reader: the line itself says words only when something is wrong.
+/// None while it says that the call is not up, or that your screen is out.
+pub(crate) fn link_words(v: &Controller) -> Option<String> {
+    if !v.connected || v.sharing() {
+        return None;
+    }
+    let quality = match v.link_quality() {
+        Quality::Unknown => None,
+        Quality::Good => Some(web!("shell.voiceQualityGood")),
+        Quality::Fair => Some(web!("shell.voiceQualityFair")),
+        Quality::Poor => Some(web!("shell.voiceQualityPoor")),
+    };
+    Some(match quality.zip(v.link_reading()) {
+        Some((quality, (rtt, _))) => tr_fmt!(
+            "Jakość połączenia: {}, opóźnienie {} ms.",
+            "Connection quality: {}, latency {} ms.",
+            "Verbindungsqualität: {}, Latenz: {} ms.",
+            quality,
+            rtt.round()
+        ),
+        None => web!("shell.voiceQualityMeasuringDetail").into(),
+    })
 }
 
 /// The text cut to `space` with an ellipsis, or nothing when not even that fits.
@@ -480,6 +509,38 @@ impl ChatScene {
         }
         cx + 14
     }
+    /// Where the clock stands in the status line, unless words are there.
+    fn clock_rect(&self) -> Option<Rect> {
+        let v = self.live_call()?;
+        if headline(v).is_some() || self.activity_away().is_some() {
+            return None;
+        }
+        let (list, _) = self.dock_layout();
+        let (_, r) = list.into_iter().find(|(c, _)| *c == Call::Status)?;
+        let w = CLOCK.width(&clock(self.shell.clock.seconds));
+        let x = r.x + r.width as i32 - 6 - w as i32;
+        Some(Rect::new(x, r.y + (r.height as i32 - 18) / 2, w, 18))
+    }
+    /// Whether the pointer came onto the clock or left it.
+    pub(crate) fn clock_pointed(&mut self) -> bool {
+        let over = self
+            .pointer
+            .is_some_and(|(x, y)| self.clock_rect().is_some_and(|r| r.contains(x, y)));
+        std::mem::replace(&mut self.shell.clock.over, over) != over
+    }
+    /// How the call's link does, over the clock while the pointer rests there.
+    pub(crate) fn paint_link_note(&self, s: &mut Surface) {
+        let free = self.shell_hover() == Some(Control::Call(Call::Status))
+            && self.shell.pop.menu.is_none()
+            && self.focus.pressed.is_none();
+        let Some(((x, y), at)) = self.pointer.filter(|_| free).zip(self.clock_rect()) else {
+            return;
+        };
+        let words = self.live_call().and_then(link_words);
+        if let Some(words) = words.filter(|_| at.contains(x, y)) {
+            self.title_note(s, "dock link", at, &words)
+        }
+    }
     /// The status line: faces, the channel, the clock or what is wrong.
     fn paint_status(&self, s: &mut Surface, v: &Controller, r: Rect) {
         let control = Control::Call(Call::Status);
@@ -527,7 +588,11 @@ impl ChatScene {
         };
         // `.ds-time` is 12 px with tabular figures, 550 in the accent tone;
         // `.ds-name` is 13.5 px at 600.
-        let time = Face::new(12, if color == LILAC { 550 } else { 400 }).tabular();
+        let time = if color == LILAC {
+            Face::new(12, 550).tabular()
+        } else {
+            CLOCK
+        };
         let title = Face::new(13, 600);
         let tw = time.width(&words) as i32;
         let name = v.current.map_or("", |i| v.rooms[i].name.as_str());
@@ -774,18 +839,49 @@ pub(super) mod tests {
         );
         scene.voice_update(Update::Connected(2));
         assert_eq!(headline(scene.voice.as_ref().unwrap()), None);
+        // A slow link is told on the clock; only a broken one takes its place.
         for _ in 0..4 {
             scene.voice_update(Update::Link(2, Some(420), 0.0));
         }
-        assert_eq!(scene.voice.as_ref().unwrap().link_quality(), Quality::Poor);
+        assert_eq!(headline(scene.voice.as_ref().unwrap()), None);
+        scene.voice_update(Update::Unsteady(2, true));
         assert_eq!(
             headline(scene.voice.as_ref().unwrap()),
             Some((web!("shell.voiceDegraded"), Tone::Warn))
         );
-        for _ in 0..8 {
-            scene.voice_update(Update::Link(2, Some(40), 0.0));
+        scene.voice.as_mut().unwrap().capture(Some(Source::Screen));
+        assert_eq!(
+            headline(scene.voice.as_ref().unwrap()),
+            Some((web!("shell.voiceScreen"), Tone::Acc))
+        );
+        scene.voice.as_mut().unwrap().capture(None);
+        scene.voice_update(Update::Unsteady(2, false));
+        assert_eq!(headline(scene.voice.as_ref().unwrap()), None);
+    }
+    #[test]
+    fn voice_clock_tells_the_links_quality_and_round_trip() {
+        let mut scene = call(1280, 800);
+        let status = Control::Call(Call::Status);
+        let read = |scene: &ChatScene| scene.footer_words(status).unwrap().1;
+        let measuring = web!("shell.voiceQualityMeasuringDetail");
+        assert_eq!(read(&scene).as_deref(), Some(measuring));
+        for _ in 0..2 {
+            scene.voice_update(Update::Link(1, Some(187), 0.0));
         }
-        assert_eq!(scene.voice.as_ref().unwrap().link_quality(), Quality::Good);
+        let words = "Jakość połączenia: średnia, opóźnienie 187 ms.";
+        assert_eq!(read(&scene).as_deref(), Some(words));
+        // The channel's name beside the clock says nothing more.
+        let at = scene.clock_rect().unwrap();
+        let line = at.y + 9;
+        scene.event(Event::Move(at.x - 20, line), 0);
+        assert!(!scene.shell.clock.over);
+        assert!(scene.event(Event::Move(at.x + 4, line), 0));
+        assert!(scene.shell.clock.over);
+        assert!(scene.event(Event::Leave, 0));
+        assert!(!scene.shell.clock.over);
+        // Your screen's words are not the clock.
+        scene.voice.as_mut().unwrap().capture(Some(Source::Screen));
+        assert!(scene.clock_rect().is_none() && read(&scene).is_none());
     }
     /// Writes one frame as a PPM next to the others of this run.
     pub(crate) fn shot(scene: &ChatScene, name: &str) {

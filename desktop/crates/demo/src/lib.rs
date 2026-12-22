@@ -710,9 +710,9 @@ impl ChatScene {
                     return true;
                 }
                 let hit = self.hit();
-                let bars = self.bars_changed();
+                let seen = self.bars_changed() | self.clock_pointed();
                 if self.focus.hovered == hit {
-                    return bars;
+                    return seen;
                 }
                 self.focus.hovered = hit;
                 // A rail row shows its cog under the pointer and moves its

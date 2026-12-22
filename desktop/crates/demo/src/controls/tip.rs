@@ -1,5 +1,6 @@
 //! `Tooltip`: the short dark note on a control.
 use super::*;
+use std::hash::Hash;
 
 const FACE: Face = Face::new(12, 400);
 
@@ -43,6 +44,21 @@ impl Kit<'_> {
         for (i, line) in lines.iter().enumerate() {
             let y = r.y + 6 + 16 * i as i32 + centred_in(12, 1600, 16);
             FACE.draw(s, r.x + 12, y, line, ROOM);
+        }
+    }
+}
+
+impl ChatScene {
+    /// The web's `title`: `words` on what the pointer rests on, as long
+    /// after it came there as a browser takes. Another `id` waits anew.
+    pub(crate) fn title_note(&self, s: &mut Surface, id: impl Hash, at: Rect, words: &str) {
+        let shown = s.ease_in("title", id, 0., 1., FAST.after(500));
+        if shown > 0. {
+            let window = (self.geometry.w, self.geometry.h);
+            let all = Rect::new(0, 0, window.0, window.1);
+            s.group(Pose::faded(shown), all, |s| {
+                self.kit(Place::Sheet, ROOM).tip(s, at, words, window)
+            });
         }
     }
 }

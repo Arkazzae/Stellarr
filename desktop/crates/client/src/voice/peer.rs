@@ -632,6 +632,7 @@ pub(super) async fn run(
     let mut play = interval(Duration::from_millis(10));
     play.set_missed_tick_behavior(MissedTickBehavior::Skip);
     let mut ice_lost: Option<Instant> = None;
+    let mut unsteady = false;
     let mut buf = [0; 4096];
     let mut active = false;
     let mut muted = true;
@@ -697,6 +698,11 @@ pub(super) async fn run(
             decoders.clear();
             (ice_lost, session_up) = (None, false);
             link.forget_session();
+        }
+        let broken = active && (!session_up || ice_lost.is_some());
+        if std::mem::replace(&mut unsteady, broken) != broken {
+            out.emit(Event::Voice(Update::Unsteady(target.generation, broken)))
+                .await;
         }
         for user in link.announced.drain(..) {
             chimes.announce(user, Instant::now(), current.board.arrivals);

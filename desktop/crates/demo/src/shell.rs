@@ -1618,8 +1618,8 @@ pub(crate) use account::Part as AccountPart;
 #[cfg(test)]
 pub(crate) use media::fixture_picture;
 pub(crate) use media::{
-    ActivityBar, Call, SlotInput, SlotKey, StageActivity, ellipsize, ellipsize_face, noise_hint,
-    noise_label, video,
+    ActivityBar, Call, SlotInput, SlotKey, StageActivity, ellipsize, ellipsize_face, link_words,
+    noise_hint, noise_label, video,
 };
 pub use media::{Edge, PIP_SIZE, POPOUT_SIZE, PipInput, Windows};
 pub(crate) use motion::{SideKey, fade, mix};

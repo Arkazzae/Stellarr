@@ -1310,6 +1310,10 @@ macro_rules! web {
     ("shell.voiceDegraded") => { tr!("Połączenie niestabilne", "Unstable connection", "Instabile Verbindung") };
     ("shell.voiceJoinSound") => { tr!("Dźwięk dołączenia", "Join sound", "Beitrittston") };
     ("shell.voiceJoinSoundDetail") => { tr!("Krótki sygnał, gdy ktoś wchodzi na kanał głosowy.", "A short cue when someone enters a voice channel.", "Ein kurzer Hinweis, wenn jemand einen Sprachkanal betritt.") };
+    ("shell.voiceQualityFair") => { tr!("średnia", "fair", "mäßig") };
+    ("shell.voiceQualityGood") => { tr!("dobra", "good", "Gut") };
+    ("shell.voiceQualityMeasuringDetail") => { tr!("Trwa pomiar jakości połączenia.", "Measuring connection quality.", "Messung der Verbindungsqualität.") };
+    ("shell.voiceQualityPoor") => { tr!("słaba", "poor", "schlecht") };
     ("shell.voiceScreen") => { tr!("Twój ekran", "Your screen", "Ihr Bildschirm") };
     ("soundboard.playFailed") => { tr!("Nie udało się odtworzyć dźwięku.", "Could not play the sound.", "Ich konnte den Sound nicht spielen.") };
     ("sounds.inCall") => { tr!("W rozmowie", "In a call", "In einem Anruf") };

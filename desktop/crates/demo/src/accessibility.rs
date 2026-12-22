@@ -298,12 +298,16 @@ impl ChatScene {
                 let name = self.activity_away()?;
                 Some((
                     tr_fmt!("Wróć do {}", "Back to {}", "Zurück zu {}", name),
-                    None,
+                    shell::link_words(self.voice.as_ref()?),
                 ))
             }
             // The open panel's background takes presses, not a name.
             Control::Call(shell::Call::Pop) => None,
-            Control::Call(call) => Some((call.label(self.voice.as_ref()?).to_owned(), None)),
+            Control::Call(call) => {
+                let v = self.voice.as_ref()?;
+                let about = (call == shell::Call::Status).then(|| shell::link_words(v));
+                Some((call.label(v).to_owned(), about.flatten()))
+            }
             Control::Admin => Some((web!("common.openSettings").to_owned(), None)),
             Control::AccountMenu => {
                 let (name, state) = self.account_words();

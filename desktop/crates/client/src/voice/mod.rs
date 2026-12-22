@@ -5,6 +5,7 @@ pub mod check;
 mod devices;
 mod fx;
 pub mod keys;
+mod link;
 mod people;
 mod preferences;
 pub mod problem;
@@ -14,6 +15,7 @@ mod talk;
 mod video;
 pub use devices::{DeviceKind, Fallback};
 pub use fx::Fx;
+pub use link::Quality;
 pub use settings::{Dial, Switch};
 pub use stage::Tile;
 pub use video::{Picture, Source};
@@ -86,14 +88,6 @@ pub struct Activity {
     pub name: String,
     pub participants: Vec<String>,
 }
-/// The link's tier, by the web's thresholds: the worse of round trip and loss wins.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Quality {
-    Unknown,
-    Good,
-    Fair,
-    Poor,
-}
 #[derive(Debug)]
 pub enum Update {
     Activity(u64, Option<Activity>),
@@ -115,6 +109,9 @@ pub enum Update {
     Speakers(u64, Vec<String>),
     /// Round trip in milliseconds and the worse direction's loss fraction.
     Link(u64, Option<u32>, f32),
+    /// Whether the connection of a call that was up is broken, until it or
+    /// the one that replaces it works.
+    Unsteady(u64, bool),
     Roster(Roster),
     Connected(u64),
     /// The call gave up replacing its lost media session, as the web's
@@ -184,8 +181,9 @@ pub struct Controller {
     chime: Option<audio::memo::Playback>,
     /// What last went wrong, until the next join or a retry clears it.
     pub problem: Option<problem::Problem>,
-    /// Smoothed round trip (ms) and loss of the current seat's media link.
-    link: Option<(f32, f32)>,
+    /// The current seat's media link.
+    link: link::Link,
+    unsteady: bool,
     opened_mic: bool,
     talk_open: bool,
     cut: bool,
@@ -265,7 +263,8 @@ fn fresh_controller(
             fx_seq: 0,
             chime: None,
             problem: None,
-            link: None,
+            link: Default::default(),
+            unsteady: false,
             opened_mic: false,
             talk_open: false,
             cut: false,
@@ -516,7 +515,8 @@ impl Controller {
             self.encrypted = false;
         }
         self.generation += 1;
-        self.link = None;
+        self.link = Default::default();
+        self.unsteady = false;
         self.activity = None;
         self.playing.clear();
         self.fx.clear();
@@ -627,22 +627,21 @@ impl Controller {
         }
         self.fx.push_back((self.fx_seq, fx));
     }
-    /// The smoothed round trip in milliseconds and loss fraction, if measured.
+    /// The last round trip in milliseconds and loss fraction, if measured.
     pub fn link_reading(&self) -> Option<(f32, f32)> {
-        self.link
+        self.link.reading()
+    }
+    /// Whether the call's connection broke and does not work again yet.
+    pub fn unsteady(&self) -> bool {
+        self.unsteady
     }
     /// Classified like the web client's link quality, from readings every two seconds.
     pub fn link_quality(&self) -> Quality {
-        match self.link {
-            _ if !self.connected => Quality::Unknown,
-            None => Quality::Unknown,
-            Some((rtt, loss)) if loss >= 0.08 || rtt >= 300. => Quality::Poor,
-            Some((rtt, loss)) if loss >= 0.02 || rtt >= 150. => Quality::Fair,
-            Some(_) => Quality::Good,
+        if self.connected {
+            self.link.quality()
+        } else {
+            Quality::Unknown
         }
-    }
-    pub fn latency_ms(&self) -> Option<u32> {
-        self.link.map(|l| l.0.round() as u32)
     }
     pub fn level(&self, user: &str) -> u8 {
         self.people.get(user).volume
@@ -785,13 +784,8 @@ impl Controller {
             }
             Update::Picture(g, t, p) if g == self.generation => self.picture(t, p),
             Update::Speakers(g, ids) if g == self.generation => self.stage.speakers = ids,
-            Update::Link(g, rtt, loss) if g == self.generation => {
-                let rtt = rtt.map_or(self.link.map_or(0., |l| l.0), |ms| ms as f32);
-                let loss = loss.clamp(0., 1.);
-                self.link = Some(self.link.map_or((rtt, loss), |(r, l)| {
-                    (r + (rtt - r) * 0.5, l + (loss - l) * 0.5)
-                }));
-            }
+            Update::Link(g, rtt, loss) if g == self.generation => self.link.observe(rtt, loss),
+            Update::Unsteady(g, broken) if g == self.generation => self.unsteady = broken,
             Update::VideoError(g, epoch, kind)
                 if g == self.generation
                     && epoch
