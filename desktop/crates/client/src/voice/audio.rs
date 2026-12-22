@@ -673,8 +673,9 @@ impl Mixer {
         }
     }
     /// The next 20 ms for the speaker, to be heard `at`: voices, the same
-    /// on both sides, and the soundboard at the output level, then the
-    /// call's own sounds and what plays beside it at theirs.
+    /// on both sides, at the output level, then the soundboard, the call's
+    /// own sounds and what plays beside it, each at its own level alone, as
+    /// on the web.
     fn frame(
         &mut self,
         board: &mut super::board::Stage,
@@ -684,7 +685,6 @@ impl Mixer {
         heard: &mut impl FnMut(&str),
     ) -> [sound::Pair; N] {
         let mut sum = [[0f32; 2]; N];
-        board.mix(&mut sum, at);
         let mut pcm = [0f32; N];
         for (mid, t) in &mut self.peers {
             match t.next(now, &mut pcm) {
@@ -705,6 +705,7 @@ impl Mixer {
         }
         let level = |x: f32| x * self.tuning.output_volume as f32 / 100.;
         let mut out = sum.map(|pair| pair.map(level));
+        board.mix(&mut out, at);
         if let Some(sounds) = sounds {
             sounds.mix(&mut out);
         }
@@ -1004,6 +1005,21 @@ fn a_new_output_level_plays_on_without_a_break() {
         );
     }
     assert!(moved.voices_played() > 20);
+}
+
+#[test]
+fn the_output_level_leaves_the_soundboard_at_its_own() {
+    let clip = super::board::Pcm(vec![[0.5, 0.25]; N * 8].into());
+    let mut board = super::board::Stage::auditioning(clip, 50);
+    let mut mixer = Mixer::new().unwrap();
+    let mut routes = super::devices::Routes::default();
+    for output in [100, 40, 0] {
+        routes.tuning.output_volume = output;
+        mixer.configure(&routes).unwrap();
+        let now = Instant::now();
+        let frame = mixer.frame(&mut board, None, now, now, &mut |_| {});
+        assert_eq!(frame, [[0.25, 0.125]; N], "at {output}%");
+    }
 }
 
 #[test]

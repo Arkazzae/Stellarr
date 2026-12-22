@@ -283,6 +283,21 @@ impl Stage {
         active
     }
 }
+#[cfg(test)]
+impl Stage {
+    /// A board that plays `pcm` to you alone at `volume`.
+    pub fn auditioning(pcm: Pcm, volume: u8) -> Self {
+        let mut board = Self::default();
+        let controls = Controls {
+            volume,
+            seq: 1,
+            action: Action::Preview(pcm),
+            ..Default::default()
+        };
+        board.apply(&controls, false);
+        board
+    }
+}
 #[test]
 fn scheduled_local_mix_tracks_volume_and_stops() {
     let mut board = Stage::default();

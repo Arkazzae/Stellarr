@@ -361,7 +361,7 @@ impl Controller {
         })
     }
     /// A room sound outside a call, left and right on the speaker that
-    /// plays messages' sounds.
+    /// plays messages' sounds, at the soundboard's level alone as in one.
     pub(in crate::voice) fn play_sound(
         &self,
         pcm: crate::voice::board::Pcm,
@@ -381,7 +381,7 @@ impl Controller {
         if self.tx.is_closed() {
             return Err(DEVICE);
         }
-        let gain = self.routes.tuning.output_volume as f32 * level as f32 / 10000.;
+        let gain = f32::from(level) / 100.;
         let feed = Feed::start(player::Route::Tap, 0., gain, move |feed| feed(&pcm.0))?;
         Ok(Playback {
             stop: Flag::default(),
