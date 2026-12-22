@@ -445,7 +445,8 @@ impl ChatScene {
             self.active,
             Op::Activity(Request::List(place.clone())),
         ));
-        self.activity.picker = Some(Box::new(picker::Picker::new(place, channel)));
+        let picker = Box::new(picker::Picker::new(place, channel));
+        self.activity.picker = Some(picker);
     }
     /// The call's activity button, there only while you are not inside the
     /// call's activity, as the web's `CallStage`: the picker for the call.
@@ -477,17 +478,22 @@ impl ChatScene {
                 self.activity.remember_icons(&library);
                 self.activity.call.listed(&place, &library);
                 self.follow_toward();
-                if let Some(p) = self.activity.picker.as_mut().filter(|p| p.place == place) {
+                if let Some(p) = self
+                    .activity
+                    .picker
+                    .as_deref_mut()
+                    .filter(|p| p.place == place)
+                {
                     p.listed(library)
                 }
             }
-            View::Refused(place, Some(install), reason) => {
+            View::Refused(place, install, reason) => {
                 let a = &mut self.activity;
                 if a.launching.as_ref() == Some(&(place.clone(), install.clone())) {
                     a.launching = None;
                     a.replacing = None;
                 }
-                match a.picker.as_mut() {
+                match a.picker.as_deref_mut() {
                     Some(p) => {
                         p.refuse(install, reason);
                         // The refusal may mean the catalogue changed.
@@ -500,9 +506,14 @@ impl ChatScene {
                     None => a.say(language::worker_message(reason)),
                 }
             }
-            View::Refused(place, None, reason) => {
-                if let Some(p) = self.activity.picker.as_mut().filter(|p| p.place == place) {
-                    p.failed(reason)
+            View::Unlisted(place, status, reason) => {
+                if let Some(p) = self
+                    .activity
+                    .picker
+                    .as_deref_mut()
+                    .filter(|p| p.place == place)
+                {
+                    p.failed(status, reason)
                 }
             }
             View::Playing(place, handle, state) => self.play(place, handle, *state),
@@ -611,7 +622,7 @@ impl ChatScene {
     /// picker is never taken for its list.
     pub(super) fn activity_error(&mut self, error: &'static str) -> bool {
         let a = &mut self.activity;
-        let Some(p) = a.picker.as_mut() else {
+        let Some(p) = a.picker.as_deref_mut() else {
             let Some((place, install)) = a.launching.take() else {
                 return false;
             };
@@ -634,7 +645,7 @@ impl ChatScene {
     /// call's bar offers to join.
     pub(super) fn activity_watch(&self) -> Option<Target> {
         let a = &self.activity;
-        let open = a.picker.as_ref().filter(|p| p.library.is_some());
+        let open = a.picker.as_deref().filter(|p| p.library.is_some());
         open.map(|p| p.place.as_str())
             .filter(|p| *p != PERSONAL)
             .or_else(|| a.call.watched())
@@ -646,10 +657,15 @@ impl ChatScene {
             self.activity.call.listed(place, library);
             self.follow_toward();
         }
-        if let Some(p) = self.activity.picker.as_mut().filter(|p| p.place == place) {
+        if let Some(p) = self
+            .activity
+            .picker
+            .as_deref_mut()
+            .filter(|p| p.place == place)
+        {
             match result {
                 Ok(library) => p.listed(library),
-                Err(error) => p.failed(error),
+                Err(error) => p.failed(0, error),
             }
         }
     }
@@ -663,7 +679,16 @@ impl ChatScene {
     }
     /// A scheduled list: the picker's retry, or a refresh after a refusal.
     pub fn poll_activity(&mut self, now: u64) -> Option<(usize, Op)> {
-        let p = self.activity.picker.as_mut()?;
+        let offline = self.activity_offline();
+        let p = self.activity.picker.as_deref_mut()?;
+        // The list is asked for as soon as the connection is back.
+        if offline {
+            p.offline = true;
+            return None;
+        }
+        if std::mem::take(&mut p.offline) {
+            p.due = Some(now);
+        }
         if self.live.is_none() || now < p.due? {
             return None;
         }
@@ -673,7 +698,7 @@ impl ChatScene {
     }
     pub(crate) fn activity_deadline(&self) -> Option<u64> {
         let a = &self.activity;
-        let p = a.picker.as_ref();
+        let p = a.picker.as_deref();
         let counting = p
             .and_then(|p| p.failure.as_ref())
             .is_some_and(|f| f.retry_at.is_some_and(|t| t > a.clock));
@@ -704,7 +729,7 @@ impl ChatScene {
         let second = before / 1000 != now / 1000;
         a.clock = now;
         let mut redraw = false;
-        if let Some(p) = a.picker.as_mut() {
+        if let Some(p) = a.picker.as_deref_mut() {
             if let Some(f) = p.failure.as_mut()
                 && f.retry_at.is_none()
             {
@@ -916,7 +941,7 @@ impl ChatScene {
         if a.launching.is_some() || self.live.is_none() {
             return;
         }
-        if let Some(p) = a.picker.as_mut() {
+        if let Some(p) = a.picker.as_deref_mut() {
             p.refused.retain(|(i, _)| *i != entry.install);
         }
         a.launching = Some((place.clone(), entry.install.clone()));
@@ -944,7 +969,7 @@ impl ChatScene {
         s.menu = false;
         let (place, channel) = (s.place.clone(), s.channel.clone());
         self.open_activities(place, channel);
-        if let Some(p) = self.activity.picker.as_mut() {
+        if let Some(p) = self.activity.picker.as_deref_mut() {
             p.change = true;
         }
     }

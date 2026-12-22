@@ -5,13 +5,19 @@ use stellarr_client::chat_ops::activities::{
 use stellarr_client::live::{Changes, Page, Read};
 
 /// The voice fixture's first room, which `in_call` joins.
-const VOICE: &str = "Przy ognisku";
+pub(super) const VOICE: &str = "Przy ognisku";
 const QUIZ: &str = "4f1b2a9e-3c8d-4b7a-9e2f-1a2b3c4d5e6f";
 const BOARD: &str = "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d";
 const FARM: &str = "1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f";
 const TUBE: &str = "2b3c4d5e-6f70-4182-9394-a5b6c7d8e9f0";
 
-fn entry(install: &str, name: &str, description: &str, categories: &[&str], solo: bool) -> Entry {
+pub(super) fn entry(
+    install: &str,
+    name: &str,
+    description: &str,
+    categories: &[&str],
+    solo: bool,
+) -> Entry {
     Entry {
         install: install.into(),
         name: name.into(),
@@ -31,7 +37,7 @@ fn entry(install: &str, name: &str, description: &str, categories: &[&str], solo
         artwork: Default::default(),
     }
 }
-fn library(live: Option<Live>) -> Library {
+pub(super) fn library(live: Option<Live>) -> Library {
     Library {
         activities: vec![
             entry(
@@ -108,7 +114,7 @@ fn state(presence: Presence, board: Board) -> Box<State> {
 fn playing() -> Box<State> {
     state(people(), board())
 }
-fn scene(w: u32) -> ChatScene {
+pub(super) fn scene(w: u32) -> ChatScene {
     let mut c = ChatScene::connected(w, 760, "Serwer".into(), "Ja".into(), vec!["ogólny".into()]);
     c.me_id("me".into());
     c
@@ -137,11 +143,11 @@ fn enlarge(c: &mut ChatScene) {
     c.activity.session.as_mut().unwrap().mode = Mode::Room;
     c.sync_body();
 }
-fn deliver(c: &mut ChatScene, view: View) {
+pub(super) fn deliver(c: &mut ChatScene, view: View) {
     // Activity results reach the activity whichever channel they came from.
     c.chat_result(7, ResultView::Activity(Box::new(view)))
 }
-fn click(c: &mut ChatScene, r: Rect) {
+pub(super) fn click(c: &mut ChatScene, r: Rect) {
     c.event(
         Event::Move(r.x + r.width as i32 / 2, r.y + r.height as i32 / 2),
         0,
@@ -149,7 +155,7 @@ fn click(c: &mut ChatScene, r: Rect) {
     c.event(Event::Down, 0);
     c.event(Event::Up, 0);
 }
-fn picker_target(c: &ChatScene, t: picker::Target) -> Option<Rect> {
+pub(super) fn picker_target(c: &ChatScene, t: picker::Target) -> Option<Rect> {
     c.picker_layout()
         .targets()
         .into_iter()
@@ -174,7 +180,7 @@ fn choice(c: &ChatScene, i: usize) -> Rect {
     s.body.stops(parts.page())[i].0
 }
 /// Draws the scene, and with STELLARR_ACTIVITY_PPM set writes it there.
-fn shot(c: &ChatScene, name: &str) {
+pub(super) fn shot(c: &ChatScene, name: &str) {
     let (w, h) = (c.geometry.w, c.geometry.h);
     let mut s = Surface::new(w, h);
     c.draw(&mut s);
@@ -186,7 +192,7 @@ fn shot(c: &ChatScene, name: &str) {
         std::fs::write(std::path::Path::new(&dir).join(format!("{name}.ppm")), out).unwrap();
     }
 }
-fn launched(c: &mut ChatScene) -> Option<(String, String)> {
+pub(super) fn launched(c: &mut ChatScene) -> Option<(String, String)> {
     match c.take_action() {
         Some(Action::Chat(_, Op::Activity(Request::Launch(place, e)))) => Some((place, e.install)),
         _ => None,
@@ -228,7 +234,7 @@ fn picker_lays_out_joins_in_one_click_and_refuses_undeclared_cards() {
         let web = c
             .activity
             .picker
-            .as_ref()
+            .as_deref()
             .unwrap()
             .library
             .as_ref()
@@ -251,9 +257,9 @@ fn picker_lays_out_joins_in_one_click_and_refuses_undeclared_cards() {
         click(&mut c, Rect::new(quiz.x, quiz.y, quiz.width, 20));
         assert_eq!(launched(&mut c), Some((VOICE.into(), QUIZ.into())));
         shot(&c, &format!("picker-launching-{w}"));
-        deliver(&mut c, View::Refused(VOICE.into(), Some(QUIZ.into()), FULL));
+        deliver(&mut c, View::Refused(VOICE.into(), QUIZ.into(), FULL));
         assert!(c.activity.launching.is_none());
-        let p = c.activity.picker.as_ref().unwrap();
+        let p = c.activity.picker.as_deref().unwrap();
         assert_eq!(p.refused, vec![(QUIZ.to_string(), FULL)]);
         // The refusal may mean the list changed: it is read again at once.
         assert!(matches!(
@@ -309,7 +315,7 @@ fn solo_pill_search_and_categories() {
     c.open_activities(VOICE.into(), "Głośny".into());
     c.take_action();
     deliver(&mut c, View::Catalogue(VOICE.into(), library(None)));
-    let p = c.activity.picker.as_ref().unwrap();
+    let p = c.activity.picker.as_deref().unwrap();
     assert_eq!(
         p.tabs(),
         vec!["all", "games", "drawing", "media", "quiz", "tools"]
@@ -319,15 +325,15 @@ fn solo_pill_search_and_categories() {
     assert_eq!(launched(&mut c), Some((PERSONAL.into(), QUIZ.into())));
     c.activity.launching = None;
     c.event(Event::Text("tabl".into()), 0);
-    assert_eq!(c.activity.picker.as_ref().unwrap().shown(), vec![1]);
+    assert_eq!(c.activity.picker.as_deref().unwrap().shown(), vec![1]);
     shot(&c, "picker-search");
     c.event(Event::Text("xyz".into()), 0);
-    assert!(c.activity.picker.as_ref().unwrap().shown().is_empty());
+    assert!(c.activity.picker.as_deref().unwrap().shown().is_empty());
     let clear = picker_target(&c, picker::Target::Clear).unwrap();
     click(&mut c, clear);
     let group = picker_target(&c, picker::Target::Group(4)).unwrap();
     click(&mut c, group);
-    assert_eq!(c.activity.picker.as_ref().unwrap().shown(), vec![0]);
+    assert_eq!(c.activity.picker.as_deref().unwrap().shown(), vec![0]);
     // On a phone the categories are one row that moves sideways.
     let mut c = scene(320);
     c.open_activities(VOICE.into(), "Głośny".into());
@@ -342,20 +348,20 @@ fn solo_pill_search_and_categories() {
     // The wheel over the row brings it in.
     c.event(Event::Move(row.x + 40, row.y + 20), 0);
     c.event(Event::Scroll(10_000), 0);
-    assert_eq!(c.activity.picker.as_ref().unwrap().shift, most);
+    assert_eq!(c.activity.picker.as_deref().unwrap().shift, most);
     let last = picker_target(&c, picker::Target::Group(5)).unwrap();
-    assert!(last.x + last.width as i32 <= row.x + row.width as i32 - 12);
+    assert_eq!(last.x + last.width as i32, row.x + row.width as i32);
     click(&mut c, last);
-    assert_eq!(c.activity.picker.as_ref().unwrap().group, 5);
+    assert_eq!(c.activity.picker.as_deref().unwrap().group, 5);
     shot(&c, "picker-categories-320");
     // Tab to the first category moves the row back.
-    c.activity.picker.as_mut().unwrap().focus = Some(picker::Target::Search);
+    c.activity.picker.as_deref_mut().unwrap().focus = Some(picker::Target::Search);
     c.event(Event::Tab { reverse: false }, 0);
     assert_eq!(
-        c.activity.picker.as_ref().unwrap().focus,
+        c.activity.picker.as_deref().unwrap().focus,
         Some(picker::Target::Group(0))
     );
-    assert_eq!(c.activity.picker.as_ref().unwrap().shift, 0);
+    assert_eq!(c.activity.picker.as_deref().unwrap().shift, 0);
 }
 
 #[test]
@@ -364,25 +370,25 @@ fn a_list_that_fails_retries_later_and_later() {
     c.open_activities(PERSONAL.into(), String::new());
     c.take_action();
     let down = "Brak połączenia z serwerem.";
-    deliver(&mut c, View::Refused(PERSONAL.into(), None, down));
+    deliver(&mut c, View::Unlisted(PERSONAL.into(), 502, down));
     c.tick(1000);
-    assert_eq!(c.activity.picker.as_ref().unwrap().due, Some(4000));
+    assert_eq!(c.activity.picker.as_deref().unwrap().due, Some(4000));
     assert!(c.poll_activity(3999).is_none());
     assert!(c.poll_activity(4000).is_some());
     shot(&c, "picker-retry");
-    deliver(&mut c, View::Refused(PERSONAL.into(), None, down));
+    deliver(&mut c, View::Unlisted(PERSONAL.into(), 502, down));
     c.tick(5000);
-    assert_eq!(c.activity.picker.as_ref().unwrap().due, Some(11000));
+    assert_eq!(c.activity.picker.as_deref().unwrap().due, Some(11000));
     // A request the app could not hand to the worker counts the same, and
     // what fails beside it meanwhile is not the list's.
     let (_, asked) = c.poll_activity(11000).unwrap();
     c.chat_result(0, ResultView::Error("Nie ta odpowiedź."));
-    assert!(c.activity.picker.as_ref().unwrap().loading);
+    assert!(c.activity.picker.as_deref().unwrap().loading);
     c.chat_result(0, asked.refused("Zajęte."));
     c.tick(12000);
-    assert_eq!(c.activity.picker.as_ref().unwrap().due, Some(24000));
+    assert_eq!(c.activity.picker.as_deref().unwrap().due, Some(24000));
     deliver(&mut c, View::Catalogue(PERSONAL.into(), library(None)));
-    assert!(c.activity.picker.as_ref().unwrap().failure.is_none());
+    assert!(c.activity.picker.as_deref().unwrap().failure.is_none());
     assert_eq!(super::picker::retry_delay(9), 30_000);
 }
 
@@ -623,7 +629,7 @@ fn a_call_offers_its_live_activity_in_one_press() {
     c.join_live_activity();
     assert!(launched(&mut c).is_none());
     // A refusal is said by the bar for a moment, and the list read again.
-    let refused = View::Refused(VOICE.into(), Some(QUIZ.into()), FULL);
+    let refused = View::Refused(VOICE.into(), QUIZ.into(), FULL);
     deliver(&mut c, refused);
     assert_eq!(
         c.live_activity_error(),
@@ -839,7 +845,7 @@ fn the_host_swaps_the_activity_after_a_question() {
         deliver(c, View::Catalogue(VOICE.into(), lib.clone()));
     };
     change(&mut c);
-    let p = c.activity.picker.as_ref().unwrap();
+    let p = c.activity.picker.as_deref().unwrap();
     assert!(p.change);
     // The row on top names who is inside; no card offers Solo meanwhile.
     assert_eq!(c.others_inside(p), ["Iga"]);
@@ -876,11 +882,8 @@ fn the_host_swaps_the_activity_after_a_question() {
     swap(&mut c);
     // Refused: the card says why and the running room stays as it was.
     let refusal = "Zmienić aktywność może tylko osoba, która prowadzi.";
-    deliver(
-        &mut c,
-        View::Refused(VOICE.into(), Some(KOMETA.into()), refusal),
-    );
-    let p = c.activity.picker.as_ref().unwrap();
+    deliver(&mut c, View::Refused(VOICE.into(), KOMETA.into(), refusal));
+    let p = c.activity.picker.as_deref().unwrap();
     assert_eq!(p.refused, [(KOMETA.to_string(), refusal)]);
     assert!(c.activity.replacing.is_none());
     assert!(c.activity.session.is_some());
@@ -1804,7 +1807,7 @@ const QUESTION: [accesskit::Role; 4] = [
     accesskit::Role::Button,
     accesskit::Role::Status,
 ];
-fn named(c: &ChatScene, label: &str) -> bool {
+pub(super) fn named(c: &ChatScene, label: &str) -> bool {
     read(c).items.iter().any(|i| i.node.label() == Some(label))
 }
 /// What the tree says of the node named so, beyond its name.

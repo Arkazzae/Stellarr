@@ -120,11 +120,14 @@ macro_rules! web {
     ("activities.launching") => { tr!("Uruchamianie…", "Starting…", "Wird gestartet…") };
     ("activities.leave") => { tr!("Wyjdź z aktywności", "Leave activity", "Aktivität verlassen") };
     ("activities.leaveShort") => { tr!("Wyjdź", "Leave", "Verlassen") };
+    ("activities.message") => { tr!("Napisz", "Message", "Nachricht") };
     ("activities.more") => { tr!("Więcej", "More", "Mehr") };
+    ("activities.openCockpit") => { tr!("Otwórz Cockpit", "Open Cockpit", "Cockpit öffnen") };
     ("activities.owner") => { tr!("Właściciel instancji", "Instance owner", "Instanzinhaber") };
     ("activities.placeSolo") => { tr!("Solo, w oknie", "Solo, in a window", "Allein, im Fenster") };
     ("activities.players.any") => { tr!("Bez limitu", "Any number", "Beliebig viele") };
     ("activities.reconnecting") => { tr!("Ponowne łączenie…", "Reconnecting…", "Verbindung wird wiederhergestellt…") };
+    ("activities.reconnectingDetail") => { tr!("Lista aktywności wróci, gdy połączenie wróci.", "The list of activities comes back with the connection.", "Die Liste der Aktivitäten kommt mit der Verbindung zurück.") };
     ("activities.reload") => { tr!("Wczytaj grę ponownie", "Reload the game", "Spiel neu laden") };
     ("activities.retryNow") => { tr!("Spróbuj teraz", "Try now", "Jetzt versuchen") };
     ("activities.runningBackground") => { tr!("Działa w tle.", "Running in the background.", "Laufen im Hintergrund.") };

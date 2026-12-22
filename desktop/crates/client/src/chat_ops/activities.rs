@@ -2,6 +2,8 @@
 //! and frame IDs never enter the view, logs, or persistent storage.
 use super::*;
 use crate::Event;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU16, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 pub mod dock;
@@ -55,11 +57,12 @@ impl Request {
     /// activity it was to start, so that the refusal reaches what asked,
     /// whatever else waits for an answer.
     pub(super) fn refused(&self, reason: &'static str) -> View {
-        let (place, install) = match self {
-            Self::List(p) => (p, None),
-            Self::Launch(p, e) | Self::Replace(p, e) => (p, Some(e.install.clone())),
-        };
-        View::Refused(place.clone(), install, reason)
+        match self {
+            Self::List(p) => View::Unlisted(p.clone(), 0, reason),
+            Self::Launch(p, e) | Self::Replace(p, e) => {
+                View::Refused(p.clone(), e.install.clone(), reason)
+            }
+        }
     }
 }
 #[derive(Debug, Deserialize, Clone, PartialEq, Eq)]
@@ -352,8 +355,11 @@ pub enum View {
     Playing(String, Handle, Box<State>),
     Update(String, Box<State>),
     Closed(String, &'static str),
-    /// A list or launch for this place, and that install, failed.
-    Refused(String, Option<String>, &'static str),
+    /// A launch of this install for this place failed.
+    Refused(String, String, &'static str),
+    /// The list for this place failed: the server's answer, 0 where none
+    /// came, and why.
+    Unlisted(String, u16, &'static str),
 }
 #[derive(Debug)]
 pub enum Input {
@@ -451,6 +457,8 @@ struct Host {
     api: Api,
     base: String,
     me: String,
+    /// The status of the server's last answer, 0 before the first.
+    answered: Arc<AtomicU16>,
 }
 impl Host {
     async fn post(&self, path: &str, data: Value) -> ResultWire<Value> {
@@ -458,7 +466,9 @@ impl Host {
             .api
             .session(self.api.client.post(format!("{}/{path}", self.base)))
             .json(&data);
+        self.answered.store(0, Relaxed);
         let response = request.send().await.map_err(|_| NETWORK)?;
+        self.answered.store(response.status().as_u16(), Relaxed);
         match response.status().as_u16() {
             403 | 404 | 409 | 410 | 422 => {
                 let problem: Value = crate::http::decode(response).await.unwrap_or_default();
@@ -497,6 +507,7 @@ pub(crate) async fn catalogue(
         api: api.clone(),
         base: format!("{}/api/activities/{place}", api.origin),
         me: scope.user_id.clone(),
+        answered: Arc::default(),
     }
     .list(None)
     .await
@@ -509,8 +520,14 @@ pub(super) async fn execute(
     request: Request,
     updates: mpsc::Sender<Event>,
 ) -> ResultWire<View> {
-    match launch(api, scope, request.clone(), updates).await {
-        Err(error) if error != crate::SESSION => Ok(request.refused(error)),
+    let answered = Arc::default();
+    match launch(api, scope, request.clone(), updates, &answered).await {
+        Err(error) if error != crate::SESSION => Ok(match request.refused(error) {
+            View::Unlisted(place, _, reason) => {
+                View::Unlisted(place, answered.load(Relaxed), reason)
+            }
+            refused => refused,
+        }),
         done => done,
     }
 }
@@ -519,6 +536,7 @@ async fn launch(
     scope: &stellarr_cache::Scope,
     request: Request,
     updates: mpsc::Sender<Event>,
+    answered: &Arc<AtomicU16>,
 ) -> ResultWire<View> {
     if !api.origin.starts_with("https://") && !cfg!(test) {
         return Err("Katalog aktywności wymaga HTTPS.");
@@ -544,6 +562,7 @@ async fn launch(
         api: api.clone(),
         base: format!("{}/api/activities/{place}", api.origin),
         me: scope.user_id.clone(),
+        answered: answered.clone(),
     };
     let catalogue = host.list(None).await?;
     let Some(entry) = wanted else {

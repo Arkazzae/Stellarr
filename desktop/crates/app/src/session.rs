@@ -2304,7 +2304,7 @@ impl Session {
 fn an_activity_answers_even_when_the_room_that_asked_is_gone() {
     use stellarr_client::chat_ops::{ResultView, activities::View};
     let ids = ["a".to_string(), "b".to_string()];
-    let refused = View::Refused("personal".into(), None, "");
+    let refused = View::Unlisted("personal".into(), 0, "");
     let list = ResultView::Activity(Box::new(refused));
     assert_eq!(asker(&ids, "b", &list), Some(1));
     assert_eq!(asker(&ids, "gone", &list), Some(0));

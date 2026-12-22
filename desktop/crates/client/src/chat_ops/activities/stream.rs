@@ -88,6 +88,7 @@ async fn activity_room_subscription_wakes_only_its_own_reader() {
             api,
             base: String::new(),
             me: "local".into(),
+            answered: Arc::default(),
         },
         lease: json!({"access":"fixture","install":"quiz"}),
         launch: Value::Null,

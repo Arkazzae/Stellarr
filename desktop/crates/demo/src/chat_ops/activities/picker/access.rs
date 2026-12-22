@@ -12,7 +12,7 @@ impl ChatScene {
         if let Some(card) = self.swap_card() {
             return self.accessible_swap(tree, card);
         }
-        let p = self.activity.picker.as_ref().unwrap();
+        let p = self.activity.picker.as_deref().unwrap();
         let l = self.picker_layout();
         let place = if p.voice() {
             tr_fmt!("Na kanale {}", "On {}", "Auf {}", p.channel)
@@ -35,37 +35,38 @@ impl ChatScene {
             self.picker_stop(tree, p, &l, *t, *r);
         }
         let mut lines = Lines::default();
-        if let (Some((r, _)), Some(f)) = (l.banner, &p.failure) {
-            let words = format!(
-                "{} {}",
-                web!("activities.serverDown"),
-                language::worker_message(f.reason)
-            );
-            status(tree, At::Status, r, &words, Live::Polite);
+        if let Some(b) = &l.content.banner {
+            // The seconds would be read out one by one.
+            let words = match &p.failure {
+                Some(f) if b.retry.is_some() && f.status != 0 => {
+                    let error = tr_fmt!("Błąd {}.", "Error {}.", "Fehler {}.", f.status);
+                    format!("{}. {error}", web!("activities.serverDown"))
+                }
+                Some(_) if b.retry.is_some() => web!("activities.serverDown").to_owned(),
+                _ => format!("{} {}", b.title.join(" "), b.detail.join(" ")),
+            };
+            status(tree, At::Status, b.rect, &words, Live::Polite);
         }
-        if let Some(t) = &l.top {
-            let mut words: Vec<&str> = t.caption.into_iter().collect();
-            words.extend([t.name.as_str(), t.detail.as_str()]);
-            words.extend(t.note.as_deref());
-            lines.say(tree, t.rect, &words.join(", "));
+        if let Some(t) = &l.content.top {
+            let detail = t.detail.join(" ");
+            let mut words: Vec<&str> = t.caption.iter().map(|(_, c)| *c).collect();
+            words.extend([t.name.as_str(), detail.as_str()]);
+            words.extend(t.note.iter().map(|(n, ..)| n.as_str()));
+            lines.say(tree, t.row, &words.join(", "));
         }
-        if let Some(r) = l.skeleton.first() {
+        if let Some(r) = l.content.skeleton.first() {
             status(tree, At::Notice, *r, web!("common.loading"), Live::Polite);
         }
-        if let (Some(r), Some(library)) = (l.empty, &p.library) {
-            let title = if p.voice() {
-                web!("activities.emptyTitle")
-            } else {
-                web!("activities.emptySolo")
-            };
-            let body = match (library.viewer_is_owner, p.voice()) {
-                (true, true) => web!("activities.emptyOwner"),
-                (true, false) => web!("activities.emptySoloOwner"),
-                _ => web!("activities.emptyOther"),
-            };
-            lines.say(tree, r, &format!("{title}. {body}"));
+        if let (Some(e), Some(library)) = (&l.content.empty, &p.library) {
+            let (title, detail) = layout::empty_words(p, library);
+            let mut words = format!("{title}. {detail}");
+            if let Some(owner) = library.owner.as_ref().filter(|_| e.owner.is_some()) {
+                let who = web!("activities.owner");
+                words = format!("{words} {who}: {}", owner.name);
+            }
+            lines.say(tree, e.rect, &words);
         }
-        if let Some((r, _)) = l.nomatch {
+        if let Some(m) = &l.content.missing {
             let query = p.query.body.trim();
             let words = tr_fmt!(
                 "Nic nie pasuje do „{}”.",
@@ -73,26 +74,19 @@ impl ChatScene {
                 "Keine Treffer für „{}“.",
                 query
             );
-            status(tree, At::Notice, r, &words, Live::Polite);
+            status(tree, At::Notice, m.rect, &words, Live::Polite);
         }
         for (t, r) in targets.iter().filter(|(t, _)| !head(t)) {
             self.picker_stop(tree, p, &l, *t, *r);
         }
-        if let (Some((r, _)), Some(library)) = (&l.note, &p.library) {
+        if let (Some((r, _)), Some(library)) = (&l.content.note, &p.library) {
             lines.say(tree, *r, &voice_only(&library.voice_only));
         }
     }
     fn picker_stop(&self, tree: &mut Snapshot, p: &Picker, l: &Layout, t: Target, r: Rect) {
         // One out of view keeps its own box; moving to it scrolls it in.
-        let r = match t {
-            Target::Search | Target::Close => r,
-            Target::Group(_) => l
-                .strip
-                .and_then(|(row, _)| r.intersection(row))
-                .unwrap_or(r),
-            _ => r.intersection(l.body).unwrap_or(r),
-        };
-        let top = l.top.as_ref().map_or("", |t| t.name.as_str());
+        let r = l.seen(t, r).unwrap_or(r);
+        let top = l.content.top.as_ref().map_or("", |t| t.name.as_str());
         let entry = |i: usize| p.entries().get(i);
         let label = match t {
             Target::Search => web!("activities.search").to_owned(),
@@ -113,6 +107,8 @@ impl ChatScene {
             Target::Stop => tr_fmt!("Zamknij {}", "Close {}", "{} schließen", top),
             Target::Show => tr_fmt!("Wróć do {}", "Back to {}", "Zurück zu {}", top),
             Target::Clear => web!("activities.clearSearch").to_owned(),
+            Target::Write => web!("activities.message").to_owned(),
+            Target::Cockpit => web!("activities.openCockpit").to_owned(),
             Target::Card(i) => {
                 let Some(e) = entry(i) else { return };
                 format!("{}, {}", e.name, self.card_action(p, e))
@@ -127,10 +123,10 @@ impl ChatScene {
                 )
             }
         };
-        let role = if t == Target::Search {
-            Role::SearchInput
-        } else {
-            Role::Button
+        let role = match t {
+            Target::Search => Role::SearchInput,
+            Target::Cockpit => Role::Link,
+            _ => Role::Button,
         };
         let node = stop(tree, At::Picker(t), r, role, &label, p.focus == Some(t));
         match t {
@@ -177,7 +173,7 @@ impl ChatScene {
         }
     }
     fn accessible_swap(&self, tree: &mut Snapshot, card: question::Card) {
-        let p = self.activity.picker.as_ref().unwrap();
+        let p = self.activity.picker.as_deref().unwrap();
         let Some(swap) = &p.swap else { return };
         let title = card.title.join(" ");
         let about = format!("{} {}", card.detail.join(" "), card.words.line);
@@ -194,7 +190,7 @@ impl ChatScene {
         let open = self
             .activity
             .picker
-            .as_ref()
+            .as_deref()
             .is_some_and(|p| p.swap.is_none());
         if !self.picker_shown() || !open {
             return false;
@@ -203,7 +199,7 @@ impl ChatScene {
         if !layout.targets().iter().any(|(k, _)| *k == t) {
             return false;
         }
-        let p = self.activity.picker.as_mut().unwrap();
+        let p = self.activity.picker.as_deref_mut().unwrap();
         p.focus = Some(t);
         reveal(p, &layout);
         true

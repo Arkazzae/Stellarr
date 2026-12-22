@@ -1,0 +1,120 @@
+use super::super::tests::{
+    VOICE, click, deliver, entry, launched, library, named, picker_target, scene, shot,
+};
+use super::*;
+
+/// The picker of your own activities with `library` in it.
+fn own(w: u32, library: Library) -> ChatScene {
+    let mut c = scene(w);
+    c.open_activities(PERSONAL.into(), String::new());
+    c.take_action();
+    deliver(&mut c, View::Catalogue(PERSONAL.into(), library));
+    c
+}
+fn many() -> Library {
+    let mut list = library(None);
+    let name = |i| format!("Aktywność {i}");
+    let made = (0..24).map(|i| entry(&name(i), &name(i), "Opis.", &["games"], false));
+    list.activities = made.collect();
+    list
+}
+
+#[test]
+fn a_list_the_server_no_longer_stands_behind_is_only_read() {
+    let mut c = own(1280, library(None));
+    let down = View::Unlisted(PERSONAL.into(), 503, "Serwer nie odpowiada.");
+    deliver(&mut c, down);
+    c.tick(1000);
+    shot(&c, "picker-stale");
+    let layout = c.picker_layout();
+    let card = layout.content.cards[0].rect;
+    assert!(picker_target(&c, Target::Card(0)).is_none());
+    click(&mut c, card);
+    assert!(launched(&mut c).is_none());
+    assert!(named(&c, "Serwer nie odpowiada. Błąd 503."));
+    // Asked again by hand, and the answer brings the cards back.
+    let retry = picker_target(&c, Target::Retry).unwrap();
+    click(&mut c, retry);
+    let asked = c.take_action();
+    assert!(matches!(
+        asked,
+        Some(Action::Chat(_, Op::Activity(Request::List(_))))
+    ));
+    deliver(&mut c, View::Catalogue(PERSONAL.into(), library(None)));
+    assert!(picker_target(&c, Target::Card(0)).is_some());
+    // Without a connection nothing is asked, until it is back.
+    c.status("Ponowne łączenie…");
+    c.tick(2000);
+    assert!(c.poll_activity(60_000).is_none());
+    assert!(picker_target(&c, Target::Card(0)).is_none());
+    assert!(picker_target(&c, Target::Retry).is_none());
+    c.status("Połączono");
+    assert!(c.poll_activity(60_001).is_some());
+    assert!(c.poll_activity(60_002).is_none());
+}
+
+#[test]
+fn an_empty_list_leads_to_the_owner_and_the_owner_to_the_panel() {
+    let mut none = library(None);
+    none.activities.clear();
+    for w in [1280, 320] {
+        let mut c = own(w, none.clone());
+        shot(&c, &format!("picker-empty-{w}"));
+        assert!(picker_target(&c, Target::Cockpit).is_none());
+        let write = picker_target(&c, Target::Write).unwrap();
+        click(&mut c, write);
+        assert!(c.activity.picker.is_none());
+        let action = c.take_action();
+        assert!(matches!(action, Some(Action::Social(SocialOp::Open(id))) if id == "owner"));
+    }
+    none.viewer_is_owner = true;
+    let mut c = own(1280, none);
+    assert!(picker_target(&c, Target::Write).is_none());
+    let panel = picker_target(&c, Target::Cockpit).unwrap();
+    click(&mut c, panel);
+    assert!(matches!(c.take_action(), Some(Action::OpenWeb(path)) if path == COCKPIT));
+}
+
+#[test]
+fn the_cards_scroll_bar_is_carried_and_turns_a_page() {
+    let mut c = own(1280, many());
+    let bar = |c: &ChatScene| c.picker_layout().bar.unwrap();
+    let scroll = |c: &ChatScene| c.activity.picker.as_deref().unwrap().scroll;
+    let start = bar(&c);
+    let x = start.thumb.x + 4;
+    let foot = start.track.y + start.track.height as i32;
+    for e in [
+        Event::Move(x, start.thumb.y + 5),
+        Event::Down,
+        Event::Move(x - 300, foot + 50),
+    ] {
+        c.event(e, 0);
+    }
+    // Carried to its end, wherever the pointer went beside it.
+    assert_eq!(scroll(&c), start.most);
+    c.event(Event::Up, 0);
+    c.event(Event::Move(x, start.track.y + 2), 0);
+    assert_eq!(scroll(&c), start.most);
+    // A press over the thumb goes one page up and picks no card.
+    c.event(Event::Down, 0);
+    c.event(Event::Up, 0);
+    let page = scroll(&c);
+    assert!(page > 0 && page < start.most);
+    assert!(launched(&mut c).is_none());
+    assert!(bar(&c).thumb.y < start.track.y + (start.track.height - start.thumb.height) as i32);
+}
+
+#[test]
+fn on_a_phone_the_cross_stands_under_the_categories() {
+    let mut c = scene(320);
+    c.open_activities(VOICE.into(), "Głośny".into());
+    c.take_action();
+    deliver(&mut c, View::Catalogue(VOICE.into(), library(None)));
+    let l = c.picker_layout();
+    assert_eq!(l.close.y, l.nav.y + l.nav.height as i32 + 1 + 12);
+    assert_eq!((l.close.width, l.close.height), (44, 44));
+    let middle = (l.close.x + 22, l.close.y + 22);
+    assert_eq!(l.hit(middle), Some(Target::Close));
+    click(&mut c, l.close);
+    assert!(c.activity.picker.is_none());
+}

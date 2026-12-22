@@ -20,7 +20,7 @@ impl Swap {
 
 impl ChatScene {
     pub(super) fn swap_card(&self) -> Option<Card> {
-        let p = self.activity.picker.as_ref()?;
+        let p = self.activity.picker.as_deref()?;
         let swap = p.swap.as_ref()?;
         let s = self
             .activity
@@ -69,7 +69,7 @@ impl ChatScene {
     pub(super) fn swap_event(&mut self, event: &Event) {
         let Some(card) = self.swap_card() else {
             // Nothing runs here any more: there is nothing to swap.
-            if let Some(p) = self.activity.picker.as_mut() {
+            if let Some(p) = self.activity.picker.as_deref_mut() {
                 p.swap = None;
             }
             return;
@@ -80,7 +80,12 @@ impl ChatScene {
             _ => {}
         }
         let hit = self.pointer.and_then(|xy| card.hit(xy));
-        let Some(swap) = self.activity.picker.as_mut().and_then(|p| p.swap.as_mut()) else {
+        let Some(swap) = self
+            .activity
+            .picker
+            .as_deref_mut()
+            .and_then(|p| p.swap.as_mut())
+        else {
             return;
         };
         if let Some(c) = swap.answer.event(event, hit) {
@@ -88,7 +93,7 @@ impl ChatScene {
         }
     }
     fn swap_fire(&mut self, choice: Choice) {
-        let Some(p) = self.activity.picker.as_mut() else {
+        let Some(p) = self.activity.picker.as_deref_mut() else {
             return;
         };
         let Some(swap) = p.swap.take() else {

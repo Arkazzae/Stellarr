@@ -242,10 +242,7 @@ async fn real_activity() {
         "UPDATE ActivityFiles SET Content=x'7B7D' WHERE Install='{id}'",
         id = install
     ));
-    assert!(matches!(
-        launch().await.unwrap(),
-        View::Refused(_, Some(_), _)
-    ));
+    assert!(matches!(launch().await.unwrap(), View::Refused(_, _, _)));
     let View::Catalogue(_, library) = list().await.unwrap() else {
         panic!()
     };
@@ -465,7 +462,7 @@ async fn real_activity_swap_on_a_voice_channel() {
     let refused = run(Request::Launch(voice.clone(), Box::new(kometa.clone())))
         .await
         .unwrap();
-    assert!(matches!(refused, View::Refused(_, Some(_), RUNNING)));
+    assert!(matches!(refused, View::Refused(_, _, RUNNING)));
     let View::Playing(_, swapped, state) = run(Request::Replace(voice.clone(), Box::new(kometa)))
         .await
         .unwrap()
@@ -892,7 +889,7 @@ async fn packages_that_cannot_run_are_refused_before_any_request() {
         let launch = Request::Launch("personal".into(), Box::new(entry(description, supported)));
         let view = execute(&api, &scope, launch, tx.clone()).await.unwrap();
         assert!(
-            matches!(view, View::Refused(_, Some(ref i), r) if i == scripted::INSTALL && r == support.reason()),
+            matches!(view, View::Refused(_, ref i, r) if i == scripted::INSTALL && r == support.reason()),
             "{description}"
         );
     }
@@ -954,7 +951,7 @@ async fn only_the_host_swaps_the_running_activity() {
     let entry: Entry = serde_json::from_value(scripted::entry(scripted::PROBE)).unwrap();
     let run = |request| execute(&api, &scope, request, tx.clone());
     let refused = |view: View| match view {
-        View::Refused(_, Some(_), reason) => reason,
+        View::Refused(_, _, reason) => reason,
         other => panic!("{other:?}"),
     };
     let launch = || Request::Launch(PLACE.into(), Box::new(entry.clone()));

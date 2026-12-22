@@ -172,7 +172,12 @@ impl ChatScene {
         }
         let moved = match at {
             At::Picker(t) => self.focus_picker(t),
-            At::Swap(c) => match self.activity.picker.as_mut().and_then(|p| p.swap.as_mut()) {
+            At::Swap(c) => match self
+                .activity
+                .picker
+                .as_deref_mut()
+                .and_then(|p| p.swap.as_mut())
+            {
                 Some(swap) if shown => {
                     swap.answer.focus = c;
                     true

@@ -107,7 +107,7 @@ async fn a_page_launches_from_the_instance_origin_only() {
     ] {
         let (view, left, _) = launch(src.clone()).await;
         assert!(
-            matches!(view, View::Refused(_, Some(_), r) if r == reason),
+            matches!(view, View::Refused(_, _, r) if r == reason),
             "{src}"
         );
         assert!(left, "{src}");
