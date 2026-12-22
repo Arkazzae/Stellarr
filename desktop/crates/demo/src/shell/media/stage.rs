@@ -160,7 +160,9 @@ impl ChatScene {
         }
         let r = self.stage_rect();
         // The room's own ground, as the web's stage has none.
-        s.fill(r, ROOM);
+        if !self.wallpapered() {
+            s.fill(r, ROOM);
+        }
         let hover = self
             .stage_pointer()
             .and_then(|(x, y)| {

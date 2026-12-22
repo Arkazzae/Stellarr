@@ -315,8 +315,17 @@ impl ChatScene {
         if drawer {
             self.drawer_shadow(s, Rect::new(0, 0, end as u32, h));
         }
-        s.fill(Rect::new(0, 0, x as u32, h), CANVAS);
-        s.fill(Rect::new(x, 0, width, h), PANEL);
+        let columns = [
+            (Rect::new(0, 0, x as u32, h), CANVAS),
+            (Rect::new(x, 0, width, h), PANEL),
+        ];
+        for (r, color) in columns {
+            if drawer {
+                s.fill(r, color)
+            } else {
+                self.surface(s, r, color)
+            }
+        }
         s.fill(Rect::new(x - 1, 0, 1, h), LINE);
         if !drawer {
             s.fill(Rect::new(end - 1, 0, 1, h), LINE);

@@ -1099,9 +1099,11 @@ impl ChatScene {
             }
         };
         s.with_clip(r, |s| {
-            s.fill(r, PANEL);
             if docked {
+                self.surface(s, r, PANEL);
                 s.fill(Rect::new(r.x, r.y, 1, r.height), LINE)
+            } else {
+                s.fill(r, PANEL)
             }
             let (tabs_at, labelled) = self.tab_rects();
             for (n, (name, glyph)) in tabs().iter().enumerate() {

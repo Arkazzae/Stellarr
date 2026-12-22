@@ -2000,19 +2000,8 @@ impl ChatScene {
     }
     pub(super) fn draw_social(&self, s: &mut Surface) {
         let p = &self.social;
-        let BoxArea {
-            x,
-            width: w,
-            bottom,
-            ..
-        } = self.social_area();
         let place = self.talk_place();
-        s.clear(ROOM);
-        if p.conversation.is_none() {
-            let top = room::TOP - 5;
-            let tall = (bottom - top).max(0) as u32;
-            self.wallpaper(s, Rect::new(x - 8, top, w + 16, tall));
-        }
+        self.paint_ground(s, self.room_span().0, self.geometry.w as i32);
         if self.draw_home(s) {
             self.draw_dialog(s);
             return;

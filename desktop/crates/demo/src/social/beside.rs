@@ -360,9 +360,9 @@ impl ChatScene {
         let drawer = self.side_is_drawer();
         if drawer {
             self.drawer_shadow(s, r);
-        }
-        s.fill(r, PANEL);
-        if !drawer {
+            s.fill(r, PANEL);
+        } else {
+            self.surface(s, r, PANEL);
             s.fill(Rect::new(r.x, r.y, 1, r.height), LINE);
         }
         let head = if self.phone() { 56 } else { room::HEAD };

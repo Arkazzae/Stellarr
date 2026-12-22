@@ -211,9 +211,9 @@ impl ChatScene {
         let r = g.roster;
         if self.over_room() {
             self.drawer_shadow(s, r);
-        }
-        s.fill(r, PANEL);
-        if !self.over_room() {
+            s.fill(r, PANEL);
+        } else {
+            self.surface(s, r, PANEL);
             s.fill(Rect::new(r.x, 0, 1, g.h), LINE);
         }
         if r.width == 60 {

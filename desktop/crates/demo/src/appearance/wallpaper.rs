@@ -112,11 +112,13 @@ impl ChatScene {
         &self,
     ) -> Option<(&stellarr_client::images::Wallpaper, &Backdrop)> {
         let theme = &self.appearance.current;
-        self.images
-            .wallpaper
-            .as_ref()
-            .zip(theme.wallpaper.as_ref())
-            .filter(|(_, shown)| !theme.high && shown.shade < 100)
+        let sharing = |v: &stellarr_client::voice::Controller| {
+            v.source() == Some(stellarr_client::voice::Source::Screen)
+        };
+        if theme.high || self.voice.as_ref().is_some_and(sharing) {
+            return None;
+        }
+        self.images.wallpaper.as_ref().zip(theme.wallpaper.as_ref())
     }
 }
 

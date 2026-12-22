@@ -302,11 +302,9 @@ impl ChatScene {
         let channel = !front.private;
         let wash = channel.then(|| self.wash(s)).flatten();
         s.with_clip(region, |s| {
-            if channel {
+            // The ground is behind the whole app once there is a wallpaper.
+            if channel && !self.wallpapered() {
                 s.fill(view, ROOM);
-            }
-            if channel || self.private_wallpaper() {
-                self.wallpaper(s, view);
             }
             for i in front.timeline.visible() {
                 let y = front.row_y(i);
@@ -464,8 +462,17 @@ impl ChatScene {
         if drawer {
             self.drawer_shadow(s, Rect::new(0, 0, end as u32, g.h));
         }
-        s.fill(Rect::new(0, 0, x as u32, g.h), CANVAS);
-        s.fill(Rect::new(x, 0, rail.width, g.h), PANEL);
+        let columns = [
+            (Rect::new(0, 0, x as u32, g.h), CANVAS),
+            (Rect::new(x, 0, rail.width, g.h), PANEL),
+        ];
+        for (r, color) in columns {
+            if drawer {
+                s.fill(r, color)
+            } else {
+                self.surface(s, r, color)
+            }
+        }
         s.fill(Rect::new(x - 1, 0, 1, g.h), LINE);
         if !drawer {
             s.fill(Rect::new(end - 1, 0, 1, g.h), LINE);
@@ -737,12 +744,16 @@ impl ChatScene {
         let g = &self.geometry;
         let compact = g.viewport.x == 0;
         let list = self.room_controls();
-        s.clear(ROOM);
+        let members = if g.w < 1024 { 0 } else { g.roster.width };
+        self.paint_ground(s, g.view.x, (g.w - members) as i32);
         self.paint_header(s, &list);
+        // A thread spread over the room takes its place, and shows what is
+        // behind both through a wallpaper's see-through surfaces.
+        let gone = g.w >= 1280 && self.room_covered() && self.wallpapered();
         s.group(entrance, g.view, |s| {
             if self.room_in_call() {
                 self.paint_call_view(s)
-            } else {
+            } else if !gone {
                 self.paint_room_view(s, &list)
             }
         });
@@ -752,11 +763,17 @@ impl ChatScene {
         if !enlarged {
             self.paint_channel_panel(s);
         }
-        if !compact {
-            self.paint_rail(s, true)
-        }
         let covered = self.overlay() || self.shell.drawer;
         let dim = s.ease("room.dim", (), if covered { 1. } else { 0. }, BASE);
+        let x = g.rail.x;
+        if !compact {
+            if dim > 0. {
+                let servers = Rect::new(0, 0, x as u32, g.h);
+                s.with_clip(servers, |s| self.paint_rail(s, false))
+            } else {
+                self.paint_rail(s, true)
+            }
+        }
         if dim > 0. {
             let all = Rect::new(0, 0, g.w, g.h);
             let scrim = self.appearance.tones.scrim;
@@ -767,7 +784,6 @@ impl ChatScene {
         } else if dim > 0. {
             // From 768 px the channels stand over the dimmer, lit and at hand
             // while the members' drawer is open; the servers lie under it.
-            let x = g.rail.x;
             let channels = Rect::new(x, 0, g.w - x as u32, g.h);
             s.with_clip(channels, |s| self.paint_rail(s, true))
         }

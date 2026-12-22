@@ -132,7 +132,7 @@ impl ChatScene {
         };
         let p = &self.social;
         let right = r.x + r.width as i32;
-        s.fill(r, PANEL);
+        self.surface(s, r, PANEL);
         s.fill(Rect::new(r.x, r.y, 1, r.height), LINE);
         let rule = self.appearance.tones.line_subtle;
         s.fill(Rect::new(view.x, HEAD - 1, view.width, 1), rule);

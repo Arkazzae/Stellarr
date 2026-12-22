@@ -547,9 +547,11 @@ impl ChatScene {
         let top = self.thread_field_top(&laid);
         let b = self.thread_body_over(r, &laid);
         s.with_clip(r, |s| {
-            s.fill(r, PANEL);
             if self.geometry.w >= 1280 {
+                self.surface(s, r, PANEL);
                 s.fill(Rect::new(x, y, 1, r.height), LINE);
+            } else {
+                s.fill(r, PANEL);
             }
             self.paint_thread_head(s, r, t);
             if self.panel.error.is_some()

@@ -357,7 +357,7 @@ impl ChatScene {
     pub fn draw_popout(&mut self, s: &mut Surface) {
         self.with_popout(|c| {
             s.with_palette(c.appearance.colors, |s| {
-                s.clear(CANVAS);
+                s.clear(ROOM);
                 c.paint_call_view(s);
                 c.paint_share_question(s);
                 c.paint_menu(s);

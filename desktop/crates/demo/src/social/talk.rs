@@ -703,12 +703,6 @@ impl ChatScene {
             }
         }
     }
-    /// The wallpaper lies behind the messages in the room while they are
-    /// readable, and not in the panel beside a call.
-    pub(crate) fn private_wallpaper(&self) -> bool {
-        self.talk_place() == Place::Room && !self.social.code()
-    }
-
     /// Nothing lies over the conversation's messages.
     pub(super) fn talk_reachable(&self) -> bool {
         let p = &self.social;
