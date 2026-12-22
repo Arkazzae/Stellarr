@@ -241,7 +241,6 @@ messages! {
     ("Nie można wyświetlić obrazu.", "Cannot display image.", "Bild kann nicht angezeigt werden."),
     ("Nie udało się uruchomić czatu.", "Cannot start chat.", "Chat konnte nicht gestartet werden."),
     ("Tej wiadomości nie ma już w kolejce.", "This message is no longer in the queue.", "Diese Nachricht ist nicht mehr in der Warteschlange."),
-    ("Sprawdź kolejkę przed ponowną próbą.", "Check the queue before retrying.", "Vor dem nächsten Versuch Warteschlange prüfen."),
     ("To hasło nie pasuje.", "That password doesn't match.", "Das Passwort stimmt nicht überein."),
     ("Ten klucz dostępu to jedyny sposób logowania na Twoje konto. Najpierw ustaw hasło albo połącz konto z dostawcą, a potem go usuń.", "This passkey is the only way to log in to your account. Set a password or link a provider first, then remove it.", "Dieser Passkey ist Ihre einzige Anmeldemöglichkeit. Legen Sie zuerst ein Passwort fest oder verknüpfen Sie einen Anmeldedienst, bevor Sie ihn entfernen."),
     ("To ostatnia metoda, a serwer wymaga drugiego kroku. Najpierw dodaj inną.", "This is the last method and the server requires a second step. Add another one first.", "Dies ist die letzte Methode und der Server erfordert einen zweiten Schritt. Fügen Sie zuerst noch einen hinzu."),

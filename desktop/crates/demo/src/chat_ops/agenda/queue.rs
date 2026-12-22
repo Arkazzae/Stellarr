@@ -61,12 +61,21 @@ fn delete_words() -> ask::Words {
         danger: true,
     }
 }
-/// Why a change was refused, in the list's words.
-pub(super) fn failure(why: &str) -> &'static str {
-    if why == stellarr_client::chat_ops::agenda::account::CHANGED {
-        web!("composer.schedule.refused.changed")
-    } else {
-        web!("scheduled.actionFailed")
+/// Why a message for later, or a change to one, was refused, in the web's
+/// words for its list and its field (`SCHEDULE_REFUSALS`).
+pub(crate) fn failure(why: &str) -> &'static str {
+    use stellarr_client::chat_ops::agenda::{account::CHANGED, refused as r};
+    match why {
+        r::TIME => web!("composer.schedule.refused.time"),
+        r::CONTENT => web!("composer.schedule.refused.content"),
+        r::ATTACHMENTS => web!("composer.schedule.refused.attachments"),
+        r::LIMIT => web!("composer.schedule.refused.limit"),
+        r::ENCRYPTED => web!("composer.schedule.refused.encrypted"),
+        r::FAILED => web!("composer.schedule.refused.failed"),
+        r::FORBIDDEN => web!("composer.schedule.refused.forbidden"),
+        r::SLOW => web!("composer.schedule.refused.slowMode"),
+        CHANGED => web!("composer.schedule.refused.changed"),
+        _ => web!("composer.schedule.refused.other"),
     }
 }
 /// Applies what the hub said to the author's list, as the web's upsert and

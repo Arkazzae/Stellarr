@@ -109,7 +109,12 @@ pub(crate) async fn read<T: DeserializeOwned>(request: RequestBuilder) -> Result
     decode(checked(request).await?).await
 }
 
-pub(crate) async fn decode<T: DeserializeOwned>(mut response: reqwest::Response) -> ResultWire<T> {
+pub(crate) async fn decode<T: DeserializeOwned>(response: reqwest::Response) -> ResultWire<T> {
+    serde_json::from_slice(&body(response).await?).map_err(|_| INVALID)
+}
+
+/// What an answer holds, as far as an answer may go on.
+pub(crate) async fn body(mut response: reqwest::Response) -> ResultWire<Vec<u8>> {
     let mut bytes = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(|_| NETWORK)? {
         if bytes.len() + chunk.len() > MAX_BODY {
@@ -117,7 +122,7 @@ pub(crate) async fn decode<T: DeserializeOwned>(mut response: reqwest::Response)
         }
         bytes.extend_from_slice(&chunk)
     }
-    serde_json::from_slice(&bytes).map_err(|_| INVALID)
+    Ok(bytes)
 }
 
 /// Connections to one instance, opened as they are needed and used again.

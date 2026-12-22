@@ -9,7 +9,7 @@ pub(crate) mod picker;
 mod poll_sheet;
 pub(crate) use poll_sheet::Stop as PollStop;
 mod queue;
-pub(crate) use queue::Stop as ScheduledStop;
+pub(crate) use queue::{Stop as ScheduledStop, failure as schedule_refusal};
 pub(crate) mod send_menu;
 mod sheet;
 mod waiting;

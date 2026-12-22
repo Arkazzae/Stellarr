@@ -2,6 +2,7 @@
 pub mod account;
 pub mod clock;
 pub mod events;
+pub mod refused;
 use super::*;
 pub use stellarr_cache::{Meeting, Place, Signup};
 use time::{Duration, OffsetDateTime};
@@ -314,8 +315,8 @@ pub(super) async fn execute_for(
                 json!({"content":content,"sendAt":utc(&time)?,"attachmentIds":files}),
                 reply.as_deref(),
             );
-            let saved: Scheduled =
-                read(post(&format!("channels/{channel}/scheduled")).json(&payload)).await?;
+            let request = post(&format!("channels/{channel}/scheduled")).json(&payload);
+            let saved: Scheduled = crate::http::decode(refused::send(request).await?).await?;
             if !here(&saved)
                 || saved.reply_to_message_id != reply
                 || saved.attachments.len() != files.len()
@@ -337,8 +338,8 @@ pub(super) async fn execute_for(
                 }),
                 prepared.reply.as_deref(),
             );
-            let saved: Scheduled =
-                read(post(&format!("channels/{channel}/scheduled")).json(&payload)).await?;
+            let request = post(&format!("channels/{channel}/scheduled")).json(&payload);
+            let saved: Scheduled = crate::http::decode(refused::send(request).await?).await?;
             if !here(&saved)
                 || saved.reply_to_message_id != prepared.reply
                 || saved.attachments.len() != prepared.attachments.len()
@@ -354,13 +355,12 @@ pub(super) async fn execute_for(
         AccountQueue => View::AccountQueue(account::list(api).await?),
         Manage(..) => return Err(INVALID), // Requires a vault check in the session worker.
         Save(content, at) => {
-            let saved: Scheduled = read(post(&format!("channels/{channel}/scheduled")).json(
-                &reply_body(
-                    json!({"content":content,"sendAt":utc(&at)?}),
-                    reply.as_deref(),
-                ),
-            ))
-            .await?;
+            let payload = reply_body(
+                json!({"content":content,"sendAt":utc(&at)?}),
+                reply.as_deref(),
+            );
+            let request = post(&format!("channels/{channel}/scheduled")).json(&payload);
+            let saved: Scheduled = crate::http::decode(refused::send(request).await?).await?;
             if !here(&saved) || saved.reply_to_message_id != reply {
                 return Err(INVALID);
             }

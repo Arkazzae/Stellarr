@@ -689,8 +689,16 @@ macro_rules! web {
     ("composer.schedule.passed") => { tr!("Ten termin już minął. Wybierz nowy.", "That time has passed. Choose another.", "Dieser Zeitpunkt ist vorbei. Wählen Sie einen neuen.") };
     ("composer.schedule.pick") => { tr!("Wybierz termin…", "Choose a time…", "Zeitpunkt wählen…") };
     ("composer.schedule.previousMonth") => { tr!("Poprzedni miesiąc", "Previous month", "Vorheriger Monat") };
+    ("composer.schedule.refused.attachments") => { tr!("Tych załączników nie da się tu wysłać.", "These attachments cannot be sent here.", "Diese Anhänge lassen sich hier nicht senden.") };
     ("composer.schedule.refused.changed") => { tr!("Ta wiadomość właśnie się zmieniła. Lista jest już aktualna.", "This message changed just now. The list is up to date.", "Diese Nachricht hat sich gerade geändert. Die Liste ist aktuell.") };
+    ("composer.schedule.refused.content") => { tr!("Wiadomość jest pusta albo za długa.", "The message is empty or too long.", "Die Nachricht ist leer oder zu lang.") };
+    ("composer.schedule.refused.encrypted") => { tr!("W szyfrowanej rozmowie nie można planować wiadomości.", "Messages cannot be scheduled in an encrypted conversation.", "In einer verschlüsselten Unterhaltung lassen sich keine Nachrichten planen.") };
+    ("composer.schedule.refused.failed") => { tr!("Ta wiadomość nie wyszła, więc nie da się jej już zmienić. Skopiuj treść albo wyślij ją teraz.", "This message did not go out, so it can no longer be changed. Copy its text or send it now.", "Diese Nachricht wurde nicht gesendet und lässt sich nicht mehr ändern. Kopieren Sie den Text oder senden Sie sie jetzt.") };
+    ("composer.schedule.refused.forbidden") => { tr!("Nie możesz tu teraz pisać.", "You cannot write here now.", "Sie können hier gerade nicht schreiben.") };
+    ("composer.schedule.refused.limit") => { tr!("Masz już tyle zaplanowanych wiadomości, ile można. Wyślij albo usuń którąś.", "You already have as many scheduled messages as you can. Send or delete one first.", "Sie haben schon so viele geplante Nachrichten wie möglich. Senden oder löschen Sie zuerst eine.") };
     ("composer.schedule.refused.other") => { tr!("Nie udało się zaplanować wiadomości. Spróbuj ponownie.", "The message could not be scheduled. Try again.", "Die Nachricht konnte nicht geplant werden. Versuchen Sie es erneut.") };
+    ("composer.schedule.refused.slowMode") => { tr!("Na tym kanale działa tryb powolny. Spróbuj za chwilę.", "Slow mode is on in this channel. Try again in a moment.", "In diesem Kanal gilt der langsame Modus. Versuchen Sie es gleich noch einmal.") };
+    ("composer.schedule.refused.time") => { tr!("Ten termin nie pasuje: najwcześniej za minutę, najpóźniej za 30 dni.", "That time does not work: at least a minute and at most 30 days ahead.", "Dieser Zeitpunkt passt nicht: frühestens in einer Minute, höchstens in 30 Tagen.") };
     ("composer.schedule.remove") => { tr!("Usuń termin", "Remove send time", "Sendezeit entfernen") };
     ("composer.schedule.send") => { tr!("Zaplanuj", "Schedule", "Planen") };
     ("composer.schedule.time") => { tr!("Godzina", "Time", "Uhrzeit") };

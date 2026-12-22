@@ -510,8 +510,11 @@ pub(crate) fn transfer(
                 files: waiting,
             },
         ) => {
-            if waiting.len() > MAX_ATTACHMENTS || !vault.plain_for(&conversation, &peer) {
+            if waiting.len() > MAX_ATTACHMENTS {
                 return Err(INVALID);
+            }
+            if !vault.plain_for(&conversation, &peer) {
+                return Err(crate::chat_ops::agenda::refused::ENCRYPTED);
             }
             let at = crate::chat_ops::agenda::utc(&at)?;
             let waiting = vault.plain_load(&conversation, waiting);

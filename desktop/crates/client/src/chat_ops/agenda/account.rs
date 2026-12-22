@@ -77,11 +77,12 @@ pub(crate) async fn apply(
     change: Change,
 ) -> ResultWire<View> {
     let rows = list(api).await?;
-    if !rows
-        .iter()
-        .any(|m| m.id == expected.id && *m.version() == *expected)
-    {
-        return Err(CHANGED);
+    let gone = || Ok(View::Changed("Usunięto z kolejki", Request::AccountQueue));
+    match rows.iter().find(|m| m.id == expected.id) {
+        Some(row) if *row.version() == *expected => {}
+        // Already gone is what was asked for.
+        None if change == Change::Cancel => return gone(),
+        _ => return Err(CHANGED),
     }
     if let Some(id) = &expected.conversation
         && !matches!(change, Change::Cancel)
@@ -91,7 +92,7 @@ pub(crate) async fn apply(
             .iter()
             .any(|c| c.id == *id && c.takes_plain() && vault.plain_for(id, &c.peer.id))
     {
-        return Err("Nie można wysłać zaplanowanej wiadomości do zabezpieczonej rozmowy.");
+        return Err(refused::ENCRYPTED);
     }
     let url = format!("{}/api/scheduled/{}", api.origin, expected.id);
     let edit = match &change {
@@ -104,7 +105,8 @@ pub(crate) async fn apply(
             if expected.state != "pending" {
                 return Err(INVALID);
             }
-            let saved: Scheduled = read(api.session(api.client.patch(url)).json(&body)).await?;
+            let request = api.session(api.client.patch(url)).json(&body);
+            let saved: Scheduled = crate::http::decode(refused::send(request).await?).await?;
             if !saved.valid()
                 || saved.id != expected.id
                 || saved.target.server_id != expected.server
@@ -116,11 +118,15 @@ pub(crate) async fn apply(
             "Zapisano wiadomość"
         }
         (Change::Cancel, _) => {
-            checked(api.session(api.client.delete(url))).await?;
-            "Usunięto z kolejki"
+            let request = api.session(api.client.delete(url));
+            let response = request.send().await.map_err(|_| crate::NETWORK)?;
+            if response.status().as_u16() != 404 {
+                refused::answer(response).await?;
+            }
+            return gone();
         }
         _ => {
-            checked(api.session(api.client.post(format!("{url}/send")))).await?;
+            refused::send(api.session(api.client.post(format!("{url}/send")))).await?;
             "Wysłano wiadomość"
         }
     };

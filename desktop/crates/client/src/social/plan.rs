@@ -2,7 +2,7 @@
 //! changed through the author's one list, as on the web; a conversation has
 //! no list of its own here.
 use super::*;
-use crate::chat_ops::agenda::Scheduled;
+use crate::chat_ops::agenda::{Scheduled, refused};
 
 /// The words, the UTC minute and the files of a message for later.
 #[derive(PartialEq, Eq, Clone)]
@@ -31,19 +31,20 @@ pub(super) async fn create(
 ) -> ResultWire<View> {
     identifier(&id)?;
     if !vault.plain_for(&id, &peer) {
-        return Err(INVALID);
+        return Err(refused::ENCRYPTED);
     }
-    let plain = plain_call(api, &vault.interlock(), &id, &peer).await;
-    plain.map_err(unsent)?;
+    let lock = vault.interlock();
+    let plain = plain_call(api, &lock, &id, &peer).await;
+    plain.map_err(|why| match why {
+        crate::e2ee::PLAIN_REFUSED if lock.protects(&id) => refused::ENCRYPTED,
+        crate::e2ee::PLAIN_REFUSED => refused::FORBIDDEN,
+        why => why,
+    })?;
     let url = format!("{}/api/social/conversations/{id}/scheduled", api.origin);
-    let response = api
+    let request = api
         .session(api.client.post(url))
-        .json(&json!({"content":text,"sendAt":at,"attachmentIds":files}))
-        .send()
-        .await
-        .map_err(|_| "Sprawdź kolejkę przed ponowną próbą.")?;
-    crate::http::status(response.status().as_u16())?;
-    let saved: Scheduled = crate::http::decode(response).await?;
+        .json(&json!({"content":text,"sendAt":at,"attachmentIds":files}));
+    let saved: Scheduled = crate::http::decode(refused::send(request).await?).await?;
     if !here(&saved, &id)
         || saved.attachments.len() != files.len()
         || saved.attachments.iter().any(|a| !files.contains(&a.id))

@@ -9,9 +9,9 @@
 //! wiadomość**.
 use super::*;
 use crate::accessibility::{Snapshot, Target};
-use crate::chat_ops::agenda::picker;
 use crate::chat_ops::agenda::send_menu::{self, Item, SendMenu};
 use crate::chat_ops::agenda::when::{self, Card, Outcome, Over, When};
+use crate::chat_ops::agenda::{picker, schedule_refusal};
 use crate::composer::chips::{Chip, Place};
 use accesskit::{Node, Role};
 use stellarr_client::chat_ops::agenda::clock::{self, Timestamp};
@@ -506,7 +506,7 @@ impl ChatScene {
         };
         let ResultView::Agenda(View::Changed(..)) = view else {
             if let ResultView::Error(e) = view {
-                self.field_notice(&out.place, language::worker_message(e));
+                self.field_notice(&out.place, schedule_refusal(e));
             }
             return;
         };
@@ -783,11 +783,13 @@ mod tests {
             "{op:?}"
         );
         // Refused: everything stays, and the notice says why.
-        answer(&mut scene, tag, ResultView::Error("offline"));
+        let slow = stellarr_client::chat_ops::agenda::refused::SLOW;
+        answer(&mut scene, tag, ResultView::Error(slow));
         assert_eq!(scene.room().draft.body, "Lunch");
         assert_eq!(scene.room().send_at, Some(at));
         assert!(matches!(scene.room().mode, Some(Mode::Reply(..))));
-        assert_eq!(notice(&scene), crate::language::worker_message("offline"));
+        let why = web!("composer.schedule.refused.slowMode");
+        assert_eq!(notice(&scene), why);
         // Saved: the reply is settled with the words and the time.
         key(&mut scene, Key::Enter);
         let (tag, _) = later(&mut scene);

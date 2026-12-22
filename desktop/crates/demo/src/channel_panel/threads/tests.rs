@@ -1957,8 +1957,8 @@ fn a_refused_thread_time_keeps_the_reply_and_its_cross_drops_the_time() {
     assert!(!c.sending_later(&thread_place()));
     assert_eq!(c.thread_caption(), "Lunch");
     assert_eq!(c.thread_later_at(), Some(at));
-    let offline = crate::language::worker_message("offline");
-    assert_eq!(error(&c).as_deref(), Some(offline));
+    let other = web!("composer.schedule.refused.other");
+    assert_eq!(error(&c).as_deref(), Some(other));
     // Its × comes after the bar and before the plus on the strip over a
     // narrow box, as the channel's does.
     let nodes = thread_nodes(&c);

@@ -128,7 +128,7 @@ impl Panel {
             return false;
         }
         self.unsent = if out.timed {
-            web!("composer.schedule.refused.other")
+            crate::chat_ops::agenda::schedule_refusal(why)
         } else {
             crate::live::unsent(false)
         };
@@ -543,6 +543,14 @@ mod tests {
         assert_eq!(scene.dm_told(), web!("composer.sendFailed"));
         assert_eq!(scene.social.notice, "");
         assert_eq!(lifted(&scene) % 18, 6);
+        // One for later says why.
+        scene.social.later.at = Some(Timestamp::now() + std::time::Duration::from_secs(3600));
+        scene.event(Event::Key(Key::Enter), 0);
+        assert_eq!(scene.dm_told(), "");
+        let full = stellarr_client::chat_ops::agenda::refused::LIMIT;
+        scene.social_result(View::Error(full));
+        assert_eq!(scene.dm_told(), web!("composer.schedule.refused.limit"));
+        scene.social.later.at = None;
         // It goes with the next change, and what else is refused then is not
         // about the message.
         scene.event(Event::Text("!".into()), 0);
