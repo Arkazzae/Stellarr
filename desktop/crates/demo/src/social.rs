@@ -18,6 +18,7 @@ mod friends;
 pub(crate) use friends::anchored;
 mod home;
 pub(crate) use home::List as SideList;
+mod ime;
 mod incoming;
 mod keys;
 mod later;
@@ -1240,6 +1241,7 @@ impl ChatScene {
                 self.friends_synced();
             }
             View::Conversation(list, id, page) => {
+                self.preedit.clear();
                 p.park_dm_draft();
                 p.home.leave_page();
                 p.home.waiting = false;
@@ -1468,7 +1470,7 @@ impl ChatScene {
         if self.social.later.menu.is_some() && self.dm_send_menu_event(&event) {
             return;
         }
-        if self.talk_command_event(&event) {
+        if self.talk_command_event(&event) || self.direct_composes(&event) {
             return;
         }
         let Some(event) = self.talk_write_event(event) else {

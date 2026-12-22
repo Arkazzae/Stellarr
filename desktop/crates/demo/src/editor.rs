@@ -275,9 +275,9 @@ impl Draft {
     }
     /// How far to the left a field of one line has its words, which take
     /// `wide` of its `room`: no further than shows the caret, which stands
-    /// `caret` into them, and no less while it still does.
-    pub(crate) fn aside(&self, caret: i32, wide: i32, room: i32) -> i32 {
-        let now = (self.caret, self.body.len());
+    /// `caret` into them, and no less while it still does. `now` is where the
+    /// caret is among the words it shows and how long they are.
+    pub(crate) fn aside(&self, now: (usize, usize), caret: i32, wide: i32, room: i32) -> i32 {
         let [_, at] = (self.view).settle(now, [0..0, caret..caret + 1], [0, room]);
         let at = at.clamp(0, (wide + 1 - room).max(0));
         self.view.put(true, at);
@@ -566,6 +566,9 @@ impl ChatScene {
         }
         if let Some(at) = self.command_ime() {
             return Some(at);
+        }
+        if self.social.open {
+            return self.direct_ime();
         }
         let empty = Draft::default();
         let (r, draft, hand) = if let Some((r, d)) = self.thread_editor() {

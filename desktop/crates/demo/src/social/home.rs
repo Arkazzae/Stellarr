@@ -267,7 +267,7 @@ impl ChatScene {
         &self,
         s: &mut Surface,
         r: Rect,
-        d: &Draft,
+        line: &SideLine,
         hint: &str,
         hot: u8,
         keys: bool,
@@ -277,7 +277,7 @@ impl ChatScene {
             edge: (hot > 0).then(|| crate::shell::fade(self.rail_tone(LINE), hot)),
             keys,
         };
-        self.side_field(s, r, &SideLine::search(d, r), &look);
+        self.side_field(s, r, line, &look);
         let y = r.y + (r.height as i32 - 15) / 2;
         icon(s, "search", r.x + 8, y, 15, DIM);
     }

@@ -443,7 +443,8 @@ impl ChatScene {
         match b {
             Button::Find => {
                 let hint = web!("shell.findConversation");
-                self.side_search(s, r, &p.home.recent, hint, hot, p.home.find);
+                let line = SideLine::search(&p.home.recent, self.side_ime(b), r);
+                self.side_search(s, r, &line, hint, hot, p.home.find);
                 return;
             }
             Button::Friends => {

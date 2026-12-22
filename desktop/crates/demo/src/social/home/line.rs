@@ -2,14 +2,19 @@
 //! of a friend to add and the secret of an encryption step.
 use super::*;
 use crate::editor::Under;
-use std::borrow::Cow;
+use std::{borrow::Cow, ops::Range};
 use stellarr_ui::text::in_grown_input;
 
 /// How a field of one line shows its words, and where its caret stands.
 pub(in crate::social) struct SideLine<'a> {
     draft: &'a Draft,
-    /// The letters it shows: dots for those of a secret.
+    masked: bool,
+    /// The letters it shows: dots for those of a secret, and among the words
+    /// what an input method composes.
     pub shown: Cow<'a, str>,
+    /// What of the words is selected, and what is still the method's.
+    picked: Range<usize>,
+    composed: Range<usize>,
     pub face: Face,
     /// The part of the field its words are seen through.
     pub clip: Rect,
@@ -22,25 +27,25 @@ pub(in crate::social) struct SideLine<'a> {
 }
 impl<'a> SideLine<'a> {
     /// `.fr-find` and `.dm-find`. The taller field of a phone has larger type.
-    pub fn search(draft: &'a Draft, r: Rect) -> Self {
+    pub fn search(draft: &'a Draft, ime: &str, r: Rect) -> Self {
         let size = if r.height > 32 { 16 } else { 13 };
-        Self::new(draft, draft.body.as_str().into(), r, size, (33, 9))
+        Self::new(draft, Some(ime), r, size, (33, 9))
     }
     /// The name of a friend to add.
-    pub fn name(draft: &'a Draft, r: Rect, phone: bool) -> Self {
+    pub fn name(draft: &'a Draft, ime: &str, r: Rect, phone: bool) -> Self {
         let size = if phone { 16 } else { 14 };
-        Self::new(draft, draft.body.as_str().into(), r, size, (13, 9))
+        Self::new(draft, Some(ime), r, size, (13, 9))
     }
     /// `.set-input` of the password kind: dots, whatever it holds.
     pub fn secret(draft: &'a Draft, r: Rect, size: u32) -> Self {
-        let dots = "•".repeat(draft.body.chars().count());
-        Self::new(draft, dots.into(), r, size, (15, 14))
+        Self::new(draft, None, r, size, (15, 14))
     }
-    /// `shown` for the words of the field in `r`, whose edges are `left` and
-    /// `right` of them.
+    /// The words of the field in `r`, whose edges are `left` and `right` of
+    /// them, with what a method composes there, or None for a secret, in which
+    /// none does.
     fn new(
         draft: &'a Draft,
-        shown: Cow<'a, str>,
+        ime: Option<&str>,
         r: Rect,
         size: u32,
         (left, right): (i32, i32),
@@ -52,14 +57,25 @@ impl<'a> SideLine<'a> {
             r.width.saturating_sub((left + right) as u32),
             r.height,
         );
+        let (words, composed) = draft.composing(ime.unwrap_or_default());
+        let now = (words.caret, words.body.len());
+        let picked = words.selection();
+        let shown: Cow<str> = match words {
+            _ if ime.is_none() => "•".repeat(draft.body.chars().count()).into(),
+            Cow::Borrowed(words) => words.body.as_str().into(),
+            Cow::Owned(words) => words.body.into(),
+        };
         // A phone's `min-height` makes these inputs taller, but not a code's.
-        let top = match shown {
-            Cow::Owned(_) => in_input(size, r.height),
-            Cow::Borrowed(_) => in_grown_input(size, r.height),
+        let top = match ime {
+            Some(_) => in_grown_input(size, r.height),
+            None => in_input(size, r.height),
         };
         let mut line = Self {
             draft,
+            masked: ime.is_none(),
             shown,
+            picked,
+            composed,
             face: Face::regular(size),
             clip,
             start: x,
@@ -67,19 +83,20 @@ impl<'a> SideLine<'a> {
             caret: Rect::default(),
         };
         let stop = |at| line.face.caret_x(&line.shown, at) as i32;
-        let (at, wide) = (stop(line.stop(draft.caret)), stop(line.shown.len()));
-        line.start -= draft.aside(at, wide, clip.width as i32);
+        let (at, wide) = (stop(line.stop(now.0)), stop(line.shown.len()));
+        line.start -= draft.aside(now, at, wide, clip.width as i32);
         // As tall as the font: its descent is 0.26 em.
         let tall = size + (26 * size + 49) / 100;
         line.caret = Rect::new(line.start + at, line.y, 1, tall);
         line
     }
-    fn masked(&self) -> bool {
-        matches!(self.shown, Cow::Owned(_))
+    /// The foot of its caret, where a method puts its window.
+    pub fn foot(&self) -> (i32, i32) {
+        (self.caret.x, self.caret.y + self.caret.height as i32)
     }
     /// Where byte `at` of the words is among the letters shown.
     fn stop(&self, at: usize) -> usize {
-        if self.masked() {
+        if self.masked {
             self.draft.body[..at].chars().count() * '•'.len_utf8()
         } else {
             at
@@ -90,16 +107,16 @@ impl<'a> SideLine<'a> {
         let (into, body) = (x - self.start, &self.draft.body);
         let mut at = self.face.caret_at(&self.shown, into.max(0) as u32);
         let past = self.face.caret_x(&self.shown, at) as i32 > into;
-        if self.masked() {
+        if self.masked {
             let letter = body.char_indices().nth(at / '•'.len_utf8());
             at = letter.map_or(body.len(), |(i, _)| i);
         }
         Under::new(body, 0, at, past)
-            .masked(self.masked())
+            .masked(self.masked)
             .held(self.draft.held())
     }
     /// The words, or `hint` for none, and with the keyboard, `keys`, what is
-    /// selected of them and the caret.
+    /// selected of them, the caret, and a line under what a method composes.
     pub fn paint(&self, s: &mut Surface, hint: &str, keys: bool) {
         let (face, y) = (self.face, self.y);
         s.with_clip(self.clip, |s| {
@@ -107,12 +124,18 @@ impl<'a> SideLine<'a> {
                 face.draw(s, self.start, y, hint, DIM)
             }
             if keys {
-                let picked = self.draft.selection();
-                let picked = self.stop(picked.start)..self.stop(picked.end);
+                let picked = self.stop(self.picked.start)..self.stop(self.picked.end);
                 band(s, face, &self.shown, picked, (self.start, y))
             }
             face.draw(s, self.start, y, &self.shown, INK);
             if keys {
+                if !self.composed.is_empty() {
+                    let ends = [self.composed.start, self.composed.end];
+                    let [from, to] = ends.map(|at| face.caret_x(&self.shown, at));
+                    let x = self.start + from.min(to) as i32;
+                    let under = self.foot().1 - 1;
+                    s.fill(Rect::new(x, under, from.abs_diff(to), 1), INK)
+                }
                 s.fill(self.caret, INK)
             }
         })
@@ -124,17 +147,18 @@ impl ChatScene {
     /// the message's own field and the boxes of a PIN.
     pub(in crate::social) fn side_line(&self, b: &Button, r: Rect) -> Option<SideLine<'_>> {
         let p = &self.social;
+        let ime = self.side_ime(b);
         Some(match b {
-            Button::Find => SideLine::search(&p.home.recent, r),
+            Button::Find => SideLine::search(&p.home.recent, ime, r),
             Button::Input if p.security.is_some() => {
                 let open = !p.pin() && !p.pending;
                 return open.then(|| SideLine::secret(&p.field, r, self.dm_step_letters()));
             }
             Button::Input if p.conversation.is_some() => return None,
             Button::Input if p.home.tab == Tab::Add => {
-                SideLine::name(&p.friends.add, r, self.phone())
+                SideLine::name(&p.friends.add, ime, r, self.phone())
             }
-            Button::Input => SideLine::search(&p.home.query, r),
+            Button::Input => SideLine::search(&p.home.query, ime, r),
             _ => return None,
         })
     }

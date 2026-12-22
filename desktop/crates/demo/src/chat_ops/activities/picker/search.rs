@@ -25,17 +25,9 @@ impl Picker {
         let (before, after) = self.query.body.split_at(self.query.caret);
         let words = format!("{before}{}{after}", self.preedit);
         let stop = |at| face.caret_x(&words, at) as i32;
-        let (at, wide) = (
-            stop(self.query.caret + self.preedit.len()),
-            stop(words.len()),
-        );
-        let room = clip.width as i32;
-        let aside = if self.preedit.is_empty() {
-            self.query.aside(at, wide, room)
-        } else {
-            (at + 2 - room).max(0)
-        };
-        let start = clip.x - aside;
+        let now = (self.query.caret + self.preedit.len(), words.len());
+        let (at, wide) = (stop(now.0), stop(now.1));
+        let start = clip.x - self.query.aside(now, at, wide, clip.width as i32);
         let y = r.y + in_input(face.size(), r.height);
         let caret = Rect::new(start + at, y, 1, face.size() + 4);
         Line {

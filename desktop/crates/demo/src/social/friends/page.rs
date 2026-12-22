@@ -452,13 +452,14 @@ impl ChatScene {
                     edge: Some(s.ease("friends.add.edge", (), edge, FAST)),
                     keys: p.home.typing,
                 };
-                let line = home::SideLine::name(&p.friends.add, r, self.phone());
+                let line = home::SideLine::name(&p.friends.add, self.side_ime(b), r, self.phone());
                 self.side_field(s, r, &line, &look);
             }
             Button::Input => {
                 let lit = glow(s, "friends.find", (), hot);
                 let hint = web!("friends.searchPlaceholder");
-                self.side_search(s, r, &p.home.query, hint, lit, p.home.typing);
+                let line = home::SideLine::search(&p.home.query, self.side_ime(b), r);
+                self.side_search(s, r, &line, hint, lit, p.home.typing);
             }
             Button::Submit => {
                 let sending = p.friends.asked.iter().any(|op| matches!(op, Op::Invite(_)));
