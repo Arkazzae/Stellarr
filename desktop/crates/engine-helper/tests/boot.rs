@@ -41,7 +41,24 @@ fn the_engine_starts_and_paints_the_host_page() {
             run.engine_log()
         );
     }
-    run.idle(Duration::from_secs(2));
+    // The page asked the helper for its activity and framed it: the frame's
+    // address does not resolve here, which the engine reports.
+    let framed = run.hears(Duration::from_secs(30), |e| {
+        matches!(e, FromHelper::Failed { url, .. }
+            if url.starts_with("https://boot.test/_activity/none/index.html#stellarr="))
+    });
+    assert!(framed, "{:?}", run.said);
+    let loaded = run.hears(Duration::from_secs(30), |e| {
+        matches!(
+            e,
+            FromHelper::Loaded {
+                main: true,
+                status: 200,
+                ..
+            }
+        )
+    });
+    assert!(loaded, "{:?}", run.said);
     let sandboxed = run
         .said
         .iter()
@@ -54,28 +71,6 @@ fn the_engine_starts_and_paints_the_host_page() {
         run.save(&dir.join("boot.ppm"));
     }
     assert_eq!((run.picture.width, run.picture.height), (640, 360));
-    // The page asked the helper for its activity and framed it: the frame's
-    // address does not resolve here, which the engine reports.
-    assert!(
-        run.said
-            .iter()
-            .any(|e| matches!(e, FromHelper::Failed { url, .. }
-            if url.starts_with("https://boot.test/_activity/none/index.html#stellarr="))),
-        "{:?}",
-        run.said
-    );
-    assert!(
-        run.said.iter().any(|e| matches!(
-            e,
-            FromHelper::Loaded {
-                main: true,
-                status: 200,
-                ..
-            }
-        )),
-        "{:?}",
-        run.said
-    );
     assert!(
         run.engine
             .close(Duration::from_secs(10))

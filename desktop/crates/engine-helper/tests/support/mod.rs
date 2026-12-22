@@ -161,6 +161,16 @@ impl<'a> Run<'a> {
         }
     }
 
+    /// Whether the helper said something `wanted` accepts, already or
+    /// within `patience`.
+    pub fn hears(
+        &mut self,
+        patience: Duration,
+        mut wanted: impl FnMut(&FromHelper) -> bool,
+    ) -> bool {
+        self.said.iter().any(&mut wanted) || self.wait(patience, wanted).is_some()
+    }
+
     /// Waits until the picture shows exactly this colour; where, as `find`
     /// finds it. The engine drops clicks on a page it has not painted yet,
     /// so a test waits for the page's own colour before its first click.
