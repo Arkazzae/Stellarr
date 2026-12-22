@@ -6,6 +6,7 @@ pub mod agenda;
 pub mod appearance;
 pub mod integration;
 pub mod moderation;
+pub mod players;
 pub mod polls;
 pub mod saves;
 pub mod security;
