@@ -8,8 +8,10 @@
 //! window is not offered.
 use super::*;
 use crate::controls::Place;
+use std::mem::discriminant as kind;
 use stellarr_client::voice::Controller;
 use stellarr_ui::icons::draw as icon;
+use stellarr_ui::motion::{BASE, Calm, FAST, Pose};
 
 type Button = (Control, Rect, &'static str);
 /// `room-view`: this wide and narrower, the bar is compact.
@@ -96,9 +98,6 @@ impl ChatScene {
             FullStage => ("expand", 18),
             _ => ("popout", 18),
         };
-        if on || hot {
-            s.rounded(b, 12, OVER);
-        }
         let fg = if on {
             LILAC
         } else if hot {
@@ -106,6 +105,8 @@ impl ChatScene {
         } else {
             DIM
         };
+        ground(s, c, b, (on || hot).then_some(OVER));
+        let fg = s.ease("call bar ink", button(c), fg, FAST);
         centred_icon(s, glyph, b, size, fg);
         self.ring_control(s, c, b, 12);
     }
@@ -348,6 +349,10 @@ impl ChatScene {
             let hot = pointer.is_some_and(|(x, y)| b.contains(x, y));
             if c == Hangup {
                 let fill = if hot { tones.hang_hover } else { tones.hang };
+                let fill = s.ease("call bar fill", button(c), fill, FAST);
+                // It rises a pixel to the pointer.
+                let up = s.ease("call bar rise", (), if hot { 1f32 } else { 0. }, FAST);
+                let b = Rect::new(b.x, b.y - up.round() as i32, b.width, b.height);
                 s.rounded(b, 16, fill);
                 centred_icon(s, "phoneX", b, 20, tones.on_hang);
                 self.ring_control(s, c, b, 16);
@@ -361,6 +366,8 @@ impl ChatScene {
             }
             let open = match c {
                 Tune(24, _) | Control::Call(Call::Menu(Menu::More)) if self.board_open() => true,
+                // More's own panel leaves it as it is, unlike a caret's.
+                Control::Call(Call::Menu(Menu::More)) => false,
                 Control::Call(Call::Menu(m)) => self.shell.pop.menu == Some(m),
                 _ => false,
             };
@@ -379,8 +386,7 @@ impl ChatScene {
                 Tune(26, _) => ("game", 20, 0),
                 Tune(..) => ("board", 19, u8::from(open)),
                 Control::Call(Call::Menu(Menu::More)) => ("dots", 19, u8::from(open)),
-                _ if open => ("caretUp", 12, 4),
-                _ => ("caret", 12, 0),
+                _ => ("caret", 12, u8::from(open) * 4),
             };
             let (bg, fg) = match state {
                 2 => (Some(tones.danger_soft), RED),
@@ -391,10 +397,13 @@ impl ChatScene {
                 _ if size == 12 => (None, DIM),
                 _ => (None, BODY),
             };
-            if let Some(bg) = bg {
-                s.rounded(b, 12, bg);
+            ground(s, c, b, bg);
+            let fg = s.ease("call bar ink", button(c), fg, FAST);
+            if size == 12 {
+                paint_turned_caret(s, c, b, open, fg);
+            } else {
+                centred_icon(s, glyph, b, size, fg);
             }
-            centred_icon(s, glyph, b, size, fg);
             self.ring_control(s, c, b, 12);
         }
         // The activity's controls, under the call's open panel.
@@ -410,6 +419,41 @@ impl ChatScene {
             self.kit(Place::Room, ROOM).ring(s, b, radius);
         }
     }
+}
+
+/// Which button of the bar this is in motion: one that comes to do something
+/// else stays the button it was, and its colours go over.
+pub(super) fn button(c: Control) -> impl std::hash::Hash + Copy {
+    let c = match c {
+        StopCamera => Camera,
+        StopScreen => Share,
+        c => c,
+    };
+    let (call, own) = match c {
+        Control::Call(call) => (Some(call), 0),
+        Tune(own, _) => (None, usize::from(own)),
+        TileMore(at) => (None, at.map_or(0, |i| i + 1)),
+        _ => (None, 0),
+    };
+    (kind(&c), call, own)
+}
+
+/// The tile under what a button shows, which comes and goes.
+pub(super) fn ground(s: &mut Surface, c: Control, b: Rect, fill: Option<Color>) {
+    let fill = s.ease("call bar fill", button(c), fill.unwrap_or_default(), FAST);
+    s.rounded(b, 12, fill);
+}
+
+/// `.vc-caret svg`: half a turn while its panel is open.
+fn paint_turned_caret(s: &mut Surface, c: Control, b: Rect, open: bool, ink: Color) {
+    let turn = if open { 180. } else { 0. };
+    let turn = s.ease("call bar caret", button(c), turn, BASE.calm(Calm::None));
+    if turn == 180. {
+        return centred_icon(s, "caretUp", b, 12, ink);
+    }
+    s.group(Pose::REST.turned(turn), b, |s| {
+        centred_icon(s, "caret", b, 12, ink)
+    });
 }
 
 fn centred_icon(s: &mut Surface, glyph: &str, b: Rect, size: u32, color: Color) {
@@ -428,6 +472,7 @@ mod tests {
     use super::super::dock::tests::shot;
     use super::*;
     use stellarr_client::voice::{Update, fixture};
+    use stellarr_ui::motion::Reduce;
     fn stage(w: u32, h: u32) -> ChatScene {
         let mut scene = ChatScene::new(w, h, 12);
         scene.voice = Some(fixture());
@@ -519,6 +564,46 @@ mod tests {
         let (list, ..) = scene.bar_layout(v, Rect::new(0, 0, 200, 300));
         let end = list.last().unwrap().1;
         assert!(list[0].1.x >= 0 && end.x + end.width as i32 <= 200);
+    }
+    /// The hang-up rises a pixel to the pointer and a caret turns over as
+    /// its panel opens; then the bar rests.
+    #[test]
+    fn voice_bar_moves_under_the_pointer_and_rests() {
+        let mut scene = stage(1600, 900);
+        let mut s = Surface::new(1600, 900);
+        let frame = |scene: &ChatScene, s: &mut Surface, now| {
+            s.frame(now, Reduce::Off);
+            scene.paint_call_view(s);
+            s.next_frame() == Some(now)
+        };
+        let hang = find(&scene, Hangup);
+        // The row over the button, in its middle.
+        let (x, y) = (hang.x + hang.width as i32 / 2, hang.y - 1);
+        let over = |s: &Surface| s.pixels()[(y as usize * 1600 + x as usize) * 4];
+        frame(&scene, &mut s, 1_000);
+        assert!(!frame(&scene, &mut s, 1_700));
+        let ground = over(&s);
+        scene.event(Event::Move(x, hang.y + 4), 1_800);
+        assert!(frame(&scene, &mut s, 1_800));
+        frame(&scene, &mut s, 1_890);
+        assert_ne!(over(&s), ground);
+        // Its words fade in half a second on, and then nothing moves.
+        assert!(!frame(&scene, &mut s, 1_900));
+        assert!(!frame(&scene, &mut s, 2_500));
+        scene.event(Event::Leave, 2_600);
+        assert!(frame(&scene, &mut s, 2_600));
+        assert!(!frame(&scene, &mut s, 2_700));
+        assert_eq!(over(&s), ground);
+        scene.media_action(MIC);
+        assert!(frame(&scene, &mut s, 3_000));
+        assert!(!frame(&scene, &mut s, 3_300));
+        // A button that comes to do something else is still the same one.
+        scene.media_action(MIC);
+        frame(&scene, &mut s, 4_000);
+        frame(&scene, &mut s, 4_300);
+        scene.voice.as_mut().unwrap().deafen();
+        assert!(frame(&scene, &mut s, 4_400));
+        assert!(!frame(&scene, &mut s, 4_500));
     }
     #[test]
     fn voice_bar_keeps_web_order_and_gives_carets_way_to_more() {

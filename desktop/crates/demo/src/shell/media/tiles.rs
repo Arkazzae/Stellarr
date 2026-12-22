@@ -5,12 +5,14 @@
 //! inside takes the stage with the people in one row under it; only a live
 //! screen takes the stage from it. The keyboard and screen readers are in
 //! `access`.
+use super::bar::button;
 use super::stage::{Button, fit, fit_face};
 use super::*;
 use crate::controls::Place;
 use crate::view::label_face;
 use stellarr_client::voice::{Controller, Member, Tile as Seat};
 use stellarr_ui::icons::draw as icon;
+use stellarr_ui::motion::{BASE, Calm, Curve, FAST, Keyframes, Pose, STANDARD, Timing};
 use stellarr_ui::paint::Fit;
 use stellarr_ui::text::{Face, LineBox, centred, centred_in};
 
@@ -46,6 +48,14 @@ const MARK: i32 = 18;
 /// Wider than this, a control over a picture says its name.
 const WORDS: u32 = 560;
 pub(crate) const IDLE_MS: u64 = 2500;
+/// `.tile`'s edge as its owner starts and stops speaking.
+const EDGE: Timing = Timing::new(160, STANDARD);
+/// `.watch-btn` and `.st-action` going down onto their edge and back.
+const PRESS: Timing = Timing::new(100, STANDARD).calm(Calm::None);
+/// `stSpin`: the ring that waits for a picture, one turn after another.
+const SPIN: Keyframes<f32> = Keyframes::new(900, Curve::Linear, 0., &[(0., 0.), (1., 360.)])
+    .forever()
+    .calm(Calm::Slower(2400));
 /// `WATCH_FRESH_MS`: for this long after watching starts, a held-back
 /// picture is the first on its way rather than a link without room.
 const WATCH_FRESH_MS: u64 = 10_000;
@@ -182,6 +192,67 @@ pub(super) enum Look {
     Strip,
     Corner,
     Frame,
+}
+
+/// How a screen's tile is drawn: with the stage or small in the strip,
+/// whether its controls show, and what the pointer does to it.
+#[derive(Clone, Copy)]
+struct Shown {
+    focus: bool,
+    small: bool,
+    awake: bool,
+    hot: bool,
+    down: bool,
+}
+
+/// What lies over a picture, `.st-chrome` and `.stage-chrome`: it comes and
+/// goes by itself, as one.
+fn chrome(
+    s: &mut Surface,
+    id: impl std::hash::Hash,
+    shown: bool,
+    fade: Timing,
+    area: Rect,
+    draw: impl FnOnce(&mut Surface),
+) {
+    let level = s.ease("call chrome", id, if shown { 1f32 } else { 0. }, fade);
+    if level > 0. {
+        s.group(Pose::faded(level), area, draw)
+    }
+}
+
+/// The solid edge `edge` px under a button's face, and where its face is:
+/// down on that edge while it is held.
+pub(super) fn standing(
+    s: &mut Surface,
+    id: impl std::hash::Hash,
+    held: bool,
+    (r, edge, radius): (Rect, u32, u32),
+    color: Color,
+) -> Rect {
+    let to = if held { edge as f32 } else { 0. };
+    let down = s.ease("call press", id, to, PRESS).round() as i32;
+    if down < edge as i32 {
+        let under = Rect::new(r.x, r.y + edge as i32, r.width, r.height);
+        s.rounded(under, radius, color);
+    }
+    Rect::new(r.x, r.y + down, r.width, r.height)
+}
+
+/// `.st-ring`: a ring of 24 px in a line of 2.5, its top quarter lit, that
+/// turns for as long as it is drawn.
+fn waiting_ring(s: &mut Surface, id: &str, (x, y): (i32, i32)) {
+    let turn = s.play("call waiting ring", id, &SPIN);
+    // Drawn at twice the size for the half pixel, and an eighth of a turn on,
+    // where the lit quarter is a corner of the box.
+    let ring = Rect::new(x - 24, y - 24, 48, 48);
+    let pose = Pose::REST.turned(turn - 45.).scaled(0.5);
+    s.group(pose, ring, |s| {
+        s.border(ring, 24, 5, LINE);
+        s.with_clip(Rect::new(x, y - 24, 24, 24), |s| {
+            s.border(ring, 24, 5, LILAC)
+        });
+    });
 }
 
 /// Where the volume's knob runs inside its chip.
@@ -860,7 +931,15 @@ impl ChatScene {
                 match tiles.get(i) {
                     None => self.paint_activity_tile(s, r),
                     Some(t) if t.screen => {
-                        self.paint_screen(s, v, t, r, (focus, small), focus && screen_awake)
+                        let hot = inside(r) && pointer.is_some_and(|(x, y)| !self.pop_covers(x, y));
+                        let look = Shown {
+                            focus,
+                            small,
+                            awake: focus && screen_awake,
+                            hot,
+                            down: hot && self.voice_press == Some(Tile(i)),
+                        };
+                        self.paint_screen(s, v, t, r, look)
                     }
                     Some(t) => self.paint_person(s, v, t, r, look),
                 }
@@ -883,9 +962,10 @@ impl ChatScene {
             } else {
                 inside(w.tile)
             };
-            if shown {
-                self.paint_viewers(s, w.chip, &w.people);
-            }
+            let id = ("viewers", w.tile.x, w.tile.y);
+            chrome(s, id, shown, BASE, w.chip, |s| {
+                self.paint_viewers(s, w.chip, &w.people)
+            });
         }
         for &(c, b, title) in controls {
             if matches!(c, Tile(_) | Slot) {
@@ -899,9 +979,10 @@ impl ChatScene {
                         .map(|r| self.who_face(v, r, layout.area.width).tile),
                 };
                 let on = tile.is_some_and(inside) || keyboard(&[c]);
-                if self.shell.coarse || on || at.is_some_and(|i| keyboard(&[Tile(i)])) {
-                    self.paint_tile_more(s, c, b, inside(b));
-                }
+                let on = self.shell.coarse || on || at.is_some_and(|i| keyboard(&[Tile(i)]));
+                chrome(s, button(c), on, FAST, b, |s| {
+                    self.paint_tile_more(s, c, b, inside(b))
+                });
                 continue;
             }
             // The note's own button shows with the note, chrome or not.
@@ -920,58 +1001,68 @@ impl ChatScene {
                         .iter()
                         .any(|&(_, r)| r.contains(b.x, b.y) && inside(r)),
                 };
-            if !shown {
-                continue;
-            }
-            if c == ShareVolume {
-                self.paint_share_volume(s, v, b, inside(b));
-                continue;
-            }
-            let radius = if c == Strip { 15 } else { 8 };
-            s.rounded(b, radius, if inside(b) { VEIL_HOT } else { VEIL });
-            if self.shell.media_focus == Some(c) {
-                self.kit(Place::Room, ROOM).ring(s, b, radius);
-            }
-            let glyph = match c {
-                Grid => "apps",
-                Unwatch => "x",
-                SharePreview => "monitor",
-                ShareStop => "stop",
-                Pip => "popout",
-                ScreenFull if full => "collapse",
-                ScreenFull => "expand",
-                Strip if v.strip_hidden() => "caretUp",
-                _ => "caret",
-            };
-            if b.width == 32 {
-                icon(s, glyph, b.x + 8, b.y + 8, 16, ON_VEIL);
-                continue;
-            }
-            let size = if c == Strip { 14 } else { 15 };
-            let y = b.y + (b.height as i32 - size as i32) / 2;
-            icon(s, glyph, b.x + 10, y, size, ON_VEIL_DIM);
-            let end = b.x + chip(title) as i32 - 8;
-            label_face(
-                s,
-                b.x + 32,
-                b.y + centred(12, b.height),
-                end,
-                title,
-                chip_face(),
-                ON_VEIL,
-            );
-            if c == Strip && v.strip_hidden() {
-                let mut x = end + 2;
-                for m in faces(v) {
-                    let ring = if v.speaking(&m.user_id) {
-                        BRAND
-                    } else {
-                        VEIL_HOT
-                    };
-                    s.rounded(Rect::new(x - 2, b.y + 3, 24, 24), 12, ring);
-                    crate::view::avatar(self, s, x, b.y + 5, 20, &m.user_id, None);
-                    x += 14;
-                }
+            chrome(s, button(c), shown, BASE, b, |s| {
+                self.paint_tile_control(s, v, (c, b, title), inside(b))
+            });
+        }
+    }
+
+    /// One control over a tile, on its veil.
+    fn paint_tile_control(
+        &self,
+        s: &mut Surface,
+        v: &Controller,
+        (c, b, title): Button,
+        hot: bool,
+    ) {
+        if c == ShareVolume {
+            return self.paint_share_volume(s, v, b);
+        }
+        let veil = if hot { VEIL_HOT } else { VEIL };
+        let veil = s.ease("call tile veil", button(c), veil, FAST);
+        let radius = if c == Strip { 15 } else { 8 };
+        s.rounded(b, radius, veil);
+        if self.shell.media_focus == Some(c) {
+            self.kit(Place::Room, ROOM).ring(s, b, radius);
+        }
+        let glyph = match c {
+            Grid => "apps",
+            Unwatch => "x",
+            SharePreview => "monitor",
+            ShareStop => "stop",
+            Pip => "popout",
+            ScreenFull if self.screen_full() => "collapse",
+            ScreenFull => "expand",
+            Strip if v.strip_hidden() => "caretUp",
+            _ => "caret",
+        };
+        if b.width == 32 {
+            return icon(s, glyph, b.x + 8, b.y + 8, 16, ON_VEIL);
+        }
+        let size = if c == Strip { 14 } else { 15 };
+        let y = b.y + (b.height as i32 - size as i32) / 2;
+        icon(s, glyph, b.x + 10, y, size, ON_VEIL_DIM);
+        let end = b.x + chip(title) as i32 - 8;
+        label_face(
+            s,
+            b.x + 32,
+            b.y + centred(12, b.height),
+            end,
+            title,
+            chip_face(),
+            ON_VEIL,
+        );
+        if c == Strip && v.strip_hidden() {
+            let mut x = end + 2;
+            for m in faces(v) {
+                let ring = if v.speaking(&m.user_id) {
+                    BRAND
+                } else {
+                    VEIL_HOT
+                };
+                s.rounded(Rect::new(x - 2, b.y + 3, 24, 24), 12, ring);
+                crate::view::avatar(self, s, x, b.y + 5, 20, &m.user_id, None);
+                x += 14;
             }
         }
     }
@@ -981,9 +1072,12 @@ impl ChatScene {
         let side = if self.shell.coarse { 34 } else { 32 };
         let inset = (b.width - side) as i32 / 2;
         let disc = Rect::new(b.x + inset, b.y + inset, side, side);
-        s.rounded(disc, side / 2, if hot { VEIL_HOT } else { VEIL });
-        let dots = (b.width as i32 - 16) / 2;
+        let veil = if hot { VEIL_HOT } else { VEIL };
+        let veil = s.ease("call tile veil", button(c), veil, FAST);
         let ink = if hot { INK } else { BODY };
+        let ink = s.ease("call tile dots", button(c), ink, FAST);
+        s.rounded(disc, side / 2, veil);
+        let dots = (b.width as i32 - 16) / 2;
         icon(s, "dots", b.x + dots, b.y + dots, 16, ink);
         if self.shell.media_focus == Some(c) {
             self.kit(Place::Room, ROOM).ring(s, b, b.width / 2);
@@ -1031,8 +1125,12 @@ impl ChatScene {
 
     /// "Pokaż podgląd": the web's quiet button on its own edge.
     fn paint_show_preview(&self, s: &mut Surface, b: Rect, title: &str, hot: bool) {
-        s.rounded(Rect::new(b.x, b.y + 2, b.width, b.height), 8, CANVAS);
-        s.rounded(b, 8, if hot { LINE } else { OVER });
+        let tones = &self.appearance.tones;
+        let fill = if hot { OVER } else { tones.surface_active };
+        let fill = s.ease("call tile action", (), fill, FAST);
+        let held = hot && self.voice_press == Some(SharePreview);
+        let b = standing(s, "preview", held, (b, 2, 8), CANVAS);
+        s.rounded(b, 8, fill);
         let ty = b.y + centred_in(12, 12 * 140, b.height);
         let end = b.x + b.width as i32 - 12;
         label_face(s, b.x + 12, ty, end, title, action_face(), INK);
@@ -1043,11 +1141,11 @@ impl ChatScene {
 
     /// The sharer's volume over their screen: a track from 0 to 200 % and
     /// the level, as the web's range input.
-    fn paint_share_volume(&self, s: &mut Surface, v: &Controller, b: Rect, hot: bool) {
+    fn paint_share_volume(&self, s: &mut Surface, v: &Controller, b: Rect) {
         let Some(owner) = v.watching().map(|w| w.user.as_str()) else {
             return;
         };
-        s.rounded(b, 8, if hot { VEIL_HOT } else { VEIL });
+        s.rounded(b, 8, VEIL);
         icon(s, "speaker", b.x + 10, b.y + 8, 15, ON_VEIL_DIM);
         let level = v.level(owner);
         let t = volume_track(b);
@@ -1314,7 +1412,7 @@ impl ChatScene {
             if !lines.is_empty() {
                 y = y.min(last)
             }
-            crate::view::avatar(self, s, x - side / 2, y, side as u32, &t.user, None);
+            self.paint_speaker(s, (x - side / 2, y, side as u32), &t.user, speaking);
             paint_note(s, x, y + side, &lines, BODY);
         } else {
             // The face scales with the tile, the name and the marks under it.
@@ -1332,7 +1430,7 @@ impl ChatScene {
                 top = top.min(r.y + spare - lines.len() as i32 * NOTE_ROW);
             }
             let x = r.x + (r.width as i32 - side as i32) / 2;
-            crate::view::avatar(self, s, x, top, side, &t.user, None);
+            self.paint_speaker(s, (x, top, side), &t.user, speaking);
             if named {
                 // `.t-name` without a picture: 13 px at 500, 12 in a strip.
                 let face = Face::new(if look == Look::Strip { 12 } else { 13 }, 500);
@@ -1366,38 +1464,53 @@ impl ChatScene {
             let veil = Rect::new(r.x + inset, by, face.width(&text) + 16 + marks, 22);
             s.rounded(veil, 6, VEIL);
             let mut x = veil.x + 8;
+            // The mark comes up slowly in the room made for it.
+            let mark = s.ease("call mute", &t.user, if muted { 1f32 } else { 0. }, BASE);
             if muted {
-                icon(s, "micSlash", x, by + 4, 14, RED);
+                let at = Rect::new(x, by + 4, 14, 14);
+                s.group(Pose::faded(mark), at, |s| {
+                    icon(s, "micSlash", at.x, at.y, 14, RED)
+                });
                 x += MARK;
             }
             let end = x + face.width(&text) as i32;
             label_face(s, x, by + 3, end, &text, face, ON_VEIL);
             after_name(s, end, by + 4);
         }
-        if speaking {
+        let line = self.appearance.tones.line_subtle;
+        let edge = if speaking { BRAND } else { line };
+        let edge = s.ease("call tile edge", &t.user, edge, EDGE);
+        let lit = if speaking { BRAND } else { Color::default() };
+        let lit = s.ease("call tile lit", &t.user, lit, EDGE);
+        let out = Rect::new(r.x - 1, r.y - 1, r.width + 2, r.height + 2);
+        if bare {
+            s.border(r, 0, 2, lit);
+        } else if lit.a == 255 {
             // The edge itself, and a line as wide outside it.
-            let out = Rect::new(r.x - 1, r.y - 1, r.width + 2, r.height + 2);
-            s.border(
-                if bare { r } else { out },
-                radius + u32::from(!bare),
-                2,
-                BRAND,
-            );
-        } else if !bare {
-            s.border(r, radius, 1, self.appearance.tones.line_subtle);
+            s.border(out, radius + 1, 2, lit);
+        } else {
+            s.border(r, radius, 1, edge);
+            s.border(out, radius + 1, 1, lit);
         }
     }
 
-    /// Says why there is no picture: ended, your own, on its way, or not watched yet.
-    fn paint_screen(
+    /// The face on a tile, which swells once as its owner starts to speak.
+    fn paint_speaker(
         &self,
         s: &mut Surface,
-        v: &Controller,
-        t: &Seat,
-        r: Rect,
-        (focus, small): (bool, bool),
-        chrome: bool,
+        (x, y, side): (i32, i32, u32),
+        user: &str,
+        speaking: bool,
     ) {
+        let pose = crate::face::speaking_pop(s, user, speaking);
+        s.group(pose, Rect::new(x, y, side, side), |s| {
+            crate::view::avatar(self, s, x, y, side, user, None)
+        });
+    }
+
+    /// Says why there is no picture: ended, your own, on its way, or not watched yet.
+    fn paint_screen(&self, s: &mut Surface, v: &Controller, t: &Seat, r: Rect, look: Shown) {
+        let Shown { focus, small, .. } = look;
         let me = t.user == self.shell.me_id;
         let ended = v.ended(t);
         let watched = v.watching().is_some_and(|w| w.user == t.user);
@@ -1452,17 +1565,11 @@ impl ChatScene {
             note(s, "lock", &sealed)
         } else if self.held_back(v, t) {
             note(s, "screencast", web!("voice.pictureHeldBack"))
-        } else if watched || me {
+        } else if me {
             // Your own picture waits for its first key frame, in silence.
-            // The spinner's ring, held still: it repaints only with a picture.
-            let ring = if small { 16 } else { 24 };
-            let ry = if small { y - 8 } else { y - 26 };
-            let at = Rect::new(x - ring as i32 / 2, ry, ring, ring);
-            s.border(at, ring / 2, 3, LINE);
-            s.with_clip(Rect::new(at.x, at.y, ring, ring / 3), |s| {
-                s.border(at, ring / 2, 3, LILAC)
-            });
-            if !small && !me {
+        } else if watched {
+            waiting_ring(s, &t.user, (x, if small { y } else { y - 14 }));
+            if !small {
                 let text = fit(web!("share.connecting"), 12, r.width.saturating_sub(40));
                 label(
                     s,
@@ -1487,9 +1594,11 @@ impl ChatScene {
                 icon(s, "screencast", x - 11, pill.y - 32, 22, DIM);
             }
             if pill.width + 8 <= r.width && ph + 8 <= r.height as i32 {
-                let under = Rect::new(pill.x, pill.y + 3, pw, ph as u32);
-                s.rounded(under, 10, tones.accent_edge);
-                s.rounded(pill, 10, BRAND);
+                let fill = if look.hot { tones.accent_hover } else { BRAND };
+                let fill = s.ease("call watch", &t.user, fill, FAST);
+                let edge = tones.accent_edge;
+                let pill = standing(s, &t.user, look.down, (pill, 3, 10), edge);
+                s.rounded(pill, 10, fill);
                 let left = pill.x + pad as i32;
                 icon(s, "play", left, pill.y + (ph - 13) / 2, 13, ON_BRAND);
                 let ty = pill.y + centred_in(size, 140 * size, ph as u32);
@@ -1529,41 +1638,43 @@ impl ChatScene {
                     ON_LIVE,
                 );
             }
-        } else if focus && chrome && !ended {
+        } else if focus && !ended {
             // With the stage, the chip that names the picture joins its controls.
-            let face = chip_face();
             let after = match v.watchers(t).len() {
                 0 => 0,
                 people => viewers_width(people) + 6,
             };
             let (c, text) = self.screen_chip(v, t, r, after);
-            s.rounded(c, 8, VEIL);
-            icon(s, "screencast", c.x + 10, c.y + 9, 14, ON_VEIL_DIM);
-            let bx = c.x + 38 + face.width(&text) as i32;
-            label_face(s, c.x + 31, c.y + 8, bx, &text, face, ON_VEIL);
-            s.rounded(Rect::new(bx, c.y + 8, live, 16), 4, tones.live_line);
-            let end = bx + live as i32;
-            label_face(
-                s,
-                bx + 5,
-                c.y + 9,
-                end,
-                web!("share.live"),
-                live_face(),
-                ON_LIVE,
-            );
-            if watched && !me && !v.sounding(t) {
-                // Where the volume would be: this screen comes without sound.
-                let (c, words) = silent_chip(r);
+            chrome(s, ("name", &t.user), look.awake, BASE, r, |s| {
+                let face = chip_face();
                 s.rounded(c, 8, VEIL);
-                let ix = if words { c.x + 10 } else { c.x + 9 };
-                icon(s, "volumeCross", ix, c.y + 8, 15, ON_VEIL_DIM);
-                if words {
-                    let end = c.x + c.width as i32 - 8;
-                    let text = web!("share.noAudio");
-                    label_face(s, c.x + 32, c.y + 8, end, text, chip_face(), ON_VEIL);
+                icon(s, "screencast", c.x + 10, c.y + 9, 14, ON_VEIL_DIM);
+                let bx = c.x + 38 + face.width(&text) as i32;
+                label_face(s, c.x + 31, c.y + 8, bx, &text, face, ON_VEIL);
+                s.rounded(Rect::new(bx, c.y + 8, live, 16), 4, tones.live_line);
+                let end = bx + live as i32;
+                label_face(
+                    s,
+                    bx + 5,
+                    c.y + 9,
+                    end,
+                    web!("share.live"),
+                    live_face(),
+                    ON_LIVE,
+                );
+                if watched && !me && !v.sounding(t) {
+                    // Where the volume would be: this screen comes without sound.
+                    let (c, words) = silent_chip(r);
+                    s.rounded(c, 8, VEIL);
+                    let ix = if words { c.x + 10 } else { c.x + 9 };
+                    icon(s, "volumeCross", ix, c.y + 8, 15, ON_VEIL_DIM);
+                    if words {
+                        let end = c.x + c.width as i32 - 8;
+                        let text = web!("share.noAudio");
+                        label_face(s, c.x + 32, c.y + 8, end, text, chip_face(), ON_VEIL);
+                    }
                 }
-            }
+            });
         }
         if !bare {
             s.border(r, radius, 1, tones.line_subtle);
@@ -1750,6 +1861,7 @@ mod tests {
     use super::*;
     use std::sync::Arc;
     use stellarr_client::voice::{Roster, Streams, Track, Update, fixture};
+    use stellarr_ui::motion::Reduce;
 
     const SIZES: [(u32, u32); 4] = [(320, 600), (680, 680), (1280, 800), (1920, 1080)];
 
@@ -2439,6 +2551,96 @@ mod tests {
         assert_eq!(scene.stage_deadline(), None);
         scene.event(Event::Move(641, 300), 3_600);
         assert!(!scene.shell.stage.idle);
+    }
+
+    /// Paints the stage in the frame at `now`: whether it moves on from
+    /// there, and what it shows.
+    fn framed(scene: &ChatScene, s: &mut Surface, now: u64) -> (bool, Vec<u8>) {
+        s.frame(now, Reduce::Off);
+        scene.paint_call_view(s);
+        (s.next_frame() == Some(now), s.pixels().to_vec())
+    }
+
+    /// The edge of whoever starts to speak lights in 160 ms and their face
+    /// swells once over 600; both rest while they go on speaking.
+    #[test]
+    fn voice_speech_moves_a_tile_once_and_rests() {
+        let mut scene = crowd(1280, 800, 2, 0);
+        let mut s = Surface::new(1280, 800);
+        let (moving, quiet) = framed(&scene, &mut s, 1_000);
+        assert!(!moving);
+        scene.voice_update(Update::Speakers(1, vec!["Osoba 1".into()]));
+        assert!(framed(&scene, &mut s, 1_100).0);
+        let (moving, lit) = framed(&scene, &mut s, 1_280);
+        assert!(moving && lit != quiet, "the edge is there, the face is not");
+        let (moving, speaking) = framed(&scene, &mut s, 1_700);
+        assert!(!moving && speaking != lit);
+        scene.voice_update(Update::Speakers(1, vec![]));
+        assert!(framed(&scene, &mut s, 1_800).0);
+        let (moving, after) = framed(&scene, &mut s, 1_960);
+        assert!(!moving && after == quiet);
+    }
+
+    /// The controls over a picture go in 140 ms once the pointer rests, and
+    /// nothing is drawn after them.
+    #[test]
+    fn voice_chrome_goes_by_itself_and_rests() {
+        let mut scene = crowd(1280, 800, 2, 0);
+        let screen = index(&scene, "Osoba 0", true);
+        scene.media_action(Tile(screen));
+        feed(&mut scene);
+        let mut s = Surface::new(1280, 800);
+        let r = layout(&scene).focus.unwrap();
+        scene.event(Event::Move(r.x + 40, r.y + r.height as i32 / 2), 1_000);
+        framed(&scene, &mut s, 1_000);
+        let (moving, awake) = framed(&scene, &mut s, 1_500);
+        assert!(!moving);
+        assert!(scene.tick(3_500));
+        assert!(framed(&scene, &mut s, 3_500).0);
+        let (moving, half) = framed(&scene, &mut s, 3_540);
+        assert!(moving && half != awake);
+        let (moving, idle) = framed(&scene, &mut s, 3_640);
+        assert!(!moving && idle != half);
+    }
+
+    /// While a watched screen has no picture its ring turns; with the first
+    /// picture the stage rests.
+    #[test]
+    fn voice_waiting_ring_turns_until_the_picture() {
+        let mut scene = crowd(1280, 800, 2, 0);
+        let screen = index(&scene, "Osoba 0", true);
+        scene.media_action(Tile(screen));
+        let mut s = Surface::new(1280, 800);
+        let (moving, first) = framed(&scene, &mut s, 1_000);
+        assert!(moving);
+        let (moving, later) = framed(&scene, &mut s, 1_300);
+        assert!(moving && later != first);
+        feed(&mut scene);
+        assert!(!framed(&scene, &mut s, 1_400).0);
+    }
+
+    /// "Watch" goes down on its edge under the finger, and up again.
+    #[test]
+    fn voice_watch_button_sinks_while_held() {
+        let mut scene = crowd(1280, 800, 2, 0);
+        let screen = index(&scene, "Osoba 0", true);
+        let tiles = layout(&scene).tiles;
+        let r = tiles.iter().find(|t| t.0 == screen).unwrap().1;
+        let mut s = Surface::new(1280, 800);
+        scene.event(Event::Move(r.x + 9, r.y + 9), 1_000);
+        framed(&scene, &mut s, 1_000);
+        let (moving, up) = framed(&scene, &mut s, 1_200);
+        assert!(!moving);
+        scene.event(Event::Down, 1_300);
+        assert!(framed(&scene, &mut s, 1_300).0);
+        let (moving, down) = framed(&scene, &mut s, 1_400);
+        assert!(!moving && down != up);
+        // Let go elsewhere, it comes back and nothing is watched.
+        scene.event(Event::Move(2, 2), 1_500);
+        assert!(framed(&scene, &mut s, 1_500).0);
+        scene.event(Event::Up, 1_600);
+        assert!(!framed(&scene, &mut s, 1_700).0);
+        assert!(scene.voice.as_ref().unwrap().watching().is_none());
     }
 
     #[test]

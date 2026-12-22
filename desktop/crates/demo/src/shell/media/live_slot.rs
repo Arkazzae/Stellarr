@@ -87,9 +87,7 @@ impl ChatScene {
             return;
         };
         let y = b.y + (b.height - ICON) as i32 / 2;
-        if hot {
-            s.rounded(b, 12, OVER);
-        }
+        super::bar::ground(s, Tune(26, true), b, hot.then_some(OVER));
         let alone = b.width <= 44;
         let x = b.x
             + if alone {

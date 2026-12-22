@@ -8,9 +8,9 @@ use stellarr_client::voice::{
     problem::{Kind, Problem},
 };
 use stellarr_ui::icons::draw as icon;
+use stellarr_ui::motion::FAST;
 use stellarr_ui::text::{Face, LineBox};
 
-const EDGE: Color = rgb(18, 18, 21);
 /// `.error-notice-copy strong` and `.error-notice-action`.
 fn title_face() -> Face {
     Face::new(13, 600)
@@ -292,17 +292,33 @@ impl ChatScene {
             y += 20;
         }
         for (i, (f, b, text)) in n.buttons.iter().enumerate() {
-            let control = Some(Control::Call(Call::Fix(*f)));
+            let c = Control::Call(Call::Fix(*f));
+            let control = Some(c);
             let hot = hover == control;
+            // The dock and the room each have a notice of their own.
+            let id = (super::bar::button(c), n.card.width);
+            let mut b = *b;
             if *f == Fix::Close {
-                if hot {
-                    s.rounded(*b, 6, OVER);
-                }
-                icon(s, "x", b.x + 5, b.y + 5, 14, if hot { INK } else { DIM });
+                let fill = if hot { OVER } else { Color::default() };
+                let fill = s.ease("call notice fill", id, fill, FAST);
+                let ink = s.ease("call notice ink", id, if hot { INK } else { DIM }, FAST);
+                s.rounded(b, 6, fill);
+                icon(s, "x", b.x + 5, b.y + 5, 14, ink);
             } else {
-                s.rounded(Rect::new(b.x, b.y + 2, b.width, b.height), 6, EDGE);
-                s.rounded(*b, 6, if hot { ROOM } else { OVER });
-                s.border(*b, 6, 1, if i == 0 { tones.danger_line } else { LINE });
+                let held = hot && (self.voice_press == control || self.focus.pressed == control);
+                let line = match i {
+                    _ if hot => tones.line_strong,
+                    0 => tones.danger_line,
+                    _ => LINE,
+                };
+                let ink = if i == 0 || hot { INK } else { BODY };
+                let fill = if hot && !held { OVER } else { PANEL };
+                let fill = s.ease("call notice fill", id, fill, FAST);
+                let line = s.ease("call notice line", id, line, FAST);
+                let ink = s.ease("call notice ink", id, ink, FAST);
+                b = super::tiles::standing(s, id, held, (b, 2, 6), tones.neutral_edge);
+                s.rounded(b, 6, fill);
+                s.border(b, 6, 1, line);
                 let face = action_face();
                 let tw = face.width(text) as i32;
                 let text = super::dock::ellipsize_face(text, face, b.width.saturating_sub(20));
@@ -313,11 +329,11 @@ impl ChatScene {
                     b.x + b.width as i32 - 8,
                     &text,
                     face,
-                    if i == 0 || hot { INK } else { BODY },
+                    ink,
                 );
             }
             if focus == control {
-                s.border(*b, 6, 1, LILAC);
+                s.border(b, 6, 1, LILAC);
             }
         }
     }

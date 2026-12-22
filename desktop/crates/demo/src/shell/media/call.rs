@@ -9,6 +9,7 @@ use super::tiles::{NOTE_ROW, StageLayout, note_lines, paint_note};
 use super::*;
 use stellarr_client::voice::{Controller, Tile as Seat};
 use stellarr_ui::icons::draw as icon;
+use stellarr_ui::motion::BASE;
 use stellarr_ui::text::{Face, centred_in};
 
 /// Narrower than this, the corner moves to the top and shrinks.
@@ -290,18 +291,21 @@ impl ChatScene {
         let speaking = joined && !muted && v.speaking(peer);
         let ringing = v.connected && !joined;
         let ring = if speaking {
-            Some(BRAND)
+            BRAND
         } else if ringing {
-            Some(self.appearance.tones.line_strong)
+            self.appearance.tones.line_strong
         } else {
-            None
+            Color::default()
         };
-        if let Some(color) = ring {
-            let out = side + 2 * (RING + RING_GAP);
-            let at = Rect::new(x - out / 2, top - RING - RING_GAP, out as u32, out as u32);
-            s.border(at, out as u32 / 2, RING as u32, color);
-        }
-        crate::view::avatar(self, s, x - side / 2, top, side as u32, peer, None);
+        let ring = s.ease("call face ring", peer, ring, BASE);
+        // The ring is the face's own, so it swells with it.
+        let out = side + 2 * (RING + RING_GAP);
+        let at = Rect::new(x - out / 2, top - RING - RING_GAP, out as u32, out as u32);
+        let pose = crate::face::speaking_pop(s, peer, speaking);
+        s.group(pose, at, |s| {
+            s.border(at, out as u32 / 2, RING as u32, ring);
+            crate::view::avatar(self, s, x - side / 2, top, side as u32, peer, None);
+        });
         let high = row.height as i32;
         let y = row.y + (high - 28) / 2 + centred_in(20, 2800, 28);
         crate::view::label_face(s, from, y, to, &name, Face::new(20, 600), INK);

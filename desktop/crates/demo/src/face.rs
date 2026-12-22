@@ -2,10 +2,32 @@
 //! or the mascot on their colour, the presence dot cut out of the ground it
 //! lies on, and the ring while they speak.
 use super::*;
-use stellarr_ui::motion::{Pose, STANDARD, Timing};
+use stellarr_ui::motion::{Keyframes, Pose, STANDARD, Timing};
 
 /// `.av`: `box-shadow 160ms var(--ease-standard)`.
 const RING: Timing = Timing::new(160, STANDARD);
+
+/// `speakPop`: a face on a tile as its owner starts to speak.
+const POP: Keyframes<Pose> = Keyframes::new(
+    600,
+    STANDARD,
+    Pose::REST,
+    &[
+        (0., Pose::REST),
+        (0.3, Pose::REST.scaled(1.06)),
+        (1., Pose::REST),
+    ],
+);
+
+/// How the face of `user` on a call's tile stands: a tile is ringed itself
+/// while they speak, so the face only swells once as they start.
+pub(crate) fn speaking_pop(s: &mut Surface, user: &str, speaking: bool) -> Pose {
+    if speaking {
+        s.play("call face", user, &POP)
+    } else {
+        Pose::REST
+    }
+}
 
 /// Whether a presence says that somebody is not here.
 pub(crate) fn away(presence: &str) -> bool {
