@@ -4,6 +4,29 @@
 //! composer moves into the thread.
 use super::*;
 use stellarr_client::chat_ops::uploads::Source;
+use stellarr_ui::motion::{Keyframes, Pose, STANDARD};
+
+/// `--veil`, the same in both schemes.
+const VEIL: Color = Color::rgba(10, 10, 10, 191);
+/// `viewIn var(--dur-base) var(--ease-standard)`.
+const VIEW_IN: Keyframes<Pose> = Keyframes::new(
+    140,
+    STANDARD,
+    Pose::REST,
+    &[(0., Pose::faded(0.).moved(0., 6.)), (1., Pose::REST)],
+);
+/// `bob 1.4s var(--ease-standard) infinite`, on the tray.
+const BOB: Keyframes<Pose> = Keyframes::new(
+    1400,
+    STANDARD,
+    Pose::REST,
+    &[
+        (0., Pose::REST),
+        (0.5, Pose::REST.moved(0., -6.)),
+        (1., Pose::REST),
+    ],
+)
+.forever();
 
 impl ChatScene {
     /// Files are held over the window, or not any more. True when the
@@ -66,8 +89,15 @@ impl ChatScene {
         if !self.chips.hover || !self.chips_take_drop() {
             return;
         }
+        let window = Rect::new(0, 0, self.geometry.w, self.geometry.h);
+        let pose = s.play("drop overlay", (), &VIEW_IN);
+        s.group(pose, window, |s| {
+            s.fill(window, VEIL);
+            self.paint_drop_card(s);
+        });
+    }
+    fn paint_drop_card(&self, s: &mut Surface) {
         let g = &self.geometry;
-        s.fill(Rect::new(0, 0, g.w, g.h), Color::rgba(0, 0, 0, 150));
         let title = tr_fmt!(
             "Upuść, aby dodać do #{}",
             "Drop to add to #{}",
@@ -88,10 +118,14 @@ impl ChatScene {
             card.height,
         );
         s.rounded(card, 16, ROOM);
-        s.border(card, 16, 2, self.role_tint(8, 110));
+        s.border(card, 16, 2, self.appearance.tones.accent_quiet);
         let mid = card.x + card.width as i32 / 2;
         let mut y = card.y + 40;
-        icon(s, "dropTray", mid - 18, y, 36, LILAC);
+        let tray = Rect::new(mid - 18, y, 36, 36);
+        let pose = s.play("drop tray", (), &BOB);
+        s.group(pose, tray, |s| {
+            icon(s, "dropTray", tray.x, tray.y, 36, LILAC)
+        });
         y += 36 + 12;
         let left = card.x + 64;
         let right = card.x + card.width as i32 - 64;
