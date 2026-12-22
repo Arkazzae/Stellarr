@@ -207,7 +207,7 @@ impl ChatScene {
         let front = self.channel_front();
         if let Some(day) = &given.day {
             let rule = self.appearance.tones.line_subtle;
-            view::day_line(s, day, front.strip(), y, front.pad, rule);
+            view::day_line(s, day, front.strip(), (y, y), front.pad, rule);
         }
         for (line, laid) in &given.lines {
             let card = moved(laid.card, x, y);

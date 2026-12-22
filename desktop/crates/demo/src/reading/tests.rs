@@ -142,6 +142,41 @@ fn unread_line_stays_on_its_message_while_the_window_slides() {
     assert_eq!(line(&c), Some("1"));
 }
 
+/// Chrome's places: the day keeps as far from the sides as the messages, the
+/// unread line 20 px on a phone too, and the 49.19 px of the first day carry
+/// the rules over the second one's messages to 27.28 and 67.67.
+#[test]
+fn a_new_day_and_the_unread_line_under_it_keep_their_own_sides() {
+    let mut h = History::by(&["u0", "u1", "u0", "u1", "u0", "u1"]);
+    for at in &mut h.at[4..] {
+        *at = at.replace("-14T", "-15T");
+    }
+    for (w, day, unread) in [(420, 16, 20), (768, 20, 20), (1280, 20, 20)] {
+        let mut c = scene();
+        c.resize(w, 800);
+        c.unread_from(0, Some("4".into()));
+        c.snapshot(0, h.rows(0..6), false);
+        let (mut s, front) = (Surface::new(w, 800), c.channel_front());
+        c.paint_row(&mut s, &front, 4, &c.marks(front.list()), false);
+        let (v, first) = (front.strip(), &front.messages[4]);
+        let top = front.row_top(4) + first.block_lead(front.style) as i32;
+        let pixels = s.pixels().as_chunks::<4>().0;
+        // What is painted from one side nearly to the other: the two lines.
+        let lines = (0..first.divider_inset() as i32).filter_map(|y| {
+            let from = (top + y) as usize * w as usize + v.x as usize;
+            let line = &pixels[from..from + v.width as usize];
+            let left = line.iter().position(|p| *p != line[0])?;
+            let right = line.iter().rev().position(|p| *p != line[0])?;
+            (left + right < 80).then_some((y, left, right))
+        });
+        assert_eq!(
+            lines.collect::<Vec<_>>(),
+            [(27, day, day), (68, unread, unread)],
+            "{w}"
+        );
+    }
+}
+
 #[test]
 fn the_webs_space_lies_over_the_first_message_and_under_the_last() {
     for (w, over, under) in [(1280, 24, 4), (420, 16, 2)] {

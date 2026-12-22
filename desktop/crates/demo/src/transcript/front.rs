@@ -116,6 +116,11 @@ impl<'a> Front<'a> {
             self.pad
         }
     }
+    /// The same of the unread line: `.unread-sep` stays 20 px in on a phone
+    /// too, and only a thread moves it with its messages.
+    pub(crate) fn unread_inset(&self) -> i32 {
+        if self.thread() { self.pad } else { 20 }
+    }
     /// The face and the name over row `i`, when it starts a block.
     pub(crate) fn author(&self, i: usize) -> Option<[Rect; 2]> {
         let row = self.messages.get(i)?;
@@ -133,6 +138,10 @@ impl<'a> Front<'a> {
     pub(crate) fn row_top(&self, i: usize) -> i32 {
         self.on_screen(self.timeline.row_y(i))
     }
+    /// The pixel nearest to what is `rest` 1/64 px past the top of row `i`.
+    pub(crate) fn past(&self, i: usize, rest: i32) -> i32 {
+        self.on_screen(self.timeline.row_y_past(i, rest))
+    }
     /// What the parts of its block count from, see [Row::origin].
     pub(crate) fn row_y(&self, i: usize) -> i32 {
         let row = self.messages.get(i);
@@ -144,8 +153,7 @@ impl<'a> Front<'a> {
     /// The same for the answered message, which only the day and the unread
     /// line are over.
     pub(crate) fn reply_y(&self, i: usize) -> i32 {
-        let rest = self.messages[i].divider_rest();
-        self.on_screen(self.timeline.row_y_past(i, rest))
+        self.past(i, self.messages[i].divider_rest())
     }
     fn on_screen(&self, y: i64) -> i32 {
         self.view.y + y as i32 + self.timeline.slack() as i32

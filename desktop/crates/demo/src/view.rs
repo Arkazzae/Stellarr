@@ -43,30 +43,41 @@ fn hue_stop(id: &str) -> u32 {
 pub(super) fn hue(id: &str) -> u32 {
     (277 + 30 * hue_stop(id)) % 360
 }
-/// The day a message starts, over it.
-pub(super) fn day_divider(s: &mut Surface, msg: &Row, v: Rect, y: i32, pad: i32, rule: Color) {
+/// The day a message starts, over it. `at` is the pixel of what is so many
+/// 1/64 px past the top of these lines.
+pub(super) fn day_divider(
+    s: &mut Surface,
+    msg: &Row,
+    v: Rect,
+    at: impl Fn(i32) -> i32,
+    pad: i32,
+    rule: Color,
+) {
     if msg.remote.as_ref().is_some_and(|m| m.day_start)
         && let Some(day) = msg.time.get(..10).and_then(|iso| {
             stellarr_client::chat_ops::agenda::clock::day_heading(iso, language::current())
         })
     {
-        day_line(s, &day, v, y, pad, rule)
+        day_line(s, &day, v, (at(0), at(DAY_RULE)), pad, rule)
     }
 }
 /// `OFFLINE_AVATAR` of identity.ts: the disc behind an offline person.
 pub(super) const OFFLINE_FACE: Color = rgb(75, 76, 85);
-/// `.day-sep`: the day between two rules of `rule`.
-pub(super) fn day_line(s: &mut Surface, day: &str, v: Rect, y: i32, pad: i32, rule: Color) {
+/// How far past the 27th pixel of `.day-sep` its rules are, in 1/64 px.
+const DAY_RULE: i32 = 6;
+/// `.day-sep`: the day between two rules of `rule`. Its words count from the
+/// first `y` and its rules from the second.
+pub(super) fn day_line(s: &mut Surface, day: &str, v: Rect, y: (i32, i32), pad: i32, rule: Color) {
     let left = v.x + pad;
     let right = v.x + v.width as i32 - pad;
     let center = v.x + v.width as i32 / 2;
     let len = width(day, 12) as i32;
     let x1 = center - len / 2;
     let x2 = x1 + len;
-    let side = |x: i32, end: i32| Rect::new(x, y + 27, (end - x).max(0) as u32, 1);
+    let side = |x: i32, end: i32| Rect::new(x, y.1 + 27, (end - x).max(0) as u32, 1);
     s.fill(side(left, x1 - 12), rule);
     s.fill(side(x2 + 12, right), rule);
-    let line = LineBox::below(12, 1920, y + 18, 0);
+    let line = LineBox::below(12, 1920, y.0 + 18, 0);
     label(s, x1.max(left), line, right, day, 12, DIM);
 }
 pub(super) fn avatar(
@@ -373,9 +384,10 @@ impl ChatScene {
         let (v, x, y) = (front.strip(), front.text(), front.row_y(i));
         let (msg, style) = (&front.messages[i], front.style);
         let tones = &self.appearance.tones;
-        let top = front.row_top(i) + msg.block_lead(style) as i32;
-        day_divider(s, msg, v, top, front.inset(), tones.line_subtle);
-        reading::unread_line(s, msg, v, top, front.pad, tones.accent_quiet);
+        let (lead, band) = (msg.block_lead(style) as i32, i32::from(msg.band));
+        let at = |rest| front.past(i, transcript::OLDER_REST * band + rest) + lead;
+        day_divider(s, msg, v, at, front.inset(), tones.line_subtle);
+        reading::unread_line(s, msg, v, at, front.unread_inset(), tones.accent_quiet);
         if msg.notice().is_some() {
             return self.paint_talk_notice(s, i);
         }

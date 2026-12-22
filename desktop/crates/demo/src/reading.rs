@@ -38,6 +38,8 @@ pub(super) const DAY_REST: i32 = 12;
 /// 11 px on 1.6 with 10 px over it and 6 under.
 pub(super) const UNREAD_LINE: u32 = 34;
 pub(super) const UNREAD_REST: i32 = -26;
+/// How far past the 18th pixel of it its rules are, in 1/64 px.
+const UNREAD_RULE: i32 = 19;
 
 #[derive(Default)]
 pub(super) struct Reading {
@@ -94,25 +96,38 @@ pub(super) fn outside() -> &'static str {
 }
 
 /// `.unread-sep`: a short accent rule, the label in capitals and a rule to
-/// the edge, under the day heading when the block also starts a day.
+/// the edge, under the day heading when the block also starts a day. `at` is
+/// the pixel of what is so many 1/64 px past the top of these lines.
 #[inline]
-pub(super) fn unread_line(s: &mut Surface, msg: &Row, v: Rect, y: i32, pad: i32, rule: Color) {
+pub(super) fn unread_line(
+    s: &mut Surface,
+    msg: &Row,
+    v: Rect,
+    at: impl Fn(i32) -> i32,
+    pad: i32,
+    rule: Color,
+) {
     if let Some(meta) = msg.remote.as_deref().filter(|m| m.unread) {
-        let day = if meta.day_start { DAY_LINE } else { 0 };
-        paint_unread_line(s, v, y + day as i32, pad, rule)
+        let day = i32::from(meta.day_start);
+        let at = |rest| at(DAY_REST * day + rest) + DAY_LINE as i32 * day;
+        paint_unread_line(s, v, (at(0), at(UNREAD_RULE)), pad, rule)
     }
 }
-fn paint_unread_line(s: &mut Surface, v: Rect, y: i32, pad: i32, rule: Color) {
+/// The words count from the first `y` and the rules from the second.
+fn paint_unread_line(s: &mut Surface, v: Rect, y: (i32, i32), pad: i32, rule: Color) {
     let left = v.x + pad;
     let right = v.x + v.width as i32 - pad;
     let text = web!("message.unread").to_uppercase();
     let face = Face::new(11, 600).tracking(60);
     let start = left + 22;
     let end = start + face.width(&text) as i32 + 10;
-    s.fill(Rect::new(left, y + 18, 12, 1), rule);
-    let line = LineBox::below(11, 1760, y + 10, 0);
+    s.fill(Rect::new(left, y.1 + 18, 12, 1), rule);
+    let line = LineBox::below(11, 1760, y.0 + 10, 0);
     view::label_face(s, start, line, right, &text, face, LILAC);
-    s.fill(Rect::new(end, y + 18, (right - end).max(0) as u32, 1), rule);
+    s.fill(
+        Rect::new(end, y.1 + 18, (right - end).max(0) as u32, 1),
+        rule,
+    );
 }
 
 /// `.tr-jump`: the named pill's 13/600.
