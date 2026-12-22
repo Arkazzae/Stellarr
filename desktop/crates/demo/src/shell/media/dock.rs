@@ -1176,6 +1176,37 @@ pub(super) mod tests {
         scene.voice_update(Update::Failed(1, LOST));
         assert_eq!(scene.dock_height(), 0);
     }
+    /// In a narrow window neither the dock nor the room may be on screen, and
+    /// a call goes on without a microphone.
+    #[test]
+    fn nobody_hearing_you_is_said_without_the_dock_too() {
+        use stellarr_client::voice::{DeviceKind, Fallback};
+        let mic = |change| Update::Device(1, DeviceKind::Microphone, change);
+        for w in [680, 1280] {
+            let mut scene = signed_in(w);
+            let said = |s: &ChatScene| !s.live.as_ref().unwrap().notice.is_empty();
+            scene.voice_update(mic(Fallback::Denied));
+            assert_eq!(said(&scene), w == 680);
+            assert_eq!(scene.dock_height() > 0, w == 1280);
+            scene.voice_update(mic(Fallback::Back));
+            assert!(!said(&scene));
+            // Another word there is not its to take away.
+            scene.voice_update(mic(Fallback::Unavailable));
+            scene.notice("x");
+            scene.voice_update(mic(Fallback::Back));
+            assert!(said(&scene));
+        }
+    }
+    fn signed_in(w: u32) -> ChatScene {
+        let names = vec!["Ognisko".into()];
+        let mut scene = ChatScene::connected(w, 800, "S".into(), "QA".into(), names);
+        let mut v = fixture();
+        v.select(Some(0));
+        v.update(Update::Connected(1));
+        scene.voice = Some(v);
+        scene.resize(w, 800);
+        scene
+    }
     /// The server ended it, so there is no seat to go back to: the notice
     /// alone says why, until it is put away.
     #[test]

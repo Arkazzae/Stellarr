@@ -226,6 +226,8 @@ pub struct Controller {
     chime: Option<audio::memo::Playback>,
     /// What last went wrong, until the next join or a retry clears it.
     pub problem: Option<problem::Problem>,
+    /// Why no microphone opens for the call, for as long as none does.
+    silent: Option<&'static str>,
     /// The current seat's media link.
     link: link::Link,
     unsteady: bool,
@@ -322,6 +324,7 @@ fn fresh_controller(
             fx_seq: 0,
             chime: None,
             problem: None,
+            silent: None,
             link: Default::default(),
             unsteady: false,
             media_lost: false,
@@ -572,7 +575,7 @@ impl Controller {
     }
     fn reset(&mut self, room: Option<usize>) {
         self.end_checks();
-        self.problem = None;
+        (self.problem, self.silent) = (None, None);
         for permit in [self.capture.take(), self.sharing.take()]
             .into_iter()
             .flatten()
@@ -699,7 +702,8 @@ impl Controller {
     pub fn rejoin(&mut self) {
         match self.problem.as_ref().and_then(|p| p.seat.clone()) {
             Some(_) if self.current.is_some() => {
-                (self.problem, self.media_lost) = (None, false);
+                self.settled();
+                self.media_lost = false;
                 self.repairs += 1;
                 self.send();
             }
@@ -730,7 +734,7 @@ impl Controller {
     }
     fn solved(&mut self, kind: problem::Kind) {
         if self.problem.as_ref().is_some_and(|p| p.kind == kind) {
-            self.problem = None
+            self.settled()
         }
     }
     /// A toggle's sound for the call to play; the next `send` carries it.
@@ -988,7 +992,7 @@ impl Controller {
                     .as_ref()
                     .is_some_and(|p| p.message == problem::MEDIA_LOST)
                 {
-                    self.problem = None
+                    self.settled()
                 }
             }
             Update::Moved(g, room) if g == self.generation && !self.direct => self.moved(room),
@@ -1008,7 +1012,7 @@ impl Controller {
                         .contains(&p.message)
                     })
                 {
-                    self.problem = None
+                    self.settled()
                 }
             }
             Update::RejoinFailed(g) if g == self.generation => {

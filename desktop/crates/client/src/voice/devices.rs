@@ -18,6 +18,8 @@ pub enum Fallback {
     Switched,
     /// Nothing opens; the call goes on without it and keeps trying.
     Unavailable,
+    /// The same, as the system keeps it from the app.
+    Denied,
     /// It works again.
     Back,
     /// The chosen device went away while the call was not using it, as
@@ -100,6 +102,10 @@ impl Controller {
             .as_deref()
             .filter(|name| *name != "default")
     }
+    /// Why no microphone opens for the call, so that nobody hears you.
+    pub fn without_mic(&self) -> Option<&'static str> {
+        self.silent
+    }
     /// Takes a device by name, or the system's for none, in a call as well
     /// as outside one. Another microphone carries the mute as it was, as on
     /// the web (webrtcMicrophone.ts replace keeps the store's muted state).
@@ -147,28 +153,37 @@ impl Controller {
         match change {
             Fallback::Switched | Fallback::Forgotten => {
                 self.routes.selected[kind as usize] = None;
-                if mic && change == Fallback::Switched {
+                // Where no microphone opens, the system's has yet to.
+                if mic && change == Fallback::Switched && self.silent.is_none() {
                     self.problem = Some(problem::Problem::device(problem::SWITCHED));
                 }
                 self.send();
             }
-            Fallback::Unavailable if mic => {
+            Fallback::Unavailable | Fallback::Denied if mic => {
                 if let Some(meter) = &self.meter {
                     meter.lose()
                 }
-                self.problem = Some(problem::Problem::device(DEVICE));
+                let denied = change == Fallback::Denied;
+                let why = if denied { DENIED } else { DEVICE };
+                self.silent = Some(why);
+                self.problem = Some(problem::Problem::device(why));
             }
-            Fallback::Back
-                if mic
-                    && self
-                        .problem
-                        .as_ref()
-                        .is_some_and(|p| p.kind == problem::Kind::Mic && p.seat.is_none()) =>
-            {
-                self.problem = None;
+            Fallback::Back if mic => {
+                self.silent = None;
+                if (self.problem.as_ref())
+                    .is_some_and(|p| p.kind == problem::Kind::Mic && p.seat.is_none())
+                {
+                    self.problem = None;
+                }
             }
             _ => {}
         }
+    }
+    /// Another trouble's notice is over, whatever it was. While no microphone
+    /// opens nobody hears you, so that is said again: the call tells it only
+    /// as it begins.
+    pub(super) fn settled(&mut self) {
+        self.problem = self.silent.map(problem::Problem::device);
     }
 }
 #[test]

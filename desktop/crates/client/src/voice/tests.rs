@@ -288,6 +288,57 @@ fn a_device_the_call_gave_up_is_forgotten_and_the_microphones_told() {
     assert!(ui.problem.is_none());
 }
 
+/// The call tells once that no microphone opens. What the person sees goes on
+/// saying it, whatever else goes wrong and is put right meanwhile.
+#[test]
+fn nobody_hearing_you_is_told_until_a_microphone_opens() {
+    use problem::Kind;
+    let (mut ui, _rx) = controls();
+    let mic = |change| Update::Device(1, DeviceKind::Microphone, change);
+    let told = |ui: &Controller| ui.problem.as_ref().map(|p| p.message);
+    ui.select(Some(0));
+    ui.update(Update::Connected(1));
+    // A refusal says where to allow it, and the call goes on.
+    ui.update(mic(Fallback::Denied));
+    let p = ui.problem.clone().unwrap();
+    assert!(p.denied() && p.specific() && p.seat.is_none() && ui.current.is_some());
+    // Another one chosen that does not open gives way to the system's, which
+    // does not open either.
+    ui.update(mic(Fallback::Switched));
+    assert_eq!(told(&ui), Some(DENIED));
+    // A camera that fails takes the notice, until it is tried again.
+    ui.capture(Some(Source::Camera));
+    let failed = Update::VideoError(1, ui.video_epoch, Source::Camera, video::ERROR);
+    ui.update(failed);
+    assert_eq!(ui.problem.as_ref().map(|p| p.kind), Some(Kind::Camera));
+    ui.capture(Some(Source::Camera));
+    assert_eq!(told(&ui), Some(DENIED));
+    // So do a lost media session and a lost connection.
+    ui.update(Update::MediaLost(1));
+    assert_eq!(told(&ui), Some(problem::MEDIA_LOST));
+    ui.rejoin();
+    assert_eq!(told(&ui), Some(DENIED));
+    ui.update(Update::MediaLost(1));
+    ui.update(Update::Connected(1));
+    assert_eq!(told(&ui), Some(DENIED));
+    ui.update(Update::RejoinFailed(1));
+    ui.update(Update::Reconnecting(1, false));
+    assert_eq!(told(&ui), Some(DENIED));
+    // The room a moderator moves the call to hears no more of it.
+    ui.update(Update::Moved(1, "other".into()));
+    assert_eq!(told(&ui), Some(DENIED));
+    ui.update(mic(Fallback::Back));
+    assert!(ui.problem.is_none());
+    ui.update(Update::MediaLost(1));
+    ui.rejoin();
+    assert!(ui.problem.is_none());
+    // The next call begins with a microphone of its own.
+    ui.update(mic(Fallback::Unavailable));
+    assert_eq!(told(&ui), Some(DEVICE));
+    ui.select(Some(1));
+    assert!(ui.problem.is_none());
+}
+
 #[test]
 fn a_microphone_gone_while_muted_is_forgotten_without_a_word() {
     let (mut ui, rx) = controls();

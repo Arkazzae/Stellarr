@@ -102,6 +102,7 @@ impl<S> Side<S> {
         changes: &mut Vec<Fallback>,
     ) -> Option<Failure> {
         let asked = self.asked.take_if(|a| a.ticket == ticket)?;
+        let denied = stream.is_none() && asked.denied.load(Ordering::Acquire);
         let result = match stream {
             Some(stream) => {
                 self.stream = Some(stream);
@@ -110,13 +111,19 @@ impl<S> Side<S> {
             }
             // A call under way asks again after a refusal too: access given
             // in the system's settings meanwhile is told to nobody.
-            None if self.route.joining() && asked.denied.load(Ordering::Acquire) => {
-                Err(Failure::Denied)
-            }
+            None if self.route.joining() && denied => Err(Failure::Denied),
             None => Err(Failure::Unavailable),
         };
         let step = self.route.opened(ticket, result, now);
-        self.settle(step, ask, changes)
+        let told = changes.len();
+        let ended = self.settle(step, ask, changes);
+        // Why is still told, as the web tells the two apart.
+        for change in &mut changes[told..] {
+            if denied && *change == Fallback::Unavailable {
+                *change = Fallback::Denied
+            }
+        }
+        ended
     }
     /// The devices now plugged in, sorted, and the system's own.
     pub fn inventory(
@@ -314,11 +321,17 @@ mod tests {
         };
         let mut mic = Side::<()>::new(Route::microphone(None));
         assert_eq!(host.keep(&mut mic, false, t, &mut changes), None);
-        assert_eq!(changes, [Fallback::Unavailable]);
+        assert_eq!(changes, [Fallback::Denied]);
         host.plugged.insert(None);
         let later = t + Duration::from_secs(1);
         assert_eq!(host.keep(&mut mic, false, later, &mut changes), None);
-        assert_eq!(changes, [Fallback::Unavailable, Fallback::Back]);
+        assert_eq!(changes, [Fallback::Denied, Fallback::Back]);
+        // A chosen one gives way first, and the system's is refused as well.
+        host.plugged.clear();
+        let mut mic = Side::<()>::new(Route::microphone(Some("Headset".into())));
+        changes.clear();
+        assert_eq!(host.keep(&mut mic, false, t, &mut changes), None);
+        assert_eq!(changes, [Fallback::Switched, Fallback::Denied]);
     }
 
     #[test]

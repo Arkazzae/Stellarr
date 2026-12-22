@@ -81,7 +81,7 @@ impl Controller {
             self.rooms.len() - 1
         }));
         self.connected = false;
-        self.problem = None;
+        self.settled();
         self.link = Default::default();
         (self.unsteady, self.media_lost, self.reconnecting) = (false, false, false);
         (self.unheard, self.put_away) = (false, false);

@@ -1585,7 +1585,10 @@ impl ChatScene {
         if let Some(v) = &mut self.voice {
             let private = v.direct().is_some();
             let room = v.current;
+            let was = v.without_mic();
             let error = v.update(update);
+            // The call goes on without a microphone, so this is said as well.
+            let silent = v.without_mic();
             if frame {
                 return told.is_none_or(|told| told != self.dock_note());
             }
@@ -1603,9 +1606,15 @@ impl ChatScene {
                 self.call_moved();
             }
             self.settle_call_view();
+            if silent != was
+                && let (Some(was), Some(l)) = (was, &mut self.live)
+                && l.notice == language::worker_message(was)
+            {
+                l.notice.clear();
+            }
             // The room or the dock tells why the call stopped; a toast only
             // where neither shows.
-            if let Some(msg) = error
+            if let Some(msg) = error.or(silent.filter(|_| silent != was))
                 && self.dock_height() == 0
                 && !self.stage_shown()
             {
