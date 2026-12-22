@@ -290,3 +290,20 @@ fn its_rows_grow_with_their_buttons_for_a_finger() {
         assert!(at.height == 44 && deep(c.pieces).iter().any(held));
     }
 }
+
+/// The tops of Copy and of the note's lines under it, as in Chrome: the part
+/// under the friends begins between two pixels.
+#[test]
+fn the_code_and_its_note_stand_where_the_browser_has_them() {
+    let mut s = befriended(&["manageServer"]);
+    s.resize(420, 720);
+    let link = "http://localhost:8080/invite/stellarrdev2026a";
+    inviting(&mut s, invites(link, Some("1970-01-08T00:00:00Z")));
+    s.sheet.inviting.opened = Some(std::time::SystemTime::UNIX_EPOCH);
+    let c = card(&s);
+    assert_eq!(c.find(&copy("stellarrdev2026a")).unwrap().at.y, 583);
+    let mut note: Vec<_> = c.words().into_iter().map(|(y, _)| y).collect();
+    note.retain(|y| *y > 620);
+    note.dedup();
+    assert_eq!(note, [634, 651, 669, 686]);
+}

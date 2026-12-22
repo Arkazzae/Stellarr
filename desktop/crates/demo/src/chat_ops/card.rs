@@ -60,6 +60,8 @@ pub(crate) struct Deed {
     pub small: bool,
     pub busy: bool,
     pub off: bool,
+    /// [`Button::rest`].
+    pub rest: i32,
 }
 impl Deed {
     pub fn new(place: Place, look: Look, label: impl Into<String>) -> Self {
@@ -71,6 +73,7 @@ impl Deed {
             small: false,
             busy: false,
             off: false,
+            rest: 0,
         }
     }
     pub fn small(self) -> Self {
@@ -91,6 +94,11 @@ impl Deed {
     pub fn off(self, off: bool) -> Self {
         Self { off, ..self }
     }
+    /// Beginning at `y`, which its box takes the nearest whole pixel of.
+    pub fn from(self, y: f32) -> Self {
+        let rest = ((y - y.round()) * 64.).round() as i32;
+        Self { rest, ..self }
+    }
     fn button(&self) -> Button<'_> {
         Button {
             look: self.look,
@@ -99,7 +107,7 @@ impl Deed {
             small: self.small,
             busy: self.busy,
             face: None,
-            rest: 0,
+            rest: self.rest,
         }
     }
     /// As wide as its words.

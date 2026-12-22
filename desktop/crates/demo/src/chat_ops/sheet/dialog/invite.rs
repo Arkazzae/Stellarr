@@ -29,12 +29,12 @@ impl ChatScene {
         let link_height = {
             let mut p = Pen::new(0, 0, fit.wide - 2 * edge as u32);
             self.link_part(&mut p, full, alone);
-            p.top()
+            p.y
         };
         let tall = if alone {
             let head = self.short_head(&fit, fit.card(fit.most()), &title, detail, false);
             let top = head.top() - fit.card(fit.most()).y;
-            (top + link_height + edge) as u32
+            (top + link_height.round() as i32 + edge) as u32
         } else {
             600.min(fit.most())
         };
@@ -42,9 +42,9 @@ impl ChatScene {
         let mut p = self.short_head(&fit, at, &title, detail, false);
         let side = if full { 16 } else { 24 };
         let link_top = if alone {
-            p.top()
+            p.y
         } else {
-            foot(at) - edge - link_height
+            (foot(at) - edge) as f32 - link_height
         };
         let mut view = Rect::default();
         let mut max = 0;
@@ -60,10 +60,12 @@ impl ChatScene {
             }
             p.skip(10);
             let top = p.top();
-            view = Rect::new(x - 10, top, w + 20, (link_top - top).max(0) as u32);
+            let tall = (link_top.round() as i32 - top).max(0);
+            view = Rect::new(x - 10, top, w + 20, tall as u32);
             max = self.dialog_list(&mut p, view, |p| self.friends(p, full, &people));
         }
-        let mut link = Pen::new(at.x + edge, link_top, at.width - 2 * edge as u32);
+        let mut link = Pen::new(at.x + edge, 0, at.width - 2 * edge as u32);
+        link.y = link_top;
         self.link_part(&mut link, full, alone);
         p.add(link);
         let mut card = fit.finish(at, p, &title, detail);
@@ -104,7 +106,8 @@ impl ChatScene {
                 mark: Mark::None,
                 off: false,
             });
-            let face = Rect::new(row.x + pad, row.y + (row.height as i32 - 32) / 2, 32, 32);
+            let face = (p.y + (high - 32.) / 2.).round() as i32;
+            let face = Rect::new(row.x + pad, face, 32, 32);
             p.pieces
                 .push(Piece::Person(face, u.id.clone(), u.presence.clone()));
             let right = end(row) - pad;
@@ -112,13 +115,14 @@ impl ChatScene {
                 let text = web!("invite.alreadyMember");
                 let face = Face::regular(12);
                 let x = right - 8 - face.width(text) as i32;
-                p.label(x, row, right, text, face, DIM);
+                let line = Row::at(p.y + (high - 19.2) / 2., 1920);
+                p.text(x, line, text, face, DIM);
                 x - 8 - 12
             } else {
                 self.send_button(p, row, right, full, linked, u) - 12
             };
             let (left, name) = (end(face) + 12, &u.display_name);
-            who(p, left, row, until, name, presence(u));
+            who(p, left, (p.y, high), until, name, presence(u));
             p.y += high;
         }
         p.skip(12);
@@ -259,12 +263,9 @@ impl ChatScene {
             .off(loading);
         let wide = copy.width().max(120);
         let tall = self.screen().button(32);
-        let button = Rect::new(
-            end(at) - 6 - wide as i32,
-            at.y + (high - tall) as i32 / 2,
-            wide,
-            tall,
-        );
+        let y = p.y + (high - tall) as f32 / 2.;
+        let copy = copy.from(y);
+        let button = Rect::new(end(at) - 6 - wide as i32, y.round() as i32, wide, tall);
         let left = at.x + 15;
         let inner = Rect::new(left, at.y, (button.x - 8 - left).max(0) as u32, high);
         let face = if full { BIG } else { Face::regular(14) };

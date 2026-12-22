@@ -22,18 +22,18 @@ mod tests;
 
 /// `.dlg-who`: a name over a quieter line, each cut to end by `end`, in the
 /// middle of `row`.
-fn who(p: &mut Pen<Hit>, x: i32, row: Rect, end: i32, name: &str, detail: &str) {
+/// `row` is where the row begins and how tall it is.
+fn who(p: &mut Pen<Hit>, x: i32, row: (f32, f32), end: i32, name: &str, detail: &str) {
     let room = (end - x).max(0) as u32;
     // Lines of 18.2 and 15.6 px.
-    let mut words = Pen::<Hit>::new(x, row.y, room);
-    words.y += (row.height as f32 - 33.8) / 2.;
+    let mut y = row.0 + (row.1 - 33.8) / 2.;
     for (text, face, line, ink) in [
         (name, Face::new(14, 550), 1820, INK),
         (detail, Face::regular(12), 1560, DIM),
     ] {
         let text = ellipsize_face(text, face, room);
-        p.text(x, Row::at(words.y, line), text, face, ink);
-        words.y += line as f32 / 100.;
+        p.text(x, Row::at(y, line), text, face, ink);
+        y += line as f32 / 100.;
     }
 }
 

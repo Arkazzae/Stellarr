@@ -22,7 +22,7 @@ pub(super) struct Inviting {
     /// scene time: zero until the scene next moves on and names it.
     pub(super) copied: Option<u64>,
     /// When the dialog opened; the link's lifetime counts from then.
-    opened: Option<std::time::SystemTime>,
+    pub(super) opened: Option<std::time::SystemTime>,
 }
 
 /// A presence in words, as the friends list says it.

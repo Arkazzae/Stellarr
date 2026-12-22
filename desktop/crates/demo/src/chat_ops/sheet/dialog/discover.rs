@@ -197,7 +197,8 @@ impl ChatScene {
             let detail = detail
                 .filter(|d| !d.is_empty())
                 .unwrap_or(web!("shell.publicServerNoDescription"));
-            who(p, end(mark) + 11, row, button.x - 11, &l.name, detail);
+            let line = (y as f32, high as f32);
+            who(p, end(mark) + 11, line, button.x - 11, &l.name, detail);
             let name = &l.name;
             let said = Said::button(format!("{label}: {name}"));
             p.button_as(button, Hit::Act(Act::JoinServer(l.id.clone())), join, said);
