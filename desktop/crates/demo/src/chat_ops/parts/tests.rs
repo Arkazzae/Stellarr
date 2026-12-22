@@ -2,7 +2,7 @@ use super::*;
 use crate::accessibility::Snapshot;
 use accesskit::Role;
 use clips::tests::{click, post, scene, upload};
-use stellarr_client::images::{Frame, Picture, Wants};
+use stellarr_client::images::{Frame, Picture, Wants, film};
 
 fn picture(id: &str, w: i64, h: i64) -> Attachment {
     Attachment {
@@ -175,6 +175,51 @@ fn a_picture_nobody_measured_gets_its_room_and_the_view_stays() {
     c.still("/assets/p99".into(), None);
     c.tick(4);
     assert_eq!(c.room().timeline.height(99), height + 26);
+}
+
+#[test]
+fn films_run_only_where_somebody_looks_and_twelve_at_most() {
+    let mut c = scene(1280, 1600);
+    let ten = |m: usize| (0..10).map(move |n| picture(&format!("p{m}{n}"), 136, 136));
+    let mut files = vec![vec![]; 300];
+    files[0] = ten(0).collect();
+    files[1] = ten(1).collect();
+    post(&mut c, files);
+    for f in ten(0).chain(ten(1)) {
+        let film = Some(film::fixture());
+        let moving = Picture {
+            film,
+            ..file(136, 136)
+        };
+        c.still(format!("/assets/{}", f.id), Some(moving));
+    }
+    let running = |c: &mut ChatScene, now: u64| {
+        c.tick(now);
+        c.images.stills.films_running()
+    };
+    assert_eq!(running(&mut c, 1), 0);
+    c.scroll_by(-1_000_000);
+    assert!(c.room().timeline.visible().contains(&1));
+    assert_eq!(running(&mut c, 2), 12);
+    // Away from the window at once: it may not draw again before it is back.
+    c.gif_visibility(false);
+    assert_eq!(c.images.stills.films_running(), 0);
+    assert_eq!(running(&mut c, 3), 0);
+    c.gif_visibility(true);
+    assert_eq!(running(&mut c, 4), 12);
+    c.set_system_motion(true);
+    assert_eq!(running(&mut c, 5), 0);
+    c.set_system_motion(false);
+    assert_eq!(running(&mut c, 6), 12);
+    // Just over the view, where a picture is kept but not seen.
+    while c.room().timeline.visible().start < 2 {
+        c.scroll_by(40);
+    }
+    assert_eq!(running(&mut c, 7), 0);
+    c.scroll_by(-1_000_000);
+    assert_eq!(running(&mut c, 8), 12);
+    c.open_appearance();
+    assert_eq!(running(&mut c, 9), 0);
 }
 
 #[test]

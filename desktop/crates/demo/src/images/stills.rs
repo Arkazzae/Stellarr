@@ -13,6 +13,9 @@ use stellarr_ui::motion::FAST;
 
 /// Rows over and under the view whose pictures are fetched ahead.
 const AHEAD: usize = 8;
+/// How many films run at once, each on a thread of its own and a silent video
+/// with an FFmpeg: the first ones on the view. The rest show one frame.
+const FILMS: usize = 12;
 /// What the pictures out of view may keep.
 const BUDGET: usize = 64 * 1024 * 1024;
 
@@ -26,6 +29,8 @@ pub(crate) struct Stills {
     blurs: HashMap<String, Option<(u64, placeholder::Blur)>>,
     /// Counts the looks at the view, to tell what was seen last.
     turn: u64,
+    /// How many films the look at the view under way has found to run.
+    films: usize,
     /// When an animated picture in view changes.
     next: Option<u64>,
 }
@@ -33,6 +38,8 @@ struct Kept {
     /// None when the file cannot be shown.
     clip: Option<Clip>,
     seen: u64,
+    /// The look that last had it run.
+    ran: u64,
 }
 
 /// The file a message shows for a picture: the uploader's smaller copy, or
@@ -86,15 +93,41 @@ impl Stills {
         })
     }
     /// The file kept at `path`, which is near the view now. An animated one
-    /// that `runs` goes on to that moment.
+    /// that `runs` goes on to that moment, unless enough films run already.
     fn look(&mut self, path: &str, runs: Option<u64>) -> Option<&Kept> {
         let kept = self.kept.get_mut(path)?;
         kept.seen = self.turn;
         if let (Some(now), Some(clip)) = (runs, &mut kept.clip) {
+            // One in a thread and in the room as well is one film.
+            if clip.films() && kept.ran != self.turn {
+                if self.films == FILMS {
+                    return Some(kept);
+                }
+                self.films += 1;
+            }
+            kept.ran = self.turn;
             clip.tick(now);
             self.next = [self.next, clip.next()].into_iter().flatten().min();
         }
         Some(kept)
+    }
+    fn clips(&mut self) -> impl Iterator<Item = &mut Clip> {
+        self.kept.values_mut().filter_map(|kept| kept.clip.as_mut())
+    }
+    /// Stops them all while nobody looks at the window.
+    pub(crate) fn rest(&mut self) {
+        self.next = None;
+        self.clips().for_each(Clip::rest)
+    }
+    /// Leaves each on one frame, for reduced motion, or lets them move.
+    pub(super) fn set_still(&mut self, still: bool) {
+        let set = if still { Clip::stand } else { Clip::go };
+        self.clips().for_each(set)
+    }
+    #[cfg(test)]
+    pub(crate) fn films_running(&self) -> usize {
+        let clips = self.kept.values().filter_map(|kept| kept.clip.as_ref());
+        clips.filter(|clip| clip.runs()).count()
     }
     fn trim(&mut self) {
         let mut total: usize = self
@@ -129,27 +162,32 @@ impl ChatScene {
         stills.wants = Some(wants);
     }
     pub fn still(&mut self, path: String, picture: Option<stellarr_client::images::Picture>) {
-        let reduce = self.images.reduce;
-        let picture = picture.filter(|p| !p.frames.is_empty()).map(|mut p| {
-            if reduce {
-                p.stand();
-            }
-            p
-        });
+        let still = self.images.still();
+        let picture = picture.filter(|p| !p.frames.is_empty());
         let stills = &mut self.images.stills;
         stills.blurs.remove(&path);
-        let clip = picture.map(|p| Clip::new(Some(p)));
+        let clip = picture.map(|p| {
+            let mut clip = Clip::new(Some(p));
+            if still {
+                clip.stand()
+            }
+            clip
+        });
         let seen = stills.turn;
-        stills.kept.insert(path, Kept { clip, seen });
+        stills.kept.insert(path, Kept { clip, seen, ran: 0 });
         stills.trim();
     }
     /// Asks for the pictures near the view, runs the animated ones on it
     /// and gives a picture nobody measured its room.
     pub(crate) fn tick_stills(&mut self, now: u64) {
-        let running = !self.gifs.hidden() && !self.gallery_open();
+        let covered = self.gallery_open() || self.appearance.open || self.room_in_call();
+        let running = !self.gifs.hidden() && !covered;
+        // A thread as wide as the room lies over its messages.
+        let room_runs = running && !self.room_covered();
         let panel = self.panel_body().height;
         let stills = &mut self.images.stills;
         stills.turn += 1;
+        stills.films = 0;
         stills.next = None;
         // Those on the view, and those only near it.
         let mut missing: Vec<String> = vec![];
@@ -183,7 +221,8 @@ impl ChatScene {
                     blur,
                 } in pictures(row)
                 {
-                    let runs = (seen && running).then_some(now);
+                    let runs = seen && if i.is_some() { room_runs } else { running };
+                    let runs = runs.then_some(now);
                     let Some(kept) = stills.look(&path, runs) else {
                         if seen && !stills.blurs.contains_key(&*path) {
                             static SHOWN: std::sync::atomic::AtomicU64 =
@@ -218,10 +257,11 @@ impl ChatScene {
         ahead.retain(|path| !missing.contains(path));
         missing.append(&mut ahead);
         stills.blurs.retain(|path, _| missing.contains(path));
-        // A long one off the view starts over when it is back on it.
+        // One that does not run holds no thread, and a film starts over when
+        // it does.
         let turn = stills.turn;
-        let away = stills.kept.values_mut().filter(|k| k.seen < turn);
-        away.filter_map(|k| k.clip.as_mut()).for_each(Clip::rest);
+        let idle = stills.kept.values_mut().filter(|k| k.ran < turn);
+        idle.filter_map(|k| k.clip.as_mut()).for_each(Clip::rest);
         if stills.asked != missing
             && let Some(wants) = &stills.wants
         {

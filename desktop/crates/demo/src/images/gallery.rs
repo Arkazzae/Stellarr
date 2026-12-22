@@ -183,6 +183,7 @@ impl ChatScene {
             return;
         }
         self.gifs.reset_media();
+        self.images.stills.set_still(still);
         if still && let Some(clip) = self.images.gallery.as_mut().and_then(|g| g.clip.as_mut()) {
             clip.stand();
         }

@@ -2,7 +2,7 @@
 mod banner;
 pub mod emoji;
 pub use banner::{Scene, default_banner, default_scene};
-pub(crate) mod film;
+pub mod film;
 pub(crate) mod gallery;
 pub(crate) mod measured;
 pub mod placeholder;

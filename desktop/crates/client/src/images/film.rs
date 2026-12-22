@@ -110,6 +110,14 @@ pub(super) fn video(data: &[u8], side: u32) -> Option<Picture> {
         }),
     })
 }
+/// A film of one frame, over and over.
+#[cfg(any(test, feature = "fixtures"))]
+pub fn fixture() -> Film {
+    const FRAME: &[u8] = b"GIF89a\x01\0\x01\0\x80\0\0\0\0\0\xff\xff\xff\
+        \x2c\0\0\0\0\x01\0\x01\0\0\x02\x02\x44\x01\0\x3b";
+    Film::new(FRAME, ImageFormat::Gif, 480)
+}
+
 /// A film as it plays.
 pub struct Reel(Receiver<Frame>);
 impl Reel {
@@ -117,5 +125,34 @@ impl Reel {
     /// there will be none.
     pub fn take(&self) -> Result<Frame, TryRecvError> {
         self.0.try_recv()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn a_films_thread_ends_with_its_reel() {
+        let film = fixture();
+        let File::Picture(data, _) = &film.file else {
+            unreachable!()
+        };
+        let patience = Instant::now() + Duration::from_secs(20);
+        let until = |done: &dyn Fn() -> bool| {
+            while !done() {
+                assert!(Instant::now() < patience);
+                std::thread::yield_now();
+            }
+        };
+        let reel = film.play();
+        // Well into its rounds, each of one frame.
+        for _ in 0..5 {
+            until(&|| reel.take().is_ok());
+        }
+        assert_eq!(Arc::strong_count(data), 2);
+        drop(reel);
+        until(&|| Arc::strong_count(data) == 1);
     }
 }

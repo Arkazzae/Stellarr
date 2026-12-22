@@ -121,10 +121,23 @@ impl Clip {
         self.taken = None;
         self.rest()
     }
-    /// Lets go of what it holds only to go on playing.
+    /// Moves again after [Self::stand].
+    pub(crate) fn go(&mut self) {
+        self.stands = false
+    }
+    /// Lets go of what it holds only to go on playing: a film's thread and
+    /// the FFmpeg of a video. It starts over from its first frame.
     pub(crate) fn rest(&mut self) {
         self.reel = None;
         self.next = None
+    }
+    /// Whether a thread of its own unpacks it as it plays.
+    pub(crate) fn films(&self) -> bool {
+        !self.stands && self.picture.as_ref().is_some_and(|p| p.film.is_some())
+    }
+    #[cfg(test)]
+    pub(crate) fn runs(&self) -> bool {
+        self.reel.is_some()
     }
     fn picture<'a>(&self, f: &'a Frame) -> stellarr_ui::paint::Picture<'a> {
         stellarr_ui::paint::Picture {
@@ -241,8 +254,8 @@ impl Browser {
         self.by_hand.clear();
     }
     fn pause(&mut self) {
-        self.visible.values_mut().for_each(|v| v.clip.pause());
-        self.tiles.values_mut().for_each(Clip::pause);
+        self.visible.values_mut().for_each(|v| v.clip.rest());
+        self.tiles.values_mut().for_each(Clip::rest);
     }
     /// Whether GIF `id` may be fetched for a message.
     fn fetches(&self, id: &str) -> bool {
@@ -483,7 +496,8 @@ impl ChatScene {
         if self.gifs.hidden == visible {
             self.gifs.hidden = !visible;
             if !visible {
-                self.gifs.rest()
+                self.gifs.rest();
+                self.images.stills.rest()
             }
         }
     }
