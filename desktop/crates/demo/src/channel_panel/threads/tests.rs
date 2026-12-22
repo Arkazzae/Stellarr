@@ -1893,10 +1893,13 @@ fn a_thread_message_opens_the_channels_message_menu() {
     let mut c = scene(1440, 900);
     load(&mut c, false, 4);
     // Emil's reply: answered and copied, nothing of his to delete. The
-    // thread it would open is the one it is in.
-    let (x, y) = words(&c, 1);
-    c.event(Event::Move(x, y), 0);
-    c.event(Event::Secondary, 0);
+    // thread it would open is the one it is in. A right click moves the
+    // menu there from the message it was open for.
+    for n in [3, 1] {
+        let (x, y) = words(&c, n);
+        c.event(Event::Move(x, y), 0);
+        c.event(Event::Secondary, 0);
+    }
     assert_eq!(
         menu_names(&c),
         (
@@ -1904,10 +1907,10 @@ fn a_thread_message_opens_the_channels_message_menu() {
                 web!("message.action.reply"),
                 web!("message.action.copyText")
             ],
-            None
+            Some(web!("message.action.reply"))
         )
     );
-    for key in [Key::Down, Key::Down, Key::Enter] {
+    for key in [Key::Down, Key::Enter] {
         c.event(Event::Key(key), 0);
     }
     assert_eq!(

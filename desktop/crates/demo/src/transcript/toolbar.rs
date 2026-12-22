@@ -476,7 +476,9 @@ impl ChatScene {
                 self.focus.hovered = None;
             }
             Event::Down | Event::Secondary if !inside(self.pointer) => {
-                let trigger = self.pointer.is_some_and(|(x, y)| match source {
+                // The thread took the pointer when it moved over it.
+                let at = self.pointer.or(self.panel.pointed());
+                let trigger = at.is_some_and(|(x, y)| match source {
                     Source::Channel => self.entry_hit(x, y) == Some(Control::Pick(i)),
                     Source::Thread => self.thread_pick_at(x, y, &id),
                 });

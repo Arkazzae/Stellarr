@@ -469,10 +469,9 @@ impl ChatScene {
                 if dm {
                     return false;
                 }
-                if !self
-                    .pointer
-                    .is_some_and(|(x, y)| self.raise_thread_menu(x, y))
-                {
+                // The thread took the pointer when it moved over it.
+                let at = self.pointer.or(self.panel.pointed());
+                if !at.is_some_and(|(x, y)| self.raise_thread_menu(x, y)) {
                     self.raise_message_menu(e);
                 }
                 true

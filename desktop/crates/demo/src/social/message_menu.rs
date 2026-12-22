@@ -161,7 +161,7 @@ mod tests {
             .unwrap_or_default()
     }
     fn choose(scene: &mut ChatScene, n: usize) {
-        for _ in 0..=n {
+        for _ in 0..n {
             scene.event(Event::Key(Key::Down), 0);
         }
         scene.event(Event::Key(Key::Enter), 0);
