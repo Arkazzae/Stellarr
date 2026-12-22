@@ -500,7 +500,8 @@ impl ChatScene {
             let mut node = Node::new(Role::Dialog);
             node.set_label(when.picker.month());
             node.set_modal();
-            tree.plain(Target::Read, card.frame, node);
+            tree.plain(Target::Month, card.frame, node);
+            tree.enter();
             for (spot, r, label) in when.controls(&card) {
                 let (role, name) = match spot {
                     Spot::Pick(picker::Part::Grid) => (Role::Button, when.day_name()),
@@ -529,6 +530,7 @@ impl ChatScene {
         let mut node = Node::new(Role::Menu);
         node.set_label(web!("composer.schedule.menu"));
         tree.plain(Target::Read, layout.card, node);
+        tree.enter();
         for &(r, i) in &layout.rows {
             let (Some(i), Some(name)) = (i, i.and_then(|i| menu.name(i))) else {
                 continue;
@@ -647,6 +649,7 @@ mod tests {
             let tree = Snapshot::new(1., None, Some(&scene));
             let dialog = tree.items.iter().find(|i| i.node.label() == Some(&month));
             assert_eq!(dialog.expect("the dialog").node.role(), Role::Dialog);
+            assert_eq!(tree.around(), Some(month.as_str()));
             assert!(
                 tree.items
                     .iter()

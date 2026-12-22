@@ -2082,7 +2082,7 @@ fn screen_readers_read_the_picker_and_the_swap_question() {
     // The picker is all there is: the chat under it is not read.
     let tree = read(&c);
     assert_eq!(tree.items[0].node.role(), Role::Dialog);
-    assert_eq!(tree.items[0].node.label(), Some("Aktywności"));
+    assert_eq!(tree.around(), Some("Aktywności"));
     assert!(
         tree.items
             .iter()

@@ -555,6 +555,7 @@ impl ChatScene {
         list.set_label(name);
         list.set_size_of_set(rows.len());
         tree.plain(Target::Read, card, list);
+        let outer = tree.enter();
         let first = tree.items.len();
         for (i, (r, words)) in rows.into_iter().enumerate() {
             // A row scrolled out of the list has a name and no place.
@@ -568,6 +569,7 @@ impl ChatScene {
                 p.list.tell(node, i)
             }
         }
+        tree.leave(outer);
         selected.map(|i| first + i)
     }
     /// A reader picked the `i`th row; the Enter that follows takes it.

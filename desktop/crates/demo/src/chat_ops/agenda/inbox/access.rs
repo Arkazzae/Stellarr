@@ -36,6 +36,7 @@ impl ChatScene {
         // Opened, the card itself has the keyboard until the first Tab.
         let fresh = inbox.focus.or(listed.map(|_| Spot::Close)).is_none();
         tree.push(Access::Read, l.frame, card, fresh);
+        tree.enter();
         let head = Rect::new(l.frame.x, l.frame.y, l.frame.width, l.head);
         let count = if inbox.unread == 0 {
             web!("notifications.allRead").into()

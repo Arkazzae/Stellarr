@@ -21,6 +21,7 @@ impl ChatScene {
         group.set_label(format!("{kind}: {}", p.question));
         group.set_description(format!("{}, {}", l.count.0, l.when.0));
         tree.plain(Target::Read, card, group);
+        let outer = tree.enter();
         let vote = c.view(p) == View::Vote;
         for (part, r, on) in l.parts(c.busy) {
             let Some(r) = moved(r, at.x, at.y).intersection(area) else {
@@ -64,5 +65,6 @@ impl ChatScene {
             alert.set_label(language::worker_message(words));
             tree.plain(Target::Read, card, alert);
         }
+        tree.leave(outer);
     }
 }

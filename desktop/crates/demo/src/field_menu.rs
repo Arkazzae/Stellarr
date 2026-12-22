@@ -163,7 +163,9 @@ impl FieldMenu {
         let mut node = Node::new(Role::Menu);
         node.set_label(tr!("Edycja", "Edit", "Bearbeiten"));
         let alone = open.cursor.is_none();
+        tree.leave(None);
         tree.push(Target::FieldMenu(None), place.card, node, alone);
+        tree.enter();
         for (&r, row) in place.rows.iter().zip(ROWS) {
             let Some(i) = row else { continue };
             let mut node = Node::new(Role::MenuItem);

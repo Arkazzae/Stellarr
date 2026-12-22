@@ -27,6 +27,7 @@ impl ChatScene {
         dialog.set_label(web!("settings.userSettings"));
         dialog.set_description(a.page.labels().0);
         tree.plain(Access::Settings, l.dialog, dialog);
+        tree.enter();
         for (k, item) in l.items.iter().enumerate() {
             let focused = a.focus == Some(item.target);
             // The security panes name their controls from what they drew.

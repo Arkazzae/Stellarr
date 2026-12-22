@@ -31,6 +31,7 @@ impl ChatScene {
             .collect();
         group.set_description(said.join(", "));
         tree.plain(Target::Read, card, group);
+        let outer = tree.enter();
         let act = l.foot.as_ref().and_then(|f| f.button.as_ref());
         for (part, r) in l.parts() {
             let Some(r) = moved(r, at.x, at.y).intersection(area) else {
@@ -65,5 +66,6 @@ impl ChatScene {
             alert.set_label(language::worker_message(words));
             tree.plain(Target::Read, card, alert);
         }
+        tree.leave(outer);
     }
 }

@@ -29,6 +29,7 @@ impl ChatScene {
         );
         sheet.set_description(place);
         sheet.set_modal();
+        tree.enter();
         let targets = l.targets();
         // The column of categories first, then the body, as the web reads it.
         let head = |t: &Target| matches!(t, Target::Search | Target::Group(_) | Target::Close);

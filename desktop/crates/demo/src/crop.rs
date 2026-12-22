@@ -703,6 +703,7 @@ impl ChatScene {
             node.set_busy()
         }
         tree.plain(Access::CropCard, l.frame, node);
+        tree.enter();
         for stop in card.stops() {
             let (role, name) = match stop {
                 Picture => (Role::Group, web!("avatar.position")),

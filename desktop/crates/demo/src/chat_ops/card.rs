@@ -1520,6 +1520,7 @@ impl ChatScene {
             dialog.set_description(card.detail.clone());
         }
         tree.plain(whole, card.at, dialog);
+        tree.enter();
         for (k, stop) in card.stops.iter().enumerate() {
             let role = stop.said.role;
             let focused = focus == Some(&stop.hit);

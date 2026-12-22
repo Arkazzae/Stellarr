@@ -516,6 +516,7 @@ impl ChatScene {
         node.set_label(web!("theme.css.title"));
         node.set_description(web!("theme.css.help"));
         tree.plain(Access::Settings, card.frame, node);
+        tree.enter();
         for (k, spot) in SPOTS.into_iter().enumerate() {
             let (role, name) = match spot {
                 Spot::Text => (Role::MultilineTextInput, web!("theme.css.source")),

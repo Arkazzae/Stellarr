@@ -63,6 +63,8 @@ pub(super) enum Target {
     /// of the sheet the phone's plus opens.
     Argument(suggestions::Part),
     CommandSheet(suggestions::Stop),
+    /// The card of a new time, named by the month it shows.
+    Month,
     /// A row of the list dialog.
     Tool(usize),
     /// A place in the panel of GIFs.
@@ -109,6 +111,8 @@ pub struct Item {
     /// The place of the item the arrow keys are on while this one is typed
     /// in. It stands before this one.
     pub leads: Option<usize>,
+    /// The place of the dialog, menu, list or group it stands in, before it.
+    pub inside: Option<usize>,
 }
 
 #[derive(PartialEq)]
@@ -117,6 +121,8 @@ pub struct Snapshot {
     logs: Vec<live::Log>,
     scale: f64,
     scope: (u64, usize),
+    /// Where the next item stands.
+    inside: Option<usize>,
 }
 
 impl Snapshot {
@@ -126,6 +132,7 @@ impl Snapshot {
             logs: Vec::new(),
             scale,
             scope: (0, 0),
+            inside: None,
         };
         if let Some(login) = login {
             tree.scope.0 = login.access_scope;
@@ -134,6 +141,7 @@ impl Snapshot {
         } else if let Some(chat) = chat {
             tree.scope = (chat.shell.access_scope, chat.active);
             chat.accessible_chat(&mut tree);
+            tree.inside = None;
             chat.accessible_live(&mut tree);
             chat.describe_field_menu(&mut tree);
         }
@@ -148,6 +156,15 @@ impl Snapshot {
     }
     pub(super) fn opens(&mut self, w: u32, h: u32) {
         self.notice(Rect::new(0, 0, w, h), web!("app.loading"), Live::Polite)
+    }
+    /// The name of the dialog or menu that everything but the live lines
+    /// stands in.
+    #[cfg(test)]
+    pub(crate) fn around(&self) -> Option<&str> {
+        let live = |i: &&Item| matches!(i.target, Target::Live(_) | Target::PanelStatus);
+        let mut rest = self.items[1..].iter().filter(|i| !live(i));
+        let all = rest.all(|i| i.inside.is_some());
+        self.items[0].node.label().filter(|_| all)
     }
 
     pub fn same_scope(&self, other: &Self) -> bool {
@@ -168,6 +185,10 @@ impl Snapshot {
             (r.x as f64 + r.width as f64) * k,
             (r.y as f64 + r.height as f64) * k,
         ));
+        self.add(target, node, focused);
+        &mut self.items.last_mut().unwrap().node
+    }
+    fn add(&mut self, target: Target, node: Node, focused: bool) {
         self.items.push(Item {
             target,
             node,
@@ -175,8 +196,21 @@ impl Snapshot {
             identity: None,
             typed: None,
             leads: None,
+            inside: self.inside,
         });
-        &mut self.items.last_mut().unwrap().node
+    }
+
+    /// What is pushed from here on stands in the item pushed last: in its
+    /// dialog, menu, list or group. A reader says the name of that as the
+    /// keyboard comes in. What it gives back goes to `leave`, which a layer
+    /// that is all there is can do without.
+    pub(super) fn enter(&mut self) -> Option<usize> {
+        let last = self.items.len().checked_sub(1);
+        std::mem::replace(&mut self.inside, last)
+    }
+    /// What follows stands beside what was entered.
+    pub(super) fn leave(&mut self, outer: Option<usize>) {
+        self.inside = outer;
     }
 
     /// A node that is not a control, such as a dialog or a status line.
@@ -243,7 +277,11 @@ impl Item {
             && self.identity == other.identity
             && (matches!(
                 self.target,
-                Target::Status | Target::PanelStatus | Target::Live(_) | Target::LoginWords(..)
+                Target::Status
+                    | Target::PanelStatus
+                    | Target::Live(_)
+                    | Target::LoginWords(..)
+                    | Target::Month
             ) || self.node.label() == other.node.label())
     }
     // The host validates this item against a fresh snapshot before dispatch.
@@ -426,6 +464,7 @@ impl ChatScene {
         let mut node = Node::new(Role::Dialog);
         node.set_label(web!("settings.group.account"));
         tree.push(Target::Read, panel, node, false);
+        let outer = tree.enter();
         for spoken in parts {
             let role = match spoken.part {
                 shell::AccountPart::Field => Role::TextInput,
@@ -445,6 +484,7 @@ impl ChatScene {
                 tree.typed(self.account_typed(), typed::Wrap::One);
             }
         }
+        tree.leave(outer);
     }
     fn accessible_drag(&self, tree: &mut Snapshot) {
         let mut node = Node::new(Role::Status);
@@ -456,14 +496,7 @@ impl ChatScene {
         {
             node.set_label(status);
         }
-        tree.items.push(Item {
-            target: Target::Status,
-            node,
-            focused: false,
-            identity: None,
-            typed: None,
-            leads: None,
-        });
+        tree.add(Target::Status, node, false);
     }
 
     /// The delete question, the phone's action sheet or the message menu,
@@ -477,6 +510,7 @@ impl ChatScene {
             node.set_label(web!("message.actions"));
             node.set_modal();
             tree.push(Target::ActionSheet, card, node, false);
+            tree.enter();
             for (k, (r, name, pressed, focused)) in stops.into_iter().enumerate() {
                 let mut node = Node::new(Role::Button);
                 node.set_label(name);
@@ -495,6 +529,7 @@ impl ChatScene {
         let mut node = Node::new(Role::Menu);
         node.set_label(web!("message.actions"));
         tree.push(Target::Menu, card, node, false);
+        tree.enter();
         for (k, r, name, focused) in items {
             let mut node = Node::new(Role::MenuItem);
             node.set_label(name);
@@ -520,6 +555,7 @@ impl ChatScene {
         let mut node = Node::new(Role::Menu);
         node.set_label(name);
         tree.push(Target::Menu, l.rect, node, false);
+        tree.enter();
         let slots = self.menu_slots(&menu.id, menu.origin);
         for (r, slot) in &l.rows {
             let Some(slot) = slot else { continue };

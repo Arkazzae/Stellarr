@@ -1352,6 +1352,7 @@ fn readers_get_the_delete_question_and_the_message_menu() {
     c.activate(Delete(0));
     let tree = Snapshot::new(1., None, Some(&c));
     assert_eq!(tree.items[0].node.role(), Role::Dialog);
+    assert_eq!(tree.around(), Some(web!("message.delete.title")));
     let stops: Vec<_> = tree
         .items
         .iter()

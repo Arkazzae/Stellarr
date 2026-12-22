@@ -723,6 +723,7 @@ impl ChatScene {
         node.set_label(web!("theme.bd.title"));
         node.set_description(web!("theme.bd.intro"));
         tree.plain(Access::Settings, l.frame, node);
+        tree.enter();
         for (k, (spot, r)) in l.spots.iter().enumerate() {
             accessible_bring_spot(tree, k, (*spot, l.moved(*r)), dialog)
         }

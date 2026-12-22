@@ -106,14 +106,7 @@ impl Snapshot {
         node.set_live_atomic();
         node.set_label(words);
         // No bounds: it lies over nothing a reader points at.
-        self.items.push(Item {
-            target: Target::Live(line),
-            node,
-            focused: false,
-            identity: None,
-            typed: None,
-            leads: None,
-        });
+        self.add(Target::Live(line), node, false);
     }
 }
 

@@ -447,6 +447,7 @@ impl ChatScene {
         card.set_modal();
         card.set_label(web!("composer.commands.open"));
         tree.push(Target::Read, laid.card, card, sheet.focus.is_none());
+        tree.enter();
         let grip = Target::CommandSheet(Stop::Grip);
         let close = web!("common.close");
         tree.control(grip, laid.grip(), Role::Button, close, on(Stop::Grip));

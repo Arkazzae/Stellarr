@@ -82,6 +82,7 @@ impl ChatScene {
             dialog.set_description(name);
         }
         tree.plain(Access::ServerSheet, f.dialog, dialog);
+        tree.enter();
         for (k, (r, hit, _)) in Self::sheet_stops(&f).into_iter().enumerate() {
             let focused = s.focus.as_ref() == Some(&hit);
             let painted = f.paint.iter().find(|p| p.stop() == Some(r));

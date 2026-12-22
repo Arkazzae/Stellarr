@@ -626,6 +626,7 @@ impl ChatScene {
         let mut group = Node::new(Role::Group);
         group.set_label(tr_fmt!("Komenda {name}", "Command {name}", "Befehl {name}"));
         tree.plain(Target::Read, self.field_box(), group);
+        let outer = tree.enter();
         for (i, arg) in active.entry.args.iter().enumerate() {
             let (view, words) = (laid.view, &active.fields[i].words);
             let out = Rect::new(view.x, view.y, 0, 0);
@@ -661,6 +662,7 @@ impl ChatScene {
                 node.set_disabled();
             }
         }
+        tree.leave(outer);
         true
     }
     /// A reader moved to a part of the command.

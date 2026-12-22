@@ -45,6 +45,7 @@ impl ChatScene {
             card.set_description(url);
         }
         tree.plain(Access::Read, r, card);
+        tree.enter();
         if t.transferring {
             let words = tr!(
                 "Transfer pliku…",

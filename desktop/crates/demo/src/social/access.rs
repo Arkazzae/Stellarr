@@ -82,6 +82,7 @@ impl ChatScene {
             node.set_description(detail);
             node.set_modal();
             tree.push(Target::Read, window, node, false);
+            tree.enter();
             // The safety code is compared aloud and the recovery code is
             // written down, so both are read, as on web. Only the code's own
             // characters pass.
@@ -102,13 +103,15 @@ impl ChatScene {
             let mut node = Node::new(Role::Dialog);
             node.set_label(when.picker.month());
             node.set_modal();
-            tree.push(Target::Read, card.frame, node, false);
+            tree.push(Target::Month, card.frame, node, false);
+            tree.enter();
         }
         // The send button's menu, named as the web names it; its rows follow.
         if let Some(layout) = self.dm_menu_layout() {
             let mut node = Node::new(Role::Menu);
             node.set_label(web!("composer.schedule.menu"));
             tree.push(Target::Read, layout.card, node, false);
+            tree.enter();
         }
         self.accessible_banner(tree);
         let picked = self.accessible_suggestions(tree);
@@ -273,6 +276,7 @@ impl ChatScene {
                 tree.leads(picked);
             }
         }
+        tree.leave(None);
         // Over a question there is a call coming in at most.
         if p.friends.ask.is_some() {
             return;

@@ -356,6 +356,7 @@ impl Login {
             whole.set_busy();
         }
         tree.plain(Target::SecurityStep, card.at, whole);
+        tree.enter();
         self.read(tree, Target::SecurityStepControl);
     }
 }

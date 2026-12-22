@@ -1131,6 +1131,7 @@ impl ChatScene {
             }
         };
         tree.push(Target::Read, l.rect, dialog, false);
+        let outer = tree.enter();
         for b in Self::card_stops(&l) {
             let i = l.buttons.iter().position(|(_, found)| found == b);
             let Some((i, r)) = i.and_then(|i| Some((i, l.buttons[i].0.intersection(l.rect)?)))
@@ -1193,6 +1194,7 @@ impl ChatScene {
                 tree.typed(&c.draft, Wrap::One);
             }
         }
+        tree.leave(outer);
     }
     /// A reader's focus on the card's control `i`.
     pub(crate) fn card_focus(&mut self, i: usize) -> bool {

@@ -83,6 +83,7 @@ impl ChatScene {
         let mut panel = Node::new(Role::Dialog);
         panel.set_label(web!("gif.browser"));
         tree.plain(Access::Read, g.panel, panel);
+        tree.enter();
         let name = search_name(provider);
         stop(tree, Target::Search, g.input, Role::SearchInput, &name);
         tree.typed(&p.query, Wrap::One);

@@ -1222,7 +1222,9 @@ mod access {
             let mut dialog = Node::new(Role::Dialog);
             dialog.set_label(spoken_name(screen.file()));
             tree.plain(Target::Read, stage, dialog);
+            let outer = tree.enter();
             self.accessible_clip_screen(tree);
+            tree.leave(outer);
         }
         /// The controls of the video that has the window or the page.
         pub(crate) fn accessible_clip_screen(&self, tree: &mut Snapshot) {

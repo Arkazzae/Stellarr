@@ -320,6 +320,7 @@ impl Question<'_> {
             card.set_busy();
         }
         tree.plain(target(None), l.card, card);
+        let outer = tree.enter();
         if let (Some(line), Some(r)) = (&self.field, l.field) {
             let stop = Stop::Field;
             let on = at == stop;
@@ -350,6 +351,7 @@ impl Question<'_> {
         if let Some(why) = self.failed {
             tree.notice(l.card, why, Live::Assertive);
         }
+        tree.leave(outer);
     }
     /// `disabled`: "yes" keeps the keyboard while it runs.
     fn stopped(&self, stop: Stop) -> bool {

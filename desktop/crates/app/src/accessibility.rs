@@ -26,6 +26,9 @@ pub(super) struct Bridge {
 struct Published {
     snapshot: Snapshot,
     ids: Vec<NodeId>,
+    /// The items that stand in each item, and those in none.
+    held: Vec<Vec<NodeId>>,
+    top: Vec<NodeId>,
     /// The lines of what is typed in each item, for the ones that have any.
     runs: Vec<Vec<NodeId>>,
     /// The nodes that tell of new messages, after the snapshot's own.
@@ -81,6 +84,7 @@ impl Bridge {
         let mut nodes = Vec::new();
         let mut ids = Vec::with_capacity(snapshot.items.len());
         let mut runs = Vec::with_capacity(snapshot.items.len());
+        let mut kept = Vec::with_capacity(snapshot.items.len());
         // Two items may be alike, but no two of them are one node.
         let mut taken = vec![false; old.map_or(0, |p| p.ids.len())];
         // The snapshot is bounded by the viewport, independent of history size.
@@ -91,13 +95,22 @@ impl Bridge {
                     let mut items = p.snapshot.items.iter().zip(&p.ids).enumerate();
                     items.find(|(k, (prev, _))| !taken[*k] && item.same_target(prev))
                 });
-            let (id, before, mut lines) = match previous {
-                Some((k, (prev, &id))) => {
-                    taken[k] = true;
-                    (id, Some(prev), old.map_or(vec![], |p| p.runs[k].clone()))
-                }
-                None => (next(&mut self.serial), None, vec![]),
-            };
+            let previous = previous.map(|(k, (_, &id))| (k, id));
+            if let Some((k, _)) = previous {
+                taken[k] = true;
+            }
+            kept.push(previous.map(|(k, _)| k));
+            ids.push(previous.map_or_else(|| next(&mut self.serial), |(_, id)| id));
+        }
+        let mut held = vec![vec![]; ids.len()];
+        let mut top = vec![];
+        for (item, &id) in snapshot.items.iter().zip(&ids) {
+            item.inside.map_or(&mut top, |k| &mut held[k]).push(id);
+        }
+        for (i, item) in snapshot.items.iter().enumerate() {
+            let last = old.zip(kept[i]);
+            let before = last.map(|(p, k)| &p.snapshot.items[k]);
+            let mut lines = last.map_or(vec![], |(p, k)| p.runs[k].clone());
             if before.is_none_or(|prev| prev.typed != item.typed) {
                 let words = item
                     .typed
@@ -120,14 +133,18 @@ impl Bridge {
                 prev.node != item.node
                     || prev.typed != item.typed
                     || prev.leads.or(item.leads).is_some()
-            }) {
-                nodes.push((id, whole(item, &lines, &ids)));
+            }) || last.is_some_and(|(p, k)| p.held[k] != held[i])
+            {
+                let mut node = whole(item, &lines, &ids);
+                if !held[i].is_empty() {
+                    node.set_children(held[i].as_slice());
+                }
+                nodes.push((ids[i], node));
             }
             runs.push(lines);
             if item.focused {
-                focus = id;
+                focus = ids[i];
             }
-            ids.push(id);
         }
         // New messages are told by a node of their own: the rows on screen
         // come and go with scrolling and must not speak. Two messages with
@@ -143,13 +160,13 @@ impl Bridge {
             told.push((NodeId(self.serial), Instant::now()));
         }
         if old.is_none_or(|p| {
-            p.ids != ids || p.told != told || p.language != language || p.label != self.label
+            p.top != top || p.told != told || p.language != language || p.label != self.label
         }) {
             let mut root = Node::new(Role::Window);
             root.set_label(self.label.as_deref().unwrap_or("Stellarr"));
             root.set_language(language);
             root.set_children(
-                ids.iter()
+                top.iter()
                     .chain(told.iter().map(|(id, _)| id))
                     .copied()
                     .collect::<Vec<_>>(),
@@ -160,6 +177,8 @@ impl Bridge {
         self.last = Some(Published {
             snapshot,
             ids,
+            held,
+            top,
             runs,
             told,
             language,
@@ -180,7 +199,7 @@ fn next(serial: &mut u64) -> NodeId {
 }
 
 /// The item's node, with its lines, the selection and the caret when it is a
-/// field. `ids` are the nodes of the items before it.
+/// field. `ids` are the nodes of the items.
 fn whole(item: &Item, lines: &[NodeId], ids: &[NodeId]) -> Node {
     let mut node = item.node.clone();
     if let Some(&id) = item.leads.and_then(|k| ids.get(k)) {
@@ -203,7 +222,16 @@ fn whole(item: &Item, lines: &[NodeId], ids: &[NodeId]) -> Node {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use accesskit_consumer::{NodeRef, Tree, TreeChangeHandler};
     use stellarr_demo::{ChatScene, Event, Key, Login};
+
+    struct Quiet;
+    impl TreeChangeHandler for Quiet {
+        fn node_added(&mut self, _: &NodeRef) {}
+        fn node_updated(&mut self, _: &NodeRef, _: &NodeRef) {}
+        fn focus_moved(&mut self, _: Option<&NodeRef>, _: Option<&NodeRef>) {}
+        fn node_removed(&mut self, _: &NodeRef) {}
+    }
 
     #[test]
     fn activation_actions_diff_and_deactivation() {
@@ -334,14 +362,6 @@ mod tests {
     /// caret and the selection, after every key.
     #[test]
     fn the_message_field_reads_what_is_typed() {
-        use accesskit_consumer::{NodeRef, Tree, TreeChangeHandler};
-        struct Quiet;
-        impl TreeChangeHandler for Quiet {
-            fn node_added(&mut self, _: &NodeRef) {}
-            fn node_updated(&mut self, _: &NodeRef, _: &NodeRef) {}
-            fn focus_moved(&mut self, _: Option<&NodeRef>, _: Option<&NodeRef>) {}
-            fn node_removed(&mut self, _: &NodeRef) {}
-        }
         let mut scene = ChatScene::connected(
             480,
             620,
@@ -396,6 +416,33 @@ mod tests {
             then(&mut scene, Event::Key(Key::Backspace)),
             words("Ta", "Ta", "")
         );
+    }
+
+    /// A reader knows which dialog the keyboard is in, so it says its name
+    /// on the way in, and that there is none once it is closed.
+    #[test]
+    fn the_keyboard_stands_in_the_open_dialog() {
+        let mut scene = ChatScene::new(1280, 800, 4);
+        let mut bridge = Bridge::default();
+        bridge.event(WindowEvent::InitialTreeRequested);
+        let shown = |scene: &ChatScene| Snapshot::new(1., None, Some(scene));
+        let mut tree = Tree::new(bridge.update(|| shown(&scene)).unwrap(), true);
+        let mut dialog = |scene: &ChatScene| {
+            if let Some(update) = bridge.update(|| shown(scene)) {
+                tree.update_and_process_changes(update, &mut Quiet);
+            }
+            tree.state().active_dialog().and_then(|d| d.label())
+        };
+        assert_eq!(dialog(&scene), None);
+        let name = "Ustawienia użytkownika";
+        let rail = shown(&scene);
+        let button = rail.items.iter().find(|i| i.node.label() == Some(name));
+        assert!(button.unwrap().focus(None, Some(&mut scene)));
+        scene.event(Event::Key(Key::Enter), 0);
+        scene.event(Event::Tab { reverse: false }, 0);
+        assert_eq!(dialog(&scene).as_deref(), Some(name));
+        scene.event(Event::Key(Key::Escape), 0);
+        assert_eq!(dialog(&scene), None);
     }
 
     #[test]

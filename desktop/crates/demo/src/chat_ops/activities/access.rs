@@ -309,11 +309,13 @@ impl ChatScene {
         let side = s.side();
         let mut lines = Lines::on(side);
         // On the stage the stage's own stop names the activity's part.
+        let mut outer = None;
         if mode != Mode::Stage {
             let frame = holder(tree, (side, At::Frame), parts.frame, Role::Region, title);
             if mode == Mode::Room {
                 frame.set_description(Self::identity_line(s));
             }
+            outer = tree.enter();
         }
         if let Some((_, words)) = Self::status_line(s) {
             status(tree, (side, At::Status), parts.content, words, Live::Polite);
@@ -358,12 +360,27 @@ impl ChatScene {
         if mode == Mode::Full && parts.dock.is_none() {
             targets.extend(self.dock_on(side).1);
         }
+        // The menu or the settings, while their rows are read.
+        let row =
+            |t: Bar| matches!(t, Bar::Change | Bar::End) || parts.rows.iter().any(|(k, _)| *k == t);
+        let mut card = None;
         for (t, r) in targets {
+            if !row(t)
+                && let Some(frame) = card.take()
+            {
+                tree.leave(frame);
+            }
             if t == Bar::Change
                 && let Some(m) = parts.menu
             {
-                let at = (side, At::Menu);
-                holder(tree, at, m, Role::Menu, web!("activities.more"));
+                holder(
+                    tree,
+                    (side, At::Menu),
+                    m,
+                    Role::Menu,
+                    web!("activities.more"),
+                );
+                card = Some(tree.enter());
             }
             if t == Bar::Volume
                 && let Some(box_) = parts.settings
@@ -376,6 +393,7 @@ impl ChatScene {
                     web!("activities.settings"),
                 )
                 .set_description(web!("activities.settingsDetail"));
+                card = Some(tree.enter());
             }
             let Some((role, label)) = bar_label(s, t, title, self.social.open) else {
                 continue;
@@ -415,6 +433,12 @@ impl ChatScene {
                 let note = Rect::new(m.x + 8, r.y + r.height as i32 + 6, r.width, 17);
                 lines.say(tree, note, &Self::handover(s));
             }
+        }
+        if let Some(frame) = card {
+            tree.leave(frame);
+        }
+        if mode != Mode::Stage {
+            tree.leave(outer);
         }
     }
 

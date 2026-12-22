@@ -15,6 +15,7 @@ impl ChatScene {
         let mut node = Node::new(Role::Dialog);
         node.set_label(web!("voice.soundboard"));
         tree.plain(Target::Read, l.panel, node);
+        let outer = tree.enter();
         let says = |tree: &mut Snapshot, text: String| {
             let mut node = Node::new(Role::Label);
             node.set_value(text);
@@ -57,6 +58,7 @@ impl ChatScene {
                 _ => {}
             }
         }
+        tree.leave(outer);
     }
     /// A screen reader's focus on a control of the panel.
     pub(crate) fn board_focus(&mut self, part: Part) -> bool {
