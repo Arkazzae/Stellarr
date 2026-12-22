@@ -30,6 +30,8 @@ pub(super) struct Meta {
     wire_text: bool,
     pub stamp: std::cell::OnceCell<String>,
     pub raw: Option<std::sync::Arc<stellarr_client::Message>>,
+    /// The reaction chips whose count last changed.
+    pub pops: Vec<transcript::Pop>,
     pub id: String,
     pub name: String,
     pub own: bool,
@@ -43,6 +45,11 @@ impl Row {
             meta.stamp
                 .get_or_init(|| localized_stamp(&self.time).unwrap_or_else(|| self.time.clone()))
         })
+    }
+
+    /// Whether reaction chips of this message have a new count.
+    fn pops(&self) -> bool {
+        self.remote.as_ref().is_some_and(|m| !m.pops.is_empty())
     }
 
     #[inline]
@@ -78,6 +85,12 @@ impl Row {
             && meta.raw.as_ref().map_or(&[][..], |m| m.embeds.as_slice())
                 != msg.raw.map_or(&[][..], |m| m.embeds.as_slice());
         if rich_changed {
+            if let (Some(old), Some(new)) = (&meta.raw, msg.raw) {
+                let pops = transcript::popped(&old.reactions, &new.reactions);
+                if !pops.is_empty() {
+                    meta.pops = pops;
+                }
+            }
             meta.raw = msg.raw.cloned();
             self.follow_poll();
             self.follow_event();
@@ -121,6 +134,7 @@ impl Row {
                 wire_text: m.wire_text(),
                 stamp: Default::default(),
                 raw: m.raw.cloned(),
+                pops: vec![],
                 id: m.id.into(),
                 name: m.name.into(),
                 own: m.own,
@@ -513,6 +527,7 @@ impl ChatScene {
         let mut rows = rows.into_iter().fuse();
         let had = room.messages.len();
         let mut i = 0;
+        let mut popped = false;
         let mut first_mismatch = None;
         // Consume matching rows directly, saving only the first mismatched
         // message for the slower prepend, eviction or deletion path.
@@ -525,6 +540,7 @@ impl ChatScene {
             }
             if let Some(height) = row.update(m, column, style, provider, emoji) {
                 room.timeline.set_height(i, height);
+                popped |= row.pops();
             }
             i += 1;
         }
@@ -541,6 +557,9 @@ impl ChatScene {
                 row.group(room.messages.last());
                 room.timeline.append(&[row.height(column, style)]);
                 room.messages.push(row);
+            }
+            if popped {
+                Self::settle_pops(room);
             }
             match reading::newest(&room.messages) {
                 _ if room.messages.len() == had => Landed::Same,
@@ -577,6 +596,7 @@ impl ChatScene {
                     let h = row
                         .update(m, column, style, provider, emoji)
                         .unwrap_or(height);
+                    popped |= row.pops();
                     (row, h)
                 } else {
                     let row = Row::channel(m, provider, emoji);
@@ -600,10 +620,25 @@ impl ChatScene {
                 return Landed::Fresh;
             }
             Self::restore_anchor(room, keep, style);
+            if popped {
+                Self::settle_pops(room);
+            }
             if newest.is_some() && newest < reading::newest(&room.messages) {
                 Landed::Arrived
             } else {
                 Landed::Same
+            }
+        }
+    }
+    /// Chips pop where they are seen: those out of view are done before
+    /// anyone scrolls to them.
+    fn settle_pops(room: &mut Room) {
+        let seen = room.timeline.visible();
+        for (i, row) in room.messages.iter_mut().enumerate() {
+            if let Some(meta) = &mut row.remote
+                && !seen.contains(&i)
+            {
+                meta.pops.clear();
             }
         }
     }

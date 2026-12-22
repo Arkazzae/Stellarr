@@ -1880,7 +1880,7 @@ fn a_covering_thread_keeps_the_channel_under_it_out_of_reach() {
     c.event(Event::Secondary, 0);
     assert!(c.message_menu_nodes().is_some());
     c.event(Event::Move(x, y), 0);
-    assert_eq!(c.toolbar_row(), None);
+    assert_eq!(c.toolbar_rows(), [None; 2]);
     // A right click there has no thread message under it, and raises no
     // menu for the channel's.
     c.event(Event::Secondary, 0);

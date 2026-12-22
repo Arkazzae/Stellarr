@@ -453,8 +453,19 @@ impl ChatScene {
                         )
                     })
                     .collect();
+                let reacted: HashMap<_, _> = previous
+                    .iter()
+                    .filter_map(Row::wire)
+                    .filter(|m| !m.reactions.is_empty())
+                    .map(|m| (m.id.as_str(), &m.reactions))
+                    .collect();
                 let mut day = None;
                 for row in &mut r.rows {
+                    let now = row.wire().unwrap();
+                    if let Some(before) = reacted.get(now.id.as_str()) {
+                        let pops = crate::transcript::popped(before, &now.reactions);
+                        row.remote.as_mut().unwrap().pops = pops;
+                    }
                     if let Some(old) = revealed.get(row.wire().unwrap().id.as_str()) {
                         row.keep_revealed(old);
                     }

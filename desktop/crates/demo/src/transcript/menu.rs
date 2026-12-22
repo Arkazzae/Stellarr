@@ -1,16 +1,23 @@
 //! The web's message menu (`messageMenuEntries`): a right click on a
 //! message or the menu key on one of its controls. The toolbar's actions
-//! under the same rules, then copying, then deleting. Its entries follow
-//! the message on every frame, and the chosen one is checked again before
-//! it runs.
+//! under the same rules, then its file and copying, then deleting. Its
+//! entries follow the message on every frame, and the chosen one is checked
+//! again before it runs. Under 768 px it is a sheet at the window's foot.
 use super::*;
 use stellarr_ui::icons::draw as icon;
+use stellarr_ui::motion::{Calm, FAST, Keyframes, Pose, STANDARD};
 use stellarr_ui::text::centred;
 
 pub(crate) struct MessageMenu {
     pub(crate) id: String,
     at: (i32, i32),
+    /// The one lit entry, which the arrows and the pointer both move.
     cursor: Option<usize>,
+    /// How far entries that do not fit are scrolled up.
+    scroll: i32,
+    /// The attachment a channel's or a thread's menu saves, by its ID: the
+    /// one under the pointer, else the message's first.
+    file: Option<String>,
     /// The entries as last shown. An entry runs only while it is unchanged.
     shown: Vec<Option<Item>>,
     /// A message of the open conversation rather than of the channel.
@@ -66,25 +73,58 @@ impl Item {
         }
     }
 }
+/// `.ctx`'s padding, and as a sheet.
 const PAD: i32 = 5;
+const SHEET_PAD: i32 = 8;
+/// The sheet's distance from the window's edges.
+const SHEET_SIDE: i32 = 12;
+/// The least room a card leaves to the window's edges.
+const MARGIN: i32 = 8;
+/// An entry's height in tenths of a pixel: 14 px on the page's 1.6 and 7
+/// over and under it.
+const ITEM: u32 = 364;
+/// And where it has to take a finger.
+const TOUCH_ITEM: u32 = 440;
+/// `ctxIn` and, for the sheet, `ctxMobileIn`.
+const IN: Keyframes<Pose> = Keyframes::new(
+    110,
+    STANDARD,
+    Pose::REST,
+    &[(0., Pose::faded(0.).scaled(0.97)), (1., Pose::REST)],
+)
+.calm(Calm::None);
+const SHEET_IN: Keyframes<Pose> = Keyframes::new(
+    110,
+    STANDARD,
+    Pose::REST,
+    &[(0., Pose::faded(0.).moved(0., 8.)), (1., Pose::REST)],
+)
+.calm(Calm::None);
 /// Each entry's row in the card; `None` rows are the rules.
 type MenuRows = Vec<(Rect, Option<Item>)>;
 /// An entry for readers: its place in the list, where it is, its name and
 /// whether the keyboard is on it.
 pub(crate) type MenuStop = (u8, Rect, &'static str, bool);
-const RULE: u32 = 11;
+/// `.ctx-sep` and the 5 px over and under it, in tenths of a pixel.
+const RULE: u32 = 110;
+
+/// Where attachment `id` stands in `row`'s message.
+fn attachment(row: &Row, id: &str) -> Option<usize> {
+    row.wire()?.attachments.iter().position(|f| f.id == id)
+}
 
 impl ChatScene {
-    /// The entries for row `i`; `None` is a rule between groups.
+    /// The entries for row `i`, as the menu key would open them on a message
+    /// without a file.
+    #[cfg(test)]
     pub(crate) fn message_entries(&self, i: usize) -> Vec<Option<Item>> {
-        self.room()
-            .messages
-            .get(i)
-            .map_or_else(Vec::new, |row| self.entries_for(row, Source::Channel))
+        let row = self.room().messages.get(i);
+        row.map_or_else(Vec::new, |row| self.entries_for(row, Source::Channel, None))
     }
-    /// The entries for `row` of `source`. A thread's message is already in
-    /// the thread the entry would open.
-    fn entries_for(&self, row: &Row, source: Source) -> Vec<Option<Item>> {
+    /// The entries for `row` of `source` and its attachment `file`; `None`
+    /// is a rule between groups. A thread's message is already in the
+    /// thread the entry would open.
+    fn entries_for(&self, row: &Row, source: Source, file: Option<&str>) -> Vec<Option<Item>> {
         // A server notice is answered from its toolbar and has no menu.
         if row.system() {
             return vec![];
@@ -104,7 +144,11 @@ impl ChatScene {
         if v.pin() {
             actions.push(Item::Pin(row.pinned()));
         }
-        let mut copying = vec![Item::CopyText];
+        let mut copying = vec![];
+        if file.is_some_and(|id| attachment(row, id).is_some()) {
+            copying.push(Item::Download);
+        }
+        copying.push(Item::CopyText);
         if self.shell.developer && row.wire().is_some() {
             copying.push(Item::CopyId);
         }
@@ -148,78 +192,129 @@ impl ChatScene {
     /// What the open menu offers now.
     fn open_menu_entries(&self) -> Option<Vec<Option<Item>>> {
         let menu = self.entries.menu.as_ref()?;
-        Some(match (&menu.dm, menu.source) {
+        let row = match (&menu.dm, menu.source) {
             // Nothing of a conversation stays over the channel.
             (Some(_), _) if !self.social.open => return None,
-            (Some(target), _) => self.dm_entries(target),
-            (None, Source::Channel) => self.message_entries(self.menu_row()?),
-            (None, Source::Thread) => {
-                self.entries_for(self.thread_message(&menu.id)?, Source::Thread)
-            }
-        })
+            (Some(target), _) => return Some(self.dm_entries(target)),
+            (None, Source::Channel) => &self.room().messages[self.menu_row()?],
+            (None, Source::Thread) => self.thread_message(&menu.id)?,
+        };
+        Some(self.entries_for(row, menu.source, menu.file.as_deref()))
     }
-    /// The card and each entry's row; `None` rows are the rules.
+    /// The card and each entry's row; `None` rows are the rules. Entries
+    /// that do not fit are scrolled under the card's edges.
     fn message_menu_layout(&self) -> Option<(Rect, MenuRows)> {
         let menu = self.entries.menu.as_ref()?;
         let entries = self.open_menu_entries()?;
-        let g = &self.geometry;
-        let item_h: u32 = if self.shell.coarse { 44 } else { 34 };
-        let widest = entries
+        let (vw, vh) = (self.geometry.w as i32, self.geometry.h as i32);
+        let sheet = self.menu_is_sheet();
+        let pad = if sheet { SHEET_PAD } else { PAD };
+        let item = if sheet || self.shell.coarse {
+            TOUCH_ITEM
+        } else {
+            ITEM
+        };
+        // Whole pixels, as the browser rounds each edge.
+        let mut at = 10 * pad as u32;
+        let round = |tenths: u32| ((tenths + 5) / 10) as i32;
+        let spans: Vec<_> = entries
             .iter()
-            .flatten()
-            .map(|i| width(i.label(), 14))
-            .max()
-            .unwrap_or(0);
-        let w = (widest + 44 + 2 * PAD as u32).clamp(188, 260);
-        let h = 2 * PAD as u32
-            + entries
-                .iter()
-                .map(|e| if e.is_some() { item_h } else { RULE })
-                .sum::<u32>();
-        let (x, y) = menu.at;
-        let left = if x + w as i32 + 8 > g.w as i32 {
-            (x - w as i32).max(8)
+            .map(|e| {
+                let top = round(at);
+                at += if e.is_some() { item } else { RULE };
+                (top, round(at) - top)
+            })
+            .collect();
+        let whole = round(at) + pad;
+        let (x, y, w, h) = if sheet {
+            let h = whole.min(vh * 7 / 10).min(vh - 2 * SHEET_SIDE);
+            let w = vw - 2 * SHEET_SIDE;
+            (SHEET_SIDE, vh - SHEET_SIDE - h, w, h)
         } else {
-            x
+            let widest = entries.iter().flatten().map(|i| width(i.label(), 14));
+            let w = widest.max().unwrap_or(0) as i32 + 43 + 2 * PAD;
+            let (w, h) = (w.clamp(188, 260), whole.min(vh - 2 * MARGIN));
+            // It flips against an edge it would cross.
+            let place = |at: i32, size: i32, end: i32| {
+                if at + size + MARGIN > end {
+                    (at - size).max(MARGIN)
+                } else {
+                    at
+                }
+            };
+            (place(menu.at.0, w, vw), place(menu.at.1, h, vh), w, h)
         };
-        let top = if y + h as i32 + 8 > g.h as i32 {
-            (y - h as i32).max(8)
-        } else {
-            y
-        };
-        let card = Rect::new(left, top, w, h);
-        let mut y = top + PAD;
+        let scroll = menu.scroll.clamp(0, whole - h);
         let rows = entries
             .into_iter()
-            .map(|e| {
-                let h = if e.is_some() { item_h } else { RULE };
-                let row = Rect::new(left + PAD, y, w - 2 * PAD as u32, h);
-                y += h as i32;
+            .zip(spans)
+            .map(|(e, (top, tall))| {
+                let row = Rect::new(x + pad, y + top - scroll, (w - 2 * pad) as u32, tall as u32);
                 (row, e)
             })
             .collect();
-        Some((card, rows))
+        Some((Rect::new(x, y, w as u32, h as u32), rows))
     }
-    fn open_message_menu(&mut self, i: usize, at: (i32, i32), keyboard: bool) -> bool {
-        let Some(id) = self.room().messages.get(i).map(|row| row.id(i)) else {
+    /// Under 768 px the menu lies at the window's foot, as a sheet.
+    fn menu_is_sheet(&self) -> bool {
+        self.geometry.w < 768
+    }
+    /// The open menu's card.
+    pub(super) fn message_menu_card(&self) -> Option<Rect> {
+        self.message_menu_layout().map(|(card, _)| card)
+    }
+    /// Whether the pointer still rests where it raised the menu.
+    pub(super) fn menu_raised_at(&self, x: i32, y: i32) -> bool {
+        self.entries.menu.as_ref().is_some_and(|m| m.at == (x, y))
+    }
+    /// Scrolls the entries by `by`, or as far as shows the lit one.
+    fn scroll_menu(&mut self, by: Option<i32>) {
+        let Some((card, rows)) = self.message_menu_layout() else {
+            return;
+        };
+        let pad = if self.menu_is_sheet() { SHEET_PAD } else { PAD };
+        let (Some((first, _)), Some((last, _))) = (rows.first(), rows.last()) else {
+            return;
+        };
+        let bottom = |r: &Rect| r.y + r.height as i32;
+        let now = card.y + pad - first.y;
+        let most = (now + bottom(last) + pad - bottom(&card)).max(0);
+        let Some(m) = &mut self.entries.menu else {
+            return;
+        };
+        let to = match by {
+            Some(by) => now + by,
+            None => match m.cursor.and_then(|k| rows.get(k)) {
+                Some((r, _)) if r.y < card.y => now + r.y - card.y,
+                Some((r, _)) if bottom(r) > bottom(&card) => now + bottom(r) - bottom(&card),
+                _ => now,
+            },
+        };
+        m.scroll = to.clamp(0, most);
+    }
+    fn open_message_menu(&mut self, i: usize, at: (i32, i32), file: Option<usize>) -> bool {
+        let Some(row) = self.room().messages.get(i) else {
             return false;
         };
-        let shown = self.message_entries(i);
-        self.show_message_menu(id, Source::Channel, shown, at, keyboard)
+        let id = row.id(i);
+        let file = file.and_then(|n| Some(row.wire()?.attachments.get(n)?.id.clone()));
+        let shown = self.entries_for(row, Source::Channel, file.as_deref());
+        self.show_message_menu(id, Source::Channel, shown, at, file)
     }
-    /// Opens the menu of message `id` of the open thread at `at`; from the
-    /// keyboard its first entry is lit. False when it would offer nothing.
+    /// Opens the menu of message `id` of the open thread at `at`, with its
+    /// attachment `file`. False when it would offer nothing.
     pub(crate) fn open_thread_message_menu(
         &mut self,
         id: &str,
         at: (i32, i32),
-        keyboard: bool,
+        file: Option<usize>,
     ) -> bool {
         let Some(row) = self.thread_message(id) else {
             return false;
         };
-        let shown = self.entries_for(row, Source::Thread);
-        self.show_message_menu(id.to_owned(), Source::Thread, shown, at, keyboard)
+        let file = file.and_then(|n| Some(row.wire()?.attachments.get(n)?.id.clone()));
+        let shown = self.entries_for(row, Source::Thread, file.as_deref());
+        self.show_message_menu(id.to_owned(), Source::Thread, shown, at, file)
     }
     fn show_message_menu(
         &mut self,
@@ -227,7 +322,7 @@ impl ChatScene {
         source: Source,
         shown: Vec<Option<Item>>,
         at: (i32, i32),
-        keyboard: bool,
+        file: Option<String>,
     ) -> bool {
         if shown.is_empty() {
             return false;
@@ -236,9 +331,9 @@ impl ChatScene {
         self.entries.menu = Some(MessageMenu {
             id,
             at,
-            cursor: keyboard
-                .then(|| shown.iter().position(Option::is_some))
-                .flatten(),
+            cursor: shown.iter().position(Option::is_some),
+            scroll: 0,
+            file,
             shown,
             dm: None,
             source,
@@ -256,7 +351,9 @@ impl ChatScene {
         self.entries.menu = Some(MessageMenu {
             id,
             at,
-            cursor: None,
+            cursor: Some(0),
+            scroll: 0,
+            file: None,
             shown,
             dm: Some(target),
             source: Source::Channel,
@@ -282,10 +379,18 @@ impl ChatScene {
                 let Some((x, y)) = self.pointer else {
                     return false;
                 };
-                let Some(i) = self.entry_at(x, y).or_else(|| self.toolbar_row()) else {
+                let Some(i) = self.pointed_entry() else {
                     return false;
                 };
-                self.open_message_menu(i, (x, y), false)
+                // The file under the pointer, else the message's first.
+                let mut files = self.placed_files(i);
+                let first = files.next();
+                let file = first
+                    .into_iter()
+                    .chain(files)
+                    .find(|(_, r)| r.contains(x, y))
+                    .or(first);
+                self.open_message_menu(i, (x, y), file.map(|(n, _)| n))
             }
             Event::Key(Key::Menu) => {
                 let Some(i) = self.focus.focused.and_then(entry_of) else {
@@ -293,7 +398,8 @@ impl ChatScene {
                 };
                 let r = self.entry_rect(i);
                 self.pointer = None;
-                self.open_message_menu(i, (r.x + 24, r.y + 8), true)
+                let file = self.placed_files(i).next().map(|(n, _)| n);
+                self.open_message_menu(i, (r.x + 24, r.y + 8), file)
             }
             _ => false,
         }
@@ -324,13 +430,20 @@ impl ChatScene {
         match e {
             Event::Move(x, y) => {
                 self.pointer = Some((*x, *y));
-                if let Some(m) = &mut self.entries.menu {
-                    m.cursor = None;
-                }
-                self.focus.hovered = rows
+                // The thread under the card keeps its own pointer.
+                self.panel.point(*x, *y);
+                let over = rows
                     .iter()
                     .position(|(r, e)| e.is_some() && r.contains(*x, *y))
-                    .map(|k| Control::EntryMenu(k as u8));
+                    .filter(|_| card.contains(*x, *y));
+                if let (Some(k), Some(m)) = (over, &mut self.entries.menu) {
+                    m.cursor = Some(k);
+                }
+                self.focus.hovered = over.map(|k| Control::EntryMenu(k as u8));
+                card.contains(*x, *y)
+            }
+            Event::Scroll(by) if inside(self.pointer) => {
+                self.scroll_menu(Some(*by as i32));
                 true
             }
             Event::Down if inside(self.pointer) => {
@@ -343,9 +456,10 @@ impl ChatScene {
                 }
                 true
             }
+            // A press beside it closes it and still lands.
             Event::Down | Event::Scroll(_) | Event::Blur | Event::Tab { .. } => {
                 self.close_message_menu();
-                matches!(e, Event::Down)
+                false
             }
             Event::Secondary => {
                 // A conversation raises its own menu again; the open
@@ -377,9 +491,15 @@ impl ChatScene {
                     (Some(p), true) => (p + items.len() - 1) % items.len(),
                 };
                 m.cursor = Some(items[next]);
+                self.scroll_menu(None);
                 true
             }
-            Event::Key(Key::Enter) => {
+            Event::Key(Key::Enter) | Event::Text(_) => {
+                if let Event::Text(text) = e
+                    && text != " "
+                {
+                    return true;
+                }
                 if let Some(k) = self.entries.menu.as_ref().and_then(|m| m.cursor) {
                     self.activate(Control::EntryMenu(k as u8));
                 }
@@ -388,6 +508,10 @@ impl ChatScene {
             Event::Key(Key::Escape | Key::Menu) => {
                 self.close_message_menu();
                 true
+            }
+            Event::Leave => {
+                self.focus.hovered = None;
+                false
             }
             _ => true,
         }
@@ -409,10 +533,9 @@ impl ChatScene {
             self.close_message_menu();
             return;
         };
-        let entries = self.message_entries(i);
-        let shown = self.entries.menu.as_ref().map(|m| &m.shown);
-        let item = entries.get(usize::from(k)).copied().flatten();
-        let still = shown.and_then(|v| v.get(usize::from(k))) == Some(&item);
+        let Some((item, still, file)) = self.menu_item(k) else {
+            return;
+        };
         self.close_message_menu();
         let (true, Some(item)) = (still, item) else {
             return;
@@ -431,8 +554,27 @@ impl ChatScene {
                 self.action = Some(Action::Copy(id));
             }
             Item::Delete => self.ask_delete(i),
-            Item::Download => {}
+            Item::Download => {
+                let row = &self.room().messages[i];
+                if let (Some(n), Some(m)) = (file, row.wire().cloned()) {
+                    self.save_file(&m, n)
+                }
+            }
         }
+    }
+    /// Entry `k` as the open menu offers it now, whether that is what was
+    /// shown there, and where its file stands in the message.
+    fn menu_item(&self, k: u8) -> Option<(Option<Item>, bool, Option<usize>)> {
+        let menu = self.entries.menu.as_ref()?;
+        let entries = self.open_menu_entries()?;
+        let item = entries.get(usize::from(k)).copied().flatten();
+        let still = menu.shown.get(usize::from(k)) == Some(&item);
+        let row = match menu.source {
+            Source::Channel => &self.room().messages[self.menu_row()?],
+            Source::Thread => self.thread_message(&menu.id)?,
+        };
+        let file = menu.file.as_deref().and_then(|id| attachment(row, id));
+        Some((item, still, file))
     }
     /// Runs entry `k` of a thread message's menu if it is still offered.
     /// Answering it is answering the thread, which the field already does.
@@ -442,12 +584,11 @@ impl ChatScene {
         };
         let id = menu.id.clone();
         let row = self.thread_message(&id);
-        let entries = row.map_or_else(Vec::new, |row| self.entries_for(row, Source::Thread));
-        let item = entries.get(usize::from(k)).copied().flatten();
-        let still = menu.shown.get(usize::from(k)) == Some(&item);
         let body = row.map(|row| row.body.clone());
+        let wire = row.and_then(Row::wire).cloned();
+        let found = self.menu_item(k);
         self.close_message_menu();
-        let (true, Some(item)) = (still, item) else {
+        let Some((Some(item), true, file)) = found else {
             return;
         };
         match item {
@@ -457,7 +598,12 @@ impl ChatScene {
             Item::CopyText => self.action = body.map(Action::Copy),
             Item::CopyId => self.action = Some(Action::Copy(id)),
             Item::Delete => self.ask_thread_delete(&id),
-            Item::Thread | Item::Download => {}
+            Item::Download => {
+                if let (Some(n), Some(m)) = (file, wire) {
+                    self.save_file(&m, n)
+                }
+            }
+            Item::Thread => {}
         }
     }
     /// Runs entry `k` of a conversation's menu if it is still offered.
@@ -525,49 +671,47 @@ impl ChatScene {
     /// `.ctx`: the raised card on the pop shadow; the lit entry is washed,
     /// the delete entry in the danger tint.
     pub(super) fn paint_message_menu(&self, s: &mut Surface) {
-        let Some((card, rows)) = self.message_menu_layout() else {
+        let (Some((card, rows)), Some(menu)) = (self.message_menu_layout(), &self.entries.menu)
+        else {
             return;
         };
-        let lit = self.entries.menu.as_ref().and_then(|m| {
-            m.cursor.or(match self.focus.hovered {
-                Some(Control::EntryMenu(k)) => Some(usize::from(k)),
-                _ => None,
+        let id = (menu.id.as_str(), menu.at);
+        let frames = if self.menu_is_sheet() { &SHEET_IN } else { &IN };
+        let pose = s.play("msg-menu", id, frames);
+        let tones = &self.appearance.tones;
+        s.group(pose, card, |s| {
+            s.shadow(card, 10, 4, 14, tones.elev_pop);
+            s.rounded(card, 10, PANEL);
+            s.with_clip(card, |s| {
+                for (k, (row, entry)) in rows.into_iter().enumerate() {
+                    let Some(item) = entry else {
+                        let rule = Rect::new(row.x + 4, row.y + 5, row.width - 8, 1);
+                        s.fill(rule, tones.line_subtle);
+                        continue;
+                    };
+                    let on = menu.cursor == Some(k);
+                    let (wash, ink, mark) = match (item == Item::Delete, on) {
+                        (true, true) => (tones.danger_soft, RED, RED),
+                        (true, false) => (Color::default(), RED, RED),
+                        (false, true) => (OVER, INK, BODY),
+                        (false, false) => (Color::default(), BODY, DIM),
+                    };
+                    let wash = s.ease("msg-menu-ground", (id, k), wash, FAST);
+                    let ink = s.ease("msg-menu-ink", (id, k), ink, FAST);
+                    s.rounded(row, 6, wash);
+                    let mid = row.y + (row.height as i32 - 15) / 2;
+                    icon(s, item.icon(), row.x + 9, mid, 15, mark);
+                    view::label(
+                        s,
+                        row.x + 34,
+                        row.y + centred(14, row.height),
+                        row.x + row.width as i32 - 9,
+                        item.label(),
+                        14,
+                        ink,
+                    );
+                }
             })
         });
-        self.rail_pop_shadow(s, card, 10, 255);
-        s.rounded(card, 10, PANEL);
-        s.border(card, 10, 1, LINE);
-        for (k, (row, entry)) in rows.into_iter().enumerate() {
-            let Some(item) = entry else {
-                s.fill(Rect::new(row.x + 4, row.y + 5, row.width - 8, 1), LINE);
-                continue;
-            };
-            let on = lit == Some(k);
-            let danger = item == Item::Delete;
-            if on {
-                let wash = if danger {
-                    Color::rgba(250, 60, 67, 36)
-                } else {
-                    OVER
-                };
-                s.rounded(row, 6, wash);
-            }
-            let (ink, mark) = match (danger, on) {
-                (true, _) => (RED, RED),
-                (false, true) => (INK, BODY),
-                (false, false) => (BODY, DIM),
-            };
-            let mid = row.y + row.height as i32 / 2;
-            icon(s, item.icon(), row.x + 9, mid - 8, 16, mark);
-            view::label(
-                s,
-                row.x + 35,
-                row.y + centred(14, row.height),
-                row.x + row.width as i32 - 9,
-                item.label(),
-                14,
-                ink,
-            );
-        }
     }
 }

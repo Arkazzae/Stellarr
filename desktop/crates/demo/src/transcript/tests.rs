@@ -9,7 +9,7 @@ use stellarr_client::{
     },
     images::emoji::{Catalog, Icon},
 };
-use stellarr_ui::text::wrap;
+use stellarr_ui::{motion::Reduce, text::wrap};
 
 const ME: &str = "ada";
 
@@ -293,22 +293,30 @@ fn toolbar_hangs_from_the_pointer_and_a_phone_has_dots_instead() {
         &mut c,
         &[wire("a", "emil", "Hej"), wire("b", "mira", "Hej")],
     );
-    assert_eq!(c.toolbar_row(), None);
+    assert_eq!(c.toolbar_rows(), [None; 2]);
     let e = c.entry_rect(1);
     c.event(Event::Move(e.x + 20, e.y + 4), 0);
-    assert_eq!(c.toolbar_row(), Some(1));
+    assert_eq!(c.toolbar_rows(), [None, Some(1)]);
     assert_eq!(c.washed_entry(), Some(1));
     // Up onto the pill, which hangs over the row above: it stays.
     let (_, reply) = c.toolbar_buttons(1)[1];
     c.event(Event::Move(reply.x + 4, reply.y + 4), 0);
-    assert_eq!(c.toolbar_row(), Some(1));
+    assert_eq!(c.toolbar_rows(), [None, Some(1)]);
     assert_eq!(c.focus.hovered, Some(Reply(1)));
+    // Focus on another message hangs its own beside the pointer's.
+    c.focus.focused = Some(Reply(0));
+    assert_eq!(c.toolbar_rows(), [Some(0), Some(1)]);
+    // Its menu takes the keyboard, and neither hangs while the pointer
+    // rests where it raised it.
+    c.event(Event::Secondary, 0);
+    assert!(c.entries.menu.is_some());
+    assert_eq!(c.toolbar_rows(), [None; 2]);
     // A phone shows the dots and the web's sheet.
     let mut c = scene(400, 800);
     sync(&mut c, &[wire("a", ME, "Hej")]);
     let e = c.entry_rect(0);
     c.event(Event::Move(e.x + 20, e.y + 4), 0);
-    assert_eq!(c.toolbar_row(), None);
+    assert_eq!(c.toolbar_rows(), [None; 2]);
     assert!(c.toolbar_buttons(0).is_empty());
     let more = c.more_rect(0).unwrap();
     assert_eq!((more.width, more.height), (44, 44));
@@ -325,55 +333,58 @@ fn toolbar_hangs_from_the_pointer_and_a_phone_has_dots_instead() {
     );
 }
 
-/// The alpha `paint_toolbar` leaves at `(x, y)` on a clear surface.
-fn toolbar_alpha(c: &ChatScene, x: i32, y: i32) -> u8 {
-    let mut s = Surface::new(c.geometry.w, c.geometry.h);
-    c.paint_toolbar(&mut s);
+/// The alpha the toolbars leave at `(x, y)` in the frame at `now`.
+fn toolbar_alpha(c: &ChatScene, s: &mut Surface, now: u64, (x, y): (i32, i32)) -> u8 {
+    let reduce = if c.images.reduce {
+        Reduce::Setting
+    } else {
+        Reduce::Off
+    };
+    s.frame(now, reduce);
+    s.clear(Color::default());
+    c.paint_toolbar(s);
     s.pixels()[(y as usize * c.geometry.w as usize + x as usize) * 4 + 3]
 }
-
-#[test]
-fn toolbar_fades_in_and_the_one_left_fades_out_under_it() {
+/// Two messages, the pointer on the second, and a place in its toolbar that
+/// the first one's leaves alone.
+fn hung() -> (ChatScene, Surface, (i32, i32)) {
     let mut c = scene(1280, 800);
     sync(
         &mut c,
         &[wire("a", "emil", "Hej"), wire("b", "mira", "Hej")],
     );
     let e = c.entry_rect(1);
-    c.event(Event::Move(e.x + 20, e.y + 4), 1000);
-    // A frame drawn before any tick shows it whole.
-    assert_eq!(c.toolbar_level(1), 255);
-    assert!(c.toolbar_tick(1000));
-    assert_eq!(c.toolbar_level(1), 0);
-    c.toolbar_tick(1045);
-    let rising = c.toolbar_level(1);
-    assert!(rising > 0 && rising < 255, "{rising}");
-    assert!(!c.toolbar_tick(1090));
-    assert_eq!(c.toolbar_level(1), 255);
+    c.event(Event::Move(e.x + 20, e.y + 4), 0);
     let bar = c.toolbar_rect(1).unwrap();
-    let (x, y) = (bar.x + bar.width as i32 / 2, bar.y + bar.height as i32 - 3);
-    let whole = toolbar_alpha(&c, x, y);
+    let at = (bar.x + bar.width as i32 / 2, bar.y + bar.height as i32 - 3);
+    (c, Surface::new(1280, 800), at)
+}
+
+#[test]
+fn toolbar_fades_in_and_the_one_left_fades_out_under_it() {
+    let (mut c, mut s, at) = hung();
+    let mut alpha = |c: &ChatScene, now| {
+        let a = toolbar_alpha(c, &mut s, now, at);
+        (a, s.next_frame().is_some())
+    };
+    assert_eq!(alpha(&c, 1000), (0, true));
+    let (rising, _) = alpha(&c, 1045);
+    let whole = alpha(&c, 1090);
+    assert!(rising > 0 && rising < whole.0, "{rising} of {whole:?}");
+    assert!(!whole.1, "nothing is drawn once it hangs");
     // To the row above: the old pill goes out as the new one comes in.
     let e = c.entry_rect(0);
     c.event(Event::Move(e.x + 20, e.y + 4), 2000);
-    assert_eq!(c.toolbar_row(), Some(0));
-    assert!(c.toolbar_tick(2000));
-    assert!(c.toolbar_tick(2045));
-    let (coming, going) = (c.toolbar_level(0), c.toolbar_level(1));
-    assert!(coming > 0 && coming < 255, "{coming}");
-    assert!(going > 0 && going < 255, "{going}");
-    let fading = toolbar_alpha(&c, x, y);
-    assert!(fading > 0 && fading < whole, "{fading} of {whole}");
-    assert!(!c.toolbar_tick(2090));
-    assert_eq!(c.toolbar_level(1), 0);
-    assert_eq!((c.toolbar_level(0), toolbar_alpha(&c, x, y)), (255, 0));
+    assert_eq!(c.toolbar_rows(), [None, Some(0)]);
+    assert_eq!(alpha(&c, 2000), (whole.0, true));
+    let (fading, _) = alpha(&c, 2045);
+    assert!(fading > 0 && fading < whole.0, "{fading} of {whole:?}");
+    assert_eq!(alpha(&c, 2090), (0, false));
     // Off the transcript it goes out too, and then asks for no frames.
     c.event(Event::Leave, 3000);
-    assert_eq!(c.toolbar_row(), None);
-    assert!(c.toolbar_tick(3000));
-    assert!(!c.toolbar_tick(3090));
-    assert!(!c.toolbar_tick(4000));
-    assert_eq!(c.toolbar_level(0), 0);
+    assert_eq!(c.toolbar_rows(), [None; 2]);
+    assert!(alpha(&c, 3000).1);
+    assert!(!alpha(&c, 3090).1);
 }
 
 #[test]
@@ -448,20 +459,53 @@ fn a_reader_reaches_nothing_under_the_reaction_picker() {
 
 #[test]
 fn reduced_motion_shows_and_hides_the_toolbar_at_once() {
-    let mut c = scene(1280, 800);
+    let (mut c, mut s, at) = hung();
     c.images.reduce = true;
-    sync(
-        &mut c,
-        &[wire("a", "emil", "Hej"), wire("b", "mira", "Hej")],
-    );
-    let e = c.entry_rect(1);
-    c.event(Event::Move(e.x + 20, e.y + 4), 0);
-    assert!(!c.toolbar_tick(0));
-    assert_eq!(c.toolbar_level(1), 255);
+    assert!(toolbar_alpha(&c, &mut s, 0, at) > 0);
+    assert_eq!(s.next_frame(), None);
     let e = c.entry_rect(0);
     c.event(Event::Move(e.x + 20, e.y + 4), 10);
-    assert!(!c.toolbar_tick(10));
-    assert_eq!((c.toolbar_level(0), c.toolbar_level(1)), (255, 0));
+    assert_eq!(toolbar_alpha(&c, &mut s, 10, at), 0);
+    assert_eq!(s.next_frame(), None);
+}
+
+#[test]
+fn a_chip_pops_when_its_count_changes_where_it_is_seen() {
+    let chip = |emoji: &str, count| Reaction {
+        emoji: emoji.into(),
+        count,
+        mine: false,
+    };
+    let mut c = scene(1280, 800);
+    let mut s = Surface::new(1280, 800);
+    let mut moves = |c: &ChatScene, now| {
+        s.frame(now, Reduce::Off);
+        c.paint_reaction_chips(&mut s, 0);
+        s.next_frame().is_some()
+    };
+    let mut m = wire("a", "emil", "Hej");
+    sync(&mut c, &[m.clone()]);
+    assert!(!moves(&c, 0));
+    // The first chips on a message are simply there.
+    m.reactions = vec![chip("👍", 1), chip("🎉", 1)];
+    sync(&mut c, &[m.clone()]);
+    assert!(!moves(&c, 1000));
+    m.reactions[0].count = 2;
+    sync(&mut c, &[m.clone()]);
+    let pops = |c: &ChatScene| c.room().messages[0].remote.as_ref().unwrap().pops.len();
+    assert_eq!(pops(&c), 1);
+    assert!(moves(&c, 2000) && moves(&c, 2239));
+    // The same reactions in a fresh copy do not play it again.
+    sync(&mut c, &[m.clone()]);
+    assert!(!moves(&c, 2240));
+    // Out of view it is over before anyone scrolls to it.
+    let mut rows = vec![m];
+    rows.extend((0..60).map(|i| wire(&format!("r{i}"), "mira", "Hej")));
+    sync(&mut c, &rows);
+    assert!(c.room().timeline.visible().start > 0);
+    rows[0].reactions[1].count = 5;
+    sync(&mut c, &rows);
+    assert_eq!(pops(&c), 0);
 }
 
 #[test]
@@ -505,9 +549,9 @@ fn message_menu_follows_the_same_rules_and_groups() {
     c.event(Event::Move(e.x + 30, e.y + 6), 0);
     c.event(Event::Secondary, 0);
     assert!(c.entries.menu.is_some());
+    // Its first entry is lit.
     c.event(Event::Key(Key::Down), 0);
-    c.event(Event::Key(Key::Down), 0);
-    c.event(Event::Key(Key::Enter), 0);
+    c.event(Event::Text(" ".into()), 0);
     assert!(matches!(
         c.take_action(),
         Some(Action::Lookup(0, _, Some(Op::Thread(ref id)))) if id == "a"
@@ -520,6 +564,89 @@ fn message_menu_follows_the_same_rules_and_groups() {
     assert!(c.entries.menu.is_some());
     c.event(Event::Key(Key::Escape), 0);
     assert!(c.entries.menu.is_none());
+}
+
+#[test]
+fn the_menu_lights_one_entry_and_a_press_beside_it_still_lands() {
+    let mut c = scene(1280, 800);
+    sync(
+        &mut c,
+        &[wire("a", "emil", "Hej"), wire("b", "mira", "Hej")],
+    );
+    let lit = |c: &ChatScene| {
+        let (card, stops) = c.message_menu_nodes().unwrap();
+        let lit: Vec<_> = stops.iter().filter(|s| s.3).map(|s| (s.2, s.1)).collect();
+        assert_eq!(lit.len(), 1);
+        (card, lit[0])
+    };
+    let e = c.entry_rect(0);
+    c.event(Event::Move(e.x + 30, e.y + 6), 0);
+    c.event(Event::Secondary, 0);
+    let (card, (first, row)) = lit(&c);
+    assert_eq!(first, web!("message.action.reply"));
+    // The pointer moves the light, which stays when it leaves the card.
+    c.event(Event::Move(row.x + 5, row.y + 40), 0);
+    assert_eq!(lit(&c).1.0, web!("message.action.thread"));
+    let r = c.toolbar_buttons(1)[1].1;
+    assert!(!card.contains(r.x + 4, r.y + 4));
+    c.event(Event::Move(r.x - 300, r.y + 30), 0);
+    c.event(Event::Move(r.x + 4, r.y + 4), 0);
+    assert_eq!(lit(&c).1.0, web!("message.action.thread"));
+    c.event(Event::Down, 0);
+    assert!(c.entries.menu.is_none());
+    c.event(Event::Up, 0);
+    assert!(c.room().mode.is_some(), "the reply it was pressed on");
+    // On a phone it lies at the window's foot, clear of its edges.
+    let mut c = scene(400, 300);
+    sync(&mut c, &[wire("a", ME, "Hej")]);
+    c.set_developer_mode(true);
+    let e = c.entry_rect(0);
+    c.event(Event::Move(e.x + 30, e.y + 6), 0);
+    c.event(Event::Secondary, 0);
+    let (card, (_, row)) = lit(&c);
+    assert_eq!((card.x, card.width, row.height), (12, 376, 44));
+    assert_eq!((card.y + card.height as i32, card.height), (288, 210));
+    // What does not fit is scrolled to by the arrows.
+    c.event(Event::Key(Key::Up), 0);
+    let (_, (last, row)) = lit(&c);
+    assert_eq!(last, web!("message.action.deleteMessage"));
+    assert!(row.y > card.y && row.y + 44 <= card.y + card.height as i32);
+}
+
+#[test]
+fn the_menu_saves_the_file_under_the_pointer_else_the_first_one() {
+    let file = |id: &str, name: &str| stellarr_client::chat_ops::Attachment {
+        id: id.into(),
+        name: name.into(),
+        size: 2048,
+        content_type: "application/pdf".into(),
+        ..Default::default()
+    };
+    let mut c = scene(1280, 800);
+    let mut m = wire("a", "emil", "Hej");
+    m.attachments = vec![file("f1", "plan.pdf"), file("f2", "mapa.pdf")];
+    sync(&mut c, &[m]);
+    let saves = |c: &mut ChatScene, at: Option<(i32, i32)>| {
+        if let Some((x, y)) = at {
+            c.event(Event::Move(x, y), 0);
+            c.event(Event::Secondary, 0);
+        } else {
+            c.focus.focused = Some(Reply(0));
+            c.event(Event::Key(Key::Menu), 0);
+        }
+        let (_, stops) = c.message_menu_nodes().unwrap();
+        let save = stops.iter().find(|s| s.2 == web!("common.download"));
+        c.activate(EntryMenu(save.unwrap().0));
+        match c.take_action() {
+            Some(Action::Chat(0, Op::Download(m, f))) if m == "a" => f,
+            other => panic!("{other:?}"),
+        }
+    };
+    let (_, second) = c.placed_files(0).nth(1).unwrap();
+    assert_eq!(saves(&mut c, Some((second.x + 9, second.y + 9))), "f2");
+    let e = c.entry_rect(0);
+    assert_eq!(saves(&mut c, Some((e.x + 30, e.y + 6))), "f1");
+    assert_eq!(saves(&mut c, None), "f1");
 }
 
 #[test]
@@ -752,7 +879,7 @@ fn tab_walks_each_message_toolbar_then_its_chips() {
     );
     // Focus on a button hangs its toolbar.
     c.focus.focused = Some(Reply(1));
-    assert_eq!(c.toolbar_row(), Some(1));
+    assert_eq!(c.toolbar_rows(), [Some(1), None]);
     assert_eq!(
         c.entry_control_name(Quick(0, 1)).as_deref(),
         Some(tr_fmt!("Zareaguj: {}", "React: {}", "Reagieren: {}", "❤️").as_str())

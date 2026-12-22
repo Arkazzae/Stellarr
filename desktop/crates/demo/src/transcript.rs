@@ -20,6 +20,7 @@ mod older;
 mod tests;
 mod toolbar;
 
+pub(crate) use chips::{Pop, popped};
 pub(crate) use confirm::Deleting;
 pub(crate) use edit::{EditInput, EditPart, EditSave, Editing};
 pub(crate) use jumbo::pictographic;
@@ -27,7 +28,7 @@ pub(crate) use jumbo::pictographic;
 pub(crate) use menu::Item as MenuEntry;
 pub(crate) use menu::{DmTarget, MessageMenu};
 pub(crate) use older::OLDER_BAND;
-pub(crate) use toolbar::{BarKey, Button, bar_layout, picker_area_of};
+pub(crate) use toolbar::{Button, bar_layout, bar_level, picker_area_of};
 
 /// Thumbs up, heart and tears of joy: what a toolbar offers before this
 /// device has reacted with anything (`DEFAULT_QUICK_REACTIONS`).
@@ -38,12 +39,15 @@ const RECENT: usize = stellarr_client::recent_reactions::LIMIT;
 /// The transcript a message's picker, menu or toolbar was raised from. The
 /// open thread's root sits in both, and so may its replies, so a message's
 /// ID alone does not say which row it was.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub(crate) enum Source {
     #[default]
     Channel,
     Thread,
 }
+/// What everything that moves on a message is known by: its transcript, the
+/// channel, its ID, and its row where it has no ID.
+pub(crate) type EntryKey<'a> = (Source, usize, &'a str, usize);
 
 /// A reaction or a pin sent from a message, answered without a dialog.
 #[derive(Debug, PartialEq, Eq)]
@@ -81,10 +85,6 @@ pub(crate) struct Entries {
     pub(crate) saving: bool,
     pub(crate) menu: Option<MessageMenu>,
     pub(crate) deleting: Option<Deleting>,
-    /// The toolbar coming in over one message and going out over the last,
-    /// in the channel and in the open thread.
-    bar: toolbar::ToolbarFade,
-    thread_bar: toolbar::ToolbarFade,
 }
 
 /// Who may do what to one message (`Viewer` in `MessageToolbar.tsx`).
@@ -175,6 +175,12 @@ pub(crate) fn custom_code(emoji: &str) -> Option<&str> {
 }
 
 impl Row {
+    /// What moves on this message, row `i` of `room`'s `source`, is known by.
+    pub(crate) fn key(&self, source: Source, room: usize, i: usize) -> EntryKey<'_> {
+        self.remote
+            .as_ref()
+            .map_or((source, room, "", i), |m| (source, room, m.id.as_str(), 0))
+    }
     /// The reactions under the message: emoji, count and whether one is
     /// yours. A row the server has not described carries only its hearts.
     pub(crate) fn reactions(&self) -> impl Iterator<Item = (&str, u32, bool)> {
@@ -286,12 +292,25 @@ impl ChatScene {
             .visible()
             .find(|&i| self.entry_rect(i).contains(x, y))
     }
+    /// Whether something raised from a message lies over `(x, y)`: the
+    /// picker, the menu, which counts from the press that raised it, or the
+    /// phone's sheet and the question before a deletion, which cover the
+    /// window.
+    pub(crate) fn under_layer(&self, x: i32, y: i32) -> bool {
+        self.entries.deleting.is_some()
+            || self.tools.is_open()
+            || self
+                .reaction_picker_rect()
+                .is_some_and(|r| r.contains(x, y))
+            || self.message_menu_card().is_some_and(|r| r.contains(x, y))
+            || self.menu_raised_at(x, y)
+    }
     /// Where a message's actions start from the pointer: an entry, or the
     /// toolbar that already hangs over one, which the pointer may leave the
     /// entry for.
     pub(crate) fn pointed_entry(&self) -> Option<usize> {
         let (x, y) = self.pointer?;
-        if !self.entries_open() || self.under_panel(x, y) {
+        if !self.entries_open() || self.under_panel(x, y) || self.under_layer(x, y) {
             return None;
         }
         let kept = match self.focus.hovered {
@@ -304,30 +323,39 @@ impl ChatScene {
             Some(c) => entry_of(c),
             None => None,
         };
-        if let Some(i) = kept
-            && i < self.room().messages.len()
-            && self.toolbar_rect(i).is_some_and(|r| r.contains(x, y))
-        {
-            return Some(i);
-        }
-        self.entry_at(x, y)
+        let n = self.room().messages.len();
+        [kept, self.focused_entry(), self.engaged_row()]
+            .into_iter()
+            .flatten()
+            .find(|&i| i < n && self.toolbar_rect(i).is_some_and(|r| r.contains(x, y)))
+            .or_else(|| self.entry_at(x, y))
     }
-    /// The message whose toolbar hangs: the one the picker or the menu was
-    /// raised from, else the one holding focus, else the pointer's, as
-    /// `ToolbarPresence` decides. A phone has no toolbar.
-    pub(crate) fn toolbar_row(&self) -> Option<usize> {
-        if self.geometry.compact_actions || !self.entries_open() {
+    /// The message holding focus, which the picker, the menu, the sheet and
+    /// the question take away while they are open.
+    fn focused_entry(&self) -> Option<usize> {
+        let entries = &self.entries;
+        if entries.picking.is_some()
+            || entries.menu.is_some()
+            || entries.deleting.is_some()
+            || self.tools.is_open()
+        {
             return None;
         }
-        let n = self.room().messages.len();
-        self.engaged_row()
-            .or(self
-                .focus
-                .focused
-                .filter(|c| !matches!(c, Control::EditField(_)))
-                .and_then(entry_of))
-            .or_else(|| self.pointed_entry())
-            .filter(|&i| i < n)
+        let i = self.focus.focused.and_then(entry_of)?;
+        (i < self.room().messages.len()).then_some(i)
+    }
+    /// The messages whose toolbars hang: the one holding focus
+    /// (`:focus-within`), then the pointer's (`:hover`). A phone has no
+    /// toolbar.
+    pub(crate) fn toolbar_rows(&self) -> [Option<usize>; 2] {
+        if self.geometry.compact_actions || !self.entries_open() {
+            return [None; 2];
+        }
+        let focused = self.focused_entry();
+        [
+            focused,
+            self.pointed_entry().filter(|&i| Some(i) != focused),
+        ]
     }
     /// The entry washed as `:hover` and `:focus-within` wash it.
     pub(crate) fn washed_entry(&self) -> Option<usize> {
@@ -555,15 +583,17 @@ impl ChatScene {
         if self.older_rect().is_some_and(|r| r.contains(x, y)) {
             return Some(Control::Older);
         }
-        if let Some(i) = self.toolbar_row()
-            && self.toolbar_rect(i).is_some_and(|r| r.contains(x, y))
-        {
-            return Some(
-                self.toolbar_buttons(i)
-                    .into_iter()
-                    .find(|(_, r)| r.contains(x, y))
-                    .map_or(Control::Bar(i), |(c, _)| c),
-            );
+        // The later message's toolbar lies over the other one.
+        let [a, b] = self.toolbar_rows();
+        for i in [a.max(b), a.min(b)].into_iter().flatten() {
+            if self.toolbar_rect(i).is_some_and(|r| r.contains(x, y)) {
+                return Some(
+                    self.toolbar_buttons(i)
+                        .into_iter()
+                        .find(|(_, r)| r.contains(x, y))
+                        .map_or(Control::Bar(i), |(c, _)| c),
+                );
+            }
         }
         let i = self.entry_at(x, y)?;
         if let Some((c, _)) = self

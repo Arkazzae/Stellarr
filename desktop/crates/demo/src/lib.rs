@@ -916,11 +916,8 @@ impl ChatScene {
         self.memo_tick(now_ms);
         self.events_tick(now_ms);
         self.tick_reading(now_ms);
-        let moving = self.rail_tick(now_ms)
-            | self.sheet_tick(now_ms)
-            | self.fade.tick(now_ms)
-            | self.toolbar_tick(now_ms)
-            | scrolling;
+        let moving =
+            self.rail_tick(now_ms) | self.sheet_tick(now_ms) | self.fade.tick(now_ms) | scrolling;
         let changed = checked
             | self.board_tick(now_ms)
             | self.call_tick(now_ms)

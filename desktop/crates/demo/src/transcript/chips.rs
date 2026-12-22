@@ -1,12 +1,32 @@
 //! `.reactions`: one chip per emoji under the message, wrapped at the
 //! column, each one a toggle for your own reaction.
 use super::*;
+use std::cell::Cell;
+use stellarr_client::Reaction;
+use stellarr_ui::motion::{FAST, Keyframes, Pose, STANDARD};
 
 /// `.react-chip`: 24 px tall, 8 px inside on both ends, 5 px between the
 /// emoji and its count, a one pixel border.
 const CHIP: u32 = 24;
 /// Between chips, across and down, and above the first row of them.
 const GAP: i32 = 6;
+/// `reactPop`: a chip whose count changed.
+const POP: Keyframes<f32> = Keyframes::new(240, STANDARD, 1., &[(0., 0.6), (0.6, 1.15), (1., 1.)]);
+
+/// A chip that pops: its emoji, and since when it has been drawn so.
+pub(crate) type Pop = (String, Cell<Option<u64>>);
+/// The chips that pop as a message's reactions change: those with another
+/// count. The first ones a message gets do not.
+pub(crate) fn popped(before: &[Reaction], now: &[Reaction]) -> Vec<Pop> {
+    if before.is_empty() {
+        return vec![];
+    }
+    let was = |emoji: &str| before.iter().find(|r| r.emoji == emoji).map(|r| r.count);
+    now.iter()
+        .filter(|r| was(&r.emoji) != Some(r.count))
+        .map(|r| (r.emoji.clone(), Cell::new(None)))
+        .collect()
+}
 
 /// A chip's width for `emoji` reacted `count` times. A server emoji is a
 /// 16 px picture, a character is drawn at 13 px and the count at 12 px.
@@ -20,6 +40,15 @@ fn chip_width(emoji: &str, count: u32) -> u32 {
 }
 
 impl Row {
+    /// How large the chip of `emoji` is drawn while it pops.
+    fn pop(&self, s: &mut Surface, emoji: &str) -> f32 {
+        let pops = self.remote.as_ref().map_or(&[][..], |m| m.pops.as_slice());
+        let Some((_, since)) = pops.iter().find(|(e, _)| e == emoji) else {
+            return 1.;
+        };
+        since.set(since.get().or(s.now()));
+        since.get().map_or(1., |at| s.play_from(at, &POP))
+    }
     /// The chips laid out from the top-left of the strip, wrapping at
     /// `column` as `flex-wrap` does.
     pub(crate) fn chip_layout(&self, column: u32) -> Vec<Rect> {
@@ -73,8 +102,9 @@ impl ChatScene {
             })
             .collect()
     }
-    /// `.react-chip`: raised, or tinted with the accent when one is yours;
-    /// the pointer brings the stronger line and lifts it a pixel.
+    /// `.react-chip`: raised, or tinted and edged with the accent when one
+    /// is yours; the pointer brings the others a stronger line and lifts
+    /// any of them a pixel.
     pub(crate) fn paint_reaction_chips(&self, s: &mut Surface, i: usize) {
         let Some(row) = self.room().messages.get(i) else {
             return;
@@ -83,7 +113,7 @@ impl ChatScene {
             let hot = self.focus.hovered == Some(c);
             (r, hot, self.focus.focused == Some(c))
         });
-        self.paint_chips_of(s, row, chips)
+        self.paint_chips_of(s, row, row.key(Source::Channel, self.active, i), chips)
     }
     /// `row`'s chips at their places, each with whether the pointer and
     /// the keyboard are on it, in either transcript.
@@ -91,41 +121,50 @@ impl ChatScene {
         &self,
         s: &mut Surface,
         row: &Row,
+        key: EntryKey,
         chips: impl Iterator<Item = (Rect, bool, bool)>,
     ) {
-        // `--line-subtle`, `--line-strong` and `--accent-quiet`.
-        let subtle = self.role_tint(4, 26);
-        let strong = shell::mix(self.rail_tone(LINE), self.rail_tone(INK), 46);
-        let quiet = shell::mix(self.rail_tone(BRAND), Color::rgba(0, 0, 0, 255), 110);
+        let tones = &self.appearance.tones;
         for ((mut r, hot, ring), (emoji, count, mine)) in chips.zip(row.reactions()) {
-            if hot {
-                r.y -= 1;
-            }
-            s.rounded(r, 12, if mine { SOFT } else { PANEL });
-            let line = if hot {
-                strong
-            } else if mine {
-                quiet
-            } else {
-                subtle
+            let line = match (mine, hot) {
+                (true, _) => tones.accent_quiet,
+                (false, true) => tones.line_strong,
+                (false, false) => tones.line_subtle,
             };
-            s.border(r, 12, 1, line);
-            if ring {
-                self.rail_ring(s, r, 12, 0, false);
-            }
-            let mut x = r.x + 9;
-            if custom_code(emoji).is_some() {
-                let cell = Rect::new(x, r.y + 4, 16, 16);
-                if !images::draw_emoji(s, &self.images.emoji, emoji, cell) {
-                    s.rounded(cell, 4, OVER);
-                }
-                x += 16;
+            let line = s.ease("chip-line", (key, emoji), line, FAST);
+            let ground = if mine { SOFT } else { PANEL };
+            let ground = s.ease("chip-ground", (key, emoji), ground, FAST);
+            let lift = if hot { -1. } else { 0. };
+            let lift = s.ease("chip-lift", (key, emoji), lift, FAST);
+            let size = row.pop(s, emoji);
+            let pose = if size != 1. {
+                Pose::REST.scaled(size)
+            } else if lift == -1. {
+                r.y -= 1;
+                Pose::REST
             } else {
-                draw(s, x, r.y + 3, emoji, 13, INK);
-                x += width(emoji, 13) as i32;
-            }
-            let color = if mine { INK } else { BODY };
-            view::reaction_face().draw(s, x + 5, r.y + 4, &count.to_string(), color);
+                Pose::REST.moved(0., lift)
+            };
+            s.group(pose, r, |s| {
+                s.rounded(r, 12, ground);
+                s.border(r, 12, 1, line);
+                if ring {
+                    self.rail_ring(s, r, 12, 2, false);
+                }
+                let mut x = r.x + 9;
+                if custom_code(emoji).is_some() {
+                    let cell = Rect::new(x, r.y + 4, 16, 16);
+                    if !images::draw_emoji(s, &self.images.emoji, emoji, cell) {
+                        s.rounded(cell, 4, OVER);
+                    }
+                    x += 16;
+                } else {
+                    draw(s, x, r.y + 3, emoji, 13, INK);
+                    x += width(emoji, 13) as i32;
+                }
+                let color = if mine { INK } else { BODY };
+                view::reaction_face().draw(s, x + 5, r.y + 4, &count.to_string(), color);
+            });
         }
     }
     /// `message.reactionCount`: the emoji and how many reacted with it.

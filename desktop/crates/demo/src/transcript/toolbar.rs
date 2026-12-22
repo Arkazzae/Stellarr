@@ -3,8 +3,10 @@
 //! It fades in and rises 4 px over `--dur-fast`, and the one the pointer
 //! left fades out the same way without taking the pointer.
 use super::*;
-use crate::shell::fade;
-use stellarr_ui::{animation::Handoff, icons::draw as icon};
+use stellarr_ui::{
+    icons::draw as icon,
+    motion::{FAST, Pose},
+};
 
 /// `.tb`: a round 28 px button.
 const BUTTON: u32 = 28;
@@ -20,59 +22,17 @@ const TALL: u32 = 38;
 const RISE: i32 = 17;
 /// `ROOM_BELOW`: under this much room the picker opens upwards.
 const ROOM_BELOW: i32 = 460;
-/// `--dur-fast`, the toolbar's opacity and rise.
-const FADE_MS: u64 = 90;
 /// `translateY(4px)`: where it rises from and sinks back to.
-const DROP: i32 = 4;
+const DROP: f32 = 4.;
 
-/// A toolbar by its channel and its message's ID.
-pub(crate) type BarKey = (usize, String);
-/// The toolbar shown and the one before it, as the last tick saw them.
-pub(super) struct ToolbarFade {
-    fade: Handoff<BarKey>,
-    shown: Option<BarKey>,
-    left: Option<BarKey>,
-}
-impl Default for ToolbarFade {
-    fn default() -> Self {
-        Self {
-            fade: Handoff::new(FADE_MS),
-            shown: None,
-            left: None,
-        }
-    }
-}
-impl ToolbarFade {
-    /// Follows the toolbar from message to message; true while one is
-    /// still fading. Reduced motion shows and hides it at once.
-    fn follow(&mut self, key: Option<BarKey>, now: u64, reduce: bool) -> bool {
-        if key != self.shown {
-            self.left = std::mem::replace(&mut self.shown, key.clone());
-        }
-        let awake = self.fade.follow(key.as_ref(), now);
-        if reduce {
-            self.fade.finish();
-            return false;
-        }
-        awake
-    }
-    /// How far the toolbar of `key` has come in, out of 255. The one
-    /// `shown` now, which the fade has not met yet in a frame drawn without
-    /// a tick, is fully there.
-    fn level(&self, key: &BarKey, shown: bool) -> u8 {
-        if shown && self.shown.as_ref() != Some(key) {
-            return 255;
-        }
-        (self.fade.level(key).clamp(0.0, 1.0) * 255.0).round() as u8
-    }
-    /// The toolbar the pointer left, while it is still going out.
-    fn leaving(&self) -> Option<&BarKey> {
-        self.left.as_ref().filter(|key| self.fade.level(key) > 0.0)
-    }
+/// How far the toolbar over message `key` has come in: 0 to 1, for its
+/// opacity and its rise.
+pub(crate) fn bar_level(s: &mut Surface, key: EntryKey, on: bool) -> f32 {
+    s.ease_in("msg-bar", key, 0., f32::from(u8::from(on)), FAST)
 }
 
 /// A toolbar's button, in whichever transcript it hangs.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Button {
     Quick(u8),
     Pick,
@@ -241,15 +201,18 @@ impl ChatScene {
             })
     }
     /// Whether the button shows its state on `row`: your reaction, the
-    /// pin, the open picker (`.tb.on`).
-    fn button_on(&self, row: &Row, b: Button) -> bool {
+    /// pin, the picker open for this message (`.tb.on`).
+    fn button_on(&self, row: &Row, key: EntryKey, b: Button) -> bool {
         match b {
             Button::Quick(k) => self
                 .quick_reactions()
                 .get(usize::from(k))
                 .is_some_and(|e| row.reactions().any(|(r, _, mine)| mine && r == e)),
             Button::Pin => row.pinned(),
-            Button::Pick => self.entries.picking.is_some(),
+            Button::Pick => self.entries.picking.as_ref().is_some_and(|p| {
+                let (source, _, id, i) = key;
+                p.source == source && (p.id == id || id.is_empty() && p.id == i.to_string())
+            }),
             _ => false,
         }
     }
@@ -273,163 +236,113 @@ impl ChatScene {
             _ => return None,
         })
     }
-    /// The shown toolbar's key: its channel and its message's ID.
-    fn toolbar_key(&self, i: usize) -> BarKey {
-        (self.active, self.room().messages[i].id(i))
-    }
-    /// Follows the toolbars from message to message, the channel's and
-    /// the thread's; true while one is still fading. Reduced motion shows
-    /// and hides them at once.
-    pub(crate) fn toolbar_tick(&mut self, now: u64) -> bool {
-        let key = self.toolbar_row().map(|i| self.toolbar_key(i));
-        let thread = self.thread_bar_key();
-        let reduce = self.images.reduce;
-        let channel = self.entries.bar.follow(key, now, reduce);
-        self.entries.thread_bar.follow(thread, now, reduce) | channel
-    }
-    /// How far row `i`'s toolbar has come in, out of 255.
-    pub(crate) fn toolbar_level(&self, i: usize) -> u8 {
-        let shown = self.toolbar_row() == Some(i);
-        self.entries.bar.level(&self.toolbar_key(i), shown)
-    }
-    /// How far the thread's toolbar of `key` has come in, out of 255.
-    pub(crate) fn thread_bar_level(&self, key: &BarKey, shown: bool) -> u8 {
-        self.entries.thread_bar.level(key, shown)
-    }
-    /// The thread's toolbar the pointer left, while it is still going out.
-    pub(crate) fn thread_bar_leaving(&self) -> Option<&BarKey> {
-        self.entries.thread_bar.leaving()
-    }
-    /// The pill on the web's drawer shadow, its buttons muted until the
-    /// pointer brings the raised wash and the text colour. The toolbar
-    /// the pointer left goes out under the one it came to.
+    /// The toolbars over the messages in view, the later ones on top: the
+    /// one the pointer left goes out while the one it came to comes in.
     pub(super) fn paint_toolbar(&self, s: &mut Surface) {
-        let shown = self.toolbar_row();
-        let leaving = self
-            .entries
-            .bar
-            .leaving()
-            .filter(|key| key.0 == self.active)
-            .and_then(|(_, id)| self.row_of(id))
-            .filter(|&j| Some(j) != shown);
-        for (i, live) in [(leaving, false), (shown, true)] {
-            if let Some(i) = i
+        if self.geometry.compact_actions {
+            return;
+        }
+        let shown = self.toolbar_rows();
+        for i in self.room().timeline.visible() {
+            let row = &self.room().messages[i];
+            let key = row.key(Source::Channel, self.active, i);
+            let level = bar_level(s, key, shown.contains(&Some(i)));
+            if level > 0.
                 && let Some((bar, buttons)) = self.toolbar_layout(i)
             {
-                let row = &self.room().messages[i];
-                let look: &dyn Fn(Button) -> (bool, bool) = &|b: Button| {
+                let look = |b: Button| {
                     let c = b.on_row(i);
                     (self.focus.hovered == Some(c), self.focus.focused == Some(c))
                 };
-                let at = (bar, buttons.as_slice());
-                let level = self.toolbar_level(i);
-                let clip = self.geometry.viewport;
-                self.paint_message_bar(s, clip, at, row, level, live.then_some(look));
+                self.paint_message_bar(s, (bar, buttons.as_slice()), row, key, level, &look);
             }
         }
     }
-    /// A toolbar at `level` over `row`, clipped to `clip`. Only the live
-    /// one, which `look` comes with, shows the pointer and the keyboard on
-    /// its buttons and the open picker.
+    /// The toolbar of `row`, known by `key`, as far in as `level`. `look`
+    /// says whether the pointer and the keyboard are on a button.
     pub(crate) fn paint_message_bar(
         &self,
         s: &mut Surface,
-        clip: Rect,
-        (mut bar, buttons): (Rect, &[(Button, Rect)]),
+        (bar, buttons): (Rect, &[(Button, Rect)]),
         row: &Row,
-        level: u8,
-        look: Option<&dyn Fn(Button) -> (bool, bool)>,
+        key: EntryKey,
+        level: f32,
+        look: &dyn Fn(Button) -> (bool, bool),
     ) {
-        if level == 0 {
-            return;
-        }
-        let live = look.is_some();
-        let drop = (DROP * i32::from(255 - level) + 127) / 255;
-        bar.y += drop;
-        let tone = |c: Color| match level {
-            255 => c,
-            _ => fade(self.rail_tone(c), level),
-        };
-        s.with_clip(clip, |s| {
-            self.rail_pop_shadow(s, bar, TALL / 2, level);
-            s.rounded(bar, TALL / 2, tone(PANEL));
-            s.border(bar, TALL / 2, 1, tone(LINE));
+        let pose = Pose::faded(level).moved(0., DROP * (1. - level));
+        s.group(pose, bar, |s| {
+            let tones = &self.appearance.tones;
+            s.shadow(bar, TALL / 2, 8, 24, tones.elev_drawer);
+            s.rounded(bar, TALL / 2, tones.surface_pop);
+            s.border(bar, TALL / 2, 1, LINE);
             let mut last = None::<Rect>;
-            for &(c, mut r) in buttons {
-                r.y += drop;
+            for &(c, r) in buttons {
                 if let Some(p) = last
                     && c == Button::Reply
                 {
                     let mid = p.x + p.width as i32 + GAP + 3;
-                    s.fill(Rect::new(mid, bar.y + 11, 1, 16), tone(LINE));
+                    s.fill(Rect::new(mid, bar.y + 11, 1, 16), LINE);
                 }
                 last = Some(r);
-                let (hot, ring) = look.map_or((false, false), |look| look(c));
-                let on = self.button_on(row, c) && (live || c != Button::Pick);
-                if on {
-                    s.rounded(r, BUTTON / 2, tone(SOFT));
-                } else if hot {
-                    s.rounded(r, BUTTON / 2, tone(OVER));
-                }
-                if ring {
-                    self.rail_focus_ring(s, r, BUTTON / 2, 0, false);
-                }
-                let ink = tone(match c {
-                    _ if on => LILAC,
+                let (hot, ring) = look(c);
+                let on = self.button_on(row, key, c);
+                let ground = match (on, hot) {
+                    (true, _) => SOFT,
+                    (false, true) => PANEL,
+                    (false, false) => Color::default(),
+                };
+                let ink = match c {
                     Button::Delete if hot => RED,
+                    _ if on => LILAC,
                     _ if hot => INK,
                     _ => BODY,
+                };
+                let ground = s.ease("tb-ground", (key, c), ground, FAST);
+                let ink = s.ease("tb-ink", (key, c), ink, FAST);
+                let Button::Quick(k) = c else {
+                    let (name, size) = match c {
+                        Button::Pick => ("smiley", 15),
+                        Button::Reply => ("reply", 15),
+                        Button::Thread => ("thread", 15),
+                        Button::Edit => ("edit", 15),
+                        Button::Pin => ("pin", 17),
+                        _ => ("trash", 15),
+                    };
+                    s.rounded(r, BUTTON / 2, ground);
+                    let inside = BUTTON as i32 / 2 - size as i32 / 2;
+                    icon(s, name, r.x + inside, r.y + inside, size, ink);
+                    if ring {
+                        self.rail_focus_ring(s, r, BUTTON / 2, 2, false);
+                    }
+                    continue;
+                };
+                // `.tb.emo:hover` grows by a fifth, its ground with it.
+                let size = if hot { 1.2 } else { 1. };
+                let size = s.ease("tb-size", (key, c), size, FAST);
+                s.group(Pose::REST.scaled(size), r, |s| {
+                    s.rounded(r, BUTTON / 2, ground);
+                    if let Some(emoji) = self.quick_reactions().get(usize::from(k)) {
+                        self.quick_emoji(s, r, emoji);
+                    }
+                    if ring {
+                        self.rail_focus_ring(s, r, BUTTON / 2, 2, false);
+                    }
                 });
-                let mid = (r.x + r.width as i32 / 2, r.y + r.height as i32 / 2);
-                match c {
-                    // Colour emoji take no opacity: they come with the
-                    // pill's second half and go with its first.
-                    Button::Quick(..) if level < 128 => {}
-                    Button::Quick(k) => {
-                        let quick = self.quick_reactions();
-                        let Some(emoji) = quick.get(usize::from(k)) else {
-                            continue;
-                        };
-                        // `.tb.emo:hover` grows the emoji by a fifth.
-                        let size = if hot { 18 } else { 15 };
-                        if custom_code(emoji).is_some() {
-                            let side = if hot { 19 } else { 16 };
-                            let cell = Rect::new(
-                                mid.0 - side / 2,
-                                mid.1 - side / 2,
-                                side as u32,
-                                side as u32,
-                            );
-                            if !images::draw_emoji(s, &self.images.emoji, emoji, cell) {
-                                s.rounded(cell, 4, tone(OVER));
-                            }
-                        } else {
-                            let w = width(emoji, size) as i32;
-                            draw(
-                                s,
-                                mid.0 - w / 2,
-                                mid.1 - size as i32 / 2 - 2,
-                                emoji,
-                                size,
-                                tone(INK),
-                            );
-                        }
-                    }
-                    _ => {
-                        let (name, size) = match c {
-                            Button::Pick => ("smiley", 15),
-                            Button::Reply => ("reply", 15),
-                            Button::Thread => ("thread", 15),
-                            Button::Edit => ("edit", 15),
-                            Button::Pin => ("pin", 17),
-                            _ => ("trash", 15),
-                        };
-                        let half = size as i32 / 2;
-                        icon(s, name, mid.0 - half, mid.1 - half, size, ink);
-                    }
-                }
             }
         });
+    }
+    /// A quick reaction in its button: a character at 15 px, a server emoji
+    /// 16 px square.
+    fn quick_emoji(&self, s: &mut Surface, r: Rect, emoji: &str) {
+        let (x, y) = (r.x + BUTTON as i32 / 2, r.y + BUTTON as i32 / 2);
+        if custom_code(emoji).is_none() {
+            draw(s, x - width(emoji, 15) as i32 / 2, y - 9, emoji, 15, INK);
+            return;
+        }
+        let cell = Rect::new(x - 8, y - 8, 16, 16);
+        if !images::draw_emoji(s, &self.images.emoji, emoji, cell) {
+            s.rounded(cell, 4, OVER);
+        }
     }
 
     /// The picker is up and takes every key.
@@ -438,7 +351,7 @@ impl ChatScene {
     }
     /// The picker's panel: right-aligned to the toolbar, 6 px under it, or
     /// over it when the window's bottom is close (`placeReactionPopover`).
-    fn reaction_picker_rect(&self) -> Option<Rect> {
+    pub(super) fn reaction_picker_rect(&self) -> Option<Rect> {
         let p = self.entries.picking.as_ref()?;
         let (vw, vh) = (self.geometry.w as i32, self.geometry.h as i32);
         let w = (vw - 32).clamp(1, 392);
@@ -558,6 +471,12 @@ impl ChatScene {
                 // The thread under the panel keeps its own pointer, which
                 // a press beside the panel still lands on.
                 self.panel.point(*x, *y);
+                if !rect.contains(*x, *y) {
+                    // What lies beside the panel answers the pointer.
+                    self.entries.picker.event(e, area);
+                    return false;
+                }
+                self.focus.hovered = None;
             }
             Event::Down | Event::Secondary if !inside(self.pointer) => {
                 let trigger = self.pointer.is_some_and(|(x, y)| match source {

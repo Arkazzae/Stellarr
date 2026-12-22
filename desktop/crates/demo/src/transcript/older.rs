@@ -56,7 +56,7 @@ impl ChatScene {
             s.rounded(r, 6, OVER);
         }
         if self.focus.focused == Some(Control::Older) {
-            self.rail_focus_ring(s, r, 6, 0, false);
+            self.rail_focus_ring(s, r, 6, 2, false);
         }
         let label = self.older_label();
         let x = r.x + (r.width as i32 - width(label, 12) as i32) / 2;

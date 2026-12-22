@@ -77,6 +77,21 @@ impl Reader {
         )
     }
 }
+impl Reader {
+    /// The file of message `n` under `at`, else the first one it has.
+    fn file_at(&self, b: Rect, n: usize, style: Type, at: Option<(i32, i32)>) -> Option<usize> {
+        let row = &self.rows[n];
+        let mut area = self.extra(b, n, style);
+        area.y += 24 * i32::from(row.pinned());
+        let under = |r: Rect| at.is_some_and(|(x, y)| r.contains(x - area.x, y - area.y));
+        let mut files = row.parts(area.width, style).flat_map(|p| p.tiles(style));
+        let first = files.next()?;
+        if under(first.1) {
+            return Some(first.0);
+        }
+        Some(files.find(|(_, r)| under(*r)).unwrap_or(first).0)
+    }
+}
 impl ChannelPanel {
     pub(crate) fn visible_thread_rows(&self) -> impl Iterator<Item = &Row> {
         self.reader
@@ -180,7 +195,10 @@ impl ChatScene {
         if matches!(self.transcript_hit(b, x, y), Some((_, Target::Profile))) {
             return false;
         }
-        self.open_thread_message_menu(&id, (x, y), false)
+        let file = t
+            .row_at(b, y)
+            .and_then(|n| t.file_at(b, n, self.appearance.style, Some((x, y))));
+        self.open_thread_message_menu(&id, (x, y), file)
     }
     /// The menu key on the selected message: its menu at its corner, the
     /// first entry lit.
@@ -192,7 +210,8 @@ impl ChatScene {
             return false;
         };
         let r = t.entry(b, n);
-        self.open_thread_message_menu(&id, (r.x + 24, r.y + 8), true)
+        let file = t.file_at(b, n, self.appearance.style, None);
+        self.open_thread_message_menu(&id, (r.x + 24, r.y + 8), file)
     }
     pub(super) fn transcript_hit(&self, b: Rect, x: i32, y: i32) -> Option<(usize, Target)> {
         if !b.contains(x, y) {

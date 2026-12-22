@@ -4,7 +4,7 @@
 //! under it, and the reaction picker it raises.
 use super::*;
 use crate::chat_ops::{EventPart, EventPlace, PollPart, PollPlace};
-use crate::transcript::{BarKey, Button, EditPart, Source, bar_layout};
+use crate::transcript::{Button, EditPart, Source, bar_layout, bar_level};
 
 /// What of a message's entry the pointer is on: one of its toolbar's
 /// buttons, the toolbar between them, one of its reaction chips, a part of
@@ -96,21 +96,17 @@ impl ChatScene {
             .as_ref()
             .filter(|t| t.target.0 == self.active)
     }
-    /// The message whose toolbar hangs in the thread: the one the picker or
-    /// the menu was raised from, else the selected one, else the one under
-    /// the pointer, as `ToolbarPresence` decides. A phone has no toolbar.
+    /// The message whose toolbar hangs in the thread: the selected one,
+    /// else the one under the pointer. A phone has no toolbar.
     pub(crate) fn thread_toolbar_row(&self) -> Option<usize> {
         if self.geometry.compact_actions {
             return None;
         }
         let t = self.shown_thread()?;
-        let engaged = match self.engaged() {
-            Some((Source::Thread, id)) => t.position(id),
-            _ => None,
-        };
-        engaged
-            .or(t.selected)
-            .or(t.hover.map(|(n, _)| n))
+        let over = |(x, y)| self.under_layer(x, y);
+        let hover = t.hover.filter(|_| !self.panel.pointer.is_some_and(over));
+        t.selected
+            .or(hover.map(|(n, _)| n))
             .filter(|&n| t.id(n).is_some())
     }
     /// The message washed as the channel's `:hover` and `:focus-within`
@@ -118,12 +114,6 @@ impl ChatScene {
     fn thread_washed_row(&self) -> Option<usize> {
         let t = self.shown_thread()?;
         t.selected.or(t.hover.map(|(n, _)| n))
-    }
-    /// The shown toolbar's key: its channel and its message's ID.
-    pub(crate) fn thread_bar_key(&self) -> Option<BarKey> {
-        let n = self.thread_toolbar_row()?;
-        let t = self.panel.reader.as_ref()?;
-        Some((t.target.0, t.id(n)?.to_owned()))
     }
     /// Message `n`'s pill and its buttons, over its entry in `b`.
     pub(super) fn thread_bar(&self, b: Rect, n: usize) -> Option<(Rect, Vec<(Button, Rect)>)> {
@@ -304,28 +294,27 @@ impl ChatScene {
             .into_iter()
             .enumerate()
             .map(|(k, r)| (r, pointed == Some(Part::Chip(k as u8)), false));
-        self.paint_chips_of(s, &t.rows[n], chips)
+        let row = &t.rows[n];
+        self.paint_chips_of(s, row, row.key(Source::Thread, t.target.0, n), chips)
     }
-    /// The thread's toolbars: the one the pointer left goes out under the
-    /// one it came to.
+    /// The thread's toolbars, the later ones on top: the one the pointer
+    /// left goes out while the one it came to comes in.
     pub(super) fn paint_thread_bars(&self, s: &mut Surface, b: Rect, t: &Reader) {
+        if self.geometry.compact_actions {
+            return;
+        }
         let shown = self.thread_toolbar_row();
-        let leaving = self
-            .thread_bar_leaving()
-            .filter(|key| key.0 == t.target.0)
-            .and_then(|(_, id)| t.position(id))
-            .filter(|&n| Some(n) != shown);
-        for (n, live) in [(leaving, false), (shown, true)] {
-            let Some(n) = n else { continue };
-            let (Some(id), Some((bar, buttons))) = (t.id(n), self.thread_bar(b, n)) else {
-                continue;
-            };
-            let level = self.thread_bar_level(&(t.target.0, id.to_owned()), live);
-            let pointed = t.hover.filter(|(m, _)| *m == n).and_then(|(_, part)| part);
-            let look: &dyn Fn(Button) -> (bool, bool) =
-                &|button| (pointed == Some(Part::Button(button)), false);
-            let at = (bar, buttons.as_slice());
-            self.paint_message_bar(s, b, at, &t.rows[n], level, live.then_some(look));
+        for n in t.timeline.visible() {
+            let row = &t.rows[n];
+            let key = row.key(Source::Thread, t.target.0, n);
+            let level = bar_level(s, key, shown == Some(n));
+            if level > 0.
+                && let Some((bar, buttons)) = self.thread_bar(b, n)
+            {
+                let pointed = t.hover.filter(|(m, _)| *m == n).and_then(|(_, part)| part);
+                let look = |button| (pointed == Some(Part::Button(button)), false);
+                self.paint_message_bar(s, (bar, buttons.as_slice()), row, key, level, &look);
+            }
         }
     }
 }
