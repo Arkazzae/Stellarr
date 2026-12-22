@@ -42,6 +42,7 @@
 use super::Source;
 use super::capture::{Layer, Limit, Plan};
 use super::profile::Profile;
+use crate::voice::audio::SHARED_RATE;
 use std::{
     collections::VecDeque,
     time::{Duration, Instant},
@@ -50,10 +51,11 @@ use std::{
 /// What the uplink is taken to carry before str0m has measured it, Chrome's
 /// first guess.
 pub const INITIAL_ESTIMATE: u64 = 300_000;
-/// Left beside the voice's own rate for what carries its packets, and for a
-/// shared screen's sound while one is shared.
+/// Left beside the voice's own rate for what carries its packets, and the
+/// same for a shared screen's sound while one goes out: it takes its rate
+/// whatever the link, as Chrome's does.
 const CARRIAGE: u64 = 12_000;
-const SHARED_SOUND: u64 = 128_000;
+const SHARED_SOUND: u64 = SHARED_RATE as u64 + CARRIAGE;
 /// The first guess counts as measured when no probe has moved it in this
 /// long.
 const UNMOVED: Duration = Duration::from_secs(1);
@@ -526,6 +528,8 @@ fn shares(available: u64, caps: &[u64]) -> Vec<u64> {
 pub struct Sending<'a> {
     pub id: usize,
     pub plan: &'a Plan,
+    /// The system's sound goes out beside it.
+    pub sound: bool,
 }
 
 /// What str0m's estimator is told.
@@ -561,8 +565,9 @@ pub struct Allocator {
     /// Since when the uplink is measured for the captures that send.
     opened: Option<Instant>,
     senders: [Option<Sender>; 2],
-    /// The most the voice sends now.
+    /// The most the voice sends now, and whether a screen's sound goes out.
     voice: u64,
+    shared: bool,
     /// What str0m was last asked to probe toward.
     asked: u64,
     /// When it was last told to measure afresh, and until when it is not to
@@ -589,6 +594,7 @@ impl Allocator {
         *self = Self {
             senders: std::mem::take(&mut self.senders),
             voice: self.voice,
+            shared: self.shared,
             ..Self::default()
         };
         for sender in self.senders.iter_mut().flatten() {
@@ -696,19 +702,14 @@ impl Allocator {
     }
 
     fn audio(&self) -> u64 {
-        self.voice
-            + CARRIAGE
-            + if self.senders[1].is_some() {
-                SHARED_SOUND
-            } else {
-                0
-            }
+        self.voice + CARRIAGE + if self.shared { SHARED_SOUND } else { 0 }
     }
 
     /// What each layer of the camera (first) and the screen is held to now:
     /// only the limits that changed since the last call. A new capture
     /// starts unlimited; one that only changed its plan stays held.
     pub fn update(&mut self, now: Instant, sending: [Option<Sending>; 2]) -> Vec<Change> {
+        self.shared = sending.iter().flatten().any(|s| s.sound);
         for (slot, sending) in self.senders.iter_mut().zip(&sending) {
             match (&mut *slot, sending) {
                 (_, None) => *slot = None,
@@ -874,6 +875,8 @@ mod tests {
         at: Duration,
         plans: [Option<Plan>; 2],
         ids: [usize; 2],
+        /// The screen is shared with the system's sound.
+        sound: bool,
         limits: Vec<(Duration, Change)>,
         asks: Vec<(Duration, Ask)>,
     }
@@ -887,6 +890,7 @@ mod tests {
                 at: Duration::ZERO,
                 plans: [camera, screen],
                 ids: [1, 2],
+                sound: true,
                 limits: Vec::new(),
                 asks: Vec::new(),
             }
@@ -904,6 +908,7 @@ mod tests {
                 *sending = self.plans[i].as_ref().map(|plan| Sending {
                     id: self.ids[i],
                     plan,
+                    sound: i == 1 && self.sound,
                 })
             }
             let changes = self.allocator.update(now, sending);
@@ -1112,18 +1117,21 @@ mod tests {
         let mut run = Run::new(None, Some(plan(Source::Screen, false)));
         run.hold(4.0, 10_000_000);
         assert!(run.limits.is_empty());
-        // 1.5 Mbps less both sounds leaves 1.308: 1.1 of the 2.5 preset,
-        // 13 frames of its 30, so 10, at the full height.
+        // 1.5 Mbps less both sounds leaves 1.264: 1.05 of the 2.5 preset,
+        // 12 frames of its 30, so 10, at the full height.
         run.squeeze(3.0, 1_500_000);
-        assert_eq!(
-            run.last(Source::Screen, Layer::Main),
-            Limit {
-                paused: false,
-                max_height: None,
-                max_fps: Some(10),
-                max_bitrate: Some(1_100_000),
-            }
-        );
+        let held = |rate| Limit {
+            paused: false,
+            max_height: None,
+            max_fps: Some(10),
+            max_bitrate: Some(rate),
+        };
+        assert_eq!(run.last(Source::Screen, Layer::Main), held(1_050_000));
+        // Without a sound of its own the screen has that room too.
+        let mut run = Run::new(None, Some(plan(Source::Screen, false)));
+        run.sound = false;
+        run.hold(4.0, 10_000_000).squeeze(3.0, 1_500_000);
+        assert_eq!(run.last(Source::Screen, Layer::Main), held(1_200_000));
     }
 
     #[test]
@@ -1132,12 +1140,12 @@ mod tests {
         let mut run = Run::new(Some(camera), Some(plan(Source::Screen, true)));
         run.hold(4.0, 20_000_000);
         assert!(run.limits.is_empty());
-        // 2.6 Mbps less both sounds is 1.204 each. The camera keeps main at
+        // 2.6 Mbps less both sounds is 1.182 each. The camera keeps main at
         // a lower rate; the screen's main needs 800 beside its 500 thumb
         // and gives way.
         run.squeeze(3.0, 2_600_000);
         assert!(!run.main().paused);
-        assert_eq!(run.main().max_bitrate, Some(850_000));
+        assert_eq!(run.main().max_bitrate, Some(800_000));
         assert!(run.last(Source::Screen, Layer::Main).paused);
         assert_eq!(run.last(Source::Screen, Layer::Thumb), Limit::default());
     }

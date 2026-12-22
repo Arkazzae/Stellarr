@@ -32,7 +32,7 @@ use opener::{Answer, Ask, Listing, Opened, Request};
 #[cfg(test)]
 pub(super) use processing::room_then_voice;
 pub(super) use processing::{Noise, Tuning};
-pub(super) use share::Share;
+pub(super) use share::{SHARED_RATE, Share};
 use std::{
     collections::{HashMap, VecDeque},
     sync::{
@@ -930,12 +930,16 @@ impl Mixer {
     /// latest reading: the encoder spends more on FEC while packets go
     /// missing. Loss counts at once; it is forgotten slowly.
     pub fn link_loss(&mut self, fraction: f32) {
-        let before = (self.loss * 100.).round();
+        let before = self.planned_loss();
         self.loss = fraction.clamp(0., 1.).max(self.loss * 0.8);
-        let now = (self.loss * 100.).round();
+        let now = self.planned_loss();
         if now != before {
-            let _ = self.encoder.set_packet_loss_perc(now.min(25.) as i32);
+            let _ = self.encoder.set_packet_loss_perc(now);
         }
+    }
+    /// The loss as the encoder plans for it, in percent.
+    pub fn planned_loss(&self) -> i32 {
+        (self.loss * 100.).round().min(25.) as i32
     }
     /// The link's confirmed tier: a worse one leaves the voice less to send,
     /// from its next frame on.

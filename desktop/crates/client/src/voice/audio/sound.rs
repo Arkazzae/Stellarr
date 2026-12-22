@@ -186,6 +186,23 @@ const COUNTED: [&[Pair]; 8] = [
     ],
 ];
 
+/// What each of a device's channels gives the left and the right. Past the
+/// eight Chrome knows only the front pair is heard.
+#[cfg(any(windows, test))]
+pub(super) fn counted(channels: usize) -> Vec<Pair> {
+    let known = channels.checked_sub(1).and_then(|i| COUNTED.get(i));
+    known.map_or_else(
+        || {
+            let front = [LEFT, RIGHT].into_iter();
+            front
+                .chain(std::iter::repeat([0.; 2]))
+                .take(channels)
+                .collect()
+        },
+        |shares| shares.to_vec(),
+    )
+}
+
 /// What each of a frame's channels gives the left and the right, in the
 /// order Symphonia interleaves them, which is that of their positions.
 fn shares(channels: &Channels) -> Option<Vec<Pair>> {

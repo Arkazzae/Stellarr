@@ -72,15 +72,19 @@ pub fn run() -> Result<(), ()> {
     let spec = Spec {
         format: Format::F32le,
         rate: 48000,
-        channels: 1,
+        // The left and the right, whatever the output has: a mono one gives
+        // both the same.
+        channels: 2,
     };
+    // 20 ms of both.
+    let frame = 2 * 4 * 960;
     let mut capture = Stream::new(&mut ctx, "Screen audio", &spec, None).ok_or(())?;
     let attr = BufferAttr {
-        maxlength: 4 * 960 * 6,
+        maxlength: frame * 6,
         tlength: u32::MAX,
         prebuf: u32::MAX,
         minreq: u32::MAX,
-        fragsize: 4 * 960,
+        fragsize: frame,
     };
     capture
         .connect_record(

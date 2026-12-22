@@ -390,8 +390,8 @@ impl Capture {
         })
     }
     /// The shared screen's sound, when the share includes it; `sealed` in
-    /// an encrypted call.
-    pub fn sound(&mut self, sealed: bool) -> ResultWire<Option<Vec<u8>>> {
+    /// an encrypted call, and made for a link that loses `loss` percent.
+    pub fn sound(&mut self, sealed: bool, loss: i32) -> ResultWire<Option<Vec<u8>>> {
         let permit = &self.process.0;
         if !permit.system {
             return Ok(None);
@@ -399,7 +399,10 @@ impl Capture {
         if self.sound.is_none() {
             self.sound = Some(audio::Share::start(permit.clone())?);
         }
-        self.sound.as_mut().ok_or(ERROR)?.packet(permit, sealed)
+        self.sound
+            .as_mut()
+            .ok_or(ERROR)?
+            .packet(permit, sealed, loss)
     }
 }
 

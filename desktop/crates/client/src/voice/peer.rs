@@ -1417,7 +1417,7 @@ pub(super) async fn run(
                             _=>failed=true,
                         }
                         if !failed && i==1 && published[i].is_some() && let Some(screen)=captures[i].as_mut(){
-                            match screen.sound(peer.crypto.is_some()){
+                            match screen.sound(peer.crypto.is_some(),peer.mixer.planned_loss()){
                                 Ok(Some(packet)) if !permit.revoked() && session_up=>peer.send(media_ms,Instant::now(),packet,true)?,
                                 Err(_)=>failed=true,
                                 _=>{}
@@ -1447,7 +1447,8 @@ pub(super) async fn run(
                     let permits=[&current.capture,&current.sharing];
                     let sending=[0,1].map(|i|{
                         captures[i].as_ref().filter(|_|heard)?;
-                        Some(video::allocator::Sending{id:Arc::as_ptr(permits[i].as_ref()?) as usize,plan:&plans[i]})
+                        let permit=permits[i].as_ref()?;
+                        Some(video::allocator::Sending{id:Arc::as_ptr(permit) as usize,plan:&plans[i],sound:permit.system})
                     });
                     for change in peer.share_uplink(now,sending){
                         if let Some(capture)=captures[usize::from(change.source==Source::Screen)].as_mut(){capture.limit(change.layer,change.limit)}
@@ -2254,7 +2255,12 @@ mod tests {
             };
             sender.uplink.ready(true);
             sender.uplink.estimate(now, estimate, None, loss);
-            let sending = [Some(video::allocator::Sending { id: 1, plan: &plan }), None];
+            let camera = video::allocator::Sending {
+                id: 1,
+                plan: &plan,
+                sound: false,
+            };
+            let sending = [Some(camera), None];
             for Change { layer, limit, .. } in sender.share_uplink(now, sending) {
                 if layer == Layer::Main && limit.paused != !main_on {
                     main_on = !limit.paused;

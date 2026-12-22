@@ -309,7 +309,11 @@ fn run_over(
                     sender.video(Source::Camera, picture, now).unwrap();
                 }
             }
-            let camera = on.map(|id| Sending { id, plan: &plan });
+            let camera = on.map(|id| Sending {
+                id,
+                plan: &plan,
+                sound: false,
+            });
             for Change { layer, limit, .. } in sender.share_uplink(now, [camera, None]) {
                 out.limits.push((ms, layer, limit));
                 let coder = coders.iter_mut().find(|c| c.layer == layer).unwrap();
