@@ -169,6 +169,9 @@ fn a_step_is_set_up_by_any_way_and_ends_with_saved_codes() {
         Some(LoginAction::Enroll(Enroll::Start { email: true }))
     ));
     login.mailed(true, 60);
+    // The button that was pressed counts down now, and Tab goes on from it.
+    assert_eq!(login.focus.focused, None);
+    login.event(Event::Tab { reverse: false });
     assert_eq!(login.focus.focused, Some(code));
     assert!(click_off(&mut login, Id::Send), "not before the time is up");
     // Six digits are not sent by themselves: the box under them may follow.
@@ -283,10 +286,18 @@ fn another_mail_waits_and_the_button_counts_down() {
         s.next_frame()
     };
     assert_eq!(frame(&login, 1000), None);
-    // Asked for too soon after one sent from elsewhere.
+    // Asked for too soon after one sent from elsewhere. Nothing counts down:
+    // the button can be pressed again, as on the web.
     click(&mut login, Id::Send);
     login.mailed(false, 45);
     assert!(login.problem.as_ref().unwrap().1.contains("45"));
+    assert!(!login.mailed && ids(&login).contains(&Id::Send));
+    assert_eq!(login.focus.focused, Some(Id::Field(Field::Code)));
+    frame(&login, 1400);
+    assert_eq!(frame(&login, 1900), None);
+    click(&mut login, Id::Send);
+    assert!(login.problem.is_none());
+    login.mailed(true, 45);
     assert!(!login.busy && !ids(&login).contains(&Id::Send));
     assert!(login.activate(Id::Send).is_none());
     let next = frame(&login, 2000).expect("the seconds go on");
@@ -294,6 +305,27 @@ fn another_mail_waits_and_the_button_counts_down() {
     login.until = Some(Instant::now());
     assert!(ids(&login).contains(&Id::Send));
     assert_eq!(frame(&login, 3000), None);
+}
+
+#[test]
+fn a_step_can_be_used_while_its_code_is_mailed() {
+    let mut login = signing_in(680, 900);
+    login.challenge(vec![
+        way(WayKind::Email, "Work"),
+        way(WayKind::Recovery, ""),
+    ]);
+    assert!(click(&mut login, Id::Send).is_some());
+    // One press is one mail.
+    assert!(!login.busy && click(&mut login, Id::Send).is_none());
+    // A code that came quickly, or from an earlier mail, goes out at once.
+    click(&mut login, Id::Field(Field::Code));
+    let sent = login.event(Event::Text("123456".into()));
+    assert!(matches!(sent, Some(LoginAction::Verify(0, _))));
+    // The mail's answer comes first and does not end the wait for the code's.
+    login.mailed(true, 60);
+    assert!(login.busy && login.mailed);
+    login.challenge_message("Ten kod nie pasuje albo już wygasł.");
+    assert!(!login.busy && login.value(Field::Code).is_empty());
 }
 
 #[test]

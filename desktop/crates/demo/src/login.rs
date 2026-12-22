@@ -220,6 +220,9 @@ pub struct Login {
     preedit: String,
     shown: bool,
     focus: Focus<Id>,
+    /// Where Tab goes while nothing has the keyboard: on from a control that
+    /// went away, as in a browser. The first stop without one.
+    onward: Option<Id>,
     /// The keyboard was used last, which shows where the focus is.
     keyed: bool,
     busy: bool,
@@ -240,6 +243,8 @@ pub struct Login {
     someone: Option<Someone>,
     /// A code was mailed for this step.
     mailed: bool,
+    /// One was asked for, while the step can be used on.
+    mailing: bool,
     /// When another mail may be asked for.
     until: Option<Instant>,
     making: Option<Making>,
@@ -349,6 +354,7 @@ impl Login {
             preedit: String::new(),
             shown: false,
             focus: Focus::default(),
+            onward: None,
             keyed: false,
             busy: false,
             browser: false,
@@ -364,6 +370,7 @@ impl Login {
             began: Instant::now(),
             someone: None,
             mailed: false,
+            mailing: false,
             until: None,
             making: None,
             prompt: None,
@@ -523,6 +530,7 @@ impl Login {
         self.field_menu.close();
         self.invite_open = false;
         self.copied = false;
+        self.onward = None;
         // The fields the web's pages focus as they open.
         self.focus = Focus {
             focused: match page {
@@ -1044,15 +1052,14 @@ impl Login {
             Event::Tab { reverse } => {
                 self.keyed = true;
                 let hits = self.hits();
-                let at = self
-                    .focus
-                    .focused
-                    .and_then(|f| hits.iter().position(|h| h.id == f));
+                let place = |id: Option<Id>| hits.iter().position(|h| Some(h.id) == id);
+                let at = place(self.focus.focused);
+                let onward = place(self.onward).unwrap_or_default();
                 let n = hits.len();
                 let next = match (at, reverse) {
                     _ if n == 0 => None,
-                    (None, false) => Some(0),
-                    (None, true) => Some(n - 1),
+                    (None, false) => Some(onward),
+                    (None, true) => Some((onward + n - 1) % n),
                     (Some(i), false) => Some((i + 1) % n),
                     (Some(i), true) => Some((i + n - 1) % n),
                 };
@@ -1322,8 +1329,12 @@ impl Login {
                 self.request(Access::Forgot { email }, String::new())
             }
             Id::Send if self.page == Page::Enroll => Some(self.step(Enroll::Start { email: true })),
+            // The web asks for one more with each press; the server would
+            // refuse the second.
+            Id::Send if self.mailing => None,
             Id::Send => {
-                self.sending();
+                self.problem = None;
+                self.mailing = true;
                 Some(LoginAction::SendEmail(self.way))
             }
             Id::Passkey => {

@@ -76,6 +76,7 @@ impl Login {
         self.apps.close();
         self.someone = None;
         self.mailed = false;
+        self.mailing = false;
         self.until = None;
         self.making = None;
         self.prompt = None;
@@ -139,20 +140,32 @@ impl Login {
         if !self.second_step() {
             return;
         }
-        self.busy = false;
-        self.until = Some(Instant::now() + Duration::from_secs(wait.into()));
-        if sent {
-            self.mailed = true;
-            self.problem = None;
-            self.focus_code();
-        } else {
+        if !sent {
             let message = tr_fmt!(
                 "Następny kod możesz wysłać za {} s.",
                 "You can send another code in {} s.",
                 "Sie können einen anderen Code in {} s senden.",
                 wait
             );
-            self.problem = Some((None, message));
+            return self.challenge_message(&message);
+        }
+        self.answered();
+        self.mailed = true;
+        self.until = Some(Instant::now() + Duration::from_secs(wait.into()));
+        if self.page == Page::Challenge {
+            self.focus_code();
+        } else {
+            // The keyboard stays with the button, which counts down now: Tab
+            // goes on to what has come under it.
+            let came = [Field::Method, Field::Code].map(Id::Field);
+            self.onward = came.into_iter().find(|id| self.rect(*id).is_some());
+        }
+    }
+    /// The worker answered. A code sent while a mail was on its way is still
+    /// being checked after the mail's answer.
+    fn answered(&mut self) {
+        if !std::mem::take(&mut self.mailing) {
+            self.busy = false;
         }
     }
     /// Why the step was not taken; the page stays for another try.
@@ -163,7 +176,7 @@ impl Login {
         } else if !self.second_step() {
             return;
         }
-        self.busy = false;
+        self.answered();
         // A refused code goes, so the next one can be typed at once. The
         // code of a new step stays, as on the web.
         if self.page == Page::Challenge {
@@ -180,8 +193,10 @@ impl Login {
     /// Puts the caret where the code goes, on a page that takes one.
     fn focus_code(&mut self) {
         let id = Id::Field(Field::Code);
-        self.focus.focused = self.rect(id).map(|_| id);
-        self.reveal(id);
+        if self.rect(id).is_some() {
+            self.focus.focused = Some(id);
+            self.reveal(id);
+        }
     }
 
     /// A step to set up. It opens on the app, whose key is asked for.
@@ -253,6 +268,9 @@ impl Login {
         self.problem = None;
         wipe(self.draft_mut(Field::Code));
         self.access_scope = accessibility::fresh_scope();
+        // The row that was pressed is not among the others any more.
+        self.focus.focused = None;
+        self.onward = None;
         let mut ask = None;
         if let Some(making) = &mut self.making {
             making.way = i;
@@ -262,7 +280,6 @@ impl Login {
                 making.key = AppKey::Asked;
                 ask = Some(LoginAction::Enroll(Enroll::Start { email: false }));
             }
-            self.focus.focused = None;
         } else {
             self.way = i;
             self.focus_code();
