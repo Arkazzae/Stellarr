@@ -304,7 +304,7 @@ The words mean:
 
 While the room shows something else, the dock also carries the notice of a private call that failed, of a seat the server ended, of somebody's sound that does not arrive and of a microphone, camera or screen that failed in a call that goes on.
 
-A private call also stays when the other person leaves it, and calls them until they come back or you hang up. Opening private messages from a server room leaves the call as it is; only a screen you share stops, before the messages side shows a recovery code or the safety code of an unlocked conversation. Message sounds and another person's ring play during a call; see [notifications](notifications.md).
+A private call also stays when the other person leaves it, and calls them until they come back or you hang up. Opening private messages from a server room leaves the call as it is; only a screen you share stops, before the messages side shows a recovery code or a safety code. Message sounds and another person's ring play during a call; see [notifications](notifications.md).
 
 ### The call's room
 

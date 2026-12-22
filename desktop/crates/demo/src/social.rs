@@ -900,11 +900,12 @@ impl ChatScene {
             return None;
         }
         // A shared screen stops before the side shows a recovery key or a
-        // safety code. The web stops nothing here: conversations, encrypted
-        // ones too, leave the call as it was, the camera always.
+        // safety code, of a locked or read-only conversation too. The web
+        // stops nothing here: conversations, encrypted ones too, leave the
+        // call as it was, the camera always.
         let secret = matches!(
             view,
-            View::Prepared(_) | View::Replacement(..) | View::Safety(_)
+            View::Prepared(_) | View::Replacement(..) | View::Safety(_) | View::Reviewed(_, false)
         );
         if secret && let Some(v) = self.voice.as_mut().filter(|v| v.sharing()) {
             v.stop(stellarr_client::voice::Source::Screen);
@@ -2988,11 +2989,20 @@ mod tests {
         scene.social_result(View::Conversation(state(), "dm".into(), page(false)));
         let v = scene.voice.as_ref().unwrap();
         assert!(v.current.is_some() && !v.muted && v.camera() && v.sharing());
-        // A safety code stops a shared screen before it shows; the microphone
-        // and camera stay.
-        scene.social_result(View::Safety("12345 67890".into()));
-        let v = scene.voice.as_ref().unwrap();
-        assert!(v.current.is_some() && !v.muted && v.camera() && !v.sharing());
+        // A safety code stops a shared screen before it shows, also that of a
+        // conversation that is locked; the microphone and camera stay.
+        let code = "12345 67890";
+        for view in [
+            View::Safety(code.into()),
+            View::Reviewed(code.into(), false),
+        ] {
+            let v = scene.voice.as_mut().unwrap();
+            v.capture(Some(Source::Screen));
+            assert!(v.sharing());
+            scene.social_result(view);
+            let v = scene.voice.as_ref().unwrap();
+            assert!(v.current.is_some() && !v.muted && v.camera() && !v.sharing());
+        }
     }
 
     #[test]
