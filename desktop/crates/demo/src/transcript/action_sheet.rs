@@ -31,7 +31,6 @@ pub(crate) struct ActionSheet {
     source: Source,
     /// The stop with the keyboard: the cross, then each action.
     focus: usize,
-    hover: Option<usize>,
     down: Option<usize>,
     /// How far actions that do not fit are scrolled up.
     scroll: i32,
@@ -95,7 +94,6 @@ impl ChatScene {
             id,
             source,
             focus: 0,
-            hover: None,
             down: None,
             scroll: 0,
         });
@@ -194,6 +192,12 @@ impl ChatScene {
             sheet.scroll = now - over.max(0) + under.max(0);
         }
     }
+    /// The stop under the pointer, wherever that was when the sheet came up.
+    fn action_stop_at(&self, laid: &Laid) -> Option<usize> {
+        let (x, y) = self.pointer.or(self.panel.pointed())?;
+        let k = laid.stops.iter().position(|r| r.contains(x, y))?;
+        (k == 0 || laid.list.contains(x, y)).then_some(k)
+    }
     /// While the sheet is open it takes every input. Escape and a press
     /// beside it close it.
     pub(super) fn action_sheet_event(&mut self, e: &Event) -> bool {
@@ -205,38 +209,29 @@ impl ChatScene {
             self.entries.sheet = None;
             return false;
         };
-        let at = |p: Option<(i32, i32)>| {
-            let (x, y) = p?;
-            let k = laid.stops.iter().position(|r| r.contains(x, y))?;
-            (k == 0 || laid.list.contains(x, y)).then_some(k)
-        };
+        let at = self.action_stop_at(&laid);
         let last = laid.stops.len() - 1;
         match e {
             Event::Move(x, y) => {
                 self.pointer = Some((*x, *y));
                 self.panel.point(*x, *y);
-                if let Some(sheet) = &mut self.entries.sheet {
-                    sheet.hover = at(Some((*x, *y)));
-                }
             }
             Event::Leave => {
                 self.pointer = None;
-                if let Some(sheet) = &mut self.entries.sheet {
-                    sheet.hover = None;
-                }
+                self.panel.unpoint()
             }
             Event::Down => {
                 let beside = self.pointer.is_some_and(|(x, y)| !laid.card.contains(x, y));
                 if beside {
                     self.close_action_sheet();
                 } else if let Some(sheet) = &mut self.entries.sheet {
-                    sheet.down = at(self.pointer);
+                    sheet.down = at;
                     sheet.focus = sheet.down.unwrap_or(sheet.focus);
                 }
             }
             Event::Up => {
                 let down = self.entries.sheet.as_mut().and_then(|s| s.down.take());
-                if let Some(k) = at(self.pointer)
+                if let Some(k) = at
                     && down == Some(k)
                 {
                     self.press_action_sheet(k, &laid);
@@ -280,6 +275,8 @@ impl ChatScene {
         let g = &self.geometry;
         s.fill(Rect::new(0, 0, g.w, g.h), tones.scrim);
         let (card, cross) = (laid.card, laid.stops[0]);
+        // A finger leaves no pointer behind.
+        let under = self.action_stop_at(&laid).filter(|_| !self.shell.coarse);
         let pose = s.play("msg-actions", sheet.id.as_str(), &IN);
         s.group(pose, card, |s| {
             s.shadow(card, 14, 8, 24, tones.elev_drawer);
@@ -294,7 +291,7 @@ impl ChatScene {
                 Face::new(13, 650),
                 BODY,
             );
-            let hot = |k: usize| sheet.hover == Some(k);
+            let hot = |k: usize| under == Some(k);
             if hot(0) {
                 s.rounded(cross, 6, OVER);
             }

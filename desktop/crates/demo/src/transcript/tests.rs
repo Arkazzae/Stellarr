@@ -323,6 +323,27 @@ fn toolbar_hangs_from_the_pointer_and_a_phone_has_dots_instead() {
 }
 
 #[test]
+fn a_phones_sheet_lights_what_comes_up_under_the_pointer() {
+    let mut c = scene(400, 800);
+    sync(&mut c, &[wire("a", ME, "Hej")]);
+    let more = c.more_rect(0).unwrap();
+    let mut s = Surface::new(400, 800);
+    let mut shot = |c: &ChatScene| {
+        c.draw(&mut s);
+        s.pixels().to_vec()
+    };
+    // The dots are where the sheet covers them.
+    c.event(Event::Move(more.x + 22, more.y + 22), 0);
+    c.event(Event::Down, 0);
+    c.event(Event::Up, 0);
+    let (_, stops) = c.action_sheet_nodes().unwrap();
+    assert!(stops.iter().any(|s| s.0.contains(more.x + 22, more.y + 22)));
+    let lit = shot(&c);
+    c.event(Event::Leave, 10);
+    assert!(lit != shot(&c), "the action under the pointer is lit");
+}
+
+#[test]
 fn a_phones_sheet_takes_the_keyboard_and_gives_it_back_to_the_dots() {
     let mut c = scene(400, 300);
     sync(&mut c, &[wire("a", ME, "Hej"), wire("b", "mira", "Hej")]);
