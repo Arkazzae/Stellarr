@@ -5,7 +5,7 @@ use super::*;
 use crate::controls::{Button, Kit, Look, Place, State, Well};
 use crate::dialog;
 use stellarr_ui::motion::{FAST, Pose};
-use stellarr_ui::text::{Face, centred, centred_in, in_input};
+use stellarr_ui::text::{Face, centred, centred_in};
 
 const CLEAR: Color = Color::rgba(0, 0, 0, 0);
 
@@ -176,25 +176,18 @@ impl ChatScene {
         kit.field(s, r, Well::Joined, state, false);
         let h = r.height as i32;
         icon(s, "search", r.x + 13, r.y + (h - 14) / 2, 14, DIM);
-        let inner = Rect::new(r.x + 35, r.y, r.width.saturating_sub(48), r.height);
-        let face = Face::new(if f.l.small { 16 } else { 13 }, 400);
-        s.with_clip(inner, |s| {
-            let y = r.y + in_input(face.size(), r.height);
-            if p.query.body.is_empty() && p.preedit.is_empty() {
-                face.draw(s, inner.x, y, web!("activities.search"), DIM);
-            } else {
-                let (before, after) = p.query.body.split_at(p.query.caret);
-                let words = format!("{before}{}{after}", p.preedit);
-                let caret = face.caret_x(&words, p.query.caret + p.preedit.len());
-                let x = inner.x - (caret + 2).saturating_sub(inner.width) as i32;
-                if typing && p.preedit.is_empty() {
-                    band(s, face, &words, p.query.selection(), (x, y));
-                }
-                face.draw(s, x, y, &words, INK);
-                if typing {
-                    let caret = Rect::new(x + caret as i32, y, 1, face.size() + 4);
-                    s.fill(caret, INK)
-                }
+        let line = p.line(r, f.l.small);
+        let (face, words, at) = (line.face, &line.words, (line.start, line.y));
+        s.with_clip(line.clip, |s| {
+            if words.is_empty() {
+                face.draw(s, at.0, at.1, web!("activities.search"), DIM)
+            }
+            if typing && p.preedit.is_empty() {
+                band(s, face, words, p.query.selection(), at);
+            }
+            face.draw(s, at.0, at.1, words, INK);
+            if typing {
+                s.fill(line.caret, INK)
             }
         });
     }

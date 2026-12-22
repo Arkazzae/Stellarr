@@ -9,6 +9,7 @@ use stellarr_client::social::Op as SocialOp;
 mod access;
 mod layout;
 mod paint;
+mod search;
 #[cfg(test)]
 mod tests;
 
@@ -320,7 +321,12 @@ impl ChatScene {
         let mut fire = None;
         let old = p.query.body.clone();
         match event {
-            Event::Move(x, y) => self.pointer = Some((*x, *y)),
+            Event::Move(x, y) => {
+                self.pointer = Some((*x, *y));
+                if p.pressed == Some(Target::Search) {
+                    p.point(&mut self.clicks, &layout, *x, true)
+                }
+            }
             Event::Leave => self.pointer = None,
             Event::Blur => {
                 p.pressed = None;
@@ -334,7 +340,13 @@ impl ChatScene {
                     p.scroll = (i64::from(p.scroll) + d).clamp(0, layout.max_scroll() as i64) as u32
                 }
             },
-            Event::Down => p.pressed = pointer.and_then(|xy| layout.hit(xy)),
+            Event::Down => {
+                p.pressed = pointer.and_then(|xy| layout.hit(xy));
+                if let (Some(Target::Search), Some((x, _))) = (p.pressed, pointer) {
+                    p.focus = p.pressed;
+                    p.point(&mut self.clicks, &layout, x, false)
+                }
+            }
             Event::Up => {
                 fire = p
                     .pressed

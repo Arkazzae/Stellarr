@@ -54,6 +54,41 @@ fn a_list_the_server_no_longer_stands_behind_is_only_read() {
 }
 
 #[test]
+fn a_press_in_the_search_puts_the_caret_there_and_a_drag_selects() {
+    let mut c = own(1280, many());
+    c.event(Event::Text("Aktywność druga".into()), 0);
+    let at = |c: &ChatScene, byte: usize| {
+        let l = c.picker_layout();
+        let p = c.activity.picker.as_deref().unwrap();
+        let line = p.line(l.search.unwrap(), l.small);
+        let x = line.start + line.face.caret_x(&line.words, byte) as i32;
+        (x, line.y + 8)
+    };
+    let picked = |c: &ChatScene| {
+        let p = c.activity.picker.as_deref().unwrap();
+        (p.query.selection(), p.query.caret)
+    };
+    let (x, y) = at(&c, "Akt".len());
+    c.event(Event::Move(x, y), 1000);
+    c.event(Event::Down, 1000);
+    assert_eq!(picked(&c), (3..3, 3));
+    // Held on past the end it takes the rest, wherever it is let go.
+    c.event(Event::Move(x + 2000, y + 300), 1100);
+    c.event(Event::Up, 1100);
+    let all = "Aktywność druga".len();
+    assert_eq!(picked(&c), (3..all, all));
+    assert!(c.activity.picker.is_some());
+    // Twice is a word.
+    let (x, y) = at(&c, all - 2);
+    c.event(Event::Move(x, y), 3000);
+    for now in [3000, 3100] {
+        c.event(Event::Down, now);
+        c.event(Event::Up, now);
+    }
+    assert_eq!(picked(&c), ("Aktywność ".len()..all, all));
+}
+
+#[test]
 fn an_empty_list_leads_to_the_owner_and_the_owner_to_the_panel() {
     let mut none = library(None);
     none.activities.clear();
