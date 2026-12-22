@@ -63,7 +63,7 @@ impl<H: Clone + PartialEq> Hold<H> {
     }
     pub fn cursor(card: &Card<H>, pointer: Option<(i32, i32)>) -> Cursor {
         match pointer.and_then(|(x, y)| card.stop(x, y)) {
-            Some(stop) if stop.off => Cursor::Default,
+            Some(stop) if stop.off || stop.ticks() => Cursor::Default,
             Some(stop) if stop.typed() => Cursor::Text,
             Some(_) => Cursor::Pointer,
             None => Cursor::Default,

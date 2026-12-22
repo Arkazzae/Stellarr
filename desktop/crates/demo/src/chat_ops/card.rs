@@ -740,6 +740,11 @@ pub(crate) struct Stop<H> {
     pub said: Said,
 }
 impl<H> Stop<H> {
+    /// A browser's own box or its label, which keep the arrow where no style
+    /// gives them the hand.
+    pub fn ticks(&self) -> bool {
+        matches!(self.said.role, Role::CheckBox | Role::RadioButton)
+    }
     /// It takes typing, and says so with the caret's pointer.
     pub fn typed(&self) -> bool {
         matches!(

@@ -612,7 +612,7 @@ impl<'a> Kit<'a> {
             (true, true, _) => (WHITE, grey(214)),
             (true, _, false) => (WHITE, grey(118)),
             (true, _, true) => (WHITE, grey(79)),
-            (false, true, _) => (grey(59), grey(93)),
+            (false, true, _) => (grey(59), grey(98)),
             (false, _, false) => (grey(59), grey(133)),
             (false, _, true) => (grey(59), grey(172)),
         };

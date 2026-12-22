@@ -4,7 +4,7 @@
 //! `Body`; this module only gives it a box and the input that is its own.
 use super::consent::device_icon;
 use super::full::{STAYS, WAKE};
-use super::settings::{keep_call_volume, slide, slide_key, volume_at};
+use super::settings::{keep_call_volume, slide, slide_key, tick, volume_at};
 use super::*;
 use crate::controls::{Button, Look, Place, State};
 use stellarr_client::chat_ops::activities::{Device, dock};
@@ -399,7 +399,13 @@ impl ChatScene {
         let parts = self.parts_on(side)?;
         let hit = self.session_hit(&parts, xy);
         let inside = parts.frame.contains(xy.0, xy.1) || Self::activity_popup(&parts, xy);
+        // A browser's own box has the arrow, and only its label the hand.
+        let over = |t: Target| {
+            let mut rows = parts.rows.iter().filter(|(k, _)| *k == t);
+            rows.any(|(_, row)| tick(*row).contains(xy.0, xy.1))
+        };
         match hit {
+            Some(t @ (Target::Mute | Target::DockAlways)) if over(t) => Some(Cursor::Default),
             Some(Target::Body) => Some(s.body.cursor(parts.page(), xy)),
             Some(Target::Grab) => Some(Cursor::Grab),
             Some(Target::Size) => Some(Cursor::ResizeCorner),

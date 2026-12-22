@@ -1490,6 +1490,8 @@ mod tests {
         scene.event(Event::Key(Key::Enter), 0);
         assert!(scene.take_action().is_none());
         press(&mut scene, Button::Saved);
+        // Neither the box nor its label has the hand on the web.
+        assert_eq!(scene.social.cursor(), Some(crate::Cursor::Default));
         paint(&scene);
         press(&mut scene, Button::Confirm);
         assert!(matches!(

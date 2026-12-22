@@ -414,7 +414,8 @@ impl Panel {
         Some(match self.hover.as_ref()? {
             Button::Input | Button::Find => Cursor::Text,
             Button::Scrim | Button::Card => Cursor::Default,
-            Button::Saved if self.pending => Cursor::Default,
+            // The browser's own box, and its label has no style for the hand.
+            Button::Saved => Cursor::Default,
             Button::Footer(c) if c.rests() => Cursor::Default,
             _ => Cursor::Pointer,
         })

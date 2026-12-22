@@ -158,6 +158,10 @@ pub(super) fn key_lines(groups: &[&str], room: u32) -> Vec<String> {
     let lines = groups.chunks(fits.unwrap_or(1));
     lines.map(|line| line.join(" ")).collect()
 }
+/// The box of a check's label, 17 px and a pixel down.
+pub(super) fn tick(label: Rect) -> Rect {
+    Rect::new(label.x, label.y + 1, 17, 17)
+}
 /// Room for text in a plate of a column `w` wide.
 pub(super) fn plate_room(w: u32) -> u32 {
     w.saturating_sub(34)
@@ -986,8 +990,7 @@ impl<'a> Pen<'a> {
         // The web shuts every box while it waits but that of the saved codes.
         let state = self.state(id, self.busy && id != Id::Saved);
         if let Some(p) = &mut self.paper {
-            let at = Rect::new(r.x, px(self.y + 100), 17, 17);
-            p.kit.check(p.s, at, checked, state);
+            p.kit.check(p.s, tick(r), checked, state);
             for (i, line) in lines.iter().enumerate() {
                 let y = text_y(14, self.y + 1960 * i as i32, 1960);
                 face.draw(p.s, r.x + 27, y, line, BODY);

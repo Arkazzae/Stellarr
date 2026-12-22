@@ -1051,7 +1051,7 @@ impl ChatScene {
             return Cursor::Pointer;
         }
         match laid.card.stop(x, y) {
-            Some(stop) if stop.off => Cursor::Default,
+            Some(stop) if stop.off || stop.ticks() => Cursor::Default,
             Some(stop) if laid.card.entry(&stop.hit).is_some() => Cursor::Text,
             Some(_) => Cursor::Pointer,
             None => Cursor::Default,

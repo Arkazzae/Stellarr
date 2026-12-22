@@ -247,7 +247,7 @@ impl ChatScene {
         };
         // A box to tick, its name, and what it means under it.
         let check = |s: &mut Surface, t: Target, at: Rect, on: bool, name: &str, lines: &[&str]| {
-            let tick = Rect::new(at.x + 8, at.y + 10, 13, 13);
+            let tick = tick(at);
             if on {
                 s.rounded(tick, 2, BRAND);
                 icon(s, "check", tick.x + 1, tick.y + 1, 11, ON_BRAND);
@@ -335,6 +335,11 @@ impl ChatScene {
             }
         }
     }
+}
+
+/// The box in the row of a check.
+pub(super) fn tick(row: Rect) -> Rect {
+    Rect::new(row.x + 8, row.y + 10, 13, 13)
 }
 
 /// The volume a point on the slider stands for: its knob's middle follows

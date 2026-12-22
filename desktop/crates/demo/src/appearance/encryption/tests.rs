@@ -349,6 +349,8 @@ fn forgetting_the_code_explains_the_cost_before_new_keys() {
     assert_eq!(shown.title, web!("e2ee.reset.title"));
     assert_eq!(shown.detail, web!("e2ee.forgot.note"));
     tap(&mut c, Hit::Saved);
+    // The browser's own box has the arrow, and so has its label here.
+    assert_eq!(c.cursor(), Cursor::Default);
     tap(&mut c, Hit::Input);
     type_in(&mut c, "pw");
     c.appearance_event(Event::Key(Key::Enter));

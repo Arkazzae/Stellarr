@@ -1866,6 +1866,10 @@ fn full_screen_leaves_a_held_edge_unless_the_dock_always_comes() {
     click(&mut c, settings);
     let rule = session_target(&c, window::Target::DockAlways).unwrap();
     click(&mut c, rule);
+    // The words have the hand and the browser's own box the arrow.
+    assert_eq!(c.cursor(), crate::Cursor::Pointer);
+    c.event(Event::Move(rule.x + 14, rule.y + 16), 0);
+    assert_eq!(c.cursor(), crate::Cursor::Default);
     assert!(c.activity.dock_always && dock::always(&file));
     c.event(Event::Key(Key::Escape), 0);
     let full = session_target(&c, window::Target::Full).unwrap();

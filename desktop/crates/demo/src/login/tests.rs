@@ -1047,16 +1047,25 @@ fn keep_me_signed_in_is_the_webs_tickchecked_at_first() {
     ));
     assert!(login.activate(Id::Keep).is_none());
     assert!(login.keep_signed_in());
-    // The words beside the box keep the hand meanwhile, as on the web.
-    let hits = login.all_hits();
-    let place = |id: Id| hits.iter().find(|h| h.id == id).unwrap().rect;
-    for (id, cursor) in [(Id::Keep, Cursor::Pointer), (Id::Submit, Cursor::Default)] {
-        let r = place(id);
-        login.event(Event::Move(r.x + 40, r.y + 4));
-        assert_eq!(login.cursor(), cursor, "{id:?}");
-    }
+    // The words beside the box keep the hand meanwhile, as on the web, and
+    // the box itself has the arrow at any time.
+    let place = |login: &Login, id: Id| {
+        let hits = login.all_hits();
+        hits.iter().find(|h| h.id == id).unwrap().rect
+    };
+    let cursor = |login: &mut Login, id: Id, along: i32| {
+        let r = place(login, id);
+        login.event(Event::Move(r.x + along, r.y + 4));
+        login.cursor()
+    };
+    assert_eq!(cursor(&mut login, Id::Keep, 40), Cursor::Pointer);
+    assert_eq!(cursor(&mut login, Id::Keep, 8), Cursor::Default);
+    assert_eq!(cursor(&mut login, Id::Submit, 40), Cursor::Default);
     // An account made here is kept; the operator's credential never is.
     login.error("");
+    assert_eq!(cursor(&mut login, Id::Keep, 40), Cursor::Pointer);
+    assert_eq!(cursor(&mut login, Id::Keep, 8), Cursor::Default);
+    assert_eq!(cursor(&mut login, Id::Submit, 40), Cursor::Pointer);
     click(&mut login, Id::Keep);
     login.go(Page::Register);
     assert!(login.keep_signed_in());

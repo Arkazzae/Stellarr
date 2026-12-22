@@ -175,6 +175,13 @@ fn a_whole_import_from_the_token_to_the_new_server() {
     // One of them may not be read, which stops it until it is let go.
     assert!(!works(&c, Hit::Next));
     click(&mut c, Hit::Channel(2));
+    // A browser's boxes and their labels keep the arrow, buttons the hand.
+    assert_eq!(c.cursor(), crate::Cursor::Default);
+    c.event(
+        Event::Move(place(&c, Hit::All).x + 4, place(&c, Hit::All).y + 4),
+        0,
+    );
+    assert_eq!(c.cursor(), crate::Cursor::Pointer);
     click(&mut c, Hit::Next);
     assert!(wizard(&c).step == Step::Review && c.take_action().is_none());
     click(&mut c, Hit::Next);

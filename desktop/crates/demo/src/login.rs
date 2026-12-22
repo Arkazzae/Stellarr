@@ -828,16 +828,22 @@ impl Login {
         if let Some(cursor) = self.field_menu.cursor(self.window()) {
             return cursor;
         }
-        match self.hovered() {
+        // On the web a box's label keeps the hand while the box waits.
+        let ticks = |id: &Id| matches!(id, Id::Keep | Id::Remember | Id::Saved);
+        let waits = || self.under(self.all_hits()).filter(ticks);
+        match self.hovered().or_else(waits) {
             Some(Id::Field(_)) => Cursor::Text,
+            Some(id) if ticks(&id) && self.over_box(id) => Cursor::Default,
             Some(_) => Cursor::Pointer,
-            // On the web a box's label keeps the hand while the box waits.
-            None if self.busy => match self.under(self.all_hits()) {
-                Some(Id::Keep | Id::Remember | Id::Saved) => Cursor::Pointer,
-                _ => Cursor::Default,
-            },
             None => Cursor::Default,
         }
+    }
+    /// Whether the pointer is on the box of this label and not on its words:
+    /// a browser's own box has the arrow, whatever its label has.
+    fn over_box(&self, id: Id) -> bool {
+        let (x, y) = self.pointer;
+        let label = self.all_hits().into_iter().find(|h| h.id == id);
+        label.is_some_and(|h| pen::tick(h.rect).contains(x, y + self.ahead()))
     }
     /// A recovery code is typed as text; other second-step codes fill cells.
     fn code_is_text(&self) -> bool {
@@ -950,6 +956,11 @@ impl Login {
     fn hovered(&self) -> Option<Id> {
         self.under(self.hits())
     }
+    /// How far a page on its way has yet to scroll.
+    fn ahead(&self) -> i32 {
+        let run = self.glide.as_ref();
+        run.map_or(0, |run| run.target() as i32 - self.scrolled())
+    }
     /// The one of `hits` that does.
     fn under(&self, hits: Vec<Hit>) -> Option<Id> {
         if self.drag.is_some() || self.apps.is_open() {
@@ -959,8 +970,7 @@ impl Login {
         if let Some(held @ Id::Field(_)) = self.focus.pressed {
             return Some(held);
         }
-        let ahead = self.glide.as_ref();
-        let ahead = ahead.map_or(0, |run| run.target() as i32 - self.scrolled());
+        let ahead = self.ahead();
         let (x, y) = self.pointer;
         let mut hits = hits.into_iter().rev();
         // A dialog's cross stays where it is, and its page shows only so far.
