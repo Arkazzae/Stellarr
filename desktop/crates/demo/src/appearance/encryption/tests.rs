@@ -318,14 +318,33 @@ fn a_space_stands_between_a_box_to_tick_and_its_words() {
         match p {
             Piece::Scroll(_, inner) => all.extend(inner),
             Piece::Tick { at, .. } => tick = Some(at),
-            Piece::Text(x, _, t, face, _) if web!("e2ee.recovery.saved") == t => {
-                words = Some((x, face.width(" ")))
+            Piece::Text(x, row, t, face, _) if web!("e2ee.recovery.saved") == t => {
+                let baseline = row.on(face).top(15, 1.) + 15;
+                words = Some((x, face.width(" "), baseline))
             }
             _ => {}
         }
     }
-    let (tick, (x, space)) = (tick.unwrap(), words.unwrap());
+    let (tick, (x, space, baseline)) = (tick.unwrap(), words.unwrap());
     assert_eq!(x - tick.x, (tick.width + space) as i32);
+    assert_eq!(foot(tick), baseline);
+}
+
+/// Chrome's places of a new code at 1280 x 800, where the card begins at
+/// 207.17: its field, the box to tick and the answers.
+#[test]
+fn a_new_code_stands_between_two_pixels_as_in_the_browser() {
+    let mut c = pane(status(false, false));
+    c.resize(1280, 800);
+    press(&mut c, SET);
+    assert!(sent(&mut c).is_some());
+    answer(&mut c, code(None, false));
+    let card = card(&c);
+    let at = |hit| card.find(&hit).unwrap().at;
+    assert_eq!((card.at.y, foot(card.at)), (207, 593));
+    let field = at(Hit::Code);
+    assert_eq!((field.y, foot(field)), (371, 462));
+    assert_eq!((at(Hit::Submit).y, foot(at(Hit::Submit))), (526, 568));
 }
 
 #[test]
@@ -713,8 +732,8 @@ fn the_dialogs_have_the_webs_measures() {
     press(&mut c, UNLOCK);
     let shown = card(&c);
     // The head with two lines of detail, a field of 26.6 and 46.4 px, the
-    // link of 20.8 and the answers' 90.
-    assert_eq!((shown.at.width, shown.at.height), (448, 317));
+    // link of 20.8 and the answers' 90: 317.4 px from 291.3 on.
+    assert_eq!((shown.at.width, shown.at.height), (448, 318));
     assert_eq!(shown.find(&Hit::Input).unwrap().at.width, 398);
     // The answers are alike but for the border "Anuluj" has.
     let wide = |hit| shown.find(&hit).unwrap().at.width;

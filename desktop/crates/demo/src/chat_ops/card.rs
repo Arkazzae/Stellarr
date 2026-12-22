@@ -1256,6 +1256,17 @@ impl Fit {
         title: &str,
         detail: &str,
         centred: bool,
+        close: (H, bool),
+    ) -> Pen<H> {
+        self.head_from((at, 0.), title, detail, centred, close)
+    }
+    /// [`Self::head`] on a card from [`Self::between`].
+    fn head_from<H: Clone + PartialEq>(
+        &self,
+        (at, rest): (Rect, f32),
+        title: &str,
+        detail: &str,
+        centred: bool,
         (close, locked): (H, bool),
     ) -> Pen<H> {
         let edge = self.edge();
@@ -1269,6 +1280,7 @@ impl Fit {
         let inner = at.width - 2 * edge as u32;
         let mut p = Pen::new(at.x + edge + left, at.y + edge + top, inner);
         p.w = inner.saturating_sub((left + right) as u32);
+        p.y += rest;
         let cross = Rect::new(
             at.x + at.width as i32 - edge - inset - size,
             at.y + edge + inset,
@@ -1319,15 +1331,19 @@ impl Fit {
             body(p);
             p.skip(own as u32)
         };
-        let head = |at| self.head(at, d.title, d.detail, false, d.close.clone());
+        let head = |on| self.head_from(on, d.title, d.detail, false, d.close.clone());
         let mut probe = Pen::new(0, 0, room);
-        probe.y = head(Rect::new(0, 0, self.wide, 0)).y + gap as f32;
+        probe.y = head((Rect::new(0, 0, self.wide, 0), 0.)).y + gap as f32;
         place(&mut probe);
-        // A hair more than it wants, so that hundredths added from another top
-        // never round to a pixel to scroll.
-        let tall_enough = (probe.y + 0.05).round() as i32;
-        let at = self.card((tall_enough + answers + edge) as u32);
-        let mut p = head(at);
+        let wants = probe.y + (answers + edge) as f32;
+        let (at, rest) = self.between(wants);
+        // Where the card ends, which may be between two pixels as well.
+        let end = if self.full || wants >= self.most() as f32 {
+            foot(at) as f32
+        } else {
+            at.y as f32 + rest + wants
+        };
+        let mut p = head((at, rest));
         let bottom = foot(at) - edge - answers;
         let view = Rect::new(
             at.x + edge,
@@ -1343,9 +1359,9 @@ impl Fit {
         }
         let looks: Vec<_> = d.foot.iter().map(|(_, deed)| deed.look).collect();
         for ((hit, deed), (x, wide)) in d.foot.into_iter().zip(shares(room, 12, &looks)) {
-            let y = foot(at) - edge - side - tall;
-            let r = Rect::new(p.x + x, y, wide, tall as u32);
-            p.button(r, hit, deed);
+            let y = end - (edge + side + tall) as f32;
+            let r = Rect::new(p.x + x, y.round() as i32, wide, tall as u32);
+            p.button(r, hit, deed.from(y));
         }
         let mut card = self.finish(at, p, d.title, d.detail);
         (card.view, card.wheel, card.max) = (view, view, max);

@@ -233,9 +233,9 @@ fn a_short_dialog_is_as_tall_as_what_it_holds_and_scrolls_in_a_short_window() {
     };
     let at = |card: &Card<u8>, hit: u8| card.find(&hit).unwrap().at;
     // The edge, 24 px, lines of 25 and 20.3 with 6 between them, 20 px, the
-    // body and the answers' 90.
+    // body and the answers' 90: 287.3 px from 306.35, on whole ones.
     let card = lay((1440, 900), 100, true, 0);
-    assert_eq!(card.at, Rect::new(496, 307, 448, 287));
+    assert_eq!(card.at, Rect::new(496, 306, 448, 288));
     assert_eq!(card.max, 0);
     assert_eq!(at(&card, 3), Rect::new(521, 403, 398, 100));
     assert_eq!(at(&card, 1), Rect::new(521, 527, 193, 42));

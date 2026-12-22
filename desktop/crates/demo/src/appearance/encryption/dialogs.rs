@@ -165,7 +165,8 @@ fn tick(p: &mut Pen<Hit>, text: &'static str, on: bool, off: bool) {
         p.para(rest, face, 2400, INK);
     }
     let all = Rect::new(from.0, from.1, p.w, (p.top() - from.1) as u32);
-    let at = Rect::new(from.0, from.1 + 5, 13, 13);
+    // It stands on the words' baseline.
+    let at = Rect::new(from.0, from.1 + 4, 13, 13);
     p.stop(all, Hit::Saved, off, Said::new(Role::CheckBox, text).on(on));
     p.pieces.push(Piece::Tick {
         at,
