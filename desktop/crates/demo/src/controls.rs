@@ -29,7 +29,7 @@ pub(crate) use question::{
 };
 #[allow(unused_imports, reason = "as the modules above")]
 pub(crate) use {
-    select::{Choice, Pick, Select, Spot, select_height},
+    select::{Choice, Pick, Select, Spot, native_height, select_height},
     slider::Range,
 };
 

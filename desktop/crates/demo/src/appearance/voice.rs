@@ -401,29 +401,32 @@ impl ChatScene {
             self.let_go(knob);
             return true;
         }
-        match e {
-            Event::Text(text) if text == " " => {
-                self.voice_action(knob);
-                true
-            }
-            Event::Key(key) if knob.rung() => {
-                let same = std::mem::discriminant(&knob);
-                let rungs: Vec<_> = (l.items.iter())
-                    .filter_map(|i| match i.target {
-                        Target::Voice(k) if std::mem::discriminant(&k) == same => Some(k),
-                        _ => None,
-                    })
-                    .collect();
-                let from = rungs.iter().position(|k| *k == knob);
-                let Some(to) = from.and_then(|i| rove(*key, i, rungs.len())) else {
-                    return false;
-                };
-                self.appearance.focus = Some(Target::Voice(rungs[to]));
-                self.voice_action(rungs[to]);
-                true
-            }
-            _ => false,
+        let Event::Key(key) = e else {
+            return false;
+        };
+        if !knob.rung() {
+            return false;
         }
+        let same = std::mem::discriminant(&knob);
+        let rungs: Vec<_> = (l.items.iter())
+            .filter_map(|i| match i.target {
+                Target::Voice(k) if std::mem::discriminant(&k) == same => Some(k),
+                _ => None,
+            })
+            .collect();
+        let from = rungs.iter().position(|k| *k == knob);
+        let Some(to) = from.and_then(|i| rove(*key, i, rungs.len())) else {
+            return false;
+        };
+        self.appearance.focus = Some(Target::Voice(rungs[to]));
+        self.voice_action(rungs[to]);
+        true
+    }
+    /// Whether Tab stops at a control: not at one that cannot be used, and
+    /// of a ladder only at the choice in use.
+    pub(super) fn voice_stop(&self, knob: Knob) -> bool {
+        let chosen = || self.voice.as_ref().is_some_and(|v| is_chosen(v, knob));
+        !self.knob_off(knob) && (!knob.rung() || chosen())
     }
     /// Whether a control cannot be used now.
     fn knob_off(&self, knob: Knob) -> bool {

@@ -4,9 +4,8 @@ use super::frame::{Frame, Hit, Paint, sized};
 use super::panes::{Button, Control};
 use super::*;
 use crate::appearance::rows::{LABEL, SENTENCE, Words, px, snap};
-use crate::controls::{Place, SWITCH, State, select_height};
-use stellarr_ui::icons::draw as icon;
-use stellarr_ui::text::{Face, in_input};
+use crate::controls::{Place, SWITCH, State, native_height, select_height};
+use stellarr_ui::text::Face;
 
 /// `.ss-count`: how much of a text is typed, of how much it may be.
 const COUNT: Words = Words::new(12, 400, 160, DIM);
@@ -19,15 +18,6 @@ pub(super) fn field_face(window: u32) -> Face {
 /// padding and the line round it.
 pub(super) fn field_height(window: u32) -> i32 {
     px(24) + Words::new(field_face(window).size(), 400, 160, INK).line()
-}
-
-/// What a channel's `<select>` holds, in a field: the browser puts it 4 px
-/// further in and draws its own arrow.
-pub(super) fn paint_native(s: &mut Surface, r: Rect, value: &str, face: Face) {
-    let (x, arrow) = (r.x + 19, r.x + r.width as i32 - 18);
-    let value = crate::shell::ellipsize_face(value, face, (arrow - x).max(0) as u32);
-    face.draw(s, x, r.y + in_input(face.size(), r.height), &value, INK);
-    icon(s, "caret", arrow, r.y + (r.height as i32 - 16) / 2, 16, INK);
 }
 
 /// The words of a row, from its top in 64ths of a pixel down.
@@ -217,9 +207,9 @@ impl ChatScene {
             }
             Control::Choice(slot, value) => {
                 let h = px(match self.sheet.scope {
-                    Scope::Channel(_) => 44,
-                    _ => select_height(window) as i32,
-                });
+                    Scope::Channel(_) => native_height(window),
+                    _ => select_height(window),
+                } as i32);
                 let r = boxed(cx, y, cw, h);
                 f.paint.push(Paint::Choice(r, value));
                 f.targets.push((r, Hit::Act(Act::Pick(slot)), true));

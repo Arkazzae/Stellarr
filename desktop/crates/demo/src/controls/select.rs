@@ -3,6 +3,8 @@
 //! The scene keeps a [`Select`] for the list, gives it the events first while
 //! it is open and draws it last, over everything around the field.
 use super::*;
+use stellarr_ui::icons::{FIELD_ARROW, field_arrow};
+use stellarr_ui::text::in_input;
 
 /// One row of the list.
 #[derive(Clone, Copy, Default)]
@@ -370,7 +372,41 @@ pub(crate) fn select_height(window: u32) -> u32 {
     if window <= 767 { 44 } else { 42 }
 }
 
+/// The height of a [`Kit::native`] field in the settings.
+pub(crate) fn native_height(window: u32) -> u32 {
+    if window <= 767 { 46 } else { 44 }
+}
+
 impl Kit<'_> {
+    /// Where the web leaves a list to the browser, a `<select>` closed: a
+    /// text field whose words the browser puts 4 px further in and ends 12 px
+    /// before its `padding-right`, `pad`, and the browser's own arrow.
+    pub fn native(
+        &self,
+        s: &mut Surface,
+        r: Rect,
+        (label, face, ink): (&str, Face, Color),
+        pad: u32,
+        at: State,
+    ) {
+        let shown = if at.off { 0.7 } else { 1. };
+        let at = State {
+            focus: at.focus && !at.off,
+            ..at
+        };
+        let room = r.width.saturating_sub(19 + 12 + pad + 1);
+        let label = crate::shell::ellipsize_face(label, face, room);
+        s.group(Pose::faded(shown), r, |s| {
+            let dialog = self.place == Place::Dialog;
+            let well = if dialog { Well::Step } else { Well::Set };
+            self.field(s, r, well, at, false);
+            let y = r.y + in_input(face.size(), r.height);
+            face.draw(s, r.x + 19, y, &label, ink);
+            let x = r.x + (r.width - FIELD_ARROW.0) as i32 - 4;
+            let y = r.y + (r.height + 1 - FIELD_ARROW.1) as i32 / 2;
+            field_arrow(s, x, y, ink);
+        });
+    }
     /// The closed field with the choice it holds, or `hint` when it holds
     /// none that is offered, such as an unplugged microphone.
     pub fn select(

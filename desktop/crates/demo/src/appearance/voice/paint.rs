@@ -44,7 +44,7 @@ impl ChatScene {
                 s.border(r, 10, 1, tones.danger_line);
             }
             Part::Tile(name) => {
-                s.rounded(r, 6, ROOM);
+                s.rounded(r, 6, PANEL);
                 let (x, y) = middle(r, 17, 17);
                 icon(s, name, x, y, 17, RED);
             }
@@ -148,11 +148,14 @@ impl ChatScene {
                 kit.cell(s, r, item.label, is_chosen(v, knob), None, state)
             }
             Knob::Device(_) | Knob::JoinSound => {
-                let voice = &self.appearance.voice;
-                let open = voice.list.is_open() && voice.field == Some(knob);
                 let offer = self.offer(knob);
-                let shown = offer.chosen.map(|i| Choice::new(&offer.rows[i].label));
-                kit.select(s, r, shown.as_ref(), &offer.hint, open, state);
+                let (label, ink) = match offer.chosen {
+                    Some(i) => (&offer.rows[i].label, BODY),
+                    None => (&offer.hint, DIM),
+                };
+                let phone = self.geometry.w <= 767;
+                let face = Face::new(if phone { 16 } else { 14 }, 400);
+                kit.native(s, r, (label, face, ink), 32, state);
             }
             Knob::Record(i) => self.paint_record(s, r, i, state),
             Knob::Check(kind) => {
@@ -191,7 +194,15 @@ impl ChatScene {
             let under = Rect::new(r.x, r.y + 2, r.width, r.height);
             s.rounded(under, 8, tones.neutral_edge);
         }
-        s.rounded(face, 8, SOFT);
+        // Under the pointer it is filled as the buttons beside it.
+        let ink = self.appearance.colors[4];
+        let fill = if state.hot {
+            crate::shell::fade(ink, 33)
+        } else {
+            SOFT
+        };
+        let fill = s.ease("running", (r.x, r.y), fill, FAST);
+        s.rounded(face, 8, fill);
         s.border(face, 8, 1, tones.accent_quiet);
         let font = Face::new(13, 550);
         let (x, y) = middle(face, 15 + 7 + font.width(button.label), 15);
@@ -208,9 +219,9 @@ impl ChatScene {
         let tones = &self.appearance.tones;
         let sunk = state.hot && state.down;
         let (fill, line) = match (sunk, state.hot) {
-            (true, _) => (ROOM, tones.line_strong),
+            (true, _) => (PANEL, tones.line_strong),
             (_, true) => (OVER, tones.line_strong),
-            _ => (ROOM, tones.danger_line),
+            _ => (PANEL, tones.danger_line),
         };
         let id = (r.x, r.y);
         let fill = s.ease("answer fill", id, fill, FAST);

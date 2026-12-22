@@ -59,19 +59,15 @@ impl ChatScene {
     }
     /// The arrows choose, as among the web's radio buttons.
     pub(super) fn language_event(&mut self, e: &Event) -> bool {
-        let Some(Target::Language(from)) = self.appearance.focus else {
+        let (Some(Target::Language(from)), Event::Key(key)) = (self.appearance.focus, e) else {
             return false;
         };
-        let to = match e {
-            Event::Text(text) if text == " " => Some(from),
-            Event::Key(key) => rove(*key, from, ROWS.len()),
-            _ => None,
+        let Some(to) = rove(*key, from, ROWS.len()) else {
+            return false;
         };
-        if let Some(to) = to {
-            self.appearance.focus = Some(Target::Language(to));
-            self.activate_setting(Target::Language(to));
-        }
-        to.is_some()
+        self.appearance.focus = Some(Target::Language(to));
+        self.activate_setting(Target::Language(to));
+        true
     }
     pub(super) fn paint_language_item(
         &self,

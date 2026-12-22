@@ -114,6 +114,38 @@ pub fn tick(s: &mut Surface, r: Rect, color: Color) {
 /// Tells a turned icon's mask from the upright one's.
 const TURNED: u64 = 1 << 48;
 
+/// The arrow a browser draws in a closed `<select>`, 10 by 7 px.
+pub const FIELD_ARROW: (u32, u32) = (10, 7);
+/// Tells its mask from an icon's.
+const ARROW: u64 = 1 << 49;
+
+/// The arrow of [`FIELD_ARROW`], whatever the look of the app's own icons.
+pub fn field_arrow(s: &mut Surface, x: i32, y: i32, color: Color) {
+    let r = s.device(Rect::new(x, y, FIELD_ARROW.0, FIELD_ARROW.1));
+    if r.width == 0 || r.height == 0 {
+        return;
+    }
+    let key = (TAG, ARROW | u64::from(r.width) << 16 | u64::from(r.height));
+    let color = s.resolve(color);
+    s.device_mask(r, key, color, || arrow(r.width, r.height));
+}
+
+/// Its mask: a line 2 px wide, cut straight at its ends and sharp where it
+/// turns.
+fn arrow(w: u32, h: u32) -> Vec<u8> {
+    use swash::zeno::{Cap, Join, Mask, Stroke, Transform};
+    let mut style = Stroke::new(2.);
+    style.cap(Cap::Butt).join(Join::Miter);
+    let (across, down) = (FIELD_ARROW.0 as f32, FIELD_ARROW.1 as f32);
+    let to_size = Transform::scale(w as f32 / across, h as f32 / down);
+    let (mask, _) = Mask::new("M1 1L5 5L9 1")
+        .style(style)
+        .transform(Some(to_size))
+        .size(w, h)
+        .render();
+    mask
+}
+
 /// A square mask turned a quarter against the clock.
 fn quarter_back(mask: &[u8], side: usize) -> Vec<u8> {
     (0..side * side)
@@ -254,6 +286,23 @@ mod tests {
         assert_eq!(first.1 as usize, names.clone().count() * SIZES.len());
         assert_eq!(first.0 as u64, first.1);
         assert_eq!(pass(), first);
+    }
+    #[test]
+    fn a_fields_arrow_is_the_browsers() {
+        // As Chrome paints it, in white on black.
+        let chrome: [[u8; 10]; 7] = [
+            [0, 114, 24, 0, 0, 0, 0, 24, 111, 0],
+            [105, 255, 218, 24, 0, 0, 24, 218, 255, 101],
+            [24, 221, 255, 218, 24, 24, 218, 255, 218, 24],
+            [0, 28, 219, 255, 221, 221, 255, 219, 24, 0],
+            [0, 0, 29, 221, 255, 255, 219, 28, 0, 0],
+            [0, 0, 0, 28, 226, 221, 28, 0, 0, 0],
+            [0, 0, 0, 0, 34, 29, 0, 0, 0, 0],
+        ];
+        let ours = arrow(FIELD_ARROW.0, FIELD_ARROW.1);
+        for (i, (a, b)) in ours.iter().zip(chrome.as_flattened()).enumerate() {
+            assert!(a.abs_diff(*b) <= 16, "{i}: {a} {b}");
+        }
     }
     #[test]
     fn an_icon_takes_the_size_it_is_given_and_turns_a_quarter_back() {

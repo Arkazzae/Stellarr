@@ -1,7 +1,7 @@
 //! "Dźwięki": what the room hears when one walks in, and what one hears of
 //! the others.
 use super::checks::STATUS;
-use super::rows::{COUNT, Column, FIELD_LINE, px};
+use super::rows::{COUNT, Column, px};
 use super::*;
 use crate::controls::Place;
 use stellarr_client::voice::board::Library;
@@ -135,13 +135,15 @@ impl ChatScene {
             // `flex: 1 1 220px`, and the button under it where both no
             // longer fit in the row.
             let beside = room >= 220 + 12 + wide;
-            c.room = if beside { room - 12 - wide } else { room }.min(320);
+            // `max-width`, which a phone's field has none of.
+            let most = if c.phone() { room } else { 320 };
+            c.room = if beside { room - 12 - wide } else { room }.min(most);
             let (left, top) = (c.left, c.y);
             c.select(Knob::JoinSound, title);
             if beside {
                 let foot = c.y;
                 c.left += c.room as i32 + 12;
-                c.y = top + (FIELD_LINE - 3200) / 2;
+                c.y = top + (foot - top - 3200) / 2;
                 c.room = wide;
                 c.button(Knob::Audition, &button);
                 c.y = foot;

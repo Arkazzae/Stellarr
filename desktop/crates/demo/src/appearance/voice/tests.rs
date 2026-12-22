@@ -1,5 +1,4 @@
 use super::*;
-use crate::controls::select_height;
 use stellarr_client::chat_ops::admin::{Account, Panel, Request as Admin};
 use stellarr_client::voice::board::{Group, Library, Sound};
 use stellarr_client::voice::check::{Reading, Trouble};
@@ -95,7 +94,7 @@ fn chord(code: &str, ctrl: bool) -> Chord {
 fn a_device_is_picked_from_the_list_by_pointer_and_by_keyboard() {
     let mut c = sheet(Page::Voice, 1280);
     let r = at(&mut c, Knob::Device(MIC));
-    assert_eq!(r.height, select_height(1280));
+    assert_eq!(r.height, 44);
     press(&mut c, r.x + 20, r.y + 20);
     assert!(c.appearance.voice.list.is_open());
     // The system's own, then the two microphones, under the field.
@@ -116,6 +115,27 @@ fn a_device_is_picked_from_the_list_by_pointer_and_by_keyboard() {
         c.event(Event::Key(key), 0);
     }
     assert_eq!(call(&c).chosen_device(MIC), None);
+}
+
+#[test]
+fn tab_stops_once_in_a_ladder_and_never_at_what_is_off() {
+    let mut c = sheet(Page::Voice, 1280);
+    let v = c.voice.as_mut().unwrap();
+    v.set_push_to_talk(false);
+    v.choose(3, 0);
+    c.appearance.focus = Some(Target::Voice(Knob::Device(MIC)));
+    let mut stops = vec![];
+    loop {
+        c.event(Event::Tab { reverse: false }, 0);
+        let Some(Target::Voice(knob)) = c.appearance.focus else {
+            break;
+        };
+        stops.push(knob);
+    }
+    assert!(stops.contains(&Knob::Talk(false)) && stops.contains(&Knob::Auto));
+    assert_eq!(stops.iter().filter(|k| k.rung()).count(), 3);
+    // The connection decides about it.
+    assert!(has(&c, Knob::Quality) && !stops.contains(&Knob::Quality));
 }
 
 #[test]
@@ -389,6 +409,26 @@ fn a_join_sound_is_chosen_by_ear_and_a_refusal_puts_it_back() {
     let me = Account::fixture("me", "Ada", "ada", "", "").with_preferences(&["joinLeaveSound"]);
     c.chat_result(0, ResultView::Admin(Panel::Account(me)));
     assert!(call(&c).board_arrivals());
+}
+
+#[test]
+fn the_space_bar_presses_a_switch() {
+    let mut c = sheet(Page::Sounds, 1280);
+    asked(&mut c);
+    answer(&mut c, View::Library(library(None)));
+    c.appearance.focus = Some(Target::Switch("joinLeaveSound"));
+    c.event(Event::Text(" ".into()), 0);
+    let on = Admin::Preference("joinLeaveSound", true);
+    assert_eq!(c.take_action(), Some(Action::Chat(0, Op::Admin(on))));
+}
+
+#[test]
+fn a_join_sounds_field_takes_a_narrow_windows_whole_row() {
+    let mut c = sheet(Page::Sounds, 700);
+    let [field, button] = [Knob::JoinSound, Knob::Audition].map(|knob| at(&mut c, knob));
+    assert_eq!(field.height, 46);
+    assert!(field.width > 320);
+    assert_eq!(button.x, field.x + field.width as i32 + 12);
 }
 
 #[test]

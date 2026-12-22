@@ -2,7 +2,7 @@
 //! are. A line of text there is seldom a whole number of pixels high, so
 //! the column counts in hundredths and rounds each part where it is put.
 use super::*;
-use crate::controls::{Button, Place, select_height};
+use crate::controls::{Button, Place, native_height};
 use stellarr_ui::text::{Face, centred_in};
 
 /// The line heights, in hundredths of a pixel: a row's name and a
@@ -11,8 +11,6 @@ pub(super) const TITLE: u32 = 2240;
 const DETAIL: u32 = 1885;
 pub(super) const COUNT: u32 = 1920;
 const NOTE: u32 = 1740;
-/// A field's line, which a select that is lower stands in the middle of.
-pub(super) const FIELD_LINE: i32 = 4400;
 
 pub(super) fn px(hundredths: i32) -> i32 {
     (hundredths + 50).div_euclid(100)
@@ -242,14 +240,9 @@ impl Column {
     }
     /// A list's closed field.
     pub fn select(&mut self, knob: Knob, label: &'static str) {
-        let tall = select_height(self.window);
-        let y = px(self.y + (FIELD_LINE - 100 * tall as i32) / 2);
-        self.item(
-            Rect::new(self.left, y, self.room, tall),
-            Target::Voice(knob),
-            label,
-        );
-        self.y += FIELD_LINE;
+        let r = Rect::new(self.left, px(self.y), self.room, native_height(self.window));
+        self.item(r, Target::Voice(knob), label);
+        self.y += 100 * r.height as i32;
     }
     /// A button as wide as its words, at the column's start.
     pub fn button(&mut self, knob: Knob, button: &Button<'static>) {

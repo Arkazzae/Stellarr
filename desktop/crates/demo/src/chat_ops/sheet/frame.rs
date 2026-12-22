@@ -600,9 +600,8 @@ impl ChatScene {
                     }
                     Paint::Rule(r) => s.fill(*r, edge),
                     Paint::Choice(r, label) if matches!(sheet.scope, Scope::Channel(_)) => {
-                        kit.field(s, *r, Well::Set, at(*r), false);
                         let face = form::field_face(self.geometry.w);
-                        form::paint_native(s, *r, label, face);
+                        kit.native(s, *r, (label, face, INK), 14, at(*r));
                     }
                     Paint::Choice(r, label) => {
                         let open = self

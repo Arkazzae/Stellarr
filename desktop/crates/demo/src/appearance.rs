@@ -479,12 +479,13 @@ impl ChatScene {
             Language(i) => self.pick_locale(languages::ROWS[i]),
         }
     }
-    /// Whether Tab stops at a control: of choices beside each other only at
-    /// one of them.
+    /// Whether Tab stops at a control: not at one that is off, and of
+    /// choices beside each other only at one of them.
     fn tab_stop(&self, items: &[pane::Item], target: Target) -> bool {
         match target {
             Target::Language(_) => self.setting_active(target),
             Target::Looks(knob) => self.look_stop(items, knob),
+            Target::Voice(knob) => self.voice_stop(knob),
             _ => true,
         }
     }
@@ -549,6 +550,8 @@ impl ChatScene {
             Event::Up => activate = a.pressed.take().filter(|v| Some(*v) == hit(self.pointer)),
             Event::Key(Key::Escape) => activate = Some(Target::Close),
             Event::Key(Key::Enter) => activate = a.focus,
+            // Presses a button as it does on the web. A field had it first.
+            Event::Text(text) if text == " " => activate = a.focus,
             Event::Scroll(delta) => {
                 let (nav, list) = (layout.shell.nav, &layout.list);
                 if self.pointer.is_some_and(|(x, y)| nav.contains(x, y)) {

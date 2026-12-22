@@ -500,9 +500,13 @@ impl ChatScene {
         self.take_typed();
         self.appearance.looks = Looks::default();
     }
-    /// Whether Tab stops at a control: of choices beside each other only at
-    /// the one in use, or at the first when none is.
+    /// Whether Tab stops at a control: not at one that cannot be used, and
+    /// of choices beside each other only at the one in use, or at the first
+    /// when none is.
     pub(super) fn look_stop(&self, items: &[Item], knob: Knob) -> bool {
+        if self.look_off(knob) {
+            return false;
+        }
         if !knob.rung() || self.look_on(knob) {
             return true;
         }
@@ -763,29 +767,26 @@ impl ChatScene {
             }
             return value.is_some();
         }
-        match e {
-            Event::Text(text) if text == " " => {
-                self.looks_action(knob);
-                true
-            }
-            Event::Key(key) if knob.rung() => {
-                let items = self.settings_layout().items;
-                let rungs: Vec<_> = (items.iter())
-                    .filter_map(|i| match i.target {
-                        Target::Looks(k) if k.beside(knob) => Some(k),
-                        _ => None,
-                    })
-                    .collect();
-                let from = rungs.iter().position(|k| *k == knob);
-                let Some(to) = from.and_then(|i| rove(*key, i, rungs.len())) else {
-                    return false;
-                };
-                self.appearance.focus = Some(Target::Looks(rungs[to]));
-                self.looks_action(rungs[to]);
-                true
-            }
-            _ => false,
+        let Event::Key(key) = e else {
+            return false;
+        };
+        if !knob.rung() {
+            return false;
         }
+        let items = self.settings_layout().items;
+        let rungs: Vec<_> = (items.iter())
+            .filter_map(|i| match i.target {
+                Target::Looks(k) if k.beside(knob) => Some(k),
+                _ => None,
+            })
+            .collect();
+        let from = rungs.iter().position(|k| *k == knob);
+        let Some(to) = from.and_then(|i| rove(*key, i, rungs.len())) else {
+            return false;
+        };
+        self.appearance.focus = Some(Target::Looks(rungs[to]));
+        self.looks_action(rungs[to]);
+        true
     }
     fn look_written(&mut self, e: &Event, knob: Knob) -> bool {
         let written = self.look_kept(knob);
