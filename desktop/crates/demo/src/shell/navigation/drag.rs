@@ -607,18 +607,21 @@ impl ChatScene {
             let keyboard = space
                 || matches!(e, Event::Key(Key::Enter))
                     && matches!(self.focus.focused, Some(Occupant(..)));
-            if !matches!(e, Event::Down) && !(keyboard && self.rail_key_focus()) {
+            let finger = matches!(e, Event::Lift);
+            if !matches!(e, Event::Down) && !finger && !(keyboard && self.rail_key_focus()) {
                 return false;
             }
-            let Some(d) = self.lift(nav, keyboard, now) else {
+            let Some(mut d) = self.lift(nav, keyboard, now) else {
                 return false;
             };
-            if keyboard {
+            if keyboard || finger {
+                d.active = true;
                 self.shell.settle = None;
                 self.focus.hovered = None;
             }
+            let active = d.active;
             self.shell.navigation.as_mut().unwrap().drag = Some(d);
-            return keyboard;
+            return active;
         };
         let keyboard = d.keys.is_some();
         match e {

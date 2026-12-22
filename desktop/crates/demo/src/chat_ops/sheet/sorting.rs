@@ -197,7 +197,8 @@ impl ChatScene {
         let Some(d) = &mut self.sheet.drag else {
             let keyboard = space || matches!(e, Event::Key(Key::Enter | Key::Submit));
             let sort = match (e, &self.sheet.focus) {
-                (Event::Down, _) => match self.pointer.and_then(|(x, y)| f.hit(x, y)) {
+                (Event::Down | Event::Lift, _) => match self.pointer.and_then(|(x, y)| f.hit(x, y))
+                {
                     Some(Hit::Grip(sort)) => sort,
                     _ => return false,
                 },
@@ -207,6 +208,11 @@ impl ChatScene {
                 _ => return false,
             };
             self.lift_handle(sort, !keyboard, f);
+            if matches!(e, Event::Lift)
+                && let Some(d) = &mut self.sheet.drag
+            {
+                d.active = true;
+            }
             return true;
         };
         if let Some((slots, index)) = &mut d.keys {
@@ -267,6 +273,10 @@ impl ChatScene {
                 }
             }
         }
+    }
+    /// A row of the settings is being carried.
+    pub(crate) fn sheet_carries(&self) -> bool {
+        self.sheet.drag.as_ref().is_some_and(|d| d.active)
     }
     /// While the pointer carries a handle near the top or bottom of the
     /// column, the column scrolls under it, as the web's list does: faster

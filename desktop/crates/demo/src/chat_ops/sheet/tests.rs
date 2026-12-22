@@ -1918,6 +1918,13 @@ fn channels_move_by_their_handles() {
     assert!(s.sheet.open && s.sheet.drag.is_none());
     s.event(Event::Up, 0);
     assert_eq!(moved(&mut s), None);
+    // A finger that held still on a handle carries it before it moves.
+    s.event(Event::Move(g.x + 6, g.y + 6), 0);
+    s.event(Event::Lift, 0);
+    assert!(s.carries());
+    s.event(Event::Leave, 0);
+    s.event(Event::Up, 0);
+    assert!(!s.carries() && moved(&mut s).is_none());
     for w in [360, 1280] {
         s.resize(w, 800);
         let mut surface = Surface::new(w, 800);

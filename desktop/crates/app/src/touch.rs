@@ -2,7 +2,8 @@
 //! every surface takes it without knowing of it. A tap is a press and a
 //! release, and the pointer is gone after it: nothing stays lit. What goes
 //! along with a held pointer goes along with a finger, and anything else
-//! scrolls with it, and on once it lets go.
+//! scrolls with it, and on once it lets go. One that holds still opens the
+//! menu a right click does, and lifts what can be dragged on the way there.
 //!
 //! The distances and times are the ones Chrome uses on the web client's
 //! systems, ui/events/gesture_detection/gesture_configuration_aura.cc.
@@ -12,6 +13,11 @@ use winit::event::{Touch, TouchPhase};
 /// `max_touch_move_in_pixels_for_click`: a finger that went further than
 /// this is no tap.
 const SLOP: f64 = 6.;
+/// `LONG_PRESS` of the web client: how long a finger holds still on a row
+/// before it lifts; and Chrome's own long press, which opens a menu. Both in
+/// milliseconds from its landing.
+const LIFT: u64 = 300;
+const MENU: u64 = 500;
 /// `min_fling_velocity` and `max_fling_velocity`, pixels a second: slower it
 /// stops where the finger leaves it.
 const FLING: (f64, f64) = (30., 17000.);
@@ -38,11 +44,15 @@ pub struct Fingers {
 
 struct Finger {
     id: u64,
-    /// Where it landed.
+    /// Where it landed, and when.
     from: (f64, f64),
+    landed: u64,
     does: Does,
-    /// It landed on what still ran on, which stopped: no tap comes of it.
+    /// It landed on what still ran on, which stopped: nothing comes of it
+    /// but another swipe.
     caught: bool,
+    /// When something comes of holding still.
+    due: Option<u64>,
     /// Its last heights, and when it was there.
     trail: Vec<(u64, f64)>,
 }
@@ -68,8 +78,16 @@ fn point(at: (f64, f64)) -> Event {
 }
 
 impl Fingers {
-    pub fn down(&self) -> bool {
+    fn down(&self) -> bool {
         self.first.is_some()
+    }
+    /// Whether what it came down on has to stay under it.
+    pub fn busy(&self) -> bool {
+        self.first.as_ref().is_some_and(|f| f.does != Does::Over)
+    }
+    /// When a finger will have held still for long enough.
+    pub fn due(&self) -> Option<u64> {
+        self.first.as_ref()?.due
     }
     /// Whether a move of the pointer is a finger's own: X11 takes the pointer
     /// to a finger before it tells of the finger.
@@ -94,6 +112,7 @@ impl Fingers {
             if first.does == Does::Rest {
                 first.does = Does::Over;
             }
+            first.due = None;
             return;
         }
         let (x, y) = whole(at);
@@ -114,8 +133,10 @@ impl Fingers {
         self.first = Some(Finger {
             id,
             from: at,
+            landed: now,
             does: if page { Does::Hold } else { Does::Rest },
             caught,
+            due: (!page && !caught).then_some(now + LIFT),
             trail: vec![(now, at.1)],
         });
     }
@@ -129,9 +150,12 @@ impl Fingers {
         }
         finger.trail.retain(|&(then, _)| then + TRAIL >= now);
         finger.trail.push((now, at.1));
+        let (dx, dy) = (at.0 - finger.from.0, at.1 - finger.from.1);
+        let far = dx.hypot(dy);
+        if far > SLOP {
+            finger.due = None;
+        }
         if finger.does == Does::Rest {
-            let (dx, dy) = (at.0 - finger.from.0, at.1 - finger.from.1);
-            let far = dx.hypot(dy);
             if far <= SLOP {
                 return;
             }
@@ -160,6 +184,36 @@ impl Fingers {
             }
             Does::Rest | Does::Over => {}
         }
+    }
+
+    /// What comes of a finger that has held still until `now`.
+    pub fn hold(&mut self, now: u64, glass: &mut dyn Glass) {
+        let Some(finger) = self.first.as_mut() else {
+            return;
+        };
+        if finger.due.is_none_or(|due| now < due) {
+            return;
+        }
+        if now < finger.landed + MENU {
+            finger.due = Some(finger.landed + MENU);
+            glass.send(point(finger.from));
+            glass.send(Event::Lift);
+            if glass.ask(&ChatScene::carries) {
+                finger.does = Does::Hold;
+            } else {
+                glass.send(Event::Leave);
+            }
+            return;
+        }
+        // Still there: it wants the menu rather than to carry the row.
+        finger.due = None;
+        if std::mem::replace(&mut finger.does, Does::Over) == Does::Hold {
+            glass.send(Event::Leave);
+            glass.send(Event::Up);
+        }
+        glass.send(point(finger.from));
+        glass.send(Event::Secondary);
+        glass.send(Event::Leave);
     }
 
     fn lift(&mut self, id: u64, now: u64, glass: &mut dyn Glass) {
@@ -380,6 +434,36 @@ mod tests {
         s.told();
         s.follow(&mut fingers, touch(1, Ended, (x, y)), 90);
         assert!(s.told().is_empty() && !fingers.down());
+    }
+
+    #[test]
+    fn a_finger_that_holds_still_opens_the_menu_and_does_not_tap() {
+        let (mut fingers, mut s) = (Fingers::default(), screen());
+        let (x, y) = (s.field().0, 300.);
+        let there = format!("Move({}, 300)", x.floor());
+        s.follow(&mut fingers, touch(1, Started, (x, y)), 1000);
+        assert_eq!(fingers.due(), Some(1300));
+        fingers.hold(1299, &mut s);
+        assert!(s.told().is_empty());
+        // Nothing there can be dragged.
+        fingers.hold(1300, &mut s);
+        assert_eq!(s.told(), [there.as_str(), "Lift", "Leave"]);
+        assert_eq!(fingers.due(), Some(1500));
+        s.follow(&mut fingers, touch(1, Moved, (x + 3., y)), 1400);
+        fingers.hold(1500, &mut s);
+        assert_eq!(s.told(), [there.as_str(), "Secondary", "Leave"]);
+        assert!(!fingers.busy() && fingers.due().is_none());
+        s.follow(&mut fingers, touch(1, Moved, (x, y + 90.)), 1600);
+        s.follow(&mut fingers, touch(1, Ended, (x, y + 90.)), 1610);
+        assert!(s.told().is_empty());
+        // One that set out, or that another joined, waits for nothing.
+        s.follow(&mut fingers, touch(1, Started, (x, y)), 2000);
+        s.follow(&mut fingers, touch(1, Moved, (x, y + 9.)), 2010);
+        assert!(fingers.due().is_none());
+        s.follow(&mut fingers, touch(1, Ended, (x, y + 9.)), 2300);
+        s.follow(&mut fingers, touch(1, Started, (x, y)), 3000);
+        s.follow(&mut fingers, touch(2, Started, (x, y)), 3010);
+        assert!(fingers.due().is_none());
     }
 
     #[test]

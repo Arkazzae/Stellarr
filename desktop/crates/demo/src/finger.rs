@@ -32,6 +32,10 @@ impl ChatScene {
             || self.trim_held()
             || self.gallery_held()
     }
+    /// A row is being dragged, in the rail or in the settings.
+    pub fn carries(&self) -> bool {
+        self.dragging_rail() || self.sheet_carries()
+    }
     /// Words are typed or picked where the pointer is.
     pub fn field_under(&self) -> bool {
         self.cursor() == Cursor::Text

@@ -531,6 +531,43 @@ fn a_group_folds_over_two_hundred_ms_and_then_rests() {
 }
 
 #[test]
+fn a_finger_that_holds_still_lifts_a_row_and_then_gets_its_menu() {
+    let mut s = scene();
+    s.composer_permissions(vec!["manageChannels".into()]);
+    // It is carried before the finger moves at all, and lands like any other.
+    for e in [point(&s, Channel(0), 4), Event::Lift] {
+        s.event(e, 0);
+    }
+    assert!(s.carries());
+    for e in [point(&s, Channel(1), 23), Event::Up] {
+        s.event(e, 0);
+    }
+    let (_, moved) = asked(&mut s).unwrap();
+    let mut s = scene();
+    s.composer_permissions(vec!["manageChannels".into()]);
+    drag(&mut s, Channel(0), 4, Channel(1));
+    assert_eq!(asked(&mut s).unwrap().1, moved);
+    // Held on, it is put back and its menu opens.
+    let at = |s: &ChatScene| point(s, Channel(1), 4);
+    let mut s = scene();
+    s.composer_permissions(vec!["manageChannels".into()]);
+    for e in [at(&s), Event::Lift, Event::Leave, Event::Up] {
+        s.event(e, 0);
+    }
+    assert!(!s.carries() && asked(&mut s).is_none());
+    for e in [at(&s), Event::Secondary, Event::Leave] {
+        s.event(e, 0);
+    }
+    assert!(s.shell.channel_menu.is_some());
+    // Who may not sort the channels has nothing to lift.
+    let mut s = scene();
+    for e in [at(&s), Event::Lift] {
+        s.event(e, 0);
+    }
+    assert!(!s.carries());
+}
+
+#[test]
 fn drag_scroll_is_timed_and_bounded() {
     let mut s = scene();
     s.composer_permissions(vec!["manageChannels".into()]);

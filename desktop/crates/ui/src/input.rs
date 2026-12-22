@@ -13,6 +13,9 @@ pub enum Event {
     /// A mouse wheel's notches in pixels toward the end, which a scene may
     /// ease to as Chrome does, see `animation::ScrollCurve`.
     Wheel(i64),
+    /// A finger has held still for a moment: a row under the pointer that can
+    /// be dragged comes along with it from now on, until `Up`.
+    Lift,
     /// A finger let go at this place while it scrolled, at so many pixels a
     /// second toward the end, see `animation::FlingCurve`. At 0 one that
     /// still runs stops.

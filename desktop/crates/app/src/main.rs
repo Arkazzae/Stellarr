@@ -30,7 +30,7 @@ use stellarr_ui::paint::Surface;
 use winit::{
     application::ApplicationHandler,
     dpi::{LogicalPosition, LogicalSize, PhysicalPosition},
-    event::{DeviceEvent, DeviceId, WindowEvent},
+    event::{DeviceEvent, DeviceId, Touch, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy},
     window::{
         CursorIcon, ResizeDirection, UserAttentionType, Window, WindowAttributes, WindowId,
@@ -883,6 +883,27 @@ impl State {
     /// A finger on a window, or the pointer in it, one of which the layout
     /// is for. True when that is all of the event.
     fn pointed(&mut self, role: Role, event: &WindowEvent, now: u64) -> bool {
+        match event {
+            WindowEvent::Touch(t) => self.finger(role, Some(t), now),
+            WindowEvent::CursorMoved { .. } => {
+                if self.win(role).is_some_and(|win| win.fingers.echo()) {
+                    return true;
+                }
+                if let Some(chat) = self.scene.shortcut_scene()
+                    && chat.pointer_coarse(false)
+                {
+                    self.redraw(Cause::Input);
+                }
+                return false;
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    /// Follows a finger on a window: by what the window told, or by the clock
+    /// while it holds still.
+    fn finger(&mut self, role: Role, told: Option<&Touch>, now: u64) {
         let Self {
             main,
             popout,
@@ -895,36 +916,55 @@ impl State {
             Role::Popout => popout.as_mut(),
             Role::Pip => pip.as_mut(),
         };
-        let Some(win) = win else { return false };
-        let mut changed = false;
-        let finger = match event {
-            WindowEvent::Touch(t) => {
-                let mut shown = Shown {
-                    scene: &mut *scene,
-                    role,
-                    now,
-                    changed: false,
-                };
-                win.fingers
-                    .touch(t, win.window.scale_factor(), now, &mut shown);
-                changed = shown.changed;
-                true
-            }
-            WindowEvent::CursorMoved { .. } if win.fingers.echo() => return true,
-            WindowEvent::CursorMoved { .. } => false,
-            _ => return false,
+        let Some(win) = win else { return };
+        let mut shown = Shown {
+            scene: &mut *scene,
+            role,
+            now,
+            changed: false,
         };
-        // Its controls grow for a finger once it has lifted: what it came
-        // down on stays under it until then.
-        if !win.fingers.down()
-            && let Some(chat) = scene.shortcut_scene()
+        match told {
+            Some(t) => {
+                let scale = win.window.scale_factor();
+                win.fingers.touch(t, scale, now, &mut shown);
+            }
+            None => win.fingers.hold(now, &mut shown),
+        }
+        let mut changed = shown.changed;
+        // Its controls grow for a finger once it is done: what it came down
+        // on stays under it until then. A picture's viewer moves nothing for
+        // one, and has to know it from the mouse.
+        if let Some(chat) = scene.shortcut_scene()
+            && (!win.fingers.busy() || chat.gallery_open())
         {
-            changed |= chat.pointer_coarse(finger);
+            changed |= chat.pointer_coarse(true);
         }
         if changed {
             self.redraw(Cause::Input);
         }
-        finger
+    }
+
+    /// Lets the fingers that held still for long enough do what they hold
+    /// for, and tells when the next one will have.
+    fn hold_fingers(&mut self) -> Option<u64> {
+        let now = self.now();
+        let mut next = None;
+        for role in [Role::Main, Role::Popout, Role::Pip] {
+            let due = |s: &mut Self| s.win(role).and_then(|win| win.fingers.due());
+            if due(self).is_some_and(|at| at <= now) {
+                self.finger(role, None, now);
+            }
+            next = [next, due(self)].into_iter().flatten().min();
+        }
+        next
+    }
+
+    fn win(&mut self, role: Role) -> Option<&mut Win> {
+        match role {
+            Role::Main => Some(&mut self.main),
+            Role::Popout => self.popout.as_mut(),
+            Role::Pip => self.pip.as_mut(),
+        }
     }
 
     fn handle_main(
@@ -1313,6 +1353,7 @@ impl State {
         if self.shots.held().is_some() {
             return;
         }
+        let held = self.hold_fingers();
         let shown = self.main.drawable && !self.main.hidden;
         let main_due = shown.then(|| self.scene.next_frame()).flatten();
         // Only what a check brings is worth a frame.
@@ -1330,7 +1371,11 @@ impl State {
             _ => None,
         };
         let now = Instant::now();
-        let mut next = check.map(|ms| self.start + Duration::from_millis(ms));
+        let mut next = [check, held]
+            .into_iter()
+            .flatten()
+            .min()
+            .map(|ms| self.start + Duration::from_millis(ms));
         // What moves in a window, by what its last frame drew.
         let moving = |win: Option<&Win>| {
             win.filter(|w| w.drawable && !w.hidden && w.retry.is_none())
