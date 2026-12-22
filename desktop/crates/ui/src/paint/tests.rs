@@ -1,4 +1,5 @@
 use super::*;
+use crate::motion::Pose;
 
 const WHITE: Color = Color::rgb(255, 255, 255);
 
@@ -716,5 +717,48 @@ fn outside_corners_stay_in_the_atlas_and_draw_as_the_cpu_does() {
         }
         assert_eq!(rec.commands().len(), 4);
         assert!(cpu.pixels() == replay.pixels(), "at {scale}");
+    }
+}
+
+#[test]
+fn what_is_nudged_is_the_same_picture_some_device_pixels_away() {
+    let back = Color::rgb(1, 2, 3);
+    let draw = |s: &mut Surface| {
+        let r = Rect::new(9, 9, 32, 32);
+        s.rounded(r, 16, Color::rgb(200, 90, 20));
+        s.border(r, 16, 2, Color::rgb(20, 90, 200));
+        s.with_clip(Rect::new(9, 9, 20, 11), |s| {
+            s.fill(r, Color::rgb(90, 200, 20))
+        });
+        // About its own middle, which is nudged with it.
+        s.group(Pose::faded(0.5).scaled(0.7), r, |s| {
+            s.rounded(r, 6, Color::rgb(240, 240, 240))
+        });
+    };
+    let by = (-1i32, 2i32);
+    let paint = |by| {
+        let mut s = Surface::scaled(50, 50, 1.5);
+        s.clear(back);
+        s.nudged(by, draw);
+        // Only what was drawn in there.
+        assert_eq!(s.device(Rect::new(2, 2, 2, 2)), Rect::new(3, 3, 3, 3));
+        s
+    };
+    let (at, off) = (paint((0, 0)), paint(by));
+    let width = at.device_width() as i32;
+    let pixel = |s: &Surface, x: i32, y: i32| {
+        if (0..width).contains(&x) && (0..width).contains(&y) {
+            s.pixels().as_chunks::<4>().0[(y * width + x) as usize]
+        } else {
+            [1, 2, 3, 255]
+        }
+    };
+    for (x, y) in (0..width * width).map(|i| (i % width, i / width)) {
+        let (a, b) = (pixel(&off, x, y), pixel(&at, x - by.0, y - by.1));
+        // The group's edges are mixed at another place, give or take one.
+        assert!(
+            a.iter().zip(b).all(|(a, b)| a.abs_diff(b) <= 1),
+            "({x}, {y}): {a:?} for {b:?}"
+        );
     }
 }

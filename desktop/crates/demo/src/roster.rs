@@ -237,6 +237,32 @@ impl ChatScene {
         let over = CAPTION * if second { 2. } else { 1. };
         (10. * (over - over.round())).round() as i32
     }
+    /// How many device pixels from its place the web has `r`, a part of the
+    /// row of person `i` laid out from the left. The line it starts past is
+    /// whole device pixels, at 150 % thinner than a logical one, and the
+    /// captions over it end on a fraction.
+    fn row_nudge(&self, s: &Surface, i: usize, r: Rect) -> (i32, i32) {
+        let scale = f64::from(s.scale());
+        if scale == 1. {
+            return (0, 0);
+        }
+        let line = if self.over_room() {
+            0.
+        } else {
+            (scale + 1e-3).floor().max(1.) - scale
+        };
+        // The column's faces stand in the middle of what the line leaves.
+        let across = if self.geometry.roster.width == 60 {
+            (line - scale) / 2.
+        } else {
+            line
+        };
+        let down = f64::from(self.row_rest(i)) * scale / 10.;
+        let (at, to) = (s.device(r), |v: i32, more: f64| {
+            (f64::from(v) * scale + more + 0.5).floor() as i32
+        });
+        (to(r.x, across) - at.x, to(r.y, down) - at.y)
+    }
     pub(super) fn paint_roster(&self, s: &mut Surface) {
         let g = &self.geometry;
         let r = g.roster;
@@ -349,20 +375,35 @@ impl ChatScene {
             row
         } else {
             let lit = level(s, "people.row", over);
-            self.rail_wash(s, row, 10, OVER, lit);
+            s.nudged(self.row_nudge(s, i, row), |s| {
+                self.rail_wash(s, row, 10, OVER, lit)
+            });
             Rect::new(row.x + 8, row.y + 6, 32, 32)
         };
         // In a call the ring speaks in place of the dot.
         let speaking = seated && self.speaking(&m.id);
-        self.speaking_ring(s, "people", face, &m.id, speaking);
-        let presence = (!seated).then_some(m.presence.as_str());
-        self.person_face(s, face, &m.id, presence, PANEL);
+        let by = self.row_nudge(s, i, face);
+        s.nudged(by, |s| {
+            self.speaking_ring(s, "people", face, &m.id, speaking);
+            self.bare_face(s, face, &m.id, seated || online(m));
+        });
+        if !seated {
+            // Its corner falls on another fraction than the face's.
+            let (x, y, size) = (face.x, face.y, face.width);
+            let by = self.row_nudge(s, i, view::dot_box(x, y, size));
+            let tones = &self.appearance.tones;
+            s.nudged(by, |s| {
+                view::presence_dot(s, x, y, size, &m.presence, PANEL, tones)
+            });
+        }
         if mini {
-            // `brightness(1.08)`, as near as a wash of white comes to it.
-            if over {
-                s.rounded(row, 16, Color::rgba(255, 255, 255, 15));
-            }
-            self.rail_focus_in(s, main, row, 16);
+            s.nudged(by, |s| {
+                // `brightness(1.08)`, as near as a wash of white comes to it.
+                if over {
+                    s.rounded(row, 16, Color::rgba(255, 255, 255, 15));
+                }
+                self.rail_focus_in(s, main, row, 16);
+            });
             return;
         }
         // The button lies over the name's end: the name does not move.
@@ -372,7 +413,9 @@ impl ChatScene {
         let y = LineBox::centred_in(14, 14 * 130, row.y, row.height);
         label_face(s, row.x + 52, y, right, &m.display_name, name, INK);
         let inner = Rect::new(row.x + 8, row.y, row.width - 16, row.height);
-        self.rail_focus_in(s, main, inner, 10);
+        s.nudged(self.row_nudge(s, i, inner), |s| {
+            self.rail_focus_in(s, main, inner, 10)
+        });
         let Some(b) = self.person_more(row) else {
             return;
         };

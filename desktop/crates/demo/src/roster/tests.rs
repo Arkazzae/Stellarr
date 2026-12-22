@@ -961,3 +961,74 @@ fn only_people_who_are_away_are_drawn_at_sixty_percent() {
     assert!(layer.area.intersection(away).is_some());
     assert!(layer.area.intersection(seated).is_none());
 }
+
+/// Measured on the web at 150 %, where the line beside the list is one device
+/// pixel and a caption 21.6 px tall: no logical pixel says where a face is.
+#[test]
+fn faces_stand_on_the_browsers_device_pixels() {
+    // The first column and row of pixels a face is drawn on.
+    let corner = |scene: &ChatScene, s: &Surface, i: usize| {
+        let mut at = None;
+        scene.roster_rows(|j, r| at = at.or((j == i).then_some(r)));
+        let mut r = at.unwrap();
+        if r.width > 32 {
+            r = Rect::new(r.x + 8, r.y + 6, 32, 32);
+        }
+        let d = s.device(Rect::new(r.x - 3, r.y - 3, 36, 36));
+        let pixels = s.pixels().as_chunks::<4>().0;
+        let pixel = |x: i32, y: i32| pixels[(y * s.device_width() as i32 + x) as usize];
+        let hit = |x, y| pixel(x, y) != pixel(d.x, d.y);
+        let (xs, ys) = (d.x..d.x + d.width as i32, d.y..d.y + d.height as i32);
+        (
+            xs.clone().find(|&x| ys.clone().any(|y| hit(x, y))).unwrap(),
+            ys.clone().find(|&y| xs.clone().any(|x| hit(x, y))).unwrap(),
+        )
+    };
+    // The same of the first person's dot, without its keyline.
+    let dot = |scene: &ChatScene, s: &Surface| {
+        let mut at = None;
+        scene.roster_rows(|_, r| at = at.or(Some(r)));
+        let (r, tone) = (at.unwrap(), scene.appearance.tones.presence_online);
+        let (x, y) = if r.width > 32 { (8, 6) } else { (0, 0) };
+        let d = s.device(Rect::new(r.x + x + 25, r.y + y + 25, 10, 10));
+        let pixels = s.pixels().as_chunks::<4>().0;
+        let green = |x: i32, y: i32| {
+            let [r, g, b, _] = pixels[(y * s.device_width() as i32 + x) as usize];
+            r.abs_diff(tone.r) < 24 && g.abs_diff(tone.g) < 24 && b.abs_diff(tone.b) < 24
+        };
+        let (xs, ys) = (d.x..d.x + d.width as i32, d.y..d.y + d.height as i32);
+        (
+            xs.clone().find(|&x| ys.clone().any(|y| green(x, y))),
+            ys.clone().find(|&y| xs.clone().any(|x| green(x, y))),
+        )
+    };
+    // The list 264 px wide at 1176 with one person under the second caption,
+    // and the column of faces, 60 px wide at 1220.
+    for (scale, listed, last, column) in [
+        (1., (1197, 92), (1197, 349), (1235, 54)),
+        (1.5, (1795, 137), (1795, 524), (1852, 81)),
+        (2., (2394, 183), (2394, 698), (2469, 108)),
+    ] {
+        let draw = |w: u32, scene: &ChatScene| {
+            let mut s = Surface::scaled(w, 420, scale);
+            scene.draw(&mut s);
+            s
+        };
+        let scene = people(1440, 420);
+        let s = draw(1440, &scene);
+        assert_eq!(corner(&scene, &s, 0), listed, "at {scale}");
+        assert_eq!(corner(&scene, &s, 5), last, "at {scale}");
+        if scale == 1.5 {
+            assert_eq!(dot(&scene, &s), (Some(1836), Some(178)));
+        }
+        let mut scene = people(1280, 420);
+        scene.activate(Control::Roster);
+        scene.relayout();
+        assert_eq!(scene.geometry.roster.width, 60);
+        let s = draw(1280, &scene);
+        assert_eq!(corner(&scene, &s, 0), column, "at {scale}");
+        if scale == 1.5 {
+            assert_eq!(dot(&scene, &s), (Some(1892), Some(122)));
+        }
+    }
+}

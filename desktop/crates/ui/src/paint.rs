@@ -123,6 +123,8 @@ pub struct Surface {
     scale: f32,
     /// The size the view lays out at, in logical pixels.
     logical: (u32, u32),
+    /// How far right and down of its place a box lands, in device pixels.
+    nudge: (i32, i32),
     pixels: Vec<u8>,
     recording: Option<Box<record::Recorder>>,
     /// In device pixels.
@@ -198,6 +200,7 @@ impl Surface {
             height: dh,
             scale,
             logical: (width, height),
+            nudge: (0, 0),
             pixels: vec![0; size],
             recording: None,
             palette: None,
@@ -224,9 +227,27 @@ impl Surface {
     }
 
     /// Where a logical rectangle lands in device pixels: [device_rect] at
-    /// this surface's scale.
+    /// this surface's scale, and [Surface::nudged] from there.
     pub fn device(&self, r: Rect) -> Rect {
-        device_rect(r, self.scale)
+        let (r, (x, y)) = (device_rect(r, self.scale), self.nudge);
+        Rect::new(
+            r.x.saturating_add(x),
+            r.y.saturating_add(y),
+            r.width,
+            r.height,
+        )
+    }
+
+    /// Draws every box, picture and clip `by` device pixels right and down
+    /// of its place, for what a browser lays out on a fraction no logical
+    /// rectangle can say. Text has a rule of its own and stays, see
+    /// [LineBox](crate::text::LineBox).
+    pub fn nudged<T>(&mut self, by: (i32, i32), draw: impl FnOnce(&mut Self) -> T) -> T {
+        let outer = self.nudge;
+        self.nudge = (outer.0 + by.0, outer.1 + by.1);
+        let out = draw(self);
+        self.nudge = outer;
+        out
     }
 
     /// A logical length, such as a radius or a blur, in device pixels.

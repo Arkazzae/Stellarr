@@ -138,8 +138,8 @@ impl Surface {
             return draw(self);
         }
         let origin = [
-            (area.x as f32 + area.width as f32 * origin.0) * self.scale,
-            (area.y as f32 + area.height as f32 * origin.1) * self.scale,
+            (area.x as f32 + area.width as f32 * origin.0) * self.scale + self.nudge.0 as f32,
+            (area.y as f32 + area.height as f32 * origin.1) * self.scale + self.nudge.1 as f32,
         ];
         let map = (pose.opacity > 0.)
             .then(|| Map::new(&pose, origin, self.scale))

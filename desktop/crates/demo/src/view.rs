@@ -111,17 +111,23 @@ pub(super) fn presence_dot(
     line: Color,
     tones: &appearance::Tones,
 ) {
-    // `--av-dot` and `--av-dot-line` for the avatar scale's steps. The
-    // settings' own face is the 32 px one drawn at 36, and keeps its dot.
-    let (dot, keyline) = match size {
-        0..=24 => (8, 2),
-        25..=36 => (10, 2),
-        37..=40 => (12, 2),
-        _ => (16, 3),
+    let at = dot_box(x, y, size);
+    let keyline = if size > 40 { 3 } else { 2 };
+    presence_mark(s, (at.x, at.y), (at.width, keyline), presence, line, tones);
+}
+/// Where that dot lies, its keyline included.
+pub(super) fn dot_box(x: i32, y: i32, size: u32) -> Rect {
+    // `--av-dot` for the avatar scale's steps. The settings' own face is the
+    // 32 px one drawn at 36, and keeps its dot.
+    let dot = match size {
+        0..=24 => 8,
+        25..=36 => 10,
+        37..=40 => 12,
+        _ => 16,
     };
     // 30% of it past the face, to the nearest pixel as Chrome lays it out.
     let by = size as i32 + (dot as i32 * 3 + 5) / 10 - dot as i32;
-    presence_mark(s, (x + by, y + by), (dot, keyline), presence, line, tones);
+    Rect::new(x + by, y + by, dot, dot)
 }
 /// The mark itself, `dot` px across with a `keyline` of `line` in it, which
 /// is also what shows through its cuts.
