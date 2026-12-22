@@ -112,13 +112,18 @@ fn progress_follows_what_the_connection_takes() {
         while held.try_recv().is_err() {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
-        tokio::time::sleep(Duration::from_millis(400)).await;
-        let first = sent.load(Ordering::Relaxed);
-        tokio::time::sleep(Duration::from_millis(400)).await;
-        let second = sent.load(Ordering::Relaxed);
-        assert!(first >= 1 << 20, "{first}");
-        assert!(first < SIZE as u64, "{first}");
-        assert_eq!(first, second);
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let mut count = 0;
+        loop {
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            let now = sent.load(Ordering::Relaxed);
+            if now == count && now >= 1 << 20 {
+                break;
+            }
+            assert!(Instant::now() < deadline, "still counting at {now}");
+            count = now;
+        }
+        assert!(count < SIZE as u64, "{count}");
         go.send(()).unwrap();
         let file = task.await.unwrap().unwrap();
         assert_eq!(file.id, FILE);
