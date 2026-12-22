@@ -90,7 +90,7 @@ fn speaker_status(check: &Check<()>) -> &'static str {
 }
 /// What a check that could not go on says, and its icon. Where the web
 /// sends the person to the browser's settings, this names the system's.
-fn refusal(kind: DeviceKind, why: Trouble, chosen: bool) -> [&'static str; 3] {
+pub(super) fn refusal(kind: DeviceKind, why: Trouble, chosen: bool) -> [&'static str; 3] {
     let (title, icon) = match kind {
         DeviceKind::Microphone => (web!("voice.microphoneNotWorking"), "micSlash"),
         DeviceKind::Speaker => (web!("voice.testSoundNotHear"), "speaker"),

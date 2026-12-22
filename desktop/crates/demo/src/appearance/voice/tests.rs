@@ -246,7 +246,9 @@ fn the_pane_is_left_by_every_way_out() {
             c.event(Event::Key(Key::Escape), 0);
         },
         |c| c.shell.media_open = true,
-        |c| c.open_server_settings(crate::chat_ops::sheet::Pane::Sounds),
+        |c| {
+            c.open_server_settings(crate::chat_ops::sheet::Pane::Sounds);
+        },
     ];
     for (i, leave) in ways.into_iter().enumerate() {
         let mut c = sheet(Page::Voice, 1280);
