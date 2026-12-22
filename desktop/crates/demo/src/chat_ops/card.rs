@@ -3,7 +3,8 @@
 //! pixels; painting, pointing, the keyboard and a screen reader all work
 //! from that one layout, and so does the card's way out after it has closed.
 use super::*;
-use crate::accessibility::{Snapshot, Target, typed::Wrap, words::Word};
+use crate::accessibility::{Snapshot, Target};
+use crate::accessibility::{groups::Groups, states::refuse, typed::Wrap, words::Word};
 use crate::controls::{Button, Look, Place, Screen, State, Well};
 use crate::editor::Under;
 use crate::settings_frame::{Dragged, Scroller};
@@ -710,6 +711,10 @@ pub(crate) struct Said {
     pub on: Option<bool>,
     /// What it stands at, or the sentence that goes with it.
     pub note: String,
+    /// Why what is typed in it was not taken, or nothing.
+    pub refused: String,
+    /// The web's named group of controls it is one of, or nothing.
+    pub within: &'static str,
 }
 impl Said {
     pub fn new(role: Role, name: impl Into<String>) -> Self {
@@ -718,6 +723,8 @@ impl Said {
             name: name.into(),
             on: None,
             note: String::new(),
+            refused: String::new(),
+            within: "",
         }
     }
     pub fn button(name: impl Into<String>) -> Self {
@@ -735,6 +742,12 @@ impl Said {
             ..self
         }
     }
+    pub fn refused(self, why: impl Into<String>) -> Self {
+        Self {
+            refused: why.into(),
+            ..self
+        }
+    }
 }
 
 /// A control that can be reached.
@@ -747,8 +760,8 @@ pub(crate) struct Stop<H> {
     pub scrolls: bool,
     /// The list inside the view that it scrolls with first.
     pub list: Option<Rect>,
-    /// One of the choices of this name: the arrows walk them, and Tab stops
-    /// only at the chosen one.
+    /// One of the choices of this name on the web: the arrows walk them, and
+    /// Tab stops only at the chosen one.
     pub group: &'static str,
     pub said: Said,
 }
@@ -802,11 +815,15 @@ impl<H: Clone + PartialEq> Card<H> {
         found.read(&self.pieces, None);
         let mut all = found.all;
         all.retain(|(_, word)| {
-            let said = |said: &Said| said.name == word.words || said.note == word.words;
+            let said = |stop: &Stop<H>| {
+                let said = &stop.said;
+                let all = [&*said.name, &*said.note, &*said.refused, stop.group];
+                all.contains(&&*word.words)
+            };
             word.words != self.title
                 && word.words != self.detail
                 && word.words.contains(char::is_alphanumeric)
-                && !self.stops.iter().any(|stop| said(&stop.said))
+                && !self.stops.iter().any(said)
         });
         all
     }
@@ -1728,10 +1745,20 @@ impl ChatScene {
         };
         let beside = card.beside().into_iter();
         let mut beside = beside.filter(|(_, word)| word.words != refused).peekable();
+        let mut groups = Groups::default();
+        // Each of these is an alert on the web.
+        let mut refusals = vec![(card.at, refused)];
         for (k, stop) in card.stops.iter().enumerate() {
+            let group = match (stop.group, stop.said.within) {
+                ("", "") => None,
+                ("", name) => Some((Role::Group, name)),
+                (name, _) => Some((Role::RadioGroup, name)),
+            };
+            groups.turn(tree, group);
             while let Some((_, word)) = beside.next_if(|(after, _)| *after <= k) {
                 say(tree, word);
             }
+            groups.hold(tree, stop.at);
             let role = stop.said.role;
             let focused = focus == Some(&stop.hit);
             let node = tree.control(at(k), stop.at, role, &stop.said.name, focused);
@@ -1743,6 +1770,10 @@ impl ChatScene {
             }
             if !stop.said.note.is_empty() {
                 node.set_description(stop.said.note.as_str());
+            }
+            if !stop.said.refused.is_empty() {
+                refuse(node, &stop.said.refused);
+                refusals.push((stop.at, stop.said.refused.as_str()));
             }
             let typed = matches!(
                 role,
@@ -1762,11 +1793,14 @@ impl ChatScene {
                 tree.typed(&whole, if area { Wrap::Paragraphs } else { Wrap::One });
             }
         }
+        groups.turn(tree, None);
         for (_, word) in beside {
             say(tree, word);
         }
-        if !refused.is_empty() {
-            tree.notice(card.at, refused, Live::Assertive);
+        for (i, (r, why)) in refusals.iter().enumerate() {
+            if !why.is_empty() && refusals[..i].iter().all(|(_, told)| told != why) {
+                tree.notice(*r, why, Live::Assertive);
+            }
         }
     }
 }

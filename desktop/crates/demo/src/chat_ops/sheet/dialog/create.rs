@@ -226,13 +226,9 @@ impl ChatScene {
         p.skip(7);
         let hint = web!("shell.serverNamePlaceholder");
         let left = p.x;
-        self.step_field(p, (left, p.w), NAME, label, hint, m.refused.is_some(), full);
-        p.skip(7);
-        let (note, ink) = match m.refused {
-            Some(why) => (why, RED),
-            None => (web!("shell.serverNameDetail"), DIM),
-        };
-        p.para(note, SMALL, 1885, ink);
+        let note = m.refused.unwrap_or(web!("shell.serverNameDetail"));
+        let under = (note, m.refused.is_some());
+        self.step_field(p, (left, p.w), NAME, label, hint, under, full);
         p.skip(2 + 16);
         let label = web!("shell.serverDescription");
         let row = Rect::new(p.x, p.top(), p.w, 21);
@@ -253,9 +249,8 @@ impl ChatScene {
         p.para(label, LABEL, 2080, INK);
         p.skip(7);
         let hint = web!("shell.starterTextChannelName");
-        self.step_channel(p, Glyph::Hash, TEXT, label, hint, false, full);
-        p.skip(7);
-        p.para(&Self::will_create(&text, "#"), SMALL, 1885, DIM);
+        let will = Self::will_create(&text, "#");
+        self.step_channel(p, Glyph::Hash, TEXT, label, hint, (&will, false), full);
         p.skip(2 + 16);
         self.step_switch(
             p,
@@ -268,14 +263,13 @@ impl ChatScene {
             p.skip(2 + 16);
             let label = web!("shell.createServerVoiceChannelName");
             let hint = web!("shell.starterVoiceChannelName");
-            let clash = self.clash();
-            self.step_channel(p, Glyph::Speaker, VOICE, label, hint, clash, full);
-            p.skip(7);
-            if clash {
-                p.para(web!("shell.starterChannelsClash"), SMALL, 1885, RED);
+            let will = Self::will_create(&voice, "");
+            let under = if self.clash() {
+                (web!("shell.starterChannelsClash"), true)
             } else {
-                p.para(&Self::will_create(&voice, ""), SMALL, 1885, DIM);
-            }
+                (&*will, false)
+            };
+            self.step_channel(p, Glyph::Speaker, VOICE, label, hint, under, full);
         }
         p.skip(4);
     }
@@ -284,6 +278,7 @@ impl ChatScene {
         let busy = self.creating();
         self.making_title(p, full);
         p.skip(16);
+        let access = web!("shell.createServerStepAccess");
         for (public, title, detail) in [
             (
                 false,
@@ -307,7 +302,7 @@ impl ChatScene {
             let at = Rect::new(p.x, p.top(), p.w, (below - top).round() as u32);
             let hit = Hit::Act(Act::Access(public));
             let said = Said::new(Role::RadioButton, title).on(on).note(detail);
-            p.choice(at, hit.clone(), "access", busy, said);
+            p.choice(at, hit.clone(), access, busy, said);
             let mut pieces = vec![Piece::Choice(at, hit, on)];
             pieces.push(Piece::Dot(Rect::new(at.x + 15, at.y + 14, 18, 18), on));
             pieces.append(&mut words.pieces);
@@ -316,8 +311,8 @@ impl ChatScene {
         }
         // `.fields` has no part in this step: the margins are their own.
         p.y += 20. - 8.;
-        let label = web!("server.notifications");
-        p.para(label, LABEL, 2080, INK);
+        let notify = web!("server.notifications");
+        p.para(notify, LABEL, 2080, INK);
         p.skip(7);
         let high: u32 = if full { 44 } else { 34 };
         let track = Rect::new(p.x, p.top(), p.w, high + 8);
@@ -337,7 +332,7 @@ impl ChatScene {
             let at = Rect::new(x, track.y + 4, half, high);
             let hit = Hit::Act(Act::Mentions(mentions));
             let said = Said::new(Role::RadioButton, label).on(on);
-            p.choice(at, hit.clone(), "notify", busy, said);
+            p.choice(at, hit.clone(), notify, busy, said);
             let pop = self.appearance.tones.surface_pop;
             let tile = Piece::Tile {
                 at,
@@ -437,7 +432,8 @@ impl ChatScene {
             p.pieces.extend(pieces);
         }
     }
-    /// `.input`, from `span`'s left and as wide.
+    /// `.input`, from `span`'s left and as wide, and what is written under
+    /// it: `note`, or why its words are refused.
     #[allow(clippy::too_many_arguments, reason = "a field and its words")]
     fn step_field(
         &self,
@@ -446,7 +442,7 @@ impl ChatScene {
         field: usize,
         name: &str,
         hint: &str,
-        refused: bool,
+        (note, refused): (&str, bool),
         full: bool,
     ) {
         let (face, tall) = step_text(full);
@@ -454,7 +450,13 @@ impl ChatScene {
         let at = Rect::new(x, p.top(), w, tall as u32);
         let text = Rect::new(x + 15, at.y, w.saturating_sub(30), at.height);
         let busy = self.creating();
-        p.stop(at, hit.clone(), busy, Said::new(Role::TextInput, name));
+        let said = Said::new(Role::TextInput, name);
+        let said = if refused {
+            said.refused(note)
+        } else {
+            said.note(note)
+        };
+        p.stop(at, hit.clone(), busy, said);
         let entry = Entry::new(hit.clone(), self.sheet.field(field), hint, face);
         let pieces = vec![
             Piece::Well(at, hit, Well::Step, refused),
@@ -462,6 +464,8 @@ impl ChatScene {
         ];
         self.unless(p, busy, at, 60, pieces);
         p.y += tall;
+        p.skip(7);
+        p.para(note, SMALL, 1885, if refused { RED } else { DIM });
     }
     fn step_area(&self, p: &mut Pen<Hit>, full: bool) {
         let (face, _) = step_text(full);
@@ -495,7 +499,7 @@ impl ChatScene {
         field: usize,
         name: &str,
         hint: &str,
-        refused: bool,
+        under: (&str, bool),
         full: bool,
     ) {
         let (_, tall) = step_text(full);
@@ -519,7 +523,7 @@ impl ChatScene {
         });
         let taken = size + 10;
         let span = (p.x + taken as i32, p.w.saturating_sub(taken));
-        self.step_field(p, span, field, name, hint, refused, full);
+        self.step_field(p, span, field, name, hint, under, full);
     }
     /// `.switchRow`.
     fn step_switch(&self, p: &mut Pen<Hit>, title: &str, detail: &str, on: bool, act: Act) {

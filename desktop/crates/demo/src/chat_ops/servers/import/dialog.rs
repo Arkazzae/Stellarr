@@ -598,7 +598,7 @@ impl Wizard {
                 Offer {
                     hit: Hit::Kept(kept),
                     label,
-                    group: "history",
+                    group: web!("discordImport.history"),
                     on: self.kept == Some(kept),
                     off: kept != Kept::Structure && !found.message_content,
                     icon: None,

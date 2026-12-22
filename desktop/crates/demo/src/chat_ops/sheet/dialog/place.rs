@@ -281,11 +281,15 @@ impl ChatScene {
         };
         p.pieces
             .push(Piece::Thumb(view, Scroller::Pane, scroll, max));
-        for stop in slice.rows.stops {
-            p.stops.push(Stop {
-                scrolls: true,
-                ..stop
-            });
+        let within = if self.sheet.scope == Scope::NewChannel {
+            web!("channel.placement")
+        } else {
+            web!("section.placement")
+        };
+        for mut stop in slice.rows.stops {
+            stop.scrolls = true;
+            stop.said.within = within;
+            p.stops.push(stop);
         }
         seen
     }
@@ -440,7 +444,9 @@ impl ChatScene {
         });
         let left = end(glyph) + 9;
         let text = Rect::new(left, at.y, (end(at) - 8 - left).max(0) as u32, high);
-        let said = Said::new(Role::TextInput, web!("channel.name"));
+        let said = Said::new(Role::TextInput, web!("channel.name"))
+            .note(self.channel_hint())
+            .refused(s.error.as_str());
         p.stop(text, field.clone(), locked, said);
         let hint = web!("channel.newPlaceholder");
         let face = Face::new(size, 550);
@@ -469,7 +475,9 @@ impl ChatScene {
         let on = self.sheet.focus.as_ref() == Some(&field);
         let mut pieces = self.named_slot(at, on);
         let text = Rect::new(at.x + 10, at.y + 7, at.width - 20, at.height - 14);
-        let said = Said::new(Role::TextInput, web!("section.name"));
+        let said = Said::new(Role::TextInput, web!("section.name"))
+            .note(web!("section.moveHint"))
+            .refused(self.sheet.error.as_str());
         p.stop(at, field.clone(), self.dialog_locked(), said);
         let draft = self.sheet.form.fields.first();
         let mut entry = Entry::new(field, draft, web!("section.name"), face);

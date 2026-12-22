@@ -381,11 +381,7 @@ fn a_reader_is_told_the_notes_and_not_the_picture() {
     let s = on_step(1280, 800, 1);
     let tree = crate::accessibility::Snapshot::new(1., None, Some(&s));
     let said: Vec<_> = tree.items.iter().filter_map(|i| i.node.value()).collect();
-    for words in [
-        "Krok 1 z 3",
-        web!("shell.serverNameDetail"),
-        web!("shell.createServerPreviewTile"),
-    ] {
+    for words in ["Krok 1 z 3", web!("shell.createServerPreviewTile")] {
         assert!(said.contains(&words), "no {words} in {said:?}");
     }
     // The picture beside the form, and what the name's field and the dialog
@@ -398,6 +394,24 @@ fn a_reader_is_told_the_notes_and_not_the_picture() {
     ] {
         assert!(!said.contains(&words), "{words} in {said:?}");
     }
+    let about = |s: &ChatScene, name: &str| {
+        let tree = crate::accessibility::Snapshot::new(1., None, Some(s));
+        let mut all = tree.items.into_iter();
+        let node = all.find(|i| i.node.label() == Some(name)).expect(name).node;
+        (node.description().map(str::to_owned), node.invalid())
+    };
+    let note = web!("shell.serverNameDetail").to_owned();
+    assert_eq!(about(&s, web!("shell.serverName")), (Some(note), None));
+    // A refusal is said of its field and told at once.
+    let mut s = on_step(1280, 800, 2);
+    typed(&mut s, Hit::Field(VOICE), "Ogólny");
+    let clash = web!("shell.starterChannelsClash");
+    let voice = web!("shell.createServerVoiceChannelName");
+    let refused = Some(accesskit::Invalid::True);
+    assert_eq!(about(&s, voice), (Some(clash.to_owned()), refused));
+    let tree = crate::accessibility::Snapshot::new(1., None, Some(&s));
+    let mut alerts = tree.items.iter().filter(|i| i.node.live().is_some());
+    assert!(alerts.any(|i| i.node.label() == Some(clash)));
 }
 
 #[test]
