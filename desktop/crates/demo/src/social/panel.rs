@@ -272,20 +272,21 @@ impl ChatScene {
             return;
         }
         let whole = Rect::new(0, 0, self.geometry.w, h);
-        if let Some(q) = self.ask_question() {
-            s.fill(whole, self.appearance.tones.scrim_strong);
-            self.draw_question(s, &q);
-            return;
-        }
         if self.floating() {
             s.fill(whole, self.appearance.tones.scrim);
         }
         if p.friends.menu.is_some() {
             self.draw_menu(s)
-        } else if !self.rail_only()
+        } else if self.floating()
+            && !self.rail_only()
             && let Some(u) = self.shown_person()
         {
             self.draw_person(s, u)
+        }
+        // A question lies over the drawer it was asked from.
+        if let Some(q) = self.ask_question() {
+            s.fill(whole, self.appearance.tones.scrim_strong);
+            self.draw_question(s, &q);
         }
     }
     /// Somebody the friends lists know, as the card shows a person.
