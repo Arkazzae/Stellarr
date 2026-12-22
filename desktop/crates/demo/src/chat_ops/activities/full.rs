@@ -148,7 +148,7 @@ impl ChatScene {
         if up > 0. {
             let away = (DOCK + 24) as f32 * (1. - up);
             s.group(Pose::faded(up).moved(0., away), r, |s| {
-                s.shadow(r, 18, 14, 40, Color::rgba(0, 0, 0, 128));
+                s.shadow_around(r, 18, 14, 40, Color::rgba(0, 0, 0, 128));
                 s.backdrop(r, 18, GLASS);
                 s.rounded(r, 18, fade(tones.surface_pop, 224));
                 s.border(r, 18, 1, line);

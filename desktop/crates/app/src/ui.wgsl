@@ -135,6 +135,13 @@ fn fragment(q: Quad) -> @location(0) vec4f {
     } else if q.shape.w >= 0.0 {
         // No mask, but a reach: a shadow. shape.y is its deviation.
         alpha = shadow(p, q.rect.zw, q.shape.x, q.shape.y, q.shape.w);
+        if q.shape.z <= -2.0 {
+            // Outside its box alone, which stands -2 - shape.z higher.
+            let at = p - q.shape.w - vec2f(0.0, q.shape.z + 2.0);
+            let size = q.rect.zw - 2.0 * q.shape.w;
+            alpha *= 1.0 - coverage(min(at, size - at - 1.0), q.shape.x);
+            alpha = round(alpha * 255.0) / 255.0;
+        }
     } else {
         let d = min(p, q.rect.zw - p - 1.0);
         let radius = q.shape.x;

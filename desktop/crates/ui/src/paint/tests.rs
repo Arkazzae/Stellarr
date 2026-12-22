@@ -562,6 +562,49 @@ fn a_shadow_falls_off_without_a_step_and_records_one_command() {
 }
 
 #[test]
+fn a_shadow_around_its_box_is_the_same_outside_and_gone_inside() {
+    let ink = Color::rgba(0, 0, 0, 128);
+    for scale in [1., 1.5] {
+        let glass = Rect::new(50, 40, 60, 40);
+        let drawn = |draw: &dyn Fn(&mut Surface)| {
+            let mut s = Surface::scaled(160, 160, scale);
+            s.clear(WHITE);
+            draw(&mut s);
+            s
+        };
+        let whole = drawn(&|s| s.shadow(glass, 12, 14, 40, ink));
+        let around = drawn(&|s| s.shadow_around(glass, 12, 14, 40, ink));
+        let shape = drawn(&|s| s.rounded(glass, 12, Color::rgb(0, 0, 0)));
+        let bytes = |s: &Surface| s.pixels().as_chunks::<4>().0.to_vec();
+        let (whole, around) = (bytes(&whole), bytes(&around));
+        let (mut inside, mut outside) = (0, 0);
+        for ((whole, around), shape) in whole.iter().zip(&around).zip(bytes(&shape)) {
+            match shape[0] {
+                0 => {
+                    inside += 1;
+                    assert_eq!(*around, WHITE.bytes());
+                }
+                255 => {
+                    outside += usize::from(whole[0] < 255);
+                    assert_eq!(around, whole);
+                }
+                // The arcs' own pixels take their share of it.
+                _ => assert!(whole[0] <= around[0]),
+            }
+        }
+        assert!(inside > 0 && outside > 0);
+    }
+    let mut gpu = Surface::recorder(160, 160);
+    gpu.shadow_around(Rect::new(50, 40, 60, 40), 12, 14, 40, ink);
+    gpu.shadow(Rect::new(50, 40, 60, 40), 12, 14, 40, ink);
+    let [around, whole] = gpu.commands() else {
+        panic!("{:?}", gpu.commands())
+    };
+    assert_eq!((around.around(), whole.around()), (Some(14), None));
+    assert_eq!((around.rect, around.blur), (whole.rect, whole.blur));
+}
+
+#[test]
 fn a_pictures_shadow_follows_its_shape_and_is_made_once() {
     // An L: the left half, and the lower right quarter.
     let rgba: Vec<u8> = (0..40 * 40)

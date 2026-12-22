@@ -267,10 +267,14 @@ impl Quads {
             let t = cmd.color;
             let (x, y) = cmd.mask.map_or((-1., -1.), |(x, y)| (x as f32, y as f32));
             // A shadow has neither stroke nor mask: its two lengths take
-            // their places.
-            let (stroke, y) = match cmd.shadow() {
-                Some((sigma, reach)) => (sigma, reach as f32),
-                None => (cmd.stroke.unwrap_or(0) as f32, y),
+            // their places. From -2 down the mask's first says how far below
+            // its box one falls that stays outside it.
+            let (stroke, x, y) = match cmd.shadow() {
+                Some((sigma, reach)) => {
+                    let x = cmd.around().map_or(-1., |drop| -2. - drop as f32);
+                    (sigma, x, reach as f32)
+                }
+                None => (cmd.stroke.unwrap_or(0) as f32, x, y),
             };
             // Negative shape.x selects the immutable picture texture. Reuse
             // the colour slot for its source rectangle, keeping the stride,
@@ -1231,6 +1235,10 @@ mod tests {
             });
             text(s, 60, 170, 13);
         });
+        // A shadow that stays outside the glass it falls from.
+        let glass = Rect::new(440, 40, 140, 52);
+        s.shadow_around(glass, 18, 14, 40, Color::rgba(0, 0, 0, 128));
+        s.rounded(glass, 18, Color::rgba(88, 101, 242, 60));
         let spinner = Rect::new(340, 40, 60, 60);
         s.group(Pose::REST.turned(37.), spinner, |s| {
             s.rounded(spinner, 10, Color::rgb(200, 60, 60));

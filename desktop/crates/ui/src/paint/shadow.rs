@@ -9,7 +9,7 @@
 //! result is within a fifth of one of 255 steps of the exact blur for the
 //! cards here, and within three for a slider's knob. The shader does the same
 //! sum (app/src/ui.wgsl, `shadow`).
-use super::{Color, Command, Rect, Surface, blend};
+use super::{Color, Command, Edge, Rect, Surface, blend};
 use std::f32::consts::FRAC_1_SQRT_2;
 
 /// How far up the arc each strip ends, and its mean half width there, for a
@@ -50,6 +50,11 @@ impl Command {
     /// anything that is not a shadow.
     pub fn shadow(&self) -> Option<(f32, u32)> {
         (self.blur != 0).then(|| lengths(self.blur))
+    }
+    /// How far below its box a shadow falls that stays outside it, in device
+    /// pixels; none for one that also lies under its box.
+    pub fn around(&self) -> Option<u32> {
+        self.stroke.filter(|_| self.blur != 0)
     }
 }
 
@@ -103,8 +108,25 @@ impl Surface {
     /// A soft drop shadow, as CSS `box-shadow: 0 dy blur color` under an
     /// opaque shape. The colour is a literal: a role would replace its alpha.
     pub fn shadow(&mut self, rect: Rect, radius: u32, dy: i32, blur: u32, color: Color) {
-        let mut rect = self.device(rect);
+        self.cast_shadow(rect, radius, (dy, blur), color, false)
+    }
+    /// The same under a shape one sees through: as CSS cuts it, nothing of
+    /// it lies inside the shape. It falls down, never up.
+    pub fn shadow_around(&mut self, rect: Rect, radius: u32, dy: u32, blur: u32, color: Color) {
+        self.cast_shadow(rect, radius, (dy as i32, blur), color, true)
+    }
+    fn cast_shadow(
+        &mut self,
+        rect: Rect,
+        radius: u32,
+        (dy, blur): (i32, u32),
+        color: Color,
+        around: bool,
+    ) {
+        let bare = self.device(rect);
+        let mut rect = bare;
         rect.y += (f64::from(dy) * f64::from(self.scale)).round() as i32;
+        let around = around.then_some((rect.y - bare.y) as u32);
         let radius = self.device_length(radius);
         let blur = (f64::from(blur) * f64::from(self.scale) * 64.).round() as u32;
         if blur == 0 {
@@ -123,7 +145,7 @@ impl Surface {
             rect.height + 2 * reach,
         );
         if self.recording.is_some() {
-            return self.record_shadow(grown, color, radius, blur);
+            return self.record_shadow(grown, color, radius, blur, around);
         }
         let Some(area) = self.clip.intersection(grown) else {
             return;
@@ -134,11 +156,22 @@ impl Surface {
         let columns: Vec<_> = (left..left + area.width as usize)
             .map(|x| shape.across(x))
             .collect();
+        // How far into the bare box a line is, from the nearer of its edges.
+        let inside = |at: i32, length: u32| {
+            let far = length as i32 - 1 - at;
+            usize::try_from(at.min(far)).ok()
+        };
         self.rows(grown, |_, y, row| {
             let down = shape.down(y);
-            for (pixel, across) in row.iter_mut().zip(&columns) {
+            let depth = around.and_then(|_| inside(grown.y + y as i32 - bare.y, bare.height));
+            let edge = depth.map(|depth| Edge::new(depth, radius as usize, 0));
+            for ((pixel, across), x) in row.iter_mut().zip(&columns).zip(area.x..) {
                 let share: f32 = down.iter().zip(across).map(|(a, b)| a * b).sum();
-                blend(pixel, color, (share * 255. + 0.5) as u8);
+                let mut share = (share * 255. + 0.5) as u32;
+                if let Some((edge, x)) = edge.as_ref().zip(inside(x - bare.x, bare.width)) {
+                    share = (share * u32::from(255 - edge.coverage(x)) + 127) / 255;
+                }
+                blend(pixel, color, share as u8);
             }
         });
     }

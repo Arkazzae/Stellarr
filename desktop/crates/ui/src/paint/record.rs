@@ -15,7 +15,8 @@ pub struct Command {
     pub picture: Option<Rect>,
     pub mask: Option<(u32, u32)>,
     /// A shadow's blur in 64ths of a device pixel; 0 for all else. `rect`
-    /// then runs past the box that casts it, see [Command::shadow].
+    /// then runs past the box that casts it, see [Command::shadow], and a
+    /// `stroke` says that it stays outside that box, see [Command::around].
     pub blur: u32,
 }
 
@@ -495,7 +496,14 @@ impl Surface {
         }
     }
 
-    pub(super) fn record_shadow(&mut self, rect: Rect, color: Color, radius: u32, blur: u32) {
+    pub(super) fn record_shadow(
+        &mut self,
+        rect: Rect,
+        color: Color,
+        radius: u32,
+        blur: u32,
+        around: Option<u32>,
+    ) {
         if let Some(clip) = self.clip.intersection(rect) {
             let color = self.resolve(color);
             self.recording.as_mut().unwrap().commands.push(Command {
@@ -503,7 +511,7 @@ impl Surface {
                 clip,
                 color,
                 radius,
-                stroke: None,
+                stroke: around,
                 picture: None,
                 mask: None,
                 blur,
