@@ -580,3 +580,15 @@ fn preview_sound_page() {
         }
     }
 }
+
+/// Every row but the first has a line over it that pushes what is in it half a
+/// pixel down. On a phone, whose list begins 0.39 px under a whole one, that
+/// takes Chrome's buttons to the next row of pixels: 184, 233, 281.
+#[test]
+fn what_is_in_a_sounds_row_stands_under_its_line() {
+    let mut s = opened(420, 720, ADMIN, "owner", Pane::Sounds);
+    reread_sounds(&mut s, &["b1", "b2", "b3"], true);
+    let f = s.sheet_frame();
+    let play = |id: &str| f.rect(&Hit::Act(Act::PlaySound(id.into()))).unwrap().0.y;
+    assert_eq!(["b1", "b2", "b3"].map(play), [184, 233, 281]);
+}

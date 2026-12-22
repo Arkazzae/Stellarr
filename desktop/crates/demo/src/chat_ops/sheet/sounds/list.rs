@@ -5,11 +5,12 @@ use super::super::frame::{Frame, Paint};
 use super::super::piece::{Drawn, Piece, Said};
 use super::super::sorting::Sort;
 use super::*;
+use crate::appearance::rows::{px, snap};
 use crate::controls::{Place, State};
 use std::rc::Rc;
 use stellarr_ui::icons::draw as icon;
 use stellarr_ui::motion::{FAST, Pose};
-use stellarr_ui::text::{Face, centred};
+use stellarr_ui::text::{Face, LineBox};
 
 pub(super) struct Line {
     pub id: String,
@@ -163,18 +164,23 @@ impl Piece for List {
                 at.width + 2 * inset as u32,
                 high,
             );
+            // What is in it stands round the middle of what the line over it
+            // leaves, which is half a pixel lower, and between two pixels.
+            let middle = f.rest + px(high as i32 + i32::from(i > 0)) / 2;
             let of = Rc::new(Of {
                 id: line.id.clone(),
                 row,
+                middle,
                 away: carried.as_ref().map(|c| (c.shift(i), c.from == i)),
             });
-            let middle =
-                |w: u32, h: u32, x: i32| Rect::new(x, row.y + (high as i32 - h as i32) / 2, w, h);
+            let part = |w: u32, h: u32, x: i32| {
+                Rect::new(x, row.y + snap(middle - px(h as i32) / 2), w, h)
+            };
             let mut x = row.x + if self.manage { 7 } else { 11 };
             let mut parts: Vec<(Rect, Hit, Box<dyn Drawn>)> = vec![];
             if self.manage {
                 let (w, h) = if f.touch { (32, 44) } else { (16, 32) };
-                let r = middle(w, h, x);
+                let r = part(w, h, x);
                 let grip = Grip {
                     of: of.clone(),
                     name: line.name.clone(),
@@ -205,7 +211,7 @@ impl Piece for List {
                 ..play
             };
             let hit = Hit::Act(Act::PlaySound(line.id.clone()));
-            parts.push((middle(side, side, x), hit, Box::new(play)));
+            parts.push((part(side, side, x), hit, Box::new(play)));
             let start = x + side as i32 + gap;
             let mut end = row.x + row.width as i32 - (right - 1);
             if self.manage {
@@ -221,7 +227,7 @@ impl Piece for List {
                 ];
                 end -= 2 * side as i32 + 2;
                 for (n, (tool, act)) in tools.into_iter().enumerate() {
-                    let r = middle(side, side, end + n as i32 * (side as i32 + 2));
+                    let r = part(side, side, end + n as i32 * (side as i32 + 2));
                     let off = self.busy;
                     parts.push((r, Hit::Act(act), Box::new(Tool { off, ..tool })));
                 }
@@ -267,11 +273,19 @@ impl Piece for List {
 struct Of {
     id: String,
     row: Rect,
+    /// The middle of what is in it, from its top in 64ths of a pixel.
+    middle: i32,
     /// While a row is carried: how far this one stands from its place, and
     /// whether it is the one.
     away: Option<(i32, bool)>,
 }
 impl Of {
+    /// The line of text in `face` in the middle of the row, whose top is at
+    /// `y` now and which is `leading` hundredths of the letters' size tall.
+    fn line(&self, y: i32, face: Face, leading: u32) -> LineBox {
+        let line = leading * face.size();
+        face.line_below(line, y, self.middle * 25 / 16 - line as i32 / 2)
+    }
     /// `r` where the row is now. The rows that make room slide there.
     fn moved(&self, s: &mut Surface, r: Rect) -> Rect {
         let by = match self.away {
@@ -344,14 +358,15 @@ impl Drawn for Body {
         let (start, end) = self.span;
         let glyph = &self.line.glyph;
         let x = start + (24 - width(glyph, 18) as i32) / 2;
-        draw(s, x, r.y + centred(18, r.height), glyph, 18, INK);
+        let face = Face::regular(18);
+        face.draw(s, x, self.of.line(r.y, face, 100), glyph, INK);
         let ink = if self.line.playing { LILAC } else { INK };
         let long = LENGTH.width(&self.line.length) as i32;
         let x = start + 24 + self.gap;
         let room = (end - long - self.gap - x).max(0) as u32;
         let name = crate::shell::ellipsize_face(&self.line.name, NAME, room);
-        NAME.draw(s, x, r.y + centred(14, r.height), &name, ink);
-        let y = r.y + centred(12, r.height);
+        NAME.draw(s, x, self.of.line(r.y, NAME, 160), &name, ink);
+        let y = self.of.line(r.y, LENGTH, 160);
         LENGTH.draw(s, end - long, y, &self.line.length, DIM);
     }
     fn said(&self) -> Said {
