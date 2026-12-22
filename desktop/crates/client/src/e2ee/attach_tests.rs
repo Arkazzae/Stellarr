@@ -64,6 +64,7 @@ impl Place {
         let (keys, me, [id, peer]) = (self.keys.clone(), self.me.clone(), self.both());
         std::thread::spawn(move || {
             let mut hanging = vec![];
+            let mut sealed: Vec<Vec<u8>> = vec![];
             for stream in listener.incoming() {
                 let mut stream = BufReader::new(stream.unwrap());
                 let mut headers = String::new();
@@ -94,7 +95,18 @@ impl Place {
                         "name": "trasa.txt", "contentType": "text/plain",
                     }),
                     "/api/uploads/encrypted" => {
-                        json!({ "id": "sealed-1", "size": WORDS.len() + 16 })
+                        sealed.push(file_in(&body).to_vec());
+                        let size = sealed.last().unwrap().len();
+                        json!({ "id": format!("sealed-{}", sealed.len()), "size": size })
+                    }
+                    p if p.starts_with("/assets/sealed-") => {
+                        let n: usize = p["/assets/sealed-".len()..].parse().unwrap();
+                        let data = &sealed[n - 1];
+                        let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}", data.len());
+                        let mut stream = stream.into_inner();
+                        write!(stream, "{head}\r\nConnection: close\r\n\r\n").unwrap();
+                        stream.write_all(data).unwrap();
+                        continue;
                     }
                     p if p.ends_with("/encryption/keys") => keys.clone(),
                     p if p.ends_with("/messages") => {
@@ -136,6 +148,13 @@ fn file() -> Waiting {
         data: WORDS.to_vec().into(),
     }
     .into()
+}
+/// The bytes of the one file in a form.
+fn file_in(form: &[u8]) -> &[u8] {
+    let at = |words: &[u8]| form.windows(words.len()).position(|w| w == words);
+    let line = at(b"\r\n").unwrap();
+    // The last line has the boundary once more, with two dashes after it.
+    &form[at(b"\r\n\r\n").unwrap() + 4..form.len() - line - 6]
 }
 fn has(body: &[u8], words: &[u8]) -> bool {
     body.windows(words.len()).any(|w| w == words)
@@ -190,6 +209,61 @@ async fn a_file_leaves_an_encrypted_conversation_only_sealed_and_only_once() {
     assert_eq!(message["attachmentIds"], json!(["sealed-1"]));
     assert!(!message.to_string().contains("trasa"));
     assert!(vault.uploaded.is_empty());
+}
+
+/// What the web calls a file's `preview`: its own upload, its own key.
+#[tokio::test]
+async fn a_photo_takes_a_smaller_copy_along_sealed_like_itself() {
+    let mut photo = vec![];
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut photo, 95)
+        .encode_image(&image::RgbImage::from_fn(1800, 1200, |x, y| {
+            image::Rgb([(x / 8) as u8, (y / 5) as u8, (x ^ y) as u8])
+        }))
+        .unwrap();
+    let (place, f) = Place::new();
+    let (api, asked) = place.serve(false);
+    let (mut vault, mut uploads) = (Vault::default(), Uploads::default());
+    place.open(&f, &mut vault);
+    let file: Waiting = Source::Bytes {
+        name: "trasa.jpg".into(),
+        data: photo.clone().into(),
+    }
+    .into();
+    uploads.start(api.clone(), &vault, place.both(), file.clone(), true);
+    let ready = Upload::Ready(photo.len() as u64);
+    assert_eq!(done(&mut uploads, &mut vault).await, ready);
+    let op = Op::Sealed {
+        conversation: place.id.clone(),
+        peer: place.peer.clone(),
+        text: String::new(),
+        key: crate::new_message_id(),
+        files: vec![file],
+    };
+    let post = social::transfer(api.clone(), op, &vault).unwrap();
+    let post = post.await.unwrap();
+    let Ok(View::Sent(message)) = post.send(&api, &mut vault, &place.me).await else {
+        panic!("not sent")
+    };
+    // The server gets two sealed files and the ids of both. What a photo
+    // starts with and what it is called are in nothing it is sent.
+    let told: Vec<_> = asked.try_iter().collect();
+    let up = |(path, _): &&(String, Vec<u8>)| path == "/api/uploads/encrypted";
+    assert_eq!(told.iter().filter(up).count(), 2);
+    for words in [&photo[..11], b"trasa"] {
+        assert!(!told.iter().any(|(_, body)| has(body, words)));
+    }
+    let posted: Value = serde_json::from_slice(&told.last().unwrap().1).unwrap();
+    assert_eq!(posted["attachmentIds"], json!(["sealed-1", "sealed-2"]));
+    // Whoever has the message's key opens both, each under a key of its own.
+    let shown = message.private_files().next().unwrap();
+    assert_eq!((shown.width, shown.height), (Some(1800), Some(1200)));
+    assert_eq!(shown.preview_url.as_deref(), Some("sealed:sealed-2"));
+    assert!(crate::images::placeholder::decode(&shown.placeholder.unwrap()).is_some());
+    let own = vault.shelf.open(&api, "sealed-1", u64::MAX).await.unwrap();
+    assert!(*own == photo);
+    let copy = vault.shelf.open(&api, "sealed-2", u64::MAX).await.unwrap();
+    let copy = image::load_from_memory(&copy).unwrap();
+    assert_eq!((copy.width(), copy.height()), (1280, 853));
 }
 
 #[tokio::test]

@@ -21,7 +21,7 @@ use std::{
 use tokio::task::{AbortHandle, JoinHandle, JoinSet};
 use zeroize::Zeroizing;
 
-pub(super) mod extras;
+pub(crate) mod extras;
 
 /// How much of a file one frame carries.
 const CHUNK: usize = 64 * 1024;
@@ -298,7 +298,7 @@ fn open(path: PathBuf) -> std::io::Result<(String, String, u64, std::fs::File)> 
     Ok((name, mime_of(&path), meta.len(), file))
 }
 
-pub(super) fn mime_of(path: &Path) -> String {
+pub(crate) fn mime_of(path: &Path) -> String {
     mime_guess::from_path(path)
         .first_or_octet_stream()
         .essence_str()

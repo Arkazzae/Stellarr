@@ -1,11 +1,14 @@
 use super::*;
 use crate::chat_ops::saves::{Count, NOT_SAVED};
-use crate::chat_ops::uploads::{self, Source};
+use crate::chat_ops::uploads::{
+    self, Source,
+    extras::{self, Held},
+};
 use crate::images::{Picture, gallery};
 use crate::social::SEALED;
 use reqwest::multipart::{Form, Part};
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
 };
 use zeroize::Zeroize;
@@ -240,21 +243,16 @@ fn transfer(request: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
 /// at a time.
 static ROOM: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(3);
 
-/// Seals `source` under a key of its own and sends it. `sent` counts the
-/// bytes the connection took, of `total` once the file is sealed.
-pub(super) async fn upload(
+/// Seals `data` under a key of its own and sends it. `sent` counts the bytes
+/// the connection took, of `total` once they are sealed.
+async fn send(
     api: &Api,
-    source: Source,
+    mut data: Bytes,
     sent: Arc<AtomicU64>,
     total: Arc<AtomicU64>,
-) -> ResultWire<File> {
-    let _room = ROOM.acquire().await.map_err(|_| ERROR)?;
-    let (mut file, data) = tokio::task::spawn_blocking(move || -> ResultWire<_> {
-        let mut data = source
-            .read(LIMIT)
-            .filter(|data| !data.is_empty())
-            .ok_or(ERROR)?;
-        let (name, size) = (source.name(), data.len() as u64);
+) -> ResultWire<Sealed> {
+    let size = data.len() as u64;
+    let (data, key, iv) = tokio::task::spawn_blocking(move || -> ResultWire<_> {
         let mut key = Zeroizing::new([0; 32]);
         let mut iv = [0; 12];
         SystemRandom::new()
@@ -268,31 +266,14 @@ pub(super) async fn upload(
                 &mut *data,
             )
             .map_err(|_| INVALID)?;
-        let file = File {
-            id: String::new(),
-            mime: mime_guess::from_path(&name)
-                .first_or_octet_stream()
-                .essence_str()
-                .into(),
-            name,
-            size,
-            key: BASE64.encode(key.as_ref()),
-            iv: BASE64.encode(&iv),
-            poster: None,
-            preview: None,
-            width: Value::Null,
-            height: Value::Null,
-            duration: Value::Null,
-            voice: Value::Null,
-            placeholder: Value::Null,
-        };
-        Ok((file, std::mem::take(&mut *data)))
+        let key = Zeroizing::new(BASE64.encode(key.as_ref()));
+        Ok((std::mem::take(&mut *data), key, BASE64.encode(&iv)))
     })
     .await
     .map_err(|_| ERROR)??;
-    let size = data.len() as u64;
-    total.store(size, Ordering::Relaxed);
-    let part = Part::stream_with_length(uploads::counted(data.into(), sent), size)
+    let sealed = data.len() as u64;
+    total.store(sealed, Ordering::Relaxed);
+    let part = Part::stream_with_length(uploads::counted(data.into(), sent), sealed)
         .file_name("encrypted.bin")
         .mime_str("application/octet-stream")
         .map_err(|_| INVALID)?;
@@ -304,11 +285,74 @@ pub(super) async fn upload(
         .multipart(Form::new().part("file", part)),
     ))
     .await?;
-    file.id = field(&uploaded, "id")?.into();
-    if !http::valid_id(&file.id) || uploaded["size"] != file.size + 16 {
+    let id = field(&uploaded, "id")?;
+    if !http::valid_id(id) || uploaded["size"] != sealed {
         return Err(INVALID);
     }
-    Ok(file)
+    let id = id.into();
+    Ok(Sealed { id, size, key, iv })
+}
+
+/// A picture that goes along with a file, sealed and sent as a file of its
+/// own.
+async fn beside(api: &Api, picture: Option<extras::Picture>) -> ResultWire<Option<Beside>> {
+    let Some((data, mime)) = picture else {
+        return Ok(None);
+    };
+    let mut there = send(api, Zeroizing::new(data), Arc::default(), Arc::default()).await?;
+    Ok(Some(Beside {
+        id: there.id,
+        key: std::mem::take(&mut *there.key),
+        iv: there.iv,
+        mime: mime.into(),
+        size: there.size,
+    }))
+}
+
+/// Seals `source` and sends it with what goes along with it, as the web's
+/// `uploadFile`. Nothing that was measured of it leaves unsealed: the server
+/// has opaque bytes, and the rest is for the message. `sent` and `total`
+/// count the file itself.
+pub(super) async fn upload(
+    api: &Api,
+    source: Source,
+    sent: Arc<AtomicU64>,
+    total: Arc<AtomicU64>,
+) -> ResultWire<File> {
+    let _room = ROOM.acquire().await.map_err(|_| ERROR)?;
+    let name = source.name();
+    let mime = uploads::mime_of(Path::new(&name));
+    let (data, held) = tokio::task::spawn_blocking(move || {
+        let data = source.read(LIMIT).filter(|data| !data.is_empty())?;
+        let held = match source {
+            Source::Path(path) => Held::Disk(path),
+            _ => Held::Memory(bytes::Bytes::from_owner(data.clone())),
+        };
+        Some((data, held))
+    })
+    .await
+    .map_err(|_| ERROR)?
+    .ok_or(ERROR)?;
+    let extras = extras::of(&mime, held).await;
+    let mut there = send(api, data, sent, total).await?;
+    let poster = beside(api, extras.poster).await?;
+    let preview = beside(api, extras.preview).await?;
+    let (width, height) = extras.size.unzip();
+    Ok(File {
+        id: there.id,
+        name,
+        size: there.size,
+        mime,
+        key: std::mem::take(&mut *there.key),
+        iv: there.iv,
+        poster,
+        preview,
+        width: json!(width),
+        height: json!(height),
+        duration: json!(extras.seconds),
+        voice: Value::Null,
+        placeholder: json!(extras.placeholder),
+    })
 }
 
 // A blocking write may finish after the transfer was dropped. Leave the file

@@ -552,8 +552,11 @@ impl Outgoing {
             sealed: None,
         })
     }
+    /// Every upload the message has to list, a file's poster and smaller copy
+    /// after it: one that names a file it does not list stays sealed.
     pub(crate) fn ids(&self) -> Vec<String> {
-        self.files.iter().map(|f| f.id().to_owned()).collect()
+        let all = self.files.iter().flat_map(|f| f.ids());
+        all.map(str::to_owned).collect()
     }
     fn seal(&mut self, epoch: &Epoch, key: &str, text: &str) -> ResultWire<Value> {
         if let Some((_, sealed)) = self

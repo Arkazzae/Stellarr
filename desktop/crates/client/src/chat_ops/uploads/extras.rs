@@ -17,37 +17,45 @@ const LARGEST: u64 = 64 * 1024 * 1024;
 static OPEN: Semaphore = Semaphore::const_new(2);
 
 /// The file as it is about to be sent.
-pub(in crate::chat_ops) enum Held {
+pub(crate) enum Held {
     Disk(PathBuf),
     Memory(Bytes),
 }
 
-/// A picture beside the file: its field, name, type and bytes.
-type Beside = (&'static str, &'static str, &'static str, Vec<u8>);
+/// A picture that goes beside the file: its bytes and type.
+pub(crate) type Picture = (Vec<u8>, &'static str);
 
 #[derive(Default)]
-pub(in crate::chat_ops) struct Extras {
-    fields: Vec<(&'static str, String)>,
-    pictures: Vec<Beside>,
+pub(crate) struct Extras {
+    pub seconds: Option<f64>,
+    pub size: Option<(u32, u32)>,
+    pub placeholder: Option<String>,
+    /// A frame of a video.
+    pub poster: Option<Picture>,
+    /// A smaller copy of a picture.
+    pub preview: Option<Picture>,
 }
 
 impl Extras {
-    fn size(&mut self, (width, height): (u32, u32)) {
-        self.fields.push(("width", width.to_string()));
-        self.fields.push(("height", height.to_string()));
-    }
-    fn length(&mut self, seconds: Option<f64>) {
-        if let Some(seconds) = seconds.filter(|s| *s > 0.) {
-            self.fields.push(("durationSeconds", seconds.to_string()));
-        }
-    }
     /// Adds them to the form that holds the file.
     pub(in crate::chat_ops) fn beside(self, mut form: Form) -> Form {
-        for (name, value) in self.fields {
-            form = form.text(name, value);
+        if let Some(seconds) = self.seconds {
+            form = form.text("durationSeconds", seconds.to_string());
         }
-        for (field, name, kind, bytes) in self.pictures {
-            if let Ok(part) = Part::bytes(bytes).file_name(name).mime_str(kind) {
+        if let Some((width, height)) = self.size {
+            form = form.text("width", width.to_string());
+            form = form.text("height", height.to_string());
+        }
+        if let Some(text) = self.placeholder {
+            form = form.text("placeholder", text);
+        }
+        for (field, picture) in [("poster", self.poster), ("preview", self.preview)] {
+            let Some((bytes, kind)) = picture else {
+                continue;
+            };
+            let end = if kind == "image/jpeg" { "jpg" } else { "webp" };
+            let part = Part::bytes(bytes).file_name(format!("{field}.{end}"));
+            if let Ok(part) = part.mime_str(kind) {
                 form = form.part(field, part);
             }
         }
@@ -66,43 +74,35 @@ fn picture(held: Held) -> Option<Extras> {
         }
     };
     let measured = measured::measure(&data)?;
-    let mut extras = Extras::default();
-    extras.size((measured.width, measured.height));
-    if let Some(text) = measured.placeholder {
-        extras.fields.push(("placeholder", text));
-    }
-    if let Some((bytes, kind)) = measured.preview {
-        let name = if kind == "image/jpeg" {
-            "preview.jpg"
-        } else {
-            "preview.webp"
-        };
-        extras.pictures.push(("preview", name, kind, bytes));
-    }
-    Some(extras)
+    Some(Extras {
+        size: Some((measured.width, measured.height)),
+        placeholder: measured.placeholder,
+        preview: measured.preview,
+        ..Extras::default()
+    })
 }
 
 fn playable(held: Held, video: bool) -> Option<Extras> {
     // Only files on this computer play; what is pasted is a picture.
     let Held::Disk(path) = held else { return None };
     let described = clip::describe(&path, video, PATIENCE)?;
-    let mut extras = Extras::default();
-    extras.length(described.seconds);
-    if let Some(size) = described.size.filter(|_| video) {
-        extras.size(size);
-    }
-    if let Some((width, height, rgba)) = described.first {
-        let still = image::RgbaImage::from_raw(width, height, rgba)?;
-        let jpeg = measured::jpeg(still.into())?;
-        extras
-            .pictures
-            .push(("poster", "poster.jpg", "image/jpeg", jpeg));
-    }
-    Some(extras)
+    let poster = match described.first {
+        Some((width, height, rgba)) => {
+            let still = image::RgbaImage::from_raw(width, height, rgba)?;
+            Some((measured::jpeg(still.into())?, "image/jpeg"))
+        }
+        None => None,
+    };
+    Some(Extras {
+        seconds: described.seconds.filter(|s| *s > 0.),
+        size: described.size.filter(|_| video),
+        poster,
+        ..Extras::default()
+    })
 }
 
 /// What is known of a file of the type `mime`.
-pub(in crate::chat_ops) async fn of(mime: &str, held: Held) -> Extras {
+pub(crate) async fn of(mime: &str, held: Held) -> Extras {
     within(mime, held, PATIENCE).await
 }
 async fn within(mime: &str, held: Held, patience: Duration) -> Extras {
@@ -149,13 +149,10 @@ mod tests {
             let (free, busy) = std::sync::mpsc::channel::<()>();
             tokio::task::spawn_blocking(move || busy.recv());
             let alone = within("image/png", Held::Memory(png.clone()), Duration::ZERO).await;
-            assert!(alone.fields.is_empty() && alone.pictures.is_empty());
+            assert!(alone.size.is_none() && alone.placeholder.is_none());
             drop(free);
             let measured = of("image/png", Held::Memory(png)).await;
-            assert_eq!(
-                measured.fields[..2],
-                [("width", "40".to_owned()), ("height", "20".to_owned())]
-            );
+            assert_eq!(measured.size, Some((40, 20)));
         });
     }
 }
