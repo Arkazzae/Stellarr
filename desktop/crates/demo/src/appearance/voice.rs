@@ -6,7 +6,7 @@ use super::pane::{Decor, Item, Layout, Pane, Target};
 use super::switches::Ask;
 use super::*;
 use crate::controls::{Choice, Pick, Range, SWITCH, Select, Spot};
-use crate::shell::{noise_hint, noise_label};
+use crate::shell::{noise_hint, noise_label, opus_ceiling, opus_hint, opus_label};
 use std::borrow::Cow;
 use stellarr_client::chat_ops::{Op, ResultView};
 use stellarr_client::voice::board::{Request, View};
@@ -193,12 +193,8 @@ fn reading(v: &Controller, knob: Knob) -> String {
 }
 fn quality_name(chosen: u8) -> &'static str {
     match chosen {
-        0 => tr!("do 128 kb/s", "up to 128 kb/s", "bis zu 128 kbit/s"),
-        1 => web!("voice.profile.economy"),
-        2 => web!("voice.profile.balanced"),
-        3 => web!("voice.profile.clarity"),
-        4 => web!("voice.profile.premium"),
-        _ => web!("voice.profile.studio"),
+        0 => opus_ceiling(),
+        i => opus_label(i),
     }
 }
 /// The quality as a screen reader says it: its name and its bitrate.
@@ -210,20 +206,6 @@ fn quality_said(chosen: u8) -> String {
             let rate = [32, 64, 96, 128, 256][usize::from(i - 1).min(4)];
             format!("{name}, {rate} kb/s")
         }
-    }
-}
-fn quality_hint(chosen: u8) -> &'static str {
-    match chosen {
-        0 => tr!(
-            "Dobiera się do łącza, od 128 kb/s w dół.",
-            "Follows your connection, from 128 kb/s down.",
-            "Folgen Sie Ihrer Verbindung, von 128 kb/s nach unten."
-        ),
-        1 => web!("voice.profile.economyHint"),
-        2 => web!("voice.profile.balancedHint"),
-        3 => web!("voice.profile.clarityHint"),
-        4 => web!("voice.profile.premiumHint"),
-        _ => web!("voice.profile.studioHint"),
     }
 }
 /// What a choice of a ladder would mean.

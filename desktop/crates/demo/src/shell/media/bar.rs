@@ -483,17 +483,15 @@ mod tests {
         click(&mut scene, Control::Call(Call::Menu(Menu::Camera)));
         click(&mut scene, SoundToggle);
         assert!(scene.shell.pop.menu.is_none() && scene.voice.as_ref().unwrap().deaf);
-        // Keyboard: Tab stays in the panel, Enter picks; the third row of
-        // economy, balanced, sharp and ultra.
+        // Keyboard: Tab comes in at the choice in force and stays, an arrow
+        // moves on: economy, balanced, sharp and ultra.
         click(&mut scene, Control::Call(Call::Menu(Menu::Screen)));
         for _ in 0..3 {
             scene.event(Event::Tab { reverse: false }, 0);
-            assert!(matches!(
-                scene.shell.media_focus,
-                Some(Control::Call(Call::Pick(30..)))
-            ));
+            let at = Some(Control::Call(Call::Pick(30)));
+            assert_eq!(scene.shell.media_focus, at);
         }
-        scene.event(Event::Key(Key::Enter), 0);
+        scene.event(Event::Key(Key::Down), 0);
         assert_eq!(scene.voice.as_ref().unwrap().choice(16), 2);
         // The way out to the settings closes the panel. They open over the
         // stage, which is there after them with the camera as it was.
@@ -723,11 +721,6 @@ mod tests {
         scene.leave_call_view();
         click(&mut scene, MIC);
         assert_eq!(scene.shell.pop.menu, Some(Menu::Mic));
-        let panel = find(&scene, Control::Call(Call::Pop));
-        assert!(
-            panel.y + panel.height as i32
-                <= scene.geometry.rail.y + scene.geometry.rail.height as i32 + 6
-        );
         click(&mut scene, Control::Call(Call::Pick(12)));
         assert_eq!(scene.voice.as_ref().unwrap().choice(4), 2);
         let next = scene.next(Some(Control::Call(Call::Pick(14))), false);

@@ -705,7 +705,7 @@ fn the_soundboard_goes_with_the_rail_under_it() {
     let mut s = in_call(1280, 800);
     press(&mut s, Control::Call(Call::Board));
     let (panel, dock) = (s.board_panel().unwrap(), s.footer_top());
-    assert_eq!(panel.y + panel.height as i32, dock + 6);
+    assert_eq!(panel.y + panel.height as i32, dock + 7);
     // Too narrow for the rail, and its button goes with it.
     s.resize(680, 720);
     s.tick(10);

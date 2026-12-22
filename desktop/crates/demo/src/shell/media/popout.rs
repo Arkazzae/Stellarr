@@ -365,7 +365,7 @@ impl ChatScene {
         });
     }
     pub fn popout_cursor(&mut self) -> Cursor {
-        self.with_popout(|c| match c.board_cursor() {
+        self.with_popout(|c| match c.pop_cursor() {
             Some(cursor) => cursor,
             None if c.call_hit().is_some() => Cursor::Pointer,
             None => Cursor::Default,

@@ -93,8 +93,9 @@ fn the_dock_opens_it_over_itself_and_nothing_else_changes() {
     let at = middle(place(&s, DOCK));
     open(&mut s, DOCK);
     let (panel, rail) = (s.board_panel().unwrap(), s.geometry.rail);
-    assert_eq!((panel.x, panel.width), (rail.x, rail.width));
-    assert_eq!(panel.y + panel.height as i32, s.footer_top() + 6);
+    // Inside the rail's edge, 6 px over the line the dock begins with.
+    assert_eq!((panel.x, panel.width), (rail.x, rail.width - 1));
+    assert_eq!(panel.y + panel.height as i32, s.footer_top() + 7);
     let with = drawn(&s);
     // Its button puts it away again.
     press(&mut s, at);
@@ -116,7 +117,7 @@ fn the_bar_opens_it_at_its_button_and_the_call_stays() {
     let (panel, button) = (s.board_panel().unwrap(), place(&s, BAR));
     assert_eq!(panel.width, 288);
     assert_eq!(panel.x + 144, button.x + button.width as i32 / 2);
-    assert!(panel.y + (panel.height as i32) < button.y);
+    assert_eq!(panel.y + panel.height as i32, button.y - 9);
     assert!(s.stage_panel() && !s.tools.is_open());
     // A press beside it closes it and counts where it landed.
     let muted = s.voice.as_ref().unwrap().muted;

@@ -3,11 +3,33 @@
 //! choices each with a line about the one chosen, and the way out to the full
 //! settings. On a narrow bar, More holds what the bar leaves out.
 use super::*;
+use crate::view::label_face;
 use stellarr_client::voice::{Controller, Source, profile};
 use stellarr_ui::{
     icons::draw as icon,
-    text::{Face, LineBox, centred, centred_in, line_count},
+    motion::{Calm, FAST, Keyframes, Pose, STANDARD},
+    text::{Face, LineBox},
 };
+
+/// `popRise 120ms var(--ease-standard)`.
+pub(crate) const POP_RISE: Keyframes<Pose> = Keyframes::new(
+    120,
+    STANDARD,
+    Pose::REST,
+    &[(0., Pose::faded(0.).moved(0., 4.)), (1., Pose::REST)],
+)
+.calm(Calm::None);
+/// `msgIn 140ms var(--ease-standard)`, which More keeps.
+const MORE_RISE: Keyframes<Pose> = Keyframes::new(
+    140,
+    STANDARD,
+    Pose::REST,
+    &[(0., Pose::faded(0.).moved(0., 8.)), (1., Pose::REST)],
+);
+/// `0 16px 40px oklch(0 0 0 / 0.55)`, the same in every theme.
+const MORE_SHADOW: Color = Color::rgba(0, 0, 0, 140);
+/// How far a finger moves before it scrolls a panel instead of pressing it.
+pub(crate) const SLOP: i32 = 8;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Menu {
@@ -23,11 +45,23 @@ pub(crate) enum Menu {
 #[derive(Default)]
 pub(crate) struct Pop {
     pub(crate) menu: Option<Menu>,
-    scroll: u32,
+    scroll: i32,
+    held: Option<Held>,
     /// The problem notice's diagnostics went to the clipboard.
     pub(crate) copied: bool,
     /// The panel hangs from the bar in the stage's own window.
     pub(crate) popout: bool,
+}
+/// What a press on the panel holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Held {
+    /// A row or the ground between them, from this height and with the rows
+    /// scrolled this far.
+    On(Option<Call>, i32, i32),
+    /// A finger moves the rows, from the same two.
+    Drag(i32, i32),
+    /// The scrollbar's thumb, this far below its top.
+    Thumb(i32),
 }
 impl Pop {
     pub(crate) fn open(&mut self, menu: Menu, popout: bool) {
@@ -62,12 +96,112 @@ enum Row {
     /// One of More's actions: id, icon, label, pressed.
     Action(u8, &'static str, &'static str, bool),
 }
+impl Row {
+    /// What pressing the row does.
+    fn call(&self) -> Option<Call> {
+        match self {
+            Row::Pick(id, ..) => Some(Call::Pick(*id)),
+            Row::Footer(_) => Some(Call::Footer),
+            Row::Action(id, ..) => Some(Call::More(*id)),
+            _ => None,
+        }
+    }
+}
+/// A row with its box, and its top and height in tenths of a pixel: the
+/// web's lines of text add up to fractions.
+struct Placed {
+    row: Row,
+    rect: Rect,
+    top: i32,
+    tall: i32,
+    /// What the row's words have across, where they wrap.
+    room: u32,
+}
 pub(super) struct Laid {
     panel: Rect,
-    inner: Rect,
-    rows: Vec<(Row, Rect)>,
-    content: u32,
+    /// The panel inside its border, where the rows scroll.
+    view: Rect,
+    rows: Vec<Placed>,
+    scroll: i32,
+    /// How far the rows can scroll.
+    most: i32,
+    bar: Option<Bar>,
     anchor: Rect,
+}
+impl Laid {
+    /// What the row under a point does.
+    fn at(&self, at: Option<(i32, i32)>) -> Option<Call> {
+        let (x, y) = at.filter(|&(x, y)| self.view.contains(x, y))?;
+        let mut rows = self.rows.iter().filter(|p| p.rect.contains(x, y));
+        rows.find_map(|p| p.row.call())
+    }
+}
+/// The pixel an edge at so many tenths is painted on.
+fn px(tenths: i32) -> i32 {
+    (tenths + 5).div_euclid(10)
+}
+/// A line of text with its top at so many tenths of a pixel.
+fn line(size: u32, hundredths: u32, top: i32) -> LineBox {
+    LineBox::below(
+        size,
+        hundredths,
+        top.div_euclid(10),
+        10 * top.rem_euclid(10),
+    )
+}
+/// The words of More's actions: 12 px in lines of 15.
+const ACTION: Face = Face::new(12, 400);
+/// The height of More's head, in tenths: 5 px, a line of 22.4, 2, one of
+/// 19.2 and 10.
+const MORE_HEAD: i32 = 586;
+/// What an action's words have of a cell this wide: `side` px of padding,
+/// the 34 px box of its icon and the gap of 9.
+fn action_room(cell: u32, side: i32) -> u32 {
+    cell.saturating_sub(2 * side as u32 + 43)
+}
+/// Where the rows stand from the first one's corner, as x, y, width and
+/// height in tenths of a pixel, and how tall they are together.
+fn stack(rows: &[Row], menu: Menu, width: u32, side: i32, coarse: bool) -> (Vec<[i32; 4]>, i32) {
+    let all = 10 * width as i32;
+    let press = |tall| if coarse { 440 } else { tall };
+    let (mut at, mut y) = (Vec::with_capacity(rows.len()), 0);
+    while let Some(row) = rows.get(at.len()) {
+        let tall = match row {
+            Row::Head(..) if menu == Menu::More => MORE_HEAD,
+            // 8 px, a line of 16.9, 1, one of 19.2 and 4.
+            Row::Head(..) => 491,
+            Row::Caption(_) => 296,
+            // The microphone's many rows have no padding above and below.
+            Row::Pick(..) => press(if menu == Menu::Mic { 340 } else { 368 }),
+            Row::Footer(_) => press(368),
+            Row::Hint(text) => {
+                let lines = Face::new(12, 400).line_count(text, width.saturating_sub(16));
+                100 + 168 * lines as i32
+            }
+            // Its 4 px above fall within the hint's 6 below.
+            Row::Sep => match rows[..at.len()].last() {
+                Some(Row::Hint(_)) => 50,
+                _ => 90,
+            },
+            // Two to a line, 4 px apart, both as tall as the taller.
+            Row::Action(..) => {
+                let cell = (all - 40) / 2;
+                let room = action_room(cell as u32 / 10, side);
+                let pair = &rows[at.len()..rows.len().min(at.len() + 2)];
+                let lines = pair.iter().map(|r| match r {
+                    Row::Action(_, _, text, _) => ACTION.line_count(text, room) as i32,
+                    _ => 0,
+                });
+                let tall = (150 * lines.max().unwrap_or(0) + 120).max(520);
+                at.extend((0..pair.len() as i32).map(|i| [i * (cell + 40), y, cell, tall]));
+                y += tall + if at.len() < rows.len() { 40 } else { 0 };
+                continue;
+            }
+        };
+        at.push([0, y, all, tall]);
+        y += tall;
+    }
+    (at, y)
 }
 
 /// Where an open panel hangs: at its trigger, by its left edge, its width
@@ -78,6 +212,8 @@ pub(crate) struct Hung {
     pub x: i32,
     pub width: u32,
     pub bottom: i32,
+    /// How tall it may be before it scrolls.
+    pub most: u32,
     /// The soundboard stands in More's place, as its second view.
     pub inside: bool,
 }
@@ -86,15 +222,37 @@ pub(crate) struct Hung {
 pub(crate) fn pick(id: u8) -> (u8, u8) {
     ([3, 4, 11, 16][(id / 10).min(3) as usize], id % 10)
 }
-const OPUS: [&str; 6] = [
-    "Opus",
-    "≈32 kb/s",
-    "≈64 kb/s",
-    "≈96 kb/s",
-    "128 kb/s",
-    "256 kb/s",
-];
-fn opus_label(i: u8) -> &'static str {
+/// What each quality aims for, as the web's menu prints it.
+fn opus_detail(i: u8) -> &'static str {
+    match i {
+        0 => opus_ceiling(),
+        1 => "≈32 kb/s",
+        2 => "≈64 kb/s",
+        3 => "≈96 kb/s",
+        4 => "128 kb/s",
+        _ => "256 kb/s",
+    }
+}
+/// What the quality left to the connection stays under.
+pub(crate) fn opus_ceiling() -> &'static str {
+    tr!("do 128 kb/s", "up to 128 kb/s", "bis zu 128 kbit/s")
+}
+/// The line about the chosen quality, under the list and in the settings.
+pub(crate) fn opus_hint(i: u8) -> &'static str {
+    match i {
+        0 => tr!(
+            "Dobiera się do łącza, od 128 kb/s w dół.",
+            "Follows your connection, from 128 kb/s down.",
+            "Folgen Sie Ihrer Verbindung, von 128 kb/s nach unten."
+        ),
+        1 => web!("voice.profile.economyHint"),
+        2 => web!("voice.profile.balancedHint"),
+        3 => web!("voice.profile.clarityHint"),
+        4 => web!("voice.profile.premiumHint"),
+        _ => web!("voice.profile.studioHint"),
+    }
+}
+pub(crate) fn opus_label(i: u8) -> &'static str {
     match i {
         0 => web!("voice.profile.auto"),
         1 => web!("voice.profile.economy"),
@@ -231,25 +389,11 @@ impl ChatScene {
                     rows.push(Row::Pick(
                         i,
                         opus_label(i).into(),
-                        OPUS[i as usize].into(),
+                        opus_detail(i).into(),
                         i == opus,
                     ));
                 }
-                rows.push(Row::Hint(if opus == 0 {
-                    tr!(
-                        "Koder Opus sam dobiera przepływność do łącza.",
-                        "The Opus encoder fits the bitrate to the connection.",
-                        "Der Opus-Encoder passt die Bitrate an die Verbindung an."
-                    )
-                    .into()
-                } else {
-                    tr_fmt!(
-                        "Stała przepływność {}.",
-                        "A fixed bitrate of {}.",
-                        "Feste Bitrate von {}.",
-                        OPUS[opus as usize].trim_start_matches('≈')
-                    )
-                }));
+                rows.push(Row::Hint(opus_hint(opus).into()));
                 rows.push(Row::Sep);
                 rows.push(Row::Caption(web!("voice.noiseReduction")));
                 for i in 0..5 {
@@ -311,35 +455,16 @@ impl ChatScene {
         }
         rows
     }
-    /// Where the open panel's trigger is: the bar's while the call's view is
-    /// up, else the dock's.
-    fn pop_anchor(&self, menu: Menu) -> Option<(Rect, bool)> {
-        let v = self.live_call()?;
-        let trigger = match menu {
+    /// The control an open panel hangs from: the bar's while the call's view
+    /// is up, else the dock's.
+    fn pop_trigger(&self, menu: Menu) -> Control {
+        match menu {
+            Menu::Board if !self.stage_panel() => Control::Call(Call::Board),
             // A narrow bar keeps the soundboard in More.
             Menu::Board if self.stage_rect().width > super::bar::COMPACT => Tune(24, true),
             Menu::Board => Control::Call(Call::Menu(Menu::More)),
             _ => Control::Call(Call::Menu(menu)),
-        };
-        if self.stage_panel() {
-            let (bar, _, _) = self.bar_layout(v, self.stage_rect());
-            return bar
-                .into_iter()
-                .find(|b| b.0 == trigger)
-                .map(|b| (b.1, false));
         }
-        if self.stage_shown() {
-            return None;
-        }
-        let trigger = match menu {
-            Menu::Board => Call::Board,
-            _ => Call::Menu(menu),
-        };
-        self.dock_layout()
-            .0
-            .into_iter()
-            .find(|b| b.0 == trigger)
-            .map(|b| (b.1, true))
     }
     /// Where the open panel hangs, in the window it opened in.
     pub(crate) fn pop_hung(&self) -> Option<Hung> {
@@ -348,110 +473,148 @@ impl ChatScene {
         if self.shell.pop.popout != self.in_popout() {
             return None;
         }
-        let (anchor, dock) = self.pop_anchor(menu)?;
-        let r = self.stage_rect();
-        let inside = menu == Menu::Board && !dock && r.width <= super::bar::COMPACT;
-        let (x, width, bottom) = if dock {
-            let d = self.dock_rect();
-            (d.x, d.width, d.y + 6)
-        } else if menu == Menu::More || inside {
-            let w = r.width.saturating_sub(24).min(420);
-            (r.x + (r.width - w) as i32 / 2, w, anchor.y - 25)
-        } else {
-            let w = match menu {
-                Menu::Mic => 300,
-                Menu::Board => 288,
-                _ => 256,
+        let v = self.live_call()?;
+        let trigger = self.pop_trigger(menu);
+        let window = self.geometry.h as i32;
+        // The web's limit, and never past the window's top.
+        let most = |limit: i32, bottom: i32| limit.min(bottom - 8).max(64) as u32;
+        if !self.stage_panel() {
+            if self.stage_shown() {
+                return None;
             }
-            .min(r.width.saturating_sub(16));
-            let centre = anchor.x
-                + match menu {
-                    Menu::Board => anchor.width as i32 / 2,
-                    // Of the button and its caret together.
-                    _ => anchor.width as i32 - 33,
-                };
-            let end = r.x + (r.width - w) as i32 - 8;
-            let x = (centre - w as i32 / 2).clamp(r.x + 8, end);
-            // Clear of the hint line between the tiles and the bar.
-            (x, w, anchor.y - 25)
+            let (list, _) = self.dock_layout();
+            let (_, anchor) = list.into_iter().find(|b| Control::Call(b.0) == trigger)?;
+            // As wide as the rail inside its edge, which the drawer does not
+            // have, and 6 px over the line the dock begins with.
+            let d = self.dock_rect();
+            let edge = u32::from(self.geometry.w >= 768);
+            let under = if self.shell.coarse { 280 } else { 200 };
+            return Some(Hung {
+                anchor,
+                x: d.x,
+                width: d.width.saturating_sub(edge),
+                bottom: d.y + 7,
+                most: match menu {
+                    Menu::Mic => most(window - under, d.y + 7),
+                    _ => most(window, d.y + 7),
+                },
+                inside: false,
+            });
+        }
+        let r = self.stage_rect();
+        let (bar, pills, _) = self.bar_layout(v, r);
+        let at = bar.iter().position(|b| b.0 == trigger)?;
+        let anchor = bar[at].1;
+        if trigger == Control::Call(Call::Menu(Menu::More)) {
+            // As wide as the bar, 2 px over it.
+            let side = if r.width <= 400 { 8 } else { 12 };
+            let bottom = pills.first()?.y - 8 - self.activity_row(v) as i32 - 2;
+            return Some(Hung {
+                anchor,
+                x: r.x + side,
+                width: r.width.saturating_sub(2 * side as u32),
+                bottom,
+                most: most((window - 148).min(440), bottom),
+                inside: menu == Menu::Board,
+            });
+        }
+        // In the middle of the control, a caret together with its button, and
+        // 8 px over the box of its group. The soundboard's has no group.
+        let (width, first) = match menu {
+            Menu::Board => (288, anchor),
+            Menu::Mic => (300, bar[at.checked_sub(1)?].1),
+            _ => (256, bar[at.checked_sub(1)?].1),
         };
+        let middle = first.x + anchor.x + anchor.width as i32;
+        let group = pills.iter().find(|p| p.contains(anchor.x, anchor.y));
+        let bottom = group.map_or(anchor.y - 9, |p| p.y - 8);
         Some(Hung {
             anchor,
-            x,
+            x: (middle - width as i32).div_euclid(2),
             width,
             bottom,
-            inside,
+            most: match menu {
+                Menu::Mic => most(window - 200, bottom),
+                _ => most(window, bottom),
+            },
+            inside: false,
         })
     }
     pub(super) fn pop_layout(&self) -> Option<Laid> {
         let menu = self.shell.pop.menu?;
-        let Hung {
-            anchor,
-            x,
-            width,
-            bottom,
-            ..
-        } = self.pop_hung()?;
+        let hung = self.pop_hung()?;
         if menu == Menu::Board {
             let panel = self.board_panel()?;
             return Some(Laid {
                 panel,
-                inner: panel,
+                view: panel,
                 rows: vec![],
-                content: 0,
-                anchor,
+                scroll: 0,
+                most: 0,
+                bar: None,
+                anchor: hung.anchor,
             });
         }
-        let v = self.live_call()?;
         let coarse = self.shell.coarse;
-        let inner_w = width.saturating_sub(8);
-        let tall = if coarse { 44 } else { 34 };
-        let mut rows = vec![];
-        let (mut y, mut column) = (0u32, 0);
-        for row in self.menu_rows(v, menu) {
-            let h = match &row {
-                Row::Head(..) => 44,
-                Row::Caption(_) => 25,
-                Row::Pick(..) | Row::Footer(_) => tall,
-                Row::Hint(text) => line_count(text, 12, inner_w.saturating_sub(16)) * 16 + 10,
-                Row::Sep => 9,
-                Row::Action(..) => {
-                    // Two to a line, as the web's grid of actions.
-                    let half = (inner_w - 4) / 2;
-                    let at = Rect::new(column * (half as i32 + 4), y as i32, half, tall + 6);
-                    rows.push((row, at));
-                    column = 1 - column;
-                    if column == 0 {
-                        y += tall + 10;
-                    }
-                    continue;
-                }
-            };
-            if column == 1 {
-                (column, y) = (0, y + tall + 10);
+        let rows = self.menu_rows(self.live_call()?, menu);
+        // More has a border and 8 px inside it, the others 4 px and no border.
+        let edge = u32::from(menu == Menu::More);
+        let pad = if menu == Menu::More { 9 } else { 4 };
+        let side = self.action_side();
+        let mut width = hung.width.saturating_sub(2 * pad);
+        let around = 20 * pad as i32;
+        let limit = 10 * hung.most as i32;
+        let (mut at, mut tall) = stack(&rows, menu, width, side, coarse);
+        // The scrollbar takes its 8 px from the rows. A finger needs none.
+        if tall + around > limit && !coarse {
+            width = width.saturating_sub(8);
+            (at, tall) = stack(&rows, menu, width, side, coarse);
+        }
+        let height = (tall + around).min(limit);
+        let top = 10 * hung.bottom - height;
+        let high = (hung.bottom - px(top)).max(0) as u32;
+        let panel = Rect::new(hung.x, px(top), hung.width, high);
+        let view = Rect::new(
+            panel.x + edge as i32,
+            panel.y + edge as i32,
+            panel.width.saturating_sub(2 * edge),
+            panel.height.saturating_sub(2 * edge),
+        );
+        let most = (tall + around - height + 9) / 10;
+        let scroll = self.shell.pop.scroll.clamp(0, most);
+        let (left, first) = (10 * (hung.x + pad as i32), top + 10 * (pad as i32 - scroll));
+        let placed = |(row, [x, y, wide, tall]): (Row, [i32; 4])| {
+            let (x, y) = (left + x, first + y);
+            let (w, h) = (px(x + wide) - px(x), px(y + tall) - px(y));
+            let wide = wide as u32 / 10;
+            Placed {
+                room: match row {
+                    Row::Action(..) => action_room(wide, side),
+                    _ => wide.saturating_sub(16),
+                },
+                row,
+                rect: Rect::new(px(x), px(y), w as u32, h as u32),
+                top: y,
+                tall,
             }
-            rows.push((row, Rect::new(0, y as i32, inner_w, h)));
-            y += h;
-        }
-        if column == 1 {
-            y += tall + 10;
-        }
-        let room = (bottom - 8).max(64) as u32;
-        let height = (y + 8).min(room);
-        let panel = Rect::new(x, bottom - height as i32, width, height);
-        let inner = Rect::new(x + 4, panel.y + 4, inner_w, height - 8);
-        let scroll = self.shell.pop.scroll.min(y.saturating_sub(inner.height)) as i32;
-        for (_, r) in &mut rows {
-            r.x += inner.x;
-            r.y += inner.y - scroll;
-        }
+        };
         Some(Laid {
             panel,
-            inner,
-            rows,
-            content: y,
-            anchor,
+            view,
+            rows: rows.into_iter().zip(at).map(placed).collect(),
+            scroll,
+            most,
+            bar: (most > 0 && !coarse).then(|| Bar {
+                view,
+                tall: view.height as i32 + most,
+                at: scroll,
+            }),
+            anchor: hung.anchor,
         })
+    }
+    /// The padding at the sides of More's actions.
+    fn action_side(&self) -> i32 {
+        if self.stage_rect().width <= 400 { 6 } else { 8 }
     }
     /// The open panel's controls, then its background, which takes any other click.
     pub(crate) fn pop_buttons(&self) -> Vec<(Control, Rect, &'static str)> {
@@ -461,14 +624,14 @@ impl ChatScene {
         let mut list: Vec<_> = l
             .rows
             .iter()
-            .filter_map(|(row, r)| {
-                let (c, title) = match row {
-                    Row::Pick(id, ..) => (Call::Pick(*id), pick_label(*id)),
-                    Row::Footer(t) => (Call::Footer, *t),
-                    Row::Action(id, _, t, _) => (Call::More(*id), *t),
+            .filter_map(|p| {
+                let title = match &p.row {
+                    Row::Pick(id, ..) => pick_label(*id),
+                    Row::Footer(t) | Row::Action(_, _, t, _) => *t,
                     _ => return None,
                 };
-                Some((Control::Call(c), r.intersection(l.inner)?, title))
+                let seen = p.rect.intersection(l.view)?;
+                Some((Control::Call(p.row.call()?), seen, title))
             })
             .collect();
         list.push((Control::Call(Call::Pop), l.panel, ""));
@@ -489,17 +652,181 @@ impl ChatScene {
     pub(crate) fn pop_covers(&self, x: i32, y: i32) -> bool {
         self.pop_layout().is_some_and(|l| l.panel.contains(x, y))
     }
-    pub(crate) fn pop_scroll(&mut self, delta: i64) -> bool {
-        let Some(l) = self.pop_layout() else {
+    /// An arrow over an open panel's ground and a hand on what it offers.
+    pub(crate) fn pop_cursor(&self) -> Option<Cursor> {
+        if self.shell.pop.menu == Some(Menu::Board) {
+            return self.board_cursor();
+        }
+        let l = self.pop_layout()?;
+        if matches!(self.shell.pop.held, Some(Held::Drag(..) | Held::Thumb(_))) {
+            return Some(Cursor::Default);
+        }
+        self.pop_covers_pointer().then(|| match l.at(self.pointer) {
+            Some(_) => Cursor::Pointer,
+            None => Cursor::Default,
+        })
+    }
+    /// Input while a panel is open, before anything under it. False leaves
+    /// it to the rest of the window.
+    pub(crate) fn pop_event(&mut self, e: &Event) -> bool {
+        if self.soundboard_event(e) {
+            return true;
+        }
+        match e {
+            Event::Key(Key::Escape) => {
+                self.close_pop();
+                true
+            }
+            // A press elsewhere closes it and still counts where it landed,
+            // as on the web.
+            Event::Down if !self.pop_holds_pointer() => {
+                self.shell.pop.menu = None;
+                false
+            }
+            _ => match self.pop_layout() {
+                Some(l) if !l.rows.is_empty() => self.pop_input(&l, e),
+                _ => false,
+            },
+        }
+    }
+    fn pop_input(&mut self, l: &Laid, e: &Event) -> bool {
+        let under = self.pointer.is_some_and(|(x, y)| l.panel.contains(x, y));
+        match e {
+            Event::Move(x, y) => return self.pop_moved(l, *x, *y),
+            Event::Down if under => self.pop_pressed(l),
+            Event::Up => {
+                let held = self.shell.pop.held.take();
+                if let Some(Held::On(Some(c), ..)) = held
+                    && l.at(self.pointer) == Some(c)
+                {
+                    self.call_action(c)
+                }
+                return held.is_some();
+            }
+            Event::Secondary => return under,
+            Event::Scroll(by) if under => {
+                let to = l.scroll + (*by).clamp(-9999, 9999) as i32;
+                self.shell.pop.scroll = to.clamp(0, l.most);
+            }
+            Event::Blur | Event::Leave => {
+                self.shell.pop.held = None;
+                return false;
+            }
+            // The keyboard comes in at the first stop and stays until the
+            // panel closes. The choices of a group are one stop, at the one
+            // in force.
+            Event::Tab { reverse } => {
+                let stop = |p: &Placed| match p.row {
+                    Row::Pick(.., false) => None,
+                    _ => p.row.call().map(Control::Call),
+                };
+                let stops = l.rows.iter().filter_map(stop).collect();
+                if let Some(c) = ring_step(stops, self.pop_focus(), *reverse) {
+                    self.pop_reach(c)
+                }
+            }
+            Event::Key(Key::Down | Key::Right) => return self.pop_arrow(l, false),
+            Event::Key(Key::Up | Key::Left) => return self.pop_arrow(l, true),
+            _ => return false,
+        }
+        true
+    }
+    fn pop_pressed(&mut self, l: &Laid) {
+        let Some((x, y)) = self.pointer else { return };
+        let bar = l.bar.filter(|b| b.track().contains(x, y));
+        let row = l.at(self.pointer).filter(|_| bar.is_none());
+        self.pop_take_keys(row.map(Control::Call));
+        let pop = &mut self.shell.pop;
+        pop.scroll = l.scroll;
+        pop.held = Some(Held::On(row, y, l.scroll));
+        if let Some(bar) = bar {
+            let thumb = bar.thumb();
+            if thumb.contains(x, y) {
+                pop.held = Some(Held::Thumb(y - thumb.y));
+            } else {
+                pop.scroll = bar.paged(y);
+            }
+        }
+    }
+    /// The pointer moved with something held. Nothing held leaves the move
+    /// to what lights up under it.
+    fn pop_moved(&mut self, l: &Laid, x: i32, y: i32) -> bool {
+        let finger = self.shell.coarse && l.most > 0;
+        let pop = &mut self.shell.pop;
+        match pop.held {
+            Some(Held::Thumb(grab)) => {
+                pop.scroll = l.bar.map_or(l.scroll, |bar| bar.under(y - grab));
+            }
+            Some(Held::Drag(from, was)) => pop.scroll = (was + from - y).clamp(0, l.most),
+            Some(Held::On(_, from, was)) if finger && (y - from).abs() >= SLOP => {
+                pop.held = Some(Held::Drag(from, was));
+                pop.scroll = (was + from - y).clamp(0, l.most);
+            }
+            _ => return false,
+        }
+        self.pointer = Some((x, y));
+        true
+    }
+    /// The next choice of the group the keyboard is in comes into force, as
+    /// in the browser's groups of radio buttons.
+    fn pop_arrow(&mut self, l: &Laid, back: bool) -> bool {
+        let at = self.pop_focus();
+        let Some(Control::Call(Call::Pick(id))) = at else {
             return false;
         };
-        if !self.pointer.is_some_and(|(x, y)| l.panel.contains(x, y)) {
-            return false;
+        let group = l.rows.iter().filter_map(|p| match p.row {
+            Row::Pick(i, ..) if i / 10 == id / 10 => Some(Control::Call(Call::Pick(i))),
+            _ => None,
+        });
+        if let Some(Control::Call(c)) = ring_step(group.collect(), at, back) {
+            self.call_action(c);
+            self.pop_reach(Control::Call(c));
         }
-        let most = l.content.saturating_sub(l.inner.height) as i64;
-        let pop = &mut self.shell.pop;
-        pop.scroll = (pop.scroll as i64 + delta).clamp(0, most) as u32;
         true
+    }
+    /// The control of the call the keyboard is on, in the bar or the dock.
+    fn pop_focus(&self) -> Option<Control> {
+        if self.stage_panel() {
+            self.shell.media_focus
+        } else {
+            self.shell_focus()
+        }
+    }
+    /// The keyboard leaves everything else, for a control of the call or for
+    /// nothing.
+    fn pop_take_keys(&mut self, c: Option<Control>) {
+        self.board_take_keys();
+        match c {
+            Some(c) if self.stage_panel() => self.focus_stage(c),
+            Some(c) => self.set_rail_focus(Some(c)),
+            None => {}
+        }
+    }
+    /// Puts the keyboard on a row and scrolls it into sight.
+    fn pop_reach(&mut self, c: Control) {
+        self.pop_take_keys(Some(c));
+        let Some(l) = self.pop_layout() else { return };
+        let mut rows = l.rows.iter();
+        let Some(p) = rows.find(|p| p.row.call().map(Control::Call) == Some(c)) else {
+            return;
+        };
+        // With 4 px to spare for the ring around it.
+        let over = l.view.y + 4 - p.rect.y;
+        let end = p.rect.y + p.rect.height as i32 + 4;
+        let below = end - l.view.y - l.view.height as i32;
+        let by = if over > 0 { -over } else { below.max(0) };
+        self.shell.pop.scroll = (l.scroll + by).clamp(0, l.most);
+    }
+    /// Escape gives the keyboard back to the control that opened the panel,
+    /// unless a field beside it has it.
+    fn close_pop(&mut self) {
+        let hangs = self.pop_hung().is_some();
+        let Some(menu) = self.shell.pop.menu.take() else {
+            return;
+        };
+        if hangs && (self.in_popout() || !self.typing()) {
+            self.pop_take_keys(Some(self.pop_trigger(menu)))
+        }
     }
     pub(crate) fn menu_action(&mut self, c: Call) {
         match c {
@@ -525,142 +852,382 @@ impl ChatScene {
         self.leave_full_screen();
         self.open_voice_settings();
     }
-    /// The ground of the call's panels, More's with the soundboard in it too.
-    pub(crate) fn paint_pop_frame(&self, s: &mut Surface, p: Rect) {
-        s.rounded(
-            Rect::new(p.x - 2, p.y + 6, p.width + 4, p.height + 4),
-            14,
-            Color::rgba(0, 0, 0, 90),
-        );
-        s.rounded(p, 12, ROOM);
-        s.border(p, 12, 1, LINE);
+    /// More's panel with what stands in it: its actions or the soundboard.
+    pub(crate) fn paint_more(&self, s: &mut Surface, p: Rect, inside: impl FnOnce(&mut Surface)) {
+        let pose = s.play("call.more", (), &MORE_RISE);
+        s.group(pose, p, |s| {
+            s.shadow(p, 14, 16, 40, MORE_SHADOW);
+            s.rounded(p, 14, PANEL);
+            s.border(p, 14, 1, LINE);
+            inside(s)
+        });
     }
     pub(crate) fn paint_pop(&self, s: &mut Surface) {
-        if self.shell.pop.menu == Some(Menu::Board) {
+        let Some(menu) = self.shell.pop.menu else {
+            return;
+        };
+        if menu == Menu::Board {
             return self.paint_board(s);
         }
         let Some(l) = self.pop_layout() else { return };
-        let p = l.panel;
-        self.paint_pop_frame(s, p);
-        let pointer = self.pointer;
-        // `.qm-head b` is 13 px at 600, More's `.vc-mobile-menu-head b` 14.
-        let head = Face::new(
-            if self.shell.pop.menu == Some(Menu::More) {
-                14
-            } else {
-                13
-            },
-            600,
-        );
-        let focused = |c: Call| {
-            let c = Some(Control::Call(c));
-            self.shell.media_focus == c || !self.stage_shown() && self.shell_focus() == c
-        };
-        s.with_clip(l.inner, |s| {
-            for (row, r) in &l.rows {
-                let r = *r;
-                let hot = pointer.is_some_and(|(x, y)| r.contains(x, y) && l.inner.contains(x, y));
-                let mid = |size: u32| r.y + (r.height as i32 - size as i32) / 2;
-                let end = r.x + r.width as i32;
-                match row {
-                    Row::Head(title, summary) => {
-                        let (above, under) = if head.size() == 14 { (7, 26) } else { (8, 28) };
-                        let y = r.y + above;
-                        crate::view::label_face(s, r.x + 8, y, end - 8, title, head, INK);
-                        let summary = super::dock::ellipsize(summary, 12, r.width - 16);
-                        label(s, r.x + 8, r.y + under, end - 8, &summary, 12, DIM);
+        if menu == Menu::More {
+            return self.paint_more(s, l.panel, |s| self.paint_pop_rows(s, &l));
+        }
+        let pose = s.play("call.menu", menu, &POP_RISE);
+        s.group(pose, l.panel, |s| {
+            s.shadow(l.panel, 14, 8, 24, self.appearance.tones.elev_drawer);
+            s.rounded(l.panel, 14, PANEL);
+            self.paint_pop_rows(s, &l);
+        });
+    }
+    fn paint_pop_rows(&self, s: &mut Surface, l: &Laid) {
+        let tones = &self.appearance.tones;
+        s.with_clip(l.view, |s| {
+            for p in &l.rows {
+                let (r, y) = (p.rect, p.top);
+                let (left, end) = (r.x + 8, r.x + r.width as i32 - 8);
+                match &p.row {
+                    Row::Head(title, below) if p.tall == MORE_HEAD => {
+                        let (left, end, face) = (left - 2, end + 2, Face::new(14, 600));
+                        label_face(s, left, line(14, 2240, y + 50), end, title, face, INK);
+                        label(s, left, line(12, 1920, y + 294), end, below, 12, DIM);
+                    }
+                    Row::Head(title, below) => {
+                        let face = Face::new(13, 600);
+                        label_face(s, left, line(13, 1690, y + 80), end, title, face, INK);
+                        label(s, left, line(12, 1920, y + 259), end, below, 12, DIM);
                     }
                     Row::Caption(text) => {
                         let face = Face::new(11, 600);
-                        crate::view::label_face(s, r.x + 8, r.y + 9, end - 8, text, face, DIM)
+                        label_face(s, left, line(11, 1760, y + 80), end, text, face, DIM)
                     }
                     Row::Hint(text) => {
-                        for (i, line) in wrap(text, 12, r.width.saturating_sub(16)).enumerate() {
-                            label(s, r.x + 8, r.y + 4 + i as i32 * 16, end - 8, line, 12, DIM);
+                        for (i, text) in Face::new(12, 400).wrap(text, p.room).enumerate() {
+                            let at = line(12, 1680, y + 40 + 168 * i as i32);
+                            label(s, left, at, end, text, 12, DIM);
                         }
                     }
-                    Row::Sep => s.fill(Rect::new(r.x + 2, r.y + 4, r.width - 4, 1), LINE),
-                    Row::Pick(id, text, detail, on) => {
-                        if hot {
-                            s.rounded(r, 8, LINE);
-                        }
-                        let ink = if *on {
-                            LILAC
-                        } else if hot {
-                            INK
-                        } else {
-                            BODY
-                        };
-                        let detail_w = width(detail, 11);
-                        // `.qm-label` takes 550 on the choice in force.
-                        crate::view::label_face(
-                            s,
-                            r.x + 8,
-                            r.y + centred(13, r.height),
-                            end - 34 - detail_w as i32,
-                            text,
-                            Face::new(13, if *on { 550 } else { 400 }),
-                            ink,
-                        );
-                        label(
-                            s,
-                            end - 30 - detail_w as i32,
-                            LineBox::centred(11, r.y, r.height),
-                            end - 26,
-                            detail,
-                            11,
-                            if *on { LILAC } else { DIM },
-                        );
-                        if *on {
-                            icon(s, "check", end - 23, mid(14), 14, LILAC);
-                        }
-                        if focused(Call::Pick(*id)) {
-                            s.border(r, 8, 1, LILAC);
-                        }
+                    Row::Sep => {
+                        // 1 px, then 4 px to the next row.
+                        let at = px(y + p.tall - 50);
+                        let wide = r.width.saturating_sub(12);
+                        s.fill(Rect::new(r.x + 6, at, wide, 1), tones.line_subtle);
                     }
-                    Row::Footer(text) => {
-                        if hot {
-                            s.rounded(r, 8, LINE);
-                        }
-                        icon(s, "sliders", r.x + 8, mid(16), 16, DIM);
-                        label(
-                            s,
-                            r.x + 33,
-                            r.y + centred(13, r.height),
-                            end - 8,
-                            text,
-                            13,
-                            if hot { INK } else { BODY },
-                        );
-                        if focused(Call::Footer) {
-                            s.border(r, 8, 1, LILAC);
-                        }
-                    }
-                    Row::Action(id, glyph, text, on) => {
-                        s.rounded(r, 10, if hot || *on { LINE } else { FIELD });
-                        let ink = if *on { LILAC } else { INK };
-                        icon(s, glyph, r.x + 12, mid(18), 18, ink);
-                        // `.vc-mobile-action` is 12 px.
-                        let text = super::dock::ellipsize(text, 12, r.width.saturating_sub(48));
-                        let y = r.y + centred_in(12, 12 * 125, r.height);
-                        label(s, r.x + 40, y, end - 8, &text, 12, ink);
-                        if focused(Call::More(*id)) {
-                            s.border(r, 10, 1, LILAC);
-                        }
-                    }
+                    Row::Pick(..) | Row::Footer(_) | Row::Action(..) => self.paint_pop_row(s, l, p),
                 }
             }
+            if let Some(bar) = &l.bar {
+                let held = matches!(self.shell.pop.held, Some(Held::Thumb(_)));
+                let on = |(x, y)| bar.thumb().contains(x, y);
+                let hot = held || self.pointer.is_some_and(on);
+                s.fill(bar.mark(), if hot { tones.line_strong } else { LINE });
+            }
         });
-        if l.content > l.inner.height {
-            let track = l.inner.height;
-            let knob = (track * track / l.content).max(18);
-            let top = (l.inner.y - l.rows.first().map_or(l.inner.y, |r| r.1.y)) as u32;
-            let at = top * (track - knob) / (l.content - track).max(1);
-            s.rounded(
-                Rect::new(p.x + p.width as i32 - 5, l.inner.y + at as i32, 3, knob),
-                2,
-                LINE,
+    }
+    /// A row that takes a press: a choice, the way to the settings or one of
+    /// More's actions.
+    fn paint_pop_row(&self, s: &mut Surface, l: &Laid, p: &Placed) {
+        let (Some(c), r) = (p.row.call(), p.rect) else {
+            return;
+        };
+        let hot = l.at(self.pointer) == Some(c);
+        let lit = s.ease("call.menu.lit", c, if hot { 1f32 } else { 0. }, FAST);
+        self.rail_wash(s, r, 10, OVER, (lit * 255.).round() as u8);
+        let ink = match p.row {
+            Row::Pick(.., true) | Row::Action(.., true) => LILAC,
+            _ if hot => INK,
+            _ => BODY,
+        };
+        let ink = s.ease("call.menu.ink", c, ink, FAST);
+        // The top of what stands in the row's middle, in tenths as it is.
+        let mid = |tall: i32| p.top + (p.tall - tall) / 2;
+        let end = r.x + r.width as i32;
+        match &p.row {
+            Row::Pick(_, text, detail, on) => {
+                let mut stop = end - 33;
+                if !detail.is_empty() {
+                    let x = stop - width(detail, 11) as i32;
+                    let ink = if *on { LILAC } else { DIM };
+                    label(s, x, line(11, 1760, mid(176)), stop, detail, 11, ink);
+                    stop = x - 9;
+                }
+                let face = Face::new(13, if *on { 550 } else { 400 });
+                label_face(s, r.x + 8, line(13, 2080, mid(208)), stop, text, face, ink);
+                if *on {
+                    icon(s, "check", end - 23, px(mid(140)), 14, LILAC);
+                }
+            }
+            Row::Footer(text) => {
+                icon(s, "sliders", r.x + 8, px(mid(160)), 16, DIM);
+                let at = line(13, 2080, mid(208));
+                label(s, r.x + 33, at, end - 8, text, 13, ink);
+            }
+            Row::Action(_, glyph, text, on) => {
+                if *on {
+                    s.rounded(r, 10, self.appearance.tones.accent_soft);
+                }
+                let side = self.action_side();
+                let tile = Rect::new(r.x + side, px(mid(340)), 34, 34);
+                s.rounded(tile, 10, OVER);
+                let size = if *glyph == "cinemaOff" { 21 } else { 18 };
+                let inset = (34 - size as i32) / 2;
+                icon(s, glyph, tile.x + inset, tile.y + inset, size, ink);
+                let lines = ACTION.line_count(text, p.room) as i32;
+                for (i, text) in ACTION.wrap(text, p.room).enumerate() {
+                    let at = line(12, 1500, mid(150 * lines) + 150 * i as i32);
+                    label(s, tile.x + 43, at, end, text, 12, ink);
+                }
+            }
+            _ => {}
+        }
+        if self.keyed(self.pop_focus() == Some(Control::Call(c))) {
+            let out = if matches!(p.row, Row::Pick(..)) { 1 } else { 2 };
+            self.rail_ring(s, r, 10, out, false);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::dock::tests::call;
+    use super::*;
+
+    fn stage(w: u32, h: u32) -> ChatScene {
+        let mut scene = call(w, h);
+        scene.media_action(Media);
+        scene
+    }
+    fn open(scene: &mut ChatScene, menu: Menu) -> Laid {
+        scene.shell.pop.open(menu, false);
+        scene.pop_layout().unwrap()
+    }
+    fn key(scene: &mut ChatScene, key: Key) {
+        scene.event(Event::Key(key), 0);
+    }
+    fn tab(scene: &mut ChatScene, reverse: bool) {
+        scene.event(Event::Tab { reverse }, 0);
+    }
+    fn chosen(scene: &ChatScene, index: u8) -> u8 {
+        scene.voice.as_ref().unwrap().choice(index)
+    }
+    const fn menu(m: Menu) -> Control {
+        Control::Call(Call::Menu(m))
+    }
+    const fn row(id: u8) -> Control {
+        Control::Call(Call::Pick(id))
+    }
+
+    #[test]
+    fn panels_hang_over_their_group_and_more_over_the_bar() {
+        let mut s = stage(1600, 900);
+        for (m, wide) in [(Menu::Mic, 300), (Menu::Camera, 256), (Menu::Screen, 256)] {
+            let l = open(&mut s, m);
+            let v = s.voice.as_ref().unwrap();
+            let (bar, pills, _) = s.bar_layout(v, s.stage_rect());
+            let at = bar.iter().position(|b| b.0 == menu(m)).unwrap();
+            // The button and its caret, whose middle the panel has.
+            let (from, to) = (bar[at - 1].1.x, bar[at].1.x + bar[at].1.width as i32);
+            assert_eq!(l.panel.width, wide);
+            assert_eq!(
+                l.panel.x + wide as i32 / 2,
+                (from + to).div_euclid(2),
+                "{m:?}"
             );
+            assert_eq!(l.panel.y + l.panel.height as i32, pills[0].y - 8);
+        }
+        for (w, side) in [(860, 12), (400, 8), (320, 8)] {
+            let mut s = stage(w, 800);
+            let l = open(&mut s, Menu::More);
+            let r = s.stage_rect();
+            let (_, pills, _) = s.bar_layout(s.voice.as_ref().unwrap(), r);
+            assert_eq!(l.panel.x, r.x + side);
+            assert_eq!(l.panel.width, r.width - 2 * side as u32);
+            assert_eq!(l.panel.y + l.panel.height as i32, pills[0].y - 10);
+        }
+        // Over the dock, as wide as the rail inside its edge.
+        let mut s = call(1280, 800);
+        let l = open(&mut s, Menu::Mic);
+        let (d, rail) = (s.dock_rect(), s.geometry.rail);
+        assert_eq!((l.panel.x, l.panel.width), (rail.x, rail.width - 1));
+        assert_eq!(l.panel.y + l.panel.height as i32, d.y + 7);
+    }
+
+    #[test]
+    fn rows_are_as_tall_as_the_webs() {
+        let mut s = stage(1600, 900);
+        let l = open(&mut s, Menu::Camera);
+        // 4 + 49.1 + 29.6 + 3 * 36.8 + 9 + 36.8 + 4.
+        assert_eq!(l.panel.height, 243);
+        let tall: Vec<_> = l.rows.iter().map(|p| p.tall).collect();
+        assert_eq!(tall, [491, 296, 368, 368, 368, 90, 368]);
+        let l = open(&mut s, Menu::Mic);
+        let picks = l.rows.iter().filter(|p| matches!(p.row, Row::Pick(..)));
+        assert!(picks.map(|p| p.tall).eq([340; 11]));
+        // The rule after a sentence: its margin is within the sentence's.
+        let rules = l.rows.iter().filter(|p| matches!(p.row, Row::Sep));
+        assert!(rules.map(|p| p.tall).eq([50, 50]));
+        s.shell.coarse = true;
+        let l = open(&mut s, Menu::Mic);
+        let press = l.rows.iter().filter(|p| p.row.call().is_some());
+        assert!(press.map(|p| p.rect.height).eq([44; 12]));
+    }
+
+    #[test]
+    fn actions_stand_two_to_a_line_and_wrap_their_words() {
+        let mut s = stage(680, 680);
+        let l = open(&mut s, Menu::More);
+        let cells: Vec<_> = l.rows.iter().skip(1).map(|p| p.rect).collect();
+        assert!(cells.iter().all(|r| r.height == 52), "{cells:?}");
+        assert_eq!(cells[0].x, l.panel.x + 9);
+        assert_eq!(cells[1].x - cells[0].x - cells[0].width as i32, 4);
+        assert_eq!(
+            cells[1].x + cells[1].width as i32,
+            l.panel.x + l.panel.width as i32 - 9
+        );
+        assert_eq!(cells[0].y, cells[1].y);
+        assert_eq!(cells[2].y, cells[0].y + 56);
+        // Words too long for their cell make both cells of the line taller.
+        let long = "Vier lange Wörter untereinander";
+        let rows = [
+            Row::Action(1, "expand", long, false),
+            Row::Action(2, "mic", "Mikrofon", false),
+        ];
+        let (at, tall) = stack(&rows, Menu::More, 286, 6, false);
+        let lines = ACTION.line_count(long, action_room(141, 6)) as i32;
+        assert!(lines > 2);
+        assert_eq!(
+            (at[0][3], at[1][3], tall),
+            (120 + 150 * lines, at[0][3], at[0][3])
+        );
+    }
+
+    #[test]
+    fn a_panel_keeps_to_the_webs_height_and_scrolls_inside_it() {
+        // The microphone's leaves 200 px of the window, 280 for a finger in
+        // the dock; More takes 440 at most and leaves 148.
+        let mut s = stage(1600, 420);
+        assert_eq!(open(&mut s, Menu::Mic).panel.height, 220);
+        let mut s = stage(680, 300);
+        assert_eq!(open(&mut s, Menu::More).panel.height, 152);
+        let mut s = call(1280, 600);
+        s.shell.coarse = true;
+        s.relayout();
+        let l = open(&mut s, Menu::Mic);
+        assert_eq!(l.panel.height, 320);
+        // A finger moves the rows and picks none of them.
+        let (x, y) = (l.panel.x + 60, l.panel.y + 200);
+        let before = (chosen(&s, 3), chosen(&s, 4));
+        for e in [
+            Event::Move(x, y),
+            Event::Down,
+            Event::Move(x, y - 90),
+            Event::Up,
+        ] {
+            s.event(e, 0);
+        }
+        assert_eq!(s.shell.pop.scroll, 90);
+        assert_eq!((chosen(&s, 3), chosen(&s, 4)), before);
+
+        // A mouse has the scrollbar: its thumb and a page at a time.
+        let mut s = stage(1600, 420);
+        let l = open(&mut s, Menu::Mic);
+        let bar = l.bar.unwrap();
+        assert_eq!(l.rows[0].rect.width, 300 - 8 - 8);
+        let (x, y) = (bar.thumb().x + 4, bar.thumb().y + 4);
+        for e in [
+            Event::Move(x, y),
+            Event::Down,
+            Event::Move(x - 400, y + 900),
+            Event::Up,
+        ] {
+            s.event(e, 0);
+        }
+        assert_eq!(s.shell.pop.scroll, l.most);
+        assert_eq!(s.shell.pop.menu, Some(Menu::Mic));
+        s.event(Event::Move(x, l.view.y + 2), 0);
+        s.event(Event::Down, 0);
+        s.event(Event::Up, 0);
+        assert_eq!(
+            s.shell.pop.scroll,
+            (l.most - l.view.height as i32 * 7 / 8).max(0)
+        );
+    }
+
+    #[test]
+    fn the_keyboard_goes_through_the_panel_and_back_to_its_caret() {
+        // The same in the bar and in the dock.
+        for mut s in [stage(1600, 420), call(1280, 420)] {
+            s.call_action(Call::Pick(0));
+            open(&mut s, Menu::Mic);
+            tab(&mut s, false);
+            assert_eq!(s.pop_focus(), Some(row(0)));
+            // An arrow puts the next choice into force, round the ends too.
+            key(&mut s, Key::Up);
+            assert_eq!((s.pop_focus(), chosen(&s, 3)), (Some(row(5)), 5));
+            key(&mut s, Key::Down);
+            key(&mut s, Key::Down);
+            assert_eq!((s.pop_focus(), chosen(&s, 3)), (Some(row(1)), 1));
+            // A group is one stop; the last is the way to the settings, which
+            // comes into sight.
+            tab(&mut s, false);
+            assert_eq!(s.pop_focus(), Some(row(10 + chosen(&s, 4))));
+            tab(&mut s, false);
+            assert_eq!(s.pop_focus(), Some(Control::Call(Call::Footer)));
+            let l = s.pop_layout().unwrap();
+            let last = l.rows.last().unwrap().rect;
+            assert!(last.y + last.height as i32 <= l.view.y + l.view.height as i32);
+            tab(&mut s, false);
+            assert_eq!(s.pop_focus(), Some(row(1)));
+            key(&mut s, Key::Escape);
+            assert_eq!(s.shell.pop.menu, None);
+            assert_eq!(s.pop_focus(), Some(menu(Menu::Mic)));
+        }
+    }
+
+    #[test]
+    fn the_microphones_words_are_the_webs() {
+        let mut s = stage(1600, 900);
+        let words = |s: &mut ChatScene, quality: u8| {
+            s.call_action(Call::Pick(quality));
+            let v = s.voice.as_ref().unwrap();
+            let rows = s.menu_rows(v, Menu::Mic);
+            let hint = rows.iter().find_map(|r| match r {
+                Row::Hint(text) => Some(text.clone()),
+                _ => None,
+            });
+            let detail = rows.into_iter().find_map(|r| match r {
+                Row::Pick(id, _, detail, _) if id == quality => Some(detail),
+                _ => None,
+            });
+            (detail.unwrap(), hint.unwrap())
+        };
+        let (detail, hint) = words(&mut s, 0);
+        assert_eq!(detail, opus_ceiling());
+        assert_eq!(hint, opus_hint(0));
+        let (detail, hint) = words(&mut s, 4);
+        assert_eq!(detail, "128 kb/s");
+        assert_eq!(hint, web!("voice.profile.premiumHint"));
+    }
+
+    #[test]
+    fn a_panel_rises_in_and_then_asks_for_no_more_frames() {
+        use stellarr_ui::motion::Reduce;
+        for (w, m) in [(1600, Menu::Mic), (680, Menu::More)] {
+            let mut scene = stage(w, 800);
+            let l = open(&mut scene, m);
+            let mut s = Surface::new(w, 800);
+            let mut at = |now, reduce| {
+                s.clear(CANVAS);
+                s.frame(now, reduce);
+                scene.paint_pop(&mut s);
+                let (x, y) = (l.panel.x as usize + 40, l.panel.y as usize + 2);
+                let i = 4 * (y * w as usize + x);
+                (s.pixels()[i..i + 3].to_vec(), s.next_frame())
+            };
+            let (first, next) = at(1000, Reduce::Off);
+            let (last, end) = at(1200, Reduce::Off);
+            assert_ne!(first, last, "{m:?}");
+            assert!(next.is_some() && end.is_none(), "{m:?} {next:?} {end:?}");
         }
     }
 }

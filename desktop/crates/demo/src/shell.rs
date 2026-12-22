@@ -1491,22 +1491,13 @@ impl ChatScene {
     /// before a share, which lies over the window. The stage in its room has
     /// `call_view_event`.
     pub(super) fn voice_event(&mut self, event: &Event) -> bool {
-        // An open panel closes on Escape and on a press elsewhere, which
-        // still goes on to whatever is under the pointer, as on the web. One in
-        // the stage's own window is none of this one's.
-        if self.shell.pop.menu.is_some() && self.shell.pop.popout == self.in_popout() {
-            if self.soundboard_event(event) {
-                return true;
-            }
-            match event {
-                Event::Key(Key::Escape) => {
-                    self.shell.pop.menu = None;
-                    return true;
-                }
-                Event::Down if !self.pop_holds_pointer() => self.shell.pop.menu = None,
-                Event::Scroll(delta) if self.pop_scroll(*delta) => return true,
-                _ => {}
-            }
+        // An open panel goes first. One in the stage's own window is none of
+        // this one's.
+        if self.shell.pop.menu.is_some()
+            && self.shell.pop.popout == self.in_popout()
+            && self.pop_event(event)
+        {
+            return true;
         }
         let shown = self.stage_shown();
         if let Some(v) = &mut self.voice {
@@ -1626,8 +1617,9 @@ pub(crate) use account::Part as AccountPart;
 #[cfg(test)]
 pub(crate) use media::fixture_picture;
 pub(crate) use media::{
-    ActivityBar, Call, Hung, Menu as CallMenu, SlotInput, SlotKey, StageActivity, ellipsize,
-    ellipsize_face, link_words, noise_hint, noise_label, video,
+    ActivityBar, Call, Hung, Menu as CallMenu, POP_RISE, SLOP, SlotInput, SlotKey, StageActivity,
+    ellipsize, ellipsize_face, link_words, noise_hint, noise_label, opus_ceiling, opus_hint,
+    opus_label, video,
 };
 pub use media::{Edge, PIP_SIZE, POPOUT_SIZE, PipInput, Windows};
 pub(crate) use motion::{SideKey, fade, mix};

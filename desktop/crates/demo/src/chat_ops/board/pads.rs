@@ -9,33 +9,23 @@ mod access;
 mod range;
 use crate::{
     controls::Range,
-    shell::{Bar, Call, CallMenu, Hung},
+    shell::{Bar, Call, CallMenu, Hung, POP_RISE, SLOP},
     view::label_face,
 };
 use stellarr_client::voice::Controller;
 use stellarr_ui::{
     icons::draw as icon,
-    motion::{Calm, FAST, Keyframes, Pose, STANDARD},
+    motion::{FAST, Pose},
     text::{Face, LineBox, in_input},
 };
 
 /// From this many sounds the panel offers a search.
 const SEARCH_FROM: usize = 13;
-/// How far a finger moves before it scrolls the pads instead of pressing one.
-const SLOP: i32 = 8;
 const LEVELS: Range = Range {
     min: 0,
     max: 100,
     step: 1,
 };
-/// `popRise 120ms var(--ease-standard)`.
-const RISE: Keyframes<Pose> = Keyframes::new(
-    120,
-    STANDARD,
-    Pose::REST,
-    &[(0., Pose::faded(0.).moved(0., 4.)), (1., Pose::REST)],
-)
-.calm(Calm::None);
 
 /// The panel's controls, in the order Tab takes them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -308,7 +298,8 @@ impl ChatScene {
         let b = &self.shell.board;
         let board = b.sounds.as_ref();
         let (coarse, inside) = (self.shell.coarse, hung.inside);
-        let pad = if inside { 8 } else { 4 };
+        // More's border and 8 px, or 4 px and no border.
+        let pad = if inside { 9 } else { 4 };
         let (button, tall): (u32, u32) = if coarse || inside { (44, 44) } else { (28, 38) };
         let head = if inside { 50 } else { (button + 4).max(36) } as f32;
         let slider = if coarse { 44. } else { 19.2 };
@@ -348,18 +339,15 @@ impl ChatScene {
             }
             (locked, note, fixed)
         };
-        let room = (hung.bottom - 8).max(64) as f32;
+        let room = hung.most as f32;
         let mut inner = hung.width.saturating_sub(2 * pad);
         let (mut locked, mut note, mut fixed) = flow(inner);
         let (height, high) = if inside {
-            let limit = room
-                .min(440.)
-                .min(self.geometry.h.saturating_sub(148).max(64) as f32);
-            if !coarse && fixed + grid > limit {
+            if !coarse && fixed + grid > room {
                 inner = inner.saturating_sub(8);
                 (locked, note, fixed) = flow(inner);
             }
-            ((fixed + grid).min(limit), grid)
+            ((fixed + grid).min(room), grid)
         } else {
             let rows = 6.5 * tall as f32 + 12.;
             let high = grid.min(rows.min(room - fixed).max(tall as f32));
@@ -424,7 +412,16 @@ impl ChatScene {
             }
             y += 10.;
         }
-        let view = if inside { panel } else { across(y, high) };
+        let view = if inside {
+            Rect::new(
+                panel.x + 1,
+                panel.y + 1,
+                panel.width.saturating_sub(2),
+                panel.height.saturating_sub(2),
+            )
+        } else {
+            across(y, high)
+        };
         let bar = (most > 0 && !coarse).then(|| Bar {
             view,
             tall: view.height as i32 + most,
@@ -533,7 +530,7 @@ impl ChatScene {
         self.shell.board.panel.focus.is_none() && !self.in_popout() && self.typing()
     }
     /// What has the keyboard under the panel gives it up.
-    fn board_take_keys(&mut self) {
+    pub(crate) fn board_take_keys(&mut self) {
         self.blur_panel();
         self.blur_activity();
         if !self.in_popout() {
@@ -811,10 +808,9 @@ impl ChatScene {
     pub(crate) fn paint_board(&self, s: &mut Surface) {
         let Some(l) = self.board_layout() else { return };
         if l.hung.inside {
-            self.paint_pop_frame(s, l.panel);
-            return self.paint_board_panel(s, &l);
+            return self.paint_more(s, l.panel, |s| self.paint_board_panel(s, &l));
         }
-        let pose = s.play("board.panel", (), &RISE);
+        let pose = s.play("board.panel", (), &POP_RISE);
         s.group(pose, l.panel, |s| {
             s.shadow(l.panel, 14, 8, 24, self.appearance.tones.elev_drawer);
             s.rounded(l.panel, 14, PANEL);
@@ -832,7 +828,8 @@ impl ChatScene {
                 s.wake(now + 250)
             }
         }
-        s.with_clip(l.panel, |s| {
+        let clip = if l.hung.inside { l.view } else { l.panel };
+        s.with_clip(clip, |s| {
             self.paint_board_head(s, l, v.board_cooldown());
             if let (Some(middle), Some(r)) = (l.level, l.rect(Part::Volume)) {
                 self.paint_board_level(s, middle, r, v.board_volume());
@@ -840,7 +837,7 @@ impl ChatScene {
             if let Some(r) = l.rect(Part::Find) {
                 self.paint_board_search(s, r);
             }
-            let left = l.hung.x + if l.hung.inside { 16 } else { 12 };
+            let left = l.hung.x + if l.hung.inside { 17 } else { 12 };
             let end = l.panel.x + l.panel.width as i32;
             for &(at, size, text) in &l.notes {
                 let ink = if size == 12 { DIM } else { BODY };

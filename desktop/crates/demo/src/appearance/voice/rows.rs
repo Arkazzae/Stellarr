@@ -447,7 +447,7 @@ impl ChatScene {
             c.line(x, c.y - 600, rate, face, 1760, DIM);
         }
         c.y += 800;
-        c.note(quality_hint(v.choice(3)));
+        c.note(opus_hint(v.choice(3)));
         c.finish();
     }
     fn what_you_hear(&self, v: &Controller, c: &mut Column) {

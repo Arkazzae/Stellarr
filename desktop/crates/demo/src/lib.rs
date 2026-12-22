@@ -533,7 +533,7 @@ impl ChatScene {
         if self.dragging_rail() {
             return Cursor::Grabbing;
         }
-        if let Some(cursor) = self.activity_cursor().or_else(|| self.board_cursor()) {
+        if let Some(cursor) = self.activity_cursor().or_else(|| self.pop_cursor()) {
             return cursor;
         }
         if self.banner_hover() || self.call_hit().is_some() {

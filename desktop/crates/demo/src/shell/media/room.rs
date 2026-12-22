@@ -326,12 +326,6 @@ impl ChatScene {
             // Nothing of the call closes on it, as on the web: what is left
             // is the rest of the window's.
             Event::Key(Key::Escape) => return alone,
-            // An open panel keeps the keyboard until it closes.
-            Event::Tab { reverse } => {
-                self.shell.media_focus =
-                    ring_step(self.pop_stops(), self.shell.media_focus, *reverse);
-                return true;
-            }
             Event::Key(Key::Enter | Key::Submit) => {
                 let Some(c) = self.shell.media_focus else {
                     return true;
@@ -345,19 +339,6 @@ impl ChatScene {
         };
         self.call_press(action);
         true
-    }
-    /// The open panel's controls, without its background.
-    fn pop_stops(&self) -> Vec<Control> {
-        self.media_buttons()
-            .into_iter()
-            .map(|(c, ..)| c)
-            .filter(|c| {
-                matches!(
-                    c,
-                    Control::Call(Call::Pick(_) | Call::More(_) | Call::Footer)
-                )
-            })
-            .collect()
     }
     /// The rest of the window lets go of the pointer, and on a press of the
     /// keyboard too.
