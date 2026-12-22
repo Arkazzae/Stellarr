@@ -222,7 +222,7 @@ impl Row {
 
     fn height(&self, column: u32, style: Type) -> u32 {
         let body = match &self.edit {
-            Some(edit) => edit.height(column),
+            Some(edit) => edit.height(),
             None => {
                 self.body_height(column, self.body_type(style)) + if self.edited { 18 } else { 0 }
             }
@@ -470,6 +470,7 @@ impl ChatScene {
         let turned = std::mem::replace(&mut self.appearance.style, style) != style;
         let around = next.around(self.appearance.style);
         let again = turned || next.column() != self.geometry.column();
+        let wider = next.across() != self.geometry.across();
         for room in &mut self.rooms {
             room.timeline.set_padding(around);
             if !again {
@@ -477,6 +478,9 @@ impl ChatScene {
             }
         }
         self.geometry = next;
+        if wider {
+            self.fit_inline_edit();
+        }
         if again {
             self.measure_rooms();
         }

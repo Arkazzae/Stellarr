@@ -107,6 +107,7 @@ impl ChatScene {
     fn lay_bar(&mut self, on: bool) {
         let column = self.geometry.column();
         self.geometry.bar = if on { shell::BAR } else { 0 };
+        self.fit_inline_edit();
         if self.geometry.column() != column {
             self.measure_rooms();
         }

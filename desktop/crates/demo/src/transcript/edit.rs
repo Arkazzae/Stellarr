@@ -27,6 +27,9 @@ pub(crate) struct Editing {
     original: String,
     saving: bool,
     error: Option<&'static str>,
+    /// How wide its box is: all of the message's block, which `--measure`
+    /// holds only the words of.
+    across: u32,
 }
 /// A part of an editor: its field, Cancel or Save.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -66,8 +69,9 @@ pub(crate) enum EditSave {
     Send(String),
 }
 impl Editing {
-    /// An editor on `text`, the caret at its end and nothing selected.
-    pub(crate) fn new(text: String) -> Self {
+    /// An editor on `text`, `across` wide, the caret at its end and nothing
+    /// selected.
+    pub(crate) fn new(text: String, across: u32) -> Self {
         Self {
             draft: Draft {
                 caret: text.len(),
@@ -77,14 +81,19 @@ impl Editing {
             original: text,
             saving: false,
             error: None,
+            across,
         }
     }
+    /// The block is `across` wide now.
+    pub(crate) fn fit(&mut self, across: u32) {
+        self.across = across;
+    }
     /// The field, Cancel and Save of the editor over words that would
-    /// start at `(x, y)` in `column`.
-    pub(crate) fn rects(&self, x: i32, y: i32, column: u32) -> [(EditPart, Rect); 3] {
-        let field = self.field(x, y, column);
+    /// start at `(x, y)`.
+    pub(crate) fn rects(&self, x: i32, y: i32) -> [(EditPart, Rect); 3] {
+        let field = self.field(x, y);
         let foot = field.y + field.height as i32 + FOOT;
-        let end = x + column as i32 - INSIDE_X;
+        let end = x + self.across as i32 - INSIDE_X;
         let save = button_width(web!("common.save"));
         let cancel = button_width(web!("common.cancel"));
         let s = Rect::new(end - save as i32, foot, save, BUTTON);
@@ -179,15 +188,15 @@ impl Editing {
         };
         (done, copy)
     }
-    fn field(&self, x: i32, y: i32, column: u32) -> Rect {
-        let w = column.saturating_sub(2 * INSIDE_X as u32).max(1);
+    fn field(&self, x: i32, y: i32) -> Rect {
+        let w = self.across.saturating_sub(2 * INSIDE_X as u32).max(1);
         let probe = Rect::new(x, y, w, ROW);
         let lines = self.draft.lines(probe, false).len().clamp(1, MOST) as u32;
         Rect::new(x + INSIDE_X, y + TOP + INSIDE_Y, w, lines * ROW)
     }
     /// The box, its foot and the refusal under it, from the body's top.
-    pub(crate) fn height(&self, column: u32) -> u32 {
-        let field = self.field(0, 0, column);
+    pub(crate) fn height(&self) -> u32 {
+        let field = self.field(0, 0);
         (field.y + field.height as i32 + FOOT) as u32
             + BUTTON
             + BOTTOM
@@ -217,7 +226,7 @@ impl ChatScene {
             return vec![];
         };
         let (x, y) = self.edit_origin(i);
-        edit.rects(x, y, self.geometry.column())
+        edit.rects(x, y)
             .into_iter()
             .map(|(part, r)| (part.on_row(i), r))
             .collect()
@@ -229,6 +238,19 @@ impl ChatScene {
             let h = row.height(col, style);
             room.timeline.set_height(i, h);
         }
+    }
+    /// Fits an open editor to a block as wide as the window now leaves it.
+    pub(crate) fn fit_inline_edit(&mut self) {
+        let across = self.geometry.across();
+        let rows = &mut self.rooms[self.active].messages;
+        let open = |row: &Row| row.edit.as_ref().is_some_and(|e| e.across != across);
+        let Some(i) = rows.iter().position(open) else {
+            return;
+        };
+        if let Some(edit) = &mut rows[i].edit {
+            edit.fit(across);
+        }
+        self.refit_row(i);
     }
     /// Opens the editor on row `i`, closing any other: what the message
     /// says now, the caret at its end and nothing selected.
@@ -250,7 +272,8 @@ impl ChatScene {
                 self.refit_row(j);
             }
         }
-        self.rooms[self.active].messages[i].edit = Some(Box::new(Editing::new(text)));
+        self.rooms[self.active].messages[i].edit =
+            Some(Box::new(Editing::new(text, self.geometry.across())));
         self.refit_row(i);
         self.focus.focused = Some(Control::EditField(i));
         self.reveal_inline_edit(i);
@@ -393,8 +416,7 @@ impl ChatScene {
             let c = part.on_row(i);
             (self.focus.hovered == Some(c), self.focus.focused == Some(c))
         };
-        let column = self.geometry.column();
-        self.paint_editor(s, edit, self.edit_origin(i), column, &look);
+        self.paint_editor(s, edit, self.edit_origin(i), &look);
     }
     /// `.msg-edit`: the field's surface with its line, the keys in the
     /// quietest voice, Cancel as a word and Save on the accent. `look`
@@ -404,15 +426,14 @@ impl ChatScene {
         s: &mut Surface,
         edit: &Editing,
         (x, y): (i32, i32),
-        column: u32,
         look: &dyn Fn(EditPart) -> (bool, bool),
     ) {
-        let [(_, field), (_, cancel), (_, save)] = edit.rects(x, y, column);
+        let [(_, field), (_, cancel), (_, save)] = edit.rects(x, y);
         let foot = save.y;
         let frame = Rect::new(
             x,
             y + 2,
-            column,
+            edit.across,
             (foot + BUTTON as i32 + 9 - (y + 2)) as u32,
         );
         let focused = look(EditPart::Field).1;
@@ -460,7 +481,7 @@ impl ChatScene {
                 s,
                 x,
                 frame.y + frame.height as i32 + 9,
-                x + column as i32,
+                x + edit.across as i32,
                 error,
                 13,
                 RED,

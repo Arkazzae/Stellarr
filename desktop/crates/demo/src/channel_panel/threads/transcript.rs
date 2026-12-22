@@ -30,7 +30,7 @@ impl Row {
         let w = column(b);
         // An editor takes the place of the words and the edited mark.
         let words = match &self.edit {
-            Some(edit) => edit.height(w),
+            Some(edit) => edit.height(),
             None => self.body_height(w, style) + 18 * u32::from(self.edited),
         };
         self.divider_inset() + 50 + words + self.thread_extra(w, style)

@@ -567,6 +567,9 @@ impl ChatScene {
         }
         let b = self.thread_body();
         let r = self.panel.reader.as_mut().unwrap();
+        for edit in r.rows.iter_mut().filter_map(|row| row.edit.as_mut()) {
+            edit.fit(column(b));
+        }
         let heights: Vec<_> = r
             .rows
             .iter()

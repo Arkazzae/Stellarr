@@ -403,11 +403,14 @@ impl Geometry {
         (lead.saturating_sub(style.block), tail + style.block)
     }
     pub fn column(&self) -> u32 {
+        self.across().min(self.measure)
+    }
+    /// All the width a message's block has beside the face.
+    pub fn across(&self) -> u32 {
         self.viewport
             .width
             .saturating_sub(self.bar)
             .saturating_sub(52 + 2 * self.padding() as u32 + 34 * u32::from(self.compact_actions))
-            .min(self.measure)
     }
     pub fn end(&self) -> i32 {
         self.view.x + self.view.width as i32

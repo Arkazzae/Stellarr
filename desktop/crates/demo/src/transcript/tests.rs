@@ -1123,6 +1123,25 @@ fn editing_in_place_keeps_the_composer_draft_and_survives_a_refusal() {
 }
 
 #[test]
+fn an_editor_is_as_wide_as_its_block_and_stays_so() {
+    let mut c = scene(1600, 800);
+    sync(&mut c, &[wire("a", ME, "witam na zlocie")]);
+    c.activate(Control::Edit(0));
+    for w in [1600, 1500, 900] {
+        c.resize(w, 800);
+        let field = c.inline_edit_controls(0)[0].1;
+        let front = c.front();
+        assert_eq!(
+            (field.x - 11, field.x + field.width as i32 + 11),
+            (front.text(), front.end - front.pad)
+        );
+        let row = &front.messages[0];
+        let height = row.height(front.column, front.style);
+        assert_eq!(front.timeline.height(0), height);
+    }
+}
+
+#[test]
 fn readers_get_the_delete_question_and_the_message_menu() {
     use crate::accessibility::{Snapshot, Target};
     use accesskit::Role;

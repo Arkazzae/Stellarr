@@ -18,7 +18,7 @@ impl Reader {
     pub(super) fn edit_rects(&self, b: Rect, n: usize) -> Option<[(EditPart, Rect); 3]> {
         let edit = self.rows.get(n)?.edit.as_ref()?;
         let (x, y) = self.words(b, n);
-        Some(edit.rects(x, y, column(b)))
+        Some(edit.rects(x, y))
     }
     /// The part of message `n`'s editor under `(x, y)`.
     pub(super) fn edit_part(&self, b: Rect, n: usize, x: i32, y: i32) -> Option<EditPart> {
@@ -55,7 +55,7 @@ impl ChatScene {
                 self.close_inline_edit(i);
             }
         }
-        let height = self.thread_body().height;
+        let b = self.thread_body();
         let Some(t) = self.panel.reader.as_mut() else {
             return;
         };
@@ -65,7 +65,7 @@ impl ChatScene {
         let Some(n) = t.position(id) else {
             return;
         };
-        t.rows[n].edit = Some(Box::new(Editing::new(text)));
+        t.rows[n].edit = Some(Box::new(Editing::new(text, column(b))));
         t.edit_keys = true;
         t.selected = None;
         self.focus = Focus::default();
@@ -73,7 +73,7 @@ impl ChatScene {
         self.panel.stop = None;
         self.reflow_thread();
         if let Some(t) = self.panel.reader.as_mut() {
-            t.reveal(n, height);
+            t.reveal(n, b.height);
         }
     }
     /// Closes the thread's editor; the field takes the keys back.
@@ -232,6 +232,6 @@ impl ChatScene {
             let field = part == EditPart::Field && keys;
             (pointed == Some(Part::Edit(part)), field)
         };
-        self.paint_editor(s, edit, t.words(b, n), column(b), &look);
+        self.paint_editor(s, edit, t.words(b, n), &look);
     }
 }
