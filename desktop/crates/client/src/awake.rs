@@ -5,7 +5,7 @@
 //! somebody may be watching (video_wake_lock.cc).
 #[cfg_attr(windows, path = "awake/windows.rs")]
 #[cfg_attr(target_os = "linux", path = "awake/linux.rs")]
-#[cfg_attr(not(any(windows, target_os = "linux")), path = "awake/other.rs")]
+#[cfg_attr(target_os = "macos", path = "awake/macos.rs")]
 mod system;
 
 use crate::tr;
@@ -90,7 +90,6 @@ enum What {
 }
 impl What {
     /// What a system says when a person asks it what keeps it awake.
-    #[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
     fn reason(self) -> &'static str {
         match self {
             Self::Computer => tr!("Rozmowa lub dźwięk", "Call or sound", "Gespräch oder Ton"),
