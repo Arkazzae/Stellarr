@@ -900,8 +900,9 @@ impl ChatScene {
                 // `--text` at 8 %, and at 6 % more under the label, inside
                 // the edge, which shows on the current one only.
                 s.rounded(r, 6, self.role_tint(4, 20));
+                let inner = super::people::inside(r);
                 let label = Rect::new(r.x, r.y, (words.x - 7 - r.x) as u32, r.height);
-                s.with_clip(label, |s| s.rounded(r, 6, self.role_tint(4, 15)));
+                s.with_clip(label, |s| s.rounded(inner, 5, self.role_tint(4, 15)));
                 if here {
                     s.border(r, 6, 1, BRAND);
                 }
