@@ -96,6 +96,40 @@ fn a_menu_stays_in_the_window_and_scrolls_to_what_is_lit() {
 }
 
 #[test]
+fn a_menu_goes_the_way_it_came() {
+    use stellarr_ui::motion::{EASE, Reduce};
+    let mut s = opened(1280, 800, ADMIN, "me", Pane::Members);
+    let mut window = Surface::recorder(1280, 800);
+    let mut frame = |s: &ChatScene, now, reduce| {
+        window.frame(now, reduce);
+        window.reset();
+        s.draw_sheet_menu(&mut window, &s.sheet_frame());
+        let layer = window.layers().first();
+        // How opaque and how large it is, and whether there is any of it.
+        let pose = layer.map(|l| (l.opacity, l.back[0]));
+        (pose, !window.commands().is_empty(), window.next_frame())
+    };
+    let half = EASE.at(0.5);
+    assert_eq!(frame(&s, 0, Reduce::Off), (None, false, None));
+    click(&mut s, Hit::Act(kuba()));
+    frame(&s, 1000, Reduce::Off);
+    let (pose, there, _) = frame(&s, 1075, Reduce::Off);
+    assert!(there && pose.is_some_and(|p| p.0 == half && p.1 > 1.));
+    assert_eq!(frame(&s, 1150, Reduce::Off), (None, true, None));
+    s.event(Event::Key(Key::Escape), 1200);
+    assert!(s.sheet.menu.is_none(), "closed at once for all but the eye");
+    assert!(frame(&s, 1200, Reduce::Off).1);
+    let (pose, there, _) = frame(&s, 1275, Reduce::Off);
+    assert!(there && pose.is_some_and(|p| (p.0 - (1. - half)).abs() < 1e-3 && p.1 > 1.));
+    assert_eq!(frame(&s, 1350, Reduce::Off), (None, false, None));
+    // The app's own switch shows neither way.
+    click(&mut s, Hit::Act(kuba()));
+    assert_eq!(frame(&s, 2000, Reduce::Setting), (None, true, None));
+    s.event(Event::Key(Key::Escape), 2010);
+    assert!(!frame(&s, 2010, Reduce::Setting).1);
+}
+
+#[test]
 fn a_reader_hears_whose_menu_it_is_and_what_is_in_it() {
     use crate::accessibility::Snapshot;
     use accesskit::Role;

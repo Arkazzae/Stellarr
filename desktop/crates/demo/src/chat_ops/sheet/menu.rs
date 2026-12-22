@@ -42,12 +42,11 @@ const GAP: i32 = 4;
 /// How long a typed beginning waits for its next letter.
 const TYPING_MS: u64 = 1000;
 /// `ui-pop-in`.
-const POP_IN: Keyframes<Pose> = Keyframes::new(
-    150,
-    EASE,
-    Pose::REST,
-    &[(0., Pose::faded(0.).scaled(0.95)), (1., Pose::REST)],
-);
+const POP_IN: Keyframes<Pose> =
+    Keyframes::new(150, EASE, Pose::REST, &[(0., AWAY), (1., Pose::REST)]);
+/// `ui-pop-out`, all of it also where the way in was cut short.
+const POP_OUT: Keyframes<Pose> = Keyframes::new(150, EASE, AWAY, &[(0., Pose::REST), (1., AWAY)]);
+const AWAY: Pose = Pose::faded(0.).scaled(0.95);
 
 impl Item {
     /// Where its label starts, from the item's left: 8 px, a 16 px icon and
@@ -270,41 +269,53 @@ impl ChatScene {
             }
         }
     }
+    /// Asked for every frame of the sheet: a menu that was closed leaves as
+    /// it was drawn last.
     pub(super) fn draw_sheet_menu(&self, s: &mut Surface, f: &Frame) {
-        let (Some(menu), Some(open)) = (&f.menu, &self.sheet.menu) else {
+        let menu = f.menu.as_ref().zip(self.sheet.menu.as_ref());
+        let at = menu.map(|(menu, open)| (menu.card, format!("{:?}", open.from)));
+        let Some(((card, from), open)) = s.linger("sheet.menu", (), at, POP_OUT.ms) else {
             return;
         };
+        let way = if open { &POP_IN } else { &POP_OUT };
+        let pose = s.play("sheet.menu.pop", (from, open), way);
+        s.group(pose, card, |s| {
+            s.again("sheet.menu", (), open, |s| {
+                if let Some((menu, _)) = menu {
+                    self.paint_sheet_menu_card(s, menu)
+                }
+            })
+        });
+    }
+    fn paint_sheet_menu_card(&self, s: &mut Surface, menu: &Placed) {
         let tones = &self.appearance.tones;
         let card = menu.card;
-        let pose = s.play("sheet.menu", format!("{:?}", open.from), &POP_IN);
-        s.group(pose, card, |s| {
-            s.shadow(card, 10, 4, 14, tones.elev_pop);
-            s.rounded(card, 10, tones.surface_pop);
-            s.border(card, 10, 1, LINE);
-            let inner = Rect::new(card.x, card.y + 1, card.width, card.height - 2);
-            s.with_clip(inner, |s| {
-                for (i, item) in menu.items.iter().enumerate() {
-                    let r = menu.row(i);
-                    if self.sheet.focus == Some(Hit::Item(i)) {
-                        let back = if item.danger { tones.danger_soft } else { OVER };
-                        s.rounded(r, 6, back);
-                    }
-                    let ink = if item.danger { RED } else { INK };
-                    if let Some(chosen) = item.chosen {
-                        if chosen {
-                            icon(s, "tick", r.x + 8, r.y + 9, 14, LILAC);
-                        }
-                        let color = item.color.unwrap_or(DIM);
-                        icon(s, item.icon, r.x + 32, r.y + 8, 15, color);
-                    } else {
-                        icon(s, item.icon, r.x + 8, r.y + 8, 16, ink);
-                    }
-                    let y = r.y + centred_in(14, 2000, r.height);
-                    let room = r.width.saturating_sub(item.indent() + 8);
-                    let label = crate::shell::ellipsize_face(&item.label, TEXT, room);
-                    TEXT.draw(s, r.x + item.indent() as i32, y, &label, ink);
+        s.shadow(card, 10, 4, 14, tones.elev_pop);
+        s.rounded(card, 10, tones.surface_pop);
+        s.border(card, 10, 1, LINE);
+        let inner = Rect::new(card.x, card.y + 1, card.width, card.height - 2);
+        s.with_clip(inner, |s| {
+            for (i, item) in menu.items.iter().enumerate() {
+                let r = menu.row(i);
+                if self.sheet.focus == Some(Hit::Item(i)) {
+                    let back = if item.danger { tones.danger_soft } else { OVER };
+                    s.rounded(r, 6, back);
                 }
-            });
+                let ink = if item.danger { RED } else { INK };
+                if let Some(chosen) = item.chosen {
+                    if chosen {
+                        icon(s, "tick", r.x + 8, r.y + 9, 14, LILAC);
+                    }
+                    let color = item.color.unwrap_or(DIM);
+                    icon(s, item.icon, r.x + 32, r.y + 8, 15, color);
+                } else {
+                    icon(s, item.icon, r.x + 8, r.y + 8, 16, ink);
+                }
+                let y = r.y + centred_in(14, 2000, r.height);
+                let room = r.width.saturating_sub(item.indent() + 8);
+                let label = crate::shell::ellipsize_face(&item.label, TEXT, room);
+                TEXT.draw(s, r.x + item.indent() as i32, y, &label, ink);
+            }
         });
     }
 }
