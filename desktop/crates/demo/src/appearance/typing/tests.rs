@@ -135,3 +135,19 @@ fn sliders_and_lists_keep_their_keys() {
     assert!(on(Knob::Quality) && on(Knob::JoinSound));
     assert!(!on(Knob::Talk(true)) && !on(Knob::Defaults));
 }
+
+#[test]
+fn words_of_the_profile_are_picked_with_the_pointer() {
+    let mut c = scene(1280, 800);
+    open(&mut c, Some(Page::Account));
+    let r = press(&mut c, Target::Field(0));
+    let y = r.y + r.height as i32 / 2;
+    c.event(Event::Move(r.x + 2, y), 0);
+    c.event(Event::Down, 0);
+    c.event(Event::Move(r.x + r.width as i32 - 2, y), 0);
+    c.event(Event::Up, 0);
+    // Let go, it is held no more.
+    c.event(Event::Move(r.x + 2, y), 0);
+    key(&mut c, Key::Copy);
+    assert_eq!(c.take_action(), Some(Action::Copy("Piotr".into())));
+}

@@ -516,6 +516,14 @@ impl ChatScene {
         self.pane_event(e);
         self.look_moved(before);
     }
+    /// Puts the caret of a field under the pointer, or selects as far.
+    fn point_words(&mut self, item: &pane::Item, at: (i32, i32), extend: bool) {
+        match item.target {
+            Target::Field(_) => self.point_field(item, at, extend),
+            Target::Slot(..) => self.security_point(item.rect, at, extend),
+            _ => {}
+        }
+    }
     fn pane_event(&mut self, e: Event) {
         if matches!(e, Event::Move(..)) {
             self.settings_follow_up();
@@ -552,7 +560,15 @@ impl ChatScene {
         let a = &mut self.appearance;
         let mut activate = None;
         match e {
-            Event::Move(x, y) => self.pointer = Some((x, y)),
+            Event::Move(x, y) => {
+                self.pointer = Some((x, y));
+                if a.pressed.is_some()
+                    && a.pressed == a.focus
+                    && let Some(item) = items.iter().find(|i| Some(i.target) == a.focus)
+                {
+                    self.point_words(item, (x, y), true)
+                }
+            }
             Event::Blur | Event::Leave => {
                 self.pointer = None;
                 (a.pressed, a.beside) = (None, false)
@@ -560,11 +576,10 @@ impl ChatScene {
             Event::Down => {
                 a.pressed = hit(self.pointer);
                 a.focus = a.pressed;
-                if let Some(Target::Field(_)) = a.focus
-                    && let Some(item) = items.iter().find(|it| Some(it.target) == a.focus)
-                    && let Some((x, y)) = self.pointer
+                if let Some(item) = items.iter().find(|it| Some(it.target) == a.focus)
+                    && let Some(at) = self.pointer
                 {
-                    self.point_field(item, x, y);
+                    self.point_words(item, at, false)
                 }
             }
             Event::Up => {

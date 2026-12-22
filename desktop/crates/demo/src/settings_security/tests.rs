@@ -887,6 +887,42 @@ fn leaving_the_pane_forgets_what_was_typed() {
     assert_eq!(c.security_deadline(), None);
 }
 
+#[test]
+fn words_in_a_form_are_picked_with_the_pointer_and_copied() {
+    let mut c = scene(1280, 800, Page::Login);
+    let drag = |c: &mut ChatScene, target: Target| {
+        let r = c.security_control(target).unwrap();
+        let y = r.y + r.height as i32 / 2;
+        c.event(Event::Move(r.x + 2, y), 0);
+        c.event(Event::Down, 0);
+        c.event(Event::Move(r.x + r.width as i32 - 2, y), 0);
+        c.event(Event::Up, 0);
+    };
+    click(&mut c, Target::Edit(Editing::Email));
+    drag(&mut c, Target::Input(0));
+    // Let go, it is held no more.
+    c.event(Event::Move(0, 0), 0);
+    let copied = |c: &mut ChatScene, key: Key| {
+        c.event(Event::Key(key), 0);
+        c.take_action()
+    };
+    let words = |t: &str| Some(Action::Copy(t.into()));
+    assert_eq!(copied(&mut c, Key::Copy), words("maja@example.test"));
+    c.event(Event::Key(Key::Up), 0);
+    c.event(Event::Extend(Key::Right), 0);
+    assert_eq!(copied(&mut c, Key::Cut), words("m"));
+    assert_eq!(c.account.fields[0].body, "aja@example.test");
+    assert_eq!(c.sheet_focus(), Some(Target::Input(0)));
+    // A password is picked and typed over, and never copied out.
+    click(&mut c, Target::Input(1));
+    c.event(Event::Text("old".into()), 0);
+    drag(&mut c, Target::Input(1));
+    assert_eq!(copied(&mut c, Key::Cut), None);
+    assert_eq!(c.account.fields[1].body, "old");
+    c.event(Event::Text("n".into()), 0);
+    assert_eq!(c.account.fields[1].body, "n");
+}
+
 /// With a letter as the push-to-talk key, `typing` is what keeps it a letter.
 #[test]
 fn a_letter_that_talks_is_typed_in_the_forms_and_the_steps() {

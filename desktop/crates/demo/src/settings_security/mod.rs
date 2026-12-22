@@ -8,7 +8,7 @@
 //! while one is open.
 use super::*;
 use crate::appearance::rows;
-use crate::chat_ops::card::Entry;
+use crate::chat_ops::card::{Entry, unmasked};
 use crate::controls::{Place, State};
 use stellarr_client::chat_ops::security::{Op as Task, View, say};
 use stellarr_client::chat_ops::{Op, ResultView};
@@ -265,6 +265,14 @@ impl Pane {
     fn draft_mut(&mut self, t: Target) -> Option<&mut Draft> {
         let Target::Input(i) = t else { return None };
         self.fields.get_mut(i)
+    }
+}
+/// A line has nothing above or below: there the caret goes to its ends.
+fn in_line(key: Key) -> Key {
+    match key {
+        Key::Up => Key::Home,
+        Key::Down => Key::End,
+        key => key,
     }
 }
 impl ChatScene {
@@ -557,6 +565,8 @@ impl ChatScene {
                 | Key::Right
                 | Key::Home
                 | Key::End
+                | Key::Up
+                | Key::Down
                 | Key::SelectAll),
             ) => {
                 if let Some(d) = self.account.draft_mut(t) {
@@ -564,16 +574,52 @@ impl ChatScene {
                         d.anchor = Some(0);
                         d.caret = d.body.len();
                     } else {
-                        d.edit(*key)
+                        d.move_key(in_line(*key), false)
                     }
                 }
                 if matches!(key, Key::Backspace | Key::Delete) {
                     self.unsay();
                 }
             }
+            Event::Extend(key) => {
+                if let Some(d) = self.account.draft_mut(t) {
+                    d.move_key(in_line(*key), true)
+                }
+            }
+            Event::Key(key @ (Key::Copy | Key::Cut)) => self.security_copy(t, *key == Key::Cut),
             _ => return false,
         }
         true
+    }
+    /// Copies what is selected in a box, or cuts it. A password stays there.
+    fn security_copy(&mut self, t: Target, cut: bool) {
+        let Some((d, false)) = self.account.draft(t) else {
+            return;
+        };
+        let picked = d.selection();
+        if picked.is_empty() {
+            return;
+        }
+        self.action = Some(Action::Copy(d.body[picked].to_owned()));
+        if cut && let Some(d) = self.account.draft_mut(t) {
+            d.insert("");
+            self.unsay()
+        }
+    }
+    /// Puts the caret of the box `r` with the keyboard under the pointer, or
+    /// selects as far.
+    pub(crate) fn security_point(&mut self, r: Rect, (x, y): (i32, i32), extend: bool) {
+        let Some(t) = self.sheet_focus() else { return };
+        let a = &mut self.account;
+        let Some((words, entry)) = a.entry(t, r) else {
+            return;
+        };
+        let at = entry.at(words, true, x, y);
+        let masked = a.masked(t);
+        let Some(d) = a.draft_mut(t) else { return };
+        let at = if masked { unmasked(d, at) } else { at };
+        let from = d.anchor.unwrap_or(d.caret);
+        (d.anchor, d.caret) = (extend.then_some(from), at);
     }
     /// Typing in a form takes back what was said about it.
     fn unsay(&mut self) {

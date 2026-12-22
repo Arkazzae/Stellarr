@@ -139,13 +139,6 @@ impl Draft {
         let pos = range.start + hand.index(&self.body[range], (x - from).max(0) as u32);
         self.jump(pos, extend);
     }
-    /// The same in a settings page's field of several lines, or of one.
-    pub(super) fn point_draft(&mut self, r: Rect, x: i32, y: i32) {
-        self.point(r, Hand::PLAIN, x, y, false)
-    }
-    pub(super) fn point_single(&mut self, r: Rect, x: i32) {
-        self.point(r, Hand::ONE, x, r.y, false)
-    }
     /// Puts a marker of the formatting bar round the selection, or takes it
     /// away. With nothing selected the caret stands between an empty pair.
     pub(crate) fn mark(&mut self, marker: &str) {
