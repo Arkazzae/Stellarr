@@ -5,6 +5,7 @@
 //! lives as long as its message is in the open channel, thread or private
 //! conversation, in the panel's media or on the viewer's page.
 use super::*;
+use crate::channel_panel::Keys;
 use crate::social::PrivateId;
 use crate::transcript::Front;
 use stellarr_client::chat_ops::Attachment;
@@ -796,6 +797,7 @@ impl ChatScene {
                 if part == Part::Surface && self.clip_on_band(i, n) {
                     // Between the controls their band takes the press.
                     self.focus.pressed = None;
+                    self.panel.keys(Keys::Elsewhere);
                     return true;
                 }
                 let Some((_, track)) = self
@@ -813,6 +815,7 @@ impl ChatScene {
                 }
                 self.focus.focused = Some(Control::Clip(i, n, part));
                 self.focus.pressed = None;
+                self.panel.keys(Keys::Elsewhere);
                 true
             }
             Event::Key(key) => {

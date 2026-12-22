@@ -747,8 +747,14 @@ impl ChatScene {
         self.chip_controls(list);
         self.waiting_controls(list)
     }
-    /// A press beside the formatting bar closes it, as `useDismissible` does.
+    /// A press beside a formatting bar closes it, as `useDismissible` does,
+    /// whatever takes the press then. The thread's panel sees to its bar for
+    /// the presses in it.
     pub(super) fn close_popovers_outside(&mut self) {
+        let away = |(x, y)| !self.thread_rect().contains(x, y);
+        if self.panel.reading() && self.pointer.is_some_and(away) {
+            self.show_thread_format(false)
+        }
         if self.shell.format
             && !matches!(
                 self.hit(),

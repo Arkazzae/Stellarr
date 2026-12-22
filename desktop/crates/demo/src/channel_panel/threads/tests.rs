@@ -2099,6 +2099,26 @@ fn a_press_beside_what_the_threads_field_opened_lands() {
     assert!(!c.timing_open());
 }
 
+/// A slider in the channel holds the press by itself, and the thread loses
+/// its bar and the keys to it all the same.
+#[test]
+fn a_press_on_a_player_beside_the_thread_closes_its_formatting_bar() {
+    use crate::chat_ops::{ClipPart, clip_tests};
+    let mut c = scene(1440, 900);
+    clip_tests::held(&mut c);
+    let sound = clip_tests::upload("a", "audio/mpeg", false);
+    clip_tests::post(&mut c, vec![vec![sound]]);
+    load(&mut c, false, 3);
+    c.show_thread_format(true);
+    let volume = Control::Clip(0, 0, ClipPart::Volume);
+    let mut parts = c.clip_controls(0).into_iter();
+    let (_, r) = parts.find(|(part, _)| *part == volume).unwrap();
+    click(&mut c, r.x + 2, r.y + 2);
+    assert_eq!(c.focus.focused, Some(volume));
+    assert!(c.panel.reading() && !c.panel.focused);
+    assert!(!c.panel.reader.as_ref().unwrap().format);
+}
+
 #[test]
 fn the_popover_and_the_menu_go_with_the_thread_they_opened_for() {
     crate::language::sign_in(crate::language::Locale::Pl);

@@ -22,7 +22,7 @@ pub(crate) fn held(c: &mut ChatScene) -> Queue {
     queue
 }
 
-pub(in crate::chat_ops) fn upload(id: &str, content_type: &str, voice: bool) -> Attachment {
+pub(crate) fn upload(id: &str, content_type: &str, voice: bool) -> Attachment {
     Attachment {
         id: id.into(),
         name: format!("{id}.bin"),
@@ -45,7 +45,7 @@ fn video(id: &str, w: i64, h: i64, seconds: f64) -> Attachment {
 }
 
 /// Puts one message per attachment list in the room, in order.
-pub(in crate::chat_ops) fn post(c: &mut ChatScene, files: Vec<Vec<Attachment>>) {
+pub(crate) fn post(c: &mut ChatScene, files: Vec<Vec<Attachment>>) {
     let messages = files.into_iter().enumerate().map(|(i, attachments)| Wire {
         id: format!("m{i}"),
         content: if i % 2 == 0 {
