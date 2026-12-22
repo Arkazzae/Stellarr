@@ -80,11 +80,13 @@ pub(super) enum Msg {
 
 /// Why a page cannot be used.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Failure {
+pub(in crate::chat_ops) enum Failure {
     /// The helper did not start or did not say hello in time.
     Start,
     /// The helper crashed or went away.
     Stopped,
+    /// The provider's player did not load, or its frame left the provider.
+    Load,
 }
 
 /// What the UI hears of once, in order.
@@ -102,6 +104,8 @@ pub(super) enum Note {
     Fullscreen(bool),
     /// The page copied this text.
     Copied(String),
+    /// A player opened this address in a new window.
+    Popup(String),
     /// What the page wants of a device, by its question's number.
     Device(DeviceAsk, Device, u32),
     /// The microphone whose level the page hears opened (true), or did not
@@ -112,7 +116,7 @@ pub(super) enum Note {
 /// The page's state as the pump last heard it.
 #[derive(Default)]
 pub(super) struct Status {
-    /// The host page's own document loaded.
+    /// The host page's own document loaded, or the player inside it.
     pub ready: bool,
     pub failure: Option<Failure>,
     /// CEF's cursor number.
@@ -237,6 +241,7 @@ impl Run {
             shared: shared.clone(),
             tx: tx.clone(),
             caller,
+            player: open.player.then(|| open.src.clone()),
             size: None,
             stopping: false,
             sound: Sound::new(open.volume),
@@ -291,6 +296,8 @@ struct Pump {
     /// Its own queue, for the helper's wake and the room's replies.
     tx: Sender<Msg>,
     caller: Option<Caller>,
+    /// The address of the player it shows; None for an activity.
+    player: Option<String>,
     /// The size the helper was told last.
     size: Option<Size>,
     /// The close is ours: the helper going away is no failure.
@@ -316,7 +323,7 @@ impl Pump {
         });
         let profile = self.setup.profile().ok();
         let started = match &profile {
-            Some(profile) => self.setup.spawn(profile, &open.origin, wake).ok(),
+            Some(profile) => self.setup.spawn(profile, &open, wake).ok(),
             None => None,
         };
         let Some((engine, events)) = started else {
@@ -340,11 +347,12 @@ impl Pump {
         }
         // The helper makes the browser on `Open`, at the size it was told.
         self.resize(&engine, size);
-        let downloads = self
-            .setup
-            .downloads()
-            .map(|d| d.to_string_lossy().into_owned())
-            .unwrap_or_default();
+        // A player saves nothing.
+        let downloads = match self.player {
+            Some(_) => None,
+            None => self.setup.downloads(),
+        };
+        let downloads = downloads.map_or_else(String::new, |d| d.to_string_lossy().into_owned());
         let _ = engine.send(&ToHelper::Open(Open { downloads, ..open }));
         self.drain(&engine, &events);
         let mut patience = ON_DROP;
@@ -460,9 +468,21 @@ impl Pump {
                     self.shared.frame()
                 }
             }
-            FromHelper::Loaded {
-                main: true, status, ..
-            } => self.shared.load((200..300).contains(&status)),
+            // The page around a player is the helper's own; what loads is
+            // the player inside it, whatever its provider answered.
+            FromHelper::Loaded { url, status, main } => match &self.player {
+                None if main => self.shared.load((200..300).contains(&status)),
+                Some(src) if !main && origin(&url) == origin(src) => self.shared.load(true),
+                _ => {}
+            },
+            FromHelper::Failed { url, .. } if self.player.as_ref() == Some(&url) => {
+                self.shared.fail(Failure::Load)
+            }
+            FromHelper::Popup { url } if self.player.is_some() => {
+                self.shared.note(Note::Popup(url))
+            }
+            // A player has nothing to ask the app.
+            FromHelper::Bridge { .. } if self.player.is_some() => {}
             FromHelper::Cursor(kind) => self
                 .shared
                 .change(|s| std::mem::replace(&mut s.cursor, kind) != kind),
@@ -483,6 +503,10 @@ impl Pump {
                 watch.console.lock().unwrap().push((start, text));
             }
             FromHelper::AudioStart { rate, .. } => {
+                // A player that is heard has loaded, all of its page or not.
+                if self.player.is_some() {
+                    self.shared.load(true)
+                }
                 let tap = self.tap();
                 self.sound.start(rate, tap);
             }
@@ -567,6 +591,13 @@ impl Pump {
             }),
         );
     }
+}
+
+/// The scheme, the host and the port an https address starts with.
+fn origin(url: &str) -> &str {
+    let host = "https://".len();
+    let end = url.get(host..).and_then(|rest| rest.find(['/', '?', '#']));
+    end.map_or(url, |end| &url[..host + end])
 }
 
 /// Removes a profile once its helper is gone.

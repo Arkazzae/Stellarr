@@ -57,6 +57,8 @@ impl ChatScene {
                 }
                 free
             }
+            // An activity opens no windows.
+            Ask::Open(_) => false,
         }
     }
     /// A page has the keyboard and takes keys as they are, so the app's

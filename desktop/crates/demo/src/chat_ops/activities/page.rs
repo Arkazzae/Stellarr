@@ -5,10 +5,15 @@
 //! page asks of the room goes to the room task through `Caller`, so the
 //! account's session never enters the engine. Where no engine is installed
 //! a page says it cannot run here.
+//!
+//! A video provider's player (`PageBody::player`) is such a page too, with
+//! no room to ask, no device and no downloads; `chat_ops/players.rs` keeps
+//! it in its message's card.
 use super::body::{Ask, Body, Dock, Tab};
 use super::*;
 use devices::Devices;
-use pump::{Failure, Note, Run, Size, Waker};
+pub(in crate::chat_ops) use pump::Failure;
+use pump::{Note, Run, Size, Waker};
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
@@ -53,8 +58,8 @@ const FIRST: (u32, u32) = (960, 540);
 const BACKDROP: Color = rgb(12, 12, 16);
 /// The corners of a camera's place, as the web's host rounds them.
 const TILE_RADIUS: u32 = 8;
-/// What a page copies reaches the system's clipboard only this soon after
-/// the person last used it.
+/// What a page copies reaches the system's clipboard, and what a player
+/// opens their browser, only this soon after the person last used it.
 const COPY_AFTER_INPUT: Duration = Duration::from_secs(5);
 
 /// Tells the host page to hand the keyboard to the activity's frame.
@@ -77,6 +82,12 @@ enum Lock {
 pub(crate) struct Pages {
     pub(super) setup: Option<Arc<Setup>>,
     pub(super) wake: Option<Waker>,
+}
+impl Pages {
+    /// Whether an engine is installed to run them.
+    pub(in crate::chat_ops) fn run(&self) -> bool {
+        self.setup.is_some()
+    }
 }
 
 /// The pixels a page on this box asks for.
@@ -159,8 +170,10 @@ fn unavailable() -> &'static str {
     language::worker_message(Support::Page.reason())
 }
 
-pub(super) struct PageBody {
+pub(in crate::chat_ops) struct PageBody {
     page: Page,
+    /// It shows a video provider's player and not an activity.
+    player: bool,
     title: String,
     caller: Option<Caller>,
     pages: Pages,
@@ -223,11 +236,44 @@ pub(super) struct PageBody {
 
 impl PageBody {
     pub(super) fn new(page: Page, handle: &Handle, pages: &Pages) -> PageBody {
+        PageBody {
+            caller: handle.caller(),
+            lease: handle.lease(),
+            ..Self::bare(page, handle.title.clone(), pages)
+        }
+    }
+
+    /// The player at `src`, framed by a page at the instance's `origin`.
+    pub(in crate::chat_ops) fn player(
+        origin: String,
+        src: String,
+        title: String,
+        pages: &Pages,
+    ) -> PageBody {
+        let page = Page {
+            src,
+            origin,
+            permissions: vec![],
+            embed_hosts: vec![],
+            load: 0,
+            files: false,
+            gifs: false,
+            giphy: false,
+        };
+        PageBody {
+            player: true,
+            ..Self::bare(page, title, pages)
+        }
+    }
+
+    /// A page with nobody to ask.
+    fn bare(page: Page, title: String, pages: &Pages) -> PageBody {
         let wake = pages.wake.clone();
         PageBody {
             page,
-            title: handle.title.clone(),
-            caller: handle.caller(),
+            player: false,
+            title,
+            caller: None,
             pages: pages.clone(),
             run: None,
             size: picture_size(FIRST.0, FIRST.1, 1.0),
@@ -263,7 +309,7 @@ impl PageBody {
                     wake()
                 }
             }),
-            lease: handle.lease(),
+            lease: None,
             me: String::new(),
             parting: None,
         }
@@ -299,10 +345,11 @@ impl PageBody {
             embed_hosts: self.page.embed_hosts.clone(),
             locale: stellarr_client::language::current().code().into(),
             volume: self.volume,
-            dock: true,
+            dock: !self.player,
             files: self.page.files,
             gifs: self.page.gifs,
             downloads: String::new(),
+            player: self.player,
         };
         self.run = Some(Run::start(
             setup,
@@ -398,14 +445,35 @@ impl PageBody {
 
     /// The keyboard without a press or a Tab, which give it to the page's
     /// frame themselves: the engine's focus alone stops at the host page
-    /// around the frame, which hands it on when told.
+    /// around the frame, which hands it on when told. A player's page has no
+    /// script to tell; there the helper hands it on with the focus.
     fn enter(&mut self) {
         self.focus();
         if self.loaded {
-            self.send(ToHelper::Push {
-                body: KEYS_PUSH.into(),
+            self.send(if self.player {
+                ToHelper::Focus(true)
+            } else {
+                ToHelper::Push {
+                    body: KEYS_PUSH.into(),
+                }
             })
         }
+    }
+
+    /// Why the page cannot be used, once it cannot.
+    pub(in crate::chat_ops) fn failure(&self) -> Option<Failure> {
+        self.run.as_ref()?.shared.status().failure
+    }
+
+    /// Runs `draw` with the page's newest picture, if it has painted one:
+    /// its width, its height and its pixels.
+    pub(in crate::chat_ops) fn with_picture<T>(
+        &self,
+        draw: impl FnOnce(u32, u32, &[u8]) -> T,
+    ) -> Option<T> {
+        let shared = &self.run.as_ref()?.shared;
+        let picture = shared.picture.lock().unwrap_or_else(|e| e.into_inner());
+        (picture.width > 0).then(|| draw(picture.width, picture.height, &picture.rgba))
     }
 
     /// A key as it is. A key comes up only if it went down here, and with
@@ -517,11 +585,136 @@ impl PageBody {
         true
     }
 
+    /// `Body::input`: an event over the page, or while it has the keyboard.
+    pub(in crate::chat_ops) fn feed(
+        &mut self,
+        area: Rect,
+        event: &Event,
+        pointer: Option<(i32, i32)>,
+    ) -> bool {
+        if self.live().is_none() {
+            return false;
+        }
+        let over = pointer.filter(|&(x, y)| area.contains(x, y));
+        if matches!(
+            event,
+            Event::Down | Event::Secondary | Event::Scroll(_) | Event::Raw(_) | Event::Text(_)
+        ) || matches!(event, Event::Key(_) if self.focused)
+        {
+            self.used = Some(Instant::now());
+        }
+        match event {
+            // A held pointer stays where it was; the page hears `motion`.
+            Event::Move(..) | Event::Leave if self.lock == Lock::Held => true,
+            Event::Move(..) => {
+                // A held press follows the pointer off the page.
+                let Some(at) = over.or(pointer.filter(|_| self.pressed.is_some())) else {
+                    return self.leave();
+                };
+                self.inside = true;
+                self.mouse(area, at, Pointer::Move);
+                true
+            }
+            Event::Leave => self.leave(),
+            Event::Down => {
+                let Some(at) = over else {
+                    return false;
+                };
+                let clicks = self.count(at);
+                self.pressed = Some(clicks);
+                self.focus();
+                self.mouse(area, at, Pointer::Down(Button::Left, clicks));
+                true
+            }
+            Event::Up => {
+                let Some(clicks) = self.pressed.take() else {
+                    return false;
+                };
+                match pointer {
+                    Some(at) => self.mouse(area, at, Pointer::Up(Button::Left, clicks)),
+                    None => {
+                        let (x, y) = self.last;
+                        self.send(ToHelper::Pointer {
+                            x,
+                            y,
+                            event: Pointer::Up(Button::Left, clicks),
+                            modifiers: 0,
+                        })
+                    }
+                }
+                true
+            }
+            Event::Secondary => {
+                let Some(at) = over else {
+                    return false;
+                };
+                self.focus();
+                self.mouse(area, at, Pointer::Down(Button::Right, 1));
+                self.mouse(area, at, Pointer::Up(Button::Right, 1));
+                true
+            }
+            Event::Scroll(d) => {
+                let Some(at) = over else {
+                    return false;
+                };
+                // The app scrolls down for a positive step, the engine up.
+                let (x, y) = self.point(area, at);
+                self.send(ToHelper::Wheel {
+                    x,
+                    y,
+                    dx: 0,
+                    dy: (-d).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32,
+                    modifiers: 0,
+                });
+                true
+            }
+            // Keys reach the page only while it has the focus.
+            _ if !self.focused => false,
+            Event::Raw(key) => {
+                self.raw_key(key);
+                true
+            }
+            // A raw key went down already: Enter still types its line, and
+            // nothing else a press means goes on.
+            Event::Key(Key::Enter) if self.raw => {
+                self.send(keys::character(13, 0));
+                true
+            }
+            Event::Key(_) | Event::Extend(_) if self.raw => true,
+            Event::Text(text) if self.raw => {
+                let composing = std::mem::take(&mut self.composing);
+                self.keys(Some(keys::typed(text, composing)))
+            }
+            Event::Key(key) => self.keys(keys::key(*key, false)),
+            Event::Extend(key) => self.keys(keys::key(*key, true)),
+            Event::Text(text) => {
+                let composing = std::mem::take(&mut self.composing);
+                self.keys(Some(keys::text(text, composing)))
+            }
+            Event::Preedit(text) if text.is_empty() => {
+                if std::mem::take(&mut self.composing) {
+                    self.send(ToHelper::CancelComposition)
+                }
+                true
+            }
+            Event::Preedit(text) => {
+                self.composing = true;
+                self.send(ToHelper::Compose {
+                    text: text.clone(),
+                    cursor: text.encode_utf16().count() as u32,
+                });
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// Tells the page what the app's dock is, when that changed. The page
     /// keeps the edge only in full screen and only where the player did not
     /// want the dock there always.
     fn push_dock(&mut self) {
-        let Some(run) = self.run.as_ref().filter(|_| self.loaded) else {
+        let told = self.loaded && !self.player;
+        let Some(run) = self.run.as_ref().filter(|_| told) else {
             return;
         };
         let held = run.shared.status().held;
@@ -655,121 +848,7 @@ impl Body for PageBody {
         pointer: Option<(i32, i32)>,
         _handle: &Handle,
     ) -> bool {
-        if self.live().is_none() {
-            return false;
-        }
-        let over = pointer.filter(|&(x, y)| area.contains(x, y));
-        if matches!(
-            event,
-            Event::Down | Event::Secondary | Event::Scroll(_) | Event::Raw(_) | Event::Text(_)
-        ) || matches!(event, Event::Key(_) if self.focused)
-        {
-            self.used = Some(Instant::now());
-        }
-        match event {
-            // A held pointer stays where it was; the page hears `motion`.
-            Event::Move(..) | Event::Leave if self.lock == Lock::Held => true,
-            Event::Move(..) => {
-                // A held press follows the pointer off the page.
-                let Some(at) = over.or(pointer.filter(|_| self.pressed.is_some())) else {
-                    return self.leave();
-                };
-                self.inside = true;
-                self.mouse(area, at, Pointer::Move);
-                true
-            }
-            Event::Leave => self.leave(),
-            Event::Down => {
-                let Some(at) = over else {
-                    return false;
-                };
-                let clicks = self.count(at);
-                self.pressed = Some(clicks);
-                self.focus();
-                self.mouse(area, at, Pointer::Down(Button::Left, clicks));
-                true
-            }
-            Event::Up => {
-                let Some(clicks) = self.pressed.take() else {
-                    return false;
-                };
-                match pointer {
-                    Some(at) => self.mouse(area, at, Pointer::Up(Button::Left, clicks)),
-                    None => {
-                        let (x, y) = self.last;
-                        self.send(ToHelper::Pointer {
-                            x,
-                            y,
-                            event: Pointer::Up(Button::Left, clicks),
-                            modifiers: 0,
-                        })
-                    }
-                }
-                true
-            }
-            Event::Secondary => {
-                let Some(at) = over else {
-                    return false;
-                };
-                self.focus();
-                self.mouse(area, at, Pointer::Down(Button::Right, 1));
-                self.mouse(area, at, Pointer::Up(Button::Right, 1));
-                true
-            }
-            Event::Scroll(d) => {
-                let Some(at) = over else {
-                    return false;
-                };
-                // The app scrolls down for a positive step, the engine up.
-                let (x, y) = self.point(area, at);
-                self.send(ToHelper::Wheel {
-                    x,
-                    y,
-                    dx: 0,
-                    dy: (-d).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32,
-                    modifiers: 0,
-                });
-                true
-            }
-            // Keys reach the page only while it has the focus.
-            _ if !self.focused => false,
-            Event::Raw(key) => {
-                self.raw_key(key);
-                true
-            }
-            // A raw key went down already: Enter still types its line, and
-            // nothing else a press means goes on.
-            Event::Key(Key::Enter) if self.raw => {
-                self.send(keys::character(13, 0));
-                true
-            }
-            Event::Key(_) | Event::Extend(_) if self.raw => true,
-            Event::Text(text) if self.raw => {
-                let composing = std::mem::take(&mut self.composing);
-                self.keys(Some(keys::typed(text, composing)))
-            }
-            Event::Key(key) => self.keys(keys::key(*key, false)),
-            Event::Extend(key) => self.keys(keys::key(*key, true)),
-            Event::Text(text) => {
-                let composing = std::mem::take(&mut self.composing);
-                self.keys(Some(keys::text(text, composing)))
-            }
-            Event::Preedit(text) if text.is_empty() => {
-                if std::mem::take(&mut self.composing) {
-                    self.send(ToHelper::CancelComposition)
-                }
-                true
-            }
-            Event::Preedit(text) => {
-                self.composing = true;
-                self.send(ToHelper::Compose {
-                    text: text.clone(),
-                    cursor: text.encode_utf16().count() as u32,
-                });
-                true
-            }
-            _ => false,
-        }
+        self.feed(area, event, pointer)
     }
     fn cursor(&self, _area: Rect, _at: (i32, i32)) -> Cursor {
         self.live()
@@ -845,6 +924,8 @@ impl Body for PageBody {
                     "The activity stopped working.",
                     "Die Aktivität funktioniert nicht mehr."
                 ),
+                // A player's alone: its card says it.
+                Failure::Load => web!("attachment.playbackError"),
             }
             .into(),
         )
@@ -883,9 +964,11 @@ impl Body for PageBody {
             // What the page was told before it loaded did not reach it.
             self.loaded = true;
             self.pushed = None;
-            self.send(ToHelper::Push {
-                body: volume_push(self.volume),
-            });
+            if !self.player {
+                self.send(ToHelper::Push {
+                    body: volume_push(self.volume),
+                });
+            }
             if self.focused {
                 self.enter()
             }
@@ -953,6 +1036,13 @@ impl Body for PageBody {
                     let used = self.used.is_some_and(|t| t.elapsed() < COPY_AFTER_INPUT);
                     if self.focused && used {
                         asks.push(Ask::Copy(text));
+                    }
+                }
+                // One window for one press, as a browser lets a page.
+                Note::Popup(url) => {
+                    let used = self.used.take();
+                    if self.focused && used.is_some_and(|t| t.elapsed() < COPY_AFTER_INPUT) {
+                        asks.push(Ask::Open(url));
                     }
                 }
             }

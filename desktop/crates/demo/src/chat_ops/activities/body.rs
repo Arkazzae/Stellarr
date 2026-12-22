@@ -67,6 +67,9 @@ pub(crate) enum Ask {
     Full(bool),
     /// Text the page copied, for the system's clipboard.
     Copy(String),
+    /// An address a video provider's player opened in a new window: the
+    /// person's browser takes it. An activity's page has no such window.
+    Open(String),
 }
 
 /// The full-screen dock as the app shows it.

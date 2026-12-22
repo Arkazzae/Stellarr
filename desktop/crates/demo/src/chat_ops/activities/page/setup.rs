@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
-use stellarr_engine::{Config, Engine, FromHelper, Sandbox};
+use stellarr_engine::{Config, Engine, FromHelper, Open, Sandbox};
 
 /// The largest picture a helper paints, per side.
 pub(super) const MOST: u32 = 2048;
@@ -57,6 +57,14 @@ pub(super) fn engine_switches() -> Vec<String> {
     switches.extend(["disable-gpu-compositing", "enable-unsafe-swiftshader"]);
     switches.into_iter().map(String::from).collect()
 }
+
+/// What a video provider's player adds: it starts by itself, since the
+/// person pressed play on its card, and its peer connections stay out of the
+/// person's own network as its other requests do.
+const PLAYER_SWITCHES: [&str; 2] = [
+    "autoplay-policy=no-user-gesture-required",
+    "enable-features=LocalNetworkAccessChecksWebRTC",
+];
 
 /// What a package says of itself in `packaged` beside the app: `key=value`
 /// lines, of which the app reads `sandbox`: `required` (deb and rpm) or
@@ -224,28 +232,31 @@ impl Setup {
         Some(dir)
     }
 
-    /// The engine's switches for a page of the instance at `origin`. The
+    /// The engine's switches for a page of the instance at its origin. The
     /// engine refuses a certificate no authority vouches for, and with it
     /// every frame and file from that address, so an instance the person
     /// pinned gets its key accepted. Only the instance the page opens:
-    /// another one the person pinned stays refused in this helper.
-    pub(super) fn switches_for(&self, origin: &str) -> Vec<String> {
+    /// another one the person pinned stays refused in this helper. A player
+    /// loads nothing from the instance, so no key is accepted for it.
+    pub(super) fn switches_for(&self, open: &Open) -> Vec<String> {
         let mut switches = self.switches.clone();
-        if let Some(key) = (self.pinned)(origin) {
+        if open.player {
+            switches.extend(PLAYER_SWITCHES.map(String::from));
+        } else if let Some(key) = (self.pinned)(&open.origin) {
             switches.push(format!("ignore-certificate-errors-spki-list={key}"));
         }
         switches
     }
 
-    /// Starts a helper for a page of the instance at `origin`, with
-    /// `profile`; `wake` runs after each message.
+    /// Starts a helper for the page `open` names, with `profile`; `wake`
+    /// runs after each message.
     pub(super) fn spawn(
         &self,
         profile: &Path,
-        origin: &str,
+        open: &Open,
         wake: Box<dyn Fn() + Send>,
     ) -> io::Result<(Engine, Receiver<FromHelper>)> {
-        let switches = self.switches_for(origin);
+        let switches = self.switches_for(open);
         #[cfg(test)]
         self.watch.switches.lock().unwrap().push(switches.clone());
         let config = Config {
