@@ -744,6 +744,47 @@ fn the_menu_saves_the_file_under_the_pointer_else_the_first_one() {
 }
 
 #[test]
+fn a_picture_is_copied_from_the_menu_and_so_is_its_address() {
+    use stellarr_client::images::Want;
+    let file = |id: &str, kind: &str| stellarr_client::chat_ops::Attachment {
+        id: id.into(),
+        content_type: kind.into(),
+        width: Some(200),
+        height: Some(100),
+        ..Default::default()
+    };
+    let mut c = scene(1280, 800);
+    let mut m = wire("a", "emil", "Hej");
+    m.attachments = vec![file("niebo", "image/png"), file("plan", "application/pdf")];
+    sync(&mut c, &[m]);
+    let raise = |c: &mut ChatScene, n: usize| {
+        let (_, r) = c.placed_files(0).nth(n).unwrap();
+        c.event(Event::Move(r.x + 9, r.y + 9), 0);
+        c.event(Event::Secondary, 0);
+        c.message_menu_nodes().unwrap().1
+    };
+    let names = |stops: &[menu::MenuStop]| stops.iter().map(|s| s.2).collect::<Vec<_>>();
+    let copying = [web!("media.copyImage"), web!("media.copyImageLink")];
+    let stops = raise(&mut c, 0);
+    let first = names(&stops).iter().position(|&n| n == copying[0]).unwrap();
+    assert_eq!(names(&stops)[first - 1], web!("common.download"));
+    assert_eq!(names(&stops)[first + 1], copying[1]);
+    c.activate(EntryMenu(stops[first].0));
+    let action = c.take_action();
+    assert!(
+        matches!(&action, Some(Action::Photo(p)) if p.source == "/assets/niebo" && p.want == Want::Copy),
+        "{action:?}"
+    );
+    raise(&mut c, 0);
+    c.activate(EntryMenu(stops[first + 1].0));
+    let address = Action::CopyAddress("/assets/niebo".into());
+    assert_eq!(c.take_action(), Some(address));
+    // Any other file is only saved.
+    let stops = raise(&mut c, 1);
+    assert!(!names(&stops).iter().any(|n| copying.contains(n)));
+}
+
+#[test]
 fn reactions_toggle_against_the_server_and_wrap_at_the_column() {
     let mut c = scene(1280, 800);
     c.composer_permissions(vec!["addReactions".into()]);

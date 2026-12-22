@@ -4,6 +4,8 @@
 //! entries follow the message on every frame, and the chosen one is checked
 //! again before it runs. Under 768 px it is a sheet at the window's foot.
 use super::*;
+use crate::chat_ops::parts::is_picture;
+use stellarr_client::images::{Photo, Want};
 use stellarr_ui::motion::{Calm, FAST, Keyframes, Pose, STANDARD};
 use stellarr_ui::text::LineBox;
 
@@ -14,8 +16,8 @@ pub(crate) struct MessageMenu {
     cursor: Option<usize>,
     /// How far entries that do not fit are scrolled up.
     scroll: i32,
-    /// The attachment a channel's or a thread's menu saves, by its ID: the
-    /// one under the pointer, else the message's first.
+    /// The attachment a channel's or a thread's menu saves or copies, by its
+    /// ID: the one under the pointer, else the message's first.
     file: Option<String>,
     /// The entries as last shown. An entry runs only while it is unchanged.
     shown: Vec<Option<Item>>,
@@ -39,8 +41,11 @@ pub(crate) enum Item {
     Edit,
     /// Pinned already: the same entry unpins it, and says so.
     Pin(bool),
-    /// The file under the pointer, in a conversation.
+    /// The file under the pointer, else the message's first; the next two
+    /// only for a picture.
     Download,
+    CopyImage,
+    CopyLink,
     CopyText,
     CopyId,
     Delete,
@@ -53,6 +58,8 @@ impl Item {
             Item::Edit => "edit",
             Item::Pin(_) => "pin",
             Item::Download => "download",
+            Item::CopyImage => "image",
+            Item::CopyLink => "link",
             Item::CopyText => "copy",
             Item::CopyId => "clipboard",
             Item::Delete => "trash",
@@ -66,6 +73,8 @@ impl Item {
             Item::Pin(false) => web!("message.action.pinMessage"),
             Item::Pin(true) => web!("message.action.unpinMessage"),
             Item::Download => web!("common.download"),
+            Item::CopyImage => web!("media.copyImage"),
+            Item::CopyLink => web!("media.copyImageLink"),
             Item::CopyText => web!("message.action.copyText"),
             Item::CopyId => web!("message.action.copyId"),
             Item::Delete => web!("message.action.deleteMessage"),
@@ -144,8 +153,12 @@ impl ChatScene {
             actions.push(Item::Pin(row.pinned()));
         }
         let mut copying = vec![];
-        if file.is_some_and(|id| attachment(row, id).is_some()) {
+        let about = row.wire().zip(file);
+        if let Some(f) = about.and_then(|(m, id)| m.attachments.iter().find(|f| f.id == id)) {
             copying.push(Item::Download);
+            if is_picture(f) {
+                copying.extend([Item::CopyImage, Item::CopyLink]);
+            }
         }
         copying.push(Item::CopyText);
         if self.shell.developer && row.wire().is_some() {
@@ -552,12 +565,24 @@ impl ChatScene {
                 self.action = Some(Action::Copy(id));
             }
             Item::Delete => self.ask_delete(i),
-            Item::Download => {
+            Item::Download | Item::CopyImage | Item::CopyLink => {
                 let row = &self.room().messages[i];
                 if let (Some(n), Some(m)) = (file, row.wire().cloned()) {
-                    self.save_file(&m, n)
+                    self.run_file_item(item, &m, n)
                 }
             }
+        }
+    }
+    /// Runs an entry about attachment `n` of `m`.
+    fn run_file_item(&mut self, item: Item, m: &stellarr_client::Message, n: usize) {
+        let path = m.attachments.get(n).map(|f| format!("/assets/{}", f.id));
+        match item {
+            Item::CopyImage => {
+                let want = Want::Copy;
+                self.action = path.map(|source| Action::Photo(Photo { source, want }))
+            }
+            Item::CopyLink => self.action = path.map(Action::CopyAddress),
+            _ => self.save_file(m, n),
         }
     }
     /// Entry `k` as the open menu offers it now, whether that is what was
@@ -596,9 +621,9 @@ impl ChatScene {
             Item::CopyText => self.action = body.map(Action::Copy),
             Item::CopyId => self.action = Some(Action::Copy(id)),
             Item::Delete => self.ask_thread_delete(&id),
-            Item::Download => {
+            Item::Download | Item::CopyImage | Item::CopyLink => {
                 if let (Some(n), Some(m)) = (file, wire) {
-                    self.save_file(&m, n)
+                    self.run_file_item(item, &m, n)
                 }
             }
             Item::Thread => {}
