@@ -13,7 +13,7 @@ use std::fmt;
 use std::process::Command;
 use std::time::Duration;
 use stellarr_engine::{FromHelper, Sandbox, ToHelper};
-use support::{Run, open};
+use support::{CLOSE, Run, open};
 use windows_sys::Wdk::System::Threading::{
     NtQueryInformationProcess, ProcessCommandLineInformation,
 };
@@ -118,11 +118,7 @@ fn the_engine_s_renderers_run_in_the_sandbox() {
         unsandboxed.is_empty(),
         "renderers outside the sandbox: {unsandboxed:?}"
     );
-    assert!(
-        run.engine
-            .close(Duration::from_secs(10))
-            .is_some_and(|s| s.success())
-    );
+    assert!(run.engine.close(CLOSE).is_some_and(|s| s.success()));
 }
 
 /// The helper's image name, which CEF's own processes share.

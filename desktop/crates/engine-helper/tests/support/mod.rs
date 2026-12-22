@@ -22,6 +22,10 @@ pub const APP_SANDBOX: Sandbox = if cfg!(windows) {
     Sandbox::Off
 };
 
+/// How long an engine may take to close. Half a second does as a rule, and
+/// half a minute on a Windows machine busy with all its cores.
+pub const CLOSE: Duration = Duration::from_secs(60);
+
 pub fn engine_dir() -> PathBuf {
     std::env::var_os("STELLARR_ENGINE_DIR")
         .expect("set STELLARR_ENGINE_DIR to the unpacked engine pack")

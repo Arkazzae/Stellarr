@@ -5,7 +5,7 @@ mod support;
 
 use std::time::{Duration, Instant};
 use stellarr_engine::{FromHelper, ToHelper};
-use support::{APP_SANDBOX, Run, open, shots};
+use support::{APP_SANDBOX, CLOSE, Run, open, shots};
 
 #[test]
 #[ignore = "needs the engine pack in STELLARR_ENGINE_DIR"]
@@ -71,11 +71,7 @@ fn the_engine_starts_and_paints_the_host_page() {
         run.save(&dir.join("boot.ppm"));
     }
     assert_eq!((run.picture.width, run.picture.height), (640, 360));
-    assert!(
-        run.engine
-            .close(Duration::from_secs(10))
-            .is_some_and(|s| s.success())
-    );
+    assert!(run.engine.close(CLOSE).is_some_and(|s| s.success()));
 }
 
 /// A package that asks to try the sandbox gets it where the kernel lets the
@@ -160,9 +156,5 @@ fn a_tried_sandbox_runs_where_the_system_allows_it() {
         "off" => assert!(!sandboxed, "the kernel should refuse the sandbox here"),
         _ => {}
     }
-    assert!(
-        run.engine
-            .close(Duration::from_secs(10))
-            .is_some_and(|s| s.success())
-    );
+    assert!(run.engine.close(CLOSE).is_some_and(|s| s.success()));
 }
