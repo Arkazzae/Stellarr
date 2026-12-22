@@ -4,6 +4,7 @@ pub mod attention;
 mod auth;
 pub use auth::{Access, Enroll, Enrollment, Qr, Recovery, Someone, Way, WayKind};
 pub mod badge;
+mod beside;
 pub mod chat_ops;
 pub mod drafts;
 mod e2ee;

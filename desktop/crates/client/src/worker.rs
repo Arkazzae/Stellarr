@@ -12,6 +12,7 @@ mod unread;
 use crate::{
     ACCESS, BANNED, Command, Compose, Credentials, Event, INVALID, KICKED, Message, NETWORK,
     Output, ResultWire, SESSION,
+    beside::Beside,
     encryption::{Report, SECOND_STEP, TRANSFER_FIRST, Task},
     http::{Api, Bootstrap},
     social::View,
@@ -1076,7 +1077,6 @@ impl Chat<'_> {
         let mut social_dirty = true;
         let mut badge_due = true;
         let mut badge = None;
-        let social_api = self.api.clone();
         let mut snapshot = None;
         let mut newest = None;
         let (activity, mut activity_events) = mpsc::channel(4);
@@ -1117,26 +1117,27 @@ impl Chat<'_> {
             }
             if social_dirty && snapshot.is_none() {
                 social_dirty = false;
-                snapshot = Some(Box::pin(async {
+                let api = self.api.clone();
+                snapshot = Some(Beside::ask(async move {
                     tokio::time::sleep(Duration::from_millis(180)).await;
-                    social::state(&social_api).await
+                    social::state(&api).await
                 }));
             }
             if badge_due && badge.is_none() {
                 badge_due = false;
-                badge = Some(Box::pin(crate::badge::read(self.api.clone())));
+                badge = Some(Beside::ask(crate::badge::read(self.api.clone())));
             }
             if newest.is_none()
                 && let Some(wanted) = self.vault.next_newest()
             {
-                newest = Some(Box::pin(wanted.fetch(self.api.clone())));
+                newest = Some(Beside::ask(wanted.fetch(self.api.clone())));
             }
             if reading.is_none()
                 && let Some(read) = reads.pop_front()
             {
                 let api = self.api.clone();
                 let scope = self.cache.scope().clone();
-                reading = Some(Box::pin(async move {
+                reading = Some(Beside::ask(async move {
                     let result = read.fetch(&api, &scope).await;
                     (read, result)
                 }));
@@ -1145,7 +1146,7 @@ impl Chat<'_> {
                 && let Some(id) = receipts.pop_front()
             {
                 let api = self.api.clone();
-                receipt = Some(Box::pin(async move {
+                receipt = Some(Beside::ask(async move {
                     let result = api.mark_read(&id).await;
                     (id, result)
                 }));
@@ -1154,7 +1155,7 @@ impl Chat<'_> {
                 && let Some(text) = next_status.take()
             {
                 let api = self.api.clone();
-                status = Some(Box::pin(async move { api.save_status(&text).await }));
+                status = Some(Beside::ask(async move { api.save_status(&text).await }));
             }
             self.catchup.send(&self.api, &self.marks);
             let save_at = self.save_at;

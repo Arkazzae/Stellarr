@@ -3,12 +3,11 @@
 //! web, every opening of the picker asks again and only the newest question
 //! is answered.
 use super::*;
-use std::{future::Future, pin::Pin, sync::Arc};
-
-type Read = Pin<Box<dyn Future<Output = ResultWire<View>>>>;
+use crate::beside::Beside;
+use std::sync::Arc;
 
 #[derive(Default)]
-pub(crate) struct Listing(Option<(String, Read)>);
+pub(crate) struct Listing(Option<(String, Beside<ResultWire<View>>)>);
 
 impl Listing {
     /// Asks for the list of `place` for the scene in `room`, and lets go of
@@ -26,7 +25,7 @@ impl Listing {
             let (updates, _) = mpsc::channel(1);
             execute(&api, &scope, Request::List(place), updates).await
         };
-        self.0 = Some((room, Box::pin(read)));
+        self.0 = Some((room, Beside::ask(read)));
     }
     /// The room that asked, and the list or why there is none. Waits while
     /// nothing is asked.

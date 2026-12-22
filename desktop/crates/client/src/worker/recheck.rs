@@ -7,15 +7,14 @@
 //! is read anew afterwards. What a change may have taken from the viewer is
 //! withheld meanwhile (`Chat::withhold`).
 use super::*;
-use crate::{chat_ops::admin::order::Layout, http::Bootstrap};
-use std::pin::Pin;
+use crate::{beside::Beside, chat_ops::admin::order::Layout, http::Bootstrap};
 
 /// Longest wait between two attempts, in seconds, as between connections.
 const LONGEST: u64 = 30;
 
 #[derive(Default)]
 pub(super) struct Recheck {
-    read: Option<Pin<Box<dyn Future<Output = ResultWire<Bootstrap>>>>>,
+    read: Option<Beside<ResultWire<Bootstrap>>>,
     /// When the next attempt starts, while one waits.
     at: Option<Instant>,
     delay: u64,
@@ -31,7 +30,7 @@ impl Recheck {
     pub fn begin(&mut self, api: &Api) {
         let mut api = api.clone();
         self.at = None;
-        self.read = Some(Box::pin(async move { api.bootstrap().await }));
+        self.read = Some(Beside::ask(async move { api.bootstrap().await }));
     }
     pub fn reading(&self) -> bool {
         self.read.is_some()

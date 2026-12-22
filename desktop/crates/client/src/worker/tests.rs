@@ -6,14 +6,24 @@ use serde_json::json;
 use std::{
     io::{BufRead, BufReader, Read, Write},
     net::{TcpListener, TcpStream},
-    sync::{Mutex, mpsc as std_mpsc},
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, Ordering},
+        mpsc as std_mpsc,
+    },
 };
 
 const ROOM: &str = "room";
 const WORDS: &[u8] = b"trasa";
+const LONG: Duration = Duration::from_secs(15);
 
-/// Files the server has whole and has not answered yet.
-type Held = Arc<Mutex<Vec<TcpStream>>>;
+#[derive(Default)]
+struct Held {
+    /// Files the server has whole and has not answered yet.
+    files: Mutex<Vec<TcpStream>>,
+    /// Whether it was asked for the friends.
+    friends: AtomicBool,
+}
 
 fn answer(mut stream: TcpStream, status: &str, body: &Value) {
     let body = body.to_string();
@@ -22,7 +32,8 @@ fn answer(mut stream: TcpStream, status: &str, body: &Value) {
 }
 
 /// Answers one request. No other server opens, and the files are answered
-/// only once one was asked for. The hub and the rest stay quiet.
+/// only once one was asked for. The directory comes after the friends. The
+/// hub and the rest stay quiet.
 fn serve(stream: TcpStream, held: &Held, sent: &std_mpsc::Sender<()>) {
     let mut stream = BufReader::new(stream);
     let mut head = String::new();
@@ -47,10 +58,18 @@ fn serve(stream: TcpStream, held: &Held, sent: &std_mpsc::Sender<()>) {
                     "peer": { "id": "maja", "username": "maja", "displayName": "Maja" },
                 }],
             });
+            held.friends.store(true, Ordering::SeqCst);
             answer(stream, "200 OK", &list)
         }
+        Some("/api/servers/discover") => {
+            let started = Instant::now();
+            while !held.friends.load(Ordering::SeqCst) && started.elapsed() < LONG {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            answer(stream, "200 OK", &json!([]))
+        }
         Some("/api/uploads/images") => {
-            held.lock().unwrap().push(stream);
+            held.files.lock().unwrap().push(stream);
             let _ = sent.send(());
         }
         Some("/api/bootstrap") => {
@@ -59,7 +78,7 @@ fn serve(stream: TcpStream, held: &Held, sent: &std_mpsc::Sender<()>) {
                 "id": "file-1", "name": "trasa.txt", "size": WORDS.len(),
                 "contentType": "text/plain", "isVoiceMessage": false, "previewUrl": null,
             });
-            for stream in held.lock().unwrap().drain(..) {
+            for stream in held.files.lock().unwrap().drain(..) {
                 answer(stream, "200 OK", &file)
             }
         }
@@ -79,7 +98,7 @@ fn stand() -> (Arc<Api>, std_mpsc::Receiver<()>) {
         client: reqwest::Client::new(),
     };
     let (told, sent) = std_mpsc::channel();
-    let held = Held::default();
+    let held = Arc::<Held>::default();
     std::thread::spawn(move || {
         for stream in listener.incoming() {
             let (stream, held, told) = (stream.unwrap(), held.clone(), told.clone());
@@ -125,11 +144,13 @@ fn session_of(api: Arc<Api>, out: &Output) -> Chat<'_> {
     }
 }
 
-#[tokio::test]
-async fn files_on_their_way_go_on_when_another_server_does_not_open() {
-    const LONG: Duration = Duration::from_secs(15);
-    let (api, sent) = stand();
-    let (events, mut shown) = mpsc::channel(256);
+/// A session as long as `person` uses it: with their commands, and the news
+/// they are shown.
+async fn used_by(
+    api: Arc<Api>,
+    person: impl AsyncFnOnce(mpsc::Sender<Command>, mpsc::Receiver<Event>),
+) {
+    let (events, shown) = mpsc::channel(256);
     let out = Output {
         events,
         wake: Box::new(|| {}),
@@ -140,12 +161,23 @@ async fn files_on_their_way_go_on_when_another_server_does_not_open() {
     let (_calls, mut call_keys) = mpsc::channel(1);
     let mut own = presence::Own::default();
     let mut saves = chat_ops::saves::Jobs::default();
+    tokio::select! {
+        _ = chat.listen(&mut asked, emoji, &mut call_keys, &mut own, &mut saves) => {
+            panic!("the session ended")
+        }
+        () = person(commands, shown) => {}
+    }
+}
+
+#[tokio::test]
+async fn files_on_their_way_go_on_when_another_server_does_not_open() {
+    let (api, sent) = stand();
     let source = Source::Bytes {
         name: "trasa.txt".into(),
         data: WORDS.into(),
     };
     let private = chat_ops::uploads::Waiting::from(source.clone());
-    let person = async {
+    used_by(api, async |commands, mut shown| {
         let ask = async |command| assert!(commands.send(command).await.is_ok());
         ask(Command::Chat(ROOM.into(), chat_ops::Op::Attach(7, source))).await;
         ask(Command::Social(social::Op::Attach {
@@ -173,11 +205,26 @@ async fn files_on_their_way_go_on_when_another_server_does_not_open() {
                 _ => {}
             }
         }
-    };
-    tokio::select! {
-        _ = chat.listen(&mut asked, emoji, &mut call_keys, &mut own, &mut saves) => {
-            panic!("the session ended")
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn the_friends_are_asked_for_while_a_command_waits_for_its_answer() {
+    let (api, _sent) = stand();
+    used_by(api, async |commands, mut shown| {
+        let discover = chat_ops::Op::Servers(chat_ops::servers::Request::Discover);
+        let command = Command::Chat(String::new(), discover);
+        assert!(commands.send(command).await.is_ok());
+        let (mut listed, mut friends) = (false, false);
+        while !(listed && friends) {
+            let event = tokio::time::timeout(LONG / 2, shown.recv()).await;
+            match event.expect("both lists").unwrap() {
+                Event::Chat(_, ResultView::Servers(_)) => listed = true,
+                Event::Social(View::Sync(_)) => friends = true,
+                _ => {}
+            }
         }
-        () = person => {}
-    }
+    })
+    .await;
 }
