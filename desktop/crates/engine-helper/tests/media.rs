@@ -140,6 +140,17 @@ impl<'a> Page<'a> {
             self.run.idle(Duration::from_millis(20));
         }
     }
+    /// Waits until the page is up and drawn: it says so before its first
+    /// picture, and a press on a page nobody sees yet is lost.
+    fn ready(&mut self) -> Value {
+        let ready = self.next("ready");
+        let end = Instant::now() + SOON;
+        while self.run.find([0x20, 0x20, 0x3a]).is_none() {
+            assert!(Instant::now() < end, "no picture\n{:?}", self.run.said);
+            self.run.idle(Duration::from_millis(20));
+        }
+        ready
+    }
     fn press(&self, button: i32) {
         self.run.click(button, 40)
     }
@@ -213,7 +224,7 @@ fn a_page_gets_only_what_the_person_allows() {
     let launch = launched(&instance);
     let mut page = Page::start("media", &instance, &launch);
     let names = json!(["media.cameraTile", "media.microphoneLevel"]);
-    assert_eq!(page.next("ready"), json!(["cameraTile", "microphoneLevel"]));
+    assert_eq!(page.ready(), json!(["cameraTile", "microphoneLevel"]));
     assert_eq!(*page.opened.borrow(), [names]);
     page.run.send(ToHelper::Focus(true));
 
@@ -308,7 +319,7 @@ fn a_pages_camera_places_follow_its_layout() {
     let instance = Instance::start();
     let launch = launched(&instance);
     let mut page = Page::start("tiles", &instance, &launch);
-    page.next("ready");
+    page.ready();
     page.run.send(ToHelper::Focus(true));
     page.run.idle(Duration::from_millis(200));
     assert_eq!(*page.laid.borrow(), None, "nothing to tell of");

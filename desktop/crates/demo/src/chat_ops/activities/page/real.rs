@@ -355,6 +355,12 @@ fn the_microphones_level_reaches_a_page_the_person_lets_hear_it() {
     };
     hears(&mut c, r#"media ready ["cameraTile","microphoneLevel"]"#);
     let area = content(&c);
+    // The page says so before it is drawn, and a press on a page nobody sees
+    // yet is lost.
+    until_for(&mut c, "the page's picture", START, |c| {
+        let got = super::tests::pixel(&shot(c, "media-page"), 1280, (area.x + 5, area.y + 5));
+        got == [0x20, 0x20, 0x3a]
+    });
     let button = |x: i32| Rect::new(area.x + x, area.y + 40, 1, 1);
     let asks = |c: &mut ChatScene| {
         click(c, button(70));
