@@ -976,6 +976,15 @@ impl ChatScene {
             || self.sheet.open
             || self.appearance.open
     }
+    /// Whether a card or a menu over the lists has the keyboard, which goes
+    /// back to the row it came from as that closes. The web moves the focus
+    /// into it, so no list has it within meanwhile.
+    pub(crate) fn keys_in_pop(&self) -> bool {
+        self.shell.card.is_some()
+            || self.shell.menu.is_some()
+            || self.shell.channel_menu.is_some()
+            || self.entries.menu.is_some()
+    }
     pub(super) fn hit(&self) -> Option<Control> {
         // Everything here stands on the server's side, which the messages
         // side covers whole.

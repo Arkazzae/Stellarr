@@ -136,6 +136,16 @@ impl ChatScene {
                 view.width > 60 && view.contains(x, y)
             })
     }
+    /// `.roster-list:hover` or `:focus-within`: nowhere else does the bar
+    /// show, and the column of faces has none.
+    pub(crate) fn people_bar(&self) -> bool {
+        let row = matches!(
+            self.focus.focused,
+            Some(Control::Person(_) | Control::PersonMore(_))
+        );
+        let within = row && !self.keys_in_pop();
+        self.geometry.roster.width != 60 && (within || self.over_people())
+    }
     /// The captions and the people on the screen.
     fn roster_layout(&self, visit: impl FnMut(Option<usize>, Rect, &str, usize)) {
         self.roster_lines(false, visit)
@@ -318,13 +328,7 @@ impl ChatScene {
                     }
                 });
             }
-            // `.roster-list:hover` or `:focus-within`: nowhere else does the
-            // bar show, and the column of faces has none.
-            let within = matches!(
-                self.focus.focused,
-                Some(Control::Person(_) | Control::PersonMore(_))
-            );
-            if r.width != 60 && (within || self.over_people()) {
+            if self.people_bar() {
                 let high = list.height as i32 + self.roster_limit();
                 scroll_mark(s, list, high, self.shell.roster_y);
             }

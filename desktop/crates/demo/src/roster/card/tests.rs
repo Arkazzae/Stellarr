@@ -813,6 +813,20 @@ fn what_is_selected_on_a_card_lies_on_a_band_of_its_own() {
     assert_eq!(pixel(&picked, bio), pixel(&plain, bio));
 }
 
+/// `.roster-list:focus-within`: a card over the list has the focus itself.
+#[test]
+fn the_lists_bar_waits_while_a_card_has_the_keyboard() {
+    let mut scene = fixture(1440, 800, "none");
+    scene.event(Event::Key(Key::Escape), 0);
+    scene.pointer = None;
+    scene.focus.focused = Some(Control::Person(1));
+    assert!(scene.people_bar());
+    scene.event(Event::Key(Key::Enter), 0);
+    assert!(scene.shell.card.is_some() && !scene.people_bar());
+    scene.event(Event::Key(Key::Escape), 0);
+    assert!(scene.shell.card.is_none() && scene.people_bar());
+}
+
 /// `viewIn` as a card opens. It has no way out, as on the web.
 #[test]
 fn a_card_comes_in_and_is_gone_at_once() {

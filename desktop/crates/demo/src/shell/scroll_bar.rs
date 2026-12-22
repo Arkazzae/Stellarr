@@ -297,7 +297,7 @@ impl ChatScene {
         what == Scrolled::Servers
             || self.shell.bars.held.is_some_and(|h| h.0 == what)
             || self.pointed_bar().is_some_and(|p| p.0 == what)
-            || self.focus.focused.is_some_and(inside)
+            || self.focus.focused.is_some_and(inside) && !self.keys_in_pop()
             || what == Scrolled::Stage && self.stage_tiles_keyed()
     }
     pub(crate) fn paint_scroll_bar(&self, s: &mut Surface, what: Scrolled) {
