@@ -163,7 +163,7 @@ impl Chat<'_> {
             channel_id: String::new(),
             ..self.cache.scope().clone()
         };
-        self.cache = load(None, scope);
+        self.cache = load(None, scope, self.cache.playing().clone());
         Ok(true)
     }
 

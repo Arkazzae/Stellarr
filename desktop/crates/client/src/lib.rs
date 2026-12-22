@@ -42,7 +42,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
 };
-pub use stellarr_cache::{Message, Quote, Reaction};
+pub use stellarr_cache::{Message, Playing, Quote, Reaction};
 use tokio::sync::mpsc;
 
 /// Reads a test fixture written in the API's JSON shape.
@@ -246,8 +246,9 @@ pub enum Event {
     Image(String, u32, u32, Vec<u8>),
     /// Where the scene names the message pictures it wants to show, by their
     /// paths, and the sounds whose waveforms it draws, by their ids; and where
-    /// it asks for the faces it draws larger than the lists do.
-    Wants(images::Wants, images::Wants, images::Faces),
+    /// it asks for the faces it draws larger than the lists do. Last, where it
+    /// names the messages whose video plays.
+    Wants(images::Wants, images::Wants, images::Faces, Playing),
     /// A face it asked for: its path, its side in pixels and its RGBA.
     Face(String, u32, Vec<u8>),
     /// A picture it named; none when it cannot be read.

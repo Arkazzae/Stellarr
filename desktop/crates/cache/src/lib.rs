@@ -2,7 +2,7 @@
 //! Keep the journal cursor separate from the opaque history pagination token.
 
 use serde::{Deserialize, Serialize};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 mod event;
 pub use event::{Meeting, Person, Place, Signup};
@@ -326,6 +326,21 @@ const MAX_CONTENT_BYTES: usize = 32 << 20;
 
 type Key = (String, String);
 
+/// The messages whose video plays in its card. The web keeps every row it has
+/// loaded; here the oldest go, but never from under what somebody listens to.
+/// Shared by the transcripts and by whoever draws them.
+#[derive(Debug, Clone, Default)]
+pub struct Playing(Arc<Mutex<Vec<String>>>);
+impl Playing {
+    pub fn set(&self, ids: Vec<String>) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = ids;
+    }
+    fn has(&self, id: &str) -> bool {
+        let ids = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        ids.iter().any(|playing| playing == id)
+    }
+}
+
 #[derive(Debug)]
 pub struct Cache {
     scope: Scope,
@@ -337,6 +352,7 @@ pub struct Cache {
     deletion_order: VecDeque<String>,
     older: Option<String>,
     cursor: Option<String>,
+    playing: Playing,
 }
 
 impl Cache {
@@ -351,7 +367,15 @@ impl Cache {
             deletion_order: VecDeque::new(),
             older: None,
             cursor: None,
+            playing: Playing::default(),
         }
+    }
+    /// Keeps the rows from a playing message on, past the capacity.
+    pub fn sparing(self, playing: Playing) -> Self {
+        Self { playing, ..self }
+    }
+    pub fn playing(&self) -> &Playing {
+        &self.playing
     }
 
     pub fn scope(&self) -> &Scope {
@@ -367,7 +391,7 @@ impl Cache {
         self.cursor.as_deref()
     }
     pub fn older_cursor(&self) -> Option<&str> {
-        if self.len() == self.capacity {
+        if self.len() >= self.capacity {
             None
         } else {
             self.older.as_deref()
@@ -448,6 +472,16 @@ impl Cache {
 
     fn trim(&mut self) {
         while self.len() > self.capacity || self.content_bytes > MAX_CONTENT_BYTES {
+            let room = self.len() <= 10 * self.capacity && self.content_bytes <= MAX_CONTENT_BYTES;
+            if room
+                && self
+                    .rows
+                    .keys()
+                    .next()
+                    .is_some_and(|(_, id)| self.playing.has(id))
+            {
+                break;
+            }
             let ((_, id), row) = self.rows.pop_first().unwrap();
             self.content_bytes -= row.weight();
             self.keys.remove(&id);
@@ -637,7 +671,7 @@ impl Cache {
             return false;
         }
         if page.reset_required {
-            *self = Self::new(self.scope.clone(), self.capacity);
+            *self = Self::new(self.scope.clone(), self.capacity).sparing(self.playing.clone());
             return false;
         }
         let mut last = sequence(after).unwrap();

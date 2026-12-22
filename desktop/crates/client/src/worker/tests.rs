@@ -129,7 +129,7 @@ fn session_of(api: Arc<Api>, out: &Output) -> Chat<'_> {
         photos: mpsc::channel(1).0,
         images: mpsc::channel(1).0,
         api,
-        cache: load(None, scope),
+        cache: load(None, scope, Playing::default()),
         recent: VecDeque::new(),
         dir: None,
         out,

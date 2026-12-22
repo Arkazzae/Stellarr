@@ -259,7 +259,7 @@ async fn exercise(encrypted: bool) {
     )
     .unwrap();
     let asked = |e: Event| match e {
-        Event::Wants(pictures, sounds, _) => Some((pictures, sounds)),
+        Event::Wants(pictures, sounds, ..) => Some((pictures, sounds)),
         _ => None,
     };
     let wants = next(&client, &wake, asked).await;

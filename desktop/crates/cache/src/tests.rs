@@ -314,3 +314,41 @@ fn integration_marker_keeps_the_invoker_and_command() {
     long.integration.as_mut().unwrap().command = Some("x".repeat(65));
     assert!(!c.upsert(long));
 }
+
+// A film scrolled far away plays on, as the web never lets its row go.
+#[test]
+fn a_playing_message_keeps_its_row_and_what_follows() {
+    let ids = |c: &Cache| {
+        c.snapshot()
+            .iter()
+            .map(|m| m.id.clone())
+            .collect::<Vec<_>>()
+    };
+    let playing = Playing::default();
+    let mut c = Cache::new(scope(), 3).sparing(playing.clone());
+    // Starting the journal anew does not forget what plays.
+    assert!(c.replace(history(&["a"])));
+    let reset = SyncPage {
+        changes: vec![],
+        next_cursor: "12".into(),
+        has_more: false,
+        reset_required: true,
+    };
+    assert!(!c.sync("12", reset));
+    assert!(c.replace(history(&["a", "b", "c"])));
+    playing.set(vec!["b".into()]);
+    for id in ["d", "e", "f"] {
+        assert!(c.upsert(message(id)));
+    }
+    assert_eq!(ids(&c), ["b", "c", "d", "e", "f"]);
+    assert_eq!(c.older_cursor(), None);
+    playing.set(vec![]);
+    assert!(c.upsert(message("g")));
+    assert_eq!(ids(&c), ["e", "f", "g"]);
+    // The memory a transcript may take stays bounded all the same.
+    playing.set(vec!["g".into()]);
+    for i in 0..60 {
+        assert!(c.upsert(message(&format!("h{i:02}"))));
+    }
+    assert!(c.get("g").is_none());
+}

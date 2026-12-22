@@ -1792,7 +1792,7 @@ fn a_named_sound_comes_back_measured_and_a_lost_one_empty() {
     let deadline = Instant::now() + LIMIT;
     let sounds = loop {
         rx.recv_timeout(LIMIT).unwrap();
-        if let Event::Wants(_, sounds, _) = client.try_recv().unwrap() {
+        if let Event::Wants(_, sounds, ..) = client.try_recv().unwrap() {
             break sounds;
         }
     };
@@ -1851,7 +1851,7 @@ fn a_face_comes_at_the_side_it_was_asked_for_and_a_lost_one_holds_up_none() {
     let deadline = Instant::now() + LIMIT;
     let faces = loop {
         rx.recv_timeout(LIMIT).unwrap();
-        if let Event::Wants(_, _, faces) = client.try_recv().unwrap() {
+        if let Event::Wants(_, _, faces, _) = client.try_recv().unwrap() {
             break faces;
         }
     };

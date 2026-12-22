@@ -24,7 +24,7 @@ use std::{
     path::{Path, PathBuf},
     sync::Arc,
 };
-use stellarr_cache::{Cache, Scope};
+use stellarr_cache::{Cache, Playing, Scope};
 use tokio::{
     sync::mpsc,
     time::{Duration, Instant, interval_at, sleep_until},
@@ -188,7 +188,7 @@ async fn session(
             vault: crate::e2ee::Vault::new(locker),
             images,
             api: Arc::new(api.clone()),
-            cache: load(dir, scope),
+            cache: load(dir, scope, Playing::default()),
             recent: VecDeque::new(),
             dir: dir.map(Path::to_path_buf),
             servers,
@@ -222,7 +222,10 @@ async fn session(
         let (pictures, wanted) = crate::images::Wants::new();
         let (sounds, wanted_sounds) = crate::images::Wants::new();
         let (faces, asked_faces) = crate::images::Faces::new();
-        chat.out.emit(Event::Wants(pictures, sounds, faces)).await;
+        let playing = chat.cache.playing().clone();
+        chat.out
+            .emit(Event::Wants(pictures, sounds, faces, playing))
+            .await;
         let result = tokio::select! {
             _=async {crate::gifs::serve(gif_api,out).await; std::future::pending::<()>().await}=>unreachable!(),
             _=voice_thread.serve(voice_api,voice_rx,out,ends,key_requests)=>unreachable!(),
@@ -279,12 +282,13 @@ fn retain(dir: Option<&Path>, scope: &Scope, ids: &[String]) -> std::io::Result<
     Ok(())
 }
 
-fn load(dir: Option<&Path>, scope: Scope) -> Cache {
+fn load(dir: Option<&Path>, scope: Scope, playing: Playing) -> Cache {
     if scope.channel_id.is_empty() {
-        return Cache::new(scope, CAPACITY);
+        return Cache::new(scope, CAPACITY).sparing(playing);
     }
     dir.and_then(|dir| Cache::load(dir, scope.clone(), CAPACITY).ok())
         .unwrap_or_else(|| Cache::new(scope, CAPACITY))
+        .sparing(playing)
 }
 
 struct Chat<'a> {
@@ -2127,6 +2131,7 @@ impl Chat<'_> {
                                         channel_id: id,
                                         ..self.cache.scope().clone()
                                     },
+                                    self.cache.playing().clone(),
                                 )
                             });
                         let left = std::mem::replace(&mut self.cache, next);
