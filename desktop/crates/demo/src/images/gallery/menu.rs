@@ -3,22 +3,8 @@
 //! stage raises it, or the menu key.
 use super::*;
 use crate::accessibility::{Snapshot, Target};
+use crate::context_menu::{Entry, Part, Place};
 use accesskit::{Node, Role};
-use stellarr_ui::motion::{FAST, Keyframes, Pose, STANDARD};
-use stellarr_ui::text::centred;
-
-/// `ctxIn`.
-const RISE: Keyframes<Pose> = Keyframes::new(
-    110,
-    STANDARD,
-    Pose::REST,
-    &[(0., Pose::faded(0.).scaled(0.97)), (1., Pose::REST)],
-);
-/// `.ctx`'s padding, an entry's height and the least distance to the
-/// window's edges.
-const PAD: i32 = 5;
-const ENTRY: u32 = 34;
-const MARGIN: i32 = 8;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Item {
@@ -42,6 +28,13 @@ impl Item {
             Item::Link => web!("media.copyImageLink"),
             Item::Save => web!("media.saveImage"),
             Item::Open => web!("media.openInNewTab"),
+        }
+    }
+    fn entry(self) -> Entry<'static> {
+        Entry {
+            icon: Some(self.icon()),
+            label: self.label(),
+            ..Entry::default()
         }
     }
 }
@@ -68,48 +61,35 @@ impl Gallery {
         entries
     }
 }
-impl Menu {
-    /// The card and its entries: at the pointer, turned back from the edges
-    /// of the window it would cross.
-    fn layout(&self, page: Rect, g: &Gallery) -> (Rect, Vec<(Item, Rect)>) {
-        let entries = g.entries();
-        let widest = entries.iter().map(|e| width(e.label(), 14)).max();
-        let w = (widest.unwrap_or(0) + 43 + 2 * PAD as u32).clamp(188, 260);
-        let h = entries.len() as u32 * ENTRY + 2 * PAD as u32;
-        let turned = |at: i32, size: u32, end: i32| {
-            if at + size as i32 + MARGIN > end {
-                (at - size as i32).max(MARGIN)
-            } else {
-                at
-            }
-        };
-        let card = Rect::new(
-            turned(self.at.0, w, page.x + page.width as i32),
-            turned(self.at.1, h, page.y + page.height as i32),
-            w,
-            h,
-        );
-        let rows = (card.y + PAD..)
-            .step_by(ENTRY as usize)
-            .zip(entries)
-            .map(|(y, e)| (e, Rect::new(card.x + PAD, y, w - 2 * PAD as u32, ENTRY)))
-            .collect();
-        (card, rows)
-    }
-    pub(super) fn entry_at(&self, page: Rect, g: &Gallery, x: i32, y: i32) -> Option<usize> {
-        let (_, rows) = self.layout(page, g);
-        rows.iter().position(|(_, r)| r.contains(x, y))
-    }
-}
 impl ChatScene {
+    /// Where the open menu of `g` and its entries lie, the lit one in view.
+    fn gallery_menu_place(&self, menu: &Menu, g: &Gallery) -> (Place, Vec<Item>) {
+        let entries = g.entries();
+        let wide = entries.iter().map(|e| e.entry().width()).max();
+        let window = (self.geometry.w, self.geometry.h);
+        let parts = entries.iter().map(|_| Part::Item);
+        let coarse = self.shell.coarse;
+        let place = Place::new(window, coarse, menu.at, wide.unwrap_or(0), parts);
+        let scroll = place.showing(menu.cursor);
+        (place.scrolled(scroll), entries)
+    }
+    /// Whether an entry of the open menu is at `(x, y)`; none without one.
+    pub(super) fn on_gallery_menu(&self, g: &Gallery, x: i32, y: i32) -> Option<bool> {
+        let (place, _) = self.gallery_menu_place(g.menu.as_ref()?, g);
+        Some(place.row_at(x, y).is_some())
+    }
     /// The menu's events while it is open, and those that raise it.
     pub(super) fn gallery_menu_event(&mut self, event: &Event) -> bool {
         let page = self.gallery_page();
         let pointer = self.pointer;
-        let Some(g) = self.images.gallery.as_mut() else {
+        let Some(g) = &self.images.gallery else {
             return false;
         };
         let stage = places(page, g.many()).stage;
+        let open = g.menu.as_ref().map(|m| self.gallery_menu_place(m, g));
+        let Some(g) = &mut self.images.gallery else {
+            return false;
+        };
         let raised = |at| {
             Some(Menu {
                 at,
@@ -118,7 +98,7 @@ impl ChatScene {
             })
         };
         let on_stage = pointer.filter(|&(x, y)| stage.contains(x, y));
-        let Some(menu) = &g.menu else {
+        let (Some(menu), Some((place, entries))) = (&mut g.menu, open) else {
             let at = match event {
                 Event::Secondary => on_stage,
                 Event::Key(Key::Menu) => Some((
@@ -132,16 +112,10 @@ impl ChatScene {
             g.menu = at.and_then(raised);
             return true;
         };
-        let (card, rows) = menu.layout(page, g);
-        let over = |at: Option<(i32, i32)>| {
-            let (x, y) = at?;
-            rows.iter().position(|(_, r)| r.contains(x, y))
-        };
-        let inside = pointer.is_some_and(|(x, y)| card.contains(x, y));
+        let over = |at: Option<(i32, i32)>| at.and_then(|(x, y)| place.row_at(x, y));
+        let inside = pointer.is_some_and(|(x, y)| place.card.contains(x, y));
+        let count = entries.len();
         let mut run = None;
-        let Some(menu) = &mut g.menu else {
-            return false;
-        };
         match event {
             Event::Move(x, y) => {
                 self.pointer = Some((*x, *y));
@@ -157,14 +131,14 @@ impl ChatScene {
                 return false;
             }
             Event::Secondary => g.menu = on_stage.filter(|_| !inside).and_then(raised),
-            Event::Key(Key::Down) => menu.cursor = (menu.cursor + 1) % rows.len(),
-            Event::Key(Key::Up) => menu.cursor = (menu.cursor + rows.len() - 1) % rows.len(),
+            Event::Key(Key::Down) => menu.cursor = (menu.cursor + 1) % count,
+            Event::Key(Key::Up) => menu.cursor = (menu.cursor + count - 1) % count,
             Event::Key(Key::Enter) => run = Some(menu.cursor),
             Event::Text(text) if text == " " => run = Some(menu.cursor),
             Event::Key(Key::Escape | Key::Menu) | Event::Scroll(_) | Event::Blur => g.menu = None,
             _ => {}
         }
-        if let Some((item, _)) = run.and_then(|k| rows.get(k)) {
+        if let Some(item) = run.and_then(|k| entries.get(k)) {
             g.menu = None;
             self.run_gallery_item(*item);
         }
@@ -192,42 +166,16 @@ impl ChatScene {
             Item::Open => self.action = address.map(Action::OpenWeb),
         }
     }
-    /// `.ctx`.
     pub(super) fn paint_gallery_menu(&self, s: &mut Surface, g: &Gallery) {
         let Some(menu) = &g.menu else {
             return;
         };
-        let (card, rows) = menu.layout(self.gallery_page(), g);
+        let (place, entries) = self.gallery_menu_place(menu, g);
         let id = (g.opening, menu.at);
-        let pose = s.play("viewer menu", id, &RISE);
-        s.group(pose, card, |s| {
-            self.rail_pop_shadow(s, card, 10, 255);
-            s.rounded(card, 10, PANEL);
-            for (k, (item, r)) in rows.into_iter().enumerate() {
-                let on = menu.cursor == k;
-                let over = self.rail_tone(OVER);
-                let clear = Color::rgba(over.r, over.g, over.b, 0);
-                let ground = s.ease(
-                    "viewer menu ground",
-                    (id, k),
-                    if on { over } else { clear },
-                    FAST,
-                );
-                s.rounded(r, 6, ground);
-                let ink = if on { INK } else { BODY };
-                let ink = s.ease("viewer menu ink", (id, k), ink, FAST);
-                let mark = if on { BODY } else { DIM };
-                let y = r.y + (r.height as i32 - 15) / 2;
-                stellarr_ui::icons::draw(s, item.icon(), r.x + 9, y, 15, mark);
-                view::label(
-                    s,
-                    r.x + 34,
-                    r.y + centred(14, r.height),
-                    r.x + r.width as i32 - 9,
-                    item.label(),
-                    14,
-                    ink,
-                );
+        self.paint_context_menu(s, "picture menu", id, place.card, |s| {
+            for (k, (item, r)) in entries.into_iter().zip(place.rows).enumerate() {
+                let id = ("picture menu", id, k);
+                self.paint_context_entry(s, id, r, &item.entry(), menu.cursor == k);
             }
         });
     }
@@ -236,11 +184,11 @@ impl ChatScene {
         let Some(menu) = &g.menu else {
             return false;
         };
-        let (card, rows) = menu.layout(self.gallery_page(), g);
+        let (place, entries) = self.gallery_menu_place(menu, g);
         let mut node = Node::new(Role::Menu);
         node.set_label(web!("media.imageMenu"));
-        tree.plain(Target::Read, card, node);
-        for (k, (item, r)) in rows.into_iter().enumerate() {
+        tree.plain(Target::Read, place.card, node);
+        for (k, (item, r)) in entries.into_iter().zip(place.rows).enumerate() {
             let mut node = Node::new(Role::MenuItem);
             node.set_label(item.label());
             tree.push(Target::Read, r, node, menu.cursor == k);

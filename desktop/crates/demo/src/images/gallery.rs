@@ -411,13 +411,11 @@ impl ChatScene {
             let Some((x, y)) = self.pointer else {
                 return false;
             };
-            match &g.menu {
-                Some(menu) => menu.entry_at(self.gallery_page(), g, x, y).is_some(),
-                None => places(self.gallery_page(), g.many())
-                    .tools(g.saves())
-                    .iter()
-                    .any(|(_, r)| r.contains(x, y)),
-            }
+            self.on_gallery_menu(g, x, y).unwrap_or_else(|| {
+                let places = places(self.gallery_page(), g.many());
+                let mut tools = places.tools(g.saves()).into_iter();
+                tools.any(|(_, r)| r.contains(x, y))
+            })
         });
         if hot {
             Cursor::Pointer
