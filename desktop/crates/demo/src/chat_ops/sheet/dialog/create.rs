@@ -50,7 +50,11 @@ impl ChatScene {
         self.making_head(&mut p, full);
 
         let answers = self.making_answers();
-        let high = if full { 44 } else { 40 };
+        let high = if full {
+            44
+        } else {
+            fit.screen.button(40) as i32
+        };
         let tall = if full {
             answers.len() as i32 * (high + 8) - 8
         } else {
@@ -213,9 +217,10 @@ impl ChatScene {
         self.making_title(p, full);
         p.skip(14);
         let import = Deed::new(Place::Steps, Look::Plain, web!("discordImport.title")).off(busy);
-        let at = Rect::new(p.x, p.top(), import.width().min(p.w), 36);
+        let high = self.screen().button(36);
+        let at = Rect::new(p.x, p.top(), import.width().min(p.w), high);
         p.button(at, Hit::Act(Act::ImportDiscord), import);
-        p.skip(36 + 6 + 16);
+        p.skip(high + 6 + 16);
         let label = web!("shell.serverName");
         p.para(label, LABEL, 2080, INK);
         p.skip(7);
@@ -399,9 +404,11 @@ impl ChatScene {
             let field = Rect::new(p.x, p.top(), p.w, 44);
             (field, Rect::new(p.x, field.y + 52, p.w, 44))
         } else {
-            let room = p.w.saturating_sub(wide + 8);
-            let field = Rect::new(p.x, p.top(), room, 42);
-            (field, Rect::new(end(field) + 8, field.y, wide, 42))
+            // Beside a finger's button the field stays as it is.
+            let high = self.screen().button(42);
+            let at = p.top() + (high as i32 - 42) / 2;
+            let field = Rect::new(p.x, at, p.w.saturating_sub(wide + 8), 42);
+            (field, Rect::new(end(field) + 8, p.top(), wide, high))
         };
         let line = self.appearance.tones.line_subtle;
         p.pieces.push(Piece::Plate(field, 10, FIELD, Some(line)));

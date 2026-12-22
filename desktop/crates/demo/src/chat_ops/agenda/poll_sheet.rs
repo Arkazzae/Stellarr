@@ -456,7 +456,7 @@ impl ChatScene {
             field: paper.rect(Part::Duration)?,
             choices: offers,
             chosen: Some(self.poll_sheet()?.duration),
-            window: (self.geometry.w, self.geometry.h),
+            screen: self.screen(),
             pointer: self.pointer,
         })
     }

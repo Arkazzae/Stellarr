@@ -374,7 +374,8 @@ impl ChatScene {
         let window = inner.min(240).min(height * 40 / 100).max(1);
         let picture = y + 6 + 16;
         let adjust = picture + window as i32 + 16;
-        let mut y = adjust + 32;
+        let button = self.screen().button(32);
+        let mut y = adjust + button as i32;
         let few = |text: &'static str, room: u32, y: i32| -> (Vec<_>, i32) {
             let row = |(i, row)| (y + down(i), row);
             let rows: Vec<_> = small().wrap(text, room).enumerate().map(row).collect();
@@ -386,9 +387,9 @@ impl ChatScene {
         if card.moves() {
             let room = inner.saturating_sub(whole + 12).max(1);
             let (rows, high) = few(web!("avatar.animated"), room, 0);
-            let line = high.max(32);
+            let line = high.max(button as i32);
             y += 12;
-            original = y + (line - 32) / 2;
+            original = y + (line - button as i32) / 2;
             hint = rows;
             for (at, _) in &mut hint {
                 *at += y + (line - high) / 2;
@@ -401,7 +402,8 @@ impl ChatScene {
             error = rows;
             y += 16 + high;
         }
-        let foot = if stacked { 2 * 46 + 8 } else { 40 };
+        let answer = self.screen().button(40);
+        let foot = if stacked { 2 * 46 + 8 } else { answer };
         let rest = 1 + over + gap + foot + under + 1;
         // The answers stay in reach: a short window scrolls the rest.
         let shown = (y as u32).min(height.saturating_sub(above + below + rest));
@@ -426,8 +428,8 @@ impl ChatScene {
             // They share the row equally but for the border only one has.
             let half = inner.saturating_sub(12) / 2;
             (
-                Rect::new(left, foot, half + 2, 40),
-                Rect::new(left + (inner - half) as i32, foot, half, 40),
+                Rect::new(left, foot, half + 2, answer),
+                Rect::new(left + (inner - half) as i32, foot, half, answer),
             )
         };
         let end = left + inner as i32;
@@ -449,10 +451,15 @@ impl ChatScene {
                 window,
             ),
             corners: card.radius(window),
-            zoom: Rect::new(left + label as i32, top + adjust + 8, slider, SLIDER),
-            centre: Rect::new(end - centre as i32, top + adjust, centre, 32),
+            zoom: Rect::new(
+                left + label as i32,
+                top + adjust + (button - SLIDER) as i32 / 2,
+                slider,
+                SLIDER,
+            ),
+            centre: Rect::new(end - centre as i32, top + adjust, centre, button),
             hint,
-            original: Rect::new(end - whole as i32, top + original, whole, 32),
+            original: Rect::new(end - whole as i32, top + original, whole, button),
             error,
             cancel,
             save,

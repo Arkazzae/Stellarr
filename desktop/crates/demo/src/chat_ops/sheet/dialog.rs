@@ -107,7 +107,7 @@ impl ChatScene {
     }
     /// `.dlg-search`, for the query.
     fn search_well(&self, p: &mut Pen<Hit>, full: bool, name: &str, hint: &str, off: bool) {
-        let high = if full { 44 } else { 38 };
+        let high = if self.screen().large() { 44 } else { 38 };
         let at = Rect::new(p.x, p.top(), p.w, high);
         p.pieces
             .push(Piece::Well(at, Hit::Query, Well::Joined, false));

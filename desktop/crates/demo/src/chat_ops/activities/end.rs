@@ -84,7 +84,7 @@ impl ChatScene {
             Event::Leave => self.pointer = None,
             _ => {}
         }
-        let (window, at) = (self.window_size(), self.pointer);
+        let (screen, at) = (self.screen(), self.pointer);
         let Some((words, _)) = self.end_asked() else {
             return;
         };
@@ -92,7 +92,7 @@ impl ChatScene {
             return;
         };
         let Some(end) = s.end.as_mut() else { return };
-        match words.hear(&mut end.asking, window, at, event) {
+        match words.hear(&mut end.asking, screen, at, event) {
             Some(true) => {
                 end.busy = s.handle.submit(Input::End);
                 end.failed = !end.busy;

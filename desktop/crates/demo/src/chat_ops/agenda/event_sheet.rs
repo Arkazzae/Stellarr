@@ -746,7 +746,7 @@ impl ChatScene {
             field: r,
             choices: &offers,
             chosen,
-            window: (self.geometry.w, self.geometry.h),
+            screen: self.screen(),
             pointer: self.pointer,
         };
         let now = Timestamp::now().as_millisecond().max(0) as u64;
@@ -788,7 +788,7 @@ impl ChatScene {
                 field: r,
                 choices: &offers,
                 chosen,
-                window: (self.geometry.w, self.geometry.h),
+                screen: self.screen(),
                 pointer: self.pointer,
             };
             self.kit(Place::Room, ROOM).list(s, &sheet.list, &at);

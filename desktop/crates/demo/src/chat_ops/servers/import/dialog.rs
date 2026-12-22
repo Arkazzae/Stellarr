@@ -7,7 +7,7 @@ use crate::chat_ops::agenda::picker::{self, Part};
 use crate::chat_ops::card::{
     BIG, Card, Deed, Entry as Typing, Now, Pen, Piece, Row, Said, Stop, end, foot, type_in,
 };
-use crate::controls::{Choice, Look, Pick, Place, Spot, Well, select_height};
+use crate::controls::{Choice, Look, Pick, Place, Screen, Spot, Well, select_height};
 use crate::dialog::{CREATE, show};
 use crate::settings_frame::{Dragged, Scroller};
 use crate::shell::ellipsize_face;
@@ -70,6 +70,8 @@ struct Form {
     phone: bool,
     /// From 701 px: the channels and their history side by side.
     split: bool,
+    /// How tall a button is.
+    button: u32,
 }
 
 /// A paragraph: 14 px in lines of one and a half.
@@ -360,7 +362,7 @@ impl Wizard {
         } else {
             let name = web!("discordImport.sourceLabel");
             label(p, name);
-            let high = select_height(if form.phone { 767 } else { 768 });
+            let high = select_height(form.phone);
             let at = Rect::new(p.x, p.top(), p.w, high);
             let chosen = found.servers.iter().find(|s| s.id == self.source);
             // The first entry of the web's list asks for one, in the same ink.
@@ -389,17 +391,21 @@ impl Wizard {
         if form.narrow {
             place_link(p, Hit::AddBot, add, 2240, INK);
             p.skip(8);
-            p.button(Rect::new(p.x, p.top(), p.w, 36), Hit::Reload, reload);
+            p.button(
+                Rect::new(p.x, p.top(), p.w, form.button),
+                Hit::Reload,
+                reload,
+            );
         } else {
             let y = p.y;
-            p.y += 6.8;
+            p.y += (form.button as f32 - 22.4) / 2.;
             place_link(p, Hit::AddBot, add, 2240, INK);
             p.y = y;
             let x = p.x + TEXT.width(add) as i32 + 8;
-            let at = Rect::new(x, p.top(), reload.width(), 36);
+            let at = Rect::new(x, p.top(), reload.width(), form.button);
             p.button(at, Hit::Reload, reload);
         }
-        p.skip(36);
+        p.skip(form.button);
     }
     fn channels_step(&self, p: &mut Pen<Hit>, form: Form, busy: bool, list: &mut (Rect, i32)) {
         let Some(found) = &self.preview else { return };
@@ -473,13 +479,13 @@ impl Wizard {
         if form.narrow {
             field(p, p.w, form.tall(), said, entry);
             p.y += form.tall() + 8.;
-            p.button(Rect::new(p.x, p.top(), p.w, 36), Hit::All, every);
-            p.skip(36);
+            p.button(Rect::new(p.x, p.top(), p.w, form.button), Hit::All, every);
+            p.skip(form.button);
         } else {
             let wide = p.w.saturating_sub(every.width() + 8);
             field(p, wide, form.tall(), said, entry);
-            let y = (p.y + (form.tall() - 36.) / 2.).round() as i32;
-            let at = Rect::new(p.x + wide as i32 + 8, y, every.width(), 36);
+            let y = (p.y + (form.tall() - form.button as f32) / 2.).round() as i32;
+            let at = Rect::new(p.x + wide as i32 + 8, y, every.width(), form.button);
             p.button(at, Hit::All, every);
             p.y += form.tall();
         }
@@ -604,8 +610,12 @@ impl Wizard {
             p.skip(8);
             let label = web!("discordImport.refreshHistoryAccess");
             let again = Deed::new(Place::Room, Look::Plain, label).off(busy);
-            p.button(Rect::new(p.x, p.top(), p.w, 36), Hit::Access, again);
-            p.skip(36);
+            p.button(
+                Rect::new(p.x, p.top(), p.w, form.button),
+                Hit::Access,
+                again,
+            );
+            p.skip(form.button);
         }
         if self.kept == Some(Kept::Since) {
             p.skip(8);
@@ -813,11 +823,12 @@ impl Wizard {
     }
 }
 impl Form {
-    fn of(window: u32) -> Self {
+    fn of(screen: Screen) -> Self {
         Self {
-            narrow: window <= 520,
-            phone: window <= 767,
-            split: window >= 701,
+            narrow: screen.w <= 520,
+            phone: screen.phone(),
+            split: screen.w >= 701,
+            button: screen.button(36),
         }
     }
     /// A field's height, border and all.
@@ -837,8 +848,8 @@ impl ChatScene {
     pub(super) fn import_laid(&self) -> Option<Laid> {
         let w = self.tools.import.as_deref()?;
         let busy = self.import_busy();
-        let (window, free) = (self.geometry.w, self.geometry.h);
-        let form = Form::of(window);
+        let screen = self.screen();
+        let (window, free, form) = (screen.w, screen.h, Form::of(screen));
         let pad: u32 = if form.narrow { 16 } else { 24 };
         let most = free.saturating_sub(if form.narrow { 24 } else { 48 });
         let wide = if form.narrow {
@@ -866,7 +877,8 @@ impl ChatScene {
         // The way out is a finger's size on a phone, and the head with it.
         let out: u32 = if form.phone { 44 } else { 36 };
         let head = 37 + out;
-        let tail = 37 + 48 * rows.len() as u32 - 12;
+        let pitch = form.button + 12;
+        let tail = 37 + pitch * rows.len() as u32 - 12;
         let room = most.saturating_sub(2 + head + tail) as f32;
         let whole = {
             let mut p = Pen::new(left, 0, inner);
@@ -924,10 +936,10 @@ impl ChatScene {
         let under = from + shown;
         p.pieces.push(line(px(under)));
         for (i, (used, row)) in rows.into_iter().enumerate() {
-            let y = px(under + 19.) + 48 * i as i32;
+            let y = px(under + 19.) + (pitch * i as u32) as i32;
             let mut x = left + inner as i32 - used as i32;
             for (hit, deed) in row {
-                let at = Rect::new(x, y, deed.width(), 36);
+                let at = Rect::new(x, y, deed.width(), form.button);
                 x = end(at) + 12;
                 p.button(at, hit, deed);
             }
@@ -962,7 +974,7 @@ impl ChatScene {
             field: card.find(&Hit::Source)?.at,
             choices,
             chosen: all.iter().position(|s| s.id == w.source),
-            window: (self.geometry.w, self.geometry.h),
+            screen: self.screen(),
             pointer: self.pointer,
         })
     }

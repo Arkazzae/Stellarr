@@ -74,7 +74,7 @@ impl ChatScene {
             Event::Leave => self.pointer = None,
             _ => {}
         }
-        let (window, at) = (self.window_size(), self.pointer);
+        let (screen, at) = (self.screen(), self.pointer);
         let asked = self.swap_asked();
         let Some(p) = self.activity.picker.as_deref_mut() else {
             return;
@@ -85,7 +85,7 @@ impl ChatScene {
             return;
         };
         let Some(swap) = p.swap.as_mut() else { return };
-        if let Some(yes) = words.hear(&mut swap.asking, window, at, event) {
+        if let Some(yes) = words.hear(&mut swap.asking, screen, at, event) {
             self.swap_fire(yes)
         }
     }

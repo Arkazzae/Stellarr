@@ -392,7 +392,7 @@ impl ChatScene {
             field: head(frame, draft, self.fit()).picker,
             choices: &choices,
             chosen: Some(chosen(draft)),
-            window: (self.geometry.w, self.geometry.h),
+            screen: self.screen(),
             pointer: self.pointer,
         }))
     }

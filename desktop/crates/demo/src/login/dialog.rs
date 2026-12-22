@@ -7,7 +7,7 @@
 use super::*;
 use crate::accessibility::{Snapshot, Target};
 use crate::chat_ops::card::{Card, Fit, Now, Piece, foot};
-use crate::controls::{Look, Place};
+use crate::controls::{Look, Place, Screen};
 use crate::settings_frame::Scroller;
 use accesskit::{Node, Role};
 use pen::Paper;
@@ -126,7 +126,7 @@ impl Login {
     /// Lays the page out in its card. A window too short for the card
     /// scrolls the page under the head, `.dlg-body`.
     pub(crate) fn sheet(&self) -> Sheet {
-        let fit = Fit::in_window(self.w, self.h, 480, 64);
+        let fit = Fit::on(Screen::of(self.w, self.h), 480, 64);
         let (side, below) = if fit.full { (16, 16.) } else { (24, 20.) };
         let edge = fit.edge();
         let room = fit.wide.saturating_sub(2 * (edge + side) as u32);

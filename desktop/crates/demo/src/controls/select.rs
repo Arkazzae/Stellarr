@@ -33,8 +33,8 @@ pub(crate) struct Spot<'a> {
     pub field: Rect,
     pub choices: &'a [Choice<'a>],
     pub chosen: Option<usize>,
-    /// The size of the window it stays inside.
-    pub window: (u32, u32),
+    /// The window it stays inside.
+    pub screen: Screen,
     pub pointer: Option<(i32, i32)>,
 }
 
@@ -112,22 +112,23 @@ impl Laid<'_> {
 }
 
 impl<'a> Spot<'a> {
-    fn phone(&self) -> bool {
-        self.window.0 <= 767
-    }
     fn faces(&self, quiet: bool) -> (Face, Face) {
-        let size = match (self.phone(), quiet) {
+        let size = match (self.screen.phone(), quiet) {
             (true, _) => 15,
             (false, true) => 13,
             (false, false) => 14,
         };
         (Face::new(size, 500), Face::new(12, 400))
     }
+    /// Over and under a row's words.
+    fn pad(&self) -> u32 {
+        if self.screen.phone() { 10 } else { 8 }
+    }
     /// The captions and rows in a list `width` px wide, and their height.
     fn rows(&self, width: u32) -> (Vec<(i32, &'a str)>, Vec<Row<'a>>, u32) {
         let (label, detail) = self.faces(false);
-        let phone = self.phone();
-        let (pad, least) = if phone { (1000, 4400) } else { (800, 0) };
+        let pad = 100 * self.pad();
+        let least = if self.screen.large() { 4400 } else { 0 };
         // The row's padding, the tick's box and the gap after it.
         let room = width.saturating_sub(2 * PAD as u32 + 18 + 14 + 8);
         let mut y = 100 * PAD as u32;
@@ -161,7 +162,7 @@ impl<'a> Spot<'a> {
     }
     /// The same in a quiet list.
     fn quiet_rows(&self) -> (Vec<(i32, &'a str)>, Vec<Row<'a>>, u32) {
-        let height = if self.phone() { 44 } else { 34 };
+        let height = if self.screen.large() { 44 } else { 34 };
         let mut y = 100 * QUIET_PAD as u32;
         let (mut captions, mut rows) = (Vec::new(), Vec::new());
         for choice in self.choices {
@@ -181,7 +182,7 @@ impl<'a> Spot<'a> {
     }
     /// Under the field, or above it where only that has the room.
     fn laid(&self, quiet: bool) -> Laid<'a> {
-        let (w, h) = (self.window.0 as i32, self.window.1 as i32);
+        let (w, h) = (self.screen.w as i32, self.screen.h as i32);
         let field = self.field;
         let width = if quiet {
             let most = (w - 2 * EDGE).max(0) as u32;
@@ -216,7 +217,7 @@ impl<'a> Spot<'a> {
             captions,
             rows,
             size: self.faces(quiet).0.size(),
-            pad: if self.phone() { 10 } else { 8 },
+            pad: self.pad(),
         }
     }
 }
@@ -417,14 +418,14 @@ pub(super) const FROM_BELOW: Keyframes<Pose> =
     coming(&[(0., Pose::faded(0.).moved(0., 4.)), (1., Pose::REST)]);
 
 /// The height of a [`Kit::select`] field; it is at most 320 px wide, or as
-/// wide as its column on a phone.
-pub(crate) fn select_height(window: u32) -> u32 {
-    if window <= 767 { 44 } else { 42 }
+/// wide as its column on a phone. `large` is [`Screen::large`].
+pub(crate) fn select_height(large: bool) -> u32 {
+    if large { 44 } else { 42 }
 }
 
 /// The height of a [`Kit::native`] field in the settings.
-pub(crate) fn native_height(window: u32) -> u32 {
-    if window <= 767 { 46 } else { 44 }
+pub(crate) fn native_height(large: bool) -> u32 {
+    if large { 46 } else { 44 }
 }
 
 impl Kit<'_> {
@@ -478,8 +479,7 @@ impl Kit<'_> {
         };
         let line = s.ease("select line", (r.x, r.y), fade(line), FAST);
         s.border(r, 10, 1, line);
-        // The 44 px field is a phone's, whose text is a size up.
-        let face = Face::new(if r.height == 44 { 15 } else { 14 }, 500);
+        let face = Face::new(if self.phone { 15 } else { 14 }, 500);
         let small = Face::new(13, 400);
         let caret = r.x + r.width as i32 - 25;
         let (x, room) = (r.x + 15, (caret - 10 - r.x - 15).max(0) as u32);

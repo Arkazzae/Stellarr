@@ -33,16 +33,6 @@ fn link(url: &str) -> ResultView {
 fn off(s: &ChatScene, hit: &Hit) -> bool {
     card(s).find(hit).unwrap().off
 }
-fn deep(all: Vec<Piece<Hit>>) -> Vec<Piece<Hit>> {
-    let mut out = vec![];
-    for p in all {
-        match p {
-            Piece::Scroll(_, inner) | Piece::Group(_, _, inner) => out.extend(deep(inner)),
-            p => out.push(p),
-        }
-    }
-    out
-}
 
 #[test]
 fn a_server_is_named_given_channels_and_access_then_made() {
@@ -390,4 +380,10 @@ fn a_reader_is_told_the_notes_and_not_the_picture() {
     ] {
         assert!(!said.contains(&words), "{words} in {said:?}");
     }
+}
+
+#[test]
+fn its_buttons_grow_for_a_finger() {
+    let mut s = on_step(1280, 800, 1);
+    grow_for_a_finger(&mut s, &[Hit::Act(Act::ImportDiscord), Hit::Now, Hit::Save]);
 }

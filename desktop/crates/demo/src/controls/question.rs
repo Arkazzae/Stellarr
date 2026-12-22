@@ -189,8 +189,8 @@ fn down(r: Rect, by: i32) -> Rect {
 impl Question<'_> {
     /// The card in the middle of the window, or at a phone's foot. A window
     /// too short for it cuts the question and keeps the answers in reach.
-    pub fn laid(&self, (w, h): (u32, u32)) -> Asked {
-        let phone = w <= 767;
+    pub fn laid(&self, screen: Screen) -> Asked {
+        let (w, h, phone) = (screen.w, screen.h, screen.phone());
         // `.wrap`'s padding, then the card's border and padding.
         let (edge, air, most) = if phone {
             (12, 16 + 12, 520)
@@ -220,7 +220,7 @@ impl Question<'_> {
         let mut hint = 0;
         let field = self.field.map(|line| {
             let from = label + LABEL_LINE + 700;
-            y = from + line.tall(w);
+            y = from + line.tall(screen);
             hint = y + 700;
             if !line.hint.is_empty() {
                 y = hint + SMALL.line_count(line.hint, room) * SMALL_LINE;
@@ -230,7 +230,11 @@ impl Question<'_> {
                 Needs::Pick(_) if !phone => room.min(320),
                 _ => room,
             };
-            (px(from), wide, (px(from + line.tall(w)) - px(from)) as u32)
+            (
+                px(from),
+                wide,
+                (px(from + line.tall(screen)) - px(from)) as u32,
+            )
         });
         let whole = y.div_ceil(100);
         let told = self.failed.map_or(0, |why| {
@@ -238,7 +242,7 @@ impl Question<'_> {
             16 + (lines * SMALL_LINE).div_ceil(100)
         });
         let (alone, stacked) = (self.yes.is_empty(), w <= 560);
-        let tall = if stacked { 46 } else { 40 };
+        let tall = if stacked { 46 } else { screen.button(40) };
         let both = tall + if stacked && !alone { tall + 8 } else { 0 };
         let rest = top + under + told + 24 + both + end;
         let shown = whole.min(h.saturating_sub(air + rest));
@@ -411,8 +415,8 @@ impl Asking {
             scroll: None,
         }
     }
-    pub fn laid(&self, q: &Question, window: (u32, u32)) -> Asked {
-        let laid = q.laid(window);
+    pub fn laid(&self, q: &Question, screen: Screen) -> Asked {
+        let laid = q.laid(screen);
         self.scroll.map_or(laid, |y| laid.scrolled(y))
     }
     /// What `stop` looks like; `keyed` is [`ChatScene::keyboard_led`].
@@ -516,18 +520,18 @@ impl Asking {
     }
 }
 impl Line<'_> {
-    /// How tall its box is in a window `w` wide, in hundredths of a pixel: a
-    /// line of its text at 1.6, 11 px over and under it and its border.
-    fn tall(&self, w: u32) -> u32 {
+    /// How tall its box is, in hundredths of a pixel: a line of its text at
+    /// 1.6, 11 px over and under it and its border.
+    fn tall(&self, screen: Screen) -> u32 {
         match self.needs {
-            Needs::Pick(_) => 100 * select_height(w),
-            _ => 2400 + 160 * typed_face(w).size(),
+            Needs::Pick(_) => 100 * select_height(screen.large()),
+            _ => 2400 + 160 * typed_face(screen).size(),
         }
     }
 }
-/// What a field on a card is typed in, larger on a phone.
-pub(crate) fn typed_face(window: u32) -> Face {
-    Face::new(if window <= 767 { 16 } else { 14 }, 400)
+/// What a field on a card is typed in.
+pub(crate) fn typed_face(screen: Screen) -> Face {
+    Face::new(if screen.large() { 16 } else { 14 }, 400)
 }
 impl Question<'_> {
     fn picks(&self) -> bool {
@@ -735,7 +739,7 @@ mod tests {
         }),
         ..ASK
     };
-    const WIDE: (u32, u32) = (1280, 800);
+    const WIDE: Screen = Screen::of(1280, 800);
 
     fn end(r: Rect) -> i32 {
         r.y + r.height as i32
@@ -758,14 +762,14 @@ mod tests {
         };
         assert_eq!(told.laid(WIDE).card.height, l.card.height + 16 + 19);
         // Along the foot, the harmless answer nearest the thumb.
-        let l = ASK.laid((420, 800));
+        let l = ASK.laid(Screen::of(420, 800));
         let yes = l.yes.unwrap();
         assert_eq!((l.card.x, l.card.width, end(l.card)), (12, 396, 788));
         assert!(l.no.y > yes.y && l.no.width == yes.width);
         // Its scrolling body leaves 4 px more over them than a wide card's.
         let tall = 21 + 52 + 4 + 24 + 46 + 8 + 46 + 17;
         assert_eq!((l.card.height, yes.y - end(l.body)), (tall, 28));
-        let refused = told.laid((420, 800));
+        let refused = told.laid(Screen::of(420, 800));
         assert_eq!(refused.failed - end(refused.body), 20);
         assert_eq!(refused.yes.unwrap().y - refused.failed, 19 + 24);
         // A notice has one answer, as wide as the card.
@@ -774,10 +778,27 @@ mod tests {
     }
 
     #[test]
+    fn a_finger_gets_taller_answers_and_a_taller_field() {
+        let finger = |screen: Screen| Screen {
+            touch: true,
+            ..screen
+        };
+        let l = ASK.laid(finger(WIDE));
+        assert_eq!((l.no.height, l.yes.unwrap().height), (44, 44));
+        assert_eq!(l.card.height, 25 + 52 + 24 + 44 + 25);
+        let field = |screen| TYPED.laid(screen).field.unwrap().height;
+        assert!(field(finger(WIDE)) > field(WIDE));
+        // Along a phone's foot they are tall enough for both.
+        let phone = Screen::of(420, 800);
+        assert_eq!(field(finger(phone)), field(phone));
+        assert_eq!(ASK.laid(finger(phone)).card, ASK.laid(phone).card);
+    }
+
+    #[test]
     fn a_short_window_keeps_the_field_and_the_answers() {
         let l = TYPED.laid(WIDE);
         assert!(l.over == 0 && l.lead.is_some());
-        let l = TYPED.laid((320, 300));
+        let l = TYPED.laid(Screen::of(320, 300));
         let field = l.field.unwrap();
         assert!(l.card.y >= 0 && end(l.no) <= 300 && l.over > 0);
         assert!(
@@ -787,7 +808,7 @@ mod tests {
         // The wheel brings the sentence back.
         let mut asking = Asking::new(true);
         asking.hear(&TYPED, &l, None, &Event::Wheel(-500));
-        assert_eq!(asking.laid(&TYPED, (320, 300)).scroll, 0);
+        assert_eq!(asking.laid(&TYPED, Screen::of(320, 300)).scroll, 0);
     }
 
     #[test]

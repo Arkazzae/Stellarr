@@ -261,7 +261,7 @@ impl ChatScene {
                 field: item.rect,
                 choices: &choices,
                 chosen: offer.chosen,
-                window,
+                screen: self.screen(),
                 pointer: self.pointer,
             };
             self.kit(Place::Sheet, ROOM).list(s, &voice.list, &at);

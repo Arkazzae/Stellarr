@@ -240,7 +240,12 @@ impl Column {
     }
     /// A list's closed field.
     pub fn select(&mut self, knob: Knob, label: &'static str) {
-        let r = Rect::new(self.left, px(self.y), self.room, native_height(self.window));
+        let r = Rect::new(
+            self.left,
+            px(self.y),
+            self.room,
+            native_height(self.window <= 767),
+        );
         self.item(r, Target::Voice(knob), label);
         self.y += 100 * r.height as i32;
     }

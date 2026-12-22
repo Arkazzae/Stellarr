@@ -70,7 +70,7 @@ impl ChatScene {
     /// of their dialogs or of the question over them has the keyboard.
     pub(crate) fn settings_ime(&self) -> Option<(i32, i32)> {
         if let Some(asked) = &self.sheet.confirm {
-            return asked.ime((self.geometry.w, self.geometry.h), &self.preedit);
+            return asked.ime(self.screen(), &self.preedit);
         }
         if self.sheet_draft_fixed() {
             return None;

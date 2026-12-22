@@ -698,3 +698,17 @@ fn preview_cost() {
         samples[49], samples[94], samples[99]
     )
 }
+
+#[test]
+fn its_buttons_and_the_rows_they_stand_in_grow_for_a_finger() {
+    let mut c = opened(1440, 900);
+    chosen(&mut c, 3);
+    for (touch, high) in [(false, 36), (true, 44)] {
+        c.pointer_coarse(touch);
+        for hit in [Hit::All, Hit::Next] {
+            assert_eq!(place(&c, hit).height, high);
+        }
+        let under = foot(laid(&c).card.at) - foot(place(&c, Hit::Next));
+        assert!((18..=20).contains(&under), "{under}");
+    }
+}

@@ -4,7 +4,7 @@
 //! from that one layout, and so does the card's way out after it has closed.
 use super::*;
 use crate::accessibility::{Snapshot, Target, typed::Wrap, words::Word};
-use crate::controls::{Button, Look, Place, State, Well};
+use crate::controls::{Button, Look, Place, Screen, State, Well};
 use crate::settings_frame::{Dragged, Scroller};
 use crate::shell::{BAR, Bar};
 use accesskit::{Action as Request, Live, Node, Role, Toggled};
@@ -1024,6 +1024,7 @@ impl<H: Clone + PartialEq> Pen<H> {
 pub(crate) struct Fit {
     /// Under 768 px it fills the window, with no edge of its own.
     pub full: bool,
+    pub screen: Screen,
     pub window: Rect,
     pub wide: u32,
     /// What it leaves of the window's width and height.
@@ -1046,11 +1047,11 @@ impl Fit {
         Self::within(chat, most, 64)
     }
     pub fn within(chat: &ChatScene, most: u32, spare: u32) -> Self {
-        Self::in_window(chat.geometry.w, chat.geometry.h, most, spare)
+        Self::on(chat.screen(), most, spare)
     }
-    pub fn in_window(w: u32, h: u32, most: u32, spare: u32) -> Self {
-        let window = Rect::new(0, 0, w, h);
-        let full = window.width < 768;
+    pub fn on(screen: Screen, most: u32, spare: u32) -> Self {
+        let window = Rect::new(0, 0, screen.w, screen.h);
+        let full = screen.phone();
         let wide = if full {
             window.width
         } else {
@@ -1058,6 +1059,7 @@ impl Fit {
         };
         Self {
             full,
+            screen,
             window,
             wide,
             spare,
@@ -1164,7 +1166,7 @@ impl Fit {
         let (side, gap, tall) = if self.full {
             (16, 16, 44)
         } else {
-            (24, 20, 42)
+            (24, 20, self.screen.button(42) as i32)
         };
         let edge = self.edge();
         let room = self.wide.saturating_sub(2 * (edge + side) as u32);

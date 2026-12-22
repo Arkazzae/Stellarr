@@ -23,7 +23,7 @@ fn field_height(large: bool) -> i32 {
 }
 /// How tall the field of a dropdown is.
 pub(super) fn choice_height(f: &Frame) -> u32 {
-    select_height(if f.large() { 767 } else { 768 })
+    select_height(f.large())
 }
 
 /// The same in whole pixels, for a field in a row of its own.
@@ -229,7 +229,7 @@ impl ChatScene {
             }
             Control::Choice(slot, value) => {
                 let h = px(match self.sheet.scope {
-                    Scope::Channel(_) => native_height(if large { 767 } else { 768 }),
+                    Scope::Channel(_) => native_height(large),
                     _ => choice_height(f),
                 } as i32);
                 let r = boxed(cx, y, cw, h);

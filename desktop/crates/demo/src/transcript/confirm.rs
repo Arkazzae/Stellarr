@@ -92,7 +92,7 @@ impl ChatScene {
     fn asked_to_delete(&self) -> Option<(&Deleting, Question<'_>, Asked)> {
         let d = self.entries.deleting.as_ref()?;
         let q = d.question();
-        let laid = d.asking.laid(&q, (self.geometry.w, self.geometry.h));
+        let laid = d.asking.laid(&q, self.screen());
         Some((d, q, laid))
     }
     fn answer_delete(&mut self, answer: Answer) {

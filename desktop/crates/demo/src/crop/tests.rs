@@ -405,3 +405,18 @@ fn a_reader_finds_the_card_alone() {
     let said = read(&c).pop().unwrap();
     assert_eq!(said.node.label(), Some(web!("avatar.saveFailed")));
 }
+
+#[test]
+fn its_buttons_grow_for_a_finger() {
+    let file = File::picture(900, 600);
+    let mut c = chosen(1440, 900, &file);
+    let mouse = layout(&c);
+    c.pointer_coarse(true);
+    let l = layout(&c);
+    for r in [l.centre, l.cancel, l.save] {
+        assert_eq!(r.height, 44);
+    }
+    // The card makes room for them, and the slider stays beside its button.
+    assert_eq!(l.frame.height - mouse.frame.height, 12 + 4);
+    assert_eq!(middle(l.zoom).1, middle(l.centre).1);
+}

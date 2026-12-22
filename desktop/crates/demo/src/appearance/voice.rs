@@ -349,7 +349,7 @@ impl ChatScene {
             field: item.rect,
             choices: &choices,
             chosen: offer.chosen,
-            window: (self.geometry.w, self.geometry.h),
+            screen: self.screen(),
             pointer: self.pointer,
         };
         let voice = &mut self.appearance.voice;

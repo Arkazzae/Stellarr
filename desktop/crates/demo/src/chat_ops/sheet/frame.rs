@@ -272,7 +272,7 @@ pub(super) const HEADING: Words = Words::new(14, 600, 160, INK);
 impl ChatScene {
     /// [`Frame::large`], for what is painted without the frame.
     pub(super) fn sheet_large(&self) -> bool {
-        self.geometry.w < 768 || self.shell.coarse
+        self.screen().large()
     }
     /// The settings of the server, a channel or a category in the frame every
     /// settings window has.

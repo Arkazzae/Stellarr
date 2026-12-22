@@ -88,9 +88,12 @@ impl ChatScene {
             return;
         }
         let linked = self.invite_shown().is_some();
-        let high: f32 = if full { 58. } else { 49.8 };
+        let send = self.send_height(full);
+        let least: f32 = if full { 58. } else { 49.8 };
         let pad = if full { 8 } else { 10 };
         for (u, member) in shown {
+            // Taller where the button in it is a finger's.
+            let high = if *member { least } else { (send + 16) as f32 }.max(least);
             let row = Rect::new(p.x, p.top(), p.w, high.round() as u32);
             p.pieces.push(Piece::Tile {
                 at: row,
@@ -120,6 +123,10 @@ impl ChatScene {
         }
         p.skip(12);
     }
+    /// How tall the button in a friend's row is.
+    fn send_height(&self, full: bool) -> u32 {
+        if full { 44 } else { self.screen().button(32) }
+    }
     /// `.inv-send`, ending at `right`. Returns where it starts.
     fn send_button(
         &self,
@@ -141,10 +148,11 @@ impl ChatScene {
             web!("invite.button")
         };
         let face = Face::new(13, 600);
-        let (high, pad) = match (full, sent) {
-            (true, _) => (44, 16),
-            (false, true) => (32, 8),
-            (false, false) => (32, 14),
+        let high = self.send_height(full) as i32;
+        let pad = match (full, sent) {
+            (true, _) => 16,
+            (false, true) => 8,
+            (false, false) => 14,
         };
         let tick = if sent { 20 } else { 0 };
         let wide = face.width(label) + 2 * pad + tick;
@@ -250,11 +258,12 @@ impl ChatScene {
             .icon(icon, 14)
             .off(loading);
         let wide = copy.width().max(120);
+        let tall = self.screen().button(32);
         let button = Rect::new(
             end(at) - 6 - wide as i32,
-            at.y + (high as i32 - 32) / 2,
+            at.y + (high - tall) as i32 / 2,
             wide,
-            32,
+            tall,
         );
         let left = at.x + 15;
         let inner = Rect::new(left, at.y, (button.x - 8 - left).max(0) as u32, high);
@@ -301,15 +310,15 @@ impl ChatScene {
             inner.saturating_sub(wide + 12)
         };
         let tall = (SMALL.line_count(text, words.max(1)) * 1885).div_ceil(100);
-        let top = p.top();
+        let (top, button) = (p.top(), self.screen().button(32));
         let (high, button, first) = if full {
             let y = top + 9 + tall as i32 + 12;
-            let at = Rect::new(p.x + 15, y, inner, 32);
-            (18 + tall + 44, at, top + 9)
+            let at = Rect::new(p.x + 15, y, inner, button);
+            (18 + tall + 12 + button, at, top + 9)
         } else {
-            let high = 18 + tall.max(32);
-            let y = top + (high as i32 - 32) / 2;
-            let at = Rect::new(p.x + p.w as i32 - 7 - wide as i32, y, wide, 32);
+            let high = 18 + tall.max(button);
+            let y = top + (high - button) as i32 / 2;
+            let at = Rect::new(p.x + p.w as i32 - 7 - wide as i32, y, wide, button);
             (high, at, top + (high - tall) as i32 / 2)
         };
         p.pieces

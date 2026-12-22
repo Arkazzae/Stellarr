@@ -35,6 +35,16 @@ fn typed(s: &mut ChatScene, field: Hit, text: &str) {
     s.event(Event::Key(Key::SelectAll), 0);
     s.event(Event::Text(text.into()), 0);
 }
+/// These buttons are a finger's size once one is the pointer, and only then.
+fn grow_for_a_finger(s: &mut ChatScene, hits: &[Hit]) {
+    for touch in [false, true] {
+        s.pointer_coarse(touch);
+        for hit in hits {
+            let high = card(s).find(hit).unwrap().at.height;
+            assert_eq!(high >= 44, touch, "{hit:?}: {high}");
+        }
+    }
+}
 /// The lines the card draws in `face`, with where each starts.
 fn lines_in(s: &ChatScene, face: Face) -> Vec<(i32, i32, String)> {
     let lines = card(s).pieces.into_iter();
@@ -44,6 +54,17 @@ fn lines_in(s: &ChatScene, face: Face) -> Vec<(i32, i32, String)> {
             _ => None,
         })
         .collect()
+}
+/// The pieces of a card with those it scrolls and moves among them.
+fn deep(all: Vec<Piece<Hit>>) -> Vec<Piece<Hit>> {
+    let mut out = vec![];
+    for p in all {
+        match p {
+            Piece::Scroll(_, inner) | Piece::Group(_, _, inner) => out.extend(deep(inner)),
+            p => out.push(p),
+        }
+    }
+    out
 }
 /// How far down the card a line is.
 fn line(s: &ChatScene, text: &str) -> i32 {
@@ -549,4 +570,10 @@ fn a_dialog_left_and_opened_again_does_not_leave_as_well() {
     alone.fill(window, scrim);
     let same = |c: &&stellarr_ui::paint::Command| **c == alone.commands()[0];
     assert_eq!(surface.commands().iter().filter(same).count(), 1);
+}
+
+#[test]
+fn a_new_channels_answers_grow_for_a_finger() {
+    let mut s = scoped(ADMIN, |s| s.open_channel_create("text", None));
+    grow_for_a_finger(&mut s, &[Hit::Save, Hit::Reset]);
 }

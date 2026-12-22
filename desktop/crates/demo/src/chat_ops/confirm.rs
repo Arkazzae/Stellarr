@@ -6,8 +6,8 @@ use super::card::{Entry, type_in};
 use super::*;
 use crate::accessibility::{Snapshot, Target, typed::Wrap};
 use crate::controls::{
-    Answer, Asked, Asking, Choice as Offer, Line, Needs, Place, Question, Reply, Stop, Subject,
-    typed_face,
+    Answer, Asked, Asking, Choice as Offer, Line, Needs, Place, Question, Reply, Screen, Stop,
+    Subject, typed_face,
 };
 use stellarr_ui::icons::draw as icon;
 use stellarr_ui::text::{Face, LineBox};
@@ -342,12 +342,12 @@ impl<D> Confirm<D> {
             busy: self.runs(),
         }
     }
-    pub fn laid(&self, window: (u32, u32)) -> Asked {
-        self.asking.laid(&self.question(), window)
+    pub fn laid(&self, screen: Screen) -> Asked {
+        self.asking.laid(&self.question(), screen)
     }
     /// Text over the line, a hand over what can be pressed.
-    pub fn cursor(&self, window: (u32, u32), pointer: Option<(i32, i32)>) -> Cursor {
-        let l = self.laid(window);
+    pub fn cursor(&self, screen: Screen, pointer: Option<(i32, i32)>) -> Cursor {
+        let l = self.laid(screen);
         let on = |r: Option<Rect>| pointer.zip(r).is_some_and(|((x, y), r)| r.contains(x, y));
         let list = matches!(self.blank, Some(Blank::Heir(_)));
         if self.runs() {
@@ -362,9 +362,9 @@ impl<D> Confirm<D> {
     }
     /// The open question for a reader. `open`: what the open list on it has
     /// the keyboard on.
-    pub fn read(&self, tree: &mut Snapshot, window: (u32, u32), open: Option<&str>) {
+    pub fn read(&self, tree: &mut Snapshot, screen: Screen, open: Option<&str>) {
         let q = self.question();
-        let l = self.asking.laid(&q, window);
+        let l = self.asking.laid(&q, screen);
         q.read(tree, &l, self.asking.at, Target::Question, |tree| {
             let Some(Blank::Heir(heir)) = &self.blank else {
                 return tree.typed(&self.text, Wrap::One);
@@ -396,13 +396,19 @@ impl<D> Confirm<D> {
         type_in(&mut self.text, &text, most);
     }
     /// An input for the line in `field`. Returns words to copy.
-    fn write(&mut self, e: &Event, field: Rect, at: Option<(i32, i32)>, w: u32) -> Option<String> {
+    fn write(
+        &mut self,
+        e: &Event,
+        field: Rect,
+        at: Option<(i32, i32)>,
+        screen: Screen,
+    ) -> Option<String> {
         self.text.remember();
         if let Event::Text(text) = e {
             self.fill(text);
         }
         let pointed = at.map(|(x, y)| {
-            let (words, entry) = self.entry(field, w);
+            let (words, entry) = self.entry(field, screen);
             entry.at(words, true, x, y)
         });
         let d = &mut self.text;
@@ -441,7 +447,7 @@ impl<D> Confirm<D> {
     }
     /// What is typed in the line in `field`, or what an empty one says, and
     /// the box of the words.
-    fn entry(&self, field: Rect, window: u32) -> (Rect, Entry<()>) {
+    fn entry(&self, field: Rect, screen: Screen) -> (Rect, Entry<()>) {
         let hint = match self.blank {
             Some(Blank::Reason) => web!("confirm.reasonPlaceholder"),
             _ => "",
@@ -450,16 +456,16 @@ impl<D> Confirm<D> {
         let tick = matches!(&self.blank, Some(Blank::Name(name)) if self.typed() == name);
         let room = field.width.saturating_sub(if tick { 15 + 41 } else { 30 });
         let words = Rect::new(field.x + 15, field.y, room, field.height);
-        let entry = Entry::new((), Some(&self.text), hint, typed_face(window));
+        let entry = Entry::new((), Some(&self.text), hint, typed_face(screen));
         (words, entry)
     }
     /// Where an input method puts its window, while the line has the keyboard.
-    pub fn ime(&self, window: (u32, u32), words: &str) -> Option<(i32, i32)> {
+    pub fn ime(&self, screen: Screen, words: &str) -> Option<(i32, i32)> {
         let line = matches!(self.blank, Some(Blank::Reason | Blank::Name(_)));
         if !line || self.asking.at != Stop::Field || self.runs() {
             return None;
         }
-        let (r, entry) = self.entry(self.laid(window).field?, window.0);
+        let (r, entry) = self.entry(self.laid(screen).field?, screen);
         Some(entry.composing(words).caret_foot(r))
     }
 }
@@ -475,10 +481,10 @@ impl ChatScene {
         if self.hear_composing(e) {
             return Heard::Used;
         }
-        let window = (self.geometry.w, self.geometry.h);
+        let screen = self.screen();
         let mut asking = c.asking;
         let q = c.question();
-        let l = asking.laid(&q, window);
+        let l = asking.laid(&q, screen);
         let reply = asking.hear(&q, &l, self.pointer, e);
         c.asking = asking;
         match reply {
@@ -490,7 +496,7 @@ impl ChatScene {
             }
             Reply::Field => {
                 if let Some(field) = l.field
-                    && let Some(words) = c.write(e, field, self.pointer, window.0)
+                    && let Some(words) = c.write(e, field, self.pointer, screen)
                 {
                     self.action = Some(Action::Copy(words));
                 }
@@ -508,10 +514,10 @@ impl ChatScene {
         confirm: Option<&Confirm<D>>,
         open: bool,
     ) {
-        let window = (self.geometry.w, self.geometry.h);
+        let screen = self.screen();
         let asked = confirm.map(|c| {
             let q = c.question();
-            let l = c.asking.laid(&q, window);
+            let l = c.asking.laid(&q, screen);
             (l.card, (c, q, l))
         });
         crate::dialog::show(
@@ -528,7 +534,7 @@ impl ChatScene {
                 let Some(field) = l.field else { return };
                 s.with_clip(l.body, |s| {
                     let Some(Blank::Heir(heir)) = &c.blank else {
-                        let (words, entry) = c.entry(field, window.0);
+                        let (words, entry) = c.entry(field, screen);
                         let on = c.asking.at == Stop::Field && !c.runs();
                         return self.paint_entry(s, words, &entry, on);
                     };
@@ -614,7 +620,8 @@ mod tests {
         hear(&mut asked, Event::Key(Key::Redo));
         assert_eq!(asked.typed().chars().count(), 200);
         // Dragged over from past its end to before its first letter.
-        let field = asked.laid((1280, 800)).field.unwrap();
+        let screen = Screen::of(1280, 800);
+        let field = asked.laid(screen).field.unwrap();
         hear(&mut asked, Event::Key(Key::SelectAll));
         hear(&mut asked, Event::Text("spam".into()));
         hear(&mut asked, Event::Move(field.x + 200, field.y + 20));
@@ -624,9 +631,9 @@ mod tests {
         hear(&mut asked, Event::Key(Key::Copy));
         assert_eq!(c.take_action(), Some(Action::Copy("spam".into())));
         // An input method writes over the line, until the deed runs.
-        let (x, y) = asked.ime((1280, 800), "").unwrap();
+        let (x, y) = asked.ime(screen, "").unwrap();
         assert!(field.contains(x, y));
-        assert!(asked.ime((1280, 800), "にほ").unwrap().0 > x);
+        assert!(asked.ime(screen, "にほ").unwrap().0 > x);
         // Enter in the line answers.
         let enter = Event::Key(Key::Submit);
         assert_eq!(
@@ -640,7 +647,7 @@ mod tests {
         let mut c = scene();
         let mut asked = Confirm::new(WORDS, ()).reason("");
         asked.start();
-        assert!(asked.ime((1280, 800), "").is_none());
+        assert!(asked.ime(Screen::of(1280, 800), "").is_none());
         let escape = Event::Key(Key::Escape);
         assert_eq!(c.hear_confirm(&mut asked, &escape), Heard::Used);
         c.hear_confirm(&mut asked, &Event::Text("x".into()));

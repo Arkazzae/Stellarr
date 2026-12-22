@@ -188,7 +188,7 @@ impl ChatScene {
             under.para(&s.error, HINT, 13 * 145, RED);
         }
         under.skip(24);
-        let high = if full { 44 } else { 40 };
+        let high = if full { 44 } else { fit.screen.button(40) };
         let foot_at = under.top();
         let below = foot_at + high as i32 + side + edge;
 

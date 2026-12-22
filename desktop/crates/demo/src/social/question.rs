@@ -108,13 +108,12 @@ impl ChatScene {
     /// The open question for a reader.
     pub(super) fn accessible_private_question(&self, tree: &mut Snapshot) {
         if let Some(asked) = &self.social.friends.ask {
-            asked.read(tree, (self.geometry.w, self.geometry.h), None)
+            asked.read(tree, self.screen(), None)
         }
     }
     pub(crate) fn private_question_cursor(&self) -> Option<Cursor> {
-        let window = (self.geometry.w, self.geometry.h);
         let asked = self.social.friends.ask.as_ref()?;
-        Some(asked.cursor(window, self.pointer))
+        Some(asked.cursor(self.screen(), self.pointer))
     }
     /// A reader moved to an answer.
     pub(crate) fn private_question_focus(&mut self, stop: Stop) -> bool {
@@ -126,7 +125,7 @@ impl ChatScene {
     #[cfg(test)]
     pub(super) fn answer_in_private(&mut self, yes: bool) {
         let asked = self.social.friends.ask.as_ref().expect("a question");
-        let l = asked.laid((self.geometry.w, self.geometry.h));
+        let l = asked.laid(self.screen());
         let at = if yes { l.yes.unwrap() } else { l.no };
         crate::social::tests::click(self, at);
     }

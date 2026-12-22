@@ -9,6 +9,7 @@
 //! [`State`] its own input handling found.
 use super::*;
 use crate::appearance::{Tones, blend};
+use crate::settings_frame::FINGER;
 use stellarr_ui::icons::draw as icon;
 use stellarr_ui::motion::{BASE, Curve, FAST, Keyframes, Pose, STANDARD, Timing};
 use stellarr_ui::text::{Face, LineBox, baseline, centred, centred_in};
@@ -32,6 +33,34 @@ pub(crate) use {
     select::{Choice, Pick, Select, Spot, native_height, select_height},
     slider::Range,
 };
+
+/// The window as the stylesheets' queries tell it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Screen {
+    pub w: u32,
+    pub h: u32,
+    /// A finger is the main pointer (`pointer: coarse`).
+    pub touch: bool,
+}
+impl Screen {
+    /// For a mouse.
+    pub const fn of(w: u32, h: u32) -> Self {
+        let touch = false;
+        Self { w, h, touch }
+    }
+    pub fn phone(self) -> bool {
+        self.w <= 767
+    }
+    /// Whether what is typed in or picked from is in a finger's size, which a
+    /// phone has whatever its pointer is.
+    pub fn large(self) -> bool {
+        self.phone() || self.touch
+    }
+    /// `--ui-button-min-height`: how tall a button of `tall` px is.
+    pub fn button(self, tall: u32) -> u32 {
+        tall.max(if self.touch { FINGER } else { 0 })
+    }
+}
 
 /// Whose button tokens apply.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -215,6 +244,8 @@ pub(crate) struct Kit<'a> {
     light: bool,
     place: Place,
     ground: Color,
+    /// The window is a phone's, where a list's field has larger text.
+    phone: bool,
 }
 
 /// `top`, `share` out of 100 opaque, over `below`.
@@ -279,7 +310,12 @@ impl<'a> Kit<'a> {
             light,
             place,
             ground: slot.map_or(ground, |i| colors[usize::from(i)]),
+            phone: false,
         }
+    }
+    pub(crate) fn on(self, screen: Screen) -> Self {
+        let phone = screen.phone();
+        Self { phone, ..self }
     }
     /// A palette role as this theme paints it.
     fn real(&self, c: Color) -> Color {
@@ -728,7 +764,13 @@ impl ChatScene {
     /// The controls of `place` on a flat `ground`.
     pub(crate) fn kit(&self, place: Place, ground: Color) -> Kit<'_> {
         let a = &self.appearance;
-        Kit::of(&a.colors, &a.tones, a.light(), place, ground)
+        Kit::of(&a.colors, &a.tones, a.light(), place, ground).on(self.screen())
+    }
+    pub(crate) fn screen(&self) -> Screen {
+        Screen {
+            touch: self.shell.coarse,
+            ..Screen::of(self.geometry.w, self.geometry.h)
+        }
     }
     /// `focused`, where the keyboard was used last: the web's
     /// `:focus-visible`, which a press never lights.

@@ -88,16 +88,16 @@ impl ChatScene {
         options: &[Picked],
         choices: &'a [Choice<'a>],
     ) -> Option<Spot<'a>> {
-        let window = (self.geometry.w, self.geometry.h);
+        let screen = self.screen();
         let field = match slot {
-            HEIR => self.sheet.confirm.as_ref()?.laid(window).field?,
+            HEIR => self.sheet.confirm.as_ref()?.laid(screen).field?,
             _ => f?.rect(&Hit::Act(Act::Pick(slot)))?.0,
         };
         Some(Spot {
             field,
             choices,
             chosen: options.iter().position(|o| o.on),
-            window,
+            screen,
             pointer: self.pointer,
         })
     }

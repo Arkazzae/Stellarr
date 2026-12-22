@@ -110,7 +110,7 @@ impl ChatScene {
             field,
             choices,
             chosen: Language::all().position(|language| language == shown),
-            window: (self.geometry.w, self.geometry.h),
+            screen: self.screen(),
             pointer: self.pointer,
         })
     }

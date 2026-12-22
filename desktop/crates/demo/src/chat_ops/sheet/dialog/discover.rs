@@ -41,7 +41,11 @@ impl ChatScene {
         p.skip(10);
 
         // Under the list: why a join was refused, then the way out.
-        let high = if full { 44 } else { 42 };
+        let high = if full {
+            44
+        } else {
+            fit.screen.button(42) as i32
+        };
         let mut below = foot(at) - edge - side - high;
         let close = Deed::new(Place::Foot, Look::Plain, web!("common.close"))
             .icon("x", 15)
@@ -78,7 +82,8 @@ impl ChatScene {
     /// The code's field with the button that joins by it inside.
     fn invite_well(&self, p: &mut Pen<Hit>, full: bool, busy: bool) {
         let s = &self.sheet;
-        let at = Rect::new(p.x, p.top(), p.w, 46);
+        let tall = self.screen().button(32);
+        let at = Rect::new(p.x, p.top(), p.w, tall + 14);
         p.pieces.push(Piece::Well(at, LINK, Well::Joined, false));
         let here = busy && s.joining.is_none();
         let label = if here {
@@ -91,9 +96,9 @@ impl ChatScene {
             .small()
             .off(busy || empty);
         let wide = join.width();
-        let button = Rect::new(end(at) - 7 - wide as i32, at.y + 7, wide, 32);
+        let button = Rect::new(end(at) - 7 - wide as i32, at.y + 7, wide, tall);
         let left = at.x + 14;
-        let text = Rect::new(left, at.y, (button.x - 10 - left).max(0) as u32, 46);
+        let text = Rect::new(left, at.y, (button.x - 10 - left).max(0) as u32, at.height);
         let face = if full { BIG } else { SMALL };
         let hint = web!("shell.inviteCodePlaceholder");
         let said = Said::new(Role::TextInput, web!("shell.inviteCode"));
@@ -103,12 +108,12 @@ impl ChatScene {
             Entry::new(LINK, s.field(LOOSE), hint, face),
         ));
         p.button(button, Hit::Act(Act::JoinInvite), join);
-        p.skip(46);
+        p.skip(at.height);
     }
     /// What the directory holds, or what stands in for it.
     fn directory_list(&self, p: &mut Pen<Hit>, full: bool, busy: bool) {
         let s = &self.sheet;
-        let (pad, high) = if full { (8, 58) } else { (10, 52) };
+        let (pad, high): (i32, i32) = if full { (8, 58) } else { (10, 52) };
         let inner = p.x + pad;
         let all = match &s.listing {
             None => {
@@ -152,6 +157,9 @@ impl ChatScene {
             };
             return self.none_box(p, title, detail);
         }
+        // Taller where the button in it is a finger's.
+        let tall = self.screen().button(32);
+        let high = high.max(tall as i32 + 16);
         for l in shown {
             let y = p.top();
             let row = Rect::new(p.x, y, p.w, high as u32);
@@ -172,7 +180,12 @@ impl ChatScene {
             };
             let join = Deed::new(Place::Room, Look::Plain, label).small().off(busy);
             let wide = join.width();
-            let button = Rect::new(end(row) - pad - wide as i32, y + (high - 32) / 2, wide, 32);
+            let button = Rect::new(
+                end(row) - pad - wide as i32,
+                y + (high - tall as i32) / 2,
+                wide,
+                tall,
+            );
             let mark = Rect::new(inner, y + (high - 36) / 2, 36, 36);
             p.pieces.push(Piece::Server(
                 mark,
@@ -211,11 +224,12 @@ impl ChatScene {
             let y = top + 14 + tall as i32 + 12;
             (28 + tall + 12 + 44, Rect::new(p.x + 15, y, inner, 44))
         } else {
-            let high = 28 + tall.max(32);
-            let y = top + (high as i32 - 32) / 2;
+            let button = self.screen().button(32);
+            let high = 28 + tall.max(button);
+            let y = top + (high - button) as i32 / 2;
             (
                 high,
-                Rect::new(p.x + p.w as i32 - 15 - wide as i32, y, wide, 32),
+                Rect::new(p.x + p.w as i32 - 15 - wide as i32, y, wide, button),
             )
         };
         p.pieces

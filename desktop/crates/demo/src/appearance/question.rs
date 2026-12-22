@@ -120,7 +120,7 @@ impl ChatScene {
     fn theme_question(&self) -> Option<(&Question, controls::Question<'_>, controls::Asked)> {
         let open = self.appearance.looks.question.as_ref()?;
         let shown = open.shown();
-        let laid = open.asking.laid(&shown, (self.geometry.w, self.geometry.h));
+        let laid = open.asking.laid(&shown, self.screen());
         Some((open, shown, laid))
     }
     /// While the card is open it takes every input of the sheet.

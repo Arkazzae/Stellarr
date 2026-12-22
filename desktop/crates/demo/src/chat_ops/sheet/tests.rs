@@ -221,7 +221,7 @@ pub(super) fn from_menu(s: &mut ChatScene, control: &Act, item: &str) {
 /// Gives the open question an answer with the pointer.
 pub(super) fn answer(s: &mut ChatScene, yes: bool) {
     let q = s.sheet.confirm.as_ref().expect("a question");
-    let l = q.laid((s.geometry.w, s.geometry.h));
+    let l = q.laid(s.screen());
     let r = if yes { l.yes.expect("a deed") } else { l.no };
     for e in [Event::Move(r.x + 9, r.y + 9), Event::Down, Event::Up] {
         s.event(e, 0);

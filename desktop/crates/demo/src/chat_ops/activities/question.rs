@@ -2,7 +2,7 @@
 //! it or puts another in its place, and before it gets a device. Of the
 //! three only one is open at a time.
 use super::*;
-use crate::controls::{Answer, Asking, Place, Question, Reply, Stop, Subject};
+use crate::controls::{Answer, Asking, Place, Question, Reply, Screen, Stop, Subject};
 use crate::dialog::{self, Entrance};
 
 /// What a question says.
@@ -44,24 +44,19 @@ impl Words {
     pub(super) fn hear(
         &self,
         asking: &mut Asking,
-        window: (u32, u32),
+        screen: Screen,
         at: Option<(i32, i32)>,
         event: &Event,
     ) -> Option<bool> {
         let question = self.question();
-        let card = asking.laid(&question, window);
+        let card = asking.laid(&question, screen);
         match asking.hear(&question, &card, at, event) {
             Reply::Answered(answer) => Some(answer == Answer::Yes),
             Reply::Used | Reply::Field => None,
         }
     }
-    pub(super) fn cursor(
-        &self,
-        asking: &Asking,
-        window: (u32, u32),
-        at: Option<(i32, i32)>,
-    ) -> Cursor {
-        let card = asking.laid(&self.question(), window);
+    pub(super) fn cursor(&self, asking: &Asking, screen: Screen, at: Option<(i32, i32)>) -> Cursor {
+        let card = asking.laid(&self.question(), screen);
         let on = |stop| asking.state(&card, stop, at, false).hot;
         if !self.busy && (on(Stop::No) || on(Stop::Yes)) {
             Cursor::Pointer
@@ -72,9 +67,6 @@ impl Words {
 }
 
 impl ChatScene {
-    pub(super) fn window_size(&self) -> (u32, u32) {
-        (self.geometry.w, self.geometry.h)
-    }
     /// The question that is open, and where the keyboard is in it.
     pub(super) fn open_question(&self) -> Option<(Words, Asking)> {
         let (consent, swap) = (self.consent_asked(), self.swap_asked());
@@ -103,7 +95,7 @@ impl ChatScene {
         asked: Option<(Words, Asking)>,
     ) {
         let asked = asked.map(|(words, asking)| {
-            let card = asking.laid(&words.question(), self.window_size());
+            let card = asking.laid(&words.question(), self.screen());
             (card.card, (words, asking, card))
         });
         let scrim = self.appearance.tones.scrim_strong;
@@ -137,6 +129,6 @@ impl ChatScene {
     /// Where the open question's card and answers are.
     pub(super) fn activity_question_card(&self) -> Option<crate::controls::Asked> {
         let (words, asking) = self.open_question()?;
-        Some(asking.laid(&words.question(), self.window_size()))
+        Some(asking.laid(&words.question(), self.screen()))
     }
 }

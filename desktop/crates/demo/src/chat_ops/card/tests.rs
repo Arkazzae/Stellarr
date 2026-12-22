@@ -178,13 +178,7 @@ fn dashes_go_round_the_box_and_leave_gaps() {
 #[test]
 fn a_short_dialog_is_as_tall_as_what_it_holds_and_scrolls_in_a_short_window() {
     let lay = |(w, h): (u32, u32), tall: u32, answers: bool, scroll: i32| {
-        let full = w < 768;
-        let fit = Fit {
-            full,
-            window: Rect::new(0, 0, w, h),
-            wide: if full { w } else { 448 },
-            spare: 64,
-        };
+        let fit = Fit::on(Screen::of(w, h), 448, 64);
         let deed = |label: &str| Deed::new(Place::Foot, Look::Plain, label);
         let foot = [(1, deed("Nie")), (2, deed("Tak"))];
         let short = Short {

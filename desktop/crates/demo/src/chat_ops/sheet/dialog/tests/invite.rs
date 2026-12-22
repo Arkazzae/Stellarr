@@ -249,3 +249,24 @@ fn the_link_stays_on_the_foot_under_the_friends() {
         assert_eq!(send.height, if w < 768 { 44 } else { 32 });
     }
 }
+
+#[test]
+fn its_rows_grow_with_their_buttons_for_a_finger() {
+    let mut s = befriended(&["manageServer"]);
+    let link = "https://stellarr.test/invite/abc";
+    inviting(&mut s, invites(link, None));
+    let send = Hit::Act(Act::SendInvite("ala".into()));
+    grow_for_a_finger(&mut s, &[send.clone(), copy(link), Hit::Query]);
+    // 8 px over and under it, also on a phone, whose rows are 58 px without.
+    s.resize(390, 800);
+    for touch in [true, false] {
+        s.pointer_coarse(touch);
+        let c = card(&s);
+        let at = c.find(&send).unwrap().at;
+        let held = |p: &Piece<Hit>| match p {
+            Piece::Tile { at: row, .. } => row.y == at.y - 8 && foot(*row) == foot(at) + 8,
+            _ => false,
+        };
+        assert!(at.height == 44 && deep(c.pieces).iter().any(held));
+    }
+}

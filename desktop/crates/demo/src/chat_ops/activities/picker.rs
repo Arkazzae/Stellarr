@@ -253,7 +253,7 @@ fn voice_only(names: &[String]) -> String {
 impl ChatScene {
     pub(super) fn picker_cursor(&self) -> Cursor {
         if let Some((words, asking)) = self.swap_asked() {
-            return words.cursor(&asking, self.window_size(), self.pointer);
+            return words.cursor(&asking, self.screen(), self.pointer);
         }
         let layout = self.picker_layout();
         let held = self

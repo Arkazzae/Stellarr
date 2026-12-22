@@ -120,8 +120,8 @@ impl ChatScene {
     /// The pointer's shape while the question is open.
     pub(super) fn consent_cursor(&self) -> Option<Cursor> {
         let (words, asking) = self.consent_asked()?;
-        let (window, at) = (self.window_size(), self.pointer);
-        (!self.over_incoming(at)).then(|| words.cursor(&asking, window, at))
+        let (screen, at) = (self.screen(), self.pointer);
+        (!self.over_incoming(at)).then(|| words.cursor(&asking, screen, at))
     }
     pub(super) fn consent_asked(&self) -> Option<(Words, Asking)> {
         let running = &self.activity.sessions;
@@ -187,7 +187,7 @@ impl ChatScene {
             return false;
         }
         self.pointer = at;
-        let window = self.window_size();
+        let screen = self.screen();
         let running = &mut self.activity.sessions;
         let Some(s) = running.both_mut().find(|s| s.consent.is_some()) else {
             return false;
@@ -196,7 +196,7 @@ impl ChatScene {
             return false;
         };
         let device = consent.device;
-        if let Some(yes) = words.hear(&mut consent.asking, window, at, event) {
+        if let Some(yes) = words.hear(&mut consent.asking, screen, at, event) {
             s.body.answer(device, yes);
             self.sync_body();
         }

@@ -40,7 +40,7 @@ impl ChatScene {
     /// What the open question offers, as its boxes: "Cancel", then "yes".
     #[cfg(test)]
     pub(crate) fn ask_answers(&self) -> Option<[Rect; 2]> {
-        let l = self.asked()?.laid((self.geometry.w, self.geometry.h));
+        let l = self.asked()?.laid(self.screen());
         Some([l.no, l.yes?])
     }
     fn ask_answered(&mut self, answer: Answer) {
@@ -103,18 +103,16 @@ impl ChatScene {
         let Some(ask) = self.asked() else {
             return false;
         };
-        ask.read(tree, (self.geometry.w, self.geometry.h), None);
+        ask.read(tree, self.screen(), None);
         true
     }
     /// Where an input method puts its window, while the open question takes
     /// words.
     pub(crate) fn ask_ime(&self) -> Option<(i32, i32)> {
-        self.asked()?
-            .ime((self.geometry.w, self.geometry.h), &self.preedit)
+        self.asked()?.ime(self.screen(), &self.preedit)
     }
     pub(crate) fn ask_cursor(&self) -> Option<Cursor> {
-        let window = (self.geometry.w, self.geometry.h);
-        Some(self.asked()?.cursor(window, self.pointer))
+        Some(self.asked()?.cursor(self.screen(), self.pointer))
     }
     /// A reader moved to an answer, here, over the server's settings or in
     /// private conversations.

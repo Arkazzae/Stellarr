@@ -1026,7 +1026,7 @@ impl ChatScene {
             return Some(self.picker_cursor());
         }
         if let Some((words, asking)) = self.end_asked() {
-            return Some(words.cursor(&asking, self.window_size(), self.pointer));
+            return Some(words.cursor(&asking, self.screen(), self.pointer));
         }
         let mut sides = Side::BOTH.into_iter();
         sides.find_map(|side| self.session_cursor(side))

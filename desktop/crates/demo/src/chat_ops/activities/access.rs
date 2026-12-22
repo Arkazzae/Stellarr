@@ -444,7 +444,7 @@ impl ChatScene {
             return;
         };
         let question = words.question();
-        let card = asking.laid(&question, self.window_size());
+        let card = asking.laid(&question, self.screen());
         let place = |stop: Option<crate::controls::Stop>| {
             Access::Activity(stop.map_or(At::Question, At::Answer).into())
         };

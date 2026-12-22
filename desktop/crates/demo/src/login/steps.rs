@@ -4,7 +4,7 @@
 //! the browser shows. The settings have the same steps in a [`dialog`].
 use super::*;
 use crate::accessibility::live::Kind;
-use controls::{Choice, Look, Pick, Spot};
+use controls::{Choice, Look, Pick, Screen, Spot};
 use pen::{Chip, End, Tile, Under};
 use stellarr_ui::text::mono;
 
@@ -296,7 +296,7 @@ impl Login {
             field,
             choices: &names.collect::<Vec<_>>(),
             chosen: self.apps().position(|i| i == self.way),
-            window: (self.w, self.h),
+            screen: Screen::of(self.w, self.h),
             pointer: Some(self.pointer),
         }))
     }

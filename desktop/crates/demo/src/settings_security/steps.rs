@@ -265,7 +265,7 @@ impl ChatScene {
             danger: confirm.removes,
             busy: false,
         };
-        let laid = asking.laid(&q, (self.geometry.w, self.geometry.h));
+        let laid = asking.laid(&q, self.screen());
         Some((confirm, q, laid, *asking))
     }
     pub(super) fn confirm(&mut self, confirm: Confirm) {

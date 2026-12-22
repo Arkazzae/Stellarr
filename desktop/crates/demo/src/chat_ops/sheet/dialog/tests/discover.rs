@@ -228,3 +228,25 @@ fn an_invite_link_to_this_server_opens_the_join_card() {
     };
     assert_eq!(link, "https://czat.example/invite/abc123");
 }
+
+#[test]
+fn its_rows_grow_with_their_buttons_for_a_finger() {
+    let mut s = discovering(1280, 800);
+    found(&mut s);
+    let join = |id: &str| Hit::Act(Act::JoinServer(id.into()));
+    let all = [
+        join("p1"),
+        join("p2"),
+        Hit::Act(Act::JoinInvite),
+        Hit::Query,
+    ];
+    grow_for_a_finger(&mut s, &all);
+    let c = card(&s);
+    let [one, two, code, _] = all.map(|hit| c.find(&hit).unwrap().at);
+    assert!(two.y - foot(one) >= 16);
+    let around = |p: Piece<Hit>| match p {
+        Piece::Well(r, _, Well::Joined, _) => r.y == code.y - 7 && foot(r) == foot(code) + 7,
+        _ => false,
+    };
+    assert!(deep(c.pieces).into_iter().any(around));
+}

@@ -2,13 +2,14 @@ use super::tip::placed;
 use super::*;
 
 const WINDOW: (u32, u32) = (1000, 700);
+const SCREEN: Screen = Screen::of(WINDOW.0, WINDOW.1);
 
 fn spot<'a>(choices: &'a [Choice<'a>], field: Rect, pointer: Option<(i32, i32)>) -> Spot<'a> {
     Spot {
         field,
         choices,
         chosen: Some(1),
-        window: WINDOW,
+        screen: SCREEN,
         pointer,
     }
 }
@@ -116,6 +117,24 @@ fn typing_at_a_list_goes_to_the_name_and_walks_on_the_same_letter() {
     select.event(&text("s"), &at, 1000);
     select.event(&text("s"), &at, 2000);
     assert_eq!(key(&mut select, &at, Key::Submit), Pick::Chosen(3));
+}
+
+#[test]
+fn a_finger_has_taller_rows_to_pick_from() {
+    let choices = names(["Low", "Medium", "High"]);
+    // 11 px under the field: rows of 35 px, or of 44.
+    let picked = |touch| {
+        let low = (150, 82 + 11 + 40);
+        let mut at = spot(&choices, Rect::new(100, 40, 300, 42), Some(low));
+        at.screen.touch = touch;
+        at.chosen = Some(2);
+        let mut select = Select::default();
+        select.show(at.chosen);
+        select.event(&Event::Down, &at, 0);
+        select.event(&Event::Up, &at, 0)
+    };
+    assert_eq!(picked(false), Pick::Chosen(1));
+    assert_eq!(picked(true), Pick::Chosen(0));
 }
 
 #[test]
