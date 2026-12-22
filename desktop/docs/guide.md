@@ -337,7 +337,7 @@ In a direct call the other person fills the stage with the call time, and you si
 - A published camera and shared screen can run together and stay active until stopped. Use the lit camera or screen button in the dock or the call bar, or Ctrl+Shift+X, to end capture.
 - Every voice setting is saved as you change it: on this computer, and on your account for the web and your other computers, except the chosen devices and the microphone's mode.
 - A saved or chosen microphone, speaker or camera that will not open, or goes away during the call, gives way to the system's device and the call goes on. A call on the system's own device follows it when a device is plugged in or out; a chosen one stays.
-- Voices are mono Opus at 48 kHz.
+- Voices are mono Opus at 48 kHz. The sound of a shared screen is stereo, at the web's 160 kbps.
 
 See the [media guide](media.md) for privacy, source selection, quality and platform details.
 
