@@ -18,7 +18,10 @@ use super::{
     DEVICE, ResultWire,
     devices::{DeviceKind, Fallback},
     link::Quality,
-    media::{jitter::Jitter, route::Route},
+    media::{
+        jitter::{Jitter, Stereo},
+        route::Route,
+    },
 };
 use cpal::{
     Device, SampleFormat, Stream, StreamConfig,
@@ -428,41 +431,75 @@ where
 fn active_voice(samples: &[f32]) -> bool {
     samples.iter().map(|x| x * x).sum::<f32>() > 0.0001 * samples.len() as f32
 }
+/// Holds a person's packets until their turn and decodes them then, repairing
+/// what was lost: their voice in one channel, as it is sent, and the sound of
+/// a screen they share in two.
+enum Waiting {
+    Voice(Jitter),
+    Shared(Stereo),
+}
+impl Waiting {
+    fn new(screen: bool) -> Option<Self> {
+        if screen {
+            Stereo::stereo().map(Self::Shared)
+        } else {
+            Jitter::opus().map(Self::Voice)
+        }
+    }
+    fn shared(&self) -> bool {
+        matches!(self, Self::Shared(_))
+    }
+    fn push(&mut self, packet: Packet) {
+        let Packet {
+            seq,
+            time,
+            arrival,
+            payload,
+        } = packet;
+        match self {
+            Self::Voice(jitter) => jitter.push(seq, time, arrival, payload),
+            Self::Shared(jitter) => jitter.push(seq, time, arrival, payload),
+        }
+    }
+}
 struct TrackAudio {
-    /// Holds the person's packets until their turn and decodes them then,
-    /// repairing what was lost.
-    jitter: Jitter,
+    waiting: Waiting,
     /// The person's own suppressor and gate, on a voice only.
     strip: strip::Strip,
     eq: processing::Playback,
-    /// How they sound to you, and whether this is a shared screen's sound,
-    /// as of their last packet.
+    /// How they sound to you, as of their last packet.
     person: super::people::Preference,
-    screen: bool,
     /// The person's level, and the one the last 20 ms ended at: a change
     /// ramps over the next 20 ms instead of jumping.
     volume: f32,
     applied: f32,
 }
 impl TrackAudio {
-    /// The voice's next 20 ms, through its stages on a voice: none when it
-    /// had nothing, else whether a voice speaks in it.
-    fn next(&mut self, now: Instant, pcm: &mut [f32; N]) -> Option<bool> {
-        if !self.jitter.pull(now, pcm) && pcm.iter().all(|&x| x == 0.) {
-            return None;
-        }
-        if self.screen {
-            return Some(false);
+    /// The next 20 ms of it, a voice's through its stages and the same on both
+    /// sides: none when it had nothing, else whether a voice speaks in it.
+    fn next(&mut self, now: Instant, out: &mut [sound::Pair; N]) -> Option<bool> {
+        let mut pcm = [0f32; N];
+        match &mut self.waiting {
+            Waiting::Shared(jitter) => {
+                let sounds = jitter.pull(now, out) || out.iter().any(|pair| *pair != [0.; 2]);
+                return sounds.then_some(false);
+            }
+            Waiting::Voice(jitter) => {
+                if !jitter.pull(now, &mut pcm) && pcm.iter().all(|&x| x == 0.) {
+                    return None;
+                }
+            }
         }
         // Whether they speak is read from the sound as it comes, as the
         // web's ring listens to the stream.
-        let speaking = active_voice(pcm);
+        let speaking = active_voice(&pcm);
         let stages = strip::Switches {
             suppress: self.person.suppressed,
             gate: self.person.gated,
         };
-        self.strip.process(pcm, stages);
-        self.eq.process(pcm);
+        self.strip.process(&mut pcm, stages);
+        self.eq.process(&mut pcm);
+        *out = pcm.map(|x| [x; 2]);
         Some(speaking)
     }
 }
@@ -638,8 +675,8 @@ impl Mixer {
     }
     /// Takes a person's packet into their jitter buffer, to be decoded when
     /// its turn comes. A voice runs through the stages they have on, then
-    /// the shared EQ, as the web's strip; a shared screen's sound takes only
-    /// the level.
+    /// the shared EQ, as the web's strip; a shared screen's sound keeps its
+    /// two channels and takes only the level.
     pub fn push(
         &mut self,
         mid: &str,
@@ -647,9 +684,12 @@ impl Mixer {
         person: super::people::Preference,
         screen: bool,
     ) {
+        if (self.peers.get(mid)).is_some_and(|t| t.waiting.shared() != screen) {
+            self.peers.remove(mid);
+        }
         if !self.peers.contains_key(mid)
             && self.peers.len() < 64
-            && let Some(jitter) = Jitter::opus()
+            && let Some(waiting) = Waiting::new(screen)
         {
             let volume = f32::from(person.volume) / 100.;
             let stages = strip::Switches {
@@ -659,26 +699,19 @@ impl Mixer {
             self.peers.insert(
                 mid.into(),
                 TrackAudio {
-                    jitter,
+                    waiting,
                     strip: strip::Strip::new(stages),
                     eq: processing::Playback::new(self.tuning),
                     person,
-                    screen,
                     volume,
                     applied: volume,
                 },
             );
         }
         if let Some(t) = self.peers.get_mut(mid) {
-            (t.person, t.screen) = (person, screen);
+            t.person = person;
             t.volume = f32::from(person.volume) / 100.;
-            let Packet {
-                seq,
-                time,
-                arrival,
-                payload,
-            } = packet;
-            t.jitter.push(seq, time, arrival, payload);
+            t.waiting.push(packet);
         }
     }
     /// Drops every voice, as when deafened.
@@ -742,9 +775,9 @@ impl Mixer {
         }
     }
     /// The next 20 ms for the speaker, to be heard `at`: voices, the same
-    /// on both sides, at the output level, then the soundboard, the call's
-    /// own sounds and what plays beside it, each at its own level alone, as
-    /// on the web.
+    /// on both sides, and a shared screen's sound at the output level, then
+    /// the soundboard, the call's own sounds and what plays beside it, each at
+    /// its own level alone, as on the web.
     fn frame(
         &mut self,
         board: &mut super::board::Stage,
@@ -754,9 +787,9 @@ impl Mixer {
         heard: &mut impl FnMut(&str),
     ) -> [sound::Pair; N] {
         let mut sum = [[0f32; 2]; N];
-        let mut pcm = [0f32; N];
+        let mut next = [[0f32; 2]; N];
         for (mid, t) in &mut self.peers {
-            match t.next(now, &mut pcm) {
+            match t.next(now, &mut next) {
                 None => {
                     t.applied = t.volume;
                     continue;
@@ -765,10 +798,10 @@ impl Mixer {
                 Some(false) => {}
             }
             let (from, to) = (t.applied, t.volume);
-            for (i, (p, s)) in sum.iter_mut().zip(pcm).enumerate() {
-                let voice = s * (from + (to - from) * (i + 1) as f32 / N as f32);
-                p[0] += voice;
-                p[1] += voice;
+            for (i, (p, [left, right])) in sum.iter_mut().zip(next).enumerate() {
+                let level = from + (to - from) * (i + 1) as f32 / N as f32;
+                p[0] += left * level;
+                p[1] += right * level;
             }
             t.applied = to;
         }
@@ -989,14 +1022,18 @@ impl Mixer {
     pub fn voices_played(&self) -> u64 {
         self.peers
             .values()
-            .filter(|t| !t.screen)
-            .map(|t| t.jitter.stats.played)
+            .filter_map(|t| match &t.waiting {
+                Waiting::Voice(jitter) => Some(jitter.stats.played),
+                Waiting::Shared(_) => None,
+            })
             .sum()
     }
     /// A voice's delay held now and the delay its buffer aims for, in ms.
     pub fn delay(&self, mid: &str) -> Option<(f32, f32)> {
-        let t = self.peers.get(mid)?;
-        Some((t.jitter.delay_ms(), t.jitter.target_ms()))
+        match &self.peers.get(mid)?.waiting {
+            Waiting::Voice(jitter) => Some((jitter.delay_ms(), jitter.target_ms())),
+            Waiting::Shared(jitter) => Some((jitter.delay_ms(), jitter.target_ms())),
+        }
     }
 }
 #[cfg(test)]
@@ -1052,6 +1089,17 @@ fn each_persons_stages_run_on_their_own_voice_alone() {
             pcm[..n].to_vec()
         })
         .collect();
+    // A shared screen's sound is decoded in stereo, here the same twice.
+    let mut decoder = opus::Decoder::new(48000, opus::Channels::Stereo).unwrap();
+    let shared: Vec<f32> = packets
+        .iter()
+        .flat_map(|p| {
+            let mut pairs = [[0.; 2]; N];
+            let sides = pairs.as_flattened_mut();
+            assert_eq!(decoder.decode_float(p, sides, false).unwrap(), N);
+            pairs.map(|pair| pair[0])
+        })
+        .collect();
     let after = |stages: strip::Switches| {
         let mut strip = strip::Strip::new(stages);
         let mut eq = processing::Playback::new(mix.tuning);
@@ -1093,15 +1141,14 @@ fn each_persons_stages_run_on_their_own_voice_alone() {
             mix.push("screen", arrived(), suppressed, true);
         }
         for mid in ["mira", "emil", "screen"] {
-            let mut pcm = [0.; N];
-            if mix
-                .peers
-                .get_mut(mid)
-                .unwrap()
-                .next(now, &mut pcm)
-                .is_some()
-            {
-                heard.entry(mid).or_default().extend(pcm);
+            let mut pcm = [[0.; 2]; N];
+            let track = mix.peers.get_mut(mid).unwrap();
+            if track.next(now, &mut pcm).is_some() {
+                let left = pcm.map(|[left, right]| {
+                    assert_eq!(left, right, "{mid} has one channel");
+                    left
+                });
+                heard.entry(mid).or_default().extend(left);
             }
         }
     }
@@ -1109,7 +1156,7 @@ fn each_persons_stages_run_on_their_own_voice_alone() {
         a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits())
     };
     assert!(same(&heard["emil"][..20 * N], &plain));
-    assert!(same(&heard["screen"][..20 * N], &decoded.concat()));
+    assert!(same(&heard["screen"][..20 * N], &shared));
     // The frame played as the tenth packet comes is the ninth: Mira's gate
     // is on from there.
     assert!(same(&heard["mira"][..9 * N], &cleaned[..9 * N]));
@@ -1399,7 +1446,10 @@ fn a_voice_starts_no_later_and_no_quieter_after_sent_silence() {
             }
             out.extend(listener.mix_once(now));
         }
-        let stats = listener.peers["mic"].jitter.stats;
+        let stats = match &listener.peers["mic"].waiting {
+            Waiting::Voice(jitter) => jitter.stats,
+            Waiting::Shared(_) => panic!("a voice"),
+        };
         assert_eq!((stats.late, stats.dropped, stats.resets), (0, 0, 0));
         let onset = out.iter().position(|x| x.abs() > 0.02).unwrap();
         assert!(onset >= press * N);

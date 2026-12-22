@@ -6,9 +6,10 @@
 //! go only when far too much has piled up, as after a stall. Loss is told
 //! by sequence number: a sender whose gate was shut skips media time with
 //! nothing lost, and its next talk spurt starts afresh at the target.
+//! A voice has one channel, and a shared screen's sound its left and right.
 
 use super::{
-    FRAME,
+    FRAME, Sample,
     stretch::{Step, stretch},
 };
 use std::{
@@ -46,27 +47,29 @@ const LONGEST: usize = 5_760;
 const JOIN: usize = 96;
 
 /// What the buffer needs from a decoder.
-pub(in crate::voice) trait Codec {
+pub(in crate::voice) trait Codec<S = f32> {
     /// Decodes a packet into `out`, returning the samples written.
-    fn decode(&mut self, packet: &[u8], out: &mut [f32]) -> Option<usize>;
+    fn decode(&mut self, packet: &[u8], out: &mut [S]) -> Option<usize>;
     /// Rebuilds the frame lost just before `next` from its redundancy.
-    fn recover(&mut self, next: &[u8], out: &mut [f32]) -> Option<usize>;
+    fn recover(&mut self, next: &[u8], out: &mut [S]) -> Option<usize>;
     /// Conceals one lost frame.
-    fn conceal(&mut self, out: &mut [f32]) -> Option<usize>;
+    fn conceal(&mut self, out: &mut [S]) -> Option<usize>;
 }
 
-impl Codec for opus::Decoder {
-    fn decode(&mut self, packet: &[u8], out: &mut [f32]) -> Option<usize> {
-        self.decode_float(packet, out, false).ok()
+/// A decoder of as many channels as `S` has sides.
+impl<S: Sample> Codec<S> for opus::Decoder {
+    fn decode(&mut self, packet: &[u8], out: &mut [S]) -> Option<usize> {
+        self.decode_float(packet, S::flat(out), false).ok()
     }
     // Opus takes the lost frame's length from the buffer it is given, so it
     // must be exactly that frame: the next packet's length.
-    fn recover(&mut self, next: &[u8], out: &mut [f32]) -> Option<usize> {
+    fn recover(&mut self, next: &[u8], out: &mut [S]) -> Option<usize> {
         let n = self.get_nb_samples(next).ok()?.min(out.len());
-        self.decode_float(next, &mut out[..n], true).ok()
+        self.decode_float(next, S::flat(&mut out[..n]), true).ok()
     }
-    fn conceal(&mut self, out: &mut [f32]) -> Option<usize> {
-        self.decode_float(&[], &mut out[..FRAME], false).ok()
+    fn conceal(&mut self, out: &mut [S]) -> Option<usize> {
+        self.decode_float(&[], S::flat(&mut out[..FRAME]), false)
+            .ok()
     }
 }
 
@@ -96,7 +99,7 @@ struct Packet {
     payload: Vec<u8>,
 }
 
-pub(in crate::voice) struct Jitter<C = opus::Decoder> {
+pub(in crate::voice) struct Jitter<C = opus::Decoder, S = f32> {
     codec: C,
     packets: BTreeMap<u64, Packet>,
     /// The sequence number to play next; none while the voice is quiet.
@@ -106,7 +109,7 @@ pub(in crate::voice) struct Jitter<C = opus::Decoder> {
     /// The highest sequence number seen and its media time.
     newest: Option<(u64, u64)>,
     /// Decoded samples not yet handed out.
-    ready: VecDeque<f32>,
+    ready: VecDeque<S>,
     /// Samples in the last decoded packet.
     frame: usize,
     lost_run: u32,
@@ -123,9 +126,9 @@ pub(in crate::voice) struct Jitter<C = opus::Decoder> {
     loud: f32,
     /// The last sample handed out, and whether the next frame must ease in
     /// from it.
-    last: f32,
+    last: S,
     join: bool,
-    scratch: Box<[f32]>,
+    scratch: Box<[S]>,
     pub stats: Stats,
 }
 
@@ -136,8 +139,18 @@ impl Jitter {
             .map(Self::new)
     }
 }
+/// The buffer of a shared screen's sound.
+pub(in crate::voice) type Stereo = Jitter<opus::Decoder, [f32; 2]>;
+impl Stereo {
+    /// A sound sent in one channel plays the same on both sides.
+    pub fn stereo() -> Option<Self> {
+        opus::Decoder::new(48_000, opus::Channels::Stereo)
+            .ok()
+            .map(Self::new)
+    }
+}
 
-impl<C: Codec> Jitter<C> {
+impl<S: Sample, C: Codec<S>> Jitter<C, S> {
     pub fn new(codec: C) -> Self {
         let mut jitter = Self {
             codec,
@@ -155,9 +168,9 @@ impl<C: Codec> Jitter<C> {
             target: MIN_TARGET,
             level: 0.,
             loud: 0.,
-            last: 0.,
+            last: S::SILENT,
             join: false,
-            scratch: vec![0.; LONGEST].into_boxed_slice(),
+            scratch: vec![S::SILENT; LONGEST].into_boxed_slice(),
             stats: Stats::default(),
         };
         jitter.forget();
@@ -229,7 +242,7 @@ impl<C: Codec> Jitter<C> {
     }
     /// The next 20 ms of this voice. False when it was silent: nothing was
     /// waiting, or the buffer is filling up to its target.
-    pub fn pull(&mut self, now: Instant, out: &mut [f32; FRAME]) -> bool {
+    pub fn pull(&mut self, now: Instant, out: &mut [S; FRAME]) -> bool {
         self.retarget();
         let mut sounding = false;
         while self.ready.len() < FRAME {
@@ -242,7 +255,7 @@ impl<C: Codec> Jitter<C> {
         for (o, s) in out.iter_mut().zip(self.ready.drain(..n)) {
             *o = s;
         }
-        out[n..].fill(0.);
+        out[n..].fill(S::SILENT);
         self.last = out[FRAME - 1];
         sounding
     }
@@ -364,7 +377,8 @@ impl<C: Codec> Jitter<C> {
     /// smoothed delay has strayed from the target.
     fn place(&mut self, n: usize, span: f32) {
         let frame = &self.scratch[..n];
-        let power = frame.iter().map(|x| x * x).sum::<f32>() / n as f32;
+        let sides = frame.iter().flat_map(|s| s.sides());
+        let power = sides.map(|x| x * x).sum::<f32>() / (n * S::SILENT.sides().len()) as f32;
         self.loud = (self.loud * 0.995).max(power);
         let quiet = power < self.loud * 0.01 || power < 1e-7;
         self.level += (span - self.level) / 8.;
@@ -375,7 +389,7 @@ impl<C: Codec> Jitter<C> {
         } else {
             None
         };
-        let (Some(step), Ok(whole)) = (step, <&[f32; FRAME]>::try_from(frame)) else {
+        let (Some(step), Ok(whole)) = (step, <&[S; FRAME]>::try_from(frame)) else {
             return self.append(n);
         };
         let before = self.ready.len();
@@ -403,14 +417,15 @@ impl<C: Codec> Jitter<C> {
     }
     /// After a drop, the new samples from `from` on start at the last one
     /// played and ease onto their own course.
-    fn ease(&mut self, from: usize, prev: f32) {
+    fn ease(&mut self, from: usize, prev: S) {
         if !std::mem::take(&mut self.join) || self.ready.len() <= from {
             return;
         }
-        let offset = prev - self.ready[from];
+        let offset = prev.with(self.ready[from], |prev, first| prev - first);
         let end = self.ready.len().min(from + JOIN);
         for (i, s) in self.ready.range_mut(from..end).enumerate() {
-            *s += offset * (1. - i as f32 / JOIN as f32);
+            let part = 1. - i as f32 / JOIN as f32;
+            *s = s.with(offset, |s, offset| s + offset * part);
         }
     }
 }

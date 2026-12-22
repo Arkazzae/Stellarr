@@ -400,3 +400,46 @@ fn a_mid_taken_over_by_another_sender_starts_afresh() {
     let to = run.trace.iter().position(|t| t.0 > 2_100.).unwrap();
     assert!(run.sounding[from..to].iter().all(|s| *s));
 }
+
+#[test]
+fn a_stereo_buffer_keeps_the_sides_apart_through_every_repair() {
+    // The left alone sounds.
+    let mut encoder =
+        opus::Encoder::new(48_000, opus::Channels::Stereo, opus::Application::Audio).unwrap();
+    encoder.set_bitrate(opus::Bitrate::Bits(160_000)).unwrap();
+    let packets: Vec<_> = (0..300)
+        .map(|f| {
+            let pcm: Vec<[f32; 2]> = (f * FRAME..(f + 1) * FRAME)
+                .map(|n| [speech(n), 0.])
+                .collect();
+            encoder.encode_vec_float(pcm.as_flattened(), 1275).unwrap()
+        })
+        .collect();
+    // One in nine is lost, and for a while they come as late as makes the
+    // buffer stretch and then shorten what it plays.
+    let late = |i: usize| if (100..140).contains(&i) { 70. } else { 0. };
+    let mut sent = stream(&packets, |i| (i % 9 != 4).then(|| even(i) + late(i)));
+    sent.sort_by(|a, b| a.at.total_cmp(&b.at));
+    let mut sent = sent.into_iter().peekable();
+    let mut jitter = Stereo::stereo().unwrap();
+    let start = Instant::now();
+    let at = |ms: f64| start + Duration::from_secs_f64(ms / 1000.);
+    let mut power = [0f64; 2];
+    for ms in every_20ms(5., 6_200.) {
+        while let Some(p) = sent.next_if(|p| p.at <= ms) {
+            jitter.push(p.seq, p.time, at(p.at), p.payload);
+        }
+        let mut frame = [[0.; 2]; FRAME];
+        jitter.pull(at(ms), &mut frame);
+        for (side, power) in power.iter_mut().enumerate() {
+            *power += frame
+                .iter()
+                .map(|s| f64::from(s[side]).powi(2))
+                .sum::<f64>();
+        }
+    }
+    let stats = jitter.stats;
+    assert!(stats.played > 200 && stats.recovered + stats.concealed > 20);
+    assert!(stats.lengthened > 0 && stats.shortened > 0, "{stats:?}");
+    assert!(power[0] > 100. && power[1] < power[0] * 1e-3, "{power:?}");
+}

@@ -3,9 +3,10 @@
 //! period, found by correlation, and a quiet frame 10 ms, each joined by a
 //! crossfade over the part taken out or repeated. The buffer drains or
 //! fills that way without a gap, a click or a change of pitch. A voiced
-//! frame that does not repeat itself closely enough is left alone.
+//! frame that does not repeat itself closely enough is left alone. In stereo
+//! the period is that of both sides together, which change in step.
 
-use super::FRAME;
+use super::{FRAME, Sample};
 
 /// The shortest and longest periods tried: 2.5 and 10 ms.
 const SHORTEST: usize = 120;
@@ -24,16 +25,16 @@ pub(in crate::voice) enum Step {
 /// Appends `frame` to `out` one period shorter or longer, or 10 ms if
 /// `quiet`. Returns how many samples it took out or added; 0 when the frame
 /// went in unchanged.
-pub(in crate::voice) fn stretch(
-    frame: &[f32; FRAME],
+pub(in crate::voice) fn stretch<S: Sample>(
+    frame: &[S; FRAME],
     quiet: bool,
     step: Step,
-    out: &mut impl Extend<f32>,
+    out: &mut impl Extend<S>,
 ) -> usize {
     let lag = if quiet {
         QUIET
     } else {
-        match period(frame) {
+        match period(&frame.map(S::mean)) {
             (lag, likeness) if likeness >= ALIKE => lag,
             _ => {
                 out.extend(frame.iter().copied());
@@ -41,17 +42,20 @@ pub(in crate::voice) fn stretch(
             }
         }
     };
-    let fade = |i: usize| (i as f32 + 0.5) / lag as f32;
+    let fade = |i: usize, from: S, to: S| {
+        let part = (i as f32 + 0.5) / lag as f32;
+        from.with(to, |from, to| from + (to - from) * part)
+    };
     match step {
         // One period crossfades into the next, which is then skipped.
         Step::Shorten => {
-            out.extend((0..lag).map(|i| frame[i] + (frame[i + lag] - frame[i]) * fade(i)));
+            out.extend((0..lag).map(|i| fade(i, frame[i], frame[i + lag])));
             out.extend(frame[2 * lag..].iter().copied());
         }
         // The second period crossfades back into the first, which repeats.
         Step::Lengthen => {
             out.extend(frame[..lag].iter().copied());
-            out.extend((0..lag).map(|i| frame[i + lag] + (frame[i] - frame[i + lag]) * fade(i)));
+            out.extend((0..lag).map(|i| fade(i, frame[i + lag], frame[i])));
             out.extend(frame[lag..].iter().copied());
         }
     }
@@ -131,6 +135,22 @@ mod tests {
                 let steepest = 0.7 * 2. * std::f32::consts::PI * pitch * 3. / 48_000.;
                 assert!(jumps <= steepest * 1.1, "{pitch} Hz {step:?} jump {jumps}");
             }
+        }
+    }
+
+    #[test]
+    fn both_sides_change_in_step_and_keep_apart() {
+        // The left louder than the right, on one pitch.
+        let mono = voiced(160., 0);
+        let frame = mono.map(|x| [x, 0.25 * x]);
+        for step in [Step::Shorten, Step::Lengthen] {
+            let (mut alone, mut out) = (Vec::new(), Vec::new());
+            let lag = stretch(&mono, false, step, &mut alone);
+            assert_eq!(stretch(&frame, false, step, &mut out), lag);
+            assert!(lag > 0 && out.len() == alone.len());
+            let near = |a: f32, b: f32| (a - b).abs() < 1e-5;
+            let kept = |([l, r], x): (&[f32; 2], &f32)| near(*l, *x) && near(*r, 0.25 * x);
+            assert!(out.iter().zip(&alone).all(kept));
         }
     }
 
