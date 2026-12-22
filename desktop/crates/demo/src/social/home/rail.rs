@@ -346,6 +346,11 @@ impl ChatScene {
         self.paint_side_bar(s, List::Rail);
         self.paint_servers_here(s);
         self.paint_side_bar(s, List::Servers);
+        // Before the items it opens, whose shadows fall on it (`.srv-menu`).
+        if let Some(r) = self.launcher_place() {
+            self.paint_column_tile(s, Control::Directory, r);
+            self.rail_focus(s, Control::Directory, r);
+        }
         self.paint_rail_activity(s);
         self.paint_dock(s);
         self.paint_account(s);
@@ -370,10 +375,10 @@ impl ChatScene {
     }
     /// Paints a button of the two columns, and says whether it is theirs.
     pub(super) fn rail_button(&self, s: &mut Surface, b: &Button, r: Rect) -> bool {
-        // The servers and the footer paint with the rail (`paint_dm_rail`),
-        // the dock's panel over everything.
+        // The servers, the launcher's tile and the footer paint with the
+        // rail (`paint_dm_rail`), the dock's panel over everything.
         if let Button::Footer(c) = b {
-            if matches!(c, Control::Directory | Control::Launch(_)) {
+            if matches!(c, Control::Launch(_)) {
                 self.paint_column_tile(s, *c, r);
                 self.rail_focus(s, *c, r);
             }

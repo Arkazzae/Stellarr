@@ -921,6 +921,26 @@ fn the_launcher_opens_its_dialogs_over_this_side() {
 }
 
 #[test]
+fn the_launchers_items_throw_their_shadow_on_its_tile() {
+    let mut s = scene(1280, 800);
+    let tile = footer(&s, Control::Directory).unwrap();
+    let face = |s: &ChatScene| {
+        let mut surface = Surface::new(1280, 800);
+        s.draw(&mut surface);
+        let pixels = surface.pixels().as_chunks::<4>().0.to_vec();
+        [4, 42].map(|y| pixels[((tile.y + y) * 1280 + tile.x + 23) as usize])
+    };
+    let [top, foot] = face(&s);
+    assert_eq!(top, foot);
+    s.event(Event::Move(tile.x + 20, tile.y + 20), 0);
+    // They rise and fade in from the moment the launcher opens.
+    s.tick(0);
+    s.tick(1000);
+    let [top, foot] = face(&s);
+    assert!((0..3).all(|i| top[i] < foot[i]), "{top:?} {foot:?}");
+}
+
+#[test]
 fn the_keyboard_opens_the_launcher_and_escape_returns_to_its_tile() {
     let mut s = scene(1280, 800);
     s.focus_on(Button::Footer(Control::Directory));
