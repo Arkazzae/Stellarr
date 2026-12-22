@@ -483,6 +483,94 @@ impl Controller {
     }
 }
 #[test]
+fn an_audition_carries_on_into_a_call_joined_meanwhile() {
+    use crate::voice::{board::Pcm, devices::Routes, fx};
+    let taps = super::tap::Taps::testing();
+    // A second in which every sample is a value of its own.
+    let clip: Vec<Pair> = (1..=N * 50)
+        .map(|i| [i as f32 * 1e-5, i as f32 * -5e-6])
+        .collect();
+    let pcm = Pcm(clip.clone().into());
+    let tap = taps.open(Kind::Media);
+    let mut audition = Playback::through(tap, 0.5, move |feed| feed(&pcm.0)).unwrap();
+    let mut speaker = taps.speaker();
+    let played = speaker.playback();
+    // The call's own volume leaves the audition alone.
+    let mut mixer = Mixer::new().unwrap();
+    let mut routes = Routes::default();
+    routes.tuning.output_volume = 30;
+    mixer.configure(&routes).unwrap();
+    let mut call: Option<fx::Player> = None;
+    let (mut before, mut during) = (Vec::new(), Vec::new());
+    let started = Instant::now();
+    let mut look = 0;
+    let done = loop {
+        assert!(started.elapsed() < Duration::from_secs(10), "no end");
+        if look == 20 {
+            let mut sounds = fx::Player::on(taps);
+            sounds.take_taps();
+            call = Some(sounds);
+        }
+        let now = Instant::now();
+        speaker.step(now);
+        before.extend(played.lock().unwrap().drain(..));
+        if let Some(sounds) = &mut call {
+            let board = &mut Default::default();
+            during.extend(mixer.frame(board, Some(sounds), now, now, &mut |_| {}));
+        }
+        if let Some(done) = audition.poll() {
+            break done;
+        }
+        look += 1;
+        thread::sleep(Duration::from_millis(2));
+    };
+    assert_eq!(done, Ok(()));
+    for heard in [&mut before, &mut during] {
+        heard.retain(|pair| *pair != [0.; 2]);
+        assert!(!heard.is_empty(), "heard outside the call and in it");
+    }
+    let whole: Vec<Pair> = clip.iter().map(|pair| pair.map(|x| x * 0.5)).collect();
+    assert_eq!([before, during].concat(), whole, "whole and in order");
+}
+
+#[test]
+fn a_sound_that_ended_closes_the_speaker_while_still_held() {
+    let taps = super::tap::Taps::testing();
+    let sound = crate::voice::Fx::Leave.samples();
+    let tap = taps.open(Kind::Media);
+    let _held = Playback::through(tap, 1., |feed| feed(sound)).unwrap();
+    let mut speaker = taps.speaker();
+    let played = speaker.playback();
+    let started = Instant::now();
+    let mut heard = 0;
+    // As the app's speaker looks, until it closes by itself.
+    while speaker.step(Instant::now()) {
+        assert!(started.elapsed() < Duration::from_secs(10), "it stays open");
+        heard += played.lock().unwrap().drain(..).count();
+        thread::sleep(Duration::from_millis(2));
+    }
+    assert!(heard >= sound.len());
+    assert_eq!(taps.count(), 0);
+}
+
+#[test]
+fn a_ring_let_go_of_leaves_the_speaker() {
+    let taps = super::tap::Taps::testing();
+    let ring = Playback::through(taps.open(Kind::Media), 1., |feed| {
+        loop {
+            feed(crate::voice::fx::ring())?
+        }
+    });
+    assert_eq!(taps.count(), 1);
+    drop(ring);
+    let dropped = Instant::now();
+    while taps.count() > 0 {
+        assert!(dropped.elapsed() < Duration::from_secs(5), "it rings on");
+        thread::sleep(Duration::from_millis(1));
+    }
+}
+
+#[test]
 fn silent_memo_trims_encoder_delay_and_matches_duration() {
     let mut r = Recorder::new().unwrap();
     assert!(Recorder::new().unwrap().finish().is_err());
