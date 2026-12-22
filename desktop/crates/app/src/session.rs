@@ -425,6 +425,10 @@ impl Session {
             ..need
         }
     }
+    /// Whether a page is open that may play a video.
+    pub fn pages_open(&self) -> bool {
+        self.chat.as_ref().is_some_and(ChatScene::pages_open)
+    }
     /// Whether anything in a message plays aloud.
     pub fn heard(&self) -> bool {
         self.chat.as_ref().is_some_and(ChatScene::clip_heard)

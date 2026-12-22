@@ -7,6 +7,8 @@ pub use auth::{Access, Enroll, Enrollment, Qr, Recovery, Someone, Way, WayKind};
 pub mod badge;
 mod beside;
 pub mod chat_ops;
+#[cfg(windows)]
+pub mod cover;
 pub mod drafts;
 mod e2ee;
 pub use e2ee::keep_on_device;

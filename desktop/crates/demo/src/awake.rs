@@ -11,6 +11,10 @@ impl ChatScene {
         self.activities_seen(seen);
         self.players_seen(seen);
     }
+    /// Whether a page of an activity or a player is open.
+    pub fn pages_open(&self) -> bool {
+        self.activity_runs() || self.player_runs()
+    }
     /// What has to stay on, given whether the main window and the stage's own
     /// one show. Pages of an activity or a player see to it themselves, being
     /// in a browser's engine.

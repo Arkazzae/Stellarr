@@ -360,6 +360,9 @@ impl ChatScene {
         }
         changed
     }
+    pub(crate) fn player_runs(&self) -> bool {
+        !self.players.list.is_empty()
+    }
     /// Tells the players' pages whether the main window shows.
     pub(crate) fn players_seen(&mut self, seen: bool) {
         for p in &mut self.players.list {

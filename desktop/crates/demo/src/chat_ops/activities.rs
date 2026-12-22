@@ -855,6 +855,10 @@ impl ChatScene {
     pub(crate) fn place_activity(&mut self) {
         self.sync_body();
     }
+    pub(crate) fn activity_runs(&self) -> bool {
+        let on = |side| self.activity.sessions.on(side).is_some();
+        Side::BOTH.into_iter().any(on)
+    }
     /// Tells the activities' pages whether the main window shows.
     pub(crate) fn activities_seen(&mut self, seen: bool) {
         for side in Side::BOTH {

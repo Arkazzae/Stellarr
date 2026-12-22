@@ -16,6 +16,7 @@ mod quads;
 mod session;
 #[cfg(feature = "shots")]
 mod shots;
+mod sight;
 mod touch;
 mod zoom;
 use session::Session;
@@ -338,6 +339,7 @@ struct Win {
     fingers: touch::Fingers,
     drawable: bool,
     hidden: bool,
+    sight: sight::Sight,
     /// After a frame the surface could not give: when to ask again, and
     /// how many times in a row it failed.
     retry: Option<(Instant, u32)>,
@@ -461,6 +463,7 @@ impl Win {
             retry: None,
             full: false,
             wide: false,
+            sight: Default::default(),
             turned: None,
             percent: 100,
             zoom: 1.,
@@ -478,9 +481,14 @@ impl Win {
         self.window.scale_factor() * self.zoom
     }
 
-    /// Whether it is on screen, neither covered nor minimized.
+    /// Whether the system shows it, neither covered nor minimized as far as
+    /// it says.
     fn shows(&self) -> bool {
         self.drawable && !self.hidden
+    }
+    /// The same with what was found where the system does not say.
+    fn seen(&self) -> bool {
+        self.shows() && !self.sight.covered()
     }
 
     fn sync_access(&mut self, scene: &mut Session) {
@@ -1502,7 +1510,6 @@ impl State {
         let (mut full, mut popout_full) = (false, false);
         if let Some(chat) = scene.shortcut_scene() {
             chat.stage_visibility(main.hidden || !main.drawable, main.scale());
-            chat.window_seen(main.shows());
             chat.gif_visibility(!main.hidden && main.drawable && main.window.has_focus());
             if let Some(win) = popout.as_ref() {
                 chat.popout_visibility(win.hidden || !win.drawable, win.scale());
@@ -1516,10 +1523,46 @@ impl State {
         }
     }
 
-    /// Keeps the computer and its display on for what goes on now.
-    fn keep_awake(&mut self) {
-        let popout = self.popout.as_ref().is_some_and(Win::shows);
-        self.awake.keep(self.scene.awake(self.main.shows(), popout));
+    /// Keeps the computer and its display on for what goes on now, and tells
+    /// the pages whether anybody sees them.
+    fn keep_awake(&mut self, events: &ActiveEventLoop) {
+        #[cfg(feature = "shots")]
+        if self.shots.held().is_some() {
+            return;
+        }
+        let Self {
+            main,
+            popout,
+            scene,
+            awake,
+            ..
+        } = self;
+        // Only for a video is it worth a look whether its window is covered.
+        let stage = popout.as_ref().is_some_and(Win::shows);
+        let matters = scene.awake(main.shows(), stage).display || scene.pages_open();
+        let now = Instant::now();
+        let mut next = None;
+        for win in [Some(&mut *main), popout.as_mut()].into_iter().flatten() {
+            if !matters || !win.shows() {
+                win.sight = Default::default();
+                continue;
+            }
+            let due = win.sight.look(&win.window, win.frames, now);
+            next = due.into_iter().chain(next).min();
+        }
+        if let Some(chat) = scene.shortcut_scene() {
+            chat.window_seen(main.seen())
+        }
+        let stage = popout.as_ref().is_some_and(Win::seen);
+        awake.keep(scene.awake(main.seen(), stage));
+        if let Some(at) = next {
+            let at = match events.control_flow() {
+                ControlFlow::Poll => return,
+                ControlFlow::Wait => at,
+                ControlFlow::WaitUntil(due) => due.min(at),
+            };
+            events.set_control_flow(ControlFlow::WaitUntil(at));
+        }
     }
 
     /// Redraws the windows whose next change is due while they show, with
@@ -2101,7 +2144,7 @@ impl ApplicationHandler<Wake> for App {
                 s.sync_stage();
                 s.schedule(events);
                 // Last, as what played may have ended just now.
-                s.keep_awake();
+                s.keep_awake(events);
             }
             if self.mode == Mode::Idle && !s.idle(events, self.mode) {
                 events.exit();
