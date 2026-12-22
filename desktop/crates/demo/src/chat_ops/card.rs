@@ -51,6 +51,11 @@ pub(crate) fn turned(at: usize, n: usize, key: Key) -> Option<usize> {
     })
 }
 
+/// What a line `line` hundredths of a pixel high takes: Chrome cuts it to
+/// 64ths of a pixel, which the lines under it add up.
+pub(crate) fn laid(line: u32) -> f32 {
+    (line * 64 / 100) as f32 / 64.
+}
 /// How far under the whole pixel nearest to it a place is, in 64ths.
 fn under(y: f32) -> i32 {
     ((y - y.round()) * 64.).round() as i32
@@ -1024,7 +1029,7 @@ impl<H: Clone + PartialEq> Pen<H> {
                 self.x
             };
             self.text(x, Row::at(self.y, line), part, face, ink);
-            self.y += line as f32 / 100.;
+            self.y += laid(line);
         }
     }
     /// One line at `x` inside `r`, centred in its height as flex does it and

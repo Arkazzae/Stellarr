@@ -236,7 +236,7 @@ impl ChatScene {
         let after = p.x + LABEL.width(label) as i32 + 6;
         let optional = web!("shell.createServerOptional");
         p.label(after, row, end(row), optional, SMALL, DIM);
-        p.y += 20.8 + 7.;
+        p.y += laid(2080) + 7.;
         self.step_area(p, full);
         p.skip(4);
     }

@@ -10,7 +10,8 @@ use super::*;
 use crate::accessibility::typed::Wrap;
 use crate::accessibility::{Snapshot, Target as Access};
 use crate::chat_ops::card::{
-    BIG, Card, Deed, Entry, Fit, Heard, Mark, Pen, Piece, Row, Said, Short, Stir, foot, unmasked,
+    BIG, Card, Deed, Entry, Fit, Heard, Mark, Pen, Piece, Row, Said, Short, Stir, foot, laid,
+    unmasked,
 };
 use crate::controls::Screen;
 use crate::dialog::{SHORT, show};
@@ -52,12 +53,12 @@ pub(super) fn letters(screen: Screen) -> Face {
 fn label(p: &mut Pen<Hit>, text: &str) {
     let face = Face::new(11, 700).tracking(90);
     p.text(p.x, Row::at(p.y, 1760), text, face, DIM);
-    p.y += 17.6 + 9.;
+    p.y += laid(1760) + 9.;
 }
 /// A box in the column `tall` hundredths of a pixel high.
 fn row(p: &mut Pen<Hit>, tall: u32) -> Rect {
     let top = p.top();
-    p.y += tall as f32 / 100.;
+    p.y += laid(tall);
     Rect::new(p.x, top, p.w, (p.top() - top) as u32)
 }
 /// `.set-input` for a secret, 11 and 14 px round a line of `face`.
@@ -436,7 +437,7 @@ impl ChatScene {
     fn paint_code(&self, s: &mut Surface, r: Rect) {
         let face = letters(self.screen());
         let (x, line) = (r.x + 15, 160 * face.size());
-        let row = |i: usize| Row::at(r.y as f32 + 12. + (line * i as u32) as f32 / 100., line);
+        let row = |i: usize| Row::at(r.y as f32 + 12. + laid(line) * i as f32, line);
         let Some(code) = self.visible_code() else {
             return face.draw(s, x, row(0).on(face), code_hidden(), DIM);
         };

@@ -5,7 +5,7 @@
 use super::*;
 use crate::accessibility::Snapshot;
 use crate::chat_ops::card::{
-    BIG, Card, Entry, Fit, Mark, Now, Pen, Piece, Row, Said, Stir, Stop, end, foot,
+    BIG, Card, Entry, Fit, Mark, Now, Pen, Piece, Row, Said, Stir, Stop, end, foot, laid,
 };
 use crate::controls::{Look, Place, Well};
 use crate::dialog::{CREATE, Entrance, SHORT, show};
@@ -154,7 +154,7 @@ impl ChatScene {
                 let ink = self.appearance.tones.line_strong;
                 p.pieces.push(Piece::Plate(rule, 0, ink, None));
             }
-            p.y += line as f32 / 100.;
+            p.y += laid(line);
         }
     }
     /// Places a list in `view`, which it may be longer than, with its
