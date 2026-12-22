@@ -174,6 +174,18 @@ impl ChatScene {
         let topic = self.rail_topic(Voice(i)).unwrap_or_default();
         Some((&v.rooms[i].name, topic))
     }
+    /// The glyph, the name and the topic over the room.
+    pub(super) fn room_title(&self) -> (&'static str, &str, &str) {
+        if let Some((name, topic)) = self.call_title() {
+            ("speaker", name, topic)
+        } else if self.no_text() {
+            ("server", web!("srv.audit.kind.server"), "")
+        } else {
+            let topic = self.shell.channels.get(self.active);
+            let topic = topic.map_or("", |(topic, _)| topic.as_str());
+            ("hash", self.channel(self.active), topic)
+        }
+    }
     pub(super) fn paint_header(&self, s: &mut Surface, list: &[(Control, Rect)]) {
         if self.header_gone() {
             return;
@@ -201,15 +213,7 @@ impl ChatScene {
             }
             tools = tools.min(r.x - 1);
         }
-        let topic = self.shell.channels.get(self.active);
-        let (glyph, name, topic) = if let Some((name, topic)) = self.call_title() {
-            ("speaker", name, topic)
-        } else if self.no_text() {
-            ("server", web!("srv.audit.kind.server"), "")
-        } else {
-            let topic = topic.map_or("", |(topic, _)| topic.as_str());
-            ("hash", self.channel(self.active), topic)
-        };
+        let (glyph, name, topic) = self.room_title();
         icon(s, glyph, left, 17, 18, DIM);
         // `.room-header h2`: 16 px at 550.
         let title = left + 18 + gap;

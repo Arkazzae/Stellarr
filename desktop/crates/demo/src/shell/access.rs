@@ -1,9 +1,26 @@
 //! What a row of the rail or of the people list says beside its name: the
 //! marks drawn on it, in the web's words. And how the call's controls stand.
 use super::*;
+use crate::accessibility::{Snapshot, Target};
 use accesskit::{HasPopup, Node, Role, Toggled};
 
 impl ChatScene {
+    /// The room's name and its topic, whole however little of it is drawn,
+    /// as the web's `RoomHeader` has them before the messages.
+    pub(crate) fn accessible_title(&self, tree: &mut Snapshot) {
+        let (_, name, topic) = self.room_title();
+        let x = self.geometry.viewport.x;
+        let r = Rect::new(x, 0, (self.header_end() - x).max(0) as u32, TOP as u32);
+        let mut node = Node::new(Role::Heading);
+        node.set_level(2);
+        node.set_label(name);
+        tree.plain(Target::Read, r, node);
+        if !topic.is_empty() {
+            let mut node = Node::new(Role::Label);
+            node.set_value(topic);
+            tree.plain(Target::Read, r, node);
+        }
+    }
     pub(crate) fn row_state(&self, c: Control) -> Option<String> {
         let mut words: Vec<String> = vec![];
         match c {
@@ -109,7 +126,7 @@ fn rows_say_the_marks_drawn_on_them() {
     }));
     c.shell.unread = vec![0; c.rooms.len()];
     c.shell.unread[0] = 7;
-    let tree = crate::accessibility::Snapshot::new(1., None, Some(&c));
+    let tree = Snapshot::new(1., None, Some(&c));
     let said = |name: &str| {
         let named = |i: &&crate::accessibility::Item| i.node.label() == Some(name);
         let item = tree.items.iter().find(named);
@@ -119,6 +136,10 @@ fn rows_say_the_marks_drawn_on_them() {
     assert_eq!(said("Piotr"), Some("Na żywo, Wyciszony"));
     assert_eq!(said("Planowanie"), Some("2 osób w rozmowie"));
     assert_eq!(said(c.channel(0)), Some("Nieprzeczytane: 7"));
+    // The room's own name stands before its messages.
+    let title = |i: &&crate::accessibility::Item| i.node.role() == Role::Heading;
+    let title = tree.items.iter().find(title).unwrap();
+    assert_eq!(title.node.label(), Some(c.channel(c.active)));
 }
 
 #[test]
@@ -130,7 +151,7 @@ fn the_calls_controls_say_how_they_stand() {
     c.voice_update(Update::Connected(1));
     c.leave_call_view();
     c.voice.as_mut().unwrap().muted = false;
-    let read = |c: &ChatScene| crate::accessibility::Snapshot::new(1., None, Some(c)).items;
+    let read = |c: &ChatScene| Snapshot::new(1., None, Some(c)).items;
     let mic = |c: &ChatScene| {
         let named =
             |i: &crate::accessibility::Item| i.node.label() == Some(web!("voice.microphone"));

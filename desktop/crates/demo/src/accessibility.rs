@@ -1077,6 +1077,9 @@ impl ChatScene {
         if self.rail_shown() {
             self.accessible_drag(tree);
         }
+        if !self.overlay() && !self.shell.drawer {
+            self.accessible_title(tree);
+        }
         if call {
             return self.accessible_call(tree);
         }
