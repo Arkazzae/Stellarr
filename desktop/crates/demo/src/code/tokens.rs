@@ -172,6 +172,59 @@ const LUA_NAMES: &str = "assert collectgarbage dofile error getmetatable ipairs 
     pairs pcall print rawequal rawget rawlen rawset require select setmetatable \
     tonumber tostring type xpcall";
 
+/// The words of a [Syntax] in the order of their first letters, and what else
+/// its coloured parts begin with, so that a long text is read quickly.
+struct Words {
+    all: Vec<(&'static str, Kind)>,
+    marks: Vec<u8>,
+    any_case: bool,
+}
+impl Words {
+    fn new(syntax: &Syntax) -> Self {
+        let of = |lists: &'static [&'static str], kind| {
+            let words = lists.iter().flat_map(|list| list.split(' '));
+            words.map(move |word| (word, kind))
+        };
+        let mut all: Vec<_> = of(syntax.keywords, Kind::Keyword)
+            .chain(of(syntax.types, Kind::Type))
+            .collect();
+        // Stable: a word in both lists stays a keyword.
+        all.sort_by_key(|(word, _)| Self::first(word));
+        let blocks = syntax.blocks.iter().map(|(open, _)| open);
+        let opens = blocks.chain(syntax.lines);
+        Self {
+            all,
+            marks: opens.filter_map(|open| open.bytes().next()).collect(),
+            any_case: syntax.any_case,
+        }
+    }
+    fn first(word: &str) -> Option<u8> {
+        word.bytes().next().map(|b| b.to_ascii_lowercase())
+    }
+    fn kind(&self, word: &str) -> Option<Kind> {
+        let first = Self::first(word);
+        let from = self.all.partition_point(|(w, _)| Self::first(w) < first);
+        let mut near = self.all[from..]
+            .iter()
+            .take_while(|(w, _)| Self::first(w) == first);
+        let same = near.find(|(one, _)| match self.any_case {
+            true => one.eq_ignore_ascii_case(word),
+            false => *one == word,
+        });
+        same.map(|&(_, kind)| kind)
+    }
+    /// How far `text` goes on with what no coloured part begins with.
+    fn dull(&self, text: &str) -> usize {
+        let begins = |b: u8| {
+            b.is_ascii_alphanumeric()
+                || matches!(b, b'_' | b'$' | b'-' | b'"' | b'\'' | b'`')
+                || self.marks.contains(&b)
+        };
+        let end = text.bytes().position(begins);
+        end.unwrap_or(text.len())
+    }
+}
+
 impl Language {
     /// None for what stays in one colour, and for markup and CSS, which have
     /// scanners of their own.
@@ -346,6 +399,7 @@ impl Language {
 /// colour of the text around.
 pub(crate) fn tokens(source: &str, language: Language) -> Vec<(Kind, Range<usize>)> {
     let syntax = language.syntax();
+    let syntax = syntax.as_ref().map(|syntax| (syntax, Words::new(syntax)));
     let mut scan = Scan {
         text: source,
         dead: vec![],
@@ -355,7 +409,7 @@ pub(crate) fn tokens(source: &str, language: Language) -> Vec<(Kind, Range<usize
     let mut at = 0;
     while at < source.len() {
         let (kind, end) = match (&syntax, language) {
-            (Some(syntax), _) => scan.generic(at, syntax),
+            (Some((syntax, words)), _) => scan.generic(at, syntax, words),
             (None, Language::Html) => scan.markup(at),
             (None, Language::Css) => scan.css(at),
             _ => break,
@@ -406,6 +460,9 @@ impl<'a> Scan<'a> {
         at: usize,
         find: impl Fn(&str) -> Result<usize, usize>,
     ) -> Option<usize> {
+        if !self.is(at, open) {
+            return None;
+        }
         let i = match self.dead.iter().position(|(o, _)| *o == open) {
             Some(i) => i,
             None => {
@@ -413,7 +470,7 @@ impl<'a> Scan<'a> {
                 self.dead.len() - 1
             }
         };
-        if !self.is(at, open) || at < self.dead[i].1 {
+        if at < self.dead[i].1 {
             return None;
         }
         let from = at + open.len();
@@ -489,7 +546,11 @@ impl<'a> Scan<'a> {
         ends.into_iter().flatten().find(|&end| self.edge(end))
     }
 
-    fn generic(&mut self, at: usize, syntax: &Syntax) -> Step {
+    fn generic(&mut self, at: usize, syntax: &Syntax, words: &Words) -> Step {
+        let dull = words.dull(self.rest(at));
+        if dull > 0 {
+            return (None, at + dull);
+        }
         for &(open, close) in syntax.blocks {
             if let Some(end) = self.block(open, at, close) {
                 return (Some(Kind::Comment), end);
@@ -545,22 +606,10 @@ impl<'a> Scan<'a> {
             return self.next(at);
         }
         let end = self.past(at, |c| letter(c) || matches!(c, '$' | '-'));
-        let word = &self.text[at..end];
-        let has = |lists: &[&str]| {
-            let same = |one: &str| match syntax.any_case {
-                true => one.eq_ignore_ascii_case(word),
-                false => one == word,
-            };
-            lists.iter().any(|list| list.split(' ').any(same))
-        };
-        let kind = if has(syntax.keywords) {
-            Some(Kind::Keyword)
-        } else if has(syntax.types) {
-            Some(Kind::Type)
-        } else {
+        let kind = words.kind(&self.text[at..end]).or_else(|| {
             let next = self.past(end, space);
             self.is(next, "(").then_some(Kind::Function)
-        };
+        });
         (kind, end)
     }
 

@@ -253,6 +253,8 @@ pub(super) struct Shell {
     pub release_tab: bool,
     /// The list the language of a draft is picked from.
     pub code_list: crate::controls::Select,
+    /// The guess of a long draft's language, a frame behind the typing.
+    pub guess: crate::code::Trailing,
     /// The open room was lost and the scene moved to another: the app
     /// selects the room then open as soon as the action slot is free.
     pub reselect: bool,

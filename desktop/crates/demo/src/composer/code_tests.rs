@@ -188,3 +188,85 @@ fn code_takes_files_and_no_commands() {
     assert!(!c.plus_open());
     assert_eq!(c.take_action(), Some(Action::Browse));
 }
+
+/// The guess reads all of a long draft: the frame of a key shows the one
+/// from before it, and the next frame the new one.
+#[test]
+fn a_long_drafts_language_trails_the_typing_by_a_frame() {
+    let mut c = channel(1280, 800);
+    tap(&mut c, CodeMode);
+    write(&mut c, &"raz i dwa\n".repeat(900));
+    c.advance(100);
+    let looks = |c: &ChatScene| c.room().draft.looks_like();
+    assert_eq!(looks(&c), Some(Language::Plain));
+    let idle = c.next_frame();
+    write(&mut c, "fn main() {}");
+    c.advance(116);
+    assert_eq!(looks(&c), Some(Language::Plain));
+    assert_eq!(c.next_frame(), Some(117));
+    // Who goes on typing is not kept waiting for it.
+    write(&mut c, "\n");
+    c.advance(133);
+    assert_eq!(looks(&c), Some(Language::Plain));
+    assert_eq!(c.next_frame(), Some(134));
+    assert!(c.advance(150).main);
+    assert_eq!(looks(&c), Some(Language::Rust));
+    assert_eq!(c.next_frame(), idle, "nothing more is due");
+    // What is sent does not trail.
+    c.rooms[0].draft.caret = 0;
+    write(&mut c, "<?php\n");
+    assert_eq!(looks(&c), Some(Language::Rust));
+    key(&mut c, Key::Submit);
+    let Some(Action::Send(0, sent)) = c.take_action() else {
+        panic!("nothing was sent")
+    };
+    assert!(sent.starts_with("```php\n<?php\n"));
+}
+
+/// A key in nearly the longest block that is numbered and coloured, up to
+/// the recorded frame that shows it, and the next frame, with the guess.
+#[test]
+#[ignore = "times a key in long code; for a release build"]
+fn long_code_cost() {
+    use std::time::Instant;
+    for (name, line) in [
+        ("JavaScript", "const a = b(1) // c"),
+        ("CSS", ".a { color: #fff; }"),
+        ("HTML", "<p class=\"a\">b</p>"),
+        ("words", "one two three fours"),
+    ] {
+        let mut c = channel(1280, 800);
+        tap(&mut c, CodeMode);
+        write(&mut c, &[line; 4_980].join("\n"));
+        let draft = &mut c.rooms[0].draft;
+        draft.caret = draft.body.len() / 2;
+        let mut recorder = Surface::recorder(1280, 800);
+        let mut took = [vec![], vec![], vec![]];
+        for i in 0..220 {
+            let start = Instant::now();
+            write(&mut c, "a");
+            let mut at = [start.elapsed(); 3];
+            for (frame, at) in at[1..].iter_mut().enumerate() {
+                c.advance(100 * i + 16 * frame as u64);
+                recorder.reset();
+                c.draw(&mut recorder);
+                std::hint::black_box(recorder.commands());
+                *at = start.elapsed();
+            }
+            if i >= 20 {
+                let times = [at[0], at[1], at[2] - at[1]];
+                for (all, time) in took.iter_mut().zip(times) {
+                    all.push(time.as_secs_f64() * 1e3)
+                }
+            }
+        }
+        for all in &mut took {
+            all.sort_unstable_by(f64::total_cmp)
+        }
+        let [key, shown, next] = took;
+        println!(
+            "{name}: key {:.2} ms, shown p50 {:.2} ms, p95 {:.2} ms, next frame {:.2} ms",
+            key[100], shown[100], shown[190], next[100]
+        );
+    }
+}

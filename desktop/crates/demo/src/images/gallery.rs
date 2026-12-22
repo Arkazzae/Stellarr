@@ -229,6 +229,7 @@ impl ChatScene {
             .chain(self.memo_deadline())
             .chain(self.account_deadline())
             .chain(self.tape_deadline())
+            .chain(self.guess_deadline())
             .chain(self.shell.events.due())
             .min()
     }

@@ -18,6 +18,9 @@ pub(crate) const MOST: usize = 100_000;
 pub(crate) const TAKEN: usize = 300_000;
 /// Code of more lines is written without numbers and colours.
 const NUMBERED: usize = 5_000;
+/// The guess reads all of a draft. In one of more bytes it trails the typing
+/// by a frame, as the web's `useDeferredValue` lets it.
+const TRAILS: usize = 8_000;
 
 /// `manualCode` and `codeLanguage`. A draft keeps its language when it is
 /// sent, for the next one.
@@ -59,10 +62,12 @@ pub(crate) struct Read {
     /// How far the longest line goes in letters of 64 px, in 1/64 px.
     widest: OnceLock<i64>,
     looks: OnceLock<Language>,
+    /// What a long draft looked like before its last change.
+    before: Option<Language>,
     outgrown: OnceLock<bool>,
 }
 impl Read {
-    fn new(body: &str) -> Self {
+    fn new(body: &str, before: Option<Language>) -> Self {
         let mut from = 0;
         let lines = body.split('\n').map(|line| {
             let start = from;
@@ -74,8 +79,21 @@ impl Read {
             body: body.into(),
             widest: OnceLock::new(),
             looks: OnceLock::new(),
+            before: before.filter(|_| body.len() > TRAILS),
             outgrown: OnceLock::new(),
         }
+    }
+    /// What the words look like now.
+    fn guess(&self) -> Language {
+        *self.looks.get_or_init(|| Language::guess(&self.body))
+    }
+    /// What they looked like when they were last guessed at, if they were.
+    fn guessed(&self) -> Option<Language> {
+        self.looks.get().copied().or(self.before)
+    }
+    /// Guesses anew where a guess trails. True where it is another language.
+    fn catch_up(&self) -> bool {
+        self.before != Some(self.guess())
     }
     /// How far the longest line goes in letters of `size`, in 1/64 px.
     pub fn widest(&self, size: u32) -> i64 {
@@ -148,7 +166,8 @@ impl Draft {
         match &*kept {
             Some(read) if read.body == self.body => read.clone(),
             _ => {
-                let read = Arc::new(Read::new(&self.body));
+                let before = kept.as_ref().and_then(|read| read.guessed());
+                let read = Arc::new(Read::new(&self.body, before));
                 *kept = Some(read.clone());
                 read
             }
@@ -159,14 +178,15 @@ impl Draft {
         if self.body.trim().is_empty() {
             return None;
         }
-        Some(
-            *self
-                .read()
-                .looks
-                .get_or_init(|| Language::guess(&self.body)),
-        )
+        let read = self.read();
+        Some(read.guessed().unwrap_or_else(|| read.guess()))
     }
-    /// The language it is coloured in and sent as.
+    /// Its words where their language is still the one from before a change.
+    fn trailing(&self) -> Option<Arc<Read>> {
+        let read = self.code.language.is_none().then(|| self.read())?;
+        (read.before.is_some() && read.looks.get().is_none()).then_some(read)
+    }
+    /// The language it is coloured in.
     pub(crate) fn language(&self) -> Language {
         let looks = || self.looks_like().unwrap_or(Language::Plain);
         self.code.language.unwrap_or_else(looks)
@@ -189,10 +209,12 @@ impl Draft {
         colours
     }
     /// What it sends: its words, or a block of its code with the language in
-    /// the fence, so that everybody reads the colours its author saw.
+    /// the fence, so that everybody reads the colours its author saw. The
+    /// guess for it never trails.
     pub(crate) fn content(&self) -> String {
         if self.is_code() && !self.body.trim().is_empty() {
-            fenced(self.language().id(), &self.body)
+            let language = self.code.language.unwrap_or_else(|| self.read().guess());
+            fenced(language.id(), &self.body)
         } else {
             self.body.trim().to_owned()
         }
@@ -214,5 +236,33 @@ impl Draft {
     pub(crate) fn code_room(&self) -> i64 {
         let fence = fenced(self.language().id(), &self.body);
         MOST as i64 - units(&fence) as i64
+    }
+}
+
+/// A guess that waits for a frame of its own: for which words, and when.
+#[derive(Default)]
+pub(crate) struct Trailing(Option<(Arc<Read>, u64)>);
+
+impl ChatScene {
+    /// Guesses the language of the long draft in the box on the frame after
+    /// the one that shows what was typed. True where it is another one.
+    pub(crate) fn guess_tick(&mut self, now: u64) -> bool {
+        let trailing = self.boxed_code().and_then(Draft::trailing);
+        let waits = self.shell.guess.0.take();
+        let Some(read) = trailing else {
+            return false;
+        };
+        let at = match waits {
+            Some((of, at)) if Arc::ptr_eq(&of, &read) => at,
+            _ => now + 1,
+        };
+        if at <= now {
+            return read.catch_up();
+        }
+        self.shell.guess.0 = Some((read, at));
+        false
+    }
+    pub(crate) fn guess_deadline(&self) -> Option<u64> {
+        self.shell.guess.0.as_ref().map(|&(_, at)| at)
     }
 }

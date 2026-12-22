@@ -5,7 +5,7 @@ pub(crate) mod keys;
 pub(crate) mod languages;
 pub(crate) mod tokens;
 use super::*;
-pub(crate) use draft::{AsCode, Read};
+pub(crate) use draft::{AsCode, Read, Trailing};
 use std::ops::Range;
 
 pub(super) fn fenced(lang: &str, source: &str) -> String {

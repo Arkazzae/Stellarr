@@ -230,8 +230,8 @@ pub(crate) fn told(draft: &Draft) -> String {
 }
 
 impl ChatScene {
-    /// The box on screen with code in it, and that code.
-    pub(crate) fn code_box(&self) -> Option<(Rect, &Draft)> {
+    /// The code in the box on screen.
+    pub(super) fn boxed_code(&self) -> Option<&Draft> {
         let (shown, draft) = if self.social.open {
             (self.dm_composing(), Some(&self.social.field))
         } else if self.panel.reading() {
@@ -240,7 +240,11 @@ impl ChatScene {
             let shown = !self.no_text() && !self.taping();
             (shown, Some(&self.room().draft))
         };
-        let draft = draft.filter(|draft| shown && !self.commanding() && draft.is_code())?;
+        draft.filter(|draft| shown && !self.commanding() && draft.is_code())
+    }
+    /// The box on screen with code in it, and that code.
+    pub(crate) fn code_box(&self) -> Option<(Rect, &Draft)> {
+        let draft = self.boxed_code()?;
         let frame = if self.social.open {
             self.talk_box().0
         } else if self.panel.reading() {
