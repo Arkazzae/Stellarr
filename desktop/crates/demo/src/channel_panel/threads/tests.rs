@@ -1299,6 +1299,44 @@ fn tab_leaves_a_thread_beside_the_room_and_a_reader_has_both() {
 }
 
 #[test]
+fn tab_leaves_a_thread_over_the_room_for_what_stands_beside_it() {
+    use crate::accessibility::{Snapshot, Target, parts::Part};
+    let room = |c: &ChatScene| {
+        let tree = Snapshot::new(1., None, Some(c));
+        let mut shell = tree.items.iter().filter_map(|i| match i.target() {
+            Target::Shell(k) => Some(*k),
+            _ => None,
+        });
+        shell.any(|k| Part::of(k, true) == Part::Room)
+    };
+    // Spread over the room: the rail and the people are left.
+    let mut c = scene(1440, 900);
+    load(&mut c, false, 3);
+    assert!(room(&c));
+    c.panel.stop = Some(Hit::Expand);
+    c.event(Event::Key(Key::Enter), 0);
+    assert!(!room(&c));
+    let tree = Snapshot::new(1., None, Some(&c));
+    let spread = tree.items.iter().find(|i| i.focused).unwrap();
+    assert_eq!(spread.node.toggled(), Some(accesskit::Toggled::True));
+    c.event(Event::Tab { reverse: true }, 0);
+    assert!(c.panel.reading() && !c.panel.focused);
+    let last = c.focus.focused.expect("a control beside the thread");
+    assert!(Part::of(last, true) != Part::Room);
+    c.event(Event::Tab { reverse: false }, 0);
+    assert!(c.panel.focused && c.panel.stop == Some(Hit::Expand));
+    // On a phone it is all there is, so Tab goes round in it.
+    let mut c = scene(420, 900);
+    load(&mut c, false, 3);
+    assert!(!room(&c));
+    c.panel.stop = Some(Hit::Expand);
+    c.event(Event::Tab { reverse: true }, 0);
+    assert!(c.panel.focused && c.panel.stop != Some(Hit::Expand));
+    c.event(Event::Tab { reverse: false }, 0);
+    assert_eq!(c.panel.stop, Some(Hit::Expand));
+}
+
+#[test]
 fn links_and_covered_spoilers_in_a_thread_take_the_keyboard() {
     use crate::accessibility::{Snapshot, Target};
     use crate::inline::stops::Stop;

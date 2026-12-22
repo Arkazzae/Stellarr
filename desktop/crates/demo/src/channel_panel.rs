@@ -354,6 +354,16 @@ impl ChatScene {
             && !self.panel.docked(self.geometry.w)
             && self.panel_rect().width == self.geometry.view.width
     }
+    /// Whether the panel or its thread, on top of the page, leaves neither
+    /// the keyboard nor a reader anything of the room.
+    pub(super) fn room_hidden(&self) -> bool {
+        self.panel.open
+            && !self.room_in_call()
+            && !self.shell.drawer
+            && !self.overlay()
+            && !self.panel.docked(self.geometry.w)
+            && self.panel_rect().width == self.geometry.view.width
+    }
     pub(super) fn open_channel_panel(&mut self, tab: usize) {
         if self.no_text() || self.live.is_none() {
             return;

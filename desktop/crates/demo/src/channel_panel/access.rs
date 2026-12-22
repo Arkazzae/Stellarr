@@ -4,6 +4,7 @@
 use super::list::{Kind, Target};
 use super::materials::Item;
 use super::*;
+use crate::accessibility::groups::Groups;
 use crate::accessibility::typed::Wrap;
 use crate::accessibility::{Snapshot, Target as Node};
 use crate::language::filled;
@@ -35,17 +36,14 @@ impl ChatScene {
         self.reveal_panel_target(t);
         true
     }
-    /// Tab past the last shell control enters the docked panel at its first
+    /// Tab past the last shell control enters the open panel at its first
     /// control, Shift+Tab past the first one at its last.
     pub(crate) fn tab_into_panel(&mut self, reverse: bool) -> bool {
-        if self.room_in_call() {
+        if self.room_in_call() || self.shell.drawer || self.overlay() || !self.panel.open {
             return false;
         }
         if self.panel.reading() {
             return self.tab_into_thread(reverse);
-        }
-        if !self.panel.docked(self.geometry.w) {
-            return false;
         }
         let targets = self.panel_targets();
         let t = if reverse {
@@ -54,6 +52,23 @@ impl ChatScene {
             targets.first()
         };
         t.is_some_and(|&t| self.focus_panel(t))
+    }
+
+    /// Tab past the panel's last control and Shift+Tab past its first go on
+    /// to the rest of the window, which the panel follows in the web's page
+    /// also where it lies over the room. False while it is all there is.
+    pub(crate) fn tab_out_of_panel(&mut self, reverse: bool) -> bool {
+        if !reverse && self.tab_into_ring(false) {
+            self.panel.stop = None;
+            return true;
+        }
+        let Some(next) = self.next(None, reverse) else {
+            return false;
+        };
+        self.blur_panel();
+        self.panel.stop = None;
+        self.focus_shown(Some(next));
+        true
     }
 
     pub(crate) fn accessible_panel(&self, tree: &mut Snapshot) {
@@ -69,11 +84,15 @@ impl ChatScene {
         let frame = self.panel_rect();
         let body = self.panel_body();
         let rects = self.tab_rects().0;
+        let mut groups = Groups::default();
+        groups.turn(tree, Some((Role::TabList, web!("room.channelMaterials"))));
         for (n, (name, _)) in tabs().into_iter().enumerate() {
             let t = Target::Tab(n);
+            groups.hold(tree, rects[n]);
             tree.control(Node::Panel(t), rects[n], Role::Tab, name, focus == Some(t))
                 .set_selected(p.tab == n);
         }
+        groups.turn(tree, None);
         let close = web!("room.closePanel");
         let t = Target::Close;
         tree.control(
@@ -83,6 +102,8 @@ impl ChatScene {
             close,
             focus == Some(t),
         );
+        // The rest is the open tab's.
+        groups.turn(tree, tabs().get(p.tab).map(|tab| (Role::TabPanel, tab.0)));
         for t in self.panel_targets() {
             let (role, name) = match t {
                 Target::Tab(_) | Target::Close => continue,
@@ -121,6 +142,7 @@ impl ChatScene {
             let Some(r) = self.panel_target_rect(t).and_then(|r| r.intersection(clip)) else {
                 continue;
             };
+            groups.hold(tree, r);
             let node = tree.control(Node::Panel(t), r, role, &name, focus == Some(t));
             match t {
                 Target::Sound(i, part) => {
@@ -134,6 +156,7 @@ impl ChatScene {
                 _ => {}
             }
         }
+        groups.turn(tree, None);
         // One live region: the web marks errors as alerts and the result
         // list as polite.
         let notice = p.layout.slots.iter().find_map(|slot| match slot.kind {

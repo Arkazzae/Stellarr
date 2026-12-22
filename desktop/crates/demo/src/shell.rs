@@ -774,11 +774,11 @@ impl ChatScene {
             self.launcher_controls(launcher, |c, r| list.push((c, r)));
             // As on the web: the pencil for anyone with a settings pane,
             // the plus for channel managers when sections fill the rail.
-            if self.can_open_server_settings() {
-                list.push((Manage, self.header_button(1)));
-            }
             if self.create_in_header() {
                 list.push((RailSettings(None), self.header_button(2)));
+            }
+            if self.can_open_server_settings() {
+                list.push((Manage, self.header_button(1)));
             }
             if self.suggestions.allowed("manageServer") {
                 list.push((Invite, self.header_button(0)));
@@ -1045,23 +1045,28 @@ impl ChatScene {
             (ok && r.contains(x, y)).then_some(c)
         })
     }
-    pub(super) fn next(&self, current: Option<Control>, reverse: bool) -> Option<Control> {
-        let mut list = self.controls_of(true);
-        list.retain(|&(c, _)| match c {
-            VoiceMark(i) => !self.voice_mark_full(i),
-            _ => !c.rests(),
-        });
-        // The messages come before the pill under them and the composer, as
-        // the transcript does in the web's page.
-        let mut stops = vec![];
-        self.entry_stops(&mut stops);
-        let at = list
-            .iter()
-            .position(|&(c, _)| c == Latest || self.tab_rank(c) != usize::MAX)
-            .unwrap_or(list.len());
-        list.splice(at..at, stops);
-        // The composer keeps its place in the page; only its own controls
-        // follow the web order among themselves.
+    /// The controls in the order of the web's page where theirs is that of
+    /// drawing: the call's dock and the account stand at the rail's foot,
+    /// after its channels, and the composer's own follow one another. What a
+    /// panel hides whole is left out.
+    pub(super) fn page_order(&self, list: &mut Vec<(Control, Rect)>) {
+        use accessibility::parts::Part;
+        if self.room_hidden() {
+            let members = self.roster_shown();
+            list.retain(|&(c, _)| Part::of(c, members) != Part::Room);
+        }
+        let foot = |c: Control| match c {
+            Call(c) => !c.in_panel(),
+            _ => matches!(c, RailActivity | RailActivityClose | AccountMenu | Admin),
+        };
+        if let Some(from) = list.iter().position(|&(c, _)| foot(c)) {
+            let rest = &list[from..];
+            let own = rest.iter().take_while(|p| foot(p.0)).count();
+            let rows = (rest[own..].iter())
+                .take_while(|p| !foot(p.0) && Part::of(p.0, false) == Part::Rail)
+                .count();
+            list[from..from + own + rows].rotate_left(own);
+        }
         let at: Vec<usize> = (0..list.len())
             .filter(|&i| self.tab_rank(list[i].0) != usize::MAX)
             .collect();
@@ -1069,6 +1074,25 @@ impl ChatScene {
         block.sort_by_key(|&(c, _)| self.tab_rank(c));
         for (&i, item) in at.iter().zip(block) {
             list[i] = item;
+        }
+    }
+    pub(super) fn next(&self, current: Option<Control>, reverse: bool) -> Option<Control> {
+        let mut list = self.controls_of(true);
+        list.retain(|&(c, _)| match c {
+            VoiceMark(i) => !self.voice_mark_full(i),
+            _ => !c.rests(),
+        });
+        self.page_order(&mut list);
+        // The messages come before the pill under them and the composer, as
+        // the transcript does in the web's page.
+        if !self.room_hidden() {
+            let mut stops = vec![];
+            self.entry_stops(&mut stops);
+            let at = list
+                .iter()
+                .position(|&(c, _)| c == Latest || self.tab_rank(c) != usize::MAX)
+                .unwrap_or(list.len());
+            list.splice(at..at, stops);
         }
         if reverse {
             list.reverse()

@@ -41,7 +41,7 @@ const ORDER: [Part; 7] = [
 impl Part {
     /// The part a control of the window stands in. `members` says that the
     /// list of people is there, with the button that hides it.
-    pub(super) fn of(c: Control, members: bool) -> Self {
+    pub(crate) fn of(c: Control, members: bool) -> Self {
         use Control::*;
         match c {
             Server(_) | Social | Directory | Launch(_) => Self::Servers,
@@ -85,7 +85,8 @@ impl ChatScene {
         let g = &self.geometry;
         let mut parts = Parts::default();
         let room = !self.overlay() && !self.shell.drawer;
-        let aside = room && !self.room_in_call() && self.panel.docked(g.w);
+        let aside = room && !self.room_in_call() && self.panel.open;
+        let room = room && !self.room_hidden();
         let members = self.roster_shown();
         for part in ORDER {
             let held = list.iter().filter(|(c, _)| Part::of(*c, members) == part);
@@ -177,6 +178,8 @@ fn the_window_reads_part_by_part_in_the_pages_order() {
     assert_eq!(of(Channel(0)), [web!("shell.serverAndChannels")]);
     assert_eq!(of(Person(0)), [web!("roster.people")]);
     assert_eq!(of(Input), [""]);
+    assert_eq!(of(History), [web!("room.channelTools"), ""]);
+    assert_eq!(of(Emoji), [web!("composer.moreActions"), ""]);
     // The people stand under how many there are of them.
     let heads = tree.items.iter().filter(|i| {
         let part = i.inside.map(|k| &tree.items[k].target);
@@ -187,4 +190,41 @@ fn the_window_reads_part_by_part_in_the_pages_order() {
     let place = |t: &Target| tree.items.iter().position(|i| i.target == *t);
     let log = place(&Target::Part(Part::Log));
     assert!(place(&Target::Shell(History)) < log && log < place(&Target::Shell(Input)));
+}
+
+/// The rail ends with its foot, the call's dock and the account, for a reader
+/// and for Tab alike.
+#[test]
+fn the_rails_foot_comes_after_its_channels() {
+    use Control::*;
+    let mut c = crate::roster::tests::people(1440, 900);
+    c.activate(Voice(0));
+    c.voice_update(stellarr_client::voice::Update::Connected(1));
+    c.leave_call_view();
+    let read = |c: &ChatScene| -> Vec<Control> {
+        let tree = Snapshot::new(1., None, Some(c));
+        let shell = tree.items.iter().filter_map(|i| match i.target {
+            Target::Shell(c) if Part::of(c, false) == Part::Rail => Some(c),
+            _ => None,
+        });
+        shell.collect()
+    };
+    let walked = {
+        let (mut all, mut at) = (vec![], c.next(None, false));
+        while let Some(k) = at.filter(|k| !all.contains(k)) {
+            all.push(k);
+            at = c.next(Some(k), false);
+        }
+        all.retain(|&k| Part::of(k, false) == Part::Rail);
+        all
+    };
+    let all = read(&c);
+    for list in [&all, &walked] {
+        let at = |k: Control| list.iter().position(|&c| c == k);
+        let rows = list
+            .iter()
+            .rposition(|k| matches!(k, Channel(_) | Voice(_)));
+        let (hang, account) = (at(Call(crate::shell::Call::Hang)), at(AccountMenu));
+        assert!(rows.is_some() && rows < hang && hang < account, "{list:?}");
+    }
 }

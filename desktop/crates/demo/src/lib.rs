@@ -1024,9 +1024,10 @@ impl ChatScene {
             Event::Tab { reverse } => {
                 self.focus.pressed = None;
                 let next = self.next(focused, reverse);
-                // Past the ring's end come a docked channel panel and a call
-                // that rings, in this order.
-                let wrapped = focused.is_some() && next == self.next(None, reverse);
+                // Past the ring's end come the channel's panel and a call
+                // that rings, in this order. They may be all there is.
+                let wrapped =
+                    next.is_none() || focused.is_some() && next == self.next(None, reverse);
                 let further = wrapped
                     && if reverse {
                         self.tab_into_ring(true) || self.tab_into_panel(true)

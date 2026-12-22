@@ -5,6 +5,7 @@
 //! Space presses the button with the ring as a click would.
 use super::reader::ThreadBox;
 use super::*;
+use crate::accessibility::groups::{Groups, toolbar};
 use crate::accessibility::live::Line;
 use crate::accessibility::typed::Wrap;
 use crate::accessibility::{Snapshot, Target as Access};
@@ -13,7 +14,7 @@ use crate::composer::{self, voice::Knob};
 use crate::inline::stops::Stop;
 use crate::select::List;
 use crate::transcript::{self, EditPart};
-use accesskit::Role;
+use accesskit::{Role, Toggled};
 use stellarr_client::chat_ops::Attachment;
 
 /// How many stops stand in the header, over the messages: Expand and Close.
@@ -163,15 +164,10 @@ impl ChatScene {
             let left = || stops.iter().position(|s| row(s) == row(&on));
             let at = stops.iter().position(|s| *s == on).or_else(left);
             let at = at.unwrap_or(0);
-            // Beside the room the thread is one stop in the page's ring, as
-            // the channel's panel is.
+            // The thread is one stop in the page's ring, as the channel's
+            // panel is.
             let edge = if *reverse { 0 } else { n - 1 };
-            if at == edge && self.panel.docked(self.geometry.w) {
-                self.blur_panel();
-                self.panel.stop = None;
-                if *reverse || !self.tab_into_ring(false) {
-                    self.focus_shown(self.next(None, *reverse));
-                }
+            if at == edge && self.tab_out_of_panel(*reverse) {
                 return Some(true);
             }
             let by = if *reverse { n - 1 } else { 1 };
@@ -411,7 +407,16 @@ impl ChatScene {
                 .thread_place()
                 .is_some_and(|place| self.sending_later(&place));
         let (mut picked, mut listed) = (None, false);
+        let mut groups = Groups::default();
         for (i, stop) in self.thread_frame(&laid).into_iter().enumerate() {
+            let tool = match stop {
+                Some(Hit::Format) => Some(Control::Format),
+                Some(Hit::Emoji) => Some(Control::Emoji),
+                Some(Hit::Style(key)) => Some(Control::Style(key)),
+                Some(Hit::Tool(c)) => Some(c),
+                _ => None,
+            };
+            groups.turn(tree, tool.and_then(|c| toolbar(c, true)));
             if i == HEAD {
                 self.accessible_thread_messages(tree);
                 let before = tree.items.len();
@@ -473,7 +478,11 @@ impl ChatScene {
             let focused = self.panel.focused
                 && self.panel.stop == stop
                 && !(stop.is_none() && reader.edit_keys);
+            groups.hold(tree, at);
             let node = tree.control(Access::Thread(i), at, role, name, focused);
+            if stop == Some(Hit::Expand) {
+                node.set_toggled(Toggled::from(reader.expanded))
+            }
             if stop == Some(Hit::Format) {
                 node.set_expanded(reader.format)
             }
@@ -519,6 +528,7 @@ impl ChatScene {
                 tree.offers(listed);
             }
         }
+        groups.turn(tree, None);
         self.accessible_field_emoji(tree, true);
         let mut told = self.thread_told();
         // A thread that did not load says so in place of its messages.

@@ -1237,15 +1237,11 @@ impl ChatScene {
         match (e, focus) {
             (Event::Drop(_), _) => return false,
             (Event::Tab { reverse }, _) => {
-                // The docked panel is one stop in the shell's ring, as the
-                // web aside follows the room in the page.
+                // The panel is one stop in the shell's ring, as the web
+                // aside follows the room in the page.
                 let at = focus.and_then(|f| targets.iter().position(|t| *t == f));
                 let edge = if *reverse { 0 } else { targets.len() - 1 };
-                if at == Some(edge) && self.panel.docked(self.geometry.w) {
-                    self.blur_panel();
-                    if *reverse || !self.tab_into_ring(false) {
-                        self.focus_shown(self.next(None, *reverse));
-                    }
+                if at == Some(edge) && self.tab_out_of_panel(*reverse) {
                     return true;
                 }
                 moved = Some(step(if *reverse { -1 } else { 1 }))

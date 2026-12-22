@@ -861,23 +861,12 @@ impl ChatScene {
         // What the rail or the people cover as a drawer does not have the
         // keyboard either.
         let aside = self.panel.open && !call && !self.shell.drawer && !self.overlay();
-        if aside && !self.panel.docked(g.w) {
-            // The panel covers the room, so only it is read.
-            let thread = self.panel.reading();
-            let part = if thread { Part::Thread } else { Part::Panel };
-            self.accessible_part(tree, part, self.panel_rect());
-            tree.enter();
-            return if thread {
-                self.accessible_thread(tree)
-            } else {
-                self.accessible_panel(tree)
-            };
-        }
         let aside = aside && self.panel_has_focus();
         let window = Rect::new(0, 0, g.w, g.h);
         let mut controls = self.controls();
         // The open panel of the call reads its own.
         controls.retain(|(c, _)| !matches!(c, Call(k) if k.in_panel()));
+        self.page_order(&mut controls);
         let shifted = self.shifted_rail(&controls);
         let list = shifted.as_deref().unwrap_or(&controls);
         let hint = self.drag_hint();

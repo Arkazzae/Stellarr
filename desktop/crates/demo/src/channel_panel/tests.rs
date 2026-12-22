@@ -882,22 +882,18 @@ fn screen_reader_reads_the_panel_and_moves_its_focus() {
     c.event(Event::Key(Key::Escape), 0);
     assert!(!c.panel.open);
     assert_eq!(c.focus.focused, Some(Control::History));
-    // Below 1280 px the drawer covers the room, so only the panel is read.
-    c.resize(1000, 720);
-    c.open_channel_panel(1);
-    let tree = Snapshot::new(1., None, Some(&c));
-    assert!(
-        tree.items
-            .iter()
-            .all(|i| !matches!(i.node.role(), Role::Label | Role::MultilineTextInput))
-    );
-    assert_eq!(
-        tree.items
-            .iter()
-            .filter(|i| i.node.role() == Role::Tab)
-            .count(),
-        TABS
-    );
+    // Below 1280 px it lies over the room, which is read beside it until the
+    // panel hides it whole.
+    for (w, room) in [(1000, true), (320, false)] {
+        c.resize(w, 720);
+        if !c.panel.open {
+            c.open_channel_panel(1);
+        }
+        let tree = Snapshot::new(1., None, Some(&c));
+        let count = |role| tree.items.iter().filter(|i| i.node.role() == role).count();
+        assert_eq!(count(Role::MultilineTextInput), usize::from(room), "{w}");
+        assert_eq!(count(Role::Tab), TABS, "{w}");
+    }
 }
 
 #[test]
