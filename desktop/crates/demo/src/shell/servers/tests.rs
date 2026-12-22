@@ -88,10 +88,25 @@ fn launcher_rises_on_hover_and_closes_when_the_pointer_leaves() {
     s.tick(1000);
     assert_eq!(s.focus.hovered, Some(Launch(0)));
     assert!(s.launcher_open());
-    s.event(Event::Move(600, 400), 1000);
-    s.tick(1000);
+    // It waits a moment for a pointer that only slipped off.
+    let away = |s: &mut ChatScene, now| {
+        s.event(Event::Move(600, 400), now);
+        s.tick(now);
+        assert!(s.launcher_open() && s.tick(now + 139) && s.launcher_open());
+    };
+    away(&mut s, 1000);
+    hover(&mut s, Launch(0), 1139);
+    s.tick(2000);
+    assert!(s.launcher_open());
+    away(&mut s, 3000);
+    s.tick(3140);
     assert!(!s.launcher_open());
     assert!(rect(&s, Launch(0)).is_none());
+    // A press beside it does not wait.
+    hover(&mut s, Directory, 4000);
+    away(&mut s, 5000);
+    s.event(Event::Down, 5139);
+    assert!(!s.launcher_open());
 }
 
 #[test]

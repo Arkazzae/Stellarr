@@ -9,14 +9,23 @@ use stellarr_ui::motion::{Calm, FAST, Keyframes, Pose, STANDARD};
 use stellarr_ui::text::{Face, LineBox};
 
 /// The launcher opens while the pointer or focus is on its tile or items. A
-/// click pins it so that a second click closes it; the pointer leaving or
-/// Escape closes it, as on the web.
+/// click pins it so that a second click closes it; Escape closes it, and so
+/// does the pointer a moment after it left, as on the web.
 #[derive(Default)]
 pub(in crate::shell) struct Launcher {
     pinned: bool,
     shut: bool,
     hover: bool,
     focus: bool,
+    /// When the pointer left it open.
+    left: Option<u64>,
+}
+/// `CLOSE_DELAY_MS`: long enough to slip off a tile and come back.
+const CLOSE_MS: u64 = 140;
+impl Launcher {
+    fn close(&mut self) {
+        (self.pinned, self.shut, self.left) = (false, true, None);
+    }
 }
 /// `srvTileIn`, the highest tile first.
 const TILE_IN: Keyframes<Pose> = Keyframes::new(
@@ -55,9 +64,11 @@ impl ChatScene {
         Color::rgba(c.r, c.g, c.b, (solid * 255.).round() as u8)
     }
     pub(crate) fn launcher_open(&self) -> bool {
-        self.live.is_some()
-            && !self.shell.launcher.shut
-            && (launcher_control(self.shell_hover()) || launcher_control(self.shell_focus()))
+        // One the pointer was on stays until a tick has seen it leave.
+        let l = &self.shell.launcher;
+        let kept = l.hover || l.left.is_some();
+        let on = || [self.shell_hover(), self.shell_focus()].map(launcher_control);
+        self.live.is_some() && !l.shut && (kept || on().contains(&true))
     }
     /// Unread private messages summed across conversations, the web's badge.
     pub(crate) fn direct_unread(&self) -> u64 {
@@ -99,16 +110,13 @@ impl ChatScene {
         let open = self.launcher_open();
         let l = &mut self.shell.launcher;
         if open && l.pinned {
-            l.pinned = false;
-            l.shut = true;
+            l.close();
         } else {
-            l.pinned = true;
-            l.shut = false;
+            (l.pinned, l.shut, l.left) = (true, false, None);
         }
     }
     pub(in crate::shell) fn launch_item_run(&mut self, k: u8) {
-        self.shell.launcher.shut = true;
-        self.shell.launcher.pinned = false;
+        self.shell.launcher.close();
         self.shell.drawer = false;
         self.focus_launcher();
         match k {
@@ -129,35 +137,47 @@ impl ChatScene {
             self.dm_footer_focus(Some(Directory));
         }
     }
-    /// Escape closes an open launcher and returns focus to its tile.
+    /// Escape closes an open launcher and returns focus to its tile. A press
+    /// beside one the pointer has left closes it too, and still lands.
     pub(crate) fn launcher_event(&mut self, e: &Event) -> bool {
+        if matches!(e, Event::Down | Event::Secondary)
+            && self.shell.launcher.left.is_some()
+            && !launcher_control(self.shell_hover())
+        {
+            self.shell.launcher.close();
+        }
         if !matches!(e, Event::Key(Key::Escape)) || !self.launcher_open() {
             return false;
         }
-        self.shell.launcher.shut = true;
-        self.shell.launcher.pinned = false;
+        self.shell.launcher.close();
         if launcher_control(self.shell_focus()) {
             self.focus_launcher();
         }
         true
     }
-    /// Follows the pointer and focus in and out of the launcher.
-    pub(in crate::shell) fn launcher_tick(&mut self) {
+    /// Follows the pointer and focus in and out of the launcher; true while
+    /// it waits for the pointer to come back.
+    pub(in crate::shell) fn launcher_tick(&mut self, now: u64) -> bool {
         let hover = launcher_control(self.shell_hover());
         let focus = launcher_control(self.shell_focus());
         let l = &mut self.shell.launcher;
         if hover && !l.hover || focus && !l.focus {
-            l.shut = false;
+            (l.shut, l.left) = (false, None);
         }
-        if !hover && l.hover {
-            l.shut = true;
-            l.pinned = false;
+        if !hover && l.hover && !l.shut {
+            l.left = Some(now);
         }
-        if !hover && !focus {
-            l.shut = false;
-            l.pinned = false;
+        if !focus && l.focus {
+            l.left = None;
+        }
+        if l.left.is_some_and(|at| now >= at + CLOSE_MS) {
+            l.close();
+        }
+        if !hover && !focus && l.left.is_none() {
+            (l.shut, l.pinned) = (false, false);
         }
         (l.hover, l.focus) = (hover, focus);
+        l.left.is_some()
     }
 
     fn tile(&self, s: &mut Surface, c: Control, r: Rect, on: bool, open: bool) -> u8 {
