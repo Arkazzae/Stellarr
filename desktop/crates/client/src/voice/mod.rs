@@ -1366,10 +1366,13 @@ impl Link {
     async fn state(
         &mut self,
         muted: bool,
-        published: [bool; 2],
+        published: [Option<u64>; 2],
         watching: Option<&Track>,
     ) -> ResultWire<()> {
-        let mut state = json!({"muted":muted,"cameraStreamId":published[0].then_some(Source::Camera.stream()),"screenStreamId":published[1].then_some(Source::Screen.stream()),"encrypted":self.encrypted});
+        let [camera, screen] = published;
+        let camera = camera.map(|run| Source::Camera.stream(run));
+        let screen = screen.map(|run| Source::Screen.stream(run));
+        let mut state = json!({"muted":muted,"cameraStreamId":camera,"screenStreamId":screen,"encrypted":self.encrypted});
         if let Some(track) = watching.filter(|t| t.source == Source::Screen) {
             state["watching"] = json!({"userId":track.user,"streamId":track.stream});
         }
@@ -1450,7 +1453,7 @@ async fn join(
         link.session = opened["sessionId"].as_str().ok_or(INVALID)?.to_string();
         link.simulcast = opened["cameraSimulcast"] == true;
         link.directory.joined = false;
-        link.state(true, [false; 2], None).await?;
+        link.state(true, [None; 2], None).await?;
         link.seated();
         Ok((link, crypto))
     })

@@ -43,11 +43,16 @@ pub enum Source {
     Screen,
 }
 impl Source {
-    pub fn stream(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
             Self::Camera => "camera",
             Self::Screen => "screen",
         }
+    }
+    /// The stream its pictures go out as, another each time it is turned on,
+    /// as the web's are.
+    pub fn stream(self, run: u64) -> String {
+        format!("{}-{run}", self.name())
     }
 }
 

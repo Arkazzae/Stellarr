@@ -79,7 +79,7 @@ fn everybody_is_heard_and_shown(simulcast: bool) {
         .collect();
     directory.receive(&json!({"name":"VoiceParticipantChanged","data":{"channelId":"room","sequence":1,"participants":seats}})).unwrap();
     for n in 1..=PEOPLE {
-        directory.receive(&json!({"name":"VoiceSignal","data":{"fromUserId":user(n),"kind":"state","protocolVersion":1,"payload":json!({"cameraStreamId":"camera","screenStreamId":"screen"}).to_string()}})).unwrap();
+        directory.receive(&json!({"name":"VoiceSignal","data":{"fromUserId":user(n),"kind":"state","protocolVersion":1,"payload":json!({"cameraStreamId":"camera-1","screenStreamId":"screen-1"}).to_string()}})).unwrap();
     }
     let layers: &[Layer] = if simulcast {
         &[Layer::Thumb, Layer::Main]
@@ -87,7 +87,7 @@ fn everybody_is_heard_and_shown(simulcast: bool) {
         &[Layer::Main]
     };
     let mut viewer = Member::join(&mut core, 0, start, simulcast);
-    let watcher = viewer.addr;
+    let (watcher, mut own) = (viewer.addr, None);
     let mut shown: Option<Member> = None;
     let mut down: VecDeque<(u64, Vec<u8>)> = VecDeque::new();
     let (mut seq, mut carried, mut spoken) = (0, 0, 0);
@@ -105,6 +105,12 @@ fn everybody_is_heard_and_shown(simulcast: bool) {
             viewer.peer.large = by % 2 == 0;
         } else if at == STAY {
             core.delete_session(now, &shown.take().unwrap().session)
+        }
+        if let Some(member) = &mut shown
+            && let Some(offer) = member.peer.offer([Some(1), Some(1), None])
+        {
+            let sdp = offer["sdp"].as_str().unwrap();
+            core.offer(now, &member.session, sdp).unwrap();
         }
         for event in core.events(Some("test"), seq).events {
             seq = event.seq;
@@ -124,17 +130,10 @@ fn everybody_is_heard_and_shown(simulcast: bool) {
                         // The viewer's own camera goes on or off at once. That
                         // answer comes before the first picture, and names its
                         // stream as well.
-                        let own = peer.rtc.media(peer.camera).unwrap().direction();
-                        let mut changes = peer.rtc.sdp_api();
-                        let turned = if own == Direction::Inactive {
-                            Direction::SendOnly
-                        } else {
-                            Direction::Inactive
-                        };
-                        changes.set_direction(peer.camera, turned);
-                        let (offer, pending) = changes.apply().unwrap();
-                        peer.pending = Some(pending);
-                        core.offer(now, id, &offer.to_sdp_string()).unwrap();
+                        own = own.xor(Some(1));
+                        let offer = peer.offer([own, None, None]).unwrap();
+                        let sdp = offer["sdp"].as_str().unwrap();
+                        core.offer(now, id, sdp).unwrap();
                     }
                     continue;
                 }

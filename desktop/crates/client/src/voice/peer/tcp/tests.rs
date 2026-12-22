@@ -145,7 +145,7 @@ async fn exchange(udp: bool, frame: Option<Vec<u8>>, mode: Option<Mode>) {
         let mut directory = Directory::new(other.to_owned(), true);
         directory.local_id = Some(user.to_string());
         directory.receive(&json!({"name":"VoiceParticipantChanged","data":{"channelId":ROOM,"sequence":1,"participants":IDS.map(|id|json!({"displayName":"Test","userId":id,"muted":false}))}})).unwrap();
-        directory.receive(&json!({"name":"VoiceSignal","data":{"fromUserId":other,"protocolVersion":1,"kind":"state","payload":json!({"cameraStreamId":"camera","encrypted":true}).to_string()}})).unwrap();
+        directory.receive(&json!({"name":"VoiceSignal","data":{"fromUserId":other,"protocolVersion":1,"kind":"state","payload":json!({"cameraStreamId":"camera-1","encrypted":true}).to_string()}})).unwrap();
         assert!(directory.ready());
         post(&format!("/{id}/offer"), offer)
             .await
@@ -220,6 +220,11 @@ async fn exchange(udp: bool, frame: Option<Vec<u8>>, mode: Option<Mode>) {
         for (i, s) in sides.iter_mut().enumerate() {
             let other = IDS[1 - i];
             let peer = &mut s.peer;
+            let camera = frame.as_ref().map(|_| 1);
+            if let Some(offer) = peer.offer([camera, None, None]) {
+                let answer = post(&format!("/{}/offer", s.id), offer).await.unwrap();
+                answer.error_for_status().unwrap();
+            }
             if peer.rtc.is_connected() && ms >= last_send + 20 {
                 let opus = peer
                     .mixer

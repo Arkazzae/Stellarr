@@ -147,6 +147,10 @@ fn chromium_stage() {
             assert!(addr.ip().is_loopback());
             core.handle_datagram(now, addr, &buf[..n]);
         }
+        if let Some(offer) = peer.offer([Some(1), Some(1), None]) {
+            core.offer(now, &native, offer["sdp"].as_str().unwrap())
+                .unwrap();
+        }
         if peer.rtc.is_connected() && ms > sent + 100 {
             let packet = video::Encoded::main(Codec::Vp8, camera.clone(), ms);
             peer.video(Source::Camera, packet, now).unwrap();

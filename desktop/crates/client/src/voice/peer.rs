@@ -1,4 +1,5 @@
 mod cameras;
+mod offers;
 mod renewal;
 pub(super) use renewal::random;
 #[cfg(test)]
@@ -6,6 +7,7 @@ pub(super) use renewal::{GIVEN_PAUSE, TEST_PAUSE};
 mod tcp;
 mod turn;
 use super::*;
+use offers::{Offers, Runs};
 use reseat::{Place, Turn};
 use std::net::SocketAddr;
 use str0m::{
@@ -47,7 +49,7 @@ struct Peer {
     sources: Vec<Track>,
     watching: Option<Track>,
     focus: Option<Track>,
-    pending: Option<SdpPendingOffer>,
+    offers: offers::Offers,
     tracks: HashMap<String, (String, String)>,
     entries: Vec<Value>,
     mixer: audio::Mixer,
@@ -67,7 +69,7 @@ struct Peer {
 impl Peer {
     fn new(local: SocketAddr, now: Instant, simulcast: bool) -> ResultWire<(Self, Value)> {
         let (rtc, [mic, sound, camera, screen], pending, offer) =
-            connection(local, now, simulcast)?;
+            connection(local, now, simulcast, Runs::default())?;
         Ok((
             Self {
                 rtc,
@@ -82,7 +84,7 @@ impl Peer {
                 focus: None,
                 wanted: vec![],
                 large: false,
-                pending: Some(pending),
+                offers: Offers::new(pending, Runs::default()),
                 tracks: HashMap::new(),
                 entries: Vec::new(),
                 mixer: audio::Mixer::new()?,
@@ -96,15 +98,16 @@ impl Peer {
         ))
     }
     /// A new connection for the next media session, in place of a lost one,
-    /// and its offer. What this side asks for, its keys and its mixer, with
-    /// the encoder and its clock, go on; the voices start afresh, and the
-    /// track list stays until the new session sends its own.
-    fn renew(&mut self, local: SocketAddr, now: Instant) -> ResultWire<Value> {
+    /// and its offer, which says what goes out now: whatever the lost one still
+    /// waited for goes with it. What this side asks for, its keys and its
+    /// mixer, with the encoder and its clock, go on; the voices start afresh,
+    /// and the track list stays until the new session sends its own.
+    fn renew(&mut self, local: SocketAddr, now: Instant, runs: Runs) -> ResultWire<Value> {
         let (rtc, [mic, sound, camera, screen], pending, offer) =
-            connection(local, now, self.simulcast)?;
+            connection(local, now, self.simulcast, runs)?;
         (self.rtc, self.mic, self.sound, self.camera, self.screen) =
             (rtc, mic, sound, camera, screen);
-        self.pending = Some(pending);
+        self.offers = Offers::new(pending, runs);
         // The new connection measures its uplink afresh; the captures go on
         // as they were held.
         self.uplink.renew();
@@ -239,20 +242,15 @@ impl Peer {
     ) -> ResultWire<Vec<(&'static str, Value)>> {
         let mut replies = Vec::new();
         if kind == "answer" {
-            let sdp = unnamed(&self.rtc, payload["sdp"].as_str().ok_or(INVALID)?);
-            let answer = SdpAnswer::from_sdp_string(&sdp).map_err(|_| INVALID)?;
-            self.rtc
-                .sdp_api()
-                .accept_answer(self.pending.take().ok_or(INVALID)?, answer)
-                .map_err(|_| CONNECT)?;
-        } else if matches!(kind, "offer" | "tracks") {
+            self.answered(payload["sdp"].as_str().ok_or(INVALID)?)?;
+        } else if kind == "tracks" || kind == "offer" && !self.offering() {
             self.entries = payload["tracks"].as_array().ok_or(INVALID)?.clone();
             if let Some(session) = &mut self.crypto {
                 session.bind(&self.entries)?;
             }
             self.refresh(directory);
             replies.push(("subscriptions", self.subscriptions()));
-            if kind == "offer" && self.pending.is_none() {
+            if kind == "offer" {
                 let sdp = unnamed(&self.rtc, payload["sdp"].as_str().ok_or(INVALID)?);
                 let offer = SdpOffer::from_sdp_string(&sdp).map_err(|_| INVALID)?;
                 let answer = self
@@ -266,13 +264,14 @@ impl Peer {
         Ok(replies)
     }
     /// Sends a picture on its source's track, in its codec, at the time it
-    /// was captured, named by its layer when it is one of several.
+    /// was captured, named by its layer when it is one of several. False when
+    /// the media server does not take that source yet.
     fn video(
         &mut self,
         source: Source,
         packet: video::Encoded,
         captured: Instant,
-    ) -> ResultWire<()> {
+    ) -> ResultWire<bool> {
         let mid = if source == Source::Camera {
             self.camera
         } else {
@@ -280,8 +279,8 @@ impl Peer {
         };
         // A picture encoded for the last connection's layers, before the
         // capture heard of this one's, goes nowhere.
-        if packet.simulcast != self.simulcast {
-            return Ok(());
+        if packet.simulcast != self.simulcast || !self.carries(source) {
+            return Ok(false);
         }
         let data = match &mut self.crypto {
             Some(session) => session.seal(
@@ -305,7 +304,8 @@ impl Peer {
         }
         writer
             .write(pt, captured, MediaTime::from_micros(packet.at_us), data)
-            .map_err(|_| video::ERROR)
+            .map_err(|_| video::ERROR)?;
+        Ok(true)
     }
     /// When str0m is to be handed the time, which asks for it at `t`.
     ///
@@ -429,6 +429,9 @@ impl Peer {
         packet: Vec<u8>,
         sound: bool,
     ) -> ResultWire<()> {
+        if sound && !self.carries_sound() {
+            return Ok(());
+        }
         let packet = match &mut self.crypto {
             Some(session) => session.seal(if sound { 3 } else { 0 }, Codec::Opus, packet)?,
             None => packet,
@@ -478,11 +481,13 @@ fn unnamed(rtc: &Rtc, sdp: &str) -> String {
         .collect()
 }
 /// A new connection to the media server: what this side sends on it, in
-/// order, and the offer that describes it.
+/// order, and the offer that describes it. What goes out besides the voice
+/// is said in `runs`.
 fn connection(
     local: SocketAddr,
     now: Instant,
     simulcast: bool,
+    runs: Runs,
 ) -> ResultWire<(Rtc, [Mid; 4], SdpPendingOffer, Value)> {
     let mut rtc = Rtc::builder()
         .set_stats_interval(Some(STATS))
@@ -496,6 +501,7 @@ fn connection(
         .enable_bwe(Some(Bitrate::bps(video::allocator::INITIAL_ESTIMATE)))
         .build(now);
     candidates(&mut rtc, local)?;
+    let [camera, screen, sound] = runs.map(offers::direction);
     let mut changes = rtc.sdp_api();
     let mic = changes.add_media(
         MediaKind::Audio,
@@ -506,8 +512,8 @@ fn connection(
     );
     let sound = changes.add_media(
         MediaKind::Audio,
-        Direction::SendOnly,
-        Some(Source::Screen.stream().into()),
+        sound,
+        Some(Source::Screen.name().into()),
         None,
         None,
     );
@@ -523,20 +529,20 @@ fn connection(
     };
     let camera = changes.add_media(
         MediaKind::Video,
-        Direction::SendOnly,
-        Some(Source::Camera.stream().into()),
+        camera,
+        Some(Source::Camera.name().into()),
         None,
         layers(),
     );
     let screen = changes.add_media(
         MediaKind::Video,
-        Direction::SendOnly,
-        Some(Source::Screen.stream().into()),
+        screen,
+        Some(Source::Screen.name().into()),
         None,
         layers(),
     );
     let (offer, pending) = changes.apply().ok_or(CONNECT)?;
-    let offer = json!({"type":"offer","sdp":offer.to_sdp_string()});
+    let offer = offers::described(&offer, runs);
     Ok((rtc, [mic, sound, camera, screen], pending, offer))
 }
 
@@ -573,6 +579,18 @@ fn arrived(data: &str0m::media::MediaData, payload: Vec<u8>) -> audio::Packet {
         arrival: data.network_time,
         payload,
     }
+}
+
+/// What goes out besides the voice. A preview stays here.
+fn runs(target: &Target, captures: &[Option<video::Capture>; 2], starts: [u64; 2]) -> Runs {
+    let permits = [&target.capture, &target.sharing];
+    let [camera, screen] = [0, 1].map(|i| {
+        let permit = permits[i].as_ref().filter(|permit| !permit.local)?;
+        captures[i].as_ref()?;
+        Some((starts[i], permit.system))
+    });
+    let sound = screen.filter(|(_, sound)| *sound);
+    [camera, screen, sound].map(|run| Some(run?.0))
 }
 
 /// Tells the controller what the call did about its devices.
@@ -688,6 +706,9 @@ pub(super) async fn run(
     let mut last_message = Instant::now();
     let mut media_ms = 0;
     let mut captures: [Option<video::Capture>; 2] = [None, None];
+    // How often each was started, and whether its pictures are taken.
+    let mut starts = [0; 2];
+    let mut taken = [false; 2];
     // The call's video clock: a camera turned off and on goes on in time.
     let clock = Instant::now();
     let site = |ip, hub, link: &Link| cameras::Site {
@@ -698,7 +719,8 @@ pub(super) async fn run(
     };
     let mut shown = cameras::Cameras::new(site(ip, hub, link), link.channel.clone());
     shown.order(&current.cameras);
-    let mut published = [false; 2];
+    // The run of the camera and of the screen that the others were told of.
+    let mut published = [None; 2];
     let mut decoders: Vec<Remote> = vec![];
     let mut sources = vec![];
     let mut streams = Streams::default();
@@ -782,7 +804,7 @@ pub(super) async fn run(
                 out.emit(Event::Voice(Update::MediaLost(target.generation)))
                     .await;
             }
-            offer = Some(peer.renew(local, now)?);
+            offer = Some(peer.renew(local, now, runs(&current, &captures, starts))?);
             tcp = tcp::Fallback::new(ip, hub);
             relay = turn::Relay::new();
             decoders.clear();
@@ -1003,7 +1025,7 @@ pub(super) async fn run(
         if lost {
             continue;
         }
-        let mut screens = shared != published[1];
+        let mut screens = shared != published[1].is_some();
         if peer.sources != sources {
             sources.clone_from(&peer.sources);
             screens = true;
@@ -1014,7 +1036,7 @@ pub(super) async fn run(
             .await;
         }
         if screens {
-            shared = published[1];
+            shared = published[1].is_some();
             if let Some(sound) = chimes.shares(fx::shares(&sources, shared)) {
                 sounds.play(sound)
             }
@@ -1027,9 +1049,9 @@ pub(super) async fn run(
         now_streams.sealed = (link.directory).sealed(&peer.entries, |mid| {
             peer.crypto.as_ref().is_some_and(|c| c.failing(mid))
         });
-        now_streams.watchers = link
-            .directory
-            .watchers(published[1].then_some(target.me.as_str()));
+        let mine = published[1].map(|run| Source::Screen.stream(run));
+        let mine = mine.as_deref().map(|stream| (target.me.as_str(), stream));
+        now_streams.watchers = link.directory.watchers(mine);
         if now_streams != streams {
             streams = now_streams;
             out.emit(Event::Voice(Update::Streams(
@@ -1083,7 +1105,7 @@ pub(super) async fn run(
                 let unmuted=muted && changed;
                 for (i,next) in [current.capture.as_ref(),current.sharing.as_ref()].into_iter().enumerate(){
                     if old[i].as_ref().is_some_and(|p|next.is_none_or(|q|!Arc::ptr_eq(p,q))){
-                        captures[i]=None;published[i]=false;changed=true;
+                        captures[i]=None;published[i]=None;changed=true;
                     }
                 }
                 // By the pictures they are, whatever sections the session
@@ -1325,7 +1347,7 @@ pub(super) async fn run(
                             permit.stop();
                             *slot=None;
                             captures[i]=None;
-                            if std::mem::take(&mut published[i]){link.state(muted,published,peer.watching.as_ref()).await?;}
+                            if published[i].take().is_some(){link.state(muted,published,peer.watching.as_ref()).await?;}
                             out.emit(Event::Voice(Update::VideoEnded(target.generation,epoch,kind))).await;
                             continue
                         }
@@ -1342,13 +1364,19 @@ pub(super) async fn run(
                         let plan=video::Plan::new(kind,&current.routes,peer.crypto.is_some(),peer.simulcast);
                         match captures[i].as_mut(){
                             Some(capture)=>capture.retune(plan),
-                            None=>captures[i]=video::Capture::in_call(kind,permit.clone(),&current.routes,plan,clock).ok(),
+                            None=>{
+                                starts[i]+=1;
+                                captures[i]=video::Capture::in_call(kind,permit.clone(),&current.routes,plan,clock).ok();
+                            }
                         }
                         let trouble=captures[i].as_mut().map_or(Some(video::ERROR),|capture|capture.failure());
                         // The camera's switch is only remembered, as on the web.
                         if i==0 && captures[0].as_ref().is_some_and(|capture|capture.gave_way()) && current.routes.selected[2].take().is_some(){
                             out.emit(Event::Voice(Update::Device(target.generation,devices::DeviceKind::Camera,devices::Fallback::Switched))).await;
                         }
+                        // Whoever takes them starts from a whole picture.
+                        let took=std::mem::replace(&mut taken[i],peer.carries(kind));
+                        if taken[i] && !took && let Some(capture)=captures[i].as_mut(){capture.request_keyframe(None);}
                         match captures[i].as_mut(){
                             Some(capture) if trouble.is_none()=>{
                                 let mut sent=false;
@@ -1362,14 +1390,16 @@ pub(super) async fn run(
                                     // Here the pictures go nowhere either.
                                     if !session_up{continue}
                                     let captured=clock+Duration::from_micros(packet.at_us);
-                                    if peer.video(kind,packet,captured).is_err(){failed=true;break}
-                                    sent=true;
+                                    match peer.video(kind,packet,captured){
+                                        Ok(went)=>sent|=went,
+                                        Err(_)=>{failed=true;break}
+                                    }
                                 }
-                                if sent && !failed && !published[i]{published[i]=true;link.state(muted,published,peer.watching.as_ref()).await?;}
+                                if sent && !failed && published[i].is_none(){published[i]=Some(starts[i]);link.state(muted,published,peer.watching.as_ref()).await?;}
                             }
                             _=>failed=true,
                         }
-                        if !failed && i==1 && published[i] && let Some(screen)=captures[i].as_mut(){
+                        if !failed && i==1 && published[i].is_some() && let Some(screen)=captures[i].as_mut(){
                             match screen.sound(peer.crypto.is_some()){
                                 Ok(Some(packet)) if !permit.revoked() && session_up=>peer.send(media_ms,Instant::now(),packet,true)?,
                                 Err(_)=>failed=true,
@@ -1389,7 +1419,7 @@ pub(super) async fn run(
                             permit.stop();
                             *slot=None;
                             captures[i]=None;
-                            published[i]=false;
+                            published[i]=None;
                             link.state(muted,published,peer.watching.as_ref()).await?;
                             out.emit(Event::Voice(Update::VideoError(target.generation,epoch,kind,trouble.filter(|why|*why==video::CAMERA_LOST).unwrap_or(video::ERROR)))).await;
                         }
@@ -1404,6 +1434,10 @@ pub(super) async fn run(
                     });
                     for change in peer.share_uplink(now,sending){
                         if let Some(capture)=captures[usize::from(change.source==Source::Screen)].as_mut(){capture.limit(change.layer,change.limit)}
+                    }
+                    // After the streams were given what they send with.
+                    if !link.away() && let Some(offer)=peer.offer(runs(&current,&captures,starts)){
+                        link.signal("offer",offer).await?;
                     }
                     for remote in &mut decoders{
                         if let Some(picture)=remote.picture(){
@@ -1431,9 +1465,10 @@ mod tests {
         let layered = |offer: &Value| offer["sdp"].as_str().unwrap().contains("a=simulcast");
         let (mut peer, offer) = Peer::new(local, now, true).unwrap();
         assert!(layered(&offer));
-        assert!(layered(&peer.renew(local, now).unwrap()));
+        let none = Runs::default();
+        assert!(layered(&peer.renew(local, now, none).unwrap()));
         peer.simulcast = false;
-        assert!(!layered(&peer.renew(local, now).unwrap()));
+        assert!(!layered(&peer.renew(local, now, none).unwrap()));
         let picture = video::Encoded {
             layer: video::Layer::Thumb,
             codec: Codec::Vp8,
@@ -1442,7 +1477,7 @@ mod tests {
             at_us: 0,
             simulcast: true,
         };
-        assert_eq!(peer.video(Source::Camera, picture, now), Ok(()));
+        assert_eq!(peer.video(Source::Camera, picture, now), Ok(false));
     }
     // A new media session, after a lost one or on a seat taken again from
     // another network, goes on under the same keys, and no counter starts
@@ -1464,7 +1499,7 @@ mod tests {
                     crypto.seal(track, Codec::Opus, vec![0; 20]).unwrap();
                 }
             }
-            peer.renew(at(10 + session), now).unwrap();
+            peer.renew(at(10 + session), now, Runs::default()).unwrap();
         }
         // One key for each track, all along.
         assert!(seen.len() == 4 && seen.values().all(|last| *last == 11));
@@ -1476,7 +1511,7 @@ mod tests {
         let track = |mid: &str, user: &str, source: Source| Track {
             mid: mid.into(),
             user: user.into(),
-            stream: source.stream().into(),
+            stream: source.name().into(),
             source,
         };
         peer.entries = [
@@ -1596,7 +1631,7 @@ mod tests {
         let mut directory = Directory::default();
         directory.receive(&json!({"name":"VoiceParticipantChanged","data":{"channelId":"room","sequence":1,"participants":(2..end).map(|n|json!({"userId":format!("00000000-0000-4000-8000-{n:012x}"),"displayName":"Test","muted":false})).collect::<Vec<_>>()}})).unwrap();
         for n in 2..end {
-            directory.receive(&json!({"name":"VoiceSignal","data":{"fromUserId":format!("00000000-0000-4000-8000-{n:012x}"),"kind":"state","protocolVersion":1,"payload":json!({"cameraStreamId":"camera","screenStreamId":"screen"}).to_string()}})).unwrap();
+            directory.receive(&json!({"name":"VoiceSignal","data":{"fromUserId":format!("00000000-0000-4000-8000-{n:012x}"),"kind":"state","protocolVersion":1,"payload":json!({"cameraStreamId":"camera-1","screenStreamId":"screen-1"}).to_string()}})).unwrap();
         }
         let mut seq = 0;
         for ms in 0..4000 {
@@ -1657,8 +1692,14 @@ mod tests {
             if core.poll_timeout().is_some_and(|t| t <= now) {
                 core.handle_timeout(now);
             }
-            for (addr, _, peer, got) in &mut peers {
+            for (addr, id, peer, got) in &mut peers {
                 if ms % 20 == 0 && peer.rtc.is_connected() {
+                    if let Some((source, ..)) = &video {
+                        let screen = (*source == Source::Screen).then_some(1);
+                        if let Some(offer) = peer.offer([Some(1), screen, screen]) {
+                            core.offer(now, id, offer["sdp"].as_str().unwrap()).unwrap()
+                        }
+                    }
                     if quiet {
                         peer.keep(now).unwrap();
                     } else {
@@ -1679,7 +1720,7 @@ mod tests {
                         let packet = || video::Encoded::main(*codec, frame.clone(), ms);
                         peer.video(*source, packet(), now).unwrap();
                         if with_sound {
-                            peer.video(Source::Camera, packet(), now).unwrap()
+                            peer.video(Source::Camera, packet(), now).unwrap();
                         }
                     }
                 }
@@ -1718,7 +1759,7 @@ mod tests {
                                 continue;
                             }
                             assert!(peer.tracks.contains_key(&*data.mid));
-                            let screen = peer.tracks[&*data.mid].1 == "screen";
+                            let screen = peer.tracks[&*data.mid].1 == "screen-1";
                             peer.mixer.push(
                                 &data.mid,
                                 arrived(&data, plain),
@@ -1807,7 +1848,7 @@ mod tests {
                 // The first one's session goes, and it asks for another.
                 let (addr, id, peer) = &mut peers[0];
                 core.delete_session(now, id);
-                let offer = peer.renew(*addr, now).unwrap();
+                let offer = peer.renew(*addr, now, Runs::default()).unwrap();
                 *id = core.create_session(now, room, &user(2)).unwrap().session_id;
                 core.offer(now, id, offer["sdp"].as_str().unwrap()).unwrap();
                 for (i, (.., peer)) in peers.iter().enumerate() {
@@ -2117,7 +2158,7 @@ mod tests {
         }
         let mut directory = Directory::default();
         directory.receive(&json!({"name":"VoiceParticipantChanged","data":{"channelId":"room","sequence":1,"participants":(2..5).map(|n|json!({"userId":user(n),"displayName":"Test","muted":false})).collect::<Vec<_>>()}})).unwrap();
-        directory.receive(&json!({"name":"VoiceSignal","data":{"fromUserId":user(2),"kind":"state","protocolVersion":1,"payload":json!({"cameraStreamId":"camera"}).to_string()}})).unwrap();
+        directory.receive(&json!({"name":"VoiceSignal","data":{"fromUserId":user(2),"kind":"state","protocolVersion":1,"payload":json!({"cameraStreamId":"camera-1"}).to_string()}})).unwrap();
         let plan = Plan {
             main: video::profile::preset(Source::Camera, 0),
             thumb: Some(thumb(Source::Camera)),
@@ -2185,7 +2226,10 @@ mod tests {
             }
             // The sender's uplink: wide, 400 kbps and dropping packets from
             // 4 s, wide from 9 s.
-            let sender = &mut peers[0].2;
+            let (_, id, sender) = &mut peers[0];
+            if let Some(offer) = sender.offer([Some(1), None, None]) {
+                core.offer(now, id, offer["sdp"].as_str().unwrap()).unwrap()
+            }
             let (estimate, loss) = if (4_000..9_000).contains(&ms) {
                 (400_000, 0.3)
             } else {

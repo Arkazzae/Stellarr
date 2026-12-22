@@ -185,20 +185,19 @@ impl Directory {
             watchers: BTreeMap::new(),
         }
     }
-    /// Who watches whose screen, as each of them says; `own` is your screen
-    /// while it is shared, by your id. One that names a stream its owner no
-    /// longer shares watches nothing.
-    pub fn watchers(&self, own: Option<&str>) -> BTreeMap<String, Vec<String>> {
+    /// Who watches whose screen, as each of them says; `own` is your id and
+    /// your screen's stream while it is shared. One that names a stream its
+    /// owner no longer shares watches nothing.
+    pub fn watchers(&self, own: Option<(&str, &str)>) -> BTreeMap<String, Vec<String>> {
         let mut out = BTreeMap::<String, Vec<String>>::new();
         for (user, role) in &self.roles {
             let Some(w) = role.watching.as_ref().filter(|w| &w.user_id != user) else {
                 continue;
             };
-            let shared = if own == Some(&w.user_id) {
-                Some(Source::Screen.stream())
-            } else {
+            let own = own.filter(|(user, _)| *user == w.user_id);
+            let shared = own.map(|(_, stream)| stream).or_else(|| {
                 (self.roles.get(&w.user_id)).and_then(|r| r.screen_stream_id.as_deref())
-            };
+            });
             if self.seated.contains_key(user) && shared == Some(&w.stream_id) {
                 out.entry(w.user_id.clone()).or_default().push(user.clone());
             }
@@ -360,9 +359,10 @@ fn says_who_watches_whose_screen() {
         directory
             .receive(&json!({"name":"VoiceSignal","data":data}))
             .unwrap();
-        (directory.watchers(None), directory.watchers(Some("me")))
+        let own = Some(("me", "screen-2"));
+        (directory.watchers(None), directory.watchers(own))
     };
-    let mine = json!({"userId":"me","streamId":Source::Screen.stream()});
+    let mine = json!({"userId":"me","streamId":"screen-2"});
     says("a", Some("s1"), Value::Null);
     says("c", None, json!({"userId":"a","streamId":"s1"}));
     says("d", None, json!({"userId":"a","streamId":"s1"}));

@@ -195,7 +195,6 @@ fn run_over(
     }
     let mut directory = Directory::default();
     directory.receive(&json!({"name":"VoiceParticipantChanged","data":{"channelId":"room","sequence":1,"participants":(2..4).map(|n|json!({"userId":user(n),"displayName":"Test","muted":false})).collect::<Vec<_>>()}})).unwrap();
-    directory.receive(&json!({"name":"VoiceSignal","data":{"fromUserId":user(2),"kind":"state","protocolVersion":1,"payload":json!({"cameraStreamId":"camera"}).to_string()}})).unwrap();
     let plan = Plan {
         main: video::profile::preset(Source::Camera, 0),
         thumb: simulcast.then(|| video::profile::thumb(Source::Camera)),
@@ -262,7 +261,7 @@ fn run_over(
             core.handle_timeout(now);
         }
         // The call's tick.
-        let sender = &mut peers[0].2;
+        let (_, id, sender) = &mut peers[0];
         if ms % 20 == 0 && sender.rtc.is_connected() {
             // A voice: harmonics of 140 Hz, louder and softer four times a
             // second, that speaks for eight seconds and pauses for four.
@@ -297,6 +296,13 @@ fn run_over(
             } else if coders.is_empty() {
                 coders.push(Coder::new(Layer::Main, plan.main, ms));
                 coders.extend(plan.thumb.map(|p| Coder::new(Layer::Thumb, p, ms)));
+            }
+            let shown = on.map(|run| run as u64);
+            if let Some(offer) = sender.offer([shown, None, None]) {
+                let stream = shown.map(|run| Source::Camera.stream(run));
+                let state = json!({"cameraStreamId":stream}).to_string();
+                directory.receive(&json!({"name":"VoiceSignal","data":{"fromUserId":user(2),"kind":"state","protocolVersion":1,"payload":state}})).unwrap();
+                core.offer(now, id, offer["sdp"].as_str().unwrap()).unwrap()
             }
             for coder in &mut coders {
                 if let Some(picture) = coder.picture(ms, simulcast) {
