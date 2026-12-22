@@ -64,6 +64,7 @@ impl Deed {
             icon: self.icon,
             small: self.small,
             busy: self.busy,
+            face: None,
         }
     }
     /// As wide as its words.
