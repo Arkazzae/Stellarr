@@ -247,7 +247,7 @@ struct Tile {
 }
 impl Drawn for Tile {
     fn draw(&self, c: &ChatScene, s: &mut Surface, r: Rect, _: State) {
-        s.rounded(r, 10, ROOM);
+        s.rounded(r, 10, SHEET);
         let (x, w) = (r.x + 10, (r.width as i32 - 10 - self.end).max(1));
         // The picture's 42 px, 7 more and a line of 19, in the middle of
         // what 16 px over and 14 under leave.
@@ -293,7 +293,7 @@ impl Drawn for Bin {
         let ink = if hot { RED } else { DIM };
         icon(s, "trash", r.x + inset, r.y + inset, 14, ink);
         if at.focus {
-            c.kit(Place::Sheet, ROOM).ring(s, r, 9);
+            c.kit(Place::Sheet, SHEET).ring(s, r, 9);
         }
     }
     fn said(&self) -> Said {
@@ -400,7 +400,7 @@ impl Drawn for Code {
             off: c.sheet.adding.sending,
             ..at
         };
-        c.kit(Place::Sheet, PANEL)
+        c.kit(Place::Sheet, CARD)
             .field(s, r, Well::Set, state, false);
         let Some(draft) = c.sheet.field(LOOSE) else {
             return;

@@ -562,7 +562,7 @@ impl Drawn for Page {
             s.fill(Rect::new(r.x, r.y + 15, r.width, 1), DIM);
         }
         if at.focus {
-            c.kit(Place::Sheet, PANEL).ring(s, r, 3);
+            c.kit(Place::Sheet, CARD).ring(s, r, 3);
         }
     }
     fn said(&self) -> Said {
@@ -596,7 +596,7 @@ impl Piece for Tick {
 impl Drawn for Tick {
     fn draw(&self, c: &ChatScene, s: &mut Surface, r: Rect, at: State) {
         let mark = Rect::new(r.x, r.y + 18, 13, 13);
-        c.kit(Place::Sheet, PANEL).check(s, mark, self.on, at);
+        c.kit(Place::Sheet, CARD).check(s, mark, self.on, at);
         let room = r.width.saturating_sub(29);
         let name = crate::shell::ellipsize_face(&self.name, NAME, room);
         let y = r.y + 14 + centred_in(14, 14 * 160, 22);

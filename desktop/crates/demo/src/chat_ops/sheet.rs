@@ -192,6 +192,9 @@ impl Pane {
 /// webhook's name. They are not a draft: leaving the pane drops them and
 /// they never hold the save bar.
 pub(super) const LOOSE: usize = 100;
+/// `--set-sheet`, what the settings lie on, and `--set-group`, their cards'.
+const SHEET: Color = PANEL;
+const CARD: Color = ROOM;
 
 /// The owner's webhooks, their limit and the text channels they post to.
 pub(super) struct HookList {

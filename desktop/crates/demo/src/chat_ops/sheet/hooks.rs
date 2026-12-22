@@ -348,7 +348,7 @@ impl Piece for Address {
 struct Url(String);
 impl Drawn for Url {
     fn draw(&self, c: &ChatScene, s: &mut Surface, r: Rect, at: State) {
-        c.kit(Place::Sheet, PANEL).field(s, r, Well::Set, at, false);
+        c.kit(Place::Sheet, CARD).field(s, r, Well::Set, at, false);
         let inner = Rect::new(r.x + 14, r.y, r.width.saturating_sub(28), r.height);
         s.with_clip(inner, |s| {
             mono::draw(s, inner.x, r.y + in_input(13, r.height), &self.0, 13, INK);

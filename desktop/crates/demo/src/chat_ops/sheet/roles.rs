@@ -223,7 +223,7 @@ impl ChatScene {
     }
     pub(super) fn draw_role_colour(&self, s: &mut Surface, f: &Frame) {
         if let (Some(at), Some(colour)) = (self.role_colour_at(f), &self.sheet.colour) {
-            let kit = self.kit(Place::Sheet, PANEL);
+            let kit = self.kit(Place::Sheet, CARD);
             kit.colours(s, colour, &at, self.keyed(true));
         }
     }
@@ -432,7 +432,7 @@ struct Dot {
 }
 impl Drawn for Dot {
     fn draw(&self, c: &ChatScene, s: &mut Surface, r: Rect, at: State) {
-        let kit = c.kit(Place::Sheet, PANEL);
+        let kit = c.kit(Place::Sheet, CARD);
         match self.color {
             Some(color) => kit.swatch(s, r, color, self.chosen, at),
             None => kit.wheel(s, r, at),
@@ -485,7 +485,7 @@ impl Drawn for Faces {
     fn draw(&self, c: &ChatScene, s: &mut Surface, r: Rect, _: State) {
         for (i, id) in self.0.iter().enumerate() {
             let (x, y) = (r.x + i as i32 * 24, r.y + (r.height as i32 - 32) / 2);
-            s.rounded(Rect::new(x - 2, y - 2, 36, 36), 18, PANEL);
+            s.rounded(Rect::new(x - 2, y - 2, 36, 36), 18, CARD);
             c.bare_face(s, Rect::new(x, y, 32, 32), id, true);
         }
     }

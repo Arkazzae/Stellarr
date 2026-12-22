@@ -162,11 +162,11 @@ pub(super) fn height(p: &Preview) -> u32 {
 /// section holds on the right. Narrow, the slice takes half.
 pub(super) fn draw_preview(s: &mut Surface, r: Rect, p: &Preview, c: &[Color; 16]) {
     use stellarr_ui::icons::draw as icon;
-    s.rounded(r, 12, PANEL);
+    s.rounded(r, 14, CARD);
     let rail_w = if p.side.is_some() { 300 } else { 236 }.min(r.width / 2);
     let rail = Rect::new(r.x, r.y, rail_w, r.height);
     s.with_clip(r, |s| {
-        s.rounded(rail, 12, SOFT);
+        s.rounded(rail, 14, SHEET);
         s.fill(
             Rect::new(rail.x + rail.width as i32 - 1, rail.y, 1, rail.height),
             LINE,
@@ -182,7 +182,7 @@ pub(super) fn draw_preview(s: &mut Surface, r: Rect, p: &Preview, c: &[Color; 16
                     }
                     let color = match shade {
                         Shade::On => INK,
-                        Shade::Dim => mix(DIM, SOFT, 45),
+                        Shade::Dim => mix(DIM, SHEET, 45),
                         Shade::Plain => DIM,
                     };
                     // The rail's `.group-caption`: 11/600, 0.08 em apart.
@@ -200,11 +200,11 @@ pub(super) fn draw_preview(s: &mut Surface, r: Rect, p: &Preview, c: &[Color; 16
                 Line::Row(voice, name, shade) => {
                     let row = Rect::new(x, y, w, 28);
                     if *shade == Shade::On {
-                        s.rounded(row, 6, ROOM);
+                        s.rounded(row, 6, CARD);
                     }
                     let (mark, text) = match shade {
                         Shade::On => (DIM, INK),
-                        Shade::Dim => (mix(DIM, SOFT, 45), mix(BODY, SOFT, 45)),
+                        Shade::Dim => (mix(DIM, SHEET, 45), mix(BODY, SHEET, 45)),
                         Shade::Plain => (DIM, BODY),
                     };
                     if *voice {
@@ -261,7 +261,7 @@ pub(super) fn draw_preview(s: &mut Surface, r: Rect, p: &Preview, c: &[Color; 16
                 s.rounded(
                     Rect::new(right.x + 20, right.y + 70 + i as i32 * 21, lw, 9),
                     5,
-                    mix(LINE, c[13], 50),
+                    mix(c[3], c[0], 50),
                 );
             }
         }
@@ -279,5 +279,5 @@ pub(super) fn draw_preview(s: &mut Surface, r: Rect, p: &Preview, c: &[Color; 16
             }
         }
     });
-    s.border(r, 12, 1, LINE);
+    s.border(r, 14, 1, LINE);
 }

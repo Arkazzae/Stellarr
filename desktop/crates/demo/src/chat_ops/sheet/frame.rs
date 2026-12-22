@@ -1288,14 +1288,24 @@ impl ChatScene {
     fn draw_server_sheet(&self, s: &mut Surface) {
         let f = self.sheet_frame();
         let c = &self.appearance.colors;
-        let side_bg = mix(c[13], c[0], 45);
+        // `--set-sheet` under `--set-group`, and a small dialog in the lighter
+        // of the two.
+        let dialog = self.sheet.scope.dialog();
+        let (ground, card) = if dialog { (ROOM, PANEL) } else { (SHEET, CARD) };
+        let base_bg = c[usize::from(!dialog)];
+        let side_bg = mix(c[13], base_bg, 45);
+        let edge = if dialog {
+            LINE
+        } else {
+            self.appearance.tones.line_subtle
+        };
         // Nothing under an open list or menu is pointed at.
         let covered = self.sheet.picks.over || f.menu.is_some() || self.sheet.colour.is_some();
         let hover_at = |r: Rect| !covered && self.pointer.is_some_and(|(x, y)| r.contains(x, y));
         let tint = |base: Color, p| mix(base, c[4], p);
         let d = f.dialog;
         let radius = if f.full { 0 } else { 18 };
-        s.rounded(d, radius, ROOM);
+        s.rounded(d, radius, ground);
         let sheet = &self.sheet;
         let focus = sheet.focus.as_ref();
         let target = |h: &Hit| f.rect(h).map(|(r, _)| r);
@@ -1305,7 +1315,7 @@ impl ChatScene {
             s.with_clip(nav, |s| {
                 s.rounded(Rect::new(d.x, d.y, f.side + 20, d.height), radius, side_bg)
             });
-            s.fill(Rect::new(d.x + f.side as i32 - 1, d.y, 1, d.height), LINE);
+            s.fill(Rect::new(d.x + f.side as i32 - 1, d.y, 1, d.height), edge);
             let mark = Rect::new(d.x + 20, d.y + 20, 36, 36);
             let (name, caption, glyph) = self.sheet_heading();
             match glyph {
@@ -1341,7 +1351,7 @@ impl ChatScene {
         } else if let Some(r) = target(&Hit::Delete) {
             s.fill(Rect::new(r.x - 8, r.y, 1, r.height), LINE);
             if hover_at(r) {
-                s.rounded(r, 8, mix(c[0], c[12], 14));
+                s.rounded(r, 8, mix(base_bg, c[12], 14));
             }
             icon(s, "trash", r.x + 13, r.y + 13, 18, RED);
         }
@@ -1355,7 +1365,7 @@ impl ChatScene {
         s.with_clip(strip_clip, |s| {
             for (r, p) in &f.tabs {
                 let on = *p == sheet.pane;
-                let base = if f.full { c[0] } else { side_bg };
+                let base = if f.full { base_bg } else { side_bg };
                 if on {
                     s.rounded(*r, 8, tint(base, 9));
                 } else if hover_at(*r) {
@@ -1389,7 +1399,6 @@ impl ChatScene {
             (20, 13, b.x + f.pad, b.y + 26, b.y + 27, b.y + 54)
         };
         // A dialog's head is `.am-head`: 20/700 over 14/400.
-        let dialog = sheet.scope.dialog();
         let (title_weight, detail_size) = if dialog {
             (700, 14)
         } else {
@@ -1430,7 +1439,7 @@ impl ChatScene {
         }
         if let Some(r) = target(&Hit::Close) {
             let hot = hover_at(r);
-            let kit = self.kit(self.place(), ROOM);
+            let kit = self.kit(self.place(), ground);
             kit.cross(
                 s,
                 r,
@@ -1444,10 +1453,8 @@ impl ChatScene {
             s.fill(Rect::new(f.main.x, f.main.y, f.main.width, 1), LINE);
         }
         // The pane.
-        let kit = self.kit(
-            self.place(),
-            if sheet.scope.dialog() { ROOM } else { PANEL },
-        );
+        let kit = self.kit(self.place(), if dialog { ground } else { card });
+        let bare = self.kit(self.place(), ground);
         let held = |r: Rect| sheet.pressed.as_ref().and_then(target) == Some(r);
         let at = |r: Rect| {
             let hot = hover_at(r) && f.body.contains(r.x + 1, r.y + 1);
@@ -1467,8 +1474,8 @@ impl ChatScene {
             for p in &f.paint {
                 match p {
                     Paint::Card(r) => {
-                        s.rounded(*r, 12, PANEL);
-                        s.border(*r, 12, 1, LINE);
+                        s.rounded(*r, 14, card);
+                        s.border(*r, 14, 1, edge);
                     }
                     // `.sc-h`, 14/600.
                     Paint::Heading(x, y, t) => Face::new(14, 600).draw(s, *x, *y, t, INK),
@@ -1588,10 +1595,17 @@ impl ChatScene {
                             off: b.off,
                             ..at(*r)
                         };
+                        // One beside a heading is on the sheet itself.
+                        let under = |p: &Paint| matches!(p, Paint::Card(c) if c.contains(r.x, r.y));
+                        let kit = if f.paint.iter().any(under) {
+                            &kit
+                        } else {
+                            &bare
+                        };
                         kit.button(s, *r, &b.control(), state);
                     }
                     Paint::Mark(r, mark) => self.mark(s, *r, mark),
-                    Paint::Rule(r) => s.fill(*r, LINE),
+                    Paint::Rule(r) => s.fill(*r, edge),
                     Paint::Tag(r, text) => {
                         s.rounded(*r, 10, SOFT);
                         tag_face().draw(s, r.x + 7, r.y + 2, text, LILAC);
@@ -1845,7 +1859,7 @@ impl ChatScene {
                 Some(Paint::Choice(..)) => 10,
                 _ => 8,
             };
-            self.kit(self.place(), ROOM).ring(s, r, radius);
+            kit.ring(s, r, radius);
         }
         self.draw_sound_picker(s, &f);
         self.draw_card(s, &f);
@@ -1989,7 +2003,12 @@ impl ChatScene {
                 // `.av-sm`: the picture or mascot on the person's colour,
                 // drained while away, and the status dot.
                 let face = Rect::new(r.x + 2, r.y + 2, 32, 32);
-                self.person_face(s, face, id, Some(presence), PANEL);
+                let under = if self.sheet.scope.dialog() {
+                    PANEL
+                } else {
+                    CARD
+                };
+                self.person_face(s, face, id, Some(presence), under);
             }
             Mark::Icon(name) => {
                 s.rounded(r, 10, OVER);

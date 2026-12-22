@@ -210,7 +210,7 @@ impl Drawn for Typed {
     fn draw(&self, c: &ChatScene, s: &mut Surface, r: Rect, at: State) {
         let focus = c.sheet.focus == Some(Hit::Field(self.slot));
         let state = State { focus, ..at };
-        c.kit(Place::Sheet, PANEL)
+        c.kit(Place::Sheet, CARD)
             .field(s, r, Well::Set, state, false);
         let draft = c.sheet.field(self.slot);
         let typed = draft.map_or(("", 0), |d| (d.body.as_str(), d.caret));
@@ -276,7 +276,7 @@ impl Drawn for Role {
         let pose = Pose::faded(if self.off { 0.6 } else { 1. });
         s.group(pose, r, |s| pill(s, r, named, true, (back, edge)));
         if at.focus {
-            c.kit(Place::Sheet, PANEL).ring(s, r, r.height / 2);
+            c.kit(Place::Sheet, CARD).ring(s, r, r.height / 2);
         }
     }
     fn said(&self) -> Said {
@@ -350,7 +350,7 @@ impl Drawn for Back {
         let y = r.y + centred_in(13, 13 * 160, r.height);
         LABEL.draw(s, r.x + 28, y, &self.0, ink);
         if at.focus {
-            c.kit(Place::Sheet, ROOM).ring(s, r, 8);
+            c.kit(Place::Sheet, SHEET).ring(s, r, 8);
         }
     }
     fn said(&self) -> Said {
