@@ -276,6 +276,36 @@ fn the_viewer_comes_in_and_then_rests() {
     assert_eq!(at(1500).1, None);
 }
 #[test]
+fn a_reader_steps_through_the_pictures_and_their_menu() {
+    use crate::accessibility::Snapshot;
+    use accesskit::Role;
+    let mut scene = viewer(1280, 800);
+    let press = |scene: &mut ChatScene, name: &str| {
+        let tree = Snapshot::new(1., None, Some(scene));
+        let item = tree.items.iter().find(|i| i.node.label() == Some(name));
+        let item = item.unwrap_or_else(|| panic!("no {name}"));
+        assert!(item.node.supports_action(accesskit::Action::Click));
+        assert!(item.focus(None, Some(scene)));
+        scene.event(Event::Key(Key::Enter), 0);
+    };
+    let read = |scene: &ChatScene, role: Role| -> Vec<String> {
+        let tree = Snapshot::new(1., None, Some(scene));
+        let items = tree.items.iter().filter(|i| i.node.role() == role);
+        items
+            .filter_map(|i| Some(i.node.label()?.to_owned()))
+            .collect()
+    };
+    assert_eq!(read(&scene, Role::Dialog), ["Wieczór w górach.gif"]);
+    press(&mut scene, web!("media.next"));
+    assert_eq!(read(&scene, Role::Dialog), ["Dolina.png"]);
+    assert_eq!(read(&scene, Role::Status), ["2 / 2"]);
+    scene.take_action();
+    scene.event(Event::Key(Key::Menu), 0);
+    press(&mut scene, web!("media.copyImageLink"));
+    let copied = Some(Action::CopyAddress("/assets/b".into()));
+    assert_eq!(scene.take_action(), copied);
+}
+#[test]
 #[ignore = "synthetic previews and recording cost, requires STELLARR_PREVIEW_DIR"]
 fn preview_gallery() {
     use std::{io::Write, time::Instant};

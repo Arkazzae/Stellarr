@@ -102,6 +102,9 @@ pub(super) enum Target {
     FieldMenu(Option<usize>),
     /// A control of a person's card, by its place in the hit order.
     Card(usize),
+    /// A control of the picture or video over the whole window, or an entry
+    /// of the picture's menu.
+    Viewer(usize),
 }
 
 #[derive(PartialEq)]
@@ -326,6 +329,7 @@ impl Item {
             (Target::ActionStop(k), None, Some(chat)) => return chat.action_sheet_focus(*k),
             (Target::Board(part), None, Some(chat)) => return chat.board_focus(*part),
             (Target::Card(k), None, Some(chat)) => return chat.card_focus(*k),
+            (Target::Viewer(k), None, Some(chat)) => return chat.focus_viewer(*k),
             (Target::Shell(Control::EntryMenu(k)), None, Some(chat))
                 if chat.entries.menu.is_some() =>
             {

@@ -1,7 +1,7 @@
 //! How the viewer lies on its page and is drawn, after `.mv-wrap`.
 use super::*;
 use crate::accessibility::{Snapshot, Target};
-use accesskit::{Node, Role};
+use accesskit::{Live, Node, Role};
 use stellarr_ui::motion::{Calm, FAST, Keyframes, Pose, STANDARD, Timing};
 use stellarr_ui::text::{Face, centred};
 
@@ -137,15 +137,7 @@ impl ChatScene {
             COUNT.draw(s, end, at.bar.y + centred(12, 56), &count, dim);
             end -= 12;
         }
-        // A private picture and a video are saved as their message's file is.
-        let saved = match &g.video {
-            Some(video) => Some(video.file().id.clone()),
-            None => g.sealed.as_ref().and_then(|op| op.saves()),
-        };
-        let note = match saved.and_then(|file| self.save_words(&file)) {
-            Some((words, _)) => words,
-            None => g.note.into(),
-        };
+        let note = self.gallery_note(g);
         if !note.is_empty() {
             end -= width(&note, 12) as i32;
             draw(s, end, at.bar.y + centred(12, 56), &note, 12, body);
@@ -198,8 +190,21 @@ impl ChatScene {
         s.ease("viewer swipe", (g.opening, g.index), x as f32, settle)
             .round() as i32
     }
-    /// The viewer for readers: a dialog named for its picture, the picture,
-    /// its place in the gallery and the buttons.
+    /// How saving what is on show went. A private picture and a video are
+    /// saved as their message's file is.
+    fn gallery_note(&self, g: &Gallery) -> String {
+        let saved = match &g.video {
+            Some(video) => Some(video.file().id.clone()),
+            None => g.sealed.as_ref().and_then(|op| op.saves()),
+        };
+        match saved.and_then(|file| self.save_words(&file)) {
+            Some((words, _)) => words,
+            None => g.note.into(),
+        }
+    }
+    /// The viewer for readers, in the order of the web's page: a dialog under
+    /// its picture's name, the place in the gallery, which is told as it
+    /// changes, and the picture between the arrows.
     pub(crate) fn accessible_gallery(&self, tree: &mut Snapshot) {
         let Some(g) = &self.images.gallery else {
             return;
@@ -212,24 +217,69 @@ impl ChatScene {
         let name = g.name();
         let mut dialog = Node::new(Role::Dialog);
         dialog.set_label(name);
+        dialog.set_modal();
         tree.plain(Target::Read, page, dialog);
-        if let Some((_, whole)) = self.viewed() {
-            let mut picture = Node::new(Role::Image);
-            picture.set_label(name);
-            tree.plain(Target::Read, g.place(at.room, whole), picture);
-        }
+        tree.enter();
+        let mut title = Node::new(Role::Heading);
+        title.set_level(2);
+        title.set_label(name);
+        tree.plain(Target::Read, at.bar, title);
         if g.many() {
-            let mut count = Node::new(Role::Label);
-            count.set_value(format!("{} / {}", g.index + 1, g.items.len()));
-            tree.plain(Target::Read, at.bar, count);
+            let count = format!("{} / {}", g.index + 1, g.items.len());
+            tree.notice(at.bar, &count, Live::Polite);
         }
-        for (tool, r) in at.tools(g.saves()) {
-            let mut node = Node::new(Role::Button);
-            node.set_label(tool.label());
-            tree.push(Target::Read, r, node, g.focus == Some(tool));
+        let note = self.gallery_note(g);
+        if !note.is_empty() {
+            tree.notice(at.bar, &note, Live::Polite);
+        }
+        let mut picture = self.viewed().map(|(_, whole)| {
+            let mut node = Node::new(Role::Image);
+            node.set_label(name);
+            (g.place(at.room, whole), node)
+        });
+        let tools = at.tools(g.saves());
+        let after = tools.len();
+        for (k, (tool, r)) in tools.into_iter().enumerate() {
+            if tool == Tool::Next
+                && let Some((r, node)) = picture.take()
+            {
+                tree.plain(Target::Read, r, node);
+            }
+            let focused = g.focus == Some(tool);
+            let node = tree.control(Target::Viewer(k), r, Role::Button, tool.label(), focused);
+            if tool == Tool::Save && g.saving {
+                node.set_busy();
+            }
+        }
+        if let Some((r, node)) = picture {
+            tree.plain(Target::Read, r, node);
         }
         if g.video.is_some() {
-            self.accessible_clip_screen(tree);
+            self.accessible_clip_screen(tree, after);
         }
+    }
+    /// Puts the keyboard on control `k` of the picture or the video over the
+    /// whole window, or on entry `k` of the picture's menu.
+    pub(crate) fn focus_viewer(&mut self, k: usize) -> bool {
+        if self.clip_viewer_open() {
+            return self.focus_clip_screen(k);
+        }
+        let page = self.gallery_page();
+        let Some(g) = &mut self.images.gallery else {
+            return false;
+        };
+        let entries = g.entries().len();
+        if let Some(menu) = &mut g.menu {
+            if k < entries {
+                menu.cursor = k;
+            }
+            return k < entries;
+        }
+        let tools = places(page, g.many()).tools(g.saves());
+        g.focus = tools.get(k).map(|(tool, _)| *tool);
+        if let Some(video) = &mut g.video {
+            video.focus = None;
+        }
+        g.focus.is_some() || self.focus_clip_screen(k.saturating_sub(tools.len()))
     }
 }

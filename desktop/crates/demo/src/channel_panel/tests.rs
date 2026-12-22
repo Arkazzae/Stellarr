@@ -1098,6 +1098,17 @@ fn a_video_of_the_media_tab_plays_on_a_page_of_its_own() {
     }
     assert_eq!(order[..3], [None, None, Some(ClipPart::Surface)]);
     assert_eq!(order[7..], [Some(ClipPart::Full), None]);
+    // A reader goes to any of them.
+    let go = |c: &mut ChatScene, k| {
+        use crate::accessibility::{Snapshot, Target};
+        let tree = Snapshot::new(1., None, Some(c));
+        let mut items = tree.items.iter();
+        let item = items.find(|i| *i.target() == Target::Viewer(k)).unwrap();
+        assert!(item.focus(None, Some(c)));
+        c.clip_page().unwrap().focus
+    };
+    assert_eq!(go(&mut c, 2), Some(ClipPart::Surface));
+    assert_eq!(go(&mut c, 0), None);
     // Its button fills the window, and Escape comes back to the page.
     let press = |c: &mut ChatScene, r: Rect| {
         c.event(Event::Move(r.x + 5, r.y + 5), 0);

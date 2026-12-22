@@ -43,7 +43,7 @@ impl Item {
 pub(super) struct Menu {
     at: (i32, i32),
     /// The lit entry, which the pointer and the keys share.
-    cursor: usize,
+    pub(super) cursor: usize,
     pressed: Option<usize>,
 }
 impl Gallery {
@@ -202,10 +202,12 @@ impl ChatScene {
             web!("media.imageMenu")
         });
         tree.plain(Target::Read, place.card, node);
+        tree.enter();
         for (k, (item, r)) in entries.into_iter().zip(place.rows).enumerate() {
-            let mut node = Node::new(Role::MenuItem);
-            node.set_label(item.label(video));
-            tree.push(Target::Read, r, node, menu.cursor == k);
+            let lit = menu.cursor == k;
+            let name = item.label(video);
+            let node = tree.control(Target::Viewer(k), r, Role::MenuItem, name, lit);
+            node.add_action(accesskit::Action::Click);
         }
         true
     }

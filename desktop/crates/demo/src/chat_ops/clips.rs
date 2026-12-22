@@ -1221,25 +1221,34 @@ mod access {
             };
             let mut dialog = Node::new(Role::Dialog);
             dialog.set_label(spoken_name(screen.file()));
+            dialog.set_modal();
             tree.plain(Target::Read, stage, dialog);
             let outer = tree.enter();
-            self.accessible_clip_screen(tree);
+            self.accessible_clip_screen(tree, 0);
             tree.leave(outer);
         }
-        /// The controls of the video that has the window or the page.
-        pub(crate) fn accessible_clip_screen(&self, tree: &mut Snapshot) {
+        /// The controls of the video that has the window or the page, the
+        /// first of them the viewer's `from`th.
+        pub(crate) fn accessible_clip_screen(&self, tree: &mut Snapshot, from: usize) {
             let Some(screen) = self.clip_screen() else {
                 return;
             };
             let (f, full) = (screen.file(), self.clip_viewer_open());
             let clip = self.clip(&f.id);
-            for (part, r) in self.clip_screen_parts() {
+            for (k, (part, r)) in self.clip_screen_parts().into_iter().enumerate() {
                 let (name, role) = self.clip_name(f, clip, part, full);
-                let mut node = Node::new(role);
-                node.set_label(name);
-                values(&mut node, f, clip, part);
-                tree.push(Target::Read, r, node, screen.focus == Some(part));
+                let on = screen.focus == Some(part);
+                let node = tree.control(Target::Viewer(from + k), r, role, &name, on);
+                values(node, f, clip, part);
             }
+        }
+        /// Puts the keyboard on control `k` of that video.
+        pub(crate) fn focus_clip_screen(&mut self, k: usize) -> bool {
+            let part = self.clip_screen_parts().get(k).map(|(part, _)| *part);
+            if let (Some(_), Some(screen)) = (part, self.clip_screen_mut()) {
+                screen.focus = part;
+            }
+            part.is_some()
         }
     }
 }
