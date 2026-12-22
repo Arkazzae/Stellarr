@@ -49,6 +49,21 @@ fn the_window_sets_the_columns_and_the_tiles_fill_the_list() {
     }
 }
 
+/// The rows' tops are fractions, so a baseline taken from a tile's rounded
+/// edges is a pixel or two off. These are the web's own.
+#[test]
+fn emoji_stand_on_the_browsers_baselines() {
+    let at = Place {
+        rect: Rect::new(808, 261, 392, 438),
+        window: (1280, 800),
+        ..place(1280)
+    };
+    let g = grid(&open(&[":sun:"]), at);
+    let rows = g.cells.iter().filter(|c| c.section == 1 && c.col == 0);
+    let base = |c: &Tile| g.seat(c).line.top(21, 1.) + stellarr_ui::text::baseline(21);
+    let rows: Vec<_> = rows.take(5).map(base).collect();
+    assert_eq!(rows, [437, 474, 511, 548, 584]);
+}
 #[test]
 fn a_caption_stays_over_its_tiles_and_takes_their_presses() {
     let at = place(1280);

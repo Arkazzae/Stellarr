@@ -6,7 +6,7 @@ pub(crate) use access::EmojiStop;
 use stellarr_client::images::emoji::Catalog;
 use stellarr_ui::icons::draw as icon;
 use stellarr_ui::motion::{FAST, Pose};
-use stellarr_ui::text::{Face, LineBox, mono};
+use stellarr_ui::text::{Face, LineBox, draw_run, mono, run_advance};
 type Control = (Button, Rect, &'static str);
 
 /// Chrome lays a page out in 64ths of a pixel and rounds each edge when it
@@ -95,6 +95,23 @@ pub(crate) struct Ink {
     pub veil: Color,
     /// Whether the search's caret shows while it blinks.
     pub lit: bool,
+}
+
+/// Where an emoji stands: a character on a line as tall as it is large, or a
+/// picture from the server.
+struct Seat {
+    size: u32,
+    /// The middle of the line across, in 64ths.
+    middle: i32,
+    line: LineBox,
+    /// The corner of a picture of 24 px.
+    picture: (i32, i32),
+}
+impl Seat {
+    fn draw(&self, s: &mut Surface, glyph: &str, ink: Color) {
+        let left = i64::from(self.middle) - run_advance(glyph, self.size) as i64 / 2;
+        draw_run(s, left, self.line, glyph, self.size, ink)
+    }
 }
 
 /// A section's caption and tiles, in 64ths from the top of the list.
@@ -351,6 +368,29 @@ impl Grid {
             (px(left + self.tile.0) - x) as u32,
             (px(cell.top + self.tile.1) - y) as u32,
         )
+    }
+    /// The middle of what a tile holds: the characters on their baseline as
+    /// the browser rounds it, not by the tile's own rounded edges.
+    fn seat(&self, cell: &Tile) -> Seat {
+        const SIZE: i32 = 21;
+        const PICTURE: i32 = 24 * PX;
+        let left = self.left + cell.col as i32 * (self.tile.0 + PX);
+        let top = cell.top - self.offset * PX;
+        let over = 2 * top + self.tile.1 - SIZE * PX;
+        Seat {
+            size: SIZE as u32,
+            middle: left + self.tile.0 / 2,
+            line: LineBox::below(
+                SIZE as u32,
+                100 * SIZE as u32,
+                self.body.y,
+                (100 * over).div_euclid(2 * PX),
+            ),
+            picture: (
+                px(left + (self.tile.0 - PICTURE) / 2),
+                self.body.y + px(top + (self.tile.1 - PICTURE) / 2),
+            ),
+        }
     }
     /// A caption on the window: it stays at the top while its section's
     /// tiles go by, and leaves with the last of them.
@@ -734,8 +774,14 @@ impl Grid {
             };
             let back = s.ease("emoji.mark.back", g, back, FAST);
             s.rounded(r, 6, back);
-            let (cx, cy) = (r.x + r.width as i32 / 2, r.y + r.height as i32 / 2);
-            draw(s, cx - width(glyph, 16) as i32 / 2, cy - 9, glyph, 16, INK);
+            // In the middle of what the rail's line leaves.
+            let seat = Seat {
+                size: 16,
+                middle: self.rail.x * PX + (self.rail.width as i32 - 1) * PX / 2,
+                line: LineBox::centred_in(16, 1600, r.y, r.height),
+                picture: (0, 0),
+            };
+            seat.draw(s, glyph, INK);
             // The panel is all there is under it, so its colour over the
             // button is the button's own opacity.
             let level = s.ease("emoji.mark.level", g, level, FAST);
@@ -756,16 +802,16 @@ impl Grid {
             ink.tones.line_subtle,
         );
     }
-    fn glyph(&self, s: &mut Surface, p: &Panel, i: usize, size: u32, r: Rect, icons: &Catalog) {
+    /// What cell `i` shows, in `r`.
+    fn glyph(&self, s: &mut Surface, p: &Panel, i: usize, r: Rect, seat: Seat, icons: &Catalog) {
         let i = self.cell(i);
-        let (cx, cy) = (r.x + r.width as i32 / 2, r.y + r.height as i32 / 2);
+        let (x, y) = seat.picture;
         if let Some(row) = EMOJI.get(i) {
-            let x = cx - width(row.0, size) as i32 / 2;
-            draw(s, x, cy - (size as i32 + 2) / 2, row.0, size, INK);
+            seat.draw(s, row.0, INK);
         } else if let Some(name) = p.extra.emoji.get(i - EMOJI.len())
-            && !images::draw_emoji(s, icons, name, Rect::new(cx - 12, cy - 12, 24, 24))
+            && !images::draw_emoji(s, icons, name, Rect::new(x, y, 24, 24))
         {
-            label(s, r.x, cy - 7, r.x + r.width as i32, name, 12, BODY)
+            label(s, r.x, y + 5, r.x + r.width as i32, name, 12, BODY)
         }
     }
     fn draw_list(&self, s: &mut Surface, p: &Panel, tones: &Tones, icons: &Catalog) {
@@ -801,7 +847,7 @@ impl Grid {
                 if marked {
                     s.border(r, 6, 1, tones.accent_quiet)
                 }
-                self.glyph(s, p, cell.id, 21, r, icons);
+                self.glyph(s, p, cell.id, r, self.seat(cell), icons);
                 if self.ringed(p, &b) {
                     ring(s, r, 6, tones)
                 }
@@ -856,7 +902,13 @@ impl Grid {
         let own = self.cell(i);
         let code = self.code(p, i);
         let wide = EMOJI.get(own).map_or(24, |row| width(row.0, 22));
-        self.glyph(s, p, i, 22, Rect::new(r.x + 12, y, wide, h), icons);
+        let seat = Seat {
+            size: 22,
+            middle: (2 * (r.x + 12) + wide as i32) * PX / 2,
+            line: LineBox::centred_in(22, 2200, y, h - 1),
+            picture: (r.x + 12, y + (h as i32 - 24) / 2),
+        };
+        self.glyph(s, p, i, Rect::new(r.x + 12, y, wide, h), seat, icons);
         let mut limit = end;
         if own >= EMOJI.len() {
             let (tag, face) = (web!("emoji.fromServer"), Face::regular(11));
