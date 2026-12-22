@@ -1914,3 +1914,26 @@ fn the_wheel_eases_a_page_and_less_motion_does_not() {
     assert_eq!(login.scrolled(), limit - 50);
     smooth_scrolling(false);
 }
+
+#[test]
+fn a_reader_hears_which_field_was_refused_and_why() {
+    let named = |login: &Login, name: &str| {
+        let tree = crate::accessibility::Snapshot::new(1., Some(login), None);
+        let mut items = tree.items.into_iter().map(|i| i.node);
+        items.find(|n| n.label() == Some(name)).unwrap()
+    };
+    let mut login = Login::new(1280, 800, "https://example.test".into());
+    login.go(Page::Register);
+    let username = |login: &Login| named(login, web!("auth.register.username"));
+    let hint = web!("auth.register.usernameHint");
+    assert_eq!(username(&login).description(), Some(hint));
+    login.problem = Some((Some(Field::Username), "Zajęta.".into()));
+    let refused = username(&login);
+    assert_eq!(refused.invalid(), Some(accesskit::Invalid::True));
+    assert_eq!(refused.description(), Some(&*format!("{hint} Zajęta.")));
+    assert!(named(&login, web!("auth.password")).invalid().is_none());
+    // The line that stands for the form says that it is not all yet.
+    let mut login = signing_in(1280, 800);
+    login.opening();
+    assert!(named(&login, web!("auth.login.checking")).is_busy());
+}

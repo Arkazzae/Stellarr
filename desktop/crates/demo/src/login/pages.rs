@@ -56,6 +56,7 @@ impl Login {
         p.label(label, None, None);
         self.boxed(p, f, placeholder);
         if let Some(hint) = hint {
+            p.describe(Id::Field(f), hint);
             p.space(7);
             p.hint(hint);
         }

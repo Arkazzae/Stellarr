@@ -1467,7 +1467,7 @@ impl Login {
     /// cells are one input named by their label.
     pub(super) fn accessible_login(&self, tree: &mut accessibility::Snapshot) {
         use accessibility::live::Kind;
-        use accesskit::{Action, Live, Role, Toggled};
+        use accesskit::{Action, Invalid, Live, Role, Toggled};
         self.accessible_instead(tree);
         let (hits, said) = self.reading();
         let speak = |tree: &mut accessibility::Snapshot, after: usize| {
@@ -1487,6 +1487,9 @@ impl Login {
                 if let Some(live) = live {
                     node.set_live(live);
                     node.set_live_atomic();
+                }
+                if words.kind == Kind::Status && self.checking() {
+                    node.set_busy();
                 }
                 let n = said[..n].iter().filter(|w| w.kind == words.kind).count();
                 tree.plain(
@@ -1532,8 +1535,18 @@ impl Login {
                 node.set_expanded(self.apps.is_open());
                 node.add_action(Action::Click);
             }
-            if !hit.about.is_empty() {
-                node.set_description(hit.about.as_str());
+            // A refused field says why after its hint.
+            let refused = matches!(hit.id, Id::Field(f) if self.invalid(f));
+            let mut about = hit.about.clone();
+            if refused && let Some((_, message)) = &self.problem {
+                node.set_invalid(Invalid::True);
+                if !about.is_empty() {
+                    about.push(' ');
+                }
+                about.push_str(message);
+            }
+            if !about.is_empty() {
+                node.set_description(about);
             }
             if let Id::Field(f) = hit.id
                 && f.read()

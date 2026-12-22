@@ -266,6 +266,12 @@ impl<'a> Pen<'a> {
             about: String::new(),
         });
     }
+    /// What a reader hears of the control `id` after its name.
+    pub fn describe(&mut self, id: Id, words: &str) {
+        if let Some(hit) = self.hits.iter_mut().rev().find(|h| h.id == id) {
+            words.clone_into(&mut hit.about);
+        }
+    }
     /// The words drawn from `top` down to where the pen is now.
     pub fn say(&mut self, top: i32, kind: Kind, words: &str) {
         let rect = Rect::new(self.x, px(top), self.w, tall(top, (self.y - top).max(0)));
