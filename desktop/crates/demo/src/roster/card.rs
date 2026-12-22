@@ -6,6 +6,7 @@
 use super::*;
 use crate::accessibility::{Snapshot, Target, typed::Wrap};
 use crate::controls::Place;
+use crate::dialog::VIEW_IN;
 use crate::inline::profile::{Leads, Profile};
 use crate::select::{CardWords, List, Page};
 use crate::shell::{VEIL, VEIL_HOT};
@@ -1031,11 +1032,31 @@ impl ChatScene {
         }
     }
 
+    /// The open card. It comes in as `.anchored` does and is gone at once,
+    /// so only a card that is open is asked for; another person's comes in
+    /// anew.
     pub(crate) fn paint_card(&self, s: &mut Surface) {
         let Some(c) = &self.shell.card else { return };
         let Some(l) = self.card_layout() else {
             return;
         };
+        let pose = s.play("person.card", &c.id, &VIEW_IN);
+        let corner = (l.rect.x, l.rect.y);
+        s.group(pose, l.rect, |s| {
+            s.place(("person.card", &c.id), corner, |s| {
+                self.paint_card_box(s, c, &l)
+            })
+        });
+        let title = l.hit(self.pointer).and_then(|b| self.card_title(b));
+        if let Some(words) = title.filter(|_| !self.shell.coarse && c.pressed.is_none()) {
+            let on =
+                |(at, _): &&(Rect, Button)| self.pointer.is_some_and(|(x, y)| at.contains(x, y));
+            if let Some((at, _)) = l.buttons.iter().find(on) {
+                self.title_note(s, words, *at, words);
+            }
+        }
+    }
+    fn paint_card_box(&self, s: &mut Surface, c: &Card, l: &Layout) {
         let r = l.rect;
         let (tones, sheet) = (&self.appearance.tones, &l.sheet);
         s.shadow(r, RADIUS, 8, 24, tones.elev_drawer);
@@ -1043,7 +1064,7 @@ impl ChatScene {
         s.with_clip(r, |s| {
             let member = self.card_person(c).filter(|_| c.posted.is_none());
             if let Some(m) = member {
-                self.paint_banner(s, &l, c, m);
+                self.paint_banner(s, l, c, m);
             }
             let face = l.put(Rect::new(PAD, sheet.face, FACE, FACE));
             let presence = member.map(|m| m.presence.as_str());
@@ -1073,7 +1094,7 @@ impl ChatScene {
                 let at = l.put(Rect::new(PAD, *y, 0, 0));
                 words.paint_picked(s, at.x, at.y, self.pick_on_card());
             }
-            self.paint_card_field(s, &l, c);
+            self.paint_card_field(s, l, c);
             for (b, r, glyph) in &sheet.tools {
                 let r = l.put(*r);
                 let hot = l.hit(self.pointer) == Some(b);
@@ -1102,14 +1123,6 @@ impl ChatScene {
                 crate::social::draw_thumb(s, r, l.at, l.limit);
             }
         });
-        let title = l.hit(self.pointer).and_then(|b| self.card_title(b));
-        if let Some(words) = title.filter(|_| !self.shell.coarse && c.pressed.is_none()) {
-            let on =
-                |(at, _): &&(Rect, Button)| self.pointer.is_some_and(|(x, y)| at.contains(x, y));
-            if let Some((at, _)) = l.buttons.iter().find(on) {
-                self.title_note(s, words, *at, words);
-            }
-        }
     }
     fn paint_banner(&self, s: &mut Surface, l: &Layout, c: &Card, m: &Member) {
         let r = l.put(Rect::new(0, 0, l.rect.width, BANNER as u32));

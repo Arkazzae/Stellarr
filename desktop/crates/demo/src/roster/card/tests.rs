@@ -812,3 +812,35 @@ fn what_is_selected_on_a_card_lies_on_a_band_of_its_own() {
     let bio = top + 21 + 4;
     assert_eq!(pixel(&picked, bio), pixel(&plain, bio));
 }
+
+/// `viewIn` as a card opens. It has no way out, as on the web.
+#[test]
+fn a_card_comes_in_and_is_gone_at_once() {
+    use stellarr_ui::motion::{Reduce, STANDARD};
+    let mut scene = fixture(1280, 800, "invite");
+    scene.steady_caret();
+    let mut s = Surface::recorder(1280, 800);
+    // The groups on their way, whether anything is drawn, and whether the
+    // next frame changes it.
+    let mut draw = |scene: &ChatScene, now| {
+        s.frame(now, Reduce::Off);
+        s.reset();
+        scene.paint_card(&mut s);
+        let groups: Vec<f32> = s.layers().iter().map(|l| l.opacity).collect();
+        let drawn = !s.commands().is_empty();
+        (groups, drawn, s.next_frame() == Some(now))
+    };
+    let half = vec![STANDARD.at(0.5)];
+    let rests = (vec![], true, false);
+    assert!(!draw(&scene, 0).1);
+    assert_eq!(draw(&scene, 70), (half.clone(), true, true));
+    assert_eq!(draw(&scene, 140), rests);
+    // Another person's card comes in anew.
+    scene.pointer = None;
+    scene.show_card(2);
+    assert!(!draw(&scene, 2000).1);
+    assert_eq!(draw(&scene, 2070).0, half);
+    scene.event(Event::Key(Key::Escape), 0);
+    assert!(scene.shell.card.is_none());
+    assert_eq!(draw(&scene, 2080), (vec![], false, false));
+}
