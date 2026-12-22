@@ -146,6 +146,7 @@ fn a_channel_that_waits_greys_its_box_and_not_its_name() {
             name: "#general".into(),
             on: true,
             off,
+            rest: 0,
         };
         row.draw(&s, &mut paper, Rect::new(0, 0, 300, 50), State::default());
         paper.pixels().to_vec()
@@ -156,4 +157,28 @@ fn a_channel_that_waits_greys_its_box_and_not_its_name() {
         rows.flat_map(|row| row[4 * 20..].iter().copied()).collect()
     };
     assert_eq!(names(&waits), names(&free));
+}
+
+/// `label.sec-row` with a check box: 50.4 px and the rule over it, and no
+/// hand over any of it.
+#[test]
+fn a_channel_to_tick_is_a_label_as_in_the_browser() {
+    let mut s = opened(1280, 800, ADMIN, "owner", Pane::Bots);
+    let rooms = ["a", "b", "c", "d", "e", "f"];
+    let ResultView::Admin(Panel::Bots(list)) = catalogue(false, false) else {
+        unreachable!()
+    };
+    let mut list = Arc::into_inner(list).unwrap();
+    list.channels = rooms.map(|id| (id.into(), id.into())).into();
+    s.sheet.bots.list = Some(Arc::new(list));
+    press(&mut s, |a| *a == Act::BotOpen("kostka".into()));
+    let tops: Vec<_> = rooms
+        .iter()
+        .map(|id| s.sheet_frame().rect(&Hit::Act(Act::BotRoom((*id).into()))))
+        .map(|at| at.unwrap().0.y)
+        .collect();
+    assert!((256..=257).contains(&(tops[5] - tops[0])), "{tops:?}");
+    press(&mut s, |a| *a == Act::BotRoom("c".into()));
+    assert_eq!(s.sheet.bots.rooms, ["c"]);
+    assert_eq!(s.server_sheet_cursor(), Cursor::Default);
 }

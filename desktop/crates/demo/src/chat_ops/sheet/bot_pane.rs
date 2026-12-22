@@ -1,11 +1,13 @@
 //! The bots pane, as the web's: the instance's bots for the owner, a review
 //! before anything is installed, and what an installed bot does here.
+use super::form::boxed;
 use super::frame::{Frame, Paint};
 use super::panes::{Block, Tone, button};
 use super::piece::{Drawn, Piece, Said};
 use super::prose::Prose;
 use super::rows::{DETAIL, End, NAME, Row, Words};
 use super::*;
+use crate::appearance::rows::{TITLE, px, snap};
 use crate::controls::{Place, State};
 use stellarr_client::chat_ops::admin::bots::{
     Action as Bot, App, Catalogue, Change as Difference, ChangeSet, Entry, Party,
@@ -323,6 +325,7 @@ impl ChatScene {
                 name: format!("#{name}"),
                 on: self.sheet.bots.rooms.contains(id),
                 off: self.sheet.busy(),
+                rest: 0,
             }))
         }));
     }
@@ -559,14 +562,25 @@ struct Tick {
     name: String,
     on: bool,
     off: bool,
+    /// How far its top is from the pixel it is drawn on, in 64ths of one.
+    rest: i32,
+}
+impl Tick {
+    /// `.sec-row`: 14 px over and under the name's line.
+    const TALL: i32 = px(28) + TITLE.line();
 }
 impl Piece for Tick {
-    fn place(self: Box<Self>, f: &mut Frame, at: Rect) -> u32 {
-        let row = Rect::new(at.x, at.y, at.width, 50);
+    fn place(mut self: Box<Self>, f: &mut Frame, at: Rect) -> u32 {
+        self.rest = f.rest;
+        let row = boxed(at.x, px(at.y) + f.rest, at.width, Self::TALL);
         let act = Act::BotRoom(self.id.clone());
         f.targets.push((row, Hit::Act(act), true));
         f.paint.push(Paint::Own(row, self));
-        50
+        f.spare = Self::TALL - px(row.height as i32);
+        row.height
+    }
+    fn under_rule(&self) -> bool {
+        true
     }
     #[cfg(test)]
     fn words(&self) -> String {
@@ -575,16 +589,17 @@ impl Piece for Tick {
 }
 impl Drawn for Tick {
     fn draw(&self, c: &ChatScene, s: &mut Surface, r: Rect, at: State) {
-        let mark = Rect::new(r.x, r.y + 18, 13, 13);
+        let top = px(r.y) + self.rest;
+        let mark = Rect::new(r.x, snap(top + (Self::TALL - px(13)) / 2), 13, 13);
         let at = State {
             off: self.off,
             ..at
         };
         c.kit(Place::Sheet, CARD).check(s, mark, self.on, at);
         let room = r.width.saturating_sub(29);
-        let name = crate::shell::ellipsize_face(&self.name, NAME, room);
-        let y = r.y + 14 + centred_in(14, 14 * 160, 22);
-        NAME.draw(s, r.x + 29, y, &name, INK);
+        let name = crate::shell::ellipsize_face(&self.name, TITLE.face(), room);
+        let y = TITLE.at(top + px(14));
+        TITLE.face().draw(s, r.x + 29, y, &name, INK);
     }
     fn said(&self) -> Said {
         Said {
