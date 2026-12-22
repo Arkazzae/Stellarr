@@ -275,6 +275,7 @@ impl ChatScene {
             || self.live.is_some()
             || self.overlay()
             || self.shell.drawer
+            || self.bar_shown(shell::Scrolled::Room)
         {
             self.draw(s);
             return;
@@ -289,14 +290,14 @@ impl ChatScene {
     }
     fn paint_region(&self, s: &mut Surface, region: Rect) {
         let front = self.front();
-        let (v, x) = (front.view, front.text());
+        let (view, v, x) = (front.view, front.strip(), front.text());
         let washed = self.washed_entries();
         self.note_spot();
         let tones = &self.appearance.tones;
         let wash = self.wash(s);
         s.with_clip(region, |s| {
-            s.fill(v, ROOM);
-            self.wallpaper(s, v);
+            s.fill(view, ROOM);
+            self.wallpaper(s, view);
             for i in front.timeline.visible() {
                 let y = front.row_y(i);
                 let h = front.timeline.height(i);
@@ -342,6 +343,7 @@ impl ChatScene {
             }
             self.paint_older(s);
             self.paint_entries_over(s);
+            self.paint_scroll_bar(s, shell::Scrolled::Room);
         });
     }
     /// A block's own lines over its first message: the reply line, the

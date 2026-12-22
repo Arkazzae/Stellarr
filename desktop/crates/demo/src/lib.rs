@@ -432,6 +432,7 @@ impl ChatScene {
             .saturating_sub(self.footer_height_at(width, false));
         next.compact_actions = self.live.is_some() && width < 768;
         next.measure = self.appearance.style.line();
+        next.bar = self.geometry.bar;
         if !self.room_in_call() {
             self.panel.constrain(&mut next);
         }
@@ -451,20 +452,18 @@ impl ChatScene {
         let narrow = width < 768;
         let turned = std::mem::replace(&mut self.appearance.style.narrow, narrow) != narrow;
         let around = next.around(self.appearance.style);
+        let again = turned || next.column() != self.geometry.column();
         for room in &mut self.rooms {
             room.timeline.set_padding(around);
-            if turned || next.column() != self.geometry.column() {
-                let heights: Vec<_> = room
-                    .messages
-                    .iter()
-                    .map(|r| r.height(next.column(), self.appearance.style))
-                    .collect();
-                room.timeline.reflow(&heights, next.viewport.height);
-            } else {
+            if !again {
                 room.timeline.set_viewport_height(next.viewport.height);
             }
         }
         self.geometry = next;
+        if again {
+            self.measure_rooms();
+        }
+        self.fit_room();
         // A taller window, or the column of faces, may end the list sooner.
         self.shell.roster_y = self.shell.roster_y.min(self.roster_most());
         self.reflow_thread();
@@ -908,6 +907,7 @@ impl ChatScene {
     /// draws first then.
     pub fn advance(&mut self, now_ms: u64) -> Advance {
         let scrolling = self.smooth_tick(now_ms);
+        self.fit_room();
         self.expire_typing(now_ms);
         self.animate_gallery(now_ms);
         self.tick_gifs(now_ms);

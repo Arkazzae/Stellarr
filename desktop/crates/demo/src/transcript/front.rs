@@ -11,19 +11,28 @@ const FACE: i32 = 52;
 pub(crate) struct Front<'a> {
     pub messages: &'a [Row],
     pub timeline: &'a Timeline,
-    /// The strip the rows are drawn in.
+    /// What the rows scroll in, their scrollbar included.
     pub view: Rect,
+    /// The scrollbar's width while the rows overflow, else 0.
+    pub bar: u32,
     /// The room at both sides of the rows.
     pub pad: i32,
     /// The widest a message's text gets.
     pub column: u32,
-    /// Where the rows' own area ends, `pad` included.
+    /// Where the rows' own area ends, `pad` included and the scrollbar not.
     pub end: i32,
     /// The rows' text size and the air around them.
     pub style: Type,
 }
 
 impl Front<'_> {
+    /// The strip the rows lie in, beside the scrollbar.
+    pub(crate) fn strip(&self) -> Rect {
+        Rect {
+            width: self.view.width.saturating_sub(self.bar),
+            ..self.view
+        }
+    }
     /// The left edge of the faces.
     pub(crate) fn left(&self) -> i32 {
         self.view.x + self.pad
@@ -68,10 +77,48 @@ impl ChatScene {
             messages: &room.messages,
             timeline: &room.timeline,
             view: g.viewport,
+            bar: g.bar,
             pad: g.padding(),
             column: g.column(),
-            end: g.end(),
+            end: g.end() - g.bar as i32,
             style: self.appearance.style,
+        }
+    }
+    /// Takes the scrollbar's 8 px from the open room's messages once they
+    /// overflow and gives them back once they fit. An empty room keeps what
+    /// it had, so that the next history is measured once.
+    pub(crate) fn fit_room(&mut self) {
+        // The stage's window has a geometry of its own.
+        if self.in_popout() || self.room().messages.is_empty() {
+            return;
+        }
+        let overflows = |c: &Self| c.room().timeline.max_offset() > 0;
+        let on = overflows(self);
+        if on == (self.geometry.bar > 0) {
+            return;
+        }
+        self.lay_bar(on);
+        // A picture is taller in the wider column. The browser keeps the
+        // bar of what overflows without it.
+        if !on && overflows(self) {
+            self.lay_bar(true);
+        }
+    }
+    fn lay_bar(&mut self, on: bool) {
+        let column = self.geometry.column();
+        self.geometry.bar = if on { shell::BAR } else { 0 };
+        if self.geometry.column() != column {
+            self.measure_rooms();
+        }
+    }
+    /// Measures every room's rows again for the column and the type of now.
+    pub(crate) fn measure_rooms(&mut self) {
+        let (column, style) = (self.geometry.column(), self.appearance.style);
+        for room in &mut self.rooms {
+            let rows = room.messages.iter();
+            let heights: Vec<_> = rows.map(|m| m.height(column, style)).collect();
+            let view = self.geometry.viewport.height;
+            room.timeline.reflow(&heights, view);
         }
     }
     /// The rows on screen.

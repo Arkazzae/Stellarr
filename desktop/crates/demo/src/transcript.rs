@@ -290,6 +290,15 @@ impl ChatScene {
     fn under_panel(&self, x: i32, y: i32) -> bool {
         self.panel.open && self.panel_rect().contains(x, y)
     }
+    /// Whether the pointer at `(x, y)` is on the transcript, its scrollbar
+    /// included, with nothing over it.
+    pub(crate) fn over_transcript(&self, x: i32, y: i32) -> bool {
+        self.entries_open()
+            && self.geometry.viewport.contains(x, y)
+            && !self.under_panel(x, y)
+            && !self.under_layer(x, y)
+            && !self.latest_rect().is_some_and(|r| r.contains(x, y))
+    }
     /// The row whose entry holds the pointer.
     fn entry_at(&self, x: i32, y: i32) -> Option<usize> {
         if !self.geometry.viewport.contains(x, y) || !self.entries_open() || self.under_panel(x, y)
@@ -329,7 +338,11 @@ impl ChatScene {
     /// entry for.
     pub(crate) fn pointed_entry(&self) -> Option<usize> {
         let (x, y) = self.pointer?;
-        if !self.entries_open() || self.under_panel(x, y) || self.under_layer(x, y) {
+        if !self.entries_open()
+            || self.bar_held()
+            || self.under_panel(x, y)
+            || self.under_layer(x, y)
+        {
             return None;
         }
         let kept = match self.focus.hovered {

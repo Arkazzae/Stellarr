@@ -312,14 +312,9 @@ impl ChatScene {
             let around = self.geometry.around(style);
             for room in &mut self.rooms {
                 room.timeline.set_padding(around);
-                let heights: Vec<_> = room
-                    .messages
-                    .iter()
-                    .map(|m| m.height(self.geometry.column(), style))
-                    .collect();
-                room.timeline
-                    .reflow(&heights, self.geometry.viewport.height);
             }
+            self.measure_rooms();
+            self.fit_room();
         }
     }
     pub fn system_scheme(&mut self, light: bool) {

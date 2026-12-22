@@ -301,8 +301,10 @@ pub(super) struct Geometry {
     /// a panel docked beside it. What the web decides by the room's width
     /// (`@container room-view`) goes by this one's.
     pub view: Rect,
-    /// The messages' part of the view.
+    /// The messages' part of the view, their scrollbar included.
     pub viewport: Rect,
+    /// What the scrollbar takes off that, see [ChatScene::fit_room].
+    pub bar: u32,
     pub field: Rect,
     pub text: Rect,
     pub send: Rect,
@@ -371,6 +373,8 @@ impl Geometry {
             h,
             view: Rect::new(x, head, width, h.saturating_sub(head as u32)),
             viewport,
+            // Most histories are longer than their room.
+            bar: scroll_bar::WIDTH,
             field,
             text,
             send,
@@ -401,6 +405,7 @@ impl Geometry {
     pub fn column(&self) -> u32 {
         self.viewport
             .width
+            .saturating_sub(self.bar)
             .saturating_sub(52 + 2 * self.padding() as u32 + 34 * u32::from(self.compact_actions))
             .min(self.measure)
     }
@@ -547,6 +552,7 @@ impl ChatScene {
         }
     }
     pub(super) fn refresh(&mut self) {
+        self.fit_room();
         self.focus.hovered = self.hit();
         self.fade = Fade::settled(self.focus.hovered.is_some());
     }
@@ -578,7 +584,7 @@ impl ChatScene {
     pub(super) fn hover_row(&self) -> Option<usize> {
         let (x, y) = self.pointer?;
         let front = self.front();
-        if !front.view.contains(x, y)
+        if !front.strip().contains(x, y)
             || self.overlay()
             || self.shell.drawer
             || self.room_in_call()
@@ -1648,4 +1654,4 @@ pub(crate) use media::{
 };
 pub use media::{Edge, PIP_SIZE, POPOUT_SIZE, PipInput, Windows};
 pub(crate) use motion::{SideKey, fade, mix};
-pub(crate) use scroll_bar::{Bar, Scrolled};
+pub(crate) use scroll_bar::{Bar, Scrolled, WIDTH as BAR};

@@ -24,7 +24,7 @@ impl ChatScene {
         if !self.room().messages.first().is_some_and(|r| r.band) {
             return None;
         }
-        let v = self.geometry.viewport;
+        let v = self.channel_front().strip();
         let w = (width(self.older_label(), 12) + 20).min(v.width);
         Some(Rect::new(
             v.x + (v.width - w) as i32 / 2,

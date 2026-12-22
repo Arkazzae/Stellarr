@@ -1,16 +1,18 @@
-//! The web's scrollbar beside the rail's list and the servers: 8 px of the
-//! width, taken only while the content overflows, with a mark 3 px wide and
-//! at most 48 px long in the middle of the thumb. The whole thumb can be
-//! dragged, and a press past it moves a page.
+//! The web's scrollbar beside the rail's list, the servers and the room's
+//! messages: 8 px of the width, taken only while the content overflows, with
+//! a mark 3 px wide and at most 48 px long in the middle of the thumb. The
+//! whole thumb can be dragged, and a press past it moves a page.
 use super::*;
 
-const WIDTH: u32 = 8;
+pub(crate) const WIDTH: u32 = 8;
 
-/// What scrolls beside the room.
+/// What scrolls in the window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Scrolled {
     Rail,
     Servers,
+    /// The open room's messages.
+    Room,
 }
 /// What the pointer does to the bars.
 #[derive(Default)]
@@ -101,6 +103,11 @@ impl ChatScene {
                     self.shell.server_y,
                 )
             }
+            Scrolled::Room => {
+                let t = &self.room().timeline;
+                let px = |y: u64| i32::try_from(y).unwrap_or(i32::MAX);
+                (self.geometry.viewport, px(t.full_height()), px(t.offset()))
+            }
         };
         let bar = Bar { view, tall, at };
         (bar.most() > 0 && view.width > WIDTH && view.height > 0).then_some(bar)
@@ -109,14 +116,29 @@ impl ChatScene {
         match what {
             Scrolled::Rail => self.shell.rail_y = at,
             Scrolled::Servers => self.shell.server_y = at,
+            Scrolled::Room => {
+                self.stop_glide();
+                self.rooms[self.active].timeline.scroll_to(at as u64);
+                self.scrolled();
+            }
         }
     }
-    /// The bar under the pointer, and whether that is its thumb.
+    /// Whether a thumb is held. The browser keeps the pointer on the bar
+    /// until then: nothing lights under it.
+    pub(crate) fn bar_held(&self) -> bool {
+        self.shell.bars.held.is_some()
+    }
+    /// The bar whose box is under the pointer, and whether that is its
+    /// thumb.
     fn pointed_bar(&self) -> Option<(Scrolled, bool)> {
-        let (x, y) = self.pointer.filter(|_| self.rail_shown())?;
-        [Scrolled::Rail, Scrolled::Servers]
+        let (x, y) = self.pointer?;
+        [Scrolled::Room, Scrolled::Rail, Scrolled::Servers]
             .into_iter()
-            .filter(|&what| what == Scrolled::Rail || !self.overlay())
+            .filter(|&what| match what {
+                Scrolled::Room => self.over_transcript(x, y),
+                Scrolled::Rail => self.rail_shown(),
+                Scrolled::Servers => self.rail_shown() && !self.overlay(),
+            })
             .find_map(|what| {
                 let bar = self.scroll_bar(what)?;
                 bar.view
@@ -165,14 +187,13 @@ impl ChatScene {
         }
         true
     }
-    /// The rail's mark shows under the pointer or while the keyboard is in
-    /// the list, as `:hover` and `:focus-within` have it; the servers' always.
-    pub(super) fn paint_scroll_bar(&self, s: &mut Surface, what: Scrolled) {
-        let held = self.shell.bars.held.is_some_and(|h| h.0 == what);
-        let over = self.pointed_bar().filter(|p| p.0 == what);
-        let inside = matches!(
-            self.focus.focused,
-            Some(
+    /// The rail's mark and the room's show under the pointer or while the
+    /// keyboard is among the rows, as `:hover` and `:focus-within` have it;
+    /// the servers' always.
+    pub(crate) fn bar_shown(&self, what: Scrolled) -> bool {
+        let inside = |c: Control| match what {
+            Scrolled::Rail => matches!(
+                c,
                 Events
                     | Group(_)
                     | Channel(_)
@@ -184,11 +205,33 @@ impl ChatScene {
                     | ChannelCog(_)
                     | VoiceCog(_)
                     | RailSettings(Some(_))
-            )
-        );
-        if what == Scrolled::Rail && !held && over.is_none() && !inside {
+            ),
+            Scrolled::Servers => true,
+            Scrolled::Room => {
+                transcript::entry_of(c).is_some()
+                    || matches!(
+                        c,
+                        Control::Older
+                            | Control::RowAt(_)
+                            | Control::More(_)
+                            | Control::Preview(..)
+                            | Control::Clip(..)
+                            | Control::Picture(..)
+                            | Control::Fetch(..)
+                    )
+            }
+        };
+        what == Scrolled::Servers
+            || self.shell.bars.held.is_some_and(|h| h.0 == what)
+            || self.pointed_bar().is_some_and(|p| p.0 == what)
+            || self.focus.focused.is_some_and(inside)
+    }
+    pub(crate) fn paint_scroll_bar(&self, s: &mut Surface, what: Scrolled) {
+        if !self.bar_shown(what) {
             return;
         }
+        let held = self.shell.bars.held.is_some_and(|h| h.0 == what);
+        let over = self.pointed_bar().filter(|p| p.0 == what);
         let Some(bar) = self.scroll_bar(what) else {
             return;
         };
@@ -292,5 +335,56 @@ mod tests {
             s.shell.rail_y,
             bar.most().min(bar.view.height as i32 * 7 / 8)
         );
+    }
+
+    /// Every row as high as the column of now makes it.
+    fn measured(s: &ChatScene) -> bool {
+        let (column, style) = (s.geometry.column(), s.appearance.style);
+        let room = s.room();
+        (0..room.messages.len())
+            .all(|i| room.timeline.height(i) == room.messages[i].height(column, style))
+    }
+
+    #[test]
+    fn messages_give_up_eight_pixels_while_they_overflow() {
+        // Under 1024 px the words fill the whole column.
+        let mut s = ChatScene::new(900, 600, 12);
+        let (wide, column) = (s.entry_rect(0).width, s.geometry.column());
+        assert!(s.scroll_bar(Scrolled::Room).is_some() && measured(&s));
+        s.resize(900, 6000);
+        assert!(s.scroll_bar(Scrolled::Room).is_none() && measured(&s));
+        assert_eq!(s.entry_rect(0).width, wide + 8);
+        assert_eq!(s.geometry.column(), column + 8);
+        s.resize(900, 600);
+        assert_eq!((s.entry_rect(0).width, measured(&s)), (wide, true));
+        assert!(s.room().following());
+    }
+
+    #[test]
+    fn a_held_thumb_scrolls_the_room_and_lights_no_message() {
+        let mut s = ChatScene::new(1280, 720, 200);
+        let bar = s.scroll_bar(Scrolled::Room).unwrap();
+        let (thumb, x) = (bar.thumb(), bar.track().x + 4);
+        assert_eq!(
+            thumb.y + thumb.height as i32,
+            bar.track().y + bar.track().height as i32
+        );
+        assert!(!s.bar_shown(Scrolled::Room));
+        s.event(Event::Move(x, thumb.y), 0);
+        assert!(s.bar_shown(Scrolled::Room));
+        s.event(Event::Down, 0);
+        // Off the bar to the left, over the messages.
+        let ways = [120, 140, 160, 180, 200];
+        for up in ways {
+            s.event(Event::Move(x - 300, thumb.y - up), 10);
+            let at = bar.under(thumb.y - up) as u64;
+            assert_eq!(s.room().timeline.offset(), at);
+            assert_eq!(s.washed_entries(), [None; 2]);
+        }
+        s.event(Event::Up, 20);
+        assert!(ways.iter().any(|up| {
+            s.event(Event::Move(x - 300, thumb.y - up), 30);
+            s.washed_entries()[1].is_some()
+        }));
     }
 }
