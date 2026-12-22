@@ -20,6 +20,8 @@ const PIN: usize = 6;
 const GAP: i32 = 16;
 /// The least of a body that is worth scrolling under a header that stays.
 const LEAST: i32 = 96;
+/// The browser's own box to tick.
+const TICK: u32 = 13;
 /// `.fld-lab` with the space under it.
 const LABEL: i32 = 27;
 /// `.set-input` with `n` lines of `size` px.
@@ -76,7 +78,8 @@ enum Piece {
     Pair,
     Code(Vec<String>),
     Recovery(Vec<String>),
-    Tick(Vec<String>),
+    /// The words with how far in each line starts, see [`tick_lines`].
+    Tick(Vec<(i32, String)>),
     Note(Vec<String>),
     Refusal(Vec<String>),
     Link(&'static str),
@@ -323,6 +326,20 @@ impl Panel {
 fn note_height(n: usize) -> i32 {
     (1885 * n as i32 + 50) / 100
 }
+/// The words beside a box to tick, which stands in their first line like a
+/// word of it, and how far in each line of them starts.
+fn tick_lines(words: &str, room: u32) -> Vec<(i32, String)> {
+    let after = TICK + width(" ", 15);
+    let face = Face::regular(15);
+    let mut lines = face.wrap(words, room.saturating_sub(after));
+    let first = lines.next().unwrap_or("");
+    let rest = words[first.len()..].trim_start();
+    let mut lines = vec![(after as i32, first.to_owned())];
+    if !rest.is_empty() {
+        lines.extend(face.wrap(rest, room).map(|l| (0, l.to_owned())))
+    }
+    lines
+}
 fn owned<'a>(lines: impl Iterator<Item = &'a str>) -> Vec<String> {
     lines.map(str::to_owned).collect()
 }
@@ -533,20 +550,11 @@ impl ChatScene {
             inner as u32,
             (total - from - foot).max(0) as u32,
         );
-        let n = card.foot.len() as i32;
-        let share = (inner - 12 * (n - 1)) / n.max(1);
-        let foot = (0..n)
-            .map(|i| {
-                // The last one takes what the division leaves.
-                let left = x + pad + (share + 12) * i;
-                let wide = if i + 1 == n {
-                    x + pad + inner - left
-                } else {
-                    share
-                };
-                let top = y + total - border - under - button_h;
-                Rect::new(left, top, wide.max(0) as u32, button_h as u32)
-            })
+        let looks: Vec<_> = card.foot.iter().map(|(_, _, look, _)| *look).collect();
+        let top = y + total - border - under - button_h;
+        let foot = crate::chat_ops::card::shares(inner as u32, 12, &looks)
+            .into_iter()
+            .map(|(from, wide)| Rect::new(x + pad + from, top, wide, button_h as u32))
             .collect();
         let cross = if phone { 44 } else { 36 };
         let inset = border + if phone { 8 } else { 14 };
@@ -604,8 +612,7 @@ impl ChatScene {
                 let rows = lines.len().max(3) as i32;
                 let h = LABEL + input_height(size, rows);
                 parts.push((h, Piece::Recovery(lines)));
-                // The box stands in the first line, like a word of it.
-                let words = owned(wrap(web!("e2ee.recovery.saved"), 15, room - 17));
+                let words = tick_lines(web!("e2ee.recovery.saved"), room);
                 parts.push((24 * words.len() as i32, Piece::Tick(words)));
                 if *password {
                     parts.push((input, Piece::Field(web!("e2ee.password.label"))));
@@ -848,9 +855,12 @@ impl ChatScene {
                     ..self.held(&Button::Saved)
                 };
                 let kit = self.kit(FOOT, ROOM);
-                kit.check(s, Rect::new(x, y + 6, 13, 13), p.saved, at);
-                for (i, t) in lines.iter().enumerate() {
-                    draw(s, x + 17, y + 24 * i as i32 + centred(15, 24), t, 15, INK);
+                // It stands on the words' baseline.
+                let foot = y + centred(15, 24) + baseline(15);
+                let r = Rect::new(x, foot - TICK as i32, TICK, TICK);
+                kit.check(s, r, p.saved, at);
+                for (i, (from, t)) in lines.iter().enumerate() {
+                    draw(s, x + from, y + 24 * i as i32 + centred(15, 24), t, 15, INK);
                 }
             }
             Piece::Note(lines) => notes(s, lines, middle, DIM),
@@ -992,6 +1002,26 @@ mod tests {
             scene.social.security = None;
             assert_eq!(draw(&scene, s, 201, Reduce::Off), gone);
         }
+    }
+
+    /// Chrome's places at 1280 x 800, where a card's inside begins at 441.
+    #[test]
+    fn a_steps_foot_and_its_box_to_tick_stand_as_in_the_browser() {
+        let mut scene = locked(1280, 800);
+        scene.social.security = Some(Security::Backup(Secret::new(typed())));
+        scene.social.saved = true;
+        let across = |b| at(&scene, &b).map(|r| (r.x, r.width));
+        // The one with a border is wider by it.
+        assert_eq!(across(Button::Back), Some((441, 194)));
+        assert_eq!(across(Button::Confirm), Some((647, 192)));
+        // A space stands between the box and the words, and what does not
+        // fit beside the box goes under it.
+        let words = "one two three four five six seven eight nine ten";
+        assert_eq!(tick_lines(words, 398), [(16, words.to_owned())]);
+        let lines = tick_lines(words, 200);
+        assert_eq!((lines[0].0, lines[1].0), (16, 0));
+        let said: Vec<_> = lines.iter().map(|(_, t)| t.as_str()).collect();
+        assert_eq!(said.join(" "), words);
     }
 
     #[test]
