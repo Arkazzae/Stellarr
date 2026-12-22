@@ -277,3 +277,43 @@ fn every_control_has_room_of_its_own() {
         }
     }
 }
+/// `.stageWithWallpaper`: the servers' part lets a white wallpaper through
+/// whole, the list and the room 40 % of it, and none of it leaves the round
+/// corners.
+#[test]
+fn the_miniature_shows_the_wallpaper_inside_its_corners() {
+    use stellarr_client::images::{Wall, Wallpaper};
+    let mut c = scene(1280, 800);
+    with_picture(&mut c);
+    let look = c.appearance.current.wallpaper.as_mut().unwrap();
+    (look.shade, look.blur) = (0, 12);
+    let white = Wallpaper::new(4, 4, vec![255; 64]);
+    c.set_wallpaper(Wall::Here(white.unwrap()));
+    let colors = c.appearance.colors;
+    let r = Rect::new(10, 10, 640, 268);
+    let mut s = Surface::new(660, 288);
+    s.with_palette(colors, |s| {
+        s.clear(PANEL);
+        c.paint_miniature(s, r, 0);
+    });
+    let at = |x: i32, y: i32| {
+        let i = ((r.y + y) * 660 + r.x + x) as usize * 4;
+        [0, 1, 2].map(|k| i32::from(s.pixels()[i + k]))
+    };
+    let of = |role: usize, share: f32| {
+        let c = colors[role];
+        [c.r, c.g, c.b].map(|v| (f32::from(v) * share + 255. * (1. - share)).round() as i32)
+    };
+    let foot = r.height as i32 - 6;
+    for (x, y, want) in [
+        (8, foot, of(1, 0.)),
+        (70, foot, of(1, 0.6)),
+        (242, foot, of(0, 0.6)),
+        (1, 1, of(1, 1.)),
+        (r.width as i32 - 2, r.height as i32 - 2, of(1, 1.)),
+    ] {
+        let is = at(x, y);
+        let near = (0..3).all(|k| (is[k] - want[k]).abs() <= 2);
+        assert!(near, "{x}, {y}: {is:?} is not {want:?}");
+    }
+}

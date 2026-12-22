@@ -203,12 +203,10 @@ impl ChatScene {
             s.fill(r, crate::shell::fade(self.solid(color), 153))
         }
     }
-    /// The wallpaper in a box of its own, with the room on it.
-    pub(crate) fn wallpaper(&self, s: &mut Surface, area: Rect) {
-        if self.wallpapered() {
-            self.paint_wall(s, area, Place::Sample);
-            self.surface(s, area, ROOM);
-        }
+    /// The wallpaper under its shade in a box of its own, if there is one.
+    pub(crate) fn wallpaper_sample(&self, s: &mut Surface, area: Rect) -> bool {
+        self.paint_wall(s, area, Place::Sample);
+        self.wallpapered()
     }
 }
 

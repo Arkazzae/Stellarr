@@ -3,17 +3,11 @@
 //! where one is shown. On a phone only the room is left of it.
 use super::*;
 use stellarr_ui::icons::draw as icon;
-use stellarr_ui::paint::Picture;
 use stellarr_ui::text::{Face, LineBox};
 
 const RADIUS: u32 = 14;
 const RAIL: i32 = 60;
 const SIDE: i32 = 176;
-
-/// Lets `share` of 100 of a colour cover what is below.
-fn veil(c: Color, share: u32) -> Color {
-    Color::rgba(c.r, c.g, c.b, (255 * share / 100) as u8)
-}
 
 /// Where a line of text stands in the middle of `height` pixels from `y`,
 /// which begin `rest` 64ths later.
@@ -30,62 +24,41 @@ impl ChatScene {
         let phone = self.geometry.w < 768;
         let edge = r.x + 1 + if phone { 0 } else { RAIL + SIDE };
         let end = r.x + r.width as i32;
-        let part = |from: i32, to: i32| Rect::new(from, r.y, (to - from).max(0) as u32, r.height);
         let (rail, side) = (r.x + 1, r.x + 1 + RAIL);
-        let picture = self.paint_stage_picture(s, r);
-        let (panel, room) = if picture {
-            (veil(a.colors[1], 60), veil(a.colors[0], 60))
-        } else {
-            (PANEL, ROOM)
-        };
         // The parts lie inside the border and keep the corners of the whole.
         let less = |n: u32| n.saturating_sub(2);
         let within = Rect::new(r.x + 1, r.y + 1, less(r.width), less(r.height));
+        let inside = Rect::new(
+            edge,
+            within.y,
+            (end - 1 - edge).max(0) as u32,
+            within.height,
+        );
+        let picture = self.wallpaper_sample(s, within);
         if !picture {
-            s.rounded(r, RADIUS, room);
+            s.rounded(r, RADIUS, ROOM);
         }
         if !phone {
             if !picture {
-                s.with_clip(part(r.x, side), |s| s.rounded(within, RADIUS - 1, CANVAS));
+                let left = Rect::new(r.x, r.y, (side - r.x) as u32, r.height);
+                s.with_clip(left, |s| s.rounded(within, RADIUS - 1, CANVAS));
             }
             let part = Rect::new(side, within.y, SIDE as u32, within.height);
-            s.fill(part, panel);
+            self.surface(s, part, PANEL);
             let line = Rect::new(edge - 1, within.y, 1, within.height);
             s.fill(line, a.tones.line_subtle);
         }
         if picture {
-            s.with_clip(part(edge, end), |s| s.rounded(within, RADIUS - 1, room));
+            self.surface(s, inside, ROOM);
+            // What the pane stands on.
+            s.outside_corners(within, RADIUS - 1, PANEL);
         }
         s.border(r, RADIUS, 1, a.tones.line_subtle);
         if !phone {
             self.paint_stage_rail(s, rail, r.y + 1);
             self.paint_stage_side(s, side, r.y + 1, rest);
         }
-        let inside = Rect::new(edge, r.y + 1, (end - 1 - edge).max(0) as u32, r.height - 2);
         s.with_clip(inside, |s| self.paint_stage_room(s, inside, rest));
-    }
-    /// The wallpaper under its shade, as it lies behind the app.
-    fn paint_stage_picture(&self, s: &mut Surface, r: Rect) -> bool {
-        let Some((wall, shown)) = self.shown_wallpaper() else {
-            return false;
-        };
-        let layer = shown.blur.div_ceil(4) as usize;
-        let Some(f) = wall.layers().get(layer) else {
-            return false;
-        };
-        let picture = Picture {
-            id: crate::images::picture_id("stage", (wall.serial(), layer)),
-            version: wall.serial(),
-            width: f.width,
-            height: f.height,
-            rgba: &f.rgba,
-        };
-        if !s.kept_cover(r, picture, RADIUS) {
-            return false;
-        }
-        let shade = veil(self.appearance.colors[13], shown.shade.into());
-        s.rounded(r, RADIUS, shade);
-        true
     }
     fn paint_stage_rail(&self, s: &mut Surface, x: i32, y: i32) {
         let face = Face::new(12, 600);
