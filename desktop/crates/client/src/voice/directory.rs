@@ -22,7 +22,7 @@ struct State {
     screen_stream_id: Option<String>,
     #[serde(default)]
     encrypted: Option<bool>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "watching")]
     watching: Option<Watching>,
 }
 /// The screen somebody watches, by its owner and its stream.
@@ -31,6 +31,11 @@ struct State {
 struct Watching {
     user_id: String,
     stream_id: String,
+}
+/// A malformed one is dropped and the rest of the state stays: it only says
+/// who watches whom, never what plays.
+fn watching<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<Watching>, D::Error> {
+    Ok(serde_json::from_value(Value::deserialize(from)?).unwrap_or_default())
 }
 impl Directory {
     pub fn new(peer_id: String, encrypted: bool) -> Self {
@@ -375,6 +380,34 @@ fn says_who_watches_whose_screen() {
     // A new share is watched by nobody until they say so.
     let (fresh, _) = says("a", Some("s2"), Value::Null);
     assert!(fresh.is_empty());
+}
+/// Watching that makes no sense costs nobody their camera or screen.
+#[test]
+fn a_malformed_watching_leaves_the_rest_of_the_state() {
+    let tracks = ["cam", "share"]
+        .map(|stream| json!({"userId":"a","kind":"video","mid":stream,"streamId":stream}));
+    let people = ["a", "b"].map(|id| json!({"userId":id,"displayName":id,"muted":false}));
+    for watching in [
+        json!({"userId":7}),
+        json!({"userId":"b"}),
+        json!({"userId":"b","streamId":null}),
+        json!("b"),
+        json!([]),
+    ] {
+        let mut directory = Directory::default();
+        directory
+            .receive(&json!({"name":"VoiceParticipantChanged","data":{"channelId":"r","sequence":1,"participants":people}}))
+            .unwrap();
+        let state = json!({"muted":true,"cameraStreamId":"cam","screenStreamId":"share","watching":watching});
+        let data = json!({"fromUserId":"a","protocolVersion":1,"kind":"state","payload":state.to_string()});
+        directory
+            .receive(&json!({"name":"VoiceSignal","data":data}))
+            .unwrap();
+        let sources = directory.video(&tracks).into_iter().map(|t| t.source);
+        let shown: Vec<_> = sources.collect();
+        assert_eq!(shown, [Source::Camera, Source::Screen], "{watching}");
+        assert!(directory.watchers(None).is_empty(), "{watching}");
+    }
 }
 /// Whose media does not open: by section, and everything of somebody who
 /// takes part another way than this side does.
