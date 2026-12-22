@@ -5,6 +5,7 @@
 //! the list in its settings are the bar's (`window.rs`).
 use super::question::{Answering, Card, Choice, Words};
 use super::*;
+use crate::dialog::QUESTION;
 use stellarr_client::chat_ops::activities::Device;
 
 /// The question open now, by its device and the page's number for it.
@@ -172,10 +173,10 @@ impl ChatScene {
         !matches!(event, Event::Blur)
     }
     pub(crate) fn paint_consent(&self, s: &mut Surface) {
-        if let Some(card) = self.consent_card() {
-            let session = self.activity.session.as_ref();
-            let consent = session.and_then(|s| s.consent.as_ref());
-            self.paint_question(s, &card, consent.map(|c| c.answer.focus));
-        }
+        let session = self.activity.session.as_ref();
+        let consent = session.and_then(|s| s.consent.as_ref());
+        let asked = consent.and_then(|c| Some((self.consent_card()?, c.answer.focus)));
+        let how = QUESTION.gone_at_once();
+        self.paint_question(s, "activity consent", &how, asked);
     }
 }

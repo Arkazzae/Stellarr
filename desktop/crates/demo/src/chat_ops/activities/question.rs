@@ -3,6 +3,7 @@
 //! harmless one has the keyboard first, so a stray Enter costs nothing.
 use super::window::{confirm_button, confirm_title};
 use super::*;
+use crate::dialog::{self, Entrance};
 use stellarr_ui::text::{Face, centred};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -128,10 +129,26 @@ impl Card {
 }
 
 impl ChatScene {
-    pub(super) fn paint_question(&self, s: &mut Surface, card: &Card, focus: Option<Choice>) {
-        let g = &self.geometry;
+    /// The question `name` over the window, with the answer the keyboard is
+    /// on. Drawn every frame, open or not, so that it can leave.
+    pub(super) fn paint_question(
+        &self,
+        s: &mut Surface,
+        name: &str,
+        how: &Entrance,
+        asked: Option<(Card, Choice)>,
+    ) {
+        dialog::show(
+            s,
+            name,
+            how,
+            self.appearance.tones.scrim_strong,
+            asked.map(|(card, focus)| (card.rect, (card, focus))),
+            |s, (card, focus)| self.paint_question_card(s, &card, focus),
+        );
+    }
+    fn paint_question_card(&self, s: &mut Surface, card: &Card, focus: Choice) {
         let hover = |b: Rect| self.pointer.is_some_and(|(x, y)| b.contains(x, y));
-        s.fill(Rect::new(0, 0, g.w, g.h), Color::rgba(0, 0, 0, 120));
         let r = card.rect;
         s.rounded(
             Rect::new(r.x - 1, r.y + 2, r.width + 2, r.height + 4),
@@ -170,7 +187,7 @@ impl ChatScene {
             s.rounded(b, 10, bg);
             let y = b.y + centred(button.size(), b.height);
             button.draw(s, b.x + 14, y, label, ink);
-            if focus == Some(choice) {
+            if focus == choice {
                 s.border(b, 10, 2, LILAC)
             }
         }

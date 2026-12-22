@@ -3,6 +3,7 @@
 use super::picker::Target;
 use super::question::{Answering, Card, Choice, Words};
 use super::*;
+use crate::dialog::QUESTION;
 
 pub(super) struct Swap {
     pub(super) entry: Box<Entry>,
@@ -105,10 +106,8 @@ impl ChatScene {
         }
     }
     pub(super) fn paint_swap(&self, s: &mut Surface) {
-        let Some(card) = self.swap_card() else {
-            return;
-        };
         let swap = self.activity.picker.as_ref().and_then(|p| p.swap.as_ref());
-        self.paint_question(s, &card, swap.map(|w| w.answer.focus));
+        let asked = swap.and_then(|w| Some((self.swap_card()?, w.answer.focus)));
+        self.paint_question(s, "activity swap", &QUESTION, asked);
     }
 }
