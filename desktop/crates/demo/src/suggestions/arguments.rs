@@ -9,7 +9,7 @@ use super::registry::{Entry, What};
 use super::*;
 use crate::accessibility::typed::Wrap;
 use crate::composer::{self, Go, Look, Site};
-use crate::editor::caret_left;
+use crate::editor::{Under, caret_left};
 use std::borrow::Cow;
 use stellarr_ui::icons::{draw as icon, list_arrow};
 use stellarr_ui::text::{centred, in_input};
@@ -54,6 +54,8 @@ pub(super) struct Active {
     seen: Option<(usize, String)>,
     dismissed: bool,
     pressed: Option<Part>,
+    /// The press is on the words of an argument, and a drag selects them.
+    pulls: bool,
     /// The button with the keys, which the next Enter presses: one a reader
     /// moved to, or the bot's name Shift+Tab went back to.
     pub held: Option<Part>,
@@ -120,7 +122,7 @@ pub(crate) struct Typed<'a> {
     pub ime: &'a str,
     pub face: Face,
 }
-impl Typed<'_> {
+impl<'a> Typed<'a> {
     fn text(&self) -> Cow<'_, str> {
         if self.ime.is_empty() {
             return Cow::Borrowed(&self.draft.body);
@@ -161,6 +163,12 @@ impl Typed<'_> {
     pub fn at(&self, r: Rect, x: i32) -> usize {
         let x = (x - r.x + self.shift(r)).max(0) as u32;
         self.face.caret_at(&self.draft.body, x)
+    }
+    /// What of the words is under `x`.
+    pub fn under(&self, r: Rect, x: i32) -> Under<'a> {
+        let (at, body) = (self.at(r, x), &self.draft.body);
+        let past = self.face.caret_x(body, at) as i32 > x - r.x + self.shift(r);
+        Under::new(body, 0, at, past).held(self.draft.held())
     }
     /// Where an input method puts its window.
     pub fn place(&self, r: Rect) -> (i32, i32) {
@@ -483,6 +491,7 @@ impl ChatScene {
             seen: None,
             dismissed: false,
             pressed: None,
+            pulls: false,
             held: None,
             offer: Offer::default(),
         });
@@ -839,30 +848,54 @@ impl ChatScene {
         }
         true
     }
+    /// Puts the caret of the `i`th argument under the pointer, or selects as
+    /// far.
+    fn point_argument_words(&mut self, i: usize, x: i32, extend: bool) {
+        let Some(active) = self.command() else {
+            return;
+        };
+        let (_, r) = self.argument_laid(active).chips[i];
+        let face = self.argument_fit(self.geometry.w).face();
+        if let Some(active) = &mut self.suggestions.active {
+            let under = active.typed(i, "", face).under(r, x);
+            let to = self.clicks.point(&under, extend);
+            active.fields[i].words.pick(to);
+        }
+    }
+    /// The press on an argument's words goes on, wherever the pointer is.
+    pub(super) fn pull_argument(&mut self, event: &Event) -> bool {
+        let pulled = self.command().filter(|active| active.pulls);
+        let (Event::Move(x, _), Some(Part::Chip(i))) =
+            (event, pulled.and_then(|active| active.pressed))
+        else {
+            return false;
+        };
+        self.point_argument_words(i, *x, true);
+        self.refit();
+        true
+    }
     /// A press on a chip gives it the keys, and puts the caret under it.
     fn point_argument(&mut self, part: Option<Part>, at: Option<(i32, i32)>) {
         let Some(active) = self.command() else {
             return;
         };
-        let mut place = None;
+        let mut chip = None;
         if let (Some(Part::Chip(i)), Some((x, _))) = (part, at) {
             let (_, words) = self.argument_laid(active).chips[i];
-            let face = self.argument_fit(self.geometry.w).face();
-            let typed = active.typed(i, "", face);
-            place = Some((i, (x >= words.x).then(|| typed.at(words, x))));
+            chip = Some((i, (x >= words.x).then_some(x)));
+        }
+        if let Some((i, Some(x))) = chip {
+            self.point_argument_words(i, x, false)
         }
         let Some(active) = &mut self.suggestions.active else {
             return;
         };
         active.pressed = part;
-        if let Some((i, caret)) = place {
+        active.pulls = chip.is_some_and(|(_, x)| x.is_some());
+        if let Some((i, _)) = chip {
             self.preedit.clear();
             active.current = i;
             active.offer = Offer::of(true);
-            if let Some(caret) = caret {
-                let words = &mut active.fields[i].words;
-                (words.caret, words.anchor) = (caret, None);
-            }
             self.follow_argument();
             self.refit();
         }

@@ -127,6 +127,14 @@ impl Laid {
 }
 
 impl Sheet {
+    /// What the commands are looked for by.
+    fn typed<'a>(&'a self, ime: &'a str) -> Typed<'a> {
+        Typed {
+            draft: &self.find,
+            ime,
+            face: Face::new(16, 400),
+        }
+    }
     /// Gives the keys to a stop, and brings an entry into sight.
     fn go_to(&mut self, laid: &Laid, stop: Stop) {
         self.focus = Some(stop);
@@ -338,6 +346,10 @@ impl ChatScene {
             Event::Move(x, y) => {
                 self.pointer = Some((*x, *y));
                 self.focus.hovered = None;
+                if sheet.pressed == Some(Stop::Find) {
+                    let to = self.clicks.drag(&sheet.typed("").under(laid.words(), *x));
+                    sheet.find.pick(to);
+                }
             }
             Event::Leave => self.pointer = None,
             Event::Blur => {
@@ -351,13 +363,8 @@ impl ChatScene {
                 if at == Some(Stop::Find)
                     && let Some((x, _)) = over
                 {
-                    let typed = Typed {
-                        draft: &sheet.find,
-                        ime: "",
-                        face: Face::new(16, 400),
-                    };
-                    let caret = typed.at(laid.words(), x);
-                    (sheet.find.caret, sheet.find.anchor) = (caret, None);
+                    let to = self.clicks.press(&sheet.typed("").under(laid.words(), x));
+                    sheet.find.pick(to);
                 }
             }
             // The press beside it closes it and reaches nothing under it.
@@ -509,11 +516,7 @@ impl ChatScene {
     }
     pub(super) fn sheet_ime(&self) -> Option<(i32, i32)> {
         let sheet = self.command_sheet()?;
-        let typed = Typed {
-            draft: &sheet.find,
-            ime: &self.preedit,
-            face: Face::new(16, 400),
-        };
+        let typed = sheet.typed(&self.preedit);
         (sheet.focus == Some(Stop::Find)).then(|| typed.place(self.sheet_laid(sheet).words()))
     }
     pub(crate) fn paint_command_sheet(&self, s: &mut Surface) {
@@ -562,11 +565,7 @@ impl ChatScene {
         };
         s.border(r, 10, 1, edge);
         icon(s, "search", r.x + 13, r.y + 13, 18, DIM);
-        let typed = Typed {
-            draft: &sheet.find,
-            ime: if keys { &self.preedit } else { "" },
-            face: Face::new(16, 400),
-        };
+        let typed = sheet.typed(if keys { &self.preedit } else { "" });
         let lit = keys && self.caret_lit(s);
         let hint = web!("composer.commands.search");
         typed.paint(s, laid.words(), hint, keys, lit);

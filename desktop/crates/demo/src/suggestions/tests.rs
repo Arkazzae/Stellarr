@@ -684,6 +684,42 @@ fn a_true_or_false_argument_offers_its_two_words() {
     assert!(!c.offering() && c.field_keys());
 }
 #[test]
+fn a_drag_selects_in_an_argument() {
+    let mut c = scene(1280);
+    write(&mut c, "/zaplanuj");
+    write(&mut c, " ");
+    write(&mut c, "jutro rano");
+    let active = c.suggestions.active.as_ref().unwrap();
+    let r = c.argument_field(active).unwrap();
+    let marked = |c: &mut ChatScene| {
+        c.take_action();
+        key(c, Key::Copy);
+        match c.take_action() {
+            Some(Action::Copy(words)) => words,
+            _ => String::new(),
+        }
+    };
+    let (left, y) = (r.x + 7, r.y + r.height as i32 / 2);
+    let word = Face::new(13, 400).width("jutro") as i32;
+    // On to the end though the pointer is off the box by then.
+    c.event(Event::Move(left + word, y), 0);
+    c.event(Event::Down, 0);
+    c.event(Event::Move(left + 300, y - 200), 0);
+    assert_eq!(marked(&mut c), " rano");
+    c.event(Event::Up, 0);
+    c.event(Event::Move(left, y), 0);
+    assert_eq!(marked(&mut c), " rano", "it was let go");
+    // Two presses take a word.
+    for _ in 0..2 {
+        c.event(Event::Down, 2000);
+        c.event(Event::Up, 2000);
+    }
+    assert_eq!(marked(&mut c), "jutro");
+    write(&mut c, "dziś");
+    let told = c.suggestions.active.as_ref().unwrap().values();
+    assert_eq!(told, ["dziś rano"]);
+}
+#[test]
 fn a_command_without_options_stands_in_the_phones_field() {
     let mut c = scene(390);
     c.suggestions.request = Some((0, 1));

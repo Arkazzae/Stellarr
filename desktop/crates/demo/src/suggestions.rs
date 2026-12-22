@@ -545,7 +545,8 @@ impl ChatScene {
             return self.command_sheet_event(event);
         }
         if self.commanding() {
-            return self.people_event(event, now)
+            return self.pull_argument(event)
+                || self.people_event(event, now)
                 || self.offer_event(event, now)
                 || self.argument_event(event, now);
         }
