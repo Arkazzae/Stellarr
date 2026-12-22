@@ -3,7 +3,7 @@
 //! in the hint beside the list and in the box after the command's name. The
 //! keys stay in the field.
 use super::arguments::Part;
-use super::commands::px;
+use super::commands::{px, wide};
 use super::registry::{Entry, What};
 use super::*;
 use stellarr_client::chat_ops::admin::Bot;
@@ -31,7 +31,7 @@ impl BotName {
     }
     /// How wide it is, in 64ths of a pixel.
     pub fn wide(words: &str) -> i32 {
-        FACE.run_advance(words) as i32
+        wide(FACE, words)
     }
     pub fn at(words: String, left: i32, top: i32) -> Self {
         Self { words, left, top }

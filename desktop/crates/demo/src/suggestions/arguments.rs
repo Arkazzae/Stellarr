@@ -3,7 +3,7 @@
 //! Shift+Tab move between the chips. A person is picked from the list "@"
 //! opens; typing over a picked person lets go of them.
 use super::bot_name::BotName;
-use super::commands::{Base, Flow, Hint, SLIDE};
+use super::commands::{Base, Flow, Hint, SLIDE, wide};
 use super::registry::{Entry, What};
 use super::*;
 use crate::accessibility::typed::Wrap;
@@ -129,9 +129,16 @@ impl Typed<'_> {
         let at = self.draft.caret + self.ime.len();
         self.face.caret_x(&self.text(), at) as i32
     }
-    /// How far the words move left in `r` to keep the caret in it.
+    /// How far the words move left in `r` to keep the caret in it. A field
+    /// as wide as its words has no room after them, and they stay: the caret
+    /// is on the last letter's edge then, as in the browser.
     fn shift(&self, r: Rect) -> i32 {
-        (self.caret() + 2 - r.width as i32).max(0)
+        let (caret, width) = (self.caret(), r.width as i32);
+        if caret <= width + 1 {
+            0
+        } else {
+            caret + 2 - width
+        }
     }
     /// The place in the words under `x`.
     pub fn at(&self, r: Rect, x: i32) -> usize {
@@ -170,7 +177,8 @@ impl Typed<'_> {
                 s.fill(line, LILAC);
             }
             if lit && marked.is_empty() {
-                s.fill(Rect::new(x + caret, y, 1, high), INK);
+                let at = (x + caret).min(r.x + r.width as i32 - 1);
+                s.fill(Rect::new(at, y, 1, high), INK);
             }
         });
     }
@@ -235,13 +243,12 @@ impl Active {
     }
     /// In 64ths of a pixel.
     fn label(&self, i: usize) -> i32 {
-        LABEL.run_advance(&self.entry.args[i].label) as i32 + 15 * 64
+        wide(LABEL, &self.entry.args[i].label) + 15 * 64
     }
     /// The bot's name and each chip in `space` pixels, after the command's
     /// name, and the number of lines.
     fn flow(&self, space: i32, fit: Fit, ime: &str) -> (Option<Spread>, Vec<Spread>, i32) {
         let (face, gap, space) = (fit.face(), GAP * 64, space * 64);
-        let wide = |face: Face, text: &str| face.run_advance(text) as i32;
         let least = 4 * wide(face, "0");
         let pad = if fit.narrow { 4 * 64 } else { 0 };
         let mut x = pad + wide(NAME, &format!("/{}", self.entry.name)) + gap;
@@ -265,7 +272,7 @@ impl Active {
             } else {
                 &text
             };
-            let words = (wide(face, shown) + 17 * 64).max(least);
+            let words = (wide(face, shown) + 16 * 64).max(least);
             chips.push(put((2 * 64 + self.label(i) + words).min(space - 2 * pad)));
         }
         let last = chips.last().or(bot.as_ref());

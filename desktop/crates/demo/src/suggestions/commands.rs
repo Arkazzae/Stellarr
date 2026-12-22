@@ -23,9 +23,9 @@ pub(super) const fn px(v: i32) -> i32 {
 const fn across(v: i32) -> i32 {
     (v + 32).div_euclid(64)
 }
-/// How wide `text` is, in 64ths of a pixel.
-fn wide(face: Face, text: &str) -> i32 {
-    face.run_advance(text) as i32
+/// How wide `text` is, in 64ths of a pixel, which the browser rounds up to.
+pub(super) fn wide(face: Face, text: &str) -> i32 {
+    face.run_advance(text) as i32 + i32::from(!text.is_empty())
 }
 /// A line of `size` px at 1.6 in the middle of what is `high` hundredths
 /// tall and starts at `top`.
