@@ -243,6 +243,7 @@ impl Preferences {
             "messageSound" => &alerts.message_sound,
             "mentionsOnly" => &alerts.mentions_only,
             "callRingtone" => &alerts.call_ringtone,
+            "pushNotifications" => &alerts.push_notifications,
             _ => self.flags.get(key)?,
         })
     }

@@ -9,7 +9,8 @@ use std::{
 };
 use stellarr_client::{
     Member,
-    attention::{Post, Settings},
+    attention::{Entry, News, Post, Settings},
+    social,
     voice::memo::Playback,
 };
 use stellarr_demo::{
@@ -120,8 +121,19 @@ impl Popup {
 pub enum Place {
     /// The conversation that rings.
     Call(String),
-    /// A text channel of the open server.
-    Channel(String),
+    /// A text channel and the server it is on.
+    Channel { server: String, id: String },
+    /// A private conversation.
+    Direct(String),
+    /// An event and the server it is on.
+    Event { server: String, id: String },
+}
+/// The conversation somebody else's message came to. A line about the
+/// conversation itself, such as its encryption, is nobody's message. This is
+/// all a notice learns of a private one: its words may have been decrypted
+/// on this device and never leave the window.
+pub fn conversation(message: &social::Message, me: &str) -> Option<String> {
+    (message.author.id != me && message.system.is_none()).then(|| message.channel_id.clone())
 }
 /// How many messages stay up at once: past it the oldest goes, as the
 /// systems' own lists do.
@@ -132,6 +144,8 @@ pub struct Notices {
     pub hidden: bool,
     pub away: bool,
     recent: VecDeque<String>,
+    /// The inbox entries looked at.
+    entries: VecDeque<Entry>,
     /// The messages told about, oldest first.
     messages: VecDeque<(Place, Popup)>,
     tick: Option<Playback>,
@@ -170,14 +184,78 @@ fn decide(s: &Settings, p: &Post, me: &Member, away: bool, open: bool) -> Decisi
         sound: s.message_sound && (called || !s.mentions_only && !open),
     }
 }
+/// Whether what the server's push tells is told here: the app is away and the
+/// account has push notices on. The web enrols the browser for them; this
+/// app hears of the same things while it runs and shows them itself.
+fn pushed(s: &Settings, away: bool) -> bool {
+    away && s.push_notifications
+}
+/// What an inbox entry of this server tells, `here` when that is the server
+/// the app shows.
+fn told(s: &Settings, news: News, server: String, here: bool) -> Option<(Place, Words)> {
+    match news {
+        // The open server's channels tell their mentions themselves, with
+        // who and what; the entry would say the same thing again.
+        News::Mention(id) => (!here && s.mention_popups && !muted(s, &id))
+            .then(|| (Place::Channel { server, id }, alerts::mention_elsewhere())),
+        News::Event(what, id) => Some((Place::Event { server, id }, alerts::event(what))),
+    }
+}
 impl Notices {
-    /// A message that just arrived in the server's channel at `index`.
+    /// The app shows another server, or nothing for a while: a call is told
+    /// again there, and what is already in the system's list stays.
+    pub fn pause(&mut self) {
+        self.call = None;
+        self.ringing = None;
+        self.ringtone = None;
+        self.tick = None;
+        self.attempted = false;
+        self.audio_attempted = false;
+    }
+    /// A private message came, to be read later.
+    pub fn direct(&mut self, conversation: String, wake: &EventLoopProxy<crate::Wake>) {
+        if !pushed(&self.settings, self.away) {
+            return;
+        }
+        // The words are the same every time, so the newest stands for all.
+        let place = Place::Direct(conversation);
+        self.messages.retain(|(p, _)| *p != place);
+        self.tell(place, alerts::private_message(), wake);
+    }
+    /// Whether to read this inbox entry: once, and only where it could be
+    /// told. The hub names it again when it is read or deleted.
+    pub fn asks(&mut self, entry: &Entry) -> bool {
+        if self.entries.contains(entry) {
+            return false;
+        }
+        if self.entries.len() == 256 {
+            self.entries.pop_front();
+        }
+        self.entries.push_back(entry.clone());
+        pushed(&self.settings, self.away)
+    }
+    /// What such an entry turned out to say.
+    pub fn news(
+        &mut self,
+        news: News,
+        server: String,
+        here: bool,
+        wake: &EventLoopProxy<crate::Wake>,
+    ) {
+        if pushed(&self.settings, self.away)
+            && let Some((place, words)) = told(&self.settings, news, server, here)
+        {
+            self.tell(place, words, wake);
+        }
+    }
+    /// A message that just arrived in the channel at `index` of the open
+    /// server.
     pub fn post(
         &mut self,
         p: Post,
         me: &Member,
         chat: &mut ChatScene,
-        index: usize,
+        (server, index): (&str, usize),
         wake: &EventLoopProxy<crate::Wake>,
     ) {
         if self.recent.contains(&p.id) {
@@ -194,7 +272,11 @@ impl Notices {
         }
         if decision.popup {
             let words = alerts::mention(&p.author, chat.alert_channel_name(index), &p.content);
-            self.tell(Place::Channel(p.channel), words, wake);
+            let place = Place::Channel {
+                server: server.into(),
+                id: p.channel,
+            };
+            self.tell(place, words, wake);
         }
         self.recent.push_back(p.id);
     }
@@ -212,7 +294,8 @@ impl Notices {
         // What the person no longer wants told is taken back.
         let settings = &self.settings;
         self.messages.retain(|(place, _)| match place {
-            Place::Channel(id) => settings.mention_popups && !muted(settings, id),
+            Place::Channel { id, .. } => settings.mention_popups && !muted(settings, id),
+            Place::Direct(_) | Place::Event { .. } => settings.push_notifications,
             Place::Call(_) => true,
         });
         let current = chat.ringing_channel();
@@ -359,6 +442,73 @@ fn web_delivery_rules() {
     s.muted_channel_ids = Some(vec![Some("c".into())]);
     p.marked = false;
     assert_eq!(decide(&s, &p, &me, true, false), Decision::default());
+}
+#[test]
+fn what_came_while_away_is_told_once_and_only_with_push_on() {
+    use stellarr_client::attention::Happening;
+    let mut n = Notices::default();
+    let entry = |sequence| Entry {
+        server: "s".into(),
+        sequence,
+    };
+    // Neither in front nor with push off, and not later either.
+    n.settings.push_notifications = true;
+    assert!(!n.asks(&entry(1)));
+    n.away = true;
+    assert!(!n.asks(&entry(1)));
+    n.settings.push_notifications = false;
+    assert!(!n.asks(&entry(2)));
+    n.settings.push_notifications = true;
+    assert!(n.asks(&entry(3)));
+    // Named again when it is read or deleted.
+    assert!(!n.asks(&entry(3)));
+
+    let s = &mut n.settings;
+    s.mention_popups = true;
+    s.muted_channel_ids = Some(vec![Some("quiet".into())]);
+    let mention = |s: &Settings, id: &str, here| {
+        told(s, News::Mention(id.into()), "s".into(), here).map(|(place, _)| place)
+    };
+    let place = Place::Channel {
+        server: "s".into(),
+        id: "loud".into(),
+    };
+    assert_eq!(mention(s, "loud", false), Some(place));
+    // On the open server the message itself has told it.
+    assert_eq!(mention(s, "loud", true), None);
+    assert_eq!(mention(s, "quiet", false), None);
+    s.mention_popups = false;
+    assert_eq!(mention(s, "loud", false), None);
+    // An event has no mute and no other source.
+    for here in [true, false] {
+        let news = News::Event(Happening::Seat, "e".into());
+        let place = Place::Event {
+            server: "s".into(),
+            id: "e".into(),
+        };
+        let (at, words) = told(s, news, "s".into(), here).unwrap();
+        assert_eq!((at, words), (place, alerts::event(Happening::Seat)));
+    }
+}
+#[test]
+fn a_private_message_gives_a_notice_its_conversation_and_nothing_else() {
+    let mut message = social::Message {
+        decrypted: true,
+        id: "m".into(),
+        channel_id: "dm".into(),
+        author: Default::default(),
+        content: "Tajne".into(),
+        created_at: String::new(),
+        encrypted: Some(Default::default()),
+        system: None,
+        attachments: vec![],
+    };
+    message.author.id = "maja".into();
+    assert_eq!(conversation(&message, "leon").as_deref(), Some("dm"));
+    // One's own from another device, and a line about the conversation.
+    assert_eq!(conversation(&message, "maja"), None);
+    message.system = Some(Default::default());
+    assert_eq!(conversation(&message, "leon"), None);
 }
 #[test]
 fn the_settings_hear_what_the_system_can_show() {

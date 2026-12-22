@@ -1037,7 +1037,13 @@ impl Chat<'_> {
                     continue;
                 }
                 update = updates.recv() => {
-                    match update.ok_or(NETWORK)? {
+                    let update = update.ok_or(NETWORK)?;
+                    if let Update::Event(name, data) = &update
+                        && let Some(entry) = crate::attention::Entry::heard(name, data)
+                    {
+                        self.out.emit(Event::Entry(entry)).await;
+                    }
+                    match update {
                         Update::Joined(channel) if channel == self.channel() => {
                             if disconnected {
                                 self.wallpaper.send_replace(crate::images::wallpaper::Refresh::Account);

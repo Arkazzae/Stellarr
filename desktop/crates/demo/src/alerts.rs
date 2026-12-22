@@ -2,6 +2,7 @@
 //! these beside other apps, so a line is plain, short text: the web's own
 //! limits, one paragraph, and nothing that could pass for something else.
 use super::*;
+use stellarr_client::attention::Happening;
 
 /// The two lines of a system notification.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -81,6 +82,74 @@ pub fn calling(caller: &str) -> Words {
     }
 }
 
+/// What the server's push notices say. They name nobody and quote nothing:
+/// not a person, not a channel, not an event and never a word of a private
+/// conversation, encrypted or not.
+fn push(title: &str, body: &str) -> Words {
+    Words {
+        title: title.into(),
+        body: body.into(),
+    }
+}
+/// A private message came.
+pub fn private_message() -> Words {
+    push(
+        tr!(
+            "Nowa wiadomość prywatna",
+            "New direct message",
+            "Neue Direktnachricht"
+        ),
+        tr!(
+            "Masz nową wiadomość prywatną. Otwórz Stellarr, aby ją przeczytać.",
+            "You have a new direct message. Open Stellarr to read it.",
+            "Sie haben eine neue Direktnachricht erhalten. Öffnen Sie Stellarr, um sie zu lesen."
+        ),
+    )
+}
+/// Somebody called on the reader on a server that is not open.
+pub fn mention_elsewhere() -> Words {
+    push(
+        tr!("Nowa wzmianka", "New mention", "Neue Erwähnung"),
+        tr!(
+            "Ktoś wspomniał o Tobie na kanale. Otwórz Stellarr, aby to przeczytać.",
+            "Someone mentioned you in a channel. Open Stellarr to read it.",
+            "Sie wurden in einem Kanal erwähnt. Öffnen Sie Stellarr, um die Nachricht zu lesen."
+        ),
+    )
+}
+/// Something about an event the reader signed up for.
+pub fn event(what: Happening) -> Words {
+    push(
+        match what {
+            Happening::Reminder => tr!(
+                "Wydarzenie zaraz się zacznie",
+                "An event starts soon",
+                "Ein Event beginnt bald"
+            ),
+            Happening::Seat => tr!(
+                "Masz miejsce na wydarzeniu",
+                "You have a seat at an event",
+                "Sie haben einen Platz bei einem Event"
+            ),
+            Happening::Changed => tr!(
+                "Wydarzenie, na które się zapisałeś, zmieniło się",
+                "An event you signed up for changed",
+                "Ein Event, für das Sie sich angemeldet haben, hat sich geändert"
+            ),
+            Happening::Cancelled => tr!(
+                "Wydarzenie zostało odwołane",
+                "An event was cancelled",
+                "Ein Event wurde abgesagt"
+            ),
+        },
+        tr!(
+            "Otwórz Stellarr, żeby zobaczyć szczegóły.",
+            "Open Stellarr to see it.",
+            "Öffnen Sie Stellarr, um es zu sehen."
+        ),
+    )
+}
+
 impl ChatScene {
     /// The name of a text channel of this server.
     pub fn alert_channel_name(&self, index: usize) -> Option<&str> {
@@ -135,6 +204,38 @@ mod tests {
             let told = calling("Maja Nowak");
             assert_eq!(told.title, "Maja Nowak");
             assert_eq!(told.body, say("dm.systemIncomingCall"));
+        });
+    }
+
+    #[test]
+    fn what_came_while_away_is_told_in_the_words_of_the_servers_push() {
+        in_every_language(|words| {
+            let say = |title: &str, body: &str| {
+                let word = |key: &str| words["api"][key].as_str().unwrap().to_owned();
+                Words {
+                    title: word(title),
+                    body: word(body),
+                }
+            };
+            assert_eq!(
+                private_message(),
+                say(
+                    "NotificationDirectMessagePushTitle",
+                    "NotificationDirectMessageBody"
+                )
+            );
+            assert_eq!(
+                mention_elsewhere(),
+                say("NotificationMentionPushTitle", "NotificationMentionBody")
+            );
+            for (what, title) in [
+                (Happening::Reminder, "EventReminderPushTitle"),
+                (Happening::Seat, "EventSeatPushTitle"),
+                (Happening::Changed, "EventChangedPushTitle"),
+                (Happening::Cancelled, "EventCancelledPushTitle"),
+            ] {
+                assert_eq!(event(what), say(title, "EventPushBody"));
+            }
         });
     }
 

@@ -1740,8 +1740,9 @@ impl ApplicationHandler<Wake> for App {
             s.scene.keep_drafts();
             s.recover(&self.wake);
             if interactive {
+                let now = s.start.elapsed().as_millis() as u64;
                 s.scene
-                    .notifications(&s.main.window, s.main.hidden || !s.main.drawable);
+                    .notifications(&s.main.window, s.main.hidden || !s.main.drawable, now);
             }
             s.sync_windows(events, &self.wake, self.mode);
             if interactive {

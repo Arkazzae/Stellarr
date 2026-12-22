@@ -9,6 +9,7 @@ mod dialogs;
 mod drafts;
 mod emoji;
 mod field;
+pub(crate) mod follow;
 mod friends;
 mod home;
 mod incoming;
@@ -2285,37 +2286,6 @@ impl ChatScene {
     pub fn alert_channel_open(&self, index: usize) -> bool {
         !self.social.open && self.active == index
     }
-    pub fn follow_alert(&mut self, index: Option<usize>) -> Option<Action> {
-        // Don't discard a private draft, unlock prompt or in-flight operation.
-        if self.action.is_some()
-            || self.shell.card.is_some()
-            || self.tools.is_open()
-            || self.appearance.open
-            || self.gallery_open()
-            || self.social.open
-                && (self.social.busy()
-                    || self.social.security.is_some()
-                    || self.social.conversation.is_some())
-        {
-            return None;
-        }
-        if let Some(i) = index {
-            if self.live.is_none() || i >= self.rooms.len() {
-                return None;
-            }
-            self.social.open = false;
-            stellarr_ui::text::clear_cache();
-            self.focus.focused = Some(Control::Channel(i));
-            self.activate(Control::Channel(i));
-        } else {
-            let read = Op::Read(self.ringing_channel()?.to_owned(), None);
-            self.open_social();
-            self.social.friends.asked = vec![read.clone()];
-            self.action = Some(Action::Social(read));
-        }
-        self.relayout();
-        self.take_action()
-    }
     /// Asks the core for something the panel only shows, unless another
     /// operation is about to leave. Nothing waits on it.
     fn quietly(&mut self, op: Op) -> bool {
@@ -2520,18 +2490,6 @@ mod tests {
         for e in [Event::Move(rect.x + 3, rect.y + 4), Event::Down, Event::Up] {
             scene.event(e, 0);
         }
-    }
-    #[test]
-    fn mention_follows_channel_without_discarding_private_input() {
-        let mut scene = chat();
-        assert_eq!(scene.follow_alert(Some(1)), Some(Action::Select(1)));
-        assert!(scene.alert_channel_open(1));
-        assert_eq!(scene.follow_alert(Some(2)), None);
-        scene.open_social();
-        scene.take_action();
-        scene.social_result(View::Conversation(state(), "dm".into(), page(false)));
-        assert_eq!(scene.follow_alert(Some(0)), None);
-        assert!(scene.social.open);
     }
     #[test]
     fn incoming_call_banner_observes_occupancy_and_never_joins() {

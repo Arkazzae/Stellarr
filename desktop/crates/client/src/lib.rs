@@ -161,6 +161,8 @@ pub enum Event {
     /// The signed-in account as the server has it, read at connect.
     Account(Box<chat_ops::admin::Account>),
     Post(attention::Post),
+    /// An inbox entry was added, read or deleted, on any server.
+    Entry(attention::Entry),
     Changed(live::Changes),
     /// One of the author's scheduled messages, in the order the hub sent it.
     Scheduled(live::Queued),

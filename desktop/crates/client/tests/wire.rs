@@ -92,6 +92,17 @@ impl Server {
         self.answer(stream, path, "200 OK", data)
     }
     fn answer(&self, stream: TcpStream, path: &str, status: &str, data: Option<Value>) -> Value {
+        self.answer_on("srv", stream, path, status, data)
+    }
+    /// Answers a request made on this server's behalf.
+    fn answer_on(
+        &self,
+        server: &str,
+        stream: TcpStream,
+        path: &str,
+        status: &str,
+        data: Option<Value>,
+    ) -> Value {
         let mut reader = BufReader::new(stream);
         let mut first = String::new();
         reader.read_line(&mut first).unwrap();
@@ -109,7 +120,7 @@ impl Server {
             "Set-Cookie: ignored=abc\r\nSet-Cookie: stellarr-dev-session=secret; path=/; httponly\r\n"
         } else {
             assert!(headers.contains("cookie: stellarr-dev-session=secret\r\n"));
-            assert!(headers.contains("x-stellarr-server: srv\r\n"));
+            assert!(headers.contains(&format!("x-stellarr-server: {server}\r\n")));
             ""
         };
         let len = headers
@@ -1261,6 +1272,82 @@ fn account_echo_timeout_and_reconnect_revalidation() {
             other => panic!("unexpected {other:?}"),
         }
     }
+}
+
+#[test]
+fn an_inbox_entry_is_named_at_once_and_read_on_its_own_server() {
+    use stellarr_client::{
+        attention::{Entry, Happening, News},
+        live::{Page, Read as LiveRead, Target},
+    };
+    let server = Server::new();
+    let (client, rx) = server.client(None);
+    let worker = std::thread::spawn(move || {
+        let (history, hub) = bootstrap(&server);
+        server.reply(
+            history,
+            "GET /api/channels/general/messages",
+            json!({"messages":[],"syncCursor":"1","nextCursor":null}),
+        );
+        let mut ws = server.join(hub);
+        server.reply(
+            server.accept(),
+            "GET /api/channels/general/messages/sync?after=1",
+            json!({"changes":[],"nextCursor":"1","hasMore":false,"resetRequired":false}),
+        );
+        for data in [
+            json!({"serverId":"other","sequence":null,"global":false}),
+            json!({"serverId":"other","sequence":41,"global":false}),
+        ] {
+            let frame = json!({"type":"event","name":"NotificationInboxChanged","data":data});
+            ws.send(Message::text(frame.to_string())).unwrap();
+        }
+        let path = "GET /api/notifications?beforeSequence=42&limit=1";
+        let entry = json!({"unreadCount":1,"items":[{
+            "id":"n","sequence":41,"title":"Private","body":"Private","readAt":null,
+            "source":{"packageId":"stellarr.events","moduleId":"reminder"},
+            "target":{"type":"event","serverId":"other","eventId":"meeting"}
+        }]});
+        let asked = server.accept_foreground(path);
+        server.answer_on("other", asked, path, "200 OK", Some(entry));
+        // The socket stays live until the answer is consumed.
+        let call: Value = serde_json::from_str(ws.read().unwrap().to_text().unwrap()).unwrap();
+        assert_eq!(call["method"], "SendTyping");
+    });
+    let deadline = Instant::now() + LIMIT;
+    let mut named = vec![];
+    loop {
+        match channel_event(&client, &rx, deadline) {
+            Event::Entry(entry) => {
+                let read = LiveRead {
+                    user: "user".into(),
+                    server: entry.server.clone(),
+                    channel: String::new(),
+                    nonce: String::new(),
+                    target: Target::Entry(entry.sequence),
+                };
+                named.push(entry);
+                assert!(client.command(Command::Refresh(vec![read])));
+            }
+            Event::Refreshed(pair) => {
+                let Page::News(news) = pair.1.unwrap() else {
+                    panic!("unexpected view")
+                };
+                let reminder = News::Event(Happening::Reminder, "meeting".into());
+                assert_eq!(news, Some(reminder));
+                assert!(client.command(Command::Typing("general".into(), Instant::now())));
+                break;
+            }
+            Event::Status(_) | Event::Bootstrap { .. } | Event::Snapshot { .. } => {}
+            other => panic!("unexpected event {other:?}"),
+        }
+    }
+    worker.join().unwrap();
+    let entry = Entry {
+        server: "other".into(),
+        sequence: 41,
+    };
+    assert_eq!(named, [entry]);
 }
 
 #[test]

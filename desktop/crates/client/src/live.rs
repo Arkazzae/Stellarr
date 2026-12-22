@@ -117,6 +117,9 @@ pub enum Target {
     Activities(String),
     /// What the instance can send this account outside the app.
     Delivery,
+    /// One inbox entry of any server of the account, by its number: what it
+    /// tells outside the window.
+    Entry(u64),
 }
 impl Target {
     pub fn affected(&self, c: Changes) -> bool {
@@ -131,6 +134,7 @@ impl Target {
             Self::Emoji | Self::Reactions(_) => c.emoji,
             // Nothing announces it; the settings ask when they open.
             Self::Delivery => false,
+            Self::Entry(_) => false,
         }
     }
 }
@@ -145,14 +149,16 @@ pub struct Read {
 impl Read {
     /// The inbox, the author's scheduled messages, the server's events and
     /// what the instance can send the account belong to no channel, so
-    /// switching channels neither drops their reads nor their answers.
+    /// switching channels neither drops their reads nor their answers. An
+    /// inbox entry is read on the server it came from, the open one or not.
     pub(crate) fn matches(&self, s: &Scope) -> bool {
         self.user == s.user_id
-            && self.server == s.server_id
-            && (matches!(
-                self.target,
-                Target::Inbox(_) | Target::AccountQueue | Target::Events | Target::Delivery
-            ) || self.channel == s.channel_id)
+            && (matches!(self.target, Target::Entry(_))
+                || self.server == s.server_id
+                    && (matches!(
+                        self.target,
+                        Target::Inbox(_) | Target::AccountQueue | Target::Events | Target::Delivery
+                    ) || self.channel == s.channel_id))
     }
     pub(crate) async fn fetch(&self, api: &Api, scope: &Scope) -> ResultWire<Page> {
         use Target::*;
@@ -168,6 +174,13 @@ impl Read {
                     .map(Page::Activities);
             }
             Delivery => return admin::delivery(api).await.map(Page::Delivery),
+            Entry(sequence) => {
+                let entry = crate::attention::Entry {
+                    server: self.server.clone(),
+                    sequence: *sequence,
+                };
+                return entry.read(api).await.map(Page::News);
+            }
             Inbox(before) => A::Inbox(*before),
             AccountQueue => A::AccountQueue,
             Events => A::Events,
@@ -200,6 +213,7 @@ pub enum Page {
     Emoji(Vec<String>),
     Soundboard(crate::voice::board::Board),
     Activities(crate::chat_ops::activities::Library),
+    News(Option<crate::attention::News>),
     Delivery(admin::Delivery),
 }
 
@@ -331,7 +345,12 @@ fn burst_coalesces_and_invites_cross_servers_without_retargeting_reads() {
     assert!(read.matches(&s));
     read.server = "other".into();
     assert!(!read.matches(&s));
-    read.server = "here".into();
+    // An entry is read on its own server, never for another account.
+    read.target = Target::Entry(7);
+    assert!(read.matches(&s));
     read.user = "notme".into();
+    assert!(!read.matches(&s));
+    read.target = Target::AccountQueue;
+    read.server = "here".into();
     assert!(!read.matches(&s));
 }

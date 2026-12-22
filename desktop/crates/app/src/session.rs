@@ -2,13 +2,16 @@ use crate::drafts::{Mirror, Rooms};
 use crate::notices::Place;
 use crate::{Cause, both};
 use std::env;
+use stellarr_client::live::{Page, Read, Target};
 use stellarr_client::tr;
 use stellarr_client::{
     Client, Command, Compose, Credentials, Event as Update, HEART, Member, new_message_id, trust,
 };
 use stellarr_demo::accessibility::{Item, Snapshot};
 use stellarr_demo::language::worker_message;
-use stellarr_demo::{Action, Advance, ChatScene, Cursor, Event, Login, LoginAction, Windows};
+use stellarr_demo::{
+    Action, Advance, ChatScene, Cursor, Event, Follow, Login, LoginAction, Windows,
+};
 use stellarr_ui::{motion::Reduce, paint::Surface};
 use winit::event_loop::EventLoopProxy;
 
@@ -63,6 +66,8 @@ fn reach(update: &Update) -> Option<Cause> {
         }
         // The counts sent with it carry what a read changes.
         Update::Read(_) => return None,
+        // It is told outside the windows, if at all.
+        Update::Entry(_) => return None,
         Update::Snapshot { .. }
         | Update::Unread(..)
         | Update::Typing(_)
@@ -116,6 +121,31 @@ fn reach(update: &Update) -> Option<Cause> {
         | Update::Ended(_)
         | Update::Certificate(_) => Cause::Update,
     })
+}
+
+/// Where a notice's place is seen from this window: `Some(None)` is the
+/// conversation that rings, None a place that is not there any more.
+fn destination(
+    place: &Place,
+    servers: &[String],
+    open: usize,
+    channels: &[String],
+    ringing: Option<&str>,
+) -> Option<Option<Follow>> {
+    let server = |id: &String| servers.iter().position(|s| s == id);
+    let find = |id: &String| channels.iter().position(|c| c == id);
+    Some(Some(match place {
+        Place::Call(id) => return (ringing == Some(id)).then_some(None),
+        Place::Direct(id) => Follow::Direct(id.clone()),
+        Place::Channel { server: s, id } => match server(s)? {
+            i if i == open => Follow::Channel(find(id)?),
+            i => Follow::Server(i),
+        },
+        Place::Event { server: s, id } => match server(s)? {
+            i if i == open => Follow::Event(id.clone()),
+            i => Follow::Server(i),
+        },
+    }))
 }
 
 /// Counts for the rail. The channel on screen shows none, as on the web: it
@@ -285,6 +315,8 @@ pub struct Session {
     servers: Vec<String>,
     /// An event to open once the switch to its server lands: server id, event id.
     open_after: Option<(String, String)>,
+    /// A notice's place on another server, once the switch to it lands.
+    follow_after: Option<Place>,
     /// A server the create dialog just made: its ID, name and description.
     /// The dialog comes back on it with its invite screen once it opens,
     /// after a refused switch too, until a switch goes elsewhere.
@@ -436,6 +468,7 @@ impl Session {
             members: vec![],
             servers: vec![],
             open_after: None,
+            follow_after: None,
             created_after: None,
             unread: vec![],
             latest: vec![],
@@ -833,10 +866,14 @@ impl Session {
         any
     }
     fn perform_action(&mut self, now: u64, redraw: bool) -> bool {
+        match self.chat.as_mut().and_then(ChatScene::take_action) {
+            Some(action) => self.act(now, action, redraw),
+            None => redraw,
+        }
+    }
+    /// Sends one request of the scene's.
+    fn act(&mut self, now: u64, action: Action, redraw: bool) -> bool {
         let Some(chat) = &mut self.chat else {
-            return redraw;
-        };
-        let Some(action) = chat.take_action() else {
             return redraw;
         };
         if let Action::Copy(_) | Action::CopySecret(_) = &action {
@@ -1201,12 +1238,16 @@ impl Session {
         }
     }
 
-    pub fn notifications(&mut self, window: &winit::window::Window, hidden: bool) {
-        if self.switching || self.signing_out {
+    pub fn notifications(&mut self, window: &winit::window::Window, hidden: bool, now: u64) {
+        if self.signing_out {
             self.notices = Default::default();
             return;
         }
-        let (Some(chat), Some(client)) = (&mut self.chat, &self.client) else {
+        if self.switching {
+            self.notices.pause();
+            return;
+        }
+        let Some(chat) = &mut self.chat else {
             return;
         };
         self.notices.hidden = hidden || window.is_minimized() == Some(true);
@@ -1221,42 +1262,36 @@ impl Session {
         if chat.set_popups(self.notices.popups()) {
             window.request_redraw();
         }
-        let index = match self.notices.take_click() {
-            Some(Place::Call(id)) if chat.ringing_channel() == Some(&id) => None,
-            Some(Place::Channel(id)) => match self.ids.iter().position(|c| c == &id) {
-                Some(i) => Some(i),
-                None => return,
-            },
-            _ => return,
+        if let Some(place) = self.notices.take_click() {
+            window.set_minimized(false);
+            window.focus_window();
+            window.request_redraw();
+            self.follow(place, now, true);
+        } else if let Some(place) = self.follow_after.take() {
+            self.follow(place, now, false);
+        }
+    }
+    /// Goes to a notice's place, by way of its server when that is another
+    /// one and `travel` allows it.
+    fn follow(&mut self, place: Place, now: u64, travel: bool) {
+        let Some(chat) = &mut self.chat else {
+            return;
         };
-        window.set_minimized(false);
-        window.focus_window();
-        window.request_redraw();
-        match chat.follow_alert(index) {
-            Some(Action::Select(i)) => {
-                self.live = false;
-                if i != self.open {
-                    leave(
-                        client,
-                        &self.ids,
-                        &self.latest,
-                        &mut self.read,
-                        &mut self.unread,
-                        self.open,
-                    );
-                }
-                self.open = i;
-                chat.unread(shown(&self.unread, i));
-                if !client.command(Command::Select(self.ids[i].clone())) {
-                    self.end(busy())
-                }
-            }
-            Some(Action::Social(op)) => {
-                if !client.command(Command::Social(op)) {
-                    chat.notice(busy())
-                }
-            }
-            _ => {}
+        let to = match destination(
+            &place,
+            &self.servers,
+            chat.active_server(),
+            &self.ids,
+            chat.ringing_channel(),
+        ) {
+            Some(Some(Follow::Server(_))) if !travel => return,
+            Some(to) => to,
+            None => return,
+        };
+        let away = matches!(to, Some(Follow::Server(_)));
+        if let Some(action) = chat.follow_alert(to) {
+            self.act(now, action, false);
+            self.follow_after = (away && self.switching).then_some(place);
         }
     }
 
@@ -1369,6 +1404,7 @@ impl Session {
         self.drafts = Mirror::fresh();
         self.switching = false;
         self.open_after = None;
+        self.follow_after = None;
         self.created_after = None;
         self.notices = Default::default();
         self.me.clear();
@@ -1439,7 +1475,23 @@ impl Session {
                     && let Some(me) = self.members.iter().find(|m| m.id == self.me)
                     && let Some(index) = self.ids.iter().position(|id| id == &post.channel)
                 {
-                    self.notices.post(post, me, chat, index, &self.wake)
+                    let server = self.servers.get(chat.active_server());
+                    let server = server.cloned().unwrap_or_default();
+                    self.notices
+                        .post(post, me, chat, (&server, index), &self.wake)
+                }
+            }
+            Update::Entry(entry) => {
+                if let Some(client) = &self.client
+                    && self.notices.asks(&entry)
+                {
+                    client.command(Command::Refresh(vec![Read {
+                        user: self.me.clone(),
+                        server: entry.server,
+                        channel: String::new(),
+                        nonce: String::new(),
+                        target: Target::Entry(entry.sequence),
+                    }]));
                 }
             }
             Update::Ended(msg) => self.end(msg),
@@ -1592,7 +1644,11 @@ impl Session {
                 me_id,
             } => {
                 self.keep_drafts();
-                self.notices = Default::default();
+                if self.me == me_id {
+                    self.notices.pause();
+                } else {
+                    self.notices = Default::default();
+                }
                 self.switching = false;
                 self.live = false;
                 let mut previous = self.chat.take().filter(|_| self.me == me_id);
@@ -1674,11 +1730,16 @@ impl Session {
                 self.roster(true);
             }
             Update::Direct(message) => {
-                if let Some(chat) = &mut self.chat
-                    && let Some(id) = chat.incoming(message)
-                    && let Some(client) = &self.client
-                {
-                    client.command(Command::MarkDirect(id));
+                let told = crate::notices::conversation(&message, &self.me);
+                if let Some(chat) = &mut self.chat {
+                    if let Some(id) = chat.incoming(message) {
+                        // Read where it arrived, so there is nothing to tell.
+                        if let Some(client) = &self.client {
+                            client.command(Command::MarkDirect(id));
+                        }
+                    } else if let Some(id) = told {
+                        self.notices.direct(id, &self.wake);
+                    }
                 }
             }
             Update::Social(result) => {
@@ -1824,7 +1885,16 @@ impl Session {
             }
             Update::Refreshed(response) => {
                 let (read, mut result) = *response;
-                if let Ok(stellarr_client::live::Page::Agenda(view)) = &mut result {
+                if let Ok(Page::News(news)) = result {
+                    if let (Some(news), Some(chat)) = (news, &self.chat)
+                        && self.me == read.user
+                    {
+                        let here = self.servers.get(chat.active_server()) == Some(&read.server);
+                        self.notices.news(news, read.server, here, &self.wake);
+                    }
+                    return own;
+                }
+                if let Ok(Page::Agenda(view)) = &mut result {
                     let here =
                         (self.chat.as_ref()).and_then(|c| self.servers.get(c.active_server()));
                     place_rows(view, &self.ids, &self.servers, here);
@@ -1883,6 +1953,7 @@ impl Session {
             }
             Update::SwitchFailed => {
                 self.switching = false;
+                self.follow_after = None;
                 self.created_after = None;
                 if let Some(chat) = &mut self.chat {
                     chat.status("Połączono");
@@ -2127,6 +2198,35 @@ fn what_only_the_rooms_show_leaves_the_stage_window_be() {
     ] {
         assert_eq!(reach(&update), Some(Cause::Update), "{update:?}");
     }
+}
+
+#[test]
+fn a_notice_leads_to_its_place_by_way_of_its_server() {
+    let ids = |of: &[&str]| of.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    let (servers, channels) = (ids(&["s1", "s2"]), ids(&["c1", "c2"]));
+    let go = |place, ringing| destination(&place, &servers, 1, &channels, ringing);
+    let channel = |server: &str, id: &str| Place::Channel {
+        server: server.into(),
+        id: id.into(),
+    };
+    let event = |server: &str| Place::Event {
+        server: server.into(),
+        id: "e".into(),
+    };
+    let to = |follow| Some(Some(follow));
+    assert_eq!(go(channel("s2", "c2"), None), to(Follow::Channel(1)));
+    assert_eq!(go(channel("s1", "c9"), None), to(Follow::Server(0)));
+    assert_eq!(go(event("s2"), None), to(Follow::Event("e".into())));
+    assert_eq!(go(event("s1"), None), to(Follow::Server(0)));
+    // A private conversation is on no server.
+    let direct = Place::Direct("dm".into());
+    assert_eq!(go(direct, None), to(Follow::Direct("dm".into())));
+    // A channel deleted since, a server left since, a call that ended.
+    assert_eq!(go(channel("s2", "c9"), None), None);
+    assert_eq!(go(event("s9"), None), None);
+    let call = || Place::Call("dm".into());
+    assert_eq!(go(call(), Some("dm")), Some(None));
+    assert_eq!(go(call(), Some("other")), None);
 }
 
 #[test]
