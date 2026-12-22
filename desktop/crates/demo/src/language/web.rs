@@ -1339,6 +1339,7 @@ macro_rules! web {
     ("security.method.removeDetail") => { tr!("Logowanie przestanie przyjmować kody z tej metody.", "Sign-in will stop accepting codes from this method.", "Die Anmeldung wird die Annahme von Codes von dieser Methode einstellen.") };
     ("security.method.removeTitle") => { tr!("Usunąć tę metodę?", "Remove this method?", "Diese Methode entfernen?") };
     ("security.method.totp") => { tr!("Aplikacja uwierzytelniająca", "Authenticator app", "Authenticator-App") };
+    ("security.password.description") => { tr!("Wpisz hasło, żeby włączyć drugi krok logowania.", "Enter your password to turn on two-step sign-in.", "Geben Sie Ihr Passwort ein, um die zweistufige Anmeldung einzuschalten.") };
     ("security.password.submit") => { tr!("Dalej", "Continue", "Weiter") };
     ("security.password.title") => { tr!("Potwierdź hasłem", "Confirm with your password", "Mit Ihrem Passwort bestätigen") };
     ("security.provider.description") => { tr!("Twoje konto nie ma hasła. Zaloguj się jeszcze raz u dostawcy; wrócisz tutaj i przez 5 minut możesz wprowadzić zmianę.", "Your account has no password. Log in again with your provider; it brings you back here, and you then have 5 minutes to make the change.", "Ihr Konto hat kein Passwort. Loggen Sie sich erneut mit Ihrem Anbieter ein; es bringt Sie hierher zurück, und Sie haben dann 5 Minuten, um die Änderung vorzunehmen.") };

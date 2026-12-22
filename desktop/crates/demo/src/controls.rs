@@ -281,9 +281,6 @@ impl<'a> Kit<'a> {
             ground: slot.map_or(ground, |i| colors[usize::from(i)]),
         }
     }
-    pub fn place(&self) -> Place {
-        self.place
-    }
     /// A palette role as this theme paints it.
     fn real(&self, c: Color) -> Color {
         c.role_slot().map_or(c, |i| self.colors[usize::from(i)])

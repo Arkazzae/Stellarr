@@ -64,6 +64,8 @@ pub(super) enum Target {
     /// A step of a security change over the sheet, and its control by position.
     SecurityStep,
     SecurityStepControl(usize),
+    /// The question before a security change, and its answers.
+    SecurityQuestion(Option<crate::controls::Stop>),
     /// A dialog of the encryption pane, and its control by its place in the
     /// Tab order.
     EncryptionDialog,
@@ -249,6 +251,9 @@ impl Item {
             (Target::Setting(k), None, Some(chat)) => return chat.settings_focus(*k),
             (Target::SecurityStepControl(k), None, Some(chat)) => {
                 return chat.security_step_focus(*k);
+            }
+            (Target::SecurityQuestion(Some(stop)), None, Some(chat)) => {
+                return chat.security_question_focus(*stop);
             }
             (Target::EncryptionStop(k), None, Some(chat)) => return chat.encryption_focus(*k),
             (Target::DeleteQuestion(Some(stop)), None, Some(chat)) => {

@@ -5,6 +5,7 @@
 //! browser: the language and the address.
 use super::*;
 use crate::lines::px;
+use pen::Paper;
 
 /// The narrowest window with the scene beside the column.
 const WIDE: u32 = 960;
@@ -121,9 +122,12 @@ impl Login {
         p.bar(language::current().name(), end);
     }
 
-    fn pen<'a>(&self, on: Option<(&'a mut Surface, &'a DeviceTheme)>, x: i32, w: u32) -> Pen<'a> {
+    pub(super) fn pen<'a>(&self, on: Option<Paper<'a>>, x: i32, w: u32) -> Pen<'a> {
         let mut pen = Pen::new(on, x, w);
         pen.window = self.w;
+        if self.dialog.is_some() {
+            pen.gap = dialog::gap(self.w);
+        }
         pen.focus = self.focus.focused;
         pen.press = self.focus.pressed;
         pen.keyed = self.keyed;
@@ -137,6 +141,9 @@ impl Login {
             let mut hits = self.instead_hits();
             hits.retain(|h| !self.busy || self.answers(h.id));
             return hits;
+        }
+        if self.dialog.is_some() {
+            return self.dialog_hits();
         }
         let mut hits = self.frame().hits;
         hits.retain(|h| !self.busy || self.answers(h.id));
@@ -152,28 +159,59 @@ impl Login {
         if self.instead() {
             return (hits, Vec::new());
         }
-        let (frame, scroll) = (self.frame(), self.scrolled());
-        let mut pen = self.pen(None, frame.x, frame.w);
-        pen.said = Some(Vec::new());
-        pen.y = frame.top - 100 * scroll;
-        self.compose(&mut pen);
-        if let Some(y) = frame.bar {
-            pen.y = 100 * (y - scroll);
-            self.bar(&mut pen);
-        }
+        let mut pen = if self.dialog.is_some() {
+            let sheet = self.sheet();
+            let mut pen = self.pen(None, sheet.x, sheet.w);
+            pen.said = Some(Vec::new());
+            pen.y = sheet.top;
+            self.compose(&mut pen);
+            pen
+        } else {
+            let (frame, scroll) = (self.frame(), self.scrolled());
+            let mut pen = self.pen(None, frame.x, frame.w);
+            pen.said = Some(Vec::new());
+            pen.y = frame.top - 100 * scroll;
+            self.compose(&mut pen);
+            if let Some(y) = frame.bar {
+                pen.y = 100 * (y - scroll);
+                self.bar(&mut pen);
+            }
+            pen
+        };
         let mut said = pen.said.take().unwrap_or_default();
-        for words in said.iter_mut().filter(|_| self.busy) {
-            // Only the hits that are left count.
-            let before = &pen.hits[..words.after];
-            words.after = before.iter().filter(|h| self.answers(h.id)).count();
+        for words in &mut said {
+            // Only the hits that are left count, and a dialog's cross, which
+            // comes before them all.
+            let before = pen.hits[..words.after].iter();
+            let left = before.filter(|h| !self.busy || self.answers(h.id));
+            words.after = left.count() + usize::from(self.dialog.is_some());
         }
         (hits, said)
     }
     pub(super) fn max_scroll(&self) -> i32 {
         if self.instead() {
             0
+        } else if self.dialog.is_some() {
+            self.sheet().card.max
         } else {
             self.frame().limit
+        }
+    }
+    /// How wide the page's column is.
+    pub(super) fn column(&self) -> u32 {
+        if self.dialog.is_some() {
+            self.sheet().w
+        } else {
+            self.frame().w
+        }
+    }
+    /// The top and the bottom of what the page scrolls in.
+    pub(super) fn sight(&self) -> (i32, i32) {
+        if self.dialog.is_some() {
+            let view = self.sheet().card.view;
+            (view.y, view.y + view.height as i32)
+        } else {
+            (0, self.h as i32)
         }
     }
 
@@ -194,7 +232,13 @@ impl Login {
             let name = self.scene();
             pen::rise(s, name, r, |s| pen::art(s, name, r));
         }
-        let mut pen = self.pen(Some((s, theme)), frame.x, frame.w);
+        let kit = || theme.kit(controls::Place::Auth, CANVAS);
+        let paper = Paper {
+            s: &mut *s,
+            kit: kit(),
+            tones: &theme.tones,
+        };
+        let mut pen = self.pen(Some(paper), frame.x, frame.w);
         pen.hover = self.hovered();
         pen.y = frame.top - 100 * scroll;
         self.compose(&mut pen);
@@ -211,7 +255,11 @@ impl Login {
             let ink = if held { theme.tones.line_strong } else { LINE };
             s.fill(Rect::new(thumb.x + 3, y, 3, tall), ink);
         }
-        self.draw_apps(s, theme);
+        self.draw_apps(s, &kit());
+        self.keep_moving(s);
+    }
+    /// Asks for the frames that a countdown and the wheel's scroll need.
+    pub(super) fn keep_moving(&self, s: &mut Surface) {
         self.count_down(s);
         if let (Some(run), Some(now)) = (&self.glide, s.now())
             && !run.done(self.clock())
@@ -271,6 +319,9 @@ impl Login {
     /// goes a windowful that way.
     pub(super) fn grab(&mut self) -> bool {
         self.rest();
+        if self.dialog.is_some() {
+            return false;
+        }
         let limit = self.max_scroll();
         let Some(thumb) = self.thumb(limit).filter(|t| self.pointer.0 >= t.x) else {
             return false;

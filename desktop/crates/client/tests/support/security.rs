@@ -90,7 +90,7 @@ async fn exercise(required: bool) {
                 );
                 false
             }
-            Event::Enrollment(Enrollment::Enter(Some(secret), _)) => {
+            Event::Enrollment(Enrollment::Enter(secret, _)) => {
                 assert!(!format!("{event:?}").contains(secret.reveal()));
                 assert!(
                     r.client
@@ -538,7 +538,7 @@ async fn password_proof_and_a_wrong_code() {
                 );
                 false
             }
-            Event::Enrollment(Enrollment::Enter(Some(secret), _)) => {
+            Event::Enrollment(Enrollment::Enter(secret, _)) => {
                 let good = authenticator(secret.reveal(), 0);
                 let bad: String = good
                     .chars()

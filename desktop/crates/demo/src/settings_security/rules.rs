@@ -56,16 +56,6 @@ pub(crate) fn device(agent: &str) -> (Option<&'static str>, Option<&'static str>
     (browser, system)
 }
 
-/// The key in groups of four, easier to copy by hand.
-pub(crate) fn grouped(secret: &str) -> String {
-    let chars: Vec<char> = secret.chars().collect();
-    chars
-        .chunks(4)
-        .map(|c| c.iter().collect::<String>())
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -82,9 +72,5 @@ mod tests {
             (Some("Stellarr Desktop"), Some("Windows"))
         );
         assert_eq!(device(""), (None, None));
-    }
-    #[test]
-    fn the_key_is_shown_in_groups_of_four() {
-        assert_eq!(grouped("JBSWY3DPEHPK3PXP"), "JBSW Y3DP EHPK 3PXP");
     }
 }

@@ -71,7 +71,7 @@ mod reading;
 mod settings_frame;
 mod settings_security;
 mod smooth;
-pub use settings_security::{Ceremony, Page as SecurityPage};
+pub use settings_security::{Ceremony, Page as SecurityPage, Told as SecurityTold};
 pub use smooth::smooth_scrolling;
 mod typing;
 mod view;
@@ -538,6 +538,7 @@ impl ChatScene {
                 room.timeline.set_viewport_height(height);
             }
         }
+        self.resize_security();
         if wider || turned {
             self.fit_inline_edit();
         }

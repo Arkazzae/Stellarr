@@ -19,6 +19,7 @@ use stellarr_ui::{
 mod cells;
 pub(crate) mod check;
 pub(crate) use check::local_invite;
+mod dialog;
 mod instead;
 mod joining;
 mod layout;
@@ -28,8 +29,10 @@ mod pen;
 mod steps;
 #[cfg(test)]
 mod tests;
+use dialog::Dialog;
 use joining::Link;
 use pen::{Input, Lead, Pen, Script};
+pub(crate) use steps::{APP, MAIL, PASSKEY};
 use steps::{Making, Prompt};
 
 /// Whether this system can ask for a passkey.
@@ -89,8 +92,10 @@ pub(super) enum Field {
     About,
     Text,
     Voice,
+    /// What a new second step is called in the account's list.
+    Method,
 }
-const FIELDS: usize = 16;
+const FIELDS: usize = 17;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub(super) enum Id {
@@ -132,13 +137,21 @@ pub(super) enum Id {
     Guide,
     /// Which authenticator app the code is from.
     Apps,
+    /// The cross of the dialog the steps stand in over the settings.
+    Close,
 }
 impl Id {
     /// What works while a request runs, because it leaves the page.
     fn leaves(self) -> bool {
         matches!(
             self,
-            Self::Forgot | Self::Mail | Self::Home | Self::Cancel | Self::Change | Self::Language
+            Self::Forgot
+                | Self::Mail
+                | Self::Home
+                | Self::Cancel
+                | Self::Change
+                | Self::Language
+                | Self::Close
         )
     }
 }
@@ -176,6 +189,12 @@ pub(super) enum Page {
     Key,
     /// The recovery codes a new second step ends with.
     Codes,
+    /// What a change in the settings may ask for before it: the password, a
+    /// fresh sign-in at a provider, and to go on in the browser. They stand
+    /// only in a [`Dialog`].
+    Password,
+    Provider,
+    Browser,
 }
 
 pub(super) struct Hit {
@@ -257,6 +276,8 @@ pub struct Login {
     certificate: Option<Refusal>,
     /// Whether this device keeps a session for an address.
     kept: fn(&str) -> bool,
+    /// The steps stand in a dialog over the settings, not on a page.
+    dialog: Option<Dialog>,
 }
 impl Drop for Login {
     fn drop(&mut self) {
@@ -293,7 +314,7 @@ impl Field {
     /// The most it takes, in the UTF-16 units the web counts.
     fn limit(self) -> usize {
         match self {
-            Self::Display | Self::Code => 64,
+            Self::Display | Self::Code | Self::Method => 64,
             Self::Username | Self::Setup => 32,
             Self::Server => 80,
             Self::About => 280,
@@ -355,6 +376,7 @@ impl Login {
             drag: None,
             certificate: None,
             kept: stellarr_client::keeps_session,
+            dialog: None,
         };
         let origin = origin.trim().to_owned();
         login.set(Field::Origin, &origin);
@@ -791,7 +813,7 @@ impl Login {
         match (self.page, field) {
             (_, Some(Field::Invite)) => f == Field::Invite,
             (Page::SignIn, _) => f != Field::Invite,
-            (Page::Forgot | Page::Reset | Page::Redeem, None) => true,
+            (Page::Forgot | Page::Reset | Page::Redeem | Page::Password, None) => true,
             (Page::Challenge | Page::Enroll, _) => true,
             (_, field) => *field == Some(f),
         }
@@ -883,13 +905,6 @@ impl Login {
     fn rect(&self, id: Id) -> Option<Rect> {
         self.hits().into_iter().find(|h| h.id == id).map(|h| h.rect)
     }
-    fn hit(&self, x: i32, y: i32) -> Option<Id> {
-        self.hits()
-            .into_iter()
-            .rev()
-            .find(|h| h.rect.contains(x, y))
-            .map(|h| h.id)
-    }
     /// What lies under the pointer, or will when the page comes to rest. The
     /// page moves under a resting pointer too, as when a refusal pushes the
     /// form down.
@@ -899,24 +914,33 @@ impl Login {
         }
         let ahead = self.glide.as_ref();
         let ahead = ahead.map_or(0, |run| run.target() as i32 - self.scrolled());
-        self.hit(self.pointer.0, self.pointer.1 + ahead)
+        let (x, y) = self.pointer;
+        let mut hits = self.hits().into_iter().rev();
+        // A dialog's cross stays where it is, and its page shows only so far.
+        let there = |h: &Hit| match h.id {
+            Id::Close => h.rect.contains(x, y),
+            _ => h.rect.contains(x, y + ahead) && self.in_sight(x, y),
+        };
+        hits.find(there).map(|h| h.id)
     }
     /// Scrolls to what takes the keyboard as a browser does: not at all where
     /// it shows whole, to the nearer edge where a part of it shows, and to
-    /// the middle of the window from out of sight.
+    /// the middle of the window, or of a dialog's page, from out of sight.
     fn reveal(&mut self, id: Id) {
         self.rest();
-        let Some(r) = self.rect(id) else { return };
-        let (high, h) = (r.height as i32, self.h as i32);
-        let below = r.y + high - h;
-        self.scroll += if r.y >= 0 && below <= 0 {
+        let Some(r) = self.rect(id).filter(|_| id != Id::Close) else {
+            return;
+        };
+        let (top, bottom) = self.sight();
+        let foot = r.y + r.height as i32;
+        self.scroll += if r.y >= top && foot <= bottom {
             0
-        } else if r.y + high <= 0 || r.y >= h {
-            r.y + high / 2 - h / 2
-        } else if r.y < 0 {
-            r.y
+        } else if foot <= top || r.y >= bottom {
+            (r.y + foot) / 2 - (top + bottom) / 2
+        } else if r.y < top {
+            r.y - top
         } else {
-            below
+            foot - bottom
         };
         self.scroll = self.scroll.clamp(0, self.max_scroll());
     }
@@ -1105,6 +1129,9 @@ impl Login {
     }
 
     fn escape(&mut self) -> Option<LoginAction> {
+        if self.dialog.is_some() {
+            return self.give_up();
+        }
         // Saved codes and a founded server have no way back.
         if self.instead() || matches!(self.page, Page::Codes | Page::Founded) {
             return None;
@@ -1180,6 +1207,7 @@ impl Login {
                 None
             }
             Id::Cancel => self.escape(),
+            Id::Close => Some(LoginAction::Cancel),
             Id::Change => {
                 let origin = self.origin.clone();
                 self.set(Field::Origin, &origin);
@@ -1278,6 +1306,7 @@ impl Login {
                     password: String::new(),
                 })
             }
+            Id::Provider(i) if self.dialog.is_some() => Some(self.step(Enroll::Provider(i))),
             Id::Provider(i) => self.provider(i),
             Id::Submit => self.submit(),
         }
@@ -1444,6 +1473,9 @@ impl Login {
             Page::Challenge => self.verify(self.way),
             Page::Enroll => self.enroll(),
             Page::Key => self.use_key(),
+            Page::Password => self.send_password(),
+            // Each provider has a button of its own.
+            Page::Provider | Page::Browser => None,
             Page::Codes => {
                 if !self.saved {
                     self.focus.focused = Some(Id::Saved);
@@ -1490,9 +1522,13 @@ impl Login {
     /// secret ones. Secrets and recovery codes are password inputs; the code
     /// cells are one input named by their label.
     pub(super) fn accessible_login(&self, tree: &mut accessibility::Snapshot) {
+        self.accessible_instead(tree);
+        self.read(tree, accessibility::Target::Login);
+    }
+    /// Reads the page with each control as the target `at` its place.
+    fn read(&self, tree: &mut accessibility::Snapshot, at: fn(usize) -> accessibility::Target) {
         use accessibility::live::Kind;
         use accesskit::{Action, Invalid, Live, Role, Toggled};
-        self.accessible_instead(tree);
         let (hits, said) = self.reading();
         let speak = |tree: &mut accessibility::Snapshot, after: usize| {
             for (n, words) in said.iter().enumerate().filter(|(_, w)| w.after == after) {
@@ -1536,7 +1572,7 @@ impl Login {
                 _ => Role::Button,
             };
             let node = tree.control(
-                accessibility::Target::Login(i),
+                at(i),
                 hit.rect,
                 role,
                 &hit.label,

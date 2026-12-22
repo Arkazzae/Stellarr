@@ -198,6 +198,11 @@ pub enum Action {
     CopySecret(stellarr_client::social::Secret),
     /// A step of a security change running on the worker.
     Ceremony(crate::Ceremony),
+    /// Writes new recovery codes to a file the person picks.
+    SaveCodes {
+        name: String,
+        text: stellarr_client::social::Secret,
+    },
     /// A web page, or an address on the server.
     OpenWeb(String),
     Server(usize),

@@ -268,7 +268,7 @@ async fn account_screens_before_a_session() {
                 assert_eq!(account, "maya");
                 assert!(client.command(Command::Enroll(Enroll::Start { email: false })))
             }
-            Event::Enrollment(Enrollment::Enter(Some(secret), qr)) => {
+            Event::Enrollment(Enrollment::Enter(secret, qr)) => {
                 assert!(qr.is_some_and(|qr| qr.size() >= 41));
                 assert!(client.command(Command::Verify(0, authenticator(secret.reveal(), 0))))
             }

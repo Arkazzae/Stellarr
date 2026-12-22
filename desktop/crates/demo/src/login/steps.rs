@@ -1,7 +1,7 @@
 //! The second step of a sign-in and setting one up, after the web's
 //! MfaChallengeStep, MfaEnrollStep and RecoveryCodesStep, and a page of the
 //! app's own: the address a passkey is about to confirm, which on the web
-//! the browser shows.
+//! the browser shows. The settings have the same steps in a [`dialog`].
 use super::*;
 use crate::accessibility::live::Kind;
 use controls::{Choice, Look, Pick, Spot};
@@ -9,9 +9,9 @@ use pen::{Chip, End, Tile, Under};
 use stellarr_ui::text::mono;
 
 /// The ways to set a step up, by the place of their row.
-const APP: usize = 0;
-const PASSKEY: usize = 1;
-const MAIL: usize = 2;
+pub(crate) const APP: usize = 0;
+pub(crate) const PASSKEY: usize = 1;
+pub(crate) const MAIL: usize = 2;
 /// Lines of an address shown at a time.
 const LINES: usize = 4;
 
@@ -25,10 +25,14 @@ pub(super) struct Making {
 /// The key for an authenticator app, which the server makes.
 enum AppKey {
     Asked,
-    Failed,
+    /// None was asked for yet, or the server made none.
+    Missing,
     Made(Secret, Option<Qr>),
 }
 impl Making {
+    pub fn way(&self) -> usize {
+        self.way
+    }
     pub fn secret(&self) -> Option<&Secret> {
         match &self.key {
             AppKey::Made(secret, _) => Some(secret),
@@ -60,7 +64,7 @@ impl Login {
     /// Accepts a step only while one is awaited, or on a fresh overlay that
     /// settings opened for it.
     fn awaiting(&self) -> bool {
-        self.busy || self.fresh || self.second_step()
+        self.busy || self.fresh || self.second_step() || self.dialog.is_some()
     }
     /// Drops everything that belongs to a second step.
     pub(super) fn forget_step(&mut self) {
@@ -160,12 +164,15 @@ impl Login {
             return;
         }
         self.busy = false;
-        // A refused code goes, so the next one can be typed at once.
-        wipe(self.draft_mut(Field::Code));
+        // A refused code goes, so the next one can be typed at once. The
+        // code of a new step stays, as on the web.
+        if self.page == Page::Challenge {
+            wipe(self.draft_mut(Field::Code));
+        }
         if let Some(making) = &mut self.making
             && matches!(making.key, AppKey::Asked)
         {
-            making.key = AppKey::Failed;
+            making.key = AppKey::Missing;
         }
         self.problem = (!message.is_empty()).then(|| (None, message.to_owned()));
         self.focus_code();
@@ -193,14 +200,26 @@ impl Login {
                 self.operator_reset = recovery;
                 self.account = account;
                 self.forget_step();
+                let passkey = passkey && PASSKEYS;
+                // The settings open on the way that was pressed there.
+                let way = match self.dialog.as_ref().map(|d| d.first) {
+                    Some(PASSKEY) if passkey => PASSKEY,
+                    Some(MAIL) if email => MAIL,
+                    _ => APP,
+                };
+                let key = if way == APP {
+                    AppKey::Asked
+                } else {
+                    AppKey::Missing
+                };
                 self.making = Some(Making {
-                    passkey: passkey && PASSKEYS,
+                    passkey,
                     mail: email,
-                    way: APP,
-                    key: AppKey::Asked,
+                    way,
+                    key,
                 });
                 self.go(Page::Enroll);
-                return Some(LoginAction::Enroll(Enroll::Start { email: false }));
+                return (way == APP).then_some(LoginAction::Enroll(Enroll::Start { email: false }));
             }
             Enrollment::Key(origin) => {
                 self.prompt = Some(Prompt {
@@ -214,14 +233,12 @@ impl Login {
                     .rect(Id::Field(Field::Pin))
                     .map(|_| Id::Field(Field::Pin));
             }
-            Enrollment::Enter(Some(secret), qr) => {
+            Enrollment::Enter(secret, qr) => {
                 if let Some(making) = &mut self.making {
                     making.key = AppKey::Made(secret, qr);
                     self.access_scope = accessibility::fresh_scope();
                 }
             }
-            // The settings' answer to a mailed code; here MailCode is.
-            Enrollment::Enter(None, _) => {}
             Enrollment::Save(codes) => {
                 self.saved = false;
                 self.codes = codes;
@@ -286,9 +303,8 @@ impl Login {
         pick != Pick::Ignored
     }
     /// The open list, over everything else.
-    pub(super) fn draw_apps(&self, s: &mut Surface, theme: &DeviceTheme) {
+    pub(super) fn draw_apps(&self, s: &mut Surface, kit: &controls::Kit) {
         if self.apps.is_open() {
-            let kit = theme.kit(controls::Place::Auth, CANVAS);
             self.with_apps(|at| kit.list(s, &self.apps, at));
         }
     }
@@ -320,7 +336,7 @@ impl Login {
             (MAIL, _) => self.verify(1),
             (_, AppKey::Made(..)) => self.verify(0),
             (_, AppKey::Asked) => None,
-            (_, AppKey::Failed) => {
+            (_, AppKey::Missing) => {
                 making.key = AppKey::Asked;
                 self.problem = None;
                 Some(LoginAction::Enroll(Enroll::Start { email: false }))
@@ -329,7 +345,7 @@ impl Login {
     }
     /// Shows the rest of the address, then lets the key confirm it.
     pub(super) fn use_key(&mut self) -> Option<LoginAction> {
-        let (_, more) = self.origin_lines(self.frame().w);
+        let (_, more) = self.origin_lines(self.column());
         if more {
             self.prompt.as_mut()?.line += LINES;
             return None;
@@ -433,15 +449,15 @@ impl Login {
                 end: Some(End::Mini(Id::Cancel, web!("auth.mfa.notMe"))),
                 preview: false,
             });
-            p.space(24);
+            p.part();
         }
         // A device the instance remembers answers first.
         if let Some((_, true)) = self.trust {
             let known = web!("auth.mfa.useTrustedDevice");
             p.button(Id::Trusted, known, Look::Plain, None);
-            p.space(24);
+            p.part();
             p.divider(web!("auth.mfa.orCode"));
-            p.space(24);
+            p.part();
         }
         if self.kind() == Some(WayKind::App) && self.apps().count() > 1 {
             p.label(web!("auth.mfa.app"), None, None);
@@ -518,9 +534,17 @@ impl Login {
         rows.retain(|row| row.0 != Id::Way(own));
         others(p, web!("auth.mfa.otherWays"), &rows);
         if self.someone.is_none() {
-            p.space(24);
-            p.link(Id::Cancel, web!("auth.mfa.cancel"));
+            self.leave_link(p);
         }
+    }
+    fn leave_link(&self, p: &mut Pen) {
+        p.part();
+        let label = if self.dialog.is_some() {
+            web!("common.cancel")
+        } else {
+            web!("auth.mfa.cancel")
+        };
+        p.link(Id::Cancel, label);
     }
     fn code(&self, p: &mut Pen) {
         let value = self.value(Field::Code);
@@ -576,6 +600,11 @@ impl Login {
                 web!("auth.enroll.recoveryTitle"),
                 web!("auth.enroll.recoveryDescription"),
             )
+        } else if self.dialog.is_some() {
+            (
+                web!("auth.enroll.voluntaryTitle"),
+                web!("auth.enroll.voluntaryDescription"),
+            )
         } else {
             (web!("auth.enroll.title"), web!("auth.enroll.description"))
         };
@@ -588,6 +617,7 @@ impl Login {
                     "Ihr System fragt, wo der Passkey gespeichert werden soll: auf diesem Gerät, auf Ihrem Telefon oder auf einem Sicherheitsschlüssel."
                 ));
                 p.space(16);
+                self.method_name_field(p);
                 Some(web!("auth.enroll.createPasskey"))
             }
             MAIL => {
@@ -595,6 +625,7 @@ impl Login {
                 p.space(16);
                 self.send_button(p);
                 self.mailed.then(|| {
+                    self.method_name_field(p);
                     self.code(p);
                     p.done(web!("auth.mfa.emailSent"));
                     p.space(16);
@@ -608,9 +639,10 @@ impl Login {
                     None
                 }
                 // The web has no way on from here.
-                AppKey::Failed => Some(web!("common.tryAgain")),
+                AppKey::Missing => Some(web!("common.tryAgain")),
                 AppKey::Made(secret, qr) => {
                     self.app_key(p, secret, qr.as_ref());
+                    self.method_name_field(p);
                     self.code(p);
                     p.hint(web!("auth.enroll.codeHint"));
                     p.space(16);
@@ -642,8 +674,14 @@ impl Login {
         }
         rows.retain(|row| row.0 != Id::Way(making.way));
         others(p, web!("auth.enroll.otherWays"), &rows);
-        p.space(24);
-        p.link(Id::Cancel, web!("auth.mfa.cancel"));
+        self.leave_link(p);
+    }
+    /// What to call the new step, which only the settings ask.
+    fn method_name_field(&self, p: &mut Pen) {
+        if self.dialog.is_some() {
+            let hint = Some(web!("auth.enroll.nameHint"));
+            self.field(p, Field::Method, web!("auth.enroll.name"), "", hint);
+        }
     }
     fn app_key(&self, p: &mut Pen, secret: &Secret, qr: Option<&Qr>) {
         if let Some(qr) = qr {
@@ -734,7 +772,11 @@ impl Login {
         p.check(Id::Saved, web!("auth.codes.saved"), self.saved);
         p.space(16);
         self.problem(p);
-        let done = web!("auth.codes.continue");
+        let done = if self.dialog.is_some() {
+            web!("security.codesDone")
+        } else {
+            web!("auth.codes.continue")
+        };
         let off = self.busy || !self.saved;
         p.button_off(Id::Submit, done, Look::Primary, None, off);
     }
@@ -761,7 +803,7 @@ fn row<'a>(way: usize, icon: &'a str, name: &'a str, detail: &str) -> Row<'a> {
 /// The ways that are not on screen, under a form.
 fn others(p: &mut Pen, title: &str, rows: &[Row]) {
     if !rows.is_empty() {
-        p.space(24);
+        p.part();
         p.head(title);
         p.space(10);
         p.rows(rows);

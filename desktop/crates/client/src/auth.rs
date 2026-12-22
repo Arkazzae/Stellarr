@@ -238,9 +238,6 @@ struct Method {
     email_address: Option<String>,
 }
 
-/// How the settings hear that a code went out by email.
-pub const CODE_SENT: &str = "Wysłano kod. Sprawdź pocztę.";
-
 /// What went wrong with a step that can be tried again, in the web's words
 /// (containers/challengeErrors.ts).
 mod step {
@@ -343,7 +340,7 @@ pub(super) async fn challenge(
     let challenge: Challenge = http::decode(response).await?;
     let cookie = with_mark(&cookie, mark.as_ref());
     if challenge.status == "mfa_enrollment_required" {
-        return enroll(client, origin, cookie, challenge, true, rx, out)
+        return enroll(client, origin, cookie, challenge, rx, out)
             .await?
             .ok_or(INVALID);
     }
@@ -423,12 +420,11 @@ pub(super) async fn challenge(
                         keep_mark(&reply, origin).await;
                         return self::cookie(&reply, origin, "session").ok_or(INVALID);
                     }
-                    // A sign-in stays at its step, where there are other ways.
-                    Err(error) if offer => {
+                    // The step stays, where there are other ways.
+                    Err(error) => {
                         out.emit(Event::ChallengeMessage(error)).await;
                         continue;
                     }
-                    Err(error) => return Err(error),
                 }
             }
             Some(Command::Enroll(Enroll::Trusted)) if known => Ask::Device,
@@ -554,8 +550,8 @@ pub enum Enrollment {
         account: String,
     },
     Key(String),
-    /// The authenticator key and its QR code; neither for an emailed code.
-    Enter(Option<Secret>, Option<Qr>),
+    /// A new key for an authenticator app, and its QR code.
+    Enter(Secret, Option<Qr>),
     Save(Vec<Secret>),
 }
 pub enum Enroll {
@@ -875,22 +871,19 @@ async fn attempt(
     if challenge.status != "mfa_enrollment_required" {
         return Err(INVALID);
     }
-    enroll(&api.client, &api.origin, both, challenge, false, rx, out)
+    enroll(&api.client, &api.origin, both, challenge, rx, out)
         .await?
         .map(Some)
         .ok_or(say::CANCELLED)
 }
 
 /// Sets a second step up. The ways can be changed until one of them is
-/// confirmed; each start of the app's makes a new key. `at_sign_in` keeps
-/// the person at the step when a passkey was not made, as there they have
-/// nowhere else to go.
+/// confirmed; each start of the app's makes a new key.
 async fn enroll(
     client: &Client,
     origin: &str,
     credentials: HeaderValue,
     challenge: Challenge,
-    at_sign_in: bool,
     rx: &mut mpsc::Receiver<Command>,
     out: &Output,
 ) -> ResultWire<Option<HeaderValue>> {
@@ -956,11 +949,10 @@ async fn enroll(
                 .await;
                 match made {
                     Ok(reply) => return finish(reply, origin, rx, out).await,
-                    Err(error) if at_sign_in => {
+                    Err(error) => {
                         out.emit(Event::ChallengeMessage(error)).await;
                         continue;
                     }
-                    Err(error) => return Err(error),
                 }
             }
             Some(Command::Enroll(Enroll::Start { email: false })) => {
@@ -1009,13 +1001,7 @@ async fn enroll(
             Asked::Confirm => return finish(reply, origin, rx, out).await,
             Asked::Mail => {
                 by_mail = true;
-                if at_sign_in {
-                    mailed(reply).await
-                } else {
-                    // The settings have one field, for the way chosen last.
-                    app = None;
-                    Event::Enrollment(Enrollment::Enter(None, None))
-                }
+                mailed(reply).await
             }
             Asked::App => {
                 let started: StartedMethod = http::decode(reply).await?;
@@ -1031,7 +1017,7 @@ async fn enroll(
                 app = Some(started.method_id);
                 // Without a usable address the key is still typed in by hand.
                 let qr = Qr::otpauth(address.reveal(), secret.reveal());
-                Event::Enrollment(Enrollment::Enter(Some(secret), qr))
+                Event::Enrollment(Enrollment::Enter(secret, qr))
             }
         };
         out.emit(said).await;

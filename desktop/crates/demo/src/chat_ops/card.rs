@@ -854,7 +854,10 @@ impl Fit {
         Self::within(chat, most, 64)
     }
     pub fn within(chat: &ChatScene, most: u32, spare: u32) -> Self {
-        let window = Rect::new(0, 0, chat.geometry.w, chat.geometry.h);
+        Self::in_window(chat.geometry.w, chat.geometry.h, most, spare)
+    }
+    pub fn in_window(w: u32, h: u32, most: u32, spare: u32) -> Self {
+        let window = Rect::new(0, 0, w, h);
         let full = window.width < 768;
         let wide = if full {
             window.width

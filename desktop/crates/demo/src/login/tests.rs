@@ -1,17 +1,17 @@
 use super::*;
 use stellarr_client::social::Secret;
 
-fn way(kind: WayKind, name: &str) -> Way {
+pub(super) fn way(kind: WayKind, name: &str) -> Way {
     Way {
         kind,
         name: name.into(),
         address: (kind == WayKind::Email).then(|| "a***@example.test".into()),
     }
 }
-fn ids(login: &Login) -> Vec<Id> {
+pub(super) fn ids(login: &Login) -> Vec<Id> {
     login.hits().into_iter().map(|h| h.id).collect()
 }
-fn click(login: &mut Login, id: Id) -> Option<LoginAction> {
+pub(super) fn click(login: &mut Login, id: Id) -> Option<LoginAction> {
     login.reveal(id);
     let r = login
         .rect(id)
@@ -86,7 +86,7 @@ fn preview() -> Preview {
         expires: Some("2027-01-31T12:00:00Z".into()),
     }
 }
-fn choose(email: bool, passkey: bool) -> Enrollment {
+pub(super) fn choose(email: bool, passkey: bool) -> Enrollment {
     Enrollment::Choose {
         email,
         passkey,
@@ -96,12 +96,12 @@ fn choose(email: bool, passkey: bool) -> Enrollment {
 }
 const KEY: &str = "DEMOEXAMPLEONLYXDEMOEXAMPLEONLYX";
 /// The key and QR code the server's otpauth address gives.
-fn key() -> Enrollment {
+pub(super) fn key() -> Enrollment {
     let address = format!(
         "otpauth://totp/Stellarr%3Amaja?secret={KEY}&issuer=Stellarr&algorithm=SHA1&digits=6&period=30"
     );
     Enrollment::Enter(
-        Some(Secret::new(KEY.into())),
+        Secret::new(KEY.into()),
         stellarr_client::Qr::otpauth(&address, KEY),
     )
 }
@@ -182,7 +182,9 @@ fn a_step_is_set_up_by_any_way_and_ends_with_saved_codes() {
         matches!(click(&mut login, Id::Submit), Some(LoginAction::Verify(1, code)) if code == "123456")
     );
     login.challenge_message("Ten kod nie pasuje albo już wygasł.");
-    assert!(login.value(Field::Code).is_empty() && login.focus.focused == Some(code));
+    // The code stays to be put right, as the web keeps it here.
+    assert_eq!(login.value(Field::Code), "123456");
+    assert_eq!(login.focus.focused, Some(code));
     // Back at the app there is a new key, as on the web.
     assert!(matches!(
         click(&mut login, Id::Way(0)),

@@ -12,7 +12,8 @@ use stellarr_client::{
 use stellarr_demo::accessibility::{Item, Snapshot};
 use stellarr_demo::language::worker_message;
 use stellarr_demo::{
-    Action, Advance, ChatScene, Cursor, DeviceTheme, Event, Follow, Login, LoginAction, Windows,
+    Action, Advance, ChatScene, Cursor, DeviceTheme, Event, Follow, Login, LoginAction,
+    SecurityTold, Windows,
 };
 use stellarr_ui::{motion::Reduce, paint::Surface};
 use winit::event_loop::EventLoopProxy;
@@ -267,6 +268,15 @@ fn save_private(path: &std::path::Path, text: &str) -> std::io::Result<()> {
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     options.open(path)?.write_all(text.as_bytes())
+}
+/// Asks where the recovery codes go and writes them there: whether it
+/// worked. A closed dialog saves nothing and says nothing.
+fn save_codes(name: &str, text: &stellarr_client::social::Secret) -> Option<bool> {
+    let path = rfd::FileDialog::new()
+        .set_file_name(name)
+        .add_filter(tr!("Tekst", "Text", "Text"), &["txt"])
+        .save_file()?;
+    Some(save_private(&path, text.reveal()).is_ok())
 }
 /// Says where each notice's channel and server stand in the reader's lists,
 /// so a row can open them, and which scheduled messages go to another
@@ -558,7 +568,6 @@ impl Session {
                 .into_iter()
                 .chain([Command::Enroll(Enroll::Passkey)])
                 .collect(),
-            Ceremony::UsePasskey => vec![Command::Enroll(Enroll::Passkey)],
             Ceremony::Key(pin) => vec![Command::Enroll(Enroll::UseKey(pin))],
             Ceremony::Verify(index, code, name) => named(name)
                 .into_iter()
@@ -572,6 +581,22 @@ impl Session {
             Ceremony::Cancel => vec![Command::Enroll(Enroll::Cancel)],
         };
         commands.into_iter().all(|command| client.command(command))
+    }
+    /// A change made in the security settings waits for the worker.
+    fn changing_security(&self) -> bool {
+        self.chat.as_ref().is_some_and(|c| c.security_waiting())
+    }
+    /// Says how far that change is. What its dialog answers at once goes
+    /// back to the worker.
+    fn tell_security(&mut self, told: SecurityTold) {
+        let Some(chat) = self.chat.as_mut().filter(|c| c.security_waiting()) else {
+            return;
+        };
+        if let Some(step) = chat.security_told(told)
+            && !(self.client.as_ref()).is_some_and(|c| Self::ceremony(c, step))
+        {
+            chat.chat_result(0, stellarr_client::chat_ops::ResultView::Error(busy()));
+        }
     }
     /// How much motion the windows go without: all of it by the account's
     /// own setting, or, where the system asks for less, what the web's
@@ -831,13 +856,8 @@ impl Session {
                     login.copied(copied);
                 }
                 Some(LoginAction::Download { name, text }) => {
-                    let path = rfd::FileDialog::new()
-                        .set_file_name(&name)
-                        .add_filter(tr!("Tekst", "Text", "Text"), &["txt"])
-                        .save_file();
-                    // A closed dialog saves nothing and says nothing.
-                    if let Some(path) = path {
-                        login.downloaded(save_private(&path, text.reveal()).is_ok());
+                    if let Some(done) = save_codes(&name, &text) {
+                        login.downloaded(done);
                     }
                 }
                 Some(action @ (LoginAction::Reload | LoginAction::Logout)) => {
@@ -989,6 +1009,7 @@ impl Session {
             return true;
         }
         if let Action::Copy(_) | Action::CopySecret(_) | Action::CopyAddress(_) = &action {
+            let secret = matches!(action, Action::CopySecret(_));
             let text = match action {
                 Action::Copy(text) => text,
                 Action::CopyAddress(path) => absolute(&self.origin, path),
@@ -1003,6 +1024,8 @@ impl Session {
                 .clipboard
                 .as_mut()
                 .is_some_and(|c| c.set_text(text).is_ok())
+                // An open step says it beside its button.
+                && !(secret && chat.security_not_copied())
             {
                 chat.notice(tr!(
                     "Nie udało się skopiować tekstu.",
@@ -1031,6 +1054,11 @@ impl Session {
             Action::Ceremony(step) => {
                 if !Self::ceremony(client, step) {
                     chat.chat_result(0, stellarr_client::chat_ops::ResultView::Error(busy()));
+                }
+            }
+            Action::SaveCodes { name, text } => {
+                if let Some(done) = save_codes(&name, &text) {
+                    chat.security_saved(done);
                 }
             }
             Action::OpenWeb(url) => {
@@ -1707,24 +1735,22 @@ impl Session {
                 let opened = open::that_detached(url).is_ok();
                 // A change in the security settings stays signed in: the
                 // pane waits for the browser, or leaves the wait at once.
-                if let Some(chat) = self.chat.as_mut().filter(|c| c.security_waiting()) {
-                    if opened {
-                        chat.security_browser_opened();
-                    } else {
-                        chat.notice(failed);
-                        if let Some(client) = &self.client {
-                            Self::ceremony(client, stellarr_demo::Ceremony::Cancel);
-                        }
+                if !self.changing_security() {
+                    if !opened {
+                        self.end(failed)
                     }
-                } else if !opened {
-                    self.end(failed)
+                } else if opened {
+                    self.tell_security(SecurityTold::Browser)
+                } else {
+                    if let Some(chat) = &mut self.chat {
+                        chat.notice(failed);
+                    }
+                    if let Some(client) = &self.client {
+                        Self::ceremony(client, stellarr_demo::Ceremony::Cancel);
+                    }
                 }
             }
-            Update::ProviderProof(names) => {
-                if let Some(chat) = &mut self.chat {
-                    chat.security_provider_proof(names)
-                }
-            }
+            Update::ProviderProof(names) => self.tell_security(SecurityTold::Provider(names)),
             Update::Recovery(result) => {
                 self.client = None;
                 // An app read anew whose session the server no longer takes.
@@ -1751,15 +1777,8 @@ impl Session {
                 if let Some(chat) = &mut self.chat {
                     chat.leave_voice()
                 }
-                if let Some(chat) = self.chat.as_mut().filter(|c| c.security_waiting()) {
-                    if let Some(step) = chat.security_enrollment(state)
-                        && !self
-                            .client
-                            .as_ref()
-                            .is_some_and(|c| Self::ceremony(c, step))
-                    {
-                        chat.chat_result(0, stellarr_client::chat_ops::ResultView::Error(busy()));
-                    }
+                if self.changing_security() {
+                    self.tell_security(SecurityTold::Step(state))
                 } else {
                     let next = self
                         .login
@@ -1768,30 +1787,18 @@ impl Session {
                     self.login_action(next);
                 }
             }
-            Update::PasswordProof(problem) => {
-                if let Some(chat) = &mut self.chat {
-                    chat.security_password(problem)
-                }
-            }
+            Update::PasswordProof(problem) => self.tell_security(SecurityTold::Password(problem)),
             Update::EnrollmentCancelled => {
                 if let Some(chat) = &mut self.chat {
                     chat.security_cancelled();
                     self.login = None;
                 }
             }
-            Update::ChallengeWithKey(methods)
-                if self.chat.as_ref().is_some_and(|c| c.security_waiting()) =>
-            {
-                if let Some(chat) = &mut self.chat {
-                    chat.security_challenge(methods, true)
-                }
+            Update::ChallengeWithKey(methods) if self.changing_security() => {
+                self.tell_security(SecurityTold::Ways(methods, true))
             }
-            Update::Challenge(methods)
-                if self.chat.as_ref().is_some_and(|c| c.security_waiting()) =>
-            {
-                if let Some(chat) = &mut self.chat {
-                    chat.security_challenge(methods, false)
-                }
+            Update::Challenge(methods) if self.changing_security() => {
+                self.tell_security(SecurityTold::Ways(methods, false))
             }
             Update::ChallengeWithKey(methods) => {
                 self.login
@@ -1806,8 +1813,8 @@ impl Session {
             // Setting a method up in the settings offers the web's box; the
             // sign-in's step shows it and the button.
             Update::TrustedDevice { days, known } => {
-                if let Some(chat) = self.chat.as_mut().filter(|c| c.security_waiting()) {
-                    chat.security_trust(days)
+                if self.changing_security() {
+                    self.tell_security(SecurityTold::Trust(days))
                 } else if let Some(login) = &mut self.login {
                     login.trusted_device(days, known)
                 }
@@ -1818,19 +1825,15 @@ impl Session {
                 }
             }
             Update::MailCode { sent, wait } => {
-                if let Some(chat) = self.chat.as_mut().filter(|c| c.security_waiting()) {
-                    chat.security_message(if sent {
-                        stellarr_client::CODE_SENT
-                    } else {
-                        stellarr_client::entry::TOO_MANY
-                    })
+                if self.changing_security() {
+                    self.tell_security(SecurityTold::Mailed { sent, wait })
                 } else if let Some(login) = &mut self.login {
                     login.mailed(sent, wait)
                 }
             }
             Update::ChallengeMessage(message) => {
-                if let Some(chat) = self.chat.as_mut().filter(|c| c.security_waiting()) {
-                    chat.security_message(message)
+                if self.changing_security() {
+                    self.tell_security(SecurityTold::Refused(message))
                 } else if let Some(login) = &mut self.login {
                     login.challenge_message(worker_message(message))
                 }

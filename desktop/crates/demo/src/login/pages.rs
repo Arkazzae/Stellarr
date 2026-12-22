@@ -15,7 +15,12 @@ pub(super) fn host(origin: &str) -> &str {
 impl Login {
     /// The lockup, the picture, the heading and the line that says why.
     pub(super) fn header(&self, p: &mut Pen, title: &str, description: &str) {
-        self.header_with(p, title, description, |_| {});
+        if self.dialog.is_some() {
+            // The card has a head of its own.
+            p.head = Some((title.to_owned(), description.to_owned()));
+        } else {
+            self.header_with(p, title, description, |_| {});
+        }
     }
     /// The same with something above the heading, such as where a flow is.
     pub(super) fn header_with(
@@ -216,6 +221,9 @@ impl Login {
             Page::Challenge => self.challenge_page(p),
             Page::Enroll => self.enroll_page(p),
             Page::Key => self.key_page(p),
+            Page::Password => self.password_page(p),
+            Page::Provider => self.provider_page(p),
+            Page::Browser => self.browser_page(p),
             Page::Codes => self.codes_page(p),
         }
     }

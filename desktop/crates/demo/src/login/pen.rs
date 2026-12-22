@@ -150,10 +150,10 @@ pub(super) fn face_color(css: &str, id: &str) -> Color {
 }
 
 /// The surface and what the page's theme paints on it.
-struct Paper<'a> {
-    s: &'a mut Surface,
-    kit: Kit<'a>,
-    tones: &'a Tones,
+pub(super) struct Paper<'a> {
+    pub s: &'a mut Surface,
+    pub kit: Kit<'a>,
+    pub tones: &'a Tones,
 }
 
 /// Words of the page that are no control's name, as a screen reader has
@@ -176,6 +176,10 @@ pub(super) struct Pen<'a> {
     pub w: u32,
     /// The window's width, which the web's media rules ask for.
     pub window: u32,
+    /// Between the parts of a page.
+    pub gap: i32,
+    /// The title and the sentence of a step whose dialog draws them.
+    pub head: Option<(String, String)>,
     pub hits: Vec<Hit>,
     /// Kept only for a screen reader.
     pub said: Option<Vec<Said>>,
@@ -223,18 +227,16 @@ fn flow<'a>(runs: &[Run<'a>], width: u32) -> Vec<Vec<(i32, Run<'a>)>> {
 }
 
 impl<'a> Pen<'a> {
-    pub fn new(on: Option<(&'a mut Surface, &'a DeviceTheme)>, x: i32, w: u32) -> Self {
+    pub fn new(paper: Option<Paper<'a>>, x: i32, w: u32) -> Self {
         Self {
-            paper: on.map(|(s, theme)| Paper {
-                s,
-                kit: theme.kit(crate::controls::Place::Auth, CANVAS),
-                tones: &theme.tones,
-            }),
+            paper,
             x,
             y: 0,
             rest: 0,
             w,
             window: w,
+            gap: 24,
+            head: None,
             hits: Vec::new(),
             said: None,
             last: String::new(),
@@ -290,6 +292,10 @@ impl<'a> Pen<'a> {
     /// `n` px of nothing: the gap of the column or of the form.
     pub fn space(&mut self, n: i32) {
         self.y += 100 * n;
+    }
+    /// The gap before the page's next part.
+    pub fn part(&mut self) {
+        self.space(self.gap);
     }
     /// A box as wide as the column, `height` px tall, and down past it.
     fn block(&mut self, height: i32) -> Rect {

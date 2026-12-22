@@ -2,7 +2,6 @@ use super::*;
 use crate::appearance::pane::Decor;
 use crate::chat_ops::card::{Card, foot};
 use crate::settings_frame::Scroller;
-use crate::settings_security::Target as Answer;
 use stellarr_client::chat_ops::Op;
 use stellarr_client::chat_ops::admin::Request;
 use stellarr_client::social::View;
@@ -152,7 +151,7 @@ fn removing_another_device_needs_its_own_confirmation() {
     // The current device has no removal button.
     assert!(!ids(&c).contains(&DEVICE) && ids(&c).contains(&(DEVICE + 1)));
     press(&mut c, DEVICE + 1);
-    c.security_activate(Answer::Secondary);
+    c.answer_security(false);
     assert_eq!(sent(&mut c), None);
     press(&mut c, DEVICE + 1);
     assert_eq!(sent(&mut c), None);
@@ -165,7 +164,7 @@ fn removing_another_device_needs_its_own_confirmation() {
         .as_mut()
         .unwrap()
         .reverse();
-    c.security_activate(Answer::Primary);
+    c.answer_security(true);
     assert_eq!(sent(&mut c), Some(Task::RemoveDevice("old-laptop".into())));
     // Presses wait for the answer, and a refusal is said on the pane.
     press(&mut c, UNLOCK);
@@ -369,7 +368,7 @@ fn codes_and_key_changes_wait_for_the_call_to_end() {
     assert!(e.error.is_some() && !e.waiting());
     // Removing a device stays available.
     press(&mut c, DEVICE + 1);
-    c.security_activate(Answer::Primary);
+    c.answer_security(true);
     assert_eq!(sent(&mut c), Some(Task::RemoveDevice("old-laptop".into())));
     answer(&mut c, Report::Status(Box::new(status(true, true))));
     c.voice.as_mut().unwrap().current = None;

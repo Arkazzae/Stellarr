@@ -1,5 +1,7 @@
 use super::*;
+use crate::settings_frame::Scroller;
 use stellarr_client::chat_ops::security::{Account, Identity, Me, Method, Provider, Session};
+use stellarr_client::{Enrollment, WayKind};
 
 const SECRET: &str = "AAAABBBBCCCCDDDD";
 
@@ -74,7 +76,7 @@ fn choose(email: bool, passkey: bool) -> Enrollment {
 fn enter() -> Enrollment {
     let address = format!("otpauth://totp/Stellarr:maja?secret={SECRET}&issuer=Stellarr");
     Enrollment::Enter(
-        Some(Secret::new(SECRET.into())),
+        Secret::new(SECRET.into()),
         stellarr_client::Qr::otpauth(&address, SECRET),
     )
 }
@@ -112,15 +114,8 @@ fn scene(w: u32, h: u32, page: Page) -> ChatScene {
 }
 
 fn click(c: &mut ChatScene, target: Target) {
-    let r = match c.step_pieces() {
-        Some((_, list)) => list
-            .iter()
-            .filter_map(Piece::target)
-            .find(|(_, t)| *t == target)
-            .map(|(r, _)| r),
-        None => c.security_control(target),
-    }
-    .unwrap_or_else(|| panic!("no {target:?} on screen"));
+    let r = c.security_control(target);
+    let r = r.unwrap_or_else(|| panic!("no {target:?} on screen"));
     c.event(
         Event::Move(r.x + r.width as i32 / 2, r.y + r.height as i32 / 2),
         0,
@@ -130,10 +125,40 @@ fn click(c: &mut ChatScene, target: Target) {
 }
 
 fn targets(c: &ChatScene) -> Vec<Target> {
-    match c.step_pieces() {
-        Some((_, list)) => list.iter().filter_map(Piece::target).map(|p| p.1).collect(),
-        None => c.security_controls(),
-    }
+    c.security_controls()
+}
+
+/// Brings what a screen reader calls `name` in an open step into view.
+fn reach(c: &mut ChatScene, name: &str) {
+    let t = tree(c);
+    assert!(
+        named(&t, name).focus(None, Some(c)),
+        "{name:?} takes no focus"
+    );
+}
+/// Presses it where it stands then.
+fn press(c: &mut ChatScene, name: &str) {
+    reach(c, name);
+    let at = named(&tree(c), name).node.bounds().unwrap();
+    let middle = |a: f64, b: f64| ((a + b) / 2.) as i32;
+    c.event(Event::Move(middle(at.x0, at.x1), middle(at.y0, at.y1)), 0);
+    c.event(Event::Down, 0);
+    c.event(Event::Up, 0);
+}
+/// The place of `name` as a screen reader comes to it.
+fn place(c: &ChatScene, name: &str) -> Option<usize> {
+    let t = tree(c);
+    t.items.iter().position(|i| i.node.label() == Some(name))
+}
+/// The title over an open step.
+fn title(c: &ChatScene) -> String {
+    let t = tree(c);
+    assert_eq!(t.items[0].node.role(), accesskit::Role::Dialog);
+    t.items[0].node.label().unwrap_or_default().to_owned()
+}
+fn ten_codes() -> Told {
+    let codes = (0..10).map(|i| Secret::new(format!("sample-{i:04}")));
+    Told::Step(Enrollment::Save(codes.collect()))
 }
 
 #[test]
@@ -141,8 +166,7 @@ fn removing_a_method_asks_first_and_runs_on_the_worker() {
     let mut c = scene(1280, 800, Page::Login);
     click(&mut c, Target::Remove(0));
     assert!(c.take_action().is_none());
-    assert!(matches!(c.account.step, Some(Step::Confirm(_))));
-    click(&mut c, Target::Primary);
+    c.answer_security(true);
     assert_eq!(
         c.take_action(),
         Some(Action::Chat(
@@ -152,32 +176,37 @@ fn removing_a_method_asks_first_and_runs_on_the_worker() {
     );
     assert!(c.security_waiting());
     // The worker asks for the password when the session is too old.
-    c.security_password(None);
+    assert_eq!(c.security_told(Told::Password(None)), None);
+    assert_eq!(title(&c), web!("security.password.title"));
     c.event(Event::Text("hunter-sample".into()), 0);
     c.event(Event::Key(Key::Enter), 0);
     let Some(Action::Ceremony(Ceremony::Password(given))) = c.take_action() else {
         panic!("no password sent")
     };
     assert_eq!(given.reveal(), "hunter-sample");
-    assert!(c.account.inputs.iter().all(|d| d.body.is_empty()));
-    // A wrong password asks again and says why.
-    c.security_password(Some(say::WRONG_PASSWORD));
-    assert!(matches!(
-        c.account.step,
-        Some(Step::Password(Some(say::WRONG_PASSWORD)))
-    ));
+    assert!(tree(&c).items[0].node.is_busy());
+    // A wrong password asks again, says why and keeps what was typed.
+    c.security_told(Told::Password(Some(say::WRONG_PASSWORD)));
+    let why = language::worker_message(say::WRONG_PASSWORD);
+    assert!(said(&tree(&c)).contains(why));
+    c.event(Event::Text("2".into()), 0);
+    c.event(Event::Key(Key::Enter), 0);
+    let Some(Action::Ceremony(Ceremony::Password(given))) = c.take_action() else {
+        panic!("no password sent again")
+    };
+    assert_eq!(given.reveal(), "hunter-sample2");
     let mut done = view();
     done.account.methods.clear();
     done.message = Some(say::METHOD_REMOVED);
     c.chat_result(0, ResultView::Security(Box::new(done)));
     assert!(!c.security_waiting());
-    assert!(c.account.step.is_none());
+    assert!(c.account.steps.is_none());
     // The list without it says so itself, as on the web.
     assert_eq!(c.account.note, None);
 }
 
 #[test]
-fn a_wrong_code_keeps_the_step_and_clears_the_code() {
+fn a_wrong_code_keeps_the_step_and_what_was_typed() {
     let mut c = scene(1280, 800, Page::Login);
     click(&mut c, Target::Way(Way::Totp));
     assert_eq!(
@@ -186,153 +215,238 @@ fn a_wrong_code_keeps_the_step_and_clears_the_code() {
     );
     // The way chosen on the pane answers the worker's question by itself.
     assert_eq!(
-        c.security_enrollment(choose(true, true)),
+        c.security_told(Told::Step(choose(true, true))),
         Some(Ceremony::Start { email: false })
     );
-    c.security_enrollment(enter());
-    let Some(Step::Enter(enter)) = &c.account.step else {
-        panic!("no code step")
-    };
-    assert!(enter.qr.as_ref().is_some_and(|q| q.size() >= 21));
-    c.account.focus = Some(Target::Step(1));
+    assert_eq!(c.security_told(Told::Step(enter())), None);
+    reach(&mut c, web!("auth.enroll.name"));
     c.event(Event::Text("Laptop".into()), 0);
-    c.account.focus = Some(Target::Step(0));
+    reach(&mut c, web!("auth.mfa.code"));
     c.event(Event::Text("12a34".into()), 0);
-    assert_eq!(c.account.inputs[0].body, "1234");
-    assert!(c.take_action().is_none());
     c.event(Event::Text("56".into()), 0);
-    let Some(Action::Ceremony(Ceremony::Verify(0, code, name))) = c.take_action() else {
-        panic!("the sixth digit did not submit")
+    // Not by itself: there is more to fill in than the code.
+    assert!(c.take_action().is_none());
+    let sent = |c: &mut ChatScene| {
+        press(c, web!("auth.enroll.confirm"));
+        let Some(Action::Ceremony(Ceremony::Verify(0, code, name))) = c.take_action() else {
+            panic!("the code was not sent")
+        };
+        (code.reveal().to_owned(), name)
     };
-    assert_eq!((code.reveal(), name.as_deref()), ("123456", Some("Laptop")));
-    c.security_message("Sprawdź kod lub rozpocznij ponownie.");
-    let Some(Step::Enter(enter)) = &c.account.step else {
-        panic!("the step closed on a wrong code")
-    };
-    assert!(enter.error.is_some());
-    assert!(c.account.inputs[0].body.is_empty());
-    assert!(c.security_waiting());
+    let first = sent(&mut c);
+    assert_eq!(first, ("123456".into(), Some("Laptop".into())));
+    let why = "Sprawdź kod lub rozpocznij ponownie.";
+    assert_eq!(c.security_told(Told::Refused(why)), None);
+    assert!(said(&tree(&c)).contains(why) && c.security_waiting());
+    assert_eq!(sent(&mut c), first);
 }
 
 #[test]
 fn a_new_method_can_remember_this_device_as_on_the_web() {
     let mut c = scene(680, 800, Page::Login);
-    click(&mut c, Target::Way(Way::Passkey));
+    click(&mut c, Target::Way(Way::Email));
     c.take_action();
-    c.security_enrollment(choose(true, true));
-    assert!(matches!(c.account.step, Some(Step::Passkey)));
-    // Only once the change offers it.
-    assert!(!targets(&c).contains(&Target::Remember));
-    c.security_trust(14);
-    let order = targets(&c);
-    let at = |t: Target| order.iter().position(|&o| o == t).unwrap();
-    assert!(
-        at(Target::Step(1)) < at(Target::Remember) && at(Target::Remember) < at(Target::Primary)
-    );
-    let said = |c: &ChatScene| {
-        let (_, list) = c.step_pieces().unwrap();
-        list.iter().find_map(|p| match p {
-            Piece::Check(_, Target::Remember, on, label) => Some((*on, label.clone())),
-            _ => None,
-        })
-    };
+    // The dialog opens on the way that was pressed, which asks for nothing.
+    assert_eq!(c.security_told(Told::Step(choose(true, false))), None);
+    let label = "Nie pytaj o kod na tym urządzeniu przez 14 dni";
+    press(&mut c, web!("auth.mfa.sendEmail"));
     assert_eq!(
-        said(&c),
-        Some((
-            false,
-            "Nie pytaj o kod na tym urządzeniu przez 14 dni".into()
-        ))
+        c.take_action(),
+        Some(Action::Ceremony(Ceremony::Start { email: true }))
     );
-    click(&mut c, Target::Remember);
+    let mailed = Told::Mailed {
+        sent: true,
+        wait: 60,
+    };
+    c.security_told(mailed);
+    // Only once the change offers it.
+    assert_eq!(place(&c, label), None);
+    c.security_told(Told::Trust(14));
+    let code = place(&c, web!("auth.mfa.code"));
+    let submit = place(&c, web!("auth.enroll.confirm"));
+    assert!(code < place(&c, label) && place(&c, label) < submit);
+    let ticked = |c: &ChatScene| named(&tree(c), label).node.toggled();
+    assert_eq!(ticked(&c), Some(accesskit::Toggled::False));
+    press(&mut c, label);
     assert_eq!(
         c.take_action(),
         Some(Action::Ceremony(Ceremony::Remember(true)))
     );
-    assert_eq!(said(&c).map(|s| s.0), Some(true));
-    click(&mut c, Target::Primary);
+    // It stays ticked for another way, whose name is the web's own.
+    press(&mut c, web!("auth.mfa.wayTotp"));
     assert_eq!(
         c.take_action(),
-        Some(Action::Ceremony(Ceremony::Passkey(None)))
+        Some(Action::Ceremony(Ceremony::Start { email: false }))
     );
-    // An app or mail code goes by itself at its sixth digit, so the box,
-    // still ticked, comes before it.
-    c.security_enrollment(enter());
-    let order = targets(&c);
-    let at = |t: Target| order.iter().position(|&o| o == t).unwrap();
-    assert!(
-        at(Target::Step(1)) < at(Target::Remember) && at(Target::Remember) < at(Target::Step(0))
-    );
-    assert_eq!(said(&c).map(|s| s.0), Some(true));
+    c.security_told(Told::Step(enter()));
+    assert_eq!(ticked(&c), Some(accesskit::Toggled::True));
+    reach(&mut c, web!("auth.mfa.code"));
+    c.event(Event::Text("123456".into()), 0);
+    c.event(Event::Key(Key::Enter), 0);
+    let Some(Action::Ceremony(Ceremony::Verify(0, _, name))) = c.take_action() else {
+        panic!("the code was not sent")
+    };
+    assert_eq!(name.as_deref(), Some(web!("auth.enroll.totpName")));
     // The next change starts unticked and asks again.
     c.chat_result(0, ResultView::Security(Box::new(view())));
     click(&mut c, Target::Way(Way::Totp));
     c.take_action();
-    c.security_enrollment(choose(true, true));
-    c.security_enrollment(enter());
-    assert!(!targets(&c).contains(&Target::Remember));
+    c.security_told(Told::Step(choose(true, true)));
+    c.security_told(Told::Step(enter()));
+    assert_eq!(place(&c, label), None);
+}
+
+#[test]
+fn a_steps_scrollbar_is_dragged() {
+    let mut c = scene(1280, 420, Page::Login);
+    click(&mut c, Target::Way(Way::Totp));
+    c.take_action();
+    c.security_told(Told::Step(choose(true, true)));
+    c.security_told(Told::Step(enter()));
+    let bar = |c: &ChatScene| {
+        let card = c.account.steps.as_ref().unwrap().bar_card();
+        let bar = card.and_then(|card| card.bar(Scroller::Pane));
+        bar.expect("the step scrolls")
+    };
+    c.event(Event::Wheel(-10_000), 0);
+    let before = bar(&c);
+    assert_eq!(before.at, 0);
+    let r = before.thumb();
+    let (x, y) = (r.x + 4, r.y + 2);
+    c.event(Event::Move(x, y), 0);
+    c.event(Event::Down, 0);
+    c.event(Event::Move(x - 300, y + 20), 0);
+    let after = bar(&c);
+    assert!(after.at > 20, "{}", after.at);
+    assert!((after.thumb().y - r.y - 20).abs() <= 1);
+    // Let go beside the card, it is still the bar's.
+    c.event(Event::Move(4, y + 20), 0);
+    c.event(Event::Up, 0);
+    assert!(c.account.steps.is_some() && bar(&c).at == after.at);
 }
 
 #[test]
 fn an_expired_step_ends_the_change_but_not_the_session() {
     let mut c = scene(680, 700, Page::Login);
     click(&mut c, Target::Regenerate);
-    click(&mut c, Target::Primary);
+    c.answer_security(true);
     assert_eq!(
         c.take_action(),
         Some(Action::Chat(0, Op::Security(Task::Regenerate)))
     );
-    c.security_challenge(
-        vec![way(WayKind::App, "Telefon"), way(WayKind::Recovery, "")],
-        true,
-    );
-    assert!(targets(&c).contains(&Target::Passkey));
+    let ways = vec![way(WayKind::App, "Telefon"), way(WayKind::Recovery, "")];
+    c.security_told(Told::Ways(ways, false));
+    assert_eq!(title(&c), web!("auth.mfa.totpTitle"));
+    // Here the sixth digit sends the code, as at sign-in.
+    c.event(Event::Text("123456".into()), 0);
+    assert!(matches!(
+        c.take_action(),
+        Some(Action::Ceremony(Ceremony::Verify(0, ..)))
+    ));
     c.security_cancelled();
     c.chat_result(0, ResultView::Error(say::EXPIRED));
     assert!(!c.security_waiting());
-    assert!(c.account.step.is_none());
+    assert!(c.account.steps.is_none());
     assert_eq!(c.account.page, Some(Page::Login));
     assert_eq!(c.account.note, Some((Spot::Steps, true, say::EXPIRED)));
     // A cancelled change says nothing.
     click(&mut c, Target::Regenerate);
-    click(&mut c, Target::Primary);
+    c.answer_security(true);
     c.take_action();
     c.chat_result(0, ResultView::Error(say::CANCELLED));
     assert_eq!(c.account.note, None);
 }
 
 #[test]
+fn a_closed_step_gives_up_whatever_the_change_still_asks() {
+    let mut c = scene(1280, 800, Page::Login);
+    let start = |c: &mut ChatScene| {
+        click(c, Target::Regenerate);
+        c.answer_security(true);
+        c.take_action();
+        c.security_told(Told::Password(None));
+    };
+    start(&mut c);
+    // A press that began beside the card ends the change there too.
+    c.event(Event::Move(4, 4), 0);
+    c.event(Event::Down, 0);
+    assert!(c.take_action().is_none());
+    c.event(Event::Up, 0);
+    assert_eq!(c.take_action(), Some(Action::Ceremony(Ceremony::Cancel)));
+    assert!(c.account.steps.is_none() && c.security_waiting());
+    // What was on its way is answered without opening a dialog again.
+    let ways = vec![way(WayKind::App, "Telefon")];
+    let late = c.security_told(Told::Ways(ways, false));
+    assert_eq!(late, Some(Ceremony::Cancel));
+    assert_eq!(c.security_told(Told::Trust(14)), None);
+    assert!(c.account.steps.is_none());
+    // Codes come once, so they are shown even now.
+    assert_eq!(c.security_told(ten_codes()), None);
+    assert_eq!(title(&c), web!("auth.codes.title"));
+    c.chat_result(0, ResultView::Security(Box::new(view())));
+    // The next change asks as usual.
+    start(&mut c);
+    assert_eq!(title(&c), web!("security.password.title"));
+    c.event(Event::Key(Key::Escape), 0);
+    assert_eq!(c.take_action(), Some(Action::Ceremony(Ceremony::Cancel)));
+    assert!(c.appearance.open);
+}
+
+#[test]
 fn codes_are_shown_once_and_need_saving() {
     let mut c = scene(320, 680, Page::Login);
     click(&mut c, Target::Regenerate);
-    click(&mut c, Target::Primary);
+    c.answer_security(true);
     c.take_action();
-    let codes = (0..10)
-        .map(|i| Secret::new(format!("sample-{i}")))
-        .collect();
-    c.security_enrollment(Enrollment::Save(codes));
-    click(&mut c, Target::Primary);
-    assert!(c.take_action().is_none(), "done before saving");
-    click(&mut c, Target::Copy);
+    c.security_told(ten_codes());
+    let done = web!("security.codesDone");
+    assert_eq!(place(&c, done), None, "done before saving");
+    press(&mut c, web!("auth.codes.copy"));
     let Some(Action::CopySecret(text)) = c.take_action() else {
         panic!("no copy")
     };
-    assert!(text.reveal().contains("maja") && text.reveal().contains("sample-9"));
+    // A saved copy says whose they are, as the web's.
+    assert!(text.reveal().contains("maja") && text.reveal().contains("sample-0009"));
     assert!(!format!("{:?}", Action::CopySecret(text)).contains("sample"));
-    c.event(Event::Key(Key::Escape), 0);
-    assert!(matches!(c.account.step, Some(Step::Codes(_))));
-    click(&mut c, Target::Saved);
-    click(&mut c, Target::Primary);
+    // The step says what became of them, not a notice under it.
+    assert!(place(&c, web!("auth.codes.copied")).is_some());
+    assert!(c.security_not_copied());
+    assert!(place(&c, web!("auth.codes.copy")).is_some());
+    press(&mut c, web!("auth.codes.download"));
+    let Some(Action::SaveCodes { name, text }) = c.take_action() else {
+        panic!("no file")
+    };
+    assert_eq!(name, "stellarr-recovery-codes-maja.txt");
+    assert!(text.reveal().contains("sample-0009"));
+    assert!(!format!("{:?}", Action::SaveCodes { name, text }).contains("sample"));
+    c.security_saved(false);
+    assert!(said(&tree(&c)).contains("Nie udało się zapisać pliku."));
+    press(&mut c, web!("auth.codes.saved"));
+    press(&mut c, done);
     assert_eq!(
         c.take_action(),
         Some(Action::Ceremony(Ceremony::Acknowledge))
     );
+    assert!(c.account.steps.is_none());
+    // Closing the dialog takes them as read, as the web's cross does.
+    c.chat_result(0, ResultView::Security(Box::new(view())));
+    click(&mut c, Target::Regenerate);
+    c.answer_security(true);
+    c.take_action();
+    c.security_told(ten_codes());
+    c.event(Event::Key(Key::Escape), 0);
+    assert_eq!(
+        c.take_action(),
+        Some(Action::Ceremony(Ceremony::Acknowledge))
+    );
+    assert!(!c.security_not_copied(), "no step to say it in");
 }
 
 #[test]
 fn the_last_way_in_is_kept_with_the_web_message() {
     let mut c = scene(1280, 800, Page::Login);
     click(&mut c, Target::Unlink(0));
-    click(&mut c, Target::Primary);
+    c.answer_security(true);
     assert_eq!(
         c.take_action(),
         Some(Action::Chat(
@@ -371,23 +485,20 @@ fn providers_are_linked_and_unlinked_as_on_the_web() {
         c.take_action(),
         Some(Action::Chat(0, Op::Security(Task::Link("p2".into()))))
     );
-    assert!(matches!(&c.account.step, Some(Step::Browser(Some(name))) if name == "Keycloak"));
-    let t = tree(&c);
-    assert_eq!(t.items[0].node.label(), Some("Połącz z Keycloak"));
+    assert_eq!(title(&c), "Połącz z Keycloak");
     // The browser opened; leaving it there is done with Cancel here.
-    c.security_browser_opened();
-    assert!(matches!(&c.account.step, Some(Step::Browser(Some(_)))));
-    assert_eq!(c.account.focus, Some(Target::Secondary));
-    click(&mut c, Target::Secondary);
+    c.security_told(Told::Browser);
+    assert_eq!(title(&c), "Połącz z Keycloak");
+    press(&mut c, web!("common.cancel"));
     assert_eq!(c.take_action(), Some(Action::Ceremony(Ceremony::Cancel)));
     c.chat_result(0, ResultView::Error(say::CANCELLED));
-    assert!(c.account.step.is_none() && c.account.note.is_none());
+    assert!(c.account.steps.is_none() && c.account.note.is_none());
     // A browser that was signed in already links nothing, and says so.
     click(&mut c, Target::Link(1));
     c.take_action();
     c.chat_result(0, ResultView::Error(say::NOT_LINKED));
     assert_eq!(c.account.note, Some((Spot::Links, true, say::NOT_LINKED)));
-    assert!(c.account.step.is_none());
+    assert!(c.account.steps.is_none());
     // Linked: the provider moves up among what is linked.
     click(&mut c, Target::Link(1));
     c.take_action();
@@ -401,7 +512,7 @@ fn providers_are_linked_and_unlinked_as_on_the_web() {
     linked.message = Some(say::LINKED);
     c.chat_result(0, ResultView::Security(Box::new(linked)));
     assert_eq!(c.account.note, Some((Spot::Links, false, say::LINKED)));
-    assert!(c.account.step.is_none());
+    assert!(c.account.steps.is_none());
     let t = targets(&c);
     assert!(t.contains(&Target::Unlink(1)) && !t.iter().any(|t| matches!(t, Target::Link(_))));
 }
@@ -418,7 +529,7 @@ fn a_change_without_a_password_is_confirmed_at_a_provider() {
     click(&mut c, Target::Link(1));
     assert_eq!(c.take_action(), None);
     assert_eq!(c.account.note, Some((Spot::Links, true, say::LINK_IN_WEB)));
-    assert!(c.account.step.is_none());
+    assert!(c.account.steps.is_none());
     click(&mut c, Target::Edit(Editing::Password));
     // There is no password to ask for first.
     assert!(!targets(&c).contains(&Target::Input(0)));
@@ -432,31 +543,25 @@ fn a_change_without_a_password_is_confirmed_at_a_provider() {
         Some(Action::Chat(0, Op::Security(Task::FirstPassword(_))))
     ));
     // The worker asks for a fresh sign-in at a provider the account uses.
-    c.security_provider_proof(vec!["Forgejo".into()]);
-    assert_eq!(targets(&c), [Target::Choice(0), Target::Secondary]);
-    assert_eq!(c.account.focus, Some(Target::Choice(0)));
+    c.security_told(Told::Provider(vec!["Forgejo".into()]));
+    assert_eq!(title(&c), web!("security.provider.title"));
     let t = tree(&c);
-    assert_eq!(
-        t.items[0].node.label(),
-        Some(web!("security.provider.title"))
-    );
-    assert_eq!(
-        t.items[0].node.description(),
-        Some(web!("security.provider.description"))
-    );
-    named(&t, "Zaloguj się przez dostawcę Forgejo");
-    c.event(Event::Key(Key::Enter), 0);
+    let description = t.items[0].node.description();
+    assert_eq!(description, Some(web!("security.provider.description")));
+    press(&mut c, "Zaloguj się przez dostawcę Forgejo");
     assert_eq!(
         c.take_action(),
         Some(Action::Ceremony(Ceremony::Provider(0)))
     );
-    assert!(matches!(c.account.step, Some(Step::Browser(None))));
-    c.security_browser_opened();
+    c.security_told(Told::Browser);
+    let t = tree(&c);
+    let description = t.items[0].node.description().unwrap_or_default();
+    assert!(description.contains("dwie minuty"), "{description}");
     // Back with a fresh session, the change went through.
     let mut done = view();
     done.message = Some(say::PASSWORD_SET);
     c.chat_result(0, ResultView::Security(Box::new(done)));
-    assert!(c.account.step.is_none());
+    assert!(c.account.steps.is_none());
     assert_eq!(
         c.account.note,
         Some((Spot::Password, false, say::PASSWORD_SET))
@@ -464,14 +569,9 @@ fn a_change_without_a_password_is_confirmed_at_a_provider() {
     // None of its providers is set up any more: the web's words, a way back.
     c.security_send(Task::Regenerate);
     c.take_action();
-    c.security_provider_proof(Vec::new());
-    assert_eq!(targets(&c), [Target::Secondary]);
-    let t = tree(&c);
-    assert_eq!(
-        t.items[0].node.description(),
-        Some(web!("security.provider.none"))
-    );
-    click(&mut c, Target::Secondary);
+    c.security_told(Told::Provider(Vec::new()));
+    assert!(said(&tree(&c)).contains(web!("security.provider.none")));
+    press(&mut c, web!("common.close"));
     assert_eq!(c.take_action(), Some(Action::Ceremony(Ceremony::Cancel)));
 }
 
@@ -702,23 +802,21 @@ fn the_pane_and_its_change_survive_a_new_session() {
     let mut old = scene(1280, 800, Page::Login);
     click(&mut old, Target::Way(Way::Passkey));
     old.take_action();
-    assert_eq!(old.security_enrollment(choose(false, true)), None);
-    assert!(matches!(old.account.step, Some(Step::Passkey)));
-    let mut new = ChatScene::connected(
-        1280,
-        800,
-        "Home".into(),
-        "Me".into(),
-        vec!["general".into()],
-    );
+    assert_eq!(old.security_told(Told::Step(choose(false, true))), None);
+    let mut new =
+        ChatScene::connected(390, 844, "Home".into(), "Me".into(), vec!["general".into()]);
     new.adopt_security(&mut old);
     assert!(new.appearance.open && new.security_waiting());
     assert_eq!(new.security_page(), Some(Page::Login));
     assert!(old.account.page.is_none());
     // The next step owns the action slot while the change runs.
     assert_eq!(new.take_action(), None);
+    // It fits the window it is in now.
+    let card = tree(&new).items[0].node.bounds().unwrap();
+    assert!(card.x1 <= 390. && card.y1 <= 844., "{card:?}");
+    reach(&mut new, web!("auth.enroll.name"));
     new.event(Event::Text("Klucz USB".into()), 0);
-    click(&mut new, Target::Primary);
+    press(&mut new, web!("auth.enroll.createPasskey"));
     assert_eq!(
         new.take_action(),
         Some(Action::Ceremony(Ceremony::Passkey(Some(
@@ -748,8 +846,6 @@ fn the_sheet_knows_each_control_by_a_lasting_number() {
     for t in all {
         assert_eq!(Target::from_id(t.id()), Some(t));
     }
-    // Step controls never reach the sheet.
-    assert_eq!(Target::from_id(Target::Primary.id()), None);
     assert_eq!(Target::from_id(0), None);
 }
 
@@ -773,7 +869,7 @@ fn leaving_the_pane_forgets_what_was_typed() {
 fn a_running_change_does_not_wake_the_app_for_lists() {
     let mut c = scene(1280, 800, Page::Login);
     click(&mut c, Target::Regenerate);
-    click(&mut c, Target::Primary);
+    c.answer_security(true);
     assert!(c.security_waiting());
     c.appearance.open = false;
     assert_eq!(c.security_deadline(), None);
@@ -923,11 +1019,10 @@ fn a_step_is_read_as_a_dialog_without_the_key_or_the_codes() {
     let mut c = scene(1280, 800, Page::Login);
     click(&mut c, Target::Way(Way::Totp));
     c.take_action();
-    c.security_enrollment(choose(true, true));
-    c.security_enrollment(enter());
+    c.security_told(Told::Step(choose(true, true)));
+    c.security_told(Told::Step(enter()));
+    assert_eq!(title(&c), web!("auth.enroll.voluntaryTitle"));
     let t = tree(&c);
-    assert_eq!(t.items[0].node.role(), Role::Dialog);
-    assert_eq!(t.items[0].node.label(), Some(web!("auth.enroll.totpName")));
     assert!(t.items[0].node.is_modal());
     // The sheet waits behind the step and is not read.
     assert!(
@@ -936,54 +1031,49 @@ fn a_step_is_read_as_a_dialog_without_the_key_or_the_codes() {
             .any(|i| i.node.label() == Some(web!("settings.userSettings")))
     );
     assert!(!said(&t).contains("AAAA") && !said(&t).contains("otpauth"));
-    assert_eq!(
-        named(&t, web!("auth.mfa.code")).node.role(),
-        Role::TextInput
-    );
+    let code = named(&t, web!("auth.mfa.code"));
+    assert_eq!(code.node.role(), Role::TextInput);
     named(&t, web!("auth.enroll.copy"));
     // A screen reader's click focuses the control and presses it.
-    assert!(named(&t, web!("common.cancel")).focus(None, Some(&mut c)));
+    reach(&mut c, web!("common.cancel"));
     c.event(Event::Key(Key::Enter), 0);
     assert_eq!(c.take_action(), Some(Action::Ceremony(Ceremony::Cancel)));
-    assert!(tree(&c).items[0].node.is_busy());
     // Recovery codes: named controls, never the codes.
-    let codes = (0..10)
-        .map(|i| Secret::new(format!("sample-{i:04}")))
-        .collect();
-    c.security_enrollment(Enrollment::Save(codes));
+    c.security_told(ten_codes());
+    assert_eq!(title(&c), web!("auth.codes.title"));
     let t = tree(&c);
-    assert_eq!(t.items[0].node.label(), Some(web!("auth.codes.title")));
     assert!(!said(&t).contains("sample-"));
     let saved = named(&t, web!("auth.codes.saved"));
     assert_eq!(saved.node.role(), Role::CheckBox);
-    assert!(named(&t, web!("security.codesDone")).node.is_disabled());
+    assert_eq!(saved.node.toggled(), Some(accesskit::Toggled::False));
     assert!(saved.focus(None, Some(&mut c)));
-    c.event(Event::Key(Key::Enter), 0);
+    c.event(Event::Text(" ".into()), 0);
     let t = tree(&c);
-    assert_eq!(
-        named(&t, web!("auth.codes.saved")).node.toggled(),
-        Some(accesskit::Toggled::True)
-    );
-    assert!(!named(&t, web!("security.codesDone")).node.is_disabled());
+    let saved = named(&t, web!("auth.codes.saved"));
+    assert_eq!(saved.node.toggled(), Some(accesskit::Toggled::True));
+    named(&t, web!("security.codesDone"));
 }
 
 #[test]
-fn a_confirmation_is_an_alert_with_its_buttons() {
-    use accesskit::Role;
+fn a_question_is_read_alone_with_its_answers() {
     let mut c = scene(1280, 800, Page::Sessions);
     click(&mut c, Target::RevokeOthers);
+    assert_eq!(title(&c), web!("security.sessions.signOutOthersTitle"));
     let t = tree(&c);
-    assert_eq!(t.items[0].node.role(), Role::AlertDialog);
-    assert_eq!(
-        t.items[0].node.label(),
-        Some(web!("security.sessions.signOutOthersTitle"))
-    );
+    assert_eq!(t.items.len(), 3, "the card and its two answers");
     let cancel = named(&t, web!("common.cancel"));
     assert!(cancel.focused);
     assert!(cancel.focus(None, Some(&mut c)));
     c.event(Event::Key(Key::Enter), 0);
-    assert!(c.account.step.is_none() && c.take_action().is_none());
-    assert_eq!(tree(&c).items[0].node.role(), Role::Dialog);
+    assert!(c.account.question.is_none() && c.take_action().is_none());
+    assert_ne!(title(&c), web!("security.sessions.signOutOthersTitle"));
+    // The red answer does it.
+    click(&mut c, Target::RevokeOthers);
+    c.answer_security(true);
+    assert!(matches!(
+        c.take_action(),
+        Some(Action::Chat(0, Op::Security(Task::RevokeOthers)))
+    ));
 }
 
 #[test]
@@ -992,7 +1082,7 @@ fn preview_security() {
     use std::io::Write;
     let dir = std::path::PathBuf::from(std::env::var_os("STELLARR_PREVIEW_DIR").unwrap());
     type Shot = (&'static str, u32, u32, Page, fn(&mut ChatScene));
-    let shots: [Shot; 12] = [
+    let shots: [Shot; 13] = [
         ("login", 1280, 800, Page::Login, |_| {}),
         ("login", 680, 760, Page::Login, |_| {}),
         ("login", 320, 680, Page::Login, |_| {}),
@@ -1007,9 +1097,12 @@ fn preview_security() {
         ("enroll", 1280, 800, Page::Login, |c| {
             click(c, Target::Way(Way::Totp));
             c.take_action();
-            c.security_enrollment(choose(false, false));
-            c.security_trust(14);
-            c.security_enrollment(enter());
+            c.security_told(Told::Step(choose(false, false)));
+            c.security_told(Told::Trust(14));
+            c.security_told(Told::Step(enter()));
+        }),
+        ("question", 680, 760, Page::Login, |c| {
+            click(c, Target::Remove(0));
         }),
         ("providers", 1280, 800, Page::Login, |c| {
             c.security_control(Target::Link(1));
@@ -1018,21 +1111,18 @@ fn preview_security() {
             c.security_control(Target::Link(1));
         }),
         ("provider-step", 680, 760, Page::Login, |c| {
-            c.security_provider_proof(vec!["Forgejo".into(), "Keycloak".into()]);
+            c.security_told(Told::Provider(vec!["Forgejo".into(), "Keycloak".into()]));
         }),
         ("link-browser", 680, 760, Page::Login, |c| {
             click(c, Target::Link(1));
             c.take_action();
-            c.security_browser_opened();
+            c.security_told(Told::Browser);
         }),
         ("codes", 320, 680, Page::Login, |c| {
             click(c, Target::Regenerate);
-            click(c, Target::Primary);
+            c.answer_security(true);
             c.take_action();
-            let codes = (0..10)
-                .map(|i| Secret::new(format!("sample-{i:04}")))
-                .collect();
-            c.security_enrollment(Enrollment::Save(codes));
+            c.security_told(ten_codes());
         }),
     ];
     for (name, w, h, page, setup) in shots {
