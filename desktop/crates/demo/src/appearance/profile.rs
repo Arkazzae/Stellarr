@@ -1599,6 +1599,11 @@ mod tests {
         assert!(l.decor.iter().any(|d| matches!(d, Decor::Bio(_))));
         // The card above lays the bio out as other people's cards do.
         assert!(l.decor.iter().any(|d| matches!(d, Decor::Card(_))));
+        // Tab passes over the tools that wait.
+        c.event(Event::Tab { reverse: true }, 0);
+        assert_eq!(c.appearance.focus, Some(Target::Field(1)));
+        c.event(Event::Tab { reverse: false }, 0);
+        assert_eq!(c.appearance.focus, Some(Target::Format(4)));
         // Typing, formatting and the grid wait until editing again.
         c.event(Event::Text("x".into()), 0);
         click(&mut c, Target::Format(0));

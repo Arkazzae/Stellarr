@@ -924,6 +924,24 @@ fn words_in_a_form_are_picked_with_the_pointer_and_copied() {
 }
 
 #[test]
+fn tab_passes_over_a_form_that_cannot_be_sent() {
+    let mut c = scene(1280, 800, Page::Login);
+    click(&mut c, Target::Edit(Editing::Email));
+    let after_cancel = |c: &mut ChatScene| {
+        c.focus_security(Some(Target::Cancel));
+        c.event(Event::Tab { reverse: false }, 0);
+        c.sheet_focus()
+    };
+    let next = after_cancel(&mut c);
+    assert!(next.is_some() && next != Some(Target::Save));
+    for (i, text) in ["nowa@example.test", "haslo"].into_iter().enumerate() {
+        click(&mut c, Target::Input(i));
+        c.event(Event::Text(text.into()), 0);
+    }
+    assert_eq!(after_cancel(&mut c), Some(Target::Save));
+}
+
+#[test]
 fn an_address_is_taken_back_and_a_password_is_not_kept() {
     let mut c = scene(1280, 800, Page::Login);
     click(&mut c, Target::Edit(Editing::Email));

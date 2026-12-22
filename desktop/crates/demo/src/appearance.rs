@@ -493,6 +493,12 @@ impl ChatScene {
             Target::Language(_) => self.setting_active(target),
             Target::Looks(knob) => self.look_stop(items, knob),
             Target::Voice(knob) => self.voice_stop(knob),
+            // The bio's tools wait while it shows as the card will.
+            Target::Format(k) => k == 4 || !self.appearance.profile.preview,
+            Target::Slot(Page::Security | Page::Sessions, id) => {
+                let control = crate::settings_security::Target::from_id(id);
+                control.is_none_or(|t| !self.security_off(t))
+            }
             _ => true,
         }
     }
