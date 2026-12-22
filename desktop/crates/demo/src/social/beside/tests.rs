@@ -659,3 +659,17 @@ fn preview_the_chat_beside_a_call() {
     s.with_palette(scene.appearance.colors, |s| scene.draw_social(s));
     preview(&s, "beside-locked-1280-0");
 }
+
+#[test]
+fn the_open_conversations_row_leads_back_while_an_answer_is_awaited() {
+    // Your own activity fills the call's room, with the rail as a drawer.
+    let mut scene = call(680, 760);
+    let _rx = scene.run_own_activity("Orbita");
+    scene.dm_drawer(true);
+    assert!(!scene.stage_shown());
+    scene.take_action();
+    scene.social.pending = true;
+    press(&mut scene, Button::Run(Op::Read("dm".into(), None)));
+    assert!(scene.stage_shown() && !scene.social.home.drawer);
+    assert!(scene.take_action().is_none(), "nothing more is asked");
+}
