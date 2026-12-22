@@ -417,16 +417,17 @@ impl ChatScene {
         a.pressed = None;
         a.error = None;
         self.load_profile();
-        // A narrow strip starts scrolled to the selected tab.
+        self.show_open_page();
+        self.entered_page();
+    }
+    /// Scrolls the list of pages as little as shows the open one: a phone has
+    /// them in a strip that hides some.
+    fn show_open_page(&mut self) {
         let l = self.settings_layout();
-        if let Some(tab) = l
-            .items
-            .iter()
-            .find(|i| i.target == Target::Nav(self.appearance.page))
-        {
+        let open = Target::Nav(self.appearance.page);
+        if let Some(tab) = l.items.iter().find(|i| i.target == open) {
             self.appearance.nav_scroll = l.reveal(tab.rect);
         }
-        self.entered_page();
     }
     pub(super) fn close_settings(&mut self) {
         self.close_bio_emoji();
@@ -483,6 +484,7 @@ impl ChatScene {
                 a.pressed = None;
                 a.scroll = 0;
                 a.error = None;
+                self.show_open_page();
                 self.entered_page()
             }
             Close => self.close_settings(),
@@ -839,13 +841,7 @@ mod tests {
             for page in order.iter().copied() {
                 c.activate_setting(Target::Nav(page));
                 assert_eq!(c.appearance.page, page);
-                let l = c.settings_layout();
-                let tab = l
-                    .items
-                    .iter()
-                    .find(|i| i.target == Target::Nav(page))
-                    .unwrap();
-                c.appearance.nav_scroll = l.reveal(tab.rect);
+                // Its tab is brought into view with it.
                 let l = c.settings_layout();
                 let tab = l
                     .items
