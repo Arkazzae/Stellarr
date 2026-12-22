@@ -155,6 +155,10 @@ impl Colour {
     fn color(&self) -> Color {
         mixed(self.hue, self.sat, self.val)
     }
+    /// The keyboard is in the field with the code.
+    pub fn typing(&self) -> bool {
+        self.on == Part::Code
+    }
     pub fn hex(&self) -> String {
         let c = self.color();
         format!("#{:02x}{:02x}{:02x}", c.r, c.g, c.b)

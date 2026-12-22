@@ -88,12 +88,18 @@ fn any_colour_is_taken_from_the_card() {
     let mut s = editing("r-mod");
     let wheel = Hit::Act(Act::OwnColor);
     click(&mut s, wheel.clone());
+    assert!(
+        !s.typing(),
+        "a key pressed on the square still opens the mic"
+    );
     s.event(Event::Tab { reverse: true }, 0);
+    assert!(s.typing());
     s.event(Event::Key(Key::SelectAll), 0);
     s.event(Event::Text("#c0a001".into()), 0);
     assert_eq!(s.sheet.form.color, "#c0a001");
     s.event(Event::Key(Key::Escape), 0);
     assert!(s.sheet.colour.is_none() && s.sheet.role.is_some());
+    assert!(!s.typing());
     // A press outside closes it and goes on to what it was on.
     click(&mut s, wheel);
     let bans = act(&s, |a| matches!(a, Act::Permission("manageBans")));

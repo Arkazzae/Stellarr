@@ -232,6 +232,10 @@ impl ChatScene {
             _ => {}
         }
     }
+    /// Whether a colour's code is typed on the open card.
+    pub(crate) fn role_colour_typing(&self) -> bool {
+        self.sheet.open && self.sheet.colour.as_ref().is_some_and(Colour::typing)
+    }
     fn role_colour_at(&self, f: &Frame) -> Option<Anchor> {
         let (field, _) = f.rect(&Hit::Act(Act::OwnColor))?;
         Some(Anchor {

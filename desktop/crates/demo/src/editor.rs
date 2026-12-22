@@ -328,6 +328,7 @@ impl ChatScene {
         self.ime_position().is_some()
             || self.emoji.field().is_some() && !self.emoji.away()
             || self.tools.is_open()
+            || self.role_colour_typing()
             || self.social_typing()
             || self.appearance.open
     }
