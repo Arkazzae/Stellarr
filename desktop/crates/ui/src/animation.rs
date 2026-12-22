@@ -2,6 +2,8 @@
 mod scroll;
 pub(crate) use scroll::Bezier;
 pub use scroll::{Duration as ScrollDuration, FlingCurve, ScrollCurve};
+
+use crate::motion::STANDARD;
 #[derive(Clone, Copy, Default)]
 pub struct Fade {
     value: f32,
@@ -63,30 +65,6 @@ fn reverses_continuously_then_stops() {
     assert!(!fade.tick(u64::MAX));
 }
 
-/// The web's `--ease-standard`, `cubic-bezier(0.2, 0, 0, 1)`: a quick start
-/// that settles softly. Takes and returns progress from 0 to 1.
-pub fn standard(progress: f32) -> f32 {
-    if progress <= 0.0 {
-        return 0.0;
-    }
-    if progress >= 1.0 {
-        return 1.0;
-    }
-    // x(t) = 0.6 t (1 - t)^2 + t^3 rises monotonically; halve towards it.
-    let (mut low, mut high) = (0.0f32, 1.0f32);
-    for _ in 0..16 {
-        let t = (low + high) / 2.0;
-        let x = 0.6 * t * (1.0 - t) * (1.0 - t) + t * t * t;
-        if x < progress {
-            low = t;
-        } else {
-            high = t;
-        }
-    }
-    let t = (low + high) / 2.0;
-    t * t * (3.0 - 2.0 * t)
-}
-
 /// A highlight handed from one key to the next, as `:hover` transitions do
 /// on neighbouring elements: the new key eases in while every key left
 /// behind eases out in its own time, so a quick sweep leaves a trail.
@@ -117,8 +95,9 @@ impl<K> Lit<K> {
         (gone < span).then(|| gone / span)
     }
     fn level(&self, now: u64, ms: u64) -> f32 {
-        self.progress(now, ms)
-            .map_or(self.to, |p| self.from + (self.to - self.from) * standard(p))
+        self.progress(now, ms).map_or(self.to, |p| {
+            self.from + (self.to - self.from) * STANDARD.at(p)
+        })
     }
 }
 
@@ -171,25 +150,6 @@ impl<K: Clone + PartialEq> Handoff<K> {
         for lit in &mut self.keys {
             lit.from = lit.to;
         }
-    }
-}
-
-#[test]
-fn standard_easing_matches_the_web_curve() {
-    assert_eq!(standard(0.0), 0.0);
-    assert_eq!(standard(1.0), 1.0);
-    // Points on the curve itself, from its parameter.
-    for t in [0.1f32, 0.3, 0.5, 0.78, 0.9] {
-        let x = 0.6 * t * (1.0 - t) * (1.0 - t) + t * t * t;
-        let y = t * t * (3.0 - 2.0 * t);
-        assert!((standard(x) - y).abs() < 0.001, "{t}");
-    }
-    assert!((standard(0.5) - 0.878).abs() < 0.001);
-    let mut last = 0.0;
-    for i in 1..=20 {
-        let v = standard(i as f32 / 20.0);
-        assert!(v >= last);
-        last = v;
     }
 }
 

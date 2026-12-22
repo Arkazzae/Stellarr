@@ -15,17 +15,14 @@ fn curves_follow_css() {
         (EASE_IN, 0.5, 0.3154),
         (EASE_OUT, 0.5, 0.6846),
         (EASE_IN_OUT, 0.5, 0.5),
+        (STANDARD, 0.2, 0.5),
+        (STANDARD, 0.5, 0.8778),
         (Curve::Steps(4), 0.24, 0.),
         (Curve::Steps(4), 0.26, 0.25),
         (Curve::Steps(4), 1., 1.),
     ] {
         let at = curve.at(x);
         assert!((at - y).abs() < 0.001, "{curve:?} at {x}: {at}");
-    }
-    for i in 0..=20 {
-        let x = i as f32 / 20.;
-        let old = crate::animation::standard(x);
-        assert!((STANDARD.at(x) - old).abs() < 0.002, "at {x}");
     }
 }
 

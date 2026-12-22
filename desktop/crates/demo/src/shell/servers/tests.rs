@@ -2,6 +2,7 @@ use super::*;
 use crate::chat_ops::ActivityLayer;
 use stellarr_client::chat_ops::{Op, activities, servers::Request};
 use stellarr_client::social::{Conversation, User};
+use stellarr_ui::motion::Reduce;
 
 fn scene() -> ChatScene {
     let mut s = ChatScene::connected(
@@ -65,8 +66,23 @@ fn launcher_rises_on_hover_and_closes_when_the_pointer_leaves() {
             (Launch(2), Rect::new(11, 582, 46, 52)),
         ]
     );
-    assert!(s.launcher_tick(100), "tiles still rising");
-    assert!(!s.launcher_tick(1000));
+    let rise = |canvas: &mut Surface, now, reduce| {
+        canvas.frame(now, reduce);
+        for &(c, r) in &items {
+            s.paint_column_tile(canvas, c, r)
+        }
+        canvas.next_frame()
+    };
+    let mut canvas = Surface::new(1280, 800);
+    let blank = canvas.pixels().to_vec();
+    assert_eq!(rise(&mut canvas, 0, Reduce::Off), Some(0));
+    assert!(canvas.pixels() == blank, "the tiles fade in");
+    // The lowest starts 80 ms after the highest and takes 180.
+    assert_eq!(rise(&mut canvas, 259, Reduce::Off), Some(259));
+    assert_eq!(rise(&mut canvas, 260, Reduce::Off), None);
+    let mut still = Surface::new(1280, 800);
+    let next = rise(&mut still, 0, Reduce::System);
+    assert_eq!(next, None, "reduced motion skips the rise");
     // Crossing the gap above the tile lands on the first item, not on a server.
     s.event(Event::Move(30, 732), 1000);
     s.tick(1000);
@@ -76,9 +92,6 @@ fn launcher_rises_on_hover_and_closes_when_the_pointer_leaves() {
     s.tick(1000);
     assert!(!s.launcher_open());
     assert!(rect(&s, Launch(0)).is_none());
-    s.images.reduce = true;
-    hover(&mut s, Directory, 2000);
-    assert!(!s.launcher_tick(2001), "reduced motion skips the rise");
 }
 
 #[test]

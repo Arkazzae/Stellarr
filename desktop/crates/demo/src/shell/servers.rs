@@ -1,11 +1,11 @@
 //! The server column as the web draws it: the conversations tile with its
 //! unread count, server tiles standing on their edge, and the launcher whose
 //! tiles rise from the foot of the column. Names show as tooltips on hover.
-use super::motion::{fade, mix};
+use super::motion::mix;
 use super::*;
 use crate::appearance::blend;
-use stellarr_ui::animation::standard;
 use stellarr_ui::icons::draw as icon;
+use stellarr_ui::motion::{Calm, Keyframes, Pose, STANDARD};
 use stellarr_ui::text::{Face, LineBox};
 
 /// The launcher opens while the pointer or focus is on its tile or items. A
@@ -17,11 +17,20 @@ pub(in crate::shell) struct Launcher {
     shut: bool,
     hover: bool,
     focus: bool,
-    opened: Option<u64>,
-    now: u64,
 }
-const RISE_MS: u64 = 180;
-const STAGGER_MS: u64 = 40;
+/// `srvTileIn`, the highest tile first.
+const TILE_IN: Keyframes<Pose> = Keyframes::new(
+    180,
+    STANDARD,
+    Pose::REST,
+    &[
+        (0., Pose::faded(0.).moved(0., 10.).scaled(0.92)),
+        (1., Pose::REST),
+    ],
+)
+.both()
+.calm(Calm::None);
+const STAGGER_MS: i32 = 40;
 const ITEMS: u8 = 3;
 
 fn launcher_control(c: Option<Control>) -> bool {
@@ -132,9 +141,8 @@ impl ChatScene {
         }
         true
     }
-    /// Follows the pointer and focus in and out of the launcher; true while
-    /// its tiles are still rising.
-    pub(in crate::shell) fn launcher_tick(&mut self, now: u64) -> bool {
+    /// Follows the pointer and focus in and out of the launcher.
+    pub(in crate::shell) fn launcher_tick(&mut self) {
         let hover = launcher_control(self.shell_hover());
         let focus = launcher_control(self.shell_focus());
         let l = &mut self.shell.launcher;
@@ -149,17 +157,7 @@ impl ChatScene {
             l.shut = false;
             l.pinned = false;
         }
-        (l.hover, l.focus, l.now) = (hover, focus, now);
-        let open = self.launcher_open();
-        let l = &mut self.shell.launcher;
-        match (open, l.opened) {
-            (true, None) => l.opened = Some(now),
-            (false, Some(_)) => l.opened = None,
-            _ => {}
-        }
-        open && !self.images.reduce
-            && l.opened
-                .is_some_and(|t| now < t + RISE_MS + STAGGER_MS * u64::from(ITEMS - 1))
+        (l.hover, l.focus) = (hover, focus);
     }
 
     fn tile(&self, s: &mut Surface, c: Control, r: Rect, on: bool, open: bool) {
@@ -255,56 +253,25 @@ impl ChatScene {
                 icon(s, "launcher", r.x + 13, r.y + 13 + shift, 20, ink);
             }
             Launch(k) => {
-                let (name, ..) = Self::launch_item(k);
-                let delay = STAGGER_MS * u64::from(ITEMS - 1 - k);
-                // `srvTileIn`: up 10 px from 92% of its size, fading in.
-                let p = self
-                    .shell
-                    .launcher
-                    .opened
-                    .filter(|_| !self.images.reduce)
-                    .map_or(1.0, |t| {
-                        let since = self.shell.launcher.now.saturating_sub(t + delay);
-                        standard(since as f32 / RISE_MS as f32)
-                    });
-                let a = (p * 255.0).round() as u8;
-                let lift = (10.0 * (1.0 - p)).round() as i32;
-                let side = (44.0 * (0.92 + 0.08 * p)).round() as u32;
-                let inset = (44 - side as i32) / 2;
-                let t = Rect::new(r.x + 1 + inset, r.y + lift + inset, side, side);
-                s.shadow(
-                    t,
-                    14,
-                    8,
-                    22,
-                    Color::rgba(0, 0, 0, (97 * u32::from(a) / 255) as u8),
-                );
-                s.rounded(
-                    Rect::new(t.x, t.y + 3, side, side),
-                    14,
-                    fade(self.rail_edge(), a),
-                );
-                s.rounded(t, 14, fade(self.rail_lit(PANEL, OVER, hover), a));
-                let line = mix(
-                    self.rail_tone(LINE),
-                    self.appearance.tones.line_strong,
-                    hover,
-                );
-                s.border(t, 14, 1, fade(line, a));
-                let ink = fade(self.rail_lit(BODY, INK, hover), a);
-                icon(
-                    s,
-                    name,
-                    t.x + side as i32 / 2 - 10,
-                    t.y + side as i32 / 2 - 10,
-                    19,
-                    ink,
-                );
-                if self.shell_focus() == Some(c) {
-                    self.rail_focus_ring(s, t, 14, 2, true);
-                }
+                let delay = STAGGER_MS * i32::from(ITEMS - 1 - k);
+                let pose = s.play("launcher.tile", k, &TILE_IN.after(delay));
+                let t = Rect::new(r.x + 1, r.y, 44, 44);
+                s.group(pose, t, |s| self.paint_launch_tile(s, c, k, t));
             }
             _ => {}
+        }
+    }
+    fn paint_launch_tile(&self, s: &mut Surface, c: Control, k: u8, t: Rect) {
+        let hover = self.rail_hover(c);
+        s.shadow(t, 14, 8, 22, Color::rgba(0, 0, 0, 97));
+        s.rounded(Rect::new(t.x, t.y + 3, 44, 44), 14, self.rail_edge());
+        s.rounded(t, 14, self.rail_lit(PANEL, OVER, hover));
+        let strong = self.appearance.tones.line_strong;
+        s.border(t, 14, 1, mix(self.rail_tone(LINE), strong, hover));
+        let ink = self.rail_lit(BODY, INK, hover);
+        icon(s, Self::launch_item(k).0, t.x + 12, t.y + 12, 19, ink);
+        if self.shell_focus() == Some(c) {
+            self.rail_focus_ring(s, t, 14, 2, true);
         }
     }
 }

@@ -565,7 +565,8 @@ impl ChatScene {
 
     pub(crate) fn rail_tick(&mut self, now: u64) -> bool {
         self.list_tick(now);
-        self.launcher_tick(now) | self.drag_tick(now) | self.rail_motion_tick(now)
+        self.launcher_tick();
+        self.drag_tick(now) | self.rail_motion_tick(now)
     }
     /// Scrolls the rail under what the pointer holds near its edges.
     fn drag_tick(&mut self, now: u64) -> bool {

@@ -785,10 +785,13 @@ fn rail_motion_benchmark() {
 }
 
 fn shot(s: &ChatScene, dir: &std::path::Path, name: &str) {
-    use std::io::Write;
-    let (w, h) = (s.geometry.w, s.geometry.h);
-    let mut surface = Surface::new(w, h);
+    let mut surface = Surface::new(s.geometry.w, s.geometry.h);
     s.draw(&mut surface);
+    save(&surface, dir, name)
+}
+fn save(surface: &Surface, dir: &std::path::Path, name: &str) {
+    use std::io::Write;
+    let (w, h) = (surface.width(), surface.height());
     let mut file = std::io::BufWriter::new(
         std::fs::File::create(dir.join(format!("rail-{name}-{w}.ppm"))).unwrap(),
     );
@@ -1421,8 +1424,12 @@ fn rail_motion_preview() {
     let e = at(&s, Directory);
     s.event(e, 5000);
     s.tick(5000);
-    s.tick(5100);
-    shot(&s, &dir, "motion-launcher");
+    let mut surface = Surface::new(s.geometry.w, s.geometry.h);
+    for now in [5000, 5100] {
+        surface.frame(now, Reduce::Off);
+        s.draw(&mut surface);
+    }
+    save(&surface, &dir, "motion-launcher");
     s.event(Event::Leave, 5200);
     s.tick(6000);
     // The channel menu fading in.
