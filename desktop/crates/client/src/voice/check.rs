@@ -252,7 +252,8 @@ pub(super) struct Checks {
     microphone: Option<Microphone>,
     speaker: Option<Speaker>,
     camera: Option<Camera>,
-    /// The call has the camera: its own preview is what the check shows.
+    /// The call or an activity has the camera: its own picture is what the
+    /// check shows.
     pub mirror: bool,
     /// What was last shown, to tell a change.
     shown: Shown,
@@ -286,13 +287,21 @@ impl Checks {
             }
         }
     }
-    /// The call takes the camera: a check lets go of it at once, and goes on
-    /// with what the call shows.
+    /// The call or an activity takes the camera: a check lets go of it at
+    /// once, and goes on with what they show.
     pub fn lend_camera(&mut self) {
         self.mirror |= self.camera.take().is_some();
     }
 }
 impl Controller {
+    /// What the call or an activity shows of the camera, while either has it.
+    fn lent_camera(&self) -> Option<Option<Arc<Picture>>> {
+        if self.camera() {
+            return Some(self.preview.clone());
+        }
+        let order = self.cameras.as_ref().filter(|o| o.permit.is_some())?;
+        Some(order.want.showcase.own())
+    }
     /// Whether the call's own camera is to be shown here.
     pub(super) fn sees_camera(&self) -> bool {
         self.routes.monitor && !self.stage.hidden || self.checks.mirror
@@ -318,11 +327,11 @@ impl Controller {
             self.checks.speaker = Speaker::start(self.routes.tuning);
         }
     }
-    /// Shows the camera, or in a call that has it on, the call's own picture
-    /// of it: two cannot have it open.
+    /// Shows the camera, or while a call or an activity has it on, their
+    /// picture of it: two cannot have it open.
     pub fn check_camera(&mut self, on: bool) {
         self.checks.camera = None;
-        let mirror = on && self.camera();
+        let mirror = on && self.lent_camera().is_some();
         if mirror != std::mem::replace(&mut self.checks.mirror, mirror) {
             if !self.sees_camera() {
                 self.preview = None;
@@ -360,8 +369,9 @@ impl Controller {
         }
         let mut camera = match &self.checks.camera {
             Some(camera) => camera.0.state.lock().unwrap().clone(),
-            None if self.checks.mirror && self.camera() => Check::On(self.preview.clone()),
-            None => Check::Off,
+            None => (self.lent_camera())
+                .filter(|_| self.checks.mirror)
+                .map_or(Check::Off, Check::On),
         };
         if camera == Check::Failed(Trouble::Failed) && none(DeviceKind::Camera) {
             camera = Check::Failed(Trouble::Missing);
@@ -384,8 +394,8 @@ impl Controller {
         if let Some(speaker) = &mut self.checks.speaker {
             speaker.poll();
         }
-        // The call let go of the camera the check was showing.
-        if self.checks.mirror && !self.camera() {
+        // Whoever had the camera the check was showing let go of it.
+        if self.checks.mirror && self.lent_camera().is_none() {
             self.checks.mirror = false;
         }
         let now = self.checks();
@@ -567,5 +577,32 @@ mod tests {
         v.checks.mirror = true;
         v.select(Some(0));
         assert!(!v.checks.mirror);
+    }
+    #[test]
+    fn an_activity_with_the_camera_shows_its_own_picture_in_the_settings() {
+        let (mut v, _rx) = in_call();
+        let showcase = cameras::Showcase::new(|| {});
+        let wants = |sending| {
+            Some(cameras::Cameras {
+                showcase: showcase.clone(),
+                lease: None,
+                watching: vec![],
+                sending,
+            })
+        };
+        // A check that was looking lets go when the activity takes over.
+        v.checks.camera = Some(Camera(Arc::default()));
+        v.activity_cameras(wants(true));
+        assert!(v.checks.camera.is_none());
+        assert_eq!(v.checks().camera, Check::On(None));
+        showcase.mine(1, picture(1));
+        assert!(matches!(v.checks().camera, Check::On(Some(_))));
+        // One started later does not open it again.
+        v.check_camera(false);
+        v.check_camera(true);
+        assert!(v.checks.camera.is_none() && v.checks().camera.running());
+        v.activity_cameras(wants(false));
+        v.poll_checks();
+        assert_eq!(v.checks().camera, Check::Off);
     }
 }

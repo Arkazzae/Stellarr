@@ -326,6 +326,7 @@ impl Controller {
             preview.stop();
             *preview = Arc::new(video::Permit::preview());
         }
+        self.checks.lend_camera();
         order.permit = Some(Arc::new(if order.want.lease.is_some() {
             video::Permit::publish(false)
         } else {
