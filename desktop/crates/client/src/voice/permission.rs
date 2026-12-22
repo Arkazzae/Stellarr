@@ -48,7 +48,7 @@ pub(super) fn allowed(keeper: &impl Keeper, mut wanted: impl FnMut() -> bool) ->
 }
 
 #[cfg(target_os = "macos")]
-pub(super) use system::MICROPHONE;
+pub(super) use system::{CAMERA, MICROPHONE};
 
 #[cfg(target_os = "macos")]
 mod system {
@@ -64,6 +64,7 @@ mod system {
         video: bool,
     }
     pub const MICROPHONE: System = System { video: false };
+    pub const CAMERA: System = System { video: true };
 
     impl System {
         fn kind(&self) -> Option<&'static AVMediaType> {

@@ -445,7 +445,7 @@ impl Controller {
     }
     /// Whether the app can open a camera on this system.
     pub fn camera_supported(&self) -> bool {
-        cfg!(any(windows, target_os = "linux")) || self.tx.is_closed()
+        cfg!(any(windows, target_os = "linux", target_os = "macos")) || self.tx.is_closed()
     }
     pub fn sharing(&self) -> bool {
         self.sharing.is_some()

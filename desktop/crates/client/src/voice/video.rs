@@ -6,7 +6,11 @@ pub(super) mod allocator;
 mod capture;
 pub mod clip;
 mod decode;
+#[cfg(any(target_os = "macos", test))]
+mod feed;
 pub mod input;
+#[cfg(target_os = "macos")]
+pub(super) mod mac;
 mod picture;
 #[cfg(target_os = "linux")]
 mod portal;
@@ -43,6 +47,11 @@ pub(super) const CAMERA_UNAVAILABLE: &str =
 /// The camera opened and gave nothing (voiceClient.cameraNoPicture).
 pub(super) const NO_PICTURE: &str =
     "Kamera nie przekazała obrazu. Wybierz inne urządzenie i spróbuj ponownie.";
+/// The system keeps the camera from the app. The web's
+/// voiceClient.cameraDenied sends the person to the browser's settings, this
+/// to the system's.
+#[cfg(target_os = "macos")]
+const CAMERA_DENIED: &str = "Dostęp do kamery został zablokowany. Zezwól na niego w ustawieniach systemu i spróbuj ponownie.";
 const LIMIT: usize = 2 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -143,11 +152,31 @@ pub(super) struct Permit {
     children: Mutex<Children>,
     stopped: watch::Sender<bool>,
 }
+/// What gives a capture its pictures.
+#[derive(Debug)]
+enum Producer {
+    Program(Child),
+    /// A system that hands them over itself.
+    #[cfg(any(target_os = "macos", test))]
+    System(Arc<feed::Feed>),
+}
+impl Producer {
+    fn end(self) {
+        match self {
+            Self::Program(mut child) => {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+            #[cfg(any(target_os = "macos", test))]
+            Self::System(feed) => feed.end(),
+        }
+    }
+}
 #[derive(Debug, Default)]
 struct Children {
-    producer: Option<Child>,
+    producer: Option<Producer>,
     /// A camera opening beside the producer, to take its place.
-    beside: Option<Child>,
+    beside: Option<Producer>,
     codec: Option<Child>,
     audio: Option<Child>,
     /// A capture's encoders, one a layer, by number.
@@ -220,19 +249,15 @@ impl Permit {
         let mut guard = self.children.lock().unwrap();
         self.stopped.send_replace(true);
         let encoders = std::mem::take(&mut guard.encoders);
-        for mut child in [
-            guard.audio.take(),
-            guard.producer.take(),
-            guard.beside.take(),
-            guard.codec.take(),
-        ]
-        .into_iter()
-        .flatten()
-        .chain(encoders.into_iter().map(|(_, child)| child))
-        {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
+        let others = [guard.audio.take(), guard.codec.take()]
+            .into_iter()
+            .flatten();
+        let others = others.chain(encoders.into_iter().map(|(_, child)| child));
+        [guard.producer.take(), guard.beside.take()]
+            .into_iter()
+            .flatten()
+            .chain(others.map(Producer::Program))
+            .for_each(Producer::end);
     }
     /// Stops the producer, so another may open the device.
     fn end_producer(&self) {
@@ -252,8 +277,25 @@ impl Permit {
         }
         let mut child = cmd.spawn().map_err(|_| ERROR)?;
         let stdout = child.stdout.take().unwrap();
-        guard.beside = Some(child);
+        guard.beside = Some(Producer::Program(child));
         Ok(stdout)
+    }
+    /// Takes the feed of a system that hands pictures over itself as the
+    /// producer, or beside it with the flag of that camera, so that whatever
+    /// ends those ends it.
+    #[cfg(any(target_os = "macos", test))]
+    fn hand(&self, feed: &Arc<feed::Feed>, beside: Option<&AtomicBool>) -> ResultWire<()> {
+        let mut guard = self.children.lock().unwrap();
+        let given_up = beside.is_some_and(|b| b.load(Ordering::Acquire));
+        let place = match beside {
+            Some(_) => &mut guard.beside,
+            None => &mut guard.producer,
+        };
+        if self.revoked() || given_up || place.is_some() {
+            return Err(ERROR);
+        }
+        *place = Some(Producer::System(feed.clone()));
+        Ok(())
     }
     /// Stops the camera opening beside the producer, so that its device is
     /// free. One given up was stopped then, and the child is another's.
@@ -287,10 +329,9 @@ impl Permit {
         };
         Self::end(child)
     }
-    fn end(child: Option<Child>) {
-        if let Some(mut child) = child {
-            let _ = child.kill();
-            let _ = child.wait();
+    fn end(producer: Option<Producer>) {
+        if let Some(producer) = producer {
+            producer.end()
         }
     }
     /// Starts an encoder for a capture that publishes; a preview never
@@ -320,7 +361,7 @@ impl Permit {
             let at = guard.encoders.iter().position(|(n, _)| *n == id);
             at.map(|at| guard.encoders.swap_remove(at).1)
         };
-        Self::end(child)
+        Self::end(child.map(Producer::Program))
     }
     pub fn revoked(&self) -> bool {
         *self.stopped.borrow()
@@ -338,7 +379,7 @@ impl Permit {
         let stdout = child.stdout.take().unwrap();
         let stdin = child.stdin.take();
         if producer {
-            guard.producer = Some(child);
+            guard.producer = Some(Producer::Program(child));
         } else {
             guard.codec = Some(child);
         }
@@ -420,6 +461,13 @@ pub(super) fn keyframe(codec: Codec) -> Vec<u8> {
 }
 
 pub(super) fn cameras() -> Vec<String> {
+    #[cfg(target_os = "macos")]
+    return mac::camera::names();
+    #[cfg(not(target_os = "macos"))]
+    listed()
+}
+#[cfg(not(target_os = "macos"))]
+fn listed() -> Vec<String> {
     if cfg!(target_os = "linux") {
         let mut numbers = std::fs::read_dir("/dev")
             .into_iter()

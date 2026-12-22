@@ -462,6 +462,9 @@ enum Input {
     /// A screen or window chosen in the desktop portal.
     #[cfg(target_os = "linux")]
     Portal,
+    /// Pictures a test hands over as a system would.
+    #[cfg(test)]
+    Handed(Arc<feed::Feed>),
     /// FFmpeg's test pictures, at their own rate: each source gives way to
     /// the next.
     #[cfg(test)]
@@ -503,7 +506,7 @@ impl Input {
             return Ok(Self::Lavfi(vec![pictures.into()]));
         }
         match source {
-            Source::Camera if cfg!(windows) => Ok(Self::Camera(selected)),
+            Source::Camera if cfg!(any(windows, target_os = "macos")) => Ok(Self::Camera(selected)),
             Source::Camera if cfg!(target_os = "linux") => {
                 let numbered = |d: &String| {
                     (d.strip_prefix("/dev/video")).is_some_and(|n| n.parse::<u32>().is_ok())
@@ -525,11 +528,9 @@ impl Input {
     }
 }
 
-/// Raw I420 pictures from a producer: YUV4MPEG2 from FFmpeg, whose header
-/// gives the size, or bare pictures of a size known before.
+/// Raw I420 pictures from a producer.
 struct Frames {
-    reader: std::io::BufReader<std::process::ChildStdout>,
-    framed: bool,
+    origin: Origin,
     width: u32,
     height: u32,
     /// The preset the source was opened for.
@@ -537,14 +538,27 @@ struct Frames {
     /// The camera they come from, by the name it was opened with.
     device: Option<String>,
 }
+enum Origin {
+    /// YUV4MPEG2 from FFmpeg, whose header gives the size, or, unframed,
+    /// bare pictures of a size known before.
+    Pipe {
+        reader: std::io::BufReader<std::process::ChildStdout>,
+        framed: bool,
+    },
+    /// A system that hands them over itself, each with its size.
+    #[cfg(any(target_os = "macos", test))]
+    System(feed::Fed),
+}
 impl Frames {
     fn y4m(stdout: std::process::ChildStdout, main: Profile) -> ResultWire<Self> {
         let mut reader = std::io::BufReader::with_capacity(1 << 16, stdout);
         let header = line(&mut reader).ok_or(ERROR)?;
         let (width, height) = y4m_size(&header).ok_or(ERROR)?;
         Ok(Self {
-            reader,
-            framed: true,
+            origin: Origin::Pipe {
+                reader,
+                framed: true,
+            },
             width,
             height,
             main,
@@ -554,24 +568,42 @@ impl Frames {
     #[cfg(target_os = "linux")]
     fn raw(stdout: std::process::ChildStdout, width: u32, height: u32, main: Profile) -> Self {
         Self {
-            reader: std::io::BufReader::with_capacity(1 << 16, stdout),
-            framed: false,
+            origin: Origin::Pipe {
+                reader: std::io::BufReader::with_capacity(1 << 16, stdout),
+                framed: false,
+            },
             width,
             height,
             main,
             device: None,
         }
     }
+    #[cfg(any(target_os = "macos", test))]
+    fn fed(fed: feed::Fed, main: Profile) -> Self {
+        Self {
+            origin: Origin::System(fed),
+            width: 0,
+            height: 0,
+            main,
+            device: None,
+        }
+    }
     fn next(&mut self) -> Option<Arc<[u8]>> {
-        if self.framed && !line(&mut self.reader)?.starts_with("FRAME") {
+        let (reader, framed) = match &mut self.origin {
+            Origin::Pipe { reader, framed } => (reader, *framed),
+            #[cfg(any(target_os = "macos", test))]
+            Origin::System(fed) => {
+                let raw = fed.next()?;
+                (self.width, self.height) = (raw.width, raw.height);
+                return Some(raw.data);
+            }
+        };
+        if framed && !line(reader)?.starts_with("FRAME") {
             return None;
         }
         let size = i420_size(self.width, self.height);
         let mut data = Vec::with_capacity(size);
-        (&mut self.reader)
-            .take(size as u64)
-            .read_to_end(&mut data)
-            .ok()?;
+        reader.take(size as u64).read_to_end(&mut data).ok()?;
         (data.len() == size).then(|| data.into())
     }
 }
@@ -729,6 +761,10 @@ impl Opener {
             None => self.permit.launch(cmd, true).map(|(stdout, _)| stdout),
         }
     }
+    #[cfg(any(target_os = "macos", test))]
+    fn hand(&self, feed: &Arc<feed::Feed>) -> ResultWire<()> {
+        self.permit.hand(feed, self.beside.as_deref())
+    }
     fn end(&self) {
         match &self.beside {
             Some(given_up) => self.permit.end_beside(given_up),
@@ -746,6 +782,11 @@ impl Opener {
             Input::Portal => {
                 let (stdout, width, height) = portal::open(self.permit.clone(), p)?;
                 Ok(Frames::raw(stdout, width, height, p))
+            }
+            #[cfg(test)]
+            Input::Handed(feed) => {
+                self.hand(feed)?;
+                Ok(Frames::fed(feed::Fed::handed(feed.clone()), p))
             }
             #[cfg(test)]
             Input::Lavfi(spec) => {
@@ -792,6 +833,23 @@ impl Opener {
         Ok(Some((frames, first)))
     }
 
+    /// The system hands the camera's pictures over itself, and chooses among
+    /// its modes as it opens.
+    #[cfg(target_os = "macos")]
+    fn camera(&self, name: String, _: &[profile::Mode], p: Profile) -> ResultWire<Frames> {
+        let wanted = || !self.left() && !self.permit.revoked();
+        if !permission::allowed(&permission::CAMERA, wanted) {
+            return Err(CAMERA_DENIED);
+        }
+        let feed = Arc::default();
+        self.hand(&feed)?;
+        let camera = mac::camera::open(&name, p, feed).inspect_err(|_| self.end())?;
+        let mut frames = Frames::fed(camera, p);
+        frames.device = Some(name);
+        Ok(frames)
+    }
+
+    #[cfg(not(target_os = "macos"))]
     fn camera(&self, name: String, modes: &[profile::Mode], p: Profile) -> ResultWire<Frames> {
         let mut opened = None;
         if !self.left()
@@ -836,8 +894,17 @@ impl Opener {
     }
 }
 
+/// The camera of a name, or the system's; its modes are for AVFoundation to
+/// know.
+#[cfg(target_os = "macos")]
+fn find(name: Option<&str>, _used: Option<&str>) -> Option<(String, Vec<profile::Mode>)> {
+    let name = name.map(str::to_owned).or_else(mac::camera::preferred);
+    Some((name?, vec![]))
+}
+
 /// The camera of a name, or the system's, with the modes it lists. The one
 /// in use, `used`, is not asked for them.
+#[cfg(not(target_os = "macos"))]
 fn find(name: Option<&str>, used: Option<&str>) -> Option<(String, Vec<profile::Mode>)> {
     match name {
         Some(name) if used == Some(name) => Some((name.to_owned(), vec![])),
@@ -848,6 +915,20 @@ fn find(name: Option<&str>, used: Option<&str>) -> Option<(String, Vec<profile::
 
 impl Job {
     fn run(mut self, mut input: Input) -> ResultWire<()> {
+        // The system asks the person before the first camera, and its
+        // question may be up for longer than a camera takes to open.
+        #[cfg(target_os = "macos")]
+        if let Input::Camera(_) = input
+            && !permission::allowed(&permission::CAMERA, || {
+                self.shared.opening.store(true, Ordering::Release);
+                !self.permit.revoked()
+            })
+        {
+            return match self.permit.revoked() {
+                true => Ok(()),
+                false => Err(CAMERA_DENIED),
+            };
+        }
         let mut encoders: [Option<Encoder>; 2] = [None, None];
         let mut limits = [Limit::default(); 2];
         let mut generation = 0;
@@ -926,6 +1007,8 @@ impl Job {
                 }
                 self.permit.end_producer();
                 self.shared.opening.store(true, Ordering::Release);
+                // Let go of before it is opened anew.
+                drop(frames);
                 frames = match self.open(&input) {
                     Err(_) if self.gives_way => {
                         works = false;
@@ -964,6 +1047,7 @@ impl Job {
                     self.retire(encoder);
                 }
                 works = false;
+                drop(frames);
                 frames = self.instead(&mut input).map_err(|_| self.lost())?;
                 continue;
             };
@@ -1312,6 +1396,7 @@ pub(in crate::voice) fn keyframe(codec: Codec, data: &[u8]) -> bool {
 /// The camera the system would give, with its modes: the first listed that
 /// takes pictures at all, for on Linux a camera has more devices than the
 /// one that does, and its modes are how they differ.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 fn system_camera(
     listed: Vec<String>,
     used: Option<&str>,
@@ -1332,6 +1417,7 @@ fn system_camera(
 }
 
 /// The modes a camera lists, read from FFmpeg's description of it.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 fn modes(name: &str) -> Vec<profile::Mode> {
     let Ok(mut cmd) = command() else {
         return Vec::new();
@@ -1358,6 +1444,7 @@ fn modes(name: &str) -> Vec<profile::Mode> {
 }
 
 /// What FFmpeg prints on its error output within a few seconds.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 fn described(mut cmd: Command) -> String {
     let Ok(mut child) = cmd.stdout(Stdio::null()).stderr(Stdio::piped()).spawn() else {
         return String::new();
@@ -1380,6 +1467,7 @@ fn described(mut cmd: Command) -> String {
 }
 
 /// FFmpeg opening a camera, in `mode` or its driver's default.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 fn camera(name: &str, mode: Option<&profile::Mode>, p: Profile) -> ResultWire<Command> {
     let mut cmd = command()?;
     let windows = cfg!(windows);
@@ -1709,8 +1797,10 @@ mod tests {
                 told.is_none()
             }
         };
-        let producer =
-            |c: &Capture| (c.process.0.children.lock().unwrap().producer.as_ref()).map(Child::id);
+        let producer = |c: &Capture| match &c.process.0.children.lock().unwrap().producer {
+            Some(Producer::Program(child)) => Some(child.id()),
+            _ => None,
+        };
         let (one, two) = ("testsrc2=s=320x240:r=24", "color=red:s=640x480:r=24");
         let mut capture = camera(one);
         assert!(!red(&watch(&mut capture, flowing).0));
@@ -2046,6 +2136,145 @@ mod tests {
         let seen = follow(&mut capture, Duration::from_secs(3), |e| e.keyframe);
         assert!(seen.len() > 1, "a delta frame before the asked keyframe");
         permit.stop();
+    }
+
+    /// ScreenCaptureKit hands its pictures over on a thread of its own,
+    /// which may go on for a moment after a stop. Nothing it gives then is
+    /// read or sent: the stop comes before a code shows on the screen.
+    #[test]
+    #[ignore = "needs FFmpeg"]
+    fn a_share_sends_nothing_handed_over_after_its_stop() {
+        if !bundled() {
+            return;
+        }
+        let permit = Arc::new(Permit::publish(false));
+        let plan = Plan {
+            main: profile::preset(Source::Screen, 1),
+            thumb: None,
+            codec: Codec::Vp8,
+        };
+        let feed = Arc::<feed::Feed>::default();
+        let input = Input::Handed(feed.clone());
+        let epoch = Instant::now();
+        let mut capture = Capture::with_input(
+            Source::Screen,
+            permit.clone(),
+            None,
+            input,
+            plan,
+            epoch,
+            false,
+        )
+        .unwrap();
+        let read = Arc::new(AtomicU64::new(0));
+        let over = Arc::new(AtomicBool::new(false));
+        let system = thread::spawn({
+            let (read, over) = (read.clone(), over.clone());
+            move || {
+                let grey: Arc<[u8]> = vec![128; i420_size(320, 180)].into();
+                while !over.load(Ordering::Acquire) {
+                    feed.put(|| {
+                        read.fetch_add(1, Ordering::AcqRel);
+                        Some(feed::Raw {
+                            data: grey.clone(),
+                            width: 320,
+                            height: 180,
+                        })
+                    });
+                    thread::sleep(Duration::from_millis(5));
+                }
+            }
+        });
+        let seen = follow(&mut capture, Duration::from_secs(20), |e| e.keyframe);
+        assert_eq!(size(Codec::Vp8, &seen.last().unwrap().data), (320, 180));
+        permit.stop();
+        let (before, stopped) = (read.load(Ordering::Acquire), epoch.elapsed());
+        thread::sleep(Duration::from_millis(400));
+        over.store(true, Ordering::Release);
+        system.join().unwrap();
+        assert!(capture.ended() && capture.failure().is_none());
+        // One may have been on its way in as the stop came.
+        assert!(read.load(Ordering::Acquire) <= before + 1);
+        for late in capture.packets() {
+            assert!(u128::from(late.at_us) <= stopped.as_micros());
+        }
+    }
+
+    /// A system that hands its pictures over itself: the camera in use goes on
+    /// until the other shows something, one given up is let go of, and a stop
+    /// ends both.
+    #[test]
+    #[ignore = "needs FFmpeg"]
+    fn a_camera_of_the_systems_goes_on_until_the_other_shows_something() {
+        if !bundled() {
+            return;
+        }
+        let permit = Arc::new(Permit::preview());
+        let plan = Plan {
+            main: profile::preset(Source::Camera, 0),
+            thumb: None,
+            codec: Codec::Vp8,
+        };
+        let [one, dark, two, late] = [(); 4].map(|()| Arc::<feed::Feed>::default());
+        let input = Input::Handed(one.clone());
+        let start = Instant::now();
+        let mut capture = Capture::with_input(
+            Source::Camera,
+            permit.clone(),
+            None,
+            input,
+            plan,
+            start,
+            true,
+        )
+        .unwrap();
+        // Hands pictures over from cameras, told apart by their width, until
+        // `done`.
+        fn until(
+            capture: &mut Capture,
+            cameras: &[(&feed::Feed, u32)],
+            done: impl Fn(&mut Capture) -> bool,
+        ) {
+            let since = Instant::now();
+            while !done(capture) {
+                assert_eq!(capture.failure(), None);
+                assert!(since.elapsed() < Duration::from_secs(10));
+                for (feed, width) in cameras {
+                    let data = vec![128; i420_size(*width, 180)].into();
+                    let raw = feed::Raw {
+                        data,
+                        width: *width,
+                        height: 180,
+                    };
+                    feed.put(|| Some(raw));
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
+        }
+        let shows = |width| move |c: &mut Capture| c.preview().is_some_and(|p| p.width() == width);
+        let choose = |c: &Capture, feed: &Arc<feed::Feed>| {
+            let order = Order::Camera(Input::Handed(feed.clone()));
+            c.orders.send(order).unwrap();
+        };
+        let beside = |c: &mut Capture| c.process.0.children.lock().unwrap().beside.is_some();
+        until(&mut capture, &[(&one, 320)], shows(320));
+        // One that shows nothing yet gives way to one chosen after it, and
+        // the one in use goes on beside both.
+        choose(&capture, &dark);
+        until(&mut capture, &[(&one, 320)], beside);
+        assert!(!one.ended() && !dark.ended());
+        choose(&capture, &two);
+        until(&mut capture, &[(&one, 320)], |_| dark.ended());
+        assert!(!one.ended() && !two.ended());
+        let both = [(&*one, 320), (&*two, 240)];
+        until(&mut capture, &both, |c| c.changed() == Some(Ok(())));
+        assert!(one.ended() && !two.ended());
+        until(&mut capture, &[(&two, 240)], shows(240));
+        // A stop ends the one in use and the one on its way.
+        choose(&capture, &late);
+        until(&mut capture, &[(&two, 240)], beside);
+        permit.stop();
+        assert!(two.ended() && late.ended());
     }
 
     /// A preview permit shows pictures and never starts an encoder.

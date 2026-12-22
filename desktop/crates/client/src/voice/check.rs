@@ -200,6 +200,12 @@ impl Camera {
 }
 /// Why a camera that would not open did not, as far as the system tells.
 fn camera_trouble(device: Option<&str>) -> Trouble {
+    #[cfg(target_os = "macos")]
+    if permission::Keeper::leave(&permission::CAMERA) == permission::Leave::Refused {
+        return Trouble::Denied;
+    } else if video::cameras().is_empty() {
+        return Trouble::Missing;
+    }
     if !cfg!(target_os = "linux") {
         return Trouble::Failed;
     }
