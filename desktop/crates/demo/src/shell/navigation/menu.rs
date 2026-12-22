@@ -8,7 +8,7 @@ use stellarr_client::chat_ops::admin::{
 };
 use stellarr_ui::icons::draw as icon;
 use stellarr_ui::motion::{FAST, Keyframes, Pose, STANDARD};
-use stellarr_ui::text::centred;
+use stellarr_ui::text::LineBox;
 
 pub(in crate::shell) struct ChannelMenu {
     id: String,
@@ -493,7 +493,7 @@ impl ChatScene {
             view::label(
                 s,
                 row.x + 35,
-                row.y + centred(14, row.height),
+                LineBox::centred(14, row.y, row.height),
                 end,
                 &self.channel_item_label(item),
                 14,

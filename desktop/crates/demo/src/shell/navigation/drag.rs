@@ -8,7 +8,7 @@ use stellarr_client::chat_ops::admin::{
     order::{Change, Target},
     voice_members as people,
 };
-use stellarr_ui::text::{Face, centred};
+use stellarr_ui::text::{Face, LineBox};
 
 pub(super) struct Drag {
     /// Where the pointer pressed.
@@ -888,7 +888,7 @@ impl ChatScene {
         view::label_face(
             s,
             card.x + 41,
-            card.y + centred(13, card.height),
+            LineBox::centred(13, card.y, card.height),
             card.x + 181,
             &m.display_name,
             Face::regular(13),

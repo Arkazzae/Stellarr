@@ -7,7 +7,7 @@ use crate::appearance::blend;
 use stellarr_ui::animation::standard;
 use stellarr_ui::icons::draw as icon;
 use stellarr_ui::motion::{Curve, Keyframes};
-use stellarr_ui::text::{Face, LineBox, centred};
+use stellarr_ui::text::{Face, LineBox};
 
 /// The launcher opens while the pointer or focus is on its tile or items. A
 /// click pins it so that a second click closes it; the pointer leaving or
@@ -229,7 +229,7 @@ impl ChatScene {
         // `.srv-mark`: 14 px at 700, spaced 0.01 em.
         let face = Face::new(14, 700).tracking(10);
         let x = r.x + (46 - face.width(&mark) as i32) / 2;
-        let y = r.y + centred(14, 46);
+        let y = LineBox::centred(14, r.y, 46);
         face.draw(s, x, y, &mark, self.rail_lit(BODY, INK, lit));
     }
     /// The conversations tile, the launcher tile and the launcher's items.

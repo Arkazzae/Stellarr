@@ -5,7 +5,7 @@ use super::*;
 use crate::shell::scroll_bar::Scrolled;
 use stellarr_ui::icons::draw as icon;
 use stellarr_ui::motion::{BASE, Calm, FAST, Keyframes, Pose, SLOW, STANDARD, Timing};
-use stellarr_ui::text::{Face, centred_in};
+use stellarr_ui::text::{Face, LineBox};
 
 /// `[data-drag="shifted"]`, with the web's own rule for less motion.
 const ASIDE: Timing = BASE.calm(Calm::None);
@@ -416,7 +416,7 @@ impl ChatScene {
                     if let Some(r) = flow.place(s, (7, i, 0), r, over) {
                         let end = r.x + r.width as i32 - 8;
                         // 4 px over a line of 19.2 px.
-                        let y = r.y + 4 + centred_in(12, 1920, 19);
+                        let y = LineBox::below(12, 1920, r.y, 400);
                         view::label(s, r.x + 8, y, end, web!("section.empty"), 12, DIM);
                     }
                 }
@@ -456,8 +456,8 @@ impl ChatScene {
         s.rounded(r, 6, self.appearance.tones.danger_soft);
         let face = Face::regular(12);
         for (n, line) in face.wrap(words, r.width - 16).enumerate() {
-            let top = r.y + 7 + (n as i32 * 81 + 2) / 5;
-            face.draw(s, r.x + 8, top + centred_in(12, 1620, 16), line, RED);
+            let y = LineBox::below(12, 1620, r.y + 7, 1620 * n as i32);
+            face.draw(s, r.x + 8, y, line, RED);
         }
     }
     /// How solid someone's row in the rail is, and where it comes from: it

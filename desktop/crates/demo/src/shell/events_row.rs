@@ -4,7 +4,7 @@ use super::*;
 use crate::chat_ops::agenda::coming;
 use stellarr_client::chat_ops::agenda::{Meeting, clock::Timestamp};
 use stellarr_ui::icons::draw as icon;
-use stellarr_ui::text::{Face, centred, centred_in};
+use stellarr_ui::text::{Face, LineBox};
 use view::label_face;
 
 /// The row and the space under it.
@@ -101,7 +101,8 @@ impl ChatScene {
             let face = Face::new(12, 550);
             let words = web!("event.railLive");
             end -= face.width(words) as i32;
-            face.draw(s, end, r.y + centred(12, r.height), words, MINT);
+            let y = LineBox::centred(12, r.y, r.height);
+            face.draw(s, end, y, words, MINT);
             end -= 8;
         } else if row.upcoming > 0 {
             // `.count`: 11.5 px at 600 in a pill of at least 20 px, drawn
@@ -114,12 +115,12 @@ impl ChatScene {
             s.rounded(pill, 9, OVER);
             let x = end + (w - face.width(&words)) as i32 / 2;
             // 11.5 px has the line of 18.4 px.
-            let y = pill.y + centred_in(11, 1840, pill.height);
+            let y = LineBox::centred_in(11, 1840, pill.y, pill.height);
             face.draw(s, x, y, &words, BODY);
             end -= 8;
         }
         let face = Face::regular(13);
-        let y = r.y + centred(13, r.height);
+        let y = LineBox::centred(13, r.y, r.height);
         label_face(s, r.x + 32, y, end, web!("event.rail"), face, INK);
     }
 }

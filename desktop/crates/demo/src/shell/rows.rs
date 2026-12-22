@@ -6,7 +6,7 @@ use crate::channel_panel::{replies, snippet};
 use navigation::{LIFTED, Look};
 use stellarr_client::voice::{Member, Source};
 use stellarr_ui::icons::draw as icon;
-use stellarr_ui::text::{Face, LineBox, centred, centred_in};
+use stellarr_ui::text::{Face, LineBox};
 use view::label_face;
 
 /// `--on-live`, over the badge of a screen being shared.
@@ -132,7 +132,14 @@ impl ChatScene {
         icon(s, name, r.x + at, r.y + at, size as u32, ink);
     }
     /// `.group-caption`: 11 px at 600, spaced 0.08 em, cut with an ellipsis.
-    pub(crate) fn spaced(s: &mut Surface, x: i32, y: i32, end: i32, value: &str, color: Color) {
+    pub(crate) fn spaced(
+        s: &mut Surface,
+        x: i32,
+        y: impl Into<LineBox>,
+        end: i32,
+        value: &str,
+        color: Color,
+    ) {
         let face = Face::new(11, 600).tracking(80);
         label_face(s, x, y, end, value, face, color);
     }
@@ -190,7 +197,7 @@ impl ChatScene {
         Self::spaced(
             s,
             r.x + 8,
-            r.y + centred(11, 22),
+            LineBox::centred(11, r.y, 22),
             end - room,
             &title.to_uppercase(),
             ink,
@@ -249,7 +256,7 @@ impl ChatScene {
         draw(
             s,
             r.x + 8 + (16 - width("#", 13) as i32) / 2,
-            r.y + centred(13, r.height),
+            LineBox::centred(13, r.y, r.height),
             "#",
             13,
             glyph,
@@ -281,7 +288,7 @@ impl ChatScene {
         }
         let ink = self.rail_lit(BODY, INK, if on || unread > 0 { 255 } else { hover });
         let face = Face::new(13, if unread > 0 { 600 } else { 400 });
-        let y = r.y + centred(13, r.height);
+        let y = LineBox::centred(13, r.y, r.height);
         label_face(s, r.x + 32, y, end, self.channel(i), face, ink);
     }
     /// `.channel-thread`: the first message's words over who wrote it and how
@@ -307,15 +314,15 @@ impl ChatScene {
         icon(s, "thread", r.x + 28, r.y + 7, 13, ink(DIM, DIM));
         let words = snippet(&thread.root.preview);
         let face = Face::new(12, 550);
-        // Two lines, 16.2 px and 14.3 px tall, from 5 px down.
-        let y = r.y + 5 + centred_in(12, 1620, 16);
+        // Two lines, 16.2 px and 14.3 px tall, 1 px apart from 5 px down.
+        let y = LineBox::below(12, 1620, r.y, 500);
         label_face(s, r.x + 50, y, end, &words, face, ink(BODY, INK));
         let about = format!(
             "{} · {}",
             thread.root.author_name,
             replies(thread.reply_count)
         );
-        let y = r.y + 22 + centred_in(11, 1430, 14);
+        let y = LineBox::below(11, 1430, r.y, 2220);
         view::label(s, r.x + 50, y, end, &about, 11, ink(DIM, BODY));
     }
     /// What a seat's row marks, as the web's `VoiceOccupantRow`: someone in
@@ -397,7 +404,7 @@ impl ChatScene {
         }
         let lit = if on || look.taking { 255 } else { hover };
         let ink = self.rail_lit(BODY, INK, lit);
-        let y = r.y + centred(13, r.height);
+        let y = LineBox::centred(13, r.y, r.height);
         view::label(s, r.x + 32, y, end, name, 13, ink);
     }
     /// `VoiceOccupantRow`: someone's face, name and marks.
@@ -431,7 +438,8 @@ impl ChatScene {
             end -= w as i32;
             let badge = Rect::new(end, r.y + 7, w, 16);
             s.rounded(badge, 4, self.appearance.tones.live_line);
-            face.draw(s, end + 5, badge.y + centred(10, 16), words, ON_LIVE);
+            let y = LineBox::centred(10, badge.y, badge.height);
+            face.draw(s, end + 5, y, words, ON_LIVE);
             end -= 8;
         }
         if marks.camera {
@@ -444,7 +452,7 @@ impl ChatScene {
         } else {
             self.rail_lit(BODY, INK, if me { 255 } else { lit })
         };
-        let y = r.y + centred(13, r.height);
+        let y = LineBox::centred(13, r.y, r.height);
         view::label(s, r.x + 36, y, end, &m.display_name, 13, ink);
     }
 }
