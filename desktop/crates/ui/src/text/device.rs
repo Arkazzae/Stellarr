@@ -406,6 +406,11 @@ mod tests {
                 let at = line.stand_fixed(size, scale, (face.ascent, face.descent));
                 let code = foot(&|s| mono::draw(s, 8, line, "H", size, white));
                 assert_eq!(i64::from(code), at.row(size, scale), "{size} px at {scale}");
+                // In a sentence code is on the baseline of the words.
+                let words = LineBox::centred(16, 4, 40);
+                let word = foot(&|s| draw(s, 8, words, "H", 16, white));
+                let code = foot(&|s| mono::draw_beside(s, 8 << 6, words, "H", size, white));
+                assert_eq!(code, word, "{size} px in 16 at {scale}");
             }
         }
     }

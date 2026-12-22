@@ -1,7 +1,7 @@
 //! System monospace for source code. Wide grapheme clusters occupy multiple
 //! cells. One grid, of the face's own advance as on the page, drives the
 //! caret, selection, wrapping and ink.
-use super::{Color, LineBox, Surface, fallback, units};
+use super::{Color, LineBox, Stand, Surface, fallback, units};
 use unicode_width::UnicodeWidthStr;
 
 /// How wide a cell is, in 1/64 px.
@@ -60,16 +60,32 @@ pub fn draw(
 /// [draw] from a pen position in 1/64 px, see [run_advance].
 pub fn draw_run(
     surface: &mut Surface,
-    mut x: i64,
+    x: i64,
     y: impl Into<LineBox>,
     text: &str,
     size: u32,
     color: Color,
 ) {
-    let color = surface.resolve(color);
     let face = fallback::fixed();
     let line = y.into();
     let at = line.stand_fixed(size, surface.scale(), (face.ascent, face.descent));
+    ink(surface, x, at, text, size, color)
+}
+/// [draw_run] for code in a sentence: on the baseline of the text whose line
+/// `y` is, as [Face](super::Face) draws `size` px there.
+pub fn draw_beside(
+    surface: &mut Surface,
+    x: i64,
+    y: impl Into<LineBox>,
+    text: &str,
+    size: u32,
+    color: Color,
+) {
+    let at = y.into().stand(size, surface.scale());
+    ink(surface, x, at, text, size, color)
+}
+fn ink(surface: &mut Surface, mut x: i64, at: Stand, text: &str, size: u32, color: Color) {
+    let color = surface.resolve(color);
     let (cell, end) = (cell(size), i64::from(surface.width()) << 6);
     for (_, g) in units(text) {
         let step = (cells(g) * cell) as i64;
