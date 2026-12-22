@@ -72,7 +72,7 @@ macOS goes through the same checks, but for the video tests, in a run of its own
 
 ## What to try on real hardware
 
-The tests use generated media and simulated authenticators. Before a release, try by hand on Linux and Windows what they cannot reach:
+The tests use generated media and simulated authenticators. Before a release, try by hand on Linux, Windows and macOS what they cannot reach:
 
 - a microphone, speakers and a camera, changing each during a call, echo, and unplugging one in use;
 - screen sharing with the system's sound: WASAPI on Windows, the portal with PipeWire on Wayland, and X11;
@@ -80,7 +80,8 @@ The tests use generated media and simulated authenticators. Before a release, tr
 - notifications, their sound, and a click on one whose channel is gone;
 - signing in with a real identity provider and with a real security key;
 - starting with the system, and an AppImage that has moved since that was turned on;
-- NVDA and Orca on the main screens;
+- on a Mac, opening the downloaded disk image as the [installation guide](packaging/README.md#macos) says, and an update: the keychain's question, the permissions asked again and the login item;
+- NVDA, Orca and VoiceOver on the main screens;
 - a finger, an input method and a change of the display's scale.
 
 Use disposable accounts.
