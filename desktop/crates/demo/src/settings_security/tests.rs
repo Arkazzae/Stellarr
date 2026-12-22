@@ -87,6 +87,13 @@ fn way(kind: WayKind, name: &str) -> stellarr_client::Way {
     }
 }
 
+/// The profile the sheet asked for has come, so the next answer is the pane's.
+fn profile_came(c: &mut ChatScene) {
+    use stellarr_client::chat_ops::admin::{Account as Profile, Panel};
+    let me = Profile::fixture("me", "Maja", "maja", "", "");
+    c.chat_result(0, ResultView::Admin(Panel::Account(me)));
+}
+
 fn scene(w: u32, h: u32, page: Page) -> ChatScene {
     let mut c = ChatScene::connected(w, h, "Home".into(), "Me".into(), vec!["general".into()]);
     c.open_security(page);
@@ -165,7 +172,8 @@ fn removing_a_method_asks_first_and_runs_on_the_worker() {
     c.chat_result(0, ResultView::Security(Box::new(done)));
     assert!(!c.security_waiting());
     assert!(c.account.step.is_none());
-    assert_eq!(c.account.note, Some((false, say::METHOD_REMOVED)));
+    // The list without it says so itself, as on the web.
+    assert_eq!(c.account.note, None);
 }
 
 #[test]
@@ -283,7 +291,7 @@ fn an_expired_step_ends_the_change_but_not_the_session() {
     assert!(!c.security_waiting());
     assert!(c.account.step.is_none());
     assert_eq!(c.account.page, Some(Page::Login));
-    assert_eq!(c.account.note, Some((true, say::EXPIRED)));
+    assert_eq!(c.account.note, Some((Spot::Steps, true, say::EXPIRED)));
     // A cancelled change says nothing.
     click(&mut c, Target::Regenerate);
     click(&mut c, Target::Primary);
@@ -333,7 +341,10 @@ fn the_last_way_in_is_kept_with_the_web_message() {
         ))
     );
     c.chat_result(0, ResultView::Error(say::LAST_PROVIDER));
-    assert_eq!(c.account.note, Some((true, say::LAST_PROVIDER)));
+    assert_eq!(
+        c.account.note,
+        Some((Spot::Links, true, say::LAST_PROVIDER))
+    );
     // A provider that is not linked offers its link button instead.
     let t = targets(&c);
     assert!(t.contains(&Target::Link(1)) && !t.contains(&Target::Link(0)));
@@ -375,7 +386,7 @@ fn providers_are_linked_and_unlinked_as_on_the_web() {
     click(&mut c, Target::Link(1));
     c.take_action();
     c.chat_result(0, ResultView::Error(say::NOT_LINKED));
-    assert_eq!(c.account.note, Some((true, say::NOT_LINKED)));
+    assert_eq!(c.account.note, Some((Spot::Links, true, say::NOT_LINKED)));
     assert!(c.account.step.is_none());
     // Linked: the provider moves up among what is linked.
     click(&mut c, Target::Link(1));
@@ -389,7 +400,7 @@ fn providers_are_linked_and_unlinked_as_on_the_web() {
     });
     linked.message = Some(say::LINKED);
     c.chat_result(0, ResultView::Security(Box::new(linked)));
-    assert_eq!(c.account.note, Some((false, say::LINKED)));
+    assert_eq!(c.account.note, Some((Spot::Links, false, say::LINKED)));
     assert!(c.account.step.is_none());
     let t = targets(&c);
     assert!(t.contains(&Target::Unlink(1)) && !t.iter().any(|t| matches!(t, Target::Link(_))));
@@ -406,9 +417,12 @@ fn a_change_without_a_password_is_confirmed_at_a_provider() {
     // make: no browser, and the web client named instead.
     click(&mut c, Target::Link(1));
     assert_eq!(c.take_action(), None);
-    assert_eq!(c.account.note, Some((true, say::LINK_IN_WEB)));
+    assert_eq!(c.account.note, Some((Spot::Links, true, say::LINK_IN_WEB)));
     assert!(c.account.step.is_none());
     click(&mut c, Target::Edit(Editing::Password));
+    // There is no password to ask for first.
+    assert!(!targets(&c).contains(&Target::Input(0)));
+    c.focus_security(Some(Target::Input(1)));
     c.event(Event::Text("zielony.most.42".into()), 0);
     c.focus_security(Some(Target::Input(2)));
     c.event(Event::Text("zielony.most.42".into()), 0);
@@ -443,7 +457,10 @@ fn a_change_without_a_password_is_confirmed_at_a_provider() {
     done.message = Some(say::PASSWORD_SET);
     c.chat_result(0, ResultView::Security(Box::new(done)));
     assert!(c.account.step.is_none());
-    assert_eq!(c.account.note, Some((false, say::PASSWORD_SET)));
+    assert_eq!(
+        c.account.note,
+        Some((Spot::Password, false, say::PASSWORD_SET))
+    );
     // None of its providers is set up any more: the web's words, a way back.
     c.security_send(Task::Regenerate);
     c.take_action();
@@ -462,19 +479,22 @@ fn a_change_without_a_password_is_confirmed_at_a_provider() {
 fn password_change_checks_locally_and_sends_secrets_only() {
     let mut c = scene(1280, 800, Page::Login);
     click(&mut c, Target::Edit(Editing::Password));
+    c.focus_security(Some(Target::Input(0)));
     c.event(Event::Text("old-sample".into()), 0);
     c.focus_security(Some(Target::Input(1)));
     c.event(Event::Text("zielony.most.42".into()), 0);
+    assert!(!c.account.mismatch(), "the second one is not begun");
     c.focus_security(Some(Target::Input(2)));
     c.event(Event::Text("zielony.most.43".into()), 0);
+    // Said while typing, and nothing can be sent until they match.
+    assert!(c.account.refused(Target::Input(2)));
+    assert!(words(&mut c).contains(web!("account.passwordMismatch")));
+    assert!(c.security_off(Target::Save));
     c.event(Event::Key(Key::Enter), 0);
     assert!(c.take_action().is_none());
-    assert_eq!(
-        c.account.note,
-        Some((true, web!("account.passwordMismatch")))
-    );
     c.event(Event::Key(Key::Backspace), 0);
     c.event(Event::Text("2".into()), 0);
+    assert!(!c.security_off(Target::Save));
     c.event(Event::Key(Key::Enter), 0);
     let Some(Action::Chat(0, Op::Security(Task::Password(old, new)))) = c.take_action() else {
         panic!("no change sent")
@@ -483,7 +503,172 @@ fn password_change_checks_locally_and_sends_secrets_only() {
         (old.reveal(), new.reveal()),
         ("old-sample", "zielony.most.42")
     );
+    // While it runs the button says so and nothing is sent twice.
+    assert!(words(&mut c).contains(web!("common.saving")));
+    c.event(Event::Key(Key::Enter), 0);
+    assert!(c.take_action().is_none());
+    // Refused: said under the row, with what was typed still there.
+    c.chat_result(0, ResultView::Error(say::WRONG_CURRENT));
+    assert!(words(&mut c).contains(web!("account.passwordWrongCurrent")));
+    assert!(c.account.refused(Target::Input(0)));
+    assert_eq!(c.account.fields[1].body, "zielony.most.42");
+    c.focus_security(Some(Target::Input(0)));
+    c.event(Event::Text("!".into()), 0);
+    assert!(c.account.note.is_none(), "typing takes the answer back");
+    c.event(Event::Key(Key::Enter), 0);
+    let mut done = view();
+    done.message = Some(say::PASSWORD_CHANGED);
+    c.chat_result(0, ResultView::Security(Box::new(done)));
+    assert!(c.account.editing.is_none());
     assert!(c.account.fields.iter().all(|d| d.body.is_empty()));
+    assert!(words(&mut c).contains(web!("account.passwordChanged")));
+}
+
+/// Every word the pane shows, scrolled or not: its own, then its controls'.
+fn words(c: &mut ChatScene) -> String {
+    let mut all = c.sheet_words();
+    all.extend(c.account.laid.borrow().iter().filter_map(|p| match p {
+        Piece::Button(_, _, label, _) => Some(label.clone()),
+        Piece::Text(_, _, text, ..) => Some(text.clone()),
+        _ => None,
+    }));
+    all.join("\n")
+}
+
+#[test]
+fn the_pane_reads_in_the_webs_order_without_icons() {
+    let mut c = scene(1440, 900, Page::Login);
+    let all = words(&mut c);
+    let at = |text: &str| all.find(text).unwrap_or_else(|| panic!("no {text}"));
+    let order = [
+        web!("security.twoStep.title"),
+        web!("security.twoStep.onTitle"),
+        web!("security.codes.title"),
+        web!("security.twoStep.addAnother"),
+        web!("account.passwordAndEmail"),
+        web!("account.passwordDetail"),
+        web!("account.email"),
+        "maja@example.test",
+        web!("account.recoveryEmailDetail"),
+        web!("security.identities.title"),
+    ];
+    assert!(order.windows(2).all(|w| at(w[0]) < at(w[1])), "{all}");
+    // A method by its own name, its kind under it.
+    assert!(all.contains("Telefon\nAplikacja uwierzytelniająca · Dodana 1.12.2026"));
+    // Two codes are few: said in amber, with new ones the thing to do.
+    let few = "Zostało już niewiele: 2.";
+    assert!(all.contains(few), "{all}");
+    // Rows hold words and buttons; only the ways to add carry icons.
+    let icons = |c: &ChatScene| {
+        c.account
+            .laid
+            .borrow()
+            .iter()
+            .filter(|p| matches!(p, Piece::Icon(..)))
+            .count()
+    };
+    assert_eq!(icons(&c), 0);
+    let mut off = view();
+    off.account.methods.clear();
+    c.chat_result(0, ResultView::Security(Box::new(off)));
+    let all = words(&mut c);
+    assert!(all.contains(web!("security.twoStep.offTitle")));
+    assert_eq!(icons(&c), 3, "one on each card");
+    let mut c = scene(1440, 900, Page::Sessions);
+    words(&mut c);
+    assert_eq!(icons(&c), 0);
+}
+
+#[test]
+fn rows_stand_ready_before_the_list_has_come() {
+    let mut c = ChatScene::connected(
+        1440,
+        900,
+        "Home".into(),
+        "Me".into(),
+        vec!["general".into()],
+    );
+    c.open_security(Page::Login);
+    c.take_action();
+    c.poll_security(0);
+    // The second step waits in its box; the password can be changed.
+    let all = words(&mut c);
+    assert!(all.contains(web!("common.loading")), "{all}");
+    assert!(!all.contains(web!("security.identities.title")));
+    click(&mut c, Target::Edit(Editing::Password));
+    assert!(targets(&c).contains(&Target::Input(2)));
+    // A list that cannot be read says so there, and the rest stays.
+    profile_came(&mut c);
+    c.chat_result(0, ResultView::Error("Brak połączenia z serwerem."));
+    let all = words(&mut c);
+    assert!(all.contains(web!("security.loadFailed")), "{all}");
+    assert!(targets(&c).contains(&Target::Save));
+}
+
+#[test]
+fn the_email_form_starts_from_the_saved_address() {
+    let mut c = scene(1440, 900, Page::Login);
+    click(&mut c, Target::Edit(Editing::Email));
+    // The row's own button is gone while its form is open.
+    assert!(!targets(&c).contains(&Target::Edit(Editing::Email)));
+    assert!(targets(&c).contains(&Target::Edit(Editing::Password)));
+    assert_eq!(c.account.fields[0].body, "maja@example.test");
+    c.focus_security(Some(Target::Input(1)));
+    c.event(Event::Text("old-sample".into()), 0);
+    assert!(c.security_off(Target::Save), "the same address");
+    c.focus_security(Some(Target::Input(0)));
+    c.event(Event::Key(Key::SelectAll), 0);
+    c.event(Event::Text("nowa@example.test".into()), 0);
+    click(&mut c, Target::Save);
+    assert!(matches!(
+        c.take_action(),
+        Some(Action::Chat(0, Op::Security(Task::Email(_, Some(_)))))
+    ));
+    let mut sent = view();
+    sent.message = Some(say::EMAIL_SENT);
+    c.chat_result(0, ResultView::Security(Box::new(sent)));
+    // It is said where it went, and the address on the row is still the old.
+    let all = words(&mut c);
+    assert!(
+        all.contains("Wysłaliśmy link na nowa@example.test."),
+        "{all}"
+    );
+    assert!(all.contains("maja@example.test") && c.account.editing.is_none());
+}
+
+#[test]
+fn new_passwords_stand_side_by_side_until_a_phone() {
+    let at = |w: u32| {
+        let mut c = scene(w, 900, Page::Login);
+        click(&mut c, Target::Edit(Editing::Password));
+        [0, 1, 2].map(|i| c.security_control(Target::Input(i)).unwrap())
+    };
+    let [current, new, again] = at(768);
+    assert_eq!((new.y, new.x), (again.y, current.x));
+    assert!(again.x == new.x + new.width as i32 + 16 && new.width == again.width);
+    assert_eq!(new.height, 46);
+    let [current, new, again] = at(767);
+    assert_eq!((new.x, new.width), (again.x, current.width));
+    assert!(
+        again.y > new.y && new.height == 49,
+        "16 px words on a phone"
+    );
+}
+
+#[test]
+fn a_change_holds_every_other_one_until_it_ends() {
+    let mut c = scene(1440, 900, Page::Sessions);
+    profile_came(&mut c);
+    click(&mut c, Target::Revoke(1));
+    c.take_action();
+    for t in [Target::Revoke(1), Target::RevokeOthers, Target::Regenerate] {
+        assert!(c.security_off(t), "{t:?}");
+    }
+    click(&mut c, Target::Revoke(1));
+    assert!(c.take_action().is_none());
+    c.chat_result(0, ResultView::Error("Serwer odrzucił żądanie."));
+    assert!(!c.security_off(Target::RevokeOthers));
+    assert!(words(&mut c).starts_with("Serwer odrzucił żądanie."));
 }
 
 #[test]
@@ -491,8 +676,8 @@ fn only_other_sessions_can_be_signed_out() {
     let mut c = scene(1280, 800, Page::Sessions);
     let t = targets(&c);
     assert!(t.contains(&Target::Revoke(1)) && !t.contains(&Target::Revoke(0)));
+    // At once: a device signed out signs in again.
     click(&mut c, Target::Revoke(1));
-    click(&mut c, Target::Primary);
     assert_eq!(
         c.take_action(),
         Some(Action::Chat(0, Op::Security(Task::Revoke("s2".into()))))
@@ -553,7 +738,6 @@ fn the_sheet_knows_each_control_by_a_lasting_number() {
         Target::Regenerate,
         Target::Edit(Editing::Link),
         Target::Input(2),
-        Target::Reveal,
         Target::Save,
         Target::Cancel,
         Target::Unlink(1),
@@ -573,6 +757,7 @@ fn the_sheet_knows_each_control_by_a_lasting_number() {
 fn leaving_the_pane_forgets_what_was_typed() {
     let mut c = scene(1280, 800, Page::Login);
     click(&mut c, Target::Edit(Editing::Password));
+    c.focus_security(Some(Target::Input(0)));
     c.event(Event::Text("old-sample".into()), 0);
     assert_eq!(c.account.fields[0].body, "old-sample");
     c.leave_security();
@@ -599,7 +784,16 @@ fn a_running_change_does_not_wake_the_app_for_lists() {
 #[test]
 fn escape_closes_the_open_form_before_the_sheet() {
     let mut c = scene(1280, 800, Page::Login);
+    // A press leaves the keyboard alone; from the keyboard it goes on into
+    // the form.
     click(&mut c, Target::Edit(Editing::Email));
+    assert_eq!(c.sheet_focus(), None);
+    click(&mut c, Target::Cancel);
+    c.focus_security(Some(Target::Edit(Editing::Email)));
+    c.event(Event::Tab { reverse: false }, 0);
+    c.event(Event::Tab { reverse: true }, 0);
+    assert_eq!(c.sheet_focus(), Some(Target::Edit(Editing::Email)));
+    c.event(Event::Key(Key::Enter), 0);
     assert_eq!(c.sheet_focus(), Some(Target::Input(0)));
     c.event(Event::Text("nowy@example.test".into()), 0);
     c.event(Event::Key(Key::Escape), 0);
@@ -705,24 +899,19 @@ fn every_control_of_the_panes_has_a_name_and_typing_stays_out() {
     let mut c = scene(1280, 800, Page::Login);
     let t = tree(&c);
     // A button that repeats on every row says which row it acts on.
-    let remove = named(&t, web!("security.method.remove"));
-    assert!(
-        remove
-            .node
-            .description()
-            .is_some_and(|d| d.contains("Telefon"))
-    );
-    // The ways to add are read by the words drawn in them.
-    named(&t, pages::way_name(Way::Totp));
+    let remove = named(&t, "Usuń metodę Telefon");
+    assert_eq!(remove.node.description(), None, "not read twice");
+    named(&t, "Dodaj metodę: Aplikacja uwierzytelniająca");
     click(&mut c, Target::Edit(Editing::Password));
+    c.focus_security(Some(Target::Input(0)));
     c.event(Event::Text("old-sample".into()), 0);
     let t = tree(&c);
     let field = named(&t, web!("account.currentPassword"));
     assert_eq!(field.node.role(), Role::PasswordInput);
     assert!(field.focused);
     assert!(!said(&t).contains("old-sample"));
-    // What the pane says on top is read as it appears.
-    c.event(Event::Key(Key::Enter), 0);
+    // What the pane says about a change is read as it appears.
+    c.account.note = Some((Spot::Password, true, say::WRONG_CURRENT));
     let t = tree(&c);
     let status = t.items.iter().find(|i| i.node.role() == Role::Status);
     assert!(status.is_some_and(|s| s.node.label().is_some()));
@@ -782,14 +971,12 @@ fn a_step_is_read_as_a_dialog_without_the_key_or_the_codes() {
 fn a_confirmation_is_an_alert_with_its_buttons() {
     use accesskit::Role;
     let mut c = scene(1280, 800, Page::Sessions);
-    click(&mut c, Target::Revoke(1));
+    click(&mut c, Target::RevokeOthers);
     let t = tree(&c);
     assert_eq!(t.items[0].node.role(), Role::AlertDialog);
-    assert!(
-        t.items[0]
-            .node
-            .label()
-            .is_some_and(|l| l.contains("Firefox"))
+    assert_eq!(
+        t.items[0].node.label(),
+        Some(web!("security.sessions.signOutOthersTitle"))
     );
     let cancel = named(&t, web!("common.cancel"));
     assert!(cancel.focused);

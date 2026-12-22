@@ -180,6 +180,8 @@ pub struct Account {
     pub display_name: String,
     #[serde(default)]
     pub username: String,
+    #[serde(default)]
+    pub email: Option<String>,
     pub custom_status: String,
     pub bio: String,
     pub pronouns: String,

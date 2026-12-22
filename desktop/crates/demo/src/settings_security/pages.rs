@@ -1,46 +1,70 @@
 //! What the two panes and the step dialogs hold, in the web client's order.
-use super::layout::{Flow, Piece, Tone, button_width, date, row};
+use super::layout::{Flow, Piece, Tone, date};
 use super::*;
+use crate::appearance::rows::{DETAIL, NAME, NOTE, SMALL, TITLE, Words, px};
 use crate::controls::Place;
-use stellarr_client::chat_ops::security::{Method, Session};
-use stellarr_ui::text::Face;
+use stellarr_client::chat_ops::security::{Identity, Method};
+use stellarr_ui::text::{Face, centred};
 
-/// A section: heading, then a bordered card with the content inside.
-fn section(f: &mut Flow, heading: &str, body: impl FnOnce(&mut Flow, i32, u32)) {
-    f.heading(heading);
-    let pad = if f.w < 420 { 14 } else { 20 };
-    let at = f.list.len();
-    let top = f.y;
-    f.y += pad;
-    let (x, w) = (f.x + pad, f.w.saturating_sub(2 * pad as u32));
-    body(f, x, w);
-    f.y += pad;
-    f.list.insert(
-        at,
-        Piece::Card(Rect::new(f.x, top, f.w, (f.y - top) as u32)),
-    );
-    f.y += 30;
-}
-fn rule(f: &mut Flow, x: i32, w: u32) {
-    f.y += 14;
-    f.list.push(Piece::Rule(Rect::new(x, f.y, w, 1)));
-    f.y += 15;
-}
+/// Below this many recovery codes the pane asks for new ones.
+const FEW_CODES: u32 = 3;
 
-pub(super) fn method_label(m: &Method) -> (&'static str, String) {
-    match m.kind.as_str() {
-        "email" => (
-            "mail",
-            tr_fmt!(
-                "Kod mailem na {}",
-                "Email code to {}",
-                "E-Mail-Code an {}",
-                m.email_address.as_deref().unwrap_or_default()
-            ),
-        ),
-        "passkey" => ("key", web!("security.method.passkey").into()),
-        _ => ("mobile", web!("security.method.totp").into()),
+/// The method's own name, or what it is where it has none.
+pub(super) fn method_name(m: &Method) -> String {
+    if m.kind == "email" {
+        return tr_fmt!(
+            "Kod mailem na {}",
+            "Email code to {}",
+            "E-Mail-Code an {}",
+            m.email_address.as_deref().unwrap_or_default()
+        );
     }
+    if m.name.is_empty() {
+        return method_kind(m).into();
+    }
+    m.name.clone()
+}
+fn method_kind(m: &Method) -> &'static str {
+    match m.kind.as_str() {
+        "email" => web!("security.way.email"),
+        "passkey" => web!("security.method.passkey"),
+        _ => web!("security.method.totp"),
+    }
+}
+pub(super) fn method_glyph(m: &Method) -> &'static str {
+    match m.kind.as_str() {
+        "email" => "mail",
+        "passkey" => "key",
+        _ => "mobile",
+    }
+}
+pub(super) fn method_added(m: &Method) -> String {
+    let added = date(&m.created_at);
+    tr_fmt!("Dodana {added}", "Added {added}", "Hinzugefügt am {added}")
+}
+/// Under a method: what kind it is, where its name does not say so, and
+/// when it was added and last used.
+fn method_line(m: &Method) -> String {
+    let dates = match &m.last_used_at {
+        Some(used) => {
+            let (added, used) = (date(&m.created_at), date(used));
+            tr_fmt!(
+                "Dodana {added}, ostatnio użyta {used}",
+                "Added {added}, last used {used}",
+                "Hinzugefügt am {added}, zuletzt verwendet am {used}"
+            )
+        }
+        None => method_added(m),
+    };
+    if m.kind != "email" && !m.name.is_empty() {
+        format!("{} · {dates}", method_kind(m))
+    } else {
+        dates
+    }
+}
+pub(super) fn linked(identity: &Identity) -> String {
+    let date = date(&identity.created_at);
+    tr_fmt!("Połączone {date}", "Linked {date}", "Verknüpft am {date}")
 }
 
 pub(super) fn device_label(agent: &str) -> String {
@@ -94,6 +118,14 @@ pub(super) fn way_name(way: Way) -> &'static str {
         Way::Passkey => web!("security.method.passkey"),
     }
 }
+/// A way's full name, on its card and to a screen reader.
+fn way_title(way: Way) -> &'static str {
+    match way {
+        Way::Totp => web!("security.method.totp"),
+        Way::Email => web!("security.way.email"),
+        Way::Passkey => web!("security.method.passkey"),
+    }
+}
 fn way_glyph(way: Way) -> &'static str {
     match way {
         Way::Totp => "mobile",
@@ -115,594 +147,695 @@ impl Pane {
         }
         ways
     }
-    pub(super) fn others(&self) -> Vec<(usize, &Session)> {
-        self.view.as_ref().map_or(vec![], |v| {
-            v.sessions
-                .iter()
-                .enumerate()
-                .filter(|(_, s)| !s.current)
-                .collect()
-        })
-    }
+}
+
+/// A button's words on a control that repeats, and the row it is on.
+fn named(out: &mut Vec<Piece>, target: Target, name: String) {
+    out.push(Piece::Said(Said::Name(target), name));
 }
 
 impl ChatScene {
-    pub(super) fn login_page(&self, f: &mut Flow) {
+    /// A small button's width on the sheet.
+    fn small(label: &str, tone: Tone) -> u32 {
+        tone.width(label, Place::Sheet, 32)
+    }
+    /// `.sec-row` with its button, if it has one.
+    fn sec_row(
+        f: &mut Rows,
+        out: &mut Vec<Piece>,
+        copy: &[(&str, Words)],
+        action: Option<(Target, &str, Tone)>,
+    ) {
+        let r = f.row(
+            copy,
+            action.map(|(_, label, tone)| Self::small(label, tone)),
+        );
+        if let (Some(r), Some((target, label, tone))) = (r, action) {
+            out.push(Piece::Button(r, target, label.to_owned(), tone));
+        }
+    }
+    /// `.acc-security-item` with its button, if it has one, which is read
+    /// out with the row it acts on.
+    fn acc_item(
+        f: &mut Rows,
+        out: &mut Vec<Piece>,
+        title: &str,
+        detail: &str,
+        action: Option<(Target, &str)>,
+    ) {
+        let copy = [(title, NAME), (detail, DETAIL)];
+        let w = action.map(|(_, label)| Self::small(label, Tone::Plain));
+        if let (Some(r), Some((target, label))) = (f.item(&copy, w), action) {
+            out.push(Piece::Button(r, target, label.to_owned(), Tone::Plain));
+            out.push(Piece::Said(Said::About(target), title.to_owned()));
+        }
+    }
+    /// `.sec-answer`: how a change went, under what it changed.
+    fn sec_answer(&self, f: &mut Rows, spot: Spot, foot: i32) {
+        let Some(note) = self.account.note.filter(|n| n.0 == spot) else {
+            return;
+        };
+        let color = if note.1 { RED } else { LILAC };
+        f.say(&self.answer(note), NOTE.tint(color));
+        f.skip(foot);
+    }
+
+    pub(super) fn login_page(&self, f: &mut Rows, out: &mut Vec<Piece>) {
+        f.group(web!("security.twoStep.title"), |f| self.two_step(f, out));
+        f.group(web!("account.passwordAndEmail"), |f| {
+            self.password_item(f, out);
+            f.rule();
+            self.email_item(f, out);
+        });
+        let Some(v) = &self.account.view else { return };
+        let acc = &v.account;
+        if acc.identity_providers.is_empty() && acc.identities.is_empty() {
+            return;
+        }
+        f.group(web!("security.identities.title"), |f| {
+            self.identity_rows(f, out)
+        });
+    }
+
+    /// The second step: what the account is protected by, and what to do
+    /// about it.
+    fn two_step(&self, f: &mut Rows, out: &mut Vec<Piece>) {
         let a = &self.account;
-        let Some(v) = &a.view else { return };
+        let view = a.view.as_ref().filter(|_| !a.unread);
+        let Some(v) = view else {
+            let text = if a.unread {
+                web!("security.loadFailed")
+            } else {
+                web!("common.loading")
+            };
+            f.skip(20);
+            f.say(text, NOTE);
+            f.skip(20);
+            return;
+        };
         let acc = &v.account;
         let on = acc.methods.iter().any(|m| !m.pending);
-        section(f, web!("security.twoStep.title"), |f, x, w| {
-            let (title, lead) = if on {
-                (
-                    web!("security.twoStep.onTitle"),
-                    web!("security.twoStep.onLead"),
-                )
-            } else if acc.mfa_required {
-                (
-                    web!("security.twoStep.requiredTitle"),
-                    web!("security.twoStep.requiredLead"),
-                )
-            } else if acc.has_password {
-                (
-                    web!("security.twoStep.offTitle"),
-                    web!("security.twoStep.offLead"),
-                )
-            } else {
-                (
-                    web!("security.twoStep.offTitleNoPassword"),
-                    web!("security.twoStep.offLeadNoPassword"),
-                )
-            };
-            // `.sec-hero b`, 15/600.
-            f.y = f.para_in(x, f.y, w, title, Face::new(15, 600), INK) + 4;
-            f.y = f.para(x, f.y, w, lead, 13, DIM) + 16;
-            if on {
-                for (i, m) in acc.methods.iter().enumerate().filter(|(_, m)| !m.pending) {
-                    let (glyph, kind) = method_label(m);
-                    let title = if m.name.is_empty() || m.name == kind {
-                        kind
-                    } else {
-                        format!("{kind} · {}", m.name)
-                    };
-                    let added = date(&m.created_at);
-                    let detail = match &m.last_used_at {
-                        Some(used) => tr_fmt!(
-                            "Dodana {added}, ostatnio użyta {}",
-                            "Added {added}, last used {}",
-                            "Hinzugefügt am {added}, zuletzt verwendet am {}",
-                            date(used)
-                        ),
-                        None => {
-                            tr_fmt!("Dodana {added}", "Added {added}", "Hinzugefügt am {added}")
-                        }
-                    };
-                    let remove = (
-                        Target::Remove(i),
-                        web!("security.method.remove"),
-                        Tone::Plain,
-                    );
-                    row(
-                        f,
-                        x,
-                        w,
-                        glyph,
-                        (&title, 550),
-                        (&detail, 12),
-                        DIM,
-                        Some(remove),
-                    );
-                    rule(f, x, w);
-                }
-                let n = acc.remaining_recovery_codes;
-                let (detail, color) = if n == 0 {
-                    (web!("security.codes.none").to_owned(), RED)
-                } else if n <= 3 {
-                    let text = tr_fmt!(
-                        "Zostało już niewiele: {n}. Wygeneruj nowe, zanim się skończą.",
-                        "Only {n} left. Make new ones before they run out.",
-                        "Nur noch {n}. Machen Sie neue, bevor sie ausgehen."
-                    );
-                    (text, RED)
-                } else {
-                    let text = tr_fmt!(
-                        "Zostało: {n}. Każdy kod wpuszcza raz, gdy nie masz pod ręką drugiego kroku.",
-                        "{n} left. Each lets you in once, when your second step is not at hand.",
-                        "Noch {n} übrig. Jeder Code ermöglicht eine einmalige Anmeldung, wenn der zweite Faktor nicht verfügbar ist."
-                    );
-                    (text, DIM)
-                };
-                let regenerate = (
-                    Target::Regenerate,
-                    web!("security.codes.regenerate"),
-                    // Running out makes it the thing to do.
-                    if n <= 3 { Tone::Primary } else { Tone::Plain },
-                );
-                let title = web!("security.codes.title");
-                row(
-                    f,
-                    x,
-                    w,
-                    "list",
-                    (title, 550),
-                    (&detail, 12),
-                    color,
-                    Some(regenerate),
-                );
-                rule(f, x, w);
-                // The label and the ways share a line, as on the web.
-                let label = web!("security.twoStep.addAnother");
-                let lead = stellarr_ui::text::width(label, 13) as i32 + 12;
-                f.list.push(Piece::Text(
-                    x,
-                    f.y + 8,
-                    label.into(),
-                    Face::regular(13),
-                    DIM,
-                ));
-                let mut cx = x + lead;
-                for way in a.ways() {
-                    let label = way_name(way);
-                    let tone = Tone::With(way_glyph(way));
-                    let bw = tone.width(label, Place::Sheet, 32);
-                    if cx > x && cx + bw as i32 > x + w as i32 {
-                        cx = x;
-                        f.y += 40;
-                    }
-                    f.button(Rect::new(cx, f.y, bw, 32), Target::Way(way), label, tone);
-                    cx += bw as i32 + 8;
-                }
-                f.y += 32;
-            } else {
-                let ways = a.ways();
-                let n = ways.len() as u32;
-                let across = w >= n * 170 + (n - 1) * 12;
-                let cw = if across { (w - (n - 1) * 12) / n } else { w };
-                let top = f.y;
-                let mut bottom = top;
-                for (i, way) in ways.into_iter().enumerate() {
-                    let (cx, cy) = if across {
-                        (x + (i as u32 * (cw + 12)) as i32, top)
-                    } else {
-                        (x, bottom + if i > 0 { 10 } else { 0 })
-                    };
-                    let detail = match way {
+        let (title, lead) = if on {
+            (
+                web!("security.twoStep.onTitle"),
+                web!("security.twoStep.onLead"),
+            )
+        } else if acc.mfa_required {
+            (
+                web!("security.twoStep.requiredTitle"),
+                web!("security.twoStep.requiredLead"),
+            )
+        } else if acc.has_password {
+            (
+                web!("security.twoStep.offTitle"),
+                web!("security.twoStep.offLead"),
+            )
+        } else {
+            (
+                web!("security.twoStep.offTitleNoPassword"),
+                web!("security.twoStep.offLeadNoPassword"),
+            )
+        };
+        let pad = if f.phone() { 16 } else { 18 };
+        f.skip(pad);
+        f.say(title, Words::new(15, 600, 160, INK));
+        f.skip(4);
+        f.say(lead, NOTE);
+        f.skip(pad);
+        if !on {
+            self.way_cards(f, out, &v.me.email);
+            f.skip(if f.phone() { 16 } else { 20 });
+            self.sec_answer(f, Spot::Steps, 16);
+            return;
+        }
+        f.line_across();
+        for (i, m) in acc.methods.iter().enumerate().filter(|(_, m)| !m.pending) {
+            let name = method_name(m);
+            let copy = [(name.as_str(), TITLE), (&method_line(m), SMALL)];
+            let remove = Target::Remove(i);
+            let label = web!("security.method.remove");
+            Self::sec_row(f, out, &copy, Some((remove, label, Tone::Plain)));
+            let spoken = tr_fmt!("Usuń metodę {name}", "Remove {name}", "{name} entfernen");
+            named(out, remove, spoken);
+            out.push(Piece::Said(Said::About(remove), name));
+            f.rule();
+        }
+        let n = acc.remaining_recovery_codes;
+        let (line, color) = if n == 0 {
+            (web!("security.codes.none").to_owned(), RED)
+        } else if n <= FEW_CODES {
+            let text = tr_fmt!(
+                "Zostało już niewiele: {n}. Wygeneruj nowe, zanim się skończą.",
+                "Only {n} left. Make new ones before they run out.",
+                "Nur noch {n}. Machen Sie neue, bevor sie ausgehen."
+            );
+            (text, self.appearance.tones.warn_text)
+        } else {
+            let text = tr_fmt!(
+                "Zostało: {n}. Każdy kod wpuszcza raz, gdy nie masz pod ręką drugiego kroku.",
+                "{n} left. Each lets you in once, when your second step is not at hand.",
+                "Noch {n} übrig. Jeder Code ermöglicht eine einmalige Anmeldung, wenn der zweite Faktor nicht verfügbar ist."
+            );
+            (text, DIM)
+        };
+        let copy = [
+            (web!("security.codes.title"), TITLE),
+            (line.as_str(), SMALL.tint(color)),
+        ];
+        // Running out makes it the thing to do.
+        let tone = if n <= FEW_CODES {
+            Tone::Primary
+        } else {
+            Tone::Plain
+        };
+        let label = web!("security.codes.regenerate");
+        Self::sec_row(f, out, &copy, Some((Target::Regenerate, label, tone)));
+        f.rule();
+        self.more_ways(f, out);
+        self.sec_answer(f, Spot::Steps, 16);
+    }
+    /// `.sec-add`: the ways not set up yet, on one line with what they are.
+    fn more_ways(&self, f: &mut Rows, out: &mut Vec<Piece>) {
+        f.skip(14);
+        let label = web!("security.twoStep.addAnother");
+        let how = Words::new(13, 400, 160, DIM);
+        let lead = how.face().width(label);
+        // The words stand in the middle of the buttons beside them.
+        let y = f.fine() + (px(32) - how.line()) / 2;
+        f.set(f.x(), y, f.w(), label, how);
+        let (x, end) = (f.x(), f.x() + f.w() as i32);
+        let mut at = x + lead as i32 + 4 + 8;
+        for way in self.account.ways() {
+            let label = way_name(way);
+            let tone = Tone::With(way_glyph(way));
+            let w = Self::small(label, tone);
+            if at > x && at + w as i32 > end {
+                at = x;
+                f.skip(32 + 8);
+            }
+            let r = Rect::new(at, f.y(), w, 32);
+            out.push(Piece::Button(r, Target::Way(way), label.to_owned(), tone));
+            let way_named = way_title(way);
+            let spoken = tr_fmt!(
+                "Dodaj metodę: {way_named}",
+                "Add a method: {way_named}",
+                "Eine Methode hinzufügen: {way_named}"
+            );
+            named(out, Target::Way(way), spoken);
+            at += w as i32 + 8;
+        }
+        f.skip(32 + 16);
+    }
+    /// `.sec-ways`: a card for each way to prove it is you, as many side by
+    /// side as fit at 180 px or more, those on one line equally tall.
+    fn way_cards(&self, f: &mut Rows, out: &mut Vec<Piece>, email: &Option<String>) {
+        const GAP: u32 = 10;
+        let detail = Words::new(12, 400, 145, DIM);
+        let ways = self.account.ways();
+        let (x, w) = (f.x(), f.w());
+        let across = ((w + GAP) / (180 + GAP)).clamp(1, ways.len().max(1) as u32);
+        let top = f.fine();
+        let mut y = top;
+        for (row, line) in ways.chunks(across as usize).enumerate() {
+            if row > 0 {
+                y += px(GAP as i32);
+            }
+            let place = |i: u32| x + (i * (w + GAP) / across) as i32;
+            let cells: Vec<_> = line
+                .iter()
+                .enumerate()
+                .map(|(i, &way)| {
+                    let left = place(i as u32);
+                    let wide = place(i as u32 + 1) - GAP as i32 - left;
+                    let text = match way {
                         Way::Totp => web!("security.way.totpDetail").to_owned(),
                         Way::Email => tr_fmt!(
                             "Kod przyjdzie na {}.",
                             "A code sent to {}.",
                             "Ein Code an {} geschickt.",
-                            v.me.email.as_deref().unwrap_or_default()
+                            email.as_deref().unwrap_or_default()
                         ),
                         Way::Passkey => web!("security.way.passkeyDetail").to_owned(),
                     };
-                    let at = f.list.len();
-                    f.list
-                        .push(Piece::Icon(way_glyph(way), cx + 14, cy + 14, 20, LILAC));
-                    let name = match way {
-                        Way::Email => web!("security.way.email"),
-                        _ => way_name(way),
-                    };
-                    // `.sec-way b`, 14/600.
-                    let y = f.para_in(cx + 14, cy + 42, cw - 28, name, Face::new(14, 600), INK);
-                    // `.sec-way span`, 12 px.
-                    let end = f.para(cx + 14, y + 2, cw - 28, &detail, 12, DIM) + 12;
-                    let r = Rect::new(cx, cy, cw, (end - cy) as u32);
-                    f.list.insert(
-                        at,
-                        Piece::Button(r, Target::Way(way), String::new(), Tone::Card),
-                    );
-                    // Read out under the web card's name, with its sentence
-                    // only where it holds no address: the e-mail card's
-                    // names the account's e-mail.
-                    let spoken = match way {
-                        Way::Totp => web!("security.method.totp"),
-                        Way::Email => web!("security.way.email"),
-                        Way::Passkey => web!("security.method.passkey"),
-                    };
-                    f.list
-                        .push(Piece::Said(Said::Name(Target::Way(way)), spoken.into()));
-                    f.list
-                        .push(Piece::Said(Said::About(Target::Way(way)), detail));
-                    bottom = bottom.max(end);
-                }
-                if across {
-                    // Equal heights read as one choice.
-                    for p in &mut f.list {
-                        if let Piece::Button(r, Target::Way(_), ..) = p {
-                            r.height = (bottom - top) as u32;
-                        }
-                    }
-                }
-                f.y = bottom;
-            }
-        });
-        section(f, web!("account.passwordAndEmail"), |f, x, w| {
-            // The address is `.sec-value`, 14 px; without one the line is
-            // mostly the 12 px note under it.
-            let (detail, small, color) = match &v.me.email {
-                Some(email) => (email.clone(), 14, BODY),
-                None => (
-                    format!(
-                        "{} {}",
-                        web!("account.emailNotSet"),
-                        web!("account.emailMissingDetail")
-                    ),
-                    12,
-                    DIM,
-                ),
+                    (way, left, wide as u32, text)
+                })
+                .collect();
+            // Border and padding, the icon, the name and the sentence.
+            let tall = |wide: u32, name: &str, text: &str| {
+                let room = wide.saturating_sub(32);
+                px(15 + 20 + 6) + NAME.tall(name, room) + px(6) + detail.tall(text, room) + px(15)
             };
-            let change = (
-                Target::Edit(Editing::Email),
-                web!("account.changeEmail"),
-                Tone::Plain,
-            );
-            row(
-                f,
-                x,
-                w,
-                "mail",
-                (web!("account.email"), 550),
-                (&detail, small),
-                color,
-                Some(change),
-            );
-            match a.editing {
-                Some(Editing::Email) => {
-                    f.y += 14;
-                    let hint = web!("account.newEmail");
-                    f.list.push(Piece::Field(
-                        Rect::new(x, f.y, w, 46),
-                        Target::Input(0),
-                        hint.into(),
-                    ));
-                    f.y += 54;
-                    if acc.has_password {
-                        let hint = web!("account.currentPassword");
-                        f.list.push(Piece::Field(
-                            Rect::new(x, f.y, w, 46),
-                            Target::Input(1),
-                            hint.into(),
-                        ));
-                        f.y += 54;
-                    } else {
-                        f.y = f.para(x, f.y, w, web!("account.emailNoPasswordNote"), 13, DIM) + 6;
-                    }
-                    f.y = f.para(x, f.y, w, web!("account.emailLinkNote"), 13, DIM) + 10;
-                    self.editor_buttons(f, x, w, web!("account.changeEmail"));
-                    let have = tr!(
-                        "Mam już link z poczty",
-                        "I already have the link",
-                        "Ich habe den Link schon"
-                    );
-                    f.button(
-                        Rect::new(x, f.y + 6, button_width(have), 32),
-                        Target::Edit(Editing::Link),
-                        have,
-                        Tone::Quiet,
-                    );
-                    f.y += 38;
-                }
-                Some(Editing::Link) => {
-                    f.y += 14;
-                    let hint = tr!(
-                        "Wklej link potwierdzający z maila",
-                        "Paste the confirmation link from the email",
-                        "Bestätigungslink aus der E-Mail einfügen"
-                    );
-                    f.list.push(Piece::Field(
-                        Rect::new(x, f.y, w, 46),
-                        Target::Input(0),
-                        hint.into(),
-                    ));
-                    f.y += 50;
-                    self.editor_buttons(f, x, w, web!("auth.mfa.submit"));
-                }
-                _ => {}
-            }
-            rule(f, x, w);
-            let (title, detail, label) = if acc.has_password {
-                (
-                    web!("account.password"),
-                    web!("account.passwordDetail"),
-                    web!("account.changePassword"),
-                )
-            } else {
-                (
-                    web!("account.password"),
-                    web!("account.noPasswordDetail"),
-                    web!("account.setPassword"),
-                )
-            };
-            let edit = (Target::Edit(Editing::Password), label, Tone::Plain);
-            row(f, x, w, "lock", (title, 550), (detail, 12), DIM, Some(edit));
-            if a.editing == Some(Editing::Password) {
-                f.y += 14;
-                let mut fields = vec![];
-                if acc.has_password {
-                    fields.push((0, web!("account.currentPassword")));
-                }
-                fields.push((1, web!("account.newPassword")));
-                for (i, hint) in fields {
-                    f.list.push(Piece::Field(
-                        Rect::new(x, f.y, w, 46),
-                        Target::Input(i),
-                        hint.into(),
-                    ));
-                    f.y += 54;
-                }
-                let (score, hint) = rules::strength(&a.fields[1].body, &v.me.username);
-                f.list.push(Piece::Meter(Rect::new(x, f.y, w, 4), score));
-                f.y += 10;
-                let verdict = match (score, hint) {
-                    (0, None) => web!("auth.strength.empty").to_owned(),
-                    (0, _) => format!(
-                        "{} · {}",
-                        web!("auth.strength.tooShort"),
-                        web!("auth.strength.short")
-                    ),
-                    (1, Some(rules::Hint::Guessable)) => format!(
-                        "{} · {}",
-                        web!("auth.strength.weak"),
-                        web!("auth.strength.guessable")
-                    ),
-                    (1, _) => format!(
-                        "{} · {}",
-                        web!("auth.strength.weak"),
-                        web!("auth.strength.length")
-                    ),
-                    (2, _) => web!("auth.strength.good").to_owned(),
-                    _ => web!("auth.strength.strong").to_owned(),
-                };
-                f.y = f.para(x, f.y, w, &verdict, 13, DIM) + 10;
-                let hint = web!("account.repeatNewPassword");
-                f.list.push(Piece::Field(
-                    Rect::new(x, f.y, w, 46),
-                    Target::Input(2),
-                    hint.into(),
+            let height = cells
+                .iter()
+                .map(|(way, _, wide, text)| tall(*wide, way_title(*way), text))
+                .max()
+                .unwrap_or(0);
+            let foot = (y + height + 32) >> 6;
+            let from = (y + 32) >> 6;
+            for (way, left, wide, text) in cells {
+                let target = Target::Way(way);
+                let r = Rect::new(left, from, wide, (foot - from) as u32);
+                out.push(Piece::Button(r, target, String::new(), Tone::Card));
+                out.push(Piece::Icon(
+                    way_glyph(way),
+                    left + 16,
+                    (y + px(15) + 32) >> 6,
+                    20,
+                    LILAC,
                 ));
-                f.y += 54;
-                let reveal = if a.shown {
-                    web!("auth.password.hideShort")
-                } else {
-                    web!("auth.password.showShort")
-                };
-                f.button(
-                    Rect::new(x, f.y, button_width(reveal), 32),
-                    Target::Reveal,
-                    reveal,
-                    Tone::Quiet,
-                );
-                f.y += 40;
-                let label = if acc.has_password {
-                    web!("account.changePassword")
-                } else {
-                    web!("account.setPassword")
-                };
-                self.editor_buttons(f, x, w, label);
+                let (name, room) = (way_title(way), wide.saturating_sub(32));
+                let mut at = y + px(15 + 20 + 6);
+                for (words, how, gap) in [(name, NAME, 6), (text.as_str(), detail, 0)] {
+                    for (line_y, line) in how.lines(words, at, room) {
+                        let color = if gap > 0 { INK } else { DIM };
+                        out.push(Piece::Text(
+                            left + 16,
+                            line_y,
+                            line.to_owned(),
+                            how.face(),
+                            color,
+                        ));
+                    }
+                    at += how.tall(words, room) + px(gap);
+                }
+                // Read out under the card's name, with its sentence only
+                // where that holds no address.
+                named(out, target, name.to_owned());
+                out.push(Piece::Said(Said::About(target), text));
             }
-        });
-        if acc.identity_providers.is_empty() && acc.identities.is_empty() {
-            return;
+            y += height;
         }
-        section(f, web!("security.identities.title"), |f, x, w| {
-            let mut first = true;
-            let mut separate = |f: &mut Flow| {
-                if !first {
-                    rule(f, x, w)
-                }
-                first = false;
-            };
-            // As the web lists them: what is linked, oldest first, then each
-            // provider here the account is not linked to yet. A button's
-            // words name the row it is on for a screen reader.
-            for (i, identity) in acc.identities.iter().enumerate() {
-                separate(f);
-                let detail = tr_fmt!(
-                    "Połączone {}",
-                    "Linked {}",
-                    "Verknüpft am {}",
-                    date(&identity.created_at)
-                );
-                let unlink = (
-                    Target::Unlink(i),
-                    web!("security.identities.unlink"),
-                    Tone::Plain,
-                );
-                row(
-                    f,
-                    x,
-                    w,
-                    "link",
-                    (&identity.name, 550),
-                    (&detail, 12),
-                    DIM,
-                    Some(unlink),
-                );
-                let spoken = tr_fmt!(
-                    "Odłącz {}",
-                    "Unlink {}",
-                    "Verknüpfung mit {} aufheben",
-                    identity.name
-                );
-                f.list
-                    .push(Piece::Said(Said::Name(Target::Unlink(i)), spoken));
-            }
-            for (i, provider) in acc.identity_providers.iter().enumerate() {
-                if acc
-                    .identities
-                    .iter()
-                    .any(|identity| identity.provider_id.as_deref() == Some(provider.id.as_str()))
-                {
-                    continue;
-                }
-                separate(f);
-                let link = (
-                    Target::Link(i),
-                    web!("security.identities.connect"),
-                    Tone::Plain,
-                );
-                let detail = web!("security.identities.notLinked");
-                row(
-                    f,
-                    x,
-                    w,
-                    "link",
-                    (&provider.display_name, 550),
-                    (detail, 12),
-                    DIM,
-                    Some(link),
-                );
-                let spoken = tr_fmt!(
-                    "Połącz z {}",
-                    "Link {}",
-                    "{} verknüpfen",
-                    provider.display_name
-                );
-                f.list
-                    .push(Piece::Said(Said::Name(Target::Link(i)), spoken));
-            }
-        });
+        f.resume(y);
     }
 
-    fn editor_buttons(&self, f: &mut Flow, x: i32, w: u32, save: &str) {
-        let cancel = web!("common.cancel");
-        let sw = Tone::Primary.width(save, Place::Sheet, 36);
-        let cw = Tone::Quiet.width(cancel, Place::Sheet, 36);
-        let right = x + w as i32;
-        f.button(
-            Rect::new(right - sw as i32, f.y, sw, 36),
-            Target::Save,
-            save,
-            Tone::Primary,
-        );
-        f.button(
-            Rect::new(right - sw as i32 - 8 - cw as i32, f.y, cw, 36),
-            Target::Cancel,
-            cancel,
-            Tone::Quiet,
-        );
-        f.y += 40;
-    }
-
-    pub(super) fn sessions_page(&self, f: &mut Flow) {
+    fn password_item(&self, f: &mut Rows, out: &mut Vec<Piece>) {
         let a = &self.account;
+        let has = a.has_password();
+        let open = a.editing == Some(Editing::Password);
+        let (detail, label) = if has {
+            (
+                web!("account.passwordDetail"),
+                web!("account.changePassword"),
+            )
+        } else {
+            (
+                web!("account.noPasswordDetail"),
+                web!("account.setPassword"),
+            )
+        };
+        let edit = (Target::Edit(Editing::Password), label, Tone::Plain);
+        let copy = [(web!("account.password"), TITLE), (detail, SMALL)];
+        Self::sec_row(f, out, &copy, (!open).then_some(edit));
+        if open {
+            f.skip(2);
+            if has {
+                self.field(f, out, Target::Input(0), web!("account.currentPassword"));
+                f.skip(14);
+            }
+            // The two new ones side by side, or one under the other on a
+            // phone, their notes under each.
+            let (x, w, top) = (f.x(), f.w(), f.fine());
+            let half = if f.phone() { w } else { (w - 16) / 2 };
+            let min = (web!("account.passwordMinLength"), DIM);
+            let left = self.field_at(
+                f,
+                out,
+                (x, top, half),
+                Target::Input(1),
+                web!("account.newPassword"),
+                Some(min),
+            );
+            let (right, top) = if f.phone() {
+                (x, left + px(14))
+            } else {
+                (x + (w - half) as i32, top)
+            };
+            let problem = a
+                .mismatch()
+                .then_some((web!("account.passwordMismatch"), RED));
+            let end = self.field_at(
+                f,
+                out,
+                (right, top, half),
+                Target::Input(2),
+                web!("account.repeatNewPassword"),
+                problem,
+            );
+            f.resume(left.max(end) + px(14));
+            self.form_buttons(f, out, label);
+        }
+        self.sec_answer(f, Spot::Password, 14);
+    }
+    fn email_item(&self, f: &mut Rows, out: &mut Vec<Piece>) {
+        let a = &self.account;
+        let email = self.account_email();
+        let empty = email.is_empty();
+        let value = Words::new(14, 400, 160, if empty { BODY } else { INK });
+        let (shown, detail, tint, label) = if empty {
+            (
+                web!("account.emailNotSet"),
+                web!("account.emailMissingDetail"),
+                self.appearance.tones.warn_text,
+                web!("account.addEmail"),
+            )
+        } else {
+            (
+                email,
+                web!("account.recoveryEmailDetail"),
+                DIM,
+                web!("account.changeEmail"),
+            )
+        };
+        let open = matches!(a.editing, Some(Editing::Email | Editing::Link));
+        let copy = [
+            (web!("account.email"), TITLE),
+            (shown, value),
+            (detail, SMALL.tint(tint)),
+        ];
+        let edit = (Target::Edit(Editing::Email), label, Tone::Plain);
+        Self::sec_row(f, out, &copy, (!open).then_some(edit));
+        match a.editing {
+            Some(Editing::Email) => {
+                f.skip(2);
+                self.field(f, out, Target::Input(0), web!("account.newEmail"));
+                f.skip(14);
+                if a.has_password() {
+                    self.field(f, out, Target::Input(1), web!("account.currentPassword"));
+                } else {
+                    f.say(web!("account.emailNoPasswordNote"), NOTE);
+                }
+                f.skip(14);
+                f.say(web!("account.emailLinkNote"), NOTE);
+                f.skip(14);
+                // The link opens in the browser on the web. Here it can be
+                // pasted too, for whoever reads mail on another device.
+                let have = tr!(
+                    "Mam już link z poczty",
+                    "I already have the link",
+                    "Ich habe den Link schon"
+                );
+                let send = web!("account.sendEmailLink");
+                let wide = |label, tone: Tone| tone.width(label, Place::Sheet, 36);
+                let w = wide(have, Tone::Quiet).min(f.w());
+                let others = wide(send, Tone::Primary) + wide(web!("common.cancel"), Tone::Quiet);
+                let r = Rect::new(f.x(), f.y(), w, 36);
+                if w + others + 16 > f.w() {
+                    f.skip(36 + 8);
+                }
+                let link = Target::Edit(Editing::Link);
+                out.push(Piece::Button(r, link, have.into(), Tone::Quiet));
+                self.form_buttons(f, out, send);
+            }
+            Some(Editing::Link) => {
+                f.skip(2);
+                let label = tr!(
+                    "Link potwierdzający z maila",
+                    "Confirmation link from the email",
+                    "Bestätigungslink aus der E-Mail"
+                );
+                self.field(f, out, Target::Input(0), label);
+                f.skip(14);
+                self.form_buttons(f, out, web!("auth.mfa.submit"));
+            }
+            _ => {}
+        }
+        self.sec_answer(f, Spot::Email, 14);
+    }
+    /// `.sec-field.full`.
+    fn field(&self, f: &mut Rows, out: &mut Vec<Piece>, target: Target, label: &str) {
+        let at = (f.x(), f.fine(), f.w());
+        let end = self.field_at(f, out, at, target, label, None);
+        f.resume(end);
+    }
+    /// `.sec-field`: a label over its field, and a line under it. Gives
+    /// where it ends, in 64ths.
+    fn field_at(
+        &self,
+        f: &mut Rows,
+        out: &mut Vec<Piece>,
+        (x, y, w): (i32, i32, u32),
+        target: Target,
+        label: &str,
+        under: Option<(&str, Color)>,
+    ) -> i32 {
+        let y = f.set(x, y, w, label, Words::new(13, 500, 160, INK)) + px(6);
+        // `.set-input` is a line at 1.6 with 11 px and a border on each
+        // side, 14 px or, against the zoom of a phone, 16.
+        let size = if f.phone() { 16 } else { 14 };
+        let tall = Words::new(size, 400, 160, INK).line() + px(24);
+        let top = (y + 32) >> 6;
+        let r = Rect::new(x, top, w, (tall >> 6) as u32);
+        out.push(Piece::Field(r, target, label.to_owned()));
+        let y = y + tall;
+        match under {
+            Some((text, color)) => f.set(x, y + px(6), w, text, Words::new(12, 400, 160, color)),
+            None => y,
+        }
+    }
+    /// `.sec-form-actions`, and the form's foot under them.
+    fn form_buttons(&self, f: &mut Rows, out: &mut Vec<Piece>, save: &str) {
+        let running = self.account.running.is_some() && self.account.step.is_none();
+        let save = if running { web!("common.saving") } else { save };
+        let cancel = web!("common.cancel");
+        let end = f.x() + f.w() as i32;
+        let w = Tone::Primary.width(save, Place::Sheet, 36);
+        let r = Rect::new(end - w as i32, f.y(), w, 36);
+        let cw = Tone::Quiet.width(cancel, Place::Sheet, 36);
+        let c = Rect::new(r.x - 8 - cw as i32, r.y, cw, 36);
+        out.push(Piece::Button(c, Target::Cancel, cancel.into(), Tone::Quiet));
+        out.push(Piece::Button(r, Target::Save, save.into(), Tone::Primary));
+        f.skip(36 + 18);
+    }
+
+    /// The providers: what is linked, oldest first, then each one here the
+    /// account is not linked to yet. A button's words name the row it is on
+    /// for a screen reader.
+    fn identity_rows(&self, f: &mut Rows, out: &mut Vec<Piece>) {
+        let Some(v) = &self.account.view else { return };
+        let acc = &v.account;
+        let mut first = true;
+        let mut separate = |f: &mut Rows| {
+            if !std::mem::take(&mut first) {
+                f.rule()
+            }
+        };
+        for (i, identity) in acc.identities.iter().enumerate() {
+            separate(f);
+            let copy = [(identity.name.as_str(), TITLE), (&linked(identity), SMALL)];
+            let unlink = Target::Unlink(i);
+            let label = web!("security.identities.unlink");
+            Self::sec_row(f, out, &copy, Some((unlink, label, Tone::Plain)));
+            let spoken = tr_fmt!(
+                "Odłącz {}",
+                "Unlink {}",
+                "Verknüpfung mit {} aufheben",
+                identity.name
+            );
+            named(out, unlink, spoken);
+        }
+        for (i, provider) in acc.identity_providers.iter().enumerate() {
+            let id = Some(provider.id.as_str());
+            if acc
+                .identities
+                .iter()
+                .any(|n| n.provider_id.as_deref() == id)
+            {
+                continue;
+            }
+            separate(f);
+            let copy = [
+                (provider.display_name.as_str(), TITLE),
+                (web!("security.identities.notLinked"), SMALL),
+            ];
+            let link = Target::Link(i);
+            let label = web!("security.identities.connect");
+            Self::sec_row(f, out, &copy, Some((link, label, Tone::Plain)));
+            let spoken = tr_fmt!(
+                "Połącz z {}",
+                "Link {}",
+                "{} verknüpfen",
+                provider.display_name
+            );
+            named(out, link, spoken);
+        }
+        self.sec_answer(f, Spot::Links, 14);
+    }
+
+    /// Where the account is open and what happened to it. Until the first
+    /// answer there is nothing to say, as on the web.
+    pub(super) fn sessions_page(&self, f: &mut Rows, out: &mut Vec<Piece>) {
+        let a = &self.account;
+        if a.unread {
+            f.skip(-4);
+            f.loose(web!("security.loadFailed"), NOTE);
+            f.skip(14);
+        }
+        if let Some(note) = a.note.filter(|n| n.0 == Spot::Steps) {
+            f.skip(8);
+            f.loose(&self.answer(note), NOTE.tint(RED));
+        }
         let Some(v) = &a.view else { return };
         let acc = &v.account;
-        section(f, web!("security.sessions.title"), |f, x, w| {
-            let mut sessions: Vec<_> = v.sessions.iter().enumerate().collect();
-            sessions.sort_by_key(|(_, s)| !s.current);
-            for (n, (i, s)) in sessions.iter().enumerate() {
-                if n > 0 {
-                    rule(f, x, w)
-                }
-                let ip = &s.ip_address;
-                let (detail, action) = if s.current {
-                    let detail = tr_fmt!(
-                        "To urządzenie, {ip}",
-                        "This device, {ip}",
-                        "Dieses Gerät, {ip}"
-                    );
-                    (detail, None)
-                } else {
+        if !v.sessions.is_empty() {
+            f.group(web!("security.sessions.title"), |f| {
+                for (i, s) in v.sessions.iter().enumerate() {
+                    if i > 0 {
+                        f.rule()
+                    }
+                    let ip = &s.ip_address;
+                    let device = device_label(&s.device);
+                    if s.current {
+                        let detail = tr_fmt!(
+                            "To urządzenie, {ip}",
+                            "This device, {ip}",
+                            "Dieses Gerät, {ip}"
+                        );
+                        Self::acc_item(f, out, &device, &detail, None);
+                        continue;
+                    }
                     let seen = date(&s.last_seen_at);
                     let detail = tr_fmt!(
                         "Ostatnio aktywna {seen}, {ip}",
                         "Last active {seen}, {ip}",
                         "Letzte {seen}, {ip}"
                     );
-                    let out = (
-                        Target::Revoke(*i),
-                        web!("security.sessions.signOut"),
-                        Tone::Plain,
-                    );
-                    (detail, Some(out))
-                };
-                let glyph = if s.current { "check" } else { "globe" };
-                let color = if s.current { MINT } else { DIM };
-                row(
-                    f,
-                    x,
-                    w,
-                    glyph,
-                    (&device_label(&s.device), 600),
-                    (&detail, 13),
-                    color,
-                    action,
-                );
-            }
-            if !a.others().is_empty() {
-                rule(f, x, w);
-                let label = web!("security.sessions.signOutOthers");
-                f.button(
-                    Rect::new(x, f.y, button_width(label), 32),
-                    Target::RevokeOthers,
-                    label,
-                    Tone::Plain,
-                );
-                f.y += 32;
-            }
-        });
-        if !acc.trusted_devices.is_empty() || acc.methods.iter().any(|m| !m.pending) {
-            section(f, web!("security.devices.title"), |f, x, w| {
-                if acc.trusted_devices.is_empty() {
-                    f.y = f.para(x, f.y, w, web!("security.devices.empty"), 13, DIM);
+                    let leave = (Target::Revoke(i), web!("security.sessions.signOut"));
+                    Self::acc_item(f, out, &device, &detail, Some(leave));
                 }
-                for (i, d) in acc.trusted_devices.iter().enumerate() {
+                if v.sessions.iter().any(|s| !s.current) {
+                    f.rule();
+                    f.skip(16);
+                    let label = web!("security.sessions.signOutOthers");
+                    let w = Self::small(label, Tone::Plain);
+                    let r = Rect::new(f.x(), f.y(), w, 32);
+                    let all = Target::RevokeOthers;
+                    out.push(Piece::Button(r, all, label.into(), Tone::Plain));
+                    f.skip(32 + 16);
+                }
+            });
+        }
+        // Trusted devices mean something only once there is a second step
+        // to skip.
+        let trusted = &acc.trusted_devices;
+        let second = acc.methods.iter().any(|m| !m.pending);
+        let empty = |f: &mut Rows, text: &str| {
+            f.skip(16);
+            f.say(text, Words::new(13, 400, 160, BODY));
+            f.skip(16);
+        };
+        if second || !trusted.is_empty() {
+            f.group(web!("security.devices.title"), |f| {
+                if trusted.is_empty() {
+                    empty(f, web!("security.devices.empty"));
+                }
+                for (i, d) in trusted.iter().enumerate() {
                     if i > 0 {
-                        rule(f, x, w)
+                        f.rule()
                     }
-                    let title = if d.name.is_empty() {
-                        device_label(&d.device)
-                    } else {
-                        d.name.clone()
-                    };
                     let detail = tr_fmt!(
                         "Zaufane do {}",
                         "Trusted until {}",
                         "Vertrauenswürdig bis {}",
                         date(&d.expires_at)
                     );
-                    let stop = (
-                        Target::Untrust(i),
-                        web!("security.devices.revoke"),
-                        Tone::Plain,
-                    );
-                    row(
-                        f,
-                        x,
-                        w,
-                        "shield",
-                        (&title, 600),
-                        (&detail, 13),
-                        DIM,
-                        Some(stop),
-                    );
+                    let stop = (Target::Untrust(i), web!("security.devices.revoke"));
+                    Self::acc_item(f, out, &device_label(&d.device), &detail, Some(stop));
                 }
             });
         }
-        section(f, web!("security.history.title"), |f, x, w| {
+        f.group(web!("security.history.title"), |f| {
             if acc.recent_events.is_empty() {
-                f.y = f.para(x, f.y, w, web!("security.history.empty"), 13, DIM);
+                empty(f, web!("security.history.empty"));
+                return;
             }
+            f.skip(6);
             for (i, e) in acc.recent_events.iter().enumerate() {
                 if i > 0 {
-                    f.y += 12;
+                    f.rule()
                 }
-                let place = format!("{} ({})", device_label(&e.device), e.ip_address);
-                let detail = format!("{}, {place}", date(&e.created_at));
-                row(
-                    f,
-                    x,
-                    w,
-                    "history",
-                    (&event_label(&e.kind), 400),
-                    (&detail, 13),
-                    DIM,
-                    None,
-                );
+                f.skip(10);
+                f.say(&event_label(&e.kind), Words::new(14, 400, 160, INK));
+                f.skip(2);
+                let device = device_label(&e.device);
+                let line = format!("{}, {device} ({})", date(&e.created_at), e.ip_address);
+                f.say(&line, Words::new(13, 400, 160, DIM));
+                f.skip(10);
             }
+            f.skip(12);
         });
+    }
+
+    /// The question card: what is asked, what it costs, what it is about and
+    /// two answers of one width. A phone has it at its foot, and a narrow one
+    /// puts the answers under each other with the harmless one last.
+    fn confirm_pieces(&self, confirm: &Confirm) -> (Rect, Vec<Piece>) {
+        let g = &self.geometry;
+        let sheet = g.w < 768;
+        let (w, side, pad) = if sheet {
+            (g.w.saturating_sub(24).min(520), 19, 21)
+        } else {
+            (g.w.saturating_sub(48).min(440), 25, 25)
+        };
+        let x = ((g.w - w) / 2) as i32;
+        let (fx, fw) = (x + side, w.saturating_sub(2 * side as u32));
+        let mut list = vec![
+            Piece::Said(Said::Title, confirm.title.clone()),
+            Piece::Said(Said::Lead, confirm.detail.clone()),
+        ];
+        let mut y = pad;
+        let mut say = |text: &str, face: Face, line: i32, color, gap: i32| {
+            for row in face.wrap(text, fw) {
+                let at = y + centred(face.size(), line as u32);
+                list.push(Piece::Text(fx, at, row.to_owned(), face, color));
+                y += line;
+            }
+            y += gap;
+        };
+        say(&confirm.title, Face::new(20, 700), 25, INK, 6);
+        say(&confirm.detail, Face::new(14, 400), 21, BODY, 0);
+        if let Some((name, detail, glyph)) = &confirm.subject {
+            y += 16;
+            let r = Rect::new(fx, y, fw, 59);
+            list.push(Piece::Subject(r, glyph, name.clone(), detail.clone()));
+            y += 59;
+        }
+        y += 24;
+        let answer = if confirm.removes {
+            Tone::Destroy
+        } else {
+            Tone::Primary
+        };
+        let cancel = web!("common.cancel");
+        let (yes, no) = if g.w <= 560 {
+            let yes = Rect::new(fx, y, fw, 46);
+            y += 100;
+            (yes, Rect::new(fx, yes.y + 54, fw, 46))
+        } else {
+            let half = fw.saturating_sub(10) / 2;
+            let no = Rect::new(fx, y, half, 40);
+            y += 40;
+            (Rect::new(fx + (fw - half) as i32, no.y, half, 40), no)
+        };
+        list.push(Piece::Button(
+            no,
+            Target::Secondary,
+            cancel.into(),
+            Tone::Plain,
+        ));
+        list.push(Piece::Button(
+            yes,
+            Target::Primary,
+            confirm.action.clone(),
+            answer,
+        ));
+        let h = (y + if sheet { 17 } else { pad }) as u32;
+        let top = if sheet {
+            (g.h.saturating_sub(h + 12)) as i32
+        } else {
+            (g.h.saturating_sub(h) / 2) as i32
+        };
+        super::shift(&mut list, top);
+        (Rect::new(x, top, w, h), list)
     }
 
     /// The step dialog: its frame and what it holds, or nothing.
@@ -710,7 +843,7 @@ impl ChatScene {
         let a = &self.account;
         let step = a.step.as_ref()?;
         let g = &self.geometry;
-        let w = g.w.saturating_sub(32).min(460);
+        let w = g.w.saturating_sub(32).min(480);
         let x = ((g.w - w) / 2) as i32;
         let mut f = Flow::new(x + 24, 24 - a.step_scroll, w.saturating_sub(48));
         let (fx, fw) = (f.x, f.w);
@@ -840,11 +973,7 @@ impl ChatScene {
                 }
                 actions(&mut f, None, cancel);
             }
-            Step::Confirm(confirm) => {
-                title(&mut f, &confirm.title);
-                lead(&mut f, &confirm.detail);
-                actions(&mut f, Some((&confirm.action, Tone::Destroy)), cancel);
-            }
+            Step::Confirm(confirm) => return Some(self.confirm_pieces(confirm)),
             Step::Password(problem) => {
                 title(&mut f, web!("security.password.title"));
                 lead(
@@ -1077,12 +1206,8 @@ impl ChatScene {
                     label.into(),
                 ));
                 f.y += lines * 20 + 16;
-                let tone = if codes.saved {
-                    Tone::Primary
-                } else {
-                    Tone::Off
-                };
-                actions(&mut f, Some((web!("security.codesDone"), tone)), None);
+                let done = (web!("security.codesDone"), Tone::Primary);
+                actions(&mut f, Some(done), None);
             }
         }
         let h = (f.y + 8 + a.step_scroll) as u32;

@@ -1,0 +1,376 @@
+//! The rows of a settings group, placed as the browser places them: every
+//! line takes its line-height, a fraction of a pixel and all, and what is
+//! painted stands on the nearest whole one. Rounding each row on its own
+//! would drift a pixel further from the web with every few rows.
+use super::pane::{Decor, Pane};
+use super::*;
+use stellarr_ui::text::{Face, centred_in};
+
+/// Whole pixels in the 64ths the browser lays out in.
+pub(crate) const fn px(n: i32) -> i32 {
+    n * 64
+}
+const fn snap(n: i32) -> i32 {
+    (n + 32) >> 6
+}
+
+/// How words are set: a face, its CSS `line-height` in hundredths and a
+/// colour. A `max-width` in `ch` holds the web's longer sentences in.
+#[derive(Clone, Copy)]
+pub(crate) struct Words {
+    face: Face,
+    leading: u32,
+    color: Color,
+    ch: u32,
+}
+/// `b` of `.sec-copy`, and the 12 px sentence under it.
+pub(crate) const TITLE: Words = Words::new(14, 550, 160, INK);
+pub(crate) const SMALL: Words = Words::new(12, 400, 145, DIM);
+/// `b` of `.acc-security-copy`, and the 13 px sentence under it.
+pub(crate) const NAME: Words = Words::new(14, 600, 160, INK);
+pub(crate) const DETAIL: Words = Words::new(13, 400, 145, DIM).within(62);
+/// `.sec-note`, `.sec-answer` and what else explains at 13/1.5.
+pub(crate) const NOTE: Words = Words::new(13, 400, 150, DIM);
+
+impl Words {
+    pub const fn new(size: u32, weight: u16, leading: u32, color: Color) -> Self {
+        Self {
+            face: Face::new(size, weight),
+            leading,
+            color,
+            ch: 0,
+        }
+    }
+    pub const fn tint(self, color: Color) -> Self {
+        Self { color, ..self }
+    }
+    pub const fn within(self, ch: u32) -> Self {
+        Self { ch, ..self }
+    }
+    pub fn face(self) -> Face {
+        self.face
+    }
+    /// One line's height in 64ths, cut to a whole one as in the browser.
+    pub const fn line(self) -> i32 {
+        (self.face.size() * self.leading * 64 / 100) as i32
+    }
+    /// From the top of a line to where its words are drawn.
+    fn lead(self) -> i32 {
+        let line = self.face.size() * self.leading;
+        centred_in(self.face.size(), line, (line + 50) / 100)
+    }
+    fn width(self, room: u32) -> u32 {
+        match self.ch {
+            0 => room,
+            n => room.min((self.face.run_advance("0") * u64::from(n) / 64) as u32),
+        }
+    }
+    pub fn tall(self, text: &str, room: u32) -> i32 {
+        self.line() * self.face.wrap(text, self.width(room)).count().max(1) as i32
+    }
+    /// The words line by line from `y`, a place in 64ths, down.
+    pub fn lines(self, text: &str, y: i32, room: u32) -> impl Iterator<Item = (i32, &str)> {
+        let (line, lead) = (self.line(), self.lead());
+        self.face
+            .wrap(text, self.width(room))
+            .enumerate()
+            .map(move |(i, words)| (snap(y + line * i as i32) + lead, words))
+    }
+}
+
+/// What stands in a row: its lines, and how they and its button stand.
+struct Shape {
+    /// Above and below, between two lines, and before the button.
+    pad: i32,
+    gap: i32,
+    aside: u32,
+    /// Whether the button stands in the middle of the row or at its top.
+    middle: bool,
+    /// Whether it goes under the words instead, once the window is narrow.
+    drops: bool,
+}
+
+/// The rows of the group that is open, from the top down.
+pub(crate) struct Rows<'a> {
+    p: &'a mut Pane,
+    window: u32,
+    x: i32,
+    w: u32,
+    /// In 64ths of a pixel.
+    y: i32,
+}
+impl<'a> Rows<'a> {
+    pub(super) fn new(p: &'a mut Pane, window: u32) -> Self {
+        // The border is part of the box; the padding is 20 px, or 16 px on
+        // a phone.
+        let pad = if window < 768 { 17 } else { 21 };
+        Self {
+            x: p.x + pad,
+            w: p.width.saturating_sub(2 * pad as u32),
+            y: px(p.y),
+            window,
+            p,
+        }
+    }
+    /// A phone's stylesheet, `max-width: 767px`.
+    pub fn phone(&self) -> bool {
+        self.window < 768
+    }
+    /// The narrow rows, `max-width: 760px`.
+    fn stacks(&self) -> bool {
+        self.window <= 760
+    }
+    pub fn x(&self) -> i32 {
+        self.x
+    }
+    pub fn w(&self) -> u32 {
+        self.w
+    }
+    pub fn y(&self) -> i32 {
+        snap(self.y)
+    }
+    pub fn skip(&mut self, by: i32) {
+        self.y += px(by);
+    }
+    /// Goes on from `y`, a place in 64ths.
+    pub fn resume(&mut self, y: i32) {
+        self.y = y;
+    }
+    pub fn fine(&self) -> i32 {
+        self.y
+    }
+    /// Words on the sheet itself, between its groups.
+    pub fn loose(&mut self, text: &str, how: Words) {
+        self.words(self.p.x, self.p.width, text, how)
+    }
+    /// Ends the pane where the last of its rows does.
+    pub(super) fn done(self) {
+        self.p.y = snap(self.y);
+    }
+
+    /// `.sc`: a heading on the sheet over one box of rows.
+    pub fn group(&mut self, heading: &'static str, rows: impl FnOnce(&mut Self)) {
+        self.p.y = snap(self.y);
+        self.p.heading(heading);
+        self.p.open();
+        self.y = px(self.p.y + 1);
+        rows(self);
+        self.p.y = snap(self.y) + 1;
+        self.p.close();
+        self.y = px(self.p.y);
+    }
+    /// The line between two rows.
+    pub fn rule(&mut self) {
+        self.edge(self.x, self.w);
+    }
+    /// A line from one side of the box to the other.
+    pub fn line_across(&mut self) {
+        self.edge(self.p.x + 1, self.p.width.saturating_sub(2));
+    }
+    fn edge(&mut self, x: i32, w: u32) {
+        self.p
+            .decor
+            .push(Decor::Rule(Rect::new(x, snap(self.y), w, 1)));
+        self.y += px(1);
+    }
+    /// Words `room` wide at `x`, from here down.
+    pub fn words(&mut self, x: i32, room: u32, text: &str, how: Words) {
+        self.y = self.set(x, self.y, room, text, how);
+    }
+    /// Words `room` wide at `x`, from `y` in 64ths; gives where they end.
+    pub fn set(&mut self, x: i32, y: i32, room: u32, text: &str, how: Words) -> i32 {
+        let end = x + room as i32 + 1;
+        for (at, line) in how.lines(text, y, room) {
+            self.p.decor.push(Decor::Text(
+                x,
+                at,
+                end,
+                line.to_owned().into(),
+                how.face,
+                how.color,
+            ));
+        }
+        y + how.tall(text, room)
+    }
+    /// Words across the row.
+    pub fn say(&mut self, text: &str, how: Words) {
+        self.words(self.x, self.w, text, how)
+    }
+
+    /// `.sec-row`: what it is and what to do about it, side by side at
+    /// every width. Gives the place of a small button `action` wide.
+    pub fn row(&mut self, copy: &[(&str, Words)], action: Option<u32>) -> Option<Rect> {
+        let shape = Shape {
+            pad: 14,
+            gap: 2,
+            aside: 16,
+            middle: true,
+            drops: false,
+        };
+        self.place(shape, copy, action)
+    }
+    /// `.acc-security-item`: the button beside the first line, or under the
+    /// words in a narrow window.
+    pub fn item(&mut self, copy: &[(&str, Words)], action: Option<u32>) -> Option<Rect> {
+        let shape = Shape {
+            pad: 16,
+            gap: 3,
+            aside: 20,
+            middle: false,
+            drops: true,
+        };
+        self.place(shape, copy, action)
+    }
+    fn place(&mut self, s: Shape, copy: &[(&str, Words)], action: Option<u32>) -> Option<Rect> {
+        const BUTTON: i32 = 32;
+        let under = s.drops && self.stacks();
+        let aside = action.filter(|_| !under).map_or(0, |w| w + s.aside);
+        let room = self.w.saturating_sub(aside);
+        self.skip(s.pad);
+        let top = self.y;
+        let gaps = px(s.gap) * (copy.len() as i32 - 1).max(0);
+        let words: i32 = copy.iter().map(|(t, how)| how.tall(t, room)).sum();
+        let words = words + gaps;
+        let tall = if action.is_some() && !under {
+            words.max(px(BUTTON))
+        } else {
+            words
+        };
+        let mut y = top + if s.middle { (tall - words) / 2 } else { 0 };
+        for (text, how) in copy {
+            y = self.set(self.x, y, room, text, *how) + px(s.gap);
+        }
+        self.y = top + tall;
+        let button = action.map(|w| {
+            if under {
+                self.skip(12);
+                let r = Rect::new(self.x, snap(self.y), w, BUTTON as u32);
+                self.skip(BUTTON);
+                return r;
+            }
+            let y = top + if s.middle { (tall - px(BUTTON)) / 2 } else { 0 };
+            let x = self.x + self.w as i32 - w as i32;
+            Rect::new(x, snap(y), w, BUTTON as u32)
+        });
+        self.skip(s.pad);
+        button
+    }
+    /// `.acc-blocked`: a face 32 px wide before the two lines. In a narrow
+    /// window the face and the words stand in the middle, one under the
+    /// other, and the button at the left under them. Gives the face's place
+    /// and the button's.
+    pub fn person(&mut self, name: &str, handle: &str, action: u32) -> (Rect, Rect) {
+        const FACE: u32 = 32;
+        const GAP: u32 = 12;
+        self.skip(16);
+        let top = self.y;
+        let copy = [(name, NAME), (handle, DETAIL)];
+        let tall = |room| -> i32 { copy.iter().map(|(t, how)| how.tall(t, room)).sum::<i32>() };
+        let stacks = self.stacks();
+        let room = if stacks {
+            let widest = copy.iter().map(|(t, how)| how.face.width(t)).max();
+            widest.unwrap_or(0).min(self.w)
+        } else {
+            self.w.saturating_sub(FACE + action + 2 * GAP)
+        };
+        let words = tall(room) + px(3);
+        let middle = |w: u32| self.x + (self.w - w) as i32 / 2;
+        let (face, x, y, button) = if stacks {
+            let y = top + px((FACE + GAP) as i32);
+            let foot = y + words + px(GAP as i32);
+            self.y = foot + px(32);
+            (
+                Rect::new(middle(FACE), snap(top), FACE, FACE),
+                middle(room),
+                y,
+                Rect::new(self.x, snap(foot), action, 32),
+            )
+        } else {
+            let tall = words.max(px(FACE as i32));
+            self.y = top + tall;
+            let mid = |h: i32| top + (tall - h) / 2;
+            let right = self.x + self.w as i32 - action as i32;
+            (
+                Rect::new(self.x, snap(mid(px(FACE as i32))), FACE, FACE),
+                self.x + (FACE + GAP) as i32,
+                mid(words),
+                Rect::new(right, snap(mid(px(32))), action, 32),
+            )
+        };
+        let mut y = y;
+        for (text, how) in copy {
+            y = self.set(x, y, room, text, how) + px(3);
+        }
+        self.skip(16);
+        (face, button)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SENTENCE: &str = "Zmiana hasła wymaga podania obecnego hasła.";
+
+    /// The height of what `draw` adds, in hundredths of a pixel.
+    fn tall(window: u32, column: u32, draw: impl FnOnce(&mut Rows)) -> i32 {
+        let mut p = Pane::new(0, 0, column);
+        let mut rows = Rows::new(&mut p, window);
+        let from = rows.fine();
+        draw(&mut rows);
+        (rows.fine() - from) * 100 / 64
+    }
+
+    /// The heights Chrome gives the web's rows at 1440 px, 700 px and
+    /// 390 px, to a hundredth.
+    #[test]
+    fn rows_are_as_tall_as_in_the_browser() {
+        let near = |got: i32, want: i32| assert!((got - want).abs() <= 4, "{got} for {want}");
+        let password = [("Hasło", TITLE), (SENTENCE, SMALL)];
+        near(tall(1440, 778, |r| _ = r.row(&password, Some(98))), 6978);
+        near(tall(390, 350, |r| _ = r.row(&password, Some(98))), 8717);
+        let value = Words::new(14, 400, 160, INK);
+        let email = [
+            ("Adres e-mail", TITLE),
+            ("stefan@example.test", value),
+            (
+                "Na ten adres wyślemy jednorazowy link do zmiany hasła.",
+                SMALL,
+            ),
+        ];
+        near(tall(1440, 778, |r| _ = r.row(&email, Some(103))), 9417);
+        let session = [("Linux", NAME), ("To urządzenie, 127.0.0.1", DETAIL)];
+        near(tall(1440, 778, |r| _ = r.item(&session, None)), 7623);
+        near(tall(1440, 778, |r| _ = r.item(&session, Some(73))), 7623);
+        near(tall(700, 660, |r| _ = r.item(&session, Some(73))), 12023);
+        let person = |r: &mut Rows| _ = r.person("Filip Kaczmarek", "@filip", 79);
+        near(tall(1440, 778, person), 7623);
+        near(tall(700, 660, person), 16423);
+    }
+
+    #[test]
+    fn a_button_goes_under_the_words_from_760_px_down() {
+        let session = [("Linux", NAME), ("To urządzenie, 127.0.0.1", DETAIL)];
+        let at = |window: u32| {
+            let mut p = Pane::new(16, 0, 660);
+            let mut rows = Rows::new(&mut p, window);
+            let r = rows.item(&session, Some(73)).unwrap();
+            (r.x, r.y)
+        };
+        // 761 px and wider: at the right end of the row, level with its top.
+        assert_eq!(at(761), (16 + 660 - 17 - 73, 16));
+        assert_eq!(at(760), (16 + 17, 72));
+        // A row of the security pane never drops its button.
+        let mut p = Pane::new(16, 0, 350);
+        let mut rows = Rows::new(&mut p, 390);
+        let r = rows.row(&[("Hasło", TITLE), (SENTENCE, SMALL)], Some(98));
+        assert_eq!(r.map(|r| r.x), Some(16 + 350 - 17 - 98));
+    }
+
+    #[test]
+    fn a_long_sentence_keeps_to_62_characters_of_width() {
+        // 528.73 px in Chrome at 13 px.
+        assert_eq!(DETAIL.width(2000), 528);
+        assert_eq!(DETAIL.width(300), 300);
+    }
+}

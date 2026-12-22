@@ -7,19 +7,21 @@
 //! dialogs sit over the sheet: [`ChatScene::paint_security_step`] draws them
 //! and [`ChatScene::security_input`] takes input while one is open.
 use super::*;
+use crate::appearance::rows;
 use crate::controls::{Place, State};
 use stellarr_client::chat_ops::security::{Op as Task, View, say};
 use stellarr_client::chat_ops::{Op, ResultView};
 use stellarr_client::social::Secret;
 use stellarr_client::{Enrollment, Qr, WayKind};
+use stellarr_ui::motion::Pose;
 mod access;
 mod layout;
 mod pages;
 mod rules;
 #[cfg(test)]
 mod tests;
-use layout::Flow;
-pub(crate) use layout::{Piece, Said, meter};
+use crate::appearance::rows::Rows;
+pub(crate) use layout::{Piece, Said};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Page {
@@ -46,7 +48,6 @@ pub(crate) enum Target {
     Regenerate,
     Edit(Editing),
     Input(usize),
-    Reveal,
     Save,
     Cancel,
     Unlink(usize),
@@ -77,7 +78,6 @@ impl Target {
             Target::Regenerate => (3, 0),
             Target::Edit(e) => (4, e as usize),
             Target::Input(i) => (5, i),
-            Target::Reveal => (6, 0),
             Target::Save => (7, 0),
             Target::Cancel => (8, 0),
             Target::Unlink(i) => (9, i),
@@ -98,7 +98,6 @@ impl Target {
             3 => Target::Regenerate,
             4 => Target::Edit(*[Editing::Password, Editing::Email, Editing::Link].get(n)?),
             5 => Target::Input(n),
-            6 => Target::Reveal,
             7 => Target::Save,
             8 => Target::Cancel,
             9 => Target::Unlink(n),
@@ -113,9 +112,46 @@ impl Target {
 pub(crate) struct Confirm {
     title: String,
     detail: String,
+    /// What it is about: its name, a line about it and its icon.
+    subject: Option<(String, String, &'static str)>,
     action: String,
+    /// Whether it takes something away, which a red answer says.
+    removes: bool,
     task: Task,
 }
+/// Where the pane says how a change went, as the web keeps each answer by
+/// the thing it is about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Spot {
+    /// The second step's card, and the top of the sessions pane.
+    Steps,
+    Password,
+    Email,
+    /// The providers.
+    Links,
+}
+impl Spot {
+    fn of(task: &Task) -> Option<Self> {
+        Some(match task {
+            Task::Overview | Task::Activity => return None,
+            Task::Password(..) | Task::FirstPassword(_) => Self::Password,
+            Task::Email(..) | Task::ConfirmEmail(_) => Self::Email,
+            Task::Unlink(..) | Task::Link(_) => Self::Links,
+            _ => Self::Steps,
+        })
+    }
+}
+impl Spot {
+    fn form(editing: Option<Editing>) -> Option<Self> {
+        Some(match editing? {
+            Editing::Password => Self::Password,
+            Editing::Email | Editing::Link => Self::Email,
+        })
+    }
+}
+/// How a change went: where to say it, whether it failed, and the worker's
+/// words for it.
+type Note = (Spot, bool, &'static str);
 pub(crate) struct Challenge {
     methods: Vec<(String, bool)>,
     key: bool,
@@ -181,13 +217,19 @@ pub(crate) struct Pane {
     pub page: Option<Page>,
     view: Option<View>,
     loading: bool,
+    /// The last list could not be read.
+    unread: bool,
     /// A change runs on the worker; its steps and outcome come here.
     busy: bool,
+    /// Where the change that runs is answered. Nothing else starts until it
+    /// has ended.
+    running: Option<Spot>,
+    /// The address the last link went to.
+    sent_to: String,
     step: Option<Step>,
     editing: Option<Editing>,
     fields: [Draft; 3],
     inputs: [Draft; 2],
-    shown: bool,
     copied: bool,
     way: Option<Way>,
     /// The days a new method may remember this device for, as the running
@@ -200,7 +242,7 @@ pub(crate) struct Pane {
     step_scroll: i32,
     /// The pieces the sheet last laid out, which its controls paint from.
     laid: std::cell::RefCell<Vec<Piece>>,
-    note: Option<(bool, &'static str)>,
+    note: Option<Note>,
     polled: Option<u64>,
 }
 const POLL_MS: u64 = 30_000;
@@ -224,13 +266,11 @@ fn name(d: &mut Draft) -> Option<String> {
 pub(super) fn shift(list: &mut [Piece], dy: i32) {
     for p in list {
         match p {
-            Piece::Card(r)
-            | Piece::Rule(r)
-            | Piece::Button(r, ..)
+            Piece::Button(r, ..)
             | Piece::Field(r, ..)
             | Piece::Cells(r, ..)
-            | Piece::Meter(r, _)
             | Piece::Check(r, ..)
+            | Piece::Subject(r, ..)
             | Piece::Qr(r) => r.y += dy,
             Piece::Text(_, y, ..) | Piece::Icon(_, _, y, ..) => *y += dy,
             Piece::Said(..) => {}
@@ -244,6 +284,51 @@ impl Drop for Pane {
     }
 }
 impl Pane {
+    fn has_password(&self) -> bool {
+        self.view.as_ref().is_none_or(|v| v.account.has_password)
+    }
+    fn close_form(&mut self) {
+        self.editing = None;
+        self.wipe_fields();
+        stellarr_ui::text::clear_cache();
+    }
+    /// The two new passwords differ, said as soon as the second has a
+    /// letter in it.
+    pub(super) fn mismatch(&self) -> bool {
+        let [_, new, again] = &self.fields;
+        !again.body.is_empty() && new.body != again.body
+    }
+    /// The open form can be sent, as the web enables its button.
+    fn ready(&self, saved: &str) -> bool {
+        let [first, second, third] = [0, 1, 2].map(|i| self.fields[i].body.as_str());
+        if self.running.is_some() {
+            return false;
+        }
+        match self.editing {
+            Some(Editing::Password) => {
+                let long = rules::MIN_PASSWORD..=rules::MAX_PASSWORD;
+                long.contains(&second.encode_utf16().count())
+                    && second == third
+                    && (!first.is_empty() || !self.has_password())
+            }
+            Some(Editing::Email) => {
+                let new = first.trim();
+                !new.is_empty() && new != saved && (!second.is_empty() || !self.has_password())
+            }
+            Some(Editing::Link) => !first.trim().is_empty(),
+            None => false,
+        }
+    }
+    /// A box whose value was refused, or does not fit the one beside it.
+    pub(super) fn refused(&self, t: Target) -> bool {
+        let wrong = |spot| self.note == Some((spot, true, say::WRONG_CURRENT));
+        match (t, self.editing) {
+            (Target::Input(0), Some(Editing::Password)) => wrong(Spot::Password),
+            (Target::Input(2), Some(Editing::Password)) => self.mismatch(),
+            (Target::Input(1), Some(Editing::Email)) => wrong(Spot::Email),
+            _ => false,
+        }
+    }
     fn wipe_fields(&mut self) {
         for d in self.fields.iter_mut().chain(self.inputs.iter_mut()) {
             wipe(d)
@@ -252,7 +337,7 @@ impl Pane {
     fn masked(&self, t: Target) -> bool {
         match t {
             Target::Input(i) => match self.editing {
-                Some(Editing::Password) => !self.shown,
+                Some(Editing::Password) => true,
                 Some(Editing::Email) => i == 1,
                 _ => false,
             },
@@ -315,11 +400,12 @@ impl ChatScene {
     }
     fn security_send(&mut self, task: Task) {
         let a = &mut self.account;
+        a.running = Spot::of(&task);
         if task.restarts_session() {
             a.busy = true;
             a.trust = None;
             a.remember = false;
-            a.set_step(Some(Step::Waiting));
+            a.set_step(None);
         } else {
             a.loading = true;
         }
@@ -340,15 +426,22 @@ impl ChatScene {
         match result {
             ResultView::Security(view) => {
                 let finished = a.busy;
+                let spot = a.running.take();
                 a.busy = false;
                 a.loading = false;
+                a.unread = false;
                 if finished || matches!(a.step, Some(Step::Waiting)) {
                     a.set_step(None);
                 }
-                if let Some(message) = view.message {
-                    a.note = Some((false, message));
-                    if a.editing.take().is_some() {
-                        a.wipe_fields();
+                if let (Some(spot), Some(message)) = (spot, view.message) {
+                    // A list that changed says so itself, as on the web.
+                    let said =
+                        matches!(spot, Spot::Password | Spot::Email) || message == say::LINKED;
+                    a.note = said.then_some((spot, false, message));
+                    // An answer that comes after the other form was opened
+                    // leaves that one alone.
+                    if Spot::form(a.editing) == Some(spot) {
+                        a.close_form();
                     }
                 }
                 a.view = Some(*view);
@@ -360,8 +453,10 @@ impl ChatScene {
                 if !matches!(a.step, Some(Step::Confirm(_))) {
                     a.set_step(None);
                 }
-                if error != say::CANCELLED {
-                    a.note = Some((true, error));
+                match a.running.take() {
+                    Some(_) if error == say::CANCELLED => {}
+                    Some(spot) => a.note = Some((spot, true, error)),
+                    None => a.unread = true,
                 }
                 None
             }
@@ -465,7 +560,7 @@ impl ChatScene {
                 c.error = Some(message)
             }
             _ => {
-                a.note = Some((true, message));
+                a.note = Some((a.running.unwrap_or(Spot::Steps), true, message));
                 return;
             }
         }
@@ -528,44 +623,93 @@ impl ChatScene {
         }
     }
 
-    /// One pane laid out from `(x, y)` in a column `w` wide: its pieces and
-    /// where it ends.
-    pub(crate) fn security_pieces(&self, page: Page, x: i32, y: i32, w: u32) -> (Vec<Piece>, i32) {
-        let a = &self.account;
-        let mut f = Flow::new(x, y, w);
-        if let Some((bad, text)) = a.note {
-            // The web's result notes set 13 px.
-            f.text(
-                language::worker_message(text),
-                13,
-                if bad { RED } else { MINT },
-                14,
-            );
-        }
+    /// One pane's rows, and the controls in them.
+    pub(crate) fn security_rows(&self, page: Page, f: &mut Rows) -> Vec<Piece> {
+        let mut out = vec![];
         if self.sharing() {
-            f.text(
+            f.loose(
                 tr!(
                     "Zakończ udostępnianie ekranu, żeby zobaczyć zabezpieczenia konta.",
                     "Stop screen sharing to see the account's security.",
                     "Beenden Sie die Bildschirmfreigabe, um die Kontosicherheit zu sehen."
                 ),
-                15,
-                BODY,
-                0,
+                rows::NOTE.tint(BODY),
             );
-        } else if a.view.is_none() {
-            let text = if a.loading || a.page != Some(page) {
-                tr!("Wczytywanie…", "Loading…", "Wird geladen…")
-            } else {
-                web!("security.loadFailed")
-            };
-            f.text(text, 13, DIM, 0);
         } else if page == Page::Login {
-            self.login_page(&mut f)
+            self.login_page(f, &mut out)
         } else {
-            self.sessions_page(&mut f)
+            self.sessions_page(f, &mut out)
         }
-        (f.list, f.y)
+        out
+    }
+    /// The address on the account, known before the pane's own list is.
+    fn account_email(&self) -> &str {
+        let own = match &self.account.view {
+            Some(v) => v.me.email.as_deref(),
+            None => self.known_email(),
+        };
+        own.unwrap_or_default()
+    }
+    /// The control cannot be used now: another change runs, or its form is
+    /// not filled in. What only closes or opens a form always can.
+    pub(crate) fn security_off(&self, target: Target) -> bool {
+        let a = &self.account;
+        match target {
+            Target::Save => !a.ready(self.account_email()),
+            Target::Way(_)
+            | Target::Remove(_)
+            | Target::Regenerate
+            | Target::Unlink(_)
+            | Target::Link(_)
+            | Target::Revoke(_)
+            | Target::RevokeOthers
+            | Target::Untrust(_) => a.running.is_some() && a.step.is_none(),
+            Target::Primary => matches!(&a.step, Some(Step::Codes(c)) if !c.saved),
+            _ => false,
+        }
+    }
+    /// What a note says: the web's sentence for it, where it has one.
+    fn answer(&self, (spot, bad, message): Note) -> String {
+        let text = match (spot, bad, message) {
+            (Spot::Email, false, say::EMAIL_SENT) => {
+                let email = &self.account.sent_to;
+                return tr_fmt!(
+                    "Wysłaliśmy link na {email}. Adres zmieni się, gdy go otworzysz.",
+                    "We sent a link to {email}. The address changes when you open it.",
+                    "Wir haben einen Link an {email} geschickt. Die Adresse ändert sich, wenn Sie sie öffnen."
+                );
+            }
+            (Spot::Password, false, say::PASSWORD_CHANGED) => web!("account.passwordChanged"),
+            (Spot::Password, false, say::PASSWORD_SET) => web!("account.passwordSet"),
+            (Spot::Password | Spot::Email, true, say::WRONG_CURRENT) => {
+                web!("account.passwordWrongCurrent")
+            }
+            (Spot::Password, true, say::FRESH) if self.account.has_password() => {
+                web!("account.passwordSecondStep")
+            }
+            (Spot::Password, true, say::FRESH) => web!("account.passwordProofNeeded"),
+            (Spot::Password, true, say::SHORT) => web!("account.passwordTooShort"),
+            (Spot::Password, true, say::SAME_PASSWORD) => web!("account.passwordSame"),
+            (Spot::Email, true, say::FRESH) => web!("account.emailSecondStep"),
+            (Spot::Email, true, say::SAME_EMAIL) => web!("account.emailSame"),
+            (Spot::Email, true, say::TAKEN) => web!("account.emailTaken"),
+            (Spot::Email, true, say::NO_MAIL) => web!("account.emailMailUnavailable"),
+            // Whatever else went wrong, the web says the same.
+            (Spot::Password, true, m) if m != say::EXPIRED => {
+                if self.account.has_password() {
+                    web!("account.passwordChangeFailed")
+                } else {
+                    web!("account.passwordSetFailed")
+                }
+            }
+            (Spot::Email, true, m)
+                if m != say::EXPIRED && self.account.editing != Some(Editing::Link) =>
+            {
+                web!("account.emailSaveFailed")
+            }
+            _ => language::worker_message(message),
+        };
+        text.to_owned()
     }
     /// Remember what the sheet laid out, for painting its controls.
     pub(crate) fn keep_security_pieces(&self, pieces: Vec<Piece>) {
@@ -580,6 +724,10 @@ impl ChatScene {
         at: Rect,
         state: State,
     ) -> bool {
+        let state = State {
+            off: self.security_off(target),
+            ..state
+        };
         let laid = self.account.laid.borrow();
         let Some((r, _)) = laid
             .iter()
@@ -590,16 +738,24 @@ impl ChatScene {
         };
         let dy = at.y - r.y;
         let kit = self.kit(Place::Sheet, ROOM);
-        for piece in laid.iter() {
-            let own = match piece {
-                Piece::Text(x, y, ..) | Piece::Icon(_, x, y, ..) => r.contains(*x, *y),
-                other => other.target().is_some_and(|(_, t)| t == target),
-            };
-            if own {
-                let mut piece = piece.clone();
-                shift(std::slice::from_mut(&mut piece), dy);
-                self.paint_piece(s, &kit, &piece, None, state);
+        let draw = |s: &mut Surface| {
+            for piece in laid.iter() {
+                let own = match piece {
+                    Piece::Text(x, y, ..) | Piece::Icon(_, x, y, ..) => r.contains(*x, *y),
+                    other => other.target().is_some_and(|(_, t)| t == target),
+                };
+                if own {
+                    let mut piece = piece.clone();
+                    shift(std::slice::from_mut(&mut piece), dy);
+                    self.paint_piece(s, &kit, &piece, None, state);
+                }
             }
+        };
+        if state.off && matches!(target, Target::Way(_)) && r.height > 32 {
+            // `.sec-way:disabled`: the whole card at half strength.
+            s.group(Pose::faded(0.5), at, draw);
+        } else {
+            draw(s);
         }
         true
     }
@@ -619,10 +775,12 @@ impl ChatScene {
         if let Some((d, list)) = self.step_pieces().as_ref() {
             s.fill(
                 Rect::new(0, 0, self.geometry.w, self.geometry.h),
-                Color::rgba(0, 0, 0, 120),
+                self.appearance.tones.scrim_strong,
             );
-            s.rounded(*d, 14, ROOM);
-            s.border(*d, 14, 1, LINE);
+            // `--elev-modal`.
+            s.shadow(*d, 16, 34, 90, self.appearance.tones.elev_modal);
+            s.rounded(*d, 16, ROOM);
+            s.border(*d, 16, 1, self.appearance.tones.line_subtle);
             let qr = match &a.step {
                 Some(Step::Enter(e)) => e.qr.as_ref(),
                 _ => None,
@@ -635,12 +793,14 @@ impl ChatScene {
     /// step dialog takes all of it. A text box of the pane takes typing,
     /// editing keys and Enter; Escape closes an open form first.
     pub(crate) fn security_input(&mut self, e: &Event) -> bool {
-        if self.security_page().is_none() {
-            return false;
-        }
+        // A change goes on while another pane is looked at, and what it asks
+        // stands over that one.
         if self.account.step.is_some() {
             self.step_event(e);
             return true;
+        }
+        if self.security_page().is_none() {
+            return false;
         }
         if matches!(e, Event::Key(Key::Escape)) && self.account.editing.is_some() {
             self.security_activate(Target::Cancel);
@@ -670,10 +830,20 @@ impl ChatScene {
                         d.edit(*key)
                     }
                 }
+                if matches!(key, Key::Backspace | Key::Delete) {
+                    self.unsay();
+                }
             }
             _ => return false,
         }
         true
+    }
+    /// Typing in a form takes back what was said about it.
+    fn unsay(&mut self) {
+        let a = &mut self.account;
+        if a.note.is_some_and(|n| Spot::form(a.editing) == Some(n.0)) {
+            a.note = None;
+        }
     }
 
     fn step_event(&mut self, e: &Event) {
@@ -810,12 +980,16 @@ impl ChatScene {
                 32,
             ),
             (Target::Step(1), _) => (text.into(), 256),
-            (Target::Input(0), _) if editing == Some(Editing::Email) => (text.trim().into(), 254),
+            (Target::Input(0), _) if editing == Some(Editing::Email) => (text.trim().into(), 320),
             (Target::Input(0), _) if editing == Some(Editing::Link) => (text.trim().into(), 2048),
             _ => (text.into(), 1024),
         };
         let Some(d) = a.draft_mut(target) else { return };
         d.insert_limited(&text, limit);
+        if matches!(target, Target::Input(_)) {
+            self.unsay();
+            return;
+        }
         let full = target == Target::Step(0) && code == Some(6) && d.body.len() == 6;
         if full {
             // Checked as soon as the last digit is in, as on the web.
@@ -823,18 +997,23 @@ impl ChatScene {
         }
     }
 
-    fn confirm(&mut self, title: &str, detail: &str, action: &str, task: Task) {
-        self.account.set_step(Some(Step::Confirm(Box::new(Confirm {
-            title: title.into(),
-            detail: detail.into(),
-            action: action.into(),
-            task,
-        }))));
+    fn confirm(&mut self, confirm: Confirm) {
+        self.account
+            .set_step(Some(Step::Confirm(Box::new(confirm))));
         self.account.focus = Some(Target::Secondary);
     }
 
     /// A control of a pane or of its step dialog was pressed.
     pub(crate) fn security_activate(&mut self, target: Target) {
+        if self.security_off(target) {
+            return;
+        }
+        match target {
+            Target::Edit(kind) => return self.security_edit(kind),
+            Target::Cancel => return self.account.close_form(),
+            Target::Save => return self.security_save(),
+            _ => {}
+        }
         let a = &mut self.account;
         let Some(view) = &a.view else { return };
         let acc = &view.account;
@@ -855,31 +1034,41 @@ impl ChatScene {
             },
             Target::Remove(i) => {
                 let Some(m) = acc.methods.get(i) else { return };
-                let task = Task::RemoveMethod(m.id.clone());
-                self.confirm(
-                    web!("security.method.removeTitle"),
-                    web!("security.method.removeDetail"),
-                    web!("security.method.remove"),
-                    task,
-                );
+                let confirm = Confirm {
+                    title: web!("security.method.removeTitle").into(),
+                    detail: web!("security.method.removeDetail").into(),
+                    subject: Some((
+                        pages::method_name(m),
+                        pages::method_added(m),
+                        pages::method_glyph(m),
+                    )),
+                    action: web!("security.method.remove").into(),
+                    removes: true,
+                    task: Task::RemoveMethod(m.id.clone()),
+                };
+                self.confirm(confirm);
             }
-            Target::Regenerate => self.confirm(
-                web!("security.codes.regenerateTitle"),
-                web!("security.codes.regenerateDetail"),
-                web!("security.codes.regenerate"),
-                Task::Regenerate,
-            ),
+            Target::Regenerate => self.confirm(Confirm {
+                title: web!("security.codes.regenerateTitle").into(),
+                detail: web!("security.codes.regenerateDetail").into(),
+                subject: None,
+                action: web!("security.codes.regenerate").into(),
+                removes: false,
+                task: Task::Regenerate,
+            }),
             Target::Unlink(i) => {
                 let Some(identity) = acc.identities.get(i) else {
                     return;
                 };
-                let task = Task::Unlink(identity.id.clone(), None);
-                self.confirm(
-                    web!("security.identities.unlinkTitle"),
-                    web!("security.identities.unlinkDetail"),
-                    web!("security.identities.unlink"),
-                    task,
-                );
+                let confirm = Confirm {
+                    title: web!("security.identities.unlinkTitle").into(),
+                    detail: web!("security.identities.unlinkDetail").into(),
+                    subject: Some((identity.name.clone(), pages::linked(identity), "link")),
+                    action: web!("security.identities.unlink").into(),
+                    removes: true,
+                    task: Task::Unlink(identity.id.clone(), None),
+                };
+                self.confirm(confirm);
             }
             Target::Link(i) => {
                 let Some(provider) = acc.identity_providers.get(i) else {
@@ -889,43 +1078,33 @@ impl ChatScene {
                 // The browser links through a password sign-in, which an
                 // account without a password cannot make.
                 if !has_password {
-                    self.account.note = Some((true, say::LINK_IN_WEB));
+                    self.account.note = Some((Spot::Links, true, say::LINK_IN_WEB));
                     return;
                 }
                 self.security_send(Task::Link(id));
                 self.account.set_step(Some(Step::Browser(Some(name))));
             }
             Target::Revoke(i) => {
+                // Nothing is lost: that device signs in again.
                 let Some(session) = view.sessions.get(i) else {
                     return;
                 };
                 let task = Task::Revoke(session.id.clone());
-                let device = pages::device_label(&session.device);
-                self.confirm(
-                    &tr_fmt!(
-                        "Wylogować {device}?",
-                        "Sign out {device}?",
-                        "{device} abmelden?"
-                    ),
-                    tr!(
-                        "Ta sesja zostanie zakończona i trzeba będzie zalogować się na niej ponownie.",
-                        "That session ends and has to sign in again.",
-                        "Diese Sitzung endet und muss sich erneut anmelden."
-                    ),
-                    web!("security.sessions.signOut"),
-                    task,
-                );
+                self.security_send(task);
             }
-            Target::RevokeOthers => self.confirm(
-                web!("security.sessions.signOutOthersTitle"),
-                tr!(
+            Target::RevokeOthers => self.confirm(Confirm {
+                title: web!("security.sessions.signOutOthersTitle").into(),
+                detail: tr!(
                     "Zalogowana zostanie tylko ta aplikacja.",
                     "Only this app stays signed in.",
                     "Nur diese App bleibt angemeldet."
-                ),
-                web!("security.sessions.signOutOthers"),
-                Task::RevokeOthers,
-            ),
+                )
+                .into(),
+                subject: None,
+                action: web!("security.sessions.signOutOthers").into(),
+                removes: false,
+                task: Task::RevokeOthers,
+            }),
             Target::Untrust(i) => {
                 let Some(device) = acc.trusted_devices.get(i) else {
                     return;
@@ -933,79 +1112,55 @@ impl ChatScene {
                 let task = Task::Untrust(device.id.clone());
                 self.security_send(task);
             }
-            Target::Edit(kind) => {
-                let reopen = a.editing != Some(kind);
-                a.wipe_fields();
-                a.shown = false;
-                a.note = None;
-                a.editing = reopen.then_some(kind);
-                let first = usize::from(kind == Editing::Password && !has_password);
-                self.focus_security(reopen.then_some(Target::Input(first)));
-            }
-            Target::Cancel => {
-                a.editing = None;
-                a.wipe_fields();
-                stellarr_ui::text::clear_cache();
-            }
-            Target::Reveal => {
-                a.shown = !a.shown;
-                if !a.shown {
-                    // Shown passwords outside the built-in glyphs were shaped.
-                    stellarr_ui::text::clear_cache();
-                }
-            }
-            Target::Save => self.security_save(),
             Target::Input(_) | Target::Step(_) => {}
             _ => self.step_activate(target),
         }
     }
 
-    fn security_save(&mut self) {
+    /// Opens the form of one row, closing the other's.
+    fn security_edit(&mut self, kind: Editing) {
+        let saved = self.account_email().to_owned();
+        // A press leaves the keyboard where it was, as in a browser; someone
+        // on the keyboard goes on into the form.
+        let typing = self.keyed(true);
         let a = &mut self.account;
-        let Some(view) = &a.view else { return };
-        let has_password = view.account.has_password;
-        let problem = match a.editing {
-            Some(Editing::Password) => {
-                let new = a.fields[1].body.encode_utf16().count();
-                if !(rules::MIN_PASSWORD..=rules::MAX_PASSWORD).contains(&new) {
-                    Some(web!("account.passwordTooShort"))
-                } else if a.fields[1].body != a.fields[2].body {
-                    Some(web!("account.passwordMismatch"))
-                } else if has_password && a.fields[0].body.is_empty() {
-                    Some(web!("account.passwordWrongCurrent"))
-                } else {
-                    None
-                }
-            }
-            Some(Editing::Email) => {
-                let email = a.fields[0].body.trim();
-                (email.len() < 3 || !email.contains('@')).then_some(web!("account.emailSaveFailed"))
-            }
-            Some(Editing::Link) => a.fields[0]
-                .body
-                .is_empty()
-                .then_some("Wklej pełny link potwierdzający z tej instancji."),
-            None => return,
-        };
-        if let Some(problem) = problem {
-            a.note = Some((true, problem));
+        a.wipe_fields();
+        a.editing = Some(kind);
+        self.unsay();
+        let a = &mut self.account;
+        if kind == Editing::Email {
+            a.fields[0].insert_limited(&saved, 320);
+        }
+        let first = usize::from(kind == Editing::Password && !a.has_password());
+        self.focus_security(typing.then_some(Target::Input(first)));
+    }
+
+    fn security_save(&mut self) {
+        if self.security_off(Target::Save) {
             return;
         }
+        let a = &mut self.account;
+        let has_password = a.has_password();
+        // What was typed stays in the form until the change has gone
+        // through, so a wrong password does not take the rest with it.
+        let typed = |i: usize| Secret::new(a.fields[i].body.clone());
         let task = match a.editing {
-            Some(Editing::Password) if has_password => {
-                wipe(&mut a.fields[2]);
-                Task::Password(take(&mut a.fields[0]), take(&mut a.fields[1]))
-            }
-            Some(Editing::Password) => {
-                wipe(&mut a.fields[2]);
-                Task::FirstPassword(take(&mut a.fields[1]))
-            }
+            Some(Editing::Password) if has_password => Task::Password(typed(0), typed(1)),
+            Some(Editing::Password) => Task::FirstPassword(typed(1)),
             Some(Editing::Email) => {
-                let password = take(&mut a.fields[1]);
-                let password = (!password.reveal().is_empty()).then_some(password);
-                Task::Email(take(&mut a.fields[0]), password)
+                let new = a.fields[0].body.trim().to_owned();
+                if !new.contains('@') {
+                    // The browser says this over the field before anything
+                    // is sent.
+                    a.note = Some((Spot::Email, true, "Podaj adres e-mail."));
+                    return;
+                }
+                let password = has_password.then(|| typed(1));
+                a.sent_to.clone_from(&new);
+                Task::Email(Secret::new(new), password)
             }
-            _ => Task::ConfirmEmail(take(&mut a.fields[0])),
+            Some(Editing::Link) => Task::ConfirmEmail(typed(0)),
+            None => return,
         };
         self.security_send(task);
     }

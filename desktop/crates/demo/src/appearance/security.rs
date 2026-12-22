@@ -1,15 +1,15 @@
 //! The security and sessions panes, laid out by `settings_security`.
 //!
-//! Each pane receives the content column as a `Pane`. Its sections become the
-//! sheet's groups, rules, text and icons; its buttons and text boxes become
-//! `Target::Slot(page, id)` controls, with the id from
-//! `settings_security::Target::id`. Pressing one calls `security_action` and
-//! drawing one calls `paint_security_item`. Keys reach `security_key` before
-//! the sheet's own handling, answers for the active room pass
-//! `security_result` first, and `security_dirty` holds the sheet open while a
-//! change runs. Step dialogs are drawn over the sheet and take its input
-//! while open.
-use super::pane::{Decor, Item, Pane, Target};
+//! Each pane places its rows with [`Rows`] in the content column; its
+//! buttons and text boxes become `Target::Slot(page, id)` controls, with the
+//! id from `settings_security::Target::id`. Pressing one calls
+//! `security_action` and drawing one calls `paint_security_item`. Keys reach
+//! `security_key` before the sheet's own handling, answers for the active
+//! room pass `security_result` first, and `security_dirty` holds the sheet
+//! open while a change runs. Step dialogs are drawn over the sheet and take
+//! its input while open.
+use super::pane::{Item, Pane, Target};
+use super::rows::Rows;
 use super::*;
 use crate::settings_security::{self as account, Piece};
 use stellarr_client::chat_ops::ResultView;
@@ -39,39 +39,12 @@ impl ChatScene {
     }
     fn account_pane(&self, page: Page, p: &mut Pane) {
         let Some(pane) = shown(page) else { return };
-        let (pieces, bottom) = self.security_pieces(pane, p.x, p.y, p.width);
-        let end = p.end();
-        let controls: Vec<Rect> = pieces
-            .iter()
-            .filter_map(Piece::target)
-            .map(|c| c.0)
-            .collect();
-        // Text and icons inside a button are painted with it.
-        let free = |x: i32, y: i32| !controls.iter().any(|r| r.contains(x, y));
-        for piece in &pieces {
-            match piece {
-                Piece::Card(r) => p.decor.push(Decor::Group(*r)),
-                Piece::Rule(r) => p.decor.push(Decor::Rule(*r)),
-                Piece::Text(x, y, text, face, color) if free(*x, *y) => {
-                    p.decor
-                        .push(Decor::Text(*x, *y, end, text.clone().into(), *face, *color))
-                }
-                Piece::Icon(name, x, y, size, color) if free(*x, *y) => {
-                    p.decor.push(Decor::Icon(*x, *y, *size, name, *color))
-                }
-                Piece::Meter(r, score) => {
-                    for (bar, color) in account::meter(*r, *score) {
-                        p.decor.push(Decor::Bar(bar, color))
-                    }
-                }
-                other => {
-                    if let Some((r, t)) = other.target() {
-                        p.item(r, Target::Slot(page, t.id()), "")
-                    }
-                }
-            }
+        let mut rows = Rows::new(p, self.geometry.w);
+        let pieces = self.security_rows(pane, &mut rows);
+        rows.done();
+        for (r, t) in pieces.iter().filter_map(Piece::target) {
+            p.item(r, Target::Slot(page, t.id()), "");
         }
-        p.y = bottom;
         self.keep_security_pieces(pieces);
     }
     /// A `Target::Slot` of the security or sessions pane was pressed.
@@ -168,6 +141,19 @@ impl ChatScene {
     #[cfg(test)]
     pub(crate) fn scroll_security(&mut self, y: i32) {
         self.appearance.scroll = y
+    }
+    /// The words the open pane sets on the sheet, from the top down.
+    #[cfg(test)]
+    pub(crate) fn sheet_words(&self) -> Vec<String> {
+        self.settings_layout()
+            .decor
+            .iter()
+            .filter_map(|d| match d {
+                super::pane::Decor::Text(_, _, _, text, ..) => Some(text.to_string()),
+                super::pane::Decor::Wrap(_, text, ..) => Some(text.to_string()),
+                _ => None,
+            })
+            .collect()
     }
     /// The pane controls the sheet shows now.
     #[cfg(test)]

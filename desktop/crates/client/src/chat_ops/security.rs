@@ -26,6 +26,14 @@ pub enum Op {
 pub mod say {
     pub const FRESH: &str = "Potwierdź tożsamość przez MFA lub zaloguj się ponownie.";
     pub const WRONG_PASSWORD: &str = "To hasło nie pasuje.";
+    /// Refusals of a new password or address, each with the web's own
+    /// sentence on the page.
+    pub const WRONG_CURRENT: &str = "Sprawdź aktualne hasło.";
+    pub const SHORT: &str = "Nowe hasło jest za krótkie.";
+    pub const SAME_PASSWORD: &str = "Podaj inne hasło.";
+    pub const SAME_EMAIL: &str = "To już jest Twój adres.";
+    pub const TAKEN: &str = "Ten adres jest zajęty.";
+    pub const NO_MAIL: &str = "Wysyłka poczty jest niedostępna.";
     pub const LAST_PASSKEY: &str = "Ten klucz dostępu to jedyny sposób logowania na Twoje konto. Najpierw ustaw hasło albo połącz konto z dostawcą, a potem go usuń.";
     pub const LAST_REQUIRED: &str =
         "To ostatnia metoda, a serwer wymaga drugiego kroku. Najpierw dodaj inną.";

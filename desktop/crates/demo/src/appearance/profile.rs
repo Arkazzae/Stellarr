@@ -99,6 +99,12 @@ impl Profile {
         self.error = None;
     }
 }
+impl ChatScene {
+    /// The address on the account, once the account is known.
+    pub(crate) fn known_email(&self) -> Option<&str> {
+        self.appearance.profile.account.as_ref()?.email.as_deref()
+    }
+}
 /// Replaces the selection with as much of `text` as the limit leaves room
 /// for, as a web field with `maxLength` does with a paste.
 fn fit(d: &mut Draft, text: &str, limit: usize) {

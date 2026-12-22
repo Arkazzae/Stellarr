@@ -4,7 +4,6 @@
 //! Of what is typed only a new address and a passkey's name are read. The
 //! setup key and the recovery codes never leave: they are drawn as text
 //! pieces of their own, and nothing here reads those.
-use super::layout::Tone;
 use super::*;
 use crate::accessibility::typed::Wrap;
 use crate::accessibility::{Snapshot, Target as Access};
@@ -50,12 +49,11 @@ impl ChatScene {
             name: String::new(),
             about,
             toggled: None,
-            off: false,
+            off: self.security_off(target),
         };
         for piece in list {
             match piece {
-                Piece::Button(_, t, label, tone) if *t == target => {
-                    s.off = *tone == Tone::Off;
+                Piece::Button(_, t, label, _) if *t == target => {
                     s.name = label.clone();
                 }
                 Piece::Field(_, t, hint) if *t == target => {
@@ -150,13 +148,11 @@ impl ChatScene {
         true
     }
 
-    /// What the pane last said on top, read as it appears: a problem at
-    /// once, a done change politely.
-    pub(crate) fn security_note(&self) -> Option<(bool, &'static str)> {
+    /// What the pane last said about a change, read as it appears: a problem
+    /// at once, a done change politely.
+    pub(crate) fn security_note(&self) -> Option<(bool, String)> {
         self.security_page()?;
-        self.account
-            .note
-            .map(|(bad, text)| (bad, language::worker_message(text)))
+        self.account.note.map(|note| (note.1, self.answer(note)))
     }
 
     /// An open step as a dialog of its own in front of the sheet: its title,

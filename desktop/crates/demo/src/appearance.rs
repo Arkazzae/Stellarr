@@ -18,6 +18,7 @@ mod pages;
 mod pane;
 mod profile;
 mod question;
+pub(crate) mod rows;
 mod security;
 mod switches;
 mod voice;

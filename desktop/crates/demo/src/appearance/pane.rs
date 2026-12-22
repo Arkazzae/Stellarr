@@ -103,8 +103,6 @@ pub(super) enum Decor {
     Bio(Rect),
     /// The bio on the profile card, with its formatting and emoji.
     Card(Rect),
-    /// A small filled bar, like a segment of a strength meter.
-    Bar(Rect, Color),
     /// What the voice and the sounds panes draw besides their controls.
     Voice(Rect, super::voice::Part),
 }
@@ -993,9 +991,6 @@ impl ChatScene {
                 }
                 Decor::Card(r) => {
                     self.paint_card_bio(s, Rect::new(r.x, r.y - dy, r.width, r.height))
-                }
-                Decor::Bar(r, color) => {
-                    s.rounded(Rect::new(r.x, r.y - dy, r.width, r.height), 2, *color)
                 }
                 Decor::Voice(r, part) => {
                     self.paint_voice_part(s, Rect::new(r.x, r.y - dy, r.width, r.height), part)

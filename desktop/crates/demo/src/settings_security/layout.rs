@@ -3,6 +3,7 @@
 use super::*;
 use crate::controls::{Button, Kit, Look, Place, State, Well};
 use stellarr_ui::icons::draw as icon;
+use stellarr_ui::motion::FAST;
 use stellarr_ui::text::{Face, centred, in_input};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -12,8 +13,6 @@ pub(crate) enum Tone {
     /// The answer that removes something for good.
     Destroy,
     Quiet,
-    /// A main button not available yet, like the web's disabled one.
-    Off,
     /// A plain button with an icon before its words.
     With(&'static str),
     /// `.sec-way`: a card that is a button, its words laid on it.
@@ -23,7 +22,7 @@ impl Tone {
     /// The shared control it is, at the size of its height; none for a card.
     pub fn button(self, label: &str, height: u32) -> Option<Button<'_>> {
         let look = match self {
-            Tone::Primary | Tone::Off => Look::Primary,
+            Tone::Primary => Look::Primary,
             Tone::Plain | Tone::With(_) => Look::Plain,
             Tone::Destroy => Look::Destroy,
             Tone::Quiet => Look::Quiet,
@@ -42,16 +41,15 @@ impl Tone {
 }
 #[derive(Clone)]
 pub(crate) enum Piece {
-    Card(Rect),
-    Rule(Rect),
     Text(i32, i32, String, Face, Color),
     Icon(&'static str, i32, i32, u32, Color),
     Button(Rect, Target, String, Tone),
     Field(Rect, Target, String),
     Cells(Rect, Target, usize),
-    Meter(Rect, u8),
     Check(Rect, Target, bool, String),
     Qr(Rect),
+    /// The row a question is about: its icon, its name and a line about it.
+    Subject(Rect, &'static str, String, String),
     /// Words for a screen reader that are not drawn as one: see [`Said`].
     Said(Said, String),
 }
@@ -114,96 +112,16 @@ impl Flow {
         }
         y
     }
-    pub fn text(&mut self, text: &str, size: u32, color: Color, gap: i32) {
-        self.y = self.para(self.x, self.y, self.w, text, size, color) + gap;
-    }
-    /// A section's name above its box, placed as the settings sheet places
-    /// it: `.sc-h`, 14/600.
-    pub fn heading(&mut self, text: &str) {
-        self.list.push(Piece::Text(
-            self.x + 4,
-            self.y + 6,
-            text.to_owned(),
-            Face::new(14, 600),
-            INK,
-        ));
-        self.y += 38;
-    }
     pub fn button(&mut self, r: Rect, target: Target, label: &str, tone: Tone) {
         self.list
             .push(Piece::Button(r, target, label.to_owned(), tone));
     }
 }
 
-/// The width of a pane's button of the web's `size="sm"`, 32 px high.
-pub(super) fn button_width(label: &str) -> u32 {
-    Tone::Plain.width(label, Place::Sheet, 32)
-}
-
-/// A row of a card: icon, title, detail and an optional action on the right.
-/// The title is 14 px at `weight`: 550 under `.sec-copy`, 600 in the
-/// session and device lists, 400 in the history. The detail is `small` px:
-/// 12 under `.sec-copy`, 13 in the session, device and history lists.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn row(
-    f: &mut Flow,
-    x: i32,
-    w: u32,
-    glyph: &'static str,
-    (title, weight): (&str, u16),
-    (detail, small): (&str, u32),
-    detail_color: Color,
-    action: Option<(Target, &str, Tone)>,
-) {
-    let top = f.y;
-    let button = action.map(|(_, label, _)| button_width(label)).unwrap_or(0);
-    let narrow = w < 420 && button > 0;
-    let text_w = if narrow {
-        w.saturating_sub(34)
-    } else {
-        w.saturating_sub(34 + button + 12)
-    };
-    f.list.push(Piece::Icon(glyph, x, top + 2, 18, LILAC));
-    let mut y = f.para_in(x + 30, top, text_w, title, Face::new(14, weight), INK);
-    if !detail.is_empty() {
-        y = f.para(x + 30, y + 2, text_w, detail, small, detail_color);
-    }
-    if let Some((target, label, tone)) = action {
-        let r = if narrow {
-            let r = Rect::new(x + 30, y + 8, button, 32);
-            y = r.y + 32;
-            r
-        } else {
-            Rect::new(x + w as i32 - button as i32, top - 2, button, 32)
-        };
-        f.button(r, target, label, tone);
-        f.list
-            .push(Piece::Said(Said::About(target), title.to_owned()));
-        y = y.max(top + 30);
-    }
-    f.y = y.max(top + 22);
-}
-
 /// The web's `formatShortDate`, "1.12.2026", as every security list
 /// writes its dates.
 pub(super) fn date(value: &str) -> String {
     stellarr_client::chat_ops::agenda::clock::short_date(value)
-}
-
-/// The strength meter's three bars: lit up to `score`, coloured by it.
-pub(crate) fn meter(r: Rect, score: u8) -> [(Rect, Color); 3] {
-    let gap = 6;
-    let w = r.width.saturating_sub(2 * gap) / 3;
-    [0u8, 1, 2].map(|i| {
-        let bar = Rect::new(r.x + (u32::from(i) * (w + gap)) as i32, r.y, w, r.height);
-        let color = match (i < score, score) {
-            (false, _) => LINE,
-            (true, 1) => RED,
-            (true, 2) => LILAC,
-            _ => MINT,
-        };
-        (bar, color)
-    })
 }
 
 impl ChatScene {
@@ -226,7 +144,7 @@ impl ChatScene {
                     hot,
                     down: hot && a.pressed == Some(t),
                     focus: a.focus == Some(t),
-                    off: false,
+                    off: self.security_off(t),
                 }
             });
             self.paint_piece(s, &kit, piece, qr, state);
@@ -249,25 +167,20 @@ impl ChatScene {
         };
         let a = &self.account;
         match piece {
-            Piece::Card(r) => {
-                s.rounded(*r, 12, PANEL);
-                s.border(*r, 12, 1, LINE);
-            }
-            Piece::Rule(r) => s.fill(*r, LINE),
             Piece::Said(..) => {}
             Piece::Text(x, y, text, face, color) => face.draw(s, *x, *y, text, *color),
             Piece::Icon(name, x, y, size, color) => icon(s, name, *x, *y, *size, *color),
-            Piece::Button(r, _, label, t) => match t.button(label, r.height) {
-                Some(b) => {
-                    let off = *t == Tone::Off;
-                    kit.button(s, *r, &b, State { off, ..keyed });
-                }
+            Piece::Button(r, target, label, t) => match t.button(label, r.height) {
+                Some(b) => kit.button(s, *r, &b, keyed),
                 None => {
-                    let (fill, line) = if state.hot {
+                    let (fill, line) = if state.hot && !state.off {
                         (SOFT, BRAND)
                     } else {
                         (ROOM, self.appearance.tones.line_subtle)
                     };
+                    let id = target.id();
+                    let fill = s.ease("way fill", id, fill, FAST);
+                    let line = s.ease("way line", id, line, FAST);
                     s.rounded(*r, 10, fill);
                     s.border(*r, 10, 1, line);
                     if keyed.focus {
@@ -276,21 +189,20 @@ impl ChatScene {
                 }
             },
             Piece::Field(r, target, hint) => {
-                let well = if kit.place() == Place::Auth {
-                    Well::Auth
-                } else {
-                    Well::Set
-                };
-                kit.field(s, *r, well, state, false);
+                let sheet = kit.place() == Place::Sheet;
+                let well = if sheet { Well::Set } else { Well::Auth };
+                kit.field(s, *r, well, state, a.refused(*target));
                 let Some((draft, masked)) = a.draft(*target) else {
                     return;
                 };
                 let inner = Rect::new(r.x + 14, r.y, r.width.saturating_sub(28), r.height);
                 s.with_clip(inner, |s| {
-                    // The web's fields set 14/400.
-                    let ty = r.y + in_input(14, r.height);
-                    if draft.body.is_empty() {
-                        draw(s, inner.x, ty, hint, 14, DIM);
+                    // The web's fields set 14/400, and 16 on a phone.
+                    let size = if sheet && r.height > 46 { 16 } else { 14 };
+                    let face = Face::new(size, 400);
+                    let ty = r.y + in_input(size, r.height);
+                    if draft.body.is_empty() && !sheet {
+                        face.draw(s, inner.x, ty, hint, DIM);
                     }
                     let shown;
                     let (body, at) = if masked {
@@ -300,15 +212,15 @@ impl ChatScene {
                     } else {
                         (draft.body.as_str(), draft.caret)
                     };
-                    let caret = caret_x(body, 14, at);
+                    let caret = face.caret_x(body, at);
                     let start =
                         inner.x - caret.saturating_sub(inner.width.saturating_sub(4)) as i32;
                     if focused && draft.anchor.is_some() {
-                        s.fill(Rect::new(inner.x, ty, inner.width, 18), BRAND)
+                        s.fill(Rect::new(inner.x, ty, inner.width, size + 4), BRAND)
                     }
-                    draw(s, start, ty, body, 14, INK);
+                    face.draw(s, start, ty, body, INK);
                     if focused {
-                        s.fill(Rect::new(start + caret as i32, ty, 1, 18), LILAC)
+                        s.fill(Rect::new(start + caret as i32, ty, 1, size + 4), INK)
                     }
                 });
             }
@@ -351,17 +263,22 @@ impl ChatScene {
                     }
                 }
             }
-            Piece::Meter(r, score) => {
-                for (bar, color) in meter(*r, *score) {
-                    s.rounded(bar, 2, color);
-                }
-            }
             Piece::Check(r, _, on, label) => {
                 kit.check(s, Rect::new(r.x, r.y + 3, 17, 17), *on, keyed);
                 let text_w = r.width.saturating_sub(30);
                 for (i, line) in wrap(label, 14, text_w).enumerate() {
                     draw(s, r.x + 30, r.y + 3 + 20 * i as i32, line, 14, BODY);
                 }
+            }
+            Piece::Subject(r, glyph, name, detail) => {
+                s.rounded(*r, 10, FIELD);
+                s.border(*r, 10, 1, self.appearance.tones.line_subtle);
+                let tile = Rect::new(r.x + 13, r.y + 12, 36, 36);
+                s.rounded(tile, 10, OVER);
+                icon(s, glyph, tile.x + 9, tile.y + 9, 18, BODY);
+                let (x, end) = (tile.x + 48, r.x + r.width as i32 - 13);
+                view::label_face(s, x, r.y + 11, end, name, Face::new(14, 600), INK);
+                view::label(s, x, r.y + 31, end, detail, 13, DIM);
             }
             Piece::Qr(r) => {
                 // Dark modules on white with a quiet zone of four, as scanners expect.

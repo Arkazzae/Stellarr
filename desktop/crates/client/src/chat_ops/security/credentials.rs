@@ -38,9 +38,9 @@ pub(crate) async fn change_password(
     let answer: Answer = crate::http::decode(reply).await?;
     match answer.result.as_str() {
         "changed" => cookie.ok_or(crate::SESSION),
-        "too-short" => Err("Nowe hasło jest za krótkie."),
-        "same-as-current" => Err("Podaj inne hasło."),
-        "wrong-current" => Err("Sprawdź aktualne hasło."),
+        "too-short" => Err(say::SHORT),
+        "same-as-current" => Err(say::SAME_PASSWORD),
+        "wrong-current" => Err(say::WRONG_CURRENT),
         "second-step-required" => Err(FRESH),
         _ => Err(INVALID),
     }
@@ -128,10 +128,10 @@ pub(crate) async fn apply(api: &Api, op: Op) -> ResultWire<&'static str> {
         "changed" => Ok("Potwierdzono adres e-mail."),
         "sent" => Ok("Sprawdź pocztę i potwierdź zmianę."),
         "invalid" => Err("Link jest nieprawidłowy lub wygasł."),
-        "same" => Err("To już jest Twój adres."),
-        "taken" => Err("Ten adres jest zajęty."),
-        "wrong-password" => Err("Sprawdź aktualne hasło."),
-        "mail-unavailable" => Err("Wysyłka poczty jest niedostępna."),
+        "same" => Err(say::SAME_EMAIL),
+        "taken" => Err(say::TAKEN),
+        "wrong-password" => Err(say::WRONG_CURRENT),
+        "mail-unavailable" => Err(say::NO_MAIL),
         "second-step-required" => Err(FRESH),
         _ => Err(INVALID),
     }

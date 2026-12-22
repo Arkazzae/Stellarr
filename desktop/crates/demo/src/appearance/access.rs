@@ -118,12 +118,12 @@ impl ChatScene {
         } else {
             None
         };
-        // The security panes say on top whether a change was done or refused.
-        let note = self.security_note();
-        let said = note.map(|(_, text)| text);
-        if let Some(text) = a.error.or(a.profile.error).or(status).or(said) {
+        // The security panes say whether a change was done or refused.
+        let (refused, said) = self.security_note().unzip();
+        let own = a.error.or(a.profile.error).or(status);
+        if let Some(text) = own.map(str::to_owned).or(said) {
             let mut node = accesskit::Node::new(Role::Status);
-            let refused = note.is_some_and(|(bad, _)| bad);
+            let refused = refused.unwrap_or(false);
             node.set_live(if a.error.is_some() || a.profile.blocked || refused {
                 Live::Assertive
             } else {

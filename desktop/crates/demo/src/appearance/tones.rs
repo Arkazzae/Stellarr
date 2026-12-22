@@ -53,6 +53,8 @@ pub(crate) struct Tones {
     /// `--danger-line`: the danger colour as chosen, under what destroys and
     /// round what refuses.
     pub danger_line: Color,
+    /// `--warn-text`: a sentence that asks for attention, not an error.
+    pub warn_text: Color,
     /// `--accent-edge`, `--neutral-edge` and `--danger-edge`: the solid edge
     /// a standing button sinks onto.
     pub accent_edge: Color,
@@ -63,6 +65,15 @@ pub(crate) struct Tones {
 fn rgba(n: u32) -> Color {
     let [r, g, b, a] = n.to_be_bytes();
     Color::rgba(r, g, b, a)
+}
+/// White or black, whichever reads better on `ground`.
+fn lettering(ground: u32) -> u32 {
+    let on = |c| contrast(color(ground), c);
+    if on(WHITE) >= on(rgb(0, 0, 0)) {
+        0xffffff
+    } else {
+        0
+    }
 }
 impl Tones {
     pub fn of(theme: &Theme, light: bool) -> Self {
@@ -82,11 +93,7 @@ impl Tones {
             // Colours of one's own may be pale under the dark scheme too, so
             // their lines lean on whichever text reads there.
             (false, true, Some(r)) => {
-                let ink = if contrast(color(r[0]), WHITE) >= contrast(color(r[0]), rgb(0, 0, 0)) {
-                    0xffffff
-                } else {
-                    0
-                };
+                let ink = lettering(r[0]);
                 (color(mixed(ink, 32, r[0])), color(mixed(ink, 58, r[0])))
             }
         };
@@ -152,6 +159,12 @@ impl Tones {
             elev_pop: cast(115, 36),
             elev_modal: cast(158, 61),
             danger_line: color(danger),
+            // High contrast leaves this one as it is.
+            warn_text: color(match (light, ramp) {
+                (true, _) => mixed(warning, 62, 0),
+                (false, None) => mixed(warning, 72, 0xffffff),
+                (false, Some(r)) => mixed(warning, 72, lettering(r[0])),
+            }),
             accent_edge: color(mixed(
                 if light { mixed(accent, 76, 0) } else { accent },
                 60,
@@ -360,6 +373,25 @@ mod tests {
                 [128, 140, 128, 115, 158]
             };
             assert_eq!(casts.map(|c| c.a), want);
+        }
+    }
+    /// The same for `--warn-text`, dark and light: high contrast leaves it.
+    const WARNING: [[u32; 2]; 7] = [
+        [0xf5c87a, 0x7e5c15],
+        [0xf5c87a, 0x7e5c15],
+        [0xf5c87a, 0x7e5c15],
+        [0xedc87d, 0x785b1a],
+        [0xffca75, 0x865c08],
+        [0xdfb66f, 0x6d4e0c],
+        [0x755404, 0x5f4303],
+    ];
+    #[test]
+    fn every_theme_warns_in_the_words_colour_of_a_browser() {
+        for row in 0..CHROME.len() {
+            let (theme, light) = themed(row);
+            let got = Tones::of(&theme, light).warn_text;
+            let want = WARNING[row / 4][usize::from(light)];
+            assert!(near(got, want << 8 | 255), "row {row}: {got:?}");
         }
     }
     /// The same for `--text`, `--text-muted`, `--text-faint`, `--line`,
