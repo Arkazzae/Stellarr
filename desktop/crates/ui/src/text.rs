@@ -83,6 +83,10 @@ impl Face {
     pub const fn line_in(self, line: u32, y: i32, height: u32) -> LineBox {
         LineBox::laid(self.half as u32, line, y, 100 * height as i32 - line as i32)
     }
+    /// [LineBox::below] for text in this face, half pixels included.
+    pub const fn line_below(self, line: u32, y: i32, below: i32) -> LineBox {
+        LineBox::laid(self.half as u32, line, y, 2 * below)
+    }
     fn font(self) -> Font {
         let half = if self.half > MAX_HALF {
             MAX_HALF

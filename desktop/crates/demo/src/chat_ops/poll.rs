@@ -13,7 +13,7 @@ use stellarr_client::chat_ops::{
     },
     polls,
 };
-use stellarr_ui::text::{Face, centred_in};
+use stellarr_ui::text::{Face, LineBox};
 mod access;
 mod paint;
 #[cfg(test)]
@@ -46,10 +46,10 @@ const WORDS: Face = Face::new(14, 400);
 const WINNER: Face = Face::new(14, 600);
 const SHARE: Face = Face::new(13, 600).tabular();
 const FOOT: Face = Face::new(12, 400).tabular();
-/// `.action` and the names of `.tip` are 12.5 px at 550, the rest of the
-/// tip and the refusal 12.5 px plain; sizes stay whole.
-const ACTION: Face = Face::new(13, 550);
-const SMALL: Face = Face::new(13, 400);
+/// `.action` and the names of `.tip`, then the rest of the tip and the
+/// refusal.
+const ACTION: Face = Face::new(12, 550).and_a_half();
+const SMALL: Face = Face::new(12, 400).and_a_half();
 
 /// What takes the pointer or the keyboard on a card.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -324,10 +324,10 @@ struct Layout<'a> {
 const fn px(hundredths: u32) -> i32 {
     (hundredths as i32 + 50) / 100
 }
-/// Where to draw text of `size` whose line box, `line` hundredths tall,
-/// starts at `top`.
-const fn line_y(top: u32, size: u32, line: u32) -> i32 {
-    px(top) + centred_in(size, line, line / 100)
+/// The line of `face`, `line` hundredths tall, that starts `top` hundredths
+/// under `y`.
+const fn line_at(face: Face, y: i32, top: u32, line: u32) -> LineBox {
+    face.line_below(line, y, top as i32)
 }
 
 fn layout<'a>(p: &'a Poll, c: &'a Card, w: u32) -> Layout<'a> {

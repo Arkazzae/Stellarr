@@ -147,10 +147,10 @@ impl ChatScene {
         s.rounded(card, 10, PANEL);
         s.border(card, 10, 1, tones.line_subtle);
         icon(s, "chart", left, y0 + px(l.kind + 180), 14, DIM);
-        let y = y0 + line_y(l.kind, 11, 1760);
+        let y = line_at(KIND, y0, l.kind, 1760);
         KIND.draw(s, left + 20, y, &kind_words(p, c).to_uppercase(), DIM);
         for (n, line) in l.question.iter().enumerate() {
-            let y = y0 + line_y(l.question_top + 2025 * n as u32, 15, 2025);
+            let y = line_at(QUESTION, y0, l.question_top + 2025 * n as u32, 2025);
             QUESTION.draw(s, left, y, line, INK);
         }
 
@@ -175,19 +175,19 @@ impl ChatScene {
                 if transcript::custom_code(e).is_some() {
                     images::draw_emoji(s, &self.images.emoji, e, r);
                 } else {
-                    draw(s, r.x, r.y + centred_in(16, 1600, 16), e, 16, INK);
+                    draw(s, r.x, LineBox::centred_in(16, 1600, r.y, 16), e, 16, INK);
                 }
             }
             let face = if win { WINNER } else { WORDS };
             for (k, line) in row.lines.iter().enumerate() {
-                let y = y0 + line_y(row.top + 2240 * k as u32, 14, 2240);
+                let y = line_at(face, y0, row.top + 2240 * k as u32, 2240);
                 face.draw(s, x0 + row.x, y, line, INK);
             }
             if let Some((text, top, track)) = &row.result {
                 let end = left + (l.card.width as i32 - 2 * (1 + PAD_X));
                 let x = end - SHARE.width(text) as i32;
                 let tone = if own || win { INK } else { BODY };
-                SHARE.draw(s, x, y0 + line_y(*top, 13, 2080), text, tone);
+                SHARE.draw(s, x, line_at(SHARE, y0, *top, 2080), text, tone);
                 let track = on(*track);
                 s.rounded(track, 3, OVER);
                 let part = share(a.votes, p.voters).min(100) as f32;
@@ -202,7 +202,7 @@ impl ChatScene {
         }
 
         for (text, x, top) in [&l.count, &l.when] {
-            FOOT.draw(s, x0 + x, y0 + line_y(*top, 12, 1920), text, DIM);
+            FOOT.draw(s, x0 + x, line_at(FOOT, y0, *top, 1920), text, DIM);
         }
         // Its opacity is 0.7.
         s.rounded(on(l.dot), 1, shell::fade(self.rail_tone(DIM), 178));
@@ -213,7 +213,7 @@ impl ChatScene {
             }
         }
         for (n, line) in l.problem.iter().enumerate() {
-            let y = y0 + line_y(l.problem_top + 2000 * n as u32, 13, 2000);
+            let y = line_at(SMALL, y0, l.problem_top + 2000 * n as u32, 2000);
             SMALL.draw(s, left, y, line, RED);
         }
     }
@@ -251,7 +251,7 @@ impl ChatScene {
         if let Some(fill) = fill {
             s.rounded(r, 6, fill);
         }
-        let y = r.y + centred_in(ACTION.size(), 2000, r.height);
+        let y = ACTION.line_in(2000, r.y, r.height);
         ACTION.draw(s, r.x + 10, y, b.label, ink);
     }
     /// Draws who chose the answer pointed at. It hangs over the rows below,
@@ -280,7 +280,7 @@ impl ChatScene {
         }
         for (n, line) in tip.lines.iter().enumerate() {
             let mut x = tip.x;
-            let y = tip.top + 20 * n as i32 + centred_in(SMALL.size(), 2000, 20);
+            let y = SMALL.line_in(2000, tip.top + 20 * n as i32, 20);
             for (text, name) in line {
                 let face = run_face(*name);
                 face.draw(s, x, y, text, if *name { INK } else { BODY });

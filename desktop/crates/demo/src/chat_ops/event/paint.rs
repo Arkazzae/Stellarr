@@ -3,9 +3,15 @@ use super::*;
 use crate::controls::{self, State};
 use stellarr_ui::icons::draw as icon;
 
-/// The leaf's weekday is 10.5 px at 700 and its day 21, set solid.
-const WEEKDAY: Face = Face::new(10, 700).tracking(60);
-const DAY: Face = Face::new(21, 700);
+/// `.leaf`: the weekday and the day, on a card and in the list.
+const LEAF_FACES: [Face; 2] = [
+    Face::new(10, 700).and_a_half().tracking(60),
+    Face::new(21, 700),
+];
+const PAGE_FACES: [Face; 2] = [
+    Face::new(9, 700).and_a_half().tracking(60),
+    Face::new(17, 700),
+];
 
 impl Card {
     /// The card itself when it is drawn at `at`.
@@ -26,7 +32,15 @@ impl ChatScene {
         over: bool,
     ) {
         let tones = &self.appearance.tones;
-        let radius = if r.width < LEAF { 9 } else { 10 };
+        let small = r.width < LEAF;
+        let radius = if small { 9 } else { 10 };
+        // Under the border and 3 px of padding the weekday at 1.6, then the
+        // day's own padding.
+        let ([name, number], line, under) = if small {
+            (PAGE_FACES, 1520, 100 + 300 + 1520 + 200 + 500)
+        } else {
+            (LEAF_FACES, 1680, 100 + 300 + 1680 + 200 + 600)
+        };
         s.rounded(r, radius, FIELD);
         let inside = Rect::new(r.x + 1, r.y + 1, r.width - 2, r.height - 2);
         let tone = if over { tones.line_strong } else { BRAND };
@@ -35,17 +49,10 @@ impl ChatScene {
         });
         s.border(r, radius, 1, tones.line_subtle);
         let middle = |face: Face, text: &str| r.x + (r.width as i32 - face.width(text) as i32) / 2;
-        let y = r.y + 4 + centred_in(WEEKDAY.size(), 1680, 17);
-        WEEKDAY.draw(s, middle(WEEKDAY, weekday), y, weekday, ON_BRAND);
-        let (face, size) = if r.width < LEAF {
-            (Face::new(17, 700), 17)
-        } else {
-            (DAY, 21)
-        };
-        let rest = r.height as i32 - 1 - band as i32;
-        let y = r.y + band as i32 + (rest - size as i32) / 2;
-        let y = y + centred_in(face.size(), 100 * size, size);
-        face.draw(s, middle(face, day), y, day, INK);
+        let y = line_at(name, r.y, 400, line);
+        name.draw(s, middle(name, weekday), y, weekday, ON_BRAND);
+        let y = line_at(number, r.y, under, 100 * number.size());
+        number.draw(s, middle(number, day), y, day, INK);
     }
     /// Draws a card at `at`.
     pub(in crate::chat_ops) fn paint_event(&self, s: &mut Surface, c: &Card, at: &Place) {
@@ -56,7 +63,7 @@ impl ChatScene {
         let live = |level: u8| shell::fade(self.rail_tone(MINT), level);
         let words = |s: &mut Surface, lines: &Lines, face: Face, tall: u32, ink: Color| {
             for (n, line) in lines.text.iter().enumerate() {
-                let y = at.y + line_y(lines.top + tall * n as u32, face.size(), tall);
+                let y = line_at(face, at.y, lines.top + tall * n as u32, tall);
                 face.draw(s, at.x + lines.x, y, line, ink);
             }
         };
@@ -83,7 +90,7 @@ impl ChatScene {
             if l.phase == Phase::Live {
                 s.rounded(Rect::new(r.x + 8, r.y + 8, 6, 6), 3, MINT);
             }
-            let y = r.y + centred_in(LABEL.size(), 1840, PILL);
+            let y = LABEL.line_in(1840, r.y, PILL);
             LABEL.draw(s, x, y, label, ink);
         }
         words(s, &l.when, WORDS, 2080, BODY);
@@ -106,7 +113,7 @@ impl ChatScene {
                 self.rail_ring(s, r, 7, 2, false);
             }
         }
-        words(s, &l.about, WORDS, 2025, BODY);
+        words(s, &l.about, ABOUT, 2025, BODY);
 
         if let Some(foot) = &l.foot {
             let line = Rect::new(card.x + 1, at.y + foot.line, card.width - 2, 1);
@@ -130,7 +137,7 @@ impl ChatScene {
                 self.paint_act(s, r, label, *act, state);
             }
         }
-        words(s, &l.problem, WORDS, 2000, RED);
+        words(s, &l.problem, PROBLEM, 2000, RED);
     }
     fn paint_act(&self, s: &mut Surface, r: Rect, label: &str, act: Act, state: State) {
         let (fill, line, ink, mark) = match act {
@@ -168,7 +175,7 @@ impl ChatScene {
                 seen(ink),
             );
         }
-        let y = r.y + centred_in(ACTION.size(), 2160, r.height);
+        let y = ACTION.line_in(2160, r.y, r.height);
         ACTION.draw(s, x + mark, y, label, seen(ink));
         if state.focus && !state.off {
             self.rail_ring(s, r, radius, 2, false);

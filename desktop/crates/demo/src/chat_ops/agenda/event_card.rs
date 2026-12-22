@@ -1,7 +1,7 @@
 //! One event's card in a window over the room, the question before it is
 //! cancelled, and the list of the coming ones, as the web draws them.
 use super::*;
-use crate::chat_ops::event::{Card, OVER_CARD, Phase, leaf, line_y, list_line, phase, px};
+use crate::chat_ops::event::{Card, OVER_CARD, Phase, leaf, line_at, list_line, phase, px};
 use crate::chat_ops::{EventHome, EventPart, EventPlace};
 use crate::controls::{Button, Look};
 use stellarr_client::chat_ops::agenda::{
@@ -9,7 +9,7 @@ use stellarr_client::chat_ops::agenda::{
     clock::{TimeZone, Timestamp},
     events::Version,
 };
-use stellarr_ui::text::{Face, centred_in};
+use stellarr_ui::text::Face;
 
 /// `text` cut to `limit` pixels with an ellipsis.
 pub(super) fn elide(text: &str, size: u32, limit: u32) -> String {
@@ -33,10 +33,9 @@ const LIST: u32 = 340;
 /// A row's calendar leaf, and how tall a row is before the events are read.
 const PAGE: (u32, u32) = (42, 50);
 const WAITING: u32 = 70;
-/// Its name, 14 px at 600, what is under it at 12.5 px, the mark at its end
-/// and "Nowe".
+/// Its name, what is under it, the mark at its end and "Nowe".
 const NAME: Face = Face::new(14, 600);
-const ABOUT: Face = Face::new(13, 400);
+const ABOUT: Face = Face::new(12, 400).and_a_half();
 const MARK: Face = Face::new(12, 600);
 const CREATE: Face = Face::new(13, 550);
 
@@ -64,11 +63,12 @@ impl Window {
         }
     }
 }
-/// The words that an event is gone and the way out, on the page.
+/// The words that an event is gone, each line as many hundredths of a pixel
+/// under the frame's top, and the way out.
 struct Gone {
     frame: Rect,
-    title: Vec<(i32, &'static str)>,
-    body: Vec<(i32, &'static str)>,
+    title: Vec<(u32, &'static str)>,
+    body: Vec<(u32, &'static str)>,
     close: Rect,
 }
 /// Its `h2`: 17 px at 650, set at 1.6.
@@ -125,20 +125,19 @@ impl ChatScene {
         let lines = |at: &mut u32, face: Face, text: &'static str, tall: u32| {
             let mut out = vec![];
             for line in face.wrap(text, inner).filter(|line| !line.is_empty()) {
-                out.push((line_y(*at, face.size(), tall), line));
+                out.push((*at, line));
                 *at += tall;
             }
             out
         };
-        let mut title = lines(&mut at, TITLE, web!("event.goneTitle"), 2720);
+        let title = lines(&mut at, TITLE, web!("event.goneTitle"), 2720);
         at += 1000;
-        let mut body = lines(&mut at, BODY_TEXT, web!("event.goneBody"), 2100);
+        let body = lines(&mut at, BODY_TEXT, web!("event.goneBody"), 2100);
         at += 1600;
         let foot = px(at);
         let h = foot as u32 + 36 + 23;
         let x = (g.w as i32 - w as i32) / 2;
         let y = ((g.h as i32 - h as i32) / 2).max(24);
-        (title.iter_mut().chain(&mut body)).for_each(|(at, _)| *at += y);
         let button = Button::new(Look::Plain, web!("common.close"));
         let wide = crate::controls::Place::Room.width(&button);
         Some(Gone {
@@ -170,9 +169,13 @@ impl ChatScene {
         s.rounded(l.frame, 14, ROOM);
         s.border(l.frame, 14, 1, tones.line_subtle);
         let x = l.frame.x + 25;
-        for (lines, face, ink) in [(&l.title, TITLE, INK), (&l.body, BODY_TEXT, BODY)] {
-            for (y, line) in lines {
-                face.draw(s, x, *y, line, ink);
+        let words = [
+            (&l.title, TITLE, 2720, INK),
+            (&l.body, BODY_TEXT, 2100, BODY),
+        ];
+        for (lines, face, tall, ink) in words {
+            for (top, line) in lines {
+                face.draw(s, x, line_at(face, l.frame.y, *top, tall), line, ink);
             }
         }
         let kit = self.kit(crate::controls::Place::Room, ROOM);
@@ -436,8 +439,9 @@ struct ListRow {
     at: usize,
     rect: Rect,
     leaf: (String, String),
-    name: (i32, String),
-    line: Vec<(i32, String)>,
+    /// These start as many hundredths of a pixel under [ListLayout::down].
+    name: (u32, String),
+    line: Vec<(u32, String)>,
     text: i32,
     mark: Option<&'static str>,
 }
@@ -445,6 +449,7 @@ struct ListRow {
 /// scrolls.
 struct ListLayout {
     frame: Rect,
+    down: i32,
     head: i32,
     new: Option<Rect>,
     rows: Vec<ListRow>,
@@ -531,12 +536,9 @@ impl ChatScene {
                 at,
                 rect: Rect::new(7, px(y), inner, (px(y + 2000 + tall) - px(y)) as u32),
                 leaf: leaf(&e.starts_at, &zone),
-                name: (
-                    line_y(first, NAME.size(), 2240),
-                    shell::ellipsize_face(&e.name, NAME, wide),
-                ),
+                name: (first, shell::ellipsize_face(&e.name, NAME, wide)),
                 line: (about.into_iter().enumerate())
-                    .map(|(n, line)| (line_y(under + 2000 * n as u32, ABOUT.size(), 2000), line))
+                    .map(|(n, line)| (under + 2000 * n as u32, line))
                     .collect(),
                 text,
                 mark,
@@ -570,11 +572,10 @@ impl ChatScene {
             row.rect.x += x;
             row.rect.y += dy;
             row.text += row.rect.x;
-            row.name.0 += dy;
-            row.line.iter_mut().for_each(|(at, _)| *at += dy);
         }
         Some(ListLayout {
             frame,
+            down: dy,
             head: dy + 15 + if may_create { 3 } else { 0 },
             new,
             rows,
@@ -595,7 +596,7 @@ impl ChatScene {
         let x = l.frame.x + 17;
         s.with_clip(l.view(), |s| {
             let face = Face::new(15, 650);
-            let y = l.head + centred_in(face.size(), 2400, 24);
+            let y = face.line_in(2400, l.head, 24);
             face.draw(s, x, y, web!("event.list"), INK);
             if let Some(r) = l.new {
                 let on = hot(r);
@@ -607,7 +608,7 @@ impl ChatScene {
                 }
                 let ink = if on { INK } else { BODY };
                 stellarr_ui::icons::draw(s, "plus", r.x + 10, r.y + 8, 14, ink);
-                let y = r.y + centred_in(CREATE.size(), 2080, r.height);
+                let y = CREATE.line_in(2080, r.y, r.height);
                 CREATE.draw(s, r.x + 30, y, web!("event.new"), ink);
             }
             if list.loading {
@@ -618,8 +619,9 @@ impl ChatScene {
                     s.rounded(Rect::new(x + 54, y + 30, 200, 7), 3, OVER);
                 }
             } else if l.rows.is_empty() {
-                let y = l.top + 6 + centred_in(ABOUT.size(), 2080, 20);
-                ABOUT.draw(s, x, y, web!("event.listEmpty"), DIM);
+                let face = Face::new(13, 400);
+                let y = line_at(face, l.top, 600, 2080);
+                face.draw(s, x, y, web!("event.listEmpty"), DIM);
             }
             for row in &l.rows {
                 let r = row.rect;
@@ -629,13 +631,15 @@ impl ChatScene {
                 }
                 let y = r.y + (r.height as i32 - PAGE.1 as i32) / 2;
                 self.paint_leaf(s, Rect::new(x, y, PAGE.0, PAGE.1), 21, &row.leaf, false);
-                NAME.draw(s, row.text, row.name.0, &row.name.1, INK);
-                for (y, line) in &row.line {
-                    ABOUT.draw(s, row.text, *y, line, DIM);
+                let y = line_at(NAME, l.down, row.name.0, 2240);
+                NAME.draw(s, row.text, y, &row.name.1, INK);
+                for (top, line) in &row.line {
+                    let y = line_at(ABOUT, l.down, *top, 2000);
+                    ABOUT.draw(s, row.text, y, line, DIM);
                 }
                 if let Some(mark) = row.mark {
                     let x = r.x + r.width as i32 - 10 - MARK.width(mark) as i32;
-                    let y = r.y + centred_in(MARK.size(), 1920, r.height);
+                    let y = MARK.line_in(1920, r.y, r.height);
                     MARK.draw(s, x, y, mark, MINT);
                 }
                 if focused {

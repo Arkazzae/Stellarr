@@ -105,17 +105,15 @@ impl ChatScene {
             face.draw(s, end, y, words, MINT);
             end -= 8;
         } else if row.upcoming > 0 {
-            // `.count`: 11.5 px at 600 in a pill of at least 20 px, drawn
-            // with the cut of 11.
-            let face = Face::new(11, 600);
+            // `.count`: 11.5 px at 600 in a pill of at least 20 px.
+            let face = Face::new(11, 600).and_a_half();
             let words = row.upcoming.to_string();
             let w = (face.width(&words) + 12).max(20);
             end -= w as i32;
             let pill = Rect::new(end, r.y + 7, w, 18);
             s.rounded(pill, 9, OVER);
             let x = end + (w - face.width(&words)) as i32 / 2;
-            // 11.5 px has the line of 18.4 px.
-            let y = LineBox::centred_in(11, 1840, pill.y, pill.height);
+            let y = face.line_in(1840, pill.y, pill.height);
             face.draw(s, x, y, &words, BODY);
             end -= 8;
         }

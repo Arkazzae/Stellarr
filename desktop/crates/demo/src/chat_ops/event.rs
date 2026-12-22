@@ -15,7 +15,7 @@ use stellarr_client::{
     },
     live::Heard,
 };
-use stellarr_ui::text::{Face, centred_in};
+use stellarr_ui::text::{Face, LineBox};
 mod access;
 mod paint;
 #[cfg(test)]
@@ -44,15 +44,16 @@ const ICON: u32 = 14;
 const BUTTON: (u32, u32) = (34, 44);
 const FOOT_GAP: u32 = 10;
 /// How many lines of the description show.
-const ABOUT: usize = 4;
+const LINES: usize = 4;
 
-/// The name is 16 px at 650 and a pill 11.5 px at 650; the description is
-/// 13.5 px and a refusal 12.5. Sizes stay whole.
 const NAME: Face = Face::new(16, 650);
-const LABEL: Face = Face::new(11, 650);
+/// `.livePill` and `.endedPill`.
+const LABEL: Face = Face::new(11, 650).and_a_half();
 const WORDS: Face = Face::new(13, 400);
-/// The button's words, 13.5 px at 600.
-const ACTION: Face = Face::new(13, 600);
+const ABOUT: Face = Face::new(13, 400).and_a_half();
+const PROBLEM: Face = Face::new(12, 400).and_a_half();
+/// `.buttons > *`.
+const ACTION: Face = Face::new(13, 600).and_a_half();
 
 /// What takes the pointer or the keyboard on a card.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -245,10 +246,10 @@ struct Foot {
 pub(super) const fn px(hundredths: u32) -> i32 {
     (hundredths as i32 + 49) / 100
 }
-/// Where to draw text of `size` whose line box, `line` hundredths tall,
-/// starts at `top`.
-pub(super) const fn line_y(top: u32, size: u32, line: u32) -> i32 {
-    px(top) + centred_in(size, line, line / 100)
+/// The line of `face`, `line` hundredths tall, that starts `top` hundredths
+/// under `y`. A half goes down here too, see [px].
+pub(super) const fn line_at(face: Face, y: i32, top: u32, line: u32) -> LineBox {
+    face.line_below(line, y, top as i32 - 1)
 }
 fn lines(face: Face, text: &str, w: u32) -> Vec<String> {
     face.wrap(text, w.max(1)).map(str::to_owned).collect()
@@ -261,12 +262,12 @@ fn about(text: &str, w: u32) -> Vec<String> {
         if words.is_empty() {
             out.push(words)
         } else {
-            out.extend(lines(WORDS, &words, w))
+            out.extend(lines(ABOUT, &words, w))
         }
-        if out.len() > ABOUT {
-            out.truncate(ABOUT);
-            let last = format!("{}…", out[ABOUT - 1].trim_end());
-            out[ABOUT - 1] = shell::ellipsize_face(&last, WORDS, w);
+        if out.len() > LINES {
+            out.truncate(LINES);
+            let last = format!("{}…", out[LINES - 1].trim_end());
+            out[LINES - 1] = shell::ellipsize_face(&last, ABOUT, w);
             break;
         }
     }
@@ -439,7 +440,7 @@ fn layout(c: &Card, w: u32) -> Layout {
         text: vec![],
     };
     if let Some(words) = c.problem {
-        problem.text = lines(WORDS, language::worker_message(words), inner);
+        problem.text = lines(PROBLEM, language::worker_message(words), inner);
         y += 2000 * problem.text.len() as u32 + 1000;
     }
     let height = px(y + 100) as u32;
