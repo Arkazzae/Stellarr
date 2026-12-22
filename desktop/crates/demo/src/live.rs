@@ -334,10 +334,13 @@ impl ChatScene {
         self.shell.collapsed.clear();
         if let Some(v) = &mut self.voice {
             let selected = v.current.and_then(|i| v.rooms.get(i)).cloned();
-            if v.direct().is_some()
-                && let Some(dm) = &selected
+            // Beside the server's rooms stand a private call's, and one the
+            // call was moved to before any list had it.
+            if let Some(room) = &selected
+                && (v.direct().is_some() || room.name.is_empty())
+                && !voice_rooms.iter().any(|listed| listed.id == room.id)
             {
-                voice_rooms.push(dm.clone());
+                voice_rooms.push(room.clone());
             }
             let current =
                 selected.and_then(|room| voice_rooms.iter().position(|v| v.id == room.id));

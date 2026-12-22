@@ -1,6 +1,8 @@
 //! What went wrong with a call, in the web's kinds (`voiceProblems.ts`), and
 //! where it happened, so the notice can offer the way back into that room.
-use super::{CONNECT, DENIED, DEVICE, ENCRYPTION, KICKED, LOST, MOVED, REPLACED, REVOKED, Source};
+use super::{
+    CONNECT, DENIED, DEVICE, ENCRYPTION, KICKED, LOST, REPLACED, REVOKED, Source, UNFOLLOWED,
+};
 
 /// The chosen microphone would not open or went away, and the call went
 /// on with the system's.
@@ -32,7 +34,7 @@ pub enum Kind {
     Unheard,
     /// The same account took the call on another device.
     Replaced,
-    /// A moderator disconnected or moved you.
+    /// A moderator disconnected you.
     Kicked,
     /// The channel is no longer yours to join.
     Revoked,
@@ -70,7 +72,7 @@ impl Problem {
             DEVICE | DENIED => Kind::Mic,
             LOST => Kind::Transport,
             REPLACED => Kind::Replaced,
-            KICKED | MOVED => Kind::Kicked,
+            KICKED => Kind::Kicked,
             REVOKED => Kind::Revoked,
             ENCRYPTION => Kind::Encryption,
             _ if seat.as_ref().is_some_and(|s| {
@@ -92,7 +94,8 @@ impl Problem {
         Self {
             kind,
             message,
-            seat,
+            // There is no room to go back to: the seat was in another one.
+            seat: seat.filter(|_| message != UNFOLLOWED),
         }
     }
     /// A camera or share that failed while the call goes on.
@@ -152,6 +155,7 @@ impl Problem {
     /// web leaves the room then, with its leave sound.
     pub fn server_ended(&self) -> bool {
         matches!(self.kind, Kind::Replaced | Kind::Kicked | Kind::Revoked)
+            || self.message == UNFOLLOWED
     }
     /// The system keeps the microphone from the app, as the web's
     /// `mic-denied`.
@@ -159,16 +163,15 @@ impl Problem {
         self.message == DENIED
     }
     /// Whether the worker's sentence says more than the kind's own: a failed
-    /// camera or share, encryption, a refused microphone, a move, or a cause
-    /// the kinds do not name.
+    /// camera or share, encryption, a refused microphone, or a cause the
+    /// kinds do not name.
     pub fn specific(&self) -> bool {
         matches!(self.kind, Kind::Camera | Kind::Screen | Kind::Encryption)
             || self.denied()
-            || self.message == MOVED
             || self.message == SWITCHED
             || self.message == MEDIA_LOST
             || self.kind == Kind::Signaling
-                && ![CONNECT, crate::NETWORK, crate::INVALID].contains(&self.message)
+                && ![CONNECT, UNFOLLOWED, crate::NETWORK, crate::INVALID].contains(&self.message)
     }
 }
 
@@ -187,9 +190,11 @@ fn failures_read_as_the_web_kinds() {
     assert_eq!(kind(KICKED), Kind::Kicked);
     assert_eq!(kind(REVOKED), Kind::Revoked);
     assert_eq!(kind(ENCRYPTION), Kind::Encryption);
-    // A move ends the seat as a kick does, but says where it went.
-    let moved = Problem::ended(MOVED, room());
-    assert!(moved.kind == Kind::Kicked && moved.specific() && moved.server_ended());
+    // A move that could not be followed leaves no seat to come back to, and
+    // reads as any trouble with the hub, as on the web.
+    let moved = Problem::ended(UNFOLLOWED, room());
+    assert!(moved.kind == Kind::Signaling && !moved.specific());
+    assert!(moved.server_ended() && moved.seat.is_none());
     assert!(!Problem::ended(LOST, room()).server_ended());
     assert!(!Problem::ended(CONNECT, room()).specific());
     // A private encrypted call's own failure is about its encryption.

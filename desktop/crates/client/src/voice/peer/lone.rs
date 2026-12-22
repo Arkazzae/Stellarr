@@ -318,13 +318,11 @@ async fn a_goodbye_ahead_of_the_servers_word_brings_nobody_back() {
     let word = |name: &str, data: Value| json!({"type":"event","name":name,"data":data});
     let kicked = json!({"channelId":"room"});
     let revoked = json!({"channelId":"room","reason":"access-revoked"});
-    let moved = json!({"fromChannelId":"room","toChannelId":"other"});
     let declined = json!({"channelId":"dm","byUserId":THEM});
     type Joins = fn(&mut Controller);
-    let ends: [(Joins, Value, &str); 5] = [
+    let ends: [(Joins, Value, &str); 4] = [
         (room, word("VoiceChannelKicked", kicked.clone()), KICKED),
         (room, word("VoiceChannelKicked", revoked), REVOKED),
-        (room, word("VoiceChannelMoved", moved), MOVED),
         (room, word("VoiceSessionReplaced", kicked), REPLACED),
         (dial, word("DirectCallDeclined", declined), LOST),
     ];
@@ -348,6 +346,53 @@ async fn a_goodbye_ahead_of_the_servers_word_brings_nobody_back() {
                 pair.note(&frame);
             }
             assert!(pair.asked.is_empty(), "{:?}", pair.asked);
+        })
+        .await
+    }
+    TEST_PAUSE.set(None);
+}
+
+#[tokio::test]
+async fn a_moved_call_is_up_again_at_once_and_heard_in_the_other_room() {
+    // Also when the media server's goodbye came first and the next session
+    // was to wait its pause.
+    TEST_PAUSE.set(Some(Duration::from_secs(3600)));
+    for goodbye in [false, true] {
+        against(room, no_keys, |call, _ends, _| async move {
+            let mut pair = Pair::begin(call).await;
+            let up = |pair: &Pair| pair.call.ui.connected && pair.peer.rtc.is_connected();
+            assert!(pair.run(4_000, up).await);
+            assert!(pair.hears().await);
+            let opened = crate::voice::audio::stand_in::opened();
+            let before = pair.mine.clone();
+            if goodbye {
+                pair.media.end(&before).await;
+                assert!(pair.run(4_000, |pair| pair.call.ui.unsteady()).await);
+            }
+            pair.asked.clear();
+            let moved = json!({"fromChannelId":"room","toChannelId":"other"});
+            pair.say(json!({"type":"event","name":"VoiceChannelMoved","data":moved}))
+                .await;
+            pair.channel = "other";
+            assert!(pair.run(4_000, |pair| !pair.asked.is_empty()).await);
+            // The server ends the last room's session with the seat there.
+            if !goodbye {
+                pair.media.end(&before).await;
+            }
+            // The window hears of the move after the hub: until then it shows
+            // the last room's connection.
+            let there = |pair: &Pair| {
+                let ui = &pair.call.ui;
+                ui.current == Some(1) && ui.connected && pair.mine != before
+            };
+            assert!(pair.run(10_000, there).await);
+            assert!(!pair.call.ui.unsteady() && !pair.call.ui.muted);
+            assert!(pair.hears().await);
+            assert_eq!(pair.asked[0], "JoinVoice");
+            for once in ["JoinVoice", "OpenMediaSession"] {
+                assert_eq!(pair.asked.iter().filter(|name| *name == once).count(), 1);
+            }
+            assert_eq!(crate::voice::audio::stand_in::opened(), opened);
         })
         .await
     }

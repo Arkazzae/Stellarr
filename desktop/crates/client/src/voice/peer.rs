@@ -125,6 +125,11 @@ impl Peer {
         (self.crypto, self.simulcast) = (Some(session), false);
         self.mixer.seal()
     }
+    /// The call is in another room: nobody of the last one sends it anything.
+    fn vacate(&mut self, directory: &Directory) {
+        self.entries.clear();
+        self.refresh(directory);
+    }
     fn refresh(&mut self, directory: &Directory) -> bool {
         let sources = directory.video(&self.entries);
         let changed = sources != self.sources;
@@ -734,6 +739,8 @@ pub(super) async fn run(
     play.set_missed_tick_behavior(MissedTickBehavior::Skip);
     let mut ice_lost: Option<Instant> = None;
     let mut unsteady = false;
+    // Moved to another room, whose first session is on its way.
+    let mut entering = false;
     let mut buf = [0; 4096];
     let mut active = false;
     let mut talk = talk::Talk::default();
@@ -799,9 +806,25 @@ pub(super) async fn run(
                 out.emit(Event::Voice(Update::RejoinFailed(target.generation)))
                     .await
             }
+            // As the web's `followMove`: the people and the media session go
+            // with the old room, while the microphone, the camera and the
+            // screen stay as they are.
+            Some(Turn::Moved) => {
+                chimes.away();
+                peer.vacate(&link.directory);
+                (roster_seq, activity) = (None, None);
+                active_voices.clear();
+                last_voices.clear();
+                shown.leave(link.channel.clone());
+                entering = true;
+                let room = link.channel.clone();
+                out.emit(Event::Voice(Update::Moved(target.generation, room)))
+                    .await;
+                link.confirm().await?;
+            }
             // As the web's `rejoinAfterReconnect`: what the others missed is
             // said again, and the seat gets a media session of its own.
-            Some(Turn::Seated) => {
+            Some(Turn::Seated | Turn::Followed) => {
                 let Ok(place) = Place::of(&link.ws).await else {
                     link.lose();
                     continue;
@@ -818,19 +841,22 @@ pub(super) async fn run(
                 link.rekey = peer.crypto.is_some();
                 link.follow = target.direct && peer.crypto.is_none();
                 link.state(muted, published, peer.watching.as_ref()).await?;
-                out.emit(Event::Voice(Update::Reconnecting(target.generation, false)))
-                    .await;
+                if turn == Some(Turn::Seated) {
+                    out.emit(Event::Voice(Update::Reconnecting(target.generation, false)))
+                        .await;
+                }
             }
             None => {}
         }
-        let seated = turn == Some(Turn::Seated);
+        let seated = matches!(turn, Some(Turn::Seated | Turn::Followed));
         let follows = followed.take();
         let encrypts = follows.is_some();
         // As the web's `reconnect` (webrtc.ts): how this side stands is said
         // again too.
         let repaired = std::mem::take(&mut repair) && !link.away();
         restate |= repaired;
-        if std::mem::take(&mut lost) || encrypts || seated || repaired {
+        let left = turn == Some(Turn::Moved);
+        if std::mem::take(&mut lost) || encrypts || seated || repaired || left {
             let now = Instant::now();
             // As the web's (webrtcSfu.ts `replace`): the lost connection
             // closes at once, so nothing of it plays, and the next session
@@ -865,7 +891,7 @@ pub(super) async fn run(
                     .await;
             }
         }
-        let broken = active && (!session_up || ice_lost.is_some());
+        let broken = active && !entering && (!session_up || ice_lost.is_some());
         if std::mem::replace(&mut unsteady, broken) != broken {
             out.emit(Event::Voice(Update::Unsteady(target.generation, broken)))
                 .await;
@@ -973,7 +999,7 @@ pub(super) async fn run(
                             capture.request_keyframe(None);
                         }
                     }
-                    (active, session_up) = (true, true);
+                    (active, session_up, entering) = (true, true, false);
                     replacements.connected(Instant::now());
                     relay.connected();
                     out.emit(Event::Voice(Update::Connected(target.generation)))
@@ -1347,6 +1373,7 @@ pub(super) async fn run(
                     link.follow|=target.direct && peer.crypto.is_none();
                 }
                 if link.silent(last_message){continue}
+                if link.unconfirmed(){return Err(UNFOLLOWED)}
                 shown.tick(&current.routes);
                 if ice_lost.is_some_and(|at|at.elapsed()>=ICE_GRACE){lost=true;continue}
                 // In a private call nothing of yours goes out while the other

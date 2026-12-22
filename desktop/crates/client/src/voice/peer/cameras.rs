@@ -195,6 +195,16 @@ impl Cameras {
             }
         }
     }
+    /// The call is in another room now. The activity of the last one is over
+    /// with the seat there, and your own goes on.
+    pub fn leave(&mut self, place: String) {
+        let mut own = std::mem::take(&mut self.orders);
+        own.retain(|o| o.want.lease.is_none());
+        self.order(&own);
+        self.calls.clear();
+        self.sent.clear();
+        self.place = place;
+    }
     /// The call has its seat again on another connection. The session the
     /// room had went with the last one, and so did what was asked on it.
     pub fn moved(&mut self, site: Site) {

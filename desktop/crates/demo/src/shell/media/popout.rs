@@ -299,8 +299,8 @@ impl ChatScene {
             self.finish_close();
         }
     }
-    /// Its window holds the stage while the channel call goes on with
-    /// the stage open and no activity on it.
+    /// Its window holds the stage while the channel call goes on, into
+    /// another room as well, with the stage open and no activity on it.
     fn settle_popout(&mut self) {
         let Some(p) = &self.shell.popout else { return };
         let keep = p.media_open
@@ -308,7 +308,7 @@ impl ChatScene {
             && self
                 .voice
                 .as_ref()
-                .is_some_and(|v| v.connected && v.current.is_some() && v.direct().is_none());
+                .is_some_and(|v| v.current.is_some() && v.direct().is_none());
         if !p.active && !keep {
             self.finish_close();
         }

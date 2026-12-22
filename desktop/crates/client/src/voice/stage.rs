@@ -31,6 +31,10 @@ pub(super) struct Stage {
     pub speakers: Vec<String>,
     /// The screen kept in a window of its own, over the others.
     pip: Option<Tile>,
+    /// The watched screen that went away. Your choice names the stream, so
+    /// it plays again should that one come back, as on the web
+    /// (VoiceProvider.tsx `watchedShareKey`).
+    missed: Option<Track>,
 }
 
 impl Controller {
@@ -62,6 +66,37 @@ impl Controller {
                 id == user && !self.deaf
             }
         })
+    }
+    /// The call goes on in another room, where a moderator moved it, as the
+    /// web's `followMove` (webrtc.ts). The microphone, your mute and
+    /// deafening, the camera, your screen and how each person sounds go
+    /// along. What was the last room's goes, and so does whatever was wrong
+    /// there, and the call connects as one that begins.
+    pub(super) fn moved(&mut self, room: String) {
+        let at = self.rooms.iter().position(|r| r.id == room);
+        self.current = Some(at.unwrap_or_else(|| {
+            // The list of rooms does not have it yet, and will name it.
+            let name = String::new();
+            self.rooms.push(Channel { id: room, name });
+            self.rooms.len() - 1
+        }));
+        self.connected = false;
+        self.problem = None;
+        self.link = Default::default();
+        (self.unsteady, self.media_lost, self.reconnecting) = (false, false, false);
+        (self.unheard, self.put_away) = (false, false);
+        self.activity = None;
+        self.leave_activity();
+        self.sources.clear();
+        self.streams = Default::default();
+        self.routes.listen = false;
+        self.stage = Stage {
+            me: std::mem::take(&mut self.stage.me),
+            hidden: self.stage.hidden,
+            missed: self.watching.take().or(self.stage.missed.take()),
+            ..Default::default()
+        };
+        self.send_stage()
     }
     /// The seat a failure on this side ended. It stays yours, without a
     /// call, until you leave it or join again.
@@ -183,6 +218,7 @@ impl Controller {
         }
         if tile.screen && tile.user != self.stage.me {
             let track = self.track(&tile).cloned();
+            self.stage.missed = None;
             if track != self.watching {
                 self.watching = track;
                 self.routes.listen = self.hearing();
@@ -198,6 +234,7 @@ impl Controller {
     }
     pub fn stop_watching(&mut self) {
         self.watching = None;
+        self.stage.missed = None;
         self.routes.listen = false;
         self.stage.focus = None;
         self.send_stage();
@@ -288,6 +325,13 @@ impl Controller {
                 t.clone_from(s)
             }
         }
+        if let Some(missed) = &self.stage.missed
+            && let Some(back) = sources.iter().find(|s| s.same(missed))
+        {
+            self.watching = Some(back.clone());
+            self.stage.missed = None;
+            self.routes.listen = true;
+        }
         self.sources = sources;
         let live = |sources: &[Track], user: &str| {
             sources
@@ -332,7 +376,7 @@ impl Controller {
             .as_ref()
             .is_some_and(|t| !self.sources.contains(t))
         {
-            self.watching = None;
+            self.stage.missed = self.watching.take();
             self.routes.listen = false;
         }
         if self.focused().is_some_and(|t| !self.tiles().contains(t)) {

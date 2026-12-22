@@ -203,13 +203,6 @@ async fn the_server_ends_a_call_on_its_way_back() {
         (event("VoiceSessionReplaced", here.clone()), REPLACED),
         (event("VoiceChannelKicked", here), KICKED),
         (
-            event(
-                "VoiceChannelMoved",
-                json!({"fromChannelId":"room","toChannelId":"other"}),
-            ),
-            MOVED,
-        ),
-        (
             event("PermissionsChanged", json!({"serverId":"srv"})),
             REVOKED,
         ),

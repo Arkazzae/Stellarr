@@ -58,7 +58,9 @@ const DEVICE: &str = "Urządzenie audio jest niedostępne. Sprawdź uprawnienia 
 /// The system keeps the microphone from the app. The web's voiceError.micDenied
 /// sends the person to the browser's settings, this to the system's.
 const DENIED: &str = "Dostęp do mikrofonu został zablokowany. Zezwól na niego w ustawieniach systemu i spróbuj ponownie.";
-const MOVED: &str = "Moderator zmienił Twój kanał. Rozłączono głos. Wybierz kanał, aby dołączyć.";
+/// The room a moderator moved the seat to would not have the call
+/// (voiceClient.moveFailed).
+const UNFOLLOWED: &str = "Nie udało się przełączyć kanału głosowego. Dołącz ponownie.";
 const LOST: &str = "Połączenie głosowe zostało zakończone.";
 const CONNECT: &str = "Nie udało się połączyć z kanałem głosowym.";
 const REPLACED: &str = "Rozmowa została przeniesiona do innej karty lub urządzenia.";
@@ -130,6 +132,8 @@ pub enum Update {
     /// Whether a call that is about to begin waits for its microphone.
     Opening(u64, bool),
     Connected(u64),
+    /// A moderator moved the seat to this room, and the call goes there.
+    Moved(u64, String),
     /// The call lost its connection to the hub and is on its way back to
     /// its seat, or has it again.
     Reconnecting(u64, bool),
@@ -976,6 +980,7 @@ impl Controller {
                     self.problem = None
                 }
             }
+            Update::Moved(g, room) if g == self.generation && !self.direct => self.moved(room),
             // The server may have started anew and count its lists from the
             // start. With the seat back, what was wrong before is over.
             Update::Reconnecting(g, away) if g == self.generation => {
@@ -1148,7 +1153,12 @@ struct Link {
     opened: bool,
     /// The hub refused to pass on how this side stands.
     unsaid: bool,
+    /// A moderator moved the seat before the call was up.
+    moved: bool,
     id: u64,
+    /// The first call made for the room the seat is in: what comes back of
+    /// an earlier one concerns the room it was moved from.
+    since: u64,
     /// Members whose own join sound the server announced; the call's
     /// generic join sound skips them, as the web does.
     announced: Vec<String>,
@@ -1203,12 +1213,16 @@ impl Link {
                         {
                             return Err(REVOKED);
                         }
-                        // A moderator moves the seat on the server. Drop the dedicated
-                        // connection and its devices without following the destination.
-                        if v["name"] == "VoiceChannelMoved"
+                        // Only a server channel's seat is ever moved.
+                        if name == Some("VoiceChannelMoved")
+                            && !self.direct
                             && v["data"]["fromChannelId"] == self.channel
+                            && let Some(to) = v["data"]["toChannelId"].as_str()
+                            && !to.is_empty()
+                            && to != self.channel
                         {
-                            return Err(MOVED);
+                            self.go_to(to.to_owned());
+                            return Ok(Value::Null);
                         }
                         if v["data"]["channelId"] == self.channel {
                             self.directory.receive(&v)?;
@@ -1279,6 +1293,12 @@ impl Link {
                         self.board.event(&self.api, &v["data"], arrival, self.deaf);
                     }
                     if matches!(v["type"].as_str(), Some("result" | "error"))
+                        && let Some(id) = v["id"].as_u64()
+                        && (id < self.since || self.confirmed(id, v["type"] == "result")?)
+                    {
+                        return Ok(Value::Null);
+                    }
+                    if matches!(v["type"].as_str(), Some("result" | "error"))
                         && let Some(i) = self.asides.iter().position(|id| v["id"] == *id)
                     {
                         self.asides.swap_remove(i);
@@ -1345,7 +1365,7 @@ impl Link {
                     return Ok(v);
                 }
                 Some(Message::Ping(_) | Message::Pong(_)) => continue,
-                _ => return Err(LOST),
+                _ => return Err(self.broken()),
             }
         }
     }
@@ -1397,6 +1417,9 @@ impl Link {
     }
     /// Asks the hub for the next media session; the answer comes to `read`.
     async fn open_session(&mut self) -> ResultWire<()> {
+        if self.away() {
+            return Ok(());
+        }
         self.call("OpenMediaSession", json!([self.channel])).await?;
         self.opening = Some(self.id);
         self.answered_by(None);
@@ -1497,7 +1520,9 @@ async fn join(
             gone: false,
             opened: false,
             unsaid: false,
+            moved: false,
             id: 0,
+            since: 0,
             announced: Vec::new(),
         };
         if link.read().await?["type"] != "ready" {
@@ -1537,8 +1562,25 @@ async fn join(
                 }
             }
         }
-        link.invoke("JoinVoice").await?;
-        let opened = link.invoke("OpenMediaSession").await?;
+        // A moderator may move the seat before the call is up: it is taken in
+        // the other room then, and the session opens there.
+        let mut followed = false;
+        let opened = loop {
+            match link.invoke("JoinVoice").await {
+                Err(CONNECT) if followed => return Err(UNFOLLOWED),
+                seat => seat?,
+            };
+            if !link.moved {
+                let opened = link.invoke("OpenMediaSession").await;
+                if !link.moved {
+                    break opened?;
+                }
+            }
+            (link.moved, followed) = (false, true);
+            let room = link.channel.clone();
+            out.emit(Event::Voice(Update::Moved(target.generation, room)))
+                .await;
+        };
         link.session = opened["sessionId"].as_str().ok_or(INVALID)?.to_string();
         link.simulcast = opened["cameraSimulcast"] == true;
         link.directory.joined = false;

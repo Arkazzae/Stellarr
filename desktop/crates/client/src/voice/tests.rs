@@ -1,4 +1,5 @@
 mod loopback;
+mod moved;
 mod open;
 pub(super) mod reseat;
 use super::*;
@@ -423,7 +424,6 @@ enum End {
     Denied,
     Malformed,
     Kick,
-    Moved,
     Replaced,
     Revoked,
     AuthLost,
@@ -716,7 +716,6 @@ async fn exercise(end: End) {
                     assert_eq!(signal["kind"], "offer");
                     assert!(payload["sdp"].as_str().unwrap().contains("m=audio"));
                     match end{
-                        End::Moved=>ws.send(Message::text(r#"{"type":"event","name":"VoiceChannelMoved","data":{"fromChannelId":"room","toChannelId":"other"}}"#)).await.unwrap(),
                         End::Replaced=>ws.send(Message::text(r#"{"type":"event","name":"VoiceSessionReplaced","data":{"channelId":"room"}}"#)).await.unwrap(),
                         End::Revoked=>ws.send(Message::text(r#"{"type":"event","name":"VoiceChannelKicked","data":{"channelId":"room","reason":"access-revoked"}}"#)).await.unwrap(),
                         End::Kick=>ws.send(Message::text(r#"{"type":"event","name":"VoiceChannelKicked","data":{"channelId":"room"}}"#)).await.unwrap(),
@@ -741,7 +740,6 @@ async fn exercise(end: End) {
             reason,
             match end {
                 End::Denied => CONNECT,
-                End::Moved => MOVED,
                 End::Malformed => INVALID,
                 End::Kick => KICKED,
                 End::Replaced => REPLACED,
@@ -752,7 +750,7 @@ async fn exercise(end: End) {
         // The socket and the microphone close before the UI acknowledges the
         // failure, and a press still on its way opens neither again.
         assert_eq!(audio::stand_in::held(), 0);
-        if matches!(end, End::Moved | End::Kick | End::Replaced | End::Revoked) {
+        if matches!(end, End::Kick | End::Replaced | End::Revoked) {
             assert!(!matches!(ws.next().await, Some(Ok(Message::Text(_)))));
             ui.update(Update::Connected(1));
             ui.mute();
@@ -781,7 +779,6 @@ async fn hub_wire_and_cleanup() {
         End::Denied,
         End::Malformed,
         End::Kick,
-        End::Moved,
         End::Replaced,
         End::Revoked,
         End::AuthLost,

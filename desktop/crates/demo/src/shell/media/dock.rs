@@ -577,6 +577,21 @@ impl ChatScene {
         c.next = Some(since + (seconds + 1) * 1000);
         std::mem::replace(&mut c.seconds, seconds) != seconds && self.clock_rect().is_some()
     }
+    /// A moderator moved the call to another room, whose time and view start
+    /// afresh, as on the web (voiceHolder.ts, RoomContainer.tsx `CallStage`).
+    pub(crate) fn call_moved(&mut self) {
+        self.shell.clock = Clock::default();
+        self.shell.stage.since = None;
+        self.shell.stage.scroll = 0;
+        self.voice_press = None;
+        if !self.shell.share_warning {
+            self.shell.media_focus = None;
+        }
+        // The bar's own panel goes with it, and the dock's stays.
+        if self.stage_shown() || self.shell.pop.popout {
+            self.shell.pop.menu = None;
+        }
+    }
     pub(crate) fn call_frame(&self) -> Option<u64> {
         self.shell.clock.next
     }
@@ -1074,6 +1089,43 @@ pub(super) mod tests {
         assert!(!scene.call_tick(63_000));
         assert_eq!(scene.call_frame(), None);
         assert_eq!(clock(scene.shell.clock.seconds), "00:00");
+    }
+    /// A moderator moves the call: the dock and the open stage are the other
+    /// room's, connecting, with a clock of their own, and the stage's window
+    /// stays. Cinema was the last room's.
+    #[test]
+    fn a_moved_call_is_the_other_rooms_with_a_new_clock() {
+        for out in [false, true] {
+            let mut scene = call(1280, 800);
+            scene.open_call_view();
+            scene.media_action(Cinema);
+            if out {
+                scene.media_action(PopOut);
+            }
+            scene.call_tick(500);
+            assert!(scene.shell.clock.since.is_some());
+            let (first, second) = {
+                let v = scene.voice.as_ref().unwrap();
+                (call_name(v), v.rooms[1].clone())
+            };
+            // An older call's word leaves everything as it was.
+            scene.voice_update(Update::Moved(0, second.id.clone()));
+            assert!(scene.cinema() && call_name(scene.voice.as_ref().unwrap()) == first);
+            scene.voice_update(Update::Moved(1, second.id.clone()));
+            let v = scene.voice.as_ref().unwrap();
+            assert_eq!(call_name(v), second.name);
+            assert_eq!(
+                headline(v),
+                Some((web!("shell.voiceConnecting"), Tone::Busy))
+            );
+            assert!(scene.shell.clock.since.is_none() && !scene.cinema());
+            scene.windows();
+            assert_eq!((scene.popped(), scene.stage_shown()), (out, !out));
+            scene.voice_update(Update::Connected(1));
+            assert!(headline(scene.voice.as_ref().unwrap()).is_none());
+            scene.call_tick(90_000);
+            assert_eq!(clock(scene.shell.clock.seconds), "00:00");
+        }
     }
     const LOST: &str = "Połączenie głosowe zostało zakończone.";
     /// The web keeps the seat of a call that failed: its line says so, the

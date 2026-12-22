@@ -1581,8 +1581,10 @@ impl ChatScene {
         // A link is measured every two seconds, for the most part unseen.
         let link = matches!(update, stellarr_client::voice::Update::Link(..));
         let told = link.then(|| self.dock_note());
+        let moved = matches!(update, stellarr_client::voice::Update::Moved(..));
         if let Some(v) = &mut self.voice {
             let private = v.direct().is_some();
+            let room = v.current;
             let error = v.update(update);
             if frame {
                 return told.is_none_or(|told| told != self.dock_note());
@@ -1596,6 +1598,9 @@ impl ChatScene {
                 if let Some(p) = self.shell.popout.as_mut() {
                     p.shut()
                 }
+            }
+            if moved && v.current != room {
+                self.call_moved();
             }
             self.settle_call_view();
             // The room or the dock tells why the call stopped; a toast only

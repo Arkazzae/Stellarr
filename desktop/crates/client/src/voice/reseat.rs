@@ -10,6 +10,10 @@
 //!
 //! Only the server ends the call: with one of its events, by closing the
 //! connection with a code that means it, or by no longer knowing the session.
+//!
+//! A moderator's move is followed (webrtc.ts `followMove`): the server has
+//! put the seat in the other room already, and the call confirms it there on
+//! the connection it has. A room that will not have it ends the call.
 use super::*;
 use peer::random;
 use std::{
@@ -62,6 +66,9 @@ pub(super) enum Line {
     /// The hub refused the seat. The connection stays, and only the one after
     /// it asks again, as on the web.
     Refused,
+    /// The seat is in another room, where the call asked to confirm it: by
+    /// which of its calls, and when.
+    Moving(u64, Instant),
 }
 /// What just became of the connection, for the call to follow.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -69,6 +76,10 @@ pub(super) enum Turn {
     Lost,
     Refused,
     Seated,
+    /// A moderator moved the seat, which is still to be confirmed.
+    Moved,
+    /// It is confirmed in the other room.
+    Followed,
 }
 
 /// The next connection, and how the hub answered on it.
@@ -93,6 +104,58 @@ impl Link {
     /// The hub refused the seat, and the call waits without one.
     pub(super) fn refused(&self) -> bool {
         matches!(self.line, Line::Refused)
+    }
+    /// The seat is in the room `to` from now on. What was the last room's is
+    /// let go: its people, its media session and whatever was asked there.
+    /// Nothing is said yet, as this may be dropped at any point.
+    pub(super) fn go_to(&mut self, to: String) {
+        self.channel = to;
+        self.directory = Directory::new(String::new(), false);
+        self.announced.clear();
+        self.board.renew(None);
+        self.asides.clear();
+        self.answers.clear();
+        self.forget_session();
+        self.unsaid = false;
+        if matches!(self.line, Line::Joining) {
+            self.moved = true
+        } else {
+            self.turn = Some(Turn::Moved)
+        }
+    }
+    /// Confirms the seat a move gave.
+    pub(super) async fn confirm(&mut self) -> ResultWire<()> {
+        self.id += 1;
+        (self.since, self.line) = (self.id, Line::Moving(self.id, Instant::now()));
+        let join = json!({"type":"call","id":self.id,"method":"JoinVoice","args":[self.channel]});
+        let sent = self.ws.send(Message::text(join.to_string()));
+        match timeout(Duration::from_secs(3), sent).await {
+            Ok(Ok(())) => Ok(()),
+            _ => Err(UNFOLLOWED),
+        }
+    }
+    /// Whether the hub's answer `id` is the one the new seat waits for.
+    pub(super) fn confirmed(&mut self, id: u64, seated: bool) -> ResultWire<bool> {
+        if !matches!(self.line, Line::Moving(asked, _) if asked == id) {
+            return Ok(false);
+        }
+        if !seated {
+            return Err(UNFOLLOWED);
+        }
+        (self.line, self.turn) = (Line::Seated, Some(Turn::Followed));
+        Ok(true)
+    }
+    /// The hub takes too long to confirm the seat a move gave.
+    pub(super) fn unconfirmed(&self) -> bool {
+        matches!(self.line, Line::Moving(_, since) if since.elapsed() > ANSWER)
+    }
+    /// Why a call ends whose connection went for good.
+    pub(super) fn broken(&self) -> &'static str {
+        if matches!(self.line, Line::Moving(..)) {
+            UNFOLLOWED
+        } else {
+            LOST
+        }
     }
     /// What became of the connection since this was last asked.
     pub(super) fn turn(&mut self) -> Option<Turn> {
@@ -128,7 +191,7 @@ impl Link {
     pub(super) async fn heard(&mut self) -> Option<Message> {
         loop {
             match &mut self.line {
-                Line::Joining => return self.ws.next().await?.ok(),
+                Line::Joining | Line::Moving(..) => return self.ws.next().await?.ok(),
                 Line::Seated | Line::Refused => match self.ws.next().await {
                     Some(Ok(Message::Close(Some(close)))) if final_close(close.code.into()) => {
                         return None;

@@ -298,6 +298,18 @@ impl Controller {
         self.cameras = orders.collect();
         self.send();
     }
+    /// The call is in another room, and its activity is left behind; your
+    /// own goes on.
+    pub(super) fn leave_activity(&mut self) {
+        self.cameras.retain_mut(|order| {
+            let left = order.want.lease.is_some();
+            if left {
+                order.let_go();
+                order.want.showcase.stop();
+            }
+            !left
+        });
+    }
     /// Gives the camera to whoever may have it before the call hears of a
     /// change, so that it is never opened twice.
     pub(super) fn hold_camera(&mut self) {
