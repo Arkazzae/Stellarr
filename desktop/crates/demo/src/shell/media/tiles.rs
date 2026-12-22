@@ -270,6 +270,16 @@ pub(super) const fn over_picture(coarse: bool) -> u32 {
     if coarse { 44 } else { 32 }
 }
 
+/// A tile inside its edge of 1 px, which the web measures what lies on it
+/// from. A `bare` one fills the stage and has none.
+pub(super) fn within(r: Rect, bare: bool) -> Rect {
+    if bare {
+        return r;
+    }
+    let (w, h) = (r.width.saturating_sub(2), r.height.saturating_sub(2));
+    Rect::new(r.x + 1, r.y + 1, w, h)
+}
+
 /// The 32 px in the middle of a chip, where what is on it stands.
 fn middle_row(b: Rect) -> Rect {
     Rect::new(b.x, b.y + (b.height as i32 - 32) / 2, b.width, 32)
@@ -291,13 +301,14 @@ fn slide_level(b: Rect, x: i32) -> i32 {
 }
 
 /// Where a watched screen that came without sound says so, in its volume's
-/// place over the picture `r`, and whether the words fit beside the icon.
+/// place over the picture inside `r`, and whether the words fit beside the
+/// icon.
 pub(super) fn silent_chip(r: Rect, high: u32) -> (Rect, bool) {
     let words = r.width > WORDS;
     let w = if words {
         chip(web!("share.noAudio"))
     } else {
-        32
+        8 + 15 + 8
     };
     (
         Rect::new(r.x + 12, r.y + r.height as i32 - 12 - high as i32, w, high),
@@ -626,7 +637,10 @@ impl ChatScene {
         let middle = layout.focused.and_then(|i| tiles.get(i));
         if let (Some(f), Some(t)) = (layout.focus, middle) {
             let ended = v.ended(t);
-            let bottom = f.y + f.height as i32 - 12;
+            // A screen's own controls stand inside its edge, the stage's do
+            // not: the way back to the grid from a person, and the handle.
+            let over = within(f, !t.screen || self.edgeless(v));
+            let end = |r: Rect| (r.x + r.width as i32 - 12, r.y + r.height as i32 - 12);
             let mut row = vec![];
             if !ended && act.is_none() && !layout.direct {
                 row.push((Grid, web!("stage.grid")));
@@ -671,7 +685,7 @@ impl ChatScene {
             let chrome = |compact: bool| {
                 let size = |t: &str| if compact { 32 } else { chip(t) };
                 let mut out: Vec<Button> = vec![];
-                let mut right = f.x + f.width as i32 - 12;
+                let (mut right, bottom) = end(over);
                 for &(c, title) in row.iter().rev() {
                     right -= size(title) as i32;
                     let b = Rect::new(right, bottom - high as i32, size(title), high);
@@ -680,17 +694,18 @@ impl ChatScene {
                 }
                 if volume {
                     // Short of room its chip gives up the padding at its
-                    // end, as the web's shrinks.
-                    let left = f.x + 12;
+                    // end, and in the narrowest window the level reaches up
+                    // to 4 px into the gap after it.
+                    let left = over.x + 12;
                     let space = (right + 6 - 8 - left).max(0) as u32;
-                    let w = space.clamp(VOLUME_W - 10, VOLUME_W);
+                    let w = space.clamp(VOLUME_W - 14, VOLUME_W);
                     let b = Rect::new(left, bottom - high as i32, w, high);
                     out.push((ShareVolume, b, web!("voice.volume")));
                 }
                 if let Some(title) = handle {
                     let (w, high) = (handle_w(title), if high == 44 { 44 } else { 30 });
                     let x = f.x + (f.width as i32 - w as i32) / 2;
-                    let b = Rect::new(x, bottom - high as i32, w, high);
+                    let b = Rect::new(x, end(f).1 - high as i32, w, high);
                     out.push((Strip, b, title));
                 }
                 out
@@ -704,7 +719,8 @@ impl ChatScene {
                 })
             };
             let words = chrome(false);
-            let mut chosen = if f.width > WORDS && apart(&words) {
+            // The stage's own way back to the grid keeps its word.
+            let mut chosen = if (!t.screen || over.width > WORDS) && apart(&words) {
                 words
             } else {
                 chrome(true)
@@ -716,8 +732,7 @@ impl ChatScene {
             }
             out.extend(chosen);
             if t.screen && !ended && v.frame(t).is_some() {
-                let left = f.x + f.width as i32 - 12 - high as i32;
-                let b = Rect::new(left, f.y + 12, high, high);
+                let b = Rect::new(end(over).0 - high as i32, over.y + 12, high, high);
                 let title = if full {
                     web!("voiceBar.fullscreenExit")
                 } else {
@@ -740,6 +755,7 @@ impl ChatScene {
             }
         }
         for &(i, r) in &layout.tiles {
+            let over = within(r, Some(i) == layout.focused && self.edgeless(v));
             // As a tile, a watched screen keeps the way to stop in its corner.
             if let Some(t) = tiles.get(i)
                 && layout.focus.is_none()
@@ -748,8 +764,9 @@ impl ChatScene {
                 && !v.ended(t)
             {
                 let title = web!("share.stopWatching");
-                let w = if r.width <= WORDS { 32 } else { chip(title) };
-                let b = Rect::new(r.x + r.width as i32 - 8 - w as i32, r.y + 8, w, high);
+                let w = if over.width <= WORDS { 32 } else { chip(title) };
+                let left = over.x + over.width as i32 - 8 - w as i32;
+                let b = Rect::new(left, over.y + 8, w, high);
                 if w + 16 <= r.width && r.height >= 48 && b.intersection(port) == Some(b) {
                     out.push((Unwatch, b, title));
                 }
@@ -769,13 +786,13 @@ impl ChatScene {
                         row.push((SharePreview, web!("share.hidePreview")));
                     }
                     row.push((ShareStop, web!("voiceBar.stopSharing")));
-                    let words = r.width > WORDS;
-                    let mut right = r.x + r.width as i32 - 8;
+                    let words = over.width > WORDS;
+                    let mut right = over.x + over.width as i32 - 8;
                     let mut placed = vec![];
                     for (c, title) in row.into_iter().rev() {
                         let w = if words { chip(title) } else { 32 };
                         right -= w as i32;
-                        let b = Rect::new(right, r.y + 8, w, high);
+                        let b = Rect::new(right, over.y + 8, w, high);
                         right -= 6;
                         if b.x >= r.x + 8 && b.intersection(port) == Some(b) {
                             placed.push((c, b, title));
@@ -793,7 +810,7 @@ impl ChatScene {
             }
             // Over the tile, so it comes before the tile's own click.
             if self.tile_has_more(v, layout, Some(i)) {
-                let b = tile_more(r, layout.direct, self.shell.coarse);
+                let b = tile_more(over, layout.direct, self.shell.coarse);
                 let under = |t: &(usize, Rect)| t.0 != i && t.1.intersection(b).is_some();
                 if b.intersection(port) == Some(b)
                     && b.intersection(r) == Some(b)
@@ -863,6 +880,7 @@ impl ChatScene {
     /// The chip that names the picture with the stage, and its name as it
     /// fits beside `after` more pixels and the controls at the other end.
     fn screen_chip(&self, v: &Controller, t: &Seat, r: Rect, after: u32) -> (Rect, String) {
+        let r = within(r, self.edgeless(v));
         let live = live_face().width(web!("share.live")) + 10;
         let space = r.width.saturating_sub(140 + live + after);
         let text = fit_face(self.tile_name(v, t), chip_face(), space);
@@ -893,10 +911,10 @@ impl ChatScene {
                 let name = self.screen_chip(v, t, tile, w + 6).0;
                 Rect::new(name.x + name.width as i32 + 6, name.y, w, high)
             } else {
-                Rect::new(tile.x + 8, tile.y + 8, w, high)
+                Rect::new(tile.x + 9, tile.y + 9, w, high)
             };
             // The actions at the other end come first.
-            let edge = tile.x + tile.width as i32 - if focus { 12 } else { 8 };
+            let edge = tile.x + tile.width as i32 - if focus { 13 } else { 9 };
             let taken = controls.iter().filter(|(c, b, _)| {
                 !matches!(c, Tile(_) | TileMore(_) | Slot)
                     && tile.contains(b.x, b.y)
@@ -1100,13 +1118,16 @@ impl ChatScene {
             Strip if v.strip_hidden() => "caretUp",
             _ => "caret",
         };
+        let (size, ink) = match c {
+            Pip | ScreenFull => (16, ON_VEIL),
+            Strip => (14, ON_VEIL_DIM),
+            _ => (15, ON_VEIL_DIM),
+        };
         if b.width <= 44 {
-            let (x, y) = ((b.width as i32 - 16) / 2, (b.height as i32 - 16) / 2);
-            return icon(s, glyph, b.x + x, b.y + y, 16, ON_VEIL);
+            return super::bar::centred_icon(s, glyph, b, size, ink);
         }
-        let size = if c == Strip { 14 } else { 15 };
-        let y = b.y + (b.height as i32 - size as i32) / 2;
-        icon(s, glyph, b.x + 10, y, size, ON_VEIL_DIM);
+        let y = b.y + (b.height as i32 - size as i32 + 1) / 2;
+        icon(s, glyph, b.x + 10, y, size, ink);
         let end = b.x + chip(title) as i32 - 8;
         label_face(
             s,
@@ -1211,7 +1232,7 @@ impl ChatScene {
             return;
         };
         s.rounded(b, 8, VEIL);
-        icon(s, "speaker", b.x + 10, middle_row(b).y + 8, 15, ON_VEIL_DIM);
+        icon(s, "speaker", b.x + 10, middle_row(b).y + 9, 15, ON_VEIL_DIM);
         let level = v.level(owner);
         let (t, pointer) = (volume_track(b), self.stage_pointer());
         let at = State {
@@ -1439,7 +1460,7 @@ impl ChatScene {
         let note = self.tile_note(v, t);
         let frame = look == Look::Frame;
         s.rounded(r, radius, if frame { CANVAS } else { PANEL });
-        let h = r.height as f32;
+        let h = within(r, bare).height as f32;
         // The mark of the activity they are inside, as the web's `.t-act`.
         let act = v
             .activity
@@ -1491,28 +1512,31 @@ impl ChatScene {
             paint_note(s, x, y + side, &lines, BODY);
         } else {
             // The face scales with the tile, the name and the marks under it.
-            let side = (h * 0.34).clamp(36., 104.) as u32;
-            let gap = (h * 0.05).clamp(6., 14.) as i32;
-            let block = side as i32 + gap + 18;
-            let named = block <= r.height as i32;
-            let mut top = r.y + (r.height as i32 - if named { block } else { side as i32 }) / 2;
+            // The browser rounds where each of them stands, not their sizes.
+            let (side, gap) = ((h * 0.34).clamp(36., 104.), (h * 0.05).clamp(6., 14.));
+            let block = side + gap + 18.;
+            let named = block <= r.height as f32;
+            let mut top = (r.height as f32 - if named { block } else { side }) / 2.;
             let mut lines = vec![];
             if let Some(note) = note.as_ref().filter(|_| named) {
                 // A long note moves the face up, as the web's rows give way.
-                let spare = r.height as i32 - block - 2;
-                let rows = (spare / NOTE_ROW).max(0) as usize;
+                let spare = r.height as f32 - block - 2.;
+                let rows = (spare / NOTE_ROW as f32).max(0.) as usize;
                 lines = note_lines(note, r.width.saturating_sub(48), rows);
-                top = top.min(r.y + spare - lines.len() as i32 * NOTE_ROW);
+                top = top.min(spare - (lines.len() as i32 * NOTE_ROW) as f32);
             }
-            let x = r.x + (r.width as i32 - side as i32) / 2;
-            self.paint_speaker(s, (x, top, side), &t.user, speaking);
+            let x = r.x + ((r.width as f32 - side) / 2.).round() as i32;
+            let y = r.y + top.round() as i32;
+            self.paint_speaker(s, (x, y, side.round() as u32), &t.user, speaking);
             if named {
                 // `.t-name` without a picture: 13 px at 500, 12 in a strip.
                 let face = Face::new(if look == Look::Strip { 12 } else { 13 }, 500);
                 let text = fit_face(name, face, r.width.saturating_sub(16 + marks));
                 let line = face.width(&text) + marks;
-                let lx = r.x + (r.width as i32 - line as i32) / 2;
-                let ly = top + side as i32 + gap;
+                // The web's row keeps a gap for the mark where there is none.
+                let kept = if muted { 0 } else { 3 };
+                let lx = r.x + (r.width as i32 - line as i32) / 2 - kept;
+                let ly = r.y + (top + side + gap).round() as i32;
                 let color = if muted { BODY } else { INK };
                 let end = lx + face.width(&text) as i32;
                 label_face(s, lx, ly + 1, end, &text, face, color);
@@ -1524,32 +1548,37 @@ impl ChatScene {
             }
         }
         if picture.is_some() || matches!(look, Look::Corner | Look::Frame) {
-            // The name on a veil in the corner, the mute mark inside it.
-            let inset = match look {
-                Look::Corner if narrow => 4,
-                Look::Corner => 8,
-                Look::Strip => 6,
-                _ => 10,
+            // The name on a veil in the corner, the mute mark inside it, but
+            // in the top corner of the picture in a private call's middle.
+            let over = within(r, bare);
+            let (inset, mark_x, mark_y) = match look {
+                Look::Corner if narrow => (4, 5, 5),
+                Look::Corner => (8, 6, 4),
+                _ => (10, 8, 4),
             };
             let face = chip_face();
-            let marks = if muted { MARK as u32 } else { 0 } + after;
-            let space = r.width.saturating_sub(2 * inset as u32 + 16 + marks);
+            let marks = if muted && !frame { MARK as u32 } else { 0 } + after;
+            let space = over.width.saturating_sub(2 * inset as u32 + 16 + marks);
             let text = fit_face(name, face, space);
-            let by = r.y + r.height as i32 - inset - 22;
-            let veil = Rect::new(r.x + inset, by, face.width(&text) + 16 + marks, 22);
+            let by = over.y + over.height as i32 - inset - 23;
+            let veil = Rect::new(over.x + inset, by, face.width(&text) + 16 + marks, 23);
             s.rounded(veil, 6, VEIL);
             let mut x = veil.x + 8;
             // The mark comes up slowly in the room made for it.
             let mark = s.ease("call mute", &t.user, if muted { 1f32 } else { 0. }, BASE);
             if muted {
-                let at = Rect::new(x, by + 4, 14, 14);
+                let at = if frame {
+                    Rect::new(over.x + 10, over.y + 10, 14, 14)
+                } else {
+                    Rect::new(veil.x + mark_x, by + mark_y, 14, 14)
+                };
                 s.group(Pose::faded(mark), at, |s| {
                     icon(s, "micSlash", at.x, at.y, 14, RED)
                 });
-                x += MARK;
+                x += if frame { 0 } else { MARK };
             }
             let end = x + face.width(&text) as i32;
-            label_face(s, x, by + 3, end, &text, face, ON_VEIL);
+            label_face(s, x, by + centred(12, 23), end, &text, face, ON_VEIL);
             after_name(s, end, by + 4, ON_VEIL);
         }
         let line = self.appearance.tones.line_subtle;
@@ -1589,7 +1618,7 @@ impl ChatScene {
         let me = t.user == self.shell.me_id;
         let ended = v.ended(t);
         let watched = v.watching().is_some_and(|w| w.user == t.user);
-        let bare = focus && (self.screen_full() || self.edge_to_edge(v));
+        let bare = focus && self.edgeless(v);
         let radius = if bare {
             0
         } else if small {
@@ -1744,11 +1773,12 @@ impl ChatScene {
                 );
                 if watched && !me && !v.sounding(t) {
                     // Where the volume would be: this screen comes without sound.
-                    let (c, words) = silent_chip(r, over_picture(self.shell.coarse));
+                    let high = over_picture(self.shell.coarse);
+                    let (c, words) = silent_chip(within(r, bare), high);
                     s.rounded(c, 8, VEIL);
                     let c = middle_row(c);
-                    let ix = if words { c.x + 10 } else { c.x + 9 };
-                    icon(s, "volumeCross", ix, c.y + 8, 15, ON_VEIL_DIM);
+                    let ix = if words { c.x + 10 } else { c.x + 8 };
+                    icon(s, "volumeCross", ix, c.y + 9, 15, ON_VEIL_DIM);
                     if words {
                         let end = c.x + c.width as i32 - 8;
                         let text = web!("share.noAudio");
@@ -2329,7 +2359,7 @@ mod tests {
             let [(chip, words)] = &seen[..] else {
                 panic!("{w}: one screen")
             };
-            assert_eq!((chip.x, chip.y), (tile.x + 8, tile.y + 8), "{w}");
+            assert_eq!((chip.x, chip.y), (tile.x + 9, tile.y + 9), "{w}");
             assert_eq!(words, "Oglądają: Osoba 3, Osoba 5", "{w}");
             // You come first, and nothing over the picture lies on the chip.
             scene.media_action(Tile(screen));
@@ -2352,6 +2382,37 @@ mod tests {
             scene.media_action(Tile(person));
             assert!(said(&scene).is_empty(), "{w}: in the strip");
         }
+    }
+
+    /// The web's own numbers at 1280 × 800: what is on a screen stands inside
+    /// its edge of 1 px, the stage's handle does not, and in cinema there is
+    /// no edge. A person's way back to the grid keeps its word when narrow.
+    #[test]
+    fn voice_controls_over_a_picture_stand_inside_its_edge() {
+        let mut scene = crowd(1280, 800, 3, 0);
+        let screen = index(&scene, "Osoba 0", true);
+        scene.media_action(Tile(screen));
+        feed(&mut scene);
+        let at = |scene: &ChatScene, c: Control| {
+            let found = scene.media_buttons().into_iter().find(|b| b.0 == c);
+            found.unwrap_or_else(|| panic!("no {c:?}")).1
+        };
+        assert_eq!(layout(&scene).focus, Some(Rect::new(336, 68, 864, 552)));
+        assert_eq!(at(&scene, ScreenFull), Rect::new(1155, 81, 32, 32));
+        assert_eq!(at(&scene, Pip), Rect::new(1117, 81, 32, 32));
+        let (stop, volume) = (at(&scene, Unwatch), at(&scene, ShareVolume));
+        assert_eq!((stop.x + stop.width as i32, stop.y), (1187, 575));
+        assert_eq!((volume.x, volume.y), (349, 575));
+        assert_eq!(at(&scene, Strip).y + 30, 608);
+        scene.toggle_cinema();
+        let focus = layout(&scene).focus.unwrap();
+        let full = at(&scene, ScreenFull);
+        assert_eq!(full.x + 32 + 12, focus.x + focus.width as i32);
+
+        let mut scene = crowd(420, 720, 3, 0);
+        let person = index(&scene, "Osoba 1", false);
+        scene.media_action(Tile(person));
+        assert!(at(&scene, Grid).width > 44);
     }
 
     /// Where a finger is the main pointer, whatever lies over a picture is

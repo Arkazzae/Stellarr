@@ -384,9 +384,10 @@ impl ChatScene {
             let watched = v.watching().is_some_and(|w| t.screen && w.user == t.user);
             if watched && &t.user != me && !v.ended(t) && !v.sounding(t) {
                 let high = super::tiles::over_picture(self.shell.coarse);
+                let over = super::tiles::within(f, self.edgeless(v));
                 out.push(StageNode {
                     control: None,
-                    rect: super::tiles::silent_chip(f, high).0,
+                    rect: super::tiles::silent_chip(over, high).0,
                     label: web!("share.noAudio").to_owned(),
                     description: None,
                     identity: Some("silent".into()),
@@ -844,11 +845,11 @@ mod tests {
             let all = scene.media_buttons();
             let dots = all.iter().position(|b| b.0 == TileMore(Some(i)));
             let tile = all.iter().position(|b| b.0 == Tile(i));
-            // Over the tile's own click, in its top corner.
+            // Over the tile's own click, 6 px inside the edge of its corner.
             assert!(dots < tile, "{user}");
             let (r, t) = (all[dots.unwrap()].1, all[tile.unwrap()].1);
-            assert_eq!((r.y, r.width), (t.y + 6, 36));
-            assert_eq!(r.x + 42, t.x + t.width as i32);
+            assert_eq!((r.y, r.width), (t.y + 7, 36));
+            assert_eq!(r.x + 43, t.x + t.width as i32);
             (i, r)
         };
         let (_, r) = find(&scene, "Mira Lis");

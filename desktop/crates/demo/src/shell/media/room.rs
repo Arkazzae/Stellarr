@@ -188,6 +188,10 @@ impl ChatScene {
                 self.shell.stage.activity.is_some() || self.stage_focus(v).is_some()
             }
     }
+    /// What has the stage fills it or the whole screen, so it has no edge.
+    pub(super) fn edgeless(&self, v: &stellarr_client::voice::Controller) -> bool {
+        self.screen_full() || self.edge_to_edge(v)
+    }
     pub(crate) fn toggle_cinema(&mut self) {
         let on = !self.cinema();
         let room = self.voice.as_ref().filter(|_| on);
