@@ -345,3 +345,22 @@ fn the_list_begins_where_the_browser_has_it() {
     let in_chrome = LineBox::below(12, 1920, 259, 60);
     assert_eq!(line.top(12, 1.), in_chrome.top(12, 1.));
 }
+
+/// Chrome's place of the code on a phone, whose field begins at 572.44 px,
+/// and of the icon in the button beside it.
+#[test]
+fn a_code_and_its_copy_button_stand_as_in_the_browser() {
+    let mut s = befriended(&["manageServer"]);
+    s.resize(420, 720);
+    inviting(&mut s, invites("http://localhost/invite/abc", None));
+    let c = card(&s);
+    let (r, entry) = c.entry(&super::super::invite::LINK).unwrap();
+    assert_eq!((r.y, entry.caret_foot(r).1), (572, 609));
+    let r = c.find(&copy("abc")).unwrap().at;
+    let mut surface = Surface::new(420, 720);
+    s.draw(&mut surface);
+    let red = |x: i32, y: i32| surface.pixels()[(y * 420 + x) as usize * 4];
+    let ground = red(r.x + 20, r.y + 16);
+    let inked = |x: &i32| (r.y + 6..r.y + 26).any(|y| red(*x, y).abs_diff(ground) > 40);
+    assert_eq!((r.x + 20..end(r)).find(inked), Some(r.x + 33));
+}

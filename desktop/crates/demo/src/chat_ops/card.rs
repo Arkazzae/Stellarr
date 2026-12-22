@@ -94,6 +94,8 @@ pub(crate) struct Deed {
     pub small: bool,
     pub busy: bool,
     pub off: bool,
+    /// [`Button::gap`].
+    pub gap: Option<u32>,
     /// [`Button::rest`].
     pub rest: i32,
 }
@@ -107,6 +109,7 @@ impl Deed {
             small: false,
             busy: false,
             off: false,
+            gap: None,
             rest: 0,
         }
     }
@@ -128,6 +131,13 @@ impl Deed {
     pub fn off(self, off: bool) -> Self {
         Self { off, ..self }
     }
+    /// With `gap` px between the icon and the label.
+    pub fn gap(self, gap: u32) -> Self {
+        Self {
+            gap: Some(gap),
+            ..self
+        }
+    }
     /// Beginning at `y`, which its box takes the nearest whole pixel of.
     pub fn from(self, y: f32) -> Self {
         Self {
@@ -143,6 +153,7 @@ impl Deed {
             small: self.small,
             busy: self.busy,
             face: None,
+            gap: self.gap,
             rest: self.rest,
         }
     }

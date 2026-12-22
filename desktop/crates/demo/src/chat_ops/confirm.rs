@@ -565,7 +565,14 @@ impl ChatScene {
         let letter = |s: &mut Surface, r: Rect, text: &str| {
             let face = Face::new(16, 500);
             let x = r.x + (r.width as i32 - face.width(text) as i32) / 2;
-            face.draw(s, x, LineBox::centred(16, r.y, r.height), text, BODY)
+            // `.tile` has a line-height of 1.
+            face.draw(
+                s,
+                x,
+                LineBox::centred_in(16, 1600, r.y, r.height),
+                text,
+                BODY,
+            )
         };
         match about {
             None | Some(About::Section { .. }) => {}
@@ -607,6 +614,21 @@ mod tests {
         ChatScene::new(1280, 800, 1)
     }
 
+    /// The tile has a line-height of 1, unlike the page around it.
+    #[test]
+    fn a_channels_sign_stands_in_its_tile_as_in_the_browser() {
+        let about = About::Channel {
+            name: String::new(),
+            detail: String::new(),
+            voice: false,
+        };
+        let mut s = Surface::new(60, 60);
+        scene().paint_about(&mut s, Rect::new(10, 10, 36, 36), &Some(about));
+        let red = |x: usize, y: usize| s.pixels()[4 * (60 * y + x)];
+        let ground = red(14, 28);
+        let inked = |y: &usize| (16..40).any(|x| red(x, *y) > ground + 40);
+        assert_eq!((10..46).rev().find(inked), Some(33));
+    }
     #[test]
     fn a_reason_takes_two_hundred_letters_and_the_pointer_marks_them() {
         let mut c = scene();

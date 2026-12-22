@@ -157,8 +157,9 @@ impl Column {
             self.y += 900;
             self.label(title, detail);
             let foot = std::mem::replace(&mut self.y, top);
-            self.left += self.room as i32 + 28;
-            self.room = room - self.room - 28;
+            let across = (room.saturating_sub(28) * 8 + 9) / 18 + 28;
+            self.left += across as i32;
+            self.room = room.saturating_sub(across);
             control(self);
             self.y = self.y.max(foot);
             (self.left, self.room) = (left, room);

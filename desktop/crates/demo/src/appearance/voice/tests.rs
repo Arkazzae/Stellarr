@@ -600,3 +600,10 @@ fn settings_open_over_the_stage_which_ends_with_the_call_alone() {
     c.event(Event::Key(Key::Escape), 0);
     assert!(!c.appearance.open && !c.shell.media_open);
 }
+
+/// Its column begins two thirds of a pixel past 736 in the browser.
+#[test]
+fn the_join_sound_begins_on_the_pixel_nearest_to_its_column() {
+    let mut c = sheet(Page::Sounds, 1280);
+    assert_eq!(at(&mut c, Knob::JoinSound).x, 737);
+}

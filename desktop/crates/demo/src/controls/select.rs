@@ -5,7 +5,7 @@
 use super::*;
 use crate::shell::{mark_in, thumb_in};
 use stellarr_ui::icons::{FIELD_ARROW, field_arrow};
-use stellarr_ui::text::in_input;
+use stellarr_ui::text::in_grown_input;
 
 /// One row of the list.
 #[derive(Clone, Copy, Default)]
@@ -458,7 +458,8 @@ impl Kit<'_> {
             let dialog = self.place == Place::Dialog;
             let well = if dialog { Well::Step } else { Well::Set };
             self.field(s, r, well, at, false);
-            let y = r.y + in_input(face.size(), r.height);
+            // The browser keeps a line of its own in it, not the page's.
+            let y = r.y + in_grown_input(face.size(), r.height);
             face.draw(s, r.x + 19, y, &label, ink);
             let x = r.x + (r.width - FIELD_ARROW.0) as i32 - 4;
             let y = r.y + (r.height + 1 - FIELD_ARROW.1) as i32 / 2;

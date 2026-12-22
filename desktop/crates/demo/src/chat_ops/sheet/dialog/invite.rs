@@ -261,6 +261,7 @@ impl ChatScene {
         let copy = Deed::new(Place::Room, look, label)
             .small()
             .icon(icon, 14)
+            .gap(6)
             .off(loading);
         let wide = copy.width().max(120);
         let tall = self.screen().button(32);
@@ -277,7 +278,7 @@ impl ChatScene {
             ellipsize_face(text, face, inner.width)
         };
         let hint = web!("common.loading");
-        let mut entry = Entry::new(hit.clone(), None, hint, face);
+        let mut entry = Entry::new(hit.clone(), None, hint, face).from(p.y);
         // The keyboard on it picks all of it.
         entry.picked = 0..body.len();
         entry.body = body;

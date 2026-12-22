@@ -117,6 +117,8 @@ pub(crate) struct Button<'a> {
     pub busy: bool,
     /// Set where the web gives this one a text size of its own.
     pub face: Option<Face>,
+    /// Set where the web gives this one a gap of its own after the icon.
+    pub gap: Option<u32>,
     /// How far under the whole pixel of its box it begins, in 64ths: the
     /// icon and the label each take the nearest pixel of their own.
     pub rest: i32,
@@ -130,6 +132,7 @@ impl<'a> Button<'a> {
             small: false,
             busy: false,
             face: None,
+            gap: None,
             rest: 0,
         }
     }
@@ -209,8 +212,8 @@ impl Place {
             _ => 8,
         }
     }
-    fn gap(self) -> u32 {
-        if self == Place::Auth { 9 } else { 7 }
+    fn gap(self, b: &Button) -> u32 {
+        b.gap.unwrap_or(if self == Place::Auth { 9 } else { 7 })
     }
     /// A button's height. The edge hangs below, outside it.
     pub fn height(self, b: &Button) -> u32 {
@@ -242,7 +245,12 @@ impl Place {
             self.face(b).width(b.label)
         };
         let icon = b.lead().map_or(0, |(_, size)| size);
-        icon + words + if icon > 0 && words > 0 { self.gap() } else { 0 }
+        icon + words
+            + if icon > 0 && words > 0 {
+                self.gap(b)
+            } else {
+                0
+            }
     }
 }
 
@@ -526,7 +534,7 @@ impl<'a> Kit<'a> {
             (face.run_advance(b.label) as i64, 16 * 64)
         };
         let lead = match b.lead() {
-            Some((_, size)) if words > 0 => size + self.place.gap(),
+            Some((_, size)) if words > 0 => size + self.place.gap(b),
             lead => lead.map_or(0, |(_, size)| size),
         };
         let lead = i64::from(lead) << 6;

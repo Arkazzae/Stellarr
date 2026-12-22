@@ -459,3 +459,25 @@ fn a_buttons_words_stand_in_its_very_middle() {
         assert!((step[1] - step[0] - 0.5).abs() < 0.1, "{at:?}");
     }
 }
+
+/// The browser keeps a line of its own in a closed list, shorter than the
+/// page's: a phone's letters stand a pixel lower than in a text field.
+#[test]
+fn the_words_of_the_browsers_list_stand_on_its_own_line() {
+    let kit = Kit::fresh(Place::Sheet, ROOM);
+    for (size, height, foot) in [(14, 44, 46), (16, 46, 48)] {
+        let paint = |label: &str| {
+            let mut s = Surface::new(400, 120);
+            s.fill(Rect::new(0, 0, 400, 120), ROOM);
+            let r = Rect::new(20, 20, 200, height);
+            let words = (label, Face::regular(size), INK);
+            kit.native(&mut s, r, words, 32, State::default());
+            s
+        };
+        let (with, without) = (paint("H"), paint(""));
+        let rows = with.pixels().chunks(1600);
+        let rows = rows.zip(without.pixels().chunks(1600)).enumerate();
+        let mut inked = rows.filter(|(_, (a, b))| a != b).map(|(y, _)| y);
+        assert_eq!(inked.next_back(), Some(foot), "{size}");
+    }
+}
