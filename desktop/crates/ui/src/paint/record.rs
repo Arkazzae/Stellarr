@@ -378,6 +378,12 @@ impl Surface {
         }
     }
 
+    /// Empties the atlas, as a frame that finds no room does.
+    #[cfg(test)]
+    pub(super) fn repack(&mut self) {
+        self.recording.as_mut().expect("requires recorder").repack();
+    }
+
     /// Whether a mask found no room in the atlas since the last repack.
     pub fn atlas_overflowed(&self) -> bool {
         self.recording.as_ref().is_some_and(|rec| rec.overflowed)
