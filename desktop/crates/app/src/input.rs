@@ -26,6 +26,8 @@ pub struct Input {
     claimed: bool,
     /// Keys sent down raw and not yet up, by code.
     held: Vec<String>,
+    /// F11 was pressed: the window is to fill the screen, or to leave it.
+    pub full: bool,
 }
 
 /// Web `DropOverlay` `MAX_FILES`: a drop adds its first five files.
@@ -225,8 +227,23 @@ impl Input {
         let Some(press) = press else {
             return meaning.into_iter().collect();
         };
+        if self.window_key(&press) {
+            return Vec::new();
+        }
         let raw = self.raw(&press, wants && !composing);
         raw.into_iter().chain(meaning).collect()
+    }
+
+    /// Whether a press is the window's own, as a browser keeps F11: neither
+    /// a field nor an activity's page gets it, but a shortcut of the
+    /// person's own on it goes first.
+    fn window_key(&mut self, press: &Press) -> bool {
+        let f11 = press.code.as_deref() == Some("F11") && self.modifiers.is_empty();
+        if !f11 || !press.down || press.synthetic || self.claimed {
+            return false;
+        }
+        self.full |= !press.repeat;
+        true
     }
 
     /// A key as it is, when it goes raw: a press the target wants that is
@@ -574,6 +591,28 @@ mod tests {
         dpi::PhysicalPosition,
         event::{DeviceId, TouchPhase},
     };
+
+    #[test]
+    fn f11_is_the_windows_unless_a_shortcut_took_it() {
+        let press = |down, repeat| Press {
+            code: Some("F11".into()),
+            key: WKey::Named(NamedKey::F11),
+            down,
+            repeat,
+            synthetic: false,
+        };
+        let mut input = Input::default();
+        assert!(input.window_key(&press(true, false)));
+        assert!(std::mem::take(&mut input.full));
+        // Held down it asks for nothing more, and no page hears of it.
+        assert!(input.window_key(&press(true, true)) && !input.full);
+        assert!(!input.window_key(&press(false, false)));
+        input.claimed = true;
+        assert!(!input.window_key(&press(true, false)));
+        input.claimed = false;
+        input.modifiers = ModifiersState::SHIFT;
+        assert!(!input.window_key(&press(true, false)) && !input.full);
+    }
 
     #[test]
     fn hidpi_motion_and_fractional_scroll_use_logical_pixels() {

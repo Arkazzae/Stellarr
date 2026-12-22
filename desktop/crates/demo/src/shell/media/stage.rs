@@ -364,7 +364,11 @@ mod tests {
                     _ => {}
                 }
             }
-            scene.event(Event::Key(Key::Escape), 0);
+            if w == 680 {
+                scene.leave_fullscreen();
+            } else {
+                scene.event(Event::Key(Key::Escape), 0);
+            }
             assert!(!scene.stage_fullscreen() && scene.stage_panel());
             scene.event(Event::Key(Key::Escape), 0);
             assert!(scene.stage_panel(), "nothing left to close");

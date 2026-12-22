@@ -639,6 +639,10 @@ fn a_video_opens_over_the_window_and_gives_the_keyboard_back() {
     c.event(Event::Key(Key::Escape), 0);
     assert!(!c.clip_fullscreen());
     assert_eq!(c.focus.focused, Some(Control::Clip(0, 0, Part::Full)));
+    c.event(Event::Key(Key::Enter), 0);
+    assert!(c.clip_fullscreen());
+    c.leave_fullscreen();
+    assert!(!c.clip_fullscreen());
 }
 
 #[test]

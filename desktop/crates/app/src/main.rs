@@ -337,6 +337,8 @@ struct Win {
     /// how many times in a row it failed.
     retry: Option<(Instant, u32)>,
     full: bool,
+    /// F11 filled the screen, whatever the view asks for besides.
+    wide: bool,
     ime_allowed: bool,
     title: String,
     frames: usize,
@@ -447,6 +449,7 @@ impl Win {
             hidden: false,
             retry: None,
             full: false,
+            wide: false,
             ime_allowed: false,
             title,
             frames: 0,
@@ -528,6 +531,7 @@ impl Win {
     }
 
     fn fullscreen(&mut self, full: bool) {
+        let full = full || self.wide;
         if self.full != full {
             self.full = full;
             self.window
@@ -1063,6 +1067,9 @@ impl State {
                     main.window.scale_factor(),
                     self.scene.shortcut_scene(),
                 );
+                if std::mem::take(&mut main.input.full) {
+                    self.toggle_full(Role::Main);
+                }
                 self.take_pasted(now);
                 for action in actions {
                     let hover = matches!(action, Event::Move(..) | Event::Leave);
@@ -1153,6 +1160,9 @@ impl State {
                 // The stage's window has no field to take pasted files.
                 input.pasted.clear();
                 input.picture = None;
+                if std::mem::take(&mut input.full) {
+                    self.toggle_full(Role::Popout);
+                }
                 for action in actions {
                     // The call's own window has no eased scrolling.
                     let action = match action {
@@ -1379,6 +1389,28 @@ impl State {
         let x = at.x + size.width as i32 - (f64::from(w + 24) * scale) as i32;
         let y = at.y + size.height as i32 - (f64::from(h + 72) * scale) as i32;
         attributes.with_position(PhysicalPosition::new(x, y))
+    }
+
+    /// F11, as in a browser: the window fills the screen, or leaves it along
+    /// with the stage or the video that filled it. Escape takes back only
+    /// what those asked for.
+    fn toggle_full(&mut self, role: Role) {
+        let Some(win) = (match role {
+            Role::Popout => self.popout.as_mut(),
+            _ => Some(&mut self.main),
+        }) else {
+            return;
+        };
+        let leaves = win.full;
+        win.wide = !leaves;
+        if leaves && let Some(chat) = self.scene.shortcut_scene() {
+            if role == Role::Popout {
+                chat.with_popout(ChatScene::leave_fullscreen);
+            } else {
+                chat.leave_fullscreen()
+            }
+        }
+        self.redraw(Cause::Input);
     }
 
     fn sync_stage(&mut self) {

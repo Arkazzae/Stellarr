@@ -46,6 +46,13 @@ impl ChatScene {
     pub fn stage_fullscreen(&self) -> bool {
         self.stage_shown() && (self.shell.stage_full || self.screen_full())
     }
+    /// The window leaves full screen, whatever it was for: the stage, a
+    /// screen on it or a message's video.
+    pub fn leave_fullscreen(&mut self) {
+        self.shell.stage_full = false;
+        self.shell.stage.screen_full = false;
+        self.clip_viewer_event(&Event::Key(Key::Escape));
+    }
     /// The stage and its own panels are all there is in this window.
     fn stage_alone(&self) -> bool {
         self.in_popout() || self.stage_fullscreen()
