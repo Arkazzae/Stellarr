@@ -37,6 +37,17 @@ impl Hand {
         one: true,
         ..Self::PLAIN
     };
+    /// `.msg-edit-field`: a message being rewritten, at one size whatever the
+    /// density, and at 16 px under a finger.
+    pub const fn rewriting(touch: bool) -> Self {
+        let (own, line) = if touch { (16, 2560) } else { (15, 2400) };
+        Self {
+            face: Face::new(own, 400),
+            own,
+            line,
+            ..Self::PLAIN
+        }
+    }
     /// `.composer textarea`: what is typed is set like what was sent, and at
     /// 16 px or more where a phone's browser would zoom in on less. `tight`
     /// is a place whose messages stand close whatever the density.

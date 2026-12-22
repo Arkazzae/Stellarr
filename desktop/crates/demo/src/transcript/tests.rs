@@ -1201,14 +1201,16 @@ fn an_editor_makes_room_for_a_finger_and_for_a_refusal() {
     c.pointer_coarse(true);
     let parts = c.inline_edit_controls(0);
     assert!(parts[1..].iter().all(|(_, r)| r.height == 44));
-    assert_eq!(tall(&c), mouse + 16);
+    // The buttons grow by 16 px, and a line of 16 px type by two.
+    let finger = mouse + 16 + 2;
+    assert_eq!(tall(&c), finger);
     // The refusal stands in the box, in as many lines as it takes there.
     c.event(Event::Text("!".into()), 0);
     c.event(Event::Key(Key::Enter), 0);
     c.finish_send(0, Some("refused"));
-    assert_eq!(tall(&c), mouse + 16 + 8 + 20);
+    assert_eq!(tall(&c), finger + 8 + 20);
     c.resize(360, 800);
-    assert!(tall(&c) >= mouse + 16 + 8 + 39);
+    assert!(tall(&c) >= finger + 8 + 39);
 }
 
 #[test]

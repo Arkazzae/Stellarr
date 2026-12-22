@@ -7,8 +7,8 @@ use crate::controls::{self, Look, Place, State};
 use stellarr_ui::motion::Pose;
 use stellarr_ui::text::{Face, LineBox};
 
-/// The field grows to eight lines, then scrolls.
-const MOST: usize = 8;
+/// `MAX_HEIGHT_PX`: the field grows to eight lines, then scrolls.
+const MOST: u32 = 8 * 24;
 /// `.msg-edit`: 2 px over it, 1 px border, 8 px inside, 10 px across.
 const TOP: i32 = 3;
 const INSIDE_Y: i32 = 8;
@@ -150,7 +150,7 @@ impl Editing {
         field: Rect,
         preedit: &mut String,
     ) -> (EditInput, Option<String>) {
-        let saving = self.saving;
+        let (saving, hand) = (self.saving, self.hand());
         let mut copy = None;
         let done = match e {
             Event::Key(Key::Escape) => EditInput::Close,
@@ -182,7 +182,7 @@ impl Editing {
                 | Key::Redo
                 | Key::Copy),
             ) if !saving || matches!(key, Key::Copy) => {
-                copy = self.draft.key_at(field, Hand::PLAIN, *key, false);
+                copy = self.draft.key_at(field, hand, *key, false);
                 if matches!(
                     key,
                     Key::Backspace | Key::Delete | Key::Cut | Key::Undo | Key::Redo
@@ -193,7 +193,7 @@ impl Editing {
                 }
             }
             Event::Extend(key) => {
-                copy = self.draft.key_at(field, Hand::PLAIN, *key, true);
+                copy = self.draft.key_at(field, hand, *key, true);
                 EditInput::Kept
             }
             Event::Key(Key::Submit) => EditInput::Save,
@@ -201,6 +201,10 @@ impl Editing {
             _ => EditInput::Ignored,
         };
         (done, copy)
+    }
+    /// How its words are set.
+    pub(crate) fn hand(&self) -> Hand {
+        Hand::rewriting(self.touch)
     }
     fn button(&self) -> u32 {
         if self.touch { TOUCH_BUTTON } else { BUTTON }
@@ -211,8 +215,8 @@ impl Editing {
     }
     fn field(&self, x: i32, y: i32) -> Rect {
         let w = self.inside();
-        let lines = self.draft.lines(w, Hand::PLAIN).len().min(MOST);
-        let high = Hand::PLAIN.tall(lines);
+        let lines = self.draft.lines(w, self.hand()).len();
+        let high = self.hand().tall(lines).min(MOST);
         Rect::new(x + INSIDE_X, y + TOP + INSIDE_Y, w, high)
     }
     /// The box with what is around it, from the body's top.
@@ -477,7 +481,7 @@ impl ChatScene {
         let still = Pose::faded(if edit.saving { 0.6 } else { 1. });
         let typing = look(EditPart::Field).focus && !edit.saving;
         s.group(still, field, |s| {
-            self.paint_draft(s, field, &edit.draft, Hand::PLAIN, "", typing)
+            self.paint_draft(s, field, &edit.draft, edit.hand(), "", typing)
         });
         // The keys are nothing to a finger.
         if !edit.touch {
