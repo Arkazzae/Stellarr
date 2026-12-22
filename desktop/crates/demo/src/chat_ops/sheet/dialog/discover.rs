@@ -249,12 +249,12 @@ impl ChatScene {
         p.skip(2);
         let words = p.w - 46;
         let lines = SMALL.strict_count(detail, words).max(1);
-        let tall = 24. + 3. + 7. + 22.4 + 7. + 18.85 * lines as f32;
+        let tall = 24. + 3. + 7. + laid(2240) + 7. + laid(1885) * lines as f32;
         let high = ((tall + 46.).ceil() as u32).max(152);
         let at = Rect::new(p.x, p.top(), p.w, high);
         p.pieces.push(Piece::Dashed(at, 10, LINE));
         let mut inside = Pen::new(p.x + 23, at.y, words);
-        inside.y += (high as f32 - tall) / 2.;
+        inside.y = p.y + (high as f32 - tall) / 2.;
         let icon = Rect::new(at.x + (at.width as i32 - 24) / 2, inside.top(), 24, 24);
         inside.pieces.push(Piece::Icon(icon, "server", LILAC));
         inside.skip(34);

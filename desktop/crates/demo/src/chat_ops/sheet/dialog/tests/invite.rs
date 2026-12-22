@@ -119,6 +119,27 @@ fn a_long_title_wraps_clear_of_the_cross() {
     assert!(c.find(&Hit::Query).unwrap().at.y > last);
 }
 
+/// Chrome's rows, the first of which begins at 244 19/64 px at 1280 x 800:
+/// parts of a pixel add up from one to the next.
+#[test]
+fn friends_stand_in_rows_as_in_the_browser() {
+    let s = befriended(&["manageServer"]);
+    let mut p = Pen::new(0, 0, 400);
+    p.y = 244. + 19. / 64.;
+    s.friends(&mut p, false, &[(&s.social.list.friends[0].user, true); 6]);
+    let tops = |size: u32| -> Vec<i32> {
+        let drawn = p.pieces.iter().filter_map(|p| match p {
+            Piece::Text(54, row, _, face, _) if face.size() == size => {
+                Some(row.on(*face).top(size, 1.))
+            }
+            _ => None,
+        });
+        drawn.collect()
+    };
+    assert_eq!(tops(14), [252, 302, 352, 402, 451, 501]);
+    assert_eq!(tops(12), [270, 320, 370, 420, 470, 519]);
+}
+
 #[test]
 fn faces_carry_the_web_status_dot() {
     let mut s = scene(1280, 800, &["manageServer"], "me");

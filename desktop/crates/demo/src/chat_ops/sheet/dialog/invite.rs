@@ -72,7 +72,7 @@ impl ChatScene {
         (card.view, card.wheel, card.max) = (view, view, max);
         card
     }
-    fn friends(&self, p: &mut Pen<Hit>, full: bool, people: &[(&User, bool)]) {
+    pub(super) fn friends(&self, p: &mut Pen<Hit>, full: bool, people: &[(&User, bool)]) {
         let s = &self.sheet;
         let needle = s.query.body.trim().to_lowercase();
         let matches = |(u, _): &&(&User, bool)| {
@@ -91,7 +91,8 @@ impl ChatScene {
         }
         let linked = self.invite_shown().is_some();
         let send = self.send_height(full);
-        let least: f32 = if full { 58. } else { 49.8 };
+        let named = laid(1820) + laid(1560);
+        let least = if full { 58. } else { named + 16. };
         let pad = if full { 8 } else { 10 };
         for (u, member) in shown {
             // Taller where the button in it is a finger's.
@@ -115,7 +116,7 @@ impl ChatScene {
                 let text = web!("invite.alreadyMember");
                 let face = Face::regular(12);
                 let x = right - 8 - face.width(text) as i32;
-                let line = Row::at(p.y + (high - 19.2) / 2., 1920);
+                let line = Row::at(p.y + (high - laid(1920)) / 2., 1920);
                 p.text(x, line, text, face, DIM);
                 x - 8 - 12
             } else {

@@ -269,3 +269,24 @@ fn an_invitations_code_stands_where_the_browser_has_it() {
         assert_eq!(entry.caret_foot(r).1, foot, "{w}");
     }
 }
+
+/// Chrome's lines in the dashed box, which begins between two pixels.
+#[test]
+fn an_empty_directory_says_so_where_the_browser_does() {
+    let mut s = discovering(420, 720);
+    s.chat_result(0, ResultView::Servers(Found::Public(vec![])));
+    let top = |text: &str| {
+        let line = deep(card(&s).pieces).into_iter().find_map(|p| match p {
+            Piece::Text(_, row, t, face, _) if text.starts_with(&t) => {
+                Some(row.on(face).top(face.size(), 1.))
+            }
+            _ => None,
+        });
+        line.unwrap()
+    };
+    let (title, detail) = (
+        web!("shell.noPublicServers"),
+        web!("shell.noPublicServersDetail"),
+    );
+    assert_eq!((top(title), top(detail)), (356, 385));
+}
