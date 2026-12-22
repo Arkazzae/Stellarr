@@ -170,7 +170,7 @@ impl State {
                 self.main.frames,
                 self.popout.as_ref().map_or(0, |win| win.frames),
                 self.shots.received,
-                self.ticked.is_some_and(|(_, animating)| animating)
+                self.ticked.is_some_and(|(_, did)| did.moving)
                     || self.main.canvas.next_frame().is_some_and(|at| at <= now),
                 self.scene
                     .next_frame()

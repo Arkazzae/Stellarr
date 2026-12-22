@@ -848,7 +848,13 @@ impl ChatScene {
         }
         true
     }
+    /// [ChatScene::advance]; true when it did anything.
     pub fn tick(&mut self, now_ms: u64) -> bool {
+        self.advance(now_ms) != Advance::default()
+    }
+    /// Brings the scene to `now_ms`, once for a frame of whichever window
+    /// draws first then.
+    pub fn advance(&mut self, now_ms: u64) -> Advance {
         let scrolling = self.smooth_tick(now_ms);
         self.expire_typing(now_ms);
         self.animate_gallery(now_ms);
@@ -864,22 +870,39 @@ impl ChatScene {
         self.invite_tick(now_ms);
         self.memo_tick(now_ms);
         self.events_tick(now_ms);
-        self.rail_tick(now_ms)
-            | checked
+        let moving = self.rail_tick(now_ms)
             | self.sheet_tick(now_ms)
-            | self.board_tick(now_ms)
-            | self.call_tick(now_ms)
             | self.tick_reading(now_ms)
             | self.fade.tick(now_ms)
+            | self.toolbar_tick(now_ms)
+            | scrolling;
+        let changed = checked
+            | self.board_tick(now_ms)
+            | self.call_tick(now_ms)
             | self.account_tick(now_ms)
             | self.settings_tick(now_ms)
             | self.activity_tick(now_ms)
-            | self.stage_tick(now_ms)
             | self.clip_tick(now_ms)
-            | self.poll_tick(now_ms)
-            | self.toolbar_tick(now_ms)
-            || scrolling
+            | self.poll_tick(now_ms);
+        let (stage, apart) = (self.stage_tick(now_ms), self.parked());
+        Advance {
+            moving,
+            main: changed || stage && !apart,
+            stage: stage && apart,
+        }
     }
+}
+
+/// What [ChatScene::advance] did. What moves by the surface's own clock is
+/// not among it: each window knows that of itself.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Advance {
+    /// Something in the main window is on its way and wants the next frame.
+    pub moving: bool,
+    /// The main window shows something else now, for this frame to draw.
+    pub main: bool,
+    /// So does the stage's own window.
+    pub stage: bool,
 }
 
 #[cfg(test)]

@@ -7,7 +7,7 @@ use stellarr_client::{
 };
 use stellarr_demo::accessibility::{Item, Snapshot};
 use stellarr_demo::language::worker_message;
-use stellarr_demo::{Action, ChatScene, Cursor, Event, Login, LoginAction, Windows};
+use stellarr_demo::{Action, Advance, ChatScene, Cursor, Event, Login, LoginAction, Windows};
 use stellarr_ui::{motion::Reduce, paint::Surface};
 use winit::event_loop::EventLoopProxy;
 
@@ -522,7 +522,7 @@ impl Session {
             .chain(chat.security_deadline())
             .min()
     }
-    pub fn tick(&mut self, now: u64) -> bool {
+    pub fn advance(&mut self, now: u64) -> Advance {
         if !self.switching
             && !self.signing_out
             && self.login.is_none()
@@ -565,7 +565,9 @@ impl Session {
         {
             chat.chat_result(i, stellarr_client::chat_ops::ResultView::Error(busy()));
         }
-        self.chat.as_mut().is_some_and(|c| c.tick(now))
+        self.chat
+            .as_mut()
+            .map_or_else(Advance::default, |c| c.advance(now))
     }
     pub fn cursor(&self) -> Cursor {
         self.login

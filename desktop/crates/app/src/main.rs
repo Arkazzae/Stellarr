@@ -22,7 +22,7 @@ use std::{
     time::{Duration, Instant},
 };
 use stellarr_demo::{
-    Cursor, Edge, Event, PIP_SIZE, POPOUT_SIZE, PipInput, accessibility::Snapshot,
+    Advance, Cursor, Edge, Event, PIP_SIZE, POPOUT_SIZE, PipInput, accessibility::Snapshot,
 };
 use stellarr_ui::paint::Surface;
 use winit::{
@@ -496,16 +496,36 @@ fn paint(role: Role, scene: &mut Session, s: &mut Surface) {
     }
 }
 
-/// The scene moves on once per moment, whichever window draws first.
-fn tick(scene: &mut Session, ticked: &mut Option<(u64, bool)>, now: u64) -> bool {
-    match *ticked {
-        Some((at, animating)) if at == now => animating,
+/// The scene moves on once per moment, whichever window draws first. That
+/// one shows what changed; says which others have to, main and stage.
+fn tick(
+    scene: &mut Session,
+    ticked: &mut Option<(u64, Advance)>,
+    now: u64,
+    role: Role,
+) -> [bool; 2] {
+    let did = match *ticked {
+        // Told already, but what moves goes on from each of its frames.
+        Some((at, did)) if at == now => Advance {
+            moving: did.moving,
+            ..Advance::default()
+        },
         _ => {
-            let animating = scene.tick(now);
-            *ticked = Some((now, animating));
-            animating
+            let did = scene.advance(now);
+            *ticked = Some((now, did));
+            did
         }
-    }
+    };
+    others(did, role)
+}
+
+/// The windows, main and stage, that lack what the scene did while `role`
+/// drew. What still moves is in the main window, which goes on by itself.
+fn others(did: Advance, role: Role) -> [bool; 2] {
+    [
+        did.moving || did.main && role != Role::Main,
+        did.stage && role != Role::Popout,
+    ]
 }
 
 fn smoke_input(scene: &mut Session, frames: usize, w: u32, h: u32, now: u64) -> Result<()> {
@@ -551,7 +571,7 @@ struct State {
     pip: Option<Win>,
     scene: Session,
     start: Instant,
-    ticked: Option<(u64, bool)>,
+    ticked: Option<(u64, Advance)>,
     stage_bench: bool,
     probe: Option<Probe>,
     /// The idle run's busy server: how often it sends an update, when the
@@ -1326,7 +1346,7 @@ impl State {
             scene.rescale(win.window.scale_factor());
         }
         let reduce = scene.reduced_motion(calm.on());
-        let animating = tick(scene, ticked, now);
+        let behind = tick(scene, ticked, now, role);
         win.canvas.frame(now, reduce);
         win.canvas.reset();
         paint(role, scene, &mut win.canvas);
@@ -1388,9 +1408,6 @@ impl State {
                         );
                     }
                 }
-                if animating && !held {
-                    win.window.request_redraw();
-                }
             }
             Mode::Smoke if role == Role::Main && win.frames == 8 => {
                 println!("smoke-test OK: {} frames presented", win.frames);
@@ -1416,6 +1433,16 @@ impl State {
                 }
             }
             _ => win.window.request_redraw(),
+        }
+        if matches!(mode, Mode::Interactive | Mode::Idle) && !held {
+            for (win, behind) in [Some(&self.main), self.popout.as_ref()]
+                .into_iter()
+                .zip(behind)
+            {
+                if let Some(win) = win.filter(|_| behind) {
+                    win.window.request_redraw();
+                }
+            }
         }
         if done {
             self.report();
@@ -1911,6 +1938,32 @@ mod tests {
         );
         assert_eq!(redraws(Cause::Hover(Role::Pip), true), [false, false, true]);
         assert_eq!(redraws(Cause::Input, false), [true, true, true]);
+    }
+
+    #[test]
+    fn a_tick_draws_only_the_windows_that_lack_what_it_did() {
+        let moving = Advance {
+            moving: true,
+            ..Advance::default()
+        };
+        let main = Advance {
+            main: true,
+            ..Advance::default()
+        };
+        let stage = Advance {
+            stage: true,
+            ..Advance::default()
+        };
+        for role in [Role::Main, Role::Popout, Role::Pip] {
+            // The stage's window rests while something in the main one moves.
+            assert_eq!(others(moving, role), [true, false]);
+            assert_eq!(others(Advance::default(), role), [false, false]);
+        }
+        // The window that drew it has it.
+        assert_eq!(others(main, Role::Main), [false, false]);
+        assert_eq!(others(main, Role::Popout), [true, false]);
+        assert_eq!(others(stage, Role::Main), [false, true]);
+        assert_eq!(others(stage, Role::Popout), [false, false]);
     }
 
     #[test]

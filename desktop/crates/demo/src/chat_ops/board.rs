@@ -315,12 +315,14 @@ impl ChatScene {
             return false;
         }
         if let Some(p) = &mut t.board.preview {
-            if let Some(done) = p.poll() {
-                t.board.preview = None;
-                t.hint = tr!("Koniec odsłuchu.", "Preview finished.", "Vorschau beendet.").into();
-                if let Err(e) = done {
-                    t.error = language::worker_message(e).into()
-                }
+            let Some(done) = p.poll() else {
+                t.board.next = Some(now + 50);
+                return false;
+            };
+            t.board.preview = None;
+            t.hint = tr!("Koniec odsłuchu.", "Preview finished.", "Vorschau beendet.").into();
+            if let Err(e) = done {
+                t.error = language::worker_message(e).into()
             }
             return true;
         }
