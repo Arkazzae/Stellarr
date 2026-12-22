@@ -452,9 +452,9 @@ impl ChatScene {
         let area = self.social_area();
         // The field with the files over it, and the note in its place, start
         // 15 px under the area; the web's composer keeps 4 px of its own
-        // over them.
+        // over them, 2 on a phone.
         let bottom = if self.row_shown() {
-            area.bottom + 11
+            area.bottom + if phone { 13 } else { 11 }
         } else {
             area.bottom + 15
         };

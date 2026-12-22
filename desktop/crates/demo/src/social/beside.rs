@@ -181,14 +181,28 @@ impl ChatScene {
     }
     /// The messages' and the field's left edge and width.
     pub(super) fn talk_span(&self) -> (i32, u32) {
+        let side = self.field_side();
         match self.chat_rect() {
-            // The composer's 12 px. The column's edge line pushes what is in
-            // it over by its own width, as on web.
-            Some(r) => (r.x + self.chat_edge() + 12, r.width.saturating_sub(24)),
+            // The column's edge line pushes what is in it over by its own
+            // width, as on web.
+            Some(r) => (
+                r.x + self.chat_edge() + side,
+                r.width.saturating_sub(2 * side as u32),
+            ),
             None => {
                 let (x, end) = self.room_span();
-                (x + 14, (end - x - 28).max(0) as u32)
+                (x + side, (end - x - 2 * side).max(0) as u32)
             }
+        }
+    }
+    /// What `.composer` keeps free on both sides of the field.
+    pub(super) fn field_side(&self) -> i32 {
+        if self.chat_rect().is_some() || self.geometry.w < 360 {
+            12
+        } else if self.phone() {
+            16
+        } else {
+            20
         }
     }
     /// The chat's button and the name in the header: what is open there
@@ -287,10 +301,6 @@ impl ChatScene {
     }
     pub(super) fn chat_edge(&self) -> i32 {
         i32::from(!self.side_is_drawer())
-    }
-    /// The space under the field, from its frame to the window's edge.
-    pub(super) fn field_foot(&self) -> i32 {
-        if self.chat_open() { 12 } else { 16 }
     }
     fn chat_close(&self) -> Rect {
         let r = self.chat_panel();

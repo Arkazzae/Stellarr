@@ -585,7 +585,7 @@ fn direct_row_keeps_lines_and_shows_send_only_with_something_to_send() {
         assert_eq!((frame.x, frame.width), (x, width), "the row spans the area");
         let two = composer::box_height(c.dm_hand().tall(2), c.fit());
         assert!(frame.height <= two, "{w}");
-        assert_eq!(frame.y + frame.height as i32, 700 - 16);
+        assert_eq!(frame.y + frame.height as i32, 700 - 12);
         assert!(send.is_none());
         if touch {
             assert_eq!(slots, ["emoji", "mic"], "the rest is in the sheet");

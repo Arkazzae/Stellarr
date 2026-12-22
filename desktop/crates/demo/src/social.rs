@@ -1252,7 +1252,7 @@ impl ChatScene {
             x,
             width: w,
             end: x + w as i32,
-            bottom: self.geometry.h as i32 - 57 - self.field_foot() - lift,
+            bottom: self.geometry.h as i32 - 57 - field::FOOT - lift,
         }
     }
     fn social_buttons(&self) -> Vec<(Button, Rect, &'static str)> {

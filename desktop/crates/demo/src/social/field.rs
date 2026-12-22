@@ -15,6 +15,9 @@ use crate::chat_ops::agenda::{picker, when};
 use crate::composer::{self, Go, Look, Site};
 use stellarr_client::chat_ops::agenda::clock::{self, Timestamp};
 
+/// The space under the field, from its frame to the window's edge.
+pub(super) const FOOT: i32 = 12;
+
 pub(super) struct Row {
     pub frame: Rect,
     pub lead: Rect,
@@ -123,8 +126,7 @@ impl ChatScene {
                 t.height,
             )
         };
-        let foot = self.field_foot();
-        let bottom = self.geometry.h as i32 - foot;
+        let bottom = self.geometry.h as i32 - FOOT;
         let room = (bottom - 54 - 95 - 120 - tray as i32).max(0) as u32;
         let hand = self.dm_hand();
         let words = narrowed(probe.text).width;

@@ -698,12 +698,8 @@ impl ChatScene {
     /// How much further in than the composer the note stands, on both sides:
     /// it keeps 20 px, 16 over a phone.
     fn note_inset(&self) -> i32 {
-        let composer = if self.chat_rect().is_some() { 12 } else { 14 };
-        if self.phone() {
-            16 - composer
-        } else {
-            20 - composer
-        }
+        let note = if self.phone() { 16 } else { 20 };
+        note - self.field_side()
     }
     /// How much more room the note takes than the row of the composer, which
     /// is `width` wide.
@@ -719,7 +715,7 @@ impl ChatScene {
             (21 * lines).max(if action.is_some() { 32 } else { 0 })
         };
         let under = if self.phone() { 12 } else { 20 };
-        inside + 26 + under - 58
+        inside + 26 + under - 42 - field::FOOT
     }
     /// The note in place of the composer and its button's rectangle.
     pub(super) fn composer_off_layout(&self) -> Option<(Rect, Option<Rect>)> {
@@ -728,7 +724,7 @@ impl ChatScene {
             x, width, bottom, ..
         } = self.social_area();
         let under = if self.phone() { 12 } else { 20 };
-        let height = self.composer_off_lift(width) + 58 - under;
+        let height = self.composer_off_lift(width) + 42 + field::FOOT - under;
         let inset = self.note_inset();
         let (x, width) = (x + inset, width.saturating_sub(2 * inset as u32));
         let note = Rect::new(x, bottom + 15, width, height as u32);
