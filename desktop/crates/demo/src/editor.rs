@@ -653,11 +653,12 @@ impl ChatScene {
         s.with_clip(r, |s| {
             if draft.body.is_empty() && ime.is_empty() {
                 let wide = if hand.one { u32::MAX } else { r.width };
-                for (i, line) in hand.face.wrap(hint, wide).enumerate() {
+                for (i, line) in hand.hinted(hint, wide).into_iter().enumerate() {
                     if i > 0 && first + hand.top(i + 1) > end {
                         break;
                     }
-                    hand.face.draw(s, r.x, hand.line_box(first, i), line, DIM)
+                    hand.face
+                        .draw(s, r.x, hand.line_box(first, i), &hint[line], DIM)
                 }
             }
             for (i, range) in l.lines.iter().enumerate() {

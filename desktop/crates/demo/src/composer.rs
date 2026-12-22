@@ -613,7 +613,7 @@ impl ChatScene {
             return self.shell.wrapped.count(draft, width, hand);
         }
         match width {
-            1..220 => hand.face.wrap(hint, width).take(2).count().max(1),
+            1..220 => hand.hinted(hint, width).len().min(2),
             _ => 1,
         }
     }

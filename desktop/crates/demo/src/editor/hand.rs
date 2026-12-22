@@ -2,7 +2,7 @@
 use super::*;
 use crate::inline::{bits, px, reach};
 use stellarr_client::chat_ops::appearance::Theme;
-use stellarr_ui::text::{Face, LineBox};
+use stellarr_ui::text::{Face, LineBox, breaks};
 
 /// The face, the lines and the padding of a field.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -218,9 +218,9 @@ impl Hand {
     }
 
     /// Breaks one paragraph of `text`, whose first byte is `offset`, into
-    /// lines at most `width` wide. They break after the last space that
-    /// fits, as in a textarea, whose spaces may hang past the edge. Longer
-    /// words break between letters.
+    /// lines at most `width` wide. They break at the last place that fits
+    /// where the browser lets a line end, as in a textarea, whose spaces may
+    /// hang past the edge. Longer words break between letters.
     pub(super) fn wrap(self, text: &str, offset: usize, width: u32, out: &mut Vec<Range<usize>>) {
         let mut start = 0;
         if bidi::directional(text) {
@@ -233,11 +233,16 @@ impl Hand {
         }
         let limit = i64::from(width) * 64 + 32;
         let mut pen = 0;
-        let mut space = None;
-        let mut put = |i: usize, letter: &str, step: i64| {
+        let mut places = breaks(text).peekable();
+        let mut last = None;
+        for (i, letter, step) in self.face.steps(text) {
+            while places.next_if(|&at| at < i).is_some() {}
+            if places.next_if_eq(&i).is_some() {
+                last = Some((i, pen));
+            }
             let blank = letter.chars().all(char::is_whitespace);
             if i > start && !blank && pen + step >= limit {
-                if let Some((at, before)) = space.take() {
+                if let Some((at, before)) = last.take() {
                     out.push(offset + start..offset + at);
                     start = at;
                     pen -= before;
@@ -249,14 +254,14 @@ impl Hand {
                 }
             }
             pen += step;
-            if blank {
-                space = Some((i + letter.len(), pen));
-            }
-        };
-        for (i, letter, step) in self.face.steps(text) {
-            put(i, letter, step)
         }
         out.push(offset + start..offset + text.len());
+    }
+    /// The lines of what stands in an empty field, broken as its words are.
+    pub(crate) fn hinted(self, hint: &str, width: u32) -> Vec<Range<usize>> {
+        let mut lines = Vec::new();
+        self.wrap(hint, 0, width, &mut lines);
+        lines
     }
 }
 
@@ -288,6 +293,17 @@ mod tests {
         assert_eq!(hand(-1, false, false).grown(30, 900, u32::MAX), 173);
         assert_eq!(h.grown(30, 480, u32::MAX), 158);
         assert_eq!(h.grown(30, 90, 0), 36, "a line always shows");
+    }
+
+    /// The name of a channel, in the field's own words or typed, may part
+    /// at its hyphens.
+    #[test]
+    fn a_line_may_end_after_a_hyphen() {
+        let h = hand(0, false, false);
+        let text = "Napisz w #nocne-wypady";
+        let width = h.measure("Napisz w #nocne-") + 4;
+        let lines = h.hinted(text, width).into_iter().map(|line| &text[line]);
+        assert_eq!(lines.collect::<Vec<_>>(), ["Napisz w #nocne-", "wypady"]);
     }
 
     #[test]
