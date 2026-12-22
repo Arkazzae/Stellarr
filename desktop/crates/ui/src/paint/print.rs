@@ -188,11 +188,12 @@ impl Surface {
             }
         } else if let Some(rec) = self.recording.as_deref_mut()
             && let Some(print) = self.motion.print(key, || rec.print(key))
-            // In a group that does not show there is nothing to draw on.
-            && self.clip.width > 0
-            && self.clip.height > 0
         {
-            rec.replay(&print);
+            rec.leaving |= print.epoch == rec.epoch();
+            // In a group that does not show there is nothing to draw on.
+            if self.clip.width > 0 && self.clip.height > 0 {
+                rec.replay(&print);
+            }
         }
     }
 }

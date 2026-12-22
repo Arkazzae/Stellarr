@@ -1,5 +1,6 @@
 use super::*;
 use crate::motion::{Pose, Reduce};
+use crate::paint::tests::{block, crowd, replayed};
 use crate::paint::{Fit, Picture, Yuv};
 
 const CARD: Rect = Rect::new(20, 10, 60, 50);
@@ -148,6 +149,49 @@ fn a_picture_whose_masks_are_gone_is_not_drawn() {
     s.repack();
     frame(&mut s, 2, false, 1.);
     assert!(bare(&s));
+}
+
+#[test]
+fn a_full_atlas_does_not_cut_an_exit_short() {
+    let words = |s: &mut Surface, y: i32, text: &str, size: u32| {
+        crate::text::draw(s, 2, y, text, size, Color::rgb(230, 231, 235));
+    };
+    for scale in [1., 1.5] {
+        let mut s = window(scale);
+        let mut frame = |now, open: Option<bool>, text: &str, full: bool| {
+            let paint = |s: &mut Surface| {
+                s.clear(Color::rgb(24, 26, 33));
+                if full {
+                    crowd(s);
+                    for (i, tall) in [512, 256, 128, 64, 32, 16].into_iter().enumerate() {
+                        block(s, 100 + i as u64, tall);
+                    }
+                }
+                if let Some(open) = open {
+                    s.again("card", 1, open, |s| words(s, 4, "Zamknij kartę", 15));
+                }
+                words(s, 40, text, 30);
+            };
+            s.frame(now, Reduce::Off);
+            s.draw_frame(paint);
+            let mut cpu = Surface::scaled(100, 80, scale);
+            cpu.clear(Color::rgb(24, 26, 33));
+            if open.is_some() {
+                words(&mut cpu, 4, "Zamknij kartę", 15);
+            }
+            words(&mut cpu, 40, text, 30);
+            assert!(replayed(&s).pixels() == cpu.pixels(), "{now} at {scale}");
+            let fills = s.commands().iter().filter(|c| c.mask.is_none()).count();
+            (s.atlas_overflowed(), fills > 20)
+        };
+        assert_eq!(frame(0, Some(true), ".", false), (false, false));
+        // It leaves while others take all the room there is: they are drawn
+        // as fills, and its masks stay.
+        assert_eq!(frame(1, Some(false), "Inne", true), (true, true));
+        assert_eq!(frame(2, Some(false), "Słowa", false), (true, true));
+        // Once it is gone the atlas starts over.
+        assert_eq!(frame(3, None, "Słowa", false), (false, false));
+    }
 }
 
 #[test]

@@ -260,7 +260,7 @@ fn every_baked_mask_fits_the_atlas_at_once() {
 }
 
 /// What the GPU makes of a draw list of fills and masks, in device pixels.
-fn replayed(list: &Surface) -> Surface {
+pub(super) fn replayed(list: &Surface) -> Surface {
     let mut replay = Surface::new(list.device_width(), list.device_height());
     let (atlas, stride, _) = list.atlas();
     for c in list.commands() {
@@ -280,18 +280,19 @@ fn replayed(list: &Surface) -> Surface {
 
 /// Takes the atlas's room but for its last 16 rows, with masks that show
 /// nothing.
-fn crowd(s: &mut Surface) {
+pub(super) fn crowd(s: &mut Surface) {
     let Some(rows) = s.recording.is_some().then(|| s.atlas().2) else {
         return;
     };
     let blocks = rows / 1024;
     for i in 0..blocks {
-        let tall = if i + 1 == blocks { 1008 } else { 1024 };
-        let block = Rect::new(0, 0, 2048, tall);
-        s.device_mask(block, (0, i.into()), WHITE, || {
-            vec![0; 2048 * tall as usize]
-        });
+        block(s, i.into(), if i + 1 == blocks { 1008 } else { 1024 });
     }
+}
+/// A mask across the atlas, `tall` rows of it, that shows nothing.
+pub(super) fn block(s: &mut Surface, id: u64, tall: u32) {
+    let rect = Rect::new(0, 0, 2048, tall);
+    s.device_mask(rect, (0, id), WHITE, || vec![0; 2048 * tall as usize]);
 }
 
 #[test]

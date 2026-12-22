@@ -76,6 +76,9 @@ pub(super) struct Recorder {
     overflowed: bool,
     /// Masks that find no room are drawn as fills, see [Surface::draw_frame].
     spill: bool,
+    /// The frame repeats an overlay's last picture, and only this packing
+    /// holds its masks; see [Surface::again].
+    pub(super) leaving: bool,
     pub(super) images: Vec<u8>,
     /// Pictures kept on the GPU between frames, below `images`.
     pub(super) kept: super::kept::Kept,
@@ -119,6 +122,7 @@ impl Recorder {
             keyed: HashMap::new(),
             overflowed: false,
             spill: false,
+            leaving: false,
             images: Vec::new(),
             kept: super::kept::Kept::new(largest),
             refused: 0,
@@ -349,6 +353,7 @@ impl Surface {
         rec.images.clear();
         rec.kept.begin();
         rec.refused = 0;
+        rec.leaving = false;
         rec.videos.clear();
         rec.behinds.clear();
         rec.layers.clear();
@@ -364,15 +369,20 @@ impl Surface {
     /// Records one frame that lacks no mask. The atlas keeps what earlier
     /// frames drew; when that leaves a mask of this one no room, `paint`
     /// runs again over an empty atlas, which then holds only what the frame
-    /// shows. A mask that finds no room even there is drawn as fills.
+    /// shows. A mask that finds no room even there is drawn as fills, and so
+    /// is one that finds none while an overlay leaves: the atlas is emptied
+    /// once that is gone.
     pub fn draw_frame(&mut self, mut paint: impl FnMut(&mut Self)) {
         self.reset();
         paint(self);
         if self.atlas_overflowed() {
             let rec = self.recording.as_mut().expect("requires recorder");
-            rec.repack();
+            let leaving = rec.leaving;
             rec.spill = true;
             self.reset();
+            if !leaving {
+                self.recording.as_mut().expect("requires recorder").repack();
+            }
             paint(self);
             self.recording.as_mut().expect("requires recorder").spill = false;
         }
