@@ -788,9 +788,30 @@ fn a_change_holds_every_other_one_until_it_ends() {
     }
     click(&mut c, Target::Revoke(1));
     assert!(c.take_action().is_none());
-    c.chat_result(0, ResultView::Error("Serwer odrzucił żądanie."));
+    c.chat_result(0, ResultView::Error(stellarr_client::REFUSED));
     assert!(!c.security_off(Target::RevokeOthers));
-    assert!(words(&mut c).starts_with("Serwer odrzucił żądanie."));
+    assert!(words(&mut c).starts_with(web!("security.actionFailed")));
+}
+
+#[test]
+fn a_change_fails_in_the_webs_words() {
+    use stellarr_client::{ACCESS, INVALID, LIMITED, NETWORK, REFUSED};
+    let failed = web!("security.actionFailed");
+    for error in [ACCESS, INVALID, NETWORK, REFUSED, say::FAILED] {
+        assert_eq!(steps::trouble(error), failed, "{error}");
+    }
+    assert_eq!(steps::trouble(LIMITED), web!("auth.mfa.tooMany"));
+    // What has words of its own keeps them.
+    let own = language::worker_message(say::OTHER_ACCOUNT);
+    assert_eq!(steps::trouble(say::OTHER_ACCOUNT), own);
+    // In a step as on the pane.
+    let mut c = scene(1280, 800, Page::Login);
+    click(&mut c, Target::Way(Way::Totp));
+    c.take_action();
+    c.security_told(Told::Step(choose(true, true)));
+    c.security_told(Told::Step(enter()));
+    c.security_told(Told::Refused(NETWORK));
+    assert!(said(&tree(&c)).contains(failed));
 }
 
 #[test]

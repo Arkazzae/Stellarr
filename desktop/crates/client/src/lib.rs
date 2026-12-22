@@ -481,7 +481,9 @@ impl Client {
 
 type ResultWire<T> = Result<T, &'static str>;
 const SESSION: &str = "Sesja wygasła. Zaloguj się ponownie, aby kontynuować.";
-const ACCESS: &str = "Zmienił się dostęp do kanału. Zaloguj się ponownie.";
+pub const ACCESS: &str = "Zmienił się dostęp do kanału. Zaloguj się ponownie.";
+/// The server would not do what it was asked, and said no more.
+pub const REFUSED: &str = "Serwer odrzucił żądanie.";
 /// No answer from the server: the account screens offer to try again.
 pub const NETWORK: &str = "Brak połączenia z serwerem.";
 /// The worker stopped on an error in the app itself, and the session with

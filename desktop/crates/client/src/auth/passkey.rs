@@ -19,6 +19,15 @@ const REJECTED: &str = "Ten klucz dostępu nie został przyjęty.";
 const CLOSED: &str = "Nie użyto klucza dostępu. Spróbuj ponownie albo wybierz inny sposób.";
 const ORIGIN: &str = "Klucz dostępu wymaga zgodnej domeny HTTPS instancji.";
 const UNAVAILABLE: &str = "Klucze dostępu nie działają na tym serwerze.";
+/// What a second step says when a key did not confirm it, as the web's
+/// `passkeyMessage`: the key's own reasons stay, the rest is a try that failed.
+pub(super) fn said(error: &'static str) -> &'static str {
+    match error {
+        crate::LIMITED => step::TOO_MANY,
+        NETWORK | INVALID | crate::ACCESS | crate::REFUSED => step::FAILED,
+        own => own,
+    }
+}
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Kind {
     /// `keep` asks the instance for the long session the web's "keep me
@@ -272,10 +281,12 @@ pub(crate) async fn perform(
         request = request.header(COOKIE, cookie.clone());
     }
     let options = request.json(&body).send().await.map_err(|_| NETWORK)?;
-    if matches!(options.status().as_u16(), 404 | 409 | 503) {
-        return Err(UNAVAILABLE);
+    match options.status().as_u16() {
+        // The step ran out, which the web says of the key as well.
+        401 => return Err(REJECTED),
+        404 | 409 | 503 => return Err(UNAVAILABLE),
+        code => http::status(code)?,
     }
-    http::status(options.status().as_u16())?;
     let token = match challenge {
         Some((_, token)) => token.clone(),
         None => cookie(&options, origin, "passkey").ok_or(INVALID)?,

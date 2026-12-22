@@ -26,6 +26,9 @@ pub enum Op {
 pub mod say {
     pub const FRESH: &str = "Potwierdź tożsamość przez MFA lub zaloguj się ponownie.";
     pub const WRONG_PASSWORD: &str = "To hasło nie pasuje.";
+    /// A step failed for no reason that has a sentence. This one is the
+    /// sign-in's; the settings have their own for it, as on the web.
+    pub const FAILED: &str = "Nie udało się potwierdzić. Spróbuj ponownie.";
     /// Refusals of a new password or address, each with the web's own
     /// sentence on the page.
     pub const WRONG_CURRENT: &str = "Sprawdź aktualne hasło.";

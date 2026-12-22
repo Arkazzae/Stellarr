@@ -241,8 +241,8 @@ struct Method {
 /// What went wrong with a step that can be tried again, in the web's words
 /// (containers/challengeErrors.ts).
 mod step {
+    pub use crate::chat_ops::security::say::FAILED;
     pub const WRONG: &str = "Ten kod nie pasuje albo już wygasł.";
-    pub const FAILED: &str = "Nie udało się potwierdzić. Spróbuj ponownie.";
     pub const TOO_MANY: &str = "Za dużo prób. Spróbuj ponownie za kilka minut.";
     pub const NO_MAIL: &str = "Teraz nie da się wysłać kodu mailem. Użyj innego sposobu.";
     pub const NOT_SENT: &str =
@@ -422,7 +422,8 @@ pub(super) async fn challenge(
                     }
                     // The step stays, where there are other ways.
                     Err(error) => {
-                        out.emit(Event::ChallengeMessage(error)).await;
+                        let said = passkey::said(error);
+                        out.emit(Event::ChallengeMessage(said)).await;
                         continue;
                     }
                 }
@@ -973,14 +974,15 @@ async fn enroll(
                 match made {
                     Ok(reply) => return finish(reply, origin, rx, out).await,
                     Err(error) => {
-                        out.emit(Event::ChallengeMessage(error)).await;
+                        let said = passkey::said(error);
+                        out.emit(Event::ChallengeMessage(said)).await;
                         continue;
                     }
                 }
             }
             Some(Command::Enroll(Enroll::Start { email: false })) => {
                 let sent = waiting.post("enroll/totp/start").json(&body).send().await;
-                (Asked::App, sent, step::WRONG)
+                (Asked::App, sent, step::FAILED)
             }
             Some(Command::Enroll(Enroll::Start { email: true }))
                 if challenge.email_code_available =>

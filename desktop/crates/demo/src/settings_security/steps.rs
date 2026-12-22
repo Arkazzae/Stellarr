@@ -149,7 +149,7 @@ impl ChatScene {
                 None
             }
             Told::Refused(message) => {
-                steps.challenge_message(language::worker_message(message));
+                steps.challenge_message(trouble(message));
                 None
             }
         };
@@ -382,6 +382,19 @@ impl ChatScene {
         for e in [Event::Move(x, y), Event::Down, Event::Up] {
             self.event(e, 0);
         }
+    }
+}
+
+/// Why a change or a step of it failed, in the web's words: whatever has no
+/// sentence of its own simply did not work.
+pub(super) fn trouble(message: &'static str) -> &'static str {
+    use stellarr_client::{ACCESS, BROKEN, INVALID, LIMITED, NETWORK, REFUSED};
+    match message {
+        NETWORK | BROKEN | INVALID | ACCESS | REFUSED | say::FAILED => {
+            web!("security.actionFailed")
+        }
+        LIMITED => web!("auth.mfa.tooMany"),
+        own => language::worker_message(own),
     }
 }
 

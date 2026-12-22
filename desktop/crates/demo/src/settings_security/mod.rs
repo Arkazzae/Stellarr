@@ -496,6 +496,7 @@ impl ChatScene {
             {
                 web!("account.emailSaveFailed")
             }
+            (Spot::Steps | Spot::Links, true, m) => steps::trouble(m),
             _ => language::worker_message(message),
         };
         text.to_owned()

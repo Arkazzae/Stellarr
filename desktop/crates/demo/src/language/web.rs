@@ -260,6 +260,7 @@ macro_rules! web {
     ("auth.mfa.resendEmail") => { tr!("Wyślij ponownie", "Send again", "Erneut senden") };
     ("auth.mfa.sendEmail") => { tr!("Wyślij kod", "Send code", "Code senden") };
     ("auth.mfa.submit") => { tr!("Potwierdź", "Confirm", "Bestätigen") };
+    ("auth.mfa.tooMany") => { tr!("Za dużo prób. Spróbuj ponownie za kilka minut.", "Too many attempts. Try again in a few minutes.", "Zu viele Versuche. Versuchen Sie es in ein paar Minuten noch einmal.") };
     ("auth.mfa.totpDescription") => { tr!("Przepisz 6 cyfr, które pokazuje aplikacja uwierzytelniająca. Sprawdzamy je od razu po ostatniej cyfrze.", "Type the 6 digits your authenticator app shows. They are checked as soon as you type the last one.", "Geben Sie die 6 Ziffern ein, die Ihre Authenticator-App anzeigt. Sie werden überprüft, sobald Sie die letzte eingeben.") };
     ("auth.mfa.totpTitle") => { tr!("Wpisz kod z aplikacji", "Enter the code from your app", "Geben Sie den Code aus Ihrer App ein") };
     ("auth.mfa.usePasskey") => { tr!("Użyj klucza dostępu", "Use a passkey", "Passkey verwenden") };
@@ -1359,6 +1360,7 @@ macro_rules! web {
     ("section.saveFailed") => { tr!("Nie udało się zapisać zmian sekcji.", "The section changes could not be saved.", "Die Abschnittsänderungen konnten nicht gespeichert werden.") };
     ("section.settings") => { tr!("Ustawienia sekcji", "Section settings", "Bereichseinstellungen") };
     ("section.title") => { tr!("Sekcja", "Section", "Bereich") };
+    ("security.actionFailed") => { tr!("Nie udało się. Spróbuj ponownie.", "That didn't work. Try again.", "Das hat nicht funktioniert. Versuchen Sie es noch einmal.") };
     ("security.codes.none") => { tr!("Nie masz już kodów zapasowych. Gdy stracisz drugi krok, nic innego Cię nie wpuści.", "None left. If you lose your second step, nothing else gets you in.", "Keine Codes mehr übrig. Geht Ihr zweiter Faktor verloren, können Sie sich nicht mehr anmelden.") };
     ("security.codes.regenerate") => { tr!("Wygeneruj nowe", "Generate new codes", "Neue Codes generieren") };
     ("security.codes.regenerateDetail") => { tr!("Stare kody przestaną działać.", "The old codes stop working.", "Die alten Codes funktionieren nicht mehr.") };

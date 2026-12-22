@@ -95,7 +95,7 @@ pub(crate) fn status(code: u16) -> ResultWire<()> {
         426 => Err(OUTDATED),
         429 => Err(LIMITED),
         500..=599 => Err(NETWORK),
-        _ => Err("Serwer odrzucił żądanie."),
+        _ => Err(crate::REFUSED),
     }
 }
 

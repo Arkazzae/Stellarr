@@ -50,6 +50,17 @@ pub(super) fn answer(options: Options) -> ResultWire<Value> {
 }
 
 #[test]
+fn a_key_that_failed_says_so_in_the_webs_words() {
+    for plain in [NETWORK, INVALID, crate::ACCESS, crate::REFUSED] {
+        assert_eq!(said(plain), step::FAILED);
+    }
+    assert_eq!(said(crate::LIMITED), step::TOO_MANY);
+    for own in [REJECTED, CLOSED, UNAVAILABLE, ORIGIN] {
+        assert_eq!(said(own), own);
+    }
+}
+
+#[test]
 fn rejects_wrong_origin_scope_and_missing_verification() {
     let v = json!({"timeout":120000,"challenge":B64.encode(&[7;32]),"allowCredentials":[],"rpId":"chat.example","userVerification":"required"});
     let origin = "https://chat.example:8443";
