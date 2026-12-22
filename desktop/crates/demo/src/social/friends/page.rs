@@ -497,7 +497,15 @@ impl ChatScene {
                     color,
                 );
             }
-            Button::Run(_) => return kit.button(s, r, &worded(Look::Plain, t), at),
+            Button::Run(_) => {
+                // The caption's 17.6 px leave the rows 0.4 px over `CAPTION`.
+                let rest = -26;
+                let button = controls::Button {
+                    rest,
+                    ..worded(Look::Plain, t)
+                };
+                return kit.button(s, r, &button, at);
+            }
             _ => {}
         }
         if focus {

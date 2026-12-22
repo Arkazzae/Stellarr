@@ -102,6 +102,33 @@ fn rows_show_the_actions_web_offers_for_each_list() {
     paint(&phone);
 }
 
+/// The browser rounds the button and its label one by one, and the rows
+/// stand 0.4 px over a whole one: its letters start 10 px down, not 11.
+#[test]
+fn a_rows_label_stands_where_the_browser_has_it() {
+    let mut scene = home(1280, 720);
+    let mut list = friends();
+    list.requests[0].direction = "outgoing".into();
+    list.blocked.push(person("zenon"));
+    scene.social_result(View::Sync(list));
+    let rows = [
+        (Tab::Pending, Op::Dismiss("pending".into())),
+        (Tab::Blocked, Op::Unblock("zenon".into())),
+    ];
+    for (tab, op) in rows {
+        press(&mut scene, |b| *b == Button::Tab(tab));
+        let r = at(&scene, |b| *b == Button::Run(op.clone())).unwrap();
+        let mut s = Surface::new(1280, 720);
+        scene.draw(&mut s);
+        let lit = |y: usize| {
+            let row = (r.y as usize + y) * 1280 + r.x as usize;
+            let row = &s.pixels().as_chunks::<4>().0[row..][..r.width as usize];
+            row.iter().any(|p| p[1] > 200)
+        };
+        assert_eq!((0..r.height as usize).find(|y| lit(*y)), Some(10), "{op:?}");
+    }
+}
+
 #[test]
 fn the_search_of_friends_selects_and_erases_as_any_field() {
     let mut scene = home(960, 640);
