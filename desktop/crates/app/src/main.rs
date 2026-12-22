@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 #![cfg_attr(all(windows, feature = "windows-gui"), windows_subsystem = "windows")]
 mod accessibility;
+mod beat;
 mod blur;
 mod calm;
 mod drafts;
@@ -20,6 +21,7 @@ mod shots;
 mod sight;
 mod touch;
 mod zoom;
+use beat::Turn;
 use session::Session;
 
 use std::{
@@ -152,6 +154,9 @@ enum Wake {
         expect(dead_code)
     )]
     Calm,
+    /// The display one of the windows is on refreshed then.
+    #[cfg_attr(not(target_os = "macos"), expect(dead_code))]
+    Beat(Role, Instant),
     /// The next step of `--pacing`.
     Pace(pacing::Step),
     /// A line of the picture harness's script.
@@ -177,6 +182,22 @@ fn address(window: &Window) -> Option<usize> {
         RawWindowHandle::AppKit(handle) => Some(handle.ns_view.as_ptr().addr()),
         _ => None,
     }
+}
+
+/// Follows the refreshes of the display a window is on, where the system
+/// tells them.
+#[cfg(target_os = "macos")]
+fn beat(window: &Window, role: Role, wake: EventLoopProxy<Wake>) -> beat::Beat {
+    let link = address(window).and_then(|view| {
+        stellarr_client::display::Link::new(view, move |at| {
+            let _ = wake.send_event(Wake::Beat(role, at));
+        })
+    });
+    beat::Beat::new(link.map(|link| Box::new(move |on| link.run(on)) as Box<dyn Fn(bool)>))
+}
+#[cfg(not(target_os = "macos"))]
+fn beat(_: &Window, _: Role, _: EventLoopProxy<Wake>) -> beat::Beat {
+    Default::default()
 }
 
 impl From<accesskit_winit::Event> for Wake {
@@ -356,6 +377,8 @@ struct Win {
     drawable: bool,
     hidden: bool,
     sight: sight::Sight,
+    /// When its frames are drawn.
+    beat: beat::Beat,
     /// After a frame the surface could not give: when to ask again, and
     /// how many times in a row it failed.
     retry: Option<(Instant, u32)>,
@@ -433,6 +456,7 @@ impl Win {
         title: String,
         wake: EventLoopProxy<crate::Wake>,
         first: Option<&gpu::Gpu>,
+        mode: Mode,
     ) -> Result<Self> {
         let maximized = std::mem::take(&mut attributes.maximized);
         let window = Arc::new(events.create_window(brand(
@@ -449,6 +473,12 @@ impl Win {
         if maximized && !cfg!(windows) {
             window.set_maximized(true);
         }
+        // A scripted run draws one frame after another.
+        let beat = if mode.live() {
+            beat(&window, role, wake.clone())
+        } else {
+            Default::default()
+        };
         let gpu = match (role, first) {
             (Role::Main, _) => pollster::block_on(gpu::Gpu::new(window.clone(), gpu_waker(wake)))?,
             (_, Some(gpu)) => gpu.another(window.clone())?,
@@ -480,6 +510,7 @@ impl Win {
             full: false,
             wide: false,
             sight: Default::default(),
+            beat,
             turned: None,
             percent: 100,
             zoom: 1.,
@@ -573,6 +604,9 @@ impl Win {
                     self.resizes.push(started.elapsed());
                 }
             }
+            // Its frame is of the new size, so the display need not stretch
+            // the last one.
+            self.beat.at_once();
             self.window.request_redraw();
         }
         if !self.drawable {
@@ -678,6 +712,8 @@ struct State {
     pip: Option<Win>,
     scene: Session,
     start: Instant,
+    /// The latest moment of the scene's clock that was given out.
+    given: std::cell::Cell<u64>,
     ticked: Option<(u64, Advance)>,
     stage_bench: bool,
     probe: Option<Probe>,
@@ -733,6 +769,7 @@ impl State {
             "Stellarr".into(),
             wake.clone(),
             None,
+            mode,
         )?;
         let sample = matches!(mode, Mode::Benchmark | Mode::Idle | Mode::Pacing);
         // A person's session eases a wheel's scroll; the scripted runs keep
@@ -746,6 +783,7 @@ impl State {
             pip: None,
             scene,
             start: Instant::now(),
+            given: Default::default(),
             ticked: None,
             stage_bench,
             probe: None,
@@ -788,7 +826,15 @@ impl State {
         if let Some(at) = self.shots.held() {
             return at;
         }
-        self.start.elapsed().as_millis() as u64
+        self.moment(Instant::now())
+    }
+
+    /// The scene's clock at `at`. A refresh is told a little after it was,
+    /// so input may have come since; the clock does not go back for it.
+    fn moment(&self, at: Instant) -> u64 {
+        let ms = at.saturating_duration_since(self.start).as_millis() as u64;
+        self.given.set(ms.max(self.given.get()));
+        self.given.get()
     }
 
     fn windows_mut(&mut self) -> impl Iterator<Item = &mut Win> {
@@ -969,6 +1015,7 @@ impl State {
             {
                 return Ok(());
             }
+            WindowEvent::RedrawRequested => return self.frame(events, role, mode),
             _ => {}
         }
         let now = self.now();
@@ -981,12 +1028,15 @@ impl State {
         if role == Role::Main {
             return self.handle_main(events, event, mode, now);
         }
-        // A window besides the main one that fails closes alone.
-        if let Err(err) = self.handle_other(events, role, event, mode, now) {
-            journal::write(&format!("{role:?} window closed: {err}"));
-            self.close(role);
+        if let Err(err) = self.handle_other(role, event, mode, now) {
+            self.fail(role, &*err);
         }
         Ok(())
+    }
+
+    fn fail(&mut self, role: Role, err: &dyn std::error::Error) {
+        journal::write(&format!("{role:?} window closed: {err}"));
+        self.close(role);
     }
 
     /// A finger on a window, or the pointer in it, one of which the layout
@@ -1100,6 +1150,7 @@ impl State {
                 main.hidden = hidden;
                 main.sync_access(&mut self.scene);
                 if hidden {
+                    main.beat.rest();
                     self.scene.hidden(now);
                 } else {
                     main.window.request_redraw();
@@ -1113,11 +1164,6 @@ impl State {
                 if !main.drawable {
                     self.scene.hidden(now)
                 }
-            }
-            // A covered or minimized window draws nothing; it draws again
-            // when it shows.
-            WindowEvent::RedrawRequested if main.drawable && !main.hidden => {
-                self.render(events, Role::Main, mode)?
             }
             WindowEvent::HoveredFile(_) | WindowEvent::HoveredFileCancelled
                 if mode == Mode::Interactive =>
@@ -1187,14 +1233,7 @@ impl State {
         }
     }
 
-    fn handle_other(
-        &mut self,
-        events: &ActiveEventLoop,
-        role: Role,
-        event: WindowEvent,
-        mode: Mode,
-        now: u64,
-    ) -> Result<()> {
+    fn handle_other(&mut self, role: Role, event: WindowEvent, mode: Mode, now: u64) -> Result<()> {
         let Some(win) = (match role {
             Role::Popout => self.popout.as_mut(),
             _ => self.pip.as_mut(),
@@ -1206,7 +1245,9 @@ impl State {
             WindowEvent::Occluded(hidden) => {
                 win.hidden = hidden;
                 win.sync_access(&mut self.scene);
-                if !hidden {
+                if hidden {
+                    win.beat.rest();
+                } else {
                     win.window.request_redraw();
                 }
             }
@@ -1214,9 +1255,6 @@ impl State {
             WindowEvent::CloseRequested | WindowEvent::Destroyed => self.close(role),
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
                 win.resize(&mut self.scene)?
-            }
-            WindowEvent::RedrawRequested if win.drawable && !win.hidden => {
-                self.render(events, role, mode)?
             }
             _ if mode != Mode::Interactive => {}
             _ if role == Role::Popout => {
@@ -1358,6 +1396,7 @@ impl State {
                     "Stellarr".into(),
                     wake.clone(),
                     self.main.gpu.as_ref(),
+                    mode,
                 )
                 .and_then(|mut win| {
                     win.percent = self.main.percent;
@@ -1410,6 +1449,7 @@ impl State {
                     title,
                     wake.clone(),
                     self.main.gpu.as_ref(),
+                    mode,
                 )
                 .and_then(|mut win| win.resize(&mut self.scene).map(|()| win))
                 {
@@ -1617,11 +1657,19 @@ impl State {
         if fresh {
             self.main.window.request_redraw();
         }
+        // A frame that waits for its refresh is asked for already, unless
+        // the refresh does not come.
+        let now = Instant::now();
+        for win in self.windows_mut().filter(|w| w.shows()) {
+            if win.beat.late().is_some_and(|at| at <= now) {
+                win.beat.missed();
+                win.window.request_redraw();
+            }
+        }
         let popout_due = match (&self.popout, self.scene.shortcut_scene()) {
             (Some(win), Some(chat)) if win.drawable && !win.hidden => chat.popout_deadline(),
             _ => None,
         };
-        let now = Instant::now();
         let mut next = [check, held]
             .into_iter()
             .flatten()
@@ -1642,7 +1690,9 @@ impl State {
         ] {
             if let (Some(ms), Some(win)) = (due, win) {
                 let deadline = self.start + Duration::from_millis(ms);
-                if deadline <= now {
+                if win.beat.waits() {
+                    // The frame it waits for looks at this again.
+                } else if deadline <= now {
                     win.window.request_redraw();
                 } else {
                     next = Some(next.map_or(deadline, |n| n.min(deadline)));
@@ -1654,6 +1704,10 @@ impl State {
             .flatten()
             .filter(|w| w.drawable && !w.hidden)
         {
+            if let Some(at) = win.beat.late() {
+                next = Some(next.map_or(at, |n| n.min(at)));
+                continue;
+            }
             match win.retry {
                 Some((at, _)) if at <= now => win.window.request_redraw(),
                 Some((at, _)) => next = Some(next.map_or(at, |n| n.min(at))),
@@ -1677,7 +1731,36 @@ impl State {
         }
     }
 
-    fn render(&mut self, events: &ActiveEventLoop, role: Role, mode: Mode) -> Result<()> {
+    /// A window is asked for a frame. A covered or minimized one draws
+    /// nothing; it draws again when it shows.
+    fn frame(&mut self, events: &ActiveEventLoop, role: Role, mode: Mode) -> Result<()> {
+        let Some(win) = self.win(role).filter(|win| win.shows()) else {
+            return Ok(());
+        };
+        let at = match win.beat.turn(Instant::now()) {
+            Turn::Wait => return Ok(()),
+            Turn::Now => None,
+            Turn::At(refresh) => Some(refresh),
+        };
+        match self.render(events, role, mode, at) {
+            // A window besides the main one that fails closes alone.
+            Err(err) if role != Role::Main => {
+                self.fail(role, &*err);
+                Ok(())
+            }
+            drawn => drawn,
+        }
+    }
+
+    /// Draws a window: as things stand at its display's refresh `at`, or
+    /// once it has a picture to draw into.
+    fn render(
+        &mut self,
+        events: &ActiveEventLoop,
+        role: Role,
+        mode: Mode,
+        at: Option<Instant>,
+    ) -> Result<()> {
         // The scripted runs draw the same frames whatever they take.
         let scripted = (!mode.live()).then_some(self.main.frames as u64 * 16);
         let stage_bench = self.stage_bench && mode == Mode::Benchmark;
@@ -1698,6 +1781,7 @@ impl State {
             calm,
             pacing,
             start,
+            given,
             ..
         } = self;
         let mut pacing = pacing.as_mut().filter(|_| role == Role::Main);
@@ -1739,9 +1823,13 @@ impl State {
         let started = Instant::now();
         // The surface may have kept the frame waiting for most of a refresh,
         // by another time for each, so what moves is drawn as it stands now.
-        let now = held
-            .or(scripted)
-            .unwrap_or_else(|| (started - *start).as_millis() as u64);
+        // In step with the display that is the refresh, which is even too,
+        // but no earlier than what came in since.
+        let now = held.or(scripted).unwrap_or_else(|| {
+            let at = at.unwrap_or(started).saturating_duration_since(*start);
+            (at.as_millis() as u64).max(given.get())
+        });
+        given.set(now.max(given.get()));
         let number = pacing.as_ref().map_or(0, |pacing| pacing.number());
         if role == Role::Main {
             if mode == Mode::Smoke {
@@ -2160,8 +2248,18 @@ impl ApplicationHandler<Wake> for App {
 
     fn user_event(&mut self, events: &ActiveEventLoop, event: Wake) {
         let Some(s) = &mut self.state else { return };
+        // Before the clock is looked at, which would then be past it.
+        if let Wake::Beat(role, at) = event {
+            if let Some(win) = s.win(role)
+                && win.beat.refreshed(at, Instant::now())
+            {
+                win.window.request_redraw();
+            }
+            return;
+        }
         let now = s.now();
         match event {
+            Wake::Beat(..) => {}
             Wake::Client => {
                 #[cfg(feature = "shots")]
                 {

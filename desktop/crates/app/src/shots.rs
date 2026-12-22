@@ -243,7 +243,7 @@ impl State {
     fn shots_frame(&mut self, events: &ActiveEventLoop) -> Result<()> {
         let before = self.main.frames;
         for _ in 0..50 {
-            self.render(events, Role::Main, Mode::Interactive)?;
+            self.render(events, Role::Main, Mode::Interactive, None)?;
             if self.main.frames > before {
                 break;
             }

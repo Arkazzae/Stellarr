@@ -1,15 +1,16 @@
-//! What the display makes of a window's frames, on macOS.
+//! The refreshes of a window's display and what it makes of the window's
+//! frames, on macOS.
 use block2::RcBlock;
 use objc2::{
-    MainThreadMarker, MainThreadOnly, class, ffi, msg_send,
+    DefinedClass, MainThreadMarker, MainThreadOnly, class, define_class, ffi, msg_send,
     rc::Retained,
-    runtime::{AnyObject, Imp, Sel},
+    runtime::{AnyObject, Imp, NSObject, NSObjectProtocol, Sel},
     sel,
 };
 use objc2_app_kit::{
     NSApplication, NSView, NSWindow, NSWindowCollectionBehavior, NSWindowOcclusionState,
 };
-use objc2_foundation::{NSArray, NSProcessInfo};
+use objc2_foundation::{NSArray, NSProcessInfo, NSRunLoop, NSRunLoopCommonModes};
 use std::{
     ptr::NonNull,
     sync::{
@@ -92,6 +93,86 @@ impl Clock {
             self.0.checked_add(by)
         };
         at.unwrap_or(self.0)
+    }
+}
+
+struct Heard {
+    clock: Clock,
+    told: Box<dyn Fn(Instant)>,
+}
+
+define_class!(
+    // SAFETY: NSObject asks nothing of a subclass, and this one has no Drop.
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "StellarrDisplayBeat"]
+    #[ivars = Heard]
+    struct Hearer;
+
+    // SAFETY: NSObjectProtocol asks for nothing.
+    unsafe impl NSObjectProtocol for Hearer {}
+
+    impl Hearer {
+        // SAFETY: a display link calls its target with itself.
+        #[unsafe(method(refreshed:))]
+        fn refreshed(&self, link: &AnyObject) {
+            // SAFETY: a CADisplayLink says when the refresh was.
+            let at: f64 = unsafe { msg_send![link, timestamp] };
+            let heard = self.ivars();
+            (heard.told)(heard.clock.at(at));
+        }
+    }
+);
+
+/// Tells each refresh of the display a window is on, also once it is on
+/// another. It rests until it is asked to run, and while nobody can see the
+/// window.
+pub struct Link(Retained<AnyObject>);
+
+impl Link {
+    /// For the window whose view is at the address `at`: `told` hears on the
+    /// main thread when the refresh was. None before macOS 14.
+    pub fn new(at: usize, told: impl Fn(Instant) + 'static) -> Option<Self> {
+        let main = MainThreadMarker::new()?;
+        let view = view(at)?;
+        if !view.respondsToSelector(sel!(displayLinkWithTarget:selector:)) {
+            return None;
+        }
+        let hearer = Hearer::alloc(main).set_ivars(Heard {
+            clock: Clock::now(),
+            told: Box::new(told),
+        });
+        // SAFETY: NSObject's `init`, on the main thread as the class asks.
+        let hearer: Retained<Hearer> = unsafe { msg_send![super(hearer), init] };
+        // SAFETY: the target has that method, and the link keeps it. A link
+        // is paused and taken into a run loop on the thread of that loop.
+        unsafe {
+            let link: Retained<AnyObject> = msg_send![
+                &*view,
+                displayLinkWithTarget: &*hearer,
+                selector: sel!(refreshed:),
+            ];
+            let _: () = msg_send![&*link, setPaused: true];
+            let _: () = msg_send![
+                &*link,
+                addToRunLoop: &*NSRunLoop::mainRunLoop(),
+                forMode: NSRunLoopCommonModes,
+            ];
+            Some(Self(link))
+        }
+    }
+
+    pub fn run(&self, on: bool) {
+        // SAFETY: as above; the link stays on its thread, being no Send.
+        unsafe { msg_send![&*self.0, setPaused: !on] }
+    }
+}
+
+impl Drop for Link {
+    fn drop(&mut self) {
+        // SAFETY: takes it out of the run loop, which lets go of it and of
+        // its target.
+        unsafe { msg_send![&*self.0, invalidate] }
     }
 }
 
