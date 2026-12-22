@@ -210,17 +210,19 @@ impl ChatScene {
             self.call_here(wanted);
         }
     }
-    /// The refusal under the header and its close button, while the
-    /// conversation it was given for still cannot be called.
-    pub(super) fn refusal_layout(&self) -> Option<(Rect, Rect, Vec<String>)> {
+    /// Why the call asked for was refused, while the conversation it was
+    /// asked for still cannot be called.
+    pub(super) fn call_refused(&self) -> Option<&'static str> {
         let p = &self.social;
-        let c = p.current()?;
-        let why = self
-            .call_blocked()
-            .or_else(|| self.call_locked().then(|| web!("voiceError.encryption")))?;
-        if p.friends.refused.as_ref() != Some(&c.peer.id) {
+        if p.friends.refused.as_ref() != Some(&p.current()?.peer.id) {
             return None;
         }
+        self.call_blocked()
+            .or_else(|| self.call_locked().then(|| web!("voiceError.encryption")))
+    }
+    /// The refusal under the header and its close button.
+    pub(super) fn refusal_layout(&self) -> Option<(Rect, Rect, Vec<String>)> {
+        let why = self.call_refused()?;
         // `.voice-problem-slot` and `.error-notice`: a tile, the words and
         // the button, 12 px apart on 12 px of padding inside the edge.
         let (x, end) = self.head_span();
@@ -446,14 +448,9 @@ impl ChatScene {
                 }
             }
         }
-        // `.topic`: gone on a phone, else behind a hairline of its own.
-        if self.phone() || topic_right - topic_left < 24 {
+        // Behind a hairline of its own.
+        let Some(topic) = self.talk_topic().filter(|_| topic_right - topic_left >= 24) else {
             return;
-        }
-        let u = p.user(&c.peer.id).unwrap_or(&c.peer);
-        let topic = match custom(u) {
-            Some(status) => format!("{} · {status}", presence(u)),
-            None => presence(u).to_owned(),
         };
         let rule = self.appearance.tones.line_subtle;
         s.fill(Rect::new(topic_left, 15, 1, 21), rule);
@@ -484,6 +481,15 @@ impl ChatScene {
             Button::Profile(_) if c.is_some() => web!("common.profile"),
             Button::HideProfile => web!("dm.closeProfile"),
             _ => return None,
+        })
+    }
+    /// `.topic`, what the person says of themselves; gone on a phone.
+    pub(super) fn talk_topic(&self) -> Option<String> {
+        let c = self.social.current().filter(|_| !self.phone())?;
+        let u = self.social.user(&c.peer.id).unwrap_or(&c.peer);
+        Some(match custom(u) {
+            Some(status) => format!("{} · {status}", presence(u)),
+            None => presence(u).to_owned(),
         })
     }
     pub(super) fn rings_here(&self) -> bool {

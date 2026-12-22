@@ -995,6 +995,7 @@ macro_rules! web {
     ("friends.sendInvite") => { tr!("Wyślij zaproszenie", "Send invite", "Einladung senden") };
     ("friends.tabAll") => { tr!("Wszyscy", "All", "Alle") };
     ("friends.tabBlocked") => { tr!("Zablokowani", "Blocked", "Blockiert") };
+    ("friends.tabListLabel") => { tr!("Listy znajomych", "Friend lists", "Freundeslisten") };
     ("friends.tabOnline") => { tr!("W sieci", "Online", "Online") };
     ("friends.tabPending") => { tr!("Oczekujące", "Pending", "Ausstehend") };
     ("friends.title") => { tr!("Znajomi", "Friends", "Freunde") };

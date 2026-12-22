@@ -239,7 +239,7 @@ impl ChatScene {
             answer,
         }
     }
-    fn empty_words(&self) -> (&'static str, String, Moment) {
+    pub(in crate::social) fn empty_words(&self) -> (&'static str, String, Moment) {
         let p = &self.social;
         let typed = p.home.query.body.trim();
         if !typed.is_empty() && p.home.tab != Tab::Pending {

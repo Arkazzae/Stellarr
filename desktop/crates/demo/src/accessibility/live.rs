@@ -34,6 +34,8 @@ pub(crate) enum Line {
     Invite,
     /// Somebody calls.
     Ring,
+    /// Why a private call could not be made.
+    Uncalled,
     /// More than one command has the name typed.
     Commands,
     /// The GIFs did not come, and the one chosen did not go.

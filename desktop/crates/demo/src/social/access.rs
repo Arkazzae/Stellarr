@@ -13,6 +13,8 @@ use crate::chat_ops::agenda::picker::Part;
 use crate::inline::access::{headed, spoken};
 use crate::transcript::access::{attached, file_words, word};
 use accesskit::{HasPopup, Live, Node, Role, Toggled};
+mod parts;
+use parts::Sides;
 
 /// What is read next of the messages side.
 enum Step {
@@ -130,20 +132,19 @@ impl ChatScene {
             tree.enter();
         }
         let ring = self.accessible_banner(tree);
+        let menu = self.accessible_row_menu(tree);
         let page = tree.enter();
-        tree.leave(page);
-        let picked = self.accessible_suggestions(tree);
+        let mut sides = Sides::new(page);
+        let mut picked = None;
+        let mut offered = false;
+        let rows = self.shown_person().map(|u| self.profile_rows(u));
+        let rows = rows.unwrap_or_default();
         let controls = self.social_buttons();
         let front = self.private_front();
-        let mut log = None;
         for step in self.reading_order(&controls) {
             let (i, within) = match step {
                 Step::Message(i, clip) => {
-                    tree.leave(page);
-                    if log.is_none() {
-                        log = Some(self.accessible_part(tree, Area::Log, clip));
-                    }
-                    tree.leave(log);
+                    self.go_to_side(tree, &mut sides, Area::Log);
                     if let Some(front) = &front {
                         self.accessible_message(tree, front, i, &[]);
                     }
@@ -153,6 +154,14 @@ impl ChatScene {
                 Step::Control(i, within) => (i, within),
             };
             let (b, r, label) = &controls[i];
+            use Button::{Browse, Emoji, Input, Write};
+            if self.dm_composing() && matches!(b, Browse | Emoji | Input | Write(_)) {
+                self.go_to_side(tree, &mut sides, self.talk_side());
+                // The commands stand over the row they are written in.
+                if !std::mem::replace(&mut offered, true) {
+                    picked = self.accessible_suggestions(tree);
+                }
+            }
             // A command stands in the field in place of the draft.
             if *b == Button::Input && self.accessible_arguments(tree, picked) {
                 continue;
@@ -160,11 +169,9 @@ impl ChatScene {
             let Some(r) = r.intersection(window) else {
                 continue;
             };
-            if let Button::Footer(c) = b
-                && let Some((r, line)) = self.dock_words(*c, r)
-            {
-                tree.plain(Target::Read, r, line);
-            }
+            let area = self.side_of(b, r);
+            let mut rows = rows.iter().filter(|_| area == Area::Profile);
+            let row = rows.find(|row| row.button == *b);
             let Some(name) = self.social_name(b, label) else {
                 continue;
             };
@@ -185,6 +192,7 @@ impl ChatScene {
                 },
                 Button::Row(_, RowPart::Card(_)) => Role::Link,
                 Button::Row(_, RowPart::Picture(_)) => Role::Image,
+                _ if row.is_some_and(|row| row.switch.is_some()) => Role::Switch,
                 _ => Role::Button,
             };
             // Typing goes to the field while nothing else holds the focus.
@@ -202,12 +210,20 @@ impl ChatScene {
                 }
                 _ => p.home.focus.as_ref() == Some(b),
             };
-            // The answers stand in the call's card, the rest beside it.
-            tree.leave(match b {
-                Button::Answer | Button::Run(Op::Decline(_)) => ring,
-                _ if within => log,
-                _ => page,
-            });
+            // The answers stand in the call's card and what a friend's menu
+            // offers in the menu, the rest beside them.
+            let place = (b, r, area);
+            match b {
+                Button::Answer | Button::Run(Op::Decline(_)) => tree.leave(ring),
+                _ if menu.is_some() && self.in_row_menu(b, r) => tree.leave(menu),
+                _ if within => self.go_to_side(tree, &mut sides, Area::Log),
+                _ => self.words_before(tree, &mut sides, place),
+            }
+            if let Button::Footer(c) = b
+                && let Some((r, line)) = self.dock_words(*c, r)
+            {
+                tree.plain(Target::Read, r, line);
+            }
             if let Button::Row(id, RowPart::Word(stop)) = b {
                 if let Some((row, lit)) = self.talk_word(id, *stop) {
                     word(tree, Target::Social(i), r, row, *stop, focused, lit);
@@ -282,13 +298,26 @@ impl ChatScene {
             if let Some(about) = self.social_about(b) {
                 node.set_description(about);
             }
+            if let Some(row) = row {
+                if !row.detail.is_empty() {
+                    node.set_description(row.detail.as_str());
+                }
+                if let Some(on) = row.switch {
+                    node.set_toggled(Toggled::from(on));
+                    node.add_action(accesskit::Action::Click);
+                }
+            }
             match b {
                 Button::Row(_, RowPart::Author(_)) => node.set_has_popup(HasPopup::Dialog),
                 Button::Row(_, RowPart::Picture(_)) => node.add_action(accesskit::Action::Click),
                 Button::Profile(_) if *label != "channelPanel" => {
                     node.set_has_popup(HasPopup::Dialog)
                 }
-                Button::Near(_) | Button::Menu(_) => node.set_has_popup(HasPopup::Dialog),
+                Button::Near(_) => node.set_has_popup(HasPopup::Dialog),
+                Button::Menu(id) => {
+                    node.set_has_popup(HasPopup::Dialog);
+                    node.set_expanded(p.friends.menu.as_ref() == Some(id));
+                }
                 _ => {}
             }
             // A PIN or a recovery code goes into the same field and is left
@@ -319,22 +348,27 @@ impl ChatScene {
                 }
                 tree.leads(picked);
             }
+            if !within {
+                self.words_after(tree, &mut sides, place);
+            }
         }
-        tree.leave(None);
         // Over a question there is a call coming in at most.
         if p.friends.ask.is_some() {
-            return;
+            return tree.leave(None);
         }
+        self.nobody_near(tree, &mut sides);
         // A note in place of the composer says why writing waits.
         if p.security.is_none()
             && let Some((text, _)) = self.composer_off()
             && !text.is_empty()
             && let Some((r, _)) = self.composer_off_layout()
         {
+            self.go_to_side(tree, &mut sides, self.talk_side());
             let mut node = Node::new(Role::Label);
             node.set_label(text);
             tree.push(Target::Read, r, node, false);
         }
+        tree.leave(None);
         // One live line: the step's warning, else the panel's notice. Both
         // are our own words.
         let (notice, live): (std::borrow::Cow<str>, _) = if p.security.is_some() && p.differs() {
@@ -347,6 +381,10 @@ impl ChatScene {
         if !notice.is_empty() {
             // No place of its own, so it lies over nothing that is pointed at.
             tree.notice(Rect::new(0, 0, 0, 0), &notice, live);
+        }
+        if let Some(why) = self.call_refused().filter(|_| p.security.is_none()) {
+            let words = format!("{}\n{why}", web!("voiceError.titleEncryption"));
+            tree.live(Line::Uncalled, words, Live::Assertive);
         }
         // What became of an invitation, as the add page draws it.
         if let Some((answer, who)) = &p.friends.answer
@@ -694,6 +732,7 @@ mod tests {
         assert!(
             t.items
                 .iter()
+                .filter(|i| matches!(i.target(), Target::Social(_)))
                 .all(|i| !glyph(i.node.label().unwrap_or_default()))
         );
         assert!(t.items.iter().any(|i| words(i).contains("zofia.example")));
@@ -744,6 +783,87 @@ mod tests {
         let t = tree(&scene);
         let search = named(&t, web!("friends.searchFriends"));
         assert_eq!(search.node.value(), Some("ma"));
+    }
+
+    /// The part an item stands in, by the name the web gives it, and the
+    /// parts around that one.
+    fn around<'a>(tree: &'a Snapshot, item: &Item) -> Vec<&'a str> {
+        let mut at = item.inside;
+        let mut names = vec![];
+        while let Some(i) = at {
+            names.push(tree.items[i].node.label().unwrap_or_default());
+            at = tree.items[i].inside;
+        }
+        names
+    }
+
+    #[test]
+    fn the_messages_side_is_read_part_by_part_with_its_headings() {
+        let mut scene = chat();
+        scene.resize(1280, 720);
+        scene.open_social();
+        scene.take_action();
+        scene.social_result(View::List(friends()));
+        let t = tree(&scene);
+        let place = |name| around(&t, named(&t, name));
+        assert_eq!(
+            place(web!("shell.findConversation")),
+            [web!("shell.friendsAndMessages")]
+        );
+        assert_eq!(
+            place(web!("friends.tabAll")),
+            [web!("friends.tabListLabel"), ""]
+        );
+        assert_eq!(
+            place(web!("friends.searchFriends")),
+            [web!("friends.tabOnline"), ""]
+        );
+        // The list's heading counts what the list holds.
+        let count = scene.social.matches().len();
+        let heading = named(&t, &format!("{} {count}", web!("friends.tabOnline")));
+        assert_eq!(heading.node.role(), Role::Heading);
+        // Each part is there once.
+        let part = |i: &&Item| matches!(i.target(), Target::Part(_));
+        for item in t.items.iter().filter(part) {
+            let same = t.items.iter().filter(|i| i.target() == item.target());
+            assert_eq!(same.count(), 1, "{:?}", item.node.label());
+        }
+
+        // A search that finds nobody says so.
+        let search = named(&t, web!("friends.searchFriends"));
+        assert!(search.focus(None, Some(&mut scene)));
+        scene.event(Event::Text("zzz".into()), 0);
+        let nobody = scene.empty_words().0;
+        let t = tree(&scene);
+        assert!(t.items.iter().any(|i| i.node.value() == Some(nobody)));
+    }
+
+    #[test]
+    fn a_refused_call_is_told_at_once_and_its_reason_closes() {
+        let mut scene = chat();
+        scene.resize(1280, 720);
+        scene.voice = Some(stellarr_client::voice::fixture());
+        scene.open_social();
+        scene.take_action();
+        let mut list = friends();
+        list.conversations[0].encryption = Some(Encryption {
+            state: "requested".into(),
+            requested_by_id: Some("leon".into()),
+            enabled_at: None,
+            current_epoch_id: None,
+        });
+        scene.social_result(View::Conversation(list, "dm".into(), page(false)));
+        scene.take_action();
+        let told = |scene: &ChatScene| {
+            let t = tree(scene);
+            let line = |i: &&Item| *i.target() == Target::Live(Line::Uncalled);
+            t.items.iter().find(line).map(|i| i.node.live())
+        };
+        assert!(told(&scene).is_none());
+        press(&mut scene, web!("voiceBar.cameraStart"));
+        assert_eq!(told(&scene), Some(Some(Live::Assertive)));
+        press(&mut scene, web!("common.close"));
+        assert!(told(&scene).is_none());
     }
 
     #[test]

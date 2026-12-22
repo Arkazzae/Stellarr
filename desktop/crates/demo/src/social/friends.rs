@@ -63,7 +63,7 @@ impl Friends {
     }
 }
 const TABS: [Tab; 4] = [Tab::Online, Tab::All, Tab::Pending, Tab::Blocked];
-fn tab_name(tab: Tab) -> &'static str {
+pub(super) fn tab_name(tab: Tab) -> &'static str {
     match tab {
         Tab::Online => web!("friends.tabOnline"),
         Tab::All => web!("friends.tabAll"),
@@ -129,7 +129,7 @@ impl ChatScene {
         )
     }
     /// One row, or two on a phone, where the tabs take the second.
-    fn head_height(&self) -> i32 {
+    pub(super) fn head_height(&self) -> i32 {
         if self.phone() { 104 } else { 52 }
     }
     fn title_face() -> Face {
@@ -137,7 +137,7 @@ impl ChatScene {
     }
     /// Where the header's title starts, after its glyph and a phone's way to
     /// the conversations.
-    fn title_x(&self) -> i32 {
+    pub(super) fn title_x(&self) -> i32 {
         self.room_span().0 + if self.phone() { 78 } else { 50 }
     }
     /// What stands at the header's end: the way to add a friend.

@@ -133,7 +133,7 @@ impl ChatScene {
     /// Between the header and the footer: the part of the rail that scrolls,
     /// the find field and Friends with the conversations, as on the web. It
     /// gives the shared footer its room while that is there.
-    pub(super) fn rail_view(&self) -> Rect {
+    pub(in crate::social) fn rail_view(&self) -> Rect {
         let bottom = self.dm_footer_bottom() - self.footer_height() as i32;
         let (x, width) = (self.dm_rail_span().0, self.rail_inside() as u32);
         Rect::new(x, 52, width, (bottom - 52).max(0) as u32)
@@ -155,15 +155,14 @@ impl ChatScene {
     fn rows_y(&self) -> i32 {
         self.friends_y() + 70
     }
-    /// The words in place of the conversations when there are none to show,
-    /// in lines as wide as a rail without a scroll bar has them.
-    fn rail_empty(&self) -> Vec<String> {
+    /// The words in place of the conversations when there are none to show.
+    pub(in crate::social) fn rail_note(&self) -> Option<String> {
         let p = &self.social;
         if !p.recent().is_empty() || p.home.waiting {
-            return vec![];
+            return None;
         }
         let typed = p.home.recent.body.trim();
-        let words = if p.list.conversations.is_empty() {
+        Some(if p.list.conversations.is_empty() {
             web!("shell.noConversations").to_owned()
         } else {
             tr_fmt!(
@@ -171,6 +170,12 @@ impl ChatScene {
                 "No conversation matches “{typed}”.",
                 "Keine Konversation stimmt mit „ {typed} überein."
             )
+        })
+    }
+    /// Those words in lines as wide as a rail without a scroll bar has them.
+    fn rail_empty(&self) -> Vec<String> {
+        let Some(words) = self.rail_note() else {
+            return vec![];
         };
         wrap(&words, 13, self.rail_inside() as u32 - 32)
             .map(str::to_owned)
@@ -187,7 +192,7 @@ impl ChatScene {
         (self.rows_y() + end + FOOT - bottom(view)).max(0)
     }
     /// A scrolling item's full place; the control is the part in view.
-    pub(super) fn rail_place(&self, b: &Button) -> Option<Rect> {
+    pub(in crate::social) fn rail_place(&self, b: &Button) -> Option<Rect> {
         let p = &self.social;
         let (y, height) = match b {
             Button::Find => (FIND_Y, self.find_height()),

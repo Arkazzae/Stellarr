@@ -14,6 +14,16 @@ pub(crate) enum Part {
     People,
     /// A channel's menu.
     Menu,
+    /// The rail of the messages side, and what stands beside it: the lists of
+    /// friends with their tabs, the way to invite one, who is around, a
+    /// conversation's profile and its messages beside a call.
+    Talks,
+    Tabs,
+    Friends,
+    Invite,
+    Nearby,
+    Profile,
+    Chat,
 }
 /// The ones beside each other in the window, first to last.
 const ORDER: [Part; 7] = [
@@ -45,11 +55,15 @@ impl Part {
     }
     fn role(self) -> Role {
         match self {
-            Self::Servers | Self::Rail => Role::Navigation,
+            Self::Servers | Self::Rail | Self::Talks => Role::Navigation,
             Self::Room => Role::Main,
             Self::Log => Role::Log,
             Self::Thread | Self::Panel | Self::People => Role::Complementary,
+            Self::Nearby | Self::Profile | Self::Chat => Role::Complementary,
             Self::Menu => Role::Menu,
+            Self::Tabs => Role::TabList,
+            Self::Friends => Role::TabPanel,
+            Self::Invite => Role::Region,
         }
     }
 }
@@ -114,6 +128,13 @@ impl ChatScene {
             Part::Panel => node.set_label(web!("room.channelMaterials")),
             Part::People => node.set_label(web!("roster.people")),
             Part::Menu => node.set_label(self.channel_menu_name().unwrap_or_default()),
+            Part::Talks => node.set_label(web!("shell.friendsAndMessages")),
+            Part::Tabs => node.set_label(web!("friends.tabListLabel")),
+            Part::Friends => node.set_label(self.friends_tab()),
+            Part::Invite => node.set_label(web!("friends.addFriend")),
+            Part::Nearby => node.set_label(web!("friends.activeNow")),
+            Part::Profile => node.set_label(web!("common.profile")),
+            Part::Chat => node.set_label(web!("dm.chat")),
         }
         tree.plain(Target::Part(part), r, node);
         tree.items.len() - 1
