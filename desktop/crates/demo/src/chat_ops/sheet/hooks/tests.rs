@@ -75,7 +75,12 @@ fn webhooks_issue_an_address_once_and_edit_in_place() {
     s.event(Event::Text("ł".repeat(40)), 0);
     s.event(Event::Key(Key::Enter), 0);
     assert!(s.take_action().is_none());
-    assert!(shown(&s).contains(&name_bytes(web_form!("srv.webhooks.err.name"))));
+    let why = name_bytes(web_form!("srv.webhooks.err.name"));
+    assert!(shown(&s).contains(&why));
+    let tree = crate::accessibility::Snapshot::new(1., None, Some(&s));
+    let refused = tree.items.iter().find(|i| i.node.invalid().is_some());
+    let about = refused.and_then(|i| i.node.description());
+    assert!(about.is_some_and(|about| about.ends_with(&why)));
     s.event(Event::Key(Key::SelectAll), 0);
     s.event(Event::Text("CI".into()), 0);
     s.event(Event::Key(Key::Enter), 0);

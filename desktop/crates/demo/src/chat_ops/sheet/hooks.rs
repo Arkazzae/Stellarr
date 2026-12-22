@@ -165,6 +165,13 @@ impl ChatScene {
         let typed = self.sheet.loose.get(slot);
         typed.is_some_and(|d| !d.body.trim().is_empty()) && self.hook_name(slot).is_none()
     }
+    /// Why what is typed in the field `at` of the pane is refused.
+    pub(super) fn hook_refusal(&self, at: usize) -> Option<String> {
+        let here = self.sheet.pane == Pane::Webhooks;
+        let slot = at.checked_sub(LOOSE).filter(|_| here)?;
+        let wrong = self.hook_name_wrong(slot);
+        wrong.then(|| name_bytes(web_form!("srv.webhooks.err.name")))
+    }
     pub(super) fn hook(&self, id: &str) -> Option<webhooks::Hook> {
         let h = self.sheet.hooks.as_ref()?;
         h.list.iter().find(|x| x.id == id).cloned()

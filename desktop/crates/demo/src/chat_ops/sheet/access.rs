@@ -3,11 +3,14 @@
 //! dialog named as the sheet is, then every control it offers in Tab order,
 //! named from the same layout that is drawn.
 use super::*;
+use crate::accessibility::groups::{Group, Groups};
+use crate::accessibility::states::{current, refuse};
 use crate::accessibility::typed::Wrap;
 use crate::accessibility::words::{Word, Words};
 use crate::accessibility::{Snapshot, Target as Access};
 use accesskit::{Action as Request, HasPopup, Live, Node, Role, Toggled};
 use frame::{Frame, Paint};
+use roles::{permission, permission_group};
 use sorting::Sort;
 
 impl ChatScene {
@@ -103,18 +106,25 @@ impl ChatScene {
         let beside = f.menu.is_none().then(|| Self::frame_words(&f));
         let (title, about) = self.bar_words();
         let head = beside.is_some().then_some((f.bar, title, about));
-        let mut words = Words::on(inside, head, beside.unwrap_or_default());
+        let mut beside = beside.unwrap_or_default();
+        // An alert on the web, under its field.
+        let refused = (LOOSE..LOOSE + 2).find_map(|at| self.hook_refusal(at));
+        beside.retain(|word| Some(&word.words) != refused.as_ref());
+        let mut words = Words::on(inside, head, beside);
+        let mut groups = Groups::default();
         for (k, (r, hit, scrolls)) in Self::sheet_stops(&f).into_iter().enumerate() {
+            groups.turn(tree, self.sheet_group(&hit));
             if scrolls {
                 words.over(tree, r.y + r.height as i32);
             } else if matches!(hit, Hit::Save | Hit::Reset) {
                 words.rest(tree);
             }
+            groups.hold(tree, r);
             let focused = s.focus.as_ref() == Some(&hit);
             let painted = f.paint.iter().find(|p| p.stop() == Some(r));
             let title = Self::sheet_row_title(&f, r);
             let (role, name, click) = match (&hit, painted) {
-                (Hit::Nav(p), _) => (Role::Tab, p.label().to_owned(), true),
+                (Hit::Nav(p), _) => (Role::Button, p.label().to_owned(), true),
                 (Hit::Close, _) => (Role::Button, web!("common.close").to_owned(), true),
                 (Hit::Save, _) => (Role::Button, web!("common.saveChanges").to_owned(), true),
                 (Hit::Reset, _) => (Role::Button, web!("common.reset").to_owned(), true),
@@ -197,7 +207,7 @@ impl ChatScene {
             };
             let node = tree.control(Access::SheetStop(k), r, role, &name, focused);
             match (&hit, painted) {
-                (Hit::Nav(p), _) => node.set_selected(*p == s.pane),
+                (Hit::Nav(p), _) => current(node, *p == s.pane),
                 (_, Some(Paint::Button(_, b))) if b.off => node.set_disabled(),
                 (_, Some(Paint::Switch(_, on, enabled))) => {
                     node.set_toggled(Toggled::from(*on));
@@ -206,10 +216,7 @@ impl ChatScene {
                     }
                 }
                 (_, Some(Paint::Segment(_, _, _, picked))) => {
-                    node.set_toggled(Toggled::from(*picked));
-                    if let Some(row) = &title {
-                        node.set_description(row.as_str());
-                    }
+                    node.set_toggled(Toggled::from(*picked))
                 }
                 (Hit::Act(Act::Pick(slot)), Some(Paint::Choice(_, value))) => {
                     let lit = self.open_pick().filter(|(open, _)| open == slot);
@@ -243,6 +250,11 @@ impl ChatScene {
                 _ => {}
             }
             match &hit {
+                Hit::Field(i) => {
+                    if let Some(why) = self.hook_refusal(*i) {
+                        refuse(node, &why)
+                    }
+                }
                 Hit::Grip(Sort::Room(_)) => {
                     node.set_role_description(web!("shell.reorderHandle"));
                 }
@@ -273,7 +285,11 @@ impl ChatScene {
                 tree.typed(draft, if area { Wrap::Paragraphs } else { Wrap::One });
             }
         }
+        groups.turn(tree, None);
         words.rest(tree);
+        if let Some(why) = refused {
+            tree.notice(f.bar, &why, Live::Assertive);
+        }
         // A refusal is read at once, a save as it lands.
         let status = if !s.error.is_empty() {
             Some((s.error.clone(), Live::Assertive))
@@ -289,6 +305,25 @@ impl ChatScene {
         if let Some((text, live)) = status {
             tree.notice(f.save.unwrap_or(f.bar), &text, live);
         }
+    }
+
+    /// The web's named group a control of the sheet stands in.
+    fn sheet_group(&self, hit: &Hit) -> Option<Group> {
+        Some(match hit {
+            Hit::Nav(_) => {
+                let name = match self.sheet.scope {
+                    Scope::Channel(_) => web!("channel.settingsSections"),
+                    Scope::Section(_) => web!("section.settingsSections"),
+                    _ => web!("server.sections"),
+                };
+                (Role::Navigation, name)
+            }
+            Hit::Act(Act::Grant(key, _)) => (Role::RadioGroup, permission(key).0),
+            Hit::Act(Act::Permission(key)) => (Role::Group, permission_group(key)?),
+            Hit::Act(Act::Color(_)) => (Role::RadioGroup, web!("srv.roles.color")),
+            Hit::Act(Act::Pick(audit::WHO | audit::WHAT)) => (Role::Group, web!("srv.nav.audit")),
+            _ => return None,
+        })
     }
 
     /// What the open pane writes beside its controls, from the top down.

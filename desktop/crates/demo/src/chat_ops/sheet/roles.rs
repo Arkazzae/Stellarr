@@ -524,6 +524,11 @@ fn groups() -> [(&'static str, &'static [&'static str]); 7] {
         (web!("srv.roles.groupAdvanced"), &["administrator"]),
     ]
 }
+/// The caption a permission stands under.
+pub(super) fn permission_group(key: &str) -> Option<&'static str> {
+    let mut all = groups().into_iter();
+    all.find_map(|(caption, keys)| keys.contains(&key).then_some(caption))
+}
 pub(super) fn permission(key: &str) -> (&'static str, &'static str) {
     match key {
         "manageServer" => (
