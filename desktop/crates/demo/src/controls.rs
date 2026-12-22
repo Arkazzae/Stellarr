@@ -40,6 +40,8 @@ pub(crate) enum Place {
     /// The room, the rail and anything else without tokens of its own: a
     /// full pill, 13/600, filled with the pressed surface.
     Room,
+    /// `.dlg-foot`: the room's, at 14 px.
+    Foot,
     /// `.sv`: a settings sheet, 13/550 on corners of 8 px.
     Sheet,
     /// The create-server steps: the sheet's, at 14 px.
@@ -64,6 +66,8 @@ pub(crate) enum Look {
     Danger,
     /// `danger-solid`: the answer that destroys.
     Destroy,
+    /// The main button for a moment after its deed, such as "Copied".
+    Done,
 }
 
 #[derive(Clone, Copy)]
@@ -138,6 +142,7 @@ impl Place {
     fn face(self, look: Look) -> Face {
         match (self, look) {
             (Place::Room, _) => Face::new(13, 600),
+            (Place::Foot, _) => Face::new(14, 600),
             (Place::Sheet, _) => Face::new(13, 550),
             (Place::Steps | Place::Dialog, _) => Face::new(14, 550),
             (Place::Auth, Look::Primary) => Face::new(15, 600),
@@ -146,7 +151,7 @@ impl Place {
     }
     fn radius(self, r: Rect) -> u32 {
         match self {
-            Place::Room => r.height / 2,
+            Place::Room | Place::Foot => r.height / 2,
             Place::Auth => 10,
             _ => 8,
         }
@@ -165,14 +170,15 @@ impl Place {
     /// The width of a button as wide as its words.
     pub fn width(self, b: &Button) -> u32 {
         let pad = match (self, b.small) {
-            (Place::Room, false) => 18,
+            (Place::Room | Place::Foot, false) => 18,
             (Place::Sheet, true) => 12,
             (_, true) => 14,
             (_, false) => 16,
         };
         // Every variant but the main and the quiet one has a border, drawn
         // or not, that takes up room.
-        let bare = self == Place::Auth || matches!(b.look, Look::Primary | Look::Quiet);
+        let bare =
+            self == Place::Auth || matches!(b.look, Look::Primary | Look::Quiet | Look::Done);
         let line = 2 * u32::from(!bare);
         self.content(b) + 2 * pad + line
     }
@@ -270,13 +276,17 @@ impl<'a> Kit<'a> {
     fn coat(&self, b: &Button, hot: bool, off: bool) -> Coat {
         let t = self.tones;
         let (ink, auth) = (self.real(INK), self.place == Place::Auth);
-        let sheet = !auth && self.place != Place::Room;
+        let sheet = !auth && !matches!(self.place, Place::Room | Place::Foot);
         // `.sv` washes with the text, the rest of the app with a surface.
+        let neutral = match self.place {
+            Place::Foot => self.real(OVER),
+            _ => t.surface_active,
+        };
         let filled = |hot: bool| match (sheet, hot) {
             (true, false) => wash(self.ground, ink, 8),
             (true, true) => wash(self.ground, ink, 13),
-            (false, false) => t.surface_active,
-            (false, true) => blend(t.surface_active, 86, ink),
+            (false, false) => neutral,
+            (false, true) => blend(neutral, 86, ink),
         };
         let bare = Coat {
             fill: None,
@@ -284,7 +294,8 @@ impl<'a> Kit<'a> {
             ink,
             edge: t.neutral_edge,
         };
-        if off && self.place == Place::Dialog && matches!(b.look, Look::Primary | Look::Destroy) {
+        let answers = matches!(self.place, Place::Dialog | Place::Steps);
+        if off && answers && matches!(b.look, Look::Primary | Look::Destroy) {
             return Coat {
                 fill: Some(filled(false)),
                 ink: self.real(DIM),
@@ -300,6 +311,13 @@ impl<'a> Kit<'a> {
                 }),
                 ink: self.real(ON_BRAND),
                 edge: if off { t.neutral_edge } else { t.accent_edge },
+                ..bare
+            },
+            Look::Done => Coat {
+                fill: Some(t.live_line),
+                ink: self.real(ON_BRAND),
+                // `--live-edge`.
+                edge: blend(t.live_line, 55, rgb(0, 0, 0)),
                 ..bare
             },
             Look::Plain if auth => Coat {
@@ -347,9 +365,9 @@ impl<'a> Kit<'a> {
     /// How opaque a button that cannot be used is, out of 100.
     fn faded(&self, look: Look) -> u32 {
         match (self.place, look) {
-            (Place::Dialog, Look::Primary | Look::Destroy) => 100,
-            (Place::Room, Look::Plain) => 40,
-            (Place::Room, _) => 100,
+            (Place::Dialog | Place::Steps, Look::Primary | Look::Destroy) => 100,
+            (Place::Room | Place::Foot, Look::Plain) => 40,
+            (Place::Room | Place::Foot, _) => 100,
             (Place::Auth, _) => 65,
             _ => 45,
         }
@@ -495,6 +513,31 @@ impl<'a> Kit<'a> {
             self.ring(s, r, 3);
         }
     }
+    /// A radio button's circle, 16 px as Chrome draws it.
+    pub fn radio(&self, s: &mut Surface, r: Rect, on: bool, at: State) {
+        let grey = |v| rgb(v, v, v);
+        let (fill, line) = match (self.light, at.off, at.hot) {
+            (true, true, _) => (WHITE, grey(214)),
+            (true, _, false) => (WHITE, grey(118)),
+            (true, _, true) => (WHITE, grey(79)),
+            (false, true, _) => (grey(59), grey(93)),
+            (false, _, false) => (grey(59), grey(133)),
+            (false, _, true) => (grey(59), grey(172)),
+        };
+        let round = r.width / 2;
+        if on {
+            s.rounded(r, round, WHITE);
+            s.border(r, round, 1, BRAND);
+            let dot = Rect::new(r.x + 3, r.y + 3, r.width - 6, r.height - 6);
+            s.rounded(dot, round - 3, BRAND);
+        } else {
+            s.rounded(r, round, fill);
+            s.border(r, round, 1, line);
+        }
+        if at.focus {
+            self.ring(s, r, round);
+        }
+    }
     /// The box of a text field, empty: the caller paints the text, 14 px in.
     /// `at.focus` is that it has the caret, however it got it.
     pub fn field(&self, s: &mut Surface, r: Rect, well: Well, at: State, refused: bool) {
@@ -505,10 +548,10 @@ impl<'a> Kit<'a> {
             (_, true, Well::Joined) => self.tones.accent_quiet,
             (_, true, _) if glows => self.real(BRAND),
             (_, _, Well::Auth) if at.hot => self.tones.line_strong,
-            _ if glows => self.real(LINE),
+            (_, _, Well::Auth) => self.real(LINE),
             _ => self.tones.line_subtle,
         };
-        let line = if well == Well::Auth {
+        let line = if glows {
             s.ease("field line", (r.x, r.y), line, FAST)
         } else {
             line
@@ -519,13 +562,16 @@ impl<'a> Kit<'a> {
             let inner = Rect::new(r.x + 1, r.y + 1, r.width - 2, r.height - 2);
             s.border(inner, 9, 1, wash(self.real(FIELD), self.real(line), 50));
         }
-        if glows && (at.focus || refused && well == Well::Step) {
-            let glow = match (refused, well) {
-                (true, Well::Step) => over(self.ground, self.tones.danger_soft),
-                (_, Well::Auth) => SOFT,
-                _ => wash(self.ground, self.real(BRAND), 14),
+        if well == Well::Step {
+            let glow = match (refused, at.focus) {
+                (true, _) => self.tones.danger_soft,
+                (_, true) => glass(self.real(BRAND), if self.light { 31 } else { 36 }),
+                _ => Color::default(),
             };
+            let glow = s.ease("field glow", (r.x, r.y), glow, FAST);
             s.border(grown(r, 3), 13, 3, glow);
+        } else if glows && at.focus {
+            s.border(grown(r, 3), 13, 3, SOFT);
         } else if at.focus && well == Well::Set {
             self.ring(s, r, 10);
         }

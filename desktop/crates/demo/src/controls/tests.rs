@@ -202,16 +202,29 @@ fn a_control_that_cannot_be_used_fades_into_what_is_under_it() {
         painted(r, ground, |s| kit.button(s, r, &main, off))
     });
     assert!(faces[0] != faces[1] && faces[1] != faces[2]);
-    // In a question the main answer waits as a neutral, not as an accent.
+    // In a question and in the steps to a server the main answer waits as a
+    // neutral, not as an accent.
+    for place in [Place::Dialog, Place::Steps] {
+        let kit = Kit::fresh(place, PANEL);
+        let look = |look: Look, at: State| {
+            painted(r, PANEL, |s| {
+                kit.button(s, r, &Button::new(look, "Save"), at)
+            })
+        };
+        let rest = State::default();
+        assert_eq!(look(Look::Primary, off), look(Look::Plain, rest));
+        assert_ne!(look(Look::Primary, rest), look(Look::Plain, rest));
+    }
+}
+
+#[test]
+fn only_the_chosen_radio_button_has_a_dot() {
     let kit = Kit::fresh(Place::Dialog, PANEL);
-    let look = |look: Look, at: State| {
-        painted(r, PANEL, |s| {
-            kit.button(s, r, &Button::new(look, "Save"), at)
-        })
-    };
-    let rest = State::default();
-    assert_eq!(look(Look::Primary, off), look(Look::Plain, rest));
-    assert_ne!(look(Look::Primary, rest), look(Look::Plain, rest));
+    let r = Rect::new(20, 20, 16, 16);
+    let accent = painted(r, PANEL, |s| s.fill(r, BRAND));
+    let middle = |on| painted(r, PANEL, |s| kit.radio(s, r, on, State::default()));
+    assert_eq!(middle(true), accent);
+    assert_ne!(middle(false), accent);
 }
 
 #[test]
