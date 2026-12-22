@@ -699,6 +699,11 @@ impl Allocator {
             .collect()
     }
 
+    /// Whether the camera's main layer is not held off.
+    pub fn sends_main(&self) -> bool {
+        self.senders[0].as_ref().is_none_or(|camera| camera.main_on)
+    }
+
     /// Gives each sender its share of `estimate`, less the sound's.
     fn share(&mut self, now: Instant, estimate: u64, grace: Duration) {
         // A sender can use its presets with their headroom, no more.
@@ -931,7 +936,7 @@ mod tests {
         run.squeeze(0.24, 400_000);
         assert!(run.limits.is_empty());
         run.squeeze(0.1, 400_000);
-        assert!(run.main().paused);
+        assert!(run.main().paused && !run.allocator.sends_main());
         assert!(run.limits.last().unwrap().1.clear);
         assert_eq!(run.last(Source::Camera, Layer::Thumb), Limit::default());
         // 900 kbps leaves 636: over the minimum but short of 1.2 times it,

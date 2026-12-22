@@ -70,6 +70,10 @@ pub(super) struct Cameras {
     sent: Vec<(u64, Of)>,
     /// Someone in the room starts watching: the next picture is a whole one.
     key: Arc<AtomicBool>,
+    /// The layer of the call's camera the room gets, and whether it still
+    /// waits for a whole picture of it.
+    layer: video::Layer,
+    turning: bool,
 }
 impl Cameras {
     pub fn new(site: Site, place: String) -> Self {
@@ -83,6 +87,8 @@ impl Cameras {
             calls: VecDeque::new(),
             sent: vec![],
             key: Arc::default(),
+            layer: video::Layer::Main,
+            turning: false,
         }
     }
     /// What the activity wants now.
@@ -292,23 +298,39 @@ impl Cameras {
             order.want.showcase.mine(run, picture.clone())
         }
     }
+    /// The call sends its camera's main layer, or holds it back for want of
+    /// uplink and sends the thumb alone.
+    pub fn follow(&mut self, main: bool) {
+        let layer = if main {
+            video::Layer::Main
+        } else {
+            video::Layer::Thumb
+        };
+        if layer != self.layer {
+            (self.layer, self.turning) = (layer, true);
+            self.key.store(true, Ordering::Relaxed);
+        }
+    }
     /// A picture the call's camera encoded. The web gives the activity the
-    /// call's own track, so the main layer goes there too.
-    pub fn packet(&self, packet: &video::Encoded) {
-        if self.shares().is_some() {
+    /// call's own track, so the main layer goes there too, while it is sent.
+    pub fn packet(&mut self, packet: &video::Encoded) {
+        if self.shares().is_some()
+            && packet.layer == self.layer
+            && (packet.keyframe || !self.turning)
+        {
+            self.turning = false;
             self.publish(packet)
         }
     }
     fn publish(&self, packet: &video::Encoded) {
-        if let Some(room) = &self.room
-            && packet.layer == video::Layer::Main
-        {
+        if let Some(room) = &self.room {
             let _ = room.words.send(Word::Picture(packet.clone()));
         }
     }
-    /// Whether the room asked the call's camera for a whole picture.
-    pub fn key_wanted(&self) -> bool {
-        self.shares().is_some() && self.key.swap(false, Ordering::Relaxed)
+    /// The layer of the call's camera to make a whole picture of, if the
+    /// room asked for one.
+    pub fn key_wanted(&self) -> Option<video::Layer> {
+        (self.shares().is_some() && self.key.swap(false, Ordering::Relaxed)).then_some(self.layer)
     }
     /// Runs the activity's own camera; its newest picture, for a preview in
     /// the call's settings.

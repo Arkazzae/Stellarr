@@ -122,3 +122,35 @@ async fn a_refused_or_closed_session_is_given_back_and_tried_again() {
     let open = call(&mut c, 6).await;
     assert_eq!(open.args[1]["action"]["op"], "open");
 }
+
+// While the uplink holds the camera's main layer back, the room gets the
+// thumb. Each starts there on a whole picture.
+#[tokio::test]
+async fn the_room_gets_the_layer_the_call_sends() {
+    use video::Layer::{Main, Thumb};
+    let mut c = cameras_of("c1");
+    c.order(Some(&Order::watching(cameras::Cameras {
+        showcase: Showcase::new(|| {}),
+        lease: Some(Lease::fixture("i1")),
+        watching: vec![],
+        sending: true,
+    })));
+    let (words, mut room) = unbounded_channel();
+    c.room.as_mut().unwrap().words = words;
+    let mut gets = |c: &mut Cameras, layer, keyframe| {
+        c.packet(&video::Encoded {
+            layer,
+            keyframe,
+            ..video::Encoded::main(str0m::format::Codec::Vp8, vec![], 0)
+        });
+        room.try_recv().is_ok()
+    };
+    assert!(gets(&mut c, Main, false) && !gets(&mut c, Thumb, true));
+    for (layer, other) in [(Thumb, Main), (Main, Thumb)] {
+        c.follow(layer == Main);
+        assert_eq!(c.key_wanted(), Some(layer));
+        assert_eq!(c.key_wanted(), None);
+        assert!(!gets(&mut c, layer, false) && !gets(&mut c, other, true));
+        assert!(gets(&mut c, layer, true) && gets(&mut c, layer, false));
+    }
+}

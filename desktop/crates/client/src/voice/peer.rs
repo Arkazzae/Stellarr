@@ -1183,7 +1183,10 @@ pub(super) async fn run(
                         match captures[i].as_mut(){
                             Some(capture) if healthy=>{
                                 let mut sent=false;
-                                if i==0 && shown.key_wanted(){capture.request_keyframe(Some(video::Layer::Main));}
+                                if i==0{
+                                    shown.follow(peer.uplink.sends_main());
+                                    if let Some(layer)=shown.key_wanted(){capture.request_keyframe(Some(layer));}
+                                }
                                 for packet in capture.packets(){
                                     if permit.revoked(){break}
                                     if i==0{shown.packet(&packet)}
