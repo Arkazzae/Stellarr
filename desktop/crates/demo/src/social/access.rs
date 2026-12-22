@@ -113,7 +113,9 @@ impl ChatScene {
             tree.push(Target::Read, layout.card, node, false);
             tree.enter();
         }
-        self.accessible_banner(tree);
+        let ring = self.accessible_banner(tree);
+        let page = tree.enter();
+        tree.leave(page);
         let picked = self.accessible_suggestions(tree);
         let controls = self.social_buttons();
         let buttons: Vec<_> = controls.iter().map(|(b, ..)| b).collect();
@@ -167,6 +169,11 @@ impl ChatScene {
                 }
                 _ => p.home.focus.as_ref() == Some(b),
             };
+            // The answers stand in the call's card, the rest beside it.
+            tree.leave(match b {
+                Button::Answer | Button::Run(Op::Decline(_)) => ring,
+                _ => page,
+            });
             if let Button::Row(id, talk::RowPart::Word(stop)) = b {
                 if let Some((row, lit)) = self.talk_word(id, *stop) {
                     word(tree, Target::Social(i), r, row, *stop, focused, lit);

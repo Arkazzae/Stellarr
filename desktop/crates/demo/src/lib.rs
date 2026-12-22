@@ -741,7 +741,7 @@ impl ChatScene {
     }
     fn handle_event(&mut self, event: Event, now_ms: u64) -> bool {
         use Control::*;
-        if self.pointer_event(&event) || self.consent_event(&event) {
+        if self.pointer_event(&event) || self.ring_key(&event) || self.consent_event(&event) {
             return true;
         }
         match event {
@@ -986,9 +986,16 @@ impl ChatScene {
             Event::Tab { reverse } => {
                 self.focus.pressed = None;
                 let next = self.next(focused, reverse);
-                // Wrapping past the ring's end enters a docked channel panel.
+                // Past the ring's end come a docked channel panel and a call
+                // that rings, in this order.
                 let wrapped = focused.is_some() && next == self.next(None, reverse);
-                if !(wrapped && self.tab_into_panel(reverse)) {
+                let further = wrapped
+                    && if reverse {
+                        self.tab_into_ring(true) || self.tab_into_panel(true)
+                    } else {
+                        self.tab_into_panel(false) || self.tab_into_ring(false)
+                    };
+                if !further {
                     self.focus_shown(next);
                 }
             }

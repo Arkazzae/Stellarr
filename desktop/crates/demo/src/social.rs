@@ -51,6 +51,8 @@ pub(super) struct Panel {
     later: later::Later,
     call_pointer: Option<(i32, i32)>,
     call_press: Option<(String, bool)>,
+    /// The incoming call's button that has the keyboard.
+    ring: Option<incoming::Held>,
     /// The conversation whose call was declined, until its caller hangs up.
     declined: Option<String>,
     ringing: std::collections::HashMap<String, (i64, Option<String>)>,
@@ -492,6 +494,13 @@ impl ChatScene {
                 .is_some_and(|(id, _)| id == &roster.channel_id)
         {
             p.call_press = None;
+        }
+        if caller.is_none()
+            && p.ring
+                .as_ref()
+                .is_some_and(|held| held.call == roster.channel_id)
+        {
+            p.ring = None;
         }
         p.ringing
             .insert(roster.channel_id.clone(), (roster.sequence, caller));

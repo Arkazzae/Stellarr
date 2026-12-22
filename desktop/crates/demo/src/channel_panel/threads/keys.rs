@@ -139,7 +139,9 @@ impl ChatScene {
             if at == edge && self.panel.docked(self.geometry.w) {
                 self.blur_panel();
                 self.panel.stop = None;
-                self.focus_shown(self.next(None, *reverse));
+                if *reverse || !self.tab_into_ring(false) {
+                    self.focus_shown(self.next(None, *reverse));
+                }
                 return Some(true);
             }
             self.panel.stop = stops[if *reverse {

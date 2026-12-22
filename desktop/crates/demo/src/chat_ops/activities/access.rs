@@ -131,11 +131,7 @@ impl ChatScene {
             return Layer::Alone;
         }
         // Drawn over the activity, and over the rest too.
-        if self.appearance.open
-            || self.tools.is_open()
-            || self.shell.menu.is_some()
-            || self.banner().is_some()
-        {
+        if self.appearance.open || self.tools.is_open() || self.shell.menu.is_some() {
             return Layer::Off;
         }
         let full = |side| self.mode_on(side) == Some(Mode::Full);

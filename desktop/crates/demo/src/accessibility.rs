@@ -67,6 +67,9 @@ pub(super) enum Target {
     CommandSheet(suggestions::Stop),
     /// The card of a new time, named by the month it shows.
     Month,
+    /// The card of an incoming call, and its two buttons: `true` declines.
+    Ringing,
+    Ring(bool),
     /// A part of the window, such as its list of people.
     Part(parts::Part),
     /// A row of the list dialog.
@@ -149,6 +152,7 @@ impl Snapshot {
             tree.scope = (chat.shell.access_scope, chat.active);
             chat.accessible_chat(&mut tree);
             tree.inside = None;
+            chat.accessible_ring(&mut tree);
             chat.accessible_live(&mut tree);
             chat.describe_field_menu(&mut tree);
         }
@@ -275,7 +279,6 @@ impl Snapshot {
 }
 
 impl Item {
-    #[cfg(test)]
     pub(crate) fn target(&self) -> &Target {
         &self.target
     }
@@ -300,6 +303,7 @@ impl Item {
             (_, None, Some(chat)) if chat.field_menu.is_open() => return false,
             (Target::Login(i), Some(login), _) => login.focus_login(*i),
             (Target::CropStop(stop), None, Some(chat)) => return chat.crop_focus(*stop),
+            (Target::Ring(decline), None, Some(chat)) => return chat.take_ring(*decline),
             (Target::SheetStop(k), None, Some(chat)) => return chat.server_sheet_focus(*k),
             (Target::Question(Some(stop)), None, Some(chat)) => return chat.ask_focus(*stop),
             // Nothing behind the sheet takes a reader's focus, or the click
@@ -699,7 +703,7 @@ impl ChatScene {
         }
         // In full screen the stage is drawn over everything but an incoming
         // call and your own activity's window.
-        if self.stage_fullscreen() && self.banner().is_none() {
+        if self.stage_fullscreen() {
             self.accessible_call(tree);
             if layer == ActivityLayer::Beside {
                 self.accessible_activity(tree);
@@ -710,7 +714,7 @@ impl ChatScene {
         if self.clip_viewer_open() {
             return self.accessible_clip_viewer(tree);
         }
-        if self.gallery_open() && !self.shell.media_open && self.banner().is_none() {
+        if self.gallery_open() && !self.shell.media_open {
             return self.accessible_gallery(tree);
         }
         // The sheet is in front when its events reach it and nothing drawn
@@ -721,7 +725,6 @@ impl ChatScene {
             && !self.gallery_open()
             && !self.gifs.open()
             && !self.emoji.is_open()
-            && self.banner().is_none()
         {
             return self.accessible_settings(tree);
         }
@@ -730,7 +733,7 @@ impl ChatScene {
         if self.server_sheet_in_front() {
             return self.accessible_server_sheet(tree);
         }
-        if self.banner().is_none() && self.accessible_ask(tree) {
+        if self.accessible_ask(tree) {
             return;
         }
         if matches!(layer, ActivityLayer::Room | ActivityLayer::Beside) {
@@ -758,7 +761,6 @@ impl ChatScene {
             || self.gallery_open()
             || self.shell.card.is_some()
             || self.reaction_picker_open()
-            || self.banner().is_some()
         {
             return;
         }

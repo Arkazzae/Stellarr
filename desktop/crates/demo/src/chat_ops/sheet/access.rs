@@ -20,7 +20,6 @@ impl ChatScene {
             && !self.stage_fullscreen()
             && !self.gallery_open()
             && !self.gifs.open()
-            && self.banner().is_none()
             && self.activity_layer() != crate::chat_ops::ActivityLayer::Alone
     }
 

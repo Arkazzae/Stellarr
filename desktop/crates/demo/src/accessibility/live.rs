@@ -32,6 +32,8 @@ pub(crate) enum Line {
     Saved,
     NotSaved,
     Invite,
+    /// Somebody calls.
+    Ring,
     /// More than one command has the name typed.
     Commands,
     /// The GIFs did not come, and the one chosen did not go.

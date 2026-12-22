@@ -7,8 +7,11 @@
 //! opened and unlocked first, even when the OS activates our window.
 use super::*;
 use accessibility::{Snapshot, Target};
-use accesskit::{Live, Node, Role};
+use accesskit::{Node, Role};
 use stellarr_ui::text::{Face, centred_in};
+
+mod ring;
+pub(super) use ring::Held;
 
 /// `.dm-call-copy span`: 12 px at 1.25.
 const LINE_H: i32 = 15;
@@ -95,24 +98,15 @@ impl ChatScene {
         out.push((decline_op, decline, "phoneX"));
         out
     }
-    /// The card itself, named after the caller and read out as it appears.
-    pub(super) fn accessible_banner(&self, tree: &mut Snapshot) {
-        let Some((card, ..)) = self.banner() else {
-            return;
-        };
-        let Some(c) = self.ringing_conversation() else {
-            return;
-        };
-        let name = &c.peer.display_name;
+    /// The card itself, named after the caller, and its place in the tree.
+    pub(super) fn accessible_banner(&self, tree: &mut Snapshot) -> Option<usize> {
+        let (card, ..) = self.banner()?;
+        let c = self.ringing_conversation()?;
         let mut node = Node::new(Role::Dialog);
-        node.set_label(tr_fmt!(
-            "Połączenie od {name}",
-            "Call from {name}",
-            "Anruf von {name}"
-        ));
+        node.set_label(ring_name(c));
         node.set_description(self.ring_words(c).into_owned());
-        node.set_live(Live::Assertive);
-        tree.push(Target::Read, card, node, false);
+        tree.push(Target::Ringing, card, node, false);
+        Some(tree.items.len() - 1)
     }
 
     pub(crate) fn draw_incoming(&self, s: &mut Surface) {
@@ -150,14 +144,20 @@ impl ChatScene {
         let pointer = self.social.call_pointer;
         let focus = self.social.home.focus.as_ref();
         let focus = focus.filter(|_| self.keyed(self.social.open));
+        let held = self.ring_held().filter(|_| self.keyboard_led());
         let refused = self.unanswerable(c);
         for (area, glyph, ground, on) in [
-            (answer, "phone", BRAND, focus == Some(&Button::Answer)),
+            (
+                answer,
+                "phone",
+                BRAND,
+                focus == Some(&Button::Answer) || held == Some(false),
+            ),
             (
                 decline,
                 "phoneX",
                 tones.danger_line,
-                matches!(focus, Some(Button::Run(Op::Decline(_)))),
+                matches!(focus, Some(Button::Run(Op::Decline(_)))) || held == Some(true),
             ),
         ] {
             let over = pointer.is_some_and(|(x, y)| area.contains(x, y));
@@ -277,6 +277,16 @@ impl ChatScene {
     }
 }
 
+/// The card's name: who calls.
+fn ring_name(c: &Conversation) -> String {
+    let name = &c.peer.display_name;
+    tr_fmt!(
+        "Połączenie od {name}",
+        "Call from {name}",
+        "Anruf von {name}"
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -367,7 +377,7 @@ mod tests {
             current_epoch_id: None,
         }
     }
-    fn ring(scene: &mut ChatScene, sequence: i64, there: bool) {
+    pub(super) fn ring(scene: &mut ChatScene, sequence: i64, there: bool) {
         scene.incoming_call(&Update::Roster(Roster {
             channel_id: "dm".into(),
             sequence,
