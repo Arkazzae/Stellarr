@@ -334,7 +334,7 @@ impl ChatScene {
         let p = &self.social;
         let has = |b: &Button| controls.iter().any(|(c, ..)| c == b);
         let mut out = Controls::new();
-        if p.security.is_none() && p.friends.ask.is_none() && has(&Button::Card) {
+        if p.security.is_none() && has(&Button::Card) {
             // A row's menu keeps the focus inside.
             self.menu_controls(&mut out)
         } else {
@@ -431,7 +431,7 @@ impl ChatScene {
             self.social.home.rail_scroll = self.dm_rail_scroll().saturating_add(d);
         } else if self.social.conversation.is_some() && !drawer {
             return false;
-        } else if drawer || self.social.friends.ask.is_some() {
+        } else if drawer {
             // Over the scrim nothing moves.
         } else if self.page_view().contains(x, y) {
             self.social.home.page = self.page_scroll().saturating_add(d);
@@ -543,7 +543,6 @@ impl ChatScene {
         if matches!(event, Event::Key(Key::Escape))
             && self.call_side().is_some()
             && self.overlay_open()
-            && self.social.friends.ask.is_none()
             && !self.social.busy()
         {
             // The drawer over the call; a column stays, as on web.
@@ -570,7 +569,7 @@ impl ChatScene {
             }
             _ if p.security.is_some() => {}
             Event::Down => {
-                if p.friends.ask.is_none() && p.friends.menu.is_some() && !self.menu_pressed() {
+                if p.friends.menu.is_some() && !self.menu_pressed() {
                     return None;
                 }
                 // A field takes the keyboard as it is pressed, and loses it
@@ -580,9 +579,6 @@ impl ChatScene {
                 p.home.typing = p.conversation.is_none() && p.hover == Some(Button::Input);
             }
             Event::Key(Key::Escape) if !p.busy() => {
-                if p.friends.ask.take().is_some() {
-                    return None;
-                }
                 if let Some(id) = p.friends.menu.take() {
                     p.home.focus = p.home.focus.take().map(|_| Button::Menu(id));
                     return None;
@@ -638,7 +634,7 @@ impl ChatScene {
             }
             Event::Key(Key::Enter) => {
                 let page = p.conversation.is_none();
-                if floating && !focused || p.friends.ask.is_some() && p.home.focus.is_none() {
+                if floating && !focused {
                     return None;
                 }
                 match p.home.focus.clone() {
@@ -661,7 +657,7 @@ impl ChatScene {
                 }
             }
             Event::Text(_) | Event::Key(_) | Event::Extend(_) if !p.busy() => {
-                if p.friends.ask.is_some() || p.friends.menu.is_some() {
+                if p.friends.menu.is_some() {
                     return None;
                 }
                 if floating && !p.home.find {

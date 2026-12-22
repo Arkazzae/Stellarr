@@ -2,6 +2,7 @@
 //! lists as tabs, the page under it, who is around beside it, and a friend's
 //! row menu.
 use super::*;
+use crate::chat_ops::confirm::Confirm;
 use home::{Kind, Tab, glow};
 use stellarr_client::social::{Invite, Moment, User};
 use stellarr_ui::icons::draw as icon;
@@ -23,7 +24,9 @@ pub(super) struct Friends {
     pub add: Draft,
     pub answer: Option<(Invite, String)>,
     pub menu: Option<String>,
-    pub ask: Option<Op>,
+    pub ask: Option<Confirm<Op>>,
+    /// What the keyboard was on before the question.
+    pub back: Option<Button>,
     pub call: Option<String>,
     /// The person whose locked conversation refused a call, for the notice
     /// under the header.

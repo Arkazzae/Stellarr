@@ -153,9 +153,11 @@ impl ChatScene {
         let w = self.geometry.w;
         let h = self.geometry.h;
         let mut out = Controls::new();
-        if let Some(q) = self.ask_question() {
-            self.question_controls(&q, &mut out);
-        } else if p.friends.menu.is_some() {
+        if p.friends.ask.is_some() {
+            // Nothing under a question can be pressed.
+            return Some(out);
+        }
+        if p.friends.menu.is_some() {
             // No scrim: a press beside the menu still lands on the page.
             self.menu_controls(&mut out);
             out.extend(self.social_layer());
@@ -182,62 +184,6 @@ impl ChatScene {
         out.push((Button::Scrim, Rect::new(0, 0, w, h), ""));
         Some(out)
     }
-    /// The question under way about a person.
-    pub(super) fn ask_question(&self) -> Option<question::Question<'_>> {
-        let p = &self.social;
-        let (id, danger, title, detail, agree) = match p.friends.ask.as_ref()? {
-            Op::Block(id) => (
-                id,
-                true,
-                web!("confirm.blockTitle"),
-                web!("confirm.blockDescription"),
-                web!("common.block"),
-            ),
-            Op::Remove(id) => (
-                id,
-                true,
-                web!("confirm.removeFriendTitle"),
-                web!("confirm.removeFriendDescription"),
-                web!("common.remove"),
-            ),
-            // Theirs still waits: web only puts such a request off.
-            Op::Disable(_, id, Some(e)) if e.state == "requested" => (
-                id,
-                false,
-                tr!(
-                    "Odmówić szyfrowania?",
-                    "Decline encryption?",
-                    "Verschlüsselung ablehnen?"
-                ),
-                tr!(
-                    "Rozmowa zostanie bez szyfrowania.",
-                    "The conversation stays unencrypted.",
-                    "Der Chat bleibt unverschlüsselt."
-                ),
-                tr!(
-                    "Odmów szyfrowania",
-                    "Decline encryption",
-                    "Verschlüsselung ablehnen"
-                ),
-            ),
-            Op::Disable(_, id, _) => (
-                id,
-                false,
-                web!("e2ee.disable.title"),
-                web!("e2ee.disable.detail"),
-                web!("e2ee.disable.confirm"),
-            ),
-            _ => return None,
-        };
-        Some(question::Question {
-            title,
-            detail,
-            subject: p.user(id),
-            agree: (Button::Agree, agree),
-            danger,
-            cancel: Button::Dismiss,
-        })
-    }
     /// The wheel over a card or a person's profile. An open card keeps it
     /// from everything it lies over.
     pub(super) fn slide_event(&mut self, event: &Event) -> bool {
@@ -246,10 +192,6 @@ impl ChatScene {
         };
         if self.social.security.is_some() {
             self.dialog_wheel(*delta);
-            return true;
-        }
-        if self.social.friends.ask.is_some() {
-            self.question_wheel(*delta);
             return true;
         }
         self.social.friends.menu.is_none() && self.person_wheel(*delta)
@@ -262,18 +204,16 @@ impl ChatScene {
             None => self.draw_nearby(s),
         }
     }
-    /// Scrim, drawer, menu and confirmation card, above the room.
+    /// Scrim, drawer and menu, above the room.
     pub(super) fn draw_overlays(&self, s: &mut Surface) {
         self.draw_rail_drawer(s);
         let p = &self.social;
         if !self.overlay_open() {
             return;
         }
-        let h = self.geometry.h;
-        if p.friends.ask.is_none() && self.chat_drawer() {
+        if self.chat_drawer() {
             return;
         }
-        let whole = Rect::new(0, 0, self.geometry.w, h);
         if self.floating() {
             for r in self.drawer_scrim() {
                 s.fill(r, self.appearance.tones.scrim);
@@ -286,12 +226,6 @@ impl ChatScene {
             && let Some(u) = self.shown_person()
         {
             self.draw_person(s, u)
-        }
-        // A question lies over the drawer it was asked from.
-        if let Some(q) = self.ask_question() {
-            s.backdrop(whole, 0, crate::dialog::NEAR);
-            s.fill(whole, self.appearance.tones.scrim_strong);
-            self.draw_question(s, &q);
         }
     }
     /// Somebody the friends lists know, as the card shows a person.
@@ -339,8 +273,7 @@ impl ChatScene {
         let wide = self.profile_width() > 0;
         let in_dm = self.social.conversation.is_some();
         // The conversations' drawer lies over what stands beside a call.
-        let ask = self.social.friends.ask.is_some();
-        let beside = self.call_has_room() && !ask && !self.rail_only();
+        let beside = self.call_has_room() && !self.rail_only();
         let p = &mut self.social;
         match b {
             Button::Menu(id) => {
@@ -354,9 +287,8 @@ impl ChatScene {
                 p.home.focus = items.into_iter().next().map(|i| i.0).filter(|_| keyed);
             }
             Button::Ask(op) => {
-                p.friends.menu = None;
-                p.friends.ask = Some(op.clone());
-                p.home.focus = None;
+                self.ask_in_private(op.clone());
+                return true;
             }
             Button::Chat => {
                 p.home.drawer = false;
@@ -379,8 +311,8 @@ impl ChatScene {
                 self.social.hover = None;
                 return true;
             }
-            Button::Dismiss | Button::Scrim => {
-                if p.friends.ask.take().is_none() && p.home.profile.take().is_none() {
+            Button::Scrim => {
+                if p.home.profile.take().is_none() {
                     p.home.drawer = false;
                 }
             }
@@ -417,7 +349,7 @@ impl ChatScene {
         if p.friends.menu.as_deref().is_some_and(|id| !friend(id)) {
             p.friends.menu = None;
         }
-        let alive = match &p.friends.ask {
+        let alive = match p.friends.ask.as_ref().map(|asked| &asked.deed) {
             Some(Op::Remove(id)) => friend(id),
             Some(Op::Block(id)) => {
                 p.user(id).is_some() && !p.list.blocked.iter().any(|u| &u.id == id)

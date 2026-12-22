@@ -1,204 +1,195 @@
-//! The question before something that is not easily undone, as
-//! `ConfirmDialog` on web: what is asked, what it costs, who it is about and
-//! two answers. A sheet at the bottom edge on a phone. In a low window the
-//! question scrolls and the answers stay.
+//! The questions of private conversations: before somebody leaves the
+//! friends, before a block and before encryption goes off. The card closes
+//! with its answer; what became of it shows where it was asked.
 use super::*;
-use crate::controls::{Look, Place};
-use stellarr_client::social::User;
-use stellarr_ui::text::{Face, centred_in};
+use crate::accessibility::Snapshot;
+use crate::chat_ops::confirm::{About, Confirm, Heard, Words};
+use crate::controls::{Answer, Stop};
 
-fn title_face() -> Face {
-    Face::new(20, 700)
-}
-
-pub(super) struct Question<'a> {
-    pub title: &'static str,
-    pub detail: &'static str,
-    pub subject: Option<&'a User>,
-    /// The answer that does it, and whether that destroys something.
-    pub agree: (Button, &'static str),
-    pub danger: bool,
-    pub cancel: Button,
-}
-
-struct Layout {
-    card: Rect,
-    /// The part over the answers, and what it holds.
-    body: Rect,
-    height: i32,
-    title: Vec<String>,
-    detail: Vec<String>,
-    cancel: Rect,
-    agree: Rect,
+/// What is asked before `op`, and about whom. None where nothing is.
+fn words(op: &Op) -> Option<(Words, &str)> {
+    let encryption = |title, detail, yes| Words {
+        title,
+        detail,
+        yes,
+        busy: "",
+        failure: "",
+        danger: false,
+    };
+    Some(match op {
+        Op::Block(id) => (Words::block(), id),
+        Op::Remove(id) => (Words::remove_friend(), id),
+        // Theirs still waits: web only puts such a request off.
+        Op::Disable(_, id, Some(e)) if e.state == "requested" => {
+            let title = tr!(
+                "Odmówić szyfrowania?",
+                "Decline encryption?",
+                "Verschlüsselung ablehnen?"
+            );
+            let detail = tr!(
+                "Rozmowa zostanie bez szyfrowania.",
+                "The conversation stays unencrypted.",
+                "Der Chat bleibt unverschlüsselt."
+            );
+            let yes = tr!(
+                "Odmów szyfrowania",
+                "Decline encryption",
+                "Verschlüsselung ablehnen"
+            );
+            (encryption(title, detail, yes), id)
+        }
+        Op::Disable(_, id, _) => {
+            let words = encryption(
+                web!("e2ee.disable.title"),
+                web!("e2ee.disable.detail"),
+                web!("e2ee.disable.confirm"),
+            );
+            (words, id)
+        }
+        _ => return None,
+    })
 }
 
 impl ChatScene {
-    fn question_layout(&self, q: &Question) -> Layout {
-        let (w, h) = (self.geometry.w as i32, self.geometry.h as i32);
-        let phone = self.phone();
-        // The border, the side padding and the space over and under.
-        let (side, over, under) = if phone { (19, 21, 17) } else { (25, 25, 25) };
-        let width = if phone {
-            (w - 24).min(520)
-        } else {
-            (w - 48).min(440)
+    /// Asks before `op`, which "yes" then sends. The menu it was picked from
+    /// closes.
+    pub(super) fn ask_in_private(&mut self, op: Op) {
+        let p = &mut self.social;
+        let Some((words, id)) = words(&op) else {
+            return;
         };
-        let inner = (width - 2 * side).max(40);
-        let lines = |face: Face, t: &str| -> Vec<String> {
-            face.wrap(t, inner as u32).map(str::to_owned).collect()
-        };
-        let title = lines(title_face(), q.title);
-        let detail = lines(Face::regular(14), q.detail);
-        let mut height = 25 * title.len() as i32 + 6 + 21 * detail.len() as i32;
-        if q.subject.is_some() {
-            height += 16 + 59;
-        }
-        // `.foot`: equal halves, or stacked with the harmless one below.
-        let stacked = w <= 560;
-        let foot = 24 + if stacked { 2 * 46 + 8 } else { 40 };
-        let most = if phone { h - 28 } else { h - 48 };
-        let shown = height.min((most - over - foot - under).max(0));
-        let ch = over + shown + foot + under;
-        let x = (w - width) / 2;
-        let y = if phone { h - 12 - ch } else { (h - ch) / 2 };
-        let left = x + side;
-        let top = y + over + shown + 24;
-        let (cancel, agree) = if stacked {
-            (
-                Rect::new(left, top + 54, inner as u32, 46),
-                Rect::new(left, top, inner as u32, 46),
-            )
-        } else {
-            let half = (inner - 10) / 2;
-            (
-                Rect::new(left, top, half as u32, 40),
-                Rect::new(left + inner - half, top, half as u32, 40),
-            )
-        };
-        Layout {
-            card: Rect::new(x, y, width as u32, ch as u32),
-            body: Rect::new(left, y + over, inner as u32, shown as u32),
-            height,
-            title,
-            detail,
-            cancel,
-            agree,
-        }
-    }
-    pub(super) fn question_controls(
-        &self,
-        q: &Question,
-        out: &mut Vec<(Button, Rect, &'static str)>,
-    ) {
-        let l = self.question_layout(q);
-        out.push((q.cancel.clone(), l.cancel, web!("common.cancel")));
-        out.push((q.agree.0.clone(), l.agree, q.agree.1));
-        out.push((Button::Card, l.card, ""));
-    }
-    /// The wheel turns the open question if it is too long for its card.
-    pub(super) fn question_wheel(&mut self, delta: i64) {
-        let Some(q) = self.ask_question() else { return };
-        let l = self.question_layout(&q);
-        let limit = (l.height - l.body.height as i32).max(0);
-        let at = self.social.slide(q.title, limit) + delta.clamp(-640, 640) as i32;
-        self.social.slid = (q.title.into(), at.clamp(0, limit));
-    }
-    /// The card itself; what it lies over is the caller's to dim.
-    pub(super) fn draw_question(&self, s: &mut Surface, q: &Question) {
-        let l = self.question_layout(q);
-        let tones = &self.appearance.tones;
-        let radius = if self.phone() { 18 } else { 16 };
-        self.modal_shadow(s, l.card, radius);
-        s.rounded(l.card, radius, ROOM);
-        s.border(l.card, radius, 1, tones.line_subtle);
-        let limit = l.height - l.body.height as i32;
-        let at = self.social.slide(q.title, limit);
-        let (x, w) = (l.body.x, l.body.width);
-        s.with_clip(l.body, |s| {
-            let mut y = l.body.y - at;
-            for line in &l.title {
-                title_face().draw(s, x, y + centred_in(20, 2500, 25), line, INK);
-                y += 25;
-            }
-            y += 6;
-            for line in &l.detail {
-                draw(s, x, y + centred_in(14, 2100, 21), line, 14, BODY);
-                y += 21;
-            }
-            let Some(u) = q.subject else { return };
-            let row = Rect::new(x, y + 16, w, 59);
-            s.rounded(row, 10, FIELD);
-            s.border(row, 10, 1, tones.line_subtle);
-            view::avatar(self, s, x + 13, row.y + 11, 36, &u.id, None);
-            let (left, end) = (x + 13 + 36 + 12, x + w as i32 - 13);
-            let room = (end - left).max(0) as u32;
-            let face = Face::new(14, 600);
-            let name = crate::shell::ellipsize_face(&u.display_name, face, room);
-            let y = row.y + 11 + centred_in(14, 1750, 18);
-            view::label_face(s, left, y, end, &name, face, INK);
-            let handle = format!("@{}", u.username);
-            let handle = crate::shell::ellipsize(&handle, 13, room);
-            let y = row.y + 11 + 19 + centred_in(13, 1755, 18);
-            label(s, left, y, end, &handle, 13, DIM);
+        let person = p.user(id);
+        let about = person.map(|u| About::person(&u.id, &u.display_name, &u.username));
+        let asked = Confirm::new(words, op);
+        p.friends.ask = Some(match about {
+            Some(about) => asked.about(about),
+            None => asked,
         });
-        if limit > 0 {
-            let reach = Rect::new(x, l.body.y, w + 8, l.body.height);
-            person::draw_thumb(s, reach, at, limit);
-        }
-        let kit = self.kit(Place::Dialog, ROOM);
-        let agree = if q.danger {
-            Look::Destroy
-        } else {
-            Look::Primary
+        let menu = p.friends.menu.take();
+        let from = p.home.focus.take();
+        p.friends.back = from.map(|at| menu.map_or(at, Button::Menu));
+        p.notice = "";
+        self.settle();
+    }
+    /// An open question takes every input.
+    pub(super) fn private_question_event(&mut self, e: &Event) -> bool {
+        let Some(mut asked) = self.social.friends.ask.take() else {
+            return false;
         };
-        for (b, r, text, look) in [
-            (&q.cancel, l.cancel, web!("common.cancel"), Look::Plain),
-            (&q.agree.0, l.agree, q.agree.1, agree),
-        ] {
-            kit.button(s, r, &controls::Button::new(look, text), self.held(b));
+        let yes = match self.hear_confirm(&mut asked, e) {
+            Heard::Answered(Answer::No) => false,
+            // It waits for what is under way.
+            Heard::Answered(Answer::Yes) if !self.social.busy() => true,
+            _ => {
+                self.social.friends.ask = Some(asked);
+                return true;
+            }
+        };
+        // The keyboard goes back to what asked.
+        let keyed = self.keyboard_led();
+        let p = &mut self.social;
+        p.home.focus = p.friends.back.take().filter(|_| keyed);
+        self.settle();
+        if yes {
+            let p = &mut self.social;
+            if matches!(asked.deed, Op::Disable(..)) {
+                p.extra = Default::default();
+                p.later = Default::default();
+            }
+            self.send_private(asked.deed);
         }
+        true
+    }
+    /// Asked for every frame, so that a closed one leaves as it came.
+    pub(super) fn paint_private_question(&self, s: &mut Surface) {
+        let asked = self.social.friends.ask.as_ref();
+        self.paint_confirm(s, "private question", asked, false)
+    }
+    /// The open question for a reader.
+    pub(super) fn accessible_private_question(&self, tree: &mut Snapshot) {
+        if let Some(asked) = &self.social.friends.ask {
+            asked.read(tree, (self.geometry.w, self.geometry.h), None)
+        }
+    }
+    pub(crate) fn private_question_cursor(&self) -> Option<Cursor> {
+        let window = (self.geometry.w, self.geometry.h);
+        let asked = self.social.friends.ask.as_ref()?;
+        Some(asked.cursor(window, self.pointer))
+    }
+    /// A reader moved to an answer.
+    pub(crate) fn private_question_focus(&mut self, stop: Stop) -> bool {
+        let p = &mut self.social;
+        let asked = p.friends.ask.as_mut().filter(|_| p.open);
+        asked.is_some_and(|asked| asked.stand(stop))
+    }
+    /// Presses an answer of the open question.
+    #[cfg(test)]
+    pub(super) fn answer_in_private(&mut self, yes: bool) {
+        let asked = self.social.friends.ask.as_ref().expect("a question");
+        let l = asked.laid((self.geometry.w, self.geometry.h));
+        let at = if yes { l.yes.unwrap() } else { l.no };
+        crate::social::tests::click(self, at);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::accessibility::Target;
     use crate::social::tests::{chat, friends};
 
-    fn asked(w: u32, h: u32) -> ChatScene {
+    fn asked(w: u32, h: u32, op: Op) -> ChatScene {
         let mut scene = chat();
         scene.resize(w, h);
         scene.open_social();
         scene.take_action();
         scene.social_result(View::List(friends()));
-        scene.friends_nav(&Button::Ask(Op::Block("maja".into())));
+        scene.friends_nav(&Button::Ask(op));
         scene
-    }
-    fn answers(scene: &ChatScene) -> (Rect, Rect) {
-        let list = scene.social_buttons();
-        let of = |b: Button| list.iter().find(|(c, ..)| *c == b).unwrap().1;
-        (of(Button::Dismiss), of(Button::Agree))
     }
 
     #[test]
-    fn the_answers_share_the_card_and_stack_on_a_phone() {
-        let (cancel, agree) = answers(&asked(1280, 800));
-        assert_eq!((cancel.width, cancel.height), (agree.width, agree.height));
-        assert!(cancel.y == agree.y && cancel.x < agree.x && cancel.width == 190);
-        let (cancel, agree) = answers(&asked(767, 720));
-        assert!(
-            cancel.y == agree.y && cancel.y > 600,
-            "a sheet at the bottom"
-        );
-        let (cancel, agree) = answers(&asked(360, 720));
-        assert!(cancel.y > agree.y && cancel.width == agree.width && agree.width == 298);
-        assert_eq!(cancel.y + cancel.height as i32 + 17 + 12, 720);
+    fn a_reader_hears_who_the_question_is_about_and_nothing_under_it() {
+        let mut scene = asked(1280, 800, Op::Block("maja".into()));
+        let tree = Snapshot::new(1., None, Some(&scene));
+        let card = tree
+            .items
+            .iter()
+            .find(|i| *i.target() == Target::Question(None));
+        let card = card.expect("the question");
+        assert_eq!(card.node.label(), Some(web!("confirm.blockTitle")));
+        let told = card.node.description().unwrap();
+        assert!(told.contains("Maja") && told.contains("@maja"), "{told}");
+        let under = |t: &Target| matches!(t, Target::Social(_));
+        assert!(!tree.items.iter().any(|i| under(i.target())));
+        let yes =
+            |i: &&crate::accessibility::Item| *i.target() == Target::Question(Some(Stop::Yes));
+        let yes = tree.items.iter().find(yes).expect("yes");
+        assert!(yes.focus(None, Some(&mut scene)));
+        scene.event(Event::Key(Key::Enter), 0);
+        let sent = Some(Action::Social(Op::Block("maja".into())));
+        assert_eq!(scene.take_action(), sent);
+    }
+
+    #[test]
+    fn the_keyboard_goes_back_to_what_asked() {
+        let mut scene = asked(1280, 800, Op::Open("maja".into()));
+        assert!(scene.social.friends.ask.is_none(), "nothing to ask");
+        let menu = Button::Menu("maja".into());
+        scene.social.home.focus = Some(menu.clone());
+        scene.friends_nav(&menu);
+        assert!(matches!(scene.social.home.focus, Some(Button::Ask(_))));
+        scene.friends_nav(&Button::Ask(Op::Remove("maja".into())));
+        assert!(scene.social.home.focus.is_none());
+        scene.event(Event::Key(Key::Escape), 0);
+        assert!(scene.social.friends.ask.is_none());
+        assert!(scene.social.home.focus == Some(menu));
     }
 
     #[test]
     fn the_drawer_stays_behind_the_question_asked_from_it() {
         let shown = |profile: Option<&str>| {
-            let mut scene = asked(900, 700);
+            let mut scene = asked(900, 700, Op::Block("maja".into()));
             scene.social.home.profile = profile.map(Into::into);
             assert_eq!(scene.floating(), profile.is_some());
             let mut s = Surface::new(900, 700);
@@ -208,31 +199,5 @@ mod tests {
             s.pixels()[at..at + 3].to_vec()
         };
         assert_ne!(shown(Some("maja")), shown(None));
-    }
-
-    #[test]
-    fn tab_stays_between_the_answers() {
-        for (w, h) in [(1280, 800), (360, 720)] {
-            let scene = asked(w, h);
-            let (stops, _) = scene.dm_ring(&scene.social_buttons());
-            assert!(stops == [Button::Dismiss, Button::Agree], "{w}×{h}");
-        }
-    }
-
-    #[test]
-    fn a_low_window_scrolls_the_question_and_keeps_the_answers() {
-        for (w, h) in [(360, 300), (767, 230), (1280, 230)] {
-            let mut scene = asked(w, h);
-            let whole = Rect::new(0, 0, w, h);
-            let (cancel, agree) = answers(&scene);
-            for r in [cancel, agree] {
-                assert_eq!(r.intersection(whole), Some(r), "{w}×{h}");
-            }
-            assert_eq!(scene.social.slid.1, 0);
-            scene.event(Event::Scroll(40), 0);
-            assert!(scene.social.slid.1 > 0, "{w}×{h}");
-            let mut s = Surface::new(w, h);
-            scene.draw(&mut s);
-        }
     }
 }

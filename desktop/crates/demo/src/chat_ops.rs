@@ -12,7 +12,7 @@ mod board;
 pub(crate) mod card;
 pub(crate) mod cards;
 mod clips;
-mod confirm;
+pub(crate) mod confirm;
 pub(crate) mod parts;
 pub(crate) use agenda::Marks;
 pub(crate) use board::{Part as BoardPart, Soundboard};

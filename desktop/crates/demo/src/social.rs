@@ -210,7 +210,6 @@ enum Button {
     Run(Op),
     Menu(String),
     Ask(Op),
-    Agree,
     Dismiss,
     Scrim,
     /// To what new account keys cost, and on to making them.
@@ -1375,6 +1374,9 @@ impl ChatScene {
             Event::Leave => self.social.home.mouse = None,
             _ => {}
         }
+        if self.private_question_event(&event) {
+            return;
+        }
         if self.social.extra.picking() {
             self.dm_picker_event(&event);
             return;
@@ -1678,10 +1680,7 @@ impl ChatScene {
                 });
                 let op = Op::Disable(c.id.clone(), c.peer.id.clone(), c.encryption.clone());
                 if !mine {
-                    p.friends.menu = None;
-                    p.friends.ask = Some(op);
-                    p.hover = None;
-                    p.notice = "";
+                    self.ask_in_private(op);
                     return;
                 }
                 // Our own request goes back without a question, as on web.
@@ -1909,16 +1908,6 @@ impl ChatScene {
                     _ => return,
                 }
             }
-            Button::Agree => match p.friends.ask.take() {
-                Some(op) => {
-                    if matches!(op, Op::Disable(..)) {
-                        p.extra = Default::default();
-                        p.later = Default::default();
-                    }
-                    op
-                }
-                None => return,
-            },
             Button::CallPerson(id) => {
                 p.friends.menu = None;
                 p.friends.call = Some(id.clone());
@@ -1987,6 +1976,11 @@ impl ChatScene {
             }
             _ => return,
         };
+        self.send_private(op);
+    }
+    /// Sends `op`, and shows that it is on its way.
+    fn send_private(&mut self, op: Op) {
+        let p = &mut self.social;
         if p.conversation.is_none() && p.security.is_none() {
             // The lists stay live while they wait: each press goes on in its
             // turn, the same one only once.
@@ -2030,6 +2024,7 @@ impl ChatScene {
         self.paint_ground(s, self.room_span().0, self.geometry.w as i32);
         if self.draw_home(s) {
             self.draw_dialog(s);
+            self.paint_private_question(s);
             return;
         }
         self.draw_room_head(s);
@@ -2053,6 +2048,7 @@ impl ChatScene {
             self.draw_composer_tool(s);
         }
         self.draw_dialog(s);
+        self.paint_private_question(s);
     }
     /// The conversation where it stands: its messages, the notices over
     /// them, its field, and the controls of its layer.
@@ -2799,11 +2795,9 @@ mod tests {
         press(&mut scene, Button::Disable);
         assert!(scene.take_action().is_none());
         assert_eq!(scene.social.field.body, "draft");
-        // The question is about the person, as every confirm card is.
-        assert!(scene.ask_question().is_some_and(|q| q.subject.is_some()));
         scene.event(Event::Text("x".into()), 0);
         assert_eq!(scene.social.field.body, "draft");
-        press(&mut scene, Button::Agree);
+        scene.answer_in_private(true);
         assert!(
             matches!(scene.take_action(),Some(Action::Social(Op::Disable(id,peer,Some(e)))) if id=="dm" && peer=="maja" && e.state=="on")
         );

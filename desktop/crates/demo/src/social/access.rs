@@ -95,16 +95,7 @@ impl ChatScene {
                 tree.push(Target::Read, window, node, false);
             }
         }
-        // A question about a person: what is asked and what it costs.
-        if p.security.is_none()
-            && let Some(q) = self.ask_question()
-        {
-            let mut node = Node::new(Role::Dialog);
-            node.set_label(q.title);
-            node.set_description(q.detail);
-            node.set_modal();
-            tree.push(Target::Read, window, node, false);
-        }
+        self.accessible_private_question(tree);
         // The time popover over the field is a modal dialog named by its
         // month, as on the web; its controls follow.
         if let (Some(when), Some(card)) = (self.dm_when(), self.dm_when_card()) {
@@ -276,6 +267,10 @@ impl ChatScene {
             if *b == Button::Input {
                 tree.leads(picked);
             }
+        }
+        // Over a question there is a call coming in at most.
+        if p.friends.ask.is_some() {
+            return;
         }
         // A note in place of the composer says why writing waits.
         if p.security.is_none()

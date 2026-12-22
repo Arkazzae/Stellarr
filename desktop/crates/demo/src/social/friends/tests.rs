@@ -197,14 +197,14 @@ fn remove_and_block_wait_for_the_confirmation_card() {
         // Typing and Enter do not reach the list behind the card.
         scene.event(Event::Text("x".into()), 0);
         assert!(scene.social.home.query.body.is_empty());
-        press(&mut scene, |b| *b == Button::Dismiss);
+        scene.answer_in_private(false);
         assert!(scene.social.friends.ask.is_none() && scene.take_action().is_none());
         press(&mut scene, |b| *b == Button::Menu(first.clone()));
         scene.event(Event::Key(Key::Escape), 0);
         assert!(scene.social.friends.menu.is_none() && scene.social.open);
         press(&mut scene, |b| *b == Button::Menu(first.clone()));
         press(&mut scene, |b| *b == Button::Ask(Op::Block(first.clone())));
-        press(&mut scene, |b| *b == Button::Agree);
+        scene.answer_in_private(true);
         assert_eq!(
             scene.take_action(),
             Some(Action::Social(Op::Block(first.clone())))
@@ -869,10 +869,8 @@ fn composer_note_offers_the_unblocking_action_only_without_the_profile() {
     assert!(waiting.composer_off().unwrap().1.is_none());
     let mut protected = dm(960, 640, with("off", None, Some("2026-01-01T00:00:00Z")));
     press(&mut protected, |b| *b == Button::Disable);
-    assert!(matches!(
-        protected.social.friends.ask,
-        Some(Op::Disable(..))
-    ));
+    let asked = protected.social.friends.ask.as_ref();
+    assert!(matches!(asked.unwrap().deed, Op::Disable(..)));
     assert!(
         dm(960, 640, with("off", None, None))
             .composer_off()

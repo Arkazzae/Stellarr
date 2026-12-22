@@ -851,11 +851,10 @@ mod tests {
         scene.social_result(View::Unlocked("dm".into(), page(true)));
         scene.event(Event::Text("szkic".into()), 0);
         press(&mut scene, Button::Disable);
-        assert!(matches!(scene.social.friends.ask, Some(Op::Disable(..))));
-        press(&mut scene, Button::Dismiss);
+        scene.answer_in_private(false);
         assert_eq!(scene.social.field.body, "szkic");
         press(&mut scene, Button::Disable);
-        press(&mut scene, Button::Agree);
+        scene.answer_in_private(true);
         assert!(matches!(
             scene.take_action(),
             Some(Action::Social(Op::Disable(..)))

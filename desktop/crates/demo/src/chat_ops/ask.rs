@@ -110,13 +110,16 @@ impl ChatScene {
         let window = (self.geometry.w, self.geometry.h);
         Some(self.asked()?.cursor(window, self.pointer))
     }
-    /// A reader moved to an answer, here or over the server's settings.
+    /// A reader moved to an answer, here, over the server's settings or in
+    /// private conversations.
     pub(crate) fn ask_focus(&mut self, stop: Stop) -> bool {
         if self.server_sheet_in_front() {
             return self.sheet_question_focus(stop);
         }
-        let there = self.asked().is_some();
-        let ask = self.tools.ask.as_deref_mut().filter(|_| there);
+        if self.asked().is_none() {
+            return self.private_question_focus(stop);
+        }
+        let ask = self.tools.ask.as_deref_mut();
         ask.is_some_and(|ask| ask.stand(stop))
     }
 }

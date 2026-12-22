@@ -12,7 +12,7 @@ use stellarr_ui::icons::draw as icon;
 use stellarr_ui::text::{Face, LineBox, in_input};
 
 #[derive(Clone, Copy)]
-pub(in crate::chat_ops) struct Words {
+pub(crate) struct Words {
     pub title: &'static str,
     pub detail: &'static str,
     /// The deed, or empty for a notice, which only closes.
@@ -90,7 +90,7 @@ impl Words {
 }
 
 /// The one thing a question is about, drawn as the app draws it elsewhere.
-pub(in crate::chat_ops) enum About {
+pub(crate) enum About {
     /// Someone, with their handle when it is known.
     Person {
         id: String,
@@ -128,7 +128,7 @@ pub(in crate::chat_ops) enum About {
     },
 }
 /// What stands on a thing's tile.
-pub(in crate::chat_ops) enum Sign {
+pub(crate) enum Sign {
     Icon(&'static str),
     /// A sound's own character.
     Glyph(String),
@@ -213,14 +213,14 @@ enum Run {
 
 /// What an input did to an open question.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::chat_ops) enum Heard {
+pub(crate) enum Heard {
     Used,
     Answered(Answer),
     /// The closed list on it was pressed.
     List,
 }
 
-pub(in crate::chat_ops) struct Confirm<D> {
+pub(crate) struct Confirm<D> {
     pub deed: D,
     words: Words,
     /// The consequence, where it depends on what the question is about.
@@ -487,7 +487,7 @@ fn pushed(d: &Draft, face: Face, r: Rect) -> i32 {
 
 impl ChatScene {
     /// Gives an open question an input, all of which it takes.
-    pub(in crate::chat_ops) fn hear_confirm<D>(&mut self, c: &mut Confirm<D>, e: &Event) -> Heard {
+    pub(crate) fn hear_confirm<D>(&mut self, c: &mut Confirm<D>, e: &Event) -> Heard {
         match e {
             Event::Move(x, y) => self.pointer = Some((*x, *y)),
             Event::Leave | Event::Blur => self.pointer = None,
@@ -519,7 +519,7 @@ impl ChatScene {
     }
     /// The open question on its card. Asked for every frame, so that a closed
     /// one leaves as it came. `open`: the list on it is open.
-    pub(in crate::chat_ops) fn paint_confirm<D>(
+    pub(crate) fn paint_confirm<D>(
         &self,
         s: &mut Surface,
         name: &str,

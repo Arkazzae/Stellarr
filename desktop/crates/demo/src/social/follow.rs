@@ -203,7 +203,7 @@ mod tests {
                 s.social.security = Some(Security::Unlock)
             }),
             ("a question about a friend", |s| {
-                s.social.friends.ask = Some(Op::Remove("maja".into()))
+                s.ask_in_private(Op::Remove("maja".into()))
             }),
         ];
         for (middle, enter) in middles {

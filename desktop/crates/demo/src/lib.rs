@@ -639,8 +639,10 @@ impl ChatScene {
             return cursor;
         }
         if self.direct_in_front() {
-            let own = self.command_cursor().or_else(|| self.chip_cursor());
-            return own.unwrap_or(self.social.cursor());
+            let question = self.private_question_cursor();
+            let over = question.or_else(|| self.command_cursor());
+            let over = over.or_else(|| self.chip_cursor());
+            return over.unwrap_or_else(|| self.social.cursor());
         }
         let over = self.command_cursor().or_else(|| self.chip_cursor());
         if let Some(cursor) = over.or_else(|| self.panel_cursor()) {
