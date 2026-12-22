@@ -243,18 +243,6 @@ pub(super) enum Block {
     Title(String),
     /// The last row of a card: a muted note with buttons at its end.
     Foot(String, Vec<Button>),
-    /// A sound's symbol, which opens the emoji grid, and its name with the
-    /// count of what it holds.
-    Symbol(String, String),
-    /// A sound's recording with the kept stretch, as parts of the whole.
-    Clip {
-        source: String,
-        peaks: Vec<f32>,
-        start: f64,
-        end: f64,
-    },
-    /// Labelled values in a line, with a button at its end.
-    Times([(&'static str, String); 3], Button),
     /// One of the web's stickers, over a page's title.
     Sticker(&'static str),
     /// A row of a card that lays itself out.
@@ -474,7 +462,7 @@ impl ChatScene {
                 self.sheet_send(Wait::Write, Op::Moderate(Task::Revoke(id)));
                 self.sheet.refusal = Some(web!("settings.inviteActionFailed"));
             }
-            Act::RemoveSound(id, name) => {
+            Act::RemoveSound(id, name) if !self.sounds_busy() => {
                 let Some(sound) = self
                     .sheet
                     .board
@@ -728,7 +716,11 @@ impl ChatScene {
                     ownership_op(Handover::Transfer(key.clone(), heir.clone())),
                 )
             }
-            Act::RemoveSound(id, _) => (Wait::Write, Op::Board(Box::new(Board::Remove(id)))),
+            Act::RemoveSound(id, _) => {
+                self.sheet_send(Wait::Write, Op::Board(Box::new(Board::Remove(id))));
+                self.sheet.refusal = Some(web!("settings.soundDeleteFailed"));
+                return;
+            }
             Act::DeleteChannel(id) => (Wait::Write, Op::Moderate(Task::DeleteChannel(id))),
             Act::DeleteSection(id) => {
                 let Some(section) = self

@@ -161,6 +161,8 @@ impl ChatScene {
                     (Role::TextInput, own.said().name, false)
                 }
                 (Hit::Field(_), _) => (Role::TextInput, title.clone().unwrap_or_default(), false),
+                (Hit::Grip(_), Some(Paint::Own(_, own))) => (Role::Button, own.said().name, false),
+                (Hit::Trim(_), Some(Paint::Own(_, own))) => (Role::Slider, own.said().name, false),
                 (Hit::Grip(_), _) => (
                     Role::Button,
                     tr_fmt!(
@@ -171,16 +173,7 @@ impl ChatScene {
                     ),
                     false,
                 ),
-                (Hit::Trim(edge), _) => (
-                    Role::Slider,
-                    match edge {
-                        sounds::Edge::Start => tr!("Początek", "Start", "Anfang"),
-                        sounds::Edge::End => tr!("Koniec", "End", "Ende"),
-                        sounds::Edge::Selection => web!("settings.soundClip"),
-                    }
-                    .to_owned(),
-                    false,
-                ),
+                (Hit::Trim(_), _) => (Role::Slider, String::new(), false),
                 (Hit::Back, Some(Paint::Own(_, own))) => (Role::Button, own.said().name, true),
                 (Hit::Back, _) => (Role::Button, web!("activities.back").to_owned(), true),
                 (Hit::Act(_), Some(Paint::Button(_, b))) if !b.said.is_empty() => {
@@ -251,9 +244,6 @@ impl ChatScene {
                     );
                     (Role::Button, name, true)
                 }
-                (Hit::Act(_), Some(Paint::Symbol(..))) => {
-                    (Role::Button, web!("settings.soundSymbol").to_owned(), true)
-                }
                 (Hit::Act(_), _) => (Role::Button, title.clone().unwrap_or_default(), true),
             };
             let node = tree.control(Access::SheetStop(k), r, role, &name, focused);
@@ -284,6 +274,7 @@ impl ChatScene {
                     let on = options.as_ref().and_then(|(o, i)| o.get(*i));
                     node.set_value(on.map_or(value.as_str(), |o| o.label.as_str()));
                 }
+                (Hit::Trim(_), Some(Paint::Own(_, own))) => node.set_value(own.said().detail),
                 (_, Some(Paint::Own(_, own))) => {
                     let own = own.said();
                     if let Some(open) = own.open {
@@ -337,6 +328,8 @@ impl ChatScene {
             Some((why.to_owned(), Live::Assertive))
         } else if s.saved {
             Some((web!("common.saved").to_owned(), Live::Polite))
+        } else if !s.told.is_empty() {
+            Some((s.told.clone(), Live::Polite))
         } else {
             None
         };

@@ -1134,6 +1134,7 @@ macro_rules! web {
     ("settings.allSounds") => { tr!("Wszystkie dźwięki", "All sounds", "Alle Sounds") };
     ("settings.appearance.detail") => { tr!("Motyw, kontrast, rozmiar tekstu i animacje", "Theme, contrast, text size and motion", "Design, Kontrast, Textgröße und Animationen") };
     ("settings.appearance.title") => { tr!("Wygląd", "Appearance", "Darstellung") };
+    ("settings.chooseSoundEmoji") => { tr!("Wybierz emoji dźwięku", "Choose sound emoji", "Sound-Emoji wählen") };
     ("settings.deleteRole") => { tr!("Usuń rolę", "Delete role", "Rolle löschen") };
     ("settings.deleteSoundDescription") => { tr!("Zniknie z soundboardu wszystkich na serwerze.", "It will disappear from the server's soundboard for everyone.", "Der Sound wird für alle aus dem Soundboard dieses Servers entfernt.") };
     ("settings.deleteSoundTitle") => { tr!("Usunąć ten dźwięk?", "Delete this sound?", "Diesen Sound löschen?") };
@@ -1154,6 +1155,7 @@ macro_rules! web {
     ("settings.logout") => { tr!("Wyloguj się", "Log out", "Abmelden") };
     ("settings.memberActionFailed") => { tr!("Nie udało się zmienić roli użytkownika.", "The member's role could not be changed.", "Die Rolle des Mitglieds konnte nicht geändert werden.") };
     ("settings.membersUnsupported") => { tr!("Nie masz uprawnienia do przypisywania ról. Lista jest tylko do odczytu.", "You do not have permission to assign roles. The list is read-only.", "Sie haben keine Berechtigung, Rollen zuzuweisen. Die Liste ist schreibgeschützt.") };
+    ("settings.moveSoundHint") => { tr!("Strzałki w górę i w dół przenoszą dźwięk o jedno miejsce.", "The up and down arrows move the sound by one place.", "Die Pfeile nach oben und unten bewegen den Klang um eine Stelle.") };
     ("settings.newInvite") => { tr!("Nowy link", "New invite link", "Neuer Einladungslink") };
     ("settings.newRole") => { tr!("Nowa rola", "New role", "Neue Rolle") };
     ("settings.newSound") => { tr!("Nowy dźwięk", "New sound", "Neuer Sound") };
@@ -1201,6 +1203,7 @@ macro_rules! web {
     ("settings.shortcuts.detail") => { tr!("Co aplikacja rozumie z klawiatury", "How the app responds to your keyboard", "Wie die App auf Ihre Tastatur reagiert") };
     ("settings.shortcuts.title") => { tr!("Skróty klawiszowe", "Keyboard shortcuts", "Tastenkürzel") };
     ("settings.soundClip") => { tr!("Fragment", "Clip", "Clip") };
+    ("settings.soundDeleteFailed") => { tr!("Nie udało się usunąć dźwięku.", "The sound could not be deleted.", "Der Sound konnte nicht gelöscht werden.") };
     ("settings.soundEditor") => { tr!("Edytuj dźwięk", "Edit sound", "Sound bearbeiten") };
     ("settings.soundEnd") => { tr!("Koniec", "End", "Ende") };
     ("settings.soundLength") => { tr!("Długość", "Length", "Länge") };
@@ -1782,16 +1785,27 @@ macro_rules! web {
     ("voiceTest.micFailed") => { tr!("Nie udało się otworzyć mikrofonu. Spróbuj ponownie.", "The microphone could not be opened. Try again.", "Das Mikrofon konnte nicht geöffnet werden. Versuchen Sie es noch einmal.") };
     ("voiceTest.outputFailed") => { tr!("Nie udało się odtworzyć dźwięku testowego.", "The test sound could not be played.", "Der Testsound konnte nicht gespielt werden.") };
     ("voiceTest.outputMissing") => { tr!("Wybrane urządzenie odtwarzania jest niedostępne.", "The selected playback device is unavailable.", "Das ausgewählte Wiedergabegerät ist nicht verfügbar.") };
+    ("waveform.end") => { tr!("Koniec dźwięku", "Audio end", "Audio-Ende") };
+    ("waveform.selection") => { tr!("Zaznaczony fragment", "Selected section", "Ausgewählter Bereich") };
+    ("waveform.start") => { tr!("Początek dźwięku", "Audio start", "Audiostart") };
 }
 macro_rules! web_form {
     ("settings.copyInvite") => { tr!("Kopiuj zaproszenie {url}", "Copy invite {url}", "Einladungslink {url} kopieren") };
     ("settings.deleteEmoji") => { tr!("Usuń emoji {name}", "Delete emoji {name}", "Emoji {name} löschen") };
+    ("settings.deleteSound") => { tr!("Usuń dźwięk {name}", "Delete sound {name}", "Sound {name} löschen") };
+    ("settings.editSound") => { tr!("Edytuj dźwięk {name}", "Edit sound {name}", "Sound {name} bearbeiten") };
     ("settings.expires") => { tr!("wygasa {time}", "expires {time}", "läuft {time} ab") };
+    ("settings.moveSound") => { tr!("Przenieś: {name}", "Move: {name}", "Verschieben: {name}") };
     ("settings.permission.allowCount") => { tr!("+{count} zezwoleń", "+{count} allowed", "+ {count} erlaubt") };
     ("settings.permission.denyCount") => { tr!("−{count} odmów", "−{count} denied", "− {count} verweigert") };
     ("settings.permission.editForRole") => { tr!("Edytuj uprawnienia roli {name}", "Edit {name}'s permissions", "Berechtigungen für {name} bearbeiten") };
     ("settings.permission.forRole") => { tr!("Wyjątki dla roli {name}", "Exceptions for {name}", "Ausnahmen für {name}") };
+    ("settings.playSound") => { tr!("Posłuchaj: {name}", "Listen: {name}", "Anhören: {name}") };
     ("settings.revokeInvite") => { tr!("Unieważnij zaproszenie {url}", "Revoke invite {url}", "Einladungslink {url} widerrufen") };
+    ("settings.soundFile") => { tr!("Plik: {name}, {seconds}", "File: {name}, {seconds}", "Datei: {name}, {seconds}") };
+    ("settings.soundMoved") => { tr!("{name}: miejsce {position} z {count}", "{name}: place {position} of {count}", "{name}: Platz {position} von {count}") };
+    ("settings.soundSource") => { tr!("Źródło: {seconds}", "Source: {seconds}", "Quelle: {seconds}") };
+    ("settings.stopSound") => { tr!("Zatrzymaj: {name}", "Stop: {name}", "Stopp: {name}") };
     ("srv.audit.a.bot.accept") => { tr!("{actor} przyjął(-ęła) nową wersję bota {target}", "{actor} accepted a new revision of the bot {target}", "{actor} hat eine neue Version des Bots {target} angenommen") };
     ("srv.audit.a.bot.channels") => { tr!("{actor} zmienił(a) kanały bota {target}", "{actor} changed the channels of the bot {target}", "{actor} hat die Kanäle des Bots {target} geändert") };
     ("srv.audit.a.bot.install") => { tr!("{actor} zainstalował(a) bota {target}", "{actor} installed the bot {target}", "{actor} hat den Bot {target} installiert") };

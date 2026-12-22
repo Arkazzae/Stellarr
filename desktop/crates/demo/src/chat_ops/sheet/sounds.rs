@@ -1,16 +1,18 @@
-//! The soundboard pane, as the web's: the server's sounds in their order,
-//! each heard, edited or removed from its row and carried by its handle; a
-//! page of its own for one sound with its symbol, name and the stretch of
-//! the recording that plays; and the two playback rules. The page opens once
-//! the recording is decoded, so the waveform is there from the start.
-use super::frame::{Frame, Paint};
-use super::panes::{Block, Button, Control, Mark, Tone, button, edit};
-use super::sorting::Sort;
+//! The soundboard pane, as the web's: the server's sounds in their order, a
+//! page of its own for one of them, and the two playback rules. The page
+//! opens once the recording is decoded, so the waveform is there from the
+//! start.
+use super::frame::Frame;
+use super::panes::{Block, Control, Tone, button};
+use super::rows::Words;
 use super::*;
 use stellarr_client::voice::board::{
     self, Edit, Request as Board, Source as Recording, View as BoardView, Waveform,
 };
 use stellarr_client::voice::memo::Playback;
+
+mod list;
+mod page;
 
 /// The shortest and longest clip, and one arrow key's step, in seconds.
 const MIN_CLIP: f64 = 0.15;
@@ -121,6 +123,13 @@ impl ChatScene {
     fn may_manage_sounds(&self) -> bool {
         self.sound_board().is_some_and(|b| b.can_manage)
     }
+    /// Whether adding, editing and removing wait for something else. One
+    /// recording is read at a time, so a late answer cannot land on another
+    /// sound's page.
+    pub(super) fn sounds_busy(&self) -> bool {
+        let s = &self.sheet;
+        s.busy() || s.waiting(Wait::Wave) || s.sound.is_some()
+    }
     pub(super) fn soundboard_pane(&self, b: &mut Vec<Block>) {
         let Some(board) = self.sound_board() else {
             return self.sheet.unread(web!("srv.sounds.title"), b);
@@ -132,10 +141,9 @@ impl ChatScene {
         if let Some(d) = &self.sheet.sound
             && let Some(wave) = &d.wave
         {
-            return self.sound_page(d, wave, b);
+            return b.push(Block::Loose(Box::new(self.sound_page(d, wave))));
         }
-        let busy =
-            self.sheet.busy() || self.sheet.sound.is_some() || self.sheet.waiting(Wait::Wave);
+        let busy = self.sounds_busy();
         b.push(Block::Section(tr_fmt!(
             "{} · {}",
             "{} · {}",
@@ -144,59 +152,27 @@ impl ChatScene {
             board.sounds.len()
         )));
         if board.sounds.is_empty() {
-            b.push(Block::Note(web!("srv.sounds.empty").into()))
-        }
-        for sound in &board.sounds {
-            let playing = self
-                .sheet
-                .playing
-                .as_ref()
-                .is_some_and(|p| p.id.as_ref() == Some(&sound.id));
-            let mut buttons = vec![button(
-                if playing {
-                    web!("settings.soundPreviewStop")
-                } else {
-                    web!("settings.soundPreview")
-                },
-                Act::PlaySound(sound.id.clone()),
-                Tone::Plain,
-            )];
-            if manage && !busy {
-                buttons.push(button(
-                    edit(),
-                    Act::EditSound(sound.id.clone()),
-                    Tone::Plain,
-                ));
-                buttons.push(button(
-                    web!("common.remove"),
-                    Act::RemoveSound(sound.id.clone(), sound.name.clone()),
-                    Tone::Danger,
-                ));
-            }
-            let row = Block::Item {
-                mark: Mark::None,
-                title: format!("{}  {}", sound.glyph, sound.name),
-                detail: seconds(sound.trim_end_seconds - sound.trim_start_seconds),
-                tag: None,
-                buttons,
-            };
-            b.push(if manage {
-                Block::Sorted(Sort::Sound(sound.id.clone()), Box::new(row))
-            } else {
-                row
+            b.push(Words::empty(web!("srv.sounds.empty")));
+        } else {
+            let heard = self.heard_sound();
+            let rows = board.sounds.iter().map(|sound| list::Line {
+                id: sound.id.clone(),
+                name: sound.name.clone(),
+                glyph: sound.glyph.clone(),
+                length: seconds(sound.trim_end_seconds - sound.trim_start_seconds),
+                playing: heard == Some(&sound.id),
             });
+            b.push(Block::Own(Box::new(list::List {
+                rows: rows.collect(),
+                manage,
+                busy,
+                hold: self.held_sound(),
+            })));
         }
+        let add = button(web!("settings.addSound"), Act::AddSound, Tone::Plain);
         b.push(Block::Foot(
             web!("srv.sounds.note").into(),
-            if manage && !busy {
-                vec![button(
-                    web!("settings.addSound"),
-                    Act::AddSound,
-                    Tone::Plain,
-                )]
-            } else {
-                vec![]
-            },
+            vec![add.icon("plus", 15).off(!manage || busy)],
         ));
         let rules = &board.settings;
         let switch = |on: bool, act: Act| Control::Switch(on, manage.then_some(act));
@@ -218,88 +194,93 @@ impl ChatScene {
             ),
         ));
     }
-    fn sound_page(&self, d: &SoundDraft, wave: &Waveform, b: &mut Vec<Block>) {
+    /// The saved sound that plays, or is being read to be heard.
+    fn heard_sound(&self) -> Option<&String> {
+        let playing = self.sheet.playing.as_ref().and_then(|p| p.id.as_ref());
+        playing.or(self.sheet.listening.as_ref())
+    }
+    fn sound_page(&self, d: &SoundDraft, wave: &Waveform) -> page::Page {
         let saving = self.sheet.waiting(Wait::Save);
-        b.push(Block::Back(web!("settings.allSounds").into()));
-        b.push(Block::Title(
-            if d.id.is_none() {
+        let name = self.sheet.loose.first().map_or("", |f| f.body.as_str());
+        let length = seconds(wave.duration);
+        let source = match &d.file {
+            None => language::filled(web_form!("settings.soundSource"), &[("seconds", &length)]),
+            Some(path) => {
+                let name = path.file_name().unwrap_or_default().to_string_lossy();
+                language::filled(
+                    web_form!("settings.soundFile"),
+                    &[("name", &name), ("seconds", &length)],
+                )
+            }
+        };
+        let previewing = self.sheet.playing.as_ref().is_some_and(|p| p.id.is_none());
+        let (icon, listen) = if previewing {
+            ("stop", web!("settings.soundPreviewStop"))
+        } else {
+            ("play", web!("settings.soundPreview"))
+        };
+        let save = if saving {
+            web!("common.saving")
+        } else {
+            web!("settings.soundSave")
+        };
+        page::Page {
+            title: if d.id.is_none() {
                 web!("settings.newSound")
             } else {
                 web!("settings.soundEditor")
-            }
-            .into(),
-        ));
-        let name = self.sheet.loose.first().map_or("", |f| f.body.as_str());
-        b.push(Block::Symbol(
-            if d.glyph.is_empty() {
+            },
+            glyph: if d.glyph.is_empty() {
                 DEFAULT_GLYPH.into()
             } else {
                 d.glyph.clone()
             },
-            format!("{}/{NAME_LIMIT}", units(name)),
-        ));
-        let length = seconds(wave.duration);
-        let source = match &d.file {
-            None => tr_fmt!("Źródło: {length}", "Source: {length}", "Quelle: {length}"),
-            Some(path) => {
-                let name = path.file_name().unwrap_or_default().to_string_lossy();
-                tr_fmt!(
-                    "Plik: {name}, {length}",
-                    "File: {name}, {length}",
-                    "Datei: {name}, {length}"
-                )
-            }
-        };
-        b.push(Block::Clip {
+            picking: d.picking,
+            count: format!("{}/{NAME_LIMIT}", units(name)),
             source,
             peaks: wave.peaks.clone(),
-            start: d.start / wave.duration.max(f64::EPSILON),
-            end: d.end / wave.duration.max(f64::EPSILON),
-        });
-        let previewing = self.sheet.playing.as_ref().is_some_and(|p| p.id.is_none());
-        b.push(Block::Times(
-            [
-                (web!("settings.soundStart"), seconds(d.start)),
-                (web!("settings.soundLength"), seconds(d.end - d.start)),
-                (web!("settings.soundEnd"), seconds(d.end)),
+            start: d.start,
+            end: d.end,
+            duration: wave.duration,
+            listen: button(listen, Act::PreviewDraft, Tone::Plain)
+                .icon(icon, 14)
+                .off(saving),
+            buttons: [
+                button(web!("common.cancel"), Act::CloseSound, Tone::Plain)
+                    .full()
+                    .off(saving),
+                button(save, Act::SaveSound, Tone::Primary)
+                    .full()
+                    .off(saving || self.sound_edit().is_none()),
             ],
-            button(
-                if previewing {
-                    web!("settings.soundPreviewStop")
-                } else {
-                    web!("settings.soundPreview")
-                },
-                Act::PreviewDraft,
-                Tone::Plain,
-            ),
-        ));
-        let save: Button = button(
-            if saving {
-                web!("common.saving")
-            } else {
-                web!("settings.soundSave")
-            },
-            Act::SaveSound,
-            Tone::Primary,
-        )
-        .off(saving);
-        b.push(Block::Head(vec![
-            button(web!("common.cancel"), Act::CloseSound, Tone::Plain).full(),
-            save.full(),
-        ]));
+            off: saving,
+        }
+    }
+    /// What the page would save, once all of it is there.
+    fn sound_edit(&self) -> Option<Edit> {
+        let d = self.sheet.sound.as_ref()?;
+        let name = self.sheet.loose.first().map_or("", |f| f.body.trim());
+        let glyph = d.glyph.trim();
+        let whole = d.wave.is_some() && !name.is_empty() && !glyph.is_empty();
+        let cut = d.start.is_finite() && d.end.is_finite() && d.end > d.start;
+        (whole && cut).then(|| Edit {
+            name: name.into(),
+            glyph: glyph.into(),
+            start_ms: (d.start * 1000.).round() as u32,
+            end_ms: (d.end * 1000.).round() as u32,
+        })
     }
 
     pub(super) fn sound_acts(&mut self, act: Act) {
-        // One recording is read at a time, so a late answer cannot land on
-        // another sound's page.
-        let busy = self.sheet.busy() || self.sheet.waiting(Wait::Wave);
+        let busy = self.sounds_busy();
+        let saving = self.sheet.waiting(Wait::Save);
         let manage = self.may_manage_sounds();
         match act {
-            Act::AddSound if manage && !busy && self.sheet.sound.is_none() => {
+            Act::AddSound if manage && !busy => {
                 self.sheet.error.clear();
                 self.action = Some(Action::BrowseSound);
             }
-            Act::EditSound(id) if manage && !busy && self.sheet.sound.is_none() => {
+            Act::EditSound(id) if manage && !busy => {
                 let Some(sound) = self
                     .sound_board()
                     .and_then(|b| b.sounds.iter().find(|s| s.id == id))
@@ -323,22 +304,15 @@ impl ChatScene {
                 self.sheet_send(Wait::Wave, Op::Waveform(Recording::Sound(id)));
             }
             Act::PlaySound(id) => {
-                if self
-                    .sheet
-                    .playing
-                    .as_ref()
-                    .is_some_and(|p| p.id.as_ref() == Some(&id))
-                {
-                    return self.stop_sound();
-                }
-                if self.sheet.waiting(Wait::Listen) {
+                let heard = self.heard_sound() == Some(&id);
+                self.stop_sound();
+                if heard {
                     return;
                 }
-                self.stop_sound();
                 self.sheet.listening = Some(id.clone());
-                self.sheet_send(Wait::Listen, Op::Board(Box::new(Board::Preview(id, true))));
+                self.sheet_send(Wait::Listen, Op::Board(Box::new(Board::Preview(id, false))));
             }
-            Act::PreviewDraft => {
+            Act::PreviewDraft if !saving => {
                 if self.sheet.playing.as_ref().is_some_and(|p| p.id.is_none()) {
                     return self.stop_sound();
                 }
@@ -348,7 +322,7 @@ impl ChatScene {
                 };
                 self.play_sound(None, pcm);
             }
-            Act::SoundGlyph if !self.sheet.waiting(Wait::Save) => {
+            Act::SoundGlyph if !saving => {
                 let Some(d) = &mut self.sheet.sound else {
                     return;
                 };
@@ -359,8 +333,8 @@ impl ChatScene {
                     self.emoji.close()
                 }
             }
-            Act::SaveSound if manage && !busy => self.save_sound(),
-            Act::CloseSound if !self.sheet.waiting(Wait::Save) => self.close_sound(),
+            Act::SaveSound if manage && !self.sheet.busy() => self.save_sound(),
+            Act::CloseSound if !saving => self.leave_sound(),
             _ => {}
         }
     }
@@ -421,23 +395,8 @@ impl ChatScene {
         .into();
     }
     fn save_sound(&mut self) {
-        let Some(d) = &self.sheet.sound else { return };
-        let name = self.sheet.loose.first().map_or("", |f| f.body.trim());
-        let glyph = d.glyph.trim();
-        if d.wave.is_none()
-            || name.is_empty()
-            || glyph.is_empty()
-            || !d.start.is_finite()
-            || !d.end.is_finite()
-            || d.end <= d.start
-        {
+        let (Some(d), Some(edit)) = (&self.sheet.sound, self.sound_edit()) else {
             return;
-        }
-        let edit = Edit {
-            name: name.into(),
-            glyph: glyph.into(),
-            start_ms: (d.start * 1000.).round() as u32,
-            end_ms: (d.end * 1000.).round() as u32,
         };
         let request = match (&d.id, &d.file) {
             (Some(id), _) => Board::Change(id.clone(), edit),
@@ -450,7 +409,21 @@ impl ChatScene {
             d.picking = false;
             self.emoji.close();
         }
+        self.sheet.focus = None;
         self.sheet_send(Wait::Save, Op::Board(Box::new(request)));
+    }
+    /// Goes back to the list from the sound's page, to where it was opened.
+    pub(super) fn leave_sound(&mut self) {
+        let id = self.sheet.sound.as_ref().map(|d| d.id.clone());
+        self.close_sound();
+        self.sheet.error.clear();
+        if let Some(id) = id {
+            let hit = Hit::Act(id.map_or(Act::AddSound, Act::EditSound));
+            let f = self.sheet_frame();
+            if let Some((r, scrolls)) = f.rect(&hit) {
+                self.reach_sheet_stop(&f, r, hit, scrolls);
+            }
+        }
     }
     /// Leaves the sound's page for the list, dropping its edits.
     pub(super) fn close_sound(&mut self) {
@@ -470,6 +443,8 @@ impl ChatScene {
     /// local one ends with its handle, one in the call's output is stopped
     /// there while the room's clips play on.
     pub(super) fn stop_sound(&mut self) {
+        // What is still being read is not heard when it comes.
+        self.sheet.listening = None;
         if self
             .sheet
             .playing
@@ -505,7 +480,7 @@ impl ChatScene {
         let BoardView::Preview(pcm) = view else {
             return;
         };
-        let Some(id) = self.sheet.listening.take() else {
+        let Some(id) = self.sound_awaited() else {
             return;
         };
         if self
@@ -515,13 +490,30 @@ impl ChatScene {
             self.play_sound(Some(id), pcm)
         }
     }
+    pub(super) fn sound_unheard(&mut self, why: &'static str) {
+        if self.sound_awaited().is_some() {
+            self.sheet.error = language::worker_message(why).into();
+        }
+    }
+    /// The sound the clip that came is for, unless it is not wanted any more
+    /// or another one was asked for since.
+    fn sound_awaited(&mut self) -> Option<String> {
+        if self.sheet.waiting(Wait::Listen) {
+            return None;
+        }
+        self.sheet.listening.take()
+    }
     /// The board as the server holds it now: a page open on a sound that
     /// went away, or for someone who may no longer manage sounds, closes.
     pub(super) fn board_read(&mut self, board: board::Board, wait: Wait) {
+        if wait == Wait::Order && self.sheet.waiting(Wait::Order) {
+            // A sound was moved again since; that answer has the order shown.
+            return;
+        }
         let saved = wait == Wait::Save && self.sheet.sound.is_some();
         self.sheet.board = Some(Arc::new(board));
         if saved {
-            self.close_sound();
+            self.leave_sound();
             return;
         }
         self.recheck_sounds();
@@ -530,6 +522,12 @@ impl ChatScene {
         let Some(board) = self.sheet.board.clone() else {
             return;
         };
+        // A carried row lets go when the list changes under it.
+        let ids = self.sound_ids();
+        let drag = self.sheet.drag.as_ref();
+        if drag.is_some_and(|d| d.sound().is_some() && !d.saw(&ids)) {
+            self.sheet.drag = None;
+        }
         if let Some(p) = &self.sheet.playing
             && let Some(id) = &p.id
             && !board.sounds.iter().any(|s| &s.id == id)
@@ -713,58 +711,6 @@ impl ChatScene {
             self.emoji.draw(s, area, &self.images.emoji)
         }
     }
-    /// Lays out the waveform: the bars, the kept stretch and a handle at
-    /// each of its ends, as targets the pointer and the keys can hold.
-    pub(super) fn place_wave(f: &mut Frame, r: Rect, peaks: Vec<f32>, start: f64, end: f64) {
-        let plot = Rect::new(r.x + 10, r.y + 12, r.width.saturating_sub(20), 88);
-        let x = |p: f64| plot.x + (p.clamp(0., 1.) * plot.width as f64).round() as i32;
-        let (a, b) = (x(start), x(end));
-        f.paint
-            .push(Paint::Wave(r, plot, peaks, start as f32, end as f32));
-        f.targets.push((
-            Rect::new(a, plot.y, (b - a).max(1) as u32, plot.height),
-            Hit::Trim(Edge::Selection),
-            true,
-        ));
-        for (edge, at) in [(Edge::Start, a), (Edge::End, b)] {
-            f.targets.push((
-                Rect::new(at - 9, plot.y - 6, 18, plot.height + 12),
-                Hit::Trim(edge),
-                true,
-            ));
-        }
-        f.wave = Some(plot);
-    }
-}
-/// A sound's waveform: a box with its bars, the kept ones in the accent and
-/// the rest in a line, and a light handle at each end of the kept stretch.
-pub(super) fn paint_wave(
-    s: &mut Surface,
-    r: Rect,
-    plot: Rect,
-    peaks: &[f32],
-    (start, end): (f32, f32),
-    accent: Color,
-) {
-    s.rounded(r, 8, FIELD);
-    s.border(r, 8, 1, LINE);
-    let n = peaks.len().max(1);
-    let step = plot.width as f32 / n as f32;
-    let bar = (step * 2. / 3.).max(1.) as u32;
-    for (i, peak) in peaks.iter().enumerate() {
-        let h = ((peak.clamp(0., 1.) * plot.height as f32).max(4.)) as u32;
-        let x = plot.x + (i as f32 * step) as i32;
-        let middle = (i as f32 + 0.5) / n as f32;
-        let kept = middle >= start && middle <= end;
-        s.fill(
-            Rect::new(x, plot.y + (plot.height as i32 - h as i32) / 2, bar, h),
-            if kept { accent } else { LINE },
-        );
-    }
-    for at in [start, end] {
-        let x = plot.x + (at.clamp(0., 1.) * plot.width as f32).round() as i32;
-        s.rounded(Rect::new(x - 2, plot.y - 6, 4, plot.height + 12), 2, INK);
-    }
 }
 
 impl Draft {
@@ -776,3 +722,6 @@ impl Draft {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -405,6 +405,8 @@ pub(crate) struct Sheet {
     bots: bot_pane::BotView,
     /// A channel, section or sound carried by its handle.
     drag: Option<sorting::Drag>,
+    /// What a reader hears of the last move by hand.
+    told: String,
     /// The sound on its own page.
     sound: Option<sounds::SoundDraft>,
     /// The clip the soundboard pane plays.
@@ -737,9 +739,9 @@ impl ChatScene {
             c.sheet.copied = None;
             c.sheet.query = Draft::default();
             c.sheet.drag = None;
+            c.sheet.told.clear();
             c.close_sound();
             c.stop_sound();
-            c.sheet.listening = None;
             c.enter_pane();
         })
     }
@@ -948,10 +950,7 @@ impl ChatScene {
             (Wait::Wave, ResultView::Error(_)) => self.wave_failed(),
             (Wait::Wave, ResultView::Waveform(wave)) => self.wave_read(*wave),
             (Wait::Listen, ResultView::Board(view)) => self.sound_heard(*view),
-            (Wait::Listen, ResultView::Error(e)) => {
-                s.listening = None;
-                s.error = language::worker_message(e).into();
-            }
+            (Wait::Listen, ResultView::Error(e)) => self.sound_unheard(e),
             (Wait::Save, ResultView::Error(_)) if s.sound.is_some() => {
                 // The page stays; the read after it closes the page if the
                 // sound went away meanwhile.
@@ -1203,7 +1202,7 @@ impl ChatScene {
         }
         if self.sheet.sound.is_some() {
             if !self.sheet.waiting(Wait::Save) {
-                self.close_sound();
+                self.leave_sound();
             }
             return;
         }

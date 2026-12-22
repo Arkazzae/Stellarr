@@ -72,10 +72,6 @@ pub(super) enum Paint {
     Landing(Rect, bool),
     /// Its name under the pointer.
     Carried(Rect, String, Face),
-    /// A waveform's box and plot, its bars and the kept stretch.
-    Wave(Rect, Rect, Vec<f32>, f32, f32),
-    /// A sound's symbol as the button that changes it.
-    Symbol(Rect, String),
     Radio(Rect, bool),
     Sticker(Rect, &'static str),
     /// What a pane paints itself.
@@ -90,7 +86,6 @@ impl Paint {
             | Paint::Radio(at, _)
             | Paint::Choice(at, _)
             | Paint::Segment(at, ..)
-            | Paint::Symbol(at, _)
             | Paint::Plus(at)
             | Paint::Glyph(at, _)
             | Paint::Field(at, ..)
@@ -216,14 +211,8 @@ fn faced_height(text: &str, face: Face, w: u32, leading: u32) -> u32 {
         face.line_count(text, w.max(1)) * leading
     }
 }
-/// A row's name: `.sec-copy b` and `.int-txt b` are 14/550, a sound's
-/// `.sound-name` 14/400.
-pub(super) fn item_face(sort: Option<&Sort>) -> Face {
-    match sort {
-        Some(Sort::Sound(_)) => Face::regular(14),
-        _ => Face::new(14, 550),
-    }
-}
+/// A row's name: `.sec-copy b` and `.int-txt b`.
+pub(super) const ITEM: Face = Face::new(14, 550);
 /// A row's label: `.sv-pane .frm-lab` is 14/500; the server dialog's field
 /// labels are 13/550 and its switch and option rows 14/550.
 fn row_face(scope: &Scope, control: &Control) -> Face {
@@ -800,120 +789,6 @@ impl ChatScene {
                         by - y + bh as i32 + 14
                     };
                 }
-                Block::Symbol(glyph, count) => {
-                    close(&mut f.paint, &mut card, &mut y);
-                    // `.sound-label`, 12/600.
-                    let caption = Face::new(12, 600);
-                    f.paint.push(Paint::Faced(
-                        Rect::new(x0, y, 120, 16),
-                        web!("settings.soundSymbol").into(),
-                        caption,
-                        18,
-                        DIM,
-                    ));
-                    f.paint.push(Paint::Faced(
-                        Rect::new(x0 + 56, y, w.saturating_sub(56), 16),
-                        web!("settings.soundName").into(),
-                        caption,
-                        18,
-                        DIM,
-                    ));
-                    let pick = Rect::new(x0, y + 24, 44, 40);
-                    f.paint.push(Paint::Symbol(pick, glyph));
-                    f.targets.push((pick, Hit::Act(Act::SoundGlyph), true));
-                    let r = Rect::new(x0 + 56, y + 24, w.saturating_sub(56), 40);
-                    f.paint.push(Paint::Field(r, LOOSE, false, "", None));
-                    f.targets.push((r, Hit::Field(LOOSE), true));
-                    // `.sound-name-field small`: 11/400 in even figures.
-                    let small = Face::regular(11).tabular();
-                    let cw = small.width(&count);
-                    f.paint.push(Paint::Faced(
-                        Rect::new(r.x + r.width as i32 - 12 - cw as i32, r.y + 11, cw, 17),
-                        count,
-                        small,
-                        17,
-                        DIM,
-                    ));
-                    y += 24 + 40 + 20;
-                }
-                Block::Clip {
-                    source,
-                    peaks,
-                    start,
-                    end,
-                } => {
-                    close(&mut f.paint, &mut card, &mut y);
-                    let label = web!("settings.soundClip");
-                    let caption = Face::new(12, 600);
-                    let lw = caption.width(label) + 12;
-                    f.paint.push(Paint::Faced(
-                        Rect::new(x0, y, lw, 16),
-                        label.into(),
-                        caption,
-                        18,
-                        DIM,
-                    ));
-                    let room = w.saturating_sub(lw);
-                    let sw = width(&source, 12);
-                    if sw <= room {
-                        f.paint.push(Paint::Text(
-                            Rect::new(x0 + w as i32 - sw as i32, y, sw, 16),
-                            source,
-                            12,
-                            DIM,
-                        ));
-                        y += 24;
-                    } else {
-                        let h = text_height(&source, 12, w, 18);
-                        f.paint
-                            .push(Paint::Text(Rect::new(x0, y + 20, w, h), source, 12, DIM));
-                        y += 20 + h as i32 + 8;
-                    }
-                    ChatScene::place_wave(f, Rect::new(x0, y, w, 112), peaks, start, end);
-                    y += 112 + 12;
-                }
-                Block::Times(times, b) => {
-                    close(&mut f.paint, &mut card, &mut y);
-                    let mut x = x0;
-                    let mut row = y + 8;
-                    // `.sound-times b`: 12/500 in even figures.
-                    let figures = Face::new(12, 500).tabular();
-                    for (label, value) in times {
-                        let lw = width(label, 12);
-                        let vw = figures.width(&value);
-                        if x > x0 && x + (lw + 4 + vw) as i32 > x0 + w as i32 {
-                            x = x0;
-                            row += 22;
-                        }
-                        f.paint.push(Paint::Text(
-                            Rect::new(x, row, lw, 16),
-                            label.into(),
-                            12,
-                            DIM,
-                        ));
-                        f.paint.push(Paint::Faced(
-                            Rect::new(x + lw as i32 + 4, row, vw, 16),
-                            value,
-                            figures,
-                            18,
-                            BODY,
-                        ));
-                        x += (lw + 4 + vw + 20) as i32;
-                    }
-                    let bw = sized(&b, place);
-                    let by = if x - 20 + bw as i32 + 12 > x0 + w as i32 {
-                        row + 26
-                    } else {
-                        y
-                    };
-                    let (rects, bh) =
-                        row_of(std::slice::from_ref(&b), x0 + w as i32, x0, by, place);
-                    if let Some(r) = rects.first() {
-                        f.paint.push(Paint::Button(*r, b.clone()));
-                        f.targets.push((*r, Hit::Act(b.act.clone()), true));
-                    }
-                    y = by + bh as i32 + 20;
-                }
                 Block::Sorted(..) => {}
                 Block::Head(buttons) => {
                     close(&mut f.paint, &mut card, &mut y);
@@ -1153,7 +1028,7 @@ impl ChatScene {
                     rule(&mut f.paint, &mut rows_in_card, y);
                     // A sorted row is carried by the handle at its start.
                     let mx = match &sort {
-                        Some(grip @ (Sort::Room(_) | Sort::Section(_) | Sort::Sound(_))) => {
+                        Some(grip @ (Sort::Room(_) | Sort::Section(_))) => {
                             let r = Rect::new(ix - 6, y + 18, 26, 28);
                             let on = self.sheet.focus.as_ref() == Some(&Hit::Grip(grip.clone()));
                             f.paint.push(Paint::Grip(r, on));
@@ -1179,7 +1054,7 @@ impl ChatScene {
                     };
                     // Long details wrap and the row grows with them.
                     let copy = 22 + text_height(&detail, 13, text_w, 19).max(18);
-                    let face = item_face(sort.as_ref());
+                    let face = ITEM;
                     f.paint.push(Paint::Copy(
                         Rect::new(tx, y + 13, text_w, copy),
                         title.clone(),
@@ -1696,18 +1571,6 @@ impl ChatScene {
                         icon(s, "grip", r.x + 12, r.y + 10, 16, BODY);
                         s.with_clip(*r, |s| face.draw(s, r.x + 36, r.y + 9, name, INK));
                     }
-                    Paint::Wave(r, plot, peaks, start, end) => {
-                        sounds::paint_wave(s, *r, *plot, peaks, (*start, *end), c[7])
-                    }
-                    Paint::Symbol(r, glyph) => {
-                        let hot = hover_at(*r);
-                        s.rounded(*r, 8, FIELD);
-                        s.border(*r, 8, 1, if hot { DIM } else { LINE });
-                        let gw = width(glyph, 20) as i32;
-                        s.with_clip(*r, |s| {
-                            draw(s, r.x + (r.width as i32 - gw) / 2, r.y + 8, glyph, 20, INK)
-                        });
-                    }
                     Paint::Radio(r, on) => {
                         let ring = if *on {
                             BRAND
@@ -2204,7 +2067,8 @@ impl ChatScene {
         self.sheet.pane == Pane::Overview && i == 1
     }
     fn sheet_draft(&mut self) -> Option<&mut Draft> {
-        if self.sheet.scope.creates() && self.sheet.busy() || self.sheet.adding.sending {
+        let sound = self.sheet.sound.is_some() && self.sheet.waiting(Wait::Save);
+        if self.sheet.scope.creates() && self.sheet.busy() || self.sheet.adding.sending || sound {
             // The name being made stays as it was sent.
             return None;
         }
