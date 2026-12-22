@@ -236,6 +236,10 @@ fn the_rail_holds_every_thread_of_a_channel_with_hundreds() {
     c.toggle_threads(0);
     assert_eq!(c.listed_threads(0), 300);
     assert!(has(&c, ThreadRow(0, 0)) && !has(&c, ThreadRow(0, 299)));
+    // Rows of 41.48 px, each from the pixel the browser rounds it to.
+    let row = |n| c.controls().into_iter().find(|p| p.0 == ThreadRow(0, n));
+    let tops = [0, 1, 2, 3, 4, 5, 6].map(|n| row(n).unwrap().1.y);
+    assert_eq!(tops.map(|y| y - tops[0]), [0, 41, 83, 124, 166, 207, 249]);
     c.shell.rail_y = i32::MAX / 2;
     c.clamp_rail_scroll();
     assert!(has(&c, ThreadRow(0, 299)));

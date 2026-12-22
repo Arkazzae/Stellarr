@@ -11,6 +11,10 @@ use view::label_face;
 /// `--on-live`, over the badge of a screen being shared.
 const ON_LIVE: Color = Color::rgb(0, 28, 11);
 
+/// `.channel-thread` for a mouse, in the 64ths of a pixel the browser counts
+/// in: 5 px, a line of 12 px at 1.35, 1 px, one of 11 px at 1.3 and 5 px.
+const THREAD: u32 = 11 * 64 + 1036 + 915;
+
 /// How large the rows of the rail and their buttons are: as the web has them
 /// for a mouse, or as wide as a finger under `pointer: coarse`.
 #[derive(Clone, Copy)]
@@ -26,16 +30,24 @@ pub(super) struct Sizes {
     pub mark: u32,
 }
 impl Sizes {
-    /// How far down the rail the first `n` threads of a channel reach. Each
-    /// row is 41.5 px: 5 px, a line of 12 px at 1.35, 1 px, one of 11 px at
-    /// 1.3 and 5 px. The browser rounds where each one starts.
+    /// How far down the rail the first `n` threads of a channel reach. The
+    /// browser rounds where each one starts.
     pub fn threads(self, n: usize) -> u32 {
         let n = n as u32;
         if self.finger {
             44 * n
         } else {
-            (83 * n).div_ceil(2)
+            (THREAD * n + 32) / 64
         }
+    }
+    /// How far from there the lines of the next one begin, in hundredths of
+    /// a pixel: they are rounded on their own.
+    fn thread_rest(self, n: usize) -> i32 {
+        if self.finger {
+            return 0;
+        }
+        let rest = (THREAD * n as u32 % 64) as i32;
+        100 * (if rest < 32 { rest } else { rest - 64 }) / 64
     }
     /// `button.group-caption` in its row: a line of 17.6 px in the middle of
     /// 22, or a finger's target.
@@ -465,9 +477,10 @@ impl ChatScene {
         icon(s, "thread", r.x + 28, r.y + 7, 13, ink(DIM, DIM));
         let face = Face::new(12, 550);
         // Two lines, 16.2 px and 14.3 px tall, 1 px apart from 5 px down.
-        let y = LineBox::below(12, 1620, r.y, 500);
+        let rest = self.rail_sizes().thread_rest(n);
+        let y = LineBox::below(12, 1620, r.y, 500 + rest);
         label_face(s, r.x + 50, y, end, &words, face, ink(BODY, INK));
-        let y = LineBox::below(11, 1430, r.y, 2220);
+        let y = LineBox::below(11, 1430, r.y, 2219 + rest);
         view::label(s, r.x + 50, y, end, &about.join(" · "), 11, ink(DIM, BODY));
     }
     /// What a seat's row marks, as the web's `VoiceOccupantRow`: someone in

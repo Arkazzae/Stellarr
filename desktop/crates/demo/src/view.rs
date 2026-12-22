@@ -427,8 +427,15 @@ impl ChatScene {
             .column
             .saturating_sub(time_face().width(stamp) + 8 + badge + if badge > 0 { 8 } else { 0 });
         let (name, author) = (name_face(msg), self.author_of(msg));
-        let span = name.width(author).min(span);
-        let mut after = x + span as i32;
+        let whole = name.width(author);
+        let span = whole.min(span);
+        // Where it ends, in 1/64 pixels.
+        let mut after = (i64::from(x) << 6)
+            + if span == whole {
+                name.run_advance(author) as i64
+            } else {
+                i64::from(span) << 6
+            };
         let user_id = msg
             .remote
             .as_ref()
@@ -454,11 +461,12 @@ impl ChatScene {
             s.fill(Rect::new(x, y + 1, span, 1), half);
         }
         if let Some(tag) = tag {
-            after = draw_tag(s, after + 8, top + 3, tag);
+            let at = ((after + 32) >> 6) as i32 + 8;
+            after = i64::from(draw_tag(s, at, top + 3, tag)) << 6;
         }
         // `.msg-head` sets its items on one baseline: the time on the name's.
         let line = top + 2 + stellarr_ui::text::baseline(15) - stellarr_ui::text::baseline(12);
-        time_face().draw(s, after + 8, line, stamp, DIM);
+        time_face().draw_run(s, after + (8 << 6), line, stamp, DIM);
     }
     /// A tool of the search under the header: the shared icon button.
     fn search_tool(&self, s: &mut Surface, c: Control, r: Rect, name: &str) {

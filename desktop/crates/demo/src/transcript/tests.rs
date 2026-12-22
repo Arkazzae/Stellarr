@@ -1043,6 +1043,57 @@ fn reactions_toggle_against_the_server_and_wrap_at_the_column() {
     assert!(c.room().messages[0].chip_height(c.geometry.column(), c.appearance.style) > one);
 }
 
+/// What follows a name or an emoji on its line begins where that ends, not
+/// on the next whole pixel.
+#[test]
+fn words_follow_what_is_before_them_to_a_fraction_of_a_pixel() {
+    use stellarr_ui::{paint::Command, text::Face};
+    let (small, figures) = (Face::regular(13), Face::new(12, 400).tabular());
+    for name in ["Ola", "Marek", "Zuzanna"] {
+        let mut c = scene(1280, 800);
+        let mut m = wire("b", name, "zgoda");
+        m.reply_to = Some(stellarr_client::Quote {
+            id: "a".into(),
+            author_name: name.into(),
+            preview: "idziemy?".into(),
+        });
+        m.reactions = ["🔥", "👍"]
+            .map(|emoji| Reaction {
+                emoji: emoji.into(),
+                count: 20,
+                mine: false,
+            })
+            .to_vec();
+        sync(&mut c, &[wire("a", "me", "idziemy?"), m]);
+        let mut s = Surface::recorder(1280, 800);
+        c.draw(&mut s);
+        // Whether these letters stand from `pen`, in 1/64 pixels, on.
+        let mut shows = |pen: u64, face: Face, words: &str| {
+            let drawn = s.commands().len();
+            face.draw_run(&mut s, pen as i64, 0, words, INK);
+            let (all, want) = s.commands().split_at(drawn);
+            let same = |a: &Command, b: &Command| (a.rect.x, a.mask) == (b.rect.x, b.mask);
+            all.windows(want.len())
+                .any(|w| w.iter().zip(want).all(|(a, b)| same(a, b)))
+        };
+        let text = (c.front().text() as u64) << 6;
+        let quoted = Face::new(13, 550).run_advance(&format!("@{name}"));
+        assert!(shows(text + quoted + (6 << 6), small, "idziemy?"), "{name}");
+        let author = Face::new(15, 600).run_advance(name);
+        let stamp = c.room().messages[1].stamp();
+        assert!(shows(text + author + (8 << 6), figures, stamp), "{name}");
+        // The second chip ends where the browser rounds both and their gap.
+        let chips = c.chip_rects(1);
+        let glyphs = ["🔥", "👍"].map(|emoji| small.run_advance(emoji));
+        let sum = glyphs[0] + glyphs[1] + 2 * figures.run_advance("20") + ((2 * 23 + 6) << 6);
+        let (from, last) = (chips[0].1.x, chips[1].1);
+        let end = last.x + last.width as i32 - from;
+        assert_eq!(end, ((sum + 32) >> 6) as i32);
+        let count = ((from + 9 + 5) as u64) << 6;
+        assert!(shows(count + glyphs[0], figures, "20"));
+    }
+}
+
 #[test]
 fn a_finger_gets_a_taller_reply_line_and_taller_chips() {
     let mut c = scene(1280, 800);

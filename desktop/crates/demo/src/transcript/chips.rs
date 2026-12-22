@@ -4,7 +4,7 @@ use super::*;
 use std::cell::Cell;
 use stellarr_client::Reaction;
 use stellarr_ui::motion::{FAST, Keyframes, Pose, STANDARD};
-use stellarr_ui::text::LineBox;
+use stellarr_ui::text::{Face, LineBox};
 
 /// `.react-chip`: 24 px tall, 8 px inside on both ends, 5 px between the
 /// emoji and its count, a one pixel border.
@@ -31,15 +31,19 @@ pub(crate) fn popped(before: &[Reaction], now: &[Reaction]) -> Vec<Pop> {
         .collect()
 }
 
-/// A chip's width for `emoji` reacted `count` times. A server emoji is a
-/// 16 px picture, a character is drawn at 13 px and the count at 12 px.
-fn chip_width(emoji: &str, count: u32) -> u32 {
-    let glyph = if custom_code(emoji).is_some() {
-        16
+/// How wide `emoji` is in a chip, in 1/64 pixels: a server emoji is a 16 px
+/// picture, a character is drawn at 13 px.
+fn glyph(emoji: &str) -> i64 {
+    if custom_code(emoji).is_some() {
+        16 << 6
     } else {
-        width(emoji, 13)
-    };
-    glyph + view::reaction_face().width(&count.to_string()) + 5 + 16 + 2
+        Face::regular(13).run_advance(emoji) as i64
+    }
+}
+/// A chip's width for `emoji` reacted `count` times, in 1/64 pixels.
+fn chip_width(emoji: &str, count: u32) -> i64 {
+    let count = view::reaction_face().run_advance(&count.to_string());
+    glyph(emoji) + count as i64 + ((5 + 16 + 2) << 6)
 }
 
 impl Row {
@@ -57,15 +61,18 @@ impl Row {
     pub(crate) fn chip_layout(&self, column: u32, style: Type) -> Vec<Rect> {
         let tall = if style.coarse { CHIP_TOUCH } else { CHIP };
         let mut out = vec![];
-        let (mut x, mut y) = (0i32, 0i32);
+        let (mut x, mut y) = (0_i64, 0_i32);
+        // The browser rounds where each one starts and ends.
+        let round = |x: i64| ((x + 32) >> 6) as i32;
         for (emoji, count, _) in self.reactions() {
             let w = chip_width(emoji, count);
-            if x > 0 && x + w as i32 > column as i32 {
+            if x > 0 && x + w > i64::from(column) << 6 {
                 x = 0;
                 y += tall as i32 + GAP;
             }
-            out.push(Rect::new(x, y, w, tall));
-            x += w as i32 + GAP;
+            let left = round(x);
+            out.push(Rect::new(left, y, (round(x + w) - left) as u32, tall));
+            x += w + (i64::from(GAP) << 6);
         }
         out
     }
@@ -144,7 +151,7 @@ impl ChatScene {
                 if ring {
                     self.rail_ring(s, r, 12, 2, false);
                 }
-                let mut x = r.x + 9;
+                let x = r.x + 9;
                 // What a finger's chip has over and under a plain one.
                 let y = r.y + (r.height - CHIP) as i32 / 2;
                 if custom_code(emoji).is_some() {
@@ -152,13 +159,12 @@ impl ChatScene {
                     if !images::draw_emoji(s, &self.images.emoji, emoji, cell) {
                         s.rounded(cell, 4, OVER);
                     }
-                    x += 16;
                 } else {
                     draw(s, x, LineBox::centred(13, y, CHIP), emoji, 13, INK);
-                    x += width(emoji, 13) as i32;
                 }
                 let color = if mine { INK } else { BODY };
-                view::reaction_face().draw(s, x + 5, y + 4, &count.to_string(), color);
+                let pen = (i64::from(x + 5) << 6) + glyph(emoji);
+                view::reaction_face().draw_run(s, pen, y + 4, &count.to_string(), color);
             });
         }
     }

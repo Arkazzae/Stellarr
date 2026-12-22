@@ -37,6 +37,8 @@ struct ReplyRef {
     /// Who wrote it, and how wide the name stands. The answers of the demo
     /// have none and lead nowhere.
     name: Option<(String, u32)>,
+    /// How far after that the words begin, in 1/64 pixels.
+    lead: i64,
     words: String,
 }
 
@@ -105,8 +107,13 @@ impl ChatScene {
             (name, wide)
         });
         let words = channel_panel::snippet(reply);
-        let start = name.as_ref().map_or(0, |(_, wide)| wide + 6);
-        let wide = start + width(&words, 13).min(room.saturating_sub(start));
+        let lead = name.as_ref().map_or(0, |(name, wide)| {
+            let whole = name_face().width(name) <= *wide;
+            let own = name_face().run_advance(name) as i64;
+            (6 << 6) + if whole { own } else { i64::from(*wide) << 6 }
+        });
+        let wide = lead + Face::regular(13).run_advance(&words) as i64;
+        let wide = (((wide + 32) >> 6) as u32).min(room);
         let top = front.row_y(i) + row.head_top(front.style) as i32;
         Some(ReplyRef {
             area: match row.reply_line(front.style) {
@@ -114,6 +121,7 @@ impl ChatScene {
                 touch => Rect::new(x - 4, top, (wide + 8).max(44), touch - 2),
             },
             name,
+            lead,
             words,
         })
     }
@@ -170,9 +178,10 @@ impl ChatScene {
     /// `.reply-line` over row `i`: the elbow down to the author's face,
     /// then the answered message, lit under the pointer.
     pub(crate) fn paint_reply_line(&self, s: &mut Surface, front: &Front, i: usize, hot: bool) {
-        let Some(ReplyRef { area, name, words }) = self.reply_ref(front, i) else {
+        let Some(reply) = self.reply_ref(front, i) else {
             return;
         };
+        let (area, name, words) = (reply.area, reply.name, reply.words);
         let tones = &self.appearance.tones;
         let key = front.key(self.active, i);
         // `.reply-elbow`: 26 by 11 px, a 2 px line round a 6 px corner.
@@ -192,7 +201,6 @@ impl ChatScene {
         }
         let ink = s.ease("reply-ink", key, if hot { BODY } else { DIM }, FAST);
         let end = area.x + area.width as i32 - 4;
-        let mut x = area.x + 4;
         // A pixel of padding over its line on 1.6, or the middle of what a
         // finger gets.
         let top = match area.height {
@@ -201,10 +209,11 @@ impl ChatScene {
         };
         if let Some((name, wide)) = name {
             let lit = if hot { LILAC } else { BODY };
+            let x = area.x + 4;
             label_face(s, x, top, x + wide as i32, &name, name_face(), lit);
-            x += wide as i32 + 6;
         }
-        view::label(s, x, top, end, &words, 13, ink);
+        let pen = (i64::from(area.x + 4) << 6) + reply.lead;
+        view::label_run(s, pen, top, end, &words, Face::regular(13), ink);
     }
     /// The entry's `--surface-hover`, which comes and goes with the pointer
     /// and with focus.
