@@ -3,6 +3,7 @@
 //! the web's `prepareWallpaper.ts` has it: a file picked from disk and one
 //! embedded in a theme file. Encoding it again leaves behind all the file
 //! carried besides its pixels, a phone photo's location included.
+use super::super::appearance::Theme;
 use super::*;
 use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits, metadata::Orientation};
 use std::{io::Cursor, sync::Arc};
@@ -21,6 +22,7 @@ const VECTOR: &str = "Obraz SVG nie może być tapetą. Wybierz zdjęcie albo pl
 const UNDECODABLE: &str = "Tego pliku nie da się odczytać jako obrazu.";
 const FAILED: &str = "Nie udało się zapisać tapety.";
 const REMOVE_FAILED: &str = "Nie udało się usunąć tapety.";
+pub const NOT_WRITTEN: &str = "Nie udało się zapisać pliku.";
 
 /// Where a new wallpaper comes from.
 #[derive(Clone, PartialEq, Eq)]
@@ -148,6 +150,25 @@ pub(super) async fn change(api: &Api, source: Option<Source>) -> ResultWire<(Acc
         return Err(failed);
     }
     Ok((account, first_frame))
+}
+
+/// The theme as a file with the account's picture as it is stored there.
+/// Without the picture when it cannot be read; says which.
+pub(super) async fn export(
+    api: &Api,
+    theme: Theme,
+    address: &str,
+    path: PathBuf,
+) -> ResultWire<bool> {
+    let picture = match crate::images::valid(address) {
+        true => crate::images::download(api, address, BYTES as usize).await,
+        false => None,
+    };
+    tokio::task::spawn_blocking(move || theme.export(&path, picture.as_deref()))
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .ok_or(NOT_WRITTEN)
 }
 
 #[test]

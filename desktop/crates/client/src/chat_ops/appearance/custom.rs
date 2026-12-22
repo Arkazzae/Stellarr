@@ -24,10 +24,22 @@ pub struct Custom {
     pub name: String,
     pub accent: u32,
     pub(super) roles: [u32; 18],
-    author: String,
+    pub author: String,
     source: Option<String>,
-    based_on: Option<usize>,
+    /// The ready palette it was made from.
+    pub based_on: Option<usize>,
     css: Option<String>,
+}
+/// Why CSS is not taken as a palette, as the web tells it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Problem {
+    /// Longer than the account keeps.
+    Size,
+    Syntax,
+    /// Not a variable of the palette.
+    Property(String),
+    /// No colour code, or a see-through accent.
+    Colour(String),
 }
 fn name(value: &Value) -> String {
     value.as_str().unwrap_or_default().chars().take(256).filter(|c|!c.is_control()&&!matches!(c,'\u{061c}'|'\u{200e}'|'\u{200f}'|'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}')).collect::<String>().trim().chars().take(64).collect::<String>().trim().into()
@@ -99,6 +111,7 @@ impl Custom {
     }
 }
 
+const ACCENT: &str = "--palette-accent";
 fn token((group, key): (&str, &str)) -> String {
     let prefix = match group {
         "backgrounds" => "background-",
@@ -123,62 +136,6 @@ impl Custom {
         self.css = None;
         true
     }
-    pub fn declarations(&self, accent: Option<u32>) -> String {
-        if let Some(source) = &self.css {
-            return source.clone();
-        }
-        let mut body = format!(
-            ":root {{\n  --palette-accent: #{:06x};\n",
-            accent.unwrap_or(self.accent)
-        );
-        for (i, role) in ROLES.into_iter().enumerate() {
-            body.push_str(&format!("  {}: #{};\n", token(role), self.hex(i)));
-        }
-        body.push_str("}\n");
-        body
-    }
-    /// Only parse a flat :root block. No selector engine, evaluation or URL resolution.
-    pub fn from_declarations(&self, source: &str) -> Option<Self> {
-        if !fits(source) {
-            return None;
-        }
-        let mut clean = String::new();
-        let mut rest = source;
-        while let Some((before, comment)) = rest.split_once("/*") {
-            clean.push_str(before);
-            rest = comment.split_once("*/")?.1;
-        }
-        clean.push_str(rest);
-        let body = clean
-            .trim()
-            .strip_prefix(":root")?
-            .trim_start()
-            .strip_prefix('{')?
-            .strip_suffix('}')?;
-        let mut out = Self::fork(self.based_on.unwrap_or(0));
-        out.name = self.name.clone();
-        let tokens = ROLES.map(token);
-        let mut any = false;
-        for declaration in body.split(';').map(str::trim).filter(|s| !s.is_empty()) {
-            let (k, v) = declaration.split_once(':')?;
-            let key = k.trim_end();
-            let mut value = v.trim_start().to_owned();
-            if matches!(value.len(), 4 | 5) && value.starts_with('#') && value.is_ascii() {
-                value = format!(
-                    "#{}",
-                    value[1..].chars().flat_map(|c| [c, c]).collect::<String>()
-                );
-            }
-            if key == "--palette-accent" {
-                out.accent = parse(&value, false)? >> 8;
-            } else {
-                out.roles[tokens.iter().position(|t| t == key)?] = parse(&value, true)?;
-            }
-            any = true;
-        }
-        out.css = Some(source.to_owned());
-        any.then_some(out)
-    }
     pub(super) fn export(&self, accent: Option<u32>) -> Value {
         let mut v = self.write();
         v["stellarrTheme"] = json!(1);
@@ -193,27 +150,152 @@ impl Custom {
         v
     }
 }
-#[test]
-fn accepts_web_declarations_only() {
-    let c = Custom::fork(3);
-    let css = ":root { /* test */ --palette-border-default: #f003; --palette-accent: #ABC; }";
-    let edited = c.from_declarations(css).unwrap();
-    assert_eq!(edited.hex(12), "ff000033");
-    assert_eq!(edited.accent, 0xaabbcc);
-    assert_eq!(edited.declarations(None), css);
-    assert_eq!(
-        c.from_declarations(&c.declarations(None)).unwrap().roles,
-        c.roles
-    );
-    for bad in [
-        ":root {}",
-        ":root{--palette-accent:#1234}",
-        ":root{color:#fff}",
-        ":root{--palette-info:url(https://example.test)}",
-        ":root{--palette-info:#fff}body{}",
-        ":root{--palette-info:var(--x)}",
-        &format!(":root{{--palette-info:#fff;/*{}*/}}", "\n".repeat(2050)),
-    ] {
-        assert!(c.from_declarations(bad).is_none());
+impl Theme {
+    /// What the CSS editor opens on: the person's own palette, in use or not,
+    /// or else the ready one in use.
+    pub fn css(&self) -> String {
+        let ready;
+        let (palette, accent) = match &self.custom {
+            Some(own) => {
+                if let Some(source) = &own.css {
+                    return source.clone();
+                }
+                (&**own, self.accent.filter(|_| self.own))
+            }
+            None => {
+                ready = Custom::fork(self.preset);
+                (&ready, self.accent)
+            }
+        };
+        let accent = accent.unwrap_or(palette.accent);
+        let mut body = format!(":root {{\n  {ACCENT}: #{accent:06x};\n");
+        for (i, role) in ROLES.into_iter().enumerate() {
+            body.push_str(&format!("  {}: #{};\n", token(role), palette.hex(i)));
+        }
+        body.push_str("}\n");
+        body
     }
+    /// One flat `:root` block of the palette's variables as the person's own
+    /// palette. What it leaves out is the palette's it was made from. There
+    /// is no selector engine, nothing is evaluated and no address is opened.
+    pub fn read_css(&self, source: &str, name: &str) -> Result<Custom, Problem> {
+        if !fits(source) {
+            return Err(Problem::Size);
+        }
+        let mut clean = String::new();
+        let mut rest = source;
+        while let Some((before, comment)) = rest.split_once("/*") {
+            let Some((_, after)) = comment.split_once("*/") else {
+                break;
+            };
+            clean.push_str(before);
+            rest = after;
+        }
+        clean.push_str(rest);
+        let body = (clean.trim().strip_prefix(":root"))
+            .and_then(|s| s.trim_start().strip_prefix('{')?.strip_suffix('}'))
+            .filter(|s| !s.contains(['{', '}']))
+            .ok_or(Problem::Syntax)?;
+        let own = self.custom.as_ref().and_then(|c| c.based_on);
+        let base = own.unwrap_or(if self.own { 0 } else { self.preset });
+        let mut out = Custom::fork(base);
+        out.rename(name);
+        let tokens = ROLES.map(token);
+        let mut any = false;
+        for part in body.split(';').map(str::trim).filter(|s| !s.is_empty()) {
+            let (key, value) = part.split_once(':').ok_or(Problem::Syntax)?;
+            let (key, value) = (key.trim_end(), value.trim_start());
+            let named = key.strip_prefix("--").is_some_and(|key| {
+                let plain = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-');
+                !key.is_empty() && key.bytes().all(plain)
+            });
+            if !named || value.is_empty() || value.contains('\n') {
+                return Err(Problem::Syntax);
+            }
+            let role = tokens.iter().position(|t| t == key);
+            if role.is_none() && key != ACCENT {
+                return Err(Problem::Property(key.into()));
+            }
+            // #rgb and #rgba write each digit once.
+            let short = matches!(value.len(), 4 | 5) && value.is_ascii();
+            let doubled = match value.strip_prefix('#').filter(|_| short) {
+                Some(digits) => {
+                    let twice = digits.chars().flat_map(|c| [c, c]);
+                    format!("#{}", twice.collect::<String>())
+                }
+                None => value.to_owned(),
+            };
+            let colour = parse(&doubled, role.is_some());
+            let colour = colour.ok_or_else(|| Problem::Colour(key.into()))?;
+            match role {
+                Some(i) => out.roles[i] = colour,
+                None => out.accent = colour >> 8,
+            }
+            any = true;
+        }
+        if !any {
+            return Err(Problem::Syntax);
+        }
+        out.css = Some(source.to_owned());
+        Ok(out)
+    }
+}
+#[test]
+fn css_is_read_as_on_the_web_and_says_what_is_wrong_with_it() {
+    let mine = Custom::fork(3);
+    let theme = Theme {
+        custom: Some(mine.clone().into()),
+        accent: Some(0x123456),
+        ..Default::default()
+    };
+    let css = ":root { /* test */ --palette-border-default: #f003; --palette-accent: #ABC; }";
+    let read = theme.read_css(css, "Laguna").unwrap();
+    assert_eq!((read.hex(12).as_str(), read.accent), ("ff000033", 0xaabbcc));
+    assert_eq!((read.name.as_str(), read.based_on), ("Laguna", Some(3)));
+    // Its own comments come back with it, until a colour is changed.
+    let mut saved = Theme {
+        custom: Some(read.clone().into()),
+        own: true,
+        ..Default::default()
+    };
+    assert_eq!(saved.css(), css);
+    let mut changed = read;
+    assert!(changed.set_hex(0, "010203"));
+    saved.custom = Some(changed.into());
+    assert!(
+        saved
+            .css()
+            .contains("--palette-background-darkest: #010203;")
+    );
+    // A palette not in use is written with its own accent.
+    assert!(
+        theme
+            .css()
+            .contains(&format!("--palette-accent: #{:06x};", mine.accent))
+    );
+    assert_eq!(theme.read_css(&theme.css(), "").unwrap().roles, mine.roles);
+
+    let syntax = [
+        ":root {}",
+        ":root{--palette-info:#fff}body{}",
+        ":root{color:#fff}",
+        "body{--palette-info:#fff}",
+    ];
+    for bad in syntax {
+        assert_eq!(theme.read_css(bad, ""), Err(Problem::Syntax), "{bad}");
+    }
+    let property = Problem::Property("--palette-x".into());
+    assert_eq!(theme.read_css(":root{--palette-x:red}", ""), Err(property));
+    for (key, value) in [
+        ("--palette-accent", "#1234"),
+        ("--palette-info", "url(https://example.test)"),
+        ("--palette-info", "var(--x)"),
+        ("--palette-info", "#fff /*"),
+    ] {
+        let bad = format!(":root{{{key}:{value}}}");
+        assert_eq!(theme.read_css(&bad, ""), Err(Problem::Colour(key.into())));
+    }
+    // The account counts the source as it is written in JSON.
+    let long = format!(":root{{--palette-info:#fff;/*{}*/}}", "\n".repeat(2050));
+    assert_eq!(theme.read_css(&long, ""), Err(Problem::Size));
 }

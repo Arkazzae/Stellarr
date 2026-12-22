@@ -1021,21 +1021,21 @@ impl Session {
                     chat.social_result(refused);
                 }
             }
-            Action::ImportTheme | Action::ExportTheme => {
-                let export = matches!(action, Action::ExportTheme);
+            Action::ImportTheme => {
                 let picker = rfd::FileDialog::new().add_filter("Stellarr", &["json"]);
-                let path = if export {
-                    picker
-                        .set_file_name("Palette.stellarr-theme.json")
-                        .save_file()
-                } else {
-                    picker.pick_file()
-                };
-                if let Some(path) = path {
+                if let Some(path) = picker.pick_file() {
                     let wake = self.wake.clone();
-                    chat.theme_file(path, export, move || {
+                    chat.load_theme(path, move || {
                         let _ = wake.send_event(crate::Wake::Client);
                     });
+                }
+            }
+            Action::ExportTheme(name) => {
+                let picker = rfd::FileDialog::new().add_filter("Stellarr", &["json"]);
+                if let Some(path) = picker.set_file_name(name).save_file() {
+                    chat.save_theme(path);
+                    // A picture for it is fetched first.
+                    return self.perform_action(now, true);
                 }
             }
             Action::BrowseImage => {
@@ -1051,6 +1051,7 @@ impl Session {
                     chat.image_selected(path, move || {
                         let _ = wake.send_event(crate::Wake::Client);
                     });
+                    return self.perform_action(now, true);
                 }
             }
             Action::BrowseSound => {

@@ -1004,7 +1004,7 @@ impl ChatScene {
                     },
                 );
             }
-            Target::Picture(kind) if kind != Picture::Wallpaper => {
+            Target::Picture(kind) => {
                 let account = p.account.as_ref();
                 let custom = account.and_then(|a| kind.url(a));
                 let veil = hot || focus;
@@ -1488,8 +1488,9 @@ mod tests {
         );
         // The wallpaper is chosen where the web keeps it, beside its shade.
         c.activate_setting(Target::Nav(Page::Appearance));
-        rect(&c, Target::Picture(Picture::Wallpaper));
-        c.activate_setting(Target::Picture(Picture::Wallpaper));
+        let choose = Target::Looks(crate::appearance::looks::Knob::Choose);
+        rect(&c, choose);
+        c.activate_setting(choose);
         assert_eq!(c.take_action(), Some(Action::BrowseImage));
         c.image_selected("wall.jpg".into(), || {});
         assert!(!c.tools.is_open() && c.take_action().is_some());

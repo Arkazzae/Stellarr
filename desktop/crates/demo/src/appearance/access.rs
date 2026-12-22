@@ -2,7 +2,7 @@
 //! sheet, the pane tabs, and every control of the open pane with its state
 //! and what is typed in it, built from the same layout that is drawn.
 use super::notifications::Cell;
-use super::pane::{Target, role_label};
+use super::pane::Target;
 use super::*;
 use crate::accessibility::typed::Wrap;
 use crate::accessibility::{Snapshot, Target as Access};
@@ -13,6 +13,7 @@ impl ChatScene {
         // A question, a step of a security change or a picture being framed
         // holds the sheet; only that is read.
         if self.accessible_theme_question(tree)
+            || self.accessible_css(tree)
             || self.accessible_security_step(tree)
             || self.accessible_crop_card(tree)
         {
@@ -42,13 +43,9 @@ impl ChatScene {
             let node = tree.control(Access::Setting(k), item.rect, role, name, focused);
             match item.target {
                 Target::Nav(_) => node.set_selected(self.setting_active(item.target)),
-                Target::Language(_)
-                | Target::Scheme(_)
-                | Target::Preset(_)
-                | Target::Size(_)
-                | Target::Density(_)
-                | Target::Contrast
-                | Target::Own => node.set_toggled(Toggled::from(self.setting_active(item.target))),
+                Target::Language(_) => {
+                    node.set_toggled(Toggled::from(self.setting_active(item.target)))
+                }
                 Target::Switch(_) | Target::Giphy | Target::Startup => {
                     if let Some(on) = self.switch_value(item.target) {
                         node.set_toggled(Toggled::from(on))
@@ -77,6 +74,7 @@ impl ChatScene {
                     }
                 }
                 Target::Voice(knob) => self.accessible_knob(node, knob),
+                Target::Looks(knob) => self.accessible_look(node, knob),
                 // Formatting waits while the bio shows as the card will.
                 Target::Format(k) if k < 4 && a.profile.preview => node.set_disabled(),
                 Target::Format(3) => node.set_expanded(a.profile.emoji),
@@ -99,18 +97,9 @@ impl ChatScene {
             let typed = match item.target {
                 Target::Field(2) => Some((&a.profile.fields[2], Wrap::Paragraphs)),
                 Target::Field(i) => a.profile.fields.get(i as usize).map(|d| (d, Wrap::One)),
-                Target::Name => Some((&a.board.name, Wrap::One)),
-                Target::Css => Some((&a.board.css, Wrap::Message(item.input(), false))),
-                Target::Hex => {
-                    kept = Draft::kept(&format!("#{}", a.hex));
-                    Some((&kept, Wrap::One))
-                }
-                Target::Role(i) => {
-                    let new = a.board.role.as_ref().filter(|(j, _)| *j == i);
-                    let new = new.map(|(_, hex)| hex.clone());
-                    let set = || a.current.custom.as_ref().map(|c| c.hex(i));
-                    kept = Draft::kept(&format!("#{}", new.or_else(set).unwrap_or_default()));
-                    Some((&kept, Wrap::One))
+                Target::Looks(knob) => {
+                    kept = self.look_words(knob);
+                    kept.as_ref().map(|words| (words, Wrap::One))
                 }
                 _ => None,
             };
@@ -143,6 +132,7 @@ impl ChatScene {
             tree.plain(Access::Status, l.bar.unwrap_or(l.body), node);
         }
         self.accessible_voice_status(tree, &l);
+        self.accessible_looks_status(tree, &l);
     }
     /// What a control is to a screen reader, and its name where the sheet
     /// draws an icon or a box instead of words.
@@ -150,21 +140,13 @@ impl ChatScene {
         let named = |fallback: &'static str| if label.is_empty() { fallback } else { label };
         match target {
             Target::Nav(page) => (Role::Tab, named(page.labels().0)),
-            Target::Language(_)
-            | Target::Scheme(_)
-            | Target::Preset(_)
-            | Target::Size(_)
-            | Target::Density(_) => (Role::RadioButton, label),
-            Target::Contrast => (Role::Switch, label),
-            Target::Own => (
-                Role::RadioButton,
-                named(tr!("Moja paleta", "My palette", "Meine Palette")),
-            ),
+            Target::Language(_) => (Role::RadioButton, label),
             Target::Switch(_) | Target::Giphy | Target::Startup | Target::Cell(_) => {
                 (Role::Switch, label)
             }
             Target::Fact(_) => (Role::Label, label),
             Target::Voice(knob) => (super::voice::role(knob), label),
+            Target::Looks(knob) => (super::looks::role(knob), label),
             Target::Field(i) => (
                 if i == 2 {
                     Role::MultilineTextInput
@@ -177,31 +159,9 @@ impl ChatScene {
                     web!("account.aboutMe"),
                 ][i.min(2) as usize],
             ),
-            Target::Name => (
-                Role::TextInput,
-                named(tr!("Nazwa palety", "Palette name", "Palettenname")),
-            ),
-            Target::Hex => (
-                Role::TextInput,
-                named(tr!("Kolor akcentu", "Accent colour", "Akzentfarbe")),
-            ),
-            Target::Role(i) => (Role::TextInput, named(role_label(i))),
-            Target::Css => (
-                Role::MultilineTextInput,
-                named(tr!("Kolory CSS", "CSS colors", "CSS-Farben")),
-            ),
             Target::Logout => (Role::Button, named(web!("settings.logout"))),
             Target::Close => (Role::Button, named(tr!("Zamknij", "Close", "Schließen"))),
-            Target::Edit
-            | Target::Import
-            | Target::Export
-            | Target::Apply
-            | Target::Undo
-            | Target::Shade(_)
-            | Target::Blur(_)
-            | Target::Reset
-            | Target::ShowWallpaper
-            | Target::Format(_)
+            Target::Format(_)
             | Target::Picture(_)
             | Target::Unpicture(_)
             | Target::Revert
@@ -220,7 +180,7 @@ impl ChatScene {
         if !self.appearance.open {
             return false;
         }
-        if let Some(moved) = self.question_focus(k) {
+        if let Some(moved) = self.theme_question_focus(k).or_else(|| self.css_focus(k)) {
             return moved;
         }
         let l = self.settings_layout();
@@ -228,7 +188,7 @@ impl ChatScene {
             return false;
         };
         let a = &mut self.appearance;
-        a.focus = Some(item.target);
+        let before = a.focus.replace(item.target);
         a.pressed = None;
         if matches!(item.target, Target::Nav(_)) {
             a.nav_scroll = l.reveal(item.rect);
@@ -236,6 +196,7 @@ impl ChatScene {
         if item.scrolling {
             a.scroll = l.bring(item.rect);
         }
+        self.look_moved(before);
         true
     }
 }

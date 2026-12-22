@@ -24,6 +24,9 @@ pub enum Request {
     Wallpaper(Option<wallpaper::Source>),
     /// A picture set on the crop card.
     Framed(assets::Place, crate::images::crop::Framed),
+    /// Writes the theme to a file with the account's picture, which is at
+    /// this address, in it.
+    ThemeFile(Box<super::appearance::Theme>, String, PathBuf),
     Ownership(Option<Box<ownership::Verified>>),
     Assets(assets::Action),
     Notices(notices::Source, Option<notices::Edit>),
@@ -78,6 +81,8 @@ pub enum Panel {
     /// The account after its wallpaper changed, and whether only the first
     /// frame of an animation was kept.
     Wallpaper(Account, bool),
+    /// The theme is written, and whether its picture could be put in it.
+    ThemeFile(bool),
     Roles(Vec<Role>),
     Commands(Vec<BotCommand>),
     Interaction(String, String),
@@ -545,6 +550,7 @@ pub(crate) async fn execute(api: &Api, scope: &Scope, request: Request) -> Resul
             Panel::Wallpaper(account,first_frame)
         }
         Framed(place,picture)=>assets::framed(api,scope,place,picture).await?,
+        ThemeFile(theme,address,path)=>Panel::ThemeFile(wallpaper::export(api,*theme,&address,path).await?),
         Account=>Panel::Account(read(get("me")).await?),
         Profile{display_name,status,bio,pronouns}=>Panel::UpdatedProfile(read(patch("me",keep_status(json!({"displayName":display_name,"customStatus":status,"bio":bio,"pronouns":pronouns})))).await?),
         Preference(key,enabled)=>{

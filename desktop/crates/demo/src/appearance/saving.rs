@@ -51,8 +51,11 @@ impl ChatScene {
     /// palette is kept through a reset, so it does not count.
     pub(super) fn appearance_is_default(&self) -> bool {
         let t = &self.appearance.current;
+        // The web writes the palette's own accent out.
+        let own = Custom::fork(0).accent;
         let usual = Theme {
             custom: t.custom.clone(),
+            accent: t.accent.filter(|accent| *accent == own),
             ..Default::default()
         };
         *t == usual && self.switch_value(Target::Switch("reducedMotion")) != Some(true)
@@ -146,9 +149,7 @@ impl ChatScene {
     /// A theme from elsewhere than the pane, which follows it.
     fn show_theme(&mut self, theme: Theme) {
         if theme != self.appearance.current {
-            self.appearance.board.sync(&theme);
-            self.apply_theme(theme);
-            self.sync_hex();
+            self.apply_theme(theme)
         }
     }
     /// The theme this device kept for the account that signed in, shown
@@ -187,6 +188,7 @@ impl ChatScene {
 
 #[cfg(test)]
 mod tests {
+    use super::super::looks::Knob;
     use super::super::tests::scene;
     use super::*;
     use stellarr_client::chat_ops::appearance::Backdrop;
@@ -198,12 +200,12 @@ mod tests {
     fn a_run_of_choices_goes_up_once_and_then_nothing_waits() {
         let mut c = scene(1280, 800);
         assert_eq!(c.theme_deadline(), None);
-        for (at, target) in [
-            (1000, Target::Preset(4)),
-            (1300, Target::Size(1)),
-            (1700, Target::Density(true)),
+        for (at, knob) in [
+            (1000, Knob::Tile(4)),
+            (1300, Knob::Size(1)),
+            (1700, Knob::Density(true)),
         ] {
-            c.activate_setting(target);
+            c.looks_action(knob);
             assert!(c.theme_deadline().is_some_and(|due| due <= at));
             assert!(c.poll_theme(at).is_none());
         }
@@ -216,8 +218,8 @@ mod tests {
         assert_eq!(c.theme_deadline(), None);
         assert!(c.poll_theme(9000).is_none());
         // One taken back before it left needs no request.
-        c.activate_setting(Target::Size(0));
-        c.activate_setting(Target::Size(1));
+        c.looks_action(Knob::Size(0));
+        c.looks_action(Knob::Size(1));
         c.poll_theme(9000);
         assert!(c.poll_theme(9500).is_none());
         assert_eq!(c.theme_deadline(), None);
@@ -225,10 +227,10 @@ mod tests {
     #[test]
     fn a_choice_made_while_one_is_on_its_way_waits_for_the_answer() {
         let mut c = scene(1280, 800);
-        c.activate_setting(Target::Preset(4));
+        c.looks_action(Knob::Tile(4));
         c.poll_theme(0);
         assert!(c.poll_theme(500).is_some());
-        c.activate_setting(Target::Preset(2));
+        c.looks_action(Knob::Tile(2));
         c.poll_theme(600);
         assert!(c.poll_theme(5000).is_none());
         assert_eq!(c.theme_deadline(), None);
@@ -241,14 +243,14 @@ mod tests {
     #[test]
     fn a_refused_choice_stays_and_goes_with_the_next_one() {
         let mut c = scene(1280, 800);
-        c.activate_setting(Target::Preset(4));
+        c.looks_action(Knob::Tile(4));
         c.poll_theme(0);
         assert!(c.poll_theme(500).is_some());
         c.theme_saved(false);
         assert_eq!(preset(&c), 4);
         assert!(c.appearance.error.is_none());
         assert!(c.poll_theme(9000).is_none() && c.theme_deadline().is_none());
-        c.activate_setting(Target::Size(1));
+        c.looks_action(Knob::Size(1));
         c.poll_theme(9000);
         let change = c.poll_theme(9500).unwrap();
         assert_eq!((change.before.preset, change.after.preset), (0, 4));
@@ -260,7 +262,7 @@ mod tests {
     #[test]
     fn the_account_answers_under_what_changed_here_meanwhile() {
         let mut c = scene(1280, 800);
-        c.activate_setting(Target::Size(1));
+        c.looks_action(Knob::Size(1));
         let other = Theme {
             preset: 3,
             compact: true,
@@ -280,15 +282,20 @@ mod tests {
     #[test]
     fn restoring_the_defaults_sends_every_setting_until_it_is_saved() {
         let mut c = scene(1280, 800);
-        // There is nothing to restore yet.
-        c.activate_setting(Target::Reset);
+        // There is nothing to restore yet, and the web writes the palette's
+        // own accent out.
+        c.receive_theme(Some(Theme {
+            accent: Some(0x6f65d1),
+            ..Default::default()
+        }));
+        c.looks_action(Knob::Reset);
         assert_eq!(c.theme_deadline(), None);
-        c.activate_setting(Target::Preset(4));
-        c.activate_setting(Target::Reset);
+        c.looks_action(Knob::Tile(4));
+        c.looks_action(Knob::Reset);
         // Refused, it goes with the next choice; then only choices do.
         for (size, reset, saved) in [(0, true, false), (1, true, true), (-1, false, true)] {
             if size != 0 {
-                c.activate_setting(Target::Size(size));
+                c.looks_action(Knob::Size(size));
             }
             c.poll_theme(0);
             let change = c.poll_theme(500).unwrap();
@@ -306,7 +313,7 @@ mod tests {
             c
         };
         let mut c = start();
-        c.activate_setting(Target::Preset(4));
+        c.looks_action(Knob::Tile(4));
         // The app closes at once, and the server cannot be reached.
         assert!(c.flush_theme().is_some());
         let mut c = start();
@@ -331,7 +338,7 @@ mod tests {
     #[test]
     fn a_change_of_server_keeps_the_theme_and_what_is_on_its_way() {
         let mut old = scene(1280, 800);
-        old.activate_setting(Target::Preset(4));
+        old.looks_action(Knob::Tile(4));
         old.poll_theme(0);
         assert!(old.poll_theme(500).is_some());
         let mut c = scene(1280, 800);

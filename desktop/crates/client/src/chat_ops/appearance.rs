@@ -5,7 +5,7 @@ pub mod color;
 mod custom;
 mod file;
 pub mod kept;
-pub use custom::{Custom, ROLES};
+pub use custom::{Custom, Problem, ROLES};
 pub use file::{Imported, Refusal};
 use std::sync::Arc;
 pub const PRESETS: [&str; 6] = [

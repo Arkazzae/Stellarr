@@ -1,10 +1,6 @@
 use super::*;
 use data_encoding::BASE64;
-use std::{
-    fs::File,
-    io::{Read, Write},
-    path::Path,
-};
+use std::{fs::File, io::Read, path::Path};
 /// Room for a palette and an embedded wallpaper.
 const LIMIT: u64 = 12 * 1024 * 1024;
 pub struct Imported {
@@ -75,19 +71,54 @@ impl Imported {
         Ok(Self { custom, wallpaper })
     }
 }
+/// What kind of picture this is, among those a file may carry.
+fn kind(picture: &[u8]) -> Option<&'static str> {
+    use image::ImageFormat::*;
+    match image::guess_format(picture).ok()? {
+        Png => Some("image/png"),
+        Jpeg => Some("image/jpeg"),
+        WebP => Some("image/webp"),
+        _ => None,
+    }
+}
 impl Theme {
-    pub fn export(&self, path: &Path) -> std::io::Result<()> {
+    /// The palette and the accent in use as a file, with the account's
+    /// picture and how it is shown where one is given. Says whether the
+    /// picture is in it. Whoever chose the place agreed to what it replaces.
+    pub fn export(&self, path: &Path, picture: Option<&[u8]>) -> std::io::Result<bool> {
         let custom = self
             .selected()
             .cloned()
             .unwrap_or_else(|| Custom::fork(self.preset));
-        let data = serde_json::to_string_pretty(&custom.export(self.accent))?;
-        let mut f = File::create_new(path)?;
-        writeln!(f, "{data}")
+        let mut file = custom.export(self.accent);
+        let picture = picture
+            .and_then(|data| Some((kind(data)?, data)))
+            .zip(self.wallpaper.as_ref());
+        if let Some(((kind, data), shown)) = &picture {
+            let image = format!("data:{kind};base64,{}", BASE64.encode(data));
+            file["wallpaper"] = json!({"image": image, "shade": shown.shade, "blur": shown.blur});
+        }
+        std::fs::write(path, serde_json::to_string_pretty(&file)? + "\n")?;
+        Ok(picture.is_some())
+    }
+    /// The palette's name without what a file system does not take.
+    pub fn file_name(&self, untitled: &str) -> String {
+        let name = match self.selected() {
+            Some(own) => own.name.clone(),
+            None => Custom::fork(self.preset).name,
+        };
+        let taken = |c: &char| !c.is_control() && !r#"\/:*?"<>|"#.contains(*c);
+        let kept: String = name.chars().filter(taken).collect();
+        let words = kept.split_whitespace().collect::<Vec<_>>().join(" ");
+        let safe = match words.trim_start_matches('.') {
+            "" => untitled,
+            safe => safe,
+        };
+        format!("{safe}.stellarr-theme.json")
     }
 }
 #[test]
-fn file_is_palette_only_and_never_clobbers() {
+fn a_file_carries_the_palette_and_the_picture_and_nothing_else() {
     let path = std::env::temp_dir().join(format!("{}.stellarr-theme.json", uuid::Uuid::new_v4()));
     let theme = Theme {
         preset: 4,
@@ -95,19 +126,31 @@ fn file_is_palette_only_and_never_clobbers() {
         high: true,
         ..Default::default()
     };
-    theme.export(&path).unwrap();
-    assert!(Theme::default().export(&path).is_err());
+    assert!(!theme.export(&path, None).unwrap());
     let imported = Imported::load(&path).unwrap();
     assert_eq!(imported.custom.name, "Amethyst");
     assert_eq!(imported.custom.accent, 0xabcdef);
+    assert!(imported.wallpaper.is_none());
+    // A picture that a file cannot carry stays out, and so does one that the
+    // theme does not show.
+    let png: &[u8] = b"\x89PNG\r\n\x1a\npixels";
+    assert!(!theme.export(&path, Some(png)).unwrap());
+    let shown = Theme {
+        wallpaper: Some(Backdrop {
+            shade: 37,
+            blur: 8,
+            placeholder: Some("dot".into()),
+        }),
+        ..theme
+    };
+    assert!(!shown.export(&path, Some(&b"GIF89a"[..])).unwrap());
+    // Written again over the same file.
+    assert!(shown.export(&path, Some(png)).unwrap());
     let mut v: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-    assert!(v.get("contrast").is_none());
-    let data = BASE64.encode(b"pixels");
-    v["wallpaper"] = json!({"image":format!("data:image/png;base64,{data}"),"shade":37,"blur":8});
-    std::fs::write(&path, v.to_string()).unwrap();
-    let (picture, shown) = Imported::load(&path).unwrap().wallpaper.unwrap();
-    assert_eq!((shown.shade, shown.blur), (37, 8));
-    assert_eq!(*picture, *b"pixels");
+    assert!(v.get("contrast").is_none() && v["wallpaper"].get("placeholder").is_none());
+    let (picture, how) = Imported::load(&path).unwrap().wallpaper.unwrap();
+    assert_eq!((how.shade, how.blur), (37, 8));
+    assert_eq!(*picture, *png);
     v["wallpaper"]["image"] = json!("https://example.test/never-fetch");
     std::fs::write(&path, v.to_string()).unwrap();
     assert!(Imported::load(&path).unwrap().wallpaper.is_none());
@@ -121,4 +164,23 @@ fn file_is_palette_only_and_never_clobbers() {
     assert_eq!(refused(&path), Refusal::TooLarge);
     std::fs::remove_file(&path).unwrap();
     assert_eq!(refused(&path), Refusal::Unreadable);
+}
+#[test]
+fn a_file_is_named_after_the_palette() {
+    let named = |name: &str| {
+        let mut own = Custom::fork(0);
+        own.rename(name);
+        let theme = Theme {
+            own: true,
+            custom: Some(own.into()),
+            ..Default::default()
+        };
+        theme.file_name("Własny motyw")
+    };
+    assert_eq!(named("..Noc: 1/2  *a*"), "Noc 12 a.stellarr-theme.json");
+    assert_eq!(named("?"), "Własny motyw.stellarr-theme.json");
+    assert_eq!(
+        Theme::default().file_name(""),
+        "Midnight.stellarr-theme.json"
+    );
 }

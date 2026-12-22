@@ -139,6 +139,7 @@ messages! {
     ("Obraz SVG nie może być tapetą. Wybierz zdjęcie albo plik PNG, JPEG lub WebP.", "An SVG picture cannot be a wallpaper. Choose a photo or a PNG, JPEG or WebP file.", "Ein SVG-Bild kann keine Tapete sein. Wählen Sie ein Foto oder eine PNG-, JPEG- oder WebP-Datei."),
     ("Tego pliku nie da się odczytać jako obrazu.", "This file cannot be read as a picture.", "Diese Datei kann nicht als Bild gelesen werden."),
     ("Nie udało się zapisać tapety.", "The wallpaper could not be saved.", "Die Tapete konnte nicht gespeichert werden."),
+    ("Nie udało się zapisać pliku.", "The file could not be saved.", "Die Datei konnte nicht gespeichert werden."),
     ("Nie udało się usunąć tapety.", "The wallpaper could not be removed.", "Die Tapete konnte nicht entfernt werden."),
     ("Lista grafik zmieniła się. Sprawdź ją ponownie.", "Image list changed. Check it again.", "Bildliste geändert. Erneut prüfen."),
     ("Ten kod emoji jest już zajęty.", "Emoji code already in use.", "Emoji-Code bereits vergeben."),

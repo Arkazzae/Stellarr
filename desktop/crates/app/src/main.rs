@@ -913,7 +913,9 @@ impl State {
                 for action in actions {
                     let hover = matches!(action, Event::Move(..) | Event::Leave);
                     if self.scene.event(action, now) {
-                        self.redraw(if hover {
+                        let chat = self.scene.shortcut_scene();
+                        let recoloured = chat.is_some_and(stellarr_demo::ChatScene::recoloured);
+                        self.redraw(if hover && !recoloured {
                             Cause::Hover(Role::Main)
                         } else {
                             Cause::Input

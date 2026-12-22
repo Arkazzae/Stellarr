@@ -1,5 +1,4 @@
 use super::rows::{Words, px, snap};
-use super::wallpaper::WALLPAPER;
 use super::*;
 use crate::controls::{Button, Look, Place, State};
 use crate::dialog::VIEW_IN;
@@ -16,26 +15,8 @@ pub(super) enum Target {
     Logout,
     Close,
     Language(usize),
-    Scheme(u8),
-    Preset(usize),
-    Own,
-    Edit,
-    Import,
-    Export,
-    Name,
-    Role(usize),
-    Css,
-    Apply,
-    Undo,
-    Hex,
-    Contrast,
-    Shade(i8),
-    Blur(i8),
-    Size(i8),
-    Density(bool),
-    /// Brings back the account's picture where the theme hides it.
-    ShowWallpaper,
-    Reset,
+    /// A control of the appearance pane.
+    Looks(super::looks::Knob),
     /// Display name, pronouns or bio on the profile pane.
     Field(u8),
     /// Bold, italic or link in the bio toolbar.
@@ -74,17 +55,6 @@ pub(super) struct Item {
     pub label: &'static str,
     pub icon: &'static str,
 }
-impl Item {
-    pub fn input(&self) -> Rect {
-        let r = self.rect;
-        Rect::new(
-            r.x + 8,
-            r.y + 7,
-            r.width.saturating_sub(16),
-            r.height.saturating_sub(14),
-        )
-    }
-}
 /// What a pane shows besides its controls. It scrolls with them.
 pub(super) enum Decor {
     /// A lifted box holding one section's rows.
@@ -110,6 +80,8 @@ pub(super) enum Decor {
     Card(Rect),
     /// What the voice and the sounds panes draw besides their controls.
     Voice(Rect, super::voice::Part),
+    /// The same of the appearance pane.
+    Looks(Rect, super::looks::Part),
 }
 /// A part of a pane that stays in view beside the rest as it scrolls.
 pub(super) struct Pinned {
@@ -245,8 +217,6 @@ pub(super) struct Layout {
     pub bar: Option<Rect>,
     /// The decorations that stay in view, and how far down they moved.
     pinned: Option<(std::ops::Range<usize>, i32)>,
-    sample: i32,
-    titles: Vec<(&'static str, i32, Face)>,
 }
 impl Layout {
     pub fn clip(&self, i: &Item) -> Rect {
@@ -373,14 +343,8 @@ impl ChatScene {
             offset: 0,
             bar,
             pinned: None,
-            sample: 0,
-            titles: vec![],
             shell,
         };
-        if a.page == Page::Appearance {
-            self.appearance_pane(&mut layout);
-            return layout;
-        }
         let shell = &layout.shell;
         let narrow = shell.phone();
         let mut pane = Pane::new(x, 0, content);
@@ -398,7 +362,7 @@ impl ChatScene {
             Page::Voice => self.voice_pane(&mut pane),
             Page::Shortcuts => self.shortcuts_pane(&mut pane),
             Page::Advanced => self.advanced_pane(&mut pane),
-            Page::Appearance => {}
+            Page::Appearance => self.looks_pane(&mut pane),
         }
         layout.max = shell.most(pane.fine(), bar.is_some());
         layout.offset = a.scroll.clamp(0, layout.max);
@@ -432,259 +396,6 @@ impl ChatScene {
         p.near(10);
         p.note(web!("language.interface.description"));
     }
-    fn appearance_pane(&self, l: &mut Layout) {
-        use Target::*;
-        let a = &self.appearance;
-        let (x, content, body) = (l.body.x, l.body.width, l.body);
-        let items = &mut l.items;
-        let mut titles = vec![];
-        let mut y = body.y + 10;
-        let mut group =
-            |name, labels: &[&'static str], n: u32, height: u32, kind: fn(usize) -> Target| {
-                // The web's palette and wallpaper are `.sc-h` sections, the
-                // colours a 13/550 summary, their groups 12/600 `h3`s and the
-                // rest `.frm-lab` rows.
-                let face = match kind(0) {
-                    Target::Preset(_) | Target::Picture(_) | Target::Unpicture(_) => {
-                        Face::new(14, 600)
-                    }
-                    Target::Edit => Face::new(13, 550),
-                    Target::Role(_) => Face::new(12, 600),
-                    _ => Face::new(14, 500),
-                };
-                titles.push((name, y, face));
-                y += 26;
-                let width = (content.saturating_sub((n - 1) * 8)) / n;
-                for (i, label) in labels.iter().enumerate() {
-                    let rect = Rect::new(
-                        x + ((i as u32 % n) * (width + 8)) as i32,
-                        y + ((i as u32 / n) * (height + 8)) as i32,
-                        width,
-                        height,
-                    );
-                    items.push(Item {
-                        rect,
-                        target: kind(i),
-                        scrolling: true,
-                        label,
-                        icon: "",
-                    });
-                }
-                y += ((labels.len() as u32).div_ceil(n) * (height + 8)) as i32 + 10;
-            };
-        group(
-            tr!("Tryb", "Mode", "Modus"),
-            &[
-                tr!("Ciemny", "Dark", "Dunkel"),
-                tr!("Jasny", "Light", "Hell"),
-                "System",
-            ],
-            3,
-            34,
-            |i| Scheme(i as u8),
-        );
-        group(
-            tr!("Paleta", "Palette", "Palette"),
-            &PRESETS.each_ref().map(|p| p.label),
-            if content < 400 { 2 } else { 3 },
-            60,
-            Preset,
-        );
-        group(
-            tr!(
-                "Akcent i kontrast",
-                "Accent and contrast",
-                "Akzent und Kontrast"
-            ),
-            &[
-                "",
-                tr!("Wysoki kontrast", "High contrast", "Hoher Kontrast"),
-            ],
-            2,
-            36,
-            |i| {
-                if i == 0 { Hex } else { Contrast }
-            },
-        );
-        if a.current.custom.is_some() {
-            group(
-                tr!("Moja paleta", "My palette", "Meine Palette"),
-                &[""],
-                1,
-                36,
-                |_| Own,
-            );
-        }
-        group(
-            tr!("Kolory", "Colors", "Farben"),
-            &[
-                if a.board.open {
-                    tr!("Zwiń", "Collapse", "Zuklappen")
-                } else if a.current.own {
-                    tr!("Edytuj", "Edit", "Bearbeiten")
-                } else {
-                    tr!("Kopiuj", "Fork", "Kopieren")
-                },
-                tr!("Import", "Import", "Import"),
-                tr!("Eksport", "Export", "Export"),
-            ],
-            3,
-            36,
-            |i| [Edit, Import, Export][i],
-        );
-        if a.board.open {
-            group(
-                tr!("Nazwa palety", "Palette name", "Palettenname"),
-                &[""],
-                1,
-                38,
-                |_| Name,
-            );
-            let cols = if content < 400 { 2 } else { 3 };
-            group(
-                tr!("Tło", "Backgrounds", "Hintergründe"),
-                &[""; 8],
-                cols,
-                52,
-                Role,
-            );
-            group(tr!("Tekst", "Text", "Text"), &[""; 3], cols, 52, |i| {
-                Role(i + 8)
-            });
-            group(
-                tr!("Obramowania", "Borders", "Rahmen"),
-                &[""; 3],
-                cols,
-                52,
-                |i| Role(i + 11),
-            );
-            group(tr!("Stan", "Status", "Status"), &[""; 4], cols, 52, |i| {
-                Role(i + 14)
-            });
-            group(
-                tr!(
-                    "Kolory CSS · :root",
-                    "CSS colors · :root",
-                    "CSS-Farben · :root"
-                ),
-                &[""],
-                1,
-                body.height.saturating_sub(8).clamp(60, 188),
-                |_| Css,
-            );
-            group(
-                tr!("Deklaracje", "Declarations", "Deklarationen"),
-                &[
-                    tr!("Zastosuj", "Apply", "Anwenden"),
-                    tr!("Cofnij", "Undo", "Verwerfen"),
-                ],
-                2,
-                36,
-                |i| if i == 0 { Apply } else { Undo },
-            );
-        }
-        group(
-            tr!("Tekst wiadomości", "Message text", "Nachrichtentext"),
-            &[
-                tr!("Mały", "Small", "Klein"),
-                tr!("Średni", "Medium", "Mittel"),
-                tr!("Duży", "Large", "Groß"),
-            ],
-            3,
-            36,
-            |i| Size(i as i8 - 1),
-        );
-        group(
-            tr!("Odstępy", "Spacing", "Abstände"),
-            &[
-                tr!("Wygodne", "Cozy", "Locker"),
-                tr!("Zwarte", "Compact", "Kompakt"),
-            ],
-            2,
-            36,
-            |i| Density(i == 1),
-        );
-        // The account's wallpaper picture sits with its shade, as on the web.
-        if a.profile.account.is_some() && self.live.is_some() {
-            let pick = |i: usize| {
-                [
-                    Target::Picture(WALLPAPER),
-                    Target::Unpicture(WALLPAPER),
-                    Target::ShowWallpaper,
-                ][i]
-            };
-            let labels = [
-                web!("theme.wallpaper.change"),
-                web!("theme.wallpaper.remove"),
-                web!("theme.wallpaper.show"),
-            ];
-            let title = web!("theme.wallpaper.title");
-            if !self.has_wallpaper() {
-                group(title, &[web!("theme.wallpaper.choose")], 1, 36, pick);
-            } else if a.current.wallpaper.is_none() {
-                group(title, &labels, 1, 36, pick);
-            } else {
-                group(title, &labels[..2], 2, 36, pick);
-                group(
-                    tr!("Tapeta konta", "Account wallpaper", "Kontohintergrund"),
-                    &["−", "+", "−", "+"],
-                    if content < 500 { 2 } else { 4 },
-                    36,
-                    |i| [Shade(-5), Shade(5), Blur(-4), Blur(4)][i],
-                );
-            }
-        }
-        // The account's reduced motion closes the web's readability section.
-        if self.live.is_some() && a.profile.account.is_some() {
-            let target = Switch("reducedMotion");
-            let mut p = Pane::new(x, y, content);
-            p.open();
-            let detail = format!(
-                "{} {}",
-                web!("preference.reducedMotionDetail"),
-                web!("preference.reducedMotionNote")
-            );
-            let row = p.described(
-                web!("preference.reducedMotion"),
-                detail.into(),
-                self.failed(target),
-                60,
-            );
-            p.item(
-                super::switches::switch_hit(row),
-                target,
-                web!("preference.reducedMotion"),
-            );
-            p.close();
-            items.append(&mut p.items);
-            l.decor.append(&mut p.decor);
-            y = p.y - 20;
-        }
-        let mut p = Pane::new(x, y + 20, content);
-        p.note(web!("theme.appearanceNote"));
-        let reset = Rect::new(x, p.y - 8, 190.min(content), 36);
-        p.item(reset, Reset, web!("common.resetDefaults"));
-        items.append(&mut p.items);
-        l.decor.append(&mut p.decor);
-        y = reset.y + 56;
-        let max = (y + 102 - body.y - body.height as i32).max(0);
-        let offset = a.scroll.clamp(0, max);
-        for i in items.iter_mut() {
-            if i.scrolling {
-                i.rect.y -= offset;
-                if let Shade(d) | Blur(d) = i.target {
-                    if d > 0 {
-                        i.rect.x += i.rect.width.saturating_sub(38) as i32;
-                    }
-                    i.rect.width = 38;
-                }
-            }
-        }
-        l.sample = y;
-        l.max = max;
-        l.offset = offset;
-        l.titles = titles;
-    }
     /// The account's settings over the window, coming in as the web's.
     pub(crate) fn paint_account_settings(&self, s: &mut Surface) {
         let scrim = self.appearance.tones.scrim_strong;
@@ -704,12 +415,7 @@ impl ChatScene {
         }
         self.paint_settings_captions(s, shell, &l.list);
         let pane = s.play("account pane", a.page as u8, &VIEW_IN);
-        s.group_in(l.view, pane, |s| {
-            self.paint_decor(s, &l);
-            if a.page == Page::Appearance {
-                self.paint_sample(s, &l);
-            }
-        });
+        s.group_in(l.view, pane, |s| self.paint_decor(s, &l));
         let saves = |i: &&Item| matches!(i.target, Target::Revert | Target::Commit);
         for item in l.items.iter().filter(|i| !saves(i)) {
             let pose = if item.scrolling { pane } else { Pose::REST };
@@ -719,19 +425,14 @@ impl ChatScene {
             self.paint_settings_bar(s, l.scroll_bar(what), what, &a.grip);
         }
         self.paint_unsaved(s, &l);
-        if let Some(error) = if a.board.loading() {
-            Some(tr!("Plik…", "File…", "Datei…"))
-        } else if self.wallpaper_busy() {
-            Some(web!("theme.wallpaper.uploading"))
-        } else {
-            a.error
-        } {
+        if let Some(error) = a.error {
             let err = Rect::new(b.x, b.y + b.height as i32 - 28, b.width, 28);
             s.rounded(err, 6, PANEL);
             center(s, err, error, 13, Face::regular(13), RED)
         }
         self.draw_bio_emoji(s);
         self.draw_voice_layers(s, &l);
+        self.draw_looks_layers(s, &l);
         self.paint_theme_question(s);
     }
     fn paint_decor(&self, s: &mut Surface, l: &Layout) {
@@ -782,86 +483,23 @@ impl ChatScene {
                 Decor::Voice(r, part) => {
                     self.paint_voice_part(s, Rect::new(r.x, r.y - dy, r.width, r.height), part)
                 }
+                Decor::Looks(r, part) => {
+                    self.paint_looks_part(s, Rect::new(r.x, r.y - dy, r.width, r.height), part)
+                }
             }
-        }
-    }
-    fn paint_sample(&self, s: &mut Surface, l: &Layout) {
-        use Target::*;
-        let a = &self.appearance;
-        let shown = a.current.wallpaper.clone().unwrap_or_default();
-        let b = l.body;
-        let y = l.sample - l.offset;
-        s.rounded(Rect::new(b.x, y, b.width, 88), 12, PANEL);
-        self.wallpaper(s, Rect::new(b.x + 3, y + 3, b.width - 6, 82));
-        let x = b.x + 56;
-        stellarr_ui::icons::avatar(s, 3, b.x + 10, y + 12, 36);
-        // `.msg-head`: the name, then the time on its baseline 8 px after it.
-        stellarr_ui::text::draw_author(s, x, y + 11, "Alicja", LILAC);
-        Face::new(12, 400).tabular().draw(
-            s,
-            x + stellarr_ui::text::author_width("Alicja") as i32 + 8,
-            y + 11 + stellarr_ui::text::baseline(15) - stellarr_ui::text::baseline(12),
-            "18:45",
-            DIM,
-        );
-        draw(
-            s,
-            x,
-            y + 33,
-            tr!("Cześć! Co słychać?", "Hi! How are you?", "Hi! Wie geht’s?"),
-            a.style.size,
-            INK,
-        );
-        draw(
-            s,
-            x,
-            y + 33 + a.style.leading as i32,
-            tr!("Widzimy się jutro?", "See you tomorrow?", "Bis morgen?"),
-            a.style.size,
-            INK,
-        );
-        for pair in l.items.windows(2) {
-            let text = match (pair[0].target, pair[1].target) {
-                (Shade(_), Shade(_)) => {
-                    format!("{} {}%", tr!("Cień", "Shade", "Schatten"), shown.shade)
-                }
-                (Blur(_), Blur(_)) => {
-                    format!("{} {}", tr!("Rozmycie", "Blur", "Unschärfe"), shown.blur)
-                }
-                _ => continue,
-            };
-            let left = pair[0].rect;
-            let start = left.x + left.width as i32;
-            let area = Rect::new(
-                start,
-                left.y,
-                (pair[1].rect.x - start).max(0) as u32,
-                left.height,
-            );
-            center(s, area, &text, 13, Face::regular(13).tabular(), BODY);
-        }
-        for &(name, y, face) in &l.titles {
-            face.draw(s, b.x, y - l.offset, name, BODY)
         }
     }
     /// The button an item is, and whether it cannot be used now. What is
     /// not one of the web's plain buttons is painted on its own.
     fn setting_button(&self, item: &Item) -> Option<(Button<'static>, bool)> {
         use Target::*;
-        use stellarr_client::chat_ops::admin::assets::Picture as Kind;
         let button = |look| Button::new(look, item.label);
         let sheet = match item.target {
             Slot(Page::Encryption, id) => return self.encryption_button(id, item.label),
             Slot(Page::Notifications, _) => button(Look::Plain),
             TestPopup => return Some((self.popup_button(item.label), false)),
-            Apply => button(Look::Primary),
-            Reset => {
-                let reset = button(Look::Quiet).small();
-                return Some((reset, self.appearance_is_default()));
-            }
             Sound => button(Look::Quiet).icon("play", 15),
-            Unpicture(kind) if kind != Kind::Wallpaper => button(Look::Plain),
-            Reload | Unblock(_) | Import | Export | Edit | Undo => button(Look::Plain),
+            Unpicture(_) | Reload | Unblock(_) => button(Look::Plain),
             _ => return None,
         };
         Some((sheet.small(), false))
@@ -873,21 +511,11 @@ impl ChatScene {
             _ => false,
         }
     }
-    /// Whether a choice is the current one: the open pane, the language,
-    /// the mode, the palette and the like.
+    /// Whether a choice is the current one: the open pane or the language.
     pub(super) fn setting_active(&self, target: Target) -> bool {
-        use Target::*;
-        let a = &self.appearance;
-        let t = &a.current;
         match target {
-            Nav(page) => page == a.page,
-            Language(i) => language::current() == language::Locale::ALL[i],
-            Scheme(i) => i == if t.system { 2 } else { u8::from(t.light) },
-            Size(i) => t.size == i,
-            Density(compact) => t.compact == compact,
-            Own => t.own,
-            Contrast => t.high,
-            Preset(i) => !t.own && t.preset == i,
+            Target::Nav(page) => page == self.appearance.page,
+            Target::Language(i) => language::current() == language::Locale::ALL[i],
             _ => false,
         }
     }
@@ -903,21 +531,11 @@ impl ChatScene {
     }
     fn paint_item(&self, s: &mut Surface, l: &Layout, item: &Item) {
         use Target::*;
-        let a = &self.appearance;
-        let t = &a.current;
         let rect = item.rect;
         let (x, y) = (rect.x, rect.y);
-        let focus = a.focus == Some(item.target);
         let state = self.item_state(l, item);
         let hot = state.hot;
         let active = self.setting_active(item.target);
-        let fill = if active {
-            SOFT
-        } else if hot {
-            OVER
-        } else {
-            FIELD
-        };
         if let Some((button, off)) = self.setting_button(item) {
             let kit = self.kit(Place::Sheet, ROOM);
             kit.button(s, rect, &button, State { off, ..state });
@@ -930,6 +548,7 @@ impl ChatScene {
             || self.paint_switch_item(s, item, hot)
             || self.paint_slot_item(s, item, state)
             || self.paint_voice_item(s, item, state)
+            || self.paint_looks_item(s, item, state)
             || self.paint_notification_item(s, item, hot)
         {
             return;
@@ -975,121 +594,7 @@ impl ChatScene {
                     s.border(mark, 11, 2, LINE);
                 }
             }
-            Preset(i) => {
-                let p = &PRESETS[i];
-                let ramp = if a.light() { p.light } else { p.dark };
-                s.rounded(rect, 9, color(ramp[0]));
-                s.rounded(Rect::new(x + 10, y + 9, 20, 20), 10, color(p.accent));
-                s.rounded(
-                    Rect::new(x + 36, y + 11, rect.width / 3, 5),
-                    2,
-                    color(ramp[4]),
-                );
-                s.rounded(
-                    Rect::new(x + 36, y + 21, rect.width / 2, 4),
-                    2,
-                    color(ramp[6]),
-                );
-                Face::new(13, 550).draw(s, x + 10, y + 35, item.label, color(ramp[4]));
-                if active {
-                    icon(
-                        s,
-                        "check",
-                        x + rect.width as i32 - 26,
-                        y + 34,
-                        16,
-                        color(ramp[4]),
-                    );
-                }
-                s.border(
-                    rect,
-                    9,
-                    if active { 2 } else { 1 },
-                    if active || hot { LILAC } else { LINE },
-                );
-            }
-            Name | Css => {
-                s.rounded(rect, 8, FIELD);
-                let d = if item.target == Name {
-                    &a.board.name
-                } else {
-                    &a.board.css
-                };
-                self.paint_draft(s, item.input(), d, "", focus, None);
-            }
-            Role(i) => {
-                if let Some(c) = t.selected() {
-                    let value = c.hex(i);
-                    let shown = a
-                        .board
-                        .role
-                        .as_ref()
-                        .filter(|(j, _)| *j == i)
-                        .map_or(&value, |(_, s)| s);
-                    s.rounded(rect, 8, fill);
-                    let chip = Rect::new(x + 8, y + 10, 26, 32);
-                    s.rounded(
-                        chip,
-                        6,
-                        color(u32::from_str_radix(&value[..6], 16).unwrap()),
-                    );
-                    s.border(chip, 6, 1, LINE);
-                    draw(s, x + 42, y + 6, role_label(i), 12, BODY);
-                    let code = Face::new(11, 400).tabular();
-                    code.draw(s, x + 42, y + 25, &format!("#{shown}"), INK);
-                }
-            }
-            Own => {
-                if let Some(c) = &t.custom {
-                    s.rounded(rect, 8, fill);
-                    s.rounded(Rect::new(x + 9, y + 8, 20, 20), 6, color(c.accent));
-                    s.with_clip(rect, |s| {
-                        Face::new(13, 550).draw(
-                            s,
-                            x + 39,
-                            y + centred(13, rect.height),
-                            if c.name.is_empty() {
-                                tr!("Własna", "Custom", "Eigene")
-                            } else {
-                                &c.name
-                            },
-                            INK,
-                        )
-                    });
-                    if active {
-                        s.border(rect, 8, 1, LILAC);
-                    }
-                }
-            }
-            Hex => {
-                s.rounded(rect, 8, FIELD);
-                s.rounded(Rect::new(x + 9, y + 8, 20, 20), 6, a.colors[7]);
-                let ty = y + centred(14, rect.height);
-                draw(s, x + 37, ty, &format!("#{}", a.hex), 14, INK);
-            }
-            _ => {
-                s.rounded(rect, 8, fill);
-                if active {
-                    s.border(rect, 8, 1, LILAC);
-                }
-                // The sizes show themselves and contrast is a switch row on
-                // the web; the mode and spacing are its 12/600 pill items.
-                let (size, face) = match item.target {
-                    Size(size) => {
-                        let theme = Theme {
-                            size,
-                            ..Default::default()
-                        };
-                        let face = Type::from(theme).face();
-                        (face.size(), face)
-                    }
-                    Contrast => (14, Face::regular(14)),
-                    Scheme(_) | Density(_) => (12, Face::new(12, 600)),
-                    _ => (13, Face::new(13, 550)),
-                };
-                let ink = if active { LILAC } else { INK };
-                center(s, rect, item.label, size, face, ink);
-            }
+            _ => {}
         }
         if state.focus {
             self.kit(Place::Sheet, ROOM).ring(s, rect, 8);
@@ -1144,23 +649,22 @@ fn actions_fit_the_panel_and_keyboard_navigation_scrolls() {
                 .settings_layout()
                 .items
                 .iter()
-                .any(|i| i.target == Target::Unpicture(Picture::Wallpaper))
+                .any(|i| i.target == Target::Looks(super::looks::Knob::Remove))
         );
         let l = scene.settings_layout();
         for i in &l.items {
-            let size = if let Target::Size(index) = i.target {
-                (15 + index) as u32
-            } else if !i.icon.is_empty() {
-                15
-            } else {
-                14
-            };
+            let size = if i.icon.is_empty() { 14 } else { 15 };
             let lead = if i.icon.is_empty() { 10 } else { 39 };
-            // A switch names itself for the keyboard but draws no text.
+            // A switch names itself for the keyboard but draws no text, and
+            // the appearance pane's own controls are measured in theirs.
             if !i.label.is_empty()
                 && !matches!(
                     i.target,
-                    Target::Nav(_) | Target::Switch(_) | Target::Cell(_) | Target::Fact(_)
+                    Target::Nav(_)
+                        | Target::Switch(_)
+                        | Target::Cell(_)
+                        | Target::Fact(_)
+                        | Target::Looks(_)
                 )
             {
                 assert!(
@@ -1193,27 +697,4 @@ fn actions_fit_the_panel_and_keyboard_navigation_scrolls() {
         scene.draw(&mut recorder);
         assert!(!recorder.commands().is_empty());
     }
-}
-
-pub(super) fn role_label(i: usize) -> &'static str {
-    [
-        tr!("Najciemniejsze", "Darkest", "Dunkelste"),
-        tr!("Ciemne", "Dark", "Dunkel"),
-        tr!("Główne", "Primary", "Primär"),
-        tr!("Drugie", "Secondary", "Sekundär"),
-        tr!("Trzecie", "Tertiary", "Tertiär"),
-        tr!("Wskazanie", "Hover", "Hover"),
-        tr!("Aktywne", "Active", "Aktiv"),
-        tr!("Pływające", "Floating", "Schwebend"),
-        tr!("Zwykły", "Normal", "Normal"),
-        tr!("Wyciszony", "Muted", "Gedämpft"),
-        tr!("Blady", "Faint", "Blass"),
-        tr!("Subtelne", "Subtle", "Dezent"),
-        tr!("Domyślne", "Default", "Standard"),
-        tr!("Silne", "Strong", "Stark"),
-        tr!("Sukces", "Success", "Erfolg"),
-        tr!("Ostrzeżenie", "Warning", "Warnung"),
-        tr!("Błąd", "Danger", "Gefahr"),
-        "Info",
-    ][i]
 }

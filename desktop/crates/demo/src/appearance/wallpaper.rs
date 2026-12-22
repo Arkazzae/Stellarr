@@ -3,7 +3,6 @@
 //! then recorded in the theme, a picture from a theme file is asked about,
 //! and so is taking the picture away. Midnight and "Restore defaults" hide
 //! it and leave it on the account.
-use super::question::Asked;
 use super::*;
 use stellarr_client::chat_ops::admin::{Panel, Request, assets::Picture};
 use stellarr_client::chat_ops::appearance::Backdrop;
@@ -19,6 +18,14 @@ pub(super) enum Task {
     /// The new picture, and how it is shown when a file says so.
     Upload(Source, Option<Backdrop>),
     Remove,
+    /// The theme as a file at this place, with the picture in it.
+    Export(std::path::PathBuf),
+}
+impl Task {
+    /// Its row is the theme file's and not the picture's.
+    fn of_file(&self) -> bool {
+        matches!(self, Self::Export(_) | Self::Upload(Source::Bytes(_), _))
+    }
 }
 
 impl ChatScene {
@@ -30,47 +37,37 @@ impl ChatScene {
         let account = self.appearance.profile.account.as_ref()?;
         WALLPAPER.url(account)
     }
-    pub(super) fn wallpaper_busy(&self) -> bool {
-        let a = &self.appearance;
-        matches!(a.picture, Some(Task::Upload(..)))
-    }
-    pub(super) fn wallpaper_action(&mut self, target: Target) {
-        if self.appearance.picture.is_some() {
-            return;
-        }
-        match target {
-            Target::Unpicture(_) => self.ask_theme_question(Asked::RemoveWallpaper, None),
-            _ => {
-                self.appearance.profile.browsing = Some(WALLPAPER);
-                self.action = Some(Action::BrowseImage);
-            }
-        }
+    pub(super) fn choose_wallpaper(&mut self) {
+        self.appearance.profile.browsing = Some(WALLPAPER);
+        self.action = Some(Action::BrowseImage);
     }
     pub(crate) fn wallpaper_picked(&mut self, path: std::path::PathBuf) {
         self.change_wallpaper(Task::Upload(Source::File(path), None));
     }
     pub(super) fn change_wallpaper(&mut self, task: Task) {
-        self.appearance.error = None;
+        self.appearance.looks.tell(task.of_file(), None);
         self.appearance.picture = Some(task);
         self.send_wallpaper();
     }
     /// Sends the change once no other request of the sheet is on its way.
     pub(super) fn send_wallpaper(&mut self) {
-        let p = &mut self.appearance.profile;
-        if self.live.is_none() || p.waiting.is_some() || self.action.is_some() {
+        let waiting = self.appearance.profile.waiting.is_some();
+        if self.live.is_none() || waiting || self.action.is_some() {
             return;
         }
-        let source = match &self.appearance.picture {
+        let request = match &self.appearance.picture {
             None => return,
-            Some(Task::Remove) => None,
-            Some(Task::Upload(source, _)) => Some(source.clone()),
+            Some(Task::Remove) => Request::Wallpaper(None),
+            Some(Task::Upload(source, _)) => Request::Wallpaper(Some(source.clone())),
+            Some(Task::Export(path)) => {
+                let theme = Box::new(self.appearance.current.clone());
+                let address = self.account_wallpaper().unwrap_or_default().to_owned();
+                Request::ThemeFile(theme, address, path.clone())
+            }
         };
         self.appearance.picture_sent = true;
-        p.waiting = Some(self.active);
-        self.action = Some(Action::Chat(
-            self.active,
-            Op::Admin(Request::Wallpaper(source)),
-        ));
+        self.appearance.profile.waiting = Some(self.active);
+        self.action = Some(Action::Chat(self.active, Op::Admin(request)));
     }
     /// Whether the sheet's answer now due is the picture's.
     pub(super) fn wallpaper_answers(&self) -> bool {
@@ -78,22 +75,30 @@ impl ChatScene {
     }
     pub(super) fn wallpaper_answer(&mut self, result: ResultView) {
         self.appearance.picture_sent = false;
-        let task = self.appearance.picture.take();
+        let Some(task) = self.appearance.picture.take() else {
+            return;
+        };
+        let looks = &mut self.appearance.looks;
+        let of_file = task.of_file();
         let (account, first_frame) = match result {
             ResultView::Admin(Panel::Wallpaper(account, first_frame)) => (account, first_frame),
+            ResultView::Admin(Panel::ThemeFile(whole)) => {
+                let unread = web!("theme.file.wallpaperUnreadable");
+                return looks.tell(of_file, (!whole).then_some((unread, true)));
+            }
             ResultView::Error(error) => {
-                self.appearance.error = Some(language::worker_message(error));
-                return;
+                let why = language::worker_message(error);
+                return looks.tell(of_file, Some((why, true)));
             }
             _ => return,
         };
-        self.take_account(account);
         if first_frame {
-            self.appearance.error = Some(web!("theme.wallpaper.firstFrame"));
+            looks.tell(of_file, Some((web!("theme.wallpaper.firstFrame"), false)));
         }
+        self.take_account(account);
         let mut theme = self.appearance.current.clone();
         theme.wallpaper = match task {
-            Some(Task::Upload(_, shown)) => Some(Backdrop {
+            Task::Upload(_, shown) => Some(Backdrop {
                 // The stand-in is of the picture before this one.
                 placeholder: None,
                 ..shown.or(theme.wallpaper).unwrap_or_default()
@@ -117,6 +122,7 @@ impl ChatScene {
 
 #[cfg(test)]
 mod tests {
+    use super::super::looks::Knob;
     use super::super::tests::scene;
     use super::*;
     use stellarr_client::chat_ops::admin::Account;
@@ -139,13 +145,13 @@ mod tests {
     #[test]
     fn a_picked_picture_goes_up_at_once_and_is_shown_when_the_account_has_it() {
         let mut c = scene(1280, 800);
-        c.activate_setting(Target::Picture(Picture::Wallpaper));
+        c.looks_action(Knob::Choose);
         assert_eq!(c.take_action(), Some(Action::BrowseImage));
         c.image_selected("/tmp/view.png".into(), || {});
         let source = Source::File("/tmp/view.png".into());
         assert_eq!(picture(&mut c), Some(Request::Wallpaper(Some(source))));
         // One change at a time, and nothing is recorded before the answer.
-        c.activate_setting(Target::Picture(Picture::Wallpaper));
+        c.looks_action(Knob::Choose);
         assert!(c.take_action().is_none());
         assert_eq!(c.appearance.current.wallpaper, None);
         answer(&mut c, Some("/assets/1"));
@@ -179,7 +185,13 @@ mod tests {
             0,
             ResultView::Error("Tego pliku nie da się odczytać jako obrazu."),
         );
-        assert!(c.appearance.error.is_some() && !c.wallpaper_busy());
+        assert!(
+            c.appearance
+                .looks
+                .picture_note
+                .is_some_and(|(_, failed)| failed)
+        );
+        assert!(c.appearance.picture.is_none());
         assert_eq!(c.appearance.current, before);
     }
     #[test]
@@ -199,12 +211,12 @@ mod tests {
         c.wallpaper_picked("/tmp/view.png".into());
         c.take_action();
         answer(&mut c, Some("/assets/1"));
-        c.activate_setting(Target::Preset(0));
+        c.looks_action(Knob::Tile(0));
         assert_eq!(c.appearance.current.wallpaper, None);
         assert!(c.has_wallpaper());
 
         for (key, asked) in [(Key::Escape, false), (Key::Enter, true)] {
-            c.activate_setting(Target::Unpicture(Picture::Wallpaper));
+            c.looks_action(Knob::Remove);
             c.event(Event::Tab { reverse: false }, 0);
             c.event(Event::Key(key), 0);
             let request = picture(&mut c);

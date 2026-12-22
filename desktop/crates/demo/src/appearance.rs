@@ -3,10 +3,10 @@ use super::*;
 use crate::controls::{Button, Look, Place, State};
 use crate::settings_frame::{Dragged, Grip, Scroller, SettingsShell};
 mod access;
-mod board;
 use std::sync::Arc;
 use stellarr_client::chat_ops::appearance::color::{mixed, neutral};
 use stellarr_client::chat_ops::appearance::{Change, Custom, Refusal, Theme};
+mod looks;
 mod presets;
 use presets::PRESETS;
 mod tones;
@@ -28,7 +28,6 @@ use pages::Page;
 use pane::Target;
 pub use switches::describe_app;
 pub(crate) use voice::{modifier_alone, refusal};
-use wallpaper::WALLPAPER;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct Type {
@@ -103,7 +102,10 @@ impl Type {
     }
     /// The web's `--msg-size` at weight 400: 13.5, 15 and 16.5 px.
     pub fn face(self) -> stellarr_ui::text::Face {
-        let face = |size| stellarr_ui::text::Face::new(size, 400);
+        self.weighing(400)
+    }
+    fn weighing(self, weight: u16) -> stellarr_ui::text::Face {
+        let face = |size| stellarr_ui::text::Face::new(size, weight);
         match self.size {
             14 => face(13).and_a_half(),
             16 => face(16).and_a_half(),
@@ -278,7 +280,9 @@ pub(super) struct Appearance {
     pub tones: Tones,
     pub style: Type,
     current: Theme,
-    board: board::Board,
+    /// The colours changed since the windows were last asked to redraw.
+    recoloured: bool,
+    looks: looks::Looks,
     saving: saving::Saving,
     /// The account's picture on its way there, or off it.
     picture: Option<wallpaper::Task>,
@@ -291,7 +295,6 @@ pub(super) struct Appearance {
     focus: Option<Target>,
     pressed: Option<Target>,
     scroll: i32,
-    hex: String,
     error: Option<&'static str>,
     profile: profile::Profile,
     switches: switches::Switches,
@@ -316,19 +319,18 @@ impl Appearance {
         }
     }
     pub fn cursor(&self) -> Cursor {
-        if matches!(
-            self.focus,
-            Some(Target::Hex | Target::Role(_) | Target::Css | Target::Name | Target::Field(_))
-        ) {
-            Cursor::Text
-        } else {
-            Cursor::Pointer
-        }
+        let typed = match self.focus {
+            Some(Target::Field(_)) => true,
+            Some(Target::Looks(knob)) => knob.typed(),
+            _ => false,
+        };
+        if typed { Cursor::Text } else { Cursor::Pointer }
     }
 }
 impl ChatScene {
     fn apply_theme(&mut self, theme: Theme) {
         let a = &mut self.appearance;
+        a.recoloured = true;
         a.current = theme.clone();
         a.colors = palette(theme.clone(), a.light());
         a.tones = Tones::of(&theme, a.light());
@@ -345,19 +347,16 @@ impl ChatScene {
             self.fit_room();
         }
     }
+    /// Whether the colours changed since this was asked last: a slider or
+    /// the colour card then changes every window while the pointer moves.
+    pub fn recoloured(&mut self) -> bool {
+        std::mem::take(&mut self.appearance.recoloured)
+    }
     pub fn system_scheme(&mut self, light: bool) {
         self.appearance.system_light = light;
         if self.appearance.current.system {
             self.apply_theme(self.appearance.current.clone())
         }
-    }
-    fn sync_hex(&mut self) {
-        let t = self.appearance.current.clone();
-        self.appearance.hex = format!(
-            "{:06x}",
-            t.accent
-                .unwrap_or_else(|| t.selected().map_or(PRESETS[t.preset].accent, |c| c.accent))
-        );
     }
     /// The gear beside the account opens the pane the web opens: the
     /// profile, or the appearance where there is no account.
@@ -366,8 +365,8 @@ impl ChatScene {
     }
     fn open_settings(&mut self, page: Option<Page>) {
         let live = self.live.is_some();
+        self.leave_looks();
         let a = &mut self.appearance;
-        a.board.cancel();
         a.open = true;
         a.page = page.unwrap_or(if live {
             Page::Account
@@ -387,7 +386,6 @@ impl ChatScene {
         a.focus = None;
         a.pressed = None;
         a.error = None;
-        self.sync_hex();
         self.load_profile();
         // A narrow strip starts scrolled to the selected tab.
         let l = self.settings_layout();
@@ -402,18 +400,14 @@ impl ChatScene {
     }
     pub(super) fn close_settings(&mut self) {
         self.close_bio_emoji();
-        self.appearance.board.cancel();
+        self.leave_looks();
         self.appearance.profile.close();
         self.encryption_left();
         self.appearance.open = false;
     }
     fn activate_setting(&mut self, target: Target) {
         use Target::*;
-        let mut t = self.appearance.current.clone();
         let a = &mut self.appearance;
-        if a.board.loading() && !matches!(target, Close) {
-            return;
-        }
         // Typed profile changes hold the sheet, as the web's save bar does,
         // until they are saved or put back.
         let leaving = matches!(target, Close | Logout) || matches!(target, Nav(p) if p != a.page);
@@ -427,208 +421,61 @@ impl ChatScene {
         }
         let a = &mut self.appearance;
         match target {
-            Field(_) => return,
-            Target::Picture(WALLPAPER) | Unpicture(WALLPAPER) => {
-                self.wallpaper_action(target);
-                return;
-            }
+            Field(_) => {}
+            Looks(knob) => self.looks_action(knob),
             Format(_) | Target::Picture(_) | Unpicture(_) | Revert | Commit | Reload => {
-                self.profile_action(target);
-                return;
+                self.profile_action(target)
             }
             Switch(_) | Giphy | Startup | Unblock(_) | Shortcut(_) => {
                 a.error = None;
-                self.switch_action(target);
-                return;
+                self.switch_action(target)
             }
             Voice(knob) => {
                 a.error = None;
-                self.voice_action(knob);
-                return;
+                self.voice_action(knob)
             }
             Cell(_) | Fact(_) | Sound | TestPopup => {
                 a.error = None;
-                self.notification_action(target);
-                return;
+                self.notification_action(target)
             }
-            Slot(Page::Encryption, id) => {
-                self.encryption_action(id);
-                return;
-            }
+            Slot(Page::Encryption, id) => self.encryption_action(id),
             Slot(Page::Notifications, id) => {
                 a.error = None;
-                self.notification_slot(id);
-                return;
+                self.notification_slot(id)
             }
-            Slot(page, id) => {
-                self.security_action(page, id);
-                return;
-            }
-            Import => {
-                self.action = Some(Action::ImportTheme);
-                return;
-            }
-            Export => {
-                self.action = Some(Action::ExportTheme);
-                return;
-            }
-            Own => {
-                t.own = true;
-                t.preset = 0;
-                t.accent = None;
-                a.board.sync(&t);
-            }
-            // A ready palette is changed as a copy, which becomes one's own.
-            Edit if !t.own => {
-                self.ask_to_replace_theme(question::Asked::Copy(t.preset));
-                return;
-            }
-            Edit => {
-                a.board.open = !a.board.open;
-                a.board.sync(&t);
-                self.apply_theme(t);
-                self.sync_hex();
-                self.scroll_to_board();
-                return;
-            }
-            Apply => {
-                let Some(c) = t
-                    .selected()
-                    .and_then(|c| c.from_declarations(&a.board.css.body))
-                else {
-                    a.error = Some(tr!(
-                        "Sprawdź kolory i składnię CSS",
-                        "Check colors and CSS syntax",
-                        "CSS und Farben prüfen"
-                    ));
-                    return;
-                };
-                t.custom = Some(c.into());
-                t.accent = None;
-                t.system = false;
-                t.light = false;
-                a.board.sync(&t);
-            }
-            Undo => {
-                a.board.sync(&t);
-            }
-            Name | Role(_) | Css => return,
-            Nav(page) if a.page == page => return,
+            Slot(page, id) => self.security_action(page, id),
+            Nav(page) if a.page == page => {}
             Nav(page) => {
-                a.board.cancel();
+                self.leave_looks();
+                let a = &mut self.appearance;
                 a.page = page;
                 a.focus = Some(target);
                 a.pressed = None;
                 a.scroll = 0;
                 a.error = None;
-                self.entered_page();
-                return;
+                self.entered_page()
             }
-            Close => {
-                self.close_settings();
-                return;
-            }
+            Close => self.close_settings(),
             Logout => {
                 self.close_settings();
-                self.action = Some(Action::Logout);
-                return;
+                self.action = Some(Action::Logout)
             }
-            Language(i) => {
-                self.pick_locale(language::Locale::ALL[i]);
-                return;
-            }
-            Preset(i) => {
-                a.board.cancel();
-                t.own = false;
-                t.preset = i;
-                t.accent = None;
-                // Midnight is the default look, which has no picture.
-                if i == 0 {
-                    t.wallpaper = None
-                }
-            }
-            Scheme(i) => {
-                t.system = i == 2;
-                t.light = i == 1
-            }
-            Contrast => t.high = !t.high,
-            Shade(delta) => {
-                if let Some(shown) = &mut t.wallpaper {
-                    shown.shade = shown.shade.saturating_add_signed(delta).min(100)
-                }
-            }
-            Blur(delta) => {
-                if let Some(shown) = &mut t.wallpaper {
-                    shown.blur = shown.blur.saturating_add_signed(delta).min(24)
-                }
-            }
-            ShowWallpaper => {
-                t.wallpaper.get_or_insert_default();
-            }
-            Size(i) => t.size = i,
-            Density(compact) => t.compact = compact,
-            // Everything this pane shows, reduced motion included.
-            Reset => {
-                if self.appearance_is_default() {
-                    return;
-                }
-                let a = &mut self.appearance;
-                a.board.cancel();
-                a.error = None;
-                self.restore_theme();
-                self.sync_hex();
-                let still = Target::Switch("reducedMotion");
-                if self.switch_value(still) == Some(true) {
-                    self.switch_action(still)
-                }
-                return;
-            }
-            Hex => return,
+            Language(i) => self.pick_locale(language::Locale::ALL[i]),
         }
-        self.appearance.error = None;
-        self.choose_theme(t);
-        self.sync_hex();
     }
     pub(super) fn appearance_event(&mut self, e: Event) {
-        if self.theme_question_event(&e) {
+        if self.theme_question_event(&e) || self.looks_event(&e) {
             return;
         }
-        let field = self.appearance.focus;
+        let before = self.appearance.focus;
         self.pane_event(e);
-        // A code left half typed goes back to the colour in use.
-        if self.appearance.focus != field {
-            self.appearance.board.role = None;
-            self.sync_hex();
-        }
+        self.look_moved(before);
     }
     fn pane_event(&mut self, e: Event) {
-        if self.appearance.board.loading()
-            && !matches!(
-                e,
-                Event::Key(Key::Escape) | Event::Move(..) | Event::Up | Event::Down
-            )
-        {
-            return;
-        }
-        if self.appearance.board.pending
-            && matches!(self.appearance.focus, Some(Target::Role(_) | Target::Hex))
-            && matches!(
-                e,
-                Event::Text(_) | Event::Key(Key::Delete | Key::Backspace | Key::SelectAll)
-            )
-        {
-            self.appearance.error = Some(tr!(
-                "Zastosuj lub cofnij CSS",
-                "Apply or undo CSS",
-                "CSS anwenden oder verwerfen"
-            ));
-            return;
-        }
         if matches!(e, Event::Move(..)) {
             self.settings_follow_up();
         }
         if self.bio_emoji_event(&e)
-            || self.board_key(&e)
             || self.profile_key(&e)
             || self.security_key(&e)
             || self.encryption_key(&e)
@@ -664,17 +511,6 @@ impl ChatScene {
             Event::Down => {
                 a.pressed = hit(self.pointer);
                 a.focus = a.pressed;
-                if let Some(target @ (Target::Css | Target::Name)) = a.focus
-                    && let Some(item) = items.iter().find(|it| it.target == target)
-                    && let Some((x, y)) = self.pointer
-                {
-                    let draft = if target == Target::Name {
-                        &mut a.board.name
-                    } else {
-                        &mut a.board.css
-                    };
-                    draft.point_draft(item.input(), x, y);
-                }
                 if let Some(Target::Field(_)) = a.focus
                     && let Some(item) = items.iter().find(|it| Some(it.target) == a.focus)
                     && let Some((x, y)) = self.pointer
@@ -684,9 +520,6 @@ impl ChatScene {
             }
             Event::Up => activate = a.pressed.take().filter(|v| Some(*v) == hit(self.pointer)),
             Event::Key(Key::Escape) => activate = Some(Target::Close),
-            Event::Key(Key::Submit) if a.focus == Some(Target::Css) => {
-                activate = Some(Target::Apply)
-            }
             Event::Key(Key::Enter) => activate = a.focus,
             Event::Scroll(delta) => {
                 let (nav, list) = (layout.shell.nav, &layout.list);
@@ -707,12 +540,14 @@ impl ChatScene {
                     Event::Tab { reverse: true } | Event::Key(Key::Left | Key::Up)
                 );
                 let n = items.len();
-                let i = items
-                    .iter()
-                    .position(|it| Some(it.target) == a.focus)
-                    .map_or(if prev { n - 1 } else { 0 }, |i| {
-                        if prev { (i + n - 1) % n } else { (i + 1) % n }
-                    });
+                let next = |i: usize| if prev { (i + n - 1) % n } else { (i + 1) % n };
+                let focus = self.appearance.focus;
+                let from = items.iter().position(|it| Some(it.target) == focus);
+                let mut i = from.map_or(if prev { n - 1 } else { 0 }, next);
+                while !self.look_stop(items, items[i].target) {
+                    i = next(i)
+                }
+                let a = &mut self.appearance;
                 let item = &items[i];
                 a.focus = Some(item.target);
                 if matches!(item.target, Target::Nav(_)) {
@@ -720,37 +555,6 @@ impl ChatScene {
                 }
                 if item.scrolling {
                     a.scroll = layout.bring(item.rect)
-                }
-            }
-            Event::Text(_) | Event::Key(Key::Backspace | Key::Delete | Key::SelectAll)
-                if a.focus == Some(Target::Hex) =>
-            {
-                if let Event::Text(value) = e {
-                    let s = value.trim().trim_start_matches('#');
-                    if s.len() > 6 || !s.bytes().all(|c| c.is_ascii_hexdigit()) {
-                        return;
-                    }
-                    if a.hex.len() == 6 || s.len() == 6 {
-                        a.hex.clear()
-                    }
-                    if a.hex.len() + s.len() <= 6 {
-                        a.hex.push_str(s)
-                    }
-                } else if matches!(e, Event::Key(Key::Backspace)) {
-                    a.hex.pop();
-                } else {
-                    a.hex.clear()
-                }
-                if a.hex.len() == 6
-                    && let Ok(value) = u32::from_str_radix(&a.hex, 16)
-                {
-                    a.error = None;
-                    let mut t = a.current.clone();
-                    t.accent = Some(value);
-                    if t.own {
-                        a.board.sync(&t);
-                    }
-                    self.choose_theme(t);
                 }
             }
             _ => {}
@@ -884,112 +688,6 @@ mod tests {
                     }
                 }
             }
-        }
-    }
-    /// Every choice shows at once and stays, however the sheet is left.
-    #[test]
-    fn choices_stay_when_the_sheet_closes_and_no_dialog_opens() {
-        let mut c = scene(1280, 800);
-        let rect = c
-            .settings_layout()
-            .items
-            .into_iter()
-            .find(|it| it.target == Target::Hex)
-            .unwrap()
-            .rect;
-        for e in [
-            Event::Move(rect.x + 4, rect.y + 4),
-            Event::Down,
-            Event::Up,
-            Event::Text("#17AFA0".into()),
-        ] {
-            c.event(e, 0);
-        }
-        c.activate_setting(Target::Size(1));
-        c.activate_setting(Target::Nav(Page::Language));
-        assert_eq!(c.appearance.page, Page::Language);
-        c.event(Event::Key(Key::Escape), 0);
-        assert!(!c.appearance.open && !c.tools.is_open());
-        assert!(c.take_action().is_none());
-        let chosen = Theme {
-            accent: Some(0x17afa0),
-            size: 1,
-            ..Default::default()
-        };
-        assert_eq!(c.appearance.current, chosen);
-        // A code left half typed is not a colour.
-        open(&mut c, Some(Page::Appearance));
-        c.appearance.focus = Some(Target::Hex);
-        c.event(Event::Text("12".into()), 0);
-        c.event(Event::Tab { reverse: false }, 0);
-        assert_eq!(c.appearance.hex, "17afa0");
-        assert_eq!(c.appearance.current, chosen);
-    }
-    #[test]
-    fn a_file_read_after_the_sheet_closed_changes_nothing() {
-        let path = std::env::temp_dir().join(format!(
-            "{}.stellarr-theme.json",
-            stellarr_client::new_message_id()
-        ));
-        Theme {
-            preset: 4,
-            ..Default::default()
-        }
-        .export(&path)
-        .unwrap();
-        let mut c = scene(800, 600);
-        for closed in [true, false] {
-            let (tx, rx) = std::sync::mpsc::channel();
-            c.theme_file(path.clone(), false, move || tx.send(()).unwrap());
-            rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
-            if closed {
-                c.activate_setting(Target::Close);
-                open(&mut c, Some(Page::Appearance));
-                assert!(!c.receive_theme_file());
-                assert_eq!(c.appearance.current, Theme::default());
-            } else {
-                assert!(c.receive_theme_file());
-                assert_eq!(c.appearance.current.selected().unwrap().name, "Amethyst");
-                assert!(c.theme_deadline().is_some());
-            }
-        }
-        std::fs::remove_file(path).unwrap();
-    }
-    #[test]
-    fn edit_roles_apply_tokens_and_restore_the_defaults() {
-        for (w, h) in [(320, 320), (320, 620), (1280, 800)] {
-            let mut c = scene(w, h);
-            c.activate_setting(Target::Edit);
-            assert_eq!(c.appearance.focus, Some(Target::Name));
-            assert_ne!(c.appearance.current.selected().unwrap().name, "Midnight");
-            c.event(Event::Key(Key::SelectAll), 0);
-            c.event(Event::Text("Laguna".into()), 0);
-            for _ in 0..3 {
-                c.event(Event::Tab { reverse: false }, 0);
-            }
-            assert_eq!(c.appearance.focus, Some(Target::Role(2)));
-            c.event(Event::Text("#124256".into()), 0);
-            assert_eq!(c.appearance.colors[0], color(0x124256));
-            for _ in 0..16 {
-                c.event(Event::Tab { reverse: false }, 0);
-            }
-            assert_eq!(c.appearance.focus, Some(Target::Css));
-            c.event(Event::Key(Key::SelectAll), 0);
-            c.event(Event::Text(":root { --palette-danger: red; }".into()), 0);
-            c.activate_setting(Target::Apply);
-            assert!(c.appearance.error.is_some());
-            assert_eq!(c.appearance.colors[0], color(0x124256));
-            c.event(Event::Key(Key::SelectAll), 0);
-            c.event(
-                Event::Text(":root { --palette-background-primary: #124; }".into()),
-                0,
-            );
-            c.activate_setting(Target::Apply);
-            assert_eq!(c.appearance.colors[0], color(0x112244));
-            c.activate_setting(Target::Reset);
-            assert!(!c.appearance.current.own);
-            c.activate_setting(Target::Own);
-            assert_eq!(c.appearance.current.selected().unwrap().name, "Laguna");
         }
     }
     #[test]
@@ -1297,20 +995,7 @@ mod tests {
             let mut s = Surface::new(w, h);
             c.draw(&mut s);
             if preset == 1 {
-                c.activate_setting(Target::Edit);
-                c.event(Event::Key(Key::SelectAll), 0);
-                c.event(Event::Text("Laguna".into()), 0);
-                for (i, color) in [
-                    (2, "152f39"),
-                    (3, "10232b"),
-                    (4, "0b1c21"),
-                    (5, "24434d"),
-                    (6, "285460"),
-                ] {
-                    c.appearance.focus = Some(Target::Role(i));
-                    c.event(Event::Text(color.into()), 0);
-                }
-                c.appearance.focus = Some(Target::Role(2));
+                c.appearance.looks.open_board();
                 c.draw(&mut s);
             }
             let path = dir.join(format!("appearance-{w}-{preset}.ppm"));

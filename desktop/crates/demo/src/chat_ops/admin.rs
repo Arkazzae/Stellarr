@@ -46,6 +46,7 @@ impl ChatScene {
             | Panel::Webhooks(_)
             | Panel::Bots(_)
             | Panel::Access(_)
+            | Panel::ThemeFile(_)
             | Panel::Roles(_)
             | Panel::UpdatedRole(_)
             | Panel::UpdatedChannel(_) => {}
