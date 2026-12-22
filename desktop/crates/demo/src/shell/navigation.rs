@@ -10,7 +10,10 @@ pub(super) use menu::ChannelMenu;
 pub(super) use moves::Move;
 pub(super) use paint::{LIFTED, Look, Seat, Settle};
 use std::sync::Arc;
-use stellarr_client::{Channel as RoomInfo, chat_ops::admin::order::Layout};
+use stellarr_client::{
+    Channel as RoomInfo,
+    chat_ops::admin::{self, order::Layout},
+};
 
 pub(super) struct Navigation {
     groups: Vec<Section>,
@@ -281,6 +284,26 @@ impl ChatScene {
     /// Account mutes for the rail's bell marks.
     pub fn muted_channels<'a>(&mut self, ids: impl IntoIterator<Item = &'a String>) {
         self.shell.muted = ids.into_iter().cloned().collect();
+    }
+    /// The muted text channels of this server in the order it lists them,
+    /// each with the section it stands in, and how many muted ids belong to
+    /// none of its channels: on other servers, or since deleted.
+    pub(crate) fn muted_here(&self) -> (Vec<(&admin::Room, Option<&str>)>, usize) {
+        let muted = &self.shell.muted;
+        let Some(nav) = &self.shell.navigation else {
+            return (vec![], muted.len());
+        };
+        let rooms = || nav.layout.rooms.iter().filter(|r| muted.contains(&r.id));
+        let section = |r: &admin::Room| {
+            let id = r.section_id.as_ref()?;
+            let s = nav.layout.sections.iter().find(|s| s.id == *id)?;
+            Some(s.name.as_str())
+        };
+        let here = rooms().filter(|r| r.kind != "voice");
+        (
+            here.map(|r| (r, section(r))).collect(),
+            muted.len() - rooms().count(),
+        )
     }
 
     pub(crate) fn empty_section(&self, i: usize) -> bool {

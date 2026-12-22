@@ -800,8 +800,13 @@ macro_rules! web {
     ("preference.contactVisibility") => { tr!("Kontakt i widoczność", "Contact and visibility", "Kontakt und Sichtbarkeit") };
     ("preference.delivery") => { tr!("Dostawa powiadomień", "Notification delivery", "Zustellung von Benachrichtigungen") };
     ("preference.deliveryIntro") => { tr!("E-mail i push to ustawienia konta: działają na wszystkich urządzeniach. Każde urządzenie zapisujesz do push osobno.", "E-mail and push are account settings: they apply on every device. Each device is enrolled in push separately.", "E-Mail und Push sind Kontoeinstellungen: Sie gelten auf jedem Gerät. Jedes Gerät wird separat im Push registriert.") };
+    ("preference.deliveryLoadFailed") => { tr!("Nie udało się sprawdzić dostawy powiadomień. Spróbuj ponownie.", "Notification delivery could not be checked. Try again.", "Die Benachrichtigungslieferung konnte nicht überprüft werden. Versuchen Sie es noch einmal.") };
+    ("preference.deliveryLoading") => { tr!("Sprawdzamy, co ten serwer może wysłać…", "Checking what this server can send…", "Überprüfen, was dieser Server senden kann...") };
+    ("preference.deliveryReload") => { tr!("Sprawdź ponownie", "Check again", "Erneut prüfen") };
     ("preference.desktopNotifications") => { tr!("Powiadomienia systemowe", "System notifications", "Systembenachrichtigungen") };
+    ("preference.desktopNotificationsAllow") => { tr!("Zezwól", "Allow", "Erlauben") };
     ("preference.desktopNotificationsAllowed") => { tr!("Dozwolone na tym urządzeniu. Co wyskakuje, wybierasz w tabeli powyżej.", "Allowed on this device. The table above decides what pops up.", "Erlaubt auf diesem Gerät. Die Tabelle oben entscheidet, was auffällt.") };
+    ("preference.desktopNotificationsAsk") => { tr!("Urządzenie raz zapyta Cię o zgodę.", "Your device asks you once.", "Ihr Gerät fragt Sie einmal.") };
     ("preference.desktopNotificationsBlocked") => { tr!("Zablokowane", "Blocked", "Blockiert") };
     ("preference.desktopNotificationsDenied") => { tr!("Zablokowane w ustawieniach przeglądarki lub systemu. Zezwól tam Stellarr na powiadomienia i wróć tutaj.", "Blocked in your browser or system settings. Allow Stellarr's notifications there, then come back here.", "Benachrichtigungen sind im Browser oder Betriebssystem blockiert. Erlauben Sie Benachrichtigungen von Stellarr und kehren Sie dann hierher zurück.") };
     ("preference.desktopNotificationsDetail") => { tr!("Połączenia i wzmianki wyskakują nad innymi aplikacjami, gdy Stellarr jest w tle.", "Calls and mentions pop up over other apps while Stellarr is in the background.", "Anrufe und Erwähnungen tauchen über anderen Apps auf, während Stellarr im Hintergrund ist.") };
@@ -814,6 +819,8 @@ macro_rules! web {
     ("preference.directMessagesDetail") => { tr!("Gdy wyłączone, napisać mogą tylko znajomi.", "When off, only friends can message you.", "Wenn Sie aus sind, können nur Freunde Ihnen eine Nachricht senden.") };
     ("preference.emailDetail") => { tr!("Wzmianki i wiadomości prywatne mogą przychodzić mailem na potwierdzony adres.", "Mentions and direct messages can arrive by e-mail at your verified address.", "Erwähnungen und Direktnachrichten können per E-Mail an Ihre verifizierte Adresse gelangen.") };
     ("preference.emailNotifications") => { tr!("Powiadomienia e-mail", "E-mail notifications", "E-Mail-Benachrichtigungen") };
+    ("preference.emailUnavailable") => { tr!("Ten serwer nie ma skonfigurowanej wysyłki e-mail, więc powiadomienia e-mail nie zadziałają.", "This server has no e-mail delivery configured, so e-mail notifications will not work.", "Dieser Server hat keine E-Mail-Zurüge konfiguriert, so dass E-Mail-Benachrichtigungen nicht funktionieren.") };
+    ("preference.emailUnverified") => { tr!("Powiadomienia e-mail wymagają potwierdzonego adresu. Dodaj „kod mailem” jako drugi krok w Logowaniu i bezpieczeństwie i potwierdź nim adres.", "E-mail notifications need a verified address. Add “code by e-mail” as a second step in Login and security and confirm the address with it.", "E-Mail-Benachrichtigungen benötigen eine verifizierte Adresse. Fügen Sie „Code per E-Mail“ als zweiten Schritt in Login und Sicherheit hinzu und bestätigen Sie damit die Adresse.") };
     ("preference.friendRequests") => { tr!("Zaproszenia do znajomych", "Friend requests", "Freundschaftsanfragen") };
     ("preference.friendRequestsDetail") => { tr!("Gdy wyłączone, nikt nie może wysłać Ci zaproszenia.", "When off, nobody can send you a request.", "Wenn Sie aus sind, kann Ihnen niemand eine Anfrage senden.") };
     ("preference.gifs") => { tr!("GIF-y", "GIFs", "GIFs") };
@@ -825,7 +832,10 @@ macro_rules! web {
     ("preference.mutedNote") => { tr!("Wyciszony kanał nie gra i nie wyskakuje, nawet przy wzmiance. Wzmianki i tak trafiają do skrzynki.", "A muted channel makes no sound and never pops up, not even for a mention. Mentions still reach the inbox.", "Ein gedeckter Kanal macht keinen Ton und taucht nie auf, nicht einmal für eine Erwähnung. Erwähnungen erreichen immer noch den Posteingang.") };
     ("preference.popups") => { tr!("Okienka", "Pop-ups", "Pop-ups") };
     ("preference.pushDetail") => { tr!("Wzmianki i wiadomości prywatne mogą przychodzić przez push, także gdy aplikacja jest zamknięta. To ustawienie działa na wszystkich urządzeniach; każde z nich zapisujesz osobno.", "Mentions and direct messages can arrive by push, even when the app is closed. This setting applies on every device; each device is enrolled separately.", "Erwähnungen und Direktnachrichten können per Push eintreffen, auch wenn die App geschlossen ist. Diese Einstellung gilt für jedes Gerät; jedes Gerät wird separat registriert.") };
+    ("preference.pushDevice") => { tr!("To urządzenie", "This device", "Dieses Gerät") };
+    ("preference.pushDeviceUnavailable") => { tr!("Web Push nie jest skonfigurowany na tym serwerze.", "Web Push is not configured on this server.", "Web Push ist auf diesem Server nicht konfiguriert.") };
     ("preference.pushNotifications") => { tr!("Powiadomienia push", "Push notifications", "Push-Benachrichtigungen") };
+    ("preference.pushUnavailable") => { tr!("Ten serwer nie ma skonfigurowanego Web Push, więc powiadomienia push nie zadziałają.", "This server has no Web Push configured, so push notifications will not work.", "Dieser Server hat keine Web-Schuppe konfiguriert, so dass Push-Benachrichtigungen nicht funktionieren.") };
     ("preference.reducedMotion") => { tr!("Ogranicz animacje", "Reduce motion", "Animationen reduzieren") };
     ("preference.reducedMotionDetail") => { tr!("Wyłącza przejścia paneli i wjazd nowych wiadomości.", "Disables panel transitions and new-message entrances.", "Deaktiviert Panel-Übergänge und New-Message-Eingänge.") };
     ("preference.reducedMotionNote") => { tr!("Ustawienie systemowe „ogranicz ruch” jest respektowane niezależnie od tego przełącznika.", "The system “reduce motion” setting is respected regardless of this switch.", "Die Einstellung „Bewegung reduzieren“ wird unabhängig von diesem Schalter respektiert.") };
@@ -835,6 +845,7 @@ macro_rules! web {
     ("preference.startupDetail") => { tr!("Uruchamia aplikację w tle po zalogowaniu do systemu.", "Starts the app in the background after you sign in to the system.", "Startet die App im Hintergrund, nachdem Sie sich beim System angemeldet haben.") };
     ("preference.startupFailed") => { tr!("Nie udało się zmienić ustawienia autostartu. Spróbuj ponownie.", "The startup setting could not be changed. Try again.", "Die Starteinstellung konnte nicht geändert werden. Versuchen Sie es noch einmal.") };
     ("preference.system") => { tr!("System", "System", "System") };
+    ("preference.unmute") => { tr!("Wyłącz wyciszenie", "Unmute", "Stummschaltung aufheben") };
     ("presence.dnd") => { tr!("Nie przeszkadzać", "Do not disturb", "Nicht stören") };
     ("presence.idle") => { tr!("Zaraz wracam", "Idle", "Abwesend") };
     ("presence.offline") => { tr!("Poza siecią", "Offline", "Offline") };

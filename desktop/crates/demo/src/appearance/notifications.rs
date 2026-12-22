@@ -2,12 +2,13 @@
 //! also where it is set, the account's e-mail and push, this system's own
 //! notifications with a test, and the muted channels.
 use super::pane::{Decor, Item, Pane, Target};
-use super::switches::{Ask, STACK};
+use super::rows::{EMPTY, LABEL, NAME, Rows, SENTENCE, Words, px, snap};
+use super::switches::Ask;
 use super::*;
 use stellarr_client::chat_ops::Op;
-use stellarr_client::chat_ops::admin::Request;
+use stellarr_client::chat_ops::admin::{self, Request};
 use stellarr_ui::icons::draw as icon;
-use stellarr_ui::text::{Face as Font, centred};
+use stellarr_ui::motion::{FAST, Pose, STANDARD, Timing};
 
 /// Whether this system shows Stellarr's notifications, as the app last found.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -35,6 +36,7 @@ pub(super) struct System {
     pub ask: Option<PopupAsk>,
     /// The message sound played from the table, kept until it has played.
     pub tick: Option<stellarr_client::voice::memo::Playback>,
+    delivery: Delivery,
 }
 
 /// One cell of the table, by row (call, mention, message, muted) and column
@@ -48,9 +50,6 @@ pub(super) enum Cell {
 }
 const ROWS: usize = 4;
 const COLUMNS: usize = 3;
-/// Below this column width the outcome columns narrow and the faces go, as
-/// on the web's phone layout.
-const ROOMY: u32 = 560;
 /// The outcome columns' heads: icon and name.
 fn outcome(column: usize) -> (&'static str, &'static str) {
     [
@@ -94,6 +93,8 @@ enum Face {
     Glyph(&'static str),
     Person(&'static str),
 }
+const EMAIL: &str = "emailNotifications";
+const PUSH: &str = "pushNotifications";
 /// One account preference and the value to store.
 type Setting = (&'static str, bool);
 /// What a switch in the table saves. The two sound switches share one stored
@@ -110,9 +111,32 @@ fn change(cell: u8, on: bool) -> Option<(Setting, Option<Setting>)> {
         _ => return None,
     })
 }
-/// The width of one outcome column.
-fn column(width: u32) -> u32 {
-    if width >= ROOMY { 112 } else { 58 }
+/// How wide an outcome's column is, and how far in its head begins.
+fn column(phone: bool) -> (u32, i32) {
+    if phone { (58, 14) } else { (112, 20) }
+}
+/// `nt-turn`: a mark a change has turned over answers once.
+const TURN: Timing = Timing::new(700, STANDARD);
+/// The sentences between the rows, as the web's `nt-note` has them.
+const NOTE: Words = rows::NOTE;
+/// The button that asks again what the instance can send.
+const RECHECK: u16 = u16::MAX;
+
+/// What the instance can send the account, as the sheet last heard.
+#[derive(Default)]
+pub(super) struct Delivery {
+    /// A read waits to be sent, and one waits for its answer.
+    wanted: bool,
+    loading: bool,
+    answer: Option<Result<admin::Delivery, ()>>,
+}
+impl System {
+    /// The sheet was opened: what can be delivered may have changed since.
+    pub fn open(&mut self) {
+        self.ask = Some(PopupAsk::Check);
+        self.delivery.wanted = true;
+        self.delivery.loading = true;
+    }
 }
 impl ChatScene {
     /// Every cell, from the settings as they stand and what this system can
@@ -162,301 +186,358 @@ impl ChatScene {
         if self.account_missing(p) {
             return;
         }
-        self.stage(p);
-        // The web enrols each browser for Web Push; this app has nothing to enrol.
-        p.y -= 20;
-        p.note(tr!(
-            "Ta aplikacja nie zapisuje urządzenia do Web Push. Dźwięki i okienka pokazuje sama, gdy jest uruchomiona.",
-            "This app does not enrol the device in Web Push. It plays sounds and shows pop-ups itself while it is running.",
-            "Diese App meldet das Gerät nicht für Web Push an. Töne und Pop-ups zeigt sie selbst, solange sie läuft."
-        ));
-        p.y += 30;
-        p.heading(web!("preference.delivery"));
-        p.open();
-        self.note(p, web!("preference.deliveryIntro"));
-        p.rule();
-        for (i, (key, title, detail)) in [
-            (
-                "emailNotifications",
-                web!("preference.emailNotifications"),
-                web!("preference.emailDetail"),
-            ),
-            (
-                "pushNotifications",
-                web!("preference.pushNotifications"),
-                web!("preference.pushDetail"),
-            ),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            if i > 0 {
-                p.rule();
-            }
-            let target = Target::Switch(key);
-            p.switch(target, title, detail, self.failed(target));
-        }
-        p.close();
-        p.heading(web!("preference.popups"));
-        p.open();
-        self.system_row(p);
-        p.close();
-        p.heading(web!("preference.muted"));
-        p.links(&[Link::Notices], self.voice.is_some());
-        p.y -= 20;
-        p.note(web!("preference.mutedNote"));
-    }
-    /// Faint text inside a group, like the web's `nt-note`.
-    fn note(&self, p: &mut Pane, text: &'static str) {
-        let width = p.width.saturating_sub(40);
-        let lines = wrap(text, 13, width).count().max(1) as u32;
-        let r = Rect::new(p.x + 20, p.y + 14, width, lines * 19);
-        p.decor
-            .push(Decor::Wrap(r, text.into(), Font::regular(13), 19, DIM));
-        p.y += 30 + r.height as i32;
+        let mut rows = Rows::new(p, self.geometry.w);
+        rows.boxed(|rows| self.stage(rows));
+        rows.group(web!("preference.delivery"), |rows| self.delivery_rows(rows));
+        rows.group(web!("preference.popups"), |rows| self.system_row(rows));
+        rows.group(web!("preference.muted"), |rows| self.muted_rows(rows));
+        rows.done();
     }
     /// What reaches you: four everyday events and, for each, whether it makes
     /// a sound, pops up over other apps and lands in the inbox. A circle is a
     /// switch; a bare tick or rule is how the app works and says why.
-    fn stage(&self, p: &mut Pane) {
-        let col = column(p.width);
-        let roomy = col > 58;
-        let pad = if roomy { 20 } else { 14 };
-        let first = p.width.saturating_sub(3 * col + pad as u32 + 8);
-        let x = p.x + pad;
-        let top = p.y;
-        p.open();
+    fn stage(&self, rows: &mut Rows) {
+        let phone = rows.phone();
+        let (col, pad) = column(phone);
+        let (left, table) = rows.inside();
+        let first = table.saturating_sub(3 * col);
+        let start = left + pad;
+        let place = |k: usize| left + (first + k as u32 * col) as i32;
+        let middle = |k: usize, w: u32| place(k) + (col as i32 - w as i32) / 2;
+
         // The first head names the table, so it reads as the group's title.
-        // The heads are `th`s: 14/600 first, then 12/500.
-        let title = web!("notifications.stage.title");
-        let head_face = Font::new(14, 600);
-        let lines = head_face.wrap(title, first).count().max(1) as u32;
-        p.decor.push(Decor::Wrap(
-            Rect::new(x, top + 14, first, lines * 20),
-            title.into(),
-            head_face,
-            20,
-            INK,
-        ));
-        let column_face = Font::new(12, 500);
-        let heads = if roomy { 18 } else { 35 };
-        let head = 26 + (lines * 20).max(heads);
+        // On a phone the others put their icon over the word.
+        let leading = if phone { 125 } else { 160 };
+        let title = Words::new(14, 600, leading, INK);
+        let name = Words::new(12, 500, leading, DIM);
+        let text = web!("notifications.stage.title");
+        let room = first.saturating_sub(pad as u32 + if phone { 2 } else { 8 });
+        let top = rows.fine() + px(14);
+        let others = if phone { px(34) } else { name.line() };
+        let tall = title.tall(text, room).max(others);
+        rows.set(
+            start,
+            top + (tall - title.tall(text, room)) / 2,
+            room,
+            text,
+            title,
+        );
         for k in 0..COLUMNS {
-            let (glyph, name) = outcome(k);
-            let left = p.end() - ((COLUMNS - k) as u32 * col) as i32;
-            if roomy {
-                let w = 15 + 6 + column_face.width(name);
-                let at = left + (col as i32 - w as i32) / 2;
-                p.decor.push(Decor::Icon(at, top + 15, 15, glyph, DIM));
-                p.decor.push(Decor::Text(
-                    at + 21,
-                    top + 16,
-                    left + col as i32,
-                    name.into(),
-                    column_face,
-                    DIM,
-                ));
+            let (glyph, word) = outcome(k);
+            let w = name.face().width(word);
+            let (icon_at, word_at) = if phone {
+                let y = top + (tall - others) / 2;
+                ((middle(k, 15), y), (middle(k, w), y + px(19)))
             } else {
-                p.decor.push(Decor::Icon(
-                    left + (col as i32 - 15) / 2,
-                    top + 12,
-                    15,
-                    glyph,
-                    DIM,
-                ));
-                let w = column_face.width(name).min(col - 4);
-                p.decor.push(Decor::Text(
-                    left + (col as i32 - w as i32) / 2,
-                    top + 32,
-                    left + col as i32 - 2,
-                    name.into(),
-                    column_face,
-                    DIM,
-                ));
-            }
+                let x = middle(k, 21 + w);
+                ((x, top + px(2)), (x + 21, top))
+            };
+            rows.decor(Decor::Icon(icon_at.0, snap(icon_at.1), 15, glyph, DIM));
+            rows.set(word_at.0, word_at.1, w + 1, word, name);
         }
-        p.y = top + head as i32;
+        rows.resume(top + tall + px(12));
+        rows.line_across();
+
+        let who = Words::new(14, 550, 160, INK);
+        let whence = Words::new(12, 400, 160, DIM);
+        // The faces are decoration; a phone's names need their room.
+        let face = if phone { 0 } else { 32 };
+        let aside = if phone { 0 } else { face + 12 };
         let cells = self.cells();
         for row in 0..ROWS {
-            p.decor.push(Decor::Rule(Rect::new(p.x, p.y, p.width, 1)));
-            let (face, name, place) = example(row);
-            // The faces are decoration; narrow, the event's name needs their room.
-            let text_x = if roomy { x + 44 } else { x };
-            let text = first.saturating_sub(if roomy { 44 } else { 0 });
-            // `.nt-who b` is 14/550, its `small` 12 px.
-            let who = Font::new(14, 550);
-            let names = who.wrap(name, text).count().max(1) as u32;
-            let places = wrap(place, 12, text).count().max(1) as u32;
-            let block = names * 20 + 2 + places * 17;
-            let height = 24 + block.max(32);
-            let y = p.y;
-            if roomy {
-                let r = Rect::new(x, y + (height as i32 - 32) / 2, 32, 32);
-                p.decor.push(match face {
+            let (mark, name, place_of) = example(row);
+            let room = first.saturating_sub(pad as u32 + 8 + aside);
+            let words = who.tall(name, room) + px(2) + whence.tall(place_of, room);
+            let tall = words.max(px(face as i32));
+            let top = rows.fine() + px(12);
+            if !phone {
+                let r = Rect::new(start, snap(top + (tall - px(32)) / 2), 32, 32);
+                rows.decor(match mark {
                     Face::Glyph(glyph) => Decor::Glyph(r, glyph),
                     Face::Person(id) => Decor::Face(r, id),
                 });
             }
-            let start = y + (height - block) as i32 / 2;
-            p.decor.push(Decor::Wrap(
-                Rect::new(text_x, start, text, names * 20),
-                name.into(),
-                who,
-                20,
-                INK,
-            ));
-            p.decor.push(Decor::Wrap(
-                Rect::new(text_x, start + (names * 20 + 2) as i32, text, places * 17),
-                place.into(),
-                Font::regular(12),
-                17,
-                DIM,
-            ));
-            for k in 0..COLUMNS {
+            let x = start + aside as i32;
+            let y = rows.set(x, top + (tall - words) / 2, room, name, who);
+            rows.set(x, y + px(2), room, place_of, whence);
+            for (k, cell) in cells[row * COLUMNS..][..COLUMNS].iter().enumerate() {
                 let index = (row * COLUMNS + k) as u8;
-                let left = p.end() - ((COLUMNS - k) as u32 * col) as i32;
-                let r = Rect::new(
-                    left + (col as i32 - 44) / 2,
-                    y + (height as i32 - 44) / 2,
-                    44,
-                    44,
-                );
-                let label = outcome(k).1;
-                match cells[index as usize] {
-                    Cell::Switch(_) => p.item(r, Target::Cell(index), label),
-                    Cell::Fact(..) => p.item(r, Target::Fact(index), label),
-                }
+                // 26 px across, with a finger's reach of 9 px around it.
+                let r = Rect::new(middle(k, 44), snap(top + tall / 2 - px(22)), 44, 44);
+                let target = match cell {
+                    Cell::Switch(_) => Target::Cell(index),
+                    Cell::Fact(..) => Target::Fact(index),
+                };
+                rows.control(r, target, outcome(k).1);
             }
-            p.y += height as i32;
+            rows.resume(top + tall + px(12));
+            rows.line_across();
         }
-        // Under the table: how to read it, the sound to hear and what failed.
-        p.decor.push(Decor::Rule(Rect::new(p.x, p.y, p.width, 1)));
+        self.stage_foot(rows, start, table.saturating_sub(pad as u32 + 12));
+    }
+    /// Under the table: how to read it, the sound to hear and what failed.
+    fn stage_foot(&self, rows: &mut Rows, start: i32, width: u32) {
+        let phone = rows.phone();
         let play = web!("preference.messageSoundPlayLabel");
-        let button = Place::Sheet.width(&Button::new(Look::Quiet, play).small().icon("play", 15));
-        let sound = self.voice.is_some();
-        let beside = sound && roomy && p.width >= button + 260;
-        let hint_w = p
-            .width
-            .saturating_sub(pad as u32 + 12 + if beside { button + 20 } else { 0 });
+        let look = Button::new(Look::Quiet, play).small().icon("play", 15);
+        let button = Place::Sheet.width(&look);
+        let how = Words::new(12, 400, 145, DIM);
         let hint = web!("notifications.stage.hint");
-        let mut lines = wrap(hint, 12, hint_w).count().max(1) as u32;
-        let failed = (0..(ROWS * COLUMNS) as u8).find_map(|i| self.failed(Target::Cell(i)));
-        let hint_h = lines * 17;
-        p.decor.push(Decor::Wrap(
-            Rect::new(x, p.y + 12, hint_w, hint_h),
-            hint.into(),
-            Font::regular(12),
-            17,
-            DIM,
-        ));
-        if let Some(e) = failed {
-            let more = wrap(e, 12, hint_w).count().max(1) as u32;
-            p.decor.push(Decor::Wrap(
-                Rect::new(x, p.y + 12 + hint_h as i32, hint_w, more * 17),
-                e.into(),
-                Font::regular(12),
-                17,
-                RED,
-            ));
-            lines += more;
-        }
-        let text_h = lines * 17 + 24;
-        let foot = if !sound {
-            text_h
-        } else if beside {
-            text_h.max(52)
+        let room = if phone {
+            width
         } else {
-            text_h + 40
+            width.saturating_sub(button + 20)
         };
-        if sound {
-            let r = if beside {
-                Rect::new(
-                    p.end() - 12 - button as i32,
-                    p.y + (foot as i32 - 32) / 2,
-                    button,
-                    32,
-                )
-            } else {
-                Rect::new(x - 8, p.y + text_h as i32 - 6, button, 32)
-            };
-            p.item(r, Target::Sound, play);
+        let failed = (0..(ROWS * COLUMNS) as u8).find_map(|i| self.failed(Target::Cell(i)));
+        let words = how.tall(hint, room) + failed.map_or(0, |e| how.tall(e, room));
+        let top = rows.fine() + px(10);
+        let tall = if phone { words } else { words.max(px(32)) };
+        let y = rows.set(start, top + (tall - words) / 2, room, hint, how);
+        if let Some(e) = failed {
+            rows.set(start, y, room, e, how.tint(RED));
         }
-        p.y += foot as i32;
-        p.close();
+        let (x, y, end) = if phone {
+            let y = top + tall + px(12);
+            (start, y, y + px(32))
+        } else {
+            let x = start + (width - button) as i32;
+            (x, top + (tall - px(32)) / 2, top + tall)
+        };
+        rows.control(Rect::new(x, snap(y), button, 32), Target::Sound, play);
+        rows.resume(end + px(10));
+    }
+    /// E-mail and push: two switches of the account, on offer only where the
+    /// instance can send them, and what this device has to do with push.
+    fn delivery_rows(&self, rows: &mut Rows) {
+        let d = &self.appearance.popups.delivery;
+        let edge = if rows.phone() { 16 } else { 20 };
+        let note = |rows: &mut Rows, text: &str| {
+            rows.rule();
+            rows.skip(14);
+            rows.say(text, NOTE);
+            rows.skip(16);
+        };
+        rows.skip(edge);
+        note(rows, web!("preference.deliveryIntro"));
+        let failed = !d.loading && matches!(d.answer, Some(Err(())));
+        if d.loading {
+            note(rows, web!("preference.deliveryLoading"));
+        } else if failed {
+            let text = web!("preference.deliveryLoadFailed");
+            let button = web!("preference.deliveryReload");
+            let how = SENTENCE.tint(RED);
+            rows.skip(if rows.stacks() { 16 } else { 25 });
+            rows.say(text, how);
+            rows.skip(if rows.stacks() { 10 } else { 14 });
+            let r = Rect::new(rows.x(), rows.y(), sheet_button(button), 32);
+            rows.control(r, Target::Slot(Page::Notifications, RECHECK), button);
+            rows.skip(32 + 16);
+            rows.rule();
+        }
+        // Until the answer is here the sentences say what the switches do.
+        let can = match d.answer {
+            Some(Ok(can)) => can,
+            _ => admin::Delivery {
+                email: true,
+                verified: true,
+                push: true,
+                key: true,
+            },
+        };
+        let mail = if failed {
+            web!("preference.deliveryLoadFailed")
+        } else if !can.email {
+            web!("preference.emailUnavailable")
+        } else if !can.verified {
+            web!("preference.emailUnverified")
+        } else {
+            web!("preference.emailDetail")
+        };
+        let push = if failed {
+            web!("preference.deliveryLoadFailed")
+        } else if !can.push {
+            web!("preference.pushUnavailable")
+        } else if !can.key {
+            web!("preference.pushDeviceUnavailable")
+        } else {
+            web!("preference.pushDetail")
+        };
+        let target = Target::Switch(EMAIL);
+        let title = web!("preference.emailNotifications");
+        rows.switch(target, title, mail, self.failed(target));
+        rows.rule();
+        let target = Target::Switch(PUSH);
+        let title = web!("preference.pushNotifications");
+        rows.switch(target, title, push, self.failed(target));
+        rows.rule();
+        // The web enrols each browser for Web Push; this app has nothing to
+        // enrol, so its row says what it does instead.
+        let own = tr!(
+            "Ta aplikacja nie zapisuje urządzenia do Web Push. Dźwięki i okienka pokazuje sama, gdy jest uruchomiona.",
+            "This app does not enrol the device in Web Push. It plays sounds and shows pop-ups itself while it is running.",
+            "Diese App meldet das Gerät nicht für Web Push an. Töne und Pop-ups zeigt sie selbst, solange sie läuft."
+        );
+        let device = [(web!("preference.pushDevice"), LABEL), (own, SENTENCE)];
+        rows.form(&device, None, false);
+        rows.skip(edge);
+    }
+    /// A switch the instance could not follow, or whose use is not known.
+    pub(super) fn switch_off(&self, target: Target) -> bool {
+        let d = &self.appearance.popups.delivery;
+        let can = |able: fn(&admin::Delivery) -> bool| {
+            !d.loading
+                && d.answer
+                    .as_ref()
+                    .is_some_and(|a| a.as_ref().is_ok_and(able))
+        };
+        match target {
+            Target::Switch(EMAIL) => !can(|d| d.email && d.verified),
+            Target::Switch(PUSH) => !can(|d| d.push && d.key),
+            _ => false,
+        }
     }
     /// The system's side of the pop-ups. The table decides what pops up; this
-    /// row says whether anything can, and offers a test once it can.
-    fn system_row(&self, p: &mut Pane) {
+    /// row says whether anything can: before the system was asked there is
+    /// something to allow, and once it agreed there is a test.
+    fn system_row(&self, rows: &mut Rows) {
         let state = self.appearance.popups.state;
-        let test = web!("preference.desktopNotificationsTest");
         let blocked = web!("preference.desktopNotificationsBlocked");
+        let ask;
         let detail = match state {
             Popups::Missing => web!("preference.desktopNotificationsUnsupported"),
             Popups::Blocked => web!("preference.desktopNotificationsDenied"),
             Popups::Ready => web!("preference.desktopNotificationsAllowed"),
-            Popups::Unknown => web!("preference.desktopNotificationsDetail"),
-        };
-        // `.nt-state` is 13/500; the test is a settings `Button`.
-        let state_face = Font::new(13, 500);
-        let control = match state {
-            Popups::Missing => 0,
-            Popups::Blocked => 15 + 6 + state_face.width(blocked),
-            Popups::Ready | Popups::Unknown => sheet_button(test),
-        };
-        // Narrow, the control goes under the sentence instead of squeezing it.
-        let stacked = control > 0 && p.width < STACK;
-        let mut row = p.described(
-            web!("preference.desktopNotifications"),
-            detail.into(),
-            None,
-            if stacked || control == 0 {
-                0
-            } else {
-                control + 16
-            },
-        );
-        if stacked {
-            row.height += 44;
-            p.y += 44;
-        }
-        let (cx, cy) = if stacked {
-            (row.x + 20, row.y + row.height as i32 - 50)
-        } else {
-            (
-                row.x + row.width as i32 - 20 - control as i32,
-                row.y + (row.height as i32 - 32) / 2,
-            )
-        };
-        match state {
-            Popups::Missing => {}
-            Popups::Blocked => {
-                p.decor.push(Decor::Icon(cx, cy + 8, 15, "lock", RED));
-                p.decor.push(Decor::Text(
-                    cx + 21,
-                    cy + centred(state_face.size(), 32),
-                    cx + control as i32 + 2,
-                    blocked.into(),
-                    state_face,
-                    RED,
-                ));
+            Popups::Unknown => {
+                ask = format!(
+                    "{} {}",
+                    web!("preference.desktopNotificationsDetail"),
+                    web!("preference.desktopNotificationsAsk")
+                );
+                ask.as_str()
             }
+        };
+        let label = match state {
+            Popups::Unknown => web!("preference.desktopNotificationsAllow"),
+            _ => web!("preference.desktopNotificationsTest"),
+        };
+        // `.nt-state` is 13/500 on a line of its own height.
+        let word = Words::new(13, 500, 160, self.appearance.tones.warn_text);
+        let end = match state {
+            Popups::Missing => None,
+            Popups::Blocked => Some((21 + word.face().width(blocked), word.line())),
             Popups::Ready | Popups::Unknown => {
-                p.item(Rect::new(cx, cy, control, 32), Target::TestPopup, test)
+                Some((Place::Sheet.width(&self.popup_button(label)), px(32)))
             }
+        };
+        let title = web!("preference.desktopNotifications");
+        let Some(r) = rows.form(&[(title, LABEL), (detail, SENTENCE)], end, true) else {
+            return;
+        };
+        if state == Popups::Blocked {
+            let ink = self.appearance.tones.warn_text;
+            rows.decor(Decor::Icon(r.x, r.y + 2, 15, "lock", ink));
+            rows.set(r.x + 21, px(r.y), r.width, blocked, word);
+        } else {
+            rows.control(r, Target::TestPopup, label);
         }
     }
-    /// What a table switch shows: the value asked for while it is saved.
+    /// The button beside the system's notifications, as the state has it.
+    pub(super) fn popup_button(&self, label: &'static str) -> Button<'static> {
+        match self.appearance.popups.state {
+            Popups::Unknown => Button::new(Look::Primary, label).small().icon("bell", 15),
+            _ => Button::new(Look::Plain, label).small(),
+        }
+    }
+    /// The muted channels of the server in view, and the one way back: they
+    /// are muted in their menu, and found again here once they are quiet.
+    fn muted_rows(&self, rows: &mut Rows) {
+        let (here, elsewhere) = self.muted_here();
+        let hash = NAME.face().width("#") + 3;
+        for (i, (room, section)) in here.iter().enumerate() {
+            if i > 0 {
+                rows.rule();
+            }
+            let label = web!("preference.unmute");
+            // The mark before the name is quieter than the name.
+            let (x, y) = (rows.x(), rows.fine() + px(16));
+            rows.set(x, y, hash, "#", Words::new(14, 500, 160, DIM));
+            let name = NAME.after(hash);
+            let mut copy = vec![(room.name.as_str(), name)];
+            copy.extend(section.map(|s| (s, rows::DETAIL)));
+            if let Some(r) = rows.item(&copy, Some(sheet_button(label))) {
+                rows.control(r, Target::Slot(Page::Notifications, i as u16), label);
+            }
+        }
+        if here.is_empty() {
+            let server = self.shell.servers.get(self.shell.server);
+            let text = tr_fmt!(
+                "Na serwerze {} nic nie jest wyciszone. Kanał wyciszysz z jego menu na liście kanałów.",
+                "Nothing is muted on {}. Mute a channel from its menu in the channel list.",
+                "Nichts ist auf {} gedämpft. Schalten Sie einen Kanal aus seinem Menü in der Kanalliste.",
+                server.map_or("", String::as_str)
+            );
+            rows.item(&[(&text, EMPTY)], None);
+        }
+        rows.rule();
+        rows.skip(14);
+        let note = web!("preference.mutedNote");
+        if elsewhere == 0 {
+            rows.say(note, NOTE);
+        } else {
+            let others = tr_fmt!(
+                "Wyciszone poza tym serwerem: {}.",
+                "Muted outside this server: {}.",
+                "Außerhalb dieses Servers stummgeschaltet: {}.",
+                elsewhere
+            );
+            rows.say(&format!("{note} {others}"), NOTE);
+        }
+        rows.skip(16);
+    }
+    /// A button of the lists in this pane.
+    pub(super) fn notification_slot(&mut self, id: u16) {
+        if id == RECHECK {
+            let d = &mut self.appearance.popups.delivery;
+            d.wanted = true;
+            d.loading = true;
+            return;
+        }
+        let id = self.muted_here().0.get(id as usize).map(|m| m.0.id.clone());
+        if let Some(id) = id {
+            self.submit_channel_mute(id, false);
+        }
+    }
+    /// What a screen reader hears for such a button beyond its words.
+    pub(super) fn slot_name(&self, id: u16) -> Option<String> {
+        let here = self.muted_here().0;
+        let (room, _) = here.get(id as usize)?;
+        Some(tr_fmt!(
+            "Wyłącz wyciszenie #{}",
+            "Unmute #{}",
+            "Stummschaltung für {} aufheben",
+            room.name
+        ))
+    }
+    /// Whether the sheet waits to ask what the instance can send.
+    pub(crate) fn delivery_wanted(&self) -> bool {
+        self.live.is_some() && self.appearance.popups.delivery.wanted
+    }
+    pub(crate) fn delivery_asked(&mut self) {
+        self.appearance.popups.delivery.wanted = false;
+    }
+    /// After a reconnect: a read sent into the break has no answer.
+    pub(crate) fn delivery_again(&mut self) {
+        let d = &mut self.appearance.popups.delivery;
+        d.wanted |= d.loading;
+    }
+    pub(crate) fn delivery_read(&mut self, answer: Result<admin::Delivery, ()>) {
+        let d = &mut self.appearance.popups.delivery;
+        d.loading = d.wanted;
+        d.answer = Some(answer);
+    }
+    /// A stored preference, or the value it was turned to while that is saved.
     pub(super) fn preference(&self, key: &str) -> Option<bool> {
-        let asked = match self.appearance.switches.asked {
-            Some(Ask::Preference(k, on)) if k == key => Some(on),
-            Some(Ask::Cell(_, first, second)) => [Some(first), second]
-                .into_iter()
-                .flatten()
-                .find(|p| p.0 == key)
-                .map(|p| p.1),
-            _ => None,
-        };
-        asked.or_else(|| {
+        self.appearance.switches.turned(key).or_else(|| {
             self.appearance
                 .profile
                 .account
@@ -522,32 +603,49 @@ impl ChatScene {
         match item.target {
             Target::Cell(i) | Target::Fact(i) => {
                 let mark = Rect::new(r.x + 9, r.y + 9, 26, 26);
-                match self.cells()[i as usize] {
+                let cell = self.cells()[i as usize];
+                let on = matches!(cell, Cell::Switch(true) | Cell::Fact(true, _));
+                // A mark a change has just turned over answers once, so the
+                // link between a switch and what follows from it is seen.
+                let now = f32::from(u8::from(on));
+                let left = (now - s.ease("cell turn", i, now, TURN)).abs();
+                if left > 0. {
+                    let out = (6. * left).round() as i32;
+                    let side = 26 + 2 * out as u32;
+                    let ring = Rect::new(mark.x - out, mark.y - out, side, side);
+                    s.group(Pose::faded(left), ring, |s| s.rounded(ring, side / 2, SOFT));
+                }
+                match cell {
                     Cell::Switch(on) => {
-                        let waiting = a.profile.waiting.is_some();
+                        let tones = &a.tones;
+                        let (fill, line) = match (on, hot) {
+                            (true, false) => (BRAND, BRAND),
+                            (true, true) => (tones.accent_hover, tones.accent_hover),
+                            (false, false) => (Color::default(), tones.line_strong),
+                            (false, true) => (SOFT, BRAND),
+                        };
+                        let fill = s.ease("cell fill", i, fill, FAST);
+                        let line = s.ease("cell line", i, line, FAST);
+                        s.rounded(mark, 13, fill);
+                        s.border(mark, 13, 1, line);
                         if on {
-                            s.rounded(mark, 13, BRAND);
                             icon(s, "check", mark.x + 6, mark.y + 6, 14, ON_BRAND);
-                        } else {
-                            if hot && !waiting {
-                                s.rounded(mark, 13, SOFT);
-                            }
-                            s.border(mark, 13, 2, if hot && !waiting { BRAND } else { DIM });
                         }
                     }
                     Cell::Fact(on, reason) => {
                         if on {
                             icon(s, "check", mark.x + 6, mark.y + 6, 14, LILAC);
                         } else {
-                            s.rounded(Rect::new(mark.x + 8, mark.y + 12, 10, 2), 1, LINE);
+                            let bar = Rect::new(mark.x + 8, mark.y + 12, 10, 2);
+                            s.group(Pose::faded(0.6), bar, |s| s.rounded(bar, 1, DIM));
                         }
                         if hot || focus {
                             self.tip(s, r, reason);
                         }
                     }
                 }
-                if focus {
-                    s.border(Rect::new(mark.x - 3, mark.y - 3, 32, 32), 16, 2, LILAC);
+                if self.keyed(focus) {
+                    self.kit(Place::Sheet, ROOM).ring(s, mark, 13);
                 }
             }
             _ => return false,
@@ -637,19 +735,160 @@ mod tests {
             ]
         );
         assert_eq!(ChatScene::cell_name(3), "Dźwięk: Nils oznacza Cię");
-        // Web Push is the browser's: a note right under the table says so.
+        // Web Push is the browser's, so this device's row under the two
+        // switches says what the app does instead.
+        let own = lines(&c)
+            .into_iter()
+            .find(|t| t.1.contains("Web Push. Dźwięki"));
+        let push = Target::Switch("pushNotifications");
+        assert!(own.is_some_and(|t| t.0 > rect(&c, push).y));
+    }
+
+    /// The pane's lines of text, from its top down: where and what.
+    fn lines(c: &ChatScene) -> Vec<(i32, String)> {
         let l = c.settings_layout();
-        let at = |t: Target| l.items.iter().find(|i| i.target == t).unwrap().rect.y;
-        let note = l
-            .decor
+        l.decor
             .iter()
-            .find_map(|d| match d {
-                Decor::Wrap(r, text, ..) if text.contains("Web Push") => Some(r.y - l.offset),
+            .filter_map(|d| match d {
+                Decor::Text(_, y, _, text, ..) => Some((*y, text.to_string())),
                 _ => None,
             })
-            .unwrap();
-        assert!(at(Target::Fact(11)) < note);
-        assert!(note < at(Target::Switch("emailNotifications")));
+            .collect()
+    }
+    fn rect(c: &ChatScene, target: Target) -> Rect {
+        let l = c.settings_layout();
+        let r = l.items.iter().find(|i| i.target == target).unwrap().rect;
+        Rect::new(r.x, r.y + l.offset, r.width, r.height)
+    }
+    fn say(c: &ChatScene) -> String {
+        let all: Vec<_> = lines(c).into_iter().map(|t| t.1).collect();
+        all.join(" ")
+    }
+
+    #[test]
+    fn the_table_is_as_tall_as_in_the_browser() {
+        // Chrome's widths and heights: 377.7 and 477.67 px.
+        for (window, width, tall) in [(1440, 778, 378), (390, 350, 478)] {
+            let c = pane(&[]);
+            let mut p = Pane::new(0, 0, width);
+            let mut rows = Rows::new(&mut p, window);
+            rows.boxed(|rows| c.stage(rows));
+            // The next group stands 30 px under this one.
+            assert_eq!(rows.y() - 30, tall, "{window}");
+            // The marks stand under each other, 112 or 58 px from the next.
+            let mark = |i| {
+                let mut items = p.items.iter();
+                items
+                    .find(|item| item.target == Target::Fact(i))
+                    .unwrap()
+                    .rect
+            };
+            let apart = if window == 390 { 58 } else { 112 };
+            assert_eq!(mark(11).x - mark(10).x, apart);
+            assert_eq!((mark(11).x, mark(11).width), (mark(5).x, 44));
+        }
+    }
+
+    #[test]
+    fn delivery_is_on_offer_only_where_it_works() {
+        let mut c = pane(&["emailNotifications"]);
+        let (mail, push) = (
+            Target::Switch("emailNotifications"),
+            Target::Switch("pushNotifications"),
+        );
+        let checking = web!("preference.deliveryLoading");
+        assert!(c.delivery_wanted() && say(&c).contains(checking));
+        assert!(c.switch_off(mail) && c.switch_off(push));
+        // Asked once; a read lost with the connection is asked for again.
+        c.delivery_asked();
+        assert!(!c.delivery_wanted());
+        c.delivery_again();
+        assert!(c.delivery_wanted());
+        c.delivery_asked();
+        let can = admin::Delivery {
+            email: true,
+            verified: false,
+            push: true,
+            key: true,
+        };
+        c.delivery_read(Ok(can));
+        assert!(!say(&c).contains(checking));
+        assert!(say(&c).contains("wymagają potwierdzonego adresu"));
+        c.activate_setting(mail);
+        assert_eq!(c.take_action(), None);
+        c.activate_setting(push);
+        assert_eq!(
+            c.take_action(),
+            Some(Action::Chat(
+                0,
+                Op::Admin(Request::Preference("pushNotifications", true))
+            ))
+        );
+        let me = Account::fixture("me", "Ada", "ada", "", "").with_preferences(&[]);
+        c.chat_result(0, ResultView::Admin(Panel::Account(me)));
+        // An instance without either says so.
+        c.delivery_read(Ok(admin::Delivery::default()));
+        assert!(say(&c).contains("nie ma skonfigurowanej wysyłki e-mail"));
+        assert!(c.switch_off(push));
+        // A failed check offers another, and nothing can be switched.
+        c.delivery_read(Err(()));
+        assert!(c.switch_off(mail) && c.switch_off(push));
+        let again = Target::Slot(Page::Notifications, RECHECK);
+        assert_eq!(targets(&c, |t| t == again).len(), 1);
+        c.activate_setting(again);
+        assert!(c.delivery_wanted() && targets(&c, |t| t == again).is_empty());
+        c.delivery_asked();
+        c.delivery_read(Ok(can));
+        // Opened again, the sheet asks again.
+        c.close_settings();
+        c.open_settings(Some(Page::Notifications));
+        assert!(c.delivery_wanted());
+    }
+
+    #[test]
+    fn muted_channels_are_listed_with_a_way_back() {
+        use stellarr_client::chat_ops::admin::access::Section;
+        use stellarr_client::chat_ops::admin::{Room, order::Layout};
+        let mut c = pane(&[]);
+        assert!(say(&c).contains("Na serwerze"));
+        let room = |id: &str, kind: &str, section: Option<&str>| Room {
+            id: id.into(),
+            name: format!("kanał-{id}"),
+            topic: String::new(),
+            user_limit: 0,
+            kind: kind.into(),
+            section_id: section.map(Into::into),
+        };
+        let layout = Layout {
+            rooms: vec![
+                room("a", "text", None),
+                room("b", "text", Some("s")),
+                room("v", "voice", None),
+            ],
+            sections: vec![Section {
+                id: "s".into(),
+                name: "Zespół".into(),
+            }],
+        };
+        c.navigation(std::sync::Arc::new(layout), &["a".into(), "b".into()]);
+        let ids: Vec<String> = ["b", "v", "x"].map(Into::into).into();
+        c.muted_channels(&ids);
+        // The voice channel is not named, and only "x" is somewhere else.
+        let text = say(&c);
+        assert!(text.contains("# kanał-b Zespół"), "{text}");
+        assert!(text.contains("Wyciszone poza tym serwerem: 1."), "{text}");
+        assert!(!text.contains("kanał-a") && !text.contains("kanał-v"));
+        let first = Target::Slot(Page::Notifications, 0);
+        assert_eq!(c.slot_name(0).unwrap(), "Wyłącz wyciszenie #kanał-b");
+        c.activate_setting(first);
+        assert!(matches!(
+            c.take_action(),
+            Some(Action::Chat(0, Op::Admin(Request::Notices(..))))
+        ));
+        assert!(targets(&c, |t| t == first).is_empty());
+        assert!(!say(&c).contains("kanał-b"));
+        c.set_popups(Popups::Ready);
+        c.draw(&mut Surface::recorder(1280, 800));
     }
 
     #[test]
@@ -669,10 +908,21 @@ mod tests {
         );
         assert_eq!(c.cells()[3], Cell::Switch(true));
         assert_eq!(c.cells()[6], Cell::Switch(true));
-        // One change at a time, as the sheet waits for one answer.
+        // One request at a time: the ringtone waits its turn, already on.
         c.activate_setting(Target::Cell(0));
         assert_eq!(c.take_action(), None);
+        assert_eq!(c.cells()[0], Cell::Switch(true));
         let me = Account::fixture("me", "Ada", "ada", "", "").with_preferences(&["messageSound"]);
+        c.chat_result(0, ResultView::Admin(Panel::Account(me)));
+        assert_eq!(
+            c.take_action(),
+            Some(Action::Chat(
+                0,
+                Op::Admin(Request::Preferences(vec![("callRingtone", true)]))
+            ))
+        );
+        let on = ["messageSound", "callRingtone"];
+        let me = Account::fixture("me", "Ada", "ada", "", "").with_preferences(&on);
         c.chat_result(0, ResultView::Admin(Panel::Account(me)));
         // Turning the mention sound off silences both.
         c.activate_setting(Target::Cell(3));
@@ -697,12 +947,21 @@ mod tests {
         let mut c = pane(&["desktopNotifications"]);
         assert_eq!(c.take_popup_ask(), Some(PopupAsk::Check));
         assert_eq!(c.take_popup_ask(), None);
-        // Until the system answers, the test is there to find out.
-        assert_eq!(targets(&c, |t| t == Target::TestPopup).len(), 1);
+        // Until the system answers there is something to allow, which finds out.
+        let button = |c: &ChatScene| {
+            let l = c.settings_layout();
+            l.items
+                .iter()
+                .find(|i| i.target == Target::TestPopup)
+                .unwrap()
+                .label
+        };
+        assert_eq!(button(&c), web!("preference.desktopNotificationsAllow"));
         c.activate_setting(Target::TestPopup);
         assert!(matches!(c.take_popup_ask(), Some(PopupAsk::Test(_))));
         assert!(c.set_popups(Popups::Ready));
         assert!(!c.set_popups(Popups::Ready));
+        assert_eq!(button(&c), web!("preference.desktopNotificationsTest"));
         assert_eq!(c.cells()[1], Cell::Switch(true));
         // Without a notification service the pop-ups are a fact, with no test.
         assert!(c.set_popups(Popups::Missing));

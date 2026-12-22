@@ -75,12 +75,14 @@ impl ChatScene {
         match result {
             ResultView::Admin(Panel::Notices(view)) if view.defaults.is_none() => {
                 self.shell.rail_quiet = None;
-                self.shell.muted = view
-                    .channels
-                    .iter()
-                    .filter(|(_, on)| *on)
-                    .map(|(r, _)| r.id.clone())
-                    .collect();
+                // It lists this server's channels; other servers' stay muted.
+                for (room, on) in &view.channels {
+                    if *on {
+                        self.shell.muted.insert(room.id.clone());
+                    } else {
+                        self.shell.muted.remove(&room.id);
+                    }
+                }
             }
             ResultView::Error(e) => {
                 if let Some((_, id, was)) = self.shell.rail_quiet.take() {

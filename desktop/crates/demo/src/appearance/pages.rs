@@ -120,28 +120,17 @@ impl Page {
 /// A native dialog that holds a pane's function until it is drawn inline.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Link {
-    Notices,
     Keys,
 }
 impl Link {
     pub fn label(self) -> &'static str {
         match self {
-            Self::Notices => tr!(
-                "Moje wyciszenia kanałów",
-                "My channel mutes",
-                "Meine Kanalstummschaltungen"
-            ),
             Self::Keys => tr!("Skróty głosowe", "Voice shortcuts", "Sprachtasten"),
         }
     }
     /// One sentence on what the dialog does, so the row is not a bare name.
     pub fn detail(self) -> &'static str {
         match self {
-            Self::Notices => tr!(
-                "Kanały tego serwera, które nie powiadamiają",
-                "Channels on this server that stay quiet",
-                "Kanäle dieses Servers ohne Benachrichtigung"
-            ),
             Self::Keys => tr!(
                 "Mikrofon, odsłuch, rozłączenie i mówienie z klawisza",
                 "Microphone, deafen, leave and push to talk",
@@ -179,7 +168,6 @@ impl ChatScene {
             return;
         }
         match link {
-            Link::Notices => self.setting_request(2),
             Link::Keys => self.sound_menu(true),
         }
     }

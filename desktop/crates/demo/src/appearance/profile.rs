@@ -217,6 +217,7 @@ impl ChatScene {
             p.waiting = None;
             if let Some(ask) = self.appearance.switches.asked.take() {
                 self.switch_answer(ask, result);
+                self.ask_next();
                 return None;
             }
             let p = &mut self.appearance.profile;
@@ -241,6 +242,7 @@ impl ChatScene {
                 }
                 _ => unreachable!(),
             }
+            self.ask_next();
             return None;
         }
         // A picture confirmed in the dialog above the sheet returns to it.
@@ -1418,7 +1420,7 @@ mod tests {
             Target::Nav(Page::Language),
             Target::Logout,
             Target::Close,
-            Target::Launch(Link::Notices),
+            Target::Launch(Link::Keys),
         ] {
             c.activate_setting(target);
             assert!(c.appearance.open && c.appearance.page == Page::Account);

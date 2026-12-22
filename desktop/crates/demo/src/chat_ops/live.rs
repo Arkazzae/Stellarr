@@ -12,6 +12,7 @@ impl ChatScene {
         // At connect and after a reconnect, when events may have been missed.
         if c.account_queue {
             self.want_scheduled();
+            self.delivery_again();
         }
         let p = &mut self.pending_changes;
         p.account_queue |= c.account_queue;
@@ -38,7 +39,8 @@ impl ChatScene {
     ) {
         let changes = self.pending_changes;
         let seats = self.seats_wanted().is_some();
-        if changes == Changes::default() && !seats && !self.scheduled_stale {
+        let quiet = !seats && !self.scheduled_stale && !self.delivery_wanted();
+        if changes == Changes::default() && quiet {
             return;
         }
         let busy = self.tools.busy || self.social.refresh_pending();
@@ -54,6 +56,7 @@ impl ChatScene {
             self.seats_asked();
         }
         self.scheduled_stale = false;
+        self.delivery_asked();
         if busy {
             self.pending_changes.inbox = self.tools.busy && changes.inbox;
         } else {
@@ -118,6 +121,16 @@ impl ChatScene {
                 channel: channels.get(self.active).cloned().unwrap_or_default(),
             });
         }
+        // What the instance can send this account, once per opened settings.
+        if self.delivery_wanted() {
+            reads.push(Read {
+                target: Target::Delivery,
+                nonce: String::new(),
+                user: user.into(),
+                server: server.into(),
+                channel: channels.get(self.active).cloned().unwrap_or_default(),
+            });
+        }
         // The author's scheduled messages, everywhere, feed the bars over
         // the fields and every scheduled list. The hub sends each changed
         // row, so they are read at connect and after a reconnect, or when a
@@ -142,6 +155,13 @@ impl ChatScene {
     ) {
         if let Ok(Page::Agenda(View::Inbox(page))) = &result {
             self.inbox_unread = page.unread_count;
+        }
+        if read.target == Target::Delivery {
+            match result {
+                Ok(Page::Delivery(can)) => self.delivery_read(Ok(can)),
+                _ => self.delivery_read(Err(())),
+            }
+            return;
         }
         // The author's own list holds for every channel and conversation.
         if read.target == Target::AccountQueue && read.nonce.is_empty() {

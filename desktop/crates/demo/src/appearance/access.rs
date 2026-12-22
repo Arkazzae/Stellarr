@@ -50,6 +50,14 @@ impl ChatScene {
                     if let Some(on) = self.switch_value(item.target) {
                         node.set_toggled(Toggled::from(on))
                     }
+                    if self.switch_off(item.target) {
+                        node.set_disabled()
+                    }
+                }
+                Target::Slot(Page::Notifications, id) => {
+                    if let Some(name) = self.slot_name(id) {
+                        node.set_label(name)
+                    }
                 }
                 Target::Cell(i) | Target::Fact(i) => {
                     node.set_label(Self::cell_name(i));
@@ -340,7 +348,8 @@ mod tests {
 
     #[test]
     fn the_notifications_table_reads_as_switches_and_rules() {
-        let c = sheet(Page::Notifications, &["callRingtone"]);
+        let mut c = sheet(Page::Notifications, &["callRingtone"]);
+        c.set_popups(super::super::notifications::Popups::Ready);
         let t = tree(&c);
         let ring = find(&t, Role::Switch, &ChatScene::cell_name(0));
         assert_eq!(ring.node.toggled(), Some(Toggled::True));

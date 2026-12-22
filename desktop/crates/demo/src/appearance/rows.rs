@@ -2,7 +2,7 @@
 //! line takes its line-height, a fraction of a pixel and all, and what is
 //! painted stands on the nearest whole one. Rounding each row on its own
 //! would drift a pixel further from the web with every few rows.
-use super::pane::{Decor, Pane};
+use super::pane::{Decor, Pane, Target};
 use super::*;
 use stellarr_ui::text::{Face, centred_in};
 
@@ -10,7 +10,7 @@ use stellarr_ui::text::{Face, centred_in};
 pub(crate) const fn px(n: i32) -> i32 {
     n * 64
 }
-const fn snap(n: i32) -> i32 {
+pub(crate) const fn snap(n: i32) -> i32 {
     (n + 32) >> 6
 }
 
@@ -22,6 +22,7 @@ pub(crate) struct Words {
     leading: u32,
     color: Color,
     ch: u32,
+    indent: u32,
 }
 /// `b` of `.sec-copy`, and the 12 px sentence under it.
 pub(crate) const TITLE: Words = Words::new(14, 550, 160, INK);
@@ -29,6 +30,11 @@ pub(crate) const SMALL: Words = Words::new(12, 400, 145, DIM);
 /// `b` of `.acc-security-copy`, and the 13 px sentence under it.
 pub(crate) const NAME: Words = Words::new(14, 600, 160, INK);
 pub(crate) const DETAIL: Words = Words::new(13, 400, 145, DIM).within(62);
+/// `.acc-security-empty`: what stands in a list with nothing in it.
+pub(crate) const EMPTY: Words = Words::new(13, 400, 160, BODY);
+/// `.frm-lab`, and the sentences under its name.
+pub(crate) const LABEL: Words = Words::new(14, 500, 160, INK);
+pub(crate) const SENTENCE: Words = Words::new(13, 400, 145, DIM);
 /// `.sec-note`, `.sec-answer` and what else explains at 13/1.5.
 pub(crate) const NOTE: Words = Words::new(13, 400, 150, DIM);
 
@@ -39,6 +45,7 @@ impl Words {
             leading,
             color,
             ch: 0,
+            indent: 0,
         }
     }
     pub const fn tint(self, color: Color) -> Self {
@@ -46,6 +53,10 @@ impl Words {
     }
     pub const fn within(self, ch: u32) -> Self {
         Self { ch, ..self }
+    }
+    /// Leaves room for a mark that stands before the words.
+    pub const fn after(self, indent: u32) -> Self {
+        Self { indent, ..self }
     }
     pub fn face(self) -> Face {
         self.face
@@ -60,6 +71,7 @@ impl Words {
         centred_in(self.face.size(), line, (line + 50) / 100)
     }
     fn width(self, room: u32) -> u32 {
+        let room = room.saturating_sub(self.indent);
         match self.ch {
             0 => room,
             n => room.min((self.face.run_advance("0") * u64::from(n) / 64) as u32),
@@ -117,7 +129,7 @@ impl<'a> Rows<'a> {
         self.window < 768
     }
     /// The narrow rows, `max-width: 760px`.
-    fn stacks(&self) -> bool {
+    pub fn stacks(&self) -> bool {
         self.window <= 760
     }
     pub fn x(&self) -> i32 {
@@ -128,6 +140,10 @@ impl<'a> Rows<'a> {
     }
     pub fn y(&self) -> i32 {
         snap(self.y)
+    }
+    /// The inside of the box from line to line: its left end and its width.
+    pub fn inside(&self) -> (i32, u32) {
+        (self.p.x + 1, self.p.width.saturating_sub(2))
     }
     pub fn skip(&mut self, by: i32) {
         self.y += px(by);
@@ -152,6 +168,12 @@ impl<'a> Rows<'a> {
     pub fn group(&mut self, heading: &'static str, rows: impl FnOnce(&mut Self)) {
         self.p.y = snap(self.y);
         self.p.heading(heading);
+        self.y = px(self.p.y);
+        self.boxed(rows)
+    }
+    /// The box alone, whose first row names it.
+    pub fn boxed(&mut self, rows: impl FnOnce(&mut Self)) {
+        self.p.y = snap(self.y);
         self.p.open();
         self.y = px(self.p.y + 1);
         rows(self);
@@ -180,6 +202,7 @@ impl<'a> Rows<'a> {
     /// Words `room` wide at `x`, from `y` in 64ths; gives where they end.
     pub fn set(&mut self, x: i32, y: i32, room: u32, text: &str, how: Words) -> i32 {
         let end = x + room as i32 + 1;
+        let x = x + how.indent as i32;
         for (at, line) in how.lines(text, y, room) {
             self.p.decor.push(Decor::Text(
                 x,
@@ -195,6 +218,73 @@ impl<'a> Rows<'a> {
     /// Words across the row.
     pub fn say(&mut self, text: &str, how: Words) {
         self.words(self.x, self.w, text, how)
+    }
+
+    /// A control of the pane at `r`.
+    pub(super) fn control(&mut self, r: Rect, target: Target, label: &'static str) {
+        self.p.item(r, target, label);
+    }
+    pub(super) fn decor(&mut self, d: Decor) {
+        self.p.decor.push(d);
+    }
+    /// `.frm-row` with something at its end, `end` its width in pixels and
+    /// its height in 64ths. On a phone that is `under` the words, at the
+    /// right, when it would leave them too little room. Gives its place.
+    pub fn form(
+        &mut self,
+        copy: &[(&str, Words)],
+        end: Option<(u32, i32)>,
+        under: bool,
+    ) -> Option<Rect> {
+        let under = under && self.phone();
+        // `gap: 14px 28px`, and 10 once the form is one column.
+        let (down, aside) = if self.stacks() { (10, 10) } else { (14, 28) };
+        let taken = end.filter(|_| !under).map_or(0, |(w, _)| w + aside);
+        let room = self.w.saturating_sub(taken);
+        self.skip(16);
+        let top = self.y;
+        let gaps = px(4) * (copy.len() as i32 - 1).max(0);
+        let words = copy.iter().map(|(t, how)| how.tall(t, room)).sum::<i32>() + gaps;
+        let place = |y: i32, w: u32, h: i32| {
+            let x = self.x + self.w as i32 - w as i32;
+            Rect::new(x, snap(y), w, snap(h) as u32)
+        };
+        let (at, start, tall) = match end {
+            None => (None, top, words),
+            Some((w, h)) if under => {
+                let y = top + words + px(down);
+                (Some(place(y, w, h)), top, words + px(down) + h)
+            }
+            Some((w, h)) => {
+                let tall = words.max(h);
+                let middle = |h: i32| top + (tall - h) / 2;
+                (Some(place(middle(h), w, h)), middle(words), tall)
+            }
+        };
+        let mut y = start;
+        for (text, how) in copy {
+            y = self.set(self.x, y, room, text, *how) + px(4);
+        }
+        self.y = top + tall;
+        self.skip(16);
+        at
+    }
+    /// `.frm-row` with a switch, and why its last change did not take.
+    pub(super) fn switch(
+        &mut self,
+        target: Target,
+        title: &'static str,
+        detail: &str,
+        failed: Option<&'static str>,
+    ) {
+        let mut copy = vec![(title, LABEL), (detail, SENTENCE)];
+        copy.extend(failed.map(|e| (e, SENTENCE.tint(RED))));
+        let track = crate::controls::SWITCH;
+        if let Some(r) = self.form(&copy, Some((track.0, px(track.1 as i32))), false) {
+            // It takes presses 9 px above and below the track.
+            let r = Rect::new(r.x, r.y - 9, r.width, r.height + 18);
+            self.control(r, target, title)
+        }
     }
 
     /// `.sec-row`: what it is and what to do about it, side by side at
@@ -346,6 +436,15 @@ mod tests {
         let person = |r: &mut Rows| _ = r.person("Filip Kaczmarek", "@filip", 79);
         near(tall(1440, 778, person), 7623);
         near(tall(700, 660, person), 16423);
+        // `.frm-row` with a switch, and with a word under it on a phone.
+        let detail = "Zablokowane w ustawieniach przeglądarki lub systemu. Zezwól tam Stellarr na powiadomienia.";
+        let row = [
+            ("Powiadomienia systemowe", LABEL),
+            (detail, super::SENTENCE),
+        ];
+        let word = Some((98, px(104) / 5));
+        near(tall(1440, 778, |r| _ = r.form(&row, word, true)), 7723);
+        near(tall(390, 350, |r| _ = r.form(&row, word, true)), 12688);
     }
 
     #[test]
@@ -365,6 +464,25 @@ mod tests {
         let mut rows = Rows::new(&mut p, 390);
         let r = rows.row(&[("Hasło", TITLE), (SENTENCE, SMALL)], Some(98));
         assert_eq!(r.map(|r| r.x), Some(16 + 350 - 17 - 98));
+    }
+
+    #[test]
+    fn a_forms_control_stands_at_the_right_end() {
+        let row = [("Nazwa", LABEL), ("Zdanie.", super::SENTENCE)];
+        let at = |window: u32, under: bool| {
+            let mut p = Pane::new(0, 0, 350);
+            let mut rows = Rows::new(&mut p, window);
+            rows.form(&row, Some((44, px(26))), under).unwrap()
+        };
+        let pad = |window| if window < 768 { 17 } else { 21 };
+        for (window, under) in [(1440, true), (768, true), (767, false), (390, false)] {
+            // In the middle of the words: 45.23 px of them.
+            assert_eq!(at(window, under), Rect::new(306 - pad(window), 26, 44, 26));
+        }
+        // Under them, 14 px down, and 10 px once the form is one column.
+        assert_eq!(at(767, true).y, 75);
+        assert_eq!(at(760, true).y, 71);
+        assert_eq!(at(390, true).x, 306 - 17);
     }
 
     #[test]

@@ -1,7 +1,8 @@
-//! The switch panes: privacy, notifications and advanced, and the voice
-//! shortcuts drawn from the call's own. Each row is a setting with a sentence
-//! saying what it changes, like the web's `frm-row`.
-use super::pane::{Decor, Item, Layout, Pane, Target, launch_height};
+//! The switch panes: privacy and advanced, and the voice shortcuts drawn from
+//! the call's own. Each row is a setting with a sentence saying what it
+//! changes, like the web's `frm-row`.
+use super::pane::{Decor, Item, Pane, Target, launch_height};
+use super::rows::{EMPTY, Rows};
 use super::*;
 use std::borrow::Cow;
 use stellarr_client::chat_ops::admin::{Panel, Request};
@@ -22,7 +23,8 @@ const TRACK: (u32, u32) = crate::controls::SWITCH;
 /// Below this column width a shortcut sits under its sentence.
 pub(super) const STACK: u32 = 480;
 
-/// A change the sheet asked for. One runs at a time, with the profile's.
+/// A change the sheet asked for. One runs at a time, with the profile's;
+/// the switches changed meanwhile follow in their turn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Ask {
     Preference(&'static str, bool),
@@ -34,6 +36,8 @@ pub(super) enum Ask {
 #[derive(Default)]
 pub(super) struct Switches {
     pub asked: Option<Ask>,
+    /// Switches turned while a request was out, in the order they were.
+    later: Vec<(Ask, Op)>,
     /// The row whose last change did not take, and why.
     pub failed: Option<(Target, &'static str)>,
     /// Whether this device starts the app, once asked.
@@ -47,8 +51,22 @@ impl Switches {
     pub fn open(&mut self) {
         *self = Self {
             asked: self.asked,
+            later: std::mem::take(&mut self.later),
             ..Self::default()
         }
+    }
+    /// The value a preference was last turned to, while that is not saved.
+    pub fn turned(&self, key: &str) -> Option<bool> {
+        let later = self.later.iter().rev().map(|l| &l.0);
+        later.chain(&self.asked).find_map(|ask| match ask {
+            Ask::Preference(k, on) if *k == key => Some(*on),
+            Ask::Cell(_, first, second) => [Some(*first), *second]
+                .into_iter()
+                .flatten()
+                .find(|p| p.0 == key)
+                .map(|p| p.1),
+            _ => None,
+        })
     }
 }
 /// Whether the sheet waits for this answer to what it `asked`; its account
@@ -184,14 +202,11 @@ impl ChatScene {
     pub(super) fn switch_value(&self, target: Target) -> Option<bool> {
         let sw = &self.appearance.switches;
         match target {
-            Target::Switch(key) => match sw.asked {
-                Some(Ask::Preference(k, on)) if k == key => Some(on),
+            Target::Switch(key) => sw.turned(key).or_else(|| match &self.voice {
                 // The call has the latest.
-                _ if key == "joinLeaveSound" && self.voice.is_some() => {
-                    self.voice.as_ref().map(|v| v.board_arrivals())
-                }
+                Some(v) if key == "joinLeaveSound" => Some(v.board_arrivals()),
                 _ => self.preference(key),
-            },
+            }),
             Target::Giphy => self.gifs.privacy().or(sw.giphy),
             Target::Startup => match sw.asked {
                 Some(Ask::Startup(Some(on))) => Some(on),
@@ -213,33 +228,39 @@ impl ChatScene {
         if self.account_missing(p) {
             return;
         }
-        p.heading(web!("preference.contactVisibility"));
-        // The details say what turning a switch off takes away.
-        self.switch_rows(
-            p,
-            &[
-                preference(
+        let mut rows = Rows::new(p, self.geometry.w);
+        rows.group(web!("preference.contactVisibility"), |rows| {
+            // The details say what turning a switch off takes away.
+            for (i, (key, title, detail)) in [
+                (
                     "allowDirectMessages",
                     web!("preference.directMessages"),
                     web!("preference.directMessagesDetail"),
                 ),
-                preference(
+                (
                     "allowFriendRequests",
                     web!("preference.friendRequests"),
                     web!("preference.friendRequestsDetail"),
                 ),
-                preference(
+                (
                     "showPresence",
                     web!("preference.showPresence"),
                     web!("preference.showPresenceDetail"),
                 ),
-            ],
-        );
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                if i > 0 {
+                    rows.rule();
+                }
+                let target = Target::Switch(key);
+                rows.switch(target, title, detail, self.failed(target));
+            }
+        });
         if self.switch_value(Target::Giphy).is_some() {
-            p.heading(web!("preference.gifs"));
-            self.switch_rows(
-                p,
-                &[(
+            rows.group(web!("preference.gifs"), |rows| {
+                rows.switch(
                     Target::Giphy,
                     web!("preference.giphy"),
                     tr!(
@@ -247,59 +268,33 @@ impl ChatScene {
                         "When on, this app contacts GIPHY when you search for or see a GIF, and GIPHY receives your IP address, what you search for and which GIFs you see and send. When off, a GIF in a message is a link.",
                         "Wenn eingeschaltet, kontaktiert diese App GIPHY, wenn du nach einem GIF suchst oder eines siehst, und GIPHY erhält deine IP-Adresse, deine Suchbegriffe und welche GIFs du siehst und sendest. Wenn ausgeschaltet, ist ein GIF in einer Nachricht ein Link."
                     ),
-                )],
-            );
+                    self.failed(Target::Giphy),
+                );
+            });
         }
-        p.heading(web!("preference.blocked"));
-        p.open();
-        let people: Vec<_> = self.blocked().collect();
-        if people.is_empty() {
-            let text = web!("preference.blockedEmpty");
-            let width = p.width.saturating_sub(40);
-            let lines = wrap(text, 13, width).count().max(1) as u32;
-            let r = Rect::new(p.x + 20, p.y + 16, width, lines * 19);
-            p.decor
-                .push(Decor::Wrap(r, text.into(), Face::regular(13), 19, DIM));
-            p.y += 32 + r.height as i32;
-        }
-        for (i, u) in people.iter().enumerate() {
-            if i > 0 {
-                p.rule();
+        rows.group(web!("preference.blocked"), |rows| {
+            let mut none = true;
+            for (i, u) in self.blocked().enumerate() {
+                if i > 0 {
+                    rows.rule();
+                }
+                none = false;
+                let label = web!("common.unblock");
+                let name = if u.display_name.is_empty() {
+                    &u.username
+                } else {
+                    &u.display_name
+                };
+                let handle = format!("@{}", u.username);
+                let (face, button) = rows.person(name, &handle, sheet_button(label));
+                rows.decor(Decor::Blocked(face, i as u16));
+                rows.control(button, Target::Unblock(i as u16), label);
             }
-            let label = web!("common.unblock");
-            // A settings `Button`: 13 px at 550.
-            let w = sheet_button(label);
-            let end = p.end() - 20;
-            let name = if u.display_name.is_empty() {
-                &u.username
-            } else {
-                &u.display_name
-            };
-            let text = end - w as i32 - 12;
-            p.decor.push(Decor::Text(
-                p.x + 64,
-                p.y + 13,
-                text,
-                name.clone().into(),
-                Face::new(14, 600),
-                INK,
-            ));
-            p.decor.push(Decor::Text(
-                p.x + 64,
-                p.y + 33,
-                text,
-                format!("@{}", u.username).into(),
-                Face::regular(13),
-                DIM,
-            ));
-            p.item(
-                Rect::new(end - w as i32, p.y + 14, w, 32),
-                Target::Unblock(i as u16),
-                label,
-            );
-            p.y += 60;
-        }
-        p.close();
+            if none {
+                rows.item(&[(web!("preference.blockedEmpty"), EMPTY)], None);
+            }
+        });
+        rows.done();
     }
     pub(super) fn advanced_pane(&self, p: &mut Pane) {
         if STARTUP {
@@ -451,6 +446,7 @@ impl ChatScene {
     }
     /// Asks the system about starting with it once nothing else is waiting.
     pub(super) fn settings_follow_up(&mut self) {
+        self.ask_next();
         let sw = &self.appearance.switches;
         if STARTUP
             && self.appearance.open
@@ -463,20 +459,39 @@ impl ChatScene {
         }
     }
     pub(super) fn ask(&mut self, ask: Ask, op: Op) {
-        let p = &mut self.appearance.profile;
-        if self.live.is_none() || p.waiting.is_some() {
+        if self.live.is_none() {
             return;
         }
-        p.waiting = Some(self.active);
-        self.appearance.switches.asked = Some(ask);
         self.appearance.switches.failed = None;
+        if self.appearance.profile.waiting.is_some() {
+            // As on the web, no switch is lost to one still being saved.
+            if matches!(ask, Ask::Preference(..) | Ask::Cell(..)) {
+                self.appearance.switches.later.push((ask, op));
+            }
+            return;
+        }
+        self.send_ask(ask, op);
+    }
+    fn send_ask(&mut self, ask: Ask, op: Op) {
+        self.appearance.profile.waiting = Some(self.active);
+        self.appearance.switches.asked = Some(ask);
         self.action = Some(Action::Chat(self.active, op));
+    }
+    /// Sends the next switch turned meanwhile, once nothing else is out.
+    pub(super) fn ask_next(&mut self) {
+        let free = self.appearance.profile.waiting.is_none() && self.action.is_none();
+        if free && !self.appearance.switches.later.is_empty() {
+            let (ask, op) = self.appearance.switches.later.remove(0);
+            self.send_ask(ask, op);
+        }
     }
     pub(super) fn switch_action(&mut self, target: Target) {
         match target {
             Target::Switch(_) if self.switch_later(target) => {}
             Target::Switch(key) => {
-                if let Some(on) = self.switch_value(target) {
+                if let Some(on) = self.switch_value(target)
+                    && !self.switch_off(target)
+                {
                     self.ask(
                         Ask::Preference(key, !on),
                         Op::Admin(Request::Preference(key, !on)),
@@ -539,11 +554,10 @@ impl ChatScene {
             _ => {}
         }
     }
-    /// The face beside a blocked person's name, on the row of `button`.
-    pub(super) fn paint_blocked_face(&self, s: &mut Surface, l: &Layout, button: Rect, i: u16) {
+    /// The face of the blocked person at that place of the list.
+    pub(super) fn paint_blocked_face(&self, s: &mut Surface, r: Rect, i: u16) {
         if let Some(u) = self.blocked().nth(usize::from(i)) {
-            let x = l.body.x + 20;
-            view::avatar(self, s, x, button.y - 2, 36, &u.id, None);
+            view::avatar(self, s, r.x, r.y, r.width, &u.id, None);
         }
     }
     pub(super) fn paint_switch_item(&self, s: &mut Surface, item: &Item, hot: bool) -> bool {
@@ -642,13 +656,15 @@ mod tests {
             ))
         );
         assert_eq!(c.switch_value(dm), Some(false));
-        // One change at a time, as the sheet waits for one answer.
+        // One request at a time; the next switch shows its new value at once
+        // and is sent when the first is saved.
         c.activate_setting(presence);
         assert_eq!(c.take_action(), None);
+        assert_eq!(c.switch_value(presence), Some(true));
         let me = Account::fixture("me", "Ada", "ada", "", "").with_preferences(&[]);
         c.chat_result(0, ResultView::Admin(Panel::Account(me)));
         assert_eq!(c.switch_value(dm), Some(false));
-        c.activate_setting(presence);
+        assert_eq!(c.switch_value(presence), Some(true));
         assert_eq!(
             c.take_action(),
             Some(Action::Chat(
@@ -666,7 +682,7 @@ mod tests {
     fn notifications_draw_the_account_switches() {
         let c = sheet(Page::Notifications, &["messageSound"]);
         assert_eq!(count(&c, |t| matches!(t, Target::Switch(_))), 2);
-        assert_eq!(count(&c, |t| t == Target::Launch(Link::Notices)), 1);
+        assert_eq!(count(&c, |t| matches!(t, Target::Launch(_))), 0);
         assert_eq!(c.preference("messageSound"), Some(true));
         assert_eq!(c.preference("mentionsOnly"), Some(false));
     }

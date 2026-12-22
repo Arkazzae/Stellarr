@@ -115,6 +115,8 @@ pub enum Target {
     Reactions(String),
     Soundboard,
     Activities(String),
+    /// What the instance can send this account outside the app.
+    Delivery,
 }
 impl Target {
     pub fn affected(&self, c: Changes) -> bool {
@@ -127,6 +129,8 @@ impl Target {
             Self::Commands | Self::Suggestions(_) => c.commands,
             Self::Outcome(_) => c.outcome,
             Self::Emoji | Self::Reactions(_) => c.emoji,
+            // Nothing announces it; the settings ask when they open.
+            Self::Delivery => false,
         }
     }
 }
@@ -139,15 +143,15 @@ pub struct Read {
     pub target: Target,
 }
 impl Read {
-    /// The inbox, the author's scheduled messages and the server's events
-    /// belong to no channel, so switching channels neither drops their reads
-    /// nor their answers.
+    /// The inbox, the author's scheduled messages, the server's events and
+    /// what the instance can send the account belong to no channel, so
+    /// switching channels neither drops their reads nor their answers.
     pub(crate) fn matches(&self, s: &Scope) -> bool {
         self.user == s.user_id
             && self.server == s.server_id
             && (matches!(
                 self.target,
-                Target::Inbox(_) | Target::AccountQueue | Target::Events
+                Target::Inbox(_) | Target::AccountQueue | Target::Events | Target::Delivery
             ) || self.channel == s.channel_id)
     }
     pub(crate) async fn fetch(&self, api: &Api, scope: &Scope) -> ResultWire<Page> {
@@ -163,6 +167,7 @@ impl Read {
                     .await
                     .map(Page::Activities);
             }
+            Delivery => return admin::delivery(api).await.map(Page::Delivery),
             Inbox(before) => A::Inbox(*before),
             AccountQueue => A::AccountQueue,
             Events => A::Events,
@@ -195,6 +200,7 @@ pub enum Page {
     Emoji(Vec<String>),
     Soundboard(crate::voice::board::Board),
     Activities(crate::chat_ops::activities::Library),
+    Delivery(admin::Delivery),
 }
 
 #[test]

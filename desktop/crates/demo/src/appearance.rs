@@ -381,6 +381,7 @@ impl ChatScene {
         a.profile.open(&self.shell.me_id);
         a.switches.open();
         a.voice.stage = false;
+        a.popups.open();
         // The sheet covers the composer, so its grid does not wait underneath.
         self.emoji.close();
         let a = &mut self.appearance;
@@ -467,6 +468,11 @@ impl ChatScene {
             }
             Slot(Page::Encryption, id) => {
                 self.encryption_action(id);
+                return;
+            }
+            Slot(Page::Notifications, id) => {
+                a.error = None;
+                self.notification_slot(id);
                 return;
             }
             Slot(page, id) => {
@@ -1224,7 +1230,7 @@ mod tests {
     fn launched_dialogs_sit_above_the_sheet() {
         let mut c = scene(1280, 800);
         c.activate_setting(Target::Nav(Page::Notifications));
-        c.activate_setting(Target::Launch(Link::Notices));
+        c.setting_request(2);
         assert!(c.tools.is_open() && c.appearance.open);
         assert!(matches!(c.take_action(), Some(Action::Chat(..))));
         c.chat_result(c.active, stellarr_client::chat_ops::ResultView::Error("x"));

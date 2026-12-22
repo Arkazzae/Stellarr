@@ -194,6 +194,46 @@ pub struct Preferences {
     #[serde(flatten, deserialize_with = "preferences")]
     flags: BTreeMap<String, bool>,
 }
+/// What the instance can send this account by e-mail and Web Push.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Delivery {
+    pub email: bool,
+    /// The account's address answered a code sent to it.
+    pub verified: bool,
+    pub push: bool,
+    /// The instance has a key browsers can subscribe with.
+    pub key: bool,
+}
+impl Delivery {
+    fn read(answer: &Value) -> Option<Self> {
+        let is = |key: &str| answer[key].as_bool();
+        let key = &answer["applicationServerKey"];
+        if !key.is_null() && !key.is_string() {
+            return None;
+        }
+        Some(Self {
+            email: is("emailAvailable")?,
+            verified: is("emailVerified")?,
+            push: is("pushAvailable")?,
+            key: key.as_str().is_some_and(|k| !k.trim().is_empty()),
+        })
+    }
+}
+pub(crate) async fn delivery(api: &Api) -> ResultWire<Delivery> {
+    let url = format!("{}/api/me/notification-delivery", api.origin);
+    let answer: Value = read(api.session(api.client.get(url))).await?;
+    Delivery::read(&answer).ok_or(INVALID)
+}
+#[test]
+fn an_empty_push_key_is_no_key() {
+    let answer = |key: Value| json!({"emailAvailable": true, "emailVerified": false, "pushAvailable": true, "applicationServerKey": key});
+    let read = |key| Delivery::read(&answer(key)).map(|d| (d.email, d.verified, d.push, d.key));
+    assert_eq!(read(json!("BPk")), Some((true, false, true, true)));
+    assert_eq!(read(json!(" ")), Some((true, false, true, false)));
+    assert_eq!(read(Value::Null), Some((true, false, true, false)));
+    assert_eq!(read(json!(1)), None);
+    assert_eq!(Delivery::read(&json!({"emailAvailable": true})), None);
+}
 impl Preferences {
     pub fn get(&self, key: &str) -> Option<&bool> {
         let alerts = &self.alerts;

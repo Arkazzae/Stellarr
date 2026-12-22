@@ -99,6 +99,8 @@ pub(super) enum Decor {
     Glyph(Rect, &'static str),
     /// The default avatar of an example person.
     Face(Rect, &'static str),
+    /// The face of a blocked person, by their place in the list.
+    Blocked(Rect, u16),
     /// The bio editor's box showing the bio as the card will.
     Bio(Rect),
     /// The bio on the profile card, with its formatting and emoji.
@@ -976,16 +978,19 @@ impl ChatScene {
                     s.rounded(
                         Rect::new(r.x, r.y - dy, r.width, r.height),
                         r.width / 2,
-                        self.tint(13),
+                        self.appearance.tones.surface_hover,
                     );
                     let side = r.width / 2;
                     let (x, y) = (
                         r.x + (r.width - side) as i32 / 2,
                         r.y - dy + (r.height - side) as i32 / 2,
                     );
-                    icon(s, name, x, y, side, DIM)
+                    icon(s, name, x, y, side, BODY)
                 }
                 Decor::Face(r, id) => view::avatar(self, s, r.x, r.y - dy, r.width, id, None),
+                Decor::Blocked(r, i) => {
+                    self.paint_blocked_face(s, Rect::new(r.x, r.y - dy, r.width, r.height), *i)
+                }
                 Decor::Bio(r) => {
                     self.paint_bio_preview(s, Rect::new(r.x, r.y - dy, r.width, r.height))
                 }
@@ -1079,11 +1084,13 @@ impl ChatScene {
             }
             Revert => return Some((button(Look::Quiet), p.saving)),
             Slot(Page::Encryption, id) => return self.encryption_button(id, item.label),
+            Slot(Page::Notifications, _) => button(Look::Plain),
+            TestPopup => return Some((self.popup_button(item.label), false)),
             Save | Apply => button(Look::Primary),
             Reset => button(Look::Quiet),
             Sound => button(Look::Quiet).icon("play", 15),
             Unpicture(kind) if kind != Kind::Wallpaper => button(Look::Plain),
-            Reload | Unblock(_) | TestPopup | Import | Export | Edit | Undo => button(Look::Plain),
+            Reload | Unblock(_) | Import | Export | Edit | Undo => button(Look::Plain),
             _ => return None,
         };
         Some((sheet.small(), false))
@@ -1144,9 +1151,6 @@ impl ChatScene {
             };
             let kit = self.kit(Place::Sheet, ground);
             kit.button(s, rect, &button, State { off, ..state });
-            if let Unblock(i) = item.target {
-                self.paint_blocked_face(s, l, rect, i);
-            }
             return;
         }
         if item.target == Close {
