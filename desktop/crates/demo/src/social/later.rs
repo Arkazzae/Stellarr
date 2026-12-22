@@ -92,9 +92,9 @@ impl ChatScene {
         }
         true
     }
-    /// Takes every event while the popover is open, but for the wheel beside
-    /// it. Escape cancels, as a press beside it does; the field keeps the
-    /// time it had.
+    /// Takes every event while the popover is open, but for the pointer's
+    /// moves and the wheel beside it. Escape cancels, as a press beside it
+    /// does; the field keeps the time it had.
     pub(super) fn dm_when_event(&mut self, e: &Event) -> bool {
         let Some(card) = self.dm_when_card() else {
             self.social.later.when = None;
@@ -106,8 +106,13 @@ impl ChatScene {
             _ => {}
         }
         let pointer = self.pointer;
-        if matches!(e, Event::Scroll(_) | Event::Aside(_)) && card.beside(pointer) {
-            return false;
+        match e {
+            Event::Move(..) | Event::Scroll(_) | Event::Aside(_) if card.beside(pointer) => {
+                return false;
+            }
+            // What lies under it is no longer pointed at.
+            Event::Move(..) => self.social.hover = None,
+            _ => {}
         }
         let Some(when) = self.social.later.when.as_deref_mut() else {
             return false;
@@ -120,7 +125,7 @@ impl ChatScene {
                 self.close_dm_when();
             }
         }
-        true
+        !matches!(e, Event::Leave)
     }
     /// Back to the field, where typing goes on.
     fn close_dm_when(&mut self) {

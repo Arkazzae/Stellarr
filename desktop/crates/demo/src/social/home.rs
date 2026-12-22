@@ -223,7 +223,7 @@ impl ChatScene {
     /// What a press at the pointer would land on.
     pub(super) fn under_pointer(&self) -> Option<Button> {
         let (x, y) = self.social.home.mouse?;
-        self.social_buttons()
+        self.social_pointed()
             .into_iter()
             .find(|(_, r, _)| r.contains(x, y))
             .map(|(b, ..)| b)

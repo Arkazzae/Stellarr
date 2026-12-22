@@ -1304,9 +1304,21 @@ impl ChatScene {
         }
     }
     fn social_buttons(&self) -> Vec<(Button, Rect, &'static str)> {
-        if let Some(list) = self.dm_when_controls() {
-            return list;
+        self.dm_when_controls()
+            .unwrap_or_else(|| self.social_beside_when())
+    }
+    /// The controls the pointer reaches: the open month hides none that it
+    /// does not cover.
+    fn social_pointed(&self) -> Vec<(Button, Rect, &'static str)> {
+        let card = self.dm_when_card();
+        if card.is_some_and(|card| card.beside(self.social.home.mouse)) {
+            self.social_beside_when()
+        } else {
+            self.social_buttons()
         }
+    }
+    /// All controls but the month's.
+    fn social_beside_when(&self) -> Vec<(Button, Rect, &'static str)> {
         if let Some(list) = self.dm_menu_controls() {
             return list;
         }
@@ -1464,7 +1476,7 @@ impl ChatScene {
         if self.talk_clip_event(&event) {
             return;
         }
-        let controls = self.social_buttons();
+        let controls = self.social_pointed();
         let composing = self.dm_composing();
         let text = self.dm_words();
         let over_talk = self.talk_place() == beside::Place::Room

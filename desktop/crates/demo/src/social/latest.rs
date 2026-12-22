@@ -138,9 +138,20 @@ mod tests {
         // The keyboard is in the month, and a reader is given only that.
         let mut list = scene.social_buttons().into_iter();
         assert!(list.all(|(b, ..)| b != Button::Latest));
-        // One press puts the month away and goes down.
+        // It lights up there, and nothing does under the month.
         let card = scene.dm_when_card().unwrap().frame;
         assert!(card.intersection(arrow).is_none());
+        for (over, lit) in [
+            (Some(arrow), true),
+            (Some(card), false),
+            (Some(arrow), true),
+            (None, false),
+        ] {
+            let on = |r: Rect| Event::Move(r.x + 4, r.y + 4);
+            scene.event(over.map_or(Event::Leave, on), 0);
+            assert_eq!(scene.social.hover == Some(Button::Latest), lit);
+        }
+        // One press puts the month away and goes down.
         press(&mut scene, arrow);
         assert!(scene.social.later.when.is_none());
         assert!(scene.social.talk_at_end());
