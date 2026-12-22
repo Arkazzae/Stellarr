@@ -1509,6 +1509,12 @@ fn camera(name: &str, mode: Option<&profile::Mode>, p: Profile) -> ResultWire<Co
 mod tests {
     use super::*;
 
+    /// FFmpeg paces a generated source with sleeps, and GitHub's Macs wake it
+    /// from them about every tenth of a second: the pictures come in bursts,
+    /// of which the pump, as it should, hands on little more than the last.
+    /// A camera is not paced like this.
+    const BURSTS: bool = cfg!(target_os = "macos");
+
     #[test]
     fn y4m_headers_give_the_size_of_8_bit_420_only() {
         assert_eq!(
@@ -1721,23 +1727,24 @@ mod tests {
             return;
         }
         let (short, broken) = ("testsrc2=s=320x240:r=24:d=2", "nothing_like_it");
+        let few = if BURSTS { 8 } else { 20 };
         // Gone in use: the system's is tried, and there is none.
         assert_eq!(swapped(&[short]).2, CAMERA_LOST);
         // The system's goes on in its place, till it goes too.
         let (swaps, one, why) = swapped(&[short, short]);
         assert_eq!((swaps, why), (vec![true, true], CAMERA_LOST));
-        assert!(one > 40, "{one} pictures of two sources");
+        assert!(one > 2 * few, "{one} pictures of two sources");
         // A chosen one that will not open gives way with nothing sent yet.
         let (swaps, sent, _) = swapped(&[broken, short]);
-        assert!(swaps == [false, true] && sent > 20, "{swaps:?} {sent}");
+        assert!(swaps == [false, true] && sent > few, "{swaps:?} {sent}");
         // One that opens and ends without a picture gives way once, and the
         // one that takes over is not opened again when it does the same.
         let empty = "testsrc2=s=320x240:r=24:d=1,trim=start=9";
         let (swaps, sent, _) = swapped(&[empty, short]);
-        assert!(swaps == [false, true] && sent > 20, "{swaps:?} {sent}");
+        assert!(swaps == [false, true] && sent > few, "{swaps:?} {sent}");
         let (swaps, sent, why) = swapped(&[short, empty]);
         assert_eq!((swaps, why), (vec![true], CAMERA_LOST));
-        assert!(sent > 20, "{sent}");
+        assert!(sent > few, "{sent}");
         let none = |swaps| (swaps, 0, CAMERA_UNAVAILABLE);
         assert_eq!(swapped(&[empty, empty]), none(vec![false]));
         assert_eq!(swapped(&[empty]), none(vec![]));
@@ -2025,12 +2032,13 @@ mod tests {
         // to 10 of 30 a second on four cores shared with a build. So the
         // sent rate is held only to what it was handed and to moving at
         // all, and the thumb, cheap to encode, to its 15.
-        assert!(handed > source * 0.85 && handed < source * 1.05, "{rates}");
+        let (share, slowest) = if BURSTS { (0.2, 5.) } else { (0.85, 12.) };
+        assert!(handed > source * share && handed < source * 1.05, "{rates}");
         assert!(
             rate(&main) > 5. && rate(&main) < handed * 1.05 + 1.,
             "{rates}"
         );
-        assert!((12. ..17.).contains(&rate(&thumb)), "{rates}");
+        assert!((slowest..17.).contains(&rate(&thumb)), "{rates}");
         let bits = |l: &[&Encoded]| {
             let span = (l[l.len() - 1].at_us - l[0].at_us) as f64 / 1e6;
             l.iter().map(|e| e.data.len() * 8).sum::<usize>() as f64 / span
