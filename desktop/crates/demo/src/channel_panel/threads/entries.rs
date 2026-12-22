@@ -109,12 +109,6 @@ impl ChatScene {
             .or(hover.map(|(n, _)| n))
             .filter(|&n| t.id(n).is_some())
     }
-    /// The message washed as the channel's `:hover` and `:focus-within`
-    /// wash it.
-    fn thread_washed_row(&self) -> Option<usize> {
-        let t = self.shown_thread()?;
-        t.selected.or(t.hover.map(|(n, _)| n))
-    }
     /// Message `n`'s pill and its buttons, over its entry in `b`.
     pub(super) fn thread_bar(&self, b: Rect, n: usize) -> Option<(Rect, Vec<(Button, Rect)>)> {
         let t = self.panel.reader.as_ref()?;
@@ -279,12 +273,12 @@ impl ChatScene {
             Button::Thread => {}
         }
     }
-    /// The wash under the message the pointer or the keyboard is on.
+    /// Message `n` washed as the channel's `:focus-within` and `:hover`
+    /// wash theirs.
     pub(super) fn paint_thread_wash(&self, s: &mut Surface, b: Rect, t: &Reader, n: usize) {
-        if self.thread_washed_row() == Some(n) {
-            // `--surface-hover` is the hover colour at 58 %.
-            s.rounded(t.entry(b, n), 6, self.role_tint(10, 148));
-        }
+        let on = t.selected == Some(n) || t.hover.is_some_and(|(m, _)| m == n);
+        let key = t.rows[n].key(Source::Thread, t.target.0, n);
+        self.paint_entry_wash(s, t.entry(b, n), key, on);
     }
     /// Message `n`'s reaction chips, the one under the pointer lifted.
     pub(super) fn paint_thread_chips(&self, s: &mut Surface, b: Rect, t: &Reader, n: usize) {

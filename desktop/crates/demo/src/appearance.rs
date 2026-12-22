@@ -68,6 +68,10 @@ impl Type {
         let size = f64::from(self.size) + (f64::from(self.size) - 15.) / 2.;
         (size, if self.block == 4 { 1.45 } else { 1.6 })
     }
+    /// `--measure`: 72 zeros of the text as it is drawn.
+    pub fn line(self) -> u32 {
+        (72 * self.face().run_advance("0") / 64) as u32
+    }
     /// The web's `--msg-size` at weight 400: 13.5, 15 and 16.5 px.
     pub fn face(self) -> stellarr_ui::text::Face {
         let face = |size| stellarr_ui::text::Face::new(size, 400);
@@ -304,6 +308,7 @@ impl ChatScene {
         };
         if style != a.style {
             a.style = style;
+            self.geometry.measure = style.line();
             for room in &mut self.rooms {
                 let heights: Vec<_> = room
                     .messages
@@ -1010,6 +1015,22 @@ mod tests {
                     c.room().timeline.height(i)
                 )
             }
+        }
+    }
+    #[test]
+    fn larger_message_text_has_a_wider_line() {
+        let mut c = ChatScene::new(1440, 800, 30);
+        let plain = c.geometry.column();
+        c.receive_theme(Some(Theme {
+            size: 1,
+            ..Default::default()
+        }));
+        assert!(c.geometry.column() > plain);
+        for (i, row) in c.room().messages.iter().enumerate() {
+            assert_eq!(
+                row.height(c.geometry.column(), c.appearance.style),
+                c.room().timeline.height(i)
+            )
         }
     }
     fn navs(c: &ChatScene) -> Vec<Page> {

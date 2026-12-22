@@ -431,6 +431,7 @@ impl ChatScene {
             .height
             .saturating_sub(self.footer_height_at(width, false));
         next.compact_actions = self.live.is_some() && width < 768;
+        next.measure = self.appearance.style.line();
         if !self.room_in_call() {
             self.panel.constrain(&mut next);
         }
@@ -524,7 +525,7 @@ impl ChatScene {
         }
         match self.focus.hovered {
             Some(Control::Input | Control::Query) => Cursor::Text,
-            Some(Control::RowAt(_)) => Cursor::Default,
+            Some(Control::RowAt(_)) if !self.head_opens() => Cursor::Default,
             Some(c) if self.carriable(c) => match self.focus.pressed {
                 Some(pressed) if pressed == c => Cursor::Grabbing,
                 _ => Cursor::Grab,
@@ -755,7 +756,7 @@ impl ChatScene {
                 let hit = self.hit();
                 let seen = self.bars_changed() | self.clock_pointed();
                 if self.focus.hovered == hit {
-                    return seen;
+                    return seen || self.spot_moved();
                 }
                 self.focus.hovered = hit;
                 // A rail row shows its cog under the pointer and moves its

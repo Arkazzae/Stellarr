@@ -1,0 +1,151 @@
+//! What answers the pointer in a block's own lines: the answered message
+//! over it (`.reply-ref`) and the author's name (`.who-open`), with the
+//! wash of the entry under it.
+use super::*;
+use crate::view::label_face;
+use stellarr_ui::text::Face;
+
+/// `.reply-ref b`: the longest name it shows whole.
+const NAME: u32 = 180;
+/// 13 px on 1.6 with a pixel over and under it.
+const TALL: u32 = 23;
+
+/// The part of a row the pointer changes the look of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Spot {
+    /// The message itself, which it washes.
+    Entry(usize),
+    /// The author's name over a block.
+    Name(usize),
+    /// The answered message over a block.
+    Reply(usize),
+}
+
+/// `.reply-ref`: the answered message on one line.
+struct ReplyRef {
+    area: Rect,
+    /// Who wrote it, and how wide the name stands. The answers of the demo
+    /// have none and lead nowhere.
+    name: Option<(String, u32)>,
+    words: String,
+}
+
+fn name_face() -> Face {
+    Face::new(13, 550)
+}
+
+impl ChatScene {
+    /// The part of a row under the pointer.
+    pub(crate) fn row_spot(&self) -> Option<Spot> {
+        if let Some(i) = self.pointed_entry() {
+            return Some(Spot::Entry(i));
+        }
+        let (x, y) = self.pointer?;
+        let Some(Control::RowAt(i)) = self.focus.hovered else {
+            return None;
+        };
+        if self.under_layer(x, y) {
+            return None;
+        }
+        if self.author_places(i).is_some_and(|p| p[1].contains(x, y)) {
+            return Some(Spot::Name(i));
+        }
+        self.answers_at(i, x, y).then_some(Spot::Reply(i))
+    }
+    /// Whether the pointer rests on something a press opens in the lines
+    /// over a block.
+    pub(crate) fn head_opens(&self) -> bool {
+        match (self.focus.hovered, self.row_spot()) {
+            (_, Some(Spot::Name(_) | Spot::Reply(_))) => true,
+            (Some(Control::RowAt(i)), None) => self.author_target(i).is_some(),
+            _ => false,
+        }
+    }
+    /// Keeps what the frame shows under the pointer, so that a move within
+    /// the row draws again only when that changes.
+    pub(crate) fn note_spot(&self) {
+        self.entries.spot.set(self.row_spot());
+    }
+    /// What this frame shows under the pointer.
+    pub(crate) fn shown_spot(&self) -> Option<Spot> {
+        self.entries.spot.get()
+    }
+    pub(crate) fn spot_moved(&self) -> bool {
+        self.entries.spot.get() != self.row_spot()
+    }
+
+    /// The answered message over row `i` and the room it takes.
+    fn reply_ref(&self, i: usize) -> Option<ReplyRef> {
+        let front = self.front();
+        let row = front.messages.get(i).filter(|row| !row.grouped)?;
+        let reply = row.reply.as_ref()?;
+        let x = front.text();
+        // Four pixels inside the button on either side.
+        let room = (front.end - front.pad - 4 - x).max(0) as u32;
+        let name = row.wire().and_then(|m| m.reply_to.as_ref()).map(|q| {
+            let name = format!("@{}", q.author_name);
+            let wide = name_face().width(&name).min(NAME).min(room);
+            (name, wide)
+        });
+        let words = channel_panel::snippet(reply);
+        let start = name.as_ref().map_or(0, |(_, wide)| wide + 6);
+        let wide = start + width(&words, 13).min(room.saturating_sub(start));
+        let top = front.row_y(i) + row.head_top(front.style) as i32;
+        Some(ReplyRef {
+            area: Rect::new(x - 4, top, wide + 8, TALL),
+            name,
+            words,
+        })
+    }
+    /// Whether `(x, y)` is on the answered message over row `i`.
+    pub(crate) fn answers_at(&self, i: usize, x: i32, y: i32) -> bool {
+        self.reply_ref(i)
+            .is_some_and(|r| r.name.is_some() && r.area.contains(x, y))
+    }
+    /// `.reply-line` over row `i`: the elbow down to the author's face,
+    /// then the answered message, lit under the pointer.
+    pub(crate) fn paint_reply_line(&self, s: &mut Surface, i: usize, hot: bool) {
+        let Some(ReplyRef { area, name, words }) = self.reply_ref(i) else {
+            return;
+        };
+        let tones = &self.appearance.tones;
+        let key = self.front().messages[i].key(Source::Channel, self.active, i);
+        // `.reply-elbow`: 26 by 11 px, a 2 px line round a 6 px corner.
+        let elbow = Rect::new(area.x - 34, area.y + 12, 26, 11);
+        s.with_clip(elbow, |s| {
+            s.border(Rect::new(elbow.x, elbow.y, 52, 30), 6, 2, tones.line_strong)
+        });
+        let ground = if hot {
+            tones.surface_hover
+        } else {
+            Color::default()
+        };
+        let ground = s.ease("reply-ground", key, ground, FAST);
+        if ground.a > 0 {
+            s.rounded(area, 6, ground);
+        }
+        let ink = s.ease("reply-ink", key, if hot { BODY } else { DIM }, FAST);
+        let end = area.x + area.width as i32 - 4;
+        let mut x = area.x + 4;
+        let top = area.y + 3;
+        if let Some((name, wide)) = name {
+            let lit = if hot { LILAC } else { BODY };
+            label_face(s, x, top, x + wide as i32, &name, name_face(), lit);
+            x += wide as i32 + 6;
+        }
+        view::label(s, x, top, end, &words, 13, ink);
+    }
+    /// The entry's `--surface-hover`, which comes and goes with the pointer
+    /// and with focus.
+    pub(crate) fn paint_entry_wash(&self, s: &mut Surface, area: Rect, key: EntryKey, on: bool) {
+        let ground = if on {
+            self.appearance.tones.surface_hover
+        } else {
+            Color::default()
+        };
+        let ground = s.ease("msg-wash", key, ground, FAST);
+        if ground.a > 0 {
+            s.rounded(area, 6, ground);
+        }
+    }
+}

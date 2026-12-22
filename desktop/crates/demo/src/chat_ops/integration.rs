@@ -16,6 +16,11 @@ impl ChatScene {
     /// The author name or face under the pointer in row `i`.
     pub(crate) fn author_target(&self, i: usize) -> Option<Rect> {
         let (x, y) = self.pointer?;
+        let places = self.author_places(i)?;
+        places.into_iter().find(|r| r.contains(x, y))
+    }
+    /// The author's face and name over row `i`, where they open a card.
+    pub(crate) fn author_places(&self, i: usize) -> Option<[Rect; 2]> {
         let front = self.front();
         let row = front.messages.get(i)?;
         if row.grouped || row.remote.is_none() || row.system() {
@@ -35,7 +40,7 @@ impl ChatScene {
             40,
             40,
         );
-        [face, name].into_iter().find(|r| r.contains(x, y))
+        Some([face, name])
     }
     pub(crate) fn author_card(&mut self, i: usize) -> bool {
         let Some(anchor) = self.author_target(i) else {

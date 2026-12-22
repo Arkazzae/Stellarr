@@ -597,7 +597,7 @@ impl ChatScene {
                 for n in t.timeline.visible() {
                     let row = &t.rows[n];
                     let at = t.at(b, n);
-                    view::day_divider(s, row, b, at, 16);
+                    view::day_divider(s, row, b, at, 16, self.appearance.tones.line_subtle);
                     self.paint_thread_wash(s, b, t, n);
                     let top = at + row.divider_inset() as i32 + 10;
                     let id = &row.remote.as_ref().unwrap().author_id;

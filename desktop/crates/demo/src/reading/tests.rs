@@ -446,6 +446,17 @@ fn reply_line_goes_to_the_message_it_answers() {
     let row = &c.room().messages[33];
     let y = c.row_y(33) + row.head_top(c.appearance.style) as i32 + 12;
     let x = c.geometry.viewport.x + c.geometry.padding() + 70;
+    // Beside its words the line leads nowhere.
+    click(&mut c, x + 300, y);
+    assert!(c.flash(5).is_none());
+    // On them it lights, though the pointer stays on the same row.
+    let mut s = Surface::new(c.geometry.w, c.geometry.h);
+    c.draw(&mut s);
+    assert_eq!(c.cursor(), Cursor::Default);
+    assert!(c.event(Event::Move(x, y), 0));
+    c.draw(&mut s);
+    assert!(!c.event(Event::Move(x + 1, y), 0));
+    assert_eq!(c.cursor(), Cursor::Pointer);
     click(&mut c, x, y);
     assert!(c.flash(5).is_some());
     assert!(c.room().timeline.visible().contains(&5));

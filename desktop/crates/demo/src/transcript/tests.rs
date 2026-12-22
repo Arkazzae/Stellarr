@@ -297,7 +297,7 @@ fn toolbar_hangs_from_the_pointer_and_a_phone_has_dots_instead() {
     let e = c.entry_rect(1);
     c.event(Event::Move(e.x + 20, e.y + 4), 0);
     assert_eq!(c.toolbar_rows(), [None, Some(1)]);
-    assert_eq!(c.washed_entry(), Some(1));
+    assert_eq!(c.washed_entries(), [None, Some(1)]);
     // Up onto the pill, which hangs over the row above: it stays.
     let (_, reply) = c.toolbar_buttons(1)[1];
     c.event(Event::Move(reply.x + 4, reply.y + 4), 0);
@@ -431,6 +431,29 @@ fn toolbar_fades_in_and_the_one_left_fades_out_under_it() {
     assert_eq!(c.toolbar_rows(), [None; 2]);
     assert!(alpha(&c, 3000).1);
     assert!(!alpha(&c, 3090).1);
+}
+
+#[test]
+fn the_wash_of_an_entry_comes_and_goes_with_the_pointer() {
+    let (mut c, mut s, _) = hung();
+    let e = c.entry_rect(1);
+    let at = ((e.y as u32 + e.height / 2) * 1280 + e.x as u32 + 3) as usize * 4;
+    let mut ground = |c: &mut ChatScene, now| {
+        s.frame(now, Reduce::Off);
+        c.draw(&mut s);
+        [s.pixels()[at], s.pixels()[at + 1], s.pixels()[at + 2]]
+    };
+    c.event(Event::Leave, 0);
+    // The room itself fades in with its first frame.
+    ground(&mut c, 0);
+    let bare = ground(&mut c, 900);
+    c.event(Event::Move(e.x + 20, e.y + 4), 1000);
+    assert_eq!(ground(&mut c, 1000), bare);
+    let washed = ground(&mut c, 1090);
+    assert_ne!(washed, bare);
+    c.event(Event::Leave, 2000);
+    assert_eq!(ground(&mut c, 2000), washed);
+    assert_eq!(ground(&mut c, 2090), bare);
 }
 
 #[test]

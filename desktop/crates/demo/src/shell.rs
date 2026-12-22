@@ -292,6 +292,9 @@ pub(super) enum Members {
 
 pub(super) struct Geometry {
     pub compact_actions: bool,
+    /// `--measure`: the longest line of a message, 72 of the message
+    /// text's zeros.
+    pub measure: u32,
     pub w: u32,
     pub h: u32,
     /// The room under its header: the window less the rails, the members and
@@ -365,6 +368,7 @@ impl Geometry {
         let (srv, rail) = if w < 360 { (60, 216) } else { (68, 248) };
         Self {
             compact_actions: false,
+            measure: Type::default().line(),
             w,
             h,
             view: Rect::new(x, head, width, h.saturating_sub(head as u32)),
@@ -387,7 +391,7 @@ impl Geometry {
         self.viewport
             .width
             .saturating_sub(52 + 2 * self.padding() as u32 + 34 * u32::from(self.compact_actions))
-            .min(72 * width("0", 15))
+            .min(self.measure)
     }
     pub fn end(&self) -> i32 {
         self.view.x + self.view.width as i32

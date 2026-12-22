@@ -15,6 +15,7 @@ mod chips;
 mod confirm;
 mod edit;
 mod front;
+mod head;
 pub(crate) mod jumbo;
 mod menu;
 mod older;
@@ -26,6 +27,7 @@ use action_sheet::ActionSheet;
 pub(crate) use chips::{Pop, popped};
 pub(crate) use confirm::Deleting;
 pub(crate) use edit::{EditInput, EditPart, EditSave, Editing};
+pub(crate) use head::Spot;
 pub(crate) use jumbo::pictographic;
 #[cfg(test)]
 pub(crate) use menu::Item as MenuEntry;
@@ -90,6 +92,8 @@ pub(crate) struct Entries {
     pub(crate) deleting: Option<Deleting>,
     /// The phone's sheet of one message's actions.
     sheet: Option<ActionSheet>,
+    /// What the last frame showed under the pointer.
+    spot: std::cell::Cell<Option<Spot>>,
 }
 
 /// Who may do what to one message (`Viewer` in `MessageToolbar.tsx`).
@@ -358,7 +362,14 @@ impl ChatScene {
     /// (`:focus-within`), then the pointer's (`:hover`). A phone has no
     /// toolbar.
     pub(crate) fn toolbar_rows(&self) -> [Option<usize>; 2] {
-        if self.geometry.compact_actions || !self.entries_open() {
+        if self.geometry.compact_actions {
+            return [None; 2];
+        }
+        self.washed_entries()
+    }
+    /// The entries washed as `:focus-within` and `:hover` wash them.
+    pub(crate) fn washed_entries(&self) -> [Option<usize>; 2] {
+        if !self.entries_open() {
             return [None; 2];
         }
         let focused = self.focused_entry();
@@ -366,16 +377,6 @@ impl ChatScene {
             focused,
             self.pointed_entry().filter(|&i| Some(i) != focused),
         ]
-    }
-    /// The entry washed as `:hover` and `:focus-within` wash it.
-    pub(crate) fn washed_entry(&self) -> Option<usize> {
-        if !self.entries_open() {
-            return None;
-        }
-        self.focus
-            .focused
-            .and_then(entry_of)
-            .or_else(|| self.pointed_entry())
     }
     /// The message the picker or the menu belongs to, and its transcript.
     pub(crate) fn engaged(&self) -> Option<(Source, &str)> {

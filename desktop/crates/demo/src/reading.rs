@@ -89,24 +89,21 @@ pub(super) fn outside() -> &'static str {
 /// `.unread-sep`: a short accent rule, the label in capitals and a rule to
 /// the edge, under the day heading when the block also starts a day.
 #[inline]
-pub(super) fn unread_line(s: &mut Surface, msg: &Row, v: Rect, y: i32, pad: i32) {
+pub(super) fn unread_line(s: &mut Surface, msg: &Row, v: Rect, y: i32, pad: i32, rule: Color) {
     if let Some(meta) = msg.remote.as_deref().filter(|m| m.unread) {
-        paint_unread_line(s, v, y + if meta.day_start { 40 } else { 0 }, pad)
+        paint_unread_line(s, v, y + if meta.day_start { 40 } else { 0 }, pad, rule)
     }
 }
-fn paint_unread_line(s: &mut Surface, v: Rect, y: i32, pad: i32) {
+fn paint_unread_line(s: &mut Surface, v: Rect, y: i32, pad: i32, rule: Color) {
     let left = v.x + pad;
     let right = v.x + v.width as i32 - pad;
     let text = web!("message.unread").to_uppercase();
     let face = Face::new(11, 600).tracking(60);
     let start = left + 22;
     let end = start + face.width(&text) as i32 + 10;
-    s.fill(Rect::new(left, y + 18, 12, 1), BRAND);
+    s.fill(Rect::new(left, y + 18, 12, 1), rule);
     view::label_face(s, start, y + 11, right, &text, face, LILAC);
-    s.fill(
-        Rect::new(end, y + 18, (right - end).max(0) as u32, 1),
-        BRAND,
-    );
+    s.fill(Rect::new(end, y + 18, (right - end).max(0) as u32, 1), rule);
 }
 
 /// `.tr-jump`: the named pill's 13/600.
@@ -357,12 +354,7 @@ impl ChatScene {
         else {
             return false;
         };
-        if row.grouped {
-            return false;
-        }
-        let top = self.row_y(i) + row.head_top(self.appearance.style) as i32;
-        let left = self.geometry.viewport.x + self.geometry.padding() + 14;
-        if !(top..top + 23).contains(&y) || x < left {
+        if !self.answers_at(i, x, y) {
             return false;
         }
         self.jump_to(self.active, id);

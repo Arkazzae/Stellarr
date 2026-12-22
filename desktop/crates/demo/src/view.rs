@@ -3,6 +3,7 @@ use Control::*;
 use stellarr_ui::icons::{self, draw as icon};
 use stellarr_ui::motion::{BASE, Keyframes, Pose, SLOW, STANDARD};
 use stellarr_ui::text::{Face, LineBox, centred, centred_in};
+use transcript::Spot;
 
 /// `viewIn`: how the room comes in after a call or the private messages.
 const VIEW_IN: Keyframes<Pose> = Keyframes::new(
@@ -34,7 +35,8 @@ pub(super) fn identity(id: &str) -> (Color, Color) {
     });
     COLORS[hash as usize % 12]
 }
-pub(super) fn day_divider(s: &mut Surface, msg: &Row, v: Rect, y: i32, pad: i32) {
+/// `.day-sep`: the day between two rules of `rule`.
+pub(super) fn day_divider(s: &mut Surface, msg: &Row, v: Rect, y: i32, pad: i32, rule: Color) {
     let left = v.x + pad;
     let right = v.x + v.width as i32 - pad;
     if msg.remote.as_ref().is_some_and(|m| m.day_start)
@@ -49,11 +51,11 @@ pub(super) fn day_divider(s: &mut Surface, msg: &Row, v: Rect, y: i32, pad: i32)
 
         s.fill(
             Rect::new(left, y + 19, (x1 - left - 12).max(0) as u32, 1),
-            LINE,
+            rule,
         );
         s.fill(
             Rect::new(x2 + 12, y + 19, (right - x2 - 12).max(0) as u32, 1),
-            LINE,
+            rule,
         );
         label(s, x1.max(left), y + 12, right, &day, 12, DIM);
     }
@@ -288,7 +290,9 @@ impl ChatScene {
     fn paint_region(&self, s: &mut Surface, region: Rect) {
         let front = self.front();
         let (v, x) = (front.view, front.text());
-        let washed = self.washed_entry();
+        let washed = self.washed_entries();
+        self.note_spot();
+        let tones = &self.appearance.tones;
         let wash = self.wash(s);
         s.with_clip(region, |s| {
             s.fill(v, ROOM);
@@ -302,18 +306,17 @@ impl ChatScene {
                 let (msg, style) = (&front.messages[i], front.style);
                 let lead = msg.block_lead(style) as i32;
                 let inset = msg.day_inset(style);
-                day_divider(s, msg, v, y + lead, front.pad);
-                reading::unread_line(s, msg, v, y + lead, front.pad);
+                day_divider(s, msg, v, y + lead, front.pad, tones.line_subtle);
+                reading::unread_line(s, msg, v, y + lead, front.pad, tones.accent_quiet);
                 let row_top = y + inset as i32;
                 let h = h.saturating_sub(inset);
                 if let Some((_, wash)) = wash.as_ref().filter(|(rows, _)| rows.contains(&i)) {
                     s.fill(Rect::new(v.x, row_top, v.width, h), *wash)
                 } else if self.shell.found == Some(i) {
                     s.fill(Rect::new(v.x, row_top, v.width, h), SOFT)
-                } else if washed == Some(i) {
-                    // `--surface-hover` is the hover colour at 58 %.
-                    s.rounded(front.entry_rect(i), 6, self.role_tint(10, 148));
                 }
+                let key = msg.key(transcript::Source::Channel, self.active, i);
+                self.paint_entry_wash(s, front.entry_rect(i), key, washed.contains(&Some(i)));
                 if !msg.grouped {
                     self.paint_block_head(s, i, y);
                 }
@@ -345,35 +348,12 @@ impl ChatScene {
     /// face, the command a bot answered, the name, its tag and the time.
     fn paint_block_head(&self, s: &mut Surface, i: usize, y: i32) {
         let front = self.front();
+        let spot = self.shown_spot();
         let (msg, style) = (&front.messages[i], front.style);
         let (left, x) = (front.left(), front.text());
         let end = front.end - front.pad;
         let top = y + msg.head_top(style) as i32;
-        if let Some(reply) = &msg.reply {
-            // `.reply-elbow`: 26 by 11 px, a 2 px line round a 6 px corner.
-            let strong = shell::mix(self.rail_tone(LINE), self.rail_tone(INK), 46);
-            let elbow = Rect::new(left + 14, top + 12, 26, 11);
-            s.with_clip(elbow, |s| {
-                s.border(Rect::new(elbow.x, elbow.y, 52, 30), 6, 2, strong)
-            });
-            let mut start = x;
-            if let Some(q) = msg.wire().and_then(|m| m.reply_to.as_ref()) {
-                let name = format!("@{}", q.author_name);
-                let face = Face::new(13, 550);
-                let span = face.width(&name).min(180) as i32;
-                label_face(s, x, top + 3, x + span, &name, face, BODY);
-                start += span + 6;
-            }
-            label(
-                s,
-                start,
-                top + 3,
-                end,
-                &channel_panel::snippet(reply),
-                13,
-                DIM,
-            );
-        }
+        self.paint_reply_line(s, i, spot == Some(Spot::Reply(i)));
         self.author_face(s, left, y + msg.face_top(style) as i32, msg);
         if let Some(used) = msg.used_command() {
             let at = top
@@ -410,6 +390,15 @@ impl ChatScene {
         };
         let author = shell::ellipsize_face(author, name, span);
         name.draw(s, x, top + 2, &author, ink);
+        if spot == Some(Spot::Name(i)) {
+            // Chrome's underline: a tenth of the 15 px, one under the
+            // baseline.
+            let y = top + 3 + stellarr_ui::text::baseline(15);
+            s.fill(Rect::new(x, y, span, 1), ink);
+            let half = self.rail_tone(ink);
+            let half = Color::rgba(half.r, half.g, half.b, half.a / 2);
+            s.fill(Rect::new(x, y + 1, span, 1), half);
+        }
         if let Some(tag) = tag {
             after = draw_tag(s, after + 8, top + 3, tag);
         }
