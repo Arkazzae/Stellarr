@@ -310,6 +310,8 @@ pub(super) struct Appearance {
     grip: Grip,
     focus: Option<Target>,
     pressed: Option<Target>,
+    /// A press began beside the sheet, with nothing open over it.
+    beside: bool,
     scroll: i32,
     /// How far a page key wants the pane moved, until its event ends.
     paged: Option<i64>,
@@ -403,7 +405,8 @@ impl ChatScene {
         a.nav_scroll = 0;
         a.scroll = 0;
         a.grip = Grip::default();
-        a.focus = None;
+        // The first control, as in the web's dialogs.
+        a.focus = Some(Target::Close);
         a.pressed = None;
         a.error = None;
         self.load_profile();
@@ -493,6 +496,18 @@ impl ChatScene {
             _ => true,
         }
     }
+    /// Whether a press now begins beside the sheet, and is no other's: what
+    /// lies open over it, a question, a list or a card, closes for that press
+    /// alone.
+    fn pressed_beside(&self) -> bool {
+        let a = &self.appearance;
+        let covered = a.encryption.asks()
+            || a.profile.emoji
+            || a.voice.listing()
+            || self.looks_covered()
+            || self.security_step_open();
+        !covered && (self.pointer).is_some_and(|at| self.settings_layout().beside(at))
+    }
     pub(super) fn appearance_event(&mut self, e: Event) {
         if self.theme_question_event(&e) || self.encryption_event(&e) || self.looks_event(&e) {
             return;
@@ -540,7 +555,7 @@ impl ChatScene {
             Event::Move(x, y) => self.pointer = Some((x, y)),
             Event::Blur | Event::Leave => {
                 self.pointer = None;
-                a.pressed = None
+                (a.pressed, a.beside) = (None, false)
             }
             Event::Down => {
                 a.pressed = hit(self.pointer);
@@ -552,7 +567,13 @@ impl ChatScene {
                     self.point_field(item, x, y);
                 }
             }
-            Event::Up => activate = a.pressed.take().filter(|v| Some(*v) == hit(self.pointer)),
+            Event::Up => {
+                activate = a.pressed.take().filter(|v| Some(*v) == hit(self.pointer));
+                let out = self.pointer.is_some_and(|at| layout.beside(at));
+                if std::mem::take(&mut a.beside) && out {
+                    activate = Some(Target::Close)
+                }
+            }
             Event::Key(Key::Escape) => activate = Some(Target::Close),
             Event::Key(Key::Enter) => activate = a.focus,
             // Presses a button as it does on the web. A field had it first.
@@ -887,6 +908,37 @@ mod tests {
         assert_eq!(c.appearance.focus, Some(Target::Language(2)));
         c.event(Event::Key(Key::Home), 0);
         assert_eq!(language::current(), language::Locale::En);
+    }
+    #[test]
+    fn a_press_beside_the_settings_closes_them() {
+        let mut c = scene(1280, 800);
+        open(&mut c, Some(Page::Account));
+        assert_eq!(c.appearance.focus, Some(Target::Close));
+        let d = c.settings_layout().dialog;
+        let (out, within) = ((4, 4), (d.x + 4, d.y + 4));
+        let drag = |c: &mut ChatScene, from: (i32, i32), to: (i32, i32)| {
+            c.event(Event::Move(from.0, from.1), 0);
+            c.event(Event::Down, 0);
+            c.event(Event::Move(to.0, to.1), 0);
+            c.event(Event::Up, 0);
+        };
+        // It begins and ends there.
+        drag(&mut c, out, within);
+        drag(&mut c, within, out);
+        assert!(c.appearance.open);
+        // What is not saved holds them, as it does for Escape.
+        c.appearance.focus = Some(Target::Field(0));
+        c.event(Event::Text("x".into()), 0);
+        drag(&mut c, out, out);
+        assert!(c.appearance.open && c.appearance.profile.blocked);
+        c.activate_setting(Target::Revert);
+        // A press that closes what lies over them closes nothing else.
+        c.activate_setting(Target::Format(3));
+        assert!(c.appearance.profile.emoji);
+        drag(&mut c, out, out);
+        assert!(c.appearance.open && !c.appearance.profile.emoji);
+        drag(&mut c, out, out);
+        assert!(!c.appearance.open);
     }
     #[test]
     fn launched_dialogs_sit_above_the_sheet() {

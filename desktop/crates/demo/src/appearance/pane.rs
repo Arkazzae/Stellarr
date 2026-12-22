@@ -221,6 +221,10 @@ impl Layout {
     pub fn under(&self, (x, y): (i32, i32)) -> Option<&Item> {
         self.items.iter().rfind(|i| self.hits(i, x, y))
     }
+    /// The point is in the window beside the sheet.
+    pub fn beside(&self, (x, y): (i32, i32)) -> bool {
+        !self.dialog.contains(x, y)
+    }
     pub fn scroll_bar(&self, what: Scroller) -> Option<Bar> {
         match what {
             Scroller::List => self.shell.list_bar(&self.list),

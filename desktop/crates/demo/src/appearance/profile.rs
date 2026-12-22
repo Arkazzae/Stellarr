@@ -1951,7 +1951,7 @@ mod tests {
         assert_eq!(c.cursor(), Cursor::ResizeHeight);
         c.event(Event::Down, 0);
         // Neither the caret nor the page goes there.
-        assert_eq!(c.appearance.focus, None);
+        assert_eq!(c.appearance.focus, Some(Target::Close));
         at(&mut c, 40);
         assert_eq!(tall(&c), first + 40);
         at(&mut c, 400);

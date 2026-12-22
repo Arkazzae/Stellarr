@@ -80,7 +80,7 @@ impl ChatScene {
         }
     }
     /// A dialog or a card of the Appearance pane is open over it.
-    fn looks_covered(&self) -> bool {
+    pub(super) fn looks_covered(&self) -> bool {
         self.appearance.page == Page::Appearance && self.appearance.looks.covered()
     }
 }

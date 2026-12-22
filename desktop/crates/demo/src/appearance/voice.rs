@@ -123,6 +123,13 @@ pub(super) struct Voice {
     sounds: Sounds,
 }
 
+impl Voice {
+    /// The list of a field is open.
+    pub fn listing(&self) -> bool {
+        self.list.is_open()
+    }
+}
+
 /// What a field offers, and what it shows.
 #[derive(Default)]
 struct Offer {
@@ -248,6 +255,9 @@ fn foot_button(knob: Knob) -> Option<Button<'static>> {
 impl ChatScene {
     /// An event of the settings sheet: these panes' first, then the sheet's.
     pub(crate) fn settings_event(&mut self, e: Event, now_ms: u64) {
+        if matches!(e, Event::Down) {
+            self.appearance.beside = self.pressed_beside();
+        }
         if !self.account_sheet_composing(&e) && !self.voice_pane_event(&e, now_ms) {
             self.appearance_event(e);
         }
