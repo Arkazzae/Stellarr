@@ -1,6 +1,7 @@
 mod access;
 mod back;
 mod beside;
+mod commands;
 pub(crate) use beside::Beside;
 #[cfg(test)]
 pub(crate) use beside::tests::call as in_call;
@@ -1399,6 +1400,9 @@ impl ChatScene {
         if self.social.later.menu.is_some() && self.dm_send_menu_event(&event) {
             return;
         }
+        if self.talk_command_event(&event) {
+            return;
+        }
         if self.dm_send_menu_opens(&event) {
             return;
         }
@@ -1580,6 +1584,11 @@ impl ChatScene {
             },
             other => other,
         };
+        // The commands are there while a message is on its way.
+        if action == Button::Browse {
+            self.open_commands();
+            return;
+        }
         let p = &mut self.social;
         if p.busy() {
             if action == Button::Back && p.transferring {
@@ -1761,10 +1770,6 @@ impl ChatScene {
                 Some(Security::Backup(code)) => Op::Setup(code.clone()),
                 None => return,
             },
-            Button::Browse if p.current().is_some_and(|c| p.can_call(c)) => {
-                self.action = Some(Action::Browse);
-                return;
-            }
             Button::Call => {
                 self.call_here(None);
                 return;
@@ -2006,6 +2011,9 @@ impl ChatScene {
         self.paint_dm_activity(s);
         self.draw_chat_drawer(s);
         self.draw_overlays(s);
+        if self.sheet_open() {
+            self.paint_command_sheet(s);
+        }
         self.paint_dm_when(s);
         self.paint_dm_send_menu(s);
         if p.extra.picking() {
@@ -2066,6 +2074,7 @@ impl ChatScene {
             self.paint_dm_row(s, &self.dm_row(x, w));
         }
         self.draw_layer(s, controls);
+        self.paint_commands(s);
     }
     /// The controls that no part of the panel has painted by itself.
     fn draw_layer(&self, s: &mut Surface, controls: Vec<(Button, Rect, &'static str)>) {
@@ -3191,6 +3200,9 @@ mod tests {
             .unwrap()
             .1;
         click(&mut scene, r);
+        assert!(scene.sheet_open());
+        scene.event(Event::Key(Key::Escape), 0);
+        scene.run_named("file");
         assert_eq!(scene.take_action(), Some(Action::Browse));
         scene.event(Event::Drop("first.png".into()), 0);
         scene.event(Event::Drop("second.png".into()), 0);

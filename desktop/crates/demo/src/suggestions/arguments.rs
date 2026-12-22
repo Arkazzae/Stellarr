@@ -41,8 +41,8 @@ pub(super) struct Active {
     /// "/name" in the field to edit.
     typed: bool,
     base: Base,
-    /// The field it stands in.
-    place: Place,
+    /// The composer it stands in.
+    desk: Desk,
     fields: Vec<Field>,
     current: usize,
     /// The argument and the words the list of people last answered, and
@@ -153,8 +153,8 @@ impl Typed<'_> {
 
 impl Active {
     /// The draft the command found.
-    pub fn base(&self) -> &Base {
-        &self.base
+    pub fn into_base(self) -> Base {
+        self.base
     }
     fn words(&self) -> &str {
         &self.fields[self.current].words.body
@@ -278,14 +278,7 @@ impl ChatScene {
     /// The command in the open field, if one is there.
     fn command(&self) -> Option<&Active> {
         let active = self.suggestions.active.as_ref()?;
-        let Place { room, thread } = &active.place;
-        let here = if self.panel.reading() {
-            let place = self.panel.thread_place();
-            place.is_some_and(|(r, root)| r == *room && thread.as_deref() == Some(root))
-        } else {
-            thread.is_none() && *room == self.active && self.room().language().is_none()
-        };
-        (here && !self.no_text()).then_some(active)
+        (self.on_screen(&active.desk) && !self.wordless()).then_some(active)
     }
     /// A command stands in the open field in place of the draft.
     pub(crate) fn commanding(&self) -> bool {
@@ -334,7 +327,7 @@ impl ChatScene {
     /// Puts the command in the field to be given its arguments; `base` is
     /// the draft it leaves.
     pub(super) fn begin(&mut self, entry: Entry, base: Base, typed: bool) {
-        let Some(place) = self.open_place() else {
+        let Some(desk) = self.open_desk() else {
             return;
         };
         self.write_draft(&base);
@@ -343,7 +336,7 @@ impl ChatScene {
             entry,
             typed,
             base,
-            place,
+            desk,
             fields,
             current: 0,
             seen: None,
@@ -361,7 +354,7 @@ impl ChatScene {
         let Some(active) = self.suggestions.active.take() else {
             return;
         };
-        let mut base = active.base;
+        let mut base = self.as_held(active.base);
         if keep && active.typed {
             let mut text = format!("/{}", active.entry.name);
             base.caret = text.len();
@@ -451,7 +444,8 @@ impl ChatScene {
         };
         let given = |field: Field| field.person.unwrap_or(field.words.body);
         let given: Vec<_> = active.fields.into_iter().map(given).collect();
-        self.run_command(&active.entry.what, &given, active.base);
+        let base = self.as_held(active.base);
+        self.run_command(&active.entry.what, &given, base);
     }
     pub(super) fn argument_event(&mut self, event: &Event, now: u64) -> bool {
         let frame = self.field_box();

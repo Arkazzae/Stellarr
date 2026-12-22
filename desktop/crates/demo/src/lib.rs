@@ -563,7 +563,7 @@ impl ChatScene {
             if self.shell.card.is_some() {
                 return Cursor::Default;
             }
-            return self.social.cursor();
+            return self.command_cursor().unwrap_or(self.social.cursor());
         }
         if let Some(cursor) = self.command_cursor() {
             return cursor;

@@ -45,8 +45,8 @@ pub(crate) enum Stop {
 }
 
 pub(super) struct Sheet {
-    /// The field it was opened from, where what is chosen goes.
-    place: Place,
+    /// The composer it was opened from, where what is chosen goes.
+    desk: Desk,
     base: Base,
     find: Draft,
     focus: Option<Stop>,
@@ -141,12 +141,12 @@ impl Sheet {
 impl ChatScene {
     /// Opens over the draft `base`, which the entries leave behind.
     pub(super) fn open_sheet(&mut self, base: Base) {
-        let Some(place) = self.open_place() else {
+        let Some(desk) = self.open_desk() else {
             return;
         };
         self.focus.hovered = None;
         self.suggestions.sheet = Some(Sheet {
-            place,
+            desk,
             base,
             find: Draft::default(),
             focus: None,
@@ -155,11 +155,11 @@ impl ChatScene {
         });
         self.ask_for_bots(true);
     }
-    /// The open sheet, while the field it was opened from is on screen: a
+    /// The open sheet, while the composer it was opened from is on screen: a
     /// thread may go from under it.
     pub(super) fn command_sheet(&self) -> Option<&Sheet> {
         let sheet = self.suggestions.sheet.as_ref()?;
-        (self.open_place().as_ref() == Some(&sheet.place)).then_some(sheet)
+        self.on_screen(&sheet.desk).then_some(sheet)
     }
     /// The tiles, then the groups. Formatting is among what concerns the
     /// message, and so is what adds to one without a tile of its own.
@@ -177,10 +177,12 @@ impl ChatScene {
         let mut items = of(None, &tiles);
         let message = Some(Group::Message);
         items.extend(of(message, &[What::Code, What::Gif]));
-        items.push(Item {
-            group: message,
-            entry: None,
-        });
+        if !self.social.open {
+            items.push(Item {
+                group: message,
+                entry: None,
+            });
+        }
         items.extend(of(message, &[What::Spoiler]));
         let server = [What::Pinned, What::Status, What::Kick, What::Ban];
         items.extend(of(Some(Group::Server), &server));
@@ -309,11 +311,12 @@ impl ChatScene {
             self.shell.format = true;
             return self.relayout();
         };
+        let base = self.as_held(sheet.base);
         let asks = entry.args.iter().any(|arg| !arg.optional);
         if asks || matches!(entry.what, What::Bot(_)) {
-            self.begin(entry, sheet.base, false)
+            self.begin(entry, base, false)
         } else {
-            self.run_command(&entry.what, &[], sheet.base)
+            self.run_command(&entry.what, &[], base)
         }
     }
     /// The sheet takes everything while it is open.
@@ -513,7 +516,7 @@ impl ChatScene {
         };
         (sheet.focus == Some(Stop::Find)).then(|| typed.place(self.sheet_laid(sheet).words()))
     }
-    pub(super) fn paint_command_sheet(&self, s: &mut Surface) {
+    pub(crate) fn paint_command_sheet(&self, s: &mut Surface) {
         let Some(sheet) = self.command_sheet() else {
             return;
         };

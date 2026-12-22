@@ -480,9 +480,12 @@ impl ChatScene {
     /// nothing where what it opens is missing or not allowed.
     pub(super) fn command_offered(&self, what: &What, base: &str) -> Option<Entry> {
         let p = &self.suggestions;
+        let place = match p.desk.as_ref()? {
+            Desk::Room(place) => place,
+            Desk::Talk(_) => return self.command_in_talk(what),
+        };
         let thread = self.panel.reading();
         let ready = !thread || self.panel.reply_target().is_some();
-        let place = p.place.as_ref()?;
         let mut blocked = None;
         let shown = match what {
             What::File => {
@@ -514,6 +517,23 @@ impl ChatScene {
             What::Poll | What::Code | What::Spoiler | What::Pinned | What::Status => true,
         };
         (shown && ready).then(|| Entry {
+            blocked,
+            ..Entry::of(what)
+        })
+    }
+    /// What a private conversation has of them: the ways to add to its
+    /// message, and to write in it.
+    fn command_in_talk(&self, what: &What) -> Option<Entry> {
+        let blocked = match what {
+            What::File => self.talk_files()?.err(),
+            What::Schedule => {
+                self.dm_schedule_place()?;
+                None
+            }
+            What::Spoiler => None,
+            _ => return None,
+        };
+        Some(Entry {
             blocked,
             ..Entry::of(what)
         })

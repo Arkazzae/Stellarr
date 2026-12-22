@@ -9,7 +9,7 @@ impl ChatScene {
     pub(crate) fn run_named(&mut self, alias: &str) {
         self.enter_keys();
         self.enter_field();
-        let base = Base::of(self.listed().expect("a field").1);
+        let base = Base::of(self.listed().expect("a field"));
         let mut own = What::OWN.into_iter();
         let what = own.find(|what| Entry::of(what).alias == alias);
         self.run_command(&what.expect("a command"), &[], base);

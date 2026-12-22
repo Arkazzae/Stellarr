@@ -1,12 +1,13 @@
 //! The message row of a direct conversation, laid out and painted like the
-//! channel composer: the plus picks files, emoji and scheduling sit on the
-//! right with a microphone that stays disabled, as on web, and send appears
+//! channel composer: the plus opens the commands, emoji and scheduling sit on
+//! the right with a microphone that stays disabled, as on web, and send appears
 //! once there is text or a file to send. Touch drops the idle microphone to
 //! keep the clock, which has no other entry point here.
 //!
 //! A time chosen for the draft shows as the web's chip, in the row where the
 //! field has room for it and over the box where it does not; the box takes
-//! the accent edge and the send button says **Zaplanuj**.
+//! the accent edge and the send button says **Zaplanuj**. A command being
+//! told its arguments has the row to itself, between the plus and its run.
 use super::*;
 use crate::chat_ops::agenda::{picker, when};
 use crate::composer::{self, Look, ROW};
@@ -62,7 +63,9 @@ impl ChatScene {
     /// window's lower edge.
     pub(super) fn dm_row(&self, x: i32, width: u32) -> Row {
         let p = &self.social;
-        let payload = !p.field.body.trim().is_empty() || !p.files.is_empty();
+        let command = self.argument_height(width, self.geometry.w);
+        let alone = command.is_some();
+        let payload = !alone && (!p.field.body.trim().is_empty() || !p.files.is_empty());
         let touch = self.compact_composer(&self.geometry);
         let plain = p.current().is_some_and(Conversation::plain);
         // Beside a call the row is the phone's, at any window width: emoji
@@ -77,6 +80,7 @@ impl ChatScene {
         ]
         .into_iter()
         .flatten()
+        .filter(|_| !alone)
         .collect();
         let probe = composer::row(
             Rect::new(x, 0, width, 54),
@@ -93,8 +97,10 @@ impl ChatScene {
             Some(_) if payload => when::later_width().saturating_sub(probe.send.width),
             _ => 0,
         };
-        let label = later.map(|at| picker::when_label(at, Timestamp::now(), &clock::zone()));
         let inline = width >= when::ROOM_FOR_TIME;
+        let label = later
+            .filter(|_| !(alone && inline))
+            .map(|at| picker::when_label(at, Timestamp::now(), &clock::zone()));
         let chip_w = label.as_deref().map_or(0, when::chip_width);
         let shift = if inline && label.is_some() {
             chip_w + 8
@@ -122,7 +128,7 @@ impl ChatScene {
             .min(composer::max_rows(self.geometry.h))
             .min(room / ROW + 1)
             .max(1);
-        let height = composer::box_height(rows, touch);
+        let height = command.unwrap_or_else(|| composer::box_height(rows, touch));
         let frame = Rect::new(x, bottom - height as i32, width, height);
         let mut row = composer::row(frame, rows, touch, true, slots.len(), payload);
         // The send button widens to the left to say it schedules.
@@ -171,13 +177,20 @@ impl ChatScene {
         self.paint_dm_waiting(s, row.base(), look(&bar).hover, look(&bar).focus);
         self.paint_box(s, row.frame, within);
         // A box that will schedule rather than send says so at its edge.
-        if row.chip.is_some() {
+        if self.dm_later_at().is_some() {
             when::paint_scheduled_edge(s, row.frame);
         }
         if let (Some(chip), Some(at)) = (row.chip, self.dm_later_at()) {
             self.paint_time_chip(s, chip, at, look(&Button::DropTime));
         }
-        self.paint_lead(s, row.lead, look(&Button::Browse), within);
+        let lead = Look {
+            active: self.plus_open(),
+            ..look(&Button::Browse)
+        };
+        self.paint_lead(s, row.lead, lead, within);
+        if self.commanding() {
+            return self.paint_arguments(s);
+        }
         for (button, r) in &row.slots {
             match button {
                 Some(Button::Emoji) => self.paint_round(s, *r, "smiley", look(&Button::Emoji)),

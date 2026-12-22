@@ -68,6 +68,10 @@ impl ChatScene {
         if !self.social_readable() {
             return;
         }
+        // The sheet behind the phone's plus is modal.
+        if self.accessible_command_sheet(tree) {
+            return;
+        }
         let p = &self.social;
         let window = Rect::new(0, 0, self.geometry.w, self.geometry.h);
         if p.security.is_some()
@@ -116,10 +120,15 @@ impl ChatScene {
             tree.push(Target::Read, layout.card, node, false);
         }
         self.accessible_banner(tree);
+        let picked = self.accessible_suggestions(tree);
         let controls = self.social_buttons();
         let buttons: Vec<_> = controls.iter().map(|(b, ..)| b).collect();
         for i in super::keys::field_order(&buttons, self.dm_composing()) {
             let (b, r, label) = &controls[i];
+            // A command stands in the field in place of the draft.
+            if *b == Button::Input && self.accessible_arguments(tree, picked) {
+                continue;
+            }
             let Some(r) = r.intersection(window) else {
                 continue;
             };
@@ -164,6 +173,14 @@ impl ChatScene {
                     node.set_selected(p.current().is_some_and(|c| &c.id == id))
                 }
                 Button::Drawer => node.set_expanded(p.home.drawer),
+                Button::Browse => {
+                    node.set_has_popup(if self.phone_row() {
+                        HasPopup::Dialog
+                    } else {
+                        HasPopup::Listbox
+                    });
+                    node.set_expanded(self.plus_open());
+                }
                 Button::Who => node.set_expanded(self.profile_open()),
                 Button::Profile(_) if *label == "channelPanel" => {
                     node.set_toggled(Toggled::from(self.profile_open()))
@@ -215,6 +232,9 @@ impl ChatScene {
             };
             if let Some((draft, wrap)) = typed {
                 tree.typed(draft, wrap);
+            }
+            if *b == Button::Input {
+                tree.leads(picked);
             }
         }
         // A note in place of the composer says why writing waits.
@@ -342,7 +362,7 @@ impl ChatScene {
             Button::Emoji => web!("emoji.open").into(),
             Button::Queue => web!("composer.schedule.menu").into(),
             Button::ShowScheduled => web!("scheduled.bar.show").into(),
-            Button::Browse => web!("composer.addAttachment").into(),
+            Button::Browse => web!("composer.commands.open").into(),
             Button::Drawer => web!("dm.showConversations").into(),
             Button::Who => peer(),
             Button::Profile(_) if label == "channelPanel" => web!("common.profile").into(),

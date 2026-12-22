@@ -63,21 +63,15 @@ impl ChatScene {
             What::Gif => self.find_gifs(given(0)),
             What::Voice => self.open_recorder(),
             What::Schedule => match read_time(given(0)) {
+                at if self.social.open => self.talk_schedule(at.ok()),
                 Ok(at) => self.choose_later_time(at),
                 Err(_) => self.open_later_when(),
             },
             What::Code => self.enter_code(language_named(given(0))),
             What::Spoiler => {
-                let words = given(0);
-                if self.panel.reading() {
-                    let Some((room, root)) = self.panel.thread_place() else {
-                        return;
-                    };
-                    spoiler(self.threads.draft_mut(room, root), words)
-                } else {
-                    spoiler(&mut self.rooms[self.active].draft, words)
-                }
-                self.refit();
+                let mut draft = base.draft();
+                spoiler(&mut draft, given(0));
+                self.write_desk(draft);
             }
             What::Pinned => self.open_channel_panel(1),
             What::Status => self.reveal_account(),

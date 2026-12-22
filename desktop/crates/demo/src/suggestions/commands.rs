@@ -585,7 +585,7 @@ impl ChatScene {
             && self.choosing()
             && self
                 .listed()
-                .is_some_and(|(_, field)| std::ptr::eq(field, draft))
+                .is_some_and(|field| std::ptr::eq(field, draft))
     }
     fn list_laid(&self) -> Laid {
         let (over, high) = (self.field_box(), self.geometry.h);
@@ -666,12 +666,7 @@ impl ChatScene {
         if self.commanding() || !self.preedit.is_empty() {
             return;
         }
-        let draft = self
-            .live
-            .as_ref()
-            .and_then(|_| self.listed())
-            .map(|(_, draft)| draft);
-        let Some(draft) = draft else {
+        let Some(draft) = self.live.as_ref().and_then(|_| self.listed()) else {
             return self.suggestions.list.shut();
         };
         let (text, caret) = (draft.body.as_str(), draft.selection().start);
@@ -718,7 +713,8 @@ impl ChatScene {
     pub(super) fn ask_for_bots(&mut self, fresh: bool) {
         let p = &mut self.suggestions;
         let elsewhere = p.request.is_none_or(|(room, _)| room != self.active);
-        if self.panel.reading() || self.action.is_some() || !(fresh || elsewhere) {
+        let without = self.social.open || self.panel.reading();
+        if without || self.action.is_some() || !(fresh || elsewhere) {
             return;
         }
         if elsewhere {
@@ -744,21 +740,22 @@ impl ChatScene {
     /// The plus beside the field: the list over it, or the sheet where the
     /// row is the phone's; pressed again, it puts them away.
     pub(crate) fn open_commands(&mut self) {
-        if self.live.is_none() || self.no_text() {
+        if self.live.is_none() || self.wordless() {
             return;
         }
         self.enter_keys();
         self.preedit.clear();
         self.enter_field();
         if let Some(active) = self.suggestions.active.take() {
-            self.write_draft(active.base());
+            let base = self.as_held(active.into_base());
+            self.write_draft(&base);
         }
-        let Some((_, draft)) = self.listed() else {
+        let Some(draft) = self.listed() else {
             return;
         };
         let base = Base::of(draft);
         self.shell.format = false;
-        let phone = self.compact_composer(&self.geometry);
+        let phone = self.phone_row();
         let list = &mut self.suggestions.list;
         if phone {
             // The sheet's search takes the keys, and the words under it
@@ -770,6 +767,19 @@ impl ChatScene {
         list.plus = Some(base);
         self.follow_commands();
     }
+    /// The open composer's row is the phone's: what it has no button for is
+    /// in the sheet.
+    pub(crate) fn phone_row(&self) -> bool {
+        self.compact_composer(&self.geometry) || self.social.open && self.talk_narrow()
+    }
+    /// The draft `base` as its field has it now. A message that was on its
+    /// way when the command was chosen may have taken its words since.
+    pub(super) fn as_held(&self, base: Base) -> Base {
+        match self.desk_draft() {
+            Some(draft) if draft.body != base.text => Base::of(draft),
+            _ => base,
+        }
+    }
     /// Writes the open field's draft, as a command leaves it.
     pub(super) fn write_draft(&mut self, base: &Base) {
         let p = &mut self.suggestions;
@@ -778,16 +788,7 @@ impl ChatScene {
         p.people = People::default();
         p.list.written(&base.text);
         self.preedit.clear();
-        let draft = if self.panel.reading() {
-            let Some((room, root)) = self.panel.thread_place() else {
-                return;
-            };
-            self.threads.draft_mut(room, root)
-        } else {
-            &mut self.rooms[self.active].draft
-        };
-        *draft = base.draft();
-        self.refit();
+        self.write_desk(base.draft());
     }
     /// Puts the list away; a typed one stays away until the draft changes.
     fn close_list(&mut self) {
@@ -807,6 +808,7 @@ impl ChatScene {
         }
         let (entry, base) = (item.entry.clone(), list.base.clone());
         let typed = !list.by_plus();
+        let base = if typed { base } else { self.as_held(base) };
         if !entry.args.is_empty() {
             return self.begin(entry, base, typed);
         }
@@ -971,6 +973,9 @@ impl ChatScene {
     }
     /// What lies under a list lets go of the pointer.
     pub(super) fn leave_below(&mut self, now: u64) {
+        if self.social.open {
+            return self.dm_pointer_left();
+        }
         self.channel_panel_event(&Event::Leave, now);
         self.focus.hovered = None;
     }

@@ -445,7 +445,6 @@ macro_rules! web {
     ("common.showConversations") => { tr!("Pokaż rozmowy", "Show conversations", "Gespräche anzeigen") };
     ("common.tryAgain") => { tr!("Spróbuj ponownie", "Try again", "Erneut versuchen") };
     ("common.unblock") => { tr!("Odblokuj", "Unblock", "Entsperren") };
-    ("composer.addAttachment") => { tr!("Dodaj załącznik", "Add attachment", "Anhang hinzufügen") };
     ("composer.attachmentLimit") => { tr!("Wiadomość może zawierać maksymalnie 10 załączników", "A message can contain up to 10 attachments", "Eine Nachricht kann bis zu 10 Anhänge enthalten") };
     ("composer.attachmentUploadFailed") => { tr!("Nie udało się przesłać załącznika. Spróbuj ponownie.", "The attachment could not be uploaded. Try again.", "Der Anhang konnte nicht hochgeladen werden. Versuchen Sie es noch einmal.") };
     ("composer.cancelReply") => { tr!("Anuluj odpowiedź", "Cancel reply", "Antwort abbrechen") };

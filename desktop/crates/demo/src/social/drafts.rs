@@ -592,6 +592,33 @@ mod tests {
         }
     }
 
+    /// A command being told its arguments stands in the draft's place, and
+    /// the draft is the conversation's all the while.
+    #[test]
+    fn a_draft_under_a_command_stays_with_its_conversation() {
+        use super::super::commands::tests::begin_schedule;
+        crate::language::sign_in(crate::language::Locale::Pl);
+        let mut scene = chat();
+        social(&mut scene);
+        open(&mut scene, "a");
+        scene.event(Event::Text("do Leona".into()), 0);
+        begin_schedule(&mut scene);
+        assert_eq!(held(&scene), [pair("a", "do Leona")]);
+        // The next conversation has neither, and the way back has the words.
+        open(&mut scene, "b");
+        scene.event(Event::Text("do Oli".into()), 0);
+        assert!(!scene.commanding());
+        assert_eq!(scene.social.field.body, "do Oli");
+        open(&mut scene, "a");
+        assert!(!scene.commanding());
+        assert_eq!(scene.social.field.body, "do Leona");
+        // Signed out meanwhile, the next scene of the account has them.
+        begin_schedule(&mut scene);
+        let mut next = chat();
+        next.adopt_direct_drafts(&mut scene);
+        assert_eq!(held(&next), [pair("a", "do Leona"), pair("b", "do Oli")]);
+    }
+
     #[test]
     fn a_kept_draft_never_replaces_what_is_written_now() {
         let mut scene = chat();

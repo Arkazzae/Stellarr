@@ -1,6 +1,7 @@
 //! What stands over a field while something is typed in it: the people a
 //! name after "@" may mean, and the commands after a slash or behind the
-//! plus, in the channel's composer and in an open thread's.
+//! plus, in the channel's composer and in an open thread's. A private
+//! conversation's has the commands alone, as on the web.
 use super::*;
 use crate::accessibility::{Snapshot, Target};
 use crate::composer::chips::Place;
@@ -46,6 +47,15 @@ struct Member {
     reserved: bool,
 }
 
+/// A composer the lists stand over.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Desk {
+    /// A channel's, or an open thread's.
+    Room(Place),
+    /// The private conversation's of this id.
+    Talk(String),
+}
+
 #[derive(Default)]
 pub(super) struct Suggestions {
     members: Vec<Member>,
@@ -55,7 +65,7 @@ pub(super) struct Suggestions {
     pub(super) request: Option<(usize, u64)>,
     bots: Vec<Arc<BotCommand>>,
     /// The field last written in, and the name being typed in it.
-    place: Option<Place>,
+    desk: Option<Desk>,
     name: Option<Name>,
     /// Escape put the list away for that name.
     dismissed: bool,
@@ -177,27 +187,47 @@ impl ChatScene {
     fn naming(&self) -> bool {
         !self.suggestions.people.found.is_empty() && !self.choosing() && self.in_place()
     }
-    /// The composer on screen: the open thread's or the channel's.
-    fn open_place(&self) -> Option<Place> {
+    /// The composer on screen: the private conversation's, the open
+    /// thread's or the channel's.
+    fn open_desk(&self) -> Option<Desk> {
+        if self.social.open {
+            return self.talk_desk().map(|id| Desk::Talk(id.to_owned()));
+        }
         if !self.panel.reading() {
-            return Some(self.active.into());
+            return Some(Desk::Room(self.active.into()));
         }
         let (room, root) = self.panel.thread_place()?;
-        Some(Place {
+        Some(Desk::Room(Place {
             room,
             thread: Some(root.to_owned()),
-        })
+        }))
+    }
+    /// Whether `desk` is the composer on screen.
+    fn on_screen(&self, desk: &Desk) -> bool {
+        match desk {
+            Desk::Talk(id) => self.social.open && self.talk_desk() == Some(id.as_str()),
+            Desk::Room(_) if self.social.open => false,
+            Desk::Room(Place { room, thread }) if self.panel.reading() => {
+                let place = self.panel.thread_place();
+                place.is_some_and(|(r, root)| r == *room && thread.as_deref() == Some(root))
+            }
+            Desk::Room(Place { room, thread }) => thread.is_none() && *room == self.active,
+        }
     }
     /// The box of that composer, and the plus in it.
     fn field_box(&self) -> Rect {
-        if self.panel.reading() {
+        if self.social.open {
+            self.talk_box().0
+        } else if self.panel.reading() {
             self.thread_box(self.panel_rect()).frame
         } else {
             self.geometry.field
         }
     }
     fn plus_rect(&self) -> Rect {
-        if self.panel.reading() {
+        if self.social.open {
+            self.talk_box().1
+        } else if self.panel.reading() {
             self.thread_box(self.panel_rect()).lead
         } else {
             self.geometry.lead
@@ -205,60 +235,97 @@ impl ChatScene {
     }
     /// The keys are in that composer's field.
     fn field_keys(&self) -> bool {
-        if self.panel.reading() {
+        if self.social.open {
+            self.talk_keys()
+        } else if self.panel.reading() {
             self.thread_field_keys()
         } else {
             self.focus.focused == Some(Control::Input)
         }
     }
     fn enter_keys(&mut self) {
-        if self.panel.reading() {
+        if self.social.open {
+            self.enter_talk();
+        } else if self.panel.reading() {
             self.thread_field_focus();
         } else {
             self.focus.focused = Some(Control::Input);
         }
     }
-    /// Lays the composer out again once it holds something else.
+    /// Lays the composer out again once it holds something else. A private
+    /// conversation's is laid out as it is drawn.
     fn refit(&mut self) {
+        if self.social.open {
+            return;
+        }
         if self.panel.reading() {
             self.fit_thread()
         } else {
             self.relayout()
         }
     }
-    /// The pointer, over the thread too.
+    /// The pointer, over the thread and a private conversation too.
     fn list_pointer(&self) -> Option<(i32, i32)> {
+        if self.social.open {
+            return self.talk_pointer();
+        }
         self.pointer.or(self.panel.pointed())
     }
-    /// The draft the keys write in, where a list may stand over its field:
-    /// the channel's or an open thread's, while it takes plain words.
-    fn listed(&self) -> Option<((usize, Option<&str>), &Draft)> {
+    /// The composer's draft, whoever has the keys.
+    fn desk_draft(&self) -> Option<&Draft> {
         /// A thread nothing was written in yet has no draft.
         static NOTHING: Draft = Draft {
             body: String::new(),
             caret: 0,
             anchor: None,
         };
-        if !self.preedit.is_empty() || self.no_text() {
+        if self.social.open {
+            self.talk_desk().map(|_| self.talk_draft())
+        } else if self.panel.reading() {
+            self.panel.thread_place()?;
+            Some(self.thread_draft().unwrap_or(&NOTHING))
+        } else {
+            Some(&self.room().draft)
+        }
+    }
+    fn write_desk(&mut self, draft: Draft) {
+        if self.social.open {
+            self.talk_write(draft)
+        } else if self.panel.reading() {
+            let Some((room, root)) = self.panel.thread_place() else {
+                return;
+            };
+            *self.threads.draft_mut(room, root) = draft;
+        } else {
+            self.rooms[self.active].draft = draft;
+        }
+        self.refit();
+    }
+    /// The draft the keys write in, where a list may stand over its field:
+    /// while the field takes plain words.
+    fn listed(&self) -> Option<&Draft> {
+        if !self.preedit.is_empty() || self.wordless() || !self.field_keys() {
             return None;
         }
-        if !self.field_keys() {
-            return None;
-        }
-        if self.panel.reading() {
-            let (room, root) = self.panel.thread_place()?;
-            let draft = self.thread_draft().unwrap_or(&NOTHING);
-            return Some(((room, Some(root)), draft));
-        }
-        let room = self.room();
-        (room.language().is_none()).then_some(((self.active, None), &room.draft))
+        self.desk_draft()
+    }
+    /// The composer on screen takes no plain words: there is no channel, or
+    /// it holds code.
+    fn wordless(&self) -> bool {
+        !self.social.open
+            && (self.no_text() || !self.panel.reading() && self.room().language().is_some())
     }
     /// Whether the keys are still in the field the list was opened for.
     fn in_place(&self) -> bool {
-        self.listed().is_some_and(|((room, thread), _)| {
-            let place = self.suggestions.place.as_ref();
-            place.is_some_and(|p| p.room == room && p.thread.as_deref() == thread)
-        })
+        let desk = self.suggestions.desk.as_ref();
+        self.listed().is_some() && desk.is_some_and(|desk| self.on_screen(desk))
+    }
+    /// The name being typed in the open field, where people are offered:
+    /// not to the one person a private conversation is with.
+    fn typed_name(&self) -> Option<Name> {
+        self.listed()
+            .filter(|_| !self.social.open)
+            .and_then(mention)
     }
     /// Notes the field the keys are in. One just come to, with words kept
     /// from before, opens no list until something is written or moved in it.
@@ -266,16 +333,12 @@ impl ChatScene {
         if self.in_place() {
             return;
         }
-        let Some(((room, thread), draft)) = self.listed() else {
+        let Some(text) = self.listed().map(|draft| draft.body.clone()) else {
             return;
         };
-        let place = Place {
-            room,
-            thread: thread.map(str::to_owned),
-        };
-        let (name, text) = (mention(draft), draft.body.clone());
+        let (name, desk) = (self.typed_name(), self.open_desk());
         let p = &mut self.suggestions;
-        p.place = Some(place);
+        p.desk = desk;
         p.name = name;
         p.dismissed = true;
         p.people = People::default();
@@ -288,11 +351,10 @@ impl ChatScene {
         if self.commanding() {
             return self.follow_argument();
         }
-        let name = match self.listed() {
-            Some(_) if !self.in_place() => return self.enter_field(),
-            Some((_, draft)) => mention(draft),
-            None => None,
-        };
+        if self.listed().is_some() && !self.in_place() {
+            return self.enter_field();
+        }
+        let name = self.typed_name();
         let p = &mut self.suggestions;
         if p.name != name {
             p.name = name;
@@ -315,7 +377,7 @@ impl ChatScene {
             return self.pick_person(i);
         }
         let p = &mut self.suggestions;
-        let (Some(name), Some(place)) = (&p.name, &p.place) else {
+        let (Some(name), Some(Desk::Room(place))) = (&p.name, &p.desk) else {
             return;
         };
         let draft = match &place.thread {
@@ -391,6 +453,10 @@ impl ChatScene {
         }
         true
     }
+    /// The phone's sheet is open.
+    pub(crate) fn sheet_open(&self) -> bool {
+        self.command_sheet().is_some()
+    }
     /// What the open list covers; the sheet covers the window.
     pub(super) fn suggestion_rect(&self) -> Rect {
         if self.command_sheet().is_some() {
@@ -451,7 +517,8 @@ impl ChatScene {
     /// The people or the commands over the field as a list, as the web's:
     /// where the picked row is among the tree's items.
     pub(super) fn accessible_suggestions(&self, tree: &mut Snapshot) -> Option<usize> {
-        if !self.suggesting() || self.shell.drawer || self.overlay() {
+        let covered = !self.social.open && (self.shell.drawer || self.overlay());
+        if !self.suggesting() || covered {
             return None;
         }
         let (p, naming) = (&self.suggestions, self.naming());
@@ -509,6 +576,10 @@ impl ChatScene {
             let people = &self.suggestions.people;
             return people.paint(s, tones, card, self.list_pointer());
         }
+        self.paint_commands(s)
+    }
+    /// The list of commands, or what the argument with the keys is for.
+    pub(crate) fn paint_commands(&self, s: &mut Surface) {
         if self.choosing() {
             self.paint_list(s)
         } else if self.commanding() {
