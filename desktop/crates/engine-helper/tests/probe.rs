@@ -561,6 +561,12 @@ fn what_reaches_an_activity_through_the_engine() {
         let same = |p: &Path| std::fs::canonicalize(p).unwrap();
         assert_eq!(same(Path::new(path)), same(&downloads.join(name)));
         assert_eq!(std::fs::read_to_string(path).unwrap(), "probe");
+        // It is no program where a mode says so.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            assert_eq!(std::fs::metadata(path).unwrap().mode() & 0o111, 0);
+        }
         // Windows knows it for a file from the internet.
         #[cfg(windows)]
         {

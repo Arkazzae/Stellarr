@@ -21,8 +21,9 @@ const MOST: u32 = 9999;
 
 /// Whether `c` has no place in a file's name: what separates folders or means
 /// something to a system, control characters, and characters that cannot be
-/// seen and could turn the rest of the name around. The two joiners stay, as
-/// in browsers: scripts and emoji need them.
+/// seen and could turn the rest of the name around. Chromium's set
+/// (`illegal_anywhere_` in `base/i18n/file_util_icu.cc`) has the two joiners as
+/// well; they stay here, since scripts and emoji need them.
 fn refused(c: char) -> bool {
     c.is_control()
         || r#"<>:"/\|?*"#.contains(c)
@@ -48,17 +49,14 @@ fn reserved(name: &str) -> bool {
         || matches!(name.as_str(), "desktop.ini" | "thumbs.db")
 }
 
-/// Endings whose files Windows acts on as soon as it shows their folder, and
-/// which browsers there save as `.download`.
+/// Endings whose files Windows acts on as soon as it shows their folder or
+/// starts a program beside them, or whose real type it hides. The list is
+/// Chromium's `IsShellIntegratedExtension` (`net/base/filename_util_internal.cc`,
+/// which names the hole behind each), and as there only Windows saves such a
+/// file as `.download`. A `.desktop` file, the shortcut of other systems, keeps
+/// its name and is saved without the right to run, as every file here.
 fn acts_unopened(extension: &str) -> bool {
-    let known = [
-        "lnk",
-        "url",
-        "scf",
-        "local",
-        "library-ms",
-        "searchconnector-ms",
-    ];
+    let known = ["lnk", "url", "scf", "local"];
     known.iter().any(|e| extension.eq_ignore_ascii_case(e))
         || extension.starts_with('{') && extension.ends_with('}')
 }
@@ -180,6 +178,7 @@ pub fn save(dir: &Path, suggested: &str, mime: &str, bytes: &[u8]) -> io::Result
     for n in 0..=MOST {
         let path = dir.join(numbered(&name, n));
         let mut options = OpenOptions::new();
+        // For the person alone, and never a program.
         #[cfg(unix)]
         std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
         // Only a file made here is written: not one another program makes
@@ -333,7 +332,12 @@ mod tests {
         #[cfg(unix)]
         {
             use std::os::unix::fs::{MetadataExt, symlink};
-            assert_eq!(dir.join("a.txt").metadata().unwrap().mode() & 0o777, 0o600);
+            // Neither a script nor a launcher can be started as it lies.
+            for name in ["a.txt", "a.sh", "a.desktop", "a.AppImage"] {
+                let _ = save(name, "");
+                let mode = dir.join(name).metadata().unwrap().mode();
+                assert_eq!(mode & 0o7777, 0o600, "{name}");
+            }
             // Nor is a link followed, even one that leads nowhere.
             symlink(dir.join("elsewhere"), dir.join("e.txt")).unwrap();
             assert_eq!(save("e.txt", "five"), "e (1).txt");
