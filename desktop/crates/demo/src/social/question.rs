@@ -179,4 +179,27 @@ mod tests {
         };
         assert_ne!(shown(Some("maja")), shown(None));
     }
+
+    #[test]
+    fn an_answered_question_stays_to_leave() {
+        use stellarr_ui::motion::{Reduce, STANDARD};
+        let mut scene = asked(1280, 800, Op::Block("maja".into()));
+        let mut s = Surface::recorder(1280, 800);
+        // Its scrim and its card, half way out.
+        let mut leaving = |scene: &ChatScene, now| {
+            s.frame(now, Reduce::Off);
+            s.reset();
+            scene.draw(&mut s);
+            let half = 1. - STANDARD.at(0.5);
+            let half = |l: &&stellarr_ui::paint::Layer| (l.opacity - half).abs() < 0.001;
+            s.layers().iter().filter(half).count()
+        };
+        leaving(&scene, 0);
+        assert_eq!(leaving(&scene, 1000), 0);
+        scene.answer_in_private(false);
+        assert!(scene.social.friends.ask.is_none());
+        leaving(&scene, 2000);
+        assert_eq!(leaving(&scene, 2070), 2);
+        assert_eq!(leaving(&scene, 2200), 0);
+    }
 }
