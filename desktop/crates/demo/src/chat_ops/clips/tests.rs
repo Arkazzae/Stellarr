@@ -184,19 +184,19 @@ fn cards_follow_the_web_geometry_in_every_window() {
     // 16:9 fills the web's 420 px; a column narrower than that is filled.
     // The stage keeps the ratio inside the card's 1 px border.
     let wide = video("v", 1920, 1080, 12.);
-    assert_eq!(card_size(&wide, 700, desk), Some((420, 237)));
-    assert_eq!(card_size(&wide, 260, desk), Some((260, 147)));
+    assert_eq!(card_size(&wide, 700, desk), Some((420, 237.125)));
+    assert_eq!(card_size(&wide, 260, desk), Some((260, 147.125)));
     // A tall video's card is 400 px times its ratio wide, as the web's, and
     // 62% of a low window.
     let tall = video("t", 1080, 1920, 12.);
     let (w, h) = card_size(&tall, 700, desk).unwrap();
     assert_eq!(w, 225);
-    assert!((398..=399).contains(&h), "{h}");
+    assert!((398. ..=399.).contains(&h), "{h}");
     let (_, h) = card_size(&tall, 700, window(1280, 500, false)).unwrap();
-    assert!((308..=310).contains(&h), "{h}");
+    assert!((308. ..=310.).contains(&h), "{h}");
     // Without a measured size, the web's 16:9.
     let plain = upload("p", "video/webm", false);
-    assert_eq!(card_size(&plain, 700, desk), Some((420, 237)));
+    assert_eq!(card_size(&plain, 700, desk), Some((420, 237.125)));
     // Sound, as the web's cards measure: a note and a file on a wide window,
     // under a finger, and in a small one with the time under the waveform.
     let (note, file) = (
@@ -204,9 +204,9 @@ fn cards_follow_the_web_geometry_in_every_window() {
         upload("b", "audio/mpeg", false),
     );
     let tall = |style| [&note, &file].map(|f| card_size(f, 300, style).unwrap().1);
-    assert_eq!(tall(desk), [82, 89]);
-    assert_eq!(tall(window(1280, 800, true)), [94, 119]);
-    assert_eq!(tall(window(500, 800, false)), [95, 120]);
+    assert_eq!(tall(desk), [82.1875, 89.]);
+    assert_eq!(tall(window(1280, 800, true)), [94.1875, 119.]);
+    assert_eq!(tall(window(500, 800, false)), [95.375, 120.1875]);
     // A file over the limit, or of no length, stays a file card.
     let huge = Attachment {
         size: media::fetch::MAX_VIDEO + 1,
@@ -223,7 +223,8 @@ fn a_small_window_puts_the_time_under_the_waveform() {
     for (w, under) in [(521, false), (520, true)] {
         let style = Type::default().within(w, 800, false);
         let file = upload("b", "audio/mpeg", false);
-        let card = Rect::new(0, 0, 400, card_size(&file, 400, style).unwrap().1);
+        let tall = card_size(&file, 400, style).unwrap().1.round() as u32;
+        let card = Rect::new(0, 0, 400, tall);
         let at = sound_parts(&file, card, "0:00 / 3:04", style);
         let wave = at.parts[1].1;
         assert_eq!(at.time.y >= wave.y + wave.height as i32, under, "{w}");
@@ -303,6 +304,7 @@ fn rows_make_room_for_their_players_at_1280_and_narrow() {
             assert_eq!(plays(f), Some(kind));
             assert_eq!(f.is_voice_message, voice);
             let (cw, ch) = card_size(f, column, c.appearance.style).unwrap();
+            let ch = ch.round() as u32;
             assert!(cw <= column.min(420), "{w}: {cw} in {column}");
             assert_eq!(row.extra_height(column, c.appearance.style), 6 + ch);
             // Every part lies on the card, inside the column.

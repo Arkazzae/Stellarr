@@ -6,6 +6,8 @@ use stellarr_ui::text::centred;
 
 /// The button, 12 px on 1.6 with 6 px inside, and the 12 px under it.
 pub(crate) const OLDER_BAND: u32 = 43;
+/// What they are over that, in 1/64 px.
+pub(crate) const OLDER_REST: i32 = 12;
 const BUTTON: u32 = 31;
 
 /// What the button says, while a page is on its way too.

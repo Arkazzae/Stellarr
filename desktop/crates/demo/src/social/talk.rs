@@ -15,7 +15,7 @@ use crate::chat_ops::ClipPart;
 use crate::inline::stops::Stop;
 use crate::reading::{AT_BOTTOM, OLDER_MARGIN};
 use crate::shell::Bar;
-use crate::transcript::{Front, OLDER_BAND, Origin, Spot};
+use crate::transcript::{Front, Origin, Spot};
 use std::collections::HashMap;
 use stellarr_client::chat_ops::Attachment;
 use stellarr_client::social::{PICTURE, SEALED};
@@ -37,7 +37,7 @@ pub(crate) struct Private {
     /// stands for an address instead of one.
     pub(crate) files: Vec<Attachment>,
     /// How tall the notice is that stands here instead of a message.
-    pub(crate) notice: Option<u32>,
+    pub(crate) notice: Option<Tall>,
     /// The room over the row: the end of the block before it, or what lies
     /// over the first one.
     pub(crate) lead: u32,
@@ -693,7 +693,7 @@ impl ChatScene {
                     .zip(message)
                     .is_some_and(|(b, m)| notices::same_block(b, m));
             let lead = if rows.is_empty() {
-                laid.top() + if begun { 0 } else { OLDER_BAND }
+                laid.top()
             } else if before.is_some() && !joins {
                 laid.style.block
             } else {
@@ -719,6 +719,7 @@ impl ChatScene {
                 laid,
                 worded,
                 (starts, joins, lead, notice),
+                rows.is_empty() && !begun,
             ));
         }
         if let Some((row, height)) = rows.last_mut()
@@ -1168,9 +1169,11 @@ fn place(
     kept: Option<Tall>,
     laid: &Laid,
     worded: bool,
-    (day, joins, lead, notice): (bool, bool, u32, Option<u32>),
+    (day, joins, lead, notice): (bool, bool, u32, Option<Tall>),
+    older: bool,
 ) -> (Row, Tall) {
     let mut moved = std::mem::replace(&mut row.grouped, joins) != joins;
+    moved |= std::mem::replace(&mut row.band, older) != older;
     if let Some(meta) = row.remote.as_deref_mut() {
         moved |= std::mem::replace(&mut meta.day_start, day) != day;
         if !worded {

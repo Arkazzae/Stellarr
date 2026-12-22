@@ -18,6 +18,9 @@ const TEXT: i32 = 52;
 pub(super) const WARN: Color = rgb(255, 195, 86);
 /// The widest a request card grows, as `.dm-req` on web.
 const CARD: i32 = 600;
+/// The intro's `@handle`, 14 px on 1.6, over the 22 px it is given here, in
+/// 1/64 px.
+const HANDLE_REST: i32 = 25;
 /// Messages of one person within this many seconds stand under one name.
 const BLOCK: i64 = 5 * 60;
 
@@ -26,7 +29,7 @@ const BLOCK: i64 = 5 * 60;
 pub(super) enum Stands {
     Message,
     /// A notice this tall, the room over and under it included.
-    Notice(u32),
+    Notice(Tall),
     /// It is counted by the notice before it.
     Nothing,
 }
@@ -98,6 +101,10 @@ enum Why {
     Lost,
 }
 
+/// What `n` lines of 19.5 px lack to the pixels of [half_lines], in 1/64 px.
+fn half_rest(n: usize) -> i32 {
+    -32 * (n % 2) as i32
+}
 /// A border of 3 px strokes 2 px apart, as Chrome dashes a thin one.
 fn dashed(s: &mut Surface, r: Rect, radius: i32, color: Color) {
     let (right, bottom) = (r.x + r.width as i32, r.y + r.height as i32);
@@ -347,7 +354,7 @@ impl Panel {
                 Some(Some(note)) => note,
             },
         };
-        Stands::Notice(self.note_block(&note, strip, 0, None).0.max(0) as u32)
+        Stands::Notice(self.note_block(&note, strip, 0, None).0)
     }
     /// The notice standing for the message `id`; the empty one is the intro.
     fn note_at(&self, id: &str) -> Option<Note> {
@@ -367,17 +374,18 @@ impl Panel {
         strip: Strip,
         y: i32,
         mut paint: Option<(&ChatScene, &mut Surface)>,
-    ) -> (i32, Vec<(Button, Rect, &'static str)>) {
+    ) -> (Tall, Vec<(Button, Rect, &'static str)>) {
+        let tall = |whole: i32, rest: i32| Tall::px(whole.max(0) as u32).grown_parts(rest);
         let mut buttons = vec![];
         let (x, w) = strip.span(note);
         let w = w as i32;
         match note {
             Note::Intro => {
                 let Some(c) = self.current() else {
-                    return (0, buttons);
+                    return (Tall::default(), buttons);
                 };
                 let Some((text, action)) = self.intro() else {
-                    return (0, buttons);
+                    return (Tall::default(), buttons);
                 };
                 let name = Face::new(20, 600);
                 let (over, under) = if strip.beside { (20, 16) } else { (24, 20) };
@@ -417,7 +425,7 @@ impl Panel {
                     buttons.push((b, r, t));
                     at += 32;
                 }
-                (at + under - y, buttons)
+                (tall(at + under - y, HANDLE_REST), buttons)
             }
             Note::Line {
                 glyph,
@@ -467,7 +475,7 @@ impl Panel {
                     }
                     buttons.push((b.clone(), r, *t));
                 }
-                (16 + height + 16, buttons)
+                (tall(16 + height + 16, half_rest(n)), buttons)
             }
             Note::Card { title } => {
                 // `.dm-req`: the border, 16 px, the lock and 12 px more.
@@ -524,7 +532,7 @@ impl Panel {
                     }
                     buttons.push((b, r, t));
                 }
-                (16 + height + 8, buttons)
+                (tall(16 + height + 8, half_rest(body.len())), buttons)
             }
             Note::Sealed { count, why } => {
                 let heading = sealed_heading(*count);
@@ -571,7 +579,10 @@ impl Panel {
                     }
                     buttons.push((b.clone(), r, unlock));
                 }
-                (8 + height + 8, buttons)
+                // The same in 1/64 px, each line cut to them.
+                let words = 1299 * heads.len() as u32 + 1206 * lines.len() as u32;
+                let inside = Tall::parts(words).max(Tall::px(open.map_or(0, |_| 32)));
+                (inside + Tall::px(2 * (8 + 13)), buttons)
             }
         }
     }
@@ -863,7 +874,9 @@ mod tests {
     fn the_intro_opens_a_full_history_and_offers_encryption_in_a_plain_chat() {
         let mut scene = room("off", None, vec![text("1", "maja")], false);
         assert_eq!(row_of(&scene, ""), 0, "the intro's row");
-        assert!(rows(&scene)[0].notice().is_some());
+        // Its line of 22.4 px leaves every message under it between two.
+        let intro = rows(&scene)[0].notice().unwrap();
+        assert_eq!(intro.in_parts() % 64, 25);
         paint(&scene);
         press(&mut scene, Button::Run(Op::Prepare));
         assert_eq!(scene.take_action(), Some(Action::Social(Op::Prepare)));

@@ -138,12 +138,14 @@ impl Row {
                 + reading::UNREAD_LINE * u32::from(meta.unread)
         })
     }
-    /// What those lines are over whole pixels, or under them, in 1/64 px.
+    /// What those lines and the button for older history are over whole
+    /// pixels, or under them, in 1/64 px.
     fn divider_rest(&self) -> i32 {
-        self.remote.as_ref().map_or(0, |meta| {
+        let lines = self.remote.as_ref().map_or(0, |meta| {
             reading::DAY_REST * i32::from(meta.day_start)
                 + reading::UNREAD_REST * i32::from(meta.unread)
-        })
+        });
+        lines + transcript::OLDER_REST * i32::from(self.band)
     }
     /// The same of every line over the author's name.
     fn over_rest(&self, style: Type) -> i32 {
@@ -161,11 +163,12 @@ impl Row {
     /// heading and the unread line follow. A message that goes on a block
     /// has none.
     fn block_lead(&self, style: Type) -> u32 {
-        if let Some(private) = self.private() {
-            return private.lead;
-        }
         let band = if self.band { transcript::OLDER_BAND } else { 0 };
-        band + if self.grouped { 0 } else { style.block }
+        band + match self.private() {
+            Some(private) => private.lead,
+            None if self.grouped => 0,
+            None => style.block,
+        }
     }
     /// Room above the message's block: the block before it ends, then the
     /// day heading and the unread line.
@@ -265,7 +268,7 @@ impl Row {
         self.remote.as_ref()?.private.as_deref()
     }
     /// How tall the notice is that stands here instead of a message.
-    fn notice(&self) -> Option<u32> {
+    fn notice(&self) -> Option<Tall> {
         self.private()?.notice
     }
     /// What ends a conversation under its last row.
@@ -277,8 +280,8 @@ impl Row {
     /// which every row under it feels.
     fn height(&self, column: u32, style: Type) -> Tall {
         if let Some(notice) = self.notice() {
-            let whole = self.day_inset(style) + notice + self.tail();
-            return Tall::px(whole).grown_parts(self.over_rest(style));
+            let around = Tall::px(self.day_inset(style) + self.tail());
+            return (around + notice).grown_parts(self.over_rest(style));
         }
         let body = match &self.edit {
             Some(edit) => Tall::px(edit.height()),

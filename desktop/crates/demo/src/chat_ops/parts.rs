@@ -201,8 +201,7 @@ impl Row {
             } else {
                 let player = self.stands(f) == Stands::Player;
                 let player = player.then(|| clips::card_size(f, column, style));
-                let player = player.flatten().map(|(w, h)| (w, f64::from(h)));
-                player.unwrap_or_else(|| card(column, style))
+                player.flatten().unwrap_or_else(|| card(column, style))
             };
             let (tall, h) = (h, h.round() as u32);
             let part = Part {

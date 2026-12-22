@@ -1278,7 +1278,7 @@ fn the_older_button_sits_in_the_transcript_and_asks_for_a_page() {
     };
     page(&mut c, false);
     assert!(c.older_rect().is_none());
-    let plain = c.room().timeline.height(0);
+    let plain = c.room().timeline.tall(0);
     page(&mut c, true);
     // Two messages sit in the top margin, so a page is asked for at once;
     // the button asks again after it.
@@ -1286,7 +1286,9 @@ fn the_older_button_sits_in_the_transcript_and_asks_for_a_page() {
         c.lookup_result(0, token, ResultView::Done);
     }
     let r = c.older_rect().unwrap();
-    assert_eq!(c.room().timeline.height(0), plain + OLDER_BAND);
+    // 43.1875 px, which every message under it is lower by.
+    let band = plain.grown_parts(2764);
+    assert_eq!(c.room().timeline.tall(0), band);
     assert_eq!(r.height, 31);
     let v = c.geometry.viewport;
     assert_eq!(r.x + r.width as i32 / 2, v.x + v.width as i32 / 2);

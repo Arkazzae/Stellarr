@@ -34,7 +34,7 @@ pub(crate) use jumbo::pictographic;
 #[cfg(test)]
 pub(crate) use menu::Item as MenuEntry;
 pub(crate) use menu::{DmTarget, MessageMenu};
-pub(crate) use older::{OLDER_BAND, older_button, older_words};
+pub(crate) use older::{OLDER_BAND, OLDER_REST, older_button, older_words};
 pub(crate) use toolbar::{Button, bar_level};
 
 /// Thumbs up, heart and tears of joy: what a toolbar offers before this

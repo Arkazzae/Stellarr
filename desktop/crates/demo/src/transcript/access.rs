@@ -213,7 +213,8 @@ impl ChatScene {
         let mut from = row.day_inset(style);
         if let Some(height) = row.notice() {
             let words = self.notice_words(i).unwrap_or_default();
-            say(tree, row.target(i, None), strip(from, height), clip, &words);
+            let r = strip(from, height.rounded());
+            say(tree, row.target(i, None), r, clip, &words);
             return;
         }
         if !row.grouped {

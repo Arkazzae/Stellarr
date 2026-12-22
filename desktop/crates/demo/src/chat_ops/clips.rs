@@ -167,18 +167,18 @@ fn beside(style: Type) -> Type {
 }
 /// How tall a sound's card is in the panel's media.
 pub(crate) fn beside_tall(f: &Attachment, style: Type) -> u32 {
-    Rows::of(f, beside(style)).tall()
+    Rows::of(f, beside(style)).tall().round() as u32
 }
 
-/// A player's card in a column `w` wide.
-pub(crate) fn card_size(f: &Attachment, w: u32, style: Type) -> Option<(u32, u32)> {
+/// A player's card in a column `w` wide, whose height may end between two
+/// pixels as the web's does.
+pub(crate) fn card_size(f: &Attachment, w: u32, style: Type) -> Option<(u32, f64)> {
     Some(match plays(f)? {
         Kind::Video => {
             let r = ratio(f);
-            let most = (f64::from(style.video_tall) * r).round();
+            let most = f64::from(style.video_tall) * r;
             let width = f64::from(w.min(CARD)).min(most).max(4.);
-            let stage = ((width - 2.) / r).round().max(1.);
-            (width as u32, stage as u32 + 2)
+            (width.round() as u32, ((width - 2.) / r).max(1.) + 2.)
         }
         Kind::Sound => (w.min(CARD), Rows::of(f, style).tall()),
     })
@@ -195,10 +195,14 @@ struct Rows {
     track: u32,
     tool: u32,
     foot: u32,
+    /// What the card's lines are over their whole pixels.
+    rest: f64,
 }
 impl Rows {
     fn of(f: &Attachment, style: Type) -> Self {
-        let line = (12. * style.measure().1).round() as u32;
+        // The browser cuts a line to 1/64 px.
+        let exact = (64. * 12. * style.measure().1 + 1e-6).floor() / 64.;
+        let line = exact.round() as u32;
         let (play, wave, tool) = if style.touch {
             (44, 44, 44)
         } else {
@@ -210,6 +214,7 @@ impl Rows {
         } else {
             (wave, wave.max(line))
         };
+        let lines = u32::from(style.slim && track > play) + u32::from(f.is_voice_message);
         Self {
             play,
             wave,
@@ -217,13 +222,14 @@ impl Rows {
             track,
             tool,
             foot: if f.is_voice_message { line } else { tool },
+            rest: f64::from(lines) * (exact - f64::from(line)),
         }
     }
     fn first(&self) -> u32 {
         self.play.max(self.track)
     }
-    fn tall(&self) -> u32 {
-        2 * 11 + self.first() + 9 + self.foot
+    fn tall(&self) -> f64 {
+        f64::from(2 * 11 + self.first() + 9 + self.foot) + self.rest
     }
 }
 
