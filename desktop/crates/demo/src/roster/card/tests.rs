@@ -414,6 +414,37 @@ fn a_card_stands_beside_what_it_hangs_off() {
     assert_eq!(at(100, 650, 40, 40), (148, 388));
 }
 
+/// Chrome's rows for such a card, from its top: the name, the facts' block,
+/// the field and the foot. In the list of people the card stands 0.4 px
+/// higher than on a whole pixel, and an uploaded picture hangs lower.
+#[test]
+fn a_card_has_its_parts_where_chrome_has_them() {
+    let rows = |scene: &ChatScene| {
+        let s = scene.card_layout().unwrap().sheet;
+        let (from, to) = s.facts.unwrap();
+        [s.face, s.texts[0].y, from, to, s.field.unwrap().y, s.height]
+    };
+    let mut scene = fixture(1280, 800, "invite");
+    assert_eq!(rows(&scene), [56, 139, 249, 312, 324, 384]);
+    scene.shell.members[1].avatar_url = Some("/assets/face".into());
+    assert_eq!(rows(&scene), [65, 141, 251, 314, 326, 386]);
+
+    let mut scene = fixture(1280, 800, "invite");
+    let facts = scene.shell.card.as_mut().unwrap().facts.take();
+    scene.show_roster(true);
+    scene.relayout();
+    scene.show_card(1);
+    scene.shell.card.as_mut().unwrap().facts = facts;
+    assert_eq!(rows(&scene), [56, 139, 248, 312, 324, 384]);
+    // Beside the button in the row, which starts at the face.
+    let l = scene.card_layout().unwrap();
+    assert_eq!(l.rect.x + WIDTH as i32 + GAP, l.anchor.x + 8);
+    assert_eq!(l.rect.y, l.anchor.y);
+    // Held by the window's edge it is on a whole pixel again.
+    scene.resize(1280, l.rect.y as u32 + 384);
+    assert_eq!(rows(&scene), [56, 139, 249, 312, 324, 384]);
+}
+
 #[test]
 fn a_role_has_the_colour_the_server_gave_it() {
     let mut scene = fixture(1280, 800, "invite");
@@ -472,9 +503,11 @@ fn the_card_follows_its_message_and_goes_with_it() {
 }
 
 /// Where the pointer has to be for the place before letter `k` of `text`
-/// among the words on the card.
+/// among the words on the card, down where a link in its line is one too:
+/// that is as tall as its letters, the line a little taller.
 fn letter(scene: &ChatScene, text: &str, k: usize) -> (i32, i32) {
-    spot(scene, List::Card, 0, text, k)
+    let (x, y) = spot(scene, List::Card, 0, text, k);
+    (x, y + 4)
 }
 
 /// The texts are the ones Chrome 159 gave for two such paragraphs.

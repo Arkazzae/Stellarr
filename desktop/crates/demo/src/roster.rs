@@ -224,6 +224,17 @@ impl ChatScene {
             }
         });
     }
+    /// How far under the pixel it is drawn from the web has the row of
+    /// person `i`, in tenths: each caption over it ends on a fraction.
+    fn row_rest(&self, i: usize) -> i32 {
+        let members = &self.shell.members;
+        if self.geometry.roster.width == 60 || i >= members.len() {
+            return 0;
+        }
+        let second = !self.reachable(&members[i]) && members.iter().any(|m| self.reachable(m));
+        let over = CAPTION * if second { 2. } else { 1. };
+        (10. * (over - over.round())).round() as i32
+    }
     pub(super) fn paint_roster(&self, s: &mut Surface) {
         let g = &self.geometry;
         let r = g.roster;

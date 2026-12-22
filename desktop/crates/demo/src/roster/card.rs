@@ -463,16 +463,37 @@ impl ChatScene {
             Anchor::Social => self.social_anchor(),
         }
     }
-    fn member_sheet(&self, c: &Card, m: &Member, w: i32, touch: bool) -> Sheet {
+    /// What the card is placed by when it hangs off `r`, and what its place
+    /// on the web has over the whole pixel, in tenths. In a row of people it
+    /// is the button, 8 px inside the row.
+    fn card_beside(&self, c: &Card, r: Rect) -> (Rect, i32) {
+        let row = matches!(c.anchor, Anchor::Row) && r.width > 32;
+        let person = self.shell.members.iter().position(|m| m.id == c.id);
+        match person.filter(|_| row) {
+            Some(i) => (
+                Rect::new(r.x + 8, r.y, r.width.saturating_sub(16), r.height),
+                self.row_rest(i),
+            ),
+            None => (r, 0),
+        }
+    }
+    /// The card of `m`, whose top on the web is `rest` tenths of a pixel
+    /// under the one it is drawn from.
+    fn member_sheet(&self, c: &Card, m: &Member, w: i32, touch: bool, rest: i32) -> Sheet {
         let room = (w - 2 * PAD).max(16) as u32;
         let lists = &self.social.list;
         let me = c.id == self.shell.me_id;
         let blocked = lists.blocked.iter().any(|u| u.id == c.id);
+        // `.mp-avatar` stands on a line of the page's text, 24 px tall, and is
+        // drawn 32 px up. A mascot has its foot on the baseline, 7 px over the
+        // line's end; under a picture the initials are on it, half way up.
+        let own = m.avatar_url.as_ref().is_some_and(|url| !url.is_empty());
+        let (hangs, under) = if own { (9, 0) } else { (0, 7) };
         let mut sheet = Sheet {
-            face: BANNER - FACE as i32 / 2,
+            face: BANNER - FACE as i32 / 2 + hangs,
             ..Sheet::default()
         };
-        let mut t = 10 * (sheet.face + FACE as i32 + 12);
+        let mut t = 10 * (sheet.face + FACE as i32 + under + 12) + rest;
         sheet.name(&mut t, &m.display_name, room);
         self.card_handle(&mut sheet, &mut t, m, room);
         let words = Profile::new(
@@ -693,12 +714,22 @@ impl ChatScene {
         let (gw, gh) = (self.geometry.w as i32, self.geometry.h as i32);
         let w = (gw - 2 * EDGE).max(1).min(WIDTH as i32);
         let touch = self.geometry.w < 768 || self.shell.coarse;
-        let sheet = match &c.posted {
-            Some(p) => self.posted_sheet(p, w),
-            None => self.member_sheet(c, self.card_person(c)?, w, touch),
+        let (by, rest) = self.card_beside(c, anchor);
+        let laid = |rest| {
+            let sheet = match &c.posted {
+                Some(p) => self.posted_sheet(p, w),
+                None => self.member_sheet(c, self.card_person(c)?, w, touch, rest),
+            };
+            let h = sheet.height.min((gh - 2 * EDGE).max(1));
+            Some((place(by, w, h, (gw, gh)), h, sheet))
         };
-        let h = sheet.height.min((gh - 2 * EDGE).max(1));
-        let (x, y) = place(anchor, w, h, (gw, gh));
+        let mut card = laid(rest)?;
+        let ((_, y), h, _) = card;
+        // Held by an edge of the window it stands on a whole pixel.
+        if rest != 0 && (y == EDGE || y + h == gh - EDGE) {
+            card = laid(0)?;
+        }
+        let ((x, y), h, sheet) = card;
         let limit = sheet.height - h;
         let mut l = Layout {
             rect: Rect::new(x, y, w as u32, h as u32),
@@ -1050,7 +1081,9 @@ impl ChatScene {
                     _ => (16, INK),
                 };
                 let inset = (r.width as i32 - size as i32) / 2;
-                icon(s, glyph, r.x + inset, r.y + inset, size, ink);
+                // An odd mark is half a pixel off, which goes to the right.
+                let x = r.x + (r.width as i32 + 1 - size as i32) / 2;
+                icon(s, glyph, x, r.y + inset, size, ink);
             }
             let keyed = |b: &Button| self.keyed(c.active.as_ref() == Some(b));
             for (r, b) in l.buttons.iter().filter(|(_, b)| keyed(b)) {
