@@ -255,7 +255,7 @@ impl ChatScene {
                 // line beside them, 10 px apart either way.
                 let faces = stack.width();
                 let aside = if faces > 0 { faces + 10 } else { 0 };
-                let under = faces > 0 && aside + PEOPLE.face().width(&names) > cw;
+                let under = faces > 0 && aside + PEOPLE.fit(&names) > cw;
                 let (tx, room) = if under {
                     (cx, cw)
                 } else {
@@ -415,7 +415,7 @@ mod tests {
         };
         // A name that has the row's 346 px, but not what a face leaves of it.
         let mut name = String::from("G");
-        while PEOPLE.face().width(&name) <= 346 - 32 - 10 {
+        while PEOPLE.fit(&name) <= 346 - 32 - 10 {
             name.push('o');
         }
         // A row 40 px tall grows to a face, 10 px and a line of 20.8.

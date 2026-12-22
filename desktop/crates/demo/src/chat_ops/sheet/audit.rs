@@ -688,8 +688,9 @@ impl Piece for End {
             return f.ends(at.y, from + px(h as i32 + 8));
         }
         let text = web!("srv.audit.end");
-        let w = VALUE.width(text).min(at.width);
-        let tall = say(f, (middle(w), from, w), rows::FAINT, text.into());
+        let x = at.x + rows::FAINT.amid(text, at.width);
+        let w = rows::FAINT.fit(text).min(at.width);
+        let tall = say(f, (x, from, w), rows::FAINT, text.into());
         f.ends(at.y, from + tall + px(8))
     }
 }

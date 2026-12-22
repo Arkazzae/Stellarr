@@ -928,7 +928,7 @@ impl ChatScene {
             // and the sentence no further than its longest word.
             let both = wide + name;
             let over = (both + GAP as u32).saturating_sub(free);
-            let word = text.split_whitespace().map(|w| face.width(w)).max();
+            let word = text.split_whitespace().map(|w| REFUSED.fit(w)).max();
             let wide = wide.saturating_sub(over * wide / both);
             let wide = wide.max(word.unwrap_or(0));
             said = REFUSED.tall(text, wide);

@@ -354,10 +354,9 @@ impl Piece for Head {
         } else {
             // Set to the right, on the title's baseline.
             let mut y = top + px(2);
-            for text in LEGEND.face().wrap(legend, side) {
-                let w = LEGEND.face().width(text);
-                let x = at.x + at.width as i32 - w as i32;
-                y += form::say(f, (x, y, w), LEGEND, text.into());
+            for text in LEGEND.face().wrap_strictly(legend, side) {
+                let x = at.x + at.width as i32 - LEGEND.face().width(text) as i32;
+                y += form::say(f, (x, y, LEGEND.fit(text)), LEGEND, text.into());
             }
             end = end.max(y);
         }

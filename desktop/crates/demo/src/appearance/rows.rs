@@ -114,14 +114,22 @@ impl Words {
             n => room.min((self.face.run_advance("0") * u64::from(n) / 64) as u32),
         }
     }
+    /// How wide a box is that keeps `text` on one line.
+    pub fn fit(self, text: &str) -> u32 {
+        self.face.run_advance(text).div_ceil(64) as u32
+    }
+    /// How far into `room` a line of `text` in its middle begins.
+    pub fn amid(self, text: &str, room: u32) -> i32 {
+        snap((px(room as i32) - self.face.run_advance(text) as i32).max(0) / 2)
+    }
     pub fn tall(self, text: &str, room: u32) -> i32 {
-        self.line() * self.face.wrap(text, self.width(room)).count().max(1) as i32
+        self.line() * self.face.strict_count(text, self.width(room)).max(1) as i32
     }
     /// The words line by line from `y`, a place in 64ths, down.
     pub fn lines(self, text: &str, y: i32, room: u32) -> impl Iterator<Item = (i32, &str)> {
         let line = self.line();
         self.face
-            .wrap(text, self.width(room))
+            .wrap_strictly(text, self.width(room))
             .enumerate()
             .map(move |(i, words)| (self.at(y + line * i as i32), words))
     }
@@ -448,21 +456,21 @@ impl<'a> Rows<'a> {
         let copy = [(name, NAME), (handle, DETAIL)];
         let tall = |room| -> i32 { copy.iter().map(|(t, how)| how.tall(t, room)).sum::<i32>() };
         let stacks = self.stacks();
-        let room = if stacks {
-            let widest = copy.iter().map(|(t, how)| how.face.width(t)).max();
-            widest.unwrap_or(0).min(self.w)
+        let (room, aside) = if stacks {
+            let each = |(t, how): &(&str, Words)| (how.fit(t).min(self.w), how.amid(t, self.w));
+            let widest = copy.iter().map(each).max_by_key(|w| w.0);
+            widest.unwrap_or_default()
         } else {
-            self.w.saturating_sub(FACE + action + 2 * GAP)
+            let room = self.w.saturating_sub(FACE + action + 2 * GAP);
+            (room, (FACE + GAP) as i32)
         };
         let words = tall(room) + px(3);
-        let middle = |w: u32| self.x + (self.w - w) as i32 / 2;
-        let (face, x, y, button) = if stacks {
+        let (face, y, button) = if stacks {
             let y = top + px((FACE + GAP) as i32);
             let foot = y + words + px(GAP as i32);
             self.y = foot + px(high as i32);
             (
-                Rect::new(middle(FACE), snap(top), FACE, FACE),
-                middle(room),
+                Rect::new(self.x + (self.w - FACE) as i32 / 2, snap(top), FACE, FACE),
                 y,
                 Seat::new(self.x, foot, (action, high)),
             )
@@ -473,14 +481,13 @@ impl<'a> Rows<'a> {
             let right = self.x + self.w as i32 - action as i32;
             (
                 Rect::new(self.x, snap(mid(px(FACE as i32))), FACE, FACE),
-                self.x + (FACE + GAP) as i32,
                 mid(words),
                 Seat::new(right, mid(px(high as i32)), (action, high)),
             )
         };
         let mut y = y;
         for (text, how) in copy {
-            y = self.set(x, y, room, text, how) + px(3);
+            y = self.set(self.x + aside, y, room, text, how) + px(3);
         }
         self.skip(16);
         (face, button)
@@ -622,5 +629,15 @@ mod tests {
         // 528.73 px in Chrome at 13 px.
         assert_eq!(DETAIL.width(2000), 528);
         assert_eq!(DETAIL.width(300), 300);
+    }
+
+    /// 89.43 px in Chrome.
+    #[test]
+    fn words_do_not_fit_a_room_part_of_a_pixel_too_narrow() {
+        let text = "Kanał tekstowy";
+        assert_eq!(DETAIL.fit(text), 90);
+        assert_eq!(DETAIL.tall(text, 90), DETAIL.line());
+        assert_eq!(DETAIL.tall(text, 89), 2 * DETAIL.line());
+        assert_eq!(DETAIL.lines(text, 0, 89).count(), 2);
     }
 }
