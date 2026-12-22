@@ -6,8 +6,8 @@
 #
 # stage, by default target/ship, holds stellarr-desktop and, when the build
 # has them, ffmpeg and "Stellarr Engine.app" with its licence texts in
-# licences/. With STELLARR_PACKAGES_COMPLETE=1, as for a release, a missing
-# FFmpeg is an error; otherwise a warning. The app keeps ffmpeg beside its
+# licences/. With STELLARR_PACKAGES_COMPLETE=1, as for a release, one that is
+# missing is an error; otherwise a warning. The app keeps ffmpeg beside its
 # executable in Contents/MacOS and the engine in Contents/Frameworks, where it
 # looks for them.
 #
@@ -64,8 +64,10 @@ if [[ -d "$stage/Stellarr Engine.app" ]]; then
     ditto "$stage/Stellarr Engine.app" "$contents/Frameworks/Stellarr Engine.app"
     install -m 644 "$stage/licences/CEF-LICENSE.txt" "$stage/licences/CHROMIUM-CREDITS.html" \
         "$contents/Resources/licences/"
+elif [[ ${STELLARR_PACKAGES_COMPLETE:-} == 1 ]]; then
+    fail "$stage/Stellarr Engine.app is missing, and a release needs it"
 else
-    echo "::warning::The disk image is built without the activity engine."
+    echo "::warning::The disk image is built without the activity engine, so activities do not run."
 fi
 
 # From the inside out: the app's signature covers the ones within it.

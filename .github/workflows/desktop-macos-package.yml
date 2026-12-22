@@ -44,6 +44,22 @@ jobs:
           key: ship
       - name: Build the executable
         run: cargo build --locked --profile ship -p stellarr-desktop
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 26
+          package-manager-cache: false
+      # CEF's archive is checked against packaging/engine/cef.json however it
+      # arrives; a release still downloads its own.
+      - if: ${{ !inputs.release }}
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: desktop/target/cef
+          key: cef-macOS-${{ hashFiles('desktop/packaging/engine/cef.json') }}
+      - name: Build the activity engine's helper and pack its runtime
+        timeout-minutes: 15
+        run: |
+          cargo build --locked --profile ship -p stellarr-engine-helper
+          node packaging/engine-pack.mjs macosarm64 target/ship
       - id: ffmpeg
         if: ${{ !inputs.release }}
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -60,7 +76,7 @@ jobs:
       - name: Package the app
         timeout-minutes: 15
         env:
-          # A release carries FFmpeg, or fails.
+          # A release carries FFmpeg and the activity engine, or fails.
           STELLARR_PACKAGES_COMPLETE: ${{ inputs.release && '1' || '' }}
         run: bash packaging/macos/package.sh
       # Before the check, so that an image that fails it can be looked at.
@@ -80,6 +96,15 @@ jobs:
           path: desktop/target/failed-start
           if-no-files-found: ignore
           retention-days: 7
+      # The system's own word on every process of the engine as packaged, and
+      # that none of them outlives the app.
+      - name: Check the activity engine's processes
+        timeout-minutes: 15
+        run: |
+          engine="$PWD/target/ship/Stellarr Engine.app/Contents"
+          export STELLARR_ENGINE_HELPER="$engine/MacOS/stellarr-engine-helper"
+          export STELLARR_ENGINE_DIR="$engine/Frameworks/Chromium Embedded Framework.framework"
+          cargo test --locked -p stellarr-engine-helper --test macos --test boot --test killed_app -- --ignored --nocapture --test-threads=1
 
   # The oldest macOS GitHub has machines with.
   start:

@@ -70,7 +70,9 @@ while IFS= read -r file; do
     count=$((count + 1))
     name=${file#"$app/"}
     [[ $(lipo -archs "$file") == arm64 ]] || fail "$name is not for Apple silicon alone"
+    # A library names itself first.
     foreign=$(otool -L "$file" | tail -n +2 | awk '{ print $1 }' |
+        grep -vxF -- "$(otool -D "$file" | tail -n +2)" |
         grep -vE '^(/usr/lib/|/System/Library/|@rpath/|@executable_path/|@loader_path/)' || true)
     [[ -z $foreign ]] || fail "$name links to $foreign"
     needs=$(vtool -show-build "$file" | awk '$1 == "minos" { print $2 }')
@@ -86,7 +88,8 @@ for text in SONORA SPEEXDSP RNNOISE GTCRN PFFFT OGG SYMPHONIA CSSPARSER OPUS TUR
 done
 cmp ../LICENSE "$contents/Resources/licences/LICENSE"
 cmp ../web/public/fonts/OFL.txt "$contents/Resources/licences/OFL.txt"
-if [[ -d "$contents/Frameworks/Stellarr Engine.app" ]]; then
+engine="$contents/Frameworks/Stellarr Engine.app"
+if [[ -d $engine ]]; then
     [[ -s $contents/Resources/licences/CEF-LICENSE.txt && -s $contents/Resources/licences/CHROMIUM-CREDITS.html ]] ||
         fail "the engine's licences are missing"
 fi
@@ -98,6 +101,17 @@ mount | grep -F " on $(cd "$mount" && pwd -P) "
 if [[ -f $contents/MacOS/ffmpeg ]]; then
     bash packaging/ffmpeg.sh check "$contents/MacOS/ffmpeg"
     ok 'the FFmpeg in the app does what the app needs of it'
+fi
+if [[ -d $engine ]]; then
+    # An application of its own, with no place in the Dock.
+    [[ $(plutil -extract LSUIElement raw -o - "$engine/Contents/Info.plist") == true ]] ||
+        fail 'the engine would show in the Dock'
+    # The pictures a second it prints mean nothing here: what a job's shell
+    # starts on GitHub's Macs has its timers woken late. The same app opened
+    # with `open` there gets 60.
+    { "$contents/MacOS/stellarr-desktop" --engine-test || true; } | tee "$tmp/engine.txt"
+    grep -q '^engine-test OK: .*, sandbox on,' "$tmp/engine.txt" || fail 'the activity engine does not run in its sandbox'
+    ok 'the activity engine starts and draws in its sandbox from the mounted image'
 fi
 
 left=$PWD/target/failed-start
