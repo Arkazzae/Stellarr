@@ -968,7 +968,9 @@ impl ChatScene {
             });
         }
         for &(c, b, title) in controls {
-            if matches!(c, Tile(_) | Slot) {
+            // The bar, the header and an open panel draw their own, and a
+            // panel lies over the tiles.
+            if !on_tiles(c) || matches!(c, Tile(_) | Slot) {
                 continue;
             }
             if let TileMore(at) = c {

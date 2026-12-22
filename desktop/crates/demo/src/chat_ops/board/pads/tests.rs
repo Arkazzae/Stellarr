@@ -133,6 +133,25 @@ fn the_bar_opens_it_at_its_button_and_the_call_stays() {
 }
 
 #[test]
+fn a_tile_under_it_draws_nothing_at_its_corners() {
+    let mut s = stage(1600, 900, board(5));
+    open(&mut s, BAR);
+    let p = s.board_panel().unwrap();
+    let list = s.media_buttons();
+    let mut tiles = list.iter().filter(|b| matches!(b.0, Control::Tile(_)));
+    assert!(tiles.any(|b| b.1.contains(p.x, p.y)));
+    let corner = |s: &ChatScene| {
+        let at = 4 * (1600 * (p.y + 1) + p.x + 1) as usize;
+        drawn(s).pixels()[at..at + 3].to_vec()
+    };
+    s.event(Event::Leave, 0);
+    let rest = corner(&s);
+    let (x, y) = middle(part(&s, Part::Pad(0)));
+    s.event(Event::Move(x, y), 0);
+    assert_eq!(corner(&s), rest);
+}
+
+#[test]
 fn a_narrow_call_has_it_inside_more_with_a_way_back() {
     let mut s = stage(680, 680, board(20));
     let more = middle(place(&s, MORE));
