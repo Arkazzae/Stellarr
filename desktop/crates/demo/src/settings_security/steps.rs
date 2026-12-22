@@ -86,6 +86,7 @@ impl ChatScene {
     /// at once.
     pub fn security_told(&mut self, told: Told) -> Option<Ceremony> {
         let (w, h, pointer) = (self.geometry.w, self.geometry.h, self.pointer);
+        let keyed = self.keyboard_led();
         let a = &mut self.account;
         if a.leaving {
             match told {
@@ -108,6 +109,7 @@ impl ChatScene {
             return None;
         }
         let name = a.username();
+        let first = a.steps.is_none();
         let steps = (a.steps).get_or_insert_with(|| Box::new(Login::dialog(w, h, &name, pointer)));
         let next = match told {
             Told::Browser => {
@@ -153,6 +155,9 @@ impl ChatScene {
                 None
             }
         };
+        if first {
+            steps.opened(keyed)
+        }
         next.and_then(|action| answer(steps, action))
     }
     /// A request made elsewhere in the settings needs a fresh proof, until
@@ -185,6 +190,7 @@ impl ChatScene {
         let (w, h, me) = (self.geometry.w, self.geometry.h, self.account.username());
         let mut steps = Login::dialog(w, h, &me, self.pointer);
         steps.wait_for_browser(Some(name));
+        steps.opened(self.keyboard_led());
         self.account.steps = Some(Box::new(steps));
     }
     /// The window has another size.

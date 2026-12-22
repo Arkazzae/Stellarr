@@ -57,6 +57,15 @@ impl Login {
         login.pointer = pointer.unwrap_or((-1, -1));
         login
     }
+    /// The first step is on screen. Where it has no field to write in the
+    /// keyboard is on the cross, which shows it to someone who came by the
+    /// keys. Not over the recovery codes: one more Enter would lose them.
+    pub(crate) fn opened(&mut self, keyed: bool) {
+        self.keyed = keyed;
+        if self.focus.focused.is_none() && !self.shows_codes() {
+            self.focus.focused = Some(Id::Close);
+        }
+    }
     /// The way to set up that was pressed: the app, a passkey or mail.
     pub(crate) fn begin_with(&mut self, way: usize) {
         if let Some(dialog) = &mut self.dialog {

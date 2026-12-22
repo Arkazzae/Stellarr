@@ -144,6 +144,30 @@ fn a_short_window_scrolls_the_page_under_the_head() {
 }
 
 #[test]
+fn a_step_opens_with_the_keyboard_on_its_field_or_on_the_cross() {
+    let opened = |fill: fn(&mut Login)| {
+        let mut login = dialog(1280, 800);
+        fill(&mut login);
+        login.opened(true);
+        login.focus.focused
+    };
+    let cross = Some(Id::Close);
+    assert_eq!(opened(|l| l.wait_for_browser(None)), cross);
+    assert_eq!(opened(|l| l.ask_provider(vec!["Forgejo".into()])), cross);
+    let making = |l: &mut Login| {
+        l.enrollment(choose(true, true));
+    };
+    assert_eq!(opened(making), cross);
+    let password = Some(Id::Field(Field::Password));
+    assert_eq!(opened(|l| l.ask_password(None)), password);
+    // One more Enter must not throw the codes away.
+    let codes = |l: &mut Login| {
+        l.enrollment(Enrollment::Save(vec![Secret::new("EXAMPLE".into())]));
+    };
+    assert_eq!(opened(codes), None);
+}
+
+#[test]
 fn a_provider_that_did_not_confirm_is_asked_again() {
     let mut login = dialog(1280, 800);
     login.ask_provider(vec!["Forgejo".into()]);
