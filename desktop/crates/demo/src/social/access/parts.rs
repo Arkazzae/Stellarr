@@ -3,6 +3,7 @@
 //! them that nothing is pressed in: titles, how many there are, what an
 //! empty list says and whose profile it is.
 use super::*;
+use crate::accessibility::groups::{Group, toolbar};
 use friends::{custom, tab_name};
 use home::bottom;
 
@@ -101,6 +102,28 @@ impl ChatScene {
         let at = self.accessible_part(tree, area, self.side_place(area));
         sides.there.push((area, at));
         tree.leave(Some(at));
+    }
+    /// The bar of tools the control `b` stands in: the one in the header of
+    /// a conversation, or one at its field.
+    pub(super) fn tools_of(&self, b: &Button, label: &str) -> Option<Group> {
+        let p = &self.social;
+        match b {
+            Button::Write(c) => toolbar(*c, true),
+            Button::Emoji => toolbar(Control::Emoji, true),
+            Button::Browse if p.as_code() => toolbar(Control::Attach, true),
+            Button::Profile(_) if label != "channelPanel" => None,
+            Button::Call
+            | Button::Camera
+            | Button::Refused(_)
+            | Button::Chat
+            | Button::Footer(Control::Notifications)
+            | Button::Profile(_)
+                if p.conversation.is_some() =>
+            {
+                Some((Role::Toolbar, web!("dm.toolbar")))
+            }
+            _ => None,
+        }
     }
     /// The part the control `b` at `r` stands in.
     pub(super) fn side_of(&self, b: &Button, r: Rect) -> Area {

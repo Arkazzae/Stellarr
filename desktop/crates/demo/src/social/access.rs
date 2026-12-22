@@ -4,8 +4,10 @@
 //! code shown on a step's card is read, as on web.
 use super::talk::RowPart;
 use super::*;
+use crate::accessibility::groups::Groups;
 use crate::accessibility::live::{Line, Log, Place, TAIL};
 use crate::accessibility::parts::Part as Area;
+use crate::accessibility::states::{current, refuse};
 use crate::accessibility::typed::Wrap;
 use crate::accessibility::{Snapshot, Target};
 use crate::chat_ops::ActivityLayer;
@@ -101,10 +103,11 @@ impl ChatScene {
                 c.chars()
                     .all(|c| c.is_ascii_alphanumeric() || c == ' ' || c == '-')
             }) {
-                let mut node = Node::new(Role::Label);
-                node.set_label(name);
-                node.set_value(code);
-                tree.push(Target::Read, window, node, false);
+                for words in [name, &code] {
+                    let mut node = Node::new(Role::Label);
+                    node.set_value(words);
+                    tree.push(Target::Read, window, node, false);
+                }
             }
         }
         self.accessible_private_question(tree);
@@ -134,9 +137,11 @@ impl ChatScene {
         let rows = rows.unwrap_or_default();
         let controls = self.social_buttons();
         let front = self.private_front();
+        let mut groups = Groups::default();
         for step in self.reading_order(&controls) {
             let (i, within) = match step {
                 Step::Message(i, clip) => {
+                    groups.turn(tree, None);
                     self.go_to_side(tree, &mut sides, Area::Log);
                     if let Some(front) = &front {
                         self.accessible_message(tree, front, i, &[]);
@@ -147,6 +152,7 @@ impl ChatScene {
                 Step::Control(i, within) => (i, within),
             };
             let (b, r, label) = &controls[i];
+            groups.turn(tree, self.tools_of(b, label));
             use Button::{Browse, Emoji, Input, Write};
             if self.dm_composing() && matches!(b, Browse | Emoji | Input | Write(_)) {
                 self.go_to_side(tree, &mut sides, self.talk_side());
@@ -223,14 +229,16 @@ impl ChatScene {
                 }
                 continue;
             }
+            groups.hold(tree, r);
             let node = tree.control(Target::Social(i), r, role, &name, focused);
             match b {
                 Button::Tab(t) if *t != Tab::Add => {
                     node.set_selected(p.conversation.is_none() && p.home.tab == *t)
                 }
-                Button::Friends => node.set_selected(p.conversation.is_none()),
+                Button::Exit => current(node, true),
+                Button::Friends => current(node, p.conversation.is_none()),
                 Button::Run(Op::Read(id, None)) => {
-                    node.set_selected(p.current().is_some_and(|c| &c.id == id))
+                    current(node, p.current().is_some_and(|c| &c.id == id))
                 }
                 Button::Drawer => node.set_expanded(p.home.drawer),
                 Button::Write(Control::Format) => node.set_expanded(p.format),
@@ -277,9 +285,15 @@ impl ChatScene {
                 }
                 // Web: the send button offers its menu wherever the field
                 // can schedule; open, the menu is all a reader is given.
-                Button::Submit if self.dm_schedule_place().is_some() => {
-                    node.set_has_popup(HasPopup::Menu);
-                    node.set_expanded(false);
+                Button::Submit => {
+                    if self.dm_schedule_place().is_some() {
+                        node.set_has_popup(HasPopup::Menu);
+                        node.set_expanded(false);
+                    }
+                    if p.sending() {
+                        node.set_busy();
+                        node.set_disabled();
+                    }
                 }
                 Button::Footer(c) => {
                     if let Some((_, Some(about))) = self.footer_words(*c) {
@@ -305,6 +319,11 @@ impl ChatScene {
                 }
             }
             match b {
+                Button::Input => {
+                    if let Some(why) = p.field_refusal().or_else(|| p.invite_refusal()) {
+                        refuse(node, &why)
+                    }
+                }
                 Button::Row(_, RowPart::Author(_)) => node.set_has_popup(HasPopup::Dialog),
                 Button::Row(_, RowPart::More) => {
                     node.set_has_popup(HasPopup::Dialog);
@@ -353,6 +372,7 @@ impl ChatScene {
                 self.words_after(tree, &mut sides, place);
             }
         }
+        groups.turn(tree, None);
         // Over a question there is a call coming in at most.
         if p.friends.ask.is_some() {
             return tree.leave(None);
@@ -525,6 +545,7 @@ impl ChatScene {
                     "Nachricht an @{name}"
                 )
             }
+            Button::Submit if p.sending() => web!("composer.sending").into(),
             Button::Submit if !p.files_up() => web!("composer.waitForAttachments").into(),
             Button::Submit if self.dm_later_at().is_some() => web!("composer.schedule.send").into(),
             Button::Submit => web!("composer.send").into(),
@@ -709,12 +730,11 @@ mod tests {
             .find(|i| i.node.label() == Some(name))
             .unwrap_or_else(|| panic!("{name}"))
     }
-    /// The code a step shows, read beside its card's title.
+    /// The code a step shows, read after its name.
     fn read_code<'a>(tree: &'a Snapshot, name: &str) -> Option<&'a str> {
-        tree.items
-            .iter()
-            .find(|i| i.node.role() == Role::Label && i.node.label() == Some(name))
-            .and_then(|i| i.node.value())
+        let mut read = tree.items.iter().map(|i| i.node.value());
+        read.find(|words| *words == Some(name))?;
+        read.next()?
     }
     fn clean(tree: &Snapshot) -> bool {
         tree.items.iter().all(|i| !words(i).contains("CANARY"))
@@ -875,6 +895,43 @@ mod tests {
         assert_eq!(told(&scene), Some(Some(Live::Assertive)));
         press(&mut scene, web!("common.close"));
         assert!(told(&scene).is_none());
+    }
+
+    #[test]
+    fn the_send_button_says_that_a_message_is_on_its_way() {
+        let mut scene = chat();
+        scene.resize(1280, 720);
+        scene.voice = Some(stellarr_client::voice::fixture());
+        scene.open_social();
+        scene.take_action();
+        let mut list = state();
+        list.conversations[0].encryption = Some(Encryption {
+            state: "off".into(),
+            requested_by_id: None,
+            enabled_at: None,
+            current_epoch_id: None,
+        });
+        scene.social_result(View::Conversation(list, "dm".into(), page(true)));
+        scene.take_action();
+        scene.event(Event::Text("Będę o ósmej".into()), 0);
+        let t = tree(&scene);
+        let send = named(&t, web!("composer.send"));
+        assert!(!send.node.is_busy() && !send.node.is_disabled());
+        // The tools at the field and in the header are toolbars.
+        let around = |name| around(&t, named(&t, name))[0];
+        assert_eq!(around(web!("emoji.open")), web!("composer.moreActions"));
+        assert_eq!(around(web!("voiceBar.cameraStart")), web!("dm.toolbar"));
+        scene.event(Event::Key(Key::Enter), 0);
+        let t = tree(&scene);
+        let send = named(&t, web!("composer.sending"));
+        assert!(send.node.is_busy() && send.node.is_disabled());
+        // It did not go: told at once, and the button sends again.
+        scene.social_result(View::Error("offline"));
+        let t = tree(&scene);
+        assert!(!named(&t, web!("composer.send")).node.is_busy());
+        let told = (t.items.iter()).find(|i| *i.target() == Target::Live(Line::Refusal));
+        let told = &told.expect("the refusal").node;
+        assert_eq!(told.live(), Some(Live::Assertive));
     }
 
     #[test]

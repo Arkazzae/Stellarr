@@ -431,6 +431,15 @@ fn share(name: i32, handle: i32, space: i32) -> (i32, i32) {
     (space - handle, handle)
 }
 
+impl Panel {
+    /// Why nobody was invited by the name on the page of invitations.
+    pub(super) fn invite_refusal(&self) -> Option<std::borrow::Cow<'static, str>> {
+        let here = self.conversation.is_none() && self.home.tab == Tab::Add;
+        let answer = self.friends.answer.as_ref().filter(|_| here);
+        let (answer, who) = answer.filter(|(answer, _)| *answer != Invite::Sent)?;
+        Some(invite_text(*answer, who).into())
+    }
+}
 pub(super) fn invite_text(answer: Invite, who: &str) -> String {
     let who = format!("@{}", who.trim().trim_start_matches('@'));
     match answer {

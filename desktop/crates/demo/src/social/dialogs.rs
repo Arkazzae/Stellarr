@@ -291,6 +291,20 @@ impl Panel {
             Some(Security::Compare(_) | Security::Review(_))
         ) && self.differed
     }
+    /// Why what stands in the step's field was refused. As on the web, a PIN
+    /// says so whatever it was, a password only when it was the wrong one,
+    /// and a recovery code never.
+    pub(super) fn field_refusal(&self) -> Option<std::borrow::Cow<'static, str>> {
+        use stellarr_client::encryption::WRONG_PASSWORD;
+        let own = match self.card()?.body {
+            Body::Field { pin, .. } => pin,
+            Body::Recovery { password, .. } => {
+                password && self.notice == language::worker_message(WRONG_PASSWORD)
+            }
+            _ => false,
+        };
+        Some(self.refusal()).filter(|said| own && !said.is_empty())
+    }
     /// What the body says in red under the step's field or code.
     fn body_refusal(&self) -> std::borrow::Cow<'static, str> {
         if self.differs() {
