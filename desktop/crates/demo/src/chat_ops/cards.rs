@@ -186,7 +186,8 @@ impl ChatScene {
         Some(clips::download_label(&f.name))
     }
     /// The pictures of row `i` inside `area`, read by their names as the
-    /// web's `alt` is.
+    /// web's `alt` is. One that nobody measured takes no room until its file
+    /// is in, and has its name all the same.
     pub(crate) fn accessible_pictures(&self, tree: &mut Snapshot, i: usize, area: Rect) {
         let Some(m) = self.room().messages[i].wire() else {
             return;
@@ -196,6 +197,7 @@ impl ChatScene {
         }
         for (n, r) in self.placed_files(i) {
             let f = &m.attachments[n];
+            let r = Rect::new(r.x, r.y, r.width.max(1), r.height.max(1));
             let Some(r) = r.intersection(area).filter(|_| parts::is_picture(f)) else {
                 continue;
             };
