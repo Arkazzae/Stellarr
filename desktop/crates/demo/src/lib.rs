@@ -691,6 +691,7 @@ impl ChatScene {
     pub fn event(&mut self, event: Event, now_ms: u64) -> bool {
         let event = self.far_in_words(event);
         self.clicks.hear(&event, now_ms);
+        self.shell.turning.hear(&event, now_ms);
         if let Some(redraw) = self.field_menu_event(&event, now_ms) {
             // The presses it takes are not the first of any in a field.
             self.clicks.forget();
@@ -725,6 +726,9 @@ impl ChatScene {
             || picked
             || listed != self.over_people()
             || lit != self.panel_hover();
+        if pressed {
+            self.begin_turning(now_ms)
+        }
         let redraw = self.activity_pointed(pressed) || redraw;
         let redraw = self.title_pointed(used) || redraw;
         if let Some(field) = yields {
@@ -1177,6 +1181,7 @@ impl ChatScene {
             | self.tick_tape(now_ms)
             | self.guess_tick(now_ms)
             | self.poll_tick(now_ms)
+            | self.turning_tick(now_ms)
             | self.event_tick(now_ms)
             | self.saves_tick(now_ms);
         let (stage, apart) = (self.stage_tick(now_ms), self.parked());

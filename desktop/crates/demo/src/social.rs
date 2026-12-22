@@ -17,6 +17,7 @@ pub(crate) mod follow;
 mod friends;
 pub(crate) use friends::anchored;
 mod home;
+pub(crate) use home::List as SideList;
 mod incoming;
 mod keys;
 mod later;

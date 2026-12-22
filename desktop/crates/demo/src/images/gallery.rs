@@ -231,6 +231,7 @@ impl ChatScene {
             .chain(self.tape_deadline())
             .chain(self.guess_deadline())
             .chain(self.shell.events.due())
+            .chain(self.shell.turning.due())
             .min()
     }
     pub(crate) fn animate_gallery(&mut self, now: u64) {

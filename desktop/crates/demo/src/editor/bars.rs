@@ -11,8 +11,9 @@ pub(super) enum Held {
     /// The thumb of the bar at the side or, `across`, along the foot, and how
     /// far into it.
     Thumb { across: bool, grab: i32 },
-    /// A bar beside its thumb: a drag from there does nothing.
-    Track,
+    /// A bar beside its thumb, so far along it, as it was then: the page
+    /// turns, and a drag from there does nothing.
+    Track { bar: Bar, across: bool, along: i32 },
 }
 /// A bar under the pointer: the one along the foot or not, and whether that
 /// is its thumb.
@@ -81,7 +82,7 @@ impl Draft {
             Held::Thumb { across, grab }
         } else {
             self.view.put(across, bar.paged(along));
-            Held::Track
+            Held::Track { bar, across, along }
         });
         true
     }
@@ -161,6 +162,23 @@ impl ChatScene {
     pub(crate) fn lit_field_bar(&self, over: Cursor) -> Option<FieldBar> {
         self.field_bar()
             .filter(|bar| bar.held || over == Cursor::Text)
+    }
+    /// The bar of one of them whose page a press beside the thumb turned:
+    /// as it was, whether it is along the foot, and where the press was.
+    pub(crate) fn field_track(&self) -> Option<(Bar, bool, i32)> {
+        let fields = self.message_fields().into_iter();
+        let mut held = fields.map(|(_, _, draft, _)| draft.view.held);
+        held.find_map(|held| match held {
+            Some(Held::Track { bar, across, along }) => Some((bar, across, along)),
+            _ => None,
+        })
+    }
+    /// The press goes on: scrolls that field.
+    pub(crate) fn turn_field(&self, across: bool, to: i32) {
+        let track = |draft: &Draft| matches!(draft.view.held, Some(Held::Track { .. }));
+        if let Some((_, _, draft, _)) = self.message_fields().iter().find(|f| track(f.2)) {
+            draft.view.put(across, to)
+        }
     }
     /// The button went up, or the window lost the pointer.
     pub(crate) fn field_bar_let_go(&mut self) {

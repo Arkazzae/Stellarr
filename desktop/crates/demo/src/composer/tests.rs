@@ -930,6 +930,32 @@ fn the_bar_of_a_long_draft_is_dragged_in_every_message_field() {
 }
 
 #[test]
+fn a_press_held_beside_the_thumb_goes_on_turning_pages_in_every_message_field() {
+    for open in [channel, thread, direct, rewriting, rewriting_a_reply] {
+        let mut c = open(1280, 800);
+        c.event(Event::Text("wiersz\n".repeat(30)), 0);
+        let first = |c: &ChatScene| {
+            let (r, hand, draft) = message_field(c);
+            draft.drawn(r, hand)[0].2
+        };
+        let (r, end) = (message_field(&c).0, first(&c));
+        // Below what the message's toolbar covers of a field over it, and
+        // above the thumb still after two pages.
+        c.event(Event::Move(r.x + r.width as i32 - 4, r.y + 40), 1000);
+        c.event(Event::Down, 1000);
+        for (now, pages) in [(1000, 1), (1249, 1), (1250, 2), (1299, 2), (1300, 3)] {
+            c.tick(now);
+            assert_eq!(first(&c) - end, pages * (r.height as i32 * 7 / 8), "{now}");
+        }
+        let turned = first(&c);
+        c.event(Event::Up, 1310);
+        assert_eq!(c.shell.turning.due(), None);
+        c.tick(1400);
+        assert_eq!(first(&c), turned);
+    }
+}
+
+#[test]
 fn the_send_button_grows_in_and_pushes_the_actions_aside() {
     use stellarr_ui::motion::Reduce;
     let mut c = channel(1280, 800);

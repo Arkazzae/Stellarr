@@ -8,6 +8,7 @@ mod rows;
 mod scroll_bar;
 mod servers;
 mod title;
+mod turning;
 mod voice_mark;
 use super::*;
 use Control::*;
@@ -218,6 +219,7 @@ pub(super) struct Shell {
     navigation: Option<navigation::Navigation>,
     launcher: servers::Launcher,
     bars: scroll_bar::Bars,
+    pub(crate) turning: turning::Turning,
     /// The slider under the pointer, and whether its thumb is.
     pub ranged: Option<bool>,
     motion: motion::Motion,
@@ -1750,3 +1752,4 @@ pub(crate) use media::{
 pub use media::{Edge, PIP_SIZE, POPOUT_SIZE, PipInput, Windows};
 pub(crate) use motion::{SideKey, fade, mix};
 pub(crate) use scroll_bar::{Bar, Scrolled, WIDTH as BAR, pull};
+pub(crate) use turning::Turned;

@@ -2,7 +2,7 @@
 //! where the reader is in them: the scrollbar and the way back to the newest.
 use super::*;
 use crate::reading::AT_BOTTOM;
-use crate::shell::{BAR, Bar, pull};
+use crate::shell::{BAR, Bar, Turned, pull};
 use crate::smooth::Goal;
 use crate::transcript::{Front, Origin};
 
@@ -193,6 +193,14 @@ impl ChatScene {
         }
         .over()
     }
+    /// Takes the thread's messages to `at`, as their scrollbar says.
+    pub(crate) fn scroll_thread_to(&mut self, at: i32) {
+        if let Some(t) = &mut self.panel.reader {
+            t.timeline.scroll_to(at as u64);
+            self.stop_glide();
+            self.thread_scrolled()
+        }
+    }
     /// Takes the pointer while it holds the thumb, and a press on the bar.
     pub(super) fn thread_scroll_event(&mut self, e: &Event) -> bool {
         let bar = self.thread_scroll_bar();
@@ -203,11 +211,13 @@ impl ChatScene {
         if let (true, Event::Move(x, y)) = (held, e) {
             self.panel.pointer = Some((*x, *y))
         }
-        let pulled = pull(bar, &mut t.grab, e, self.panel.pointer);
-        if let Some(Some(y)) = pulled {
-            t.timeline.scroll_to(y as u64);
-            self.stop_glide();
-            self.thread_scrolled()
+        let at = self.panel.pointer;
+        let pulled = pull(bar, &mut t.grab, e, at);
+        if let Some(Some(to)) = pulled {
+            self.scroll_thread_to(to);
+            if let (Event::Down, Some(bar), Some((_, y))) = (e, bar, at) {
+                self.shell.turning.hold(Turned::Thread, bar, false, y)
+            }
         }
         // A held thumb lights no message.
         match &mut self.panel.reader {

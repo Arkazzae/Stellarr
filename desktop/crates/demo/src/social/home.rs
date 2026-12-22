@@ -7,7 +7,7 @@ mod bars;
 mod line;
 mod rail;
 mod title;
-pub(super) use bars::List;
+pub(crate) use bars::List;
 pub(super) use line::SideLine;
 
 #[derive(Default, Clone, Copy, PartialEq, Eq)]

@@ -10,7 +10,7 @@ use super::*;
 use crate::code::languages::Language;
 use crate::controls::{Choice, Pick, Place, Select, Spot};
 use crate::select::Words as Listed;
-use crate::shell::Bar;
+use crate::shell::{Bar, Turned};
 use crate::smooth::{LINE_STEP, page_step};
 
 /// The open list of languages and the block it colours.
@@ -242,10 +242,24 @@ impl ChatScene {
                 bar,
                 grab,
             });
-        } else if let Some(listing) = self.listing(list, i, block) {
-            listing.scroll_to(across, bar.paged(along));
+        } else {
+            self.scroll_code_to((list, &row, block), across, bar.paged(along));
+            let code = Turned::Code(list, row, block);
+            self.shell.turning.hold(code, bar, across, along)
         }
         true
+    }
+    /// Takes a block of code of the message `row` down to `at`, or `across`.
+    pub(crate) fn scroll_code_to(
+        &mut self,
+        (list, row, block): (List, &str, usize),
+        across: bool,
+        at: i32,
+    ) {
+        let i = self.pick_words(list).and_then(|words| words.place(row));
+        if let Some(listing) = i.and_then(|i| self.listing(list, i, block)) {
+            listing.scroll_to(across, at)
+        }
     }
     fn colour_code(&mut self, menu: &CodeMenu, language: Language) {
         let Some(words) = self.pick_words(menu.list) else {

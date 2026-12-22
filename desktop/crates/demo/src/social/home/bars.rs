@@ -3,11 +3,11 @@
 //! messages. A thumb can be held and dragged, and a press past it turns a
 //! page.
 use super::*;
-use crate::shell::{Bar, Scrolled};
+use crate::shell::{Bar, Scrolled, Turned};
 
 /// What scrolls on this side.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::social) enum List {
+pub(crate) enum List {
     Servers,
     Rail,
     Page,
@@ -36,7 +36,7 @@ impl ChatScene {
         let tall = view.height as i32 + most;
         (most > 0 && view.height > 0).then_some(Bar { view, tall, at })
     }
-    fn side_scroll_to(&mut self, list: List, at: i32) {
+    pub(crate) fn side_scroll_to(&mut self, list: List, at: i32) {
         let home = &mut self.social.home;
         match list {
             Servers => self.shell.server_y = at,
@@ -101,7 +101,9 @@ impl ChatScene {
             self.social.home.held = Some((list, y - bar.thumb().y));
             self.social.hover = None;
         } else {
-            self.side_scroll_to(list, bar.paged(y))
+            self.side_scroll_to(list, bar.paged(y));
+            let side = Turned::Side(list);
+            self.shell.turning.hold(side, bar, false, y)
         }
         true
     }

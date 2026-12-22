@@ -4,7 +4,7 @@
 use super::*;
 use crate::chat_ops::{Carried, ClipPart, beside_tall, plays};
 use crate::controls::{Button, Look, Place, State};
-use crate::shell::{BAR, Bar, pull};
+use crate::shell::{BAR, Bar, Turned, pull};
 use materials::Item;
 use std::hash::Hash;
 use std::ops::Range;
@@ -500,6 +500,9 @@ impl ChatScene {
         }
     }
     /// None while everything fits.
+    pub(crate) fn scroll_side_panel(&mut self, at: i32) {
+        self.panel.scroll = at as u32
+    }
     fn panel_scroll_bar(&self) -> Option<Bar> {
         Bar {
             view: self.panel_body(),
@@ -1119,8 +1122,11 @@ impl ChatScene {
         let pointer = self.panel.pointer;
         let bar = self.panel_scroll_bar();
         if let Some(to) = pull(bar, &mut self.panel.grab, e, pointer) {
-            if let Some(y) = to {
-                self.panel.scroll = y as u32
+            if let Some(to) = to {
+                self.scroll_side_panel(to);
+                if let (Event::Down, Some(bar), Some((_, y))) = (e, bar, pointer) {
+                    self.shell.turning.hold(Turned::Panel, bar, false, y)
+                }
             }
             return true;
         }

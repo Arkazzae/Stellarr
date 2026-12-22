@@ -30,7 +30,7 @@ pub(super) struct Bars {
 
 /// One bar: the box it scrolls, the height of what is in it and how far
 /// down that is.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Bar {
     pub view: Rect,
     pub tall: i32,
@@ -157,7 +157,7 @@ impl ChatScene {
         };
         Bar { view, tall, at }.over()
     }
-    fn scroll_to(&mut self, what: Scrolled, at: i32) {
+    pub(super) fn scroll_to(&mut self, what: Scrolled, at: i32) {
         match what {
             Scrolled::Rail => self.shell.rail_y = at,
             Scrolled::Servers => self.shell.server_y = at,
@@ -239,6 +239,10 @@ impl ChatScene {
             self.shell.bars.held = Some((what, y - bar.thumb().y));
         } else {
             self.scroll_to(what, bar.paged(y));
+            if !self.in_popout() {
+                let window = Turned::Window(what);
+                self.shell.turning.hold(window, bar, false, y)
+            }
         }
         true
     }
