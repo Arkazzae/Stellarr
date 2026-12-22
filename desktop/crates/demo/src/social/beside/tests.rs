@@ -501,6 +501,22 @@ fn the_field_waits_for_a_press_before_it_takes_the_keyboard() {
 }
 
 #[test]
+fn an_open_drawer_takes_the_keyboard_from_the_field_under_it() {
+    for w in [420, 700] {
+        let mut scene = dm_plain(w, 720);
+        assert!(scene.typing() && scene.dm_pastes(), "{w}");
+        press(&mut scene, Button::Who);
+        assert!(scene.floating() && !scene.field_has_keys(), "{w}");
+        assert!(!scene.typing() && !scene.dm_pastes(), "{w}");
+        send(&mut scene, Event::Text("a".into()));
+        press(&mut scene, Button::HideProfile);
+        assert!(scene.typing(), "{w}");
+        send(&mut scene, Event::Text("b".into()));
+        assert_eq!(scene.social.field.body, "b", "{w}");
+    }
+}
+
+#[test]
 fn the_row_beside_a_call_is_the_phones() {
     for w in [1280, 700] {
         let mut scene = call(w, 800);

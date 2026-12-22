@@ -225,10 +225,12 @@ impl ChatScene {
         self.settle_side();
     }
     /// Typing goes to the conversation's field while nothing else holds the
-    /// focus. Beside a call it takes a press on the field, or Tab, first.
+    /// focus. Beside a call it takes a press on the field, or Tab, first, and
+    /// an open drawer took the focus with the press that opened it. A step's
+    /// card over either has the code's field.
     pub(super) fn field_has_keys(&self) -> bool {
         match self.talk_place() {
-            Place::Room => true,
+            Place::Room => self.social.security.is_some() || !self.floating() && !self.rail_only(),
             Place::Away => false,
             Place::Column | Place::Drawer => self.shell.beside.keys,
         }
