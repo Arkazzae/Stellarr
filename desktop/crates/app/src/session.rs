@@ -80,6 +80,7 @@ fn reach(update: &Update) -> Option<Cause> {
         | Update::Error(_) => Cause::Room,
         Update::Voice(_)
         | Update::Alerts(_)
+        | Update::Account(_)
         | Update::Changed(_)
         | Update::Refreshed(_)
         | Update::Language(..)
@@ -1405,6 +1406,11 @@ impl Session {
                     chat.muted_channels(settings.muted_channel_ids.iter().flatten().flatten());
                 }
                 self.notices.settings = settings
+            }
+            Update::Account(account) => {
+                if let Some(chat) = &mut self.chat {
+                    chat.know_account(*account)
+                }
             }
             Update::Post(post) => {
                 if self.live

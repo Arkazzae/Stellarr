@@ -121,6 +121,7 @@ pub(crate) async fn serve(
                 continue;
             }
             refresh = Refresh::account(&a);
+            out.emit(Event::Account(Box::new(a))).await;
         }
         let Refresh::Known(path, reduce, developer, alerts) = refresh else {
             continue;

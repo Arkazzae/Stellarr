@@ -181,6 +181,19 @@ impl ChatScene {
         p.waiting = Some(self.active);
         self.action = Some(Action::Chat(self.active, Op::Admin(Request::Account)));
     }
+    /// The account as read at connect, so that the panes open with what they
+    /// show. A request already out brings a newer one.
+    pub fn know_account(&mut self, a: Account) {
+        if self.appearance.profile.waiting.is_none() {
+            self.take_account(a)
+        }
+    }
+    /// A scene made for another server starts from the same account.
+    pub(crate) fn adopt_account(&mut self, old: &mut ChatScene) {
+        if let Some(a) = old.appearance.profile.account.take() {
+            self.know_account(a)
+        }
+    }
     pub(super) fn take_account(&mut self, a: Account) {
         let p = &mut self.appearance.profile;
         // A change saved elsewhere, or this save coming back, resets the
@@ -1121,6 +1134,30 @@ mod tests {
         c.draw(&mut Surface::recorder(w, h));
         c.chat_result(0, ResultView::Admin(Panel::Account(ada())));
         c
+    }
+    #[test]
+    fn a_pane_opens_with_the_account_known_from_the_connection() {
+        let new = || {
+            let rooms = vec!["ogólny".into()];
+            ChatScene::connected(1280, 800, "Klub".into(), "Ada Nowak".into(), rooms)
+        };
+        let name = |c: &ChatScene| {
+            let a = c.appearance.profile.account.as_ref();
+            a.map(|a| a.display_name.clone())
+        };
+        let mut c = new();
+        c.know_account(ada());
+        c.open_user_settings();
+        let l = c.settings_layout();
+        assert!(l.items.iter().any(|i| i.target == Target::Field(0)));
+        // The sheet asks again all the same, and its answer is the newer one.
+        assert!(c.take_action().is_some());
+        c.know_account(Account::fixture("me", "Dawna", "ada", "", ""));
+        assert_eq!(name(&c).as_deref(), Some("Ada Nowak"));
+        // Another server's scene goes on with it.
+        let mut next = new();
+        next.adopt_security(&mut c);
+        assert_eq!(name(&next).as_deref(), Some("Ada Nowak"));
     }
     #[test]
     fn the_profile_draws_again_without_packing_the_atlas_again() {

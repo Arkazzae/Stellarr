@@ -618,6 +618,7 @@ impl ChatScene {
     /// new session.
     pub fn adopt_security(&mut self, old: &mut ChatScene) {
         std::mem::swap(&mut self.account, &mut old.account);
+        self.adopt_account(old);
         if let Some(page) = self.account.page {
             self.show_security(page)
         }

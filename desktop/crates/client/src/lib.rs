@@ -158,6 +158,8 @@ pub enum Command {
 pub enum Event {
     Gif(gifs::Update),
     Alerts(attention::Settings),
+    /// The signed-in account as the server has it, read at connect.
+    Account(Box<chat_ops::admin::Account>),
     Post(attention::Post),
     Changed(live::Changes),
     /// One of the author's scheduled messages, in the order the hub sent it.
