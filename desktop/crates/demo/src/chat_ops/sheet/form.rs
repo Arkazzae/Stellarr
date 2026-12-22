@@ -179,7 +179,8 @@ impl ChatScene {
         if let Control::Switch(on, act) = control {
             // Both stand in the row's middle, the control at its end.
             let (sw, sh) = SWITCH;
-            let room = w.saturating_sub(28 + sw);
+            let aside = if window > 760 { 28 } else { 10 };
+            let room = w.saturating_sub(aside + sw);
             let words = label.tall(room);
             let tall = words.max(px(sh as i32));
             label.y += (tall - words) / 2;

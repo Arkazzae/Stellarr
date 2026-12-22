@@ -1,7 +1,7 @@
 //! The rows of the lists of people, bans and links, the web's `.sec-row`:
 //! who or what at the start, its name over a line of detail, and what can
 //! be done with it at the end.
-use super::form::{boxed, field_face, field_tall};
+use super::form::{self, boxed, field_face, field_tall};
 use super::frame::{Frame, Paint};
 use super::panes::{Block, Button};
 use super::piece::{Drawn, Piece, Said, flow};
@@ -359,10 +359,20 @@ pub(super) fn pressable(c: &ChatScene, s: &mut Surface, r: Rect, key: &str, at: 
 pub(super) struct Caption(pub &'static str);
 impl Piece for Caption {
     fn place(self: Box<Self>, f: &mut Frame, at: Rect) -> u32 {
-        let r = Rect::new(at.x, at.y + 18, at.width, 19);
-        let face = Face::new(12, 600);
-        f.paint.push(Paint::Faced(r, self.0.into(), face, 19, DIM));
-        39
+        // It leads a group of its own: 2 px over it, and 2 under it.
+        const WORDS: set::Words = set::Words::new(12, 600, 160, DIM);
+        let from = px(at.y) + f.rest;
+        let end = from
+            + px(2)
+            + form::say(f, (at.x, from + px(2), at.width), WORDS, self.0.into())
+            + px(2);
+        let high = snap(end) - at.y;
+        f.spare = end - from - px(high);
+        high as u32
+    }
+    /// The last row of the group before it has no rule under it.
+    fn ruled(&self) -> bool {
+        false
     }
     fn begins(&self) -> bool {
         true

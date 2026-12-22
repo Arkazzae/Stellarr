@@ -144,3 +144,30 @@ fn the_roles_stand_on_the_browsers_rows() {
     });
     assert_eq!(first.y - card.max().unwrap(), 42);
 }
+
+/// In Chrome a name that leads another group of permissions stands 2 px under
+/// the row before it, which has no line under it, and a phone's switch leaves
+/// the words 10 px beside it.
+#[test]
+fn a_group_of_permissions_begins_right_under_the_last() {
+    let mut s = editing("r-mod");
+    let f = s.sheet_frame();
+    let of = |f: &Frame, key| {
+        let r = f.rect(&Hit::Act(Act::Permission(key)));
+        r.unwrap().0
+    };
+    let (talk, events) = (of(&f, "connect"), of(&f, "createEvents"));
+    // 100.45 px from one to the other.
+    assert!((100..=101).contains(&(events.y - talk.y)));
+    let between = |p: &&Paint| matches!(p, Paint::Rule(r) if r.y > talk.y && r.y < events.y);
+    assert_eq!(f.paint.iter().filter(between).count(), 0);
+    s.resize(420, 720);
+    let f = s.sheet_frame();
+    let talk = of(&f, "connect");
+    let label = f.paint.iter().find_map(|p| match p {
+        Paint::Label(r, _) if r.y <= talk.y + 13 && r.y + r.height as i32 > talk.y + 13 => Some(*r),
+        _ => None,
+    });
+    let label = label.unwrap();
+    assert_eq!(label.x + label.width as i32 + 10, talk.x);
+}
