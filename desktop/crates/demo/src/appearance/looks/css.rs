@@ -536,7 +536,9 @@ impl Editor {
 
 #[test]
 fn css_breaks_between_words_and_keeps_every_letter() {
-    let room = |letters: usize| mono::width(&"x".repeat(letters), 14);
+    // Rounded up: `width` rounds to the nearest pixel, which in some faces is
+    // too little for the last letter.
+    let room = |n: usize| mono::run_advance(&"x".repeat(n), 14).div_ceil(64) as u32;
     let rows = |line, letters| broken(line, room(letters)).collect::<Vec<_>>();
     assert_eq!(rows("  --dark: #18181b;", 12), ["  --dark: ", "#18181b;"]);
     // Spaces hang over the end, and a word that is too long is cut.
