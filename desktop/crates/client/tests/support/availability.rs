@@ -102,6 +102,13 @@ async fn availability_and_status() {
     stop(&mut server);
     launch(&mut server, &[], listen, false);
     sees(&guest, &origin, "dnd", "").await;
+    // The availability goes out first and the history is read after it. An API
+    // stopped in between would be a lost connection the client reports.
+    for status in ["Reconnecting", "Live"] {
+        reader
+            .wait(|e, _| matches!(e, Event::Status(now) if *now == status))
+            .await;
+    }
     stop(&mut server);
     // Long enough for the attempts to reconnect to grow apart.
     tokio::time::sleep(Duration::from_millis(3500)).await;
