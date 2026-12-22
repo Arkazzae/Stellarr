@@ -5,6 +5,7 @@ use super::rows::{LABEL, NOTE, Rows, SENTENCE, Words, px, snap};
 use super::*;
 use crate::controls::{State, Well};
 use crate::settings_frame::{SaveBar, SavePlace, flashed};
+use crate::settings_security::in_line;
 use std::path::PathBuf;
 use stellarr_client::chat_ops::admin::{
     Account, Panel, Request,
@@ -131,6 +132,12 @@ impl Profile {
         self.saved = false;
         self.browsing = None;
     }
+    /// Field `i`, whose changes can be taken back.
+    fn field(&mut self, i: usize) -> &mut Draft {
+        let d = &mut self.fields[i];
+        d.remember();
+        d
+    }
     /// Whether field `i` can be typed in: the bio cannot while it shows as the
     /// card will.
     pub fn takes(&self, i: u8) -> bool {
@@ -164,37 +171,6 @@ fn fit(d: &mut Draft, text: &str, limit: usize) {
     if end > 0 || !sel.is_empty() {
         d.insert(&text[..end])
     }
-}
-fn nth_char(body: &str, from: usize, to: usize, n: usize) -> usize {
-    body[from..to]
-        .char_indices()
-        .nth(n)
-        .map_or(to, |(i, _)| from + i)
-}
-/// Up and Down move between the bio's written lines, keeping the column.
-fn line_move(d: &mut Draft, up: bool, extend: bool) {
-    let b = &d.body;
-    let start = b[..d.caret].rfind('\n').map_or(0, |i| i + 1);
-    let column = b[start..d.caret].chars().count();
-    let target = if up {
-        if start == 0 {
-            0
-        } else {
-            let prev = b[..start - 1].rfind('\n').map_or(0, |i| i + 1);
-            nth_char(b, prev, start - 1, column)
-        }
-    } else {
-        match b[d.caret..].find('\n') {
-            None => b.len(),
-            Some(offset) => {
-                let next = d.caret + offset + 1;
-                let end = b[next..].find('\n').map_or(b.len(), |o| next + o);
-                nth_char(b, next, end, column)
-            }
-        }
-    };
-    d.anchor = extend.then_some(d.anchor.unwrap_or(d.caret));
-    d.caret = target;
 }
 /// How field `i` is written in.
 pub(super) fn hand(i: u8) -> Hand {
@@ -460,7 +436,7 @@ impl ChatScene {
         if p.account.is_none() || p.preview {
             return;
         }
-        let d = &mut p.fields[2];
+        let d = p.field(2);
         let sel = d.selection();
         let selected = d.body[sel.clone()].to_owned();
         let (text, mark) = if kind < 2 {
@@ -498,8 +474,7 @@ impl ChatScene {
             return;
         }
         d.insert(&text);
-        d.anchor = Some(sel.start + mark.start);
-        d.caret = sel.start + mark.end;
+        d.leave(sel.start + mark.start..sel.start + mark.end);
         p.edited();
         self.appearance.focus = Some(Target::Field(2));
     }
@@ -595,7 +570,7 @@ impl ChatScene {
     /// sequence would be another emoji.
     fn insert_bio(&mut self, value: &str) {
         let p = &mut self.appearance.profile;
-        let d = &mut p.fields[2];
+        let d = p.field(2);
         let sel = d.selection();
         if units(&d.body) - units(&d.body[sel]) + units(value) > LIMITS[2] {
             return;
@@ -727,8 +702,12 @@ impl ChatScene {
             }
             _ => {}
         }
+        let target = Target::Field(i as u8);
+        let l = self.settings_layout();
+        let item = l.items.iter().find(|it| it.target == target);
+        let r = item.map_or(Rect::default(), |it| text_rect(target, it.rect));
         let p = &mut self.appearance.profile;
-        let d = &mut p.fields[i];
+        let d = p.field(i);
         let before = d.body.clone();
         match e {
             Event::Text(text) => {
@@ -744,34 +723,27 @@ impl ChatScene {
             }
             Event::Key(Key::Enter) if bio => fit(d, "\n", LIMITS[i]),
             Event::Key(Key::Enter) => {}
-            Event::Key(Key::Copy | Key::Cut) => {
-                let range = d.selection();
-                if !range.is_empty() {
-                    self.action = Some(Action::Copy(d.body[range].to_owned()));
-                    if matches!(e, Event::Key(Key::Cut)) {
-                        d.insert("")
-                    }
-                }
-            }
-            Event::Key(Key::SelectAll) => {
-                d.anchor = Some(0);
-                d.caret = d.body.len();
-            }
-            Event::Key(k @ (Key::Up | Key::Down)) | Event::Extend(k @ (Key::Up | Key::Down)) => {
+            Event::Key(
+                k @ (Key::Copy
+                | Key::Cut
+                | Key::SelectAll
+                | Key::Undo
+                | Key::Redo
+                | Key::Delete
+                | Key::Backspace
+                | Key::Home
+                | Key::End
+                | Key::Left
+                | Key::Right
+                | Key::Up
+                | Key::Down),
+            )
+            | Event::Extend(k) => {
+                let k = if bio { *k } else { in_line(*k) };
                 let extend = matches!(e, Event::Extend(_));
-                if bio {
-                    line_move(d, *k == Key::Up, extend)
-                } else {
-                    d.move_key(if *k == Key::Up { Key::Home } else { Key::End }, extend)
+                if let Some(copied) = d.key_at(r, hand(i as u8), k, extend) {
+                    self.action = Some(Action::Copy(copied))
                 }
-            }
-            Event::Key(k) | Event::Extend(k)
-                if matches!(
-                    k,
-                    Key::Home | Key::End | Key::Left | Key::Right | Key::Delete | Key::Backspace
-                ) =>
-            {
-                d.move_key(*k, matches!(e, Event::Extend(_)))
             }
             _ => return false,
         }
@@ -780,11 +752,7 @@ impl ChatScene {
         }
         // The bar can appear under the field; keep the caret's field in view.
         let l = self.settings_layout();
-        if let Some(item) = l
-            .items
-            .iter()
-            .find(|it| it.target == Target::Field(i as u8))
-        {
+        if let Some(item) = l.items.iter().find(|it| it.target == target) {
             self.appearance.scroll = l.bring(item.rect);
         }
         true
@@ -1497,6 +1465,33 @@ mod tests {
         c.event(Event::Key(Key::Down), 0);
         assert_eq!(c.appearance.profile.fields[2].caret, 5);
         assert_eq!(c.appearance.focus, Some(Target::Field(2)));
+    }
+    #[test]
+    fn what_is_typed_in_the_bio_is_taken_back() {
+        let mut c = sheet(1280, 800);
+        let key = |c: &mut ChatScene, k| c.event(Event::Key(k), 0);
+        click(&mut c, Target::Field(2));
+        key(&mut c, Key::SelectAll);
+        c.event(Event::Text("ab".into()), 0);
+        assert!(c.appearance.profile.dirty());
+        key(&mut c, Key::Undo);
+        assert_eq!(body(&c, 2), BIO);
+        assert!(!c.appearance.profile.dirty());
+        key(&mut c, Key::Redo);
+        assert_eq!(body(&c, 2), "ab");
+        // A button over the field makes one change.
+        key(&mut c, Key::SelectAll);
+        click(&mut c, Target::Format(0));
+        assert_eq!(body(&c, 2), "**ab**");
+        key(&mut c, Key::Undo);
+        assert_eq!(body(&c, 2), "ab");
+        // Up goes to the line drawn above, where the words only wrap too.
+        let long = "raz ".repeat(60);
+        c.event(Event::Text(long.clone()), 0);
+        let end = c.appearance.profile.fields[2].caret;
+        key(&mut c, Key::Up);
+        let up = c.appearance.profile.fields[2].caret;
+        assert!(end / 2 < up && up < end, "{up} of {end}");
     }
     /// `pointer: coarse` in Chrome: 44 px squares with 3 px round them, and
     /// 16 px in the fields.

@@ -562,7 +562,8 @@ impl Editor {
             }
             e => write(&mut self.words, e, fits),
         };
-        if self.words.body.len() != before || matches!(e, Event::Text(_)) {
+        let undone = matches!(e, Event::Key(Key::Undo | Key::Redo));
+        if self.words.body.len() != before || undone || matches!(e, Event::Text(_)) {
             self.problem = None;
         }
         self.follow(room);

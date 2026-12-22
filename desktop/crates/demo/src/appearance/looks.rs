@@ -225,22 +225,21 @@ fn write(d: &mut Draft, e: &Event, takes: impl Fn(&str) -> bool) -> Option<Optio
             d.insert(text)
         }
     };
+    d.remember();
     match e {
-        Event::Key(key @ (Key::Copy | Key::Cut)) => {
-            let range = d.selection();
-            let text = (!range.is_empty()).then(|| d.body[range].to_owned());
-            if text.is_some() && *key == Key::Cut {
-                d.insert("")
-            }
-            return Some(text);
-        }
-        Event::Key(Key::SelectAll) => {
-            d.anchor = Some(0);
-            d.caret = d.body.len();
-        }
         Event::Key(
-            key @ (Key::Left | Key::Right | Key::Home | Key::End | Key::Backspace | Key::Delete),
-        ) => d.move_key(*key, false),
+            key @ (Key::Copy
+            | Key::Cut
+            | Key::SelectAll
+            | Key::Undo
+            | Key::Redo
+            | Key::Left
+            | Key::Right
+            | Key::Home
+            | Key::End
+            | Key::Backspace
+            | Key::Delete),
+        ) => return Some(d.key_at(Rect::default(), Hand::ONE, *key, false)),
         Event::Extend(key @ (Key::Left | Key::Right | Key::Home | Key::End)) => {
             d.move_key(*key, true)
         }

@@ -923,6 +923,22 @@ fn words_in_a_form_are_picked_with_the_pointer_and_copied() {
     assert_eq!(c.account.fields[1].body, "n");
 }
 
+#[test]
+fn an_address_is_taken_back_and_a_password_is_not_kept() {
+    let mut c = scene(1280, 800, Page::Login);
+    click(&mut c, Target::Edit(Editing::Email));
+    // The field starts with the address the account has.
+    for (i, left) in [(0, "maja@example.test"), (1, "abc")] {
+        click(&mut c, Target::Input(i));
+        c.event(Event::Text("abc".into()), 0);
+        c.event(Event::Key(Key::Undo), 0);
+        assert_eq!(c.account.fields[i].body, left);
+    }
+    click(&mut c, Target::Input(0));
+    c.event(Event::Key(Key::Redo), 0);
+    assert!(c.account.fields[0].body.contains("abc"));
+}
+
 /// They keep their type and so their width.
 #[test]
 fn buttons_and_fields_are_tall_enough_for_a_finger() {

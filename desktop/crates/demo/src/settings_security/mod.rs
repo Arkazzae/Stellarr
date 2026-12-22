@@ -271,11 +271,17 @@ impl Pane {
     }
     fn draft_mut(&mut self, t: Target) -> Option<&mut Draft> {
         let Target::Input(i) = t else { return None };
-        self.fields.get_mut(i)
+        let d = self.fields.get_mut(i)?;
+        // Of all that is typed here only the address may stay behind to be
+        // brought back: the others are passwords and a link that confirms.
+        if i == 0 && self.editing == Some(Editing::Email) {
+            d.remember()
+        }
+        Some(d)
     }
 }
 /// A line has nothing above or below: there the caret goes to its ends.
-fn in_line(key: Key) -> Key {
+pub(crate) fn in_line(key: Key) -> Key {
     match key {
         Key::Up => Key::Home,
         Key::Down => Key::End,
@@ -576,17 +582,14 @@ impl ChatScene {
                 | Key::End
                 | Key::Up
                 | Key::Down
+                | Key::Undo
+                | Key::Redo
                 | Key::SelectAll),
             ) => {
                 if let Some(d) = self.account.draft_mut(t) {
-                    if *key == Key::SelectAll {
-                        d.anchor = Some(0);
-                        d.caret = d.body.len();
-                    } else {
-                        d.move_key(in_line(*key), false)
-                    }
+                    d.key_at(Rect::default(), Hand::ONE, in_line(*key), false);
                 }
-                if matches!(key, Key::Backspace | Key::Delete) {
+                if matches!(key, Key::Backspace | Key::Delete | Key::Undo | Key::Redo) {
                     self.unsay();
                 }
             }

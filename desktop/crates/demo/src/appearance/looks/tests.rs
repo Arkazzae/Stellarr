@@ -115,6 +115,11 @@ fn the_palette_is_renamed_when_its_field_is_left() {
     let mut c = board(true);
     focus(&mut c, Knob::Name);
     text(&mut c, "Zatoka");
+    let typed = |c: &ChatScene| c.look_words(Knob::Name).unwrap().body;
+    key(&mut c, Key::Undo);
+    assert_eq!(typed(&c), "Laguna");
+    key(&mut c, Key::Redo);
+    assert_eq!(typed(&c), "Zatoka");
     assert_eq!(in_use(&c.appearance.current).name, "Laguna");
     c.close_settings();
     assert_eq!(in_use(&c.appearance.current).name, "Zatoka");
