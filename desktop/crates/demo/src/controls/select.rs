@@ -186,6 +186,10 @@ impl Select {
     pub fn is_open(&self) -> bool {
         self.open
     }
+    /// The row the arrows are on, for a screen reader.
+    pub fn lit(&self) -> usize {
+        self.lit
+    }
     /// Opens the list on the choice there is.
     pub fn show(&mut self, chosen: Option<usize>) {
         *self = Self {
@@ -382,7 +386,8 @@ impl Kit<'_> {
         open: bool,
         at: State,
     ) {
-        let fade = |c: Color| wash(self.ground, self.real(c), if at.off { 50 } else { 100 });
+        let keep = if at.off { 50 } else { 100 };
+        let fade = |c: Color| wash(self.ground, over(self.ground, self.real(c)), keep);
         s.rounded(r, 10, fade(FIELD));
         let line = match (open, at.hot && !at.off) {
             (true, _) => BRAND,
