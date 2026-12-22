@@ -85,9 +85,6 @@ impl Uploads {
     pub(crate) fn cancel(&mut self, id: &str) {
         self.0.cancel(&id.to_owned())
     }
-    pub(crate) fn cancel_all(&mut self) {
-        self.0.cancel_all()
-    }
     pub(crate) fn busy(&self) -> bool {
         self.0.busy()
     }

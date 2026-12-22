@@ -508,10 +508,6 @@ impl<K: Clone + Eq + Hash + Send + 'static, T: Send + 'static> Jobs<K, T> {
             job.abort.abort();
         }
     }
-    pub(crate) fn cancel_all(&mut self) {
-        self.running.clear();
-        self.set.abort_all();
-    }
     pub(crate) fn busy(&self) -> bool {
         !self.running.is_empty()
     }

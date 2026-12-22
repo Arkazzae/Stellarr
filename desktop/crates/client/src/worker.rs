@@ -4,6 +4,8 @@ mod navigation;
 mod presence;
 mod previews;
 mod recheck;
+#[cfg(test)]
+mod tests;
 mod typing;
 mod unread;
 use crate::{
@@ -1501,14 +1503,8 @@ impl Chat<'_> {
                     for channel in receipts.drain(..) {
                         let _ = self.api.mark_read(&channel).await;
                     }
-                    transfer = None;
-                    uploads.cancel_all();
-                    private.cancel_all();
-                    if direct.take().is_some() {
-                        self.out
-                            .emit(Event::Social(View::Error("Transfer przerwany.")))
-                            .await;
-                    }
+                    // What is on its way goes on until the other server is
+                    // open: one that does not open ends nothing here.
                     let mut api = (*self.api).clone();
                     api.server = id;
                     match api.bootstrap().await {
@@ -1516,6 +1512,11 @@ impl Chat<'_> {
                             // Discard the old server's optional local transcript before switching.
                             if retain(self.dir.as_deref(), self.cache.scope(), &[]).is_err() {
                                 return Err(DISK_ERROR);
+                            }
+                            if direct.take().is_some() {
+                                self.out
+                                    .emit(Event::Social(View::Error("Transfer przerwany.")))
+                                    .await;
                             }
                             return Ok(Some(data));
                         }
