@@ -131,6 +131,8 @@ fn a_pick_waits_for_the_button_and_a_refusal_keeps_it() {
         parts(&c).is_empty(),
         "nothing is pressed while a vote is out"
     );
+    c.event(Event::Leave, 0);
+    assert_eq!(c.washed_entries(), [None; 2], "the button took no focus");
     // Another request's answer settles nothing here.
     c.chat_result(0, ResultView::Done);
     assert!(card(&c).busy);

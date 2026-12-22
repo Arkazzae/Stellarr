@@ -355,6 +355,24 @@ fn the_ring_is_the_keyboards_alone() {
     assert_eq!(c.event_place(0).focus, Some(Part::Act));
 }
 
+/// The browser takes the focus from a button that is turned off.
+#[test]
+fn a_press_that_signs_up_lights_its_message_no_longer_than_the_pointer() {
+    let mut c = scene(1280);
+    post(&mut c, meeting("e", SOON, None));
+    press(&mut c, Part::Act);
+    assert_eq!(c.washed_entries(), [None, Some(0)]);
+    c.event(Event::Leave, 0);
+    assert_eq!(c.washed_entries(), [None; 2]);
+    // The keyboard keeps its place.
+    let mut c = scene(1280);
+    post(&mut c, meeting("e", SOON, None));
+    c.focus.focused = Some(Control::Meeting(0, Part::Act));
+    c.event(Event::Key(Key::Enter), 0);
+    assert!(card(&c).busy);
+    assert_eq!(c.focus.focused, Some(Control::Meeting(0, Part::Act)));
+}
+
 #[test]
 fn a_long_card_wraps_and_cuts_its_description() {
     let mut e = meeting("e", SOON, None);

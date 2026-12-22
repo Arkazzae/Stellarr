@@ -756,6 +756,9 @@ impl ChatScene {
                 c.problem = None;
                 let op = Op::Vote(m.id.clone(), c.picked.clone());
                 self.poll_ask(thread, &m.id, None, op);
+                if !thread {
+                    self.leave_spent_button()
+                }
             }
             Part::End => return self.ask_poll_end(m.id.clone(), thread.then(|| m.clone())),
         }

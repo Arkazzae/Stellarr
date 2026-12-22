@@ -404,6 +404,14 @@ impl ChatScene {
         let i = self.focus.focused.filter(held).and_then(entry_of)?;
         (i < self.room().messages.len()).then_some(i)
     }
+    /// A browser takes the focus from a button that its own press turned
+    /// off, so its message is lit for the pointer alone from then on. After a
+    /// key it stays, for Tab to go on from there.
+    pub(crate) fn leave_spent_button(&mut self) {
+        if !self.keyboard_led() {
+            self.focus.focused = None
+        }
+    }
     /// The messages whose toolbars hang: the one holding focus
     /// (`:focus-within`), then the pointer's (`:hover`). A phone has no
     /// toolbar.

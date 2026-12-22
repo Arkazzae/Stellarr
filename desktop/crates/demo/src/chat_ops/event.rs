@@ -872,6 +872,9 @@ impl ChatScene {
                 }
                 (card.busy, card.problem) = (true, None);
                 self.event_refit(&home);
+                if let Home::Channel(_) = home {
+                    self.leave_spent_button()
+                }
                 let request = wire::Request::Attend(e.id, e.occurrence_id, join);
                 self.event_ask(Ask::Attend(home), request);
             }
