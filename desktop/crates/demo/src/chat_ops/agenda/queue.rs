@@ -847,21 +847,25 @@ impl ChatScene {
     }
     /// The channel's list as a dialog of its own over the room.
     pub(in crate::chat_ops) fn draw_queue(&self, s: &mut Surface) -> bool {
-        if self.queue().is_none_or(|q| q.compact) {
-            return false;
-        }
-        let Some(l) = self.queue_layout() else {
-            return false;
-        };
-        let g = &self.geometry;
-        s.fill(Rect::new(0, 0, g.w, g.h), Color::rgba(0, 0, 0, 150));
-        s.rounded(l.frame, 16, PANEL);
-        s.border(l.frame, 16, 1, LINE);
-        if let Some((x, y)) = l.title {
-            draw(s, x, y, web!("scheduled.title"), 18, INK);
-        }
-        self.paint_queue(s, &l);
-        true
+        let alone = self.queue().is_some_and(|q| !q.compact);
+        let layout = alone.then(|| self.queue_layout()).flatten();
+        let open = layout.is_some();
+        crate::dialog::show(
+            s,
+            "scheduled",
+            &crate::dialog::SHEET,
+            self.appearance.tones.scrim_strong,
+            layout.map(|l| (l.frame, l)),
+            |s, l| {
+                s.rounded(l.frame, 16, PANEL);
+                s.border(l.frame, 16, 1, LINE);
+                if let Some((x, y)) = l.title {
+                    draw(s, x, y, web!("scheduled.title"), 18, INK);
+                }
+                self.paint_queue(s, &l);
+            },
+        );
+        open
     }
     /// Everything of the list but its card: the inbox draws its own.
     pub(in crate::chat_ops) fn paint_queue(&self, s: &mut Surface, l: &Layout) {

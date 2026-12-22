@@ -292,11 +292,17 @@ impl ChatScene {
     }
     /// The card over a dimmed scene, as the web's confirm dialog.
     pub(super) fn paint_delete_question(&self, s: &mut Surface) {
-        let (Some(card), Some(d)) = (self.delete_card(), self.entries.deleting.as_ref()) else {
-            return;
-        };
-        let g = &self.geometry;
-        s.fill(Rect::new(0, 0, g.w, g.h), Color::rgba(0, 0, 0, 150));
+        let asked = self.delete_card().zip(self.entries.deleting.as_ref());
+        crate::dialog::show(
+            s,
+            "delete message",
+            &crate::dialog::QUESTION,
+            self.appearance.tones.scrim_strong,
+            asked.map(|(card, d)| (card.frame, (card, d))),
+            |s, (card, d)| self.paint_delete_card(s, card, d),
+        );
+    }
+    fn paint_delete_card(&self, s: &mut Surface, card: Card, d: &Deleting) {
         s.rounded(card.frame, 14, PANEL);
         s.border(card.frame, 14, 1, LINE);
         let x = card.frame.x + 24;

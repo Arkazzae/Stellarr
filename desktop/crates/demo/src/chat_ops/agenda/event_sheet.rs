@@ -835,15 +835,21 @@ impl ChatScene {
         })
     }
     pub(in crate::chat_ops) fn draw_event_sheet(&self, s: &mut Surface) -> bool {
-        let Some(l) = self.event_layout() else {
-            return false;
-        };
+        let layout = self.event_layout();
+        let open = layout.is_some();
+        crate::dialog::show(
+            s,
+            "event",
+            &crate::dialog::SHEET,
+            self.appearance.tones.scrim_strong,
+            layout.map(|l| (l.frame, l)),
+            |s, l| self.paint_event_sheet(s, &l),
+        );
+        open
+    }
+    fn paint_event_sheet(&self, s: &mut Surface, l: &Layout) {
         let t = &self.tools;
         let sheet = t.agenda.as_deref().unwrap().event.as_deref().unwrap();
-        s.fill(
-            Rect::new(0, 0, self.geometry.w, self.geometry.h),
-            Color::rgba(0, 0, 0, 150),
-        );
         s.rounded(l.frame, 16, PANEL);
         s.border(l.frame, 16, 1, LINE);
         s.with_clip(l.body, |s| {
@@ -993,7 +999,6 @@ impl ChatScene {
                 sheet.calendar.draw(s, r, focus);
             }
         });
-        true
     }
     fn focus_event(&mut self, field: Field, select: bool) {
         let layout = self.event_layout();
@@ -1414,6 +1419,35 @@ mod tests {
         form(&mut c).name = picker::draft("Piknik".into());
         assert!(c.draw_event_sheet(&mut Surface::new(680, 800)));
         assert_eq!(form(&mut c).data().unwrap().description, "Koc\nTermos");
+    }
+    #[test]
+    fn the_sheet_comes_up_over_the_room_and_goes_at_once() {
+        let mut c =
+            ChatScene::connected(1280, 900, "S".into(), "Me".into(), vec!["general".into()]);
+        let mut window = Surface::recorder(1280, 900);
+        // How many groups are on their way.
+        let mut frame = |c: &ChatScene, now| {
+            window.frame(now, stellarr_ui::motion::Reduce::Off);
+            window.reset();
+            c.draw(&mut window);
+            window.layers().len()
+        };
+        // The room comes in by itself first.
+        frame(&c, 0);
+        assert_eq!(frame(&c, 900), 0);
+        super::super::events::editor_at(
+            &mut c.tools,
+            editor(None),
+            warsaw(),
+            Some(at("2026-03-27T10:00:00Z")),
+        );
+        frame(&c, 1000);
+        // Its scrim, and the card on it.
+        assert_eq!(frame(&c, 1070), 2);
+        assert_eq!(frame(&c, 1300), 0);
+        c.event(Event::Key(Key::Escape), 1300);
+        assert!(c.tools.agenda.is_none());
+        assert_eq!(frame(&c, 1310), 0);
     }
     #[test]
     fn sheet_takes_keys_pointer_and_saves() {

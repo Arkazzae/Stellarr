@@ -1012,13 +1012,20 @@ impl ChatScene {
     }
 
     pub(super) fn paint_picker(&self, s: &mut Surface) {
-        let a = &self.activity;
-        let p = a.picker.as_ref().unwrap();
-        let l = self.picker_layout();
-        let g = &self.geometry;
+        let open = self.activity.picker.as_ref();
+        let open = open.map(|p| (p, self.picker_layout()));
+        crate::dialog::show(
+            s,
+            "activity picker",
+            &crate::dialog::SHORT,
+            self.appearance.tones.scrim_strong,
+            open.map(|(p, l)| (l.sheet, (p, l))),
+            |s, (p, l)| self.paint_picker_sheet(s, p, l),
+        );
+    }
+    fn paint_picker_sheet(&self, s: &mut Surface, p: &Picker, l: Layout) {
         let hover = self.pointer.and_then(|xy| l.hit(xy));
         let lit = |t: Target| hover == Some(t) || p.focus == Some(t);
-        s.fill(Rect::new(0, 0, g.w, g.h), Color::rgba(0, 0, 0, 150));
         let radius = if l.small { 0 } else { 18 };
         if !l.small {
             s.rounded(
@@ -1139,7 +1146,6 @@ impl ChatScene {
                 LINE,
             )
         }
-        self.paint_swap(s);
     }
     fn paint_groups(&self, s: &mut Surface, p: &Picker, l: &Layout, lit: &dyn Fn(Target) -> bool) {
         let tabs = p.tabs();

@@ -135,14 +135,6 @@ pub(super) fn confirm_title() -> Face {
 pub(super) fn confirm_button() -> Face {
     Face::new(14, 550)
 }
-/// The question before ending, as it is shown.
-#[derive(Clone)]
-struct EndQuestion {
-    /// Its box, its title and what it says by line, and its two buttons.
-    card: (Rect, Vec<String>, Vec<String>, Rect, Rect),
-    ending: bool,
-    focus: Option<Target>,
-}
 /// `.act-id-text b` at 14/600 and `.act-leave-btn` at 13/600.
 pub(super) fn id_face() -> Face {
     Face::new(14, 600)
@@ -1652,23 +1644,23 @@ impl ChatScene {
     /// activity itself is gone already.
     pub(super) fn paint_confirm(&self, s: &mut Surface) {
         let session = self.activity.session.as_ref();
-        let asked = session.filter(|s| s.confirm).map(|session| EndQuestion {
-            card: self.confirm_box(),
-            ending: session.ending,
-            focus: session.focus,
-        });
+        let asked = session.filter(|s| s.confirm);
+        let card = asked.map(|session| (self.confirm_box(), session));
         crate::dialog::show(
             s,
             "activity question",
             &crate::dialog::QUESTION,
-            Color::rgba(0, 0, 0, 150),
-            asked,
-            |question| question.card.0,
-            |s, question| self.paint_end_question(s, question),
+            self.appearance.tones.scrim_strong,
+            card.map(|(card, session)| (card.0, (card, session))),
+            |s, (card, session)| self.paint_end_question(s, session, &card),
         );
     }
-    fn paint_end_question(&self, s: &mut Surface, question: &EndQuestion) {
-        let (r, title, detail, cancel, confirm) = &question.card;
+    fn paint_end_question(
+        &self,
+        s: &mut Surface,
+        session: &Session,
+        (r, title, detail, cancel, confirm): &(Rect, Vec<String>, Vec<String>, Rect, Rect),
+    ) {
         let (r, cancel, confirm) = (*r, *cancel, *confirm);
         let hover = |b: Rect| self.pointer.is_some_and(|(x, y)| b.contains(x, y));
         s.rounded(r, 14, ROOM);
@@ -1690,20 +1682,20 @@ impl ChatScene {
         s.rounded(
             confirm,
             10,
-            if hover(confirm) && !question.ending {
+            if hover(confirm) && !session.ending {
                 rgb(230, 96, 102)
             } else {
                 rgb(214, 76, 83)
             },
         );
-        let end = if question.ending {
+        let end = if session.ending {
             web!("activities.ending")
         } else {
             web!("activities.end")
         };
         button.draw(s, confirm.x + 14, y, end, WHITE);
         for (t, b) in [(Target::Cancel, cancel), (Target::Confirm, confirm)] {
-            if question.focus == Some(t) {
+            if session.focus == Some(t) {
                 s.border(b, 10, 2, LILAC)
             }
         }

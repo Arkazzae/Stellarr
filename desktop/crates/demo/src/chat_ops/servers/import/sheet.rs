@@ -2,8 +2,7 @@
 use super::*;
 mod details;
 use crate::{
-    BODY, BRAND, Color, DIM, FIELD, INK, LILAC, LINE, ON_BRAND, PANEL, Rect, Surface, caret_x,
-    draw, wrap,
+    BODY, BRAND, DIM, FIELD, INK, LILAC, LINE, ON_BRAND, PANEL, Rect, Surface, caret_x, draw, wrap,
 };
 use stellarr_ui::text::{Face, centred, in_input};
 
@@ -694,15 +693,17 @@ impl Item {
 }
 impl ChatScene {
     pub(in crate::chat_ops) fn draw_import_sheet(&self, s: &mut Surface) -> bool {
-        let Some(layout) = Sheet::build(self) else {
-            return false;
-        };
-        s.fill(
-            Rect::new(0, 0, self.geometry.w, self.geometry.h),
-            Color::rgba(0, 0, 0, 168),
+        let layout = Sheet::build(self);
+        let open = layout.is_some();
+        crate::dialog::show(
+            s,
+            "import",
+            &crate::dialog::CREATE,
+            self.appearance.tones.scrim_strong,
+            layout.map(|l| (l.frame, l)),
+            |s, l| l.draw(&self.tools, s),
         );
-        layout.draw(&self.tools, s);
-        true
+        open
     }
     fn focus_sheet(&mut self, layout: &Sheet, i: usize) {
         let t = &mut self.tools;

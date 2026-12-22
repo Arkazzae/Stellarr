@@ -972,9 +972,8 @@ impl ChatScene {
         if let Some(n) = &self.activity.notice {
             self.paint_notice(s, &n.text);
         }
-        if self.activity.picker.is_some() {
-            self.paint_picker(s);
-        }
+        self.paint_picker(s);
+        self.paint_swap(s);
         self.paint_confirm(s);
     }
     /// The activity in the room column, under the rails and drawers.
