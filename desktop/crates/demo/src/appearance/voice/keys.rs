@@ -144,6 +144,12 @@ pub(super) fn record_width(chord: Option<&Chord>) -> u32 {
     let keys = chord.map(Chord::label).unwrap_or_default();
     snap(caps(keys.split('+')) + px(22)).max(176) as u32
 }
+/// Where the words of a `.kb-record` without a shortcut are drawn: their
+/// line is cut to 64ths of a pixel, and half of what that leaves counts.
+pub(super) fn words_in(Seat { at, rest }: Seat) -> i32 {
+    const WORDS: Words = Words::new(12, 550, 160, DIM);
+    WORDS.at(px(at.y) + rest + (px(at.height as i32) - WORDS.line()) / 2)
+}
 /// How far right of its pixel `.kb-record` begins, in 64ths: "Wyczyść" at
 /// its side is as wide as its word, which ends between two pixels.
 fn aside() -> i32 {
@@ -392,8 +398,7 @@ impl ChatScene {
         let centre = |wide: i32| px(r.x) + aside + (px(r.width as i32) - wide) / 2;
         if let Some((text, ink)) = words {
             let x = centre(ACTION.run_advance(text) as i32);
-            let line = LineBox::centred(12, r.y, r.height).lowered(rest);
-            ACTION.draw_run(s, x.into(), line, text, ink);
+            ACTION.draw_run(s, x.into(), words_in(seat), text, ink);
         } else if let Some(label) = chord.map(Chord::label) {
             let x = centre(caps(label.split('+')));
             let y = px(r.y) + rest + px((r.height - SET_KEY) as i32) / 2;

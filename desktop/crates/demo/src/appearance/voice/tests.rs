@@ -1,4 +1,5 @@
 use super::*;
+use crate::appearance::rows::Seat;
 use stellarr_client::chat_ops::admin::{Account, Panel, Request as Admin};
 use stellarr_client::voice::board::{Group, Library, Sound};
 use stellarr_client::voice::check::{Reading, Trouble};
@@ -314,6 +315,17 @@ fn a_shortcuts_words_and_its_controls_never_meet() {
             }
         }
     }
+}
+
+/// Chrome's place of "Nieprzypisany" at 420 px, where the box begins 6/64 px
+/// under its pixel and the line in it at exactly half of one.
+#[test]
+fn a_missing_shortcut_is_named_on_the_browsers_pixel() {
+    let seat = |rest| Seat {
+        at: Rect::new(33, 567, 254, 38),
+        rest,
+    };
+    assert_eq!([5, 6].map(|rest| keys::words_in(seat(rest))), [578, 579]);
 }
 
 #[test]
