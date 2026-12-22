@@ -695,11 +695,23 @@ impl ChatScene {
             _ => Vec::new(),
         }
     }
-    /// How much more room the note takes than the row of the composer.
+    /// How much further in than the composer the note stands, on both sides:
+    /// it keeps 20 px, 16 over a phone.
+    fn note_inset(&self) -> i32 {
+        let composer = if self.chat_rect().is_some() { 12 } else { 14 };
+        if self.phone() {
+            16 - composer
+        } else {
+            20 - composer
+        }
+    }
+    /// How much more room the note takes than the row of the composer, which
+    /// is `width` wide.
     pub(super) fn composer_off_lift(&self, width: u32) -> i32 {
         let Some((text, action)) = self.composer_off() else {
             return 0;
         };
+        let width = width.saturating_sub(2 * self.note_inset() as u32);
         let inside = if text.is_empty() {
             32 + (self.composer_off_lines(width).len() as i32 - 1).max(0) * NOTE_LINE
         } else {
@@ -717,6 +729,8 @@ impl ChatScene {
         } = self.social_area();
         let under = if self.phone() { 12 } else { 20 };
         let height = self.composer_off_lift(width) + 58 - under;
+        let inset = self.note_inset();
+        let (x, width) = (x + inset, width.saturating_sub(2 * inset as u32));
         let note = Rect::new(x, bottom + 15, width, height as u32);
         let button = action.map(|(_, t)| {
             let w = width_of(t);
@@ -743,12 +757,12 @@ impl ChatScene {
         s.border(note, 14, 1, self.appearance.tones.line_subtle);
         // Centred beside a wrapped button, as the web's note centres it.
         let lock = note.y + (note.height as i32 - 16) / 2;
-        icon(s, "lock", note.x + NOTE_PAD, lock, 16, INK);
+        icon(s, "lock", note.x + NOTE_PAD, lock, 16, DIM);
         let lines = note_lines(&text, action.as_ref().map(|a| a.1), note.width);
         let top = note.y + (note.height as i32 - 21 * lines.len() as i32) / 2;
         for (i, line) in lines.iter().enumerate() {
             let y = top + 21 * i as i32 + centred(13, 21);
-            draw(s, note.x + NOTE_TEXT, y, line, 13, INK);
+            draw(s, note.x + NOTE_TEXT, y, line, 13, BODY);
         }
         if let (Some(r), Some((b, t))) = (button, action) {
             let (kit, at) = (self.kit(Place::Room, FIELD), self.held(&b));
