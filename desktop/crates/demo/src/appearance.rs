@@ -384,6 +384,7 @@ impl ChatScene {
     fn open_settings(&mut self, page: Option<Page>) {
         let live = self.live.is_some();
         self.leave_looks();
+        self.clear_drawers();
         let a = &mut self.appearance;
         a.open = true;
         a.page = page.unwrap_or(if live {

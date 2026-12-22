@@ -137,8 +137,11 @@ impl ChatScene {
     /// the thread's or the conversation's, with the keyboard in it. Files
     /// pasted anywhere else are left on the clipboard, and its text pastes.
     pub fn pastes_files(&self) -> bool {
+        if self.appearance.open {
+            return false;
+        }
         if self.social.open {
-            return !self.appearance.open && self.dm_pastes();
+            return self.dm_pastes();
         }
         if self.panel.reading() {
             return self.thread_field_keys()

@@ -99,6 +99,22 @@ fn the_members_column_and_the_drawers_keep_apart() {
     c.resize(1440, 720);
     assert_eq!(width(&c), 264);
 }
+/// The web's `openModal`: what lies over the room goes for good, and what
+/// stands beside it stays.
+#[test]
+fn a_window_over_the_app_puts_the_drawers_away() {
+    for (w, stays) in [(1100, false), (1280, true)] {
+        let mut c = scene(w);
+        c.open_channel_panel(1);
+        c.activate(Control::Admin);
+        assert!(c.appearance.open);
+        assert_eq!(c.panel.open, stays, "{w}");
+    }
+    let mut c = scene(700);
+    c.show_roster(true);
+    c.activate(Control::Admin);
+    assert!(!c.overlay());
+}
 #[test]
 fn the_members_choice_outlives_the_app() {
     let dir = std::env::temp_dir().join(format!("stellarr-layout-{}", std::process::id()));

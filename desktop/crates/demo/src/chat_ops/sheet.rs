@@ -566,7 +566,7 @@ impl ChatScene {
         }
         self.tools = Tools::default();
         self.appearance.open = false;
-        self.shell.drawer = false;
+        self.clear_drawers();
         self.shell.menu = None;
         let offered = self.offered();
         self.sheet.pane = if offered.contains(&pane) {

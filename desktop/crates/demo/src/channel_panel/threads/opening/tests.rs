@@ -56,6 +56,24 @@ fn a_message_opens_its_thread_with_what_the_room_has() {
     assert!(c.in_thread() && !c.panel.expanded());
 }
 
+/// A thread is no drawer on the web: the settings open over it at every
+/// width, and nothing pasted there reaches its field.
+#[test]
+fn a_thread_waits_under_the_settings() {
+    for w in [700, 1100, 1440] {
+        let mut c = scene(w, 900);
+        c.channel_threads(0, threads(&[("0", 2)]));
+        load(&mut c, false, 3);
+        c.panel.focused = true;
+        assert!(c.pastes_files(), "{w}");
+        c.activate(Control::Admin);
+        assert!(c.appearance.open && c.in_thread(), "{w}");
+        assert!(!c.pastes_files(), "{w}");
+        c.close_settings();
+        assert!(c.in_thread() && held(&c) == 3 && c.pastes_files(), "{w}");
+    }
+}
+
 #[test]
 fn the_room_stays_until_a_thread_from_the_rail_is_read() {
     let mut c = scene(1440, 900);

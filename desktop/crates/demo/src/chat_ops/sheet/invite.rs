@@ -106,7 +106,7 @@ impl ChatScene {
         };
         self.tools = Tools::default();
         self.appearance.open = false;
-        self.shell.drawer = false;
+        self.clear_drawers();
         self.shell.menu = None;
         true
     }

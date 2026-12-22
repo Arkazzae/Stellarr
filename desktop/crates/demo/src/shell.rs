@@ -567,6 +567,12 @@ impl ChatScene {
         self.shell.roster_drawer = false;
         self.drop_panel_drawer();
     }
+    /// A window opens over the app: every drawer on either side goes, so none
+    /// comes back when the window does.
+    pub(super) fn clear_drawers(&mut self) {
+        self.close_drawers();
+        self.dm_drawer(false);
+    }
     pub(super) fn relayout(&mut self) {
         // The main window's layout waits while the stage's window has the scene.
         if let Some(p) = self.shell.popout.as_mut()
@@ -1199,7 +1205,7 @@ impl ChatScene {
         match c {
             Channel(i) if docked && i != self.active => self.switch_panel_channel(i),
             Reply(_) | Edit(_) | Delete(_) if docked => {}
-            Channel(_) | Server(_) | Social | Search | Admin | Reply(_) | Edit(_) | Delete(_)
+            Channel(_) | Server(_) | Social | Search | Reply(_) | Edit(_) | Delete(_)
                 if self.panel.open =>
             {
                 self.close_channel_panel()
@@ -1300,11 +1306,7 @@ impl ChatScene {
             ChannelCog(_) | VoiceCog(_) => self.rail_cog(c),
             VoiceMark(i) => self.press_voice_mark(i),
             RailMenu(k) => self.run_channel_item(k),
-            Admin => {
-                self.close_drawers();
-                self.dm_drawer(false);
-                self.open_user_settings();
-            }
+            Admin => self.open_user_settings(),
             Attach => self.open_commands(),
             More(i) => self.open_more(i),
             History => {
@@ -1346,9 +1348,7 @@ impl ChatScene {
                 if i != self.shell.server {
                     self.action = Some(Action::Server(i))
                 } else {
-                    self.shell.rail_y = 0;
-                    room.timeline.scroll_to_end();
-                    self.shell.drawer = false;
+                    self.shell.drawer = false
                 }
             }
             Events => self.press_events_row(),

@@ -21,11 +21,9 @@ impl ChatScene {
 
 impl ChatScene {
     /// Header and channel menu: a new invite link to copy, for anyone who
-    /// may invite. The drawer gives way to the dialog.
+    /// may invite.
     pub(crate) fn open_server_invites(&mut self) {
-        if self.open_invite() {
-            self.shell.drawer = false;
-        }
+        self.open_invite();
     }
     pub(crate) fn confirm_channel_delete(&mut self, room: stellarr_client::chat_ops::admin::Room) {
         if !self.suggestions.allowed("manageChannels") {
