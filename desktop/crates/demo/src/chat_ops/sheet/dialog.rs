@@ -130,7 +130,8 @@ impl ChatScene {
         let hit = Hit::Act(Act::OpenAccess);
         let bold = Face::new(face.size(), 500);
         let high = line / 100;
-        for part in face.wrap(&note, p.w) {
+        let parts = |at: usize| if at < from { face } else { bold };
+        for part in face.wrap_parts(&note, p.w, Some(parts)) {
             let at = part.as_ptr() as usize - start;
             let cut = from.clamp(at, at + part.len()) - at;
             let (plain, linked) = part.split_at(cut);

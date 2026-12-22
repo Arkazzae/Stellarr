@@ -229,6 +229,26 @@ fn the_link_is_copied_and_a_local_one_gives_its_code() {
 }
 
 #[test]
+fn the_way_to_the_guide_breaks_at_the_width_it_is_drawn_in() {
+    let (plain, bold) = (Face::regular(12), Face::new(12, 500));
+    for w in 360..460 {
+        let mut s = scene(w, 720, ADMIN, "me");
+        inviting(&mut s, invites("http://localhost:8080/invite/abc", None));
+        // The hint is as wide as the field over it, 6 px past its button.
+        let right = end(card(&s).find(&copy("abc")).unwrap().at) + 6;
+        let links = lines_in(&s, bold);
+        assert!(!links.is_empty());
+        for (_, y, link) in links {
+            let lead = lines_in(&s, plain).into_iter().find(|l| l.1 == y);
+            let ahead = lead.map_or(0, |(.., text)| plain.run_advance(&text));
+            let wide = ahead + bold.run_advance(&link);
+            let room = right as u64 - 16;
+            assert!((wide + 32) / 64 <= room, "{link} in a window of {w}");
+        }
+    }
+}
+
+#[test]
 fn the_link_stays_on_the_foot_under_the_friends() {
     let link = "https://stellarr.test/invite/abc";
     for (w, h) in [(1440, 900), (1000, 500), (767, 700), (390, 844)] {
