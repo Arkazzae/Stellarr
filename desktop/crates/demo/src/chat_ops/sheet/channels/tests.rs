@@ -205,6 +205,10 @@ fn the_keyboard_carries_channels_and_sections() {
     let mut s = opened(1280, 1000, ADMIN, "owner", Pane::Channels);
     sortable(&mut s);
     s.sheet.focus = Some(Hit::Grip(room("c1")));
+    let tree = crate::accessibility::Snapshot::new(1., None, Some(&s));
+    let grip = tree.items.iter().find(|i| i.focused).unwrap();
+    let kind = Some(web!("shell.reorderHandle"));
+    assert_eq!(grip.node.role_description(), kind);
     // Enter is a button's, and lifts nothing.
     key(&mut s, &[Key::Enter]);
     assert!(s.sheet.drag.is_none());

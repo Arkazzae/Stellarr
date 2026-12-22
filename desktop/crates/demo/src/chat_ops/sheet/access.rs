@@ -7,6 +7,7 @@ use crate::accessibility::typed::Wrap;
 use crate::accessibility::{Snapshot, Target as Access};
 use accesskit::{Action as Request, HasPopup, Live, Node, Role, Toggled};
 use frame::{Frame, Paint};
+use sorting::Sort;
 
 impl ChatScene {
     /// Whether the sheet takes the input: open, and nothing drawn over it
@@ -268,14 +269,23 @@ impl ChatScene {
                 }
                 _ => {}
             }
+            match &hit {
+                Hit::Grip(Sort::Room(_)) => {
+                    node.set_role_description(web!("shell.reorderHandle"));
+                }
+                Hit::Grip(Sort::Section(_)) => {
+                    node.set_role_description(web!("shell.sectionHandle"));
+                }
+                _ => {}
+            }
             if let (Hit::Act(Act::Role(id)), Pane::Access) = (&hit, s.pane) {
                 node.set_expanded(s.role.as_ref() == Some(id));
             }
             if matches!(hit, Hit::Act(Act::RoleMenu(_) | Act::MemberMenu(_))) {
                 node.set_has_popup(HasPopup::Menu);
             }
-            // Enter acts on these as a click does; a field's Enter saves,
-            // joins or creates, so a field never offers a click.
+            // Enter acts on these as a click does; a field's Enter joins or
+            // creates, if anything, so a field never offers a click.
             if click && !matches!(role, Role::Button | Role::Tab) {
                 node.add_action(Request::Click);
             }

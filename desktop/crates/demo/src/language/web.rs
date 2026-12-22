@@ -1483,11 +1483,13 @@ macro_rules! web {
     ("shell.publicServerNoDescription") => { tr!("Bez opisu", "No description", "Keine Beschreibung") };
     ("shell.publicServers") => { tr!("Publiczne serwery", "Public servers", "Öffentliche Server") };
     ("shell.reorderCancelled") => { tr!("Anulowano przestawianie kanału.", "Channel reordering cancelled.", "Umsortieren der Kanäle abgebrochen.") };
+    ("shell.reorderHandle") => { tr!("kanał do przestawienia", "sortable channel", "Sortierbarer Kanal") };
     ("shell.reorderInstructions") => { tr!("Naciśnij spację, aby podnieść kanał. Strzałkami przesuń go, spacją upuść, Escape anuluje.", "Press Space to pick up the channel. Use the arrows to move it, Space to drop it, Escape to cancel.", "Drücken Sie Space, um den Kanal aufzunehmen. Verwenden Sie die Pfeile, um es zu bewegen, Leerzeichen, um es fallen zu lassen, Escape, um es abzubrechen.") };
     ("shell.returnToChannel") => { tr!("Wróć do kanału", "Return to channel", "Zurück zum Kanal") };
     ("shell.searchServers") => { tr!("Szukaj serwera", "Search servers", "Server durchsuchen") };
     ("shell.searchServersPlaceholder") => { tr!("Nazwa serwera", "Server name", "Servername") };
     ("shell.sectionCancelled") => { tr!("Anulowano przestawianie sekcji.", "Section reordering cancelled.", "Sortieren der Bereiche abgebrochen.") };
+    ("shell.sectionHandle") => { tr!("sekcja do przestawienia", "sortable section", "Sortierbarer Abschnitt") };
     ("shell.sectionInstructions") => { tr!("Naciśnij spację, aby podnieść sekcję. Strzałkami przesuń ją, spacją upuść, Escape anuluje.", "Press Space to pick up the section. Use the arrows to move it, Space to drop it, Escape to cancel.", "Drücken Sie den Bereich, um den Abschnitt aufzunehmen. Verwenden Sie die Pfeile, um es zu bewegen, Leerzeichen, um es fallen zu lassen, Escape, um es abzubrechen.") };
     ("shell.serverCreateFailed") => { tr!("Nie udało się utworzyć serwera. Sprawdź dane i spróbuj ponownie.", "Could not create the server. Check the details and try again.", "Der Server konnte nicht erstellt werden. Überprüfen Sie die Details und versuchen Sie es erneut.") };
     ("shell.serverDescription") => { tr!("Opis", "Description", "Beschreibung") };
