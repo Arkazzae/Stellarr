@@ -308,6 +308,7 @@ macro_rules! web {
     ("auth.setup.codeMissing") => { tr!("Wpisz kod konfiguracji z logów kontenera.", "Enter the setup code from the container's log.", "Geben Sie den Setup-Code aus dem Containerprotokoll ein.") };
     ("auth.setup.codeRefused") => { tr!("Ten kod konfiguracji się nie zgadza. Skopiuj go jeszcze raz z logów kontenera; każdy start serwera daje nowy.", "That setup code does not match. Copy it again from the container's log; each start of the server makes a new one.", "Dieser Setup-Code stimmt nicht überein. Kopieren Sie es erneut aus dem Containerprotokoll; jeder Start des Servers macht einen neuen.") };
     ("auth.setup.collision") => { tr!("Kanały tekstowy i głosowy muszą mieć różne nazwy.", "Text and voice channels must have different names.", "Text- und Sprachkanäle müssen unterschiedliche Namen haben.") };
+    ("auth.setup.configureAccess") => { tr!("Skonfiguruj dostęp dla znajomych", "Set up access for friends", "Zugang für Freunde einrichten") };
     ("auth.setup.continue") => { tr!("Dalej: pierwszy serwer", "Next: first server", "Weiter: erster Server") };
     ("auth.setup.copied") => { tr!("Skopiowano", "Copied", "Kopiert") };
     ("auth.setup.copy") => { tr!("Kopiuj", "Copy", "Kopieren") };
@@ -846,6 +847,7 @@ macro_rules! web {
     ("invite.noLink") => { tr!("Ten serwer nie ma jeszcze aktywnego linku.", "This server has no active link yet.", "Dieser Server hat noch keinen aktiven Link.") };
     ("invite.noMatches") => { tr!("Brak wyników", "Nothing matches", "Nichts passt dazu") };
     ("invite.noMatchesDetail") => { tr!("Żadne imię nie pasuje do wpisanej frazy.", "No name matches what you typed.", "Kein Name passt zu Ihrer Eingabe.") };
+    ("invite.search") => { tr!("Szukaj znajomego", "Search for a friend", "Suche nach einem Freund") };
     ("invite.searchPlaceholder") => { tr!("Szukaj znajomego…", "Search for a friend…", "Suche nach einem Freund…") };
     ("invite.sendFailed") => { tr!("Nie udało się wysłać zaproszenia. Spróbuj ponownie.", "The invitation could not be sent. Try again.", "Die Einladung konnte nicht verschickt werden. Versuchen Sie es noch einmal.") };
     ("invite.sending") => { tr!("Wysyłanie…", "Sending…", "Wird gesendet…") };
@@ -1100,6 +1102,7 @@ macro_rules! web {
     ("scheduled.weekdayShort.5") => { tr!("pt", "Fr", "Fr") };
     ("scheduled.weekdayShort.6") => { tr!("sb", "Sa", "Sa") };
     ("scheduled.weekdayShort.7") => { tr!("nd", "Su", "So") };
+    ("section.creating") => { tr!("Tworzenie…", "Creating…", "Wird erstellt…") };
     ("section.delete") => { tr!("Usuń sekcję", "Delete section", "Bereich löschen") };
     ("section.deleteWarning") => { tr!("Sekcja zniknie z szyny. Tego nie da się cofnąć.", "The section disappears from the rail. This cannot be undone.", "Der Abschnitt verschwindet von der Schiene. Das kann nicht rückgängig gemacht werden.") };
     ("section.empty") => { tr!("Ta sekcja jest jeszcze pusta.", "This section is still empty.", "Dieser Abschnitt ist noch leer.") };
@@ -1380,6 +1383,7 @@ macro_rules! web {
     ("shell.reorderCancelled") => { tr!("Anulowano przestawianie kanału.", "Channel reordering cancelled.", "Umsortieren der Kanäle abgebrochen.") };
     ("shell.reorderInstructions") => { tr!("Naciśnij spację, aby podnieść kanał. Strzałkami przesuń go, spacją upuść, Escape anuluje.", "Press Space to pick up the channel. Use the arrows to move it, Space to drop it, Escape to cancel.", "Drücken Sie Space, um den Kanal aufzunehmen. Verwenden Sie die Pfeile, um es zu bewegen, Leerzeichen, um es fallen zu lassen, Escape, um es abzubrechen.") };
     ("shell.returnToChannel") => { tr!("Wróć do kanału", "Return to channel", "Zurück zum Kanal") };
+    ("shell.searchServers") => { tr!("Szukaj serwera", "Search servers", "Server durchsuchen") };
     ("shell.searchServersPlaceholder") => { tr!("Nazwa serwera", "Server name", "Servername") };
     ("shell.sectionCancelled") => { tr!("Anulowano przestawianie sekcji.", "Section reordering cancelled.", "Sortieren der Bereiche abgebrochen.") };
     ("shell.serverCreateFailed") => { tr!("Nie udało się utworzyć serwera. Sprawdź dane i spróbuj ponownie.", "Could not create the server. Check the details and try again.", "Der Server konnte nicht erstellt werden. Überprüfen Sie die Details und versuchen Sie es erneut.") };

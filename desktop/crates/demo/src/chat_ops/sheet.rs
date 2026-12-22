@@ -8,6 +8,7 @@ mod access;
 mod audit;
 mod bans;
 mod bot_pane;
+mod dialog;
 mod directory;
 mod emoji;
 mod exceptions;
@@ -390,8 +391,8 @@ pub(crate) struct Sheet {
     scroll: i32,
     /// How far the list of panes is scrolled; none shows the open pane.
     strip: Option<i32>,
-    /// The scrollbar the pointer holds.
-    grip: Grip,
+    /// The scrollbar the pointer holds, on a dialog's card too.
+    pub(super) grip: Grip,
     query: Draft,
     picking: Option<Image>,
     /// A pane asked for before the sheet knew whether the viewer owns the

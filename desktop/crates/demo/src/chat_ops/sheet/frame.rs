@@ -1168,18 +1168,12 @@ impl ChatScene {
 
     /// The open sheet over the window. The settings come in as the web's.
     pub(crate) fn paint_server_sheet(&self, s: &mut Surface) {
-        let scope = &self.sheet.scope;
-        let scrim = self.appearance.tones.scrim_strong;
-        if !self.sheet.open {
+        self.draw_sheet_dialog(s);
+        if !self.sheet.open || self.dialog_here() {
             return;
         }
-        if scope.dialog() {
-            let window = Rect::new(0, 0, s.width(), s.height());
-            s.backdrop(window, 0, crate::dialog::FAR);
-            s.fill(window, scrim);
-            return self.draw_server_sheet(s);
-        }
-        let id = std::mem::discriminant(scope);
+        let scrim = self.appearance.tones.scrim_strong;
+        let id = std::mem::discriminant(&self.sheet.scope);
         let sheet = || self.sheet_frame().dialog;
         crate::dialog::settings(s, id, scrim, sheet, |s| self.draw_server_sheet(s));
     }
@@ -1869,6 +1863,9 @@ impl ChatScene {
     }
 
     pub(crate) fn server_sheet_cursor(&self) -> Cursor {
+        if self.dialog_here() {
+            return self.dialog_cursor();
+        }
         if self.sheet.picks.over || self.sheet.colour.is_some() {
             return Cursor::Pointer;
         }
@@ -1885,7 +1882,7 @@ impl ChatScene {
             return false;
         }
         self.recheck_sheet();
-        if self.sheet.open && !self.sound_picker_event(e) {
+        if self.sheet.open && !self.sheet_dialog_event(e) && !self.sound_picker_event(e) {
             self.sheet_input(e, now_ms);
         }
         self.flush_sheet();

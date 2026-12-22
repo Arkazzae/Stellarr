@@ -14,11 +14,11 @@ const COPIED_FOR: u64 = 1400;
 #[derive(Default)]
 pub(super) struct Inviting {
     /// Friends invited since the dialog opened.
-    sent: Vec<String>,
+    pub(super) sent: Vec<String>,
     /// The friend whose invitation is on its way.
-    sending: Option<String>,
+    pub(super) sending: Option<String>,
     /// Making the link failed.
-    failed: bool,
+    pub(super) failed: bool,
     /// When "Copied" turns back to "Copy" once the link was copied, in
     /// scene time: zero until the scene next moves on and names it.
     pub(super) copied: Option<u64>,
@@ -27,7 +27,7 @@ pub(super) struct Inviting {
 }
 
 /// A presence in words, as the friends list says it.
-fn presence(u: &User) -> &'static str {
+pub(super) fn presence(u: &User) -> &'static str {
     match u.presence.as_str() {
         "online" => web!("presence.online"),
         "idle" => web!("presence.idle"),
@@ -93,8 +93,10 @@ impl ChatScene {
         }
         self.close_sound();
         self.stop_sound();
+        // The web's `Modal` starts on its first control, the way out.
         self.sheet = Sheet {
             open: true,
+            focus: Some(Hit::Close),
             scope,
             pane: Pane::Room,
             chat: self.active,
@@ -130,7 +132,7 @@ impl ChatScene {
         }
     }
     /// The friends, those not on the server first, then by name.
-    fn invitable(&self) -> Vec<(&User, bool)> {
+    pub(super) fn invitable(&self) -> Vec<(&User, bool)> {
         let mut people: Vec<_> = self
             .social
             .list
@@ -149,6 +151,15 @@ impl ChatScene {
             })
         });
         people
+    }
+    /// How long the server's first link has left, counted from when the
+    /// dialog opened.
+    pub(super) fn invite_lifetime(&self) -> String {
+        let link = self.sheet.invites.as_ref().and_then(|l| l.first());
+        let opened = self.sheet.inviting.opened;
+        let now = opened.unwrap_or_else(std::time::SystemTime::now);
+        let expires = link.and_then(|l| l.expires_at.as_deref());
+        lifetime(invite_expiry(expires, now))
     }
     /// The dialog's title, with the server's name.
     pub(super) fn invite_title(&self) -> String {
@@ -264,8 +275,7 @@ impl ChatScene {
                         Tone::Primary,
                     )],
                 });
-                let now = v.opened.unwrap_or_else(std::time::SystemTime::now);
-                let left = lifetime(invite_expiry(l.expires_at.as_deref(), now));
+                let left = self.invite_lifetime();
                 let note = if code.is_some() {
                     web!("auth.setup.localInvite")
                 } else {

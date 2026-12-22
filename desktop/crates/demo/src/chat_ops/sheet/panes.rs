@@ -53,6 +53,8 @@ pub(super) enum Act {
     Kick(String, String),
     Ban(String, String),
     CreateInvite,
+    /// Opens the guide on letting friends reach the instance.
+    OpenAccess,
     Copy(String),
     Revoke(String),
     Unban(String, String),

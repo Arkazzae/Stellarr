@@ -36,10 +36,9 @@ fn a_list_that_did_not_come_can_be_asked_for_again() {
 
 #[test]
 fn settings_that_did_not_load_can_be_asked_for_again() {
-    let opens: [fn(&mut ChatScene) -> bool; 3] = [
+    let opens: [fn(&mut ChatScene) -> bool; 2] = [
         |s| s.open_server_settings(Pane::Overview),
         |s| s.open_channel_settings("c1"),
-        |s| s.open_section_create(),
     ];
     for open in opens {
         let mut s = scene(1280, 800, ADMIN, "me");

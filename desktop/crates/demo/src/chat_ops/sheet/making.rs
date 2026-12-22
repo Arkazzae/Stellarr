@@ -121,20 +121,20 @@ impl ChatScene {
     pub fn take_created_after_switch(&mut self) -> Option<(usize, String, String)> {
         self.sheet.created.take()
     }
-    fn field_text(&self, i: usize) -> &str {
+    pub(super) fn field_text(&self, i: usize) -> &str {
         self.sheet.field(i).map_or("", |d| d.body.as_str())
     }
     pub(super) fn creating(&self) -> bool {
         self.sheet.waiting(Wait::Create)
     }
-    fn slugs(&self) -> (String, String) {
+    pub(super) fn slugs(&self) -> (String, String) {
         (
             scope::slug(self.field_text(TEXT)),
             scope::slug(self.field_text(VOICE)),
         )
     }
     /// The two starter channels may not share a name: the server refuses it.
-    fn clash(&self) -> bool {
+    pub(super) fn clash(&self) -> bool {
         let (text, voice) = self.slugs();
         self.sheet.making.voice && !text.is_empty() && text == voice
     }
@@ -208,7 +208,7 @@ impl ChatScene {
         }
     }
     /// A channel name's note: what it will be called, or the rule.
-    fn will_create(slug: &str, mark: &str) -> String {
+    pub(super) fn will_create(slug: &str, mark: &str) -> String {
         if slug.is_empty() {
             return web!("channel.lowercaseAndHyphens").into();
         }
@@ -423,8 +423,17 @@ impl ChatScene {
         }
         self.sheet.making.step += 1;
         self.sheet.scroll = 0;
-        // Each step opens on its first field, as the web's does.
-        self.sheet.focus = (self.sheet.making.step == 2).then_some(Hit::Field(TEXT));
+        self.making_focus();
+    }
+    /// Each step opens on its first field or its chosen answer, as the
+    /// web's does.
+    fn making_focus(&mut self) {
+        let m = &self.sheet.making;
+        self.sheet.focus = Some(match m.step {
+            1 => Hit::Field(NAME),
+            2 => Hit::Field(TEXT),
+            _ => Hit::Act(Act::Access(m.public)),
+        });
     }
     /// Cancel on the first step, back on the others.
     pub(super) fn making_back(&mut self) {
@@ -437,7 +446,7 @@ impl ChatScene {
         }
         m.step -= 1;
         self.sheet.scroll = 0;
-        self.sheet.focus = Some(Hit::Field(if m.step == 2 { TEXT } else { NAME }));
+        self.making_focus();
     }
     pub(super) fn create_server(&mut self, by: By) {
         if self.creating() || self.sheet.making.made.is_some() {
@@ -451,6 +460,8 @@ impl ChatScene {
         // wrong instead of a refusal from the server.
         if !self.channels_ready() {
             self.sheet.making.step = 2;
+            self.sheet.scroll = 0;
+            self.making_focus();
             return;
         }
         let (text, voice) = self.slugs();
@@ -492,6 +503,8 @@ impl ChatScene {
                 m.step = 1;
                 m.by = None;
                 m.refused = Some(web!("shell.serverCreateFailed"));
+                self.sheet.scroll = 0;
+                self.making_focus();
             }
         }
     }

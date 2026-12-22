@@ -1,0 +1,1229 @@
+//! The cards of the dialogs around servers. A dialog places what stands on
+//! its card, [`Piece`]s to paint and [`Stop`]s to reach, in the window's own
+//! pixels; painting, pointing, the keyboard and a screen reader all work
+//! from that one layout, and so does the card's way out after it has closed.
+use super::*;
+use crate::accessibility::{Snapshot, Target, typed::Wrap};
+use crate::controls::{Button, Choice as Offer, Look, Place, State, Well};
+use crate::settings_frame::{Dragged, Scroller};
+use crate::shell::Bar;
+use accesskit::{Action as Request, Node, Role, Toggled};
+use std::ops::Range;
+use stellarr_ui::icons::draw as icon;
+use stellarr_ui::motion::{BASE, FAST, Keyframes, Pose, SLOW, STANDARD};
+use stellarr_ui::text::{Face, LineBox, centred_in, in_input};
+
+/// What a phone's fields are typed in, as light as the text around them.
+pub(crate) const BIG: Face = Face::new(16, 400);
+
+/// A button with its words, as [`controls::Button`] paints it.
+#[derive(Clone)]
+pub(crate) struct Deed {
+    pub place: Place,
+    pub look: Look,
+    pub label: String,
+    pub icon: Option<(&'static str, u32)>,
+    pub small: bool,
+    pub busy: bool,
+    pub off: bool,
+}
+impl Deed {
+    pub fn new(place: Place, look: Look, label: impl Into<String>) -> Self {
+        Self {
+            place,
+            look,
+            label: label.into(),
+            icon: None,
+            small: false,
+            busy: false,
+            off: false,
+        }
+    }
+    pub fn small(self) -> Self {
+        Self {
+            small: true,
+            ..self
+        }
+    }
+    pub fn icon(self, name: &'static str, size: u32) -> Self {
+        Self {
+            icon: Some((name, size)),
+            ..self
+        }
+    }
+    pub fn busy(self, busy: bool) -> Self {
+        Self { busy, ..self }
+    }
+    pub fn off(self, off: bool) -> Self {
+        Self { off, ..self }
+    }
+    fn button(&self) -> Button<'_> {
+        Button {
+            look: self.look,
+            label: &self.label,
+            icon: self.icon,
+            small: self.small,
+            busy: self.busy,
+        }
+    }
+    /// As wide as its words.
+    pub fn width(&self) -> u32 {
+        self.place.width(&self.button())
+    }
+}
+
+/// What is typed in a field, or its hint, and the caret.
+#[derive(Clone)]
+pub(crate) struct Entry<H> {
+    pub hit: H,
+    pub body: String,
+    pub caret: usize,
+    pub picked: Range<usize>,
+    pub hint: String,
+    pub face: Face,
+    pub hint_face: Face,
+    /// `text-transform: uppercase`, which leaves what was typed alone.
+    pub upper: bool,
+    /// A textarea's line height in hundredths of a pixel.
+    pub area: Option<u32>,
+}
+impl<H> Entry<H> {
+    pub fn new(hit: H, draft: Option<&Draft>, hint: impl Into<String>, face: Face) -> Self {
+        Self {
+            hit,
+            body: draft.map_or_else(String::new, |d| d.body.clone()),
+            caret: draft.map_or(0, |d| d.caret),
+            picked: draft.map_or(0..0, Draft::selection),
+            hint: hint.into(),
+            face,
+            hint_face: face,
+            upper: false,
+            area: None,
+        }
+    }
+    /// How far what is typed is pushed left to keep the caret in `width`.
+    fn pushed(&self, on: bool, width: u32) -> i32 {
+        if !on {
+            return 0;
+        }
+        let at = self.face.caret_x(&self.shown(&self.body), self.shown_at());
+        at.saturating_sub(width.saturating_sub(2)) as i32
+    }
+    fn shown(&self, text: &str) -> String {
+        if self.upper {
+            text.to_uppercase()
+        } else {
+            text.to_owned()
+        }
+    }
+    fn shown_at(&self) -> usize {
+        self.shown(&self.body[..self.caret.min(self.body.len())])
+            .len()
+    }
+    /// The byte of `body` a press at `x` and `y` puts the caret before.
+    pub fn at(&self, r: Rect, on: bool, x: i32, y: i32) -> usize {
+        if let Some(pitch) = self.area {
+            let lines = self.lines(r.width);
+            let row = (y - r.y).max(0) as u32 * 100 / pitch.max(1);
+            let row = row as usize + self.skipped(&lines, r, on, pitch);
+            let line = lines[row.min(lines.len() - 1)].clone();
+            let past = (x - r.x).max(0) as u32;
+            return line.start + self.face.caret_at(&self.body[line], past);
+        }
+        let from = r.x - self.pushed(on, r.width);
+        let past = (x - from).max(0) as u32;
+        if self.upper {
+            // Case can change a letter's length, so the letters are walked.
+            let ends = self.body.char_indices().map(|(i, c)| i + c.len_utf8());
+            return ends
+                .take_while(|&i| {
+                    self.face.width(&self.shown(&self.body[..i])) <= past + self.face.size() / 3
+                })
+                .last()
+                .unwrap_or(0);
+        }
+        self.face.caret_at(&self.body, past)
+    }
+    /// The lines of a textarea `width` wide, as ranges of `body`: words wrap
+    /// and a written line break always breaks.
+    fn lines(&self, width: u32) -> Vec<Range<usize>> {
+        let start = self.body.as_ptr() as usize;
+        let mut lines = vec![];
+        for part in self.body.split('\n') {
+            let from = part.as_ptr() as usize - start;
+            let mut any = false;
+            for line in self.face.wrap(part, width.max(1)) {
+                let at = line.as_ptr() as usize - start;
+                lines.push(at..at + line.len());
+                any = true;
+            }
+            if !any {
+                lines.push(from..from);
+            }
+        }
+        lines
+    }
+    /// The line the caret is on among `lines`.
+    fn caret_line(&self, lines: &[Range<usize>]) -> usize {
+        lines
+            .iter()
+            .rposition(|l| l.start <= self.caret)
+            .unwrap_or(0)
+    }
+    /// How many lines of a textarea are out of sight over the caret's.
+    fn skipped(&self, lines: &[Range<usize>], r: Rect, on: bool, pitch: u32) -> usize {
+        let shown = (r.height * 100 / pitch.max(1)).max(1) as usize;
+        if on {
+            (self.caret_line(lines) + 1).saturating_sub(shown)
+        } else {
+            0
+        }
+    }
+    /// Where the caret lands from a key that moves it by lines, in a textarea
+    /// `width` wide.
+    pub fn along(&self, width: u32, key: Key) -> usize {
+        let lines = self.lines(width);
+        let i = self.caret_line(&lines);
+        let line = &lines[i];
+        let to = match key {
+            Key::Home => return line.start,
+            Key::End => return line.end,
+            Key::Up if i == 0 => return 0,
+            Key::Up => i - 1,
+            _ if i + 1 == lines.len() => return self.body.len(),
+            _ => i + 1,
+        };
+        let at = self.caret.min(line.end) - line.start;
+        let x = self.face.caret_x(&self.body[line.clone()], at);
+        let line = lines[to].clone();
+        line.start + self.face.caret_at(&self.body[line], x)
+    }
+    fn paint(&self, s: &mut Surface, r: Rect, on: bool) {
+        let bar =
+            |x: i32, y: i32, face: Face| Rect::new(x, y - 1, 1, face.size() + 6).intersection(r);
+        s.with_clip(r, |s| {
+            let first = |face: Face| {
+                r.y + match self.area {
+                    Some(pitch) => centred_in(face.size(), pitch, pitch / 100),
+                    None => in_input(face.size(), r.height),
+                }
+            };
+            if self.body.is_empty() {
+                let y = first(self.hint_face);
+                let hint = self.shown(&self.hint);
+                self.hint_face.draw(s, r.x, y, &hint, DIM);
+                if on && let Some(bar) = bar(r.x, y, self.hint_face) {
+                    s.fill(bar, INK);
+                }
+                return;
+            }
+            let y = first(self.face);
+            if let Some(pitch) = self.area {
+                let lines = self.lines(r.width);
+                let caret = self.caret_line(&lines);
+                let skip = self.skipped(&lines, r, on, pitch);
+                for (i, line) in lines.iter().enumerate().skip(skip) {
+                    let y = y + ((i - skip) as u32 * pitch / 100) as i32;
+                    let text = &self.body[line.clone()];
+                    let picked = self.picked.start.max(line.start)..self.picked.end.min(line.end);
+                    if on && picked.start < picked.end {
+                        let x = |at: usize| r.x + self.face.caret_x(text, at - line.start) as i32;
+                        let (a, b) = (x(picked.start), x(picked.end));
+                        s.fill(
+                            Rect::new(a, y - 1, (b - a) as u32, self.face.size() + 6),
+                            SOFT,
+                        );
+                    }
+                    self.face.draw(s, r.x, y, text, INK);
+                    if on && i == caret && self.picked.is_empty() {
+                        let at = self.caret.min(line.end) - line.start;
+                        let x = r.x + self.face.caret_x(text, at) as i32;
+                        s.fill(Rect::new(x, y - 1, 1, self.face.size() + 6), INK);
+                    }
+                }
+                return;
+            }
+            let text = self.shown(&self.body);
+            let left = r.x - self.pushed(on, r.width);
+            let x = |at: usize| {
+                let at = self.shown(&self.body[..at]).len();
+                left + self.face.caret_x(&text, at) as i32
+            };
+            if on && !self.picked.is_empty() {
+                let (a, b) = (x(self.picked.start), x(self.picked.end));
+                s.fill(
+                    Rect::new(a, y - 1, (b - a).max(0) as u32, self.face.size() + 6),
+                    SOFT,
+                );
+            }
+            self.face.draw(s, left, y, &text, INK);
+            if on && self.picked.is_empty() {
+                let at = x(self.caret.min(self.body.len()));
+                s.fill(Rect::new(at, y - 1, 1, self.face.size() + 6), INK);
+            }
+        });
+    }
+}
+
+/// Types `text` over what is selected, as far as `limit` lets it: the web's
+/// `maxlength`, which counts UTF-16 units. Whether anything went in.
+pub(crate) fn type_in(d: &mut Draft, text: &str, limit: usize) -> bool {
+    let count = |t: &str| t.encode_utf16().count();
+    let mut room = limit.saturating_sub(count(&d.body) - count(&d.body[d.selection()]));
+    let fits = |c: &char| {
+        let fits = c.len_utf16() <= room;
+        room = room.saturating_sub(c.len_utf16());
+        fits
+    };
+    let text: String = text.chars().take_while(fits).collect();
+    if !text.is_empty() {
+        d.insert(&text);
+    }
+    !text.is_empty()
+}
+
+/// What a tile holds.
+#[derive(Clone)]
+pub(crate) enum Mark {
+    None,
+    Icon(&'static str, u32),
+    Letters(String, Face),
+}
+
+/// What happens to the pieces of a [`Piece::Group`].
+#[derive(Clone)]
+pub(crate) enum Stir {
+    /// `viewIn` and `stepIn`: they fade in 6 px low and rise. Another name
+    /// comes in again.
+    Rise(String),
+    /// They are drawn this opaque, out of 100, and take no notice of the
+    /// pointer: what they show cannot be used.
+    Faded(u32),
+}
+
+/// The line of a column a text stands on: its top, in whole pixels of the
+/// window and hundredths of one, and its height in hundredths.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) struct Row {
+    pub y: i32,
+    below: i32,
+    line: u32,
+}
+impl Row {
+    pub fn at(y: f32, line: u32) -> Self {
+        let whole = y.floor();
+        Self {
+            y: whole as i32,
+            below: ((y - whole) * 100.).round() as i32,
+            line,
+        }
+    }
+    /// A line in the middle of `r`'s height, as flex does it.
+    pub fn amid(r: Rect, line: u32) -> Self {
+        Self {
+            y: r.y,
+            below: (100 * r.height as i32 - line as i32) / 2,
+            line,
+        }
+    }
+    fn on(self, face: Face) -> LineBox {
+        LineBox::below(face.size(), self.line, self.y, self.below)
+    }
+}
+
+/// One thing on a card, in the window's pixels.
+#[derive(Clone)]
+pub(crate) enum Piece<H> {
+    /// One line of text, from its left end.
+    Text(i32, Row, String, Face, Color),
+    /// One line of the code face, cut to end inside the width.
+    Code(Rect, String, Color),
+    /// A box: its corners, its fill and the pixel round it.
+    Plate(Rect, u32, Color, Option<Color>),
+    /// `1px dashed`.
+    Dashed(Rect, u32, Color),
+    /// The 3 px round a box of these corners while it has the keyboard.
+    Halo(Rect, u32, Color),
+    Icon(Rect, &'static str, Color),
+    Button(Rect, H, Deed),
+    Cross(Rect, H, bool),
+    /// The box of a text field, and whether it was refused.
+    Well(Rect, H, Well, bool),
+    /// What is typed, in the box's room for text.
+    Entry(Rect, Entry<H>),
+    /// A tile that turns from its rest to its hovered fill and ink. Without
+    /// a target it only follows the pointer.
+    Tile {
+        at: Rect,
+        hit: Option<H>,
+        radius: u32,
+        fill: (Color, Color),
+        ink: (Color, Color),
+        mark: Mark,
+        off: bool,
+    },
+    Switch(Rect, H, bool),
+    /// Someone's face with the state they are in.
+    Person(Rect, String, String),
+    /// A server's picture, or its letters on a tile.
+    Server(Rect, String, Option<String>, Tile),
+    Sticker(Rect, &'static str),
+    /// The part in sight of what scrolls.
+    Scroll(Rect, Vec<Piece<H>>),
+    /// The scrollbar of a box, by how far it is scrolled of how much.
+    Thumb(Rect, Scroller, i32, i32),
+    Group(Rect, Stir, Vec<Piece<H>>),
+    /// How many of a flow's three bars are lit.
+    Steps(i32, i32, usize),
+    /// The box of one of the choices, and whether it is the chosen one.
+    Choice(Rect, H, bool),
+    /// A choice's dot.
+    Dot(Rect, bool),
+    /// A channel in a picture of the rail, lit while it is being named.
+    Slot(Rect, Glyph, String, bool),
+    /// The box of a checkbox or, `round`, of a radio button. The whole `row`
+    /// with its words works it.
+    Tick {
+        at: Rect,
+        row: Rect,
+        hit: H,
+        round: bool,
+        on: bool,
+        off: bool,
+    },
+    /// A closed list of choices: the one it stands at, and whether its list
+    /// is open.
+    Select(Rect, H, String, bool),
+    /// How much of the whole is done.
+    Bar(Rect, u64, u64),
+}
+
+/// How a server without a picture is drawn: the tile's corners and colours
+/// and the face of its letters.
+#[derive(Clone, Copy)]
+pub(crate) struct Tile {
+    pub radius: u32,
+    pub fill: Color,
+    pub ink: Color,
+    pub face: Face,
+}
+/// `.dlg-mark`.
+pub(crate) const MARK: Tile = Tile {
+    radius: 12,
+    fill: SOFT,
+    ink: LILAC,
+    face: Face::new(12, 700).tracking(20),
+};
+/// A channel's kind, as the rail marks it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Glyph {
+    Hash,
+    Speaker,
+}
+
+impl<H> Piece<H> {
+    /// Moves it down the window.
+    pub fn shift(&mut self, by: i32) {
+        match self {
+            Self::Text(_, row, ..) => row.y += by,
+            Self::Steps(_, y, ..) => *y += by,
+            Self::Code(r, ..)
+            | Self::Plate(r, ..)
+            | Self::Dashed(r, ..)
+            | Self::Halo(r, ..)
+            | Self::Icon(r, ..)
+            | Self::Button(r, ..)
+            | Self::Cross(r, ..)
+            | Self::Well(r, ..)
+            | Self::Entry(r, _)
+            | Self::Tile { at: r, .. }
+            | Self::Switch(r, ..)
+            | Self::Person(r, ..)
+            | Self::Server(r, ..)
+            | Self::Sticker(r, _)
+            | Self::Thumb(r, ..)
+            | Self::Choice(r, ..)
+            | Self::Slot(r, ..)
+            | Self::Select(r, ..)
+            | Self::Bar(r, ..)
+            | Self::Dot(r, _) => r.y += by,
+            Self::Tick { at, row, .. } => {
+                at.y += by;
+                row.y += by;
+            }
+            Self::Scroll(r, inner) | Self::Group(r, _, inner) => {
+                r.y += by;
+                inner.iter_mut().for_each(|p| p.shift(by));
+            }
+        }
+    }
+}
+
+/// What a screen reader is told of a stop.
+#[derive(Clone)]
+pub(crate) struct Said {
+    pub role: Role,
+    pub name: String,
+    /// Whether it is chosen or on.
+    pub on: Option<bool>,
+    /// What it stands at, or the sentence that goes with it.
+    pub note: String,
+}
+impl Said {
+    pub fn new(role: Role, name: impl Into<String>) -> Self {
+        Self {
+            role,
+            name: name.into(),
+            on: None,
+            note: String::new(),
+        }
+    }
+    pub fn button(name: impl Into<String>) -> Self {
+        Self::new(Role::Button, name)
+    }
+    pub fn on(self, on: bool) -> Self {
+        Self {
+            on: Some(on),
+            ..self
+        }
+    }
+    pub fn note(self, note: impl Into<String>) -> Self {
+        Self {
+            note: note.into(),
+            ..self
+        }
+    }
+}
+
+/// A control that can be reached.
+#[derive(Clone)]
+pub(crate) struct Stop<H> {
+    pub at: Rect,
+    pub hit: H,
+    pub off: bool,
+    /// It scrolls with the card's view.
+    pub scrolls: bool,
+    /// The list inside the view that it scrolls with first.
+    pub list: Option<Rect>,
+    /// One of the choices of this name: the arrows walk them, and Tab stops
+    /// only at the chosen one.
+    pub group: &'static str,
+    pub said: Said,
+}
+
+/// A placed dialog. Its stops are in the order Tab walks them.
+#[derive(Clone)]
+pub(crate) struct Card<H> {
+    pub at: Rect,
+    pub full: bool,
+    pub radius: u32,
+    /// Its flat colour, a palette role.
+    pub ground: Color,
+    pub line: Color,
+    pub pieces: Vec<Piece<H>>,
+    pub stops: Vec<Stop<H>>,
+    /// The scrolled part and how far it goes, and where a wheel moves it.
+    pub view: Rect,
+    pub wheel: Rect,
+    pub max: i32,
+    pub title: String,
+    pub detail: String,
+}
+impl<H: Clone + PartialEq> Card<H> {
+    pub fn stop(&self, x: i32, y: i32) -> Option<&Stop<H>> {
+        let last = self.stops.iter().rev();
+        let mut under = last.filter(|t| {
+            t.at.contains(x, y)
+                && (!t.scrolls || self.view.contains(x, y))
+                && t.list.is_none_or(|list| list.contains(x, y))
+        });
+        under.next()
+    }
+    pub fn find(&self, hit: &H) -> Option<&Stop<H>> {
+        self.stops.iter().find(|t| t.hit == *hit)
+    }
+    /// The next stop Tab reaches from `from`.
+    pub fn next(&self, from: Option<&H>, reverse: bool) -> Option<&Stop<H>> {
+        // A group is reached at its chosen one, or else at its first.
+        let of = |name| self.stops.iter().filter(move |t| t.group == name && !t.off);
+        let picked = |t: &&Stop<H>| {
+            let on = |t: &&Stop<H>| t.said.on == Some(true);
+            t.group.is_empty()
+                || of(t.group)
+                    .find(on)
+                    .or_else(|| of(t.group).next())
+                    .is_some_and(|first| first.hit == t.hit)
+        };
+        let open: Vec<_> = self.stops.iter().filter(|t| !t.off && picked(t)).collect();
+        let n = open.len();
+        let at = from.and_then(|h| open.iter().position(|t| t.hit == *h));
+        let next = match (at, reverse) {
+            _ if n == 0 => return None,
+            (None, false) => 0,
+            (None, true) => n - 1,
+            (Some(i), false) => (i + 1) % n,
+            (Some(i), true) => (i + n - 1) % n,
+        };
+        open.get(next).copied()
+    }
+    /// The choice an arrow, Home or End picks from `from`, round the ends.
+    pub fn turn(&self, from: &H, key: Key) -> Option<&Stop<H>> {
+        let name = self.find(from)?.group;
+        if name.is_empty() {
+            return None;
+        }
+        let open = |t: &&Stop<H>| t.group == name && !t.off;
+        let all: Vec<_> = self.stops.iter().filter(open).collect();
+        let at = all.iter().position(|t| t.hit == *from)?;
+        let to = match key {
+            Key::Left | Key::Up => (at + all.len() - 1) % all.len(),
+            Key::Right | Key::Down => (at + 1) % all.len(),
+            Key::Home => 0,
+            Key::End => all.len() - 1,
+            _ => return None,
+        };
+        all.get(to).copied()
+    }
+    /// The scroll that shows `stop`, from `scroll` now.
+    pub fn reveal(&self, stop: &Stop<H>, scroll: i32) -> i32 {
+        if !stop.scrolls {
+            return scroll;
+        }
+        // The ring round it is 4 px out.
+        let (top, bottom) = (self.view.y + 4, foot(self.view) - 4);
+        let low = foot(stop.at) - bottom;
+        let up = top - stop.at.y;
+        // What is taller than the view keeps its top in it.
+        let by = if up > 0 { -up } else { low.clamp(0, -up) };
+        (scroll + by).clamp(0, self.max)
+    }
+    /// The scrollbar beside `what`, while that scrolls.
+    pub fn bar(&self, what: Scroller) -> Option<Bar> {
+        fn look<H>(all: &[Piece<H>], what: Scroller) -> Option<Bar> {
+            all.iter().find_map(|p| match p {
+                Piece::Thumb(r, of, at, max) if *of == what => bar(*r, *at, *max),
+                Piece::Scroll(_, inner) | Piece::Group(_, _, inner) => look(inner, what),
+                _ => None,
+            })
+        }
+        look(&self.pieces, what)
+    }
+    /// What is typed in the field `hit`, and where.
+    pub fn entry(&self, hit: &H) -> Option<(Rect, &Entry<H>)> {
+        fn look<'a, H: PartialEq>(all: &'a [Piece<H>], hit: &H) -> Option<(Rect, &'a Entry<H>)> {
+            all.iter().find_map(|p| match p {
+                Piece::Entry(r, e) if e.hit == *hit => Some((*r, e)),
+                Piece::Scroll(_, inner) | Piece::Group(_, _, inner) => look(inner, hit),
+                _ => None,
+            })
+        }
+        look(&self.pieces, hit)
+    }
+    /// What the card says and how far down, for the tests to read.
+    #[cfg(test)]
+    pub fn words(&self) -> Vec<(i32, String)> {
+        fn read<H>(all: &[Piece<H>], out: &mut Vec<(i32, String)>) {
+            for p in all {
+                match p {
+                    Piece::Text(_, row, t, ..) => out.push((row.y, t.clone())),
+                    Piece::Slot(r, _, t, _) => out.push((r.y, t.clone())),
+                    Piece::Code(r, t, _) => out.push((r.y, t.clone())),
+                    Piece::Button(r, _, d) => out.push((r.y, d.label.clone())),
+                    Piece::Entry(r, e) if e.body.is_empty() => out.push((r.y, e.hint.clone())),
+                    Piece::Entry(r, e) => out.push((r.y, e.body.clone())),
+                    Piece::Select(r, _, t, _) => out.push((r.y, t.clone())),
+                    Piece::Tile {
+                        at,
+                        mark: Mark::Letters(t, _),
+                        ..
+                    } => out.push((at.y, t.clone())),
+                    Piece::Scroll(_, inner) | Piece::Group(_, _, inner) => read(inner, out),
+                    _ => {}
+                }
+            }
+        }
+        let mut out = vec![];
+        read(&self.pieces, &mut out);
+        out
+    }
+    /// Whether some line of it is just `text`.
+    #[cfg(test)]
+    pub fn says(&self, text: &str) -> bool {
+        self.words().iter().any(|(_, t)| t == text)
+    }
+}
+
+pub(crate) fn foot(r: Rect) -> i32 {
+    r.y + r.height as i32
+}
+pub(crate) fn end(r: Rect) -> i32 {
+    r.x + r.width as i32
+}
+
+/// Places pieces down a column. `y` keeps the parts of a pixel the web's
+/// line heights leave; every piece lands on the pixel Chrome puts it on.
+pub(crate) struct Pen<H> {
+    pub x: i32,
+    pub w: u32,
+    pub y: f32,
+    pub pieces: Vec<Piece<H>>,
+    pub stops: Vec<Stop<H>>,
+}
+impl<H: Clone + PartialEq> Pen<H> {
+    pub fn new(x: i32, y: i32, w: u32) -> Self {
+        Self {
+            x,
+            w,
+            y: y as f32,
+            pieces: vec![],
+            stops: vec![],
+        }
+    }
+    pub fn top(&self) -> i32 {
+        self.y.round() as i32
+    }
+    pub fn skip(&mut self, by: u32) {
+        self.y += by as f32;
+    }
+    pub fn stop(&mut self, at: Rect, hit: H, off: bool, said: Said) {
+        self.stops.push(Stop {
+            at,
+            hit,
+            off,
+            scrolls: false,
+            list: None,
+            group: "",
+            said,
+        });
+    }
+    /// One of the choices called `group`.
+    pub fn choice(&mut self, at: Rect, hit: H, group: &'static str, off: bool, said: Said) {
+        self.stop(at, hit, off, said);
+        if let Some(stop) = self.stops.last_mut() {
+            stop.group = group;
+        }
+    }
+    /// A paragraph over the column, wrapped, with a line height in
+    /// hundredths of a pixel.
+    pub fn para(&mut self, text: &str, face: Face, line: u32, ink: Color) {
+        self.lines(text, face, line, ink, self.w, false)
+    }
+    /// [`Self::para`] with every line centred, no wider than `most`.
+    pub fn middle(&mut self, text: &str, face: Face, line: u32, ink: Color, most: u32) {
+        self.lines(text, face, line, ink, most.min(self.w), true)
+    }
+    fn lines(&mut self, text: &str, face: Face, line: u32, ink: Color, w: u32, middle: bool) {
+        for part in face.wrap(text, w.max(1)) {
+            let x = if middle {
+                self.x + (self.w as i32 - face.width(part) as i32) / 2
+            } else {
+                self.x
+            };
+            self.text(x, Row::at(self.y, line), part, face, ink);
+            self.y += line as f32 / 100.;
+        }
+    }
+    /// One line at `x` inside `r`, centred in its height as flex does it and
+    /// cut to end by `end`.
+    pub fn label(&mut self, x: i32, r: Rect, end: i32, text: &str, face: Face, ink: Color) {
+        let room = (end - x).max(0) as u32;
+        let text = crate::shell::ellipsize_face(text, face, room);
+        let row = Row::amid(r, 160 * face.size());
+        self.text(x, row, text, face, ink);
+    }
+    pub fn text(&mut self, x: i32, row: Row, text: impl Into<String>, face: Face, ink: Color) {
+        self.pieces
+            .push(Piece::Text(x, row, text.into(), face, ink));
+    }
+    pub fn button(&mut self, at: Rect, hit: H, deed: Deed) {
+        let said = Said::button(deed.label.clone());
+        self.button_as(at, hit, deed, said);
+    }
+    /// A button whose words alone would not say what it does.
+    pub fn button_as(&mut self, at: Rect, hit: H, deed: Deed, said: Said) {
+        self.stop(at, hit.clone(), deed.off, said);
+        self.pieces.push(Piece::Button(at, hit, deed));
+    }
+    /// Places in `view` what may be longer than it, from `top` and moved up
+    /// by `at`, with its scrollbar. Returns how far it scrolls.
+    pub fn scroll(&mut self, view: Rect, top: f32, at: i32, place: impl Fn(&mut Pen<H>)) -> i32 {
+        self.scroll_as(Scroller::Pane, view, top, at, place)
+    }
+    /// The same for a list inside what the card scrolls.
+    pub fn scroll_as(
+        &mut self,
+        what: Scroller,
+        view: Rect,
+        top: f32,
+        at: i32,
+        place: impl Fn(&mut Pen<H>),
+    ) -> i32 {
+        let lay = |bar: u32, y: f32| {
+            let mut inner = Pen::new(self.x, 0, self.w.saturating_sub(bar));
+            inner.y = y;
+            place(&mut inner);
+            inner
+        };
+        let deep = |p: &Pen<H>| (p.top() - foot(view)).max(0);
+        let mut inner = lay(0, top);
+        let mut max = deep(&inner);
+        if max > 0 {
+            inner = lay(8, top);
+            max = deep(&inner);
+        }
+        let at = at.clamp(0, max);
+        inner.shift(-at);
+        self.pieces.push(Piece::Scroll(view, inner.pieces));
+        self.pieces.push(Piece::Thumb(view, what, at, max));
+        self.stops.extend(inner.stops);
+        max
+    }
+    /// Moves what it placed down the window.
+    pub fn shift(&mut self, by: i32) {
+        self.y += by as f32;
+        self.pieces.iter_mut().for_each(|p| p.shift(by));
+        for stop in &mut self.stops {
+            stop.at.y += by;
+            if let Some(list) = &mut stop.list {
+                list.y += by;
+            }
+        }
+    }
+    /// Takes in what another pen placed.
+    pub fn add(&mut self, other: Pen<H>) {
+        self.pieces.extend(other.pieces);
+        self.stops.extend(other.stops);
+    }
+}
+
+/// The pointer and the keyboard over an open card.
+pub(crate) struct Now<'a, H> {
+    pub pointer: Option<(i32, i32)>,
+    pub pressed: Option<&'a H>,
+    pub focus: Option<&'a H>,
+}
+impl<H> Now<'_, H> {
+    fn over(&self, r: Rect, clip: Rect) -> bool {
+        self.pointer
+            .is_some_and(|(x, y)| r.contains(x, y) && clip.contains(x, y))
+    }
+}
+
+/// `viewIn`.
+const RISE: Keyframes<f32> = Keyframes::new(140, STANDARD, 1., &[(0., 0.), (1., 1.)]);
+
+impl ChatScene {
+    /// Drags a card's scrollbars. A press takes one only where it is seen:
+    /// a list may go on under the card's foot.
+    pub(crate) fn card_bar_event<H: Clone + PartialEq>(
+        &mut self,
+        e: &Event,
+        card: &Card<H>,
+    ) -> Dragged {
+        let seen = !matches!(e, Event::Down)
+            || self.pointer.is_some_and(|(x, y)| card.wheel.contains(x, y));
+        let bar = |what| card.bar(what).filter(|_| seen);
+        let dragged = self.sheet.grip.hear(e, self.pointer, bar);
+        if dragged != Dragged::No
+            && let Event::Move(x, y) = e
+        {
+            self.pointer = Some((*x, *y))
+        }
+        dragged
+    }
+    /// Paints a card alone: its scrim and its way in and out are
+    /// [`crate::dialog::show`]'s.
+    pub(crate) fn paint_on_card<H: Clone + PartialEq>(
+        &self,
+        s: &mut Surface,
+        card: &Card<H>,
+        now: &Now<H>,
+    ) {
+        if card.full {
+            s.fill(card.at, card.ground);
+        } else {
+            let shade = self.appearance.tones.elev_modal;
+            s.shadow(card.at, card.radius, 34, 90, shade);
+            s.rounded(card.at, card.radius, card.ground);
+        }
+        s.with_clip(card.at, |s| {
+            self.paint_card_pieces(s, &card.pieces, card.ground, now, card.at)
+        });
+        if !card.full {
+            s.border(card.at, card.radius, 1, card.line);
+        }
+    }
+    fn paint_card_pieces<H: Clone + PartialEq>(
+        &self,
+        s: &mut Surface,
+        pieces: &[Piece<H>],
+        ground: Color,
+        now: &Now<H>,
+        clip: Rect,
+    ) {
+        let kit = |place| self.kit(place, ground);
+        let state = |r: Rect, hit: &H, off: bool| State {
+            hot: now.over(r, clip),
+            down: now.pressed == Some(hit),
+            focus: self.keyed(now.focus == Some(hit)),
+            off,
+        };
+        // `accent-soft` lets what is under it through, which the role's own
+        // flat colour does only over the room.
+        let accent = self.appearance.colors[7];
+        let share = if self.appearance.light() { 31 } else { 36 };
+        let soft = Color::rgba(accent.r, accent.g, accent.b, share);
+        let thin = |c: Color| if c == SOFT { soft } else { c };
+        for piece in pieces {
+            match piece {
+                Piece::Text(x, row, text, face, ink) => face.draw(s, *x, row.on(*face), text, *ink),
+                Piece::Code(r, text, ink) => {
+                    let text = cut_code(text, r.width);
+                    let y = r.y + in_input(13, r.height);
+                    stellarr_ui::text::mono::draw(s, r.x, y, &text, 13, *ink)
+                }
+                Piece::Plate(r, radius, fill, line) => {
+                    s.rounded(*r, *radius, thin(*fill));
+                    if let Some(line) = line {
+                        s.border(*r, *radius, 1, *line)
+                    }
+                }
+                Piece::Dashed(r, radius, line) => dashed(s, *r, *radius, *line),
+                Piece::Halo(r, radius, ink) => {
+                    let out = Rect::new(r.x - 3, r.y - 3, r.width + 6, r.height + 6);
+                    s.border(out, radius + 3, 3, *ink)
+                }
+                Piece::Icon(r, name, ink) => icon(s, name, r.x, r.y, r.width, *ink),
+                Piece::Button(r, hit, deed) => {
+                    kit(deed.place).button(s, *r, &deed.button(), state(*r, hit, deed.off))
+                }
+                Piece::Cross(r, hit, off) => kit(Place::Dialog).cross(s, *r, state(*r, hit, *off)),
+                Piece::Well(r, hit, well, bad) => {
+                    let mut at = state(*r, hit, false);
+                    at.focus = now.focus == Some(hit);
+                    kit(Place::Dialog).field(s, *r, *well, at, *bad)
+                }
+                Piece::Entry(r, entry) => {
+                    entry.paint(s, *r, now.focus == Some(&entry.hit));
+                }
+                Piece::Tile {
+                    at,
+                    hit,
+                    radius,
+                    fill,
+                    ink,
+                    mark,
+                    off,
+                } => {
+                    let hot = now.over(*at, clip) && !off;
+                    let id = (at.x, at.y, at.width);
+                    let fill = thin(if hot { fill.1 } else { fill.0 });
+                    let fill = s.ease("tile fill", id, fill, FAST);
+                    s.rounded(*at, *radius, fill);
+                    let ink = if hot { ink.1 } else { ink.0 };
+                    let ink = s.ease("tile ink", id, ink, FAST);
+                    match mark {
+                        Mark::None => {}
+                        Mark::Icon(name, size) => icon(
+                            s,
+                            name,
+                            at.x + (at.width as i32 - *size as i32) / 2,
+                            at.y + (at.height as i32 - *size as i32) / 2,
+                            *size,
+                            ink,
+                        ),
+                        Mark::Letters(text, face) => {
+                            let x = at.x + (at.width as i32 - face.width(text) as i32) / 2;
+                            face.draw(s, x, face.line(at.y, at.height), text, ink)
+                        }
+                    }
+                    if let Some(hit) = hit
+                        && state(*at, hit, *off).focus
+                    {
+                        kit(Place::Dialog).ring(s, *at, *radius)
+                    }
+                }
+                Piece::Switch(r, hit, on) => {
+                    kit(Place::Dialog).switch(s, *r, *on, state(*r, hit, false))
+                }
+                Piece::Person(r, id, presence) => {
+                    self.card_face(s, *r, id, presence, ground);
+                }
+                Piece::Server(r, name, picture, tile) => {
+                    let tile = Tile {
+                        fill: thin(tile.fill),
+                        ..*tile
+                    };
+                    self.card_server(s, *r, name, picture.as_deref(), &tile)
+                }
+                Piece::Sticker(r, name) => crate::login::sticker(s, name, *r),
+                Piece::Scroll(r, inner) => {
+                    let seen = clip.intersection(*r).unwrap_or_default();
+                    s.with_clip(*r, |s| self.paint_card_pieces(s, inner, ground, now, seen));
+                }
+                Piece::Thumb(r, what, at, max) => {
+                    self.paint_settings_bar(s, bar(*r, *at, *max), *what, &self.sheet.grip)
+                }
+                Piece::Group(r, stir, inner) => {
+                    let pose = match stir {
+                        Stir::Faded(share) => Pose::faded(*share as f32 / 100.),
+                        Stir::Rise(name) => {
+                            let there = s.play("card view", name.as_str(), &RISE);
+                            Pose::faded(there).moved(0., 6. * (1. - there))
+                        }
+                    };
+                    let still = matches!(stir, Stir::Faded(_));
+                    let clip = if still { Rect::default() } else { clip };
+                    s.group(pose, *r, |s| {
+                        self.paint_card_pieces(s, inner, ground, now, clip)
+                    });
+                }
+                Piece::Steps(x, y, lit) => steps(s, *x, *y, *lit),
+                Piece::Choice(r, hit, on) => {
+                    let at = state(*r, hit, false);
+                    let line = match (on, at.hot) {
+                        (true, _) => BRAND,
+                        (_, true) => self.appearance.tones.line_strong,
+                        _ => self.appearance.tones.line_subtle,
+                    };
+                    let fill = if *on { soft } else { FIELD };
+                    let fill = s.ease("choice fill", (r.x, r.y), fill, FAST);
+                    let line = s.ease("choice line", (r.x, r.y), line, FAST);
+                    s.rounded(*r, 10, fill);
+                    s.border(*r, 10, 1, line);
+                    if at.focus {
+                        s.border(grown(*r, 4), 14, 2, BRAND);
+                    }
+                }
+                Piece::Dot(r, on) => {
+                    let strong = self.appearance.tones.line_strong;
+                    let line = if *on { BRAND } else { strong };
+                    // 1.5 px: a whole pixel and half of the next.
+                    s.border(*r, r.height / 2, 1, line);
+                    let real = |c: Color| {
+                        let slot = c.role_slot();
+                        slot.map_or(c, |i| self.appearance.colors[usize::from(i)])
+                    };
+                    let line = real(line);
+                    let half = Color::rgba(line.r, line.g, line.b, line.a / 2);
+                    s.border(grown(*r, -1), r.height / 2 - 1, 1, half);
+                    if *on {
+                        s.rounded(grown(*r, -5), r.height / 2 - 5, BRAND);
+                    }
+                }
+                Piece::Tick {
+                    at,
+                    row,
+                    hit,
+                    round,
+                    on,
+                    off,
+                } => {
+                    let kit = kit(Place::Dialog);
+                    let state = state(*row, hit, *off);
+                    if *round {
+                        kit.radio(s, *at, *on, state)
+                    } else {
+                        kit.check(s, *at, *on, state)
+                    }
+                }
+                Piece::Select(r, hit, value, open) => {
+                    let state = state(*r, hit, false);
+                    kit(Place::Dialog).select(s, *r, Some(&Offer::new(value)), "", *open, state)
+                }
+                Piece::Bar(r, done, of) => {
+                    let round = r.height / 2;
+                    s.rounded(*r, round, OVER);
+                    let share = *done as f64 / (*of).max(1) as f64;
+                    let wide = (f64::from(r.width) * share.min(1.)).round() as u32;
+                    let done = Rect::new(r.x, r.y, wide, r.height);
+                    s.with_clip(done, |s| s.rounded(*r, round, BRAND));
+                }
+                Piece::Slot(r, glyph, label, on) => {
+                    let (fill, ink, mark) = match on {
+                        true => (soft, INK, LILAC),
+                        false => (Color::default(), BODY, DIM),
+                    };
+                    let id = (r.x, r.y);
+                    let fill = s.ease("slot fill", id, fill, BASE);
+                    let ink = s.ease("slot ink", id, ink, BASE);
+                    let mark = s.ease("slot mark", id, mark, BASE);
+                    s.rounded(*r, 8, fill);
+                    let high = r.height as i32;
+                    match glyph {
+                        Glyph::Hash => {
+                            let face = Face::regular(15);
+                            let x = r.x + 8 + (16 - face.width("#") as i32) / 2;
+                            face.draw(s, x, face.line(r.y, r.height), "#", mark)
+                        }
+                        Glyph::Speaker => {
+                            icon(s, "speaker", r.x + 9, r.y + (high - 14) / 2, 14, mark)
+                        }
+                    }
+                    let face = Face::regular(13);
+                    let room = r.width.saturating_sub(42);
+                    let label = crate::shell::ellipsize_face(label, face, room);
+                    let y = face.line(r.y, r.height);
+                    face.draw(s, r.x + 34, y, &label, ink);
+                }
+            }
+        }
+    }
+    /// `.av-sm`: a face of 32 px with the person's state on it.
+    fn card_face(&self, s: &mut Surface, r: Rect, id: &str, presence: &str, ground: Color) {
+        if matches!(presence, "offline" | "invisible" | "") {
+            s.rounded(r, r.width / 2, self.appearance.tones.face_away);
+            if !self.draw_avatar(s, id, r) {
+                let index = stellarr_ui::icons::avatar_index(id);
+                stellarr_ui::icons::avatar(s, index, r.x, r.y, r.width);
+            }
+        } else {
+            view::avatar(self, s, r.x, r.y, r.width, id, None);
+        }
+        let tones = &self.appearance.tones;
+        view::presence_dot(s, r.x, r.y, r.width, presence, ground, tones);
+    }
+    /// A server's picture, or its letters on `tile`.
+    fn card_server(
+        &self,
+        s: &mut Surface,
+        r: Rect,
+        name: &str,
+        picture: Option<&str>,
+        tile: &Tile,
+    ) {
+        if picture.is_some_and(|path| self.draw_server_icon(s, path, r)) {
+            return;
+        }
+        s.rounded(r, tile.radius, tile.fill);
+        let letters = initials(name);
+        let x = r.x + (r.width as i32 - tile.face.width(&letters) as i32) / 2;
+        let y = tile.face.line(r.y, r.height);
+        tile.face.draw(s, x, y, &letters, tile.ink);
+    }
+    /// A card's dialog and its stops, for a screen reader. Names and values
+    /// someone typed are read only when they read as names.
+    pub(crate) fn read_card<H: Clone + PartialEq>(
+        &self,
+        tree: &mut Snapshot,
+        card: &Card<H>,
+        focus: Option<&H>,
+    ) {
+        let mut dialog = Node::new(Role::Dialog);
+        dialog.set_modal();
+        dialog.set_label(card.title.as_str());
+        if !card.detail.is_empty() {
+            dialog.set_description(card.detail.clone());
+        }
+        tree.plain(Target::ServerSheet, card.at, dialog);
+        for (k, stop) in card.stops.iter().enumerate() {
+            let role = stop.said.role;
+            let focused = focus == Some(&stop.hit);
+            let node = tree.control(
+                Target::SheetStop(k),
+                stop.at,
+                role,
+                &stop.said.name,
+                focused,
+            );
+            if stop.off {
+                node.set_disabled();
+            }
+            if let Some(on) = stop.said.on {
+                node.set_toggled(Toggled::from(on));
+            }
+            if !stop.said.note.is_empty() {
+                node.set_description(stop.said.note.as_str());
+            }
+            let typed = matches!(
+                role,
+                Role::TextInput | Role::MultilineTextInput | Role::SearchInput
+            );
+            if !typed && !matches!(role, Role::Button | Role::Tab) {
+                node.add_action(Request::Click);
+            }
+            if let Some((_, entry)) = card.entry(&stop.hit).filter(|_| typed) {
+                let whole = Draft {
+                    body: entry.body.clone(),
+                    caret: entry.caret,
+                    anchor: (!entry.picked.is_empty()).then_some(entry.picked.start),
+                };
+                let area = role == Role::MultilineTextInput;
+                tree.typed(&whole, if area { Wrap::Paragraphs } else { Wrap::One });
+            }
+        }
+    }
+}
+
+/// The first letters of a name's first two words, or the first two of the only
+/// one.
+pub(crate) fn initials(name: &str) -> String {
+    let mut words = name.split_whitespace();
+    let first = words.next().unwrap_or("").chars();
+    let letters: String = match words.next() {
+        None => first.take(2).collect(),
+        Some(second) => first.take(1).chain(second.chars().take(1)).collect(),
+    };
+    letters.to_uppercase()
+}
+/// Code cut to `width` with an ellipsis.
+fn cut_code(text: &str, width: u32) -> String {
+    use stellarr_ui::text::mono;
+    if mono::width(text, 13) <= width {
+        return text.to_owned();
+    }
+    let mut kept = text.to_owned();
+    while !kept.is_empty() && mono::width(&format!("{kept}…"), 13) > width {
+        kept.pop();
+    }
+    format!("{kept}…")
+}
+/// The scrollbar of a box scrolled `at` of `max`, if it scrolls.
+fn bar(view: Rect, at: i32, max: i32) -> Option<Bar> {
+    let tall = view.height as i32 + max;
+    (max > 0 && view.height > 0).then_some(Bar { view, tall, at })
+}
+/// A pixel's dashes round a box, 3 on and 2 off as Chrome lays them.
+fn dashed(s: &mut Surface, r: Rect, radius: u32, line: Color) {
+    let (k, w, h) = (radius as i32, r.width as i32, r.height as i32);
+    let mut run = |from: i32, to: i32, at: &dyn Fn(i32, u32) -> Rect| {
+        let mut x = from;
+        while x < to {
+            s.fill(at(x, (to - x).min(3) as u32), line);
+            x += 5;
+        }
+    };
+    run(k, w - k, &|x, n| Rect::new(r.x + x, r.y, n, 1));
+    run(k, w - k, &|x, n| Rect::new(r.x + x, r.y + h - 1, n, 1));
+    run(k, h - k, &|y, n| Rect::new(r.x, r.y + y, 1, n));
+    run(k, h - k, &|y, n| Rect::new(r.x + w - 1, r.y + y, 1, n));
+    // Three dashes of each corner's arc, measured at a radius of 10.
+    for (x, y, wide) in [(0, 7, 3), (0, 2, 4), (5, 0, 3)] {
+        let part = |n: i32| (n * k + 5) / 10;
+        let (x, y, wide) = (part(x), part(y), part(wide));
+        for (right, low) in [(false, false), (true, false), (false, true), (true, true)] {
+            let x = if right { w - x - wide } else { x };
+            let y = if low { h - y - wide } else { y };
+            let part = Rect::new(r.x + x, r.y + y, wide as u32, wide as u32);
+            s.with_clip(part, |s| s.border(r, radius, 1, line));
+        }
+    }
+}
+/// The mark's three bars, 3 px apart in a row 16 high: 9, 16 and 12 px tall,
+/// the first `lit` of them in the accent.
+fn steps(s: &mut Surface, x: i32, y: i32, lit: usize) {
+    for (i, tall) in [9, 16, 12].into_iter().enumerate() {
+        let ink = if i < lit { BRAND } else { LINE };
+        let ink = s.ease("step", i, ink, SLOW);
+        let bar = Rect::new(x + i as i32 * 8, y + (16 - tall as i32) / 2, 5, tall);
+        s.rounded(bar, 2, ink);
+    }
+}
+/// `r` with `by` more on every side.
+fn grown(r: Rect, by: i32) -> Rect {
+    let size = |n: u32| (n as i32 + 2 * by).max(0) as u32;
+    Rect::new(r.x - by, r.y - by, size(r.width), size(r.height))
+}
+
+#[cfg(test)]
+mod tests;

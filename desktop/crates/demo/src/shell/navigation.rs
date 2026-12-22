@@ -46,6 +46,10 @@ impl ChatScene {
     pub fn active_server(&self) -> usize {
         self.shell.server
     }
+    /// The channels and categories the rail stands on.
+    pub(crate) fn rail_layout(&self) -> Option<&Layout> {
+        self.shell.navigation.as_ref().map(|n| &*n.layout)
+    }
     pub fn rename_server(&mut self, i: usize, name: String) {
         if let Some(label) = self.shell.servers.get_mut(i) {
             label.clone_from(&name);

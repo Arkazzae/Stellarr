@@ -40,6 +40,9 @@ impl ChatScene {
         if !self.server_sheet_in_front() {
             return false;
         }
+        if self.dialog_here() {
+            return self.dialog_focus(k);
+        }
         let f = self.sheet_frame();
         let Some((r, hit, scrolls)) = Self::sheet_stops(&f).into_iter().nth(k) else {
             return false;
@@ -56,6 +59,9 @@ impl ChatScene {
     pub(crate) fn accessible_server_sheet(&self, tree: &mut Snapshot) {
         if self.accessible_crop_card(tree) {
             return;
+        }
+        if self.dialog_here() {
+            return self.accessible_dialog(tree);
         }
         let f = self.sheet_frame();
         let s = &self.sheet;

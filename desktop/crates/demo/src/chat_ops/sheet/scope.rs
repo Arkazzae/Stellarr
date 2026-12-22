@@ -199,6 +199,7 @@ impl ChatScene {
             self.sheet.kind = if kind == "voice" { "voice" } else { "text" };
             self.sheet.place = section;
             self.sheet.focus = Some(Hit::Field(0));
+            self.show_new_row();
         }
         true
     }
@@ -209,6 +210,7 @@ impl ChatScene {
         }
         if self.sheet.scope == Scope::NewSection {
             self.sheet.focus = Some(Hit::Field(0));
+            self.show_new_row();
         }
         true
     }

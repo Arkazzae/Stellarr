@@ -9,6 +9,7 @@ pub(crate) mod agenda;
 mod ask;
 mod attachments;
 mod board;
+pub(crate) mod card;
 pub(crate) mod cards;
 mod clips;
 pub(crate) mod parts;
