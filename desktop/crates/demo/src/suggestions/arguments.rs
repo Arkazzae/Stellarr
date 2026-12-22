@@ -4,13 +4,14 @@
 //! opens; typing over a picked person lets go of them.
 use super::bot_name::BotName;
 use super::commands::{Base, Flow, Hint, SLIDE, wide};
+use super::offer::Offer;
 use super::registry::{Entry, What};
 use super::*;
 use crate::accessibility::typed::Wrap;
 use crate::composer::{self, Go, Look, Site};
 use crate::editor::caret_left;
 use std::borrow::Cow;
-use stellarr_ui::icons::draw as icon;
+use stellarr_ui::icons::{draw as icon, list_arrow};
 use stellarr_ui::text::{centred, in_input};
 
 /// `.commandName`, and the words of `.arg i`.
@@ -39,7 +40,7 @@ struct Field {
 }
 
 pub(super) struct Active {
-    entry: Entry,
+    pub entry: Entry,
     /// Typed after a slash, not chosen from the plus: going back leaves
     /// "/name" in the field to edit.
     typed: bool,
@@ -47,7 +48,7 @@ pub(super) struct Active {
     /// The composer it stands in.
     desk: Desk,
     fields: Vec<Field>,
-    current: usize,
+    pub current: usize,
     /// The argument and the words the list of people last answered, and
     /// whether Escape put it away for them.
     seen: Option<(usize, String)>,
@@ -55,7 +56,9 @@ pub(super) struct Active {
     pressed: Option<Part>,
     /// The button with the keys, which the next Enter presses: one a reader
     /// moved to, or the bot's name Shift+Tab went back to.
-    held: Option<Part>,
+    pub held: Option<Part>,
+    /// The words a true-or-false argument offers.
+    pub offer: Offer,
 }
 
 /// What the row depends on besides its width.
@@ -206,9 +209,14 @@ impl Active {
     }
     /// What is typed in the argument with the keys. A bot's command may
     /// have none.
-    fn words(&self) -> &str {
+    pub fn words(&self) -> &str {
         let field = self.fields.get(self.current);
         field.map_or("", |field| &field.words.body)
+    }
+    /// What is typed in each argument.
+    pub fn values(&self) -> Vec<String> {
+        let words = self.fields.iter().map(|field| &field.words.body);
+        words.cloned().collect()
     }
     fn typed<'a>(&'a self, i: usize, ime: &'a str, face: Face) -> Typed<'a> {
         Typed {
@@ -260,6 +268,14 @@ impl Active {
     fn label(&self, i: usize) -> i32 {
         wide(LABEL, &self.entry.args[i].label) + 15 * 64
     }
+    /// What a browser's arrow takes from the words of argument `i`, in 64ths
+    /// of a pixel: its box is 1.34 em. An empty one's placeholder goes under.
+    fn arrow(&self, i: usize, ime: &str, face: Face) -> i32 {
+        if !self.entry.boolean(i) || self.typed(i, ime, face).text().is_empty() {
+            return 0;
+        }
+        (134 * 64 * face.size() as i32 + 50) / 100
+    }
     /// The bot's name and each chip in `space` pixels, after the command's
     /// name, and the number of lines.
     fn flow(&self, space: i32, fit: Fit, ime: &str) -> (Option<Spread>, Vec<Spread>, i32) {
@@ -287,7 +303,8 @@ impl Active {
             } else {
                 &text
             };
-            let words = (wide(face, shown) + 16 * 64).max(least);
+            let words = wide(face, shown) + self.arrow(i, ime, face) + 16 * 64;
+            let words = words.max(least);
             chips.push(put((2 * 64 + self.label(i) + words).min(space - 2 * pad)));
         }
         let last = chips.last().or(bot.as_ref());
@@ -324,15 +341,11 @@ impl Active {
             let x = left(x);
             let (from, end) = (px(x), px(x + wide));
             let words = px(x + self.label(i) + 8 * 64);
+            let past = px(x + wide - 10 * 64 - self.arrow(i, ime, fit.face()));
             let y = top + line * (high + GAP);
             (
                 Rect::new(from, y, (end - from) as u32, high as u32),
-                Rect::new(
-                    words,
-                    y + 1,
-                    (end - 10 - words).max(0) as u32,
-                    high as u32 - 2,
-                ),
+                Rect::new(words, y + 1, (past - words).max(0) as u32, high as u32 - 2),
             )
         };
         // It stands at the top of its line, which without a chip is as tall
@@ -357,7 +370,7 @@ impl Active {
 
 impl ChatScene {
     /// The command in the open field, if one is there.
-    fn command(&self) -> Option<&Active> {
+    pub(super) fn command(&self) -> Option<&Active> {
         let active = self.suggestions.active.as_ref()?;
         (self.on_screen(&active.desk) && !self.wordless()).then_some(active)
     }
@@ -385,6 +398,14 @@ impl ChatScene {
     fn argument_laid(&self, active: &Active) -> Laid {
         let fit = self.argument_fit(self.geometry.w);
         active.lay(self.field_box(), fit, &self.preedit)
+    }
+    /// Where the argument with the keys is typed in its chip.
+    pub(super) fn argument_field(&self, active: &Active) -> Option<Rect> {
+        let laid = self.argument_laid(active);
+        let &(chip, words) = laid.chips.get(active.current)?;
+        let (left, right) = (words.x - 7, chip.x + chip.width as i32);
+        let wide = (right - left).max(0) as u32;
+        Some(Rect::new(left, chip.y, wide, chip.height))
     }
     pub(super) fn argument_part(&self, (x, y): (i32, i32)) -> Option<Part> {
         let active = self.command()?;
@@ -459,6 +480,7 @@ impl ChatScene {
             dismissed: false,
             pressed: None,
             held: None,
+            offer: Offer::default(),
         });
         self.enter_keys();
         self.follow_argument();
@@ -537,12 +559,13 @@ impl ChatScene {
             return;
         };
         active.current = i.min(active.fields.len().saturating_sub(1));
+        active.offer = Offer::default();
         // A picked person closes the list even where the keys stay.
         active.seen = None;
         self.follow_argument();
         self.refit();
     }
-    fn edit_argument(&mut self, edit: impl FnOnce(&mut Draft, usize) -> Option<String>) {
+    pub(super) fn edit_argument(&mut self, edit: impl FnOnce(&mut Draft, usize) -> Option<String>) {
         let sent = self.suggestions.out.is_some();
         let Some(active) = &mut self.suggestions.active else {
             return;
@@ -560,6 +583,7 @@ impl ChatScene {
                 field.words = Draft::kept(&before);
             } else {
                 field.person = None;
+                active.offer = Offer::of(!field.words.body.is_empty());
             }
         }
         if let Some(copied) = copied {
@@ -574,9 +598,8 @@ impl ChatScene {
         };
         // A bot's command stays in the field until the server has taken it.
         if let What::Bot(command) = &active.entry.what {
-            let typed = active.fields.iter().map(|field| field.words.body.clone());
             let (command, base) = (command.clone(), active.base.clone());
-            return self.give_command(&command, &typed.collect::<Vec<_>>(), base);
+            return self.give_command(&command, &active.values(), base);
         }
         let Some(active) = self.suggestions.active.take() else {
             return;
@@ -805,6 +828,7 @@ impl ChatScene {
             active.held = Some(part).filter(|part| !matches!(part, Part::Chip(_)));
             if let Part::Chip(i) = part {
                 active.current = i;
+                active.offer = Offer::default();
                 self.follow_argument();
                 self.refit();
             }
@@ -830,6 +854,7 @@ impl ChatScene {
         if let Some((i, caret)) = place {
             self.preedit.clear();
             active.current = i;
+            active.offer = Offer::of(true);
             if let Some(caret) = caret {
                 let words = &mut active.fields[i].words;
                 (words.caret, words.anchor) = (caret, None);
@@ -911,6 +936,15 @@ impl ChatScene {
                 let typed = active.typed(i, &self.preedit, fit.face());
                 let lit = here && keys && self.caret_lit(s);
                 typed.paint(s, words, active.placeholder(i), here && keys, lit);
+                // What offers words has the browser's arrow at its end, while
+                // it has the keys or the pointer.
+                let shows = here && keys || hot == Some(Part::Chip(i));
+                if shows && active.entry.boolean(i) && self.suggestions.out.is_none() {
+                    let size = fit.face().size();
+                    let x = r.x + r.width as i32 - 10 - size as i32;
+                    let y = r.y + (100 * r.height - 66 * size + 100) as i32 / 200;
+                    list_arrow(s, x, y, size, INK);
+                }
             }
         });
         let (r, on) = (laid.cancel, hot == Some(Part::Cancel));

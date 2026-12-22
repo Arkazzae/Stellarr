@@ -15,6 +15,7 @@ mod bot_name;
 mod commands;
 mod giving;
 mod matching;
+mod offer;
 pub(crate) mod people;
 mod registry;
 mod running;
@@ -86,6 +87,8 @@ pub(super) struct Suggestions {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Spot {
     Person(usize),
+    /// One of the two words of a true-or-false argument.
+    Word,
     Row(usize),
     /// A command that cannot run now.
     Blocked(usize),
@@ -191,7 +194,8 @@ impl ChatScene {
     }
     /// A list or the sheet is open, and takes the keys.
     pub(super) fn suggesting(&self) -> bool {
-        self.command_sheet().is_some() || self.choosing() || self.naming()
+        let listing = self.choosing() || self.naming() || self.offering();
+        listing || self.command_sheet().is_some()
     }
     /// The list of people stands over the field. The commands are what the
     /// field opened a list for, so theirs goes first.
@@ -475,6 +479,8 @@ impl ChatScene {
             Rect::new(0, 0, self.geometry.w, self.geometry.h)
         } else if self.naming() {
             self.people_card()
+        } else if let Some(card) = self.offer_card() {
+            card
         } else {
             self.list_rect()
         }
@@ -483,7 +489,10 @@ impl ChatScene {
     /// `(x, y)`, so that nothing under it answers the pointer.
     pub(crate) fn under_list(&self, x: i32, y: i32) -> bool {
         if self.suggesting() {
-            return self.suggestion_rect().contains(x, y);
+            let over = self.suggestion_rect().contains(x, y);
+            if over || !self.offering() {
+                return over;
+            }
         }
         (self.argument_hint()).is_some_and(|hint| hint.rect.contains(x, y))
     }
@@ -497,6 +506,9 @@ impl ChatScene {
             && let Some(i) = self.suggestions.people.at(self.people_card(), at)
         {
             return Some(Spot::Person(i));
+        }
+        if self.offered_at(at).is_some() {
+            return Some(Spot::Word);
         }
         if self.over_command_bot() {
             return Some(Spot::Command(Part::Bot));
@@ -533,7 +545,9 @@ impl ChatScene {
             return self.command_sheet_event(event);
         }
         if self.commanding() {
-            return self.people_event(event, now) || self.argument_event(event, now);
+            return self.people_event(event, now)
+                || self.offer_event(event, now)
+                || self.argument_event(event, now);
         }
         self.command_list_event(event, now)
     }
@@ -544,17 +558,17 @@ impl ChatScene {
         if !self.suggesting() || covered {
             return None;
         }
-        let (p, naming) = (&self.suggestions, self.naming());
-        let (name, card, selected, rows) = if naming {
+        let (p, choosing) = (&self.suggestions, self.choosing());
+        let (name, card, selected, rows) = if self.naming() {
             let (card, people) = (self.people_card(), &p.people);
             let rows = people.spoken(card);
             let name = web!("composer.mentionPeople");
             (name, card, Some(people.selected), rows)
-        } else if self.choosing() {
+        } else if choosing {
             let (card, rows) = self.spoken_commands(tree);
             (web!("composer.commands.list"), card, p.list.selected, rows)
         } else {
-            return None;
+            self.spoken_offer()?
         };
         let mut list = Node::new(Role::ListBox);
         list.set_label(name);
@@ -570,12 +584,12 @@ impl ChatScene {
             node.add_action(accesskit::Action::Click);
             node.set_selected(Some(i) == selected);
             node.set_position_in_set(i);
-            if !naming {
+            if choosing {
                 p.list.tell(node, i)
             }
         }
         tree.leave(outer);
-        if !naming {
+        if choosing {
             self.accessible_command_bot(tree, false)
         }
         selected.map(|i| first + i)
@@ -583,7 +597,7 @@ impl ChatScene {
     /// A reader picked the `i`th row; the Enter that follows takes it.
     pub(super) fn focus_suggestion(&mut self, i: usize) -> bool {
         if !self.naming() {
-            return self.choosing() && self.point_command(i);
+            return self.light_offer(i) || self.choosing() && self.point_command(i);
         }
         let people = &mut self.suggestions.people;
         let there = i < people.found.len();
@@ -611,7 +625,8 @@ impl ChatScene {
         if self.choosing() {
             self.paint_list(s)
         } else if self.commanding() {
-            self.paint_argument_hint(s)
+            self.paint_argument_hint(s);
+            self.paint_offer(s)
         }
     }
 }

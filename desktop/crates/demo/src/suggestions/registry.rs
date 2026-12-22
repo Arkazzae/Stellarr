@@ -412,6 +412,14 @@ impl Entry {
             format!("{} · {}", bot.name, bot.slug)
         })
     }
+    /// Whether the `i`th argument is true or false.
+    pub fn boolean(&self, i: usize) -> bool {
+        let What::Bot(command) = &self.what else {
+            return false;
+        };
+        let option = command.options.get(i);
+        option.is_some_and(|option| option.kind == "boolean")
+    }
     /// Why what was typed for the `i`th argument cannot be used. The command
     /// does not run while there is a reason.
     pub fn problem(&self, i: usize, typed: &str) -> Option<&'static str> {

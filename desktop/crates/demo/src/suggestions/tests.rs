@@ -596,6 +596,93 @@ fn a_bots_name_beside_its_command_opens_its_card() {
     assert_eq!(value("dni").as_deref(), Some("2"));
 }
 #[test]
+fn a_true_or_false_argument_offers_its_two_words() {
+    let mut c = scene(1280);
+    c.suggestions.request = Some((0, 1));
+    let option = |name: &str, kind: &str| Field {
+        name: name.into(),
+        kind: kind.into(),
+        required: true,
+        description: "Co?".into(),
+    };
+    c.receive_commands(
+        1,
+        vec![BotCommand {
+            installation_id: "one".into(),
+            name: "pogoda".into(),
+            description: "Prognoza".into(),
+            bot: Bot {
+                name: "Chmurka".into(),
+                slug: String::new(),
+                author_id: "chmurka".into(),
+            },
+            options: vec![option("jutro", "boolean"), option("miasto", "string")],
+        }],
+    );
+    let bot = c.suggestions.bots[0].clone();
+    let entry = registry::Entry::of(&registry::What::Bot(bot));
+    c.begin(entry, Default::default(), false);
+    let told = |c: &ChatScene, i: usize| {
+        let active = c.suggestions.active.as_ref().unwrap();
+        (active.current, active.values()[i].clone())
+    };
+    let chip = |c: &ChatScene| {
+        let active = c.suggestions.active.as_ref().unwrap();
+        c.argument_field(active).unwrap()
+    };
+    // The keys' coming opens nothing, an arrow does, and the next one picks.
+    assert!(!c.suggesting());
+    key(&mut c, Key::Down);
+    assert!(c.offering() && c.focus_suggestion(1));
+    key(&mut c, Key::Down);
+    let tree = Snapshot::new(1., None, Some(&c));
+    let rows = tree
+        .items
+        .iter()
+        .filter(|i| i.node.role() == Role::ListBoxOption);
+    let rows: Vec<_> = rows
+        .map(|i| (i.node.label().unwrap().to_owned(), i.node.is_selected()))
+        .collect();
+    let row = |word: &str, lit| (word.to_owned(), Some(lit));
+    assert_eq!(rows, [row("true", true), row("false", false)]);
+    key(&mut c, Key::Enter);
+    assert!(!c.offering() && c.commanding());
+    assert_eq!(told(&c, 0), (0, "true".into()));
+    // The browser's arrow has 1.34 em after the word.
+    let word = Face::new(13, 400).width("true");
+    let wide = chip(&c).width;
+    assert!((word + 33..=word + 36).contains(&wide), "{wide} for {word}");
+    // Typing narrows it, whatever the case, and Escape closes it alone.
+    key(&mut c, Key::SelectAll);
+    write(&mut c, "AL");
+    assert_eq!(c.spoken_offer().unwrap().3.len(), 1);
+    key(&mut c, Key::Escape);
+    assert!(!c.offering() && c.commanding());
+    write(&mut c, "x");
+    assert!(!c.offering(), "neither has it");
+    // Tab takes the lit word and goes on.
+    key(&mut c, Key::SelectAll);
+    write(&mut c, "f");
+    key(&mut c, Key::Up);
+    c.event(Event::Tab { reverse: false }, 0);
+    assert_eq!(told(&c, 0), (1, "false".into()));
+    key(&mut c, Key::Down);
+    assert!(!c.offering(), "a town is any word");
+    // A press in the field opens it, and one on a word takes the word.
+    c.event(Event::Tab { reverse: true }, 0);
+    let field = chip(&c);
+    press(&mut c, field);
+    key(&mut c, Key::SelectAll);
+    key(&mut c, Key::Delete);
+    assert!(!c.offering());
+    let field = chip(&c);
+    press(&mut c, field);
+    let first = c.spoken_offer().unwrap().3[0].0.unwrap();
+    press(&mut c, first);
+    assert_eq!(told(&c, 0), (0, "true".into()));
+    assert!(!c.offering() && c.field_keys());
+}
+#[test]
 fn a_command_without_options_stands_in_the_phones_field() {
     let mut c = scene(390);
     c.suggestions.request = Some((0, 1));

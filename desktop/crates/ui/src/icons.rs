@@ -146,6 +146,42 @@ fn arrow(w: u32, h: u32) -> Vec<u8> {
     mask
 }
 
+/// Tells [`list_arrow`]'s mask from an icon's.
+const LISTS: u64 = 1 << 50;
+/// How much of the size of a field's words its arrow is wide.
+const LIST_ARROW: f32 = 0.66;
+
+/// The arrow a browser draws at the end of a field that offers words, whose
+/// own are of `size`.
+pub fn list_arrow(s: &mut Surface, x: i32, y: i32, size: u32, color: Color) {
+    let (wide, tall) = list_box(size);
+    let r = s.device(Rect::new(x, y, wide, tall));
+    if r.width == 0 || r.height == 0 {
+        return;
+    }
+    let key = (TAG, LISTS | u64::from(r.width) << 16 | u64::from(r.height));
+    let color = s.resolve(color);
+    s.device_mask(r, key, color, || list_mask(size, r.width, r.height));
+}
+/// The whole pixels it takes: its three sides are equal.
+fn list_box(size: u32) -> (u32, u32) {
+    let side = LIST_ARROW * size as f32;
+    (side.ceil() as u32, (side * 0.75_f32.sqrt()).ceil() as u32)
+}
+fn list_mask(size: u32, w: u32, h: u32) -> Vec<u8> {
+    use swash::zeno::{Mask, Transform};
+    let ((wide, tall), side) = (list_box(size), LIST_ARROW * size as f32);
+    let (middle, foot) = (side / 2., side * 0.75_f32.sqrt());
+    let (mask, _) = Mask::new(format!("M0 0H{side}L{middle} {foot}Z").as_str())
+        .transform(Some(Transform::scale(
+            w as f32 / wide as f32,
+            h as f32 / tall as f32,
+        )))
+        .size(w, h)
+        .render();
+    mask
+}
+
 /// A square mask turned a quarter against the clock.
 fn quarter_back(mask: &[u8], side: usize) -> Vec<u8> {
     (0..side * side)
@@ -302,6 +338,19 @@ mod tests {
         let ours = arrow(FIELD_ARROW.0, FIELD_ARROW.1);
         for (i, (a, b)) in ours.iter().zip(chrome.as_flattened()).enumerate() {
             assert!(a.abs_diff(*b) <= 16, "{i}: {a} {b}");
+        }
+    }
+    /// How much of each row Chrome 159 covered of a field's of 13 px, in
+    /// hundredths of a pixel.
+    #[test]
+    fn the_arrow_of_a_field_with_a_list_is_the_browsers() {
+        let chrome = [800, 687, 569, 450, 337, 225, 112, 14];
+        let (w, h) = list_box(13);
+        assert_eq!((w, h), (9, 8));
+        let ours = list_mask(13, w, h);
+        for (row, covered) in ours.chunks(w as usize).zip(chrome) {
+            let sum: u32 = row.iter().map(|&a| u32::from(a)).sum();
+            assert!((sum * 100 / 255).abs_diff(covered) <= 12, "{sum} {covered}");
         }
     }
     #[test]
