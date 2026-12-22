@@ -14,6 +14,7 @@ impl ChatScene {
         // holds the sheet; only that is read.
         if self.accessible_theme_question(tree)
             || self.accessible_css(tree)
+            || self.accessible_bring(tree)
             || self.accessible_security_step(tree)
             || self.accessible_crop_card(tree)
         {
@@ -180,7 +181,8 @@ impl ChatScene {
         if !self.appearance.open {
             return false;
         }
-        if let Some(moved) = self.theme_question_focus(k).or_else(|| self.css_focus(k)) {
+        let over = self.theme_question_focus(k).or_else(|| self.css_focus(k));
+        if let Some(moved) = over.or_else(|| self.bring_focus(k)) {
             return moved;
         }
         let l = self.settings_layout();

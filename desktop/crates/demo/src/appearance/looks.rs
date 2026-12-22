@@ -12,6 +12,7 @@ use std::sync::LazyLock;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use stellarr_client::chat_ops::appearance::Imported;
 mod access;
+mod bring;
 mod css;
 mod layout;
 mod paint;
@@ -20,6 +21,7 @@ mod stage;
 mod tests;
 pub(super) use access::role;
 pub(super) use paint::Part;
+use stage::Dress;
 
 /// The person's own palette among the tiles.
 const OWN: usize = PRESETS.len();
@@ -42,6 +44,8 @@ pub(super) enum Knob {
     Css,
     Save,
     Load,
+    /// The dialog that brings a BetterDiscord theme over.
+    Bring,
     /// Whether the wallpaper goes into the saved file.
     Picture,
     /// Opens the full palette, or closes it.
@@ -112,6 +116,9 @@ pub(super) struct Looks {
     /// to lose: it is asked about once the card closes.
     pick: Option<(usize, String)>,
     css: Option<css::Editor>,
+    pub bring: Option<bring::Dialog>,
+    /// The same once it is closed: opened again it shows what it did.
+    brought: Option<bring::Dialog>,
     /// The wallpaper is to be left out of the file.
     bare: bool,
     pub file_note: Option<Note>,
@@ -304,6 +311,11 @@ impl ChatScene {
                 self.action = Some(Action::ImportTheme);
                 return;
             }
+            Knob::Bring => {
+                let kept = looks.brought.take();
+                looks.bring = Some(kept.unwrap_or_else(bring::Dialog::new));
+                return;
+            }
             Knob::Picture => {
                 looks.bare = !looks.bare;
                 return;
@@ -415,7 +427,12 @@ impl ChatScene {
             }
         });
     }
+    /// Takes what was read, from a file or for the BetterDiscord dialog.
     pub fn receive_theme_file(&mut self) -> bool {
+        let brought = self.receive_brought();
+        self.receive_look_file() || brought
+    }
+    fn receive_look_file(&mut self) -> bool {
         let looks = &mut self.appearance.looks;
         let Some(rx) = &looks.file else {
             return false;
@@ -505,6 +522,9 @@ impl ChatScene {
         }
         if self.appearance.looks.css.is_some() {
             return self.css_event(e);
+        }
+        if self.appearance.looks.bring.is_some() {
+            return self.bring_event(e);
         }
         if let Event::Move(x, y) = e {
             self.pointer = Some((*x, *y));

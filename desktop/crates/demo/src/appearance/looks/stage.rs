@@ -9,6 +9,15 @@ const RADIUS: u32 = 14;
 const RAIL: i32 = 60;
 const SIDE: i32 = 176;
 
+/// What the miniature wears: a theme's lines, and whether it shows the
+/// account's wallpaper.
+pub(super) struct Dress<'a> {
+    pub tones: &'a Tones,
+    pub wall: bool,
+    /// What its place leaves out of where it begins, in 64ths of a pixel.
+    pub rest: i32,
+}
+
 /// Where a line of text stands in the middle of `height` pixels from `y`,
 /// which begin `rest` 64ths later.
 fn line(size: u32, y: i32, height: u32, rest: i32) -> LineBox {
@@ -18,9 +27,8 @@ fn line(size: u32, y: i32, height: u32, rest: i32) -> LineBox {
 }
 
 impl ChatScene {
-    /// `rest` is what `r` leaves out of where it begins, in 64ths of a pixel.
-    pub(super) fn paint_miniature(&self, s: &mut Surface, r: Rect, rest: i32) {
-        let a = &self.appearance;
+    /// `dress` has to be the surface's palette too.
+    pub(super) fn paint_miniature(&self, s: &mut Surface, r: Rect, dress: &Dress) {
         let phone = self.geometry.w < 768;
         let edge = r.x + 1 + if phone { 0 } else { RAIL + SIDE };
         let end = r.x + r.width as i32;
@@ -34,7 +42,7 @@ impl ChatScene {
             (end - 1 - edge).max(0) as u32,
             within.height,
         );
-        let picture = self.wallpaper_sample(s, within);
+        let picture = dress.wall && self.wallpaper_sample(s, within);
         if !picture {
             s.rounded(r, RADIUS, ROOM);
         }
@@ -44,21 +52,25 @@ impl ChatScene {
                 s.with_clip(left, |s| s.rounded(within, RADIUS - 1, CANVAS));
             }
             let part = Rect::new(side, within.y, SIDE as u32, within.height);
-            self.surface(s, part, PANEL);
+            if picture {
+                self.surface(s, part, PANEL)
+            } else {
+                s.fill(part, PANEL)
+            }
             let line = Rect::new(edge - 1, within.y, 1, within.height);
-            s.fill(line, a.tones.line_subtle);
+            s.fill(line, dress.tones.line_subtle);
         }
         if picture {
             self.surface(s, inside, ROOM);
             // What the pane stands on.
             s.outside_corners(within, RADIUS - 1, PANEL);
         }
-        s.border(r, RADIUS, 1, a.tones.line_subtle);
+        s.border(r, RADIUS, 1, dress.tones.line_subtle);
         if !phone {
             self.paint_stage_rail(s, rail, r.y + 1);
-            self.paint_stage_side(s, side, r.y + 1, rest);
+            self.paint_stage_side(s, side, r.y + 1, dress.rest);
         }
-        s.with_clip(inside, |s| self.paint_stage_room(s, inside, rest));
+        s.with_clip(inside, |s| self.paint_stage_room(s, inside, dress));
     }
     fn paint_stage_rail(&self, s: &mut Surface, x: i32, y: i32) {
         let face = Face::new(12, 600);
@@ -115,8 +127,8 @@ impl ChatScene {
             view::label_face(s, left + mark + 6, line, end, name, face, ink);
         }
     }
-    fn paint_stage_room(&self, s: &mut Surface, r: Rect, rest: i32) {
-        let tones = &self.appearance.tones;
+    fn paint_stage_room(&self, s: &mut Surface, r: Rect, dress: &Dress) {
+        let Dress { tones, rest, .. } = *dress;
         let end = r.x + r.width as i32;
         let foot = r.y + r.height as i32;
         let head = line(15, r.y, 43, rest);
@@ -144,8 +156,13 @@ impl ChatScene {
             ];
             let mut y = field.y - 8;
             let third = web!("theme.previewMessageThree");
-            y = self.paint_stage_block(s, feed, y, ("podglad-nils", "Nils", "19:06"), &[third]);
-            self.paint_stage_block(s, feed, y, ("podglad-ada", "Ada", "19:04"), &words);
+            let soft = tones.accent_soft;
+            let (nils, ada) = (
+                ("podglad-nils", "Nils", "19:06"),
+                ("podglad-ada", "Ada", "19:04"),
+            );
+            y = self.paint_stage_block(s, feed, y, nils, &[third], soft);
+            self.paint_stage_block(s, feed, y, ada, &words, soft);
         });
     }
     /// One person's messages, ending at `foot`. Gives where they begin.
@@ -156,6 +173,7 @@ impl ChatScene {
         foot: i32,
         (id, name, time): (&str, &str, &str),
         words: &[&'static str],
+        soft: Color,
     ) -> i32 {
         const HEAD: i32 = 24;
         const FACE: i32 = 40;
@@ -201,7 +219,7 @@ impl ChatScene {
                 let high = style.size * 126 / 100 + 2;
                 let at = y + (leading - high as i32) / 2;
                 let pill = Rect::new(x, at, mention, high);
-                s.rounded(pill, 4, self.appearance.tones.accent_soft);
+                s.rounded(pill, 4, soft);
                 bold.draw(s, x + 3, y + style.text(), "@Ada", LILAC);
             }
             face.draw(s, x + lead, y + style.text(), line, INK);

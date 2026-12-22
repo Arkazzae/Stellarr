@@ -173,6 +173,10 @@ pub enum Action {
     /// Picks an audio file for a new sound in the server settings.
     BrowseSound,
     ImportTheme,
+    /// Picks a BetterDiscord theme's file.
+    PickTheme,
+    /// Reads a BetterDiscord theme or its wallpaper.
+    ReadTheme(stellarr_client::chat_ops::appearance::better_discord::Ask),
     /// Asks where to write the theme, with this name for the file.
     ExportTheme(String),
     Social(stellarr_client::social::Op),

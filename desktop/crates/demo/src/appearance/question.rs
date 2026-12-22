@@ -21,6 +21,8 @@ pub(super) enum Asked {
     Discard,
     /// The theme of a file that was read and holds.
     File(Box<Imported>),
+    /// The theme the BetterDiscord dialog shows.
+    Bring,
     /// The picture that came in a theme file, and how it is shown.
     FileWallpaper(Arc<[u8]>, Backdrop),
     RemoveWallpaper,
@@ -61,6 +63,7 @@ impl Question {
                 )
             },
             Asked::File(_) => replace(web!("theme.file.replaceDetail")),
+            Asked::Bring => replace(web!("theme.bd.replaceDetail")),
             Asked::FileWallpaper(..) => controls::Question {
                 no: web!("theme.file.wallpaperSkip"),
                 ..ask(
@@ -106,6 +109,7 @@ impl ChatScene {
             Asked::Fork(role, code) => self.fork_palette(role, &code),
             Asked::Discard => self.discard_palette(),
             Asked::File(theme) => self.take_theme(*theme),
+            Asked::Bring => self.take_brought(),
             Asked::FileWallpaper(data, shown) => {
                 self.change_wallpaper(Task::Upload(Source::Bytes(data), Some(shown)))
             }

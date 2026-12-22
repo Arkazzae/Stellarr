@@ -436,56 +436,55 @@ impl ChatScene {
         self.paint_theme_question(s);
     }
     fn paint_decor(&self, s: &mut Surface, l: &Layout) {
-        let rule = self.appearance.tones.line_subtle;
         for (i, d) in l.decor.iter().enumerate() {
-            let dy = l.lift(i);
-            match d {
-                Decor::Group(r) => {
-                    let r = Rect::new(r.x, r.y - dy, r.width, r.height);
-                    s.rounded(r, 14, ROOM);
-                    s.border(r, 14, 1, rule);
+            self.paint_decor_part(s, d, l.lift(i))
+        }
+    }
+    /// One decoration, `dy` higher than it was laid out.
+    pub(super) fn paint_decor_part(&self, s: &mut Surface, d: &Decor, dy: i32) {
+        let rule = self.appearance.tones.line_subtle;
+        match d {
+            Decor::Group(r) => {
+                let r = Rect::new(r.x, r.y - dy, r.width, r.height);
+                s.rounded(r, 14, ROOM);
+                s.border(r, 14, 1, rule);
+            }
+            Decor::Rule(r) => s.fill(Rect::new(r.x, r.y - dy, r.width, r.height), rule),
+            Decor::Text(x, y, end, text, face, color) => {
+                view::label_face(s, *x, y - dy, *end, text, *face, *color)
+            }
+            Decor::Wrap(r, text, face, line, color) => {
+                let top = r.y - dy + centred_in(face.size(), 100 * line, *line);
+                for (i, row) in face.wrap(text, r.width).enumerate() {
+                    face.draw(s, r.x, top + (*line * i as u32) as i32, row, *color);
                 }
-                Decor::Rule(r) => s.fill(Rect::new(r.x, r.y - dy, r.width, r.height), rule),
-                Decor::Text(x, y, end, text, face, color) => {
-                    view::label_face(s, *x, y - dy, *end, text, *face, *color)
-                }
-                Decor::Wrap(r, text, face, line, color) => {
-                    let top = r.y - dy + centred_in(face.size(), 100 * line, *line);
-                    for (i, row) in face.wrap(text, r.width).enumerate() {
-                        face.draw(s, r.x, top + (*line * i as u32) as i32, row, *color);
-                    }
-                }
-                Decor::Input(r) => s.rounded(Rect::new(r.x, r.y - dy, r.width, r.height), 8, FIELD),
-                Decor::Icon(x, y, size, name, color) => icon(s, name, *x, y - dy, *size, *color),
-                Decor::Glyph(r, name) => {
-                    s.rounded(
-                        Rect::new(r.x, r.y - dy, r.width, r.height),
-                        r.width / 2,
-                        self.appearance.tones.surface_hover,
-                    );
-                    let side = r.width / 2;
-                    let (x, y) = (
-                        r.x + (r.width - side) as i32 / 2,
-                        r.y - dy + (r.height - side) as i32 / 2,
-                    );
-                    icon(s, name, x, y, side, BODY)
-                }
-                Decor::Face(r, id) => view::avatar(self, s, r.x, r.y - dy, r.width, id, None),
-                Decor::Blocked(r, i) => {
-                    self.paint_blocked_face(s, Rect::new(r.x, r.y - dy, r.width, r.height), *i)
-                }
-                Decor::Bio(r) => {
-                    self.paint_bio_preview(s, Rect::new(r.x, r.y - dy, r.width, r.height))
-                }
-                Decor::Card(r) => {
-                    self.paint_card_bio(s, Rect::new(r.x, r.y - dy, r.width, r.height))
-                }
-                Decor::Voice(r, part) => {
-                    self.paint_voice_part(s, Rect::new(r.x, r.y - dy, r.width, r.height), part)
-                }
-                Decor::Looks(r, part) => {
-                    self.paint_looks_part(s, Rect::new(r.x, r.y - dy, r.width, r.height), part)
-                }
+            }
+            Decor::Input(r) => s.rounded(Rect::new(r.x, r.y - dy, r.width, r.height), 8, FIELD),
+            Decor::Icon(x, y, size, name, color) => icon(s, name, *x, y - dy, *size, *color),
+            Decor::Glyph(r, name) => {
+                s.rounded(
+                    Rect::new(r.x, r.y - dy, r.width, r.height),
+                    r.width / 2,
+                    self.appearance.tones.surface_hover,
+                );
+                let side = r.width / 2;
+                let (x, y) = (
+                    r.x + (r.width - side) as i32 / 2,
+                    r.y - dy + (r.height - side) as i32 / 2,
+                );
+                icon(s, name, x, y, side, BODY)
+            }
+            Decor::Face(r, id) => view::avatar(self, s, r.x, r.y - dy, r.width, id, None),
+            Decor::Blocked(r, i) => {
+                self.paint_blocked_face(s, Rect::new(r.x, r.y - dy, r.width, r.height), *i)
+            }
+            Decor::Bio(r) => self.paint_bio_preview(s, Rect::new(r.x, r.y - dy, r.width, r.height)),
+            Decor::Card(r) => self.paint_card_bio(s, Rect::new(r.x, r.y - dy, r.width, r.height)),
+            Decor::Voice(r, part) => {
+                self.paint_voice_part(s, Rect::new(r.x, r.y - dy, r.width, r.height), part)
+            }
+            Decor::Looks(r, part) => {
+                self.paint_looks_part(s, Rect::new(r.x, r.y - dy, r.width, r.height), part)
             }
         }
     }

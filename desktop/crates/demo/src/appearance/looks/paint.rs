@@ -89,7 +89,15 @@ impl ChatScene {
     }
     pub(in crate::appearance) fn paint_looks_part(&self, s: &mut Surface, r: Rect, part: &Part) {
         match part {
-            Part::Stage(rest) => self.paint_miniature(s, r, *rest),
+            Part::Stage(rest) => {
+                let a = &self.appearance;
+                let dress = Dress {
+                    tones: &a.tones,
+                    wall: true,
+                    rest: *rest,
+                };
+                self.paint_miniature(s, r, &dress)
+            }
             Part::Track => self.kit(Place::Sheet, ROOM).track(s, r),
         }
     }
@@ -361,13 +369,14 @@ impl ChatScene {
         });
     }
     /// What lies over the pane: the colour card or what the thing under the
-    /// pointer means, and the CSS dialog.
+    /// pointer means, and the dialogs.
     pub(in crate::appearance) fn draw_looks_layers(&self, s: &mut Surface, l: &Layout) {
         if self.appearance.page != Page::Appearance {
             return;
         }
         self.paint_look_layer(s, l);
         self.paint_css(s);
+        self.paint_bring(s);
     }
     fn paint_look_layer(&self, s: &mut Surface, l: &Layout) {
         let a = &self.appearance;

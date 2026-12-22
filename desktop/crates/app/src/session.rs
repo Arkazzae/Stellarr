@@ -2,6 +2,7 @@ use crate::drafts::{Mirror, Rooms};
 use crate::notices::Place;
 use crate::{Cause, both};
 use std::env;
+use stellarr_client::chat_ops::appearance::better_discord::Ask;
 use stellarr_client::images::{Frame, PhotoResult};
 use stellarr_client::live::{Page, Read, Target};
 use stellarr_client::tr;
@@ -1040,6 +1041,18 @@ impl Session {
                         let _ = wake.send_event(crate::Wake::Client);
                     });
                 }
+            }
+            Action::PickTheme => {
+                let picker = rfd::FileDialog::new().add_filter("CSS", &["css"]);
+                if let Some(path) = picker.pick_file() {
+                    return self.act(now, Action::ReadTheme(Ask::File(path)), true);
+                }
+            }
+            Action::ReadTheme(ask) => {
+                let wake = self.wake.clone();
+                chat.read_theme(ask, move || {
+                    let _ = wake.send_event(crate::Wake::Client);
+                });
             }
             Action::ExportTheme(name) => {
                 let picker = rfd::FileDialog::new().add_filter("Stellarr", &["json"]);

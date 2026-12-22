@@ -180,6 +180,7 @@ impl ChatScene {
                 .icon("download", 15)
                 .busy(writing || self.look_uploading() == Some(true)),
             Knob::Load => plain(web!("theme.file.load")).icon("upload", 15),
+            Knob::Bring => plain(web!("theme.bd.open")).icon("sparkle", 15),
             Knob::Show => plain(web!("theme.wallpaper.show")),
             Knob::Choose => {
                 let label = if self.has_wallpaper() {
@@ -286,6 +287,12 @@ impl ChatScene {
                 None,
             );
         }
+        r.rule();
+        let copy = [
+            (web!("theme.bd.row"), LABEL),
+            (web!("theme.bd.rowDetail"), SENTENCE),
+        ];
+        self.look_buttons(r, &copy, &[Knob::Bring]);
         r.rule();
         let board = Rect::new(r.x(), r.y(), r.w(), 48);
         let name = web!("theme.fullPalette");

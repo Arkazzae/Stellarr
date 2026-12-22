@@ -4,6 +4,7 @@
 //! stylesheets are read as Discord's own page would show them (`cascade.rs`)
 //! and never run, and nothing in them is fetched but the stylesheets they
 //! import. The wallpaper waits until the person asks for it.
+mod ask;
 mod cascade;
 mod condition;
 mod net;
@@ -15,6 +16,8 @@ mod sheet;
 mod sources;
 #[cfg(test)]
 mod tests;
+
+pub use ask::{Answer, Ask, Asked};
 
 use super::{Custom, ROLES, file};
 use cascade::Evaluation;

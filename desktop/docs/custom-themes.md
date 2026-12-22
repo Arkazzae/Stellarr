@@ -17,6 +17,12 @@ Konto ma jedną własną paletę. Powstaje, gdy pod **Pełna paleta** zmienisz k
 
 **Zapisz do pliku** zapisuje paletę z akcentem jako `.stellarr-theme.json`, bez źródła CSS i ustawień czytelności. Przełącznik **Tapeta w pliku** dołącza obraz z konta razem z przyciemnieniem i rozmyciem. **Wczytaj z pliku** przyjmuje plik do 12 MiB. O tapetę z pliku aplikacja pyta osobno, bo obraz trafia na konto i zastępuje poprzedni. Natywny interfejs korzysta z 16 wspólnych kolorów, więc część z 18 ról widać tylko w palecie i w pliku.
 
+## Motywy z BetterDiscord
+
+**Przenieś motyw** czyta plik `.theme.css`, bezpośredni link, stronę motywu w BetterDiscord albo repozytorium GitHuba. Można też wpisać nazwę i wybrać z wyników. Z motywu trafiają do Stellarr kolory, akcent i, za osobną zgodą, tapeta. Okno pokazuje podgląd, listę tego, co przeniesiono i pominięto, a nic się nie zmienia przed **Zastosuj**.
+
+Arkusze motywu są czytane, ale nigdy uruchamiane. Razem z importowanymi mogą mieć do 4 MiB, a ich wczytanie trwa najwyżej 25 sekund. Klient WWW pobiera je przez serwer Stellarr, a pulpit bezpośrednio, więc serwis z motywem widzi adres IP tej osoby. Zapytania idą tylko przez HTTPS pod publiczne adresy, bez ciasteczek i danych konta, z pominięciem systemowego proxy. Tapeta jest pobierana po **Zastosuj** i tylko gdy ją włączono, zapisuje się na koncie i zastępuje poprzednią.
+
 ## Weryfikacja z katalogu desktop
 
 ```sh

@@ -290,11 +290,17 @@ fn the_miniature_shows_the_wallpaper_inside_its_corners() {
     let white = Wallpaper::new(4, 4, vec![255; 64]);
     c.set_wallpaper(Wall::Here(white.unwrap()));
     let colors = c.appearance.colors;
+    let tones = Tones::of(&c.appearance.current, false);
+    let dress = Dress {
+        tones: &tones,
+        wall: true,
+        rest: 0,
+    };
     let r = Rect::new(10, 10, 640, 268);
     let mut s = Surface::new(660, 288);
     s.with_palette(colors, |s| {
         s.clear(PANEL);
-        c.paint_miniature(s, r, 0);
+        c.paint_miniature(s, r, &dress);
     });
     let at = |x: i32, y: i32| {
         let i = ((r.y + y) * 660 + r.x + x) as usize * 4;

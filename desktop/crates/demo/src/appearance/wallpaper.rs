@@ -17,6 +17,8 @@ pub(super) const WALLPAPER: Picture = Picture::Wallpaper;
 pub(super) enum Task {
     /// The new picture, and how it is shown when a file says so.
     Upload(Source, Option<Backdrop>),
+    /// The picture of the theme in the BetterDiscord dialog.
+    Bring(Source),
     Remove,
     /// The theme as a file at this place, with the picture in it.
     Export(std::path::PathBuf),
@@ -58,7 +60,9 @@ impl ChatScene {
         let request = match &self.appearance.picture {
             None => return,
             Some(Task::Remove) => Request::Wallpaper(None),
-            Some(Task::Upload(source, _)) => Request::Wallpaper(Some(source.clone())),
+            Some(Task::Upload(source, _) | Task::Bring(source)) => {
+                Request::Wallpaper(Some(source.clone()))
+            }
             Some(Task::Export(path)) => {
                 let theme = Box::new(self.appearance.current.clone());
                 let address = self.account_wallpaper().unwrap_or_default().to_owned();
@@ -90,10 +94,18 @@ impl ChatScene {
             }
             ResultView::Error(error) => {
                 let why = language::worker_message(error);
+                if let (Task::Bring(..), Some(dialog)) = (&task, &mut looks.bring) {
+                    return dialog.refuse(why);
+                }
                 return looks.tell(of_file, Some((why, true)));
             }
             _ => return,
         };
+        // The dialog says nothing of it, and it is closed by then.
+        if matches!(task, Task::Bring(_)) {
+            self.take_account(account);
+            return self.finish_brought(placeholder);
+        }
         if first_frame {
             looks.tell(of_file, Some((web!("theme.wallpaper.firstFrame"), false)));
         }
