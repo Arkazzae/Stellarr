@@ -312,6 +312,15 @@ impl Card {
             inline::erase(&mut g.id);
         }
     }
+    /// What a reader hears of it where it has no control of its own.
+    pub(super) fn told(&self) -> String {
+        match &self.kind {
+            Kind::Page(_) => format!("{} ({})", self.title, self.host),
+            Kind::Video(label) if self.title.is_empty() => label.clone(),
+            Kind::Video(label) => format!("{} ({label})", self.title),
+            Kind::Gif(g) => g.notice(None).map_or_else(|| g.alt(), str::to_owned),
+        }
+    }
     /// The server's copy of the page's picture, by its path.
     pub(super) fn thumb(&self) -> Option<&str> {
         self.thumb.as_deref()

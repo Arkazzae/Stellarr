@@ -928,6 +928,14 @@ fn a_held_gif_comes_by_hand_and_only_in_its_channel() {
     assert!(!c.gifs.fetches("Xy1"));
 }
 #[test]
+fn a_message_of_a_gif_alone_is_told_by_it() {
+    let mut c = channel_with("https://orbit.example/g/star-1");
+    c.gifs.provider = Some(stellarr_client::gifs::fixture().0);
+    c.apply_gif_cards(0);
+    let told = c.channel_log().rows.pop().unwrap().1;
+    assert!(told.contains("GIF z serwisu"), "{told}");
+}
+#[test]
 fn a_gif_takes_its_own_room_and_opens_with_its_address() {
     let page = "https://orbit.example/g/star-1";
     let mut c = channel_with(page);

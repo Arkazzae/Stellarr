@@ -4,6 +4,7 @@ use super::*;
 use crate::accessibility::live::{Log, Place, TAIL};
 use crate::accessibility::{Snapshot, Target};
 use crate::chat_ops::{parts::Stands, plays};
+use crate::embeds::Card;
 use crate::inline::access::headed;
 use crate::inline::stops::Stop;
 use accesskit::{Action as Request, HasPopup, Node, Role, Toggled};
@@ -95,11 +96,13 @@ impl Row {
             headed(&[pin], body)
         }
     }
-    /// The words with what hangs under them: a poll with its answers and the
-    /// files by name. `apart` leaves out what has nodes of its own in the
-    /// channel: the poll, the pictures and the players.
+    /// The words with what hangs under them: the cards of its links, a poll
+    /// with its answers and the files by name. `apart` leaves out what has
+    /// nodes of its own in the channel: the cards, the poll, the pictures and
+    /// the players.
     fn whole(&self, apart: bool) -> String {
         let mut body = self.spoken_body();
+        let cards = self.cards().iter().filter(|_| !apart).map(Card::told);
         let poll = self.wire().and_then(|m| m.poll.as_ref());
         let poll = poll.into_iter().filter(|_| !apart).flat_map(|p| {
             let answers = p.answers.iter().map(|a| a.text.clone());
@@ -109,7 +112,7 @@ impl Row {
         let files = files
             .filter(|f| !apart || self.stands(f) == Stands::Card)
             .map(attached);
-        for words in poll.chain(files) {
+        for words in cards.chain(poll).chain(files) {
             if !body.is_empty() {
                 body.push('\n');
             }
