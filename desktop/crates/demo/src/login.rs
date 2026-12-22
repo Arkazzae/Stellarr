@@ -948,6 +948,11 @@ impl Login {
         )
     }
 
+    /// Whether that one is for a secret.
+    pub(crate) fn on_secret(&self) -> bool {
+        matches!(self.focus.focused, Some(Id::Field(f)) if !f.read())
+    }
+
     fn rect(&self, id: Id) -> Option<Rect> {
         self.hits().into_iter().find(|h| h.id == id).map(|h| h.rect)
     }

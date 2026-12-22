@@ -364,7 +364,8 @@ impl ChatScene {
         if matches!(event, Event::Down | Event::Secondary) {
             self.hush_titles(matches!(event, Event::Down))
         }
-        let redraw = self.pointer_event(&event)
+        let redraw = self.call_key(&event)
+            || self.pointer_event(&event)
             || self.menu_event(&event)
             || self.voice_event(&event)
             || self.bar_event(&event)
@@ -814,9 +815,15 @@ mod tests {
         assert!(scene.typing() && scene.ime_position().is_some());
         let there = scene.with_popout(|c| (c.typing(), c.ime_position()));
         assert_eq!(there, Some((false, None)));
+        // A card over the messages keeps no key from the call.
+        scene.voice.as_mut().unwrap().toggle_talk_mode();
         scene.show_card(1);
-        assert!(scene.block_talk());
-        assert_eq!(scene.with_popout(|c| c.block_talk()), Some(false));
+        assert!(scene.shell.card.is_some() && !scene.block_talk());
+        let held = |s: &ChatScene| s.voice.as_ref().unwrap().held;
+        scene.event(key(Key::Talk(true)), 0);
+        assert!(held(&scene));
+        scene.event(key(Key::Talk(false)), 0);
+        assert!(!held(&scene) && scene.shell.card.is_some());
     }
 
     /// A panel open in one window leaves the other its keys and its own

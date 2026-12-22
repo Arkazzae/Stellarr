@@ -17,11 +17,16 @@ impl ChatScene {
             _ => {}
         }
     }
-    /// Whether a card, the search or a private field keeps the talk key. They
-    /// are the main window's, so it always works over the stage in its own.
+    /// Whether what has the keyboard keeps the talk key, however it is held:
+    /// a password, a recovery code or another field for a secret. Anywhere
+    /// else it works as on the web, over a card or a dialog too, but for a
+    /// single key where something is typed. The fields are the main window's,
+    /// so it always works over the stage in its own.
     pub fn block_talk(&self) -> bool {
         !self.in_popout()
-            && (self.shell.card.is_some() || self.tools.is_open() || self.social.private_fields())
+            && (self.social.private_fields()
+                || self.tools_secret()
+                || self.account_sheet_in_front() && self.account_sheet_secret())
     }
 }
 #[cfg(test)]
@@ -52,5 +57,32 @@ mod tests {
             }
         }
         assert!(!s.shell.media_open, "they open nothing");
+    }
+    /// The talk key works over a dialog, where a single one is typed in a
+    /// field, and a field for a secret keeps even one held with Ctrl.
+    #[test]
+    fn voice_talk_key_is_kept_by_a_field_for_a_secret_alone() {
+        let mut s = ChatScene::connected(
+            1100,
+            680,
+            "Stellarr".into(),
+            "QA".into(),
+            vec!["ogólny".into()],
+        );
+        assert!(s.typing(), "the message field has the keyboard");
+        let rows = vec![
+            ("Zapisz".to_owned(), Pick::Copy("x".into())),
+            ("Kod".to_owned(), Pick::Field(0)),
+        ];
+        s.tools.show("", "", rows);
+        s.tools.form.fields = vec![Draft::default()];
+        let keeps = |s: &ChatScene| (s.typing(), s.block_talk());
+        assert_eq!(keeps(&s), (false, false));
+        s.event(Event::Tab { reverse: false }, 0);
+        assert_eq!(keeps(&s), (true, false));
+        s.tools.form.private = true;
+        assert_eq!(keeps(&s), (true, true));
+        s.event(Event::Tab { reverse: false }, 0);
+        assert_eq!(keeps(&s), (false, false));
     }
 }

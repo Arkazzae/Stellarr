@@ -1201,6 +1201,11 @@ impl ChatScene {
             _ => Cursor::Default,
         })
     }
+    /// Whether one of its fields has the keyboard, a time's and the count too.
+    pub(super) fn event_sheet_typing(&self) -> bool {
+        let sheet = self.event_sheet();
+        sheet.is_some_and(|sheet| sheet.draft(sheet.focus).is_some())
+    }
     /// Where an input method puts its window. A browser keeps them out of a
     /// time and a number.
     pub(super) fn event_sheet_ime(&self) -> Option<(i32, i32)> {
@@ -1517,11 +1522,15 @@ mod tests {
         c.event(Event::Text("v".into()), 0);
         let set = |c: &mut ChatScene, field| c.event_sheet_mut().unwrap().focus = field;
         assert_eq!(c.event_sheet().unwrap().name.body, "v");
-        // A button and a time have no words, nor has the message field now.
+        // A button has no words and a time only figures, and nothing goes to
+        // the message field now.
         c.focus.focused = Some(Control::Input);
-        for field in [Field::Day, Field::Start] {
+        for (field, typed) in [(Field::Day, false), (Field::Start, true)] {
             set(&mut c, field);
-            assert!(c.typing() && c.ime_position().is_none(), "{field:?}");
+            assert!(
+                c.typing() == typed && c.ime_position().is_none(),
+                "{field:?}"
+            );
         }
         set(&mut c, Field::About);
         c.event(Event::Text("v".into()), 0);

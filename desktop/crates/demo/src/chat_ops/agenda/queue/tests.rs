@@ -405,7 +405,18 @@ fn the_letter_that_talks_goes_into_the_words() {
     // The list has no words until some are changed, nor has the message
     // field under it.
     c.focus.focused = Some(Control::Input);
+    assert!(!c.typing() && c.ime_position().is_none());
+    // A question over it has buttons alone.
+    press(&mut c, Spot::Delete(0));
+    assert!(c.ask_answers().is_some() && !c.typing());
+    c.event(Event::Key(Key::Escape), 0);
+    // The days of its other card take no figures, and the time does.
+    press(&mut c, Spot::Move(0));
+    assert!(!c.typing());
+    let (_, when) = c.queue_mut().unwrap().moving.as_mut().unwrap();
+    when.focus = when::Spot::Pick(Part::Time);
     assert!(c.typing() && c.ime_position().is_none());
+    c.event(Event::Key(Key::Escape), 0);
     press(&mut c, Spot::Edit(0));
     c.event(Event::Key(Key::End), 0);
     assert!(c.typing() && c.ime_position().is_some());

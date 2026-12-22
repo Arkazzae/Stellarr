@@ -1070,6 +1070,23 @@ impl ChatScene {
         let import = self.tools.import.as_ref();
         import.is_some_and(|w| w.focus == Some(Hit::Token))
     }
+    /// Whether one of the web's fields or boxes has the keyboard.
+    pub(crate) fn import_typing(&self) -> bool {
+        let focus = self.tools.import.as_ref().and_then(|w| w.focus);
+        matches!(
+            focus,
+            Some(
+                Hit::Token
+                    | Hit::Source
+                    | Hit::Name
+                    | Hit::Search
+                    | Hit::Channel(_)
+                    | Hit::Kept(_)
+                    | Hit::Day
+                    | Hit::Threads
+            )
+        )
+    }
     /// Where an input method puts its window, while a name or a search of the
     /// import has the keyboard. A browser keeps them out of a password.
     pub(crate) fn import_ime(&self) -> Option<(i32, i32)> {

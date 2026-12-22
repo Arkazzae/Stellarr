@@ -1262,7 +1262,7 @@ mod tests {
         // A button has no words, nor has the message field under the sheet.
         c.focus.focused = Some(Control::Input);
         while matches!(tab(&mut c), Part::Question | Part::Answer(_)) {}
-        assert!(c.typing() && c.ime_position().is_none());
+        assert!(!c.typing() && c.ime_position().is_none());
     }
     #[test]
     fn an_answer_takes_an_emoji_and_lets_go_of_it() {

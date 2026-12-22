@@ -157,6 +157,11 @@ impl ChatScene {
             .or_else(|| self.event_sheet_ime())
             .or_else(|| self.queue_ime())
     }
+    /// Whether what is typed goes into a form, its times and numbers with it,
+    /// which take no input method.
+    pub(crate) fn agenda_typing(&self) -> bool {
+        self.agenda_ime().is_some() || self.event_sheet_typing() || self.queue_time_typing()
+    }
     /// The field of several lines on the open sheet, with the pointer.
     pub(crate) fn agenda_words(&self) -> Option<Written<'_>> {
         self.agenda_open().then_some(())?;

@@ -489,9 +489,9 @@ impl ChatScene {
         )
     }
     /// Whether a key without Ctrl, Alt or Meta belongs to what is being typed,
-    /// as the web's `isEditableTarget`: a field has the keyboard, or a sheet
-    /// with fields of its own is open over the chat. The stage's own window
-    /// has one field, the soundboard's search.
+    /// as the web's `isEditableTarget`: a field has the keyboard, over the
+    /// chat as well as in it. The stage's own window has one field, the
+    /// soundboard's search.
     pub fn typing(&self) -> bool {
         if self.in_popout() {
             return self.board_ime().is_some();
@@ -502,12 +502,19 @@ impl ChatScene {
         if self.account_sheet_in_front() {
             return self.account_sheet_typing();
         }
-        self.ime_position().is_some()
+        // An open dialog has the keyboard, not the field under it.
+        let over = self.tools.is_open() && self.shell.card.is_none();
+        let field = if over {
+            self.account_ime().or_else(|| self.board_ime())
+        } else {
+            self.ime_position()
+        };
+        field.is_some()
             || self.grid_has_keys()
-            || self.tools.is_open()
+            || self.tools_typing()
             || self.role_colour_typing()
             || self.activity_search_keys()
-            || self.social_typing()
+            || !over && self.social_typing()
     }
     /// The event as what has the keyboard takes it: a list, a slider or a page
     /// has the key that Ctrl is held with.
@@ -519,8 +526,8 @@ impl ChatScene {
             event
         }
     }
-    /// Whether the keys go to words in a field: a dialog in the way is
-    /// `typing` with any of its controls.
+    /// Whether the keys go to words in a field: a dialog's times and numbers
+    /// are `typing` as well.
     fn words_have_keys(&self) -> bool {
         if self.in_popout() {
             return self.board_ime().is_some();

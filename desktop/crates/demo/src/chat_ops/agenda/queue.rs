@@ -1184,6 +1184,11 @@ impl ChatScene {
             None => Cursor::Default,
         })
     }
+    /// Whether the time in the card for another time has the keyboard.
+    pub(super) fn queue_time_typing(&self) -> bool {
+        let moving = self.queue().and_then(|q| q.moving.as_ref());
+        moving.is_some_and(|(_, when)| when.focus == when::Spot::Pick(Part::Time))
+    }
     /// Where an input method puts its window.
     pub(super) fn queue_ime(&self) -> Option<(i32, i32)> {
         (self.queue()?.focus == Some(Spot::Field)).then_some(())?;

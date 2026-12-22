@@ -7,12 +7,38 @@ pub(super) struct Form {
     pub fields: Vec<Draft>,
 }
 
+impl ChatScene {
+    /// Whether what is typed goes into the open dialog, as the web's fields
+    /// have it: its answer, a field of its form, or one of the import's.
+    pub(crate) fn tools_typing(&self) -> bool {
+        if self.tools.ask.is_some() {
+            return self.ask_ime().is_some();
+        }
+        self.tools.is_open()
+            && (!self.tools.hint.is_empty()
+                || self.tools.form_field().is_some()
+                || self.import_typing()
+                || self.agenda_typing())
+    }
+    /// Whether that field is for a secret.
+    pub(crate) fn tools_secret(&self) -> bool {
+        self.import_token_keys() || self.tools.form.private && self.tools.form_field().is_some()
+    }
+}
+
 impl Tools {
+    /// The field of the form that has the keyboard.
+    fn form_field(&self) -> Option<usize> {
+        match self.choices.get(self.selected) {
+            Some((_, Pick::Field(i))) => Some(*i),
+            _ => None,
+        }
+    }
     pub(super) fn field_input(&mut self, e: &Event) -> bool {
-        let Some((_, Pick::Field(i))) = self.choices.get(self.selected) else {
+        let Some(i) = self.form_field() else {
             return false;
         };
-        let Some(f) = self.form.fields.get_mut(*i) else {
+        let Some(f) = self.form.fields.get_mut(i) else {
             return false;
         };
         match e {

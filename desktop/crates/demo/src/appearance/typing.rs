@@ -79,6 +79,19 @@ impl ChatScene {
             _ => false,
         }
     }
+    /// Whether that is for a secret: a password, a code, a recovery key.
+    pub(crate) fn account_sheet_secret(&self) -> bool {
+        if self.security_step_open() {
+            return self.security_step().is_some_and(crate::Login::on_secret);
+        }
+        if self.appearance.encryption.asks() {
+            return self.appearance.encryption.on_field();
+        }
+        // A password of the page itself: the one field with no input method.
+        matches!(self.appearance.focus, Some(Target::Slot(..)))
+            && self.account_sheet_typing()
+            && self.account_sheet_ime().is_none()
+    }
     /// A dialog or a card of the Appearance pane is open over it.
     pub(super) fn looks_covered(&self) -> bool {
         self.appearance.page == Page::Appearance && self.appearance.looks.covered()

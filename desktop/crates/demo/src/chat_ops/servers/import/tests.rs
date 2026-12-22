@@ -144,6 +144,7 @@ fn opened(width: u32, height: u32) -> ChatScene {
 /// Up to the choice of a server.
 fn found(c: &mut ChatScene, names: &[&str]) {
     click(c, Hit::Token);
+    assert!(c.typing() && c.block_talk());
     write(c, "dummy.secret");
     key(c, Key::Enter);
     assert!(matches!(asked(c), Task::Servers));
@@ -168,6 +169,9 @@ fn a_whole_import_from_the_token_to_the_new_server() {
     assert!(!works(&c, Hit::Next));
     chosen(&mut c, 3);
     assert_eq!(wizard(&c).name.body, "Klub Nocny");
+    // The name takes a letter that talks, and the button nothing.
+    click(&mut c, Hit::Name);
+    assert!(c.typing() && !c.block_talk());
     // Nothing is chosen for the person: neither channels nor messages.
     assert!(!works(&c, Hit::Next));
     click(&mut c, Hit::All);

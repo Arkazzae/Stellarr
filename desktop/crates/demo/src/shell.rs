@@ -1634,9 +1634,33 @@ impl ChatScene {
     pub(super) fn call_hit(&self) -> Option<Control> {
         self.share_question_hit().or_else(|| self.stage_hit())
     }
-    /// The call's keys, which work wherever the keyboard is, and the question
-    /// before a share, which lies over the window. The stage in its room has
-    /// `call_view_event`.
+    /// The keys of a person's own for the call, which hears them before
+    /// anything on the screen, as the web's listeners do: the talk key is let
+    /// go whatever has opened since it was pressed.
+    pub(crate) fn call_key(&mut self, event: &Event) -> bool {
+        let Some(v) = &mut self.voice else {
+            return false;
+        };
+        match event {
+            Event::Key(Key::VoiceCommand(n)) if v.current.is_some() => match n {
+                0 => v.mute(),
+                1 => v.deafen(),
+                2 => v.toggle_camera(),
+                _ => {}
+            },
+            Event::Key(Key::VoiceCommand(_)) => {}
+            Event::Key(Key::Talk(down)) => v.talk(*down),
+            Event::Key(Key::VoiceLeave) => self.call_press(Hangup),
+            Event::Blur => {
+                v.stop_talking();
+                return false;
+            }
+            _ => return false,
+        }
+        true
+    }
+    /// The call's other keys, and the question before a share, which lies
+    /// over the window. The stage in its room has `call_view_event`.
     pub(super) fn voice_event(&mut self, event: &Event) -> bool {
         // An open panel goes first.
         if self.pop_here().is_some() && self.pop_event(event) {
@@ -1644,28 +1668,6 @@ impl ChatScene {
         }
         // The search holds a key back in the main window alone.
         let searching = self.tools.is_open() && !self.in_popout();
-        if let Some(v) = &mut self.voice {
-            match event {
-                Event::Key(Key::VoiceCommand(n)) => {
-                    // As the web's, whatever is on the screen.
-                    if v.current.is_some() {
-                        match n {
-                            0 => v.mute(),
-                            1 => v.deafen(),
-                            2 => v.toggle_camera(),
-                            _ => {}
-                        }
-                    }
-                    return true;
-                }
-                Event::Key(Key::Talk(down)) => {
-                    v.talk(*down);
-                    return true;
-                }
-                Event::Blur => v.stop_talking(),
-                _ => {}
-            }
-        }
         let asked = self.shell.share_warning;
         // Space presses a button as Enter does.
         let pressed = asked
@@ -1688,7 +1690,6 @@ impl ChatScene {
                 c
             }
             Event::Key(Key::VoiceMute) => Mute,
-            Event::Key(Key::VoiceLeave) => Hangup,
             Event::Key(Key::VoiceStopVideo) => StopVideo,
             Event::Key(Key::VoicePanel) if !searching => Media,
             Event::Key(Key::VoiceDeafen) => Deafen,

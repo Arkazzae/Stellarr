@@ -1035,14 +1035,15 @@ fn a_letter_that_talks_is_typed_in_the_forms_and_the_steps() {
     click(&mut c, Target::Input(0));
     let r = c.security_control(Target::Input(0)).unwrap();
     let (x, y) = c.ime_position().expect("a place for its window");
-    assert!(c.typing() && r.contains(x, y));
+    assert!(c.typing() && !c.block_talk() && r.contains(x, y));
     compose(&mut c, "にほ");
     assert!(c.ime_position().unwrap().0 > x);
     c.draw(&mut Surface::recorder(1280, 800));
     compose(&mut c, "");
-    // The password under it takes the letter too, and no input method.
+    // The password under it takes the letter too, and no input method. Not
+    // even a key held with Ctrl talks from there.
     click(&mut c, Target::Input(1));
-    assert!(c.typing() && c.ime_position().is_none());
+    assert!(c.typing() && c.block_talk() && c.ime_position().is_none());
     compose(&mut c, "x");
     c.event(Event::Text("v".into()), 0);
     assert!(c.preedit.is_empty());
@@ -1054,7 +1055,7 @@ fn a_letter_that_talks_is_typed_in_the_forms_and_the_steps() {
     c.answer_security(true);
     c.take_action();
     c.security_told(Told::Password(None));
-    assert!(c.typing() && c.ime_position().is_none());
+    assert!(c.typing() && c.block_talk() && c.ime_position().is_none());
     compose(&mut c, "x");
     c.event(Event::Text("v".into()), 0);
     c.event(Event::Key(Key::Enter), 0);

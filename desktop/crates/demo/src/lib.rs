@@ -815,7 +815,11 @@ impl ChatScene {
     }
     fn handle_event(&mut self, event: Event, now_ms: u64) -> bool {
         use Control::*;
-        if self.pointer_event(&event) || self.ring_key(&event) || self.consent_event(&event) {
+        if self.call_key(&event)
+            || self.pointer_event(&event)
+            || self.ring_key(&event)
+            || self.consent_event(&event)
+        {
             return true;
         }
         match event {

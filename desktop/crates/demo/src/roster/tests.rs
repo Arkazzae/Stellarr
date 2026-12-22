@@ -414,6 +414,23 @@ fn stale_target_or_withdrawn_right_never_acts() {
     assert!(s.shell.menu.is_none());
 }
 
+/// The menu has the keyboard when the talk key comes up, and the call hears it.
+#[test]
+fn a_menu_opened_while_talking_lets_go_of_the_talk_key() {
+    use stellarr_client::voice::Update;
+    let mut s = people(1440, 900);
+    let v = s.voice.as_mut().unwrap();
+    v.select(Some(0));
+    v.update(Update::Connected(1));
+    v.toggle_talk_mode();
+    let held = |s: &ChatScene| s.voice.as_ref().unwrap().held;
+    s.event(Event::Key(Key::Talk(true)), 0);
+    assert!(held(&s));
+    assert!(s.member_menu("Emil Polak", ROW, rect(&s, Control::Person(1))));
+    s.event(Event::Key(Key::Talk(false)), 0);
+    assert!(!held(&s) && s.menu_here());
+}
+
 #[test]
 fn kick_asks_first_and_rechecks_the_member_when_confirmed() {
     let mut s = people(1440, 900);
