@@ -8,6 +8,7 @@
 //! [`ChatScene::crop_picture`] opens it over the settings it was asked from.
 use super::*;
 use crate::accessibility::{Snapshot, Target as Access};
+use crate::appearance::rows::snap;
 use crate::controls::{Button, Look, Place as Kind, Range, State};
 use accesskit::{Live, Node, Role};
 use std::cell::RefCell;
@@ -215,7 +216,7 @@ fn within(r: Rect, radius: u32, x: i32, y: i32) -> bool {
     r.contains(x, y) && dx * dx + dy * dy <= i64::from(radius).pow(2)
 }
 fn title_face() -> Face {
-    Face::new(20, 700)
+    Face::new(20, 700).tracking(-5)
 }
 fn small() -> Face {
     Face::new(13, 400)
@@ -459,7 +460,9 @@ impl ChatScene {
             corners: card.radius(window),
             zoom: Rect::new(
                 left + label as i32,
-                top + adjust + (button - SLIDER) as i32 / 2,
+                // The label round it is a line tall, whose halves leave the
+                // slider a 64th of a pixel higher.
+                top + adjust + snap(rest + 32 * (button - SLIDER) as i32 - 1),
                 slider,
                 SLIDER,
             ),

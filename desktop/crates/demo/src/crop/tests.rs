@@ -128,6 +128,10 @@ fn the_card_stands_where_the_web_has_it() {
         let r = inside(l.zoom);
         let off = (r.x.abs_diff(zoom.0), r.width.abs_diff(zoom.1));
         assert!(off.0 <= 1 && off.1 <= 2, "{r:?} {zoom:?}");
+        // 8 px down the row of 32, and just under 7.5 where it begins half a
+        // pixel higher.
+        let half = i32::from(window.0 == 1440);
+        assert_eq!(l.zoom.y - l.centre.y, 8 - half);
         assert_eq!((inside(l.cancel), inside(l.save)), (cancel, save));
         assert_eq!(l.most, 0);
     }
@@ -417,7 +421,8 @@ fn its_buttons_grow_for_a_finger() {
     for r in [l.centre, l.cancel, l.save] {
         assert_eq!(r.height, 44);
     }
-    // The card makes room for them, and the slider stays beside its button.
+    // The card makes room for them, and the slider stays beside its button:
+    // 14 px down the row, which begins half a pixel higher.
     assert_eq!(l.frame.height - mouse.frame.height, 12 + 4);
-    assert_eq!(middle(l.zoom).1, middle(l.centre).1);
+    assert_eq!(l.zoom.y - l.centre.y, 13);
 }
