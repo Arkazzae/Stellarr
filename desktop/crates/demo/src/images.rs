@@ -7,7 +7,7 @@ use stellarr_ui::paint::Picture;
 #[derive(Default)]
 pub(super) struct Images {
     pub(crate) emoji: stellarr_client::images::emoji::Catalog,
-    pub(super) wallpaper: Option<stellarr_client::images::Wallpaper>,
+    pub(super) wallpaper: crate::appearance::wall::Layer,
     /// The account asks for no animations.
     pub(super) reduce: bool,
     /// The system asks for less motion.

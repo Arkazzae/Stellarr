@@ -199,7 +199,7 @@ pub enum Event {
     ProviderProof(Vec<String>),
     ReducedMotion(bool),
     DeveloperMode(bool),
-    Wallpaper(Option<images::Wallpaper>),
+    Wallpaper(images::Wall),
     Photo(String, images::PhotoResult),
     Social(social::View),
     Direct(social::Message),

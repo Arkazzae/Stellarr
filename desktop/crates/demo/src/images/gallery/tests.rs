@@ -1,5 +1,5 @@
 use super::*;
-use stellarr_client::images::Frame;
+use stellarr_client::images::{Frame, Wall, Wallpaper};
 use stellarr_ui::motion::{Pose, Reduce};
 fn frame(phase: u32) -> Frame {
     let width = 640;
@@ -62,20 +62,22 @@ fn viewer(w: u32, h: u32) -> ChatScene {
     );
     scene
 }
+fn wall() -> Wall {
+    let picture = frame(0);
+    Wall::Here(Wallpaper::new(picture.width, picture.height, picture.rgba).unwrap())
+}
 #[test]
 fn wallpaper_stays_fixed_while_scrolling_and_can_be_removed() {
     let mut scene = ChatScene::new(440, 360, 100);
     let mut out = Surface::new(440, 360);
-    scene.set_wallpaper(Some(stellarr_client::images::Wallpaper::new(vec![frame(
-        0,
-    )])));
+    scene.set_wallpaper(wall());
     scene.wallpaper_shaded(80);
     scene.draw(&mut out);
     scene.scroll_and_draw(&mut out, -50);
     let mut reference = Surface::new(440, 360);
     scene.draw(&mut reference);
     assert!(reference.pixels() == out.pixels());
-    scene.set_wallpaper(None);
+    scene.set_wallpaper(Wall::None);
     scene.draw(&mut reference);
     assert!(reference.pixels() != out.pixels());
 }
@@ -283,9 +285,7 @@ fn preview_gallery() {
         for name in ["gallery", "wallpaper", "shade"] {
             if name == "wallpaper" {
                 scene.event(Event::Key(Key::Escape), 0);
-                scene.set_wallpaper(Some(stellarr_client::images::Wallpaper::new(vec![frame(
-                    0,
-                )])));
+                scene.set_wallpaper(wall());
                 scene.wallpaper_shaded(80);
             }
             if name == "shade" {

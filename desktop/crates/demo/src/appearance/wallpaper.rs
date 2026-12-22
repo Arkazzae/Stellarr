@@ -107,19 +107,6 @@ impl ChatScene {
         };
         self.choose_theme(theme);
     }
-    /// How the picture is shown, while there is one and the theme shows it.
-    pub(crate) fn shown_wallpaper(
-        &self,
-    ) -> Option<(&stellarr_client::images::Wallpaper, &Backdrop)> {
-        let theme = &self.appearance.current;
-        let sharing = |v: &stellarr_client::voice::Controller| {
-            v.source() == Some(stellarr_client::voice::Source::Screen)
-        };
-        if theme.high || self.voice.as_ref().is_some_and(sharing) {
-            return None;
-        }
-        self.images.wallpaper.as_ref().zip(theme.wallpaper.as_ref())
-    }
 }
 
 #[cfg(test)]

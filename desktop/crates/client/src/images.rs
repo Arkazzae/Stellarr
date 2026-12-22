@@ -16,7 +16,7 @@ use image::{ImageReader, Limits};
 use std::{collections::VecDeque, io::Cursor};
 pub use stills::Wants;
 use tokio::sync::mpsc;
-pub use wallpaper::Wallpaper;
+pub use wallpaper::{Wall, Wallpaper};
 
 const LIMIT: usize = 4 * 1024 * 1024;
 /// The size an image is decoded to, for where it is shown.

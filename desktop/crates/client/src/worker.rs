@@ -68,6 +68,7 @@ pub async fn run(
     let mut selected = None;
     // The availability is the account's, whichever server is open.
     let mut own = presence::Own::default();
+    let mut wall = crate::images::wallpaper::Told::default();
     // Calls run on a thread of their own, so the chat never holds up a frame.
     let voice_thread = crate::voice::VoiceThread::start();
     let mut saves = crate::chat_ops::saves::Jobs::default();
@@ -218,7 +219,7 @@ pub async fn run(
             _=voice_thread.serve(voice_api,voice_rx,out,ends,key_requests)=>unreachable!(),
             _=crate::images::emoji::serve(emoji_api,emoji_updates,out)=>return Err(NETWORK),
             result=chat.listen(&mut rx,emoji,&mut key_inbox,&mut own,&mut saves)=>result,
-            _=crate::images::wallpaper::serve(wallpaper_api,wallpaper_user,refresh,out)=>return Err(NETWORK),
+            _=crate::images::wallpaper::serve(wallpaper_api,wallpaper_user,refresh,&mut wall,out)=>return Err(NETWORK),
             _=crate::images::gallery::serve(gallery_api,requests,out)=>return Err(NETWORK),
             _=crate::images::serve(image_api,downloads,out)=>return Err(NETWORK),
             _=crate::images::stills::serve(still_api,shelf,wanted,out)=>return Err(NETWORK),

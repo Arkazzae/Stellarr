@@ -23,6 +23,7 @@ mod saving;
 mod security;
 mod switches;
 mod voice;
+pub(crate) mod wall;
 mod wallpaper;
 use pages::Page;
 use pane::Target;
@@ -579,90 +580,6 @@ impl ChatScene {
         let shown = self.appearance.current.wallpaper.get_or_insert_default();
         shown.shade = shade;
     }
-    pub fn set_wallpaper(&mut self, wall: Option<stellarr_client::images::Wallpaper>) {
-        self.images.wallpaper = wall;
-    }
-    /// A picture lies behind the app, and what stands on it lets it through.
-    pub(crate) fn wallpapered(&self) -> bool {
-        self.shown_wallpaper().is_some()
-    }
-    /// The picture over all of `area` under the theme's shade.
-    fn paint_wall(&self, s: &mut Surface, area: Rect) {
-        let Some((wall, shown)) = self.shown_wallpaper() else {
-            return;
-        };
-        let layer = shown.blur.div_ceil(4) as usize;
-        let Some(f) = wall.layers().get(layer) else {
-            return;
-        };
-        if [area.width, area.height, f.width, f.height].contains(&0) {
-            return;
-        }
-        // Blurring fades the edges, so the web draws it a little larger.
-        let scale = (area.width as f64 / f.width as f64).max(area.height as f64 / f.height as f64)
-            * (1. + f64::from(shown.blur) / 120.);
-        let w = (f.width as f64 * scale).ceil() as u32;
-        let h = (f.height as f64 * scale).ceil() as u32;
-        let r = Rect::new(
-            area.x - (w - area.width) as i32 / 2,
-            area.y - (h - area.height) as i32 / 2,
-            w,
-            h,
-        );
-        s.with_clip(area, |s| {
-            let picture = stellarr_ui::paint::Picture {
-                id: crate::images::picture_id("wallpaper", (wall.serial(), layer)),
-                version: wall.serial(),
-                width: f.width,
-                height: f.height,
-                rgba: &f.rgba,
-            };
-            if shown.shade < 100 {
-                s.kept_bitmap(r, picture, false);
-            }
-            let shade = (u32::from(shown.shade) * 255 / 100) as u8;
-            s.fill(area, crate::shell::fade(self.solid(CANVAS), shade))
-        })
-    }
-    /// The theme's own value of a colour, to make a see-through one of it.
-    fn solid(&self, color: Color) -> Color {
-        let i = match color {
-            CANVAS => 13,
-            PANEL => 1,
-            _ => 0,
-        };
-        self.appearance.colors[i]
-    }
-    /// What the whole app stands on: the room's colour, or the wallpaper
-    /// with the room on it from `left` on.
-    pub(crate) fn paint_ground(&self, s: &mut Surface, left: i32, right: i32) {
-        if !self.wallpapered() {
-            return s.clear(ROOM);
-        }
-        let (w, h) = (self.geometry.w, self.geometry.h);
-        s.clear(CANVAS);
-        self.paint_wall(s, Rect::new(0, 0, w, h));
-        let room = Rect::new(left, 0, (right - left).max(0) as u32, h);
-        self.surface(s, room, ROOM);
-    }
-    /// One of the app's structural surfaces (wallpaper.css): the servers'
-    /// column in CANVAS, the columns beside the room in PANEL and the room
-    /// in ROOM. A wallpaper shows through them. What floats over the app, a
-    /// drawer too, keeps its solid colour.
-    pub(crate) fn surface(&self, s: &mut Surface, r: Rect, color: Color) {
-        if !self.wallpapered() {
-            s.fill(r, color)
-        } else if color != CANVAS {
-            s.fill(r, crate::shell::fade(self.solid(color), 153))
-        }
-    }
-    /// The wallpaper in a box of its own, with the room on it.
-    pub(crate) fn wallpaper(&self, s: &mut Surface, area: Rect) {
-        if self.wallpapered() {
-            self.paint_wall(s, area);
-            self.surface(s, area, ROOM);
-        }
-    }
 }
 
 #[cfg(test)]
@@ -699,74 +616,6 @@ mod tests {
         assert!(chat.appearance.profile.account.is_some());
         open(&mut chat, Some(Page::Appearance));
         chat
-    }
-    /// White and unshaded, it lights what stands on it by exactly what the
-    /// web's surfaces let through (wallpaper.css); drawers let nothing.
-    #[test]
-    fn a_wallpaper_lies_behind_the_app_and_not_behind_drawers() {
-        use stellarr_client::images::{Frame, Wallpaper};
-        let white = || {
-            Wallpaper::new(vec![Frame {
-                width: 4,
-                height: 4,
-                rgba: vec![255; 64],
-                delay_ms: 0,
-            }])
-        };
-        let start = |w: u32| {
-            let mut c = ChatScene::connected(w, 800, "Test".into(), "Ja".into(), vec!["a".into()]);
-            let look = c.appearance.current.wallpaper.get_or_insert_default();
-            (look.shade, look.blur) = (0, 0);
-            c.set_wallpaper(Some(white()));
-            c
-        };
-        let at = |c: &ChatScene, (x, y): (u32, u32)| {
-            let mut s = Surface::new(c.geometry.w, 800);
-            c.draw(&mut s);
-            let i = ((y * c.geometry.w + x) * 4) as usize;
-            [0, 1, 2].map(|k| s.pixels()[i + k])
-        };
-        let over = |c: &ChatScene, under: [u8; 3], role: usize| {
-            let color = c.appearance.colors[role];
-            let mut k = 0;
-            [color.r, color.g, color.b].map(|v| {
-                k += 1;
-                (f32::from(under[k - 1]) * 0.4 + f32::from(v) * 0.6).round() as i32
-            })
-        };
-        let near = |is: [u8; 3], want: [i32; 3]| {
-            let apart = |k: usize| (i32::from(is[k]) - want[k]).abs();
-            assert!((0..3).all(|k| apart(k) <= 2), "{is:?} is not {want:?}");
-        };
-        let mut c = start(1280);
-        let light = [255; 3];
-        let (servers, rail, room, people) = ((6, 500), (200, 600), (640, 300), (1270, 700));
-        near(at(&c, servers), [255; 3]);
-        near(at(&c, rail), over(&c, light, 1));
-        near(at(&c, room), over(&c, light, 0));
-        near(at(&c, people), over(&c, light, 1));
-        // A docked panel stands on the room, as the web's grid nests them.
-        c.open_channel_panel(1);
-        let r = c.panel_rect();
-        let panel = (r.x as u32 + 40, 700);
-        let under = over(&c, light, 0).map(|v| v as u8);
-        near(at(&c, panel), over(&c, under, 1));
-        // The shade is the canvas over the picture.
-        c.close_channel_panel();
-        c.wallpaper_shaded(100);
-        let canvas = c.appearance.colors[13];
-        near(
-            at(&c, servers),
-            [canvas.r, canvas.g, canvas.b].map(i32::from),
-        );
-        // Both drawers of a narrow window keep their own colour.
-        let mut c = start(680);
-        let solid = c.appearance.colors[1];
-        let solid = [solid.r, solid.g, solid.b].map(i32::from);
-        c.activate(Control::Menu);
-        near(at(&c, rail), solid);
-        c.show_roster(true);
-        near(at(&c, (670, 700)), solid);
     }
     #[test]
     fn contrast_presets_and_arbitrary_accent() {

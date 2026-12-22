@@ -1,37 +1,189 @@
 //! Per-account wallpaper data lives in memory only. Do not mix private
 //! background images into the thumbnail cache used for public avatars.
-use super::{Api, Event, Frame, Output};
+use super::{Api, Event, Output, placeholder};
 use crate::{
-    chat_ops::admin::{Account, assets::Picture},
+    chat_ops::admin::{Account, assets::Picture as Kind},
     http::read,
+    voice::Picture,
 };
-use image::ImageReader;
+use image::{DynamicImage, ImageReader, RgbaImage, imageops};
 use std::{io::Cursor, sync::Arc};
 use tokio::sync::watch;
 
+/// The longer side a wallpaper is kept at, as the web sends it.
+const EDGE: u32 = 2560;
+
+/// What the account has to lie behind the app.
+#[derive(Debug, Default)]
+pub enum Wall {
+    /// Not known yet, or on its way: the theme's stand-in holds its place.
+    #[default]
+    Awaited,
+    None,
+    Here(Wallpaper),
+}
+
+/// A picture to lie behind the app. An opaque one is kept as video is, in
+/// three eighths of the memory its pixels would take.
 pub struct Wallpaper {
-    layers: Vec<Frame>,
-    serial: u64,
+    size: (u32, u32),
+    pixels: Pixels,
+}
+enum Pixels {
+    /// The picture, then halved again and again: a wide blur is made of a
+    /// small copy.
+    Solid(Vec<Picture>),
+    /// See-through parts show what it lies on, which is the theme's.
+    Clear(RgbaImage),
 }
 impl Wallpaper {
-    /// A wallpaper of these layers, told apart from every other one made
-    /// while the program runs, so a copy kept of its pixels stays its own.
-    pub fn new(layers: Vec<Frame>) -> Self {
-        static SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-        let serial = SERIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        Self { layers, serial }
+    /// Straight RGBA, `width` by `height`.
+    pub fn new(width: u32, height: u32, rgba: Vec<u8>) -> Option<Self> {
+        let image = RgbaImage::from_raw(width, height, rgba)?;
+        let pixels = if image.pixels().any(|p| p[3] < 255) {
+            Pixels::Clear(image)
+        } else {
+            Pixels::Solid(halves(&image)?)
+        };
+        Some(Self {
+            size: (width, height),
+            pixels,
+        })
     }
-    /// The clear picture, then ever more blurred small ones.
-    pub fn layers(&self) -> &[Frame] {
-        &self.layers
+    /// The picture a theme's stand-in describes, for a blur of its own: it
+    /// is drawn over the whole window, so its few pixels are spread first.
+    pub fn stand_in(text: &str) -> Option<Self> {
+        let small = placeholder::decode(text)?;
+        let (w, h) = (4 * small.width, 4 * small.height);
+        let small = RgbaImage::from_raw(small.width, small.height, small.rgba)?;
+        let spread = imageops::resize(&small, w, h, imageops::FilterType::CatmullRom);
+        Self::new(w, h, spread.into_raw())
     }
-    pub fn serial(&self) -> u64 {
-        self.serial
+    pub fn size(&self) -> (u32, u32) {
+        self.size
+    }
+    /// The picture as it is drawn: on `ground`, which only see-through
+    /// parts let through, and blurred by `sigma` of its own pixels, the
+    /// standard deviation CSS counts in. A copy made for it belongs to
+    /// `stream`.
+    pub fn shown(&self, ground: [u8; 3], sigma: f32, stream: u64) -> Option<Picture> {
+        let laid;
+        let levels = match &self.pixels {
+            Pixels::Solid(levels) => levels,
+            Pixels::Clear(image) => {
+                laid = halves(&on(image, ground))?;
+                &laid
+            }
+        };
+        if sigma <= 0. {
+            return levels.first().cloned();
+        }
+        let (level, sigma) = level(levels, sigma);
+        let from = levels.get(level)?;
+        let (w, h) = (from.width(), from.height());
+        let mut data = Vec::with_capacity(Picture::size(w, h));
+        let [y, u, v] = from.planes();
+        blur(y, w as usize, sigma, &mut data);
+        for plane in [u, v] {
+            blur(plane, w.div_ceil(2) as usize, sigma / 2., &mut data);
+        }
+        Picture::new(w, h, data, stream)
     }
 }
 impl std::fmt::Debug for Wallpaper {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("Wallpaper")
+    }
+}
+
+fn on(image: &RgbaImage, ground: [u8; 3]) -> RgbaImage {
+    let mut image = image.clone();
+    for p in image.pixels_mut() {
+        let a = u32::from(p[3]);
+        for (c, g) in p.0.iter_mut().zip(ground) {
+            *c = ((u32::from(*c) * a + u32::from(g) * (255 - a) + 127) / 255) as u8;
+        }
+    }
+    image
+}
+/// `image`, then ever smaller, until nothing is left to blur in it.
+fn halves(image: &RgbaImage) -> Option<Vec<Picture>> {
+    let (w, h) = image.dimensions();
+    let mut levels = vec![Picture::from_rgba(w, h, image, Picture::stream_id())?];
+    while let Some(p) = levels.last()
+        && p.width().max(p.height()) > 64
+    {
+        levels.push(half(p)?);
+    }
+    Some(levels)
+}
+/// Each pixel the mean of four.
+fn half(p: &Picture) -> Option<Picture> {
+    let (w, h) = (p.width().div_ceil(2), p.height().div_ceil(2));
+    let mut data = Vec::with_capacity(Picture::size(w, h));
+    let widths = [p.width(), w, w];
+    for (plane, width) in p.planes().into_iter().zip(widths) {
+        for rows in plane.chunks(2 * width as usize) {
+            let (upper, lower) = rows.split_at(width as usize);
+            let lower = if lower.is_empty() { upper } else { lower };
+            for (a, b) in upper.chunks(2).zip(lower.chunks(2)) {
+                let sum = [a[0], a[a.len() - 1], b[0], b[b.len() - 1]].map(u32::from);
+                data.push(((sum.iter().sum::<u32>() + 2) / 4) as u8);
+            }
+        }
+    }
+    Picture::new(w, h, data, p.stream())
+}
+/// Which level to blur, and by how much of its pixels. With three of them
+/// nobody sees the lines drawn between its pixels; where the next larger
+/// level is a large picture, one has to do.
+fn level(levels: &[Picture], sigma: f32) -> (usize, f32) {
+    let there = |i: usize| sigma / (1u32 << i) as f32;
+    let large = |i: usize| levels[i].data().len() > 2 << 20;
+    let level = (1..levels.len())
+        .rev()
+        .find(|&i| there(i) >= 3. || there(i) >= 1. && large(i - 1));
+    match level {
+        // Halving and drawing between the pixels blur a little themselves.
+        Some(i) => (i, (there(i).powi(2) - 0.25).sqrt()),
+        None => (0, sigma),
+    }
+}
+/// Adds the plane to `out` blurred by `sigma` of its pixels, its edges
+/// going on outside it.
+fn blur(plane: &[u8], width: usize, sigma: f32, out: &mut Vec<u8>) {
+    let reach = (3. * sigma).ceil() as usize;
+    let bell = |i: usize| (-((i * i) as f32) / (2. * sigma * sigma)).exp();
+    let whole = 1. + 2. * (1..=reach).map(bell).sum::<f32>();
+    // Each weight counts for two pixels, the middle one's for itself twice.
+    let bell: Vec<f32> = (0..=reach)
+        .map(|i| bell(i) / whole / if i == 0 { 2. } else { 1. })
+        .collect();
+    let mut across = Vec::with_capacity(plane.len());
+    for row in plane.chunks(width) {
+        for x in 0..width {
+            let pair = |i: usize| {
+                f32::from(row[x.saturating_sub(i)]) + f32::from(row[(x + i).min(width - 1)])
+            };
+            across.push(
+                bell.iter()
+                    .enumerate()
+                    .map(|(i, b)| b * pair(i))
+                    .sum::<f32>(),
+            );
+        }
+    }
+    let rows: Vec<&[f32]> = across.chunks(width).collect();
+    let mut line = vec![0f32; width];
+    for y in 0..rows.len() {
+        line.fill(0.5);
+        for (i, b) in bell.iter().enumerate() {
+            let (above, below) = (rows[y.saturating_sub(i)], rows[(y + i).min(rows.len() - 1)]);
+            for ((v, a), c) in line.iter_mut().zip(above).zip(below) {
+                *v += b * (a + c);
+            }
+        }
+        out.extend(line.iter().map(|v| *v as u8));
     }
 }
 
@@ -44,7 +196,7 @@ pub(crate) enum Refresh {
 impl Refresh {
     pub(crate) fn account(a: &Account) -> Self {
         Self::Known(
-            Picture::Wallpaper.url(a).map(str::to_owned),
+            Kind::Wallpaper.url(a).map(str::to_owned),
             a.preferences
                 .get("reducedMotion")
                 .copied()
@@ -57,8 +209,6 @@ impl Refresh {
         )
     }
 }
-/// Layer 0 is the clear image. Small prefiltered copies let the slider
-/// preview changes without performing a full convolution on the UI thread.
 pub(crate) fn decode(data: Vec<u8>) -> Option<Wallpaper> {
     let mut reader = ImageReader::new(Cursor::new(data))
         .with_guessed_format()
@@ -68,29 +218,13 @@ pub(crate) fn decode(data: Vec<u8>) -> Option<Wallpaper> {
     limits.max_image_height = Some(4096);
     limits.max_alloc = Some(64 * 1024 * 1024);
     reader.limits(limits);
-    let original = reader.decode().ok()?;
-    let clear = if original.width() > 1024 || original.height() > 720 {
-        original.thumbnail(1024, 720)
-    } else {
-        original
-    };
-    let small = clear
-        .thumbnail(clear.width().min(384), clear.height().min(270))
-        .into_rgba8();
-    let frame = |pixels: image::RgbaImage| Frame {
-        width: pixels.width(),
-        height: pixels.height(),
-        rgba: pixels.into_raw(),
-        delay_ms: 0,
-    };
-    let mut layers = vec![frame(clear.into_rgba8())];
-    for step in 1..=6 {
-        layers.push(frame(image::imageops::fast_blur(
-            &small,
-            step as f32 * 1.25,
-        )));
+    let mut image: DynamicImage = reader.decode().ok()?;
+    if image.width().max(image.height()) > EDGE {
+        image = image.thumbnail(EDGE, EDGE);
     }
-    Some(Wallpaper::new(layers))
+    let image = image.into_rgba8();
+    let (w, h) = image.dimensions();
+    Wallpaper::new(w, h, image.into_raw())
 }
 async fn load(api: &Api, path: &str) -> Option<Wallpaper> {
     if !super::valid(path) || path.ends_with("/preview") {
@@ -101,13 +235,18 @@ async fn load(api: &Api, path: &str) -> Option<Wallpaper> {
         .await
         .ok()?
 }
+/// The wallpaper last told of by its address, None for an account without
+/// one; nothing while a picture is still on its way. It outlives a change
+/// of server, which leaves the wallpaper where it is.
+pub(crate) type Told = Option<Option<String>>;
+
 pub(crate) async fn serve(
     api: Arc<Api>,
     user_id: String,
     mut rx: watch::Receiver<Refresh>,
+    told: &mut Told,
     out: &Output,
 ) {
-    let mut cached = None;
     while rx.changed().await.is_ok() {
         let mut refresh = rx.borrow_and_update().clone();
         if matches!(refresh, Refresh::Account) {
@@ -132,31 +271,89 @@ pub(crate) async fn serve(
         out.emit(Event::Alerts(alerts)).await;
         out.emit(Event::ReducedMotion(reduce)).await;
         out.emit(Event::DeveloperMode(developer)).await;
-        if path != cached {
-            cached = None;
-            out.emit(Event::Wallpaper(None)).await;
-            if let Some(path) = path
-                && let Some(wall) = load(&api, &path).await
-                && !rx.has_changed().unwrap_or(true)
-            {
-                cached = Some(path);
-                out.emit(Event::Wallpaper(Some(wall))).await;
-            }
+        if told.as_ref() == Some(&path) {
+            continue;
+        }
+        *told = None;
+        let Some(path) = path else {
+            *told = Some(None);
+            out.emit(Event::Wallpaper(Wall::None)).await;
+            continue;
+        };
+        out.emit(Event::Wallpaper(Wall::Awaited)).await;
+        if let Some(wall) = load(&api, &path).await
+            && !rx.has_changed().unwrap_or(true)
+        {
+            *told = Some(Some(path));
+            out.emit(Event::Wallpaper(Wall::Here(wall))).await;
         }
     }
 }
 
 #[test]
-fn private_layers_are_bounded_and_blurred() {
+fn a_wallpaper_keeps_its_size_and_takes_little_memory() {
+    let image = image::RgbImage::from_fn(3200, 1800, |x, _| image::Rgb([(x / 16) as u8; 3]));
     let mut data = Cursor::new(Vec::new());
-    let image = image::RgbImage::from_fn(1600, 900, |x, y| {
-        image::Rgb([if (x + y) % 11 > 5 { 255 } else { 0 }, 0, 0])
-    });
     image.write_to(&mut data, image::ImageFormat::Png).unwrap();
     let wall = decode(data.into_inner()).unwrap();
-    assert_eq!(wall.layers.len(), 7);
-    assert!(wall.layers.iter().map(|f| f.rgba.len()).sum::<usize>() <= 6 * 1024 * 1024);
-    assert_ne!(wall.layers[1].rgba, wall.layers[6].rgba);
+    assert_eq!(wall.size(), (2560, 1440));
+    let Pixels::Solid(levels) = &wall.pixels else {
+        panic!("an opaque picture is kept as video is");
+    };
+    let bytes: usize = levels.iter().map(|p| p.data().len()).sum();
+    assert!(bytes < 7_400_000, "{bytes}");
+    // Unblurred it is the picture itself, not one more copy of it.
+    let clear = wall.shown([0; 3], 0., 7).unwrap();
+    assert_eq!(clear.serial(), levels[0].serial());
+    // Each blur is made of a copy no larger than it needs.
+    for (sigma, width) in [(1., 2560), (2., 1280), (12., 640), (48., 160)] {
+        let copy = wall.shown([0; 3], sigma, 7).unwrap();
+        assert_eq!((copy.width(), copy.stream()), (width, 7), "{sigma}");
+    }
+}
+
+/// An edge between black and white turns into the curve a standard
+/// deviation of `sigma` gives it, whichever copy the blur is made of.
+#[test]
+fn a_blur_is_as_wide_as_css_makes_it() {
+    let edge = |x: u32| if x < 1280 { [0, 0, 0, 255] } else { [255; 4] };
+    let rgba = (0..64 * 2560u32).flat_map(|i| edge(i % 2560)).collect();
+    let wall = Wallpaper::new(2560, 64, rgba).unwrap();
+    for sigma in [1.5f32, 6., 30.] {
+        let copy = wall.shown([0; 3], sigma, 7).unwrap();
+        let side = 2560 / copy.width();
+        let row = &copy.planes()[0][..copy.width() as usize];
+        // The distance between where it is an eighth and seven eighths
+        // light, read between the copy's pixels: 2.3 deviations.
+        let at = |level: f32| {
+            let level = 16. + 219. * level;
+            let i = row.iter().position(|&v| f32::from(v) >= level).unwrap();
+            let (a, b) = (f32::from(row[i - 1]), f32::from(row[i]));
+            (i as f32 - (b - level) / (b - a)) * side as f32
+        };
+        let wide = (at(0.875) - at(0.125)) / 2.3007;
+        assert!((wide / sigma - 1.).abs() < 0.06, "{wide} is not {sigma}");
+    }
+}
+
+#[test]
+fn a_see_through_wallpaper_shows_what_it_lies_on() {
+    let rgba = [[255, 255, 255, 255], [255, 255, 255, 0]]
+        .repeat(2)
+        .concat();
+    let wall = Wallpaper::new(2, 2, rgba).unwrap();
+    let light = |ground| {
+        let p = wall.shown(ground, 0., 7).unwrap();
+        [p.planes()[0][0], p.planes()[0][1]]
+    };
+    assert_eq!((light([0; 3]), light([255; 3])), ([235, 16], [235, 235]));
+}
+
+#[test]
+fn a_stand_in_is_spread_before_it_is_blurred() {
+    let wall = Wallpaper::stand_in("KaVyTs7u4u7u7u7u7O7u8t48S7u81i7S7u4=").unwrap();
+    assert_eq!(wall.size(), (128, 72));
+    assert!(Wallpaper::stand_in("not a picture").is_none());
 }
 
 #[test]

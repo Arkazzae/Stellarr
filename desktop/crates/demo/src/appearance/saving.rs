@@ -164,8 +164,10 @@ impl ChatScene {
         s.file = Some((path, account.to_owned()));
         self.show_theme(kept.here);
     }
-    /// The theme and what is on its way, over a change of server.
+    /// The theme with its wallpaper and what is on its way, over a change
+    /// of server.
     pub fn adopt_theme(&mut self, old: &mut Self) {
+        self.images.wallpaper = std::mem::take(&mut old.images.wallpaper);
         self.appearance.saving = std::mem::take(&mut old.appearance.saving);
         self.show_theme(old.appearance.current.clone());
     }

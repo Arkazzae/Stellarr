@@ -6,6 +6,7 @@ use stellarr_client::chat_ops::{
         assets::{Action, Image},
     },
 };
+use stellarr_client::images::Wall;
 pub(super) async fn exercise(reader: &mut Reader, server: &Server) {
     let file = server.dir.join("asset.png");
     image::RgbImage::new(32, 32).save(&file).unwrap();
@@ -31,7 +32,11 @@ pub(super) async fn exercise(reader: &mut Reader, server: &Server) {
             })
             .await;
         if kind == Picture::Wallpaper {
-            reader.wait(|event,_|matches!(event,Event::Wallpaper(Some(w)) if w.layers().len()==7 && w.layers()[0].width==32)).await;
+            reader
+                .wait(
+                    |event, _| matches!(event,Event::Wallpaper(Wall::Here(w)) if w.size()==(32,32)),
+                )
+                .await;
             use stellarr_client::chat_ops::appearance::{Backdrop, Change, Theme};
             let before = Theme::default();
             let after = Theme {
@@ -54,7 +59,7 @@ pub(super) async fn exercise(reader: &mut Reader, server: &Server) {
         reader.operation(request(url.take(), None),|v|matches!(v,ResultView::Admin(Panel::Account(account) | Panel::Wallpaper(account, _)) if kind.url(account).is_none())).await;
         if kind == Picture::Wallpaper {
             reader
-                .wait(|event, _| matches!(event, Event::Wallpaper(None)))
+                .wait(|event, _| matches!(event, Event::Wallpaper(Wall::None)))
                 .await;
         }
     }

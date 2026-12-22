@@ -108,7 +108,6 @@ impl Picture {
 
     /// Straight RGBA, `width` × `height`, converted as a camera's would
     /// be: BT.601 studio range, chroma averaged over each 2 × 2 block.
-    #[cfg(any(test, feature = "fixtures"))]
     pub fn from_rgba(width: u32, height: u32, rgba: &[u8], stream: u64) -> Option<Self> {
         let (w, h) = (width as usize, height as usize);
         if rgba.len() != w.checked_mul(h)?.checked_mul(4)? {
