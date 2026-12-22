@@ -157,7 +157,7 @@ Known differences:
 
 - The account's key stays on the device between runs in a file sealed under a key that the system's key store holds, where a browser keeps it in its own storage. Without a key store it stays in memory until sign-out or quitting.
 - A record of confirmed codes that does not read is never written over: every contact counts as reported different until a code is confirmed, every conversation asks before plaintext, and a consent given meanwhile holds only until the app quits.
-- A new recovery code is never shown on a shared screen: the settings hold it back, and the messages side stops the share first.
+- A new recovery code is never shown on a shared screen: the settings hold it back, and the messages side stops the share before it shows a recovery code or a safety code.
 
 ## Voice, video and sharing
 
@@ -171,6 +171,7 @@ Known differences:
 - The web's sentence for a connection to the media server that carries no sound at all is not shown.
 - While the microphone is open and quiet, the app sends a frame of silence every 400 ms, as the web does not tell a quiet seat from one whose sound is lost.
 - Nothing is sent to a private call without the other person in it, where the web sends to a media server that passes it to nobody.
+- **Połącz ponownie** on a plain private call that still has its seat calls again under the protection its conversation has by then. The web repairs such a call as it is.
 - A call does not appear in the system's media controls.
 - **Obraz w obrazie** is a window of the app's own, without playback controls. On Wayland it neither stays on top nor opens in the corner, and on macOS its edges do not resize it. Only on Windows does it open without taking the focus.
 - **Otwórz w osobnym oknie** moves the stage into a second window of the same app, where the web opens a second client that takes the call over. The button hides while you are in an activity of the call. On Wayland the app cannot bring that window to the front, only ask for attention.
