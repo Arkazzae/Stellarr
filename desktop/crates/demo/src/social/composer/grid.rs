@@ -3,6 +3,7 @@ use super::*;
 use crate::appearance::Tones;
 use crate::composer::POP_IN;
 use crate::editor::caret_left;
+use crate::suggestions::people::thumb;
 pub(crate) use access::EmojiStop;
 use stellarr_client::images::emoji::Catalog;
 use stellarr_ui::icons::draw as icon;
@@ -879,11 +880,11 @@ impl Grid {
         if self.max > 0 {
             // A short mark in the middle of the thumb.
             let track = body.height as i32;
-            let thumb = (track * track / (self.max + track)).max(1);
+            let thumb = thumb(track, self.max + track).max(1);
             let top = (track - thumb) * self.offset / self.max;
             let long = thumb.min(48);
             let x = body.x + body.width as i32 - BAR as i32 + 3;
-            let y = body.y + top + (thumb - long) / 2;
+            let y = body.y + top + (thumb - long + 1) / 2;
             s.fill(Rect::new(x, y, 3, long as u32), LINE);
         }
     }
