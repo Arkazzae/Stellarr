@@ -803,6 +803,19 @@ impl Chat<'_> {
         }
     }
 
+    /// What runs on a voice channel changed. The rail marks the channel at
+    /// once, whichever room is open and whether or not it can be read.
+    async fn activity_told(&mut self, data: &Value) {
+        let Some((channel, live)) = crate::chat_ops::activities::told(data) else {
+            return;
+        };
+        if let Some(path) = live.as_ref().and_then(|l| l.icon.as_deref()) {
+            crate::images::queue(&self.images, path, false);
+        }
+        self.catchup.told(&channel, &live);
+        self.out.emit(Event::RunningChanged(channel, live)).await;
+    }
+
     async fn event(&mut self, name: &str, data: Value, joined: bool) -> ResultWire<()> {
         // Told of every server, not only the one shown.
         if name == "ServerAccessRevoked"
@@ -846,16 +859,6 @@ impl Chat<'_> {
             self.out
                 .emit(Event::ThreadChanged(channel.into(), change))
                 .await;
-        }
-        if self.authorized
-            && name == "VoiceActivityChanged"
-            && let Some((channel, live)) = crate::chat_ops::activities::told(&data)
-        {
-            if let Some(path) = live.as_ref().and_then(|l| l.icon.as_deref()) {
-                crate::images::queue(&self.images, path, false);
-            }
-            self.catchup.told(&channel, &live);
-            self.out.emit(Event::RunningChanged(channel, live)).await;
         }
         match name {
             "TypingChanged" => {
@@ -1333,6 +1336,11 @@ impl Chat<'_> {
                         Update::Event(name,data) if changes.record(self.cache.scope(),&name,&data)=>{
                             if let Some(heard)=crate::live::Heard::of(&name,&data){
                                 self.out.emit(Event::Heard(heard)).await;
+                            }
+                            // The lists open now are read again a little
+                            // later. The rail's mark does not wait for that.
+                            if name=="VoiceActivityChanged" {
+                                self.activity_told(&data).await;
                             }
                             notify_at.get_or_insert_with(||Instant::now()+Duration::from_millis(120));
                         }

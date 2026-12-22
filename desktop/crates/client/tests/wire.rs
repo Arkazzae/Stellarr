@@ -1664,6 +1664,96 @@ fn live_views_coalesce_hub_bursts_without_crossing_identity_or_replaying_mutatio
     );
 }
 
+/// Whoever starts, joins, swaps or ends an activity on a voice channel, the
+/// hub tells everyone who sees it, and the rail marks the channel at once: not
+/// after the next connection, and whether or not the open room can be read.
+#[test]
+fn what_runs_on_a_voice_channel_is_told_as_it_changes() {
+    use stellarr_client::chat_ops::activities::Running;
+    let server = Server::new();
+    let (client, rx) = server.client(None);
+    let worker = std::thread::spawn(move || {
+        server.reply(server.accept(), "POST /api/auth/login", json!({}));
+        let text = |id: &str| json!({"kind":"text","id":id,"name":id});
+        server.reply(
+            server.accept(),
+            "GET /api/bootstrap",
+            json!({"user":{"id":"user","displayName":"Test"},"server":{"id":"srv","name":"Server"},
+            "channels":[{"kind":"voice","id":"v","name":"Call"},text("general"),text("other")]}),
+        );
+        let (history, hub) = history_and_hub(&server);
+        let page = json!({"messages":[message("1")],"syncCursor":"1","nextCursor":null});
+        server.reply(history, "GET /api/channels/general/messages", page);
+        let mut ws = server.join(hub);
+        server.reply(
+            server.accept(),
+            "GET /api/channels/general/messages/sync?after=1",
+            json!({"changes":[],"nextCursor":"1","hasMore":false,"resetRequired":false}),
+        );
+        let live = "GET /api/activities/live?server=srv";
+        server.reply(server.accept_foreground(live), live, json!([]));
+        let tell = |ws: &mut WebSocket<TcpStream>, inside: &[&str]| {
+            let now = (!inside.is_empty()).then(|| {
+                json!({"install":"orbita","name":"Orbita","icon":null,"host":inside[0],
+                    "participants":inside,"seats":8})
+            });
+            let data = json!({"channelId":"v","activity":now});
+            let frame = json!({"type":"event","name":"VoiceActivityChanged","data":data});
+            ws.send(Message::text(frame.to_string())).unwrap();
+        };
+        // The reader starts it, somebody joins, and it ends.
+        for inside in [&["user"][..], &["user", "maja"], &[]] {
+            tell(&mut ws, inside);
+        }
+        // The room opened next can't be read for now.
+        let call: Value = loop {
+            let frame = ws.read().unwrap();
+            if frame.is_text() {
+                break serde_json::from_str(frame.to_text().unwrap()).unwrap();
+            }
+        };
+        assert_eq!(call["args"], json!(["other"]));
+        let refused = "503 Service Unavailable";
+        let path = "GET /api/channels/other/messages";
+        server.answer(server.accept(), path, refused, Some(json!({})));
+        tell(&mut ws, &["maja"]);
+        ws.send(Message::text(
+            json!({"type":"event","name":"SessionEnded","data":{}}).to_string(),
+        ))
+        .unwrap();
+    });
+    let deadline = Instant::now() + LIMIT;
+    let mut running = Running::new();
+    // How many are inside, each time that changes.
+    let mut told = vec![0];
+    let mut moved = false;
+    loop {
+        rx.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .unwrap();
+        match client.try_recv().unwrap() {
+            Event::Running(all) => running = all,
+            Event::RunningChanged(channel, Some(live)) => {
+                running.insert(channel, live);
+            }
+            Event::RunningChanged(channel, None) => {
+                running.remove(&channel);
+            }
+            Event::Ended(_) => break,
+            _ => continue,
+        }
+        let inside = running.get("v").map_or(0, |live| live.participants.len());
+        if told.last() != Some(&inside) {
+            told.push(inside);
+        }
+        if told == [0, 1, 2, 0] && !std::mem::replace(&mut moved, true) {
+            assert!(client.command(Command::Select("other".into())));
+        }
+    }
+    worker.join().unwrap();
+    assert_eq!(told, [0, 1, 2, 0, 1]);
+    assert_eq!(running["v"].host, "maja");
+}
+
 #[test]
 fn server_icon_updates_follow_known_memberships_and_local_asset_paths() {
     let server = Server::new();
