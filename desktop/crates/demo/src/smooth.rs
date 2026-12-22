@@ -77,7 +77,7 @@ enum By {
     Keys,
 }
 
-type Context = (usize, bool, bool, bool, bool, bool);
+type Context = (usize, bool, bool, bool, bool, bool, Option<shell::CallMenu>);
 
 impl ChatScene {
     fn scroll_context(&self) -> Context {
@@ -88,6 +88,7 @@ impl ChatScene {
             self.sheet.open,
             self.tools.is_open(),
             self.stage_shown(),
+            self.shell.pop.menu,
         )
     }
 

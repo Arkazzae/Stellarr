@@ -18,10 +18,12 @@ impl ChatScene {
         p.inbox |= c.inbox;
         p.outcome |= c.outcome;
         p.emoji |= c.emoji;
-        p.board |= c.board;
         p.activity |= c.activity;
         if c.activity {
             self.activity_changed();
+        }
+        if c.board {
+            self.shell.board.asked = false;
         }
     }
 
@@ -35,7 +37,7 @@ impl ChatScene {
         channels: &[String],
     ) {
         let changes = self.pending_changes;
-        let quiet = !self.scheduled_stale && !self.delivery_wanted();
+        let quiet = !self.scheduled_stale && !self.delivery_wanted() && !self.board_wanted();
         if changes == Changes::default() && quiet {
             return;
         }
@@ -49,6 +51,7 @@ impl ChatScene {
     /// a busy dialog keeps the changes its own lists still have to read.
     pub(in crate::chat_ops) fn refresh_sent(&mut self, changes: Changes, busy: bool) {
         self.scheduled_stale = false;
+        self.shell.board.asked |= self.board_wanted();
         self.delivery_asked();
         if busy {
             self.pending_changes.inbox = self.tools.busy && changes.inbox;
@@ -113,6 +116,17 @@ impl ChatScene {
                 channel: channels.get(self.active).cloned().unwrap_or_default(),
             });
         }
+        // The server's sounds, for the soundboard: when it opens, when the
+        // server's change while it is open, and once per call.
+        if self.board_wanted() {
+            reads.push(Read {
+                target: Target::Soundboard,
+                nonce: String::new(),
+                user: user.into(),
+                server: server.into(),
+                channel: channels.get(self.active).cloned().unwrap_or_default(),
+            });
+        }
         // The author's scheduled messages, everywhere, feed the bars over
         // the fields and every scheduled list. The hub sends each changed
         // row, so they are read at connect and after a reconnect, or when a
@@ -142,6 +156,15 @@ impl ChatScene {
             match result {
                 Ok(Page::Delivery(can)) => self.delivery_read(Ok(can)),
                 _ => self.delivery_read(Err(())),
+            }
+            return;
+        }
+        // The soundboard is the server's, whichever channel is open.
+        if read.target == Target::Soundboard {
+            match result {
+                Ok(Page::Soundboard(board)) => self.take_sounds(Ok(board)),
+                Ok(_) => {}
+                Err(error) => self.take_sounds(Err(error)),
             }
             return;
         }
@@ -203,9 +226,6 @@ impl ChatScene {
                         agenda::show(&mut self.tools, view, self.geometry.w);
                         self.sync_events();
                         self.tools.watch = Some(read.target);
-                    }
-                    Ok(Page::Soundboard(board)) if read.target == Target::Soundboard => {
-                        self.refresh_board(board)
                     }
                     Ok(Page::Admin(panel)) => self.admin_result(panel),
                     Ok(Page::Emoji(names)) => {

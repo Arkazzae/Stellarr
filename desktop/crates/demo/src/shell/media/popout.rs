@@ -42,6 +42,8 @@ pub(crate) struct Popout {
     pub(crate) settings: bool,
     /// So was the server's invite.
     pub(crate) invite: bool,
+    /// And the server's sounds.
+    pub(crate) sounds: bool,
 }
 
 impl Popout {
@@ -60,6 +62,7 @@ impl Popout {
             relayout: false,
             settings: false,
             invite: false,
+            sounds: false,
         }
     }
     /// The stage and its panels close, as an error closes them in the
@@ -171,6 +174,7 @@ impl ChatScene {
         let (closing, relayout) = (p.closing, std::mem::take(&mut p.relayout));
         let settings = std::mem::take(&mut p.settings);
         let invite = std::mem::take(&mut p.invite);
+        let sounds = std::mem::take(&mut p.sounds);
         if closing {
             self.finish_close();
         }
@@ -183,6 +187,10 @@ impl ChatScene {
         }
         if invite {
             self.invite_from_call();
+            self.shell.front = true;
+        }
+        if sounds {
+            self.manage_sounds();
             self.shell.front = true;
         }
         Some(result)
@@ -357,14 +365,12 @@ impl ChatScene {
         });
     }
     pub fn popout_cursor(&mut self) -> Cursor {
-        self.with_popout(|c| c.call_hit().is_some())
-            .map_or(Cursor::Default, |hot| {
-                if hot {
-                    Cursor::Pointer
-                } else {
-                    Cursor::Default
-                }
-            })
+        self.with_popout(|c| match c.board_cursor() {
+            Some(cursor) => cursor,
+            None if c.call_hit().is_some() => Cursor::Pointer,
+            None => Cursor::Default,
+        })
+        .unwrap_or(Cursor::Default)
     }
     /// Whether the stage's window is hidden, and its scale.
     pub fn popout_visibility(&mut self, hidden: bool, scale: f64) {

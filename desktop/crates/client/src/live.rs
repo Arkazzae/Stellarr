@@ -167,16 +167,21 @@ pub struct Read {
 }
 impl Read {
     /// The inbox, the author's scheduled messages, the server's events and
-    /// what the instance can send the account belong to no channel, so
-    /// switching channels neither drops their reads nor their answers. An
-    /// inbox entry is read on the server it came from, the open one or not.
+    /// sounds and what the instance can send the account belong to no
+    /// channel, so switching channels neither drops their reads nor their
+    /// answers. An inbox entry is read on the server it came from, the open
+    /// one or not.
     pub(crate) fn matches(&self, s: &Scope) -> bool {
         self.user == s.user_id
             && (matches!(self.target, Target::Entry(_))
                 || self.server == s.server_id
                     && (matches!(
                         self.target,
-                        Target::Inbox(_) | Target::AccountQueue | Target::Events | Target::Delivery
+                        Target::Inbox(_)
+                            | Target::AccountQueue
+                            | Target::Events
+                            | Target::Soundboard
+                            | Target::Delivery
                     ) || self.channel == s.channel_id))
     }
     pub(crate) async fn fetch(&self, api: &Api, scope: &Scope) -> ResultWire<Page> {
@@ -359,6 +364,8 @@ fn burst_coalesces_and_invites_cross_servers_without_retargeting_reads() {
     read.channel = "other".into();
     assert!(!read.matches(&s));
     read.target = Target::Inbox(None);
+    assert!(read.matches(&s));
+    read.target = Target::Soundboard;
     assert!(read.matches(&s));
     read.target = Target::AccountQueue;
     assert!(read.matches(&s));

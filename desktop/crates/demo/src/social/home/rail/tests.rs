@@ -689,11 +689,10 @@ fn every_dock_control_works_from_the_messages_rail() {
     assert!(s.social.open && !s.appearance.open && !s.shell.media_open);
     // The soundboard hangs over the dock and closes on Escape.
     press(&mut s, Control::Call(Call::Board));
-    assert!(s.dock_board_open());
-    load_board(&mut s);
+    assert!(s.board_open());
     shot(&s, "dm-footer-board-1280");
     s.event(Event::Key(Key::Escape), 0);
-    assert!(!s.tools.is_open() && s.social.open);
+    assert!(!s.board_open() && s.social.open);
     // Leaving works while the side waits on the server, as the strip did.
     s.social.pending = true;
     press(&mut s, Control::Call(Call::Hang));
@@ -701,40 +700,16 @@ fn every_dock_control_works_from_the_messages_rail() {
     assert!(s.social.open);
 }
 
-/// The soundboard the dock asked for arrives, empty.
-fn load_board(s: &mut ChatScene) {
-    s.take_action();
-    let board = stellarr_client::voice::board::Board {
-        sounds: vec![],
-        settings: stellarr_client::voice::board::Rules {
-            everyone_can_play: true,
-            rate_limited: false,
-        },
-        can_manage: false,
-        can_play: true,
-    };
-    s.chat_result(
-        0,
-        stellarr_client::chat_ops::ResultView::Board(Box::new(
-            stellarr_client::voice::board::View::Board(board),
-        )),
-    );
-}
-
 #[test]
-fn the_soundboard_stays_when_the_rail_under_it_goes() {
+fn the_soundboard_goes_with_the_rail_under_it() {
     let mut s = in_call(1280, 800);
     press(&mut s, Control::Call(Call::Board));
-    load_board(&mut s);
-    assert!(s.board_anchor().is_some());
-    // Too narrow for the rail: the board stands as a sheet, still drawn
-    // and still taking the keys.
+    let (panel, dock) = (s.board_panel().unwrap(), s.footer_top());
+    assert_eq!(panel.y + panel.height as i32, dock + 6);
+    // Too narrow for the rail, and its button goes with it.
     s.resize(680, 720);
-    assert!(s.board_anchor().is_none() && s.dock_board_open());
-    let mut surface = Surface::new(680, 720);
-    s.draw(&mut surface);
-    s.event(Event::Key(Key::Escape), 0);
-    assert!(!s.tools.is_open() && s.social.open);
+    s.tick(10);
+    assert!(s.shell.pop.menu.is_none() && s.social.open);
 }
 
 #[test]

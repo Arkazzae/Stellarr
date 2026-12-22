@@ -373,7 +373,7 @@ impl ChatScene {
             self.dm_pointer_left();
         }
     }
-    fn drop_rest_keys(&mut self) {
+    pub(crate) fn drop_rest_keys(&mut self) {
         self.focus.focused = None;
         if self.social.open {
             self.dm_drop_keys();
@@ -448,8 +448,6 @@ pub(in crate::shell) fn ring_step(
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
-    use stellarr_client::chat_ops::ResultView;
-    use stellarr_client::voice::board::{Board, Rules, View};
     use stellarr_client::voice::{Update, fixture};
     use stellarr_ui::motion::Reduce;
 
@@ -657,20 +655,11 @@ pub(super) mod tests {
         type Open = fn(&mut ChatScene);
         let opens: [(&str, Open); 3] = [
             ("settings", ChatScene::more_settings),
-            ("soundboard", |s| {
-                s.sound_menu(false);
-                let sounds = View::Board(Board {
-                    can_play: true,
-                    can_manage: false,
-                    settings: Rules {
-                        everyone_can_play: true,
-                        rate_limited: true,
-                    },
-                    sounds: vec![],
-                });
-                s.chat_result(0, ResultView::Board(Box::new(sounds)));
+            ("sounds", |s| {
+                s.composer_permissions(vec!["administrator".into()]);
+                s.manage_sounds();
             }),
-            ("shortcuts", |s| s.sound_menu(true)),
+            ("shortcuts", ChatScene::open_bindings),
         ];
         for (name, open) in opens {
             let names = vec!["Ognisko".into()];

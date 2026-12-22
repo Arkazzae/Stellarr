@@ -701,8 +701,8 @@ impl ChatScene {
         }
         if self.social.open {
             self.draw_social(s);
-            // The dock in the messages rail opens its panel and the
-            // soundboard as the server rail's does.
+            // The dock in the messages rail opens its panels as the server
+            // rail's does.
             self.paint_dock_note(s);
             if !self.stage_shown() {
                 self.paint_pop(s);

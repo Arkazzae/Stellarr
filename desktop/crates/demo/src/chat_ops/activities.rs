@@ -831,10 +831,12 @@ impl ChatScene {
             s.loading = loading.then_some(now);
         }
     }
-    /// The call banner is drawn over everything, the activity included: the
-    /// pointer over it is the banner's.
+    /// The call banner and the call's open panel are drawn over the activity
+    /// too: the pointer over them is theirs.
     fn under_banner(&self, at: Option<(i32, i32)>) -> bool {
-        at.is_some_and(|(x, y)| self.banner().is_some_and(|(r, ..)| r.contains(x, y)))
+        at.is_some_and(|(x, y)| {
+            self.banner().is_some_and(|(r, ..)| r.contains(x, y)) || self.pop_covers(x, y)
+        })
     }
     /// The gallery replaces the scene the picker sits on.
     fn picker_shown(&self) -> bool {
@@ -860,8 +862,8 @@ impl ChatScene {
                         || (!self.social.open && self.drawn_over(self.room_frame())))))
     }
     /// What the messages side draws over an activity: its rail as a drawer, a
-    /// step's card, a tool of its composer, a dialog, the inbox, the dock's
-    /// soundboard and a person's card.
+    /// step's card, a tool of its composer, a dialog, the inbox and a
+    /// person's card.
     fn covered_in_messages(&self) -> bool {
         self.dm_rail_covered()
             || self.tools.is_open()

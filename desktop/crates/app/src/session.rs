@@ -877,6 +877,11 @@ impl Session {
         let redraw = self.perform_action(now, redraw);
         // Files the action itself added, such as the chosen ones.
         let added = self.send_uploads();
+        // What the input opened may need reading, and in a quiet session no
+        // update comes that would ask for it.
+        if !self.switching {
+            self.refresh_views();
+        }
         redraw || sent || added
     }
     /// Starts and stops the uploads the channels' chips asked for. They run
@@ -2261,20 +2266,28 @@ impl Session {
             Update::Sent(id) => self.finish(id, None),
             Update::SendFailed(id, error) => self.finish(id, Some(worker_message(error))),
         }
-        if let (Some(chat), Some(client)) = (&mut self.chat, &self.client)
-            && let Some(server) = self.servers.get(chat.active_server())
+        if self.live
+            && !self.switching
+            && let (Some(chat), Some(client)) = (&mut self.chat, &self.client)
+            && self.servers.get(chat.active_server()).is_some()
         {
-            if self.live && !self.switching {
-                chat.sync_threads(client, &self.ids)
-            }
-            chat.refresh_open_views(client, &self.me, server, &self.ids);
+            chat.sync_threads(client, &self.ids)
         }
+        self.refresh_views();
         // A request the scene had waiting may change what it shows.
         if !self.switching && !self.signing_out && self.login.is_none() && self.perform(now, false)
         {
             changed = both(changed, Some(Cause::Update));
         }
         both(own, changed)
+    }
+    /// Reads again what is open or counted and has changed since.
+    fn refresh_views(&mut self) {
+        if let (Some(chat), Some(client)) = (&mut self.chat, &self.client)
+            && let Some(server) = self.servers.get(chat.active_server())
+        {
+            chat.refresh_open_views(client, &self.me, server, &self.ids);
+        }
     }
     /// The next update: the benchmark's, then the worker's.
     fn next_update(&mut self) -> Option<Update> {

@@ -12,7 +12,7 @@ use stellarr_ui::icons::draw as icon;
 
 type Button = (Control, Rect, &'static str);
 const HANG: Color = rgb(171, 48, 62);
-const COMPACT: u32 = 920;
+pub(super) const COMPACT: u32 = 920;
 
 impl ChatScene {
     /// The view's own controls at the bar's right end, ending at `end`, as
@@ -302,8 +302,13 @@ impl ChatScene {
                     WHITE,
                 );
             } else {
-                let open =
-                    matches!(c, Control::Call(Call::Menu(m)) if self.shell.pop.menu == Some(m));
+                let open = match c {
+                    Tune(24, _) | Control::Call(Call::Menu(Menu::More)) if self.board_open() => {
+                        true
+                    }
+                    Control::Call(Call::Menu(m)) => self.shell.pop.menu == Some(m),
+                    _ => false,
+                };
                 let (glyph, state) = match c {
                     MicToggle if v.muted => ("micSlash", 2),
                     MicToggle => ("mic", 0),
@@ -316,7 +321,7 @@ impl ChatScene {
                     StopScreen => ("screencast", 3),
                     Share => ("screencast", 0),
                     Tune(26, _) => ("game", 0),
-                    Tune(..) => ("board", 0),
+                    Tune(..) => ("board", u8::from(open)),
                     Control::Call(Call::Menu(Menu::More)) => ("dots", u8::from(open)),
                     _ if open => ("caretUp", 4),
                     _ => ("caret", 0),

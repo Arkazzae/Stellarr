@@ -68,10 +68,6 @@ impl Controller {
             .iter()
             .any(|(_, start, len)| start.elapsed() < *len)
     }
-    pub fn board_stop(&mut self) {
-        self.playing.clear();
-        self.board_command(Action::Stop)
-    }
     /// Stops the audition a call plays, and only it: the room's clips play
     /// on, as the web's preview stops only itself.
     pub fn board_unpreview(&mut self) {

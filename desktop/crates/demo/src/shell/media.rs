@@ -13,7 +13,7 @@ mod tiles;
 use crate::view::label;
 pub(crate) use activity_slot::{ActivityBar, SlotInput, SlotKey};
 pub(crate) use dock::{Call, Clock, ellipsize, ellipsize_face, link_words};
-pub(crate) use menus::{Menu, Pop, noise_hint, noise_label};
+pub(crate) use menus::{Hung, Menu, Pop, noise_hint, noise_label};
 pub use popout::{Edge, PIP_SIZE, POPOUT_SIZE, PipInput, Windows};
 pub(crate) use popout::{PipView, Popout};
 pub(super) use room::ring_step;
@@ -58,6 +58,7 @@ impl ChatScene {
         if c == PopOut {
             return self.pop_out();
         }
+        let board = self.board_open();
         self.shell.pop.menu = None;
         if let Act(part) = c {
             self.press_activity_part(part);
@@ -78,7 +79,10 @@ impl ChatScene {
             return;
         }
         if let Tune(24, _) = c {
-            self.sound_menu(false);
+            // Pressed again, its button puts the soundboard away.
+            if !board {
+                self.open_board();
+            }
             return;
         }
         let Some(v) = self.voice.as_ref() else {
@@ -347,7 +351,7 @@ mod tests {
         scene.focus.focused = Some(Input);
         assert!(scene.typing());
         scene.focus.focused = None;
-        scene.sound_menu(true);
+        scene.open_bindings();
         assert!(scene.typing());
         // No talk key until the person picks one, as on the web.
         let v = scene.voice.as_ref().unwrap();

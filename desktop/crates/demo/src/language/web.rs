@@ -1773,7 +1773,9 @@ macro_rules! web {
     ("voice.silence") => { tr!("Cisza. To zostałoby uznane za tło.", "Silence. This would be treated as background noise.", "Schweigen. Dies würde als Hintergrundgeräusch behandelt werden.") };
     ("voice.soundboard") => { tr!("Soundboard", "Soundboard", "Soundboard") };
     ("voice.soundboardEmpty") => { tr!("Na tym serwerze nie ma jeszcze dźwięków.", "This server has no sounds yet.", "Dieser Server hat noch keine Sounds.") };
+    ("voice.soundboardLocked") => { tr!("Na tym serwerze dźwięki puszcza tylko moderacja.", "On this server, only moderators play sounds.", "Auf diesem Server spielen nur Moderatoren Sounds ab.") };
     ("voice.soundboardNoMatch") => { tr!("Żaden dźwięk się tak nie nazywa.", "No sound has that name.", "Kein Sound hat diesen Namen.") };
+    ("voice.soundboardSearch") => { tr!("Szukaj dźwięku", "Search sounds", "Sounds durchsuchen") };
     ("voice.soundboardVolume") => { tr!("Głośność soundboardu", "Soundboard volume", "Soundboard-Lautstärke") };
     ("voice.speakers") => { tr!("Głośniki", "Speakers", "Lautsprecher") };
     ("voice.speechSensitivity") => { tr!("Czułość wykrywania mowy", "Speech detection sensitivity", "Empfindlichkeit der Spracherkennung") };

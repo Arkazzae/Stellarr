@@ -528,7 +528,7 @@ impl ChatScene {
         self.focus.pressed = None;
         self.preedit.clear();
     }
-    fn set_rail_focus(&mut self, c: Option<Control>) {
+    pub(crate) fn set_rail_focus(&mut self, c: Option<Control>) {
         if self.social.open {
             self.dm_footer_focus(c);
         } else {

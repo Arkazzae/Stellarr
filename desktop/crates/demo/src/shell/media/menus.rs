@@ -15,14 +15,15 @@ pub(crate) enum Menu {
     Camera,
     Screen,
     More,
+    /// The soundboard, which lays itself out (`chat_ops::board::pads`): over
+    /// the dock, at the bar's button or as More's second view.
+    Board,
 }
 /// Which panel is open and how far it is scrolled.
 #[derive(Default)]
 pub(crate) struct Pop {
     pub(crate) menu: Option<Menu>,
     scroll: u32,
-    /// The soundboard hangs over the dock rather than filling the window.
-    pub(crate) board: bool,
     /// The problem notice's diagnostics went to the clipboard.
     pub(crate) copied: bool,
     /// The panel hangs from the bar in the stage's own window.
@@ -45,6 +46,7 @@ impl Menu {
             Menu::Camera => web!("voiceBar.cameraQualityMenu"),
             Menu::Screen => web!("voiceBar.screenQuality"),
             Menu::More => web!("voiceBar.moreCallOptions"),
+            Menu::Board => web!("voice.soundboard"),
         }
     }
 }
@@ -66,6 +68,18 @@ pub(super) struct Laid {
     rows: Vec<(Row, Rect)>,
     content: u32,
     anchor: Rect,
+}
+
+/// Where an open panel hangs: at its trigger, by its left edge, its width
+/// and its bottom.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Hung {
+    pub anchor: Rect,
+    pub x: i32,
+    pub width: u32,
+    pub bottom: i32,
+    /// The soundboard stands in More's place, as its second view.
+    pub inside: bool,
 }
 
 /// A choice's parameter and value: tens pick the list, units the entry.
@@ -293,6 +307,7 @@ impl ChatScene {
                 rows.push(Row::Action(2, "mic", action_label(2), false));
                 rows.push(Row::Action(3, "camera", action_label(3), false));
             }
+            Menu::Board => {}
         }
         rows
     }
@@ -300,7 +315,12 @@ impl ChatScene {
     /// up, else the dock's.
     fn pop_anchor(&self, menu: Menu) -> Option<(Rect, bool)> {
         let v = self.live_call()?;
-        let trigger = Control::Call(Call::Menu(menu));
+        let trigger = match menu {
+            // A narrow bar keeps the soundboard in More.
+            Menu::Board if self.stage_rect().width > super::bar::COMPACT => Tune(24, true),
+            Menu::Board => Control::Call(Call::Menu(Menu::More)),
+            _ => Control::Call(Call::Menu(menu)),
+        };
         if self.stage_panel() {
             let (bar, _, _) = self.bar_layout(v, self.stage_rect());
             return bar
@@ -311,37 +331,79 @@ impl ChatScene {
         if self.stage_shown() {
             return None;
         }
+        let trigger = match menu {
+            Menu::Board => Call::Board,
+            _ => Call::Menu(menu),
+        };
         self.dock_layout()
             .0
             .into_iter()
-            .find(|b| b.0 == Call::Menu(menu))
+            .find(|b| b.0 == trigger)
             .map(|b| (b.1, true))
     }
-    pub(super) fn pop_layout(&self) -> Option<Laid> {
+    /// Where the open panel hangs, in the window it opened in.
+    pub(crate) fn pop_hung(&self) -> Option<Hung> {
         let menu = self.shell.pop.menu?;
         // A panel is drawn and pointed at in the window it opened in.
         if self.shell.pop.popout != self.in_popout() {
             return None;
         }
-        let v = self.live_call()?;
         let (anchor, dock) = self.pop_anchor(menu)?;
-        let coarse = self.shell.coarse;
+        let r = self.stage_rect();
+        let inside = menu == Menu::Board && !dock && r.width <= super::bar::COMPACT;
         let (x, width, bottom) = if dock {
             let d = self.dock_rect();
             (d.x, d.width, d.y + 6)
-        } else if menu == Menu::More {
-            let r = self.stage_rect();
+        } else if menu == Menu::More || inside {
             let w = r.width.saturating_sub(24).min(420);
             (r.x + (r.width - w) as i32 / 2, w, anchor.y - 25)
         } else {
-            let r = self.stage_rect();
-            let w = if menu == Menu::Mic { 300 } else { 256 }.min(r.width.saturating_sub(16));
-            let centre = anchor.x + anchor.width as i32 - 33;
+            let w = match menu {
+                Menu::Mic => 300,
+                Menu::Board => 288,
+                _ => 256,
+            }
+            .min(r.width.saturating_sub(16));
+            let centre = anchor.x
+                + match menu {
+                    Menu::Board => anchor.width as i32 / 2,
+                    // Of the button and its caret together.
+                    _ => anchor.width as i32 - 33,
+                };
             let end = r.x + (r.width - w) as i32 - 8;
             let x = (centre - w as i32 / 2).clamp(r.x + 8, end);
             // Clear of the hint line between the tiles and the bar.
             (x, w, anchor.y - 25)
         };
+        Some(Hung {
+            anchor,
+            x,
+            width,
+            bottom,
+            inside,
+        })
+    }
+    pub(super) fn pop_layout(&self) -> Option<Laid> {
+        let menu = self.shell.pop.menu?;
+        let Hung {
+            anchor,
+            x,
+            width,
+            bottom,
+            ..
+        } = self.pop_hung()?;
+        if menu == Menu::Board {
+            let panel = self.board_panel()?;
+            return Some(Laid {
+                panel,
+                inner: panel,
+                rows: vec![],
+                content: 0,
+                anchor,
+            });
+        }
+        let v = self.live_call()?;
+        let coarse = self.shell.coarse;
         let inner_w = width.saturating_sub(8);
         let tall = if coarse { 44 } else { 34 };
         let mut rows = vec![];
@@ -441,7 +503,7 @@ impl ChatScene {
     }
     pub(crate) fn menu_action(&mut self, c: Call) {
         match c {
-            Call::More(0) => self.sound_menu(false),
+            Call::More(0) => self.open_board(),
             Call::More(1) => self.shell.stage_full = !self.shell.stage_full,
             Call::More(4) => self.media_action(Cinema),
             Call::More(5) => self.invite_from_call(),
@@ -463,9 +525,8 @@ impl ChatScene {
         self.leave_full_screen();
         self.open_voice_settings();
     }
-    pub(crate) fn paint_pop(&self, s: &mut Surface) {
-        let Some(l) = self.pop_layout() else { return };
-        let p = l.panel;
+    /// The ground of the call's panels, More's with the soundboard in it too.
+    pub(crate) fn paint_pop_frame(&self, s: &mut Surface, p: Rect) {
         s.rounded(
             Rect::new(p.x - 2, p.y + 6, p.width + 4, p.height + 4),
             14,
@@ -473,6 +534,14 @@ impl ChatScene {
         );
         s.rounded(p, 12, ROOM);
         s.border(p, 12, 1, LINE);
+    }
+    pub(crate) fn paint_pop(&self, s: &mut Surface) {
+        if self.shell.pop.menu == Some(Menu::Board) {
+            return self.paint_board(s);
+        }
+        let Some(l) = self.pop_layout() else { return };
+        let p = l.panel;
+        self.paint_pop_frame(s, p);
         let pointer = self.pointer;
         // `.qm-head b` is 13 px at 600, More's `.vc-mobile-menu-head b` 14.
         let head = Face::new(

@@ -129,6 +129,6 @@ impl ChatScene {
             ));
             return;
         }
-        self.sound_menu(true)
+        self.open_bindings()
     }
 }

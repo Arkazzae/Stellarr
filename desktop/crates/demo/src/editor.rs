@@ -278,7 +278,7 @@ impl ChatScene {
         if self.shell.card.is_some() {
             return self.profile_ime();
         }
-        if let Some(at) = self.account_ime() {
+        if let Some(at) = self.account_ime().or_else(|| self.board_ime()) {
             return Some(at);
         }
         if self.gifs.open() {

@@ -203,6 +203,7 @@ pub(super) struct Shell {
     pub media_open: bool,
     pub clock: media::Clock,
     pub pop: media::Pop,
+    pub board: crate::chat_ops::Soundboard,
     pub stage_full: bool,
     /// When the settings' checks and the devices they follow are next
     /// looked at, in scene time.
@@ -1491,8 +1492,12 @@ impl ChatScene {
     /// `call_view_event`.
     pub(super) fn voice_event(&mut self, event: &Event) -> bool {
         // An open panel closes on Escape and on a press elsewhere, which
-        // still goes on to whatever is under the pointer, as on the web.
-        if self.shell.pop.menu.is_some() {
+        // still goes on to whatever is under the pointer, as on the web. One in
+        // the stage's own window is none of this one's.
+        if self.shell.pop.menu.is_some() && self.shell.pop.popout == self.in_popout() {
+            if self.soundboard_event(event) {
+                return true;
+            }
             match event {
                 Event::Key(Key::Escape) => {
                     self.shell.pop.menu = None;
@@ -1621,8 +1626,8 @@ pub(crate) use account::Part as AccountPart;
 #[cfg(test)]
 pub(crate) use media::fixture_picture;
 pub(crate) use media::{
-    ActivityBar, Call, SlotInput, SlotKey, StageActivity, ellipsize, ellipsize_face, link_words,
-    noise_hint, noise_label, video,
+    ActivityBar, Call, Hung, Menu as CallMenu, SlotInput, SlotKey, StageActivity, ellipsize,
+    ellipsize_face, link_words, noise_hint, noise_label, video,
 };
 pub use media::{Edge, PIP_SIZE, POPOUT_SIZE, PipInput, Windows};
 pub(crate) use motion::{SideKey, fade, mix};

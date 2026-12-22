@@ -199,7 +199,7 @@ impl ChatScene {
             .into_iter()
             .chain(self.gifs.deadline())
             .chain(self.images.stills.deadline())
-            .chain(self.board_frame())
+            .chain(self.call_frame())
             .chain(self.typing.deadline())
             .chain(self.settings_deadline())
             .chain(self.activity_deadline())

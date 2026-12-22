@@ -533,7 +533,7 @@ impl ChatScene {
         if self.dragging_rail() {
             return Cursor::Grabbing;
         }
-        if let Some(cursor) = self.activity_cursor() {
+        if let Some(cursor) = self.activity_cursor().or_else(|| self.board_cursor()) {
             return cursor;
         }
         if self.banner_hover() || self.call_hit().is_some() {
@@ -669,7 +669,7 @@ impl ChatScene {
         }
         if self.direct_in_front() {
             // A dialog this side opened lies over it and takes its input:
-            // the scheduled list, the inbox, the soundboard of the dock.
+            // the scheduled list, the inbox.
             if self.tools.is_open() {
                 if let Some(beside) = self.beside_inbox(&event) {
                     self.social_event(beside);
@@ -982,6 +982,7 @@ impl ChatScene {
         self.settle_talk();
         self.tick_stills(now_ms);
         self.follow_voice_pane();
+        self.settle_board();
         let checked = self.ask_checks(now_ms);
         self.sound_tick(now_ms);
         self.invite_tick(now_ms);
@@ -991,7 +992,6 @@ impl ChatScene {
         let moving =
             self.rail_tick(now_ms) | self.sheet_tick(now_ms) | self.fade.tick(now_ms) | scrolling;
         let changed = checked
-            | self.board_tick(now_ms)
             | self.call_tick(now_ms)
             | self.account_tick(now_ms)
             | self.settings_tick(now_ms)

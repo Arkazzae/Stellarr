@@ -281,11 +281,6 @@ impl ChatScene {
         let top = self.footer_top() + self.rail_activity_height_at(self.geometry.w, dm) as i32;
         Rect::new(x, top, width, self.dock_height())
     }
-    /// Whether the soundboard the dock opened is open: over the dock, or
-    /// as the sheet once the dock is out of sight.
-    pub(crate) fn dock_board_open(&self) -> bool {
-        self.tools.is_open() && self.shell.pop.board
-    }
     /// The dock's two groups: what you say and hear, then what you show.
     fn dock_groups(&self, v: &Controller) -> [Vec<Call>; 2] {
         let mut show = vec![Call::Camera, Call::Screen];
@@ -381,8 +376,12 @@ impl ChatScene {
             return self.problem_action(fix);
         }
         if !matches!(c, Call::Pick(_) | Call::Pop) {
+            let board = self.board_open();
             let open = self.shell.pop.menu.take();
             match c {
+                // Its own button puts the soundboard away, and so does
+                // More's while it stands in More.
+                Call::Board | Call::Menu(Menu::More) if board => return,
                 Call::Menu(m) if open != Some(m) => {
                     let popout = self.in_popout();
                     return self.shell.pop.open(m, popout);
@@ -435,18 +434,8 @@ impl ChatScene {
                 self.open_call_view();
                 self.media_action(if c == Call::Camera { Camera } else { Share });
             }
-            Call::Board => {
-                self.sound_menu(false);
-                self.shell.pop.board = true;
-            }
+            Call::Board => self.open_board(),
         }
-    }
-    /// Where the soundboard opened from the dock hangs: the rail's left edge
-    /// and width, and its bottom over the dock's top edge, as on the web.
-    pub(crate) fn board_anchor(&self) -> Option<(i32, u32, i32)> {
-        let d = self.dock_rect();
-        (self.shell.pop.board && !self.stage_shown() && d.height > 0)
-            .then(|| (d.x, d.width, d.y + 6))
     }
     /// Advances the call's clock; true when it is on screen and its second
     /// turned over.
@@ -491,7 +480,7 @@ impl ChatScene {
         // An open panel keeps the button it hangs from lit.
         let open = match c {
             Call::Menu(m) => self.shell.pop.menu == Some(m),
-            Call::Board => self.dock_board_open(),
+            Call::Board => self.board_open(),
             _ => false,
         };
         let hot = open || self.shell_hover() == Some(control);
@@ -584,8 +573,7 @@ impl ChatScene {
     /// status line leads once it is a way back. Nothing while a button is
     /// held or an open panel stands where the words would.
     pub(crate) fn dock_note(&self) -> Option<(Rect, String)> {
-        let panel = self.shell.pop.menu.is_some() || self.dock_board_open();
-        if panel || self.focus.pressed.is_some() {
+        if self.shell.pop.menu.is_some() || self.focus.pressed.is_some() {
             return None;
         }
         let (Control::Call(c), v) = (self.shell_hover()?, self.live_call()?) else {

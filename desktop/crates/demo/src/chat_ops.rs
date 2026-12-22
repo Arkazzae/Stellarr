@@ -12,6 +12,7 @@ mod board;
 pub(crate) mod cards;
 mod clips;
 pub(crate) mod parts;
+pub(crate) use board::{Part as BoardPart, Soundboard};
 pub(crate) use clips::{Clips, Part as ClipPart, plays};
 mod event;
 #[cfg(test)]
@@ -1088,9 +1089,6 @@ impl ChatScene {
         if self.import_event(e) || self.ask_event(e) {
             return true;
         }
-        if !self.tools.busy && self.pads_event(e) {
-            return true;
-        }
         if !self.tools.busy && self.board_event(e) {
             return true;
         }
@@ -1245,7 +1243,7 @@ impl ChatScene {
         self.paint_ask(s);
     }
     fn draw_tools_under(&self, s: &mut Surface) {
-        if self.draw_import_sheet(s) || self.draw_pads(s) || self.draw_agenda(s) {
+        if self.draw_import_sheet(s) || self.draw_agenda(s) {
             return;
         }
         let t = &self.tools;
