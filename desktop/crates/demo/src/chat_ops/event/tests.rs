@@ -259,6 +259,11 @@ fn a_running_voice_event_counts_who_signed_up_and_is_not_there() {
     answer(&mut c, tag, signups(&e, &people));
     // Mira is on the channel and Jan only waits: two are missing.
     assert_eq!(said(&c), "2 zapisane osoby jeszcze nie dołączyły");
+    // Its words stay whole however little room the button leaves them.
+    for w in 240..420 {
+        let status = layout(card(&c), w).foot.unwrap().status.text;
+        assert_eq!(status.join(" "), said(&c), "{w}: {status:?}");
+    }
     // New sign-ups: the old answer no longer counts, and it is read again.
     let mut more = e.clone();
     (more.revision, more.signed_up) = (2, 5);

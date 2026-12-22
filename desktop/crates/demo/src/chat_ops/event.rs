@@ -254,6 +254,10 @@ pub(super) const fn line_at(face: Face, y: i32, top: u32, line: u32) -> LineBox 
 fn lines(face: Face, text: &str, w: u32) -> Vec<String> {
     face.wrap(text, w.max(1)).map(str::to_owned).collect()
 }
+/// `.when` and `.status`, which have no `overflow-wrap`.
+fn whole(text: &str, w: u32) -> Vec<String> {
+    WORDS.wrap_words(text, w).map(str::to_owned).collect()
+}
 /// `.description`: its own line breaks kept, four lines at most.
 fn about(text: &str, w: u32) -> Vec<String> {
     let mut out: Vec<String> = vec![];
@@ -341,7 +345,7 @@ fn layout(c: &Card, w: u32) -> Layout {
     let when = Lines {
         x,
         top: y,
-        text: lines(WORDS, &when(e, c.now, &c.zone, present), wide),
+        text: whole(&when(e, c.now, &c.zone, present), wide),
     };
     y += 2080 * when.text.len() as u32 + 400;
     let place = c.place_name().trim();
@@ -396,7 +400,7 @@ fn layout(c: &Card, w: u32) -> Layout {
         let beside = (words - left) as u32 + FOOT_GAP + size <= room;
         let taken = if beside { size + FOOT_GAP } else { 0 };
         let wide = (end - words) as u32 - taken.min((end - words) as u32);
-        let status = lines(WORDS, &status(e, c.now, c.absent), wide.max(40));
+        let status = whole(&status(e, c.now, c.absent), wide.max(40));
         let said = 2080 * status.len() as u32;
         let first = said
             .max(if faces == 0 { 0 } else { 100 * FACE })
