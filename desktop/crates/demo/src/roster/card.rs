@@ -7,6 +7,7 @@ use super::*;
 use crate::accessibility::{Snapshot, Target, typed::Wrap};
 use crate::controls::Place;
 use crate::inline::profile::{Leads, Profile};
+use crate::select::{CardWords, List, Page};
 use crate::shell::{VEIL, VEIL_HOT};
 use accesskit::{Node, Role};
 use stellarr_client::chat_ops::agenda::clock::profile_date;
@@ -142,6 +143,20 @@ impl Layout {
         let (x, y) = at.filter(|(x, y)| self.rect.contains(*x, *y))?;
         let found = self.buttons.iter().find(|(r, _)| r.contains(x, y));
         found.map(|(_, b)| b)
+    }
+    /// The words on it that can be selected.
+    fn words(self) -> Option<CardWords> {
+        let top = self.sheet.words.as_ref()?.1;
+        let at = self.put(Rect::new(PAD, top, 0, 0));
+        let (words, _) = self.sheet.words?;
+        Some(CardWords {
+            words,
+            view: self.rect,
+            left: at.x,
+            top: at.y,
+            at: self.at,
+            limit: self.limit,
+        })
     }
     /// Where the text of the field stands.
     fn input(&self) -> Option<Rect> {
@@ -363,11 +378,15 @@ impl ChatScene {
     /// can be read.
     fn raise(&mut self, card: Card) {
         self.preedit.clear();
+        self.picked.clear_card();
         self.shell.card = Some(card);
         if !self.shell.coarse {
             let first = self
                 .card_layout()
                 .and_then(|l| Some(l.buttons.first()?.1.clone()));
+            if first == Some(Button::Input) {
+                self.picked.clear();
+            }
             if let Some(c) = &mut self.shell.card {
                 c.active = first;
             }
@@ -602,23 +621,20 @@ impl ChatScene {
             Integration::Webhook => web!("integration.tag.webhook"),
         };
         sheet.paragraph(&mut t, tag, Face::regular(14), 196, BODY, room);
-        let say = |sheet: &mut Sheet, t: &mut i32, words: &str| {
-            *t += 80;
-            sheet.paragraph(t, words, Face::new(14, 550), 210, INK, room);
-        };
-        let what = match p.kind {
+        let mut notes = vec![match p.kind {
             Integration::Bot => web!("integration.card.noteBot"),
             Integration::Webhook => web!("integration.card.noteWebhook"),
-        };
-        say(&mut sheet, &mut t, what);
+        }];
         match &p.answer {
-            Answer::Waiting => say(&mut sheet, &mut t, web!("common.loading")),
-            Answer::Refused => say(&mut sheet, &mut t, web!("integration.card.failed")),
-            Answer::Here(d) if !d.active => {
-                say(&mut sheet, &mut t, web!("integration.card.inactive"))
-            }
+            Answer::Waiting => notes.push(web!("common.loading")),
+            Answer::Refused => notes.push(web!("integration.card.failed")),
+            Answer::Here(d) if !d.active => notes.push(web!("integration.card.inactive")),
             Answer::Here(_) => {}
         }
+        let words = Profile::notes(room, &notes);
+        let top = px(t);
+        t += 10 * words.height() as i32;
+        sheet.words = Some((words, top));
         let mut rows = vec![];
         if let Some(d) = details.filter(|_| p.kind == Integration::Bot) {
             if let Some(slug) = &d.slug {
@@ -681,11 +697,32 @@ impl ChatScene {
     pub(crate) fn card_cursor(&self) -> Option<Cursor> {
         let (x, y) = self.pointer?;
         let l = self.card_layout()?;
-        l.rect.contains(x, y).then(|| match l.hit(self.pointer) {
-            Some(Button::Input) => Cursor::Text,
-            Some(_) => Cursor::Pointer,
-            None => Cursor::Default,
-        })
+        if !l.rect.contains(x, y) {
+            return None;
+        }
+        let over = l.hit(self.pointer).map(|b| match b {
+            Button::Input => Cursor::Text,
+            _ => Cursor::Pointer,
+        });
+        let words = || Some(Page::Card(l.words()?).cursor((x, y)));
+        Some(over.or_else(words).unwrap_or(Cursor::Default))
+    }
+    pub(crate) fn pick_card_words(&self) -> Option<CardWords> {
+        self.card_layout()?.words()
+    }
+    /// Scrolls the card by `delta` px under a drag past its edge.
+    pub(crate) fn pick_scroll_card(&mut self, delta: i64) {
+        if let Some(l) = self.card_layout()
+            && let Some(c) = &mut self.shell.card
+        {
+            c.scroll = (i64::from(l.at) + delta).clamp(0, l.limit.into()) as i32;
+        }
+    }
+    /// A press that selected opens no link.
+    pub(crate) fn pick_let_go_of_card(&mut self) {
+        if let Some(c) = &mut self.shell.card {
+            c.pressed = None;
+        }
     }
     pub(crate) fn profile_ime(&self) -> Option<(i32, i32)> {
         let c = self.shell.card.as_ref()?;
@@ -746,7 +783,15 @@ impl ChatScene {
                 return false;
             }
             Event::Down if over => {
+                let words = matches!(hit, None | Some(Button::Link(..)));
+                // The field loses the keyboard, as in a browser.
+                if words && c.active.take() == Some(Button::Input) {
+                    self.preedit.clear();
+                }
                 c.pressed = hit;
+                if words {
+                    self.pick_press(List::Card);
+                }
                 return true;
             }
             Event::Secondary if over => return true,
@@ -812,6 +857,11 @@ impl ChatScene {
                 self.preedit.clone_from(t);
                 return true;
             }
+            // Of the lists too: a card leaves what is selected there.
+            Event::Key(Key::Copy) if !editing => {
+                self.pick_copy(event);
+                return true;
+            }
             Event::Extend(key) | Event::Key(key) if editing => {
                 let extend = matches!(event, Event::Extend(_));
                 if let Some(r) = l.input()
@@ -838,6 +888,9 @@ impl ChatScene {
             let at = l.at.min(top - 12).max(end + 12 - h);
             c.scroll = at.clamp(0, l.limit);
         }
+        if b == Button::Input {
+            self.picked.clear();
+        }
         c.active = Some(b);
         self.preedit.clear();
     }
@@ -852,6 +905,7 @@ impl ChatScene {
                     c.draft.point(input, l.hand, x, input.y, false);
                 }
                 c.active = Some(Button::Input);
+                self.picked.clear();
             }
             Button::Send => {
                 let text = c.draft.body.trim().to_owned();
@@ -931,7 +985,7 @@ impl ChatScene {
             }
             if let Some((words, y)) = &sheet.words {
                 let at = l.put(Rect::new(PAD, *y, 0, 0));
-                words.paint(s, at.x, at.y);
+                words.paint_picked(s, at.x, at.y, self.pick_on_card());
             }
             self.paint_card_field(s, &l, c);
             for (b, r, glyph) in &sheet.tools {

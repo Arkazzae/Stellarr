@@ -1,6 +1,7 @@
 //! What someone says of themselves, on their card and in the settings that
 //! show it.
 use super::layout::Set;
+use super::select::{Found, Strip, Under, Worded, nearest};
 use super::*;
 use crate::appearance::rows::{Words, px, snap};
 use stellarr_ui::text::baseline;
@@ -107,6 +108,10 @@ impl Part {
             column,
         }
     }
+    /// Where line `i` stands under `top`, in whole pixels.
+    fn line_top(&self, top: i32, i: usize) -> i32 {
+        snap(top + self.how.line() * i as i32)
+    }
     /// In 64ths of a pixel, as all heights here.
     fn tall(&self, column: u32) -> i32 {
         self.how.line() * self.words.laid(self.set(column)).lines.len() as i32
@@ -121,12 +126,33 @@ impl Part {
     fn walk(&self, canvas: &mut Canvas, column: u32, top: i32) {
         let laid = self.words.laid(self.set(column));
         for (i, line) in laid.lines.iter().enumerate() {
-            canvas.y = snap(top + self.how.line() * i as i32) - line.y;
+            canvas.y = self.line_top(top, i) - line.y;
             canvas.line(&self.words, &laid, line, &[]);
         }
     }
 }
+impl Worded for Profile {
+    const APART: bool = true;
+    fn block(&self, n: usize) -> Option<(&str, Option<&Prose>)> {
+        let words = &self.parts.get(n)?.words;
+        Some((words.words(), Some(words)))
+    }
+}
 impl Profile {
+    /// Plain words of the app's own, each set as a status.
+    pub(crate) fn notes(column: u32, notes: &[&str]) -> Self {
+        let part = |text: &&str| {
+            let mut words = Prose::default();
+            words.push(text, Style::default(), None);
+            Part {
+                words,
+                how: STATUS,
+                above: 8,
+            }
+        };
+        let parts = notes.iter().map(part).collect();
+        Self { parts, column }
+    }
     pub(crate) fn new(
         column: u32,
         icons: &Catalog,
@@ -191,11 +217,45 @@ impl Profile {
         })
     }
     pub(crate) fn paint(&self, s: &mut Surface, x: i32, y: i32) {
-        for (part, top) in self.tops(y) {
+        self.paint_picked(s, x, y, None)
+    }
+    /// Paints the words with `picked` of them selected.
+    pub(crate) fn paint_picked(
+        &self,
+        s: &mut Surface,
+        x: i32,
+        y: i32,
+        picked: Option<crate::select::Part>,
+    ) {
+        for (n, (part, top)) in self.tops(y).enumerate() {
             let mut canvas = part.canvas(x, self.column);
             canvas.surface = Some(&mut *s);
+            canvas.block = n;
+            canvas.part = picked;
             part.walk(&mut canvas, self.column, top);
         }
+    }
+    /// The place nearest to `at`, counted from the top left corner. The room
+    /// over the words and beside them is theirs, as their padding is on web.
+    pub(crate) fn place_at(&self, at: (i32, i32)) -> Option<Found> {
+        let found = nearest(at, self.column, self.words_end(), |visit| {
+            for (n, (part, top)) in self.tops(0).enumerate() {
+                let set = part.set(self.column);
+                let laid = part.words.laid(set);
+                for (i, line) in laid.lines.iter().enumerate() {
+                    let y = part.line_top(top, i);
+                    if !visit(Strip::of(n, y, &part.words, &laid, line, &[], &set)) {
+                        return;
+                    }
+                }
+            }
+        })?;
+        let own = (0..self.height() as i32).contains(&at.1);
+        let under = match found.under {
+            Under::Beside if own => Under::Line,
+            under => under,
+        };
+        Some(Found { under, ..found })
     }
     /// The links and where they lie, a box for each line of one.
     pub(crate) fn links(&self, x: i32, y: i32) -> Vec<(Rect, Leads)> {

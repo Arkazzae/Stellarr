@@ -1,12 +1,15 @@
-//! Selecting messages' words with the mouse and copying them, as a browser
-//! does on the web's page: by letters, by words after a double click, by
-//! lines after a triple one, over one message or several.
+//! Selecting the words of messages and of a profile card with the mouse and
+//! copying them, as a browser does on the web's page: by letters, by words
+//! after a double click, by lines after a triple one, over one message or
+//! several.
 //!
 //! What is selected hangs on messages and places in their words, never on
 //! places in the window, so it stays put while the list scrolls or grows. It
-//! goes with its message, with other words in it, and with the list.
+//! goes with its message, with other words in it, and with the list. On a
+//! card it goes with the card.
 use super::*;
-use inline::select::{Found, Under};
+use inline::profile::Profile;
+use inline::select::{Found, Under, Worded};
 use std::ops::Range;
 
 /// Presses this close in time and place count up to a double and a triple
@@ -38,8 +41,8 @@ pub(crate) struct Part {
     pub to: Option<At>,
 }
 
-/// The lists whose words can be selected. A row of one is never looked up
-/// in another.
+/// Where words can be selected. A row of one list is never looked up in
+/// another.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum List {
     /// The open channel's transcript.
@@ -48,6 +51,8 @@ pub(crate) enum List {
     Private,
     /// The open thread.
     Thread,
+    /// The card of a person, a bot or a webhook, which lies over the lists.
+    Card,
 }
 
 /// One list of messages as the words in it are found.
@@ -108,35 +113,6 @@ impl Words<'_> {
     fn after(&self, i: usize) -> Option<usize> {
         (i + 1..self.rows.len()).find(|&j| self.rows[j].has_words())
     }
-    fn round(&self, by: By, i: usize, at: At) -> Range<Spot> {
-        let row = &self.rows[i];
-        match by {
-            By::Letters => (i, at)..(i, at),
-            By::Words => match (row.word_round(at), self.after(i)) {
-                (Some(word), _) => (i, word.start)..(i, word.end),
-                // Past a message's last letter is the break after it, and
-                // past the list's the last word.
-                (None, Some(next)) => (i, at)..(next, At::default()),
-                (None, None) => {
-                    let word = row.last_word().unwrap_or(at..at);
-                    (i, word.start)..(i, word.end)
-                }
-            },
-            By::Lines => {
-                let line = row.line_round(at);
-                (i, line.start)..(i, line.end)
-            }
-        }
-    }
-    fn end(&self, (i, at): Spot) -> End {
-        let row = &self.rows[i];
-        End {
-            id: row.word_key(i),
-            row: i,
-            stamp: row.words_stamp(),
-            at,
-        }
-    }
     /// The row whose words go by `key`.
     pub(crate) fn place(&self, key: &str) -> Option<usize> {
         (0..self.rows.len()).find(|&i| self.rows[i].goes_by(i, key))
@@ -149,6 +125,121 @@ impl Words<'_> {
             .or_else(|| self.place(&end.id))?;
         let row = &self.rows[i];
         (row.has_words() && row.words_stamp() == end.stamp).then_some((i, end.at))
+    }
+}
+
+/// The words of the open card, which scrolls them with all else on it.
+pub(crate) struct CardWords {
+    pub words: Profile,
+    pub view: Rect,
+    /// Where the words start in the window.
+    pub left: i32,
+    pub top: i32,
+    /// How far the card is scrolled, and how far it can be.
+    pub at: i32,
+    pub limit: i32,
+}
+impl CardWords {
+    fn find(&self, (x, y): (i32, i32)) -> Option<Found> {
+        self.words.place_at((x - self.left, y - self.top))
+    }
+    /// The link a press at the point would open.
+    fn hit(&self, (x, y): (i32, i32)) -> Option<inline::Hit> {
+        let links = self.words.links(self.left, self.top);
+        let (_, leads) = links.into_iter().find(|(r, _)| r.contains(x, y))?;
+        Some(inline::Hit::Link(leads.url, leads.shown))
+    }
+}
+
+/// Words on screen that can be selected. Those of a card are its only row.
+pub(crate) enum Page<'a> {
+    List(Words<'a>),
+    Card(CardWords),
+}
+impl Page<'_> {
+    fn view(&self) -> Rect {
+        match self {
+            Page::List(list) => list.view,
+            Page::Card(card) => card.view,
+        }
+    }
+    /// How far it is scrolled, and how far it can be.
+    fn scrolled(&self) -> (u64, u64) {
+        match self {
+            Page::List(list) => (list.timeline.offset(), list.timeline.max_offset()),
+            Page::Card(card) => (card.at as u64, card.limit as u64),
+        }
+    }
+    fn find(&self, at: (i32, i32)) -> Option<(usize, Found)> {
+        match self {
+            Page::List(list) => list.find(at),
+            Page::Card(card) => Some((0, card.find(at)?)),
+        }
+    }
+    fn hit(&self, i: usize, at: (i32, i32)) -> Option<inline::Hit> {
+        match self {
+            Page::List(list) => list.hit(i, at),
+            Page::Card(card) => card.hit(at),
+        }
+    }
+    fn round(&self, by: By, i: usize, at: At) -> Range<Spot> {
+        match self {
+            Page::List(list) => round(&list.rows[i], list.after(i), by, (i, at)),
+            Page::Card(card) => round(&card.words, None, by, (i, at)),
+        }
+    }
+    fn end(&self, (i, at): Spot) -> End {
+        let (id, stamp) = match self {
+            Page::List(list) => (list.rows[i].word_key(i), list.rows[i].words_stamp()),
+            Page::Card(card) => (String::new(), card.words.words_stamp()),
+        };
+        End {
+            id,
+            row: i,
+            stamp,
+            at,
+        }
+    }
+    /// Where an end is now, while the same words are there.
+    fn spot(&self, end: &End) -> Option<Spot> {
+        match self {
+            Page::List(list) => list.spot(end),
+            Page::Card(card) => (card.words.words_stamp() == end.stamp).then_some((0, end.at)),
+        }
+    }
+    /// The pointer at a point: a text beam on letters, a hand on what a
+    /// press opens.
+    pub(crate) fn cursor(&self, at: (i32, i32)) -> Cursor {
+        let on_bar = || matches!(self, Page::List(list) if list.on_code_bar(at));
+        if !self.view().contains(at.0, at.1) || on_bar() {
+            return Cursor::Default;
+        }
+        match self.find(at) {
+            Some((i, _)) if self.hit(i, at).is_some() => Cursor::Pointer,
+            Some((_, found)) if found.under == Under::Letters => Cursor::Text,
+            _ => Cursor::Default,
+        }
+    }
+}
+/// What `by` takes of row `i` of a page round the place `at` in its `words`,
+/// before the row `next` of the next words.
+fn round(words: &impl Worded, next: Option<usize>, by: By, (i, at): Spot) -> Range<Spot> {
+    match by {
+        By::Letters => (i, at)..(i, at),
+        By::Words => match (words.word_round(at), next) {
+            (Some(word), _) => (i, word.start)..(i, word.end),
+            // Past a message's last letter is the break after it, and past
+            // the list's the last word.
+            (None, Some(next)) => (i, at)..(next, At::default()),
+            (None, None) => {
+                let word = words.last_word().unwrap_or(at..at);
+                (i, word.start)..(i, word.end)
+            }
+        },
+        By::Lines => {
+            let line = words.line_round(at);
+            (i, line.start)..(i, line.end)
+        }
     }
 }
 
@@ -172,7 +263,7 @@ struct End {
 struct Selection {
     list: List,
     /// The channel, whether the messages side was open, and the thread's
-    /// root or the conversation.
+    /// root, the conversation or whom the card is about.
     room: usize,
     private: bool,
     thread: Option<String>,
@@ -215,6 +306,13 @@ pub(crate) struct Picked {
 impl Picked {
     pub(crate) fn clear(&mut self) {
         self.selection = None;
+    }
+    /// Ends what is selected on a card.
+    pub(crate) fn clear_card(&mut self) {
+        let card = |s: &Selection| s.list == List::Card;
+        if self.selection.as_ref().is_some_and(card) {
+            self.clear()
+        }
     }
 }
 
@@ -269,6 +367,7 @@ impl ChatScene {
             List::Front => self.channel_front(),
             List::Private => self.private_front()?,
             List::Thread => self.pick_thread()?,
+            List::Card => return None,
         };
         let rows = front.messages;
         (!rows.is_empty()).then(|| Words {
@@ -283,9 +382,15 @@ impl ChatScene {
             size: Row::body_type,
         })
     }
+    fn pick_page(&self, list: List) -> Option<Page<'_>> {
+        match list {
+            List::Card => self.pick_card_words().map(Page::Card),
+            list => self.pick_words(list).map(Page::List),
+        }
+    }
     pub(crate) fn pick_pointer(&self, list: List) -> Option<(i32, i32)> {
         match list {
-            List::Front => self.pointer,
+            List::Front | List::Card => self.pointer,
             List::Private => {
                 (self.pointer).filter(|&(x, y)| self.talk_reachable() && !self.under_writing(x, y))
             }
@@ -293,12 +398,14 @@ impl ChatScene {
         }
     }
     /// The list's place among others: its channel, whether the messages
-    /// side is open instead, and its thread or conversation.
+    /// side is open instead, and its thread, its conversation or whom the
+    /// card is about.
     fn pick_place(&self, list: List) -> (usize, bool, Option<&str>) {
         let thread = match list {
             List::Front => None,
             List::Private => self.social.talk_id(),
             List::Thread => self.thread_history().map(|(root, _)| root),
+            List::Card => self.shell.card.as_ref().map(|card| card.about()),
         };
         (self.active, self.social.open, thread)
     }
@@ -308,7 +415,7 @@ impl ChatScene {
         if self.pick_place(list) != (s.room, s.private, s.thread.as_deref()) {
             return None;
         }
-        let words = self.pick_words(list)?;
+        let words = self.pick_page(list)?;
         let spot = |end| words.spot(end);
         let (a, b) = (spot(&s.fixed.start)?, spot(&s.fixed.end)?);
         let (c, d) = (spot(&s.moving.start)?, spot(&s.moving.end)?);
@@ -320,11 +427,23 @@ impl ChatScene {
         let range = self.pick_range(list)?;
         (range.start < range.end).then_some(Chosen(range))
     }
-    /// The words selected in either list as Chrome copies them.
+    /// What is selected of the open card's words, for it to draw.
+    pub(crate) fn pick_on_card(&self) -> Option<Part> {
+        let Chosen(Range { start, end }) = self.pick_chosen(List::Card)?;
+        Some(Part {
+            from: start.1,
+            to: Some(end.1),
+        })
+    }
+    /// The selected words as Chrome copies them.
     pub(crate) fn pick_text(&self) -> Option<String> {
+        let mut out = String::new();
+        if let Some(part) = self.pick_on_card() {
+            self.pick_card_words()?.words.picked_words(part, &mut out);
+            return Some(out);
+        }
         let list = self.picked.selection.as_ref()?.list;
         let (chosen, words) = (self.pick_chosen(list)?, self.pick_words(list)?);
-        let mut out = String::new();
         let mut first = true;
         let Range { start, end } = &chosen.0;
         for (i, row) in words.rows.iter().enumerate().take(end.0 + 1).skip(start.0) {
@@ -357,7 +476,7 @@ impl ChatScene {
         fixed: Range<Spot>,
         moving: Range<Spot>,
     ) -> Option<Selection> {
-        let words = self.pick_words(list)?;
+        let words = self.pick_page(list)?;
         let ends = |range: Range<Spot>| words.end(range.start)..words.end(range.end);
         let (room, private, thread) = self.pick_place(list);
         Some(Selection {
@@ -403,8 +522,8 @@ impl ChatScene {
         };
         self.picked.last = Some((now, at, count));
         let Some(words) = self
-            .pick_words(list)
-            .filter(|w| w.view.contains(at.0, at.1))
+            .pick_page(list)
+            .filter(|w| w.view().contains(at.0, at.1))
         else {
             return false;
         };
@@ -418,7 +537,7 @@ impl ChatScene {
         }
         let spot = (i, found.at);
         let on = words.hit(i, at);
-        let offset = words.timeline.offset();
+        let (offset, _) = words.scrolled();
         let range = self.pick_range(list);
         let shift = self.picked.shift && range.is_some();
         let inside =
@@ -493,11 +612,12 @@ impl ChatScene {
         let Some(before) = self.pick_range(list) else {
             return false;
         };
-        let Some(words) = self.pick_words(list) else {
+        let Some(words) = self.pick_page(list) else {
             return false;
         };
-        let bottom = words.view.y + words.view.height as i32 - 1;
-        let y = at.1.clamp(words.view.y, bottom.max(words.view.y));
+        let view = words.view();
+        let bottom = view.y + view.height as i32 - 1;
+        let y = at.1.clamp(view.y, bottom.max(view.y));
         let Some((i, found)) = words.find((at.0, y)) else {
             return false;
         };
@@ -527,7 +647,7 @@ impl ChatScene {
         if press.inside && !press.dragged {
             self.picked.clear();
         }
-        let still = self.pick_words(press.list).is_some_and(|words| {
+        let still = self.pick_page(press.list).is_some_and(|words| {
             let row = words.find(press.pointer).map(|(i, _)| i);
             row.and_then(|i| words.hit(i, press.pointer)) == press.on
         });
@@ -540,6 +660,7 @@ impl ChatScene {
             }
             self.social.let_go();
             self.pick_let_go_of_thread();
+            self.pick_let_go_of_card();
         }
         press.inside
     }
@@ -550,7 +671,7 @@ impl ChatScene {
         if let Some(s) = &self.picked.selection
             && self.pick_range(s.list).is_none()
         {
-            // Its message changed or went, or the reader left.
+            // Its words changed or went, or the reader left.
             self.picked.clear();
             return true;
         }
@@ -558,13 +679,13 @@ impl ChatScene {
             return false;
         };
         let (list, y, inside) = (s.list, press.pointer.1, press.inside);
-        let Some(words) = self.pick_words(list).filter(|_| !inside) else {
+        let Some(words) = self.pick_page(list).filter(|_| !inside) else {
             return false;
         };
-        let bottom = words.view.y + words.view.height as i32;
-        let over = (y - words.view.y).min(0) + (y - bottom + 1).max(0);
-        let offset = words.timeline.offset();
-        let most = words.timeline.max_offset();
+        let view = words.view();
+        let bottom = view.y + view.height as i32;
+        let over = (y - view.y).min(0) + (y - bottom + 1).max(0);
+        let (offset, most) = words.scrolled();
         let Some(press) = &mut self.picked.press else {
             return false;
         };
@@ -586,8 +707,9 @@ impl ChatScene {
                 }
                 List::Private => self.scroll_talk(delta),
                 List::Thread => self.pick_scroll_thread(delta),
+                List::Card => self.pick_scroll_card(delta),
             }
-            let offset = self.pick_words(list).map(|w| w.timeline.offset());
+            let offset = self.pick_page(list).map(|w| w.scrolled().0);
             if let Some(press) = &mut self.picked.press {
                 press.offset = offset.unwrap_or_default();
             }
@@ -602,41 +724,35 @@ impl ChatScene {
             return;
         }
         let elsewhere = |list| {
-            let words = self.pick_words(list)?;
+            let words = self.pick_page(list)?;
             let at = self
                 .pick_pointer(list)
-                .filter(|&(x, y)| words.view.contains(x, y))?;
+                .filter(|&(x, y)| words.view().contains(x, y))?;
             let (i, found) = words.find(at).filter(|(_, f)| f.under != Under::Beside)?;
             let range = self.pick_range(list);
             Some(!range.is_some_and(|r| r.contains(&(i, found.at))))
         };
+        let card = self.pointer.zip(self.card_rect());
+        let on_card = card.is_some_and(|((x, y), r)| r.contains(x, y));
+        // What lies under the card is out of the pointer's reach.
+        let lists = match on_card {
+            true => &[List::Card][..],
+            false => &[List::Front, List::Private, List::Thread],
+        };
         let gone = if field {
             self.ime_position().is_some()
         } else {
-            [List::Front, List::Private, List::Thread]
-                .into_iter()
-                .any(|list| elsewhere(list) == Some(true))
+            lists.iter().any(|&list| elsewhere(list) == Some(true))
         };
         if gone {
             self.picked.clear();
         }
     }
-    /// The pointer over a list's words: a text beam on letters, a hand on
-    /// what a press opens.
+    /// The pointer over a list's words.
     pub(crate) fn pick_cursor(&self, list: List) -> Cursor {
-        let found = self.pick_pointer(list).and_then(|at| {
-            let words = self.pick_words(list)?;
-            if !words.view.contains(at.0, at.1) {
-                return None;
-            }
-            let (i, found) = words.find(at).filter(|_| !words.on_code_bar(at))?;
-            Some((words.hit(i, at).is_some(), found.under))
-        });
-        match found {
-            Some((true, _)) => Cursor::Pointer,
-            Some((false, Under::Letters)) => Cursor::Text,
-            _ => Cursor::Default,
-        }
+        let at = self.pick_pointer(list);
+        let page = at.and_then(|at| Some((self.pick_page(list)?, at)));
+        page.map_or(Cursor::Default, |(page, at)| page.cursor(at))
     }
     /// Whether words are being selected, which keeps the text beam
     /// wherever the pointer goes.

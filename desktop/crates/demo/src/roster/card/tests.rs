@@ -1,4 +1,5 @@
 use super::*;
+use crate::select::tests::{clicks, copied, drag, place as spot};
 use std::io::Write;
 use stellarr_client::social::{Request, User, View};
 
@@ -447,4 +448,210 @@ fn the_card_follows_its_message_and_goes_with_it() {
     assert!(scene.card_rect().is_none());
     scene.event(Event::Tab { reverse: false }, 0);
     assert!(scene.shell.card.is_none());
+}
+
+/// Where the pointer has to be for the place before letter `k` of `text`
+/// among the words on the card.
+fn letter(scene: &ChatScene, text: &str, k: usize) -> (i32, i32) {
+    spot(scene, List::Card, 0, text, k)
+}
+
+/// The texts are the ones Chrome 159 gave for two such paragraphs.
+#[test]
+fn the_words_on_a_card_are_copied_as_chrome_copies_them() {
+    let mut scene = fixture(1280, 800, "invite");
+    let bio = "Lubię fotografię i nocne spacery.";
+    let (status, said) = (letter(&scene, "W górach", 2), letter(&scene, "Lubię", 2));
+    let l = scene.card_layout().unwrap();
+    let (left, right) = (l.rect.x + 3, l.rect.x + l.rect.width as i32 - 3);
+    let name = (said.0, l.rect.y + 140);
+    let facts = (said.0, l.rect.y + l.sheet.facts.unwrap().0 + 10);
+    let whole = format!("górach\n\n{bio}");
+    for (from, to, want) in [
+        (status, letter(&scene, "górach", 3), "gór"),
+        (status, said, "górach\n\nLu"),
+        (said, status, "górach\n\nLu"),
+        // Past the words it stays with the nearest.
+        (said, name, "W górach\n\nLu"),
+        (status, facts, &whole),
+        // It starts beside the letters too.
+        ((left, status.1), status, "W "),
+        ((right, status.1), said, "\nLu"),
+    ] {
+        drag(&mut scene, from, to);
+        assert_eq!(copied(&mut scene).as_deref(), Some(want), "{from:?} {to:?}");
+    }
+    for (at, n, want) in [
+        (status, 2, "górach"),
+        (letter(&scene, "nocne", 2), 2, "nocne"),
+        ((right, said.1), 2, "."),
+        (status, 3, "W górach\n\n"),
+        (said, 3, bio),
+    ] {
+        clicks(&mut scene, at, n);
+        assert_eq!(copied(&mut scene).as_deref(), Some(want), "{at:?} {n}");
+    }
+    clicks(&mut scene, status, 1);
+    assert_eq!(copied(&mut scene), None);
+    scene.hold_shift(true);
+    clicks(&mut scene, said, 1);
+    assert_eq!(copied(&mut scene).as_deref(), Some("górach\n\nLu"));
+    // Other words end it.
+    scene.shell.members[1].custom_status = Some("W domu".into());
+    assert_eq!(copied(&mut scene), None);
+}
+
+#[test]
+fn what_a_bot_s_card_says_is_selected_like_a_status() {
+    let mut scene = fixture(1280, 800, "invite");
+    let posted = Posted {
+        kind: Integration::Bot,
+        name: "Bot".into(),
+        answer: Answer::Waiting,
+    };
+    let anchor = Anchor::Fixed(Rect::new(300, 200, 40, 40));
+    scene.show_posted("bot".into(), posted, anchor);
+    let word = letter(&scene, "komendy", 2);
+    clicks(&mut scene, word, 2);
+    assert_eq!(copied(&mut scene).as_deref(), Some("komendy"));
+    clicks(&mut scene, word, 3);
+    let note = "Odpowiada na komendy. Nie jest członkiem serwera.\n\n";
+    assert_eq!(copied(&mut scene).as_deref(), Some(note));
+}
+
+#[test]
+fn a_drag_over_a_card_s_link_opens_nothing_and_a_press_opens_it() {
+    use stellarr_client::images::emoji::{Catalog, Icon};
+    let mut scene = fixture(1280, 800, "emoji");
+    let icon = std::sync::Arc::new(Icon::new(1, 1, vec![255; 4]));
+    scene.emoji_images(Catalog::from([("sun".into(), icon)]));
+    let (link, word) = (letter(&scene, "Album", 3), letter(&scene, "Fotografia", 4));
+    for (from, to) in [(link, word), (word, link)] {
+        drag(&mut scene, from, to);
+        assert!(scene.take_action().is_none() && scene.shell.card.is_some());
+        let text = copied(&mut scene);
+        assert_eq!(text.as_deref(), Some("grafia i spacery :sun: Alb"));
+    }
+    // A hand that slips a little still presses.
+    drag(&mut scene, link, (link.0 + 3, link.1));
+    let opened = Action::OpenWeb("https://example.org/".into());
+    assert_eq!(scene.take_action(), Some(opened));
+    assert!(scene.shell.card.is_none());
+}
+
+#[test]
+fn a_card_and_the_messages_under_it_have_one_selection() {
+    let mut scene = fixture(1280, 800, "invite");
+    scene.event(Event::Key(Key::Escape), 0);
+    let word = spot(&scene, List::Front, 0, "nocny", 2);
+    clicks(&mut scene, word, 2);
+    // Neither the card nor a press on the name there ends it.
+    scene.show_card(1);
+    let r = scene.card_rect().unwrap();
+    clicks(&mut scene, (r.x + 20, r.y + 140), 1);
+    assert_eq!(copied(&mut scene).as_deref(), Some("nocny"));
+    let status = letter(&scene, "górach", 2);
+    clicks(&mut scene, status, 2);
+    assert_eq!(copied(&mut scene).as_deref(), Some("górach"));
+    // It goes with its card.
+    scene.event(Event::Key(Key::Escape), 0);
+    assert_eq!(copied(&mut scene), None);
+    scene.show_card(1);
+    assert_eq!(copied(&mut scene), None);
+}
+
+#[test]
+fn a_card_s_field_and_its_words_take_turns() {
+    let mut scene = fixture(1280, 800, "invite");
+    let field = scene.card_layout().unwrap().input().unwrap();
+    press(&mut scene, field);
+    scene.event(Event::Text("raz".into()), 0);
+    let status = letter(&scene, "górach", 2);
+    clicks(&mut scene, status, 2);
+    // The keyboard is not the field's any more.
+    scene.event(Event::Text("dwa".into()), 0);
+    let written = |scene: &ChatScene| scene.shell.card.as_ref().unwrap().draft.body.clone();
+    assert_eq!(written(&scene), "raz");
+    assert_eq!(copied(&mut scene).as_deref(), Some("górach"));
+    press(&mut scene, field);
+    assert_eq!(copied(&mut scene), None);
+    scene.event(Event::Text("dwa".into()), 0);
+    assert_eq!(written(&scene), "razdwa");
+}
+
+#[test]
+fn a_card_shows_a_text_beam_on_its_words_alone() {
+    let mut scene = fixture(1280, 800, "emoji");
+    let r = scene.card_rect().unwrap();
+    let (word, link) = (letter(&scene, "W górach", 3), letter(&scene, "Album", 2));
+    let beside = (r.x + r.width as i32 - 5, word.1);
+    for ((x, y), want) in [
+        (word, Cursor::Text),
+        (link, Cursor::Pointer),
+        (beside, Cursor::Default),
+        ((r.x + 20, r.y + 140), Cursor::Default),
+    ] {
+        scene.event(Event::Move(x, y), 0);
+        assert_eq!(scene.cursor(), want, "{x} {y}");
+    }
+    // It stays wherever a drag goes.
+    let name = (r.x + 20, r.y + 140);
+    for event in [
+        Event::Move(word.0, word.1),
+        Event::Down,
+        Event::Move(name.0, name.1),
+    ] {
+        scene.event(event, 0);
+    }
+    assert_eq!(scene.cursor(), Cursor::Text);
+}
+
+#[test]
+fn a_drag_past_a_low_card_scrolls_it() {
+    let mut scene = fixture(320, 220, "invite");
+    let c = scene.shell.card.as_mut().unwrap();
+    c.anchor = Anchor::Fixed(Rect::new(60, 60, 40, 40));
+    c.scroll = 100;
+    let (x, y) = letter(&scene, "górach", 0);
+    let l = scene.card_layout().unwrap();
+    assert!(l.at < l.limit);
+    for event in [
+        Event::Move(x, y),
+        Event::Down,
+        Event::Move(x + 5, l.rect.y + l.rect.height as i32 + 5),
+    ] {
+        scene.event(event, 0);
+    }
+    for frame in 1..200 {
+        scene.tick(16 * frame);
+    }
+    let l = scene.card_layout().unwrap();
+    assert_eq!(l.at, l.limit);
+    scene.event(Event::Up, 3200);
+    let text = "górach\n\nLubię fotografię i nocne spacery.";
+    assert_eq!(copied(&mut scene).as_deref(), Some(text));
+}
+
+#[test]
+fn what_is_selected_on_a_card_lies_on_a_band_of_its_own() {
+    let mut scene = fixture(1280, 800, "invite");
+    let mut plain = Surface::new(1280, 800);
+    scene.draw(&mut plain);
+    let (from, to) = (letter(&scene, "W górach", 0), letter(&scene, "górach", 4));
+    drag(&mut scene, from, to);
+    let mut picked = Surface::new(1280, 800);
+    scene.draw(&mut picked);
+    let card = scene.pick_card_words().unwrap();
+    let pixel = |s: &Surface, y: i32| -> [u8; 3] {
+        let at = 4 * (y * 1280 + card.left) as usize;
+        s.pixels()[at..at + 3].try_into().unwrap()
+    };
+    // The status' line from its top to its foot; the bio's has none.
+    let top = card.top + 8;
+    for y in [top, top + 20] {
+        let [r, g, b] = pixel(&picked, y);
+        assert!(b > 120 && b > r + 60 && b > g + 40, "{r} {g} {b}");
+    }
+    let bio = top + 21 + 4;
+    assert_eq!(pixel(&picked, bio), pixel(&plain, bio));
 }

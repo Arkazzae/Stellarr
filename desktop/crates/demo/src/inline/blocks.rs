@@ -403,6 +403,7 @@ impl ChatScene {
                 List::Front => self.key_scroll(by, now),
                 List::Private => self.scroll_talk(by),
                 List::Thread => self.pick_scroll_thread(by),
+                List::Card => {}
             }
         }
         true

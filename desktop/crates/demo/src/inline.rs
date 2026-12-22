@@ -64,7 +64,7 @@ impl Run {
 const PICTURE: &str = "\u{fffc}";
 
 #[derive(Default)]
-struct Prose {
+pub(crate) struct Prose {
     text: String,
     runs: Vec<Run>,
     laid: RefCell<Laid>,
@@ -639,6 +639,8 @@ impl ChatScene {
             List::Front => self.rooms.get_mut(self.active)?.messages.get_mut(i),
             List::Private => self.social.talk_row(i),
             List::Thread => self.panel.open_thread_rows()?.1.get_mut(i),
+            // A card has words but no messages.
+            List::Card => None,
         }
     }
     /// Fits row `i` to words that got taller or shorter.
@@ -647,6 +649,7 @@ impl ChatScene {
             List::Front => {}
             List::Private => return self.social.refit_row(i),
             List::Thread => return self.reflow_thread(),
+            List::Card => return,
         }
         let (column, style) = (self.geometry.column(), self.appearance.style);
         let room = &mut self.rooms[self.active];
@@ -693,6 +696,7 @@ fn transcript_mentions() {
 mod tests {
     use super::*;
     use layout::Set;
+    use select::Worded;
     pub(super) fn paint(row: &Row, s: &mut Surface, column: u32, style: Type) -> i32 {
         let tones = crate::appearance::Tones::default();
         let look = Look {

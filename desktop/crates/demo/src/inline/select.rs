@@ -1,6 +1,6 @@
-//! A message's words as a selection has them: the place under a point, the
-//! word and the line round a place, the bands under selected letters, and
-//! what the clipboard gets of them.
+//! Words as a selection has them, a message's or a card's: the place under a
+//! point, the word and the line round a place, the bands under selected
+//! letters, and what the clipboard gets of them.
 use super::canvas::Fold;
 use super::layout::{CODE, Laid, Line, Set as Setting};
 use super::listing::{bits, px};
@@ -35,7 +35,7 @@ pub(crate) struct Found {
 }
 
 /// A line as it is painted.
-struct Strip<'a> {
+pub(super) struct Strip<'a> {
     block: usize,
     y: i32,
     height: u32,
@@ -223,7 +223,30 @@ pub(super) fn line_break(s: &mut Surface, x: i32, y: i32, height: u32, space: u3
     s.fill(Rect::new(x, y, space, height), BAND);
 }
 
-impl Strip<'_> {
+impl<'a> Strip<'a> {
+    /// The line `line` of the words `p` in block `block`, `y` px down.
+    pub(super) fn of(
+        block: usize,
+        y: i32,
+        p: &'a Prose,
+        laid: &'a Laid,
+        line: &'a Line,
+        revealed: &'a [bool],
+        set: &'a Setting,
+    ) -> Self {
+        let words = p.words();
+        let start = line.range.start.min(words.len());
+        Strip {
+            block,
+            y,
+            height: line.height,
+            x: 0,
+            text: words,
+            start,
+            line: &words[start..line.range.end.min(words.len())],
+            set: Set::Prose(p, laid, line, revealed, set),
+        }
+    }
     /// The place past the line's last letter: over the spaces that wrapping
     /// leaves out, so that the next line's first word is the one after it.
     fn past(&self) -> usize {
@@ -332,44 +355,157 @@ impl Strip<'_> {
     }
 }
 
-impl Row {
-    /// The shown text of each block of the message's words, in order.
-    pub(crate) fn blocks(&self) -> impl Iterator<Item = &str> {
-        let plain = match &self.rich {
-            None if !self.body.is_empty() => Some(self.body.as_str()),
-            _ => None,
-        };
-        let rich = self.rich.iter().flat_map(|rich| &rich.blocks);
-        plain.into_iter().chain(rich.map(|block| match block {
-            Block::Text(p) => p.words(),
-            Block::Code { source, .. } => source.as_str(),
-        }))
+/// Words that can be selected, block by block.
+pub(crate) trait Worded {
+    /// Whether the blocks are paragraphs of a page, which Chrome copies with
+    /// an empty line between them.
+    const APART: bool;
+    /// The shown text of block `n`, and what it is set from unless it is
+    /// plain or code.
+    fn block(&self, n: usize) -> Option<(&str, Option<&Prose>)>;
+    /// Which of the spoilers are uncovered.
+    fn revealed(&self) -> &[bool] {
+        &[]
     }
-    /// Whether any words of the message can be selected: a message being
-    /// rewritten and a picture alone have none.
-    pub(crate) fn has_words(&self) -> bool {
-        self.edit.is_none() && self.blocks().next().is_some()
+    /// The shown text of each block, in order.
+    fn blocks(&self) -> impl Iterator<Item = &str> {
+        (0..).map_while(|n| Some(self.block(n)?.0))
     }
-    /// Tells the shown words from any others a message may have later.
-    pub(crate) fn words_stamp(&self) -> u64 {
+    /// Tells the shown words from any others that may stand here later.
+    fn words_stamp(&self) -> u64 {
         use std::hash::{DefaultHasher, Hash, Hasher};
         let mut hash = DefaultHasher::new();
-        for text in self.blocks() {
+        for (text, prose) in (0..).map_while(|n| self.block(n)) {
             text.hash(&mut hash);
-        }
-        let runs = self.rich.iter().flat_map(|rich| &rich.blocks);
-        for block in runs {
-            if let Block::Text(p) = block {
-                let names = p.runs.iter().filter_map(|run| run.icon.as_ref());
-                names.for_each(|(_, name)| name.hash(&mut hash));
-            }
+            let runs = prose.into_iter().flat_map(|p| &p.runs);
+            let names = runs.filter_map(|run| run.icon.as_ref());
+            names.for_each(|(_, name)| name.hash(&mut hash));
         }
         hash.finish()
     }
     /// The place after the last letter.
-    pub(crate) fn words_end(&self) -> At {
+    fn words_end(&self) -> At {
         let last = self.blocks().enumerate().last();
         last.map_or(At::default(), |(block, text)| At::new(block, text.len()))
+    }
+    /// The word, the gap or the mark at `at`, as a double click takes it.
+    /// None at the end of the words.
+    fn word_round(&self, at: At) -> Option<Range<At>> {
+        let (text, prose) = self.block(at.block)?;
+        let rest = &text[at.byte..];
+        let place = |byte| At::new(at.block, byte);
+        let Some(next) = rest.chars().next() else {
+            let after = At::new(at.block + 1, 0);
+            return (self.words_end() != at).then_some(at..after);
+        };
+        if next == '\n' {
+            return Some(at..place(at.byte + 1));
+        }
+        // Words don't reach over a line, a server emoji or what is covered.
+        let mut from = text[..at.byte].rfind('\n').map_or(0, |i| i + 1);
+        let mut to = rest.find('\n').map_or(text.len(), |i| at.byte + i);
+        let revealed = self.revealed();
+        for run in prose.into_iter().flat_map(|p| &p.runs) {
+            let covered = run.style.spoiler.is_some_and(|n| !revealed[n]);
+            if run.icon.is_none() && !covered {
+                continue;
+            }
+            if run.range.contains(&at.byte) {
+                return Some(place(run.range.start)..place(run.range.end));
+            }
+            if run.range.end <= at.byte {
+                from = from.max(run.range.end)
+            } else {
+                to = to.min(run.range.start)
+            }
+        }
+        let word = word_at(&text[from..to], at.byte - from);
+        Some(place(from + word.start)..place(from + word.end))
+    }
+    /// The last word, gap or mark.
+    fn last_word(&self) -> Option<Range<At>> {
+        let end = self.words_end();
+        let (text, _) = self.block(end.block)?;
+        let (byte, _) = text.char_indices().next_back()?;
+        self.word_round(At::new(end.block, byte))
+    }
+    /// The line at `at`, as a triple click takes it: with the break after it,
+    /// unless it ends the words.
+    fn line_round(&self, at: At) -> Range<At> {
+        let text = self.block(at.block).map_or("", |(text, _)| text);
+        let from = text[..at.byte].rfind('\n').map_or(0, |i| i + 1);
+        let end = At::new(at.block, text.len());
+        let to = match text[at.byte..].find('\n') {
+            Some(i) => At::new(at.block, at.byte + i + 1),
+            None if self.words_end() == end => end,
+            None => At::new(at.block + 1, 0),
+        };
+        At::new(at.block, from)..to
+    }
+    /// Adds the selected words to `out` as Chrome copies them: a server
+    /// emoji by its name, nothing of a covered spoiler, a line for each
+    /// block. The blank lines of code stay, which Chrome loses.
+    fn picked_words(&self, part: Part, out: &mut String) {
+        let from = out.len();
+        // Nothing stands before the break that a selection starts with.
+        let next = |out: &mut String| {
+            let apart = Self::APART && out.len() > from;
+            out.push_str(if apart { "\n\n" } else { "\n" })
+        };
+        let revealed = self.revealed();
+        let mut first = true;
+        for (n, (text, prose)) in (0..).map_while(|n| Some((n, self.block(n)?))) {
+            let Some((bytes, _)) = part.within(n, text.len()) else {
+                // A selection that ends where a block starts has its break.
+                if !first && part.to == Some(At::new(n, 0)) {
+                    next(out);
+                }
+                continue;
+            };
+            if !std::mem::take(&mut first) {
+                next(out);
+            }
+            let Some(p) = prose else {
+                push_shown(&text[bytes], out);
+                continue;
+            };
+            for run in &p.runs {
+                let range = run.range.start.max(bytes.start)..run.range.end.min(bytes.end);
+                if range.is_empty() || run.style.spoiler.is_some_and(|n| !revealed[n]) {
+                    continue;
+                }
+                match &run.icon {
+                    Some((_, name)) => out.extend([":", name, ":"]),
+                    None => push_shown(&p.text[range], out),
+                }
+            }
+        }
+    }
+}
+impl Worded for Row {
+    const APART: bool = false;
+    fn block(&self, n: usize) -> Option<(&str, Option<&Prose>)> {
+        let Some(rich) = &self.rich else {
+            let plain = n == 0 && !self.body.is_empty();
+            return plain.then_some((self.body.as_str(), None));
+        };
+        Some(match rich.blocks.get(n)? {
+            Block::Text(p) => (p.words(), Some(p)),
+            Block::Code { source, .. } => (source.as_str(), None),
+        })
+    }
+    fn revealed(&self) -> &[bool] {
+        match &self.rich {
+            Some(rich) => &rich.revealed,
+            None => &[],
+        }
+    }
+}
+impl Row {
+    /// Whether any words of the message can be selected: a message being
+    /// rewritten and a picture alone have none.
+    pub(crate) fn has_words(&self) -> bool {
+        self.edit.is_none() && self.blocks().next().is_some()
     }
     /// The painted lines of the words laid out from `y` = 0, from the top,
     /// until `visit` has had enough.
@@ -414,20 +550,10 @@ impl Row {
             match block {
                 Block::Text(p) => {
                     let laid = p.laid(set);
-                    let words = p.words();
                     let (cut, end) = folded(n, laid.height);
                     for line in laid.lines.iter().take_while(|line| line.y < cut) {
-                        let start = line.range.start.min(words.len());
-                        let strip = Strip {
-                            block: n,
-                            y: y + line.y,
-                            height: line.height,
-                            x: 0,
-                            text: words,
-                            start,
-                            line: &words[start..line.range.end.min(words.len())],
-                            set: Set::Prose(p, &laid, line, &rich.revealed, &set),
-                        };
+                        let top = y + line.y;
+                        let strip = Strip::of(n, top, p, &laid, line, &rich.revealed, &set);
                         if !visit(strip) {
                             return;
                         }
@@ -463,135 +589,53 @@ impl Row {
             }
         }
     }
-    /// The place nearest to `(x, y)`, counted from where the words start.
-    /// Over them it is the first place and under them the last.
-    pub(crate) fn place_at(&self, column: u32, style: Type, (x, y): (i32, i32)) -> Option<Found> {
+    /// The place nearest to `at`, counted from where the words start.
+    pub(crate) fn place_at(&self, column: u32, style: Type, at: (i32, i32)) -> Option<Found> {
         if !self.has_words() {
             return None;
         }
-        let beside = |at| Found {
-            at,
-            under: Under::Beside,
-        };
-        if y < 0 {
-            return Some(beside(At::default()));
-        }
-        let mut found = None;
-        let (mut near, mut bottom) = (i32::MAX, 0);
-        self.strips(column, style, |strip| {
-            // A code block's head and foot belong to its nearest line.
-            bottom = strip.y + strip.height as i32;
-            let away = (strip.y - y).max(y - bottom + 1).max(0);
-            if away < near {
-                near = away;
-                let place = strip.find(x, column);
-                let under = if away == 0 {
-                    place.under
-                } else {
-                    Under::Beside
-                };
-                found = Some(Found { under, ..place });
-            }
-            away > 0
-        });
-        if y >= bottom {
-            return Some(beside(self.words_end()));
-        }
-        found
+        nearest(at, column, self.words_end(), |visit| {
+            self.strips(column, style, visit)
+        })
     }
-    /// The word, the gap or the mark at `at`, as a double click takes it.
-    /// None at the end of the words.
-    pub(crate) fn word_round(&self, at: At) -> Option<Range<At>> {
-        let text = self.blocks().nth(at.block)?;
-        let rest = &text[at.byte..];
-        let place = |byte| At::new(at.block, byte);
-        let Some(next) = rest.chars().next() else {
-            let after = At::new(at.block + 1, 0);
-            return (self.words_end() != at).then_some(at..after);
-        };
-        if next == '\n' {
-            return Some(at..place(at.byte + 1));
-        }
-        // Words don't reach over a line, a server emoji or what is covered.
-        let mut from = text[..at.byte].rfind('\n').map_or(0, |i| i + 1);
-        let mut to = rest.find('\n').map_or(text.len(), |i| at.byte + i);
-        if let Some(rich) = &self.rich
-            && let Some(Block::Text(p)) = rich.blocks.get(at.block)
-        {
-            for run in &p.runs {
-                let covered = run.style.spoiler.is_some_and(|n| !rich.revealed[n]);
-                if run.icon.is_none() && !covered {
-                    continue;
-                }
-                if run.range.contains(&at.byte) {
-                    return Some(place(run.range.start)..place(run.range.end));
-                }
-                if run.range.end <= at.byte {
-                    from = from.max(run.range.end)
-                } else {
-                    to = to.min(run.range.start)
-                }
-            }
-        }
-        let word = word_at(&text[from..to], at.byte - from);
-        Some(place(from + word.start)..place(from + word.end))
+}
+/// The place nearest to `(x, y)` on the lines that `strips` walks, which end
+/// at `end`. Over them it is the first place and under them the last.
+pub(super) fn nearest(
+    (x, y): (i32, i32),
+    column: u32,
+    end: At,
+    strips: impl FnOnce(&mut dyn FnMut(Strip) -> bool),
+) -> Option<Found> {
+    let beside = |at| Found {
+        at,
+        under: Under::Beside,
+    };
+    if y < 0 {
+        return Some(beside(At::default()));
     }
-    /// The last word, gap or mark.
-    pub(crate) fn last_word(&self) -> Option<Range<At>> {
-        let end = self.words_end();
-        let text = self.blocks().nth(end.block)?;
-        let (byte, _) = text.char_indices().next_back()?;
-        self.word_round(At::new(end.block, byte))
-    }
-    /// The line at `at`, as a triple click takes it: with the break after it,
-    /// unless it ends the message.
-    pub(crate) fn line_round(&self, at: At) -> Range<At> {
-        let text = self.blocks().nth(at.block).unwrap_or_default();
-        let from = text[..at.byte].rfind('\n').map_or(0, |i| i + 1);
-        let end = At::new(at.block, text.len());
-        let to = match text[at.byte..].find('\n') {
-            Some(i) => At::new(at.block, at.byte + i + 1),
-            None if self.words_end() == end => end,
-            None => At::new(at.block + 1, 0),
-        };
-        At::new(at.block, from)..to
-    }
-    /// Adds the selected words to `out` as Chrome copies them: a server
-    /// emoji by its name, nothing of a covered spoiler, a line for each
-    /// block. The blank lines of code stay, which Chrome loses.
-    pub(crate) fn picked_words(&self, part: Part, out: &mut String) {
-        let mut first = true;
-        for (n, text) in self.blocks().enumerate() {
-            let Some((bytes, _)) = part.within(n, text.len()) else {
-                // A selection that ends where a block starts has its break.
-                if !first && part.to == Some(At::new(n, 0)) {
-                    out.push('\n');
-                }
-                continue;
+    let mut found = None;
+    let (mut near, mut bottom) = (i32::MAX, 0);
+    strips(&mut |strip| {
+        // A code block's head and foot belong to its nearest line.
+        bottom = strip.y + strip.height as i32;
+        let away = (strip.y - y).max(y - bottom + 1).max(0);
+        if away < near {
+            near = away;
+            let place = strip.find(x, column);
+            let under = if away == 0 {
+                place.under
+            } else {
+                Under::Beside
             };
-            if !std::mem::take(&mut first) {
-                out.push('\n');
-            }
-            let prose = self.rich.as_ref().and_then(|rich| match &rich.blocks[n] {
-                Block::Text(p) => Some((p, &rich.revealed)),
-                Block::Code { .. } => None,
-            });
-            let Some((p, revealed)) = prose else {
-                push_shown(&text[bytes], out);
-                continue;
-            };
-            for run in &p.runs {
-                let range = run.range.start.max(bytes.start)..run.range.end.min(bytes.end);
-                if range.is_empty() || run.style.spoiler.is_some_and(|n| !revealed[n]) {
-                    continue;
-                }
-                match &run.icon {
-                    Some((_, name)) => out.extend([":", name, ":"]),
-                    None => push_shown(&p.text[range], out),
-                }
-            }
+            found = Some(Found { under, ..place });
         }
+        away > 0
+    });
+    if y >= bottom {
+        return Some(beside(end));
     }
+    found
 }
 /// Chrome copies a non-breaking space as a space.
 fn push_shown(text: &str, out: &mut String) {

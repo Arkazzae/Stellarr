@@ -112,7 +112,9 @@ pub(super) struct Canvas<'a> {
     /// Whether links are underlined.
     pub underlines: bool,
     /// The block being laid out.
-    block: usize,
+    pub block: usize,
+    /// What of the words is selected where they have no `look`.
+    pub part: Option<Part>,
     pub surface: Option<&'a mut Surface>,
     /// The part of the surface that is drawn on, when it is not all of it.
     clip: Option<Rect>,
@@ -138,6 +140,7 @@ impl<'a> Canvas<'a> {
             ink: INK,
             underlines: false,
             block: 0,
+            part: None,
             surface: None,
             clip: None,
             look: None,
@@ -151,7 +154,8 @@ impl<'a> Canvas<'a> {
     /// The selected bytes of a line of the block's `text`, and whether the
     /// break after it is selected too.
     fn picked_on(&self, text: &str, line: Range<usize>) -> Option<(Range<usize>, bool)> {
-        self.look?.part?.on_line(self.block, text, line)
+        let part = self.part.or_else(|| self.look?.part)?;
+        part.on_line(self.block, text, line)
     }
     fn on(&self, r: Rect) -> bool {
         self.pointer.is_some_and(|(x, y)| r.contains(x, y))

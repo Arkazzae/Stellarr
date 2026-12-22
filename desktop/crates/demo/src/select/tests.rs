@@ -88,27 +88,37 @@ fn point(
     (i, text, k): (usize, &str, usize),
     under: &[Under],
 ) -> (i32, i32) {
-    let words = c.pick_words(list).unwrap();
-    let row = &words.rows[i];
-    let (block, byte) = row
-        .blocks()
-        .enumerate()
-        .find_map(|(n, shown)| Some((n, shown.find(text)?)))
-        .unwrap_or_else(|| panic!("no {text:?} in message {i}"));
-    let byte = byte + text.char_indices().nth(k).map_or(text.len(), |(b, _)| b);
-    let want = At::new(block, byte);
-    let top = words.row_top(i);
-    let height = row.body_height(words.column, (words.size)(row, words.style)) as i32;
-    for y in (top + 4..top + height).step_by(4) {
-        for x in words.left..words.left + words.column as i32 {
-            let (j, found) = words.find((x, y)).unwrap();
-            let shown = words.view.contains(x, y) && under.contains(&found.under);
+    let page = c.pick_page(list).unwrap();
+    // The place, and where its words lie.
+    let (want, r) = match &page {
+        Page::List(words) => {
+            let (row, top) = (&words.rows[i], words.row_top(i));
+            let height = row.body_height(words.column, (words.size)(row, words.style));
+            let r = Rect::new(words.left, top + 4, words.column, height - 4);
+            (letter(row, text, k), r)
+        }
+        Page::Card(card) => (letter(&card.words, text, k), card.view),
+    };
+    for y in (r.y..r.y + r.height as i32).step_by(4) {
+        for x in r.x..r.x + r.width as i32 {
+            let (j, found) = page.find((x, y)).unwrap();
+            let shown = page.view().contains(x, y) && under.contains(&found.under);
             if shown && (j, found.at) == (i, want) {
                 return (x, y);
             }
         }
     }
     panic!("nothing on screen is at {text:?} + {k} of message {i}");
+}
+/// The place before character `k` of `text` in `words`.
+fn letter(words: &impl Worded, text: &str, k: usize) -> At {
+    let found = words
+        .blocks()
+        .enumerate()
+        .find_map(|(n, shown)| Some((n, shown.find(text)?)));
+    let (block, byte) = found.unwrap_or_else(|| panic!("no {text:?} there"));
+    let more = text.char_indices().nth(k).map_or(text.len(), |(b, _)| b);
+    At::new(block, byte + more)
 }
 fn press(c: &mut ChatScene, (x, y): (i32, i32), now: u64) {
     c.event(Event::Move(x, y), now);
