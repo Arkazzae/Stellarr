@@ -300,6 +300,10 @@ impl Locker {
         locker
     }
 
+    /// Whether there are keys here that nothing but this value holds.
+    pub(super) fn in_memory(&self) -> bool {
+        self.sealed.is_some()
+    }
     pub(super) fn storage(&self) -> Storage {
         self.storage
     }

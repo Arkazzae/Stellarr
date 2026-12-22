@@ -64,6 +64,8 @@ async fn session(
     // Calls run on a thread of their own, so the chat never holds up a frame.
     let voice_thread = crate::voice::VoiceThread::start();
     let mut saves = crate::chat_ops::saves::Jobs::default();
+    // Private keys that are only in memory, and whose they are.
+    let mut keys = None;
     loop {
         let layout = crate::chat_ops::admin::order::navigation(&data);
         // Keep the worker's initial subscription at index zero. The rail
@@ -165,7 +167,10 @@ async fn session(
         let (wallpaper, refresh) =
             tokio::sync::watch::channel(crate::images::wallpaper::Refresh::Account);
         let (photos, requests) = mpsc::channel(8);
-        let locker = crate::e2ee::Locker::open(&api.origin, &scope.user_id).await;
+        let locker = match keys.take() {
+            Some((user, locker)) if user == scope.user_id => locker,
+            _ => crate::e2ee::Locker::open(&api.origin, &scope.user_id).await,
+        };
         let mut chat = Chat {
             layout,
             photos,
@@ -239,6 +244,8 @@ async fn session(
                 if next.server.id == chat.api.server {
                     selected = Some(chat.channel().to_owned());
                 }
+                let user = chat.cache.scope().user_id.clone();
+                keys = chat.vault.carried().map(|locker| (user, locker));
                 api.server.clone_from(&next.server.id);
                 data = next;
                 // A security change signs in again: keep the new session.

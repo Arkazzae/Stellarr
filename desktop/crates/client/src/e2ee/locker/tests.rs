@@ -112,10 +112,17 @@ async fn a_missing_or_locked_keystore_keeps_keys_for_this_session_only() {
         // Usable until sign-out, but nothing reaches the disk or keystore.
         assert!(session.account(&own).await.unwrap().is_some());
         assert!(dir.files().is_empty());
+        // A new session or another server of the same sign-in takes them on.
+        let mut session = Vault::new(session).carried().unwrap();
+        assert!(session.account(&own).await.unwrap().is_some());
         store.fail(None);
         assert!(!store.holds(&session.item));
         let mut restarted = locker(&store, &dir).await;
         assert!(restarted.account(&own).await.unwrap().is_none());
+        // Keys the system keeps are read again there.
+        restarted.keep(&own, &payload).await;
+        assert_eq!(restarted.storage, Storage::System);
+        assert!(Vault::new(restarted).carried().is_none());
     }
 }
 

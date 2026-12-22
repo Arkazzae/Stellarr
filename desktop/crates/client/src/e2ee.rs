@@ -684,6 +684,12 @@ impl Vault {
         }
     }
 
+    /// This device's keys for the next session or server of this sign-in,
+    /// while they are only in memory. Those the system keeps are read again.
+    pub(crate) fn carried(&mut self) -> Option<Locker> {
+        (self.locker.in_memory()).then(|| std::mem::take(&mut self.locker))
+    }
+
     /// Sign-out or an ended session: this device's keys go, confirmations stay.
     pub(crate) async fn forget(&mut self) {
         self.lock();
