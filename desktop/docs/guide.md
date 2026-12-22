@@ -4,15 +4,15 @@ This guide goes through the app screen by screen. It uses the Polish button name
 
 ## Sign in or try Demo
 
-The account screens follow the web client: one column with the Stellarr mark, a heading and the form, and the page's mascot scene beside it in windows at least 960 px wide. Narrower windows show the page's sticker above the heading. A page taller than the window scrolls with the wheel, with Tab or by the thin bar at its edge. The screens wear the theme this device last showed, or the system's scheme when that theme follows it.
+The account screens follow the web client: one column with the Stellarr mark, a heading and the form, and the page's mascot scene beside it in windows at least 960 px wide. Narrower windows show the page's sticker above the heading, and a page that reports a problem shows its sticker at every width. A page taller than the window scrolls with the wheel, with Tab or by the thin bar at its edge. The screens wear the theme this device last showed, or the system's scheme when that theme follows it.
 
-The language button and the instance's address with **Zmień** stand at the foot of the window, since the app has no address bar. The app starts in the language last picked on this device. Without a pick it starts in the system's display language if that is Polish, English or German, else in English. A language chosen under **Język** in the settings is saved to your account at once.
+The language button and the instance's address with **Zmień** stand at the foot of most of these pages, since the app has no address bar. The app starts in the language last picked on this device. Without a pick it starts in the system's display language if that is Polish, English or German, else in English. A language chosen under **Język** in the settings is saved to your account at once.
 
 ### Choose the instance
 
 Start on **Połącz z serwerem**. Enter an instance origin such as `https://chat.example.org` without a path and choose **Dalej**. A bare host name gets `https://`. The app accepts HTTP only for loopback development.
 
-The app asks the instance what it offers first. An empty instance opens the owner setup and a known one opens sign-in with its name. An address that does not answer shows **Serwer nie odpowiada** with **Spróbuj ponownie** and **Zmień adres serwera**. A server whose certificate this computer does not trust shows **Połączenie nie jest prywatne** with the certificate's SHA-256 fingerprint; see [servers the client accepts](../packaging/README.md#servers-the-client-accepts).
+The app asks the instance what it offers first. An empty instance opens the owner setup and a known one opens sign-in with its name. An address that does not answer shows **Serwer nie odpowiada** with **Spróbuj ponownie**; **Zmień** at the foot goes back to the address. A server whose certificate this computer does not trust shows **Połączenie nie jest prywatne** with the certificate's SHA-256 fingerprint; see [servers the client accepts](../packaging/README.md#servers-the-client-accepts).
 
 With `STELLARR_URL` set, or else at the instance you last signed in to, the app opens sign-in for that address and shows **Sprawdzanie sesji…** until it answers. With a session kept on this device the app's outline shows instead until the app opens. If the app cannot open, a card says why and offers **Spróbuj ponownie**, with **Zmień adres serwera** under it. An account removed or banned from the server sees **Brak dostępu do serwera** with the reason and **Wyloguj się**.
 
@@ -42,7 +42,7 @@ Then save the single-use recovery codes, for example with **Kopiuj wszystkie** o
 
 **Mam link zaproszenia** opens a field for the invite link or the code at its end. **Dalej** shows where the invite leads: the server, who invited you, its channel and how long the link works, or **To zaproszenie nie działa**.
 
-**Załóż konto i dołącz** opens registration: display name, username, email and password. The username follows the display name until you type your own. The bars under the password show its strength. **Mam już konto, zaloguj mnie** returns to sign-in, which then joins the invite's server; a provider sign-in does too.
+**Załóż konto i dołącz** opens registration: display name, username, email and password. The username follows the display name until you type your own. The bars under the password show its strength. **Zaloguj się** there, or **Mam już konto, zaloguj mnie** on the invite's page, opens sign-in, which then joins the invite's server; a provider sign-in does too.
 
 Under the form, each provider that may create accounts has a button to make the account without a password. It opens the registration in the browser. There choose **Mam link zaproszenia** and paste the link, then sign in here with the same provider.
 
@@ -65,12 +65,12 @@ An empty instance opens the owner setup in three steps.
 
 ## The window, the keyboard and touch
 
-- The window opens at the size and place it was left in, on the screens there are at that moment. F11 fills the screen. Ctrl with **+**, **-** or **0**, or with the wheel, zooms as a browser does. On macOS use Command for this and the other Ctrl shortcuts.
+- The window opens at the size and place it was left in, on the screens there are at that moment. F11 fills the screen. Ctrl with **+**, **-** or **0**, or with the wheel, zooms as a browser does. On macOS use Command for these keys and the other Ctrl shortcuts; the wheel, Ctrl+Shift+X and Ctrl+Shift+U keep Ctrl.
 - Tab and Shift+Tab move between controls and Enter activates the focused one. Escape closes menus and dialogs.
 - Below 768 px the server rail and the channel list move into a drawer behind the menu button, and context menus open as sheets at the foot of the window.
 - A finger taps, swipes and flings lists. Held still, it opens the menu a right click opens, or lifts a row that can be moved. Where a finger is the computer's main pointer, controls take larger touch sizes.
 - The right button or the menu key on a text field offers cut, copy, paste and select all. A password, PIN or recovery code can only be pasted and selected.
-- **Ogranicz animacje** under **Wygląd**, or the system's own setting for less motion, stops animations.
+- **Ogranicz animacje** under **Wygląd** stops animations. The system's own setting for less motion stops most of them.
 - One copy runs per person. Starting the app again brings the open window forward, or on Wayland asks for attention.
 - The app's icon counts unread private messages and mentions: on the Windows taskbar button, and on Linux in docks that read the launcher entry signal, such as KDE Plasma, Ubuntu's dock and Dash to Dock.
 
@@ -78,14 +78,14 @@ An empty instance opens the owner setup in three steps.
 
 ### Find your way
 
-- **Servers.** The column at the left holds your servers. Its top tile opens friends and direct messages and shows the unread count of your conversations. The tile at its foot opens on hover or focus to create a server, browse public servers or open activities for yourself; a click keeps it open until a second click. Rest the pointer on a tile to see its name.
+- **Servers.** The column at the left holds your servers. Its top tile opens friends and direct messages and shows the unread count of your conversations. The tile at its foot opens on hover or focus to create a server, browse public servers or open activities for yourself; it closes when the pointer leaves it, on a second click or with Escape. Rest the pointer on a tile to see its name.
 - **Channels.** Select a server and a channel. Click a section heading to fold it. Threads stand under the channels that have them. In every voice room the rail shows who is on camera or sharing their screen, and in the room you joined also who is speaking.
 - **Unread.** Unread channels show a heavier name and a count from the first screen. The app counts up to 50 of the newest messages in each text channel when it connects, then adds what arrives, including what came during a lost connection. Your own messages and system lines do not count, a reply in a thread counts on its channel, and a muted channel still shows its count. Badges show 99+ above 99 and give way to the row's buttons under the pointer.
 - **Read markers.** A channel opens at its newest message, and **Nowe wiadomości** marks the first block posted by someone else since you last left it. Leaving a channel or switching to another server marks it read at once; signing out or closing the app does not. A channel you read on another device clears here too.
 - **Channel menu.** Right-click a channel or voice room, or press the menu key or Shift+F10 on it, for the actions your permissions allow: mark read, mute or restore its notifications, invite people, move it to another section, open its settings, delete it or, in developer mode, copy its ID. A bell marks channels whose notifications you muted.
 - **Manage the rail.** Channel managers get a cog on the row under the pointer that opens **Ustawienia kanału**, a gear on each section heading for **Ustawienia sekcji**, and a **+** that opens **Nowy kanał**. Drag channels, sections and people in voice rooms to move them. With the keyboard, Space lifts the focused row, the arrows move it, Space drops it and Escape puts it back.
 - **Invite people.** Members who can manage the server get an invite button in the rail header and an invite item in the channel menu. Both open **Zaproś znajomych**: search your friends and choose **Zaproś** to send one the server's link, or copy the link for anyone else. A server without one offers **Nowy link**, and a loopback instance shows only the code.
-- **People.** The members button opens the list of people. From 1024 px up the app remembers whether you left it open; in narrower windows it is a drawer. Select a face to open a profile. Right-click a row, a message's author or a person in a voice room to open the [member menu](profiles.md#member-menu); the menu key or Shift+F10 opens it on a focused row.
+- **People.** From 1024 px up the list of people stands beside the room, as faces or with names, and the app remembers which. In narrower windows the members button opens it as a drawer. Select a face to open a profile. Right-click a row, a message's author or a person in a voice room to open the [member menu](profiles.md#member-menu); the menu key or Shift+F10 opens it on a focused row.
 - **Your account.** Press your name at the foot of either rail, or type `/status`, to open the panel over your account row. **Twój status** takes an emoji and a line of text, up to 128 characters as the server counts them. Enter or the tick saves it and the cross clears it. Below it choose **Online**, **Zaraz wracam**, **Nie przeszkadzać** or **Niewidoczny**; the choice stays when you switch servers or reconnect. **Wyloguj się** is at the bottom.
 
 ### Read
@@ -131,14 +131,14 @@ Ctrl+F searches only the loaded messages.
 
 **Bots.** Pick the bot's command, fill in its fields in the message box and press Enter. The command stays in the field until the server has taken it. Then a line under the last message, which only you see, says that the bot is working on it, and the bot's answer replaces that line. If the bot declines, the line gives its reason. If it does not answer in time, or the server's settings change meanwhile, the line says so and the command is back in the field. **Zamknij** removes such a line. What you type goes to the bot's operator through your instance.
 
-**Polls.** What you type after `/ankieta` is the question. Fill in two to ten answers, each with an emoji if you like; drag one by its grip or remove it with ×. Choose how long the poll runs, from one hour to a week, and whether several answers may be chosen, then select **Wyślij ankietę**. A refusal stands under the field it is about.
+**Polls.** What you type after `/ankieta` is the question. Fill in two to ten answers, each with an emoji if you like; drag one by its grip with the mouse, and remove one with × while there are more than two. Choose how long the poll runs, from one hour to a week, and whether several answers may be chosen, then select **Wyślij ankietę**. A refusal stands under the field it is about.
 
 To vote, pick an answer on the card, or several where the poll allows it, and press **Zagłosuj**. **Pokaż wyniki** shows the results without voting. After voting, **Zmień głos** lets you pick again. Point at an answer in the results to see who chose it. The author and moderators end a poll with **Zakończ**, which asks first. Polls work the same way in threads.
 
 ### Act on a message
 
 - Hover over a message, or reach it with Tab, for the toolbar over its top-right corner: quick reactions, the emoji picker, then reply, thread, edit, pin and delete where the message and your permissions allow them. In a window narrower than 768 px a dots button on the message opens the same actions, with their names, as a sheet at the foot of the window.
-- Right-click a message, or press the menu key on one of its controls, for the message menu: the toolbar's actions, **Kopiuj tekst**, copying a picture or its address, and **Kopiuj identyfikator** in developer mode.
+- Right-click a message, or press the menu key on one of its controls, for the message menu: the toolbar's actions without the reactions, **Pobierz** on a file, **Kopiuj tekst**, copying a picture or its address, and **Kopiuj identyfikator** in developer mode.
 - Reactions are chips under the message; a click toggles your own. The quick reactions and **Często używane** in the pickers start from the emoji you used last on this device, kept for each server address.
 - Editing happens in place, across the whole width of the message: Enter saves, Escape or **Anuluj** leaves, and a refusal keeps the editor open with your words.
 - Deleting asks first and waits for the server's answer.
@@ -147,9 +147,9 @@ Messages in a [thread](threads.md) look and behave as they do in the channel.
 
 ### Pictures, sound, video and files
 
-- **Pictures** show in the message at their own shape, at most 400 × 300 px. Several sent together make a grid of squares, three across or two in a narrow window. Click one, or an avatar on a profile, to open the viewer. It steps through the pictures of that message with Left and Right, zooms with the wheel or Up and Down, moves a zoomed picture as you drag it, and closes with Escape. A right click or the menu key offers copying the picture or its address, saving it and opening it in the browser. The viewer loads only authenticated images from this instance, up to 16 MiB.
+- **Pictures** show in the message at their own shape, at most 400 × 300 px. Several sent together make a grid of squares, three across or two in a narrow window. Click one, or an avatar on a profile, to open the viewer. It steps through the pictures of that message with Left and Right, zooms with the wheel or Up and Down, moves a zoomed picture as you drag it, and closes with Escape. A right click or the menu key offers copying the picture or its address, saving it and opening it in the browser. The viewer loads pictures from this instance, and a GIF from its provider when you save or copy it, each up to 16 MiB.
 - **GIF, animated WebP and silent videos** in link cards play by themselves while they are in view. They stop when the window is hidden or loses focus and with **Ogranicz animacje**.
-- **Sound and video** in a channel message or a thread plays in its card: play and pause, a waveform or bar to seek, the time, mute, volume and, for a video, **Pełny ekran**, which Escape leaves. Sounds up to 12 MiB are fetched when their message comes near the view, for the waveform and the length. Other files download when you press play, up to 25 MiB of sound or 100 MiB of video. Several can play at once, and during a call their sound goes into the call's output. See [sound and video in messages](media.md#sound-and-video-in-messages) for formats, keys and limits. A YouTube link opens in the browser.
+- **Sound and video** in a channel message or a thread plays in its card: play and pause, a waveform or bar to seek, the time, mute, volume and, for a video, **Pełny ekran**, which Escape leaves. Sounds up to 12 MiB are fetched when their message comes near the view, for the waveform and the length. A file downloads whole when you press play, up to 25 MiB of sound or 100 MiB of video. Several can play at once, and during a call their sound goes into the call's output. See [sound and video in messages](media.md#sound-and-video-in-messages) for formats, keys and limits. A YouTube link opens in the browser.
 - **Download** with the button on a file's card or under a sound or video. The button shows the progress, then a check mark. The app saves files of any size in the system's downloads folder, three at a time: the Downloads known folder on Windows; on Linux `XDG_DOWNLOAD_DIR` or its entry in `user-dirs.dirs`, else `Downloads` in your home directory. A name already taken gets a number. Nothing opens by itself; check the source before you open a download.
 
 ## Inbox, schedules and events
@@ -164,12 +164,12 @@ The second tab, **Zaplanowane**, shows how many scheduled messages you have, fai
 
 ### Schedule a message
 
-Type `/zaplanuj` in a channel, a thread or a plain conversation, with or without a time such as `jutro 9:00`, `pon 18:00` or `za 2 h`, or choose **+ → Zaplanuj**. A right click on the send button, or the menu key on it, opens **Wyślij później** with today at 18:00 until 17:00, tomorrow at 9:00, next Monday at 9:00 and **Wybierz termin…**, which opens the calendar.
+Type `/zaplanuj` in a channel, a thread or a plain conversation, with or without a time such as `jutro 9:00`, `pon 18:00` or `za 2 h`, or choose **+ → Zaplanuj**. A right click or a held finger on the send button, or the menu key on it, opens **Wyślij później** with today at 18:00 until 17:00, tomorrow at 9:00, next Monday at 9:00 (not on a Sunday) and **Wybierz termin…**, which opens the calendar.
 
 - The calendar has a month grid, a time field and a note that says when the message goes out. Weeks start on Monday. Click a day or use the arrow keys, Page Up and Page Down. Type the time as `H:MM`, or press Up and Down to move it by 15 minutes.
 - A message can go out from one minute to 30 days ahead.
 - Times use the system time zone shown below the field. Restart after changing your OS time zone. If the system zone cannot be identified, the app uses UTC. On a clock change, a time skipped by the change moves past the gap and a repeated hour means its first occurrence.
-- The time stands as a chip in the field's row, or on a strip over the box when the field is narrower than 640 px, and the send button reads **Zaplanuj** until the chip's × drops the time. Sending schedules the words, the draft's files once every one is uploaded, and the reply. They leave the field only when the server keeps the message; a refusal keeps them all and says why.
+- The time stands as a chip in the field's row, or on a strip over the box when the field is narrower than 640 px or holds code, and the send button reads **Zaplanuj** until the chip's × drops the time. Sending schedules the words, the draft's files once every one is uploaded, and the reply. They leave the field only when the server keeps the message; a refusal keeps them all and says why.
 
 While any of your messages wait to go out to the channel or conversation on screen, a bar over the field counts them and says when the first one goes, as in "2 zaplanowane na tym kanale, jutro o 9:00". The count includes replies in the channel's threads and leaves out failed messages. **Pokaż** opens the list for that place. When nothing waits, a message that did not go out is in the inbox's **Zaplanowane** tab.
 
@@ -196,7 +196,7 @@ An event notice from another server switches to that server first, then opens th
 
 ## Activities
 
-Choose **Aktywności solo** from the tile at the foot of the server column to open the activity picker. The activities button in a call's bar opens the channel's.
+Choose **Aktywności solo** from the tile at the foot of the server column to open the activity picker. The activities button in the bar of a voice channel's call opens the channel's.
 
 - **Your own activity** opens in a window you can move, resize, enlarge, hide or show full screen. While it runs, a row in the rail's footer above the call dock shows its name and whether it is in a window, enlarged or in the background. Select the row to minimise the window or to bring it back; the cross beside the row closes the activity. The window floats over private conversations too.
 - **An activity in a voice channel** sits on the call stage with the people under it, and its controls and the host's menu join the call bar. Out of view it runs on, and the dock leads back to it. Your own activity runs beside a call's; starting one never closes the other.
@@ -222,9 +222,9 @@ Choose the speech bubble at the top of the server rail to open **Znajomi**.
 
 The messages rail lists your conversations with the person's presence, the last message, when it was sent, the unread count, a lock for encrypted conversations and a phone while a call is waiting. The last message of an encrypted conversation can be read in the list once this device holds your account key. The pen in the rail header opens **Wszyscy** with the search ready for a name, and a server tile goes back to that server. During a call the call dock sits at the foot of the rail. On narrow windows the list button opens the conversations and servers.
 
-A conversation's header shows the person's face, name, a lock when it is encrypted, and their presence and status. Its buttons are the call, the camera, the inbox's bell and the profile; under the pointer each says what it does. The camera starts the call and turns the camera on once connected; during the call it switches the camera. In a locked encrypted conversation the call and the camera ask for the keys first.
+A conversation's header shows the person's face, name, a lock when it is encrypted, and their presence and status. Its buttons are the call, the camera, the inbox's bell and the profile; under the pointer each says what it does. The camera starts the call and opens a preview of your camera once connected; during the call it opens the preview or stops the camera. In a locked encrypted conversation the call and the camera ask for the keys first.
 
-The profile shows beside the conversation from 1024 px and opens by default from 1440 px. Opened or closed there, it stays so in every conversation and after a restart. In narrower windows the face, the name or the profile button opens it as a drawer. It holds the encryption controls below and **Pełny profil**, which opens the card.
+The profile shows beside the conversation from 1024 px and opens by default from 1440 px. Opened or closed there, it stays so in every conversation and after a restart. In narrower windows the face, the name or, from 768 px, the profile button opens it as a drawer. It holds the encryption controls below and **Pełny profil**, which opens the card.
 
 Messages look and work as in a channel: formatting, links, spoilers, code, server emoji, pictures, sound and video. Older messages load as you scroll up. A message that is only a GIF's page shows the GIF when the account allows GIPHY. Other links get no preview card, and private messages have no reactions, replies or edits. Right-click a message for **Pobierz**, **Kopiuj obraz**, the address of a plain picture and **Kopiuj tekst**. What arrives in the open conversation is marked read at once, also while you read further up.
 
@@ -285,7 +285,7 @@ When your contact's account key changes after you confirmed the code, the client
 
 Select a channel marked with a speaker, or the call in a conversation's header. Allow OS microphone access and check the microphone in the call dock before you speak. Use headphones to limit echo.
 
-An incoming call rings and shows a banner at the top of the window with the caller, **Dzwoni do Ciebie** and round answer and decline buttons. It stays over any open conversation until the call is answered, declined or over. Answering connects at once. If the conversation is still locked, or its safety code changed or was reported as different, the conversation opens instead so you can unlock or compare first.
+An incoming call rings and shows a banner at the top of the window with the caller, **Dzwoni do Ciebie** and round answer and decline buttons. It stays over any open conversation until the call is answered, declined or over; only a card of the encryption covers it. Answering connects at once. If the conversation is still locked, or its safety code changed or was reported as different, the conversation opens instead so you can unlock or compare first.
 
 ### The call dock
 
@@ -304,7 +304,7 @@ The words mean:
 
 While the room shows something else, the dock also carries the notice of a private call that failed, of a seat the server ended, of somebody's sound that does not arrive and of a microphone, camera or screen that failed in a call that goes on.
 
-A private call also stays when the other person leaves it, and calls them until they come back or you hang up. Opening private messages from a server room leaves the call as it is; only a screen you share stops, before the messages side shows a recovery code, a safety code or an encrypted conversation. Message sounds and another person's ring play during a call; see [notifications](notifications.md).
+A private call also stays when the other person leaves it, and calls them until they come back or you hang up. Opening private messages from a server room leaves the call as it is; only a screen you share stops, before the messages side shows a recovery code or the safety code of an unlocked conversation. Message sounds and another person's ring play during a call; see [notifications](notifications.md).
 
 ### The call's room
 
@@ -312,7 +312,7 @@ Joining a voice channel opens the call's room, beside the rail and the members, 
 
 - **The bar** has the microphone, sound and camera in one group, the screen and activities in the next, then the soundboard and hang up. While an activity runs on the channel without you, the activities button is **Dołącz**. Inside the activity the button gives way to its own controls.
 - **The arrows** beside the microphone, camera and screen open menus for audio quality and noise reduction, and for the camera and screen presets. A video preset applies at once, also while the camera or share runs. **Więcej ustawień dźwięku** opens **Głos i wideo** in the user settings, which takes the room's place until you close it.
-- **The right end** has **Tryb kinowy**, which hides the room's header and the members and gives what has the stage all of the room, **Pełny ekran** and, in a channel, **Otwórz w osobnym oknie**. Someone who may manage the server also finds **Zaproś na kanał** there. When the room is 920 px wide or less, these, the arrows and the soundboard move into **Więcej opcji rozmowy**.
+- **The right end** has **Tryb kinowy**, which hides the room's header and the members and gives what has the stage all of the room, **Pełny ekran** and, in a channel, **Otwórz w osobnym oknie**. Someone who may manage the server also finds **Zaproś na kanał** there. When the room is 920 px wide or less, these and the soundboard move into **Więcej opcji rozmowy**, except the window of its own, which is not offered there. In place of the arrows, that menu's **Mikrofon** and **Kamera** open **Głos i wideo**.
 - **The soundboard button** opens the server's sounds in a small panel at the button itself. Click a sound to play it to the room; rest the pointer on it to read a name its pad cuts. A board of 13 sounds or more has a search. The speaker button in the panel's head shows the volume you hear the sounds at. If you manage the server, **Zarządzaj dźwiękami** opens its **Soundboard** pane.
 
 Escape, a click elsewhere or the button that opened it closes a menu or the soundboard. With the keyboard, Tab enters an open menu at the choice in force and goes on group by group, the arrows change the choice at once, and Escape returns to the arrow that opened it.
@@ -334,7 +334,7 @@ In a direct call the other person fills the stage with the call time, and you si
 - **Podgląd kamery** shows a private preview, then **Nadaj obraz** publishes it. Leaving the call's room ends a private preview.
 - **Udostępnij ekran** opens the share confirmation. Check the source before sharing: a full desktop can expose private messages, credentials and notifications.
 - **Dodaj dźwięk** optionally includes the default output of the entire system, including other applications and potentially this call. Microphone mute does not stop that audio.
-- A published camera and shared screen can run together and stay active until stopped. Use **STOP**, or the lit camera or screen button in the dock, to end capture.
+- A published camera and shared screen can run together and stay active until stopped. Use the lit camera or screen button in the dock or the call bar, or Ctrl+Shift+X, to end capture.
 - Every voice setting is saved as you change it: on this computer, and on your account for the web and your other computers, except the chosen devices and the microphone's mode.
 - A saved or chosen microphone, speaker or camera that will not open, or goes away during the call, gives way to the system's device and the call goes on. A call on the system's own device follows it when a device is plugged in or out; a chosen one stays.
 - Voices are mono Opus at 48 kHz.
@@ -358,12 +358,12 @@ Unlock the conversation before calling or answering. A call starts with the conv
 | Ctrl+Shift+M | Turn the microphone off and on |
 | Ctrl+Shift+E | Turn what you hear off and on |
 | Ctrl+Shift+H | Leave the call |
-| None until you choose one | Turn the camera on and off |
+| None until you choose one | Preview the camera, or stop it |
 | None until you choose one | Hold to talk in push-to-talk mode |
 | Ctrl+Shift+U | Open the call's room |
 | Ctrl+Shift+X | Stop outbound video and shared system audio |
 
-Change them under **Skróty klawiszowe**, and the talk key also in **Głos i wideo**. The talk key may be a single key; while a text field has the keyboard, a single key types as usual instead. The first time in a call, turn the microphone on with its button: until then Ctrl+Shift+M opens the call's room instead. Ctrl+Shift+X and Ctrl+Shift+U are fixed.
+Change them under **Skróty klawiszowe**, and the talk key also in **Głos i wideo**. The talk key may be a single key; while a text field has the keyboard, a single key types as usual instead. In voice activity mode the shortcut turns the microphone on only after its button has done so once in that call; until then it opens the call's room. While private messages or a panel over the room are open, the microphone, sound and camera shortcuts only turn off; use the buttons to turn on again. Ctrl+Shift+X and Ctrl+Shift+U are fixed.
 
 ### What video needs
 
@@ -388,7 +388,7 @@ Choose the gear beside your account at the bottom of either rail. The panes stan
 - **Skróty klawiszowe** records a call's shortcuts: select a shortcut's keys and press the new ones. Escape keeps the old ones and Backspace clears them.
 - **Zaawansowane** sets whether the app starts with the system, on Windows and Linux; this applies to the installation, not the account. **Tryb dewelopera** adds **Kopiuj identyfikator** to menus. The pane also says the app's version and where its log is.
 
-The avatar can be up to 4 MiB and the banner up to 8 MiB. Public avatars and banners sent without the crop card keep the original file, so strip location data before uploading.
+The avatar can be up to 4 MiB and the banner up to 8 MiB. A banner, and an avatar sent with **Zachowaj oryginalną animację**, keep the original file, so strip location data before uploading.
 
 ### Your account
 
@@ -396,7 +396,7 @@ The avatar can be up to 4 MiB and the banner up to 8 MiB. Public avatars and ban
 
 - When a change needs proof, the app asks for it first. With a second step on the account, it asks for a code, a recovery code or a passkey. Without one, it asks for the password. A passwordless account signs in again in the browser with one of the providers it is linked to. The app makes the change on the fresh session it is given and signs the previous one out. A sign-in that confirms a different account is signed out again and changes nothing. A dialog left waiting for five minutes closes and cancels the change.
 - **Zmień hasło** asks for the current password and the new one twice. Without a password, **Ustaw hasło** sets the first one.
-- **Zmień e-mail** sends a confirmation link to the new address. Open it in a browser, or paste the full link in the app. Keep the link private.
+- **Zmień e-mail**, or **Dodaj e-mail** when the account has none, sends a confirmation link to the new address. Open it in a browser, or paste the full link in the app. Keep the link private.
 - To add a second step choose **Aplikacja uwierzytelniająca**, **Kod mailem** or **Klucz dostępu**; the way can be changed inside the dialog. A wrong code keeps the dialog open. Save the recovery codes when they appear, with **Kopiuj wszystkie** or **Pobierz plik**. **Gotowe** stays unavailable until you tick that they are saved.
 - **Wygeneruj nowe** replaces the recovery codes after a confirmation. **Usuń** removes a method after a confirmation, ends other sessions and revokes trusted devices. The server refuses to remove the last passkey when it is the only way in, and the last method when it requires a second step.
 - Linked providers can be unlinked after a confirmation, unless one is the only way in. **Połącz** links a provider that is not linked yet: in the browser, sign in with it, choose **Mam konto na serwerze …**, sign in with your password, then **Wróć do Stellarr** and **Zatwierdź logowanie**. A browser already signed in to the instance skips that page, so nothing is linked and the app says so; sign out there first. An account without a password links providers in the web client instead.
@@ -416,11 +416,11 @@ Choose the pencil button in the rail header to open **Ustawienia serwera**. The 
 
 Typed changes wait in a bar at the bottom: choose **Zapisz zmiany** or **Przywróć**. Enter in a field does not save. Until then the dialog holds pane switches and closing. The arrows, Page Up, Page Down, Home and End scroll the pane while no field has the keyboard. If your access changes while the panel is open, it moves to a pane you can still use or closes. The server checks every change again and may require fresh authentication.
 
-These ask first: kicking, banning (with an optional reason), deleting a channel, an empty section, a role, an emoji, a sound or the server, handing the server over, a webhook's new address or its deletion, and uninstalling a bot. The question stays until the server answers and says why when it refuses. Revoking an invite link and lifting a ban happen at once.
+These ask first: kicking, banning (with an optional reason), deleting a channel, an empty section, a role, an emoji, a sound or the server, handing the server over, a webhook's new address or its deletion, and uninstalling a bot. For a kick, a ban, a handover and the deletion of a channel, a section or the server, the question stays until the server answers and says why when it refuses. The others close at once, and their pane tells of a refusal. Revoking an invite link and lifting a ban happen at once.
 
 - **Przegląd** opens on the card people see with an invitation, which follows the name, picture and description as they are typed. The server's icon is here, up to 4 MiB, and opens the crop card.
 - **Kanały** orders the channels. Drag a channel or a section by its grip: the row follows the pointer and the others make room. With the keyboard, Space lifts it, the arrows move it, Space or Enter drops it and Escape puts it back. A move saves at once. If someone changed the order first, the pane says so and reads it again. **Nowa sekcja** and **Nowy kanał** stand at its foot.
-- **Emoji** adds server emoji of up to 256 KB, as PNG, JPEG, GIF or WebP, picked, named and saved in the pane.
+- **Emoji** adds server emoji of up to 512 KB, as PNG, JPEG, GIF or WebP, picked, named and saved in the pane.
 - **Soundboard** lists the server's sounds in their order. Play one from its row, drag its handle to move it, or choose **Dodaj dźwięk** to pick an audio file. A sound's page shows its waveform: drag either end or the kept stretch, or use the arrow keys on them, to keep up to 15 seconds. During a call a played clip goes through the call's output; its row stops it there and leaves the room's clips playing.
 - **Członkowie** and **Role** assign and edit roles. The server checks the role hierarchy.
 - **Dziennik zdarzeń** groups changes by day in your local time, newest first, and filters them by person and kind. Open an entry to see the old and new values. **Wczytaj starsze** loads more.
@@ -447,7 +447,7 @@ Open **Integracje → Boty** to review installations, bot versions, operators an
 
 ## Errors and the log
 
-If the connection stops on an error inside the app, the account screens say **Połączenie przerwał błąd aplikacji** and offer **Połącz ponownie**. It reconnects to the same server with the session kept on this device, or asks the server what it offers. **Zmień adres serwera** goes back to the address. If the app itself has to stop, a dialog says why and names the log. On Linux the dialog needs zenity; without it the reason goes only to the log and the standard error.
+If the connection stops on an error inside the app, the account screens say **Połączenie przerwał błąd aplikacji** and offer **Połącz ponownie**. It reconnects to the same server with the session kept on this device, or asks the server what it offers. **Zmień** at the foot goes back to the address. If the app itself has to stop, a dialog says why and names the log. On Linux the dialog needs zenity; without it the reason goes only to the log and the standard error.
 
 The log is `%LOCALAPPDATA%\stellarr\logs\stellarr.log` on Windows and `$XDG_STATE_HOME/stellarr/stellarr.log` on Linux, by default under `~/.local/state/stellarr/`. Past 1 MiB it moves to `stellarr.old.log` and a new one starts. It holds each start, the certificate steps, window errors and why the app or a connection stopped. A crash's thread and place go in, but its message only when it is a fixed sentence, since a formatted one can carry what someone wrote.
 

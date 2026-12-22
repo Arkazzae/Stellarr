@@ -15,7 +15,7 @@ Konto ma jedną własną paletę. Powstaje, gdy pod **Pełna paleta** zmienisz k
 
 **Zapisz** odtwarza brakujące kolory z palety bazowej. Tekst wraz z kodowaniem JSON może zająć do 4096 bajtów. Klient odczytuje wyłącznie deklaracje znanych kolorów. Nie uruchamia arkuszy, skryptów ani zapytań pod wskazane adresy. Zmiana koloru w palecie zastępuje źródło CSS pełnym zestawem deklaracji.
 
-**Zapisz do pliku** zapisuje paletę z akcentem jako `.stellarr-theme.json`, bez źródła CSS i ustawień czytelności. Przełącznik **Tapeta w pliku** dołącza obraz z konta razem z przyciemnieniem i rozmyciem. **Wczytaj z pliku** przyjmuje plik do 12 MiB. O tapetę z pliku aplikacja pyta osobno, bo obraz trafia na konto i zastępuje poprzedni. Natywny interfejs korzysta z 16 wspólnych kolorów, więc część z 18 ról widać tylko w palecie i w pliku.
+**Zapisz do pliku** zapisuje paletę z akcentem jako `.stellarr-theme.json`, bez źródła CSS i ustawień czytelności. Przełącznik **Tapeta w pliku** dołącza obraz z konta razem z przyciemnieniem i rozmyciem. **Wczytaj z pliku** przyjmuje plik do 12 MiB. O tapetę z pliku aplikacja pyta osobno, bo obraz trafia na konto i zastępuje poprzedni. Aplikacja rysuje 17 z 18 kolorów motywu. Ostatni, `backgrounds.dark`, widać tylko w palecie i w pliku.
 
 ## Motywy z BetterDiscord
 

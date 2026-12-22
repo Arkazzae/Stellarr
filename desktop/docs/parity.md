@@ -19,7 +19,7 @@ Known differences:
 
 **Web:** `pages/`, `components/shell/AppSkeleton.tsx`. **Desktop:** `outline.rs`, `error_notice.rs`, `login/instead.rs`, [session](../crates/app/src/session.rs).
 
-A start with a kept session, a sign-in once it is through and a server switch show the web's outline of the app in the theme this device keeps, with the tip card after 400 ms. A start that fails shows the web's card for no network and for a server that does not answer or answers with an error, with **Spróbuj ponownie**. A removed or banned account gets **Brak dostępu do serwera** with the reason and **Wyloguj się**. A server switch that fails keeps the old server and says so.
+A start with a kept session and a server switch show the web's outline of the app in the theme this device keeps, without the web's card of tips. A sign-in says **Sprawdzanie sesji…** on its own page until the app opens. A start that fails shows the web's card for no network and for a server that does not answer or answers with an error, with **Spróbuj ponownie**. A removed or banned account gets **Brak dostępu do serwera** with the reason and **Wyloguj się**. A server switch that fails keeps the old server and says so.
 
 Known differences:
 
@@ -37,14 +37,13 @@ Known differences:
 - On macOS, and on Linux without a Secret Service, neither the session nor the mark of a remembered device is kept after the app quits.
 - A mark of a remembered device that the instance no longer takes stays sealed until a newer one replaces it, where a browser drops an expired cookie. The instance then does not offer **Kontynuuj na tym urządzeniu**.
 - Nothing is copied or cut out of a password, a token, a PIN or a code, not even while the password is shown, where a browser copies both. Shift with a click does not extend a selection, and a drag held still past the end of a long value does not scroll on.
-- With a finger as the main pointer in a window of 768 px or more the web types at 16 px, so that Safari does not zoom. The app keeps 14 and 15.
 - In a low window the scene beside the form shrinks to fit, where the web cuts off its lower part.
 
 ## Server and channel rails
 
 **Web:** `components/shell/rail/`. **Desktop:** `shell.rs`, `shell/servers.rs`, `shell/rows.rs`, `shell/navigation/`, `social/home/rail.rs`, [hub handling](../crates/client/src/worker/navigation.rs).
 
-Unread counts follow the web's rules from the first screen: up to 50 of the newest messages in each text channel when the app connects, then what arrives. Channel and section orders the hub sends are applied without fetching history. A room that is taken away leaves in place, with its history, draft and unsent message, while a call, other drafts and open dialogs stay. [Drag and drop](../crates/demo/src/shell/navigation/drag.rs) of sections, channels and people works with the pointer and with the keyboard, and a screen reader hears each step.
+Unread counts follow the web's rules from the first screen: up to 50 of the newest messages in each text channel when the app connects, then what arrives. Channel and section orders the hub sends are applied without fetching history. A room that is taken away leaves in place, with its history and unsent message, while a call, every draft and open dialogs stay. [Drag and drop](../crates/demo/src/shell/navigation/drag.rs) of sections, channels and people works with the pointer and with the keyboard, and a screen reader hears each step.
 
 After a reconnect or a change of access, an answer that is lost is [asked for again](../crates/client/src/worker/recheck.rs) after 1 to 30 seconds. Until it comes the client counts as disconnected, takes nothing from the hub, and rooms the change may have taken are off the screen.
 
@@ -76,18 +75,17 @@ Known differences:
 
 **Web:** `components/room/transcript/`. **Desktop:** `transcript.rs`, `transcript/`, `inline.rs`, `code.rs`, `reading.rs`, `outgoing.rs`.
 
-Channels, threads and private conversations share one row painter, so formatting, code, links, cards, players, selection and the scrollbar are the same in all three. A channel opens at its newest message, **Nowe wiadomości** marks the first unread one, older pages load near the top without moving the view, and jumps glide on Chrome's curve for scripted scrolls. Words break where Chrome breaks them and are measured in 1/64 px. Arabic and Hebrew are shaped and reordered inside a left-to-right paragraph; see [bidirectional text](bidirectional-text.md).
+Channels, threads and private conversations share one row painter, so formatting, code, links, cards, players, selection and the scrollbar are the same in all three. A channel opens at its newest message, **Nowe wiadomości** marks the first unread one, older pages load near the top without moving the view, and jumps glide on Chrome's curve for scripted scrolls. Words are measured in 1/64 px, as Chrome measures them. Arabic and Hebrew are shaped and reordered inside a left-to-right paragraph; see [bidirectional text](bidirectional-text.md).
 
 Known differences:
 
 - The web's translation of messages is missing.
-- A message on its way offers no actions before the server has it, where the web's ask the server for an ID it does not know. A channel sends one message at a time.
+- A message on its way offers only **Kopiuj tekst** before the server has it, where the web's other actions ask the server for an ID it does not know. A channel sends one message at a time.
 - An edit of more than 20,000 characters is refused by the server, where the web sends it as a block of code. A long new message goes as code in both.
 - A message inside a thread does not offer **Wątek**. The thread it opens on the web can never hold an answer.
 - A selection keeps the blank lines of a copied code block, which the web loses. A drag that begins on a link selects its words, where Chrome drags the link. Files, cards and players inside a selection leave nothing in the copied text. Chinese and Japanese words are taken sign by sign. Shift with the arrow keys does not extend a selection. Ctrl+A does nothing while a profile card is open.
 - Bold inside inline code is drawn in the regular weight, and a link under a spoiler gets no card.
-- The editor's lines are 22 px high where the web's are 24.
-- A phone's thread shows typing dots without easing, and a typing sentence that does not fit ends in "…".
+- A typing sentence that does not fit ends in "…", where the web cuts it off.
 
 ## Sound, video and pictures in messages
 
@@ -98,7 +96,7 @@ Known differences:
 - A pressed sound or video waits for the whole file, where a browser starts sooner.
 - Raw AAC with more than two channels does not play, and raw HE-AAC plays without its highest frequencies.
 - A link to a YouTube video opens in the browser instead of playing in its card.
-- The viewer has no menu on a held finger.
+- The viewer zooms, moves a zoomed picture and pauses a moving one. The web's does not.
 - A decrypted picture offers no address to copy. The web's address opens nowhere else.
 - At most twelve long GIFs and silent videos move at a time, and GIFs loop for ever.
 
@@ -120,7 +118,7 @@ Known differences:
 
 Known differences:
 
-- Deleted messages leave every tab at once. The web keeps pages it has indexed until a reload.
+- Deleted messages leave every tab at once. The web keeps the pages it has fetched until the tab, the search or the channel changes.
 - A result whose message has a spoiler stays hidden, where the web shows its words.
 - A video opened from the media tab plays in the player of its message. A browser starts a second one, so on the web the message's own player keeps its place.
 
@@ -130,7 +128,6 @@ Known differences:
 
 Known differences:
 
-- The send button's menu for a later time opens with a right click or the menu key, but not with a held finger.
 - While one row of the scheduled list is saved the whole list waits. The web keeps the other rows usable.
 - An inbox row about an event can be opened with the keyboard, and it opens the event's card from the Friends page and from another server too. The web does neither.
 - The emoji panel of a poll is the message box's, 392 px wide where the web's here is 352.
@@ -156,9 +153,9 @@ Known differences:
 
 Known differences:
 
-- The account's key stays on the device between runs in the system's key store, where a browser keeps it in its own storage. Without a key store it stays in memory until sign-out or quitting.
-- A record of confirmed codes that does not read is never written over: every contact counts as reported different until a code is confirmed, every conversation asks before plaintext, and a confirmation or consent that cannot be saved is refused.
-- Codes are hidden while the screen is shared.
+- The account's key stays on the device between runs in a file sealed under a key that the system's key store holds, where a browser keeps it in its own storage. Without a key store it stays in memory until sign-out or quitting.
+- A record of confirmed codes that does not read is never written over: every contact counts as reported different until a code is confirmed, every conversation asks before plaintext, and a consent given meanwhile holds only until the app quits.
+- A new recovery code is never shown on a shared screen: the settings hold it back, and the messages side stops the share first.
 
 ## Voice, video and sharing
 
@@ -172,20 +169,19 @@ Known differences:
 - The web's sentence for a connection to the media server that carries no sound at all is not shown.
 - While the microphone is open and quiet, the app sends a frame of silence every 400 ms, as the web does not tell a quiet seat from one whose sound is lost.
 - Nothing is sent to a private call without the other person in it, where the web sends to a media server that passes it to nobody.
-- The microphone opens at the first press or click, not at the join.
 - A call does not appear in the system's media controls.
 - **Obraz w obrazie** is a window of the app's own, without playback controls. On Wayland it neither stays on top nor opens in the corner, and on macOS its edges do not resize it. Only on Windows does it open without taking the focus.
-- **Otwórz w osobnym oknie** moves the stage into a second window of the same app, where the web opens a second client that takes the call over. The button hides while an activity runs in the call. On Wayland the app cannot bring that window to the front, only ask for attention.
+- **Otwórz w osobnym oknie** moves the stage into a second window of the same app, where the web opens a second client that takes the call over. The button hides while you are in an activity of the call. On Wayland the app cannot bring that window to the front, only ask for attention.
 - Received pictures are read every 20 ms, so a 60 fps stream shows at most 50 a second. A VP9 stream that changes size between key frames is scaled until the next one.
 - A screen shared through the Linux portal keeps the size it started with as its largest until the share starts again.
 - The soundboard's arrow keys move between its pads, and its volume moves by 5 % a key.
-- Under 351 px the web wraps the call bar into two lines. The app narrows its buttons instead.
+- At 351 px and below the web wraps the call bar into two lines. The app narrows its buttons instead.
 
 ## Noise reduction
 
 **Web:** `lib/voice/capture/`, `components/voice/MicMenu.tsx`. **Desktop:** `shell/media/menus.rs`, `appearance/voice.rs`, [capture](../crates/client/src/voice/audio/processing.rs), [suppressors](../crates/denoise/src/lib.rs).
 
-Speex, RNNoise and GTCRN are compiled in from the web's pins. Speex and RNNoise match the web's records sample for sample, and GTCRN's gains lie within 0.25 dB for each 10 ms block. The speech detector, its gate and automatic gain are the web's [detector](../crates/denoise/src/detector.rs) and write its capture records identically.
+Speex, RNNoise and GTCRN are compiled in from the web's pins. Speex and RNNoise match the web's records sample for sample, and GTCRN's gains lie within 0.25 dB for each 10 ms block. The speech detector, its gate and automatic gain are the web's [detector](../crates/denoise/src/detector.rs) and are held to its capture records, with gains within 0.1 dB and peaks within 0.05 dB.
 
 Known differences:
 
@@ -200,10 +196,9 @@ Known differences:
 Known differences:
 
 - Linking a provider, and confirming a change on an account without a password, go through the system browser: the app signs in again at the provider and goes on with the session it is given, where the web uses a ticket bound to its own session. A browser already signed in to the instance skips the page that links, and the app says that nothing was linked. An account without a password cannot link another provider this way.
-- The interface draws 16 of a theme's 18 colours, so two show only in the palette and the file.
+- The interface draws 17 of a theme's 18 colours. The last, `backgrounds.dark`, shows only in the palette and the file.
 - **Motyw z BetterDiscord** asks the theme's site directly, over HTTPS and public addresses only, where the web reads it through the server. That site sees the person's address, and a system proxy is not used.
 - A wallpaper is sent as JPEG, where the web sends WebP, and an AVIF picture cannot be picked. It is hidden while the screen is shared.
-- Small messages are drawn at 14 px where the web's are 13.5.
 - The app does not enrol in Web Push, so nothing arrives once it is closed. While it runs, it shows system notices itself.
 - The language pane has no message translation, which needs the browser's own model.
 - **Zaawansowane** also says the app's version and where its log is.
@@ -215,8 +210,8 @@ Known differences:
 
 Known differences:
 
-- A new webhook's address is masked. The web shows a cut one.
-- A list that does not load says so and offers to read it again, where the web shows it as empty.
+- A new webhook's address is masked. The web shows it whole in a field.
+- A list that does not load says so and offers to read it again. The web does so for webhooks and bots only and shows the others as empty.
 - During a call a played sound goes through the call's output, where the web plays it in the page.
 - A sound can be dropped into the first and the last place.
 - In narrow panes the overview's card stands over its words, and a role's colours under their name. The description has no corner to drag it taller.
@@ -242,7 +237,7 @@ Known differences:
 
 **Web:** `containers/ActivityHost.tsx`, `containers/ActivityWindow.tsx`, `components/voice/`. **Desktop:** `chat_ops/activities.rs`, `chat_ops/activities/`, `shell/media/activity_slot.rs`. See [activities](activities.md).
 
-HTML and JavaScript activities run in the Chromium-based engine the packages carry, under the web frame's `sandbox` and `allow`, painted at the display's pixels up to 2048 a side. Your own activity and the call's run side by side, each page in a helper process of its own.
+HTML and JavaScript activities run in the Chromium-based engine the packages carry, under the web frame's `sandbox` and `allow`, painted at the display's pixels, up to 2048 a side and 2048 × 1536 in all, which two pages share. Your own activity and the call's run side by side, each page in a helper process of its own.
 
 Known differences:
 
@@ -262,13 +257,12 @@ At 100 % the letters are cut from Chrome's page text at the web's sizes and weig
 Known differences:
 
 - The 29 letters Outfit lacks and other scripts come from the system's fonts, and so can look different on each system. On a system with no fonts at all the app still draws Outfit.
-- Text of 10 to 15 px sits a pixel below Chrome's in its own line box.
 
 ## Motion
 
 **Web:** each component's transitions and keyframes. **Desktop:** [motion](../crates/ui/src/motion.rs), `dialog.rs`, [the system's setting](../crates/app/src/calm.rs).
 
-**Ogranicz animacje** and the system's wish for less motion land everything at once. The wish is read on Windows and through the Linux desktop portal, and followed while the app runs.
+**Ogranicz animacje** lands everything at once. The system's wish for less motion changes what the web's `prefers-reduced-motion` rules change. It is read on Windows and through the Linux desktop portal, and followed while the app runs.
 
 Known differences:
 
@@ -282,8 +276,7 @@ The window opens at the size and place it was left in. F11 fills the screen, and
 
 Known differences:
 
-- Icons of 16 px and under carry about 40 % more ink than Chrome's.
-- Windows' setting for lines per wheel notch is not read. The call's own window, picture in picture and the sign-in pages take a notch at once.
+- Windows' setting for lines per wheel notch is not read. The call's own window and picture in picture take a notch at once.
 - A finger in an activity's page acts as a mouse, a held finger in a field does not select the word, and picture in picture cannot be moved by a finger.
 - Under 320 × 300 px the view's top left part shows, and a window past the GPU's largest texture shows the part that fits.
 
