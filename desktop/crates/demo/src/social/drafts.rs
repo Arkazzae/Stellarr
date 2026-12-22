@@ -503,7 +503,7 @@ mod tests {
         scene.social_result(View::Conversation(three(), "dm".into(), page(false)));
         scene.social_result(View::Unlocked("dm".into(), page(true)));
         scene.event(Event::Drop("plan.pdf".into()), 0);
-        scene.social.security = Some(Security::Renew);
+        scene.social.security = Some(Security::Unlock);
         scene.event(Event::Text("KOD".into()), 0);
         assert_eq!(held_files(&scene, "dm"), ["plan.pdf"]);
         scene.social_result(View::Conversation(three(), "dm".into(), page(false)));
