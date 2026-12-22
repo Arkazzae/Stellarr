@@ -23,11 +23,12 @@
 // The cuts are the names in text/cuts.rs, size-weight. Names given on the
 // command line bake only those.
 //
-// The first 130 characters, Polish, German and the punctuation the client
-// writes, have all four phases and are cut at the line box. The rest of
-// Latin-1 and Latin Extended-A, with € ™ −, have phase 0 only and keep
-// their whole ink, so cedillas, commas below and marks over capitals show
-// as on the web, beyond the line box where the font draws them.
+// The first 132 characters, Polish, German, the punctuation the client
+// writes and the arrows of its key hints, have all four phases and are cut
+// at the line box. The rest of Latin-1 and Latin Extended-A, with € ™ − and
+// whatever else the web's two files hold, have phase 0 only and keep their
+// whole ink, so cedillas, commas below and marks over capitals show as on
+// the web, beyond the line box where the font draws them.
 //
 // Kerning is Chrome's: the width of each pair less the widths of its two
 // characters, measured as the web sets text, so pairs that span the two
@@ -58,12 +59,15 @@ const bytes = await Promise.all(files.map((file) => readFile(new URL(file, sourc
 const fonts = bytes.map((data) => data.toString("base64"));
 const range = (file) => ranges.find(([name]) => name === file)?.[1] ?? (() => { throw Error("No range for " + file); })();
 const ascii = Array.from({length: 95}, (_, i) => String.fromCharCode(i + 32)).join("");
-const base = ascii + "ĄĆĘŁŃÓŚŹŻąćęłńóśźżäöüÄÖÜß·…–—„”’“‘•";
+const base = ascii + "ĄĆĘŁŃÓŚŹŻąćęłńóśźżäöüÄÖÜß·…–—„”’“‘•↑↓";
 // The soft hyphen draws nothing; the client hides it. Characters Outfit
 // lacks are left out: the browser draws them in a system font, and so
 // does the client.
 const latin = Array.from({length: 0x180 - 0xa0}, (_, i) => String.fromCodePoint(0xa0 + i));
 const wanted = base + latin.filter((c) => !base.includes(c) && c !== "\u00ad").join("") + "€™−";
+// The other characters both a file and its unicode-range hold, in code
+// order. The combining marks are left out: they come within a grapheme.
+const others = "ǍǎȘșȚțȷʼˆˇ˚˜˝ẀẁẂẃẄẅẞỲỳ‚‹›⁄∕";
 let chars = wanted;
 const PHASED = Array.from(base).length;
 const BLANK = " \u00a0";
@@ -345,8 +349,8 @@ const browser = await launch();
 try {
   const page = await browser.newPage();
   await page.call(setup, fonts, files.map(range));
-  chars = await page.call(outfit, wanted);
-  if (!chars.startsWith(base)) throw Error("Outfit lacks a base character");
+  chars = await page.call(outfit, wanted + others);
+  if (!chars.startsWith(base) || !chars.endsWith(others)) throw Error("Outfit lacks a character named here");
   const left = Array.from(wanted).filter((c) => !chars.includes(c)).join("");
   console.log(`${Array.from(chars).length} characters; not in Outfit: ${left}`);
   const asked = process.argv.slice(2);
@@ -368,7 +372,7 @@ try {
   const sha = (data) => createHash("sha256").update(data).digest("hex");
   await writeFile(new URL("bake.txt", target), [
     `command: node desktop/tools/bake-font.mjs${asked.length ? " " + asked.join(" ") : ""}`,
-    `characters: ${PHASED} at four phases, cut at the line box; ${Array.from(chars).length - PHASED} more of U+00A0 to U+017F with € ™ − at phase 0 with their whole ink; not in Outfit: ${left}`,
+    `characters: ${PHASED} at four phases, cut at the line box; ${Array.from(chars).length - PHASED} more at phase 0 with their whole ink, U+00A0 to U+017F and € ™ − ${others}; not in Outfit: ${left}`,
     "source: page text, white on black at 1x, -webkit-font-smoothing: antialiased",
     "tabular figures: in every cut, from page text with font-variant-numeric: tabular-nums",
     "kerning: canvas pair widths in the web's Outfit faces, pairs with a space from page text, 1/64 px",

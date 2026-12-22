@@ -1,5 +1,5 @@
 command: node desktop/tools/bake-font.mjs
-characters: 130 at four phases, cut at the line box; 171 more of U+00A0 to U+017F with € ™ − at phase 0 with their whole ink; not in Outfit: ĈĉĔĕĜĝĤĥĨĩĬĭĴĵĸĿŀŉŎŏŜŝŢţŦŧŨũſ
+characters: 132 at four phases, cut at the line box; 198 more at phase 0 with their whole ink, U+00A0 to U+017F and € ™ − ǍǎȘșȚțȷʼˆˇ˚˜˝ẀẁẂẃẄẅẞỲỳ‚‹›⁄∕; not in Outfit: ĈĉĔĕĜĝĤĥĨĩĬĭĴĵĸĿŀŉŎŏŜŝŢţŦŧŨũſ
 source: page text, white on black at 1x, -webkit-font-smoothing: antialiased
 tabular figures: in every cut, from page text with font-variant-numeric: tabular-nums
 kerning: canvas pair widths in the web's Outfit faces, pairs with a space from page text, 1/64 px

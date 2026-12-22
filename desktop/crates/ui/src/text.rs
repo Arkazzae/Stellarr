@@ -604,10 +604,10 @@ pub fn draw_weighted(
 // phases each character has, then an eight byte placement record per
 // character and phase followed by tightly packed 8-bit coverage masks.
 // The first [PHASED] characters and the tabular figures, the ten digits at
-// the end, have all four phases; the rest of Latin-1 and Latin Extended-A
-// that Outfit draws, with € ™ −, have phase 0 only.
-const GLYPHS: usize = 301;
-const PHASED: usize = 130;
+// the end, have all four phases; the rest of what the web's two files
+// hold, most of it Latin-1 and Latin Extended-A, has phase 0 only.
+const GLYPHS: usize = 330;
+const PHASED: usize = 132;
 const FIGURES: usize = 10;
 const PHASES: usize = 4;
 /// Slots a cut takes in the glyph cache: every character and figure at
@@ -811,9 +811,30 @@ const fn extended_index(c: char) -> Option<usize> {
         '“' => 127,
         '‘' => 128,
         '•' => 129,
-        '€' => 298,
-        '™' => 299,
-        '−' => 300,
+        '↑' => 130,
+        '↓' => 131,
+        '€' => 300,
+        '™' => 301,
+        '−' => 302,
+        'Ǎ' => 303,
+        'ǎ' => 304,
+        'Ș'..='ț' => 305 + code - 0x218,
+        'ȷ' => 309,
+        'ʼ' => 310,
+        'ˆ' => 311,
+        'ˇ' => 312,
+        '˚' => 313,
+        '˜' => 314,
+        '˝' => 315,
+        'Ẁ'..='ẅ' => 316 + code - 0x1e80,
+        'ẞ' => 322,
+        'Ỳ' => 323,
+        'ỳ' => 324,
+        '‚' => 325,
+        '‹' => 326,
+        '›' => 327,
+        '⁄' => 328,
+        '∕' => 329,
         _ => return None,
     })
 }
@@ -1798,9 +1819,9 @@ mod tests {
         [89, 97, 104, 111, 123, 139, 146, 154, 193, 216, 116, 85, 100, 110, 79, 83, 99, 105, 108, 122, 82, 123, 89, 82, 83, 85],
         [117, 127, 137, 147, 157, 177, 187, 197, 246, 275, 147, 108, 128, 139, 99, 107, 127, 136, 138, 156, 108, 161, 117, 108, 107, 108],
         [171, 185, 200, 214, 233, 262, 276, 291, 364, 407, 218, 160, 189, 207, 148, 158, 188, 201, 204, 231, 157, 235, 172, 158, 159, 161],
-        [1959, 2122, 2285, 2449, 2671, 3005, 3172, 3339, 4174, 4674, 2504, 1837, 2170, 2375, 1696, 1806, 2153, 2299, 2337, 2649, 1795, 2693, 1965, 1801, 1812, 1842],
+        [2149, 2327, 2507, 2686, 2933, 3299, 3482, 3666, 4582, 5132, 2749, 2016, 2383, 2608, 1862, 1983, 2363, 2524, 2566, 2908, 1969, 2955, 2155, 1975, 1989, 2021],
     ];
-    const PINNED_BREAKS: u64 = 0xfee4befca9386364;
+    const PINNED_BREAKS: u64 = 0x552f5b4d7fdf9351;
 
     #[test]
     fn every_glyph_keeps_its_cache_slot() {
