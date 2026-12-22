@@ -48,6 +48,8 @@ pub(crate) enum Line {
     Refused,
     /// What a new time for a scheduled message comes to.
     When,
+    /// Why a vote or an answer to an event did not go through, on its card.
+    Card,
 }
 
 /// What words of a sign-in page are.
@@ -192,4 +194,14 @@ impl ChatScene {
             }
         }
     }
+}
+
+/// What a reader hears of `scene` at once, whatever it is reading.
+#[cfg(test)]
+pub(crate) fn at_once(scene: &ChatScene) -> Vec<String> {
+    let items = Snapshot::new(1., None, Some(scene)).items.into_iter();
+    items
+        .filter(|i| i.node.live() == Some(Live::Assertive))
+        .filter_map(|i| Some(i.node.label()?.to_owned()))
+        .collect()
 }

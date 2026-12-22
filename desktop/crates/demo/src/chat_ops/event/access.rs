@@ -1,9 +1,10 @@
 //! What a reader is told of an event: a group named by it, with when, where
 //! and how many are coming, then its place, its menu and its button.
 use super::*;
+use crate::accessibility::live::Line;
 use crate::accessibility::{Snapshot, Target};
 use crate::transcript::Front;
-use accesskit::{HasPopup, Node, Role, Toggled};
+use accesskit::{HasPopup, Live, Node, Role, Toggled};
 
 impl ChatScene {
     /// The event in row `i` of `front`.
@@ -81,9 +82,7 @@ impl ChatScene {
             }
         }
         if let Some(words) = c.problem {
-            let mut alert = Node::new(Role::Alert);
-            alert.set_label(language::worker_message(words));
-            tree.plain(Target::Read, card, alert);
+            tree.live(Line::Card, language::worker_message(words), Live::Assertive);
         }
         tree.leave(outer);
     }

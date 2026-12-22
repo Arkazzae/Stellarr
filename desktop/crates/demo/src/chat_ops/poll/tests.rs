@@ -136,6 +136,8 @@ fn a_pick_waits_for_the_button_and_a_refusal_keeps_it() {
     assert_eq!(card(&c).problem, Some(polls::ENDED));
     assert_eq!(height(&c), plain + 26, "the refusal has a line of its own");
     assert!(!c.tools.is_open(), "it is said on the card");
+    let told = crate::accessibility::live::at_once(&c);
+    assert_eq!(told, [crate::language::worker_message(polls::ENDED)]);
     press(&mut c, Part::Vote);
     let (tag, op) = asked(&mut c).unwrap();
     assert_eq!(op, Op::Vote("m".into(), vec![3]));

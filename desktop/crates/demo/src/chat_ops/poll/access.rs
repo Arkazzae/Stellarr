@@ -1,8 +1,9 @@
 //! What a reader is told of a poll: a group named by its kind and question
 //! that says how it stands, then its answers and buttons.
 use super::*;
+use crate::accessibility::live::Line;
 use crate::accessibility::{Snapshot, Target};
-use accesskit::{Node, Role, Toggled};
+use accesskit::{Live, Node, Role, Toggled};
 
 impl ChatScene {
     /// The poll in row `i` of `front`.
@@ -60,9 +61,7 @@ impl ChatScene {
             }
         }
         if let Some(words) = c.problem {
-            let mut alert = Node::new(Role::Alert);
-            alert.set_label(language::worker_message(words));
-            tree.plain(Target::Read, card, alert);
+            tree.live(Line::Card, language::worker_message(words), Live::Assertive);
         }
         tree.leave(outer);
     }

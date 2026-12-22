@@ -161,6 +161,8 @@ fn an_announcement_is_a_card_that_signs_up_in_place() {
     answer(&mut c, tag, ResultView::Error(api::OVER));
     assert_eq!(card(&c).problem, Some(api::OVER));
     assert_eq!(height(&c), tall + 30);
+    let told = crate::accessibility::live::at_once(&c);
+    assert_eq!(told, [crate::language::worker_message(api::OVER)]);
     assert!(tall >= plain && !c.tools.is_open());
     press(&mut c, Part::Act);
     assert_eq!(height(&c), tall, "the next press takes the refusal away");
