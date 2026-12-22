@@ -83,7 +83,13 @@ impl ChatScene {
             // On from here the page goes on where Tab left it.
             Event::Tab { reverse } => {
                 let tabbed = self.social.ring.take().is_some_and(|held| held.tabbed);
-                tabbed && *reverse && self.tab_into_panel(true)
+                tabbed
+                    && if *reverse {
+                        self.tab_into_panel(true)
+                    } else {
+                        // The stage is behind it, not the page's beginning.
+                        self.stage_panel() && self.tab_to_rest(false)
+                    }
             }
             Event::Key(Key::Escape) => {
                 self.social.ring = None;
@@ -195,6 +201,75 @@ mod tests {
         ring(&mut scene, 2, false);
         ring(&mut scene, 3, true);
         assert!(scene.banner().is_some() && scene.ring_held().is_none());
+    }
+
+    /// From your own call's stage Tab comes to the one that rings, then to
+    /// the rest of the window, and the same way back.
+    #[test]
+    fn a_call_that_rings_stands_after_the_stage() {
+        use stellarr_client::voice::{Update, fixture};
+        #[derive(Clone, Copy, Debug, PartialEq)]
+        enum Stop {
+            Stage(Control),
+            Ring(bool),
+            Rest(Control),
+        }
+        fn walk(scene: &mut ChatScene, reverse: bool) -> Vec<Stop> {
+            let mut stops = vec![];
+            loop {
+                tab(scene, reverse);
+                let at = [
+                    scene.shell.media_focus.map(Stop::Stage),
+                    scene.ring_held().map(Stop::Ring),
+                    scene.focus.focused.map(Stop::Rest),
+                ];
+                let mut at = at.into_iter().flatten();
+                let stop = at.next().expect("somewhere");
+                assert_eq!(at.next(), None, "in one place, not {stop:?} alone");
+                if stops.first() == Some(&stop) {
+                    return stops;
+                }
+                stops.push(stop);
+                assert!(stops.len() < 300, "never comes round: {stops:?}");
+            }
+        }
+        let mut scene = called();
+        let mut v = fixture();
+        v.select(Some(0));
+        v.update(Update::Connected(1));
+        v.fixture_crowd(3, 3);
+        scene.voice = Some(v);
+        scene.media_action(Control::Media);
+        for full in [false, true] {
+            if full {
+                scene.media_action(Control::FullStage);
+            }
+            scene.shell.media_focus = None;
+            scene.focus = Focus::default();
+            assert!(scene.stage_panel() && scene.stage_fullscreen() == full);
+            assert!(scene.banner().is_some());
+            let there = walk(&mut scene, false);
+            let part = |s: &Stop| match s {
+                Stop::Stage(_) => 0,
+                Stop::Ring(_) => 1,
+                Stop::Rest(_) => 2,
+            };
+            let mut parts: Vec<_> = there.iter().map(part).collect();
+            parts.dedup();
+            let all: &[i32] = if full { &[0, 1] } else { &[0, 1, 2] };
+            assert_eq!(parts, all, "{there:?}");
+            let rings: Vec<_> = there.iter().filter(|s| part(s) == 1).collect();
+            assert_eq!(rings, [&Stop::Ring(false), &Stop::Ring(true)]);
+            let mut back = walk(&mut scene, true);
+            back.reverse();
+            let first = back.iter().position(|s| *s == there[0]).unwrap();
+            back.rotate_left(first);
+            // The launcher unfolds its tiles once the keyboard is on its own,
+            // which they follow: only the way there passes them.
+            let mut there = there;
+            there.retain(|s| !matches!(s, Stop::Rest(Control::Launch(_))));
+            assert_eq!(back, there);
+        }
     }
 
     /// Over the settings the page is not there to be walked past, yet a

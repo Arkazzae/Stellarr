@@ -313,6 +313,11 @@ impl ChatScene {
                 if !self.rest_ends(*reverse) {
                     return false;
                 }
+                // Back past its first, a call that rings stands between.
+                let left = *reverse && !dm && self.focus.focused.is_some();
+                if left && self.tab_into_ring(true) {
+                    return true;
+                }
                 self.drop_rest_keys();
             }
             // Escape in the chat beside the call is the chat's.
@@ -401,9 +406,26 @@ impl ChatScene {
         let at = self.focus.focused;
         at.is_none() || self.next(at, reverse) == self.next(None, reverse)
     }
-    /// Tab past the stage's last stop: the rest of the window takes the
-    /// keyboard at its first. False while the stage is all there is.
+    /// Tab past the stage's last stop. A call that rings stands after it, as
+    /// at the end of the web's page, and then the rest of the window; the
+    /// conversations have its buttons among their own. In full screen there
+    /// is no rest, so the call comes either way round. False while the stage
+    /// is all there is.
     pub(super) fn tab_out(&mut self, reverse: bool) -> bool {
+        let rings = if self.stage_alone() {
+            !self.in_popout()
+        } else {
+            !reverse && !self.social.open
+        };
+        if rings && self.tab_into_ring(reverse) {
+            self.shell.media_focus = None;
+            return true;
+        }
+        self.tab_to_rest(reverse)
+    }
+    /// The rest of the window takes the keyboard at its first stop, or at
+    /// its last. False while the stage is all there is.
+    pub(crate) fn tab_to_rest(&mut self, reverse: bool) -> bool {
         if self.stage_alone() {
             return false;
         }
