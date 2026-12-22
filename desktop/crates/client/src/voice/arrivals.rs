@@ -38,7 +38,11 @@ pub(super) struct Arrivals {
     judged: HashMap<String, (u64, Instant)>,
     /// Whose sound arrived in the last round, or needs not.
     arriving: HashSet<String>,
-    due: Option<Instant>,
+    /// When the round began, and when it is due to end.
+    round: Option<(Instant, Instant)>,
+    /// When, late enough in the round, anything at all first came from the
+    /// media server.
+    carried: Option<Instant>,
     missing: bool,
 }
 
@@ -55,6 +59,13 @@ impl Arrivals {
         }
         self.arriving.retain(|user| self.people.contains_key(user));
     }
+    /// Something came from the media server: media, a report on it, or the
+    /// answer to a check of the connection, which is due every three seconds.
+    pub fn carried(&mut self, now: Instant) {
+        if self.round.is_some_and(|(began, _)| now >= began + GAP) {
+            self.carried.get_or_insert(now);
+        }
+    }
     /// A packet of sound came on the section `mid`, whatever it holds.
     pub fn packet(&mut self, mid: &str) {
         if let Some(n) = self.packets.get_mut(mid) {
@@ -66,7 +77,7 @@ impl Arrivals {
     /// The connection ended: nothing that came on it says anything about
     /// the next.
     pub fn forget(&mut self) {
-        (self.up, self.due) = (None, None);
+        (self.up, self.round, self.carried) = (None, None, None);
         self.packets.clear();
         self.judged.clear();
         self.arriving.clear();
@@ -89,7 +100,15 @@ impl Arrivals {
             return std::mem::take(&mut self.missing).then_some(false);
         }
         let up = *self.up.get_or_insert(now);
-        if now < *self.due.get_or_insert(now + ROUND) {
+        let (_, due) = *self.round.get_or_insert((now, now + ROUND));
+        // Without anything from the media server it is the connection's fault
+        // and nobody's in particular, though that is only found to be lost
+        // some twenty seconds on, where a browser takes about five. So a round
+        // lasts until something came late enough in it for each sound before
+        // that to have been counted, and long enough for each that begins
+        // again with it.
+        let carried = self.carried.is_some_and(|at| now >= at + GAP);
+        if now < due || !carried {
             // Whoever was missing may have left or muted since.
             let over = self.missing && !self.absent(now, up);
             self.missing &= !over;
@@ -98,7 +117,8 @@ impl Arrivals {
         self.judge(now, microphones);
         // The next round is no later than when somebody's time is up.
         let ends = self.waiting(up).filter(|end| *end > now);
-        self.due = Some(ends.fold(now + ROUND, Instant::min));
+        self.round = Some((now, ends.fold(now + ROUND, Instant::min)));
+        self.carried = None;
         let missing = self.absent(now, up);
         (std::mem::replace(&mut self.missing, missing) || missing).then_some(missing)
     }
@@ -146,6 +166,8 @@ mod tests {
         mics: Vec<&'static str>,
         /// Whose packets come, and every how many ms.
         sending: Vec<(&'static str, u64)>,
+        /// The media server answers the checks of the connection.
+        answers: bool,
         told: Vec<(u64, bool)>,
     }
     fn call(people: &[(&'static str, bool)]) -> Call {
@@ -156,6 +178,7 @@ mod tests {
             up: true,
             mics: people.iter().map(|(user, _)| *user).collect(),
             sending: vec![],
+            answers: true,
             told: vec![],
         };
         call.people(people);
@@ -171,8 +194,12 @@ mod tests {
             let from = self.told.len();
             for _ in 0..ms / 20 {
                 let now = self.start + Duration::from_millis(self.ms);
+                if self.answers && self.ms.is_multiple_of(2_900) {
+                    self.it.carried(now)
+                }
                 for (user, every) in &self.sending {
                     if self.ms.is_multiple_of(*every) {
+                        self.it.carried(now);
                         self.it.packet(&format!("m{user}"));
                     }
                 }
@@ -208,7 +235,7 @@ mod tests {
         // Somebody the media server names no section for is missing too.
         let mut call = super::tests::call(&[("a", false)]);
         call.mics.clear();
-        assert_eq!(call.run(4_000), [(3_000, true)]);
+        assert_eq!(call.run(4_000), [(3_400, true)]);
     }
     #[test]
     fn a_silent_person_is_heard_by_their_silence() {
@@ -295,8 +322,30 @@ mod tests {
         let at = call.ms;
         assert_eq!(call.run(100), [(at, false)]);
         call.up = true;
-        let at = call.ms;
-        assert_eq!(call.run(4_000), [(at + 3_000, true)]);
+        let time = call.ms + 3_000..call.ms + 4_000;
+        let told = call.run(4_000);
+        let missed = matches!(told[..], [(at, true)] if time.contains(&at));
+        assert!(missed, "{told:?}");
+    }
+    #[test]
+    fn a_media_server_that_falls_silent_is_nobodys_missing_sound() {
+        let mut call = call(&[("a", false), ("b", true)]);
+        // Nothing comes any more, at any moment of a round, long before the
+        // connection is given up.
+        for n in 0..60 {
+            (call.sending, call.answers) = (vec![("a", 20 + n % 2 * 380)], true);
+            assert_eq!(call.run(10_000 + n * 60), []);
+            call.sending.clear();
+            call.answers = false;
+            assert_eq!(call.run([1_000, 4_000, 25_000][n as usize % 3]), []);
+        }
+        // It answers and one voice does not come: that one is missed.
+        call.answers = true;
+        let told = call.run(9_000);
+        assert!(matches!(told[..], [(_, true)]), "{told:?}");
+        // Silence then takes nothing back.
+        call.answers = false;
+        assert_eq!(call.run(10_000), []);
     }
     #[test]
     fn a_section_handed_on_is_judged_by_what_comes_next() {
@@ -311,11 +360,13 @@ mod tests {
         let mut told = vec![];
         for ms in (0..9_000).step_by(20) {
             let at = now + Duration::from_millis(ms);
+            call.it.carried(at);
             told.extend(call.it.look(at, true, [("ma", "b")].into_iter()));
         }
         assert_eq!(told.first(), Some(&true));
         call.it.packet("ma");
         let late = now + Duration::from_secs(20);
+        call.it.carried(late);
         assert_eq!(
             call.it.look(late, true, [("ma", "b")].into_iter()),
             Some(false)

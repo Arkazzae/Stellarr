@@ -1153,15 +1153,24 @@ pub(super) async fn run(
                 let id=link.aside(call.method,call.args).await?;
                 shown.sent(id,call.of);
             }
-            packet=relay.receive()=>lost|=relay.input(&mut peer.rtc,packet).is_err(),
-            packet=tcp.receive()=>lost|=tcp.input(&mut peer.rtc,packet).is_err(),
+            packet=relay.receive()=>{
+                arrivals.carried(Instant::now());
+                lost|=relay.input(&mut peer.rtc,packet).is_err()
+            }
+            packet=tcp.receive()=>{
+                arrivals.carried(Instant::now());
+                lost|=tcp.input(&mut peer.rtc,packet).is_err()
+            }
             packet=async{socket.as_ref().unwrap().recv_from(&mut buf).await}, if socket.is_some() && Instant::now()>=udp_retry=>{
                 // Windows may report an ICMP port rejection on the next UDP
                 // read. It must not tear down the independent TCP path.
                 let Ok((n,source))=packet else {udp_retry=Instant::now()+Duration::from_millis(100);continue};
                 if let Ok(contents)=buf[..n].try_into(){
                     let input=Input::Receive(Instant::now(),Receive{proto:Protocol::Udp,source,destination:local,contents});
-                    lost|=peer.rtc.accepts(&input) && peer.rtc.handle_input(input).is_err();
+                    if peer.rtc.accepts(&input){
+                        arrivals.carried(Instant::now());
+                        lost|=peer.rtc.handle_input(input).is_err()
+                    }
                 }
             }
             frame=link.read()=>{
