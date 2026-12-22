@@ -136,11 +136,12 @@ impl Column {
     pub fn notice(&mut self, [title, message, icon]: [&'static str; 3], again: Knob) {
         self.y += 800;
         let (left, room, top) = (self.left, self.room, self.y);
-        let small = self.window() <= 620;
+        let small = self.screen.w <= 620;
         let below = small || room < NOTICE;
         let tile: u32 = if small { 32 } else { 28 };
         let label = web!("common.tryAgain");
         let wide = ACTION.width(label) + 22;
+        let high = self.screen.button(32);
         let at = self.decor.len();
         let r = Rect::new(left, px(top), room, 0);
         self.decor.push(Decor::Voice(r, Part::Notice));
@@ -150,7 +151,7 @@ impl Column {
         let words = bold.line_count(title, self.room) * 1680
             + 200
             + plain.line_count(message, self.room) * 1800;
-        let least = if below { tile } else { tile.max(32) };
+        let least = if below { tile } else { tile.max(high) };
         let row = words.max(100 * least) as i32;
         self.y = top + 1100 + (row - words as i32) / 2;
         self.text(title, bold, 1680, RED);
@@ -161,11 +162,12 @@ impl Column {
         self.decor.push(Decor::Voice(r, Part::Tile(icon)));
         self.y = top + 1100 + row;
         let answer = if below {
-            self.y += 1000 + 3200;
-            Rect::new(self.left, px(self.y - 3200), wide.min(self.room), 32)
+            let y = px(self.y + 1000);
+            self.y += 1000 + 100 * high as i32;
+            Rect::new(self.left, y, wide.min(self.room), high)
         } else {
-            let y = px(top + 1100 + (row - 3200) / 2);
-            Rect::new(left + (room - 11 - wide) as i32, y, wide, 32)
+            let y = px(top + 1100 + (row - 100 * high as i32) / 2);
+            Rect::new(left + (room - 11 - wide) as i32, y, wide, high)
         };
         self.item(answer, Target::Voice(again), label);
         self.y += 1100;
@@ -181,7 +183,7 @@ impl ChatScene {
     /// where the panel is as wide as the pane and there is room for it.
     pub(super) fn checks_panel(&self, shown: &Shown, x: i32, width: u32, top: i32) -> Column {
         let window = self.geometry.w;
-        let mut c = Column::new(x, width, top + 100, window);
+        let mut c = Column::new(x, width, top + 100, self.screen());
         c.decor.push(Decor::Group(Rect::new(x, px(top), width, 0)));
         let kinds = [
             DeviceKind::Microphone,

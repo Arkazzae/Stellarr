@@ -201,7 +201,8 @@ impl ChatScene {
     fn look_button_size(&self, knob: Knob) -> (u32, u32) {
         let button = self.look_button(knob);
         button.map_or((0, 0), |b| {
-            (Place::Sheet.width(&b), Place::Sheet.height(&b))
+            let tall = self.screen().button(Place::Sheet.height(&b));
+            (Place::Sheet.width(&b), tall)
         })
     }
 
@@ -237,28 +238,32 @@ impl ChatScene {
         self.look_pill(r, &copy, &[2, 0, 1].map(Knob::Scheme));
         r.rule();
         let accents = accents(t);
+        let side: u32 = if self.shell.coarse { 36 } else { 26 };
+        let step = side as i32 + 8;
         // The theme's own stands apart, a line between it and the rest.
         let dots: Vec<_> = (0..accents.len())
-            .map(|i| (26, if i == 0 { 17 } else { 8 }))
+            .map(|i| (side, if i == 0 { 17 } else { 8 }))
             .collect();
         let copy = [
             (web!("theme.accentColor"), LABEL),
             (web!("theme.accentDetail"), SENTENCE),
         ];
         // The wheel stands after all their lines, half way down them.
-        let room = beside_room(r).saturating_sub(34);
+        let room = beside_room(r).saturating_sub(side + 8);
         let dots = flow(&dots, room);
         let wide = match dots.lines[..] {
             [one] => one,
             _ => room,
         };
-        let tall = 34 * dots.lines.len() as i32 - 8;
-        let at = beside(r, &copy, wide + 34, px(tall));
+        let tall = step * dots.lines.len() as i32 - 8;
+        let at = beside(r, &copy, wide + side + 8, px(tall));
         for (i, ((line, x), (_, name))) in dots.at.iter().zip(accents).enumerate() {
-            let dot = Rect::new(at.x + *x as i32, at.y + 34 * *line as i32, 26, 26);
+            let y = at.y + step * *line as i32;
+            let dot = Rect::new(at.x + *x as i32, y, side, side);
             r.control(dot, Target::Looks(Knob::Accent(i)), name);
         }
-        let wheel = Rect::new(at.x + wide as i32 + 8, at.y + (tall - 26) / 2, 26, 26);
+        let y = at.y + (tall - side as i32) / 2;
+        let wheel = Rect::new(at.x + wide as i32 + 8, y, side, side);
         let name = web!("theme.customAccent");
         r.control(wheel, Target::Looks(Knob::Any), name);
         r.rule();
@@ -330,7 +335,7 @@ impl ChatScene {
         let pad = if r.phone() { 12 } else { 24 };
         let wide = |knob: &Knob| choice_width(*knob) + pad;
         let all: u32 = knobs.iter().map(wide).sum();
-        let tall = if r.phone() { 50 } else { 32 };
+        let tall = if r.large() { 50 } else { 32 };
         let at = beside(r, copy, all + 6, px(tall));
         r.decor(Decor::Looks(at, Part::Track));
         let room = at.width.saturating_sub(6);
@@ -353,7 +358,8 @@ impl ChatScene {
         let sizes: Vec<_> = (knobs.iter())
             .map(|knob| (self.look_button_size(*knob).0, 8))
             .collect();
-        for (knob, at) in knobs.iter().zip(beside_flow(r, copy, &sizes, 32)) {
+        let tall = r.tall(32);
+        for (knob, at) in knobs.iter().zip(beside_flow(r, copy, &sizes, tall)) {
             let label = self.look_button(*knob).map_or("", |b| b.label);
             r.control(at, Target::Looks(*knob), label);
         }
@@ -362,8 +368,9 @@ impl ChatScene {
         let t = &self.appearance.current;
         if t.own {
             r.skip(4);
-            // `.set-input`: 11 px and a line, in 16 px type on a phone.
-            let tall = if r.phone() { px(49) + 38 } else { px(46) + 26 };
+            // `.set-input`: 11 px and a line, in 16 px type on a phone and
+            // for a finger.
+            let tall = if r.large() { px(49) + 38 } else { px(46) + 26 };
             let name = web!("theme.custom.name");
             let (x, w) = (r.x(), r.w());
             let at = if r.stacks() {
@@ -476,7 +483,7 @@ impl ChatScene {
             ),
         ] {
             r.rule();
-            let tall = if r.phone() { 44 } else { 20 };
+            let tall = if r.large() { 44 } else { 20 };
             let copy = [(title, LABEL), (detail, SENTENCE)];
             let at = beside(r, &copy, TRACK + 12 + READING, px(tall));
             let track = Rect::new(at.x, at.y, TRACK.min(at.width), at.height);

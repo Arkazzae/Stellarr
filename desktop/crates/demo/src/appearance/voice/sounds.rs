@@ -116,7 +116,7 @@ impl ChatScene {
             return;
         }
         let sounds = &self.appearance.voice.sounds;
-        let mut c = Column::new(p.x, p.width, p.fine() * 100 / 64, self.geometry.w);
+        let mut c = Column::new(p.x, p.width, p.fine() * 100 / 64, self.screen());
         // First, because it is the one sound here that others hear.
         c.heading(web!("voice.joinSound"));
         c.open();
@@ -143,7 +143,7 @@ impl ChatScene {
             if beside {
                 let foot = c.y;
                 c.left += c.room as i32 + 12;
-                c.y = top + (foot - top - 3200) / 2;
+                c.y = top + (foot - top - 100 * c.high(&button) as i32) / 2;
                 c.room = wide;
                 c.button(Knob::Audition, &button);
                 c.y = foot;

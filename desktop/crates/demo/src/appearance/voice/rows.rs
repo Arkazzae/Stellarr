@@ -2,7 +2,7 @@
 //! are. A line of text there is seldom a whole number of pixels high, so
 //! the column counts in hundredths and rounds each part where it is put.
 use super::*;
-use crate::controls::{Button, Place, native_height};
+use crate::controls::{Button, Place, Screen, native_height};
 use stellarr_ui::text::{Face, centred_in};
 
 /// The line heights, in hundredths of a pixel: a row's name and a
@@ -21,8 +21,7 @@ pub(super) struct Column {
     pub room: u32,
     /// Where the next part goes, in hundredths of a pixel.
     pub y: i32,
-    /// The window's width, which the web's breakpoints ask about.
-    window: u32,
+    pub screen: Screen,
     /// The next row has no rule over it.
     first: bool,
     group: Option<usize>,
@@ -30,12 +29,12 @@ pub(super) struct Column {
     pub decor: Vec<Decor>,
 }
 impl Column {
-    pub fn new(left: i32, room: u32, y: i32, window: u32) -> Self {
+    pub fn new(left: i32, room: u32, y: i32, screen: Screen) -> Self {
         Self {
             left,
             room,
             y,
-            window,
+            screen,
             first: true,
             group: None,
             items: vec![],
@@ -43,7 +42,7 @@ impl Column {
         }
     }
     pub fn phone(&self) -> bool {
-        self.window <= 767
+        self.screen.phone()
     }
     pub fn end(&self) -> i32 {
         self.left + self.room as i32
@@ -81,9 +80,6 @@ impl Column {
         let face = Face::new(14, 600);
         self.line(self.left + lead, self.y - 20, text, face, TITLE, INK);
         self.y += 3000;
-    }
-    pub fn window(&self) -> u32 {
-        self.window
     }
     fn inset(&self) -> i32 {
         if self.phone() { 17 } else { 21 }
@@ -141,7 +137,7 @@ impl Column {
     /// narrow window.
     pub fn paired(&mut self, title: &str, detail: &str, control: impl FnOnce(&mut Self)) {
         self.begin();
-        if self.window <= 760 {
+        if self.screen.w <= 760 {
             self.label(title, detail);
             self.y += 1000;
             control(self);
@@ -170,7 +166,7 @@ impl Column {
     ) {
         self.begin();
         let (top, room, end) = (self.y, self.room, self.end());
-        let gap = if self.window <= 760 { 10 } else { 28 };
+        let gap = if self.screen.w <= 760 { 10 } else { 28 };
         self.room = room.saturating_sub(SWITCH.0 + gap);
         self.label(title, detail);
         if let Some(why) = failed {
@@ -189,7 +185,11 @@ impl Column {
     pub fn slider(&mut self, knob: Knob, label: &'static str, reading: &str, least: u32) {
         let face = Face::regular(13).tabular();
         let words = face.width(reading);
-        let (line, tall) = if self.phone() { (4400, 44) } else { (2080, 20) };
+        let (line, tall) = if self.screen.large() {
+            (4400, 44)
+        } else {
+            (2080, 20)
+        };
         let r = Rect::new(
             self.left,
             px(self.y + (line - 100 * tall) / 2),
@@ -209,7 +209,7 @@ impl Column {
         let least = Face::regular(12).width("0000000000").max(1);
         let count = rungs.len() as u32;
         let columns = (inner / least).clamp(1, count.max(1));
-        let tall = 2720;
+        let tall = if self.screen.touch { 4400 } else { 2720 };
         let rows = count.div_ceil(columns) as i32;
         let top = px(self.y);
         let foot = px(self.y + rows * tall + 600);
@@ -244,10 +244,14 @@ impl Column {
             self.left,
             px(self.y),
             self.room,
-            native_height(self.window <= 767),
+            native_height(self.screen.large()),
         );
         self.item(r, Target::Voice(knob), label);
         self.y += 100 * r.height as i32;
+    }
+    /// How tall a button is.
+    pub fn high(&self, button: &Button) -> u32 {
+        self.screen.button(Place::Sheet.height(button))
     }
     /// A button as wide as its words, at the column's start.
     pub fn button(&mut self, knob: Knob, button: &Button<'static>) {
@@ -255,7 +259,7 @@ impl Column {
             self.left,
             px(self.y),
             Place::Sheet.width(button).min(self.room),
-            Place::Sheet.height(button),
+            self.high(button),
         );
         self.item(r, Target::Voice(knob), button.label);
         self.y += 100 * r.height as i32;
@@ -282,7 +286,7 @@ impl ChatScene {
         let shown = v.checks();
         let checks = self.checks_panel(&shown, x, if beside { CHECKS } else { p.width }, over);
         let under = if beside { top } else { checks.y + 5000 };
-        let mut c = Column::new(p.x, width, under, window);
+        let mut c = Column::new(p.x, width, under, self.screen());
         self.your_voice(v, &shown, &mut c);
         self.what_you_hear(v, &mut c);
         self.voice_foot(&mut c);
@@ -389,7 +393,7 @@ impl ChatScene {
         c.stacked(web!("voice.talkKey"), web!("voice.talkKeyDetail"));
         let clear = keys::clear_button();
         let least = Place::Sheet.width(&clear).max(70);
-        let tall = if c.phone() { 44 } else { 38 };
+        let tall = if c.screen.large() { 44 } else { 38 };
         let wide = if c.phone() {
             c.room.saturating_sub(8 + least)
         } else {
@@ -400,7 +404,7 @@ impl ChatScene {
         let record = Rect::new(x, y, wide, tall);
         let knob = Target::Voice(Knob::Record(TALK));
         c.item(record, knob, web!("voice.talkKey"));
-        let high = Place::Sheet.height(&clear);
+        let high = c.high(&clear);
         c.item(
             Rect::new(
                 c.end() - least as i32,
@@ -565,19 +569,21 @@ impl ChatScene {
         let widths = buttons.iter().map(|(_, b)| Place::Sheet.width(b));
         let wide = widths.sum::<u32>() + 8 * (buttons.len() as u32 - 1);
         let face = Face::regular(13);
+        let high = c.screen.button(32);
+        let row = 100 * high as i32;
         let end = if c.phone() {
             c.text(note, face, DETAIL, DIM);
             c.y += 800;
-            c.y + 3200
+            c.y + row
         } else {
             let (top, room) = (c.y, c.room);
             c.room = room.saturating_sub(16 + wide);
             let words = (face.line_count(note, c.room) * DETAIL) as i32;
-            let tall = words.max(3200);
+            let tall = words.max(row);
             c.y = top + (tall - words) / 2;
             c.text(note, face, DETAIL, DIM);
             c.room = room;
-            c.y = top + (tall - 3200) / 2;
+            c.y = top + (tall - row) / 2;
             top + tall
         };
         let mut x = if c.phone() {
@@ -588,7 +594,7 @@ impl ChatScene {
         let y = px(c.y);
         for (knob, button) in buttons {
             let w = Place::Sheet.width(&button);
-            c.item(Rect::new(x, y, w, 32), Target::Voice(knob), button.label);
+            c.item(Rect::new(x, y, w, high), Target::Voice(knob), button.label);
             x += w as i32 + 8;
         }
         c.y = end;

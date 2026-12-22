@@ -75,7 +75,7 @@ fn hex_color(code: &str) -> Color {
 impl ChatScene {
     fn look_hand(&self, knob: Knob) -> Hand {
         match knob {
-            Knob::Name if self.geometry.w < 768 => Hand::Name(Face::regular(16)),
+            Knob::Name if self.screen().large() => Hand::Name(Face::regular(16)),
             Knob::Name => Hand::Name(Face::regular(14)),
             _ => Hand::Code,
         }

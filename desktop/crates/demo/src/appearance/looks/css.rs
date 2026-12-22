@@ -4,7 +4,7 @@ use super::write;
 use super::*;
 use crate::accessibility::typed::Wrap;
 use crate::accessibility::{Snapshot, Target as Access};
-use crate::controls::{Button, Look, Place, State, Well};
+use crate::controls::{Button, Look, Place, Screen, State, Well};
 use crate::dialog::{QUESTION, show};
 use crate::editor::Under;
 use accesskit::{Live, Node, Role};
@@ -241,22 +241,26 @@ fn answers() -> [(Spot, Button<'static>); 2] {
 }
 
 /// `.foot`: how tall the two answers are together.
-pub(super) fn foot_height(window: u32) -> u32 {
-    if window <= 560 { 2 * 46 + 8 } else { 40 }
+pub(super) fn foot_height(screen: Screen) -> u32 {
+    if screen.w <= 560 {
+        2 * 46 + 8
+    } else {
+        screen.button(40)
+    }
 }
 /// The harmless answer and the other one beside each other, or under each
 /// other in a narrow window, the harmless one nearest the thumb.
-pub(super) fn foot_answers(window: u32, left: i32, y: i32, inner: u32) -> (Rect, Rect) {
-    if window <= 560 {
+pub(super) fn foot_answers(screen: Screen, left: i32, y: i32, inner: u32) -> (Rect, Rect) {
+    if screen.w <= 560 {
         return (
             Rect::new(left, y + 54, inner, 46),
             Rect::new(left, y, inner, 46),
         );
     }
-    let half = inner.saturating_sub(10) / 2;
+    let (half, tall) = (inner.saturating_sub(10) / 2, screen.button(40));
     (
-        Rect::new(left, y, half, 40),
-        Rect::new(left + (inner - half) as i32, y, half, 40),
+        Rect::new(left, y, half, tall),
+        Rect::new(left + (inner - half) as i32, y, half, tall),
     )
 }
 impl ChatScene {
@@ -293,7 +297,7 @@ impl ChatScene {
             }
         }
         let buttons = foot + 24;
-        let end = buttons + foot_height(width) as i32 + 1 + if narrow { 16 } else { 24 };
+        let end = buttons + foot_height(self.screen()) as i32 + 1 + if narrow { 16 } else { 24 };
         // `min-height: min(240px, 35dvh)`, and less where even that is too
         // much for the window.
         let rest = (above + end) as u32 + 2 * side;
@@ -310,7 +314,7 @@ impl ChatScene {
         };
         let left = x + (pad + 1) as i32;
         let under = top + above + text as i32;
-        let (no, yes) = foot_answers(width, left, under + buttons, inner);
+        let (no, yes) = foot_answers(self.screen(), left, under + buttons, inner);
         let link = self::docs().width(web!("theme.css.docs")).min(inner);
         let line = |(y, line): (i32, &'static str)| (top + y, line);
         Card {

@@ -80,6 +80,24 @@ fn asked(c: &mut ChatScene) -> Option<Ask> {
 }
 
 #[test]
+fn its_buttons_and_switch_have_room_for_a_finger() {
+    for (w, foot) in [(1280, 44), (420, 46)] {
+        let mut c = opened(w, 1600);
+        ready(&mut c);
+        let source = [Spot::Pick, Spot::Address, Spot::Read];
+        assert_eq!(place(&c, Spot::Pick).height, 32);
+        c.pointer_coarse(true);
+        assert_eq!(source.map(|s| place(&c, s).height), [44; 3]);
+        assert_eq!(
+            [Spot::No, Spot::Yes].map(|s| place(&c, s).height),
+            [foot; 2]
+        );
+        let r = place(&c, Spot::Picture);
+        let laid = c.bring_laid(c.appearance.looks.bring.as_ref().unwrap());
+        assert_eq!(laid.under((r.x + 9, r.y - 9)), Some(Spot::Picture));
+    }
+}
+#[test]
 fn an_address_is_read_and_no_address_searches() {
     let mut c = opened(1280, 800);
     click(&mut c, Spot::Read);

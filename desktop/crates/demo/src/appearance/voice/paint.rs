@@ -153,8 +153,8 @@ impl ChatScene {
                     Some(i) => (&offer.rows[i].label, BODY),
                     None => (&offer.hint, DIM),
                 };
-                let phone = self.geometry.w <= 767;
-                let face = Face::new(if phone { 16 } else { 14 }, 400);
+                let large = self.screen().large();
+                let face = Face::new(if large { 16 } else { 14 }, 400);
                 kit.native(s, r, (label, face, ink), 32, state);
             }
             Knob::Record(i) => self.paint_record(s, r, i, state),

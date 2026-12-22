@@ -243,8 +243,8 @@ impl ChatScene {
         let (name, detail) = action(i);
         let clear = clear_button();
         let least = Place::Sheet.width(&clear).max(70);
-        let high = Place::Sheet.height(&clear);
-        let tall = if r.phone() { 44 } else { 38 };
+        let high = r.tall(Place::Sheet.height(&clear));
+        let tall = if r.large() { 44 } else { 38 };
         let copy = |r: &mut Rows, y: i32, room: u32| {
             let x = r.x();
             let y = r.set(x, y, room, name, TITLE) + px(3);
@@ -281,7 +281,8 @@ impl ChatScene {
     /// `.kb-reset-row`.
     fn keys_foot(&self, r: &mut Rows) {
         let button = defaults_button();
-        let (wide, high) = (Place::Sheet.width(&button), Place::Sheet.height(&button));
+        let wide = Place::Sheet.width(&button);
+        let high = r.tall(Place::Sheet.height(&button));
         let hint = web!("keybinds.recordingHint");
         r.skip(14);
         let (x, w, top) = (r.x(), r.w(), r.fine());

@@ -256,10 +256,29 @@ fn a_file_read_after_the_sheet_closed_changes_nothing() {
     assert!(c.appearance.looks.file_note.is_none());
 }
 #[test]
+fn a_finger_gets_larger_dots_pills_and_buttons() {
+    let mut c = board(true);
+    with_picture(&mut c);
+    let tall = |c: &ChatScene, knob| c.look_item(knob).unwrap().rect.height;
+    let sizes = |c: &ChatScene| {
+        for knob in [Knob::Css, Knob::Load, Knob::Remove, Knob::Reset] {
+            assert_eq!(tall(c, knob), tall(c, Knob::Bring));
+        }
+        let knobs = [Knob::Bring, Knob::Discard, Knob::Scheme(0), Knob::Shade];
+        let dots = [Knob::Accent(1), Knob::Any, Knob::Name];
+        (knobs.map(|k| tall(c, k)), dots.map(|k| tall(c, k)))
+    };
+    assert_eq!(sizes(&c), ([32, 32, 26, 20], [26, 26, 46]));
+    c.pointer_coarse(true);
+    assert_eq!(sizes(&c), ([44; 4], [36, 36, 50]));
+}
+#[test]
 fn every_control_has_room_of_its_own() {
-    for w in [320, 390, 767, 768, 800, 1024, 1101, 1280] {
+    let widths = [320, 390, 767, 768, 800, 1024, 1101, 1280];
+    for (w, touch) in widths.into_iter().flat_map(|w| [(w, false), (w, true)]) {
         let mut c = board(true);
         with_picture(&mut c);
+        c.pointer_coarse(touch);
         c.resize(w, 800);
         for hidden in [false, true] {
             if hidden {

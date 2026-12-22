@@ -260,8 +260,10 @@ fn a_shortcut_is_recorded_in_its_row_and_all_go_back_at_the_foot() {
 
 #[test]
 fn a_shortcuts_words_and_its_controls_never_meet() {
-    for w in [320, 390, 768, 1024, 1280] {
+    let widths = [320, 390, 768, 1024, 1280];
+    for (w, touch) in widths.into_iter().flat_map(|w| [(w, false), (w, true)]) {
         let mut c = sheet(Page::Shortcuts, w);
+        c.pointer_coarse(touch);
         // The widest there can be.
         c.voice.as_mut().unwrap().keys.0[2] = Some(Chord {
             code: "PageDown".into(),
@@ -278,7 +280,7 @@ fn a_shortcuts_words_and_its_controls_never_meet() {
         assert_eq!(ours.len(), 11);
         for (n, r) in ours.iter().enumerate() {
             let inside = r.x >= l.body.x && r.x + r.width as i32 <= l.body.x + l.body.width as i32;
-            assert!(inside, "{w}: {r:?}");
+            assert!(inside && (!touch || r.height >= 44), "{w}: {r:?}");
             assert!(ours[n + 1..].iter().all(|o| r.intersection(*o).is_none()));
             for d in &l.decor {
                 if let Decor::Text(x, y, _, text, face, _) = d {
@@ -481,16 +483,18 @@ fn the_panel_stays_in_view_beside_the_settings_and_stands_before_them_in_a_narro
 }
 
 /// Every width the web lays the panes out for keeps its controls inside
-/// their column and apart from each other.
+/// their column and apart from each other, and as tall as a finger needs.
 #[test]
 fn nothing_overlaps_or_leaves_the_column_at_any_width() {
     use stellarr_client::language::{Locale, activate};
     let before = activate(Locale::Pl);
     for locale in Locale::ALL {
         activate(locale);
-        for w in [320, 390, 620, 700, 767, 768, 900, 1001, 1100, 1280] {
+        let widths = [320, 390, 620, 700, 767, 768, 900, 1001, 1100, 1280];
+        for (w, touch) in widths.into_iter().flat_map(|w| [(w, false), (w, true)]) {
             for page in [Page::Voice, Page::Sounds] {
                 let mut c = sheet(page, w);
+                c.pointer_coarse(touch);
                 asked(&mut c);
                 c.chat_result(0, ResultView::Error("Brak połączenia"));
                 let v = c.voice.as_mut().unwrap();
@@ -508,7 +512,9 @@ fn nothing_overlaps_or_leaves_the_column_at_any_width() {
                     let r = a.rect;
                     let inside =
                         r.x >= l.body.x && r.x + r.width as i32 <= l.body.x + l.body.width as i32;
-                    assert!(inside && r.width >= 24, "{:?} at {w}: {r:?}", a.target);
+                    let least = if touch { 44 } else { 20 };
+                    let large = r.width >= 24 && r.height >= least;
+                    assert!(inside && large, "{:?} at {w}: {r:?}", a.target);
                     for b in &knobs[i + 1..] {
                         let over = r.intersection(b.rect);
                         assert!(over.is_none(), "{:?} on {:?} at {w}", a.target, b.target);

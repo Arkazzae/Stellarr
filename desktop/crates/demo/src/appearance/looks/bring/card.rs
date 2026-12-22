@@ -6,7 +6,7 @@ use crate::accessibility::typed::Wrap;
 use crate::accessibility::{Snapshot, Target as Access};
 use crate::appearance::looks::css::{foot_answers, foot_height};
 use crate::appearance::rows::{Rows, Words, px, snap};
-use crate::controls::{Button, Look, Place, SWITCH, State, Well, spinner};
+use crate::controls::{Button, Look, Place, SWITCH, Screen, State, Well, spinner};
 use crate::dialog::{QUESTION, show};
 use crate::editor::Under;
 use crate::suggestions::people::scroll_mark;
@@ -51,6 +51,8 @@ struct List {
 pub(super) struct Laid {
     pub frame: Rect,
     pub spots: Vec<(Spot, Rect)>,
+    /// The switch takes a finger a little above and below its track.
+    touch: bool,
     radius: u32,
     shift: i32,
     /// How far the content goes on under the card's foot.
@@ -91,7 +93,11 @@ impl Laid {
     }
     pub fn under(&self, (x, y): (i32, i32)) -> Option<Spot> {
         let holds = |(spot, r): &&(Spot, Rect)| {
-            self.moved(*r).contains(x, y) && self.clip(*spot).contains(x, y)
+            let mut r = self.moved(*r);
+            if self.touch && *spot == Spot::Picture {
+                r = Rect::new(r.x, r.y - 9, r.width, r.height + 18);
+            }
+            r.contains(x, y) && self.clip(*spot).contains(x, y)
         };
         self.spots.iter().find(holds).map(|(spot, _)| *spot)
     }
@@ -226,7 +232,7 @@ fn left_out(theme: &Conversion) -> Vec<String> {
 /// The card's content while it is laid out, from the top down.
 struct Column<'a, 'p> {
     r: &'a mut Rows<'p>,
-    window: u32,
+    screen: Screen,
     spots: Vec<(Spot, Rect)>,
     lists: Vec<List>,
     dots: Vec<(i32, i32)>,
@@ -240,22 +246,25 @@ impl Column<'_, '_> {
         let (x, w, top) = (self.r.x(), self.r.w(), self.r.fine());
         let pick = Place::Sheet.width(&pick()).min(w);
         let beside = pick + 10 + 220 <= w;
+        // The field is at least as tall as the button beside it.
+        let high = self.screen.button(32);
+        let tall = FIELD_TALL.max(px(high as i32));
         let (from, down, at) = if beside {
-            (pick + 10, (FIELD_TALL - px(32)) / 2, top)
+            (pick + 10, (tall - px(high as i32)) / 2, top)
         } else {
-            (0, 0, top + px(32 + 10))
+            (0, 0, top + px(high as i32 + 10))
         };
-        let button = Rect::new(x, snap(top + down), pick, 32);
-        let (y, end) = (snap(at), snap(at + FIELD_TALL));
+        let button = Rect::new(x, snap(top + down), pick, high);
+        let (y, end) = (snap(at), snap(at + tall));
         let wide = (w - from).saturating_sub(read + 8);
         let field = Rect::new(x + from as i32, y, wide, (end - y) as u32);
-        let read = Rect::new(field.x + wide as i32 + 8, y, read, 32);
+        let read = Rect::new(field.x + wide as i32 + 8, y, read, high);
         self.spots.extend([
             (Spot::Pick, button),
             (Spot::Address, field),
             (Spot::Read, read),
         ]);
-        self.r.resume(at + FIELD_TALL);
+        self.r.resume(at + tall);
     }
     fn reading(&mut self) {
         let (x, y, w) = (self.r.x(), self.r.y(), self.r.w() as i32);
@@ -277,8 +286,8 @@ impl Column<'_, '_> {
         }
         let (x, w) = (self.r.x(), self.r.w());
         // A row's words are 8 px in from either side of the list.
-        let mut pane = inside_of(x + 8, w.saturating_sub(16), self.window);
-        let mut rows = Rows::new(&mut pane, self.window);
+        let mut pane = inside_of(x + 8, w.saturating_sub(16), self.screen.w);
+        let mut rows = Rows::new(&mut pane, self.screen.w);
         let mut places = vec![];
         for (n, Choice { label, detail, .. }) in group.choices.iter().enumerate() {
             if n > 0 {
@@ -354,7 +363,7 @@ impl Column<'_, '_> {
     /// `.lists`: what came across beside what did not, or over it.
     fn both(&mut self, taken: &[&str], left: &[String]) {
         let (x, w, top) = (self.r.x(), self.r.w(), self.r.fine());
-        let apart = self.window > 560;
+        let apart = self.screen.w > 560;
         let wide = if apart { w.saturating_sub(20) / 2 } else { w };
         let end = self.list(x, top, wide, web!("theme.bd.taken"), taken);
         let (x, y) = if apart {
@@ -431,6 +440,7 @@ impl ChatScene {
     /// what its place asks for.
     fn bring_from(&self, dialog: &Dialog, rest: i32) -> (Laid, i32) {
         let (width, height) = (self.geometry.w, self.geometry.h);
+        let screen = self.screen();
         // On a phone the card lies at the window's foot, as every question.
         let narrow = width < 768;
         let (side, pad, top, end) = if narrow {
@@ -446,7 +456,7 @@ impl ChatScene {
         let mut rows = Rows::new(&mut pane, width);
         let mut c = Column {
             r: &mut rows,
-            window: width,
+            screen,
             spots: vec![],
             lists: vec![],
             dots: vec![],
@@ -501,11 +511,11 @@ impl ChatScene {
         c.r.skip(24);
         let y = c.r.y();
         if dialog.applies() {
-            let (no, yes) = foot_answers(width, left, y, inner);
+            let (no, yes) = foot_answers(screen, left, y, inner);
             c.spots.extend([(Spot::No, no), (Spot::Yes, yes)]);
-            c.r.skip(foot_height(width) as i32)
+            c.r.skip(foot_height(screen) as i32)
         } else {
-            let tall = if width <= 560 { 46 } else { 40 };
+            let tall = if width <= 560 { 46 } else { screen.button(40) };
             c.spots.push((Spot::No, Rect::new(left, y, inner, tall)));
             c.r.skip(tall as i32)
         }
@@ -530,6 +540,7 @@ impl ChatScene {
         let laid = Laid {
             frame: Rect::new(x, y, w, (snap(at + tall) - y) as u32),
             spots,
+            touch: screen.touch,
             radius: if narrow { 18 } else { 16 },
             shift: y + 1 - dialog.scroll.clamp(0, most),
             most,
