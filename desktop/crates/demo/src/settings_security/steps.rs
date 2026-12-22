@@ -155,6 +155,15 @@ impl ChatScene {
         };
         next.and_then(|action| answer(steps, action))
     }
+    /// A request made elsewhere in the settings needs a fresh proof, until
+    /// `on` is false. Nobody may wait for it any more: then what it asks is
+    /// given up.
+    pub(crate) fn security_proof(&mut self, on: bool, waits: bool) {
+        let a = &mut self.account;
+        a.proving = on;
+        a.steps = None;
+        a.leaving = on && !waits;
+    }
     /// The change on the worker is over without its answer.
     pub fn security_cancelled(&mut self) {
         self.account.steps = None;

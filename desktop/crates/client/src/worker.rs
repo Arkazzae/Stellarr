@@ -9,7 +9,9 @@ mod unread;
 use crate::{
     ACCESS, BANNED, Command, Compose, Credentials, Event, INVALID, KICKED, Message, NETWORK,
     Output, ResultWire, SESSION,
-    http::Api,
+    encryption::{Report, SECOND_STEP, TRANSFER_FIRST, Task},
+    http::{Api, Bootstrap},
+    social::View,
     socket::{self, Update},
 };
 use serde_json::Value;
@@ -504,6 +506,55 @@ impl Chat<'_> {
         }
     }
 
+    /// Sends new keys. Where the server wants a fresh proof first, its steps
+    /// come and the same request goes out again, as on the web; the proof
+    /// gives a new session, which is the one to go on with from then on. A
+    /// transfer would not outlive that, so none is asked for unless `idle`.
+    async fn new_keys(
+        &mut self,
+        task: Task,
+        idle: bool,
+        commands: &mut mpsc::Receiver<Command>,
+    ) -> ResultWire<(Report, Option<Api>)> {
+        let mut done = self.vault.settings(&self.api, task.clone()).await;
+        let mut session = None;
+        if matches!(done, Err(SECOND_STEP)) && !idle {
+            done = Err(TRANSFER_FIRST);
+        } else if matches!(done, Err(SECOND_STEP)) {
+            let proof = |on| Event::Social(View::Encryption(Report::Proof(on)));
+            self.out.emit(proof(true)).await;
+            match crate::auth::second_step(&self.api, commands, self.out).await {
+                Ok(cookie) => {
+                    let mut api = (*self.api).clone();
+                    api.cookie = cookie;
+                    done = self.vault.settings(&api, task).await;
+                    session = Some(api);
+                }
+                Err(SESSION) => return Err(SESSION),
+                // Not given: the refusal says what is missing.
+                Err(_) => {}
+            }
+            self.out.emit(proof(false)).await;
+        }
+        match done {
+            Ok(report) => Ok((report, session)),
+            Err(SESSION) => Err(SESSION),
+            Err(error) => Ok((Report::Error(error), session)),
+        }
+    }
+    /// Reads the app again on a session that took the place of this one,
+    /// which is the one to go on with also when that does not work right
+    /// away.
+    async fn go_on_with(&mut self, mut api: Api) -> ResultWire<Option<Bootstrap>> {
+        let read = api.bootstrap().await;
+        self.api = Arc::new(api);
+        let data = read?;
+        if data.user.id != self.cache.scope().user_id {
+            return Err(ACCESS);
+        }
+        Ok(Some(data))
+    }
+
     async fn older(&mut self) -> ResultWire<()> {
         if let Some(cursor) = self.cache.older_cursor().map(str::to_owned) {
             let page = self.api.history(self.channel(), Some(&cursor)).await;
@@ -984,9 +1035,9 @@ impl Chat<'_> {
         call_keys: &mut mpsc::Receiver<crate::e2ee::CallKeys>,
         own: &mut presence::Own,
         saves: &mut crate::chat_ops::saves::Jobs,
-    ) -> ResultWire<Option<crate::http::Bootstrap>> {
+    ) -> ResultWire<Option<Bootstrap>> {
         use crate::chat_ops::{self, Finished, Op, ResultView, saves::Step};
-        use crate::social::{self, View};
+        use crate::social;
         let mut direct: Option<social::Transfer> = None;
         // A read marker also emits SocialChanged. Coalesce bursts without
         // resetting an open room or blocking the socket on a slow snapshot.
@@ -1544,6 +1595,19 @@ impl Chat<'_> {
                         }
                     }
                 }
+                Some(Command::Social(social::Op::Encryption(
+                    task @ (Task::Replace(..) | Task::Reset(..)),
+                ))) => {
+                    if snapshot.take().is_some() {
+                        social_dirty = true;
+                    }
+                    let idle = direct.is_none() && transfer.is_none();
+                    let (report, session) = self.new_keys(task, idle, commands).await?;
+                    self.out.emit(Event::Social(View::Encryption(report))).await;
+                    if let Some(api) = session {
+                        return self.go_on_with(api).await;
+                    }
+                }
                 Some(Command::Social(op)) => {
                     // A snapshot started before an explicit operation must not
                     // supersede its newer state.
@@ -1576,10 +1640,7 @@ impl Chat<'_> {
                 {
                     if direct.is_some() || transfer.is_some() {
                         self.out
-                            .emit(Event::Chat(
-                                id,
-                                ResultView::Error("Najpierw zakończ transfer."),
-                            ))
+                            .emit(Event::Chat(id, ResultView::Error(TRANSFER_FIRST)))
                             .await;
                         continue;
                     }
@@ -1598,14 +1659,7 @@ impl Chat<'_> {
                             }
                         };
                         self.out.emit(Event::Chat(id, view)).await;
-                        // The new session is the one to go on with, also when
-                        // the app cannot be read again right away.
-                        self.api = Arc::new(api.clone());
-                        let data = api.bootstrap().await?;
-                        if data.user.id != self.cache.scope().user_id {
-                            return Err(ACCESS);
-                        }
-                        return Ok(Some(data));
+                        return self.go_on_with(api).await;
                     }
                     match outcome.result {
                         Err(SESSION) => return Err(SESSION),

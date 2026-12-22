@@ -789,3 +789,79 @@ fn the_status_is_asked_for_as_the_sheet_opens() {
     answer(&mut c, Report::Status(Box::new(status(true, true))));
     assert!(ids(&c).contains(&CHANGE));
 }
+
+/// The dialog of a new code, saved and sent with the password "hunter2".
+fn replacing() -> ChatScene {
+    let mut c = pane(status(true, true));
+    press(&mut c, CHANGE);
+    assert!(sent(&mut c).is_some());
+    answer(&mut c, code(Some("ticket-1"), false));
+    tap(&mut c, Hit::Saved);
+    tap(&mut c, Hit::Input);
+    type_in(&mut c, "hunter2");
+    tap(&mut c, Hit::Submit);
+    assert!(matches!(sent(&mut c), Some(Task::Replace(..))));
+    c
+}
+fn app_code() -> SecurityTold {
+    let app = stellarr_client::Way {
+        kind: stellarr_client::WayKind::App,
+        name: "Telefon".into(),
+        address: None,
+    };
+    SecurityTold::Ways(vec![app], false)
+}
+
+#[test]
+fn new_keys_ask_for_a_fresh_proof_over_their_dialog() {
+    let mut c = replacing();
+    answer(&mut c, Report::Proof(true));
+    assert!(c.security_waiting());
+    assert_eq!(c.security_told(app_code()), None);
+    let tree = crate::accessibility::Snapshot::new(1., None, Some(&c));
+    assert_eq!(tree.items[0].node.label(), Some(web!("auth.mfa.totpTitle")));
+    // Typing goes to the step, and its last digit sends the code.
+    c.appearance_event(Event::Text("123456".into()));
+    assert!(matches!(
+        c.take_action(),
+        Some(Action::Ceremony(Ceremony::Verify(0, ..)))
+    ));
+    answer(&mut c, Report::Proof(false));
+    assert!(!c.security_waiting() && card(&c).says(web!("e2ee.setup.working")));
+    // The proof was good and the password was not: said on a new session's
+    // scene, with the code and what was typed still there.
+    answer(&mut c, Report::Error(WRONG_PASSWORD));
+    let mut next = ChatScene::connected(
+        1280,
+        800,
+        "Klub".into(),
+        "Ada".into(),
+        vec!["ogólny".into()],
+    );
+    next.adopt_security(&mut c);
+    next.take_action();
+    assert!(next.appearance.open && card(&next).says(WRONG_PASSWORD));
+    tap(&mut next, Hit::Submit);
+    let task = Task::Replace("ticket-1".into(), Secret::new("hunter2".into()));
+    assert_eq!(sent(&mut next), Some(task));
+}
+
+#[test]
+fn a_proof_that_is_not_given_says_what_is_missing() {
+    let mut c = replacing();
+    answer(&mut c, Report::Proof(true));
+    c.security_told(app_code());
+    c.appearance_event(Event::Key(Key::Escape));
+    assert_eq!(c.take_action(), Some(Action::Ceremony(Ceremony::Cancel)));
+    answer(&mut c, Report::Proof(false));
+    answer(&mut c, Report::Error(SECOND_STEP));
+    assert!(card(&c).says(SECOND_STEP));
+    // A dialog that was closed meanwhile waits for no proof.
+    let mut c = replacing();
+    c.appearance_event(Event::Key(Key::Escape));
+    assert!(matches!(step(&c), Step::Status));
+    answer(&mut c, Report::Proof(true));
+    assert_eq!(c.security_told(app_code()), Some(Ceremony::Cancel));
+    answer(&mut c, Report::Proof(false));
+    assert!(!c.security_waiting());
+}

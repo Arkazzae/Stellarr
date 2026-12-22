@@ -42,6 +42,10 @@ pub enum Report {
     WrongCode(u32),
     /// The task failed, already worded.
     Error(&'static str),
+    /// The server wants a fresh proof before it takes new keys. Its steps
+    /// follow like those of a change of the account's security, until the
+    /// same comes with `false` and then the task's own report.
+    Proof(bool),
 }
 
 /// The account's key backup, as the unlock dialogs need it before a code
@@ -78,8 +82,11 @@ pub const TOO_MANY: &str = "Za dużo prób. Spróbuj ponownie za kilka minut.";
 pub const UNREADABLE: &str = "Nie udało się odczytać kopii kluczy. Spróbuj ponownie.";
 /// The account password given with a new code was wrong.
 pub const WRONG_PASSWORD: &str = "To nie jest Twoje obecne hasło.";
-/// An account without a password has to confirm a new code by a fresh sign-in.
+/// New keys need a second step, or for an account without a password a sign-in
+/// at its provider, passed in the last few minutes.
 pub const SECOND_STEP: &str = "Potwierdź drugi krok logowania, żeby wymienić kopię klucza.";
+/// The proof for new keys starts a new session, which would end the transfer.
+pub const TRANSFER_FIRST: &str = "Najpierw zakończ transfer.";
 /// The account key was replaced elsewhere while the new code was on screen.
 pub const KEY_CHANGED: &str =
     "Klucz konta zmienił się na innym urządzeniu. Użyj tutaj jego kodu odzyskiwania.";

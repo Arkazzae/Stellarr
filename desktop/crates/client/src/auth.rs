@@ -693,27 +693,8 @@ pub(crate) async fn change_security(
                 }
             }
         } else if !signed_in_again {
-            // web providerProof: the configured providers the account is
-            // linked to, the ones the server accepts that sign-in from.
             signed_in_again = true;
-            let linked: Vec<_> = page
-                .identity_providers
-                .iter()
-                .filter(|p| {
-                    page.identities
-                        .iter()
-                        .any(|i| i.provider_id.as_deref() == Some(p.id.as_str()))
-                })
-                .collect();
-            out.emit(Event::ProviderProof(
-                linked.iter().map(|p| p.display_name.clone()).collect(),
-            ))
-            .await;
-            let fresh = match provider_within(rx, linked.len(), WAIT).await {
-                Ok(i) => again(&api, &linked[i].id, rx, out).await,
-                Err(error) => Err(error),
-            };
-            match fresh {
+            match at_a_provider(&page, &api, rx, out).await {
                 Ok(session) => {
                     api.cookie = session.clone();
                     cookie = Some(session);
@@ -728,6 +709,48 @@ pub(crate) async fn change_security(
         } else {
             return Outcome { cookie, result };
         }
+    }
+}
+
+/// A fresh sign-in at a provider, web providerProof: one of the configured
+/// providers the account is linked to, the ones the server accepts it from.
+async fn at_a_provider(
+    page: &crate::chat_ops::security::Account,
+    api: &http::Api,
+    rx: &mut mpsc::Receiver<Command>,
+    out: &Output,
+) -> ResultWire<HeaderValue> {
+    let linked: Vec<_> = page
+        .identity_providers
+        .iter()
+        .filter(|p| {
+            page.identities
+                .iter()
+                .any(|i| i.provider_id.as_deref() == Some(p.id.as_str()))
+        })
+        .collect();
+    out.emit(Event::ProviderProof(
+        linked.iter().map(|p| p.display_name.clone()).collect(),
+    ))
+    .await;
+    let i = provider_within(rx, linked.len(), WAIT).await?;
+    again(api, &linked[i].id, rx, out).await
+}
+
+/// The proof of a request made outside the security settings, as the web's
+/// confirmSecondStep asks for it. Gives the session that passed it.
+pub(crate) async fn second_step(
+    api: &http::Api,
+    rx: &mut mpsc::Receiver<Command>,
+    out: &Output,
+) -> ResultWire<HeaderValue> {
+    let url = format!("{}/api/me/security", api.origin);
+    let page: crate::chat_ops::security::Account =
+        http::read(api.session(api.client.get(url))).await?;
+    if page.has_password || page.methods.iter().any(|m| !m.pending) {
+        reverify(api, rx, out).await
+    } else {
+        at_a_provider(&page, api, rx, out).await
     }
 }
 

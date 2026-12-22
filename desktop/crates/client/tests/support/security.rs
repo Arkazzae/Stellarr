@@ -588,3 +588,137 @@ async fn password_proof_and_a_wrong_code() {
         })
         .await;
 }
+
+/// Runs the SQL on the server's own database.
+fn sql(server: &Server, text: &str) {
+    let database = server.dir.join("db/stellarr.db");
+    let mut sqlite = std::process::Command::new("sqlite3");
+    assert!(sqlite.arg(&database).arg(text).status().unwrap().success());
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "uses a disposable loopback API and sqlite3 to age the session"]
+async fn new_encryption_keys_ask_for_a_fresh_second_step() {
+    use stellarr_client::encryption::{Report, SECOND_STEP, Task as Keys};
+    use stellarr_client::social::{Op as Social, Secret, View};
+    let (server, code) = server();
+    let password = register(&server, &code).await;
+    let mut reader = Reader::start(&server, &password).await;
+    let send = |r: &Reader, task| {
+        assert!(r.client.command(Command::Social(Social::Encryption(task))));
+    };
+    send(&reader, Keys::Prepare);
+    reader
+        .wait(|event, r| match event {
+            Event::Social(View::Encryption(Report::Code { code, .. })) => {
+                send(r, Keys::Setup(code.clone()));
+                false
+            }
+            Event::Social(View::Encryption(Report::Status(s))) => s.has_key,
+            Event::Social(View::Encryption(Report::Error(e))) => panic!("{e}"),
+            _ => false,
+        })
+        .await;
+    // A second step, which is fresh as it is set up.
+    assert!(reader.client.command(Command::Chat(
+        reader.channel.clone(),
+        Op::Security(Task::Enroll)
+    )));
+    let key = std::cell::RefCell::new(String::new());
+    reader
+        .wait(|event, r| match event {
+            Event::Enrollment(Enrollment::Choose { .. }) => {
+                let start = Enroll::Start { email: false };
+                assert!(r.client.command(Command::Enroll(start)));
+                false
+            }
+            Event::Enrollment(Enrollment::Enter(secret, _)) => {
+                key.replace(secret.reveal().to_owned());
+                let code = authenticator(secret.reveal(), 0);
+                assert!(r.client.command(Command::Verify(0, code)));
+                false
+            }
+            Event::Enrollment(Enrollment::Save(_)) => {
+                assert!(r.client.command(Command::Enroll(Enroll::Acknowledge)));
+                true
+            }
+            Event::ChallengeMessage(error) | Event::Chat(_, ResultView::Error(error)) => {
+                panic!("{error}")
+            }
+            _ => false,
+        })
+        .await;
+    reader
+        .wait(|event, _| matches!(event, Event::Status("Live")))
+        .await;
+    let old = r#"UPDATE "UserSessions" SET "MfaCompletedAt"=datetime('now','-1 hour');"#;
+
+    // Not given: the refusal stands, and the session with it.
+    let ticket = std::cell::RefCell::new(String::new());
+    let replace = |r: &Reader| {
+        let password = Secret::new(password.clone());
+        send(r, Keys::Replace(ticket.borrow().clone(), password));
+    };
+    sql(&server, old);
+    send(&reader, Keys::Change(Secret::new(String::new())));
+    let asked = std::cell::Cell::new(false);
+    reader
+        .wait(|event, r| match event {
+            Event::Social(View::Encryption(Report::Code { ticket: t, .. })) => {
+                ticket.replace(t.clone().unwrap());
+                replace(r);
+                false
+            }
+            Event::Challenge(_) | Event::ChallengeWithKey(_) => {
+                asked.set(true);
+                assert!(r.client.command(Command::Enroll(Enroll::Cancel)));
+                false
+            }
+            Event::Social(View::Encryption(Report::Error(e))) => {
+                assert_eq!(*e, SECOND_STEP);
+                true
+            }
+            Event::Bootstrap { .. } => panic!("the app was read again for nothing"),
+            _ => false,
+        })
+        .await;
+    assert!(asked.get());
+
+    // Given: the same code goes out again and is taken, and the app goes on
+    // with the session that passed the step.
+    let proof = std::cell::RefCell::new(Vec::new());
+    let saved = std::cell::Cell::new(false);
+    replace(&reader);
+    reader
+        .wait(|event, r| match event {
+            Event::Social(View::Encryption(Report::Proof(on))) => {
+                proof.borrow_mut().push(*on);
+                false
+            }
+            Event::Challenge(_) | Event::ChallengeWithKey(_) => {
+                // The code that set the step up was used; the next one is
+                // good already.
+                let code = authenticator(&key.borrow(), 1);
+                assert!(r.client.command(Command::Verify(0, code)));
+                false
+            }
+            Event::Social(View::Encryption(Report::Status(s))) => {
+                assert!(s.unlocked && s.backup);
+                saved.set(true);
+                false
+            }
+            Event::ChallengeMessage(e) | Event::Social(View::Encryption(Report::Error(e))) => {
+                panic!("{e}")
+            }
+            Event::Status("Live") => saved.get(),
+            _ => false,
+        })
+        .await;
+    assert_eq!(*proof.borrow(), [true, false]);
+    reader
+        .operation(
+            Op::Security(Task::Overview),
+            |r| matches!(r, ResultView::Security(v) if v.account.methods.len() == 1),
+        )
+        .await;
+}

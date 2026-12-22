@@ -567,6 +567,10 @@ impl ChatScene {
         mark.then_some(id)
     }
     pub fn social_result(&mut self, view: View) -> Option<String> {
+        if let View::Encryption(Report::Proof(on)) = view {
+            self.encryption_proof(on);
+            return None;
+        }
         if let View::Encryption(report) = view {
             // The settings may have put the account key on this device.
             if matches!(&report, stellarr_client::encryption::Report::Status(s) if s.unlocked) {
@@ -2322,7 +2326,7 @@ impl ChatScene {
                 None
             }
             // Only an unlock or a new code for the old PIN tries one.
-            Report::Code { .. } | Report::WrongCode(_) => None,
+            Report::Code { .. } | Report::WrongCode(_) | Report::Proof(_) => None,
             Report::Error(error) => {
                 if open {
                     // One try is all a new code is good for: the next press

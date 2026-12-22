@@ -152,6 +152,8 @@ pub(crate) struct Pane {
     question: Option<Box<(Confirm, Asking)>>,
     /// The step the change that runs waits for.
     steps: Option<Box<Login>>,
+    /// A request of another pane waits for a proof, whose steps come here.
+    proving: bool,
     /// The dialog was closed, so whatever the change still asks is given up.
     leaving: bool,
     editing: Option<Editing>,
@@ -269,9 +271,9 @@ impl ChatScene {
         a.note = None;
         self.action = Some(Action::Chat(self.active, Op::Security(task)));
     }
-    /// True while a change on the worker waits for steps from this pane.
+    /// True while something on the worker waits for steps from this pane.
     pub fn security_waiting(&self) -> bool {
-        self.account.busy
+        self.account.busy || self.account.proving
     }
     /// Take a security outcome meant for the panes; anything else comes back.
     pub(crate) fn account_result(&mut self, result: ResultView) -> Option<ResultView> {
@@ -360,7 +362,9 @@ impl ChatScene {
         std::mem::swap(&mut self.account, &mut old.account);
         self.resize_security();
         self.adopt_account(old);
-        if let Some(page) = self.account.page {
+        if !self.adopt_encryption(old)
+            && let Some(page) = self.account.page
+        {
             self.show_security(page)
         }
     }

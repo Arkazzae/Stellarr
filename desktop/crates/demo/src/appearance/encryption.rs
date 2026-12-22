@@ -20,7 +20,8 @@ use std::borrow::Cow;
 use stellarr_client::chat_ops::agenda::clock;
 use stellarr_client::encryption::{
     BACKUP_DELETED, BACKUP_MISSING, BACKUP_UNUSABLE, Device, KEY_CHANGED, Keeping, NOT_A_CODE,
-    NOT_REPLACED, Report, SECOND_STEP, Status, TOO_MANY, Task, UNREADABLE, WRONG_PASSWORD,
+    NOT_REPLACED, Report, SECOND_STEP, Status, TOO_MANY, TRANSFER_FIRST, Task, UNREADABLE,
+    WRONG_PASSWORD,
 };
 use stellarr_client::social::{Op as Social, Secret};
 use stellarr_ui::text::Face;
@@ -90,7 +91,7 @@ impl Run {
     /// The web's sentence for a refusal: its own where there is one, else
     /// what this task says of any other trouble.
     fn trouble(self, error: &'static str) -> &'static str {
-        const TOLD: [&str; 8] = [
+        const TOLD: [&str; 9] = [
             BACKUP_DELETED,
             BACKUP_MISSING,
             BACKUP_UNUSABLE,
@@ -98,6 +99,7 @@ impl Run {
             TOO_MANY,
             WRONG_PASSWORD,
             SECOND_STEP,
+            TRANSFER_FIRST,
             KEY_CHANGED,
         ];
         match self {
@@ -507,6 +509,28 @@ impl ChatScene {
         self.appearance.encryption.back();
     }
 
+    /// The server wants a fresh proof before it takes new keys, until the
+    /// same comes with `false`. Its steps stand over the dialog that sent
+    /// them; where none waits any more, the proof is given up.
+    pub(crate) fn encryption_proof(&mut self, on: bool) {
+        let waits = self.appearance.open && self.appearance.encryption.waiting();
+        self.security_proof(on, waits)
+    }
+    /// The pane as it was before a new session rebuilt the scene, with a new
+    /// code that is still to be saved. False when it was not open.
+    pub(crate) fn adopt_encryption(&mut self, old: &mut ChatScene) -> bool {
+        let open = old.appearance.open && old.appearance.page == Page::Encryption;
+        if open {
+            self.open_settings(Some(Page::Encryption));
+        }
+        let e = &mut self.appearance.encryption;
+        std::mem::swap(e, &mut old.appearance.encryption);
+        // What the old session asked for is answered no more.
+        e.running = None;
+        e.wanted = open;
+        open
+    }
+
     /// A worker answer for the pane. A late status only refreshes the rows;
     /// other answers the pane did not wait for are dropped. A new code shows
     /// only on the open pane and never on a shared screen.
@@ -542,6 +566,7 @@ impl ChatScene {
                 }
             }
             Report::Code { .. } if !shown => {}
+            Report::Proof(_) => {}
             Report::Code { .. } if sharing => {
                 e.error = Some(Trouble::Said(tr!(
                     "Zakończ udostępnianie ekranu, żeby zobaczyć nowy kod.",
