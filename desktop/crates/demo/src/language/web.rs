@@ -118,6 +118,7 @@ macro_rules! web {
     ("activities.hintVoice") => { tr!("Kliknij kartę, żeby uruchomić ją na kanale. Solo otwiera ją w oknie, tylko u Ciebie.", "Click a card to start it on the channel. Solo opens it in a window, for you alone.", "Klicke auf eine Karte, um sie im Kanal zu starten. Solo öffnet sie in einem Fenster, nur für dich.") };
     ("activities.insideOnlyYou") => { tr!("W środku tylko Ty", "Only you inside", "Nur Sie sind dabei") };
     ("activities.join") => { tr!("Dołącz", "Join", "Beitreten") };
+    ("activities.joining") => { tr!("Dołączanie…", "Joining…", "Beitritt läuft…") };
     ("activities.launchSolo") => { tr!("Otwórz w oknie", "Open in a window", "In einem Fenster öffnen") };
     ("activities.launching") => { tr!("Uruchamianie…", "Starting…", "Wird gestartet…") };
     ("activities.leave") => { tr!("Wyjdź z aktywności", "Leave activity", "Aktivität verlassen") };
@@ -1856,6 +1857,9 @@ macro_rules! web {
     ("waveform.start") => { tr!("Początek dźwięku", "Audio start", "Audiostart") };
 }
 macro_rules! web_form {
+    ("activities.fullDetail") => { tr!("Komplet, {count} z {seats}. Spróbuj, gdy ktoś wyjdzie.", "Full, {count} of {seats}. Try again when someone leaves.", "Voll, {count} von {seats}. Versuchen Sie es erneut, wenn jemand geht.") };
+    ("activities.inActivity") => { tr!("W {name}", "In {name}", "In {name}") };
+    ("activities.joinNamed") => { tr!("Dołącz do {name}", "Join {name}", "An {name} teilnehmen") };
     ("settings.copyInvite") => { tr!("Kopiuj zaproszenie {url}", "Copy invite {url}", "Einladungslink {url} kopieren") };
     ("settings.deleteEmoji") => { tr!("Usuń emoji {name}", "Delete emoji {name}", "Emoji {name} löschen") };
     ("settings.deleteSound") => { tr!("Usuń dźwięk {name}", "Delete sound {name}", "Sound {name} löschen") };

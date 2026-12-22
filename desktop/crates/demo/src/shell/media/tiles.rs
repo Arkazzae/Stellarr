@@ -1069,10 +1069,12 @@ impl ChatScene {
         let frame = look == Look::Frame;
         s.rounded(r, radius, if frame { CANVAS } else { PANEL });
         let h = r.height as f32;
-        let playing = v
+        // The mark of the activity they are inside, as the web's `.t-act`.
+        let act = v
             .activity
             .as_ref()
-            .is_some_and(|a| a.participants.contains(&t.user));
+            .filter(|a| a.participants.contains(&t.user));
+        let playing = act.is_some();
         let marks: u32 = if muted { 20 } else { 0 } + if playing { 20 } else { 0 };
         let narrow = look == Look::Corner && r.width < 150;
         if let Some(p) = picture {
@@ -1135,8 +1137,8 @@ impl ChatScene {
                     icon(s, "micSlash", mx, ly + 2, 14, RED);
                     mx += 20;
                 }
-                if playing {
-                    icon(s, "apps", mx, ly + 2, 14, LILAC);
+                if let Some(a) = act {
+                    self.activity_mark(s, &a.install, &a.name, mx, ly + 2, 14);
                 }
                 paint_note(s, r.x + r.width as i32 / 2, ly + 20, &lines, DIM);
             }
@@ -1163,8 +1165,8 @@ impl ChatScene {
             }
             let after = x + face.width(&text) as i32;
             label_face(s, x, by + 3, after, &text, face, ON_VEIL);
-            if playing {
-                icon(s, "apps", after + 6, by + 4, 14, LILAC);
+            if let Some(a) = act {
+                self.activity_mark(s, &a.install, &a.name, after + 6, by + 4, 14);
             }
         }
         if speaking {

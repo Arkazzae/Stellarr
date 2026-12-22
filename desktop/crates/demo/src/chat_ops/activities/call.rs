@@ -7,7 +7,6 @@ use super::*;
 use stellarr_client::chat_ops::activities::Live;
 
 /// The activity the call's bar offers to join.
-#[allow(dead_code)] // The call's bar draws it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct LiveActivity<'a> {
     pub install: &'a str,
@@ -217,12 +216,10 @@ impl ChatScene {
         }
     }
     /// Why the last join from the call failed, for a moment.
-    #[allow(dead_code)] // The call's bar says it.
     pub(crate) fn live_activity_error(&self) -> Option<&str> {
         self.activity.call.error.as_ref().map(|n| n.text.as_str())
     }
     /// That the activity you were inside in this call ended, for a moment.
-    #[allow(dead_code)] // The call's stage says it.
     pub(crate) fn call_activity_ended(&self) -> Option<&str> {
         self.activity.call.ended.as_ref().map(|n| n.text.as_str())
     }

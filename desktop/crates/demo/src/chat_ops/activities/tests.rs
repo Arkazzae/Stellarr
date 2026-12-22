@@ -671,6 +671,71 @@ fn a_call_offers_its_live_activity_in_one_press() {
     assert!(c.pending_changes.activity);
 }
 
+/// The bar's way to the list becomes the way in while something runs: its
+/// mark and a word, the mark alone in a narrow room.
+#[test]
+fn the_call_bar_leads_into_its_activity() {
+    use crate::shell::Control::Tune;
+    let slot = |c: &ChatScene| {
+        let all = c.media_buttons();
+        all.into_iter().find(|b| b.0 == Tune(26, true)).unwrap().1
+    };
+    for w in [1700, 1280, 900, 420] {
+        let mut c = in_call(w);
+        bar_reads(&mut c, None);
+        assert!(slot(&c).width == 44 && named(&c, "Aktywności"), "{w}");
+        let mut c = in_call(w);
+        bar_reads(&mut c, Some(live(QUIZ, &["a", "b"], "a")));
+        let at = slot(&c);
+        let narrow = c.stage_rect().width <= 560;
+        assert_eq!(at.width == 44, narrow, "{w}");
+        let all = c.media_buttons();
+        let over = all.iter().filter(|b| b.1.intersection(at).is_some());
+        assert_eq!(over.count(), 1, "{w}: nothing under or over it");
+        assert!(named(&c, "Dołącz do Orbita"), "{w}");
+        shot(&c, &format!("bar-join-{w}"));
+        click(&mut c, at);
+        assert_eq!(launched(&mut c), Some((VOICE.into(), QUIZ.into())), "{w}");
+        assert!(named(&c, "Dołączanie…") && !c.activity.picking(), "{w}");
+        // A refusal stands over the slot and is read at once.
+        let refused = View::Refused(VOICE.into(), QUIZ.into(), FULL);
+        deliver(&mut c, refused);
+        assert!(named(&c, language::worker_message(FULL)), "{w}");
+        shot(&c, &format!("bar-refused-{w}"));
+        // Without a seat it says so and leads nowhere.
+        bar_reads(&mut c, Some(live(QUIZ, &["a", "b", "d"], "a")));
+        assert!(named(&c, "Komplet, 3 z 3. Spróbuj, gdy ktoś wyjdzie."));
+        let at = slot(&c);
+        click(&mut c, at);
+        assert!(launched(&mut c).is_none() && !c.activity.picking(), "{w}");
+        shot(&c, &format!("bar-full-{w}"));
+    }
+}
+
+/// The stage makes room for the line that its activity ended, and has the
+/// room back when the line goes.
+#[test]
+fn the_call_stage_says_that_its_activity_ended() {
+    for w in [1280, 420] {
+        let mut c = in_call(w);
+        let port = |c: &ChatScene| c.stage_port(c.voice.as_ref().unwrap());
+        let before = port(&c);
+        let (handle, _rx) = Handle::fixture("room-1", QUIZ, "Orbita");
+        deliver(&mut c, View::Playing(VOICE.into(), handle, playing()));
+        deliver(&mut c, View::Closed("room-1".into(), FINISHED));
+        let after = port(&c);
+        assert!(after.y >= before.y + 12 + 36, "{w}");
+        let end = |r: Rect| r.y + r.height as i32;
+        assert_eq!(end(after), end(before), "{w}: the bar stays");
+        let words = "Aktywność Orbita się zakończyła.";
+        assert!(named(&c, words), "{w}");
+        shot(&c, &format!("stage-ended-{w}"));
+        c.tick(100);
+        c.tick(100 + NOTICE_MS);
+        assert!(port(&c) == before && !named(&c, words), "{w}");
+    }
+}
+
 #[test]
 fn a_channel_activity_is_joined_through_its_call() {
     // The call's `run`-th change of channel connects.

@@ -32,6 +32,8 @@ struct Sizes {
     pad: u32,
     inner: u32,
     gap: u32,
+    /// What stands before the way into the call's activity, and its width.
+    join: Option<(u32, u32)>,
 }
 
 impl ChatScene {
@@ -226,6 +228,7 @@ impl ChatScene {
                 401..=COMPACT => 8,
                 _ => 10,
             },
+            join: self.stage_join_width(r),
         }
     }
     /// Where the bar's controls stand, between its paddings: as high as its
@@ -259,6 +262,11 @@ impl ChatScene {
             let n = groups.iter().map(Vec::len).sum::<usize>() as u32 - 1;
             let less = (laid.2 - line.width).div_ceil(n.max(1));
             m.button = m.button.saturating_sub(less);
+            // An icon alone, as the buttons are.
+            let button = m.button;
+            m.join = m
+                .join
+                .map(|(before, w)| (before, if w <= 44 { button } else { w }));
             laid = self.lay_call_bar(&groups, &m, line);
         }
         let (mut list, mut pills, wide) = laid;
@@ -297,7 +305,10 @@ impl ChatScene {
                     x += m.inner as i32;
                 }
                 let caret = matches!(c, Control::Call(Call::Menu(n)) if n != Menu::More);
+                let join = m.join.filter(|_| matches!(c, Tune(26, _)));
+                x += join.map_or(0, |(before, _)| before as i32);
                 let (w, h) = match c {
+                    Tune(26, _) => (join.map_or(m.button, |(_, w)| w), m.tall),
                     Hangup => (m.hang, HANG),
                     _ if caret => (m.caret, m.tall),
                     _ => (m.button, m.tall),
@@ -332,6 +343,7 @@ impl ChatScene {
         let pointer = self
             .stage_pointer()
             .filter(|&(x, y)| !self.pop_covers(x, y));
+        let mut refused = None;
         for (c, b, _) in bar {
             let hot = pointer.is_some_and(|(x, y)| b.contains(x, y));
             if c == Hangup {
@@ -339,6 +351,12 @@ impl ChatScene {
                 s.rounded(b, 16, fill);
                 centred_icon(s, "phoneX", b, 20, tones.on_hang);
                 self.ring_control(s, c, b, 16);
+                continue;
+            }
+            if matches!(c, Tune(26, _)) && self.live_activity().is_some() {
+                self.paint_stage_join(s, b, hot);
+                self.ring_control(s, c, b, 12);
+                refused = Some(b);
                 continue;
             }
             let open = match c {
@@ -381,6 +399,9 @@ impl ChatScene {
         }
         // The activity's controls, under the call's open panel.
         self.paint_stage_controls(s);
+        if let Some(slot) = refused {
+            self.paint_stage_refused(s, slot, self.stage_rect());
+        }
         self.paint_pop(s);
     }
     /// The keyboard's ring round a control of the bar.

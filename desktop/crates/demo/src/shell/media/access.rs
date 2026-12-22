@@ -280,14 +280,21 @@ impl ChatScene {
         let layout = self.stage_layout(v, self.stage_area(v));
         let tiles = v.tiles();
         let me = &self.shell.me_id;
-        // Why a tile shows no picture, where the web's note says so.
+        // Why a tile shows no picture, where the web's note says so, and the
+        // activity someone is inside, whose mark follows their name.
         let held = |t: &Seat| {
             let hidden = t.screen && &t.user == me && v.sharing() && v.share_preview_hidden();
-            if hidden {
+            let note = if hidden {
                 Some(web!("share.previewHidden").to_owned())
             } else {
                 self.tile_note(v, t)
-            }
+            };
+            let act = v.activity.as_ref().filter(|_| !t.screen);
+            let act = act.filter(|a| a.participants.contains(&t.user)).map(|a| {
+                language::filled(web_form!("activities.inActivity"), &[("name", &a.name)])
+            });
+            let about: Vec<_> = act.into_iter().chain(note).collect();
+            (!about.is_empty()).then(|| about.join(". "))
         };
         let mut out = vec![];
         if let Some(rect) = layout.who {
@@ -402,6 +409,12 @@ impl ChatScene {
                 }
                 // The activity names its own controls; see its view.
                 Act(_) => continue,
+                Tune(26, true) if self.live_activity().is_some() => {
+                    let name = self
+                        .stage_join_names()
+                        .map_or(String::new(), |names| names.0);
+                    (name, None)
+                }
                 _ if title.is_empty() => continue,
                 _ => (title.to_owned(), None),
             };

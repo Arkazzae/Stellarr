@@ -14,6 +14,10 @@ pub(crate) enum Line {
     Trouble,
     /// Whose picture or sound in the call is missing.
     Missing,
+    /// The call's activity ended while you were inside.
+    ActivityEnded,
+    /// Why joining the call's activity failed.
+    ActivityRefused,
     Notice,
     Edit,
     Thread,
@@ -132,6 +136,14 @@ impl ChatScene {
         }
         if !not_saved.is_empty() {
             tree.live(Line::NotSaved, not_saved, Live::Assertive);
+        }
+        if self.stage_anywhere() {
+            if let Some(words) = self.call_activity_ended() {
+                tree.live(Line::ActivityEnded, words, Live::Polite);
+            }
+            if let Some(words) = self.live_activity().and(self.live_activity_error()) {
+                tree.live(Line::ActivityRefused, words, Live::Assertive);
+            }
         }
         if self.social.open || self.stage_panel() || self.no_text() {
             return;

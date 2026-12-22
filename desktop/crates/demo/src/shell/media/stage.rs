@@ -1,5 +1,6 @@
 use super::tiles::StageLayout;
 use super::*;
+use std::borrow::Cow;
 use stellarr_client::voice::Controller;
 use stellarr_ui::text::Face;
 
@@ -87,12 +88,12 @@ impl ChatScene {
     }
     /// What the stage has of the room, padding included, which is where its
     /// tiles scroll: under a notice and over the bar.
-    pub(super) fn stage_port(&self, v: &Controller) -> Rect {
+    pub(crate) fn stage_port(&self, v: &Controller) -> Rect {
         if self.screen_full() {
             return Rect::new(0, 0, self.geometry.w, self.geometry.h);
         }
         let r = self.stage_rect();
-        let above = self.problem_inset(v);
+        let above = self.stage_inset(v);
         Rect::new(
             r.x,
             r.y + above as i32,
@@ -192,20 +193,30 @@ impl ChatScene {
         if let (Some(p), Some(n)) = (&v.problem, self.room_problem(v)) {
             self.paint_problem(s, p, &n, hover, self.shell.media_focus);
         }
-        if let Some((at, title)) = self.stage_title(&buttons) {
-            self.title_note(s, ("stage", title), at, title)
+        self.paint_stage_ended(s, v);
+        if let Some((at, title)) = self.stage_title(v, &buttons) {
+            self.title_note(s, ("stage", &title), at, &title)
         }
     }
     /// What the control under the pointer says, as the web's `title`. A
     /// chip that has the words on it needs none.
-    fn stage_title(&self, buttons: &[Button]) -> Option<(Rect, &'static str)> {
+    fn stage_title(&self, v: &Controller, buttons: &[Button]) -> Option<(Rect, Cow<'static, str>)> {
         let (x, y) = self.stage_pointer()?;
         if self.pop_covers(x, y) {
             return None;
         }
         let &(c, b, title) = buttons.iter().find(|b| b.1.contains(x, y))?;
+        if c == Tune(26, true)
+            && let Some((_, title)) = self.stage_join_names()
+        {
+            return Some((b, title.into()));
+        }
+        // The microphone's adds the key that opens it, as the dock's.
+        if c == MicToggle {
+            return Some((b, Call::Mic.title(v)?.into()));
+        }
         let bare = !super::tiles::on_tiles(c) || b.width == 32;
-        (bare && !title.is_empty()).then_some((b, title))
+        (bare && !title.is_empty()).then_some((b, title.into()))
     }
 }
 
@@ -242,12 +253,13 @@ mod tests {
             let all = scene.media_buttons();
             let b = all.iter().find(|b| b.0 == c).unwrap().1;
             scene.event(Event::Move(b.x + 2, b.y + b.height as i32 / 2), 0);
-            scene.stage_title(&scene.media_buttons())
+            let v = scene.voice.as_ref().unwrap();
+            let title = scene.stage_title(v, &scene.media_buttons());
+            title.map(|t| t.1.into_owned())
         };
-        let words = |of: Option<(Rect, &'static str)>| of.map(|t| t.1);
-        assert_eq!(words(says(MicToggle)), Some(web!("voiceBar.unmute")));
-        assert_eq!(words(says(Share)), Some(web!("voiceBar.shareScreen")));
-        assert_eq!(words(says(Hangup)), Some(web!("voiceBar.disconnect")));
+        assert_eq!(says(MicToggle).as_deref(), Some(web!("voiceBar.unmute")));
+        assert_eq!(says(Share).as_deref(), Some(web!("voiceBar.shareScreen")));
+        assert_eq!(says(Hangup).as_deref(), Some(web!("voiceBar.disconnect")));
         // A tile's click has no words.
         assert_eq!(says(Tile(0)), None);
         // The tiles have the room to the bar, inside the web's padding.

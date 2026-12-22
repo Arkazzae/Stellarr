@@ -85,6 +85,9 @@ pub struct Roster {
 }
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
 pub struct Activity {
+    /// Names its picture. An older server leaves it out.
+    #[serde(default)]
+    pub install: String,
     pub name: String,
     pub participants: Vec<String>,
 }

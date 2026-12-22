@@ -4,6 +4,7 @@ mod activity_slot;
 mod bar;
 mod call;
 mod dock;
+mod live_slot;
 mod menus;
 mod popout;
 mod problem;
@@ -70,6 +71,10 @@ impl ChatScene {
             return self.toggle_cinema();
         }
         if c == Tune(26, true) && self.stage_panel() {
+            // One press goes into what runs here already.
+            if self.live_activity().is_some() {
+                return self.join_live_activity();
+            }
             self.stage_activities();
             // An activity draws in the main window, so the stage goes back
             // there with the list.

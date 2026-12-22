@@ -73,7 +73,10 @@ impl Directory {
                 self.activity = serde_json::from_value::<Activity>(data["activity"].clone())
                     .ok()
                     .filter(|a| {
-                        !a.name.is_empty() && a.name.len() <= 256 && a.participants.len() <= 4096
+                        !a.name.is_empty()
+                            && a.name.len() <= 256
+                            && a.install.len() <= 256
+                            && a.participants.len() <= 4096
                     });
             }
             Some("VoiceParticipantChanged") => {
