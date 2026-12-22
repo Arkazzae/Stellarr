@@ -955,7 +955,7 @@ mod tests {
     }
 
     #[test]
-    fn the_safety_code_is_read_and_a_layer_the_tree_cannot_describe_empties_it() {
+    fn the_safety_code_is_read_and_its_answer_told() {
         let mut scene = chat();
         scene.resize(1280, 720);
         scene.open_social();
@@ -970,12 +970,5 @@ mod tests {
         assert!(t.items.iter().any(|i| {
             i.node.role() == Role::Status && i.node.label() == Some(web!("e2ee.safety.mismatch"))
         }));
-        // The question before a screen is shared is not described yet: nothing
-        // is read, and a stale focus request is refused.
-        scene.social.security = None;
-        let before = tree(&scene);
-        scene.shell.share_warning = true;
-        assert!(tree(&scene).items.is_empty());
-        assert!(!before.items[0].focus(None, Some(&mut scene)));
     }
 }

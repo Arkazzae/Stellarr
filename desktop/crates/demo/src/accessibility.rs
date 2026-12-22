@@ -358,6 +358,10 @@ impl Item {
             (Target::Card(k), None, Some(chat)) => return chat.card_focus(*k),
             (Target::Pop(row), None, Some(chat)) => return chat.focus_pop(*row),
             (Target::Viewer(k), None, Some(chat)) => return chat.focus_viewer(*k),
+            // Nor does a control behind the question before a share.
+            (Target::Shell(c), None, Some(chat)) if chat.shell.share_warning => {
+                return chat.focus_share(*c);
+            }
             (Target::Shell(Control::EntryMenu(k)), None, Some(chat))
                 if chat.entries.menu.is_some() =>
             {
@@ -711,6 +715,10 @@ impl ChatScene {
         }
         if self.menu_here() {
             return self.accessible_menu(tree);
+        }
+        // The question before a screen is shared takes every key as well.
+        if self.accessible_share(tree) {
+            return;
         }
         // The question before a deletion and the message menu lie over
         // everything and take every key, so they are all there is.

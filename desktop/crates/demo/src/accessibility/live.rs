@@ -34,6 +34,8 @@ pub(crate) enum Line {
     Invite,
     /// Somebody calls.
     Ring,
+    /// What a share would show, and whether sound goes with it.
+    Share,
     /// Why a private call could not be made.
     Uncalled,
     /// More than one command has the name typed.

@@ -1,8 +1,9 @@
 //! What a row of the rail or of the people list says beside its name: the
-//! marks drawn on it, in the web's words. And how the call's controls stand.
+//! marks drawn on it, in the web's words. How the call's controls stand, and
+//! the question before a screen is shared.
 use super::*;
-use crate::accessibility::{Snapshot, Target};
-use accesskit::{HasPopup, Node, Role, Toggled};
+use crate::accessibility::{Snapshot, Target, live::Line};
+use accesskit::{HasPopup, Live, Node, Role, Toggled};
 
 impl ChatScene {
     /// The room's name and its topic, whole however little of it is drawn,
@@ -89,6 +90,40 @@ impl ChatScene {
             node.set_toggled(Toggled::from(on));
         }
     }
+    /// The question before a share for a reader, alone as it lies over
+    /// everything: what is picked and whether sound goes with it is told
+    /// again as either changes. False while nothing is asked.
+    pub(crate) fn accessible_share(&self, tree: &mut Snapshot) -> bool {
+        let Some(v) = self.voice.as_ref().filter(|_| self.shell.share_warning) else {
+            return false;
+        };
+        let [chats, sound @ ..] = media::share_risks(v);
+        let mut card = Node::new(Role::Dialog);
+        card.set_modal();
+        card.set_label(v.share_warning());
+        card.set_description(chats);
+        let on = self.shell.media_focus;
+        let buttons = self.media_buttons();
+        let held = buttons.iter().any(|(c, ..)| on == Some(*c));
+        tree.push(Target::Read, self.media_rect(), card, !held);
+        tree.enter();
+        for (c, r, name) in buttons {
+            // Its arrow is drawn as a letter.
+            let name = name.trim_end_matches([' ', '›']);
+            tree.control(Target::Shell(c), r, Role::Button, name, on == Some(c));
+        }
+        let told = format!("{}. {}", v.share_label(), sound.join(" "));
+        tree.live(Line::Share, told.trim_end(), Live::Polite);
+        true
+    }
+    /// A reader moved the focus to an answer of the question.
+    pub(crate) fn focus_share(&mut self, c: Control) -> bool {
+        let there = self.media_buttons().iter().any(|(b, ..)| *b == c);
+        if there {
+            self.shell.media_focus = Some(c);
+        }
+        there
+    }
     /// What a panel hangs off says so, and whether the panel is out.
     pub(crate) fn opens_panel(&self, c: Control, node: &mut Node) -> bool {
         let Some(open) = self.popover_open(c) else {
@@ -166,4 +201,51 @@ fn the_calls_controls_say_how_they_stand() {
     assert_eq!(mic(&c), hears(false, web!("voiceBar.mute")));
     c.activate(Control::Call(media::Call::Mic));
     assert_eq!(mic(&c), hears(true, web!("voiceBar.unmute")));
+}
+
+#[test]
+fn the_question_before_a_share_is_read_and_answered() {
+    use stellarr_client::voice::{Update, fixture};
+    crate::language::sign_in(crate::language::Locale::Pl);
+    let mut c = ChatScene::new(1280, 800, 4);
+    c.voice = Some(fixture());
+    c.activate(Voice(0));
+    c.voice_update(Update::Connected(1));
+    let read = |c: &ChatScene| Snapshot::new(1., None, Some(c));
+    let find = |c: &ChatScene, on: Control| {
+        let mut items = read(c).items.into_iter();
+        let item = items.find(|i| *i.target() == Target::Shell(on));
+        item.unwrap_or_else(|| panic!("{on:?}"))
+    };
+    let press = |c: &mut ChatScene, on: Control| {
+        assert!(find(c, on).focus(None, Some(c)), "{on:?}");
+        c.event(Event::Key(Key::Enter), 0);
+    };
+    let behind = find(&c, Hangup);
+    press(&mut c, Share);
+    let tree = read(&c);
+    let card = &tree.items[0];
+    assert!(card.focused && card.node.is_modal());
+    assert_eq!(tree.around(), Some("Udostępnić cały pulpit?"));
+    assert!(card.node.description().unwrap().contains("prywatne czaty"));
+    let told = |c: &ChatScene| {
+        let mut items = read(c).items.into_iter();
+        let live = items.find(|i| *i.target() == Target::Live(Line::Share));
+        live.unwrap().node.label().unwrap().to_owned()
+    };
+    assert_eq!(
+        told(&c),
+        "Wszystkie ekrany. Dźwięk systemu pozostanie wyłączony."
+    );
+    // Nothing behind it takes the focus or a press.
+    assert!(!behind.focus(None, Some(&mut c)));
+    assert_eq!(find(&c, ShareAudio).node.label(), Some("Dodaj dźwięk"));
+    press(&mut c, ShareAudio);
+    assert!(told(&c).contains("także inne aplikacje"));
+    let audio = find(&c, ShareAudio);
+    assert_eq!(audio.node.label(), Some("Usuń dźwięk"));
+    assert!(audio.focused);
+    // Cancelled, it hands the keyboard back.
+    press(&mut c, Media);
+    assert!(!c.shell.share_warning && find(&c, Share).focused);
 }

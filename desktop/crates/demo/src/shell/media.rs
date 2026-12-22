@@ -99,7 +99,8 @@ impl ChatScene {
             return self.more_settings();
         }
         let had = self.stage_had();
-        let keyboard = self.shell.media_focus == Some(c);
+        let on = self.shell.media_focus;
+        let keyboard = on == Some(c);
         if let TileMore(at) = c {
             // The keyboard waits on the button while the menu is open.
             self.shell.media_focus = keyboard.then_some(c);
@@ -117,6 +118,8 @@ impl ChatScene {
                 if self.shell.share_warning {
                     v.cancel_share();
                     self.shell.share_warning = false;
+                    // Back to the button that asked.
+                    self.shell.media_focus = on.map(|_| Share);
                     return;
                 }
                 // In its own window the stage's close gives it back; from
@@ -185,10 +188,14 @@ impl ChatScene {
         }
         self.sync_stage_tiles();
         if keyboard {
+            // A choice in the question before a share keeps the keyboard.
+            if matches!(c, ShareAudio | ShareTarget) {
+                self.shell.media_focus = Some(c);
+            }
             self.stage_keyboard(c, had);
         }
     }
-    fn media_rect(&self) -> Rect {
+    pub(super) fn media_rect(&self) -> Rect {
         let g = &self.geometry;
         let w = g.w.saturating_sub(20).min(484);
         let h = g.h.saturating_sub(20).min(224);
@@ -257,44 +264,9 @@ impl ChatScene {
         s.rounded(r, 15, PANEL);
         s.border(r, 15, 1, LINE);
         label(s, x, r.y + 13, end, v.share_warning(), 18, INK);
-        if self.shell.share_warning {
-            label(s, x, r.y + 44, end, &v.share_label(), 14, LILAC);
-            let warning = if v.sharing_audio() {
-                [
-                    tr!(
-                        "Uwaga na prywatne czaty i alerty.",
-                        "Check private chats and alerts.",
-                        "Achte auf private Chats und Hinweise."
-                    ),
-                    tr!(
-                        "Słychać domyślne wyjście systemu,",
-                        "Shares default system output,",
-                        "Teilt die Standardausgabe,"
-                    ),
-                    tr!(
-                        "także inne aplikacje i tę rozmowę.",
-                        "including other apps and this call.",
-                        "auch andere Apps und diesen Anruf."
-                    ),
-                ]
-            } else {
-                [
-                    tr!(
-                        "Uwaga na prywatne czaty i alerty.",
-                        "Check private chats and alerts.",
-                        "Achte auf private Chats und Hinweise."
-                    ),
-                    tr!(
-                        "Dźwięk systemu pozostanie wyłączony.",
-                        "System audio stays off.",
-                        "Systemton bleibt aus."
-                    ),
-                    "",
-                ]
-            };
-            for (i, line) in warning.iter().enumerate() {
-                label(s, x, r.y + 68 + i as i32 * 21, end, line, 13, BODY);
-            }
+        label(s, x, r.y + 44, end, &v.share_label(), 14, LILAC);
+        for (i, line) in share_risks(v).iter().enumerate() {
+            label(s, x, r.y + 68 + i as i32 * 21, end, line, 13, BODY);
         }
         for (c, b, name) in self.media_buttons() {
             let bg = match c {
@@ -317,6 +289,43 @@ impl ChatScene {
                 INK,
             );
         }
+    }
+}
+
+/// What the question before a share warns of, on three lines at most.
+pub(super) fn share_risks(v: &stellarr_client::voice::Controller) -> [&'static str; 3] {
+    if v.sharing_audio() {
+        [
+            tr!(
+                "Uwaga na prywatne czaty i alerty.",
+                "Check private chats and alerts.",
+                "Achte auf private Chats und Hinweise."
+            ),
+            tr!(
+                "Słychać domyślne wyjście systemu,",
+                "Shares default system output,",
+                "Teilt die Standardausgabe,"
+            ),
+            tr!(
+                "także inne aplikacje i tę rozmowę.",
+                "including other apps and this call.",
+                "auch andere Apps und diesen Anruf."
+            ),
+        ]
+    } else {
+        [
+            tr!(
+                "Uwaga na prywatne czaty i alerty.",
+                "Check private chats and alerts.",
+                "Achte auf private Chats und Hinweise."
+            ),
+            tr!(
+                "Dźwięk systemu pozostanie wyłączony.",
+                "System audio stays off.",
+                "Systemton bleibt aus."
+            ),
+            "",
+        ]
     }
 }
 
