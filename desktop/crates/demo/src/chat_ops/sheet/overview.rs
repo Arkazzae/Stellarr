@@ -42,6 +42,9 @@ pub(super) struct Meet {
     chips: Vec<(String, bool)>,
     /// [`Frame::rest`] where it is placed.
     rest: i32,
+    /// The card stands over the words, as wide as they are: the web's way
+    /// under 768 px.
+    stacked: bool,
 }
 /// Where it all stands, down from the top in 64ths of a pixel.
 struct Met {
@@ -88,6 +91,7 @@ impl Meet {
             people,
             chips,
             rest: 0,
+            stacked: false,
         }
     }
     fn about(&self) -> &str {
@@ -97,7 +101,7 @@ impl Meet {
         }
     }
     fn lay(&self, w: u32) -> Met {
-        let beside = w >= CARD_WIDE + APART + LEAST;
+        let beside = !self.stacked && w >= CARD_WIDE + APART + LEAST;
         let wide = if beside { CARD_WIDE } else { w };
         let inner = wide.saturating_sub(42);
         // The card: 20 px in from its line all round, 12 px between its parts.
@@ -149,7 +153,7 @@ impl Meet {
 }
 impl Piece for Meet {
     fn place(mut self: Box<Self>, f: &mut Frame, at: Rect) -> u32 {
-        self.rest = f.rest;
+        (self.rest, self.stacked) = (f.rest, f.full);
         let end = self.rest + self.lay(at.width).tall;
         let r = Rect::new(at.x, at.y, at.width, snap(end) as u32);
         f.paint.push(Paint::Own(r, self));
@@ -399,6 +403,24 @@ mod tests {
         s.event(Event::Key(Key::Backspace), 0);
         let none = web!("srv.noDescription");
         assert!(shown(&s).starts_with(&format!("Klub | {none} | ")));
+    }
+
+    /// Under 768 px the web puts the card over what is said of it, also
+    /// where there is room for both side by side.
+    #[test]
+    fn a_narrow_window_puts_the_card_over_its_words() {
+        let tall = |w| {
+            let s = opened(w, 800, ADMIN, "owner", Pane::Overview);
+            let f = s.sheet_frame();
+            let first = f.paint.iter().find_map(|p| match p {
+                Paint::Own(r, _) => Some(*r),
+                _ => None,
+            });
+            let first = first.unwrap();
+            assert!(first.width >= CARD_WIDE + APART + LEAST);
+            first.height
+        };
+        assert!(tall(767) > tall(1280) + 60);
     }
 
     #[test]
