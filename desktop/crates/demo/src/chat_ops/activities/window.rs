@@ -6,6 +6,7 @@ use super::consent::device_icon;
 use super::full::{STAYS, WAKE};
 use super::settings::{keep_call_volume, slide, slide_key, volume_at};
 use super::*;
+use crate::controls::{Button, Look, Place, State};
 use stellarr_client::chat_ops::activities::{Device, dock};
 use stellarr_ui::motion::FAST;
 use stellarr_ui::text::{Face, centred};
@@ -308,11 +309,7 @@ impl ChatScene {
         let w = 360.min(c.width.saturating_sub(32));
         let lines = wrap(&reason, 14, w.saturating_sub(40)).filter(|l| !l.is_empty());
         let lines: Vec<_> = lines.map(str::to_owned).collect();
-        let buttons = [
-            (Target::Retry, web!("activities.reload")),
-            (Target::Quit, leave_label(s)),
-        ];
-        let h = 20 + 24 + 12 + lines.len() as u32 * 20 + 16 + 36 + 20;
+        let h = 20 + 24 + 12 + lines.len() as u32 * 20 + 16 + 32 + 20;
         let r = Rect::new(
             c.x + (c.width.saturating_sub(w) / 2) as i32,
             c.y + (c.height.saturating_sub(h) / 2) as i32,
@@ -320,12 +317,14 @@ impl ChatScene {
             h,
         );
         let mut x = r.x + r.width as i32 - 20;
-        for (t, label) in buttons.into_iter().rev() {
-            let bw = width(label, 13) + 28;
-            x -= bw as i32;
-            parts
-                .targets
-                .push((t, Rect::new(x, r.y + h as i32 - 20 - 36, bw, 36)));
+        let y = r.y + h as i32 - 20 - 32;
+        for t in [Target::Quit, Target::Retry] {
+            let Some(button) = card_button(s, t) else {
+                continue;
+            };
+            let wide = Place::Room.width(&button);
+            x -= wide as i32;
+            parts.targets.push((t, Rect::new(x, y, wide, 32)));
             x -= 8;
         }
         parts.card = Some((r, lines));
@@ -1129,12 +1128,6 @@ impl ChatScene {
     /// body draws it, and only once it can be used.
     pub(super) fn paint_content(&self, s: &mut Surface, parts: &Parts, hover: Option<Target>) {
         let session = self.activity.session.as_ref().unwrap();
-        let lit = |t: Target| hover == Some(t) || (session.focused && session.focus == Some(t));
-        let focus = |s: &mut Surface, t: Target, r: Rect, radius: u32| {
-            if session.focused && session.focus == Some(t) {
-                s.border(r, radius, 2, LILAC)
-            }
-        };
         match &parts.card {
             None if parts.loading => {}
             None => {
@@ -1143,7 +1136,7 @@ impl ChatScene {
                 let page = parts.page();
                 s.with_clip(page, |s| session.body.paint(s, page, over, keyed));
             }
-            Some((r, lines)) => self.paint_content_card(s, *r, lines, parts, &lit, &focus),
+            Some((r, lines)) => self.paint_content_card(s, *r, lines, parts, hover),
         }
         if let Some((name, text)) = Self::status_line(session) {
             paint_status(s, parts.content, name, text);
@@ -1155,8 +1148,7 @@ impl ChatScene {
         r: Rect,
         lines: &[String],
         parts: &Parts,
-        lit: &dyn Fn(Target) -> bool,
-        focus: &dyn Fn(&mut Surface, Target, Rect, u32),
+        hover: Option<Target>,
     ) {
         let session = self.activity.session.as_ref().unwrap();
         s.rounded(r, 14, ROOM);
@@ -1165,22 +1157,19 @@ impl ChatScene {
         for (i, line) in lines.iter().enumerate() {
             draw(s, r.x + 20, r.y + 57 + i as i32 * 20, line, 14, INK);
         }
+        let kit = self.kit(Place::Room, ROOM);
         for (t, b) in &parts.targets {
-            let (label, primary) = match t {
-                Target::Retry => (web!("activities.reload"), true),
-                Target::Quit => (leave_label(session), false),
-                _ => continue,
+            let Some(button) = card_button(session, *t) else {
+                continue;
             };
-            let bg = match (primary, lit(*t)) {
-                (true, false) => BRAND,
-                (true, true) => rgb(127, 118, 222),
-                (false, false) => OVER,
-                (false, true) => SOFT,
+            let hot = hover == Some(*t);
+            let state = State {
+                hot,
+                down: hot && session.pressed == Some(*t),
+                focus: self.keyed(session.rings(*t)),
+                off: false,
             };
-            s.rounded(*b, 10, bg);
-            let ink = if primary { ON_BRAND } else { INK };
-            draw(s, b.x + 14, b.y + centred(13, b.height), label, 13, ink);
-            focus(s, *t, *b, 10);
+            kit.button(s, *b, &button, state);
         }
     }
     pub(super) fn paint_confirm(&self, s: &mut Surface) {
@@ -1241,6 +1230,15 @@ impl ChatScene {
             }
         }
     }
+}
+/// The buttons on the card over content that failed.
+fn card_button(s: &Session, t: Target) -> Option<Button<'static>> {
+    let (look, label) = match t {
+        Target::Retry => (Look::Primary, web!("activities.reload")),
+        Target::Quit => (Look::Plain, leave_label(s)),
+        _ => return None,
+    };
+    Some(Button::new(look, label).small())
 }
 /// Tab through the app's stops, into the body and out of it again.
 fn tab(s: &mut Session, order: &[Target], content: Rect, reverse: bool) {
