@@ -124,14 +124,14 @@ impl ChatScene {
         if self.in_popout() {
             return;
         }
-        // The stage takes the place of the transcript.
-        if !self.stage_panel() {
-            if self.social.open {
-                tree.logs.extend(self.dm_log());
-            } else if !self.no_text() {
-                tree.logs.push(self.channel_log());
-                tree.logs.extend(self.thread_log());
-            }
+        // A call puts the channel aside, and a conversation's messages until
+        // its chat is open; as on the web, neither is told meanwhile.
+        let channel = !self.social.open && !self.room_in_call() && !self.no_text();
+        if channel {
+            tree.logs.push(self.channel_log());
+            tree.logs.extend(self.thread_log());
+        } else if self.social.open && self.talk_shown() {
+            tree.logs.extend(self.dm_log());
         }
         if let Some(words) = self.call_words() {
             tree.live(Line::Call, words, Live::Polite);
@@ -159,9 +159,8 @@ impl ChatScene {
         }
         if self.social.open {
             self.live_uploads(tree);
-            return;
         }
-        if self.stage_panel() || self.no_text() {
+        if !channel {
             return;
         }
         if let Some(words) = self.typing.sentence() {

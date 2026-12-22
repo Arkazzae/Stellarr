@@ -339,6 +339,7 @@ impl Item {
                 if chat.preedit.is_empty() && chat.shell.menu.is_none() =>
             {
                 chat.blur_activity();
+                chat.drop_stage_keys();
                 return chat.social_focus(*i);
             }
             _ => return false,

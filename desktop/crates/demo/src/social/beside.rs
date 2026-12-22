@@ -145,7 +145,7 @@ impl ChatScene {
         }
     }
     /// The conversation's messages are on screen, so they count as read.
-    pub(super) fn talk_shown(&self) -> bool {
+    pub(crate) fn talk_shown(&self) -> bool {
         self.talk_place() != Place::Away
     }
     pub(super) fn chat_drawer(&self) -> bool {

@@ -383,6 +383,38 @@ fn messages_wait_unread_until_the_chat_shows_them() {
 }
 
 #[test]
+fn a_reader_has_the_messages_of_a_call_while_its_chat_is_open() {
+    use crate::accessibility::{Item, Snapshot};
+    let read = |scene: &ChatScene| Snapshot::new(1., None, Some(scene));
+    let asked = |words: Option<&str>| words.is_some_and(|w| w.contains("Jesteś?"));
+    let shown = |tree: &Snapshot| tree.items.iter().any(|i| asked(i.node.value()));
+    // The chat is a column, then a drawer.
+    for w in [1280, 900] {
+        let mut scene = call(w, 800);
+        let before = read(&scene);
+        scene.incoming(arrival("a"));
+        for asking in [false, true] {
+            scene.shell.share_warning = asking;
+            let shut = read(&scene);
+            assert!(!shown(&shut) && shut.news(&before).is_none(), "{w}");
+        }
+        scene.shell.share_warning = false;
+        // The keyboard is on the call, and still the button has the press.
+        scene.focus_stage(Control::MicToggle);
+        let name = scene.chat_name();
+        let named = |i: &Item| i.node.label() == Some(name.as_str());
+        let button = read(&scene).items.into_iter().find(named).unwrap();
+        assert!(button.focus(None, Some(&mut scene)));
+        send(&mut scene, Event::Key(Key::Enter));
+        assert!(scene.chat_open(), "{w}");
+        let open = read(&scene);
+        assert!(shown(&open), "{w}");
+        scene.incoming(arrival("b"));
+        assert!(asked(read(&scene).news(&open).as_deref()), "{w}");
+    }
+}
+
+#[test]
 fn a_conversation_opened_during_its_call_stays_unread_until_the_call_leaves_the_room() {
     let mut scene = call(1280, 800);
     let mut list = state();
