@@ -8,10 +8,11 @@ use super::menus::Menu;
 use super::*;
 use stellarr_client::voice::{Controller, Quality};
 use stellarr_ui::icons::draw as icon;
+use stellarr_ui::motion::FAST;
 use stellarr_ui::text::{Face, LineBox};
 
 /// One control of the dock or the call's bar.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Call {
     Mic,
     Sound,
@@ -38,7 +39,6 @@ pub(crate) enum Call {
 }
 const HANG: Color = rgb(171, 48, 62);
 const WARN: Color = rgb(232, 179, 76);
-const DANGER_SOFT: Color = Color::rgba(255, 131, 136, 40);
 /// `.ds-time`, but for its accent tone.
 const CLOCK: Face = Face::new(12, 400).tabular();
 /// The dock while the call's view is up, which has its controls: the status
@@ -85,6 +85,44 @@ impl Call {
             Call::Fix(f) => v.problem.as_ref().map_or("", |p| f.label(p, false)),
             Call::Invite => web!("voiceBar.inviteChannel"),
         }
+    }
+    /// The web's `title` of a dock's button: what a press does now.
+    pub(crate) fn title(self, v: &Controller) -> Option<String> {
+        Some(match self {
+            Call::Mic => mic_title(v),
+            Call::Sound if v.deaf => web!("shell.unmuteSound").into(),
+            Call::Screen if v.sharing() => web!("shell.stopSharing").into(),
+            Call::Sound
+            | Call::Camera
+            | Call::Screen
+            | Call::Board
+            | Call::Hang
+            | Call::Menu(_) => self.label(v).into(),
+            _ => return None,
+        })
+    }
+}
+/// What pressing the microphone does, and how it is held open by a key.
+fn mic_title(v: &Controller) -> String {
+    let action = if v.muted {
+        web!("voiceBar.unmute")
+    } else {
+        web!("voiceBar.mute")
+    };
+    if !v.push_to_talk() {
+        action.into()
+    } else if let Some(key) = v.keys.talk().map(|k| k.label()) {
+        tr_fmt!(
+            "{action}. Naciśnij i mów: przytrzymaj {key}",
+            "{action}. Push to talk: hold {key}",
+            "{action}. Push-to-Talk: {key} gedrückt halten"
+        )
+    } else {
+        tr_fmt!(
+            "{action}. Brak klawisza mówienia, więc nic nie jest wysyłane",
+            "{action}. Push to talk has no key, so nothing is sent",
+            "{action}. Push-to-Talk hat keine Taste, daher wird nichts gesendet"
+        )
     }
 }
 
@@ -446,19 +484,28 @@ impl ChatScene {
             _ => ("board", false, false),
         };
         let size = if matches!(c, Call::Menu(_)) { 12 } else { size };
-        let hot = self.shell_hover() == Some(control);
-        let (bg, fg) = if matches!(c, Call::Menu(_)) {
-            (hot.then_some(OVER), if hot { INK } else { DIM })
-        } else if muted {
-            (Some(DANGER_SOFT), RED)
-        } else if pressed {
-            (Some(BRAND), ON_BRAND)
-        } else if hot {
-            (Some(OVER), INK)
-        } else {
-            (None, BODY)
+        // An open panel keeps the button it hangs from lit.
+        let open = match c {
+            Call::Menu(m) => self.shell.pop.menu == Some(m),
+            Call::Board => self.dock_board_open(),
+            _ => false,
         };
-        if let Some(bg) = bg {
+        let hot = open || self.shell_hover() == Some(control);
+        let (bg, fg) = if muted {
+            (self.appearance.tones.danger_soft, RED)
+        } else if pressed {
+            (BRAND, ON_BRAND)
+        } else if hot {
+            (OVER, INK)
+        } else if matches!(c, Call::Menu(_)) {
+            (Color::default(), DIM)
+        } else {
+            (Color::default(), BODY)
+        };
+        let fg = if v.connected { fg } else { DIM };
+        let bg = s.ease("dock fill", c, bg, FAST);
+        let fg = s.ease("dock ink", c, fg, FAST);
+        if bg.a > 0 {
             s.rounded(b, 9, bg);
         }
         icon(
@@ -467,7 +514,7 @@ impl ChatScene {
             b.x + (b.width as i32 - size as i32) / 2,
             b.y + (b.height as i32 - size as i32) / 2,
             size,
-            if v.connected { fg } else { DIM },
+            fg,
         );
         if self.shell_focus() == Some(control) {
             s.border(b, 9, 1, LILAC);
@@ -528,17 +575,39 @@ impl ChatScene {
             .is_some_and(|(x, y)| self.clock_rect().is_some_and(|r| r.contains(x, y)));
         std::mem::replace(&mut self.shell.clock.over, over) != over
     }
-    /// How the call's link does, over the clock while the pointer rests there.
-    pub(crate) fn paint_link_note(&self, s: &mut Surface) {
-        let free = self.shell_hover() == Some(Control::Call(Call::Status))
-            && self.shell.pop.menu.is_none()
-            && self.focus.pressed.is_none();
-        let Some(((x, y), at)) = self.pointer.filter(|_| free).zip(self.clock_rect()) else {
-            return;
+    /// What the dock says of the part the pointer is on, and where that is:
+    /// what a button does, how the link is on the clock, and where the
+    /// status line leads once it is a way back.
+    fn dock_note(&self) -> Option<(Rect, String)> {
+        let (Control::Call(c), v) = (self.shell_hover()?, self.live_call()?) else {
+            return None;
         };
-        let words = self.live_call().and_then(link_words);
-        if let Some(words) = words.filter(|_| at.contains(x, y)) {
-            self.title_note(s, "dock link", at, &words)
+        let (x, y) = self.pointer?;
+        if let Some(at) = self.clock_rect().filter(|r| r.contains(x, y)) {
+            return link_words(v).map(|words| (at, words));
+        }
+        let words = match (c, self.activity_away()) {
+            (Call::Status, Some(name)) => {
+                tr_fmt!("Wróć do {}", "Back to {}", "Zurück zu {}", name)
+            }
+            (Call::Status, None) if v.sharing() && !self.stage_shown() => {
+                web!("shell.returnToChannel").into()
+            }
+            _ => c.title(v)?,
+        };
+        let (list, _) = self.dock_layout();
+        let at = list.into_iter().find(|b| b.0 == c)?.1;
+        at.contains(x, y).then_some((at, words))
+    }
+    /// The dock's words on what the pointer rests on, over everything. An
+    /// open panel stands where they would.
+    pub(crate) fn paint_dock_note(&self, s: &mut Surface) {
+        let panel = self.shell.pop.menu.is_some() || self.dock_board_open();
+        if !panel
+            && self.focus.pressed.is_none()
+            && let Some((at, words)) = self.dock_note()
+        {
+            self.title_note(s, ("dock", at.x, at.width), at, &words)
         }
     }
     /// The status line: faces, the channel, the clock or what is wrong.
@@ -665,7 +734,7 @@ impl ChatScene {
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
-    use stellarr_client::voice::{Update, fixture};
+    use stellarr_client::voice::{Update, fixture, keys::TALK};
     pub(crate) fn call(w: u32, h: u32) -> ChatScene {
         let mut scene = ChatScene::new(w, h, 12);
         scene.voice = Some(fixture());
@@ -857,6 +926,42 @@ pub(super) mod tests {
         scene.voice.as_mut().unwrap().capture(None);
         scene.voice_update(Update::Unsteady(2, false));
         assert_eq!(headline(scene.voice.as_ref().unwrap()), None);
+    }
+    #[test]
+    fn a_resting_pointer_learns_what_the_docks_buttons_do() {
+        let mut scene = call(1280, 800);
+        let note = |scene: &mut ChatScene, c: Call| {
+            let list = scene.dock_layout().0;
+            let r = list.into_iter().find(|b| b.0 == c).unwrap().1;
+            scene.event(Event::Move(r.x + 3, r.y + 3), 0);
+            scene.dock_note().map(|n| n.1)
+        };
+        let says = |words: &str| Some(words.to_owned());
+        assert_eq!(note(&mut scene, Call::Mic), says("Wyłącz wyciszenie"));
+        press(&mut scene, Call::Mic);
+        assert_eq!(note(&mut scene, Call::Mic), says("Wycisz"));
+        assert_eq!(note(&mut scene, Call::Sound), says("Wycisz dźwięk"));
+        press(&mut scene, Call::Sound);
+        assert_eq!(note(&mut scene, Call::Sound), says("Włącz dźwięk"));
+        assert_eq!(note(&mut scene, Call::Hang), says("Rozłącz"));
+        // The line says where it leads only once it is a way back.
+        assert_eq!(note(&mut scene, Call::Status), None);
+        scene.voice.as_mut().unwrap().capture(Some(Source::Screen));
+        assert_eq!(note(&mut scene, Call::Status), says("Wróć do kanału"));
+        assert_eq!(
+            note(&mut scene, Call::Screen),
+            says("Zakończ udostępnianie")
+        );
+        // Push to talk adds the key that opens the microphone, if any does.
+        scene.voice.as_mut().unwrap().toggle_talk_mode();
+        let words = note(&mut scene, Call::Mic).unwrap();
+        assert!(words.contains("Brak klawisza mówienia"), "{words}");
+        let v = scene.voice.as_mut().unwrap();
+        let key = v.keys.0[0].take();
+        v.keys.assign(TALK, key).unwrap();
+        let held = format!("przytrzymaj {}", talk_key(v));
+        let words = note(&mut scene, Call::Mic).unwrap();
+        assert!(words.ends_with(&held), "{words}");
     }
     #[test]
     fn voice_clock_tells_the_links_quality_and_round_trip() {

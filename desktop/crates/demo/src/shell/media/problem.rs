@@ -22,7 +22,7 @@ fn action_face() -> Face {
 }
 
 /// A way out of a problem: one of the notice's buttons.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Fix {
     /// Starts the camera or share that failed again.
     Retry,

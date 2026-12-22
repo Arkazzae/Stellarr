@@ -9,7 +9,7 @@ use stellarr_ui::{
     text::{Face, LineBox, centred, centred_in, line_count},
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Menu {
     Mic,
     Camera,
