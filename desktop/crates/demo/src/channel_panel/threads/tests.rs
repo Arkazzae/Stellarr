@@ -1249,6 +1249,28 @@ fn tab_walks_the_reader_in_the_web_order_and_keys_press_its_buttons() {
 }
 
 #[test]
+fn tab_leaves_a_thread_beside_the_room_and_a_reader_has_both() {
+    use crate::accessibility::{Snapshot, Target};
+    let mut c = scene(1440, 900);
+    load(&mut c, false, 3);
+    c.panel.stop = Some(Hit::Expand);
+    c.event(Event::Tab { reverse: true }, 0);
+    assert!(c.panel.reading() && !c.panel.focused);
+    let page = Target::Shell(c.focus.focused.expect("a control of the page"));
+    let tree = Snapshot::new(1., None, Some(&c));
+    let lit: Vec<_> = tree.items.iter().filter(|i| i.focused).collect();
+    assert!(lit.len() == 1 && *lit[0].target() == page);
+    assert!(
+        tree.items
+            .iter()
+            .any(|i| matches!(i.target(), Target::Thread(_)))
+    );
+    // On from there, the thread is next.
+    c.event(Event::Tab { reverse: false }, 0);
+    assert!(c.panel.focused && c.panel.stop == Some(Hit::Expand));
+}
+
+#[test]
 fn links_and_covered_spoilers_in_a_thread_take_the_keyboard() {
     use crate::accessibility::{Snapshot, Target};
     use crate::inline::stops::Stop;

@@ -10,9 +10,9 @@ use crate::language::filled;
 use accesskit::{Live, Role};
 
 impl ChatScene {
-    /// The open list panel holds the keyboard, not the shell.
+    /// The open panel or thread holds the keyboard, not the shell.
     pub(crate) fn panel_has_focus(&self) -> bool {
-        self.panel.open && !self.panel.reading() && self.panel.focused
+        self.panel.open && self.panel.focused
     }
     pub(crate) fn blur_panel(&mut self) {
         self.panel.focused = false;

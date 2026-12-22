@@ -7,8 +7,10 @@
 use super::*;
 use accesskit::{Action as Request, HasPopup, Live, Node, Role, Toggled};
 use chat_ops::ActivityLayer;
+use parts::Part;
 
 pub(crate) mod live;
+pub(crate) mod parts;
 pub(crate) mod typed;
 
 pub(super) fn fresh_scope() -> u64 {
@@ -65,6 +67,8 @@ pub(super) enum Target {
     CommandSheet(suggestions::Stop),
     /// The card of a new time, named by the month it shows.
     Month,
+    /// A part of the window, such as its list of people.
+    Part(parts::Part),
     /// A row of the list dialog.
     Tool(usize),
     /// A place in the panel of GIFs.
@@ -773,17 +777,24 @@ impl ChatScene {
         if !self.shell.drawer && !self.overlay() && self.accessible_command_sheet(tree) {
             return;
         }
-        // The thread reader is read on its own, its buttons and its field.
         let call = self.room_in_call();
-        if self.panel.reading() && !call {
-            return self.accessible_thread(tree);
-        }
         let g = &self.geometry;
-        if self.panel.open && !self.panel.docked(g.w) && !call {
-            // The drawer covers the room, so only the panel is read.
-            self.accessible_panel(tree);
-            return;
+        // What the rail or the people cover as a drawer does not have the
+        // keyboard either.
+        let aside = self.panel.open && !call && !self.shell.drawer && !self.overlay();
+        if aside && !self.panel.docked(g.w) {
+            // The panel covers the room, so only it is read.
+            let thread = self.panel.reading();
+            let part = if thread { Part::Thread } else { Part::Panel };
+            self.accessible_part(tree, part, self.panel_rect());
+            tree.enter();
+            return if thread {
+                self.accessible_thread(tree)
+            } else {
+                self.accessible_panel(tree)
+            };
         }
+        let aside = aside && self.panel_has_focus();
         let window = Rect::new(0, 0, g.w, g.h);
         let controls = self.controls();
         let shifted = self.shifted_rail(&controls);
@@ -792,9 +803,34 @@ impl ChatScene {
         // An activity in the room column lies over the room's own controls;
         // the drawer lies over it, the rail's footer included.
         let under = self.activity_room().filter(|_| !self.shell.drawer);
-        // The list over the message field comes before it.
-        let picked = self.accessible_suggestions(tree);
+        let members = self.roster_shown();
+        let parts = self.accessible_parts(tree, list);
+        let room = parts.at(Part::Room);
+        let talk = room.is_some() && !call && !self.no_text() && under.is_none();
+        if room.is_some() && under.is_none() {
+            tree.inside = room;
+            self.accessible_title(tree);
+        }
+        let (mut log, mut picked) = (None, None);
         for &(c, mut r) in list {
+            let part = Part::of(c, members);
+            // The messages stand under the header, before the field and the
+            // list over it.
+            if talk
+                && part == Part::Room
+                && log.is_none()
+                && !matches!(
+                    c,
+                    Menu | Notifications | History | Roster | Search | Query | Prev | Next | Close
+                )
+            {
+                tree.inside = room;
+                log = Some(self.accessible_part(tree, Part::Log, g.viewport));
+                if !self.panel.reading() {
+                    picked = self.accessible_suggestions(tree);
+                }
+            }
+            tree.inside = parts.at(part);
             if let Some((r, line)) = self.dock_words(c, r) {
                 tree.plain(Target::Read, r, line);
             }
@@ -1016,7 +1052,7 @@ impl ChatScene {
             };
             let focused = match self.channel_menu_lit() {
                 Some(k) => c == RailMenu(k as u8),
-                None => self.focus.focused == Some(c) && !self.panel_has_focus(),
+                None => self.focus.focused == Some(c) && !aside,
             };
             let node = tree.control(Target::Shell(c), r, role, name, focused);
             match c {
@@ -1111,18 +1147,25 @@ impl ChatScene {
             }
         }
         if self.rail_shown() {
+            tree.inside = parts.at(Part::Rail);
             self.accessible_drag(tree);
         }
-        if !self.overlay() && !self.shell.drawer {
-            self.accessible_title(tree);
-        }
         if call {
+            tree.inside = room;
             return self.accessible_call(tree);
         }
-        self.accessible_panel(tree);
-        if self.overlay() || self.shell.drawer || self.no_text() || under.is_some() {
+        if let Some(thread) = parts.at(Part::Thread) {
+            tree.inside = Some(thread);
+            self.accessible_thread(tree);
+        } else if let Some(panel) = parts.at(Part::Panel) {
+            tree.inside = Some(panel);
+            self.accessible_panel(tree);
+        }
+        if !talk {
             return;
         }
+        tree.inside = room;
+        tree.inside = log.or_else(|| Some(self.accessible_part(tree, Part::Log, g.viewport)));
         let (front, v) = (self.channel_front(), g.viewport);
         for i in front.timeline.visible() {
             self.accessible_message(tree, &front, i);
@@ -1151,7 +1194,7 @@ impl ChatScene {
                 Preview(..) => Role::Link,
                 _ => Role::Button,
             };
-            let focused = self.focus.focused == Some(c) && !self.panel_has_focus();
+            let focused = self.focus.focused == Some(c) && !aside;
             let node = tree.control(Target::Shell(c), r, role, &name, focused);
             if role == Role::Link {
                 node.add_action(Request::Click);
@@ -1249,12 +1292,10 @@ mod tests {
                 .iter()
                 .any(|i| matches!(i.target, Target::Shell(Person(_))))
         );
-        assert!(
-            roster
-                .items
-                .iter()
-                .all(|i| matches!(i.target, Target::Shell(Roster | Person(_))))
-        );
+        assert!(roster.items.iter().all(|i| matches!(
+            i.target,
+            Target::Shell(Roster | Person(_)) | Target::Part(_)
+        )));
     }
 
     #[test]

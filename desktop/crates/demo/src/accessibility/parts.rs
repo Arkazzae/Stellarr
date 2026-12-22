@@ -1,0 +1,162 @@
+//! The parts of the window a reader can go to one by one, as the web's page
+//! has them: its landmarks, in the page's order, and what lies over them.
+use super::*;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Part {
+    Servers,
+    Rail,
+    Room,
+    /// The channel's messages, inside `Room`.
+    Log,
+    Thread,
+    Panel,
+    People,
+    /// A channel's menu, and the panel of the call's dock.
+    Menu,
+    Pop,
+}
+/// The ones beside each other in the window, first to last.
+const ORDER: [Part; 8] = [
+    Part::Servers,
+    Part::Rail,
+    Part::Room,
+    Part::Thread,
+    Part::Panel,
+    Part::People,
+    Part::Menu,
+    Part::Pop,
+];
+
+impl Part {
+    /// The part a control of the window stands in. `members` says that the
+    /// list of people is there, with the button that hides it.
+    pub(super) fn of(c: Control, members: bool) -> Self {
+        use Control::*;
+        use shell::Call as In;
+        match c {
+            Server(_) | Social | Directory | Launch(_) => Self::Servers,
+            RailMenu(_) => Self::Menu,
+            Call(In::Pick(_) | In::More(_) | In::Footer | In::Pop) => Self::Pop,
+            Events | Group(_) | VoiceGroup | Channel(_) | ThreadList(_) | ThreadRow(..)
+            | ChannelCog(_) | Voice(_) | VoiceCog(_) | VoiceMark(_) | Occupant(..)
+            | RailSettings(_) | Manage | Invite | RailActivity | RailActivityClose | Call(_)
+            | AccountMenu | Admin => Self::Rail,
+            Person(_) | PersonMore(_) => Self::People,
+            Roster if members => Self::People,
+            _ => Self::Room,
+        }
+    }
+    fn role(self) -> Role {
+        match self {
+            Self::Servers | Self::Rail => Role::Navigation,
+            Self::Room => Role::Main,
+            Self::Log => Role::Log,
+            Self::Thread | Self::Panel | Self::People => Role::Complementary,
+            Self::Menu => Role::Menu,
+            Self::Pop => Role::Group,
+        }
+    }
+}
+
+/// Where each part that is on screen stands in the tree.
+#[derive(Default)]
+pub(super) struct Parts(Vec<(Part, usize)>);
+impl Parts {
+    pub(super) fn at(&self, part: Part) -> Option<usize> {
+        self.0.iter().find(|(p, _)| *p == part).map(|(_, k)| *k)
+    }
+}
+
+impl ChatScene {
+    /// The parts that `list` or the room beside it fills, empty yet.
+    pub(super) fn accessible_parts(&self, tree: &mut Snapshot, list: &[(Control, Rect)]) -> Parts {
+        let g = &self.geometry;
+        let mut parts = Parts::default();
+        let room = !self.overlay() && !self.shell.drawer;
+        let aside = room && !self.room_in_call() && self.panel.docked(g.w);
+        let members = self.roster_shown();
+        for part in ORDER {
+            let held = list.iter().filter(|(c, _)| Part::of(*c, members) == part);
+            let r = match part {
+                Part::Room => room.then(|| Rect::new(g.viewport.x, 0, g.viewport.width, g.h)),
+                Part::Thread | Part::Panel => {
+                    let there = aside && self.panel.reading() == (part == Part::Thread);
+                    there.then(|| self.panel_rect())
+                }
+                _ => held.map(|(_, r)| *r).reduce(Rect::union),
+            };
+            if let Some(r) = r {
+                parts.0.push((part, self.accessible_part(tree, part, r)));
+            }
+        }
+        parts
+    }
+    /// One part by its name on the web; the room has none there.
+    pub(super) fn accessible_part(&self, tree: &mut Snapshot, part: Part, r: Rect) -> usize {
+        let mut node = Node::new(part.role());
+        match part {
+            Part::Servers => node.set_label(web!("shell.serversAndMessages")),
+            Part::Rail => node.set_label(web!("shell.serverAndChannels")),
+            Part::Room => {}
+            Part::Log => {
+                let channel = self.channel(self.active);
+                node.set_label(tr_fmt!(
+                    "Wiadomości na #{channel}",
+                    "Messages in #{channel}",
+                    "Nachrichten in #{channel}"
+                ));
+            }
+            Part::Thread => node.set_label(web!("room.thread")),
+            Part::Panel => node.set_label(web!("room.channelMaterials")),
+            Part::People => node.set_label(web!("roster.people")),
+            Part::Menu => node.set_label(self.channel_menu_name().unwrap_or_default()),
+            Part::Pop => {
+                if let Some(menu) = self.shell.pop.menu {
+                    node.set_label(menu.label())
+                }
+            }
+        }
+        tree.plain(Target::Part(part), r, node);
+        tree.items.len() - 1
+    }
+}
+
+/// From the servers to the people, a reader has the window's parts as the
+/// web's page has them, with the messages before the field.
+#[test]
+fn the_window_reads_part_by_part_in_the_pages_order() {
+    use Control::*;
+    let mut c = crate::roster::tests::people(1440, 900);
+    c.servers(vec!["Klub Nocny".into()], 0);
+    let tree = Snapshot::new(1., None, Some(&c));
+    let parts: Vec<_> = tree
+        .items
+        .iter()
+        .filter(|i| i.inside.is_none())
+        .filter_map(|i| match i.target {
+            Target::Part(p) => Some(p),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(parts, [Part::Servers, Part::Rail, Part::Room, Part::People]);
+    // The part named by each item around this one, from the inside out.
+    let around = |target: &Target| -> Vec<&str> {
+        let item = tree.items.iter().find(|i| i.target == *target);
+        let mut at = item.unwrap_or_else(|| panic!("not there")).inside;
+        let mut names = vec![];
+        while let Some(k) = at {
+            names.push(tree.items[k].node.label().unwrap_or_default());
+            at = tree.items[k].inside;
+        }
+        names
+    };
+    let of = |c| around(&Target::Shell(c));
+    assert_eq!(of(Server(0)), [web!("shell.serversAndMessages")]);
+    assert_eq!(of(Channel(0)), [web!("shell.serverAndChannels")]);
+    assert_eq!(of(Person(0)), [web!("roster.people")]);
+    assert_eq!(of(Input), [""]);
+    let place = |t: &Target| tree.items.iter().position(|i| i.target == *t);
+    let log = place(&Target::Part(Part::Log));
+    assert!(place(&Target::Shell(History)) < log && log < place(&Target::Shell(Input)));
+}

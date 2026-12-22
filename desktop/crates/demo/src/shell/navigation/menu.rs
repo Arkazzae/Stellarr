@@ -60,6 +60,17 @@ impl ChatScene {
         let j = nav.layout.rooms.iter().position(|r| r.id == menu.id)?;
         Some((nav, j))
     }
+    /// What the web calls the open menu: the kind of its channel and its name.
+    pub(crate) fn channel_menu_name(&self) -> Option<String> {
+        let (nav, j) = self.menu_room()?;
+        let room = &nav.layout.rooms[j];
+        let kind = if room.kind == "text" {
+            web!("channel.channel")
+        } else {
+            web!("channel.voice")
+        };
+        Some(format!("{kind} {}", room.name))
+    }
     /// The text channel index of a room, for its unread count.
     fn text_index(nav: &Navigation, j: usize) -> Option<usize> {
         nav.groups

@@ -54,7 +54,7 @@ impl Rect {
     }
 
     /// The smallest rectangle around both.
-    pub(crate) fn union(self, other: Self) -> Self {
+    pub fn union(self, other: Self) -> Self {
         let (x, y) = (self.x.min(other.x), self.y.min(other.y));
         let end = |at: i32, size: u32| i64::from(at) + i64::from(size);
         let right = end(self.x, self.width).max(end(other.x, other.width));

@@ -1244,6 +1244,7 @@ macro_rules! web {
     ("recorder.tooShort") => { tr!("Nagranie jest zbyt krótkie. Przytrzymaj chwilę i spróbuj ponownie.", "The recording is too short. Hold for a moment and try again.", "Die Aufnahme ist zu kurz. Halten Sie für einen Moment und versuchen Sie es erneut.") };
     ("recorder.unavailable") => { tr!("Nagrywanie niedostępne", "Recording unavailable", "Aufnahme nicht verfügbar") };
     ("room.cameraSettings") => { tr!("Ustawienia kamery", "Camera settings", "Kameraeinstellungen") };
+    ("room.channelMaterials") => { tr!("Materiały z kanału", "Channel materials", "Inhalte des Kanals") };
     ("room.channelPanel") => { tr!("Panel kanału", "Channel panel", "Kanalleiste") };
     ("room.closePanel") => { tr!("Zamknij panel", "Close panel", "Seitenleiste schließen") };
     ("room.closeThread") => { tr!("Zamknij wątek", "Close thread", "Thread schließen") };
@@ -1621,6 +1622,7 @@ macro_rules! web {
     ("shell.sectionCancelled") => { tr!("Anulowano przestawianie sekcji.", "Section reordering cancelled.", "Sortieren der Bereiche abgebrochen.") };
     ("shell.sectionHandle") => { tr!("sekcja do przestawienia", "sortable section", "Sortierbarer Abschnitt") };
     ("shell.sectionInstructions") => { tr!("Naciśnij spację, aby podnieść sekcję. Strzałkami przesuń ją, spacją upuść, Escape anuluje.", "Press Space to pick up the section. Use the arrows to move it, Space to drop it, Escape to cancel.", "Drücken Sie den Bereich, um den Abschnitt aufzunehmen. Verwenden Sie die Pfeile, um es zu bewegen, Leerzeichen, um es fallen zu lassen, Escape, um es abzubrechen.") };
+    ("shell.serverAndChannels") => { tr!("Serwer i kanały", "Server and channels", "Server und Kanäle") };
     ("shell.serverCreateFailed") => { tr!("Nie udało się utworzyć serwera. Sprawdź dane i spróbuj ponownie.", "Could not create the server. Check the details and try again.", "Der Server konnte nicht erstellt werden. Überprüfen Sie die Details und versuchen Sie es erneut.") };
     ("shell.serverDescription") => { tr!("Opis", "Description", "Beschreibung") };
     ("shell.serverDescriptionPlaceholder") => { tr!("Dla kogo jest ten serwer?", "Who is this server for?", "Für wen ist dieser Server?") };
@@ -1629,6 +1631,7 @@ macro_rules! web {
     ("shell.serverName") => { tr!("Nazwa serwera", "Server name", "Servername") };
     ("shell.serverNameDetail") => { tr!("Od 1 do 80 znaków.", "Between 1 and 80 characters.", "Zwischen 1 und 80 Zeichen.") };
     ("shell.serverNamePlaceholder") => { tr!("Nocna zmiana", "Night shift", "Nachtschicht") };
+    ("shell.serversAndMessages") => { tr!("Serwery i wiadomości prywatne", "Servers and direct messages", "Server und Direktnachrichten") };
     ("shell.starterChannelsClash") => { tr!("Kanał tekstowy i głosowy nie mogą mieć tej samej nazwy.", "The text and voice channels cannot share a name.", "Die Text- und Sprachkanäle können keinen Namen teilen.") };
     ("shell.starterChannelsNote") => { tr!("Te kanały powstaną od razu. Kolejne dodasz w każdej chwili.", "These channels are created right away. You can add more at any time.", "Diese Kanäle werden sofort erstellt. Sie können jederzeit mehr hinzufügen.") };
     ("shell.starterTextChannel") => { tr!("Kanał tekstowy", "Text channel", "Textkanal") };

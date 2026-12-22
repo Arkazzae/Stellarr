@@ -133,6 +133,15 @@ impl ChatScene {
                 .iter()
                 .position(|s| *s == self.panel.stop)
                 .unwrap_or(0);
+            // Beside the room the thread is one stop in the page's ring, as
+            // the channel's panel is.
+            let edge = if *reverse { 0 } else { n - 1 };
+            if at == edge && self.panel.docked(self.geometry.w) {
+                self.blur_panel();
+                self.panel.stop = None;
+                self.focus_shown(self.next(None, *reverse));
+                return Some(true);
+            }
             self.panel.stop = stops[if *reverse {
                 (at + n - 1) % n
             } else {
