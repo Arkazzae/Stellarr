@@ -91,7 +91,7 @@ fn reach(update: &Update) -> Option<Cause> {
         | Update::Threads(..)
         | Update::ThreadChanged(..)
         | Update::Scheduled(_)
-        | Update::Meeting(_)
+        | Update::Heard(_)
         | Update::Post(_)
         | Update::Gif(_)
         | Update::Presence(..)
@@ -2168,9 +2168,9 @@ impl Session {
                     chat.hear_scheduled(change);
                 }
             }
-            Update::Meeting(heard) => {
+            Update::Heard(heard) => {
                 if let Some(chat) = &mut self.chat {
-                    chat.hear_meeting(heard);
+                    chat.hear(heard);
                 }
             }
             Update::Refreshed(response) => {

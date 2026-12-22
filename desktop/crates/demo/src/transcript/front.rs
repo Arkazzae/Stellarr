@@ -152,9 +152,19 @@ impl ChatScene {
     fn lay_bar(&mut self, on: bool) {
         let column = self.geometry.column();
         self.geometry.bar = if on { shell::BAR } else { 0 };
+        self.pad_rooms();
         self.fit_inline_edit();
         if self.geometry.column() != column {
             self.measure_rooms();
+        }
+    }
+    /// Puts the transcript's space around every room's rows, with this
+    /// reader's own commands in it under the last one.
+    pub(crate) fn pad_rooms(&mut self) {
+        let (lead, tail) = self.geometry.around(self.appearance.style);
+        for i in 0..self.rooms.len() {
+            let tail = tail + self.given_height(i);
+            self.rooms[i].timeline.set_padding((lead, tail));
         }
     }
     /// Measures every room's rows again for the column and the type of now.

@@ -16,7 +16,6 @@ impl ChatScene {
         p.commands |= c.commands;
         p.events |= c.events;
         p.inbox |= c.inbox;
-        p.outcome |= c.outcome;
         p.emoji |= c.emoji;
         p.activity |= c.activity;
         if c.activity {
@@ -24,6 +23,9 @@ impl ChatScene {
         }
         if c.board {
             self.shell.board.asked = false;
+        }
+        if c.given {
+            self.given.doubt();
         }
     }
 
@@ -287,7 +289,6 @@ fn refresh_without_replaying_writes_or_replacing_drafts() {
     c.invalidate(Changes {
         inbox: true,
         events: true,
-        outcome: true,
         ..Default::default()
     });
     let badge = c.reads("me", "server", &channels, false).pop().unwrap();
@@ -326,29 +327,4 @@ fn refresh_without_replaying_writes_or_replacing_drafts() {
     c.refreshed(&channels, menu, Ok(Page::Agenda(page(0))));
     assert_eq!(c.tools.edit.body, "draft");
     assert_eq!(c.inbox_unread, 0);
-    c.admin_result(Panel::Interaction("abc".into(), "pending".into()));
-    let outcome = c
-        .reads("me", "server", &channels, false)
-        .into_iter()
-        .find(|r| r.target == Target::Outcome("abc".into()))
-        .unwrap();
-    c.refreshed(
-        &channels,
-        outcome.clone(),
-        Ok(Page::Admin(Panel::Interaction(
-            "abc".into(),
-            "answered".into(),
-        ))),
-    );
-    assert_eq!(c.tools.title, "Bot odpowiedział");
-    c.refreshed(
-        &channels,
-        outcome,
-        Ok(Page::Admin(Panel::Interaction(
-            "abc".into(),
-            "pending".into(),
-        ))),
-    );
-    assert_eq!(c.tools.title, "Bot odpowiedział");
-    assert!(c.take_action().is_none());
 }

@@ -17,7 +17,9 @@ pub struct Changes {
     pub account_queue: bool,
     pub events: bool,
     pub commands: bool,
-    pub outcome: bool,
+    /// The connection is back, so a command that was given may have ended
+    /// meanwhile; the hub does not say it again.
+    pub given: bool,
     pub emoji: bool,
     pub board: bool,
     pub activity: bool,
@@ -29,7 +31,7 @@ impl Changes {
             account_queue: true,
             events: true,
             commands: true,
-            outcome: true,
+            given: true,
             emoji: true,
             board: true,
             activity: true,
@@ -56,9 +58,6 @@ impl Changes {
             "EventChanged" if server() && id("id") => self.events = true,
             "EventSignupChanged" if id("eventId") && id("occurrenceId") => self.events = true,
             "ChannelCommandsChanged" if server() => self.commands = true,
-            "CommandFinished" if id("interactionId") && data["channelId"] == scope.channel_id => {
-                self.outcome = true
-            }
             "EmojiChanged" if data.is_object() && (data.get("serverId").is_none() || server()) => {
                 self.emoji = true
             }
@@ -101,12 +100,14 @@ impl Queued {
     }
 }
 
-/// What the hub says of an event: how it stands for everyone, or the
-/// reader's own place in it. A card on screen takes it as it comes.
+/// What the hub says of an event, how it stands for everyone or the reader's
+/// own place in it, and how a command the reader gave ended. The card or the
+/// line on screen takes it as it comes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Heard {
     Event(Box<agenda::Meeting>),
     Signup(agenda::Signup),
+    Command(admin::commands::Interaction),
 }
 impl Heard {
     /// None for another event, or for one that does not hold together: the
@@ -115,6 +116,9 @@ impl Heard {
         match name {
             "EventChanged" => serde_json::from_value(data.clone()).ok().map(Self::Event),
             "EventSignupChanged" => serde_json::from_value(data.clone()).ok().map(Self::Signup),
+            "CommandFinished" => admin::commands::Interaction::read(data, "outcome")
+                .filter(|i| i.outcome != admin::commands::Outcome::Pending)
+                .map(Self::Command),
             _ => None,
         }
     }
@@ -129,7 +133,6 @@ pub enum Target {
     People(agenda::events::Version, Option<String>),
     Commands,
     Suggestions(u64),
-    Outcome(String),
     Emoji,
     Reactions(String),
     Soundboard,
@@ -149,7 +152,6 @@ impl Target {
             Self::AccountQueue => c.account_queue,
             Self::Events | Self::Meeting(_) | Self::People(..) => c.events,
             Self::Commands | Self::Suggestions(_) => c.commands,
-            Self::Outcome(_) => c.outcome,
             Self::Emoji | Self::Reactions(_) => c.emoji,
             // Nothing announces it; the settings ask when they open.
             Self::Delivery => false,
@@ -212,11 +214,6 @@ impl Read {
             People(v, cursor) => A::Calendar(Action::People(v.clone(), cursor.clone())),
             Commands | Suggestions(_) => {
                 return admin::execute(api, scope, admin::Request::Commands)
-                    .await
-                    .map(Page::Admin);
-            }
-            Outcome(id) => {
-                return admin::execute(api, scope, admin::Request::Status(id.clone()))
                     .await
                     .map(Page::Admin);
             }
@@ -311,10 +308,6 @@ fn burst_coalesces_and_invites_cross_servers_without_retargeting_reads() {
         ),
         ("EventChanged", json!({"serverId":"other","id":"e"})),
         ("ChannelCommandsChanged", json!({"serverId":"other"})),
-        (
-            "CommandFinished",
-            json!({"channelId":"other","interactionId":"i"}),
-        ),
         ("EmojiChanged", json!({"serverId":"other"})),
     ] {
         assert!(!c.record(&s, name, &data));
@@ -330,10 +323,6 @@ fn burst_coalesces_and_invites_cross_servers_without_retargeting_reads() {
             json!({"eventId":"e","occurrenceId":"o"}),
         ),
         ("ChannelCommandsChanged", json!({"serverId":"here"})),
-        (
-            "CommandFinished",
-            json!({"channelId":"room","interactionId":"i","outcome":"answered"}),
-        ),
         ("EmojiChanged", json!({})),
         ("SoundboardChanged", json!({"serverId":"here"})),
         (
@@ -345,11 +334,13 @@ fn burst_coalesces_and_invites_cross_servers_without_retargeting_reads() {
             assert!(c.record(&s, name, &data));
         }
     }
-    // Only a reconnect marks the scheduled lists; their events carry rows.
+    // Only a reconnect marks the scheduled lists, whose events carry rows,
+    // and the commands given, whose ends come as they are.
     assert_eq!(
         c,
         Changes {
             account_queue: false,
+            given: false,
             ..Changes::all()
         }
     );

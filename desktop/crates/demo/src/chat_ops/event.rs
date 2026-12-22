@@ -494,7 +494,7 @@ impl Card {
             .collect()
     }
 }
-fn moved(r: Rect, x: i32, y: i32) -> Rect {
+pub(super) fn moved(r: Rect, x: i32, y: i32) -> Rect {
     Rect::new(r.x + x, r.y + y, r.width, r.height)
 }
 
@@ -600,11 +600,13 @@ impl Meetings {
 }
 
 impl ChatScene {
-    /// What the hub says of an event or of the reader's place in it.
-    pub fn hear_meeting(&mut self, heard: Heard) {
+    /// What the hub says of an event, of the reader's place in it or of a
+    /// command the reader gave.
+    pub fn hear(&mut self, heard: Heard) {
         match heard {
             Heard::Event(event) => self.meetings.hear(&event),
             Heard::Signup(change) => self.meetings.place(&change),
+            Heard::Command(end) => return self.command_ended(end),
         }
         self.sync_events();
     }

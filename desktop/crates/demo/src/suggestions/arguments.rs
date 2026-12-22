@@ -3,7 +3,7 @@
 //! Shift+Tab move between the chips. A person is picked from the list "@"
 //! opens; typing over a picked person lets go of them.
 use super::commands::{Base, Flow, SLIDE};
-use super::registry::Entry;
+use super::registry::{Entry, What};
 use super::*;
 use crate::accessibility::typed::Wrap;
 use crate::composer::{self, Go, Look, Site};
@@ -154,8 +154,11 @@ impl Active {
     pub fn into_base(self) -> Base {
         self.base
     }
+    /// What is typed in the argument with the keys. A bot's command may
+    /// have none.
     fn words(&self) -> &str {
-        &self.fields[self.current].words.body
+        let field = self.fields.get(self.current);
+        field.map_or("", |field| &field.words.body)
     }
     fn typed<'a>(&'a self, i: usize, ime: &'a str, face: Face) -> Typed<'a> {
         Typed {
@@ -188,7 +191,8 @@ impl Active {
         self.dismissed
     }
     fn problem(&self) -> Option<&'static str> {
-        self.entry.problem(self.current, self.words())
+        let there = self.current < self.fields.len();
+        there.then(|| self.entry.problem(self.current, self.words()))?
     }
     /// Everything it needs is there, and all of it can be used.
     fn ready(&self) -> bool {
@@ -310,11 +314,27 @@ impl ChatScene {
             return Some(Part::Cancel);
         }
         if laid.run.contains(x, y) {
-            return active.ready().then_some(Part::Run);
+            return self.runs(active).then_some(Part::Run);
         }
         let mut chips = laid.chips.iter();
         let i = chips.position(|(r, _)| r.contains(x, y))?;
         laid.view.contains(x, y).then_some(Part::Chip(i))
+    }
+    /// It can be run: everything is there, and no command is on its way.
+    fn runs(&self, active: &Active) -> bool {
+        active.ready() && self.suggestions.out.is_none()
+    }
+    /// Puts back a command as it was typed, with the draft it finds.
+    pub(super) fn begin_with(&mut self, entry: Entry, base: Base, values: &[String]) {
+        self.begin(entry, base, true);
+        let Some(active) = &mut self.suggestions.active else {
+            return;
+        };
+        for (field, value) in active.fields.iter_mut().zip(values) {
+            field.words = Draft::kept(value);
+        }
+        self.follow_argument();
+        self.refit();
     }
     /// Puts the command in the field to be given its arguments; `base` is
     /// the draft it leaves.
@@ -400,26 +420,42 @@ impl ChatScene {
         let Some(active) = &mut self.suggestions.active else {
             return;
         };
-        active.current = if on {
-            (active.current + 1).min(active.fields.len() - 1)
+        let to = if on {
+            active.current + 1
         } else {
             active.current.saturating_sub(1)
         };
+        self.go_to(to);
+    }
+    /// Gives the keys to argument `i`, or to the last one.
+    pub(super) fn go_to(&mut self, i: usize) {
+        let Some(active) = &mut self.suggestions.active else {
+            return;
+        };
+        active.current = i.min(active.fields.len().saturating_sub(1));
         // A picked person closes the list even where the keys stay.
         active.seen = None;
         self.follow_argument();
         self.refit();
     }
     fn edit_argument(&mut self, edit: impl FnOnce(&mut Draft, usize) -> Option<String>) {
+        let sent = self.suggestions.out.is_some();
         let Some(active) = &mut self.suggestions.active else {
             return;
         };
-        let most = active.entry.args[active.current].most;
-        let field = &mut active.fields[active.current];
+        let i = active.current;
+        let (Some(arg), Some(field)) = (active.entry.args.get(i), active.fields.get_mut(i)) else {
+            return;
+        };
         let before = field.words.body.clone();
-        let copied = edit(&mut field.words, most);
+        let copied = edit(&mut field.words, arg.most);
         if field.words.body != before {
-            field.person = None;
+            if sent {
+                // Read only while the server takes it.
+                field.words = Draft::kept(&before);
+            } else {
+                field.person = None;
+            }
         }
         if let Some(copied) = copied {
             self.action = Some(Action::Copy(copied));
@@ -428,8 +464,14 @@ impl ChatScene {
         self.refit();
     }
     fn run_active(&mut self) {
-        if !self.command().is_some_and(Active::ready) {
+        let Some(active) = self.command().filter(|active| self.runs(active)) else {
             return;
+        };
+        // A bot's command stays in the field until the server has taken it.
+        if let What::Bot(command) = &active.entry.what {
+            let typed = active.fields.iter().map(|field| field.words.body.clone());
+            let (command, base) = (command.clone(), active.base.clone());
+            return self.give_command(&command, &typed.collect::<Vec<_>>(), base);
         }
         let Some(active) = self.suggestions.active.take() else {
             return;
@@ -584,7 +626,7 @@ impl ChatScene {
         ] {
             let on = keys && active.held == Some(part);
             let node = tree.control(Target::Argument(part), r, Role::Button, name, on);
-            if part == Part::Run && !active.ready() {
+            if part == Part::Run && !self.runs(active) {
                 node.set_disabled();
             }
         }
@@ -595,7 +637,7 @@ impl ChatScene {
         let there = self.command().is_some_and(|active| match part {
             Part::Chip(i) => i < active.fields.len(),
             Part::Cancel => true,
-            Part::Run => active.ready(),
+            Part::Run => self.runs(active),
         });
         if !there || !self.preedit.is_empty() {
             return false;
@@ -644,7 +686,9 @@ impl ChatScene {
         let Some(active) = &mut self.suggestions.active else {
             return;
         };
-        let field = &mut active.fields[active.current];
+        let mut nothing = Field::default();
+        let field = active.fields.get_mut(active.current);
+        let field = field.unwrap_or(&mut nothing);
         if field.person.is_some() {
             *field = Field::default();
             self.follow_argument();
@@ -720,7 +764,7 @@ impl ChatScene {
             hover: hot == Some(Part::Run),
             ..Look::default()
         };
-        let go = if active.ready() {
+        let go = if self.runs(active) {
             Go::Ready
         } else {
             Go::Waiting

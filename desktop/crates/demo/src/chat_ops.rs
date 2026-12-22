@@ -26,6 +26,7 @@ pub(crate) use event::{
     words::coming as coming_events,
 };
 mod form;
+pub(crate) mod given;
 mod integration;
 mod live;
 mod memo;
@@ -39,7 +40,7 @@ mod servers;
 mod settings;
 pub(crate) mod sheet;
 use std::{path::PathBuf, sync::Arc};
-use stellarr_client::chat_ops::{admin::BotCommand, moderation::Task};
+use stellarr_client::chat_ops::moderation::Task;
 use stellarr_client::{
     Message as Wire,
     chat_ops::{Op, ResultView},
@@ -480,17 +481,6 @@ impl ChatScene {
         let op = Op::Agenda(Request::Calendar(Calendar::Compose));
         self.ask_at_once(web!("composer.event.title"), op)
     }
-    /// A bot's command goes to its bot, and a refusal is said in the dialog,
-    /// where it can be sent again.
-    pub(super) fn send_to_bot(&mut self, command: &BotCommand, given: &[String]) {
-        match command.invoke(given, new_message_id()) {
-            Ok(request) => {
-                let title = format!("/{} · {}", command.name, command.bot.name);
-                self.ask_at_once(&title, Op::Admin(request))
-            }
-            Err(why) => self.notice(language::worker_message(why)),
-        }
-    }
     /// Opens a dialog on a request already on its way.
     fn ask_at_once(&mut self, title: &str, op: Op) {
         self.tools = Tools::default();
@@ -503,13 +493,16 @@ impl ChatScene {
         self.tools.watch == Some(stellarr_client::live::Target::Events)
     }
     pub fn chat_result(&mut self, i: usize, result: ResultView) {
-        // A move in the rail, a vote, a list of voters, a place in an event
-        // and a message for later are each settled by their own answer.
+        // A move in the rail, a vote, a list of voters, a place in an event,
+        // a bot's command and a message for later are each settled by their
+        // own answer.
         if let ResultView::Tagged(tag, view) = result {
             if !self.rail_move_answer(tag, &view)
                 && let Some(view) = self.poll_answer(tag, *view)
                 && let Some(view) = self.event_answer(tag, view)
                 && let Some(view) = self.crop_answer(tag, view)
+                && let Some(view) = self.command_answer(tag, view)
+                && let Some(view) = self.given_answer(tag, view)
             {
                 self.channel_later_answer(tag, view)
             }

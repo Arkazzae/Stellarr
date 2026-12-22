@@ -2,7 +2,15 @@ use super::*;
 use crate::accessibility::Item;
 use commands::Base;
 use registry::{Entry, What};
-use stellarr_client::chat_ops::moderation::Task;
+use stellarr_client::chat_ops::{
+    ResultView,
+    admin::{
+        Bot, Field, Panel, Request,
+        commands::{Interaction, Limit, Outcome, Refusal},
+    },
+    moderation::Task,
+};
+use stellarr_client::live::Heard;
 
 impl ChatScene {
     /// Runs one of the client's own commands over the open field's draft.
@@ -395,7 +403,6 @@ fn a_command_that_cannot_run_now_stays_listed_and_does_nothing() {
 }
 #[test]
 fn a_name_two_commands_share_waits_for_a_choice() {
-    use stellarr_client::chat_ops::admin::{Bot, Field, Request};
     let mut c = scene(1280);
     write(&mut c, "/pogoda");
     let Some(Action::Chat(0, Op::SuggestCommands(token))) = c.take_action() else {
@@ -436,11 +443,92 @@ fn a_name_two_commands_share_waits_for_a_choice() {
     key(&mut c, Key::SelectAll);
     write(&mut c, "2");
     key(&mut c, Key::Enter);
-    let Some(Action::Chat(0, Op::Admin(Request::Invoke { installation, .. }))) = c.take_action()
-    else {
+    let Some(Action::Chat(0, Op::Tagged(tag, op))) = c.take_action() else {
         panic!()
     };
-    assert_eq!(installation, "two");
+    assert!(
+        matches!(*op, Op::Admin(Request::Invoke { installation, .. }) if installation == "two")
+    );
+    // Until the server has it the command stays, and goes out once.
+    let answer = |c: &mut ChatScene, tag, panel| {
+        c.chat_result(
+            0,
+            ResultView::Tagged(tag, Box::new(ResultView::Admin(panel))),
+        )
+    };
+    write(&mut c, "5");
+    key(&mut c, Key::Enter);
+    assert!(c.commanding() && c.take_action().is_none());
+    let refused = Refusal::Wait(Some(Limit::SlowMode), Some(12));
+    answer(&mut c, tag, Panel::Refused(refused));
+    assert!(c.commanding());
+    let said = c.live.as_ref().unwrap().notice.clone();
+    assert_eq!(said, "Na tym kanale działa tryb powolny. Spróbuj za 12 s.");
+    key(&mut c, Key::Enter);
+    let Some(Action::Chat(0, Op::Tagged(tag, _))) = c.take_action() else {
+        panic!("it can be sent again")
+    };
+    let says = |outcome| Interaction {
+        id: "i".into(),
+        outcome,
+    };
+    answer(&mut c, tag, Panel::Interaction(says(Outcome::Pending)));
+    assert!(!c.commanding() && c.room().draft.body.is_empty());
+    let typed = |c: &ChatScene| {
+        c.given
+            .lines(0)
+            .map(|l| l.order.typed())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(typed(&c), ["/pogoda 2"]);
+    // Without an answer it comes back as it was typed, beside the draft.
+    write(&mut c, "Hej");
+    c.hear(Heard::Command(says(Outcome::Timeout)));
+    assert!(c.commanding());
+    assert_eq!(c.room().draft.body, "Hej");
+    key(&mut c, Key::Enter);
+    let Some(Action::Chat(0, Op::Tagged(tag, _))) = c.take_action() else {
+        panic!("it was not put back whole")
+    };
+    answer(&mut c, tag, Panel::Refused(Refusal::Gone));
+    // Once: leaving it leaves it.
+    key(&mut c, Key::Escape);
+    assert!(!c.commanding());
+    assert_eq!(c.room().draft.body, "/pogoda Hej");
+    c.take_action();
+    assert!(!c.commanding());
+}
+#[test]
+fn a_command_without_options_stands_in_the_phones_field() {
+    let mut c = scene(390);
+    c.suggestions.request = Some((0, 1));
+    c.receive_commands(
+        1,
+        vec![BotCommand {
+            installation_id: "one".into(),
+            name: "losuj".into(),
+            description: "Losuje".into(),
+            bot: Bot {
+                name: "Kostka".into(),
+                slug: String::new(),
+            },
+            options: vec![],
+        }],
+    );
+    let bot = c.suggestions.bots[0].clone();
+    let entry = registry::Entry::of(&registry::What::Bot(bot));
+    c.begin(entry, Default::default(), false);
+    assert!(c.commanding());
+    write(&mut c, "a");
+    for reverse in [false, true] {
+        c.event(Event::Tab { reverse }, 0);
+    }
+    c.draw(&mut Surface::new(390, 800));
+    key(&mut c, Key::Enter);
+    assert!(matches!(
+        c.take_action(),
+        Some(Action::Chat(0, Op::Tagged(..)))
+    ));
 }
 #[test]
 fn what_a_command_is_told_reaches_what_it_opens() {

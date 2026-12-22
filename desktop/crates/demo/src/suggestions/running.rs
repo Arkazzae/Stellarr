@@ -47,6 +47,9 @@ impl ChatScene {
     /// is for. `given` holds what each argument was told, a person's id for
     /// a person.
     pub(super) fn run_command(&mut self, what: &What, given: &[String], base: Base) {
+        if let What::Bot(command) = what {
+            return self.give_command(command, given, base);
+        }
         self.write_draft(&base);
         self.enter_keys();
         let runs = self
@@ -77,11 +80,7 @@ impl ChatScene {
             What::Status => self.reveal_account(),
             What::Kick => self.ask_removal(false, given(0), ""),
             What::Ban => self.ask_removal(true, given(0), given(1)),
-            What::Bot(command) => {
-                let count = command.options.len();
-                let values: Vec<_> = (0..count).map(|i| given(i).to_owned()).collect();
-                self.send_to_bot(command, &values);
-            }
+            What::Bot(_) => {}
         }
     }
     /// The channel's field turns into the code editor. A thread's puts the

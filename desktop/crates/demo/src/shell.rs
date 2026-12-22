@@ -2,6 +2,7 @@ mod account;
 mod events_row;
 mod motion;
 mod navigation;
+pub(crate) use navigation::dashed;
 mod rows;
 mod scroll_bar;
 mod servers;
@@ -130,6 +131,8 @@ pub(super) enum Control {
     /// A part of the card of the poll a row holds.
     Poll(usize, chat_ops::PollPart),
     Meeting(usize, chat_ops::EventPart),
+    /// "Zamknij" on the line of a command given to a bot, by its number.
+    Given(usize),
     Reply(usize),
     Edit(usize),
     Delete(usize),

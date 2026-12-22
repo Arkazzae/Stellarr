@@ -8,6 +8,7 @@ use super::*;
 use drag::Lift;
 pub(super) use menu::ChannelMenu;
 pub(super) use moves::Move;
+pub(crate) use paint::dashed;
 pub(super) use paint::{LIFTED, Look, Seat, Settle};
 use std::sync::Arc;
 use stellarr_client::{
@@ -72,10 +73,12 @@ impl ChatScene {
                 self.timing.threads.insert((j, root), at);
             }
         }
-        self.chips.adopt(old.chips, |i| {
+        let place = |i: usize| {
             let id = old_ids.get(i)?;
             ids.iter().position(|v| v == id)
-        });
+        };
+        self.chips.adopt(old.chips, place);
+        self.given.adopt(old.given, place);
         for (mut room, id) in old.rooms.into_iter().zip(old_ids) {
             if let Some(i) = ids.iter().position(|v| v == id)
                 && let Some(new) = self.rooms.get_mut(i)

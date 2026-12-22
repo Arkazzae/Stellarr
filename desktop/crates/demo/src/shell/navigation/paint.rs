@@ -545,7 +545,7 @@ impl ChatScene {
 
 /// A dashed line 1 px wide inside a rounded box, as the browser draws one:
 /// 3 px drawn and about 2 px left out, a whole number of times round it.
-fn dashed(s: &mut Surface, r: Rect, radius: u32, color: Color) {
+pub(crate) fn dashed(s: &mut Surface, r: Rect, radius: u32, color: Color) {
     use std::f32::consts::FRAC_PI_2;
     let (w, h, c) = (r.width as f32, r.height as f32, radius as f32);
     let bend = FRAC_PI_2 * (c - 0.5);

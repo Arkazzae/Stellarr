@@ -174,10 +174,10 @@ fn what_the_hub_says_reaches_the_card_at_once() {
     (e.seats, e.mine) = (Some(2), None);
     post(&mut c, e.clone());
     (e.revision, e.signed_up, e.waiting) = (5, 2, 1);
-    c.hear_meeting(Heard::Event(Box::new(e.clone())));
+    c.hear(Heard::Event(Box::new(e.clone())));
     assert_eq!(button(&c).as_deref(), Some(web!("event.joinWaitlist")));
     assert_eq!(said(&c), "Komplet · 1 osoba czeka");
-    c.hear_meeting(Heard::Signup(wire::Signup {
+    c.hear(Heard::Signup(wire::Signup {
         event_id: "e".into(),
         occurrence_id: "e-o".into(),
         revision: 6,
@@ -195,7 +195,7 @@ fn what_the_hub_says_reaches_the_card_at_once() {
     let mut off = card(&c).event.clone();
     (off.revision, off.state) = (9, "cancelled".into());
     let tall = height(&c);
-    c.hear_meeting(Heard::Event(Box::new(off)));
+    c.hear(Heard::Event(Box::new(off)));
     assert!(parts(&c).is_empty() && height(&c) < tall);
 }
 
@@ -260,7 +260,7 @@ fn a_running_voice_event_counts_who_signed_up_and_is_not_there() {
     // New sign-ups: the old answer no longer counts, and it is read again.
     let mut more = e.clone();
     (more.revision, more.signed_up) = (2, 5);
-    c.hear_meeting(Heard::Event(Box::new(more.clone())));
+    c.hear(Heard::Event(Box::new(more.clone())));
     assert_eq!(said(&c), "5 osób zapisanych");
     let (tag, _) = asked(&mut c).expect("read again");
     let everyone = [("Mira Lis", "signed"), ("Norbert Rak", "signed")];
@@ -289,7 +289,7 @@ fn whoever_made_it_changes_and_cancels_it_from_its_menu() {
     assert_eq!(parts(&c), [Part::Act], "only its creator or a manager");
     e.created_by = Some("me".into());
     e.revision = 2;
-    c.hear_meeting(Heard::Event(Box::new(e.clone())));
+    c.hear(Heard::Event(Box::new(e.clone())));
     assert_eq!(parts(&c), [Part::More, Part::Act]);
     press(&mut c, Part::More);
     let menu = c.shell.menu.as_ref().unwrap();
@@ -297,7 +297,7 @@ fn whoever_made_it_changes_and_cancels_it_from_its_menu() {
     assert_eq!(menu.cursor, Slot::Item(Item::EditEvent));
     // A new count under it leaves the menu open.
     (e.revision, e.signed_up) = (3, 4);
-    c.hear_meeting(Heard::Event(Box::new(e.clone())));
+    c.hear(Heard::Event(Box::new(e.clone())));
     c.event(Event::Key(Key::Enter), 0);
     assert!(matches!(
         c.take_action(),

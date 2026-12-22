@@ -4,7 +4,7 @@
 //! followed by the word under the caret. The keys stay in the field.
 use super::matching::Match;
 use super::people::{RISE, floating, scroll_mark};
-use super::registry::{Entry, Group};
+use super::registry::{Entry, Group, What};
 use super::*;
 use crate::accessibility::live::Line as Told;
 use accesskit::Live;
@@ -818,7 +818,10 @@ impl ChatScene {
             let text = name + &list.seen[list.end..];
             return self.write_draft(&Base { text, caret });
         }
-        self.close_list();
+        // A bot's stays until the server has taken it.
+        if !matches!(entry.what, What::Bot(_)) {
+            self.close_list();
+        }
         self.run_command(&entry.what, &[], base);
     }
     /// The list's keys, its rows and the wheel over it.

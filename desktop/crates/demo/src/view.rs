@@ -35,29 +35,32 @@ pub(super) fn identity(id: &str) -> (Color, Color) {
     });
     COLORS[hash as usize % 12]
 }
-/// `.day-sep`: the day between two rules of `rule`.
+/// The day a message starts, over it.
 pub(super) fn day_divider(s: &mut Surface, msg: &Row, v: Rect, y: i32, pad: i32, rule: Color) {
-    let left = v.x + pad;
-    let right = v.x + v.width as i32 - pad;
     if msg.remote.as_ref().is_some_and(|m| m.day_start)
         && let Some(day) = msg.time.get(..10).and_then(|iso| {
             stellarr_client::chat_ops::agenda::clock::day_heading(iso, language::current())
         })
     {
-        let center = v.x + v.width as i32 / 2;
-        let len = width(&day, 12) as i32;
-        let x1 = center - len / 2;
-        let x2 = x1 + len;
-
-        let side = |x: i32, end: i32| Rect::new(x, y + 27, (end - x).max(0) as u32, 1);
-        s.fill(side(left, x1 - 12), rule);
-        s.fill(side(x2 + 12, right), rule);
-        let line = LineBox::below(12, 1920, y + 18, 0);
-        label(s, x1.max(left), line, right, &day, 12, DIM);
+        day_line(s, &day, v, y, pad, rule)
     }
 }
 /// `OFFLINE_AVATAR` of identity.ts: the disc behind an offline person.
 pub(super) const OFFLINE_FACE: Color = rgb(75, 76, 85);
+/// `.day-sep`: the day between two rules of `rule`.
+pub(super) fn day_line(s: &mut Surface, day: &str, v: Rect, y: i32, pad: i32, rule: Color) {
+    let left = v.x + pad;
+    let right = v.x + v.width as i32 - pad;
+    let center = v.x + v.width as i32 / 2;
+    let len = width(day, 12) as i32;
+    let x1 = center - len / 2;
+    let x2 = x1 + len;
+    let side = |x: i32, end: i32| Rect::new(x, y + 27, (end - x).max(0) as u32, 1);
+    s.fill(side(left, x1 - 12), rule);
+    s.fill(side(x2 + 12, right), rule);
+    let line = LineBox::below(12, 1920, y + 18, 0);
+    label(s, x1.max(left), line, right, day, 12, DIM);
+}
 pub(super) fn avatar(
     scene: &ChatScene,
     s: &mut Surface,
@@ -357,6 +360,7 @@ impl ChatScene {
                 }
             }
             if channel {
+                self.paint_given(s);
                 self.paint_older(s);
                 self.paint_entries_over(s);
                 self.paint_scroll_bar(s, shell::Scrolled::Room);

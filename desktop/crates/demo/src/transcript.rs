@@ -582,6 +582,7 @@ impl ChatScene {
             Control::Older => {
                 self.ask_older(true);
             }
+            Control::Given(seq) => self.given_activate(seq),
             _ => return false,
         }
         true
@@ -599,6 +600,10 @@ impl ChatScene {
         }
         if self.older_rect().is_some_and(|r| r.contains(x, y)) {
             return Some(Control::Older);
+        }
+        let mut given = self.given_controls().into_iter();
+        if let Some((c, _)) = given.find(|(_, r)| r.contains(x, y)) {
+            return Some(c);
         }
         // The later message's toolbar lies over the other one.
         let [a, b] = self.toolbar_rows();
@@ -654,11 +659,13 @@ impl ChatScene {
             list.extend(self.event_controls(i).into_iter().filter(|(_, r)| seen(r)));
             list.extend(self.chip_rects(i).into_iter().filter(|(_, r)| seen(r)));
         }
+        list.extend(self.given_controls().into_iter().filter(|(_, r)| seen(r)));
     }
     /// What a reader hears for a message control.
     pub(crate) fn entry_control_name(&self, c: Control) -> Option<String> {
         match c {
             Control::Older => Some(self.older_name().into()),
+            Control::Given(_) => Some(web!("integration.command.dismiss").into()),
             Control::ReactionChip(i, n) => self.chip_name(i, n),
             Control::EditField(_) => Some(web!("message.edit.label").into()),
             Control::EditCancel(_) => Some(web!("common.cancel").into()),

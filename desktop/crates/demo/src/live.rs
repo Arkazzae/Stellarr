@@ -391,6 +391,9 @@ impl ChatScene {
         if self.action.is_none() {
             self.flush_events();
         }
+        if self.action.is_none() {
+            self.flush_given();
+        }
         let action = self.action.take();
         if let Some(action) = &action {
             self.show_outgoing(action);
@@ -521,6 +524,8 @@ impl ChatScene {
         let near = self.at_bottom();
         let landed = self.merge_rows(index, rows);
         self.fit_older_band();
+        // The last message says whether the day stands over the commands.
+        self.pad_rooms();
         if let Some((id, c)) = held
             && self.focus.focused == Some(c)
         {

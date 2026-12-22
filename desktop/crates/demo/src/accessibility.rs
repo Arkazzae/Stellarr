@@ -1004,6 +1004,7 @@ impl ChatScene {
             self.accessible_poll(tree, i, v);
             self.accessible_event(tree, i, v);
         }
+        self.accessible_given(tree, v);
         // The older-history button, the toolbars, the editor and the chips,
         // in the order Tab visits them.
         let mut stops = vec![];

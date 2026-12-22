@@ -1217,9 +1217,15 @@ impl Chat<'_> {
                                 self.out.emit(Event::Scheduled(change)).await;
                             }
                         }
+                        // How a command the reader gave ended, in any channel.
+                        Update::Event(name,data) if name=="CommandFinished"=>{
+                            if let Some(heard)=crate::live::Heard::of(&name,&data){
+                                self.out.emit(Event::Heard(heard)).await;
+                            }
+                        }
                         Update::Event(name,data) if changes.record(self.cache.scope(),&name,&data)=>{
                             if let Some(heard)=crate::live::Heard::of(&name,&data){
-                                self.out.emit(Event::Meeting(heard)).await;
+                                self.out.emit(Event::Heard(heard)).await;
                             }
                             notify_at.get_or_insert_with(||Instant::now()+Duration::from_millis(120));
                         }
@@ -1718,7 +1724,11 @@ impl Chat<'_> {
                                 )
                         )
                     );
-                    let result = if self.authorized && id == self.channel() {
+                    // How a command stands is the reader's own, wherever it
+                    // was given.
+                    let own = matches!(&op, Op::Admin(Admin::Status(_)));
+                    let here = id == self.channel() || own && self.ids.contains(&id);
+                    let result = if self.authorized && here {
                         if op.transferring() {
                             if transfer.is_some() {
                                 Err("Trwa już transfer pliku.")

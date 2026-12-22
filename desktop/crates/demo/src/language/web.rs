@@ -477,6 +477,12 @@ macro_rules! web {
     ("composer.command.bot.problem.boolean") => { tr!("Wpisz true albo false.", "Type true or false.", "Geben Sie true oder false ein.") };
     ("composer.command.bot.problem.integer") => { tr!("Wpisz liczbę całkowitą.", "Enter a whole number.", "Geben Sie eine ganze Zahl ein.") };
     ("composer.command.bot.problem.long") => { tr!("Za długie: najwyżej 512 bajtów.", "Too long: at most 512 bytes.", "Zu lang: höchstens 512 Bytes.") };
+    ("composer.command.bot.refused.failed") => { tr!("Nie udało się wysłać komendy. Spróbuj jeszcze raz.", "The command could not be sent. Try again.", "Der Befehl konnte nicht gesendet werden. Versuchen Sie es noch einmal.") };
+    ("composer.command.bot.refused.gone") => { tr!("Ta komenda nie jest już tu dostępna.", "This command is no longer available here.", "Dieser Befehl ist hier nicht mehr verfügbar.") };
+    ("composer.command.bot.refused.reused") => { tr!("Ta komenda została już wysłana z innymi wartościami. Wyślij ją jeszcze raz.", "That command was already sent with other values. Send it again.", "Dieser Befehl wurde schon mit anderen Werten gesendet. Senden Sie ihn erneut.") };
+    ("composer.command.bot.refused.unavailable") => { tr!("Bot jest teraz niedostępny. Spróbuj za chwilę.", "The bot is not available right now. Try again in a moment.", "Der Bot ist gerade nicht erreichbar. Versuchen Sie es gleich noch einmal.") };
+    ("composer.command.bot.refused.values") => { tr!("Bot nie przyjął wartości. Sprawdź je i wyślij jeszcze raz.", "The bot did not accept the values. Check them and send again.", "Der Bot hat die Werte nicht angenommen. Prüfen Sie sie und senden Sie erneut.") };
+    ("composer.command.bot.refused.waitSoon") => { tr!("Odczekaj chwilę i spróbuj jeszcze raz.", "Wait a moment and try again.", "Warten Sie einen Moment und versuchen Sie es noch einmal.") };
     ("composer.command.code.arg.language") => { tr!("język", "language", "Sprache") };
     ("composer.command.code.arg.language.hint") => { tr!("Na przykład ts, python albo rust. Nazwa, której aplikacja nie zna, zostawia wybór automatyczny.", "For example ts, python or rust. A name the app does not know leaves the choice automatic.", "Zum Beispiel ts, python oder rust. Ein Name, den die App nicht kennt, lässt die automatische Erkennung.") };
     ("composer.command.code.detail") => { tr!("Przełącza pole w tryb kodu. Język wpisany po komendzie jest już wybrany; bez niego aplikacja rozpozna go sama.", "Switches the field to code mode. A language typed after the command is already chosen; without one, the app works it out.", "Schaltet das Feld in den Codemodus. Eine Sprache nach dem Befehl ist schon ausgewählt; ohne sie wird die Sprache automatisch erkannt.") };
@@ -968,6 +974,8 @@ macro_rules! web {
     ("gif.sendImmediately") => { tr!("Wybór wysyła od razu", "Selection sends immediately", "Auswahl wird sofort gesendet") };
     ("gif.sending") => { tr!("Wysyłanie…", "Sending…", "Wird gesendet…") };
     ("gif.untitled") => { tr!("GIF z GIPHY", "GIF from GIPHY", "GIF von GIPHY") };
+    ("integration.command.dismiss") => { tr!("Zamknij", "Dismiss", "Schließen") };
+    ("integration.command.private") => { tr!("Widzisz to tylko ty", "Only you can see this", "Nur Sie sehen das") };
     ("integration.tag.bot") => { tr!("Bot", "Bot", "Bot") };
     ("integration.tag.webhook") => { tr!("Webhook", "Webhook", "Webhook") };
     ("invite.alreadyMember") => { tr!("Na serwerze", "On the server", "Auf dem Server") };

@@ -125,39 +125,8 @@ impl ChatScene {
             }
             // The list over the field reads these, with a request of its own.
             Panel::Commands(_) => {}
-            Panel::Interaction(id, state) => {
-                let label = match state.as_str() {
-                    "answered" => tr!("Bot odpowiedział", "Bot replied", "Bot hat geantwortet"),
-                    "declined" => tr!("Bot odmówił", "Bot declined", "Bot hat abgelehnt"),
-                    "timeout" => tr!(
-                        "Upłynął czas oczekiwania",
-                        "Request timed out",
-                        "Zeitüberschreitung"
-                    ),
-                    "pending" => tr!(
-                        "Bot przetwarza polecenie",
-                        "Bot is processing the command",
-                        "Bot verarbeitet den Befehl"
-                    ),
-                    _ => tr!(
-                        "Błędna odpowiedź bota",
-                        "Invalid bot response",
-                        "Ungültige Bot-Antwort"
-                    ),
-                };
-                let choices = if state == "pending" {
-                    vec![request(
-                        tr!("Sprawdź wynik", "Check result", "Ergebnis prüfen"),
-                        Request::Status(id.clone()),
-                    )]
-                } else {
-                    vec![]
-                };
-                t.show(label, "", choices);
-                if state == "pending" {
-                    t.watch = Some(stellarr_client::live::Target::Outcome(id));
-                }
-            }
+            // Asked under a number, and answered in the channel.
+            Panel::Interaction(_) | Panel::Refused(_) => {}
             Panel::UpdatedServer(server) => {
                 if let Some(l) = &mut self.live {
                     l.server.clone_from(&server.name)

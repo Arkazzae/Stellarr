@@ -421,12 +421,7 @@ fn reconnect_replays_journal_without_duplicating_post_or_advancing_on_prepend() 
             }
             Event::Status("Reconnecting") => lost = true,
             Event::Changed(c) => assert!(
-                lost && c.account_queue
-                    && c.inbox
-                    && c.events
-                    && c.emoji
-                    && c.commands
-                    && c.outcome
+                lost && c.account_queue && c.inbox && c.events && c.emoji && c.commands && c.given
             ),
             Event::Snapshot { messages, .. } => {
                 rows = messages.iter().map(|m| m.content.clone()).collect();
@@ -1457,8 +1452,14 @@ fn an_inbox_entry_is_named_at_once_and_read_on_its_own_server() {
 #[test]
 fn live_views_coalesce_hub_bursts_without_crossing_identity_or_replaying_mutations() {
     use stellarr_client::{
-        chat_ops::{admin::Panel, agenda::View},
-        live::{Page, Read as LiveRead, Target},
+        chat_ops::{
+            admin::{
+                Panel,
+                commands::{Interaction, Outcome},
+            },
+            agenda::View,
+        },
+        live::{Heard, Page, Read as LiveRead, Target},
     };
     let server = Server::new();
     let (client, rx) = server.client(None);
@@ -1488,7 +1489,7 @@ fn live_views_coalesce_hub_bursts_without_crossing_identity_or_replaying_mutatio
             ("ChannelCommandsChanged", json!({"serverId":"srv"})),
             (
                 "CommandFinished",
-                json!({"channelId":"general","interactionId":"abc","outcome":"answered"}),
+                json!({"channelId":"other","interactionId":"abc","outcome":"declined","messageId":null,"reason":"Za późno"}),
             ),
             (
                 "EventSignupChanged",
@@ -1513,10 +1514,6 @@ fn live_views_coalesce_hub_bursts_without_crossing_identity_or_replaying_mutatio
                 json!([scheduled("mine", "dm"), scheduled("theirs", "another")]),
             ),
             ("GET /api/channels/general/commands", json!({"commands":[]})),
-            (
-                "GET /api/interactions/abc",
-                json!({"interactionId":"abc","channelId":"general","outcome":"declined"}),
-            ),
             ("GET /api/events", json!([])),
             ("GET /api/emoji", json!([{"shortcode":":wave:"}])),
         ] {
@@ -1534,6 +1531,7 @@ fn live_views_coalesce_hub_bursts_without_crossing_identity_or_replaying_mutatio
     let mut count = 0;
     let mut changes = 0;
     let mut heard = vec![];
+    let mut ended = vec![];
     loop {
         match channel_event(&client, &rx, deadline) {
             Event::Changed(c) => {
@@ -1563,7 +1561,6 @@ fn live_views_coalesce_hub_bursts_without_crossing_identity_or_replaying_mutatio
                     Target::Inbox(Some(25)),
                     Target::AccountQueue,
                     Target::Commands,
-                    Target::Outcome("abc".into()),
                     Target::Events,
                     Target::Emoji,
                 ] {
@@ -1582,12 +1579,8 @@ fn live_views_coalesce_hub_bursts_without_crossing_identity_or_replaying_mutatio
                         assert_eq!(ids, ["mine", "theirs"]);
                     }
                     (2, Page::Admin(Panel::Commands(list))) => assert!(list.is_empty()),
-                    (3, Page::Admin(Panel::Interaction(id, state))) => {
-                        assert_eq!(id, "abc");
-                        assert_eq!(state, "declined");
-                    }
-                    (4, Page::Agenda(View::Events(rows))) => assert!(rows.is_empty()),
-                    (5, Page::Emoji(names)) => {
+                    (3, Page::Agenda(View::Events(rows))) => assert!(rows.is_empty()),
+                    (4, Page::Emoji(names)) => {
                         assert_eq!(names, [":wave:"]);
                         assert!(client.command(Command::Typing("general".into(), Instant::now())));
                     }
@@ -1596,13 +1589,20 @@ fn live_views_coalesce_hub_bursts_without_crossing_identity_or_replaying_mutatio
                 count += 1;
             }
             Event::Scheduled(change) => heard.push(change),
+            Event::Heard(command) => ended.push(command),
             Event::Ended(_) => break,
             Event::Status(_) | Event::Bootstrap { .. } | Event::Snapshot { .. } => {}
             other => panic!("unexpected event {other:?}"),
         }
     }
     worker.join().unwrap();
-    assert_eq!((changes, count), (1, 6));
+    assert_eq!((changes, count), (1, 5));
+    // The end of a command comes as it is, in whichever channel it was given.
+    let declined = Heard::Command(Interaction {
+        id: "abc".into(),
+        outcome: Outcome::Declined(Some("Za późno".into())),
+    });
+    assert_eq!(ended, vec![declined; 3]);
     // Every scheduled event reaches the app at once and in order, its row
     // with it; none is merged away.
     let heard: Vec<_> = heard

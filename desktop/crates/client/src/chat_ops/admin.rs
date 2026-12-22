@@ -4,6 +4,7 @@
 pub mod access;
 pub mod assets;
 pub mod bots;
+pub mod commands;
 pub mod notices;
 pub mod order;
 pub mod ownership;
@@ -85,7 +86,10 @@ pub enum Panel {
     ThemeFile(bool),
     Roles(Vec<Role>),
     Commands(Vec<BotCommand>),
-    Interaction(String, String),
+    /// How a command that was given stands.
+    Interaction(commands::Interaction),
+    /// The server did not take a command, or knows no such one any more.
+    Refused(commands::Refusal),
     UpdatedServer(Server),
     UpdatedChannel(Room),
     UpdatedRole(Role),
@@ -439,26 +443,6 @@ pub fn preference_labels() -> [(&'static str, &'static str); 13] {
 fn id(value: &str) -> ResultWire<&str> {
     valid_id(value).then_some(value).ok_or(INVALID)
 }
-fn interaction(value: Value, channel: &str, requested: Option<&str>) -> ResultWire<Panel> {
-    let interaction = id(value["interactionId"].as_str().ok_or(INVALID)?)?;
-    if requested.is_some_and(|r| r != interaction || value["channelId"] != channel) {
-        return Err(INVALID);
-    }
-    let state = value[if requested.is_some() {
-        "outcome"
-    } else {
-        "state"
-    }]
-    .as_str()
-    .ok_or(INVALID)?;
-    if !matches!(
-        state,
-        "pending" | "answered" | "declined" | "timeout" | "invalid"
-    ) {
-        return Err(INVALID);
-    }
-    Ok(Panel::Interaction(interaction.into(), state.into()))
-}
 /// An omitted field keeps its saved value, so a profile save that does not
 /// show the status cannot overwrite one set elsewhere in the meantime.
 fn keep_status(mut body: Value) -> Value {
@@ -498,7 +482,7 @@ pub(crate) async fn execute(api: &Api, scope: &Scope, request: Request) -> Resul
     let get = |suffix: &str| api.session(api.client.get(url(suffix)));
     let patch = |suffix: &str, body: Value| api.session(api.client.patch(url(suffix)).json(&body));
     let post = |suffix: &str, body: Value| api.session(api.client.post(url(suffix)).json(&body));
-    let commands = || id(&scope.channel_id).map(|id| format!("channels/{id}/commands"));
+    let offered = || id(&scope.channel_id).map(|id| format!("channels/{id}/commands"));
     let result=match request{
         Startup(value)=>Panel::Startup(startup::change(value).await?),
         VoiceMembers(change)=>Panel::VoiceMembers(voice_members::execute(api,scope,change).await?),
@@ -602,14 +586,17 @@ pub(crate) async fn execute(api: &Api, scope: &Scope, request: Request) -> Resul
         }
         Commands=>{
             #[derive(Deserialize)]struct List{commands:Vec<BotCommand>}
-            let list:List=read(get(&commands()?)).await?;
+            let list:List=read(get(&offered()?)).await?;
             Panel::Commands(list.commands.into_iter().filter(|c|valid_id(&c.installation_id) && c.options.iter().all(|f|matches!(f.kind.as_str(),"integer"|"string"|"boolean"))).collect())
         }
         Invoke{installation,name,args,nonce}=>{
             let body=json!({"installationId":id(&installation)?,"name":name,"args":args,"requestId":id(&nonce)?});
-            interaction(read(post(&commands()?,body)).await?,&scope.channel_id,None)?
+            commands::ask(post(&offered()?,body),"state").await?
         }
-        Status(key)=>interaction(read(get(&format!("interactions/{}",id(&key)?))).await?,id(&scope.channel_id)?,Some(&key))?,
+        Status(key)=>match commands::ask(get(&format!("interactions/{}",id(&key)?)),"outcome").await?{
+            Panel::Interaction(i) if i.id!=key=>return Err(INVALID),
+            answer=>answer,
+        },
     };
     match &result {
         Panel::Account(a) | Panel::UpdatedProfile(a) | Panel::Wallpaper(a, ..)
@@ -626,7 +613,7 @@ pub(crate) async fn execute(api: &Api, scope: &Scope, request: Request) -> Resul
 mod tests {
     use super::*;
     #[test]
-    fn typed_command_and_scoped_result() {
+    fn a_command_takes_what_was_typed() {
         let cmd:BotCommand=serde_json::from_value(json!({"installationId":"abc","name":"choose","bot":{"name":"Sample"},"description":"choose","options":[{"name":"n","type":"integer","description":"value","required":true},{"name":"ok","type":"boolean","description":"enabled","required":false}]})).unwrap();
         assert!(cmd.invoke(&["".into(), "tak".into()], "x".into()).is_err());
         let Request::Invoke { args, .. } = cmd
@@ -645,9 +632,6 @@ mod tests {
             };
             assert_eq!(json!(args), json!({"n":42,"ok":value}));
         }
-        let answer = json!({"channelId":"ch","outcome":"answered","interactionId":"a"});
-        assert!(interaction(answer.clone(), "ch", Some("a")).is_ok());
-        assert!(interaction(answer, "other", Some("a")).is_err());
     }
     #[test]
     fn profile_saves_leave_an_unshown_status_alone() {

@@ -204,8 +204,9 @@ pub enum Event {
     Changed(live::Changes),
     /// One of the author's scheduled messages, in the order the hub sent it.
     Scheduled(live::Queued),
-    /// An event or the reader's place in it, in the order the hub sent it.
-    Meeting(live::Heard),
+    /// An event, the reader's place in it or the end of a command the reader
+    /// gave, in the order the hub sent it.
+    Heard(live::Heard),
     Refreshed(Box<(live::Read, ResultWire<live::Page>)>),
     Typing(Typing),
     Language(

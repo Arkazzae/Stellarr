@@ -12,6 +12,7 @@ use stellarr_client::chat_ops::{MAX_ATTACHMENTS, Op, admin::BotCommand};
 use stellarr_ui::text::{Face, baseline};
 mod arguments;
 mod commands;
+mod giving;
 mod matching;
 pub(crate) mod people;
 mod registry;
@@ -21,6 +22,7 @@ mod when;
 use arguments::Active;
 pub(crate) use arguments::{Part, Typed};
 use commands::Listing;
+use giving::Out;
 use people::People;
 use sheet::Sheet;
 pub(crate) use sheet::Stop;
@@ -75,6 +77,8 @@ pub(super) struct Suggestions {
     active: Option<Active>,
     /// The phone's way into the commands.
     sheet: Option<Sheet>,
+    /// A bot's command that the server has not taken yet.
+    out: Option<Out>,
 }
 
 /// What the pointer is on in the lists, the sheet or a command's box.
@@ -176,6 +180,7 @@ impl ChatScene {
         if self.suggestions.request == Some((self.active, token)) {
             self.suggestions.bots = bots.into_iter().map(Arc::new).collect();
             self.follow_commands();
+            self.put_command_back();
         }
     }
     /// A list or the sheet is open, and takes the keys.

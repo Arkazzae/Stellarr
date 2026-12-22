@@ -377,6 +377,8 @@ pub struct ChatScene {
     polls: chat_ops::Polls,
     /// The newest copies of the events on its cards.
     meetings: chat_ops::Meetings,
+    /// The bots' commands this reader gave, and the notices they became.
+    given: chat_ops::given::Given,
     rooms: Vec<Room>,
     live: Option<live::Session>,
     active: usize,
@@ -458,6 +460,7 @@ impl ChatScene {
             clips: Default::default(),
             polls: Default::default(),
             meetings: Default::default(),
+            given: Default::default(),
             rooms,
             geometry,
             active: 1,
@@ -525,16 +528,16 @@ impl ChatScene {
         let style = self.appearance.style;
         let style = style.within(width, height, self.shell.coarse);
         let turned = std::mem::replace(&mut self.appearance.style, style) != style;
-        let around = next.around(style);
         let again = turned || next.column() != self.geometry.column();
         let wider = next.across() != self.geometry.across();
-        for room in &mut self.rooms {
-            room.timeline.set_padding(around);
-            if !again {
-                room.timeline.set_viewport_height(next.viewport.height);
+        self.geometry = next;
+        self.pad_rooms();
+        if !again {
+            for room in &mut self.rooms {
+                let height = self.geometry.viewport.height;
+                room.timeline.set_viewport_height(height);
             }
         }
-        self.geometry = next;
         if wider || turned {
             self.fit_inline_edit();
         }
