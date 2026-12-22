@@ -965,6 +965,7 @@ impl Chat<'_> {
         let mut uploads = chat_ops::uploads::Jobs::default();
         let mut chip_clock = tokio::time::interval(Duration::from_millis(120));
         chip_clock.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut listing = chat_ops::activities::listing::Listing::default();
         let mut last_typing = typing::Throttle::default();
         let socket::Mailbox {
             select,
@@ -1160,6 +1161,14 @@ impl Chat<'_> {
                         }
                         self.out.emit(Event::Refreshed(Box::new((read,result)))).await;
                     }
+                    continue;
+                }
+                (id, view) = listing.answer() => {
+                    let view = view?;
+                    if let chat_ops::activities::View::Catalogue(_, library) = &view {
+                        self.queue_art(library);
+                    }
+                    self.out.emit(Event::Chat(id, ResultView::Activity(Box::new(view)))).await;
                     continue;
                 }
                 result=async {status.as_mut().unwrap().await}, if status.is_some()=>{
@@ -1499,6 +1508,11 @@ impl Chat<'_> {
                         uploads.cancel(chip);
                         continue;
                     }
+                    // Nor is a list of activities the channel's.
+                    if let Op::Activity(chat_ops::activities::Request::List(place)) = op {
+                        listing.ask(&self.api, self.cache.scope(), id, place);
+                        continue;
+                    }
                     if matches!(op, Op::CancelTransfer) {
                         if id == self.channel() && transfer.take().is_some() {
                             self.out.emit(Event::Chat(id, ResultView::Cancelled)).await;
@@ -1588,11 +1602,6 @@ impl Chat<'_> {
                         && !self.servers.contains(&server.id)
                     {
                         self.servers.push(server.id.clone());
-                    }
-                    if let ResultView::Activity(activity) = &view
-                        && let chat_ops::activities::View::Catalogue(_, library) = activity.as_ref()
-                    {
-                        self.queue_art(library);
                     }
                     // A public server's picture is open to anyone, so the
                     // directory shows it before joining, as the web does.

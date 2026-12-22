@@ -126,6 +126,21 @@ fn shown(unread: &[u32], open: usize) -> Vec<u32> {
     counts
 }
 
+/// The room an answer belongs to: the one that asked, when it is still
+/// there. An activity's answer names its own place, so it arrives even when
+/// the room it was asked from is gone.
+fn asker(
+    ids: &[String],
+    room: &str,
+    result: &stellarr_client::chat_ops::ResultView,
+) -> Option<usize> {
+    use stellarr_client::chat_ops::ResultView;
+    let anywhere = ids.is_empty() && room.is_empty() || matches!(result, ResultView::Activity(_));
+    ids.iter()
+        .position(|id| id == room)
+        .or_else(|| anywhere.then_some(0))
+}
+
 /// A made server's name and description by its ID.
 type Made = (String, String, String);
 
@@ -513,12 +528,12 @@ impl Session {
             && self.login.is_none()
             && let (Some(chat), Some(client)) = (&mut self.chat, &self.client)
             && let Some((i, op)) = chat.poll_import(now).or_else(|| chat.poll_activity(now))
-            && !client.command(Command::Chat(
-                self.ids.get(i).cloned().unwrap_or_default(),
-                op,
-            ))
         {
-            chat.chat_result(i, stellarr_client::chat_ops::ResultView::Error(busy()));
+            let refused = op.refused(busy());
+            let room = self.ids.get(i).cloned().unwrap_or_default();
+            if !client.command(Command::Chat(room, op)) {
+                chat.chat_result(i, refused);
+            }
         }
         // The channel panel's search waits for typing to pause, as on the web.
         if !self.switching
@@ -1001,24 +1016,10 @@ impl Session {
                     );
                     return true;
                 }
-                // A tagged message for later hears its refusal under its number.
-                let tag = match &op {
-                    stellarr_client::chat_ops::Op::Tagged(tag, _) => Some(*tag),
-                    _ => None,
-                };
-                if !client.command(Command::Chat(
-                    self.ids.get(i).cloned().unwrap_or_default(),
-                    op,
-                )) {
-                    use stellarr_client::chat_ops::ResultView;
-                    let refused = ResultView::Error(busy());
-                    chat.chat_result(
-                        i,
-                        match tag {
-                            Some(tag) => ResultView::Tagged(tag, Box::new(refused)),
-                            None => refused,
-                        },
-                    )
+                let refused = op.refused(busy());
+                let room = self.ids.get(i).cloned().unwrap_or_default();
+                if !client.command(Command::Chat(room, op)) {
+                    chat.chat_result(i, refused)
                 }
             }
             Action::Server(i) => {
@@ -1758,11 +1759,7 @@ impl Session {
                 }
             }
             Update::Chat(channel, mut result) => {
-                if let Some(i) = self
-                    .ids
-                    .iter()
-                    .position(|id| id == &channel)
-                    .or_else(|| (self.ids.is_empty() && channel.is_empty()).then_some(0))
+                if let Some(i) = asker(&self.ids, &channel, &result)
                     && let Some(chat) = &mut self.chat
                 {
                     use stellarr_client::chat_ops::ResultView;
@@ -2037,6 +2034,20 @@ impl Session {
             chat.finish_send(i, error);
         }
     }
+}
+
+#[test]
+fn an_activity_answers_even_when_the_room_that_asked_is_gone() {
+    use stellarr_client::chat_ops::{ResultView, activities::View};
+    let ids = ["a".to_string(), "b".to_string()];
+    let refused = View::Refused("personal".into(), None, "");
+    let list = ResultView::Activity(Box::new(refused));
+    assert_eq!(asker(&ids, "b", &list), Some(1));
+    assert_eq!(asker(&ids, "gone", &list), Some(0));
+    // Asked with no room at all, answered after the first one appeared.
+    assert_eq!(asker(&ids, "", &list), Some(0));
+    assert_eq!(asker(&ids, "gone", &ResultView::Done), None);
+    assert_eq!(asker(&[], "", &ResultView::Done), Some(0));
 }
 
 #[test]

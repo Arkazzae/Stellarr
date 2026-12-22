@@ -105,7 +105,34 @@ pub(crate) async fn decode<T: DeserializeOwned>(mut response: reqwest::Response)
     serde_json::from_slice(&bytes).map_err(|_| INVALID)
 }
 
+/// Connections to one instance, opened as they are needed and used again.
+fn connections(origin: &str) -> ResultWire<Client> {
+    let mut headers = header::HeaderMap::new();
+    headers.insert(header::ORIGIN, origin.parse().map_err(|_| BAD_ORIGIN)?);
+    headers.insert("x-stellarr-client", KIND.parse().unwrap());
+    headers.insert("x-stellarr-client-version", VERSION.parse().unwrap());
+    Client::builder()
+        .use_preconfigured_tls(crate::trust::instance(origin)?)
+        .redirect(reqwest::redirect::Policy::none())
+        .default_headers(headers)
+        .user_agent(agent())
+        .timeout(Duration::from_secs(15))
+        .build()
+        .map_err(|_| NETWORK)
+}
+
 impl Api {
+    /// The same session over connections of its own, for a thread that runs
+    /// beside this one. The thread that opened a connection is the one that
+    /// reads and writes it, so with shared ones a request waits until the
+    /// other thread has a moment, and is lost if it has none.
+    pub(crate) fn apart(&self) -> Self {
+        let mut api = self.clone();
+        if let Ok(client) = connections(&self.origin) {
+            api.client = client;
+        }
+        api
+    }
     pub(super) async fn login(
         creds: Credentials,
         access: crate::Access,
@@ -115,18 +142,7 @@ impl Api {
     ) -> ResultWire<Option<Self>> {
         use crate::{Access, Event, Recovery};
         let origin = origin(&creds.origin)?;
-        let mut headers = header::HeaderMap::new();
-        headers.insert(header::ORIGIN, origin.parse().map_err(|_| BAD_ORIGIN)?);
-        headers.insert("x-stellarr-client", KIND.parse().unwrap());
-        headers.insert("x-stellarr-client-version", VERSION.parse().unwrap());
-        let client = Client::builder()
-            .use_preconfigured_tls(crate::trust::instance(&origin)?)
-            .redirect(reqwest::redirect::Policy::none())
-            .default_headers(headers)
-            .user_agent(agent())
-            .timeout(Duration::from_secs(15))
-            .build()
-            .map_err(|_| NETWORK)?;
+        let client = connections(&origin)?;
         let session = |response: &reqwest::Response| {
             crate::auth::cookie(response, &origin, "session").ok_or(INVALID)
         };

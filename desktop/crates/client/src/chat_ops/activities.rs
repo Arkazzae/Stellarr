@@ -5,6 +5,7 @@ use crate::Event;
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 pub mod dock;
+pub(crate) mod listing;
 mod page;
 #[cfg(test)]
 mod probe;
@@ -47,6 +48,18 @@ pub enum Request {
     /// Swap the activity running on a voice channel for this one, which only
     /// its host may do. The one that ran ends for everybody in it.
     Replace(String, Box<Entry>),
+}
+impl Request {
+    /// Refused, answered as it would be: with the place it was for and the
+    /// activity it was to start, so that the refusal reaches what asked,
+    /// whatever else waits for an answer.
+    pub(super) fn refused(&self, reason: &'static str) -> View {
+        let (place, install) = match self {
+            Self::List(p) => (p, None),
+            Self::Launch(p, e) | Self::Replace(p, e) => (p, Some(e.install.clone())),
+        };
+        View::Refused(place.clone(), install, reason)
+    }
 }
 #[derive(Debug, Deserialize, Clone, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -495,14 +508,9 @@ pub(super) async fn execute(
     request: Request,
     updates: mpsc::Sender<Event>,
 ) -> ResultWire<View> {
-    let (place, install) = match &request {
-        Request::List(p) => (p.clone(), None),
-        Request::Launch(p, e) | Request::Replace(p, e) => (p.clone(), Some(e.install.clone())),
-    };
-    match launch(api, scope, request, updates).await {
-        Err(crate::SESSION) => Err(crate::SESSION),
-        Err(error) => Ok(View::Refused(place, install, error)),
-        Ok(view) => Ok(view),
+    match launch(api, scope, request.clone(), updates).await {
+        Err(error) if error != crate::SESSION => Ok(request.refused(error)),
+        done => done,
     }
 }
 async fn launch(

@@ -555,7 +555,9 @@ impl ChatScene {
         }
         self.sync_body();
     }
-    /// A request that never reached the worker. True when it was the picker's.
+    /// A start the worker would not take from the room that is open. True
+    /// when one was waiting. A list is refused under its place instead, so
+    /// what fails beside the picker is never taken for its list.
     pub(super) fn activity_error(&mut self, error: &'static str) -> bool {
         let a = &mut self.activity;
         let Some(p) = a.picker.as_mut() else {
@@ -564,10 +566,6 @@ impl ChatScene {
         if let Some((_, install)) = a.launching.take() {
             a.replacing = None;
             p.refuse(install, error);
-            return true;
-        }
-        if p.loading {
-            p.failed(error);
             return true;
         }
         false

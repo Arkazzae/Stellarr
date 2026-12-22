@@ -84,6 +84,9 @@ impl VoiceThread {
         keys: Ends,
         requests: KeyRequests,
     ) {
+        // A call that keeps its thread busy must not hold the chat's requests
+        // back, nor the chat the call's.
+        let api = Arc::new(api.apart());
         let mail = Outbox::default();
         // The call a fault ended, which the next voice must not join again.
         let mut ended = None;
@@ -344,6 +347,80 @@ mod tests {
         let started = Instant::now();
         voice(async {}, tokio::time::sleep(Duration::from_millis(200))).await;
         assert!(started.elapsed() >= Duration::from_millis(200));
+    }
+
+    // A connection is read and written by the thread that opened it, so one
+    // the chat shared with a busy call would keep its requests waiting: the
+    // activities' list once never came while a call was on.
+    #[tokio::test]
+    async fn the_chat_asks_over_no_connection_of_the_voices() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let socket = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let api = Arc::new(Api {
+            origin: format!("http://{}", socket.local_addr().unwrap()),
+            cookie: "mock=only".parse().unwrap(),
+            server: "srv".into(),
+            client: Default::default(),
+        });
+        // Keeps every connection open and tells which one a request took.
+        let (tell, mut asked) = tokio::sync::mpsc::unbounded_channel();
+        let server = async {
+            let mut open = tokio::task::JoinSet::new();
+            loop {
+                let (mut tcp, _) = socket.accept().await.unwrap();
+                let number = open.len();
+                let tell = tell.clone();
+                open.spawn(async move {
+                    let (mut request, mut chunk) = (Vec::new(), [0; 1024]);
+                    while let Ok(n @ 1..) = tcp.read(&mut chunk).await {
+                        request.extend_from_slice(&chunk[..n]);
+                        if !request.ends_with(b"\r\n\r\n") {
+                            continue;
+                        }
+                        let path = String::from_utf8(std::mem::take(&mut request)).unwrap();
+                        let path = path.split(' ').nth(1).unwrap().to_owned();
+                        tell.send((number, path)).unwrap();
+                        let reply = "HTTP/1.1 200 OK\r\nContent-Length: 11\r\n\r\n{\"id\":\"me\"}";
+                        tcp.write_all(reply.as_bytes()).await.unwrap();
+                    }
+                });
+            }
+        };
+        let (events, mut updates) = tokio::sync::mpsc::channel(4);
+        let out = Output {
+            events,
+            wake: Box::new(|| {}),
+        };
+        let (_calls, rx) = tokio::sync::watch::channel(None);
+        let keeper = Arc::new(Keeper::open(None));
+        let (_ends, ends) = tokio::sync::watch::channel(());
+        let (requests, _keys) = tokio::sync::mpsc::channel(1);
+        let thread = VoiceThread::start();
+        let chat = async {
+            // The voice has read the account's settings: its connections
+            // stay open, free for its next request.
+            while !matches!(
+                updates.recv().await.unwrap(),
+                Event::Voice(Update::Account(_))
+            ) {}
+            let request = api.client.get(format!("{}/chat", api.origin));
+            assert!(request.send().await.unwrap().status().is_success());
+        };
+        tokio::select! {
+            _ = server => unreachable!(),
+            _ = thread.serve(api.clone(), (rx, keeper), &out, ends, requests) => unreachable!(),
+            done = tokio::time::timeout(Duration::from_secs(20), chat) => done.unwrap(),
+        }
+        let mut voices = vec![];
+        while let Ok((number, path)) = asked.try_recv() {
+            if path == "/chat" {
+                assert!(!voices.contains(&number), "{number} is the voice's");
+                assert!(!voices.is_empty());
+                return;
+            }
+            voices.push(number);
+        }
+        panic!("the chat's request never came");
     }
 
     // A fault in one voice leaves the thread for the next.

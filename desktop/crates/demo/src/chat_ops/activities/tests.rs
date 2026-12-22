@@ -369,9 +369,12 @@ fn a_list_that_fails_retries_later_and_later() {
     deliver(&mut c, View::Refused(PERSONAL.into(), None, down));
     c.tick(5000);
     assert_eq!(c.activity.picker.as_ref().unwrap().due, Some(11000));
-    // A request the app could not hand to the worker counts the same.
-    assert!(c.poll_activity(11000).is_some());
-    c.chat_result(0, ResultView::Error("Zajęte."));
+    // A request the app could not hand to the worker counts the same, and
+    // what fails beside it meanwhile is not the list's.
+    let (_, asked) = c.poll_activity(11000).unwrap();
+    c.chat_result(0, ResultView::Error("Nie ta odpowiedź."));
+    assert!(c.activity.picker.as_ref().unwrap().loading);
+    c.chat_result(0, asked.refused("Zajęte."));
     c.tick(12000);
     assert_eq!(c.activity.picker.as_ref().unwrap().due, Some(24000));
     deliver(&mut c, View::Catalogue(PERSONAL.into(), library(None)));
