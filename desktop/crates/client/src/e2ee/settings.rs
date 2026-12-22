@@ -172,8 +172,10 @@ impl Vault {
                 Storage::System => Keeping::Device,
                 Storage::Session(Fault::Off) => Keeping::Session,
                 Storage::Session(Fault::Missing) => Keeping::Missing,
-                #[cfg(any(target_os = "linux", test))]
+                #[cfg(any(target_os = "linux", target_os = "macos", test))]
                 Storage::Session(Fault::Locked) => Keeping::Locked,
+                #[cfg(any(target_os = "macos", test))]
+                Storage::Session(Fault::Refused) => Keeping::Refused,
                 Storage::Session(Fault::Failed) => Keeping::Failed,
             },
             devices,

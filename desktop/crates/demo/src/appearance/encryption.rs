@@ -257,6 +257,11 @@ fn keeping(keeping: Keeping) -> &'static str {
             "The system keystore is locked. Unlock it and sign in again to keep the key.",
             "Der Schlüsselspeicher des Systems ist gesperrt. Entsperren und erneut anmelden, um den Schlüssel zu behalten."
         ),
+        Keeping::Refused => tr!(
+            "Stellarr nie dostał dostępu do pęku kluczy. Uruchom go ponownie i wybierz „Zawsze pozwalaj”, żeby zachować klucz.",
+            "Stellarr was not let into the keychain. Start it again and choose Always Allow to keep the key.",
+            "Stellarr durfte nicht auf den Schlüsselbund zugreifen. Neu starten und „Immer erlauben“ wählen, um den Schlüssel zu behalten."
+        ),
         Keeping::Failed => tr!(
             "Systemowy magazyn kluczy nie odpowiada. Klucz konta zostaje w pamięci do wylogowania lub zamknięcia.",
             "The system keystore does not respond. The account key stays in memory until you sign out or quit.",

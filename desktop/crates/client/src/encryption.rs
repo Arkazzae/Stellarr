@@ -136,6 +136,8 @@ pub enum Keeping {
     Missing,
     /// The keystore is locked.
     Locked,
+    /// The person did not let the app read its key in the keystore.
+    Refused,
     /// The keystore failed or did not answer.
     Failed,
 }

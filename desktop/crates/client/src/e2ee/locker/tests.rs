@@ -101,7 +101,7 @@ async fn a_restart_reopens_the_kept_account_and_device_key() {
 
 #[tokio::test]
 async fn a_missing_or_locked_keystore_keeps_keys_for_this_session_only() {
-    for fault in [Fault::Missing, Fault::Locked, Fault::Failed] {
+    for fault in [Fault::Missing, Fault::Locked, Fault::Refused, Fault::Failed] {
         let dir = Dir::new();
         let store = Arc::new(Memory::default());
         let (own, payload) = identity();
@@ -948,9 +948,10 @@ async fn a_conversation_stays_bound_to_its_first_peer() {
     assert_eq!(vault.review(&api, &me, &id, &peer, None).await, Err(LOCKED));
 }
 
-// Run on Windows and on a Linux desktop session with a Secret Service:
+// Run on Windows, on macOS and on a Linux desktop session with a Secret
+// Service:
 // cargo test --locked -p stellarr-client --lib system_keystore_round_trip -- --ignored
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 #[tokio::test]
 #[ignore = "uses the system keystore of the signed-in user"]
 async fn system_keystore_round_trip() {

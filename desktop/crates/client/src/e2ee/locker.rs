@@ -7,6 +7,8 @@
 //! remain, as on the web.
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(target_os = "macos")]
+mod macos;
 #[cfg(test)]
 mod tests;
 #[cfg(windows)]
@@ -34,10 +36,14 @@ pub enum Fault {
     Off,
     /// The system has no keystore service.
     Missing,
-    /// The Secret Service keyring is locked. Windows DPAPI has no locked
-    /// state and other systems no keystore, so only Linux builds it.
-    #[cfg(any(target_os = "linux", test))]
+    /// The Secret Service keyring or the keychain is locked. Windows DPAPI
+    /// has no locked state.
+    #[cfg(any(target_os = "linux", target_os = "macos", test))]
     Locked,
+    /// The person did not let the app read its key in the keychain. Only
+    /// macOS asks.
+    #[cfg(any(target_os = "macos", test))]
+    Refused,
     /// Reading or writing failed.
     Failed,
 }
@@ -110,24 +116,19 @@ pub(crate) fn kept_on_device() -> bool {
     KEEP.load(Ordering::Relaxed)
 }
 
-// A keystore that does not answer must not hold up sign-in or unlocking.
+// A keystore that does not answer must not hold up sign-in or unlocking. On
+// macOS it may be the person who has not answered yet: after an update the
+// system asks for their password first.
+const PATIENCE: std::time::Duration =
+    std::time::Duration::from_secs(if cfg!(target_os = "macos") { 60 } else { 3 });
 pub(crate) async fn timed<T>(job: Pending<'_, T>) -> Result<T, Fault> {
-    tokio::time::timeout(std::time::Duration::from_secs(3), job)
+    tokio::time::timeout(PATIENCE, job)
         .await
         .unwrap_or(Err(Fault::Failed))
 }
 
 pub(crate) fn directory() -> Option<PathBuf> {
-    let base = if cfg!(windows) {
-        std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
-    } else {
-        std::env::var_os("XDG_DATA_HOME")
-            .map(PathBuf::from)
-            .filter(|p| p.is_absolute())
-            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
-    }?;
-    base.is_absolute()
-        .then(|| base.join("stellarr").join("e2ee"))
+    Some(crate::system::data_dir()?.join("e2ee"))
 }
 
 #[cfg(target_os = "linux")]
@@ -138,7 +139,11 @@ pub(crate) fn system(_: &Path) -> Option<Arc<dyn Keystore>> {
 pub(crate) fn system(dir: &Path) -> Option<Arc<dyn Keystore>> {
     Some(Arc::new(windows::Dpapi(dir.to_owned())))
 }
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(target_os = "macos")]
+pub(crate) fn system(dir: &Path) -> Option<Arc<dyn Keystore>> {
+    Some(Arc::new(macos::Keychain(dir.to_owned())))
+}
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 pub(crate) fn system(_: &Path) -> Option<Arc<dyn Keystore>> {
     None
 }
