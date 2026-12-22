@@ -44,6 +44,20 @@ pub(crate) fn page_step(view: u32) -> i64 {
     fraction.max(overlap).max(1)
 }
 
+/// How far `key` scrolls a pane `view` high, once no control in it takes the
+/// key.
+pub(crate) fn key_step(key: Key, view: u32) -> Option<i64> {
+    Some(match key {
+        Key::Up => -LINE_STEP,
+        Key::Down => LINE_STEP,
+        Key::PageUp => -page_step(view),
+        Key::PageDown => page_step(view),
+        Key::Home => i64::MIN,
+        Key::End => i64::MAX,
+        _ => return None,
+    })
+}
+
 /// For a list that moves by whole rows: what was scrolled on toward the next
 /// one, since a scroll comes in many small parts.
 #[derive(Default)]

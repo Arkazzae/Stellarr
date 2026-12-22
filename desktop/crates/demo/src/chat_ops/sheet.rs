@@ -374,6 +374,9 @@ pub(crate) struct Sheet {
     scroll: i32,
     /// How far the textarea in the pane is scrolled: there is one at most.
     down: i32,
+    /// How far a key wants the pane or the dialog's list moved, until its
+    /// event ends.
+    paged: Option<i64>,
     /// How far the list of panes is scrolled; none shows the open pane.
     strip: Option<i32>,
     /// The scrollbar the pointer holds, on a dialog's card too.

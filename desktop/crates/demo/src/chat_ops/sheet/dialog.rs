@@ -273,12 +273,6 @@ impl ChatScene {
                 }
             }
             Event::Key(Key::Escape) => self.sheet_close_requested(),
-            Event::Key(Key::PageUp) => {
-                self.dialog_scroll(&card, 80 - i64::from(card.view.height));
-            }
-            Event::Key(Key::PageDown) => {
-                self.dialog_scroll(&card, i64::from(card.view.height) - 80);
-            }
             Event::Key(k @ (Key::Enter | Key::Submit)) => match self.sheet.focus.clone() {
                 Some(hit) if card.entry(&hit).is_some_and(|(_, e)| e.area.is_some()) => {
                     if *k == Key::Enter {
@@ -303,9 +297,8 @@ impl ChatScene {
                         self.dialog_reach(&card, &stop);
                         self.dialog_activate(stop.hit)
                     }
-                    None => {
-                        self.edit_in_sheet(*k, false);
-                    }
+                    None if self.edit_in_sheet(*k, false) => {}
+                    None => self.sheet.paged = smooth::key_step(*k, card.view.height),
                 }
             }
             Event::Extend(k) => {

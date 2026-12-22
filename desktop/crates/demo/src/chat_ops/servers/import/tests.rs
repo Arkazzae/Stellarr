@@ -577,6 +577,9 @@ fn the_keyboard_shows_every_channel_and_the_wheel_scrolls_what_it_is_over() {
     c.event(Event::Move(at.x + 20, at.y + 5), 0);
     c.event(Event::Scroll(-60), 0);
     assert_eq!((wizard(&c).list, wizard(&c).scroll), (down - 60, body));
+    key(&mut c, Key::Down);
+    assert_eq!((wizard(&c).list, wizard(&c).scroll), (down - 20, body));
+    c.event(Event::Scroll(-40), 0);
     // A row that is scrolled out of the list takes no press.
     let over = |i: &usize| place(&c, Hit::Channel(*i)).y + 15 < list.y;
     let gone = Hit::Channel((0..39).rev().find(over).unwrap());

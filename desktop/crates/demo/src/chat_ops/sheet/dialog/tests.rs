@@ -402,6 +402,24 @@ fn the_scrollbar_is_dragged_and_turns_pages() {
 }
 
 #[test]
+fn the_page_keys_move_the_list_once_the_field_is_left() {
+    let mut s = crowded(1440, 900, 40);
+    let c = card(&s);
+    let page = smooth::page_step(c.view.height) as i32;
+    assert!(page < c.max);
+    s.event(Event::Tab { reverse: false }, 0);
+    for (key, at) in [
+        (Key::End, c.max),
+        (Key::PageUp, c.max - page),
+        (Key::Home, 0),
+        (Key::Down, 40),
+    ] {
+        s.event(Event::Key(key), 0);
+        assert_eq!(s.sheet.scroll, at, "{key:?}");
+    }
+}
+
+#[test]
 fn the_name_is_in_sight_on_opening_and_while_it_is_typed() {
     let opens: [fn(&mut ChatScene) -> bool; 2] = [
         |s| s.open_channel_create("voice", Some("s29".into())),

@@ -784,6 +784,27 @@ fn each_scrollbar_of_a_low_window_drags_its_own_part() {
 }
 
 #[test]
+fn the_page_keys_scroll_the_pane_past_its_description() {
+    let mut s = opened(1280, 420, ADMIN, "owner", Pane::Overview);
+    typed(&mut s, Hit::Field(1), "1\n2\n3\n4\n5\n6");
+    // The keyboard goes on to a button, which leaves these keys to the pane.
+    s.sheet.focus = Some(Hit::Act(Act::PickIcon));
+    let (down, f) = (s.sheet.down, s.sheet_frame());
+    let page = smooth::page_step(f.body.height) as i32;
+    for (key, at) in [
+        (Key::End, f.max),
+        (Key::PageUp, f.max - page),
+        (Key::Home, 0),
+        (Key::PageDown, page),
+        (Key::Up, page - 40),
+    ] {
+        s.event(Event::Key(key), 0);
+        assert_eq!(s.sheet.scroll, at, "{key:?}");
+    }
+    assert_eq!(s.sheet.down, down);
+}
+
+#[test]
 #[ignore = "writes server settings previews to STELLARR_PREVIEW_DIR"]
 fn preview_server_settings() {
     use std::io::Write;

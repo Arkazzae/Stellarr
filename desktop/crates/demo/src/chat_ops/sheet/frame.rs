@@ -824,11 +824,28 @@ impl ChatScene {
         if self.sheet.open && !self.sheet_dialog_event(e) && !self.sound_picker_event(e) {
             self.sheet_input(e, now_ms);
         }
+        if let Some(by) = self.sheet.paged.take() {
+            self.page_sheet(by, now_ms);
+        }
         if self.sheet.focus.is_some() {
             self.sheet.past.clone_from(&self.sheet.focus);
         }
         self.flush_sheet();
         true
+    }
+    /// Moves the pane, or the list of a dialog, by a key.
+    fn page_sheet(&mut self, by: i64, now_ms: u64) {
+        let (view, max) = match self.dialog_card() {
+            Some(card) => (card.view, card.max),
+            None => {
+                let f = self.sheet_frame();
+                (f.body, f.max)
+            }
+        };
+        // At its edge, where no textarea takes the wheel.
+        let over = (view.x + 1, view.y + view.height as i32 / 2);
+        let at = self.sheet.scroll.min(max);
+        self.key_scroll_over(over, (at, max), by, now_ms);
     }
     fn sheet_input(&mut self, e: &Event, now_ms: u64) {
         let f = self.sheet_frame();
@@ -921,16 +938,7 @@ impl ChatScene {
             }
             Event::Key(k) if self.turn_sheet_answer(&f, *k) => {}
             Event::Key(k) if self.edit_in_sheet(*k, false) => {}
-            Event::Key(Key::Home) => self.sheet.scroll = 0,
-            Event::Key(Key::End) => self.sheet.scroll = f.max,
-            Event::Key(Key::Up) => self.sheet.scroll = (self.sheet.scroll - 48).max(0),
-            Event::Key(Key::Down) => self.sheet.scroll = (self.sheet.scroll + 48).min(f.max),
-            Event::Key(Key::PageUp) => {
-                self.sheet.scroll = (self.sheet.scroll - f.body.height as i32 + 80).max(0)
-            }
-            Event::Key(Key::PageDown) => {
-                self.sheet.scroll = (self.sheet.scroll + f.body.height as i32 - 80).min(f.max)
-            }
+            Event::Key(k) => self.sheet.paged = smooth::key_step(*k, f.body.height),
             _ => {}
         }
     }

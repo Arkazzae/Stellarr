@@ -11,6 +11,7 @@ use crate::controls::{Choice, Look, Pick, Place, Spot, Well, select_height};
 use crate::dialog::{CREATE, show};
 use crate::settings_frame::{Dragged, Scroller};
 use crate::shell::ellipsize_face;
+use crate::smooth::key_step;
 use crate::{BODY, Cursor, Hand, INK, LINE, OVER, PANEL, RED, Rect, Surface};
 use accesskit::{Live, Role};
 use stellarr_client::chat_ops::agenda::clock;
@@ -1160,7 +1161,21 @@ impl ChatScene {
                     self.import_reach(&laid, &stop);
                     self.import_do(stop.hit)
                 }
-                None => self.import_edit(*k, false),
+                None if focus.is_some_and(|hit| card.entry(&hit).is_some()) => {
+                    self.import_edit(*k, false)
+                }
+                None => {
+                    // The channel list, while the keyboard is in it.
+                    let list = focus.and_then(|hit| card.find(&hit)?.list);
+                    let (view, at, max) = match list.filter(|_| laid.deep > 0) {
+                        Some(list) => (list, w.list, laid.deep),
+                        None => (card.view, w.scroll, card.max),
+                    };
+                    let over = (view.x + 1, view.y + view.height as i32 / 2);
+                    if let Some(by) = key_step(*k, view.height) {
+                        self.key_scroll_over(over, (at.min(max), max), by, now_ms);
+                    }
+                }
             },
             Event::Extend(k) => self.import_edit(*k, true),
             _ => {}
