@@ -54,7 +54,7 @@ fn answer_name(i: usize) -> String {
 
 /// What takes the pointer or the keyboard, an answer's by its place.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::chat_ops) enum Part {
+pub(crate) enum Part {
     Question,
     /// The box of an answer, around its field and buttons.
     Row(usize),
@@ -262,6 +262,12 @@ impl PollSheet {
     fn close_picker(&mut self) {
         self.picker.close();
         self.picking = None;
+    }
+    /// Takes the emoji off answer `i`.
+    fn take_off(&mut self, i: usize) {
+        self.answers[i].emoji = None;
+        self.changed(Part::Emoji(i));
+        self.close_picker();
     }
     /// The answer the grid is open for.
     fn picked_for(&self) -> Option<usize> {
@@ -598,9 +604,25 @@ impl ChatScene {
             }
             Event::Up if sheet.down.take() == Some(Under::Off) => {
                 if none {
-                    sheet.answers[i].emoji = None;
-                    sheet.changed(Part::Emoji(i));
-                    sheet.close_picker();
+                    sheet.take_off(i);
+                    self.tools.nonce = new_message_id();
+                }
+                return true;
+            }
+            // "Bez emoji" comes before the search, as on the web's page. The
+            // keys are on it while they are away from the grid.
+            Event::Tab { reverse } if sheet.picker.away() => {
+                sheet.picker.come_back(place, *reverse);
+                return true;
+            }
+            Event::Tab { reverse } if g.none.is_some() && sheet.picker.ends(place, *reverse) => {
+                sheet.picker.rest();
+                return true;
+            }
+            Event::Key(_) | Event::Text(_) | Event::Preedit(_) if sheet.picker.away() => {
+                let space = matches!(e, Event::Text(t) if t == " ");
+                if space || matches!(e, Event::Key(Key::Enter)) {
+                    sheet.take_off(i);
                     self.tools.nonce = new_message_id();
                 }
                 return true;
@@ -1041,6 +1063,10 @@ impl ChatScene {
             NONE_FACE.draw(s, r.x + 32, line, web!("composer.poll.noEmoji"), ink);
             let end = Rect::new(r.x, r.y + r.height as i32 - 1, r.width, 1);
             s.fill(end, tones.line_subtle);
+            if self.keyed(sheet.picker.away()) {
+                let ring = Rect::new(r.x + 3, r.y + 3, r.width - 6, r.height - 7);
+                s.border(ring, 8, 2, tones.accent_quiet);
+            }
         }
         // The grid's own shadow ends at the lines around it.
         let place = self.emoji_place(g.grid, false);
@@ -1272,6 +1298,21 @@ mod tests {
         assert!(one.focus(None, Some(&mut c)));
         key(&mut c, Key::Enter);
         assert!(sheet(&c).answers[1].emoji.is_some() && !sheet(&c).picker.is_open());
+        // "Bez emoji" stands before the search for the keyboard as well.
+        press(&mut c, Part::Emoji(1));
+        let held = |c: &ChatScene| {
+            let tree = crate::accessibility::Snapshot::new(1., None, Some(c)).items;
+            let mut held = tree.into_iter().filter(|i| i.focused);
+            let one = held.next().and_then(|i| i.node.label().map(str::to_owned));
+            one.filter(|_| held.next().is_none())
+        };
+        c.event(Event::Tab { reverse: true }, 0);
+        assert_eq!(held(&c).as_deref(), Some(web!("composer.poll.noEmoji")));
+        c.event(Event::Tab { reverse: false }, 0);
+        assert_eq!(held(&c).as_deref(), Some(web!("emoji.search")));
+        c.event(Event::Tab { reverse: true }, 0);
+        key(&mut c, Key::Enter);
+        assert!(sheet(&c).answers[1].emoji.is_none() && !sheet(&c).picker.is_open());
     }
     #[test]
     fn a_refusal_stands_under_its_field_until_it_changes() {

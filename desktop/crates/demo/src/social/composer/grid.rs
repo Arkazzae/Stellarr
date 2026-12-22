@@ -422,9 +422,10 @@ impl Grid {
         self.mark(p, to.min(last));
         true
     }
-    /// Tab goes through the search, its ×, the categories and the one
-    /// marked tile, then the picture of a server's emoji in the foot.
-    fn tab(&self, p: &mut Panel, reverse: bool) {
+    /// What Tab goes through: the search, which is `None`, its ×, the
+    /// categories and the one marked tile, then the picture of a server's
+    /// emoji in the foot.
+    fn stops(&self, p: &Panel) -> Vec<Option<Button>> {
         let find = |want: fn(&Button) -> bool| {
             let of = move |(b, ..): &&Control| want(b);
             self.buttons
@@ -439,6 +440,10 @@ impl Grid {
         }
         stops.extend(self.cursor(p).map(|i| Some(Button::Item(i))));
         stops.extend(find(|b| matches!(b, Button::Preview(_))));
+        stops
+    }
+    fn tab(&self, p: &mut Panel, reverse: bool) {
+        let mut stops = self.stops(p);
         let at = stops.iter().position(|b| *b == p.home.focus).unwrap_or(0);
         let n = stops.len();
         let next = stops.swap_remove((at + if reverse { n - 1 } else { 1 }) % n);

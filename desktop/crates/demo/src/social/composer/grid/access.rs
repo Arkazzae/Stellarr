@@ -12,6 +12,15 @@ pub(crate) struct EmojiStop(Button);
 
 impl Grid {
     fn read(&self, tree: &mut Snapshot, p: &Panel, name: &str) {
+        self.read_under(tree, p, name, |_| {})
+    }
+    fn read_under(
+        &self,
+        tree: &mut Snapshot,
+        p: &Panel,
+        name: &str,
+        over: impl FnOnce(&mut Snapshot),
+    ) {
         let t = &p.extra;
         let say = |tree: &mut Snapshot, r: Rect, words: &str| {
             let mut node = Node::new(Role::Label);
@@ -22,6 +31,7 @@ impl Grid {
         dialog.set_label(name);
         tree.plain(Access::Read, self.place.rect, dialog);
         let outer = tree.enter();
+        over(tree);
         let search = web!("emoji.search");
         self.stop(tree, p, Button::Input, self.search, Role::TextInput, search);
         tree.typed(&t.text, Wrap::One);
@@ -139,8 +149,35 @@ impl EmojiPicker {
             Grid::new(&self.panel, place).read(tree, &self.panel, name)
         }
     }
+    /// The same with what stands in the dialog `over` the search.
+    pub(crate) fn read_under(
+        &self,
+        tree: &mut Snapshot,
+        place: EmojiPlace,
+        name: &str,
+        over: impl FnOnce(&mut Snapshot),
+    ) {
+        if self.is_open() {
+            Grid::new(&self.panel, place).read_under(tree, &self.panel, name, over)
+        }
+    }
     pub(crate) fn take(&mut self, stop: &EmojiStop, place: EmojiPlace) -> bool {
         self.is_open() && Grid::new(&self.panel, place).take(&mut self.panel, stop)
+    }
+    /// Whether Tab leaves the grid from where its keys are.
+    pub(crate) fn ends(&self, place: EmojiPlace, reverse: bool) -> bool {
+        let stops = Grid::new(&self.panel, place).stops(&self.panel);
+        let end = if reverse { stops.first() } else { stops.last() };
+        end == Some(&self.panel.home.focus)
+    }
+    /// The keys come back to the grid, at its first stop or its last.
+    pub(crate) fn come_back(&mut self, place: EmojiPlace, reverse: bool) {
+        self.panel.home.focus = None;
+        self.panel.extra.away = false;
+        self.panel.extra.keys = true;
+        if reverse {
+            Grid::new(&self.panel, place).tab(&mut self.panel, true)
+        }
     }
     /// The keys go to something beside the grid, which stays open.
     pub(crate) fn rest(&mut self) {

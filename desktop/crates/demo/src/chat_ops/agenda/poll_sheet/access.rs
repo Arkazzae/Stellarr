@@ -12,7 +12,11 @@ use inbox::say;
 
 /// A place in the form, as the tree holds it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) struct Stop(Part);
+pub(crate) enum Stop {
+    Of(Part),
+    /// "Bez emoji" over the grid.
+    Off,
+}
 
 impl PollSheet {
     /// What a part is and what it is called.
@@ -60,7 +64,12 @@ impl ChatScene {
         if let Some(grid) = self.poll_grid(&paper) {
             let place = self.emoji_place(grid.grid, false);
             let name = web!("composer.poll.answerEmoji");
-            sheet.picker.read(tree, place, name);
+            sheet.picker.read_under(tree, place, name, |tree| {
+                if let Some(r) = grid.none {
+                    let (at, off) = (Access::PollForm(Stop::Off), sheet.picker.away());
+                    tree.control(at, r, Role::Button, web!("composer.poll.noEmoji"), off);
+                }
+            });
             return true;
         }
         let t = &self.tools;
@@ -85,7 +94,7 @@ impl ChatScene {
             }
             let (role, name) = sheet.told(part);
             let focused = sheet.focus == part;
-            let node = tree.control(Access::PollForm(Stop(part)), r, role, &name, focused);
+            let node = tree.control(Access::PollForm(Stop::Of(part)), r, role, &name, focused);
             let refusal = sheet.refusal(part);
             if refusal.is_some() {
                 node.set_invalid(Invalid::True);
@@ -149,9 +158,16 @@ impl ChatScene {
         Some(self.poll_sheet_mut()?.picker.take(stop, place))
     }
     /// A reader moved the focus to a place in the form.
-    pub(crate) fn focus_poll_form(&mut self, Stop(part): Stop) -> bool {
+    pub(crate) fn focus_poll_form(&mut self, stop: Stop) -> bool {
         let Some(paper) = self.poll_paper() else {
             return false;
+        };
+        let Stop::Of(part) = stop else {
+            let there = self.poll_grid(&paper).is_some_and(|g| g.none.is_some());
+            if let Some(sheet) = self.poll_sheet_mut().filter(|_| there) {
+                sheet.picker.rest();
+            }
+            return there;
         };
         let ready = self.poll_order(&paper).contains(&Part::Send);
         let there = paper.rect(part).is_some() && (part != Part::Send || ready);
