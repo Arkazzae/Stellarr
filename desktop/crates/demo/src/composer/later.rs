@@ -1108,11 +1108,11 @@ mod tests {
         scene.run_named("schedule");
         let card = scene.later_when_card().unwrap();
         let picker = &scene.later_when().unwrap().picker;
-        let area = card.area;
+        let (area, r) = (card.area, card.area.rect());
         let day = |far: i64| {
             let wanted = Some(picker::Hit::Day(clock::add_days(picker.today(), far)));
-            let across = || (area.x..area.x + area.width as i32).step_by(8);
-            (area.y..area.y + area.height as i32)
+            let across = || (r.x..r.x + r.width as i32).step_by(8);
+            (r.y..r.y + r.height as i32)
                 .step_by(8)
                 .flat_map(|y| across().map(move |x| (x, y)))
                 .find(|&(x, y)| picker.hit(area, x, y) == wanted)

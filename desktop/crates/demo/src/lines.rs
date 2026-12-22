@@ -1,6 +1,7 @@
 //! Text and boxes that do not stand on whole pixels: the web's line heights
 //! are fractions of one, and a page's parts add up before any is rounded.
 //! Heights and places down the page are in hundredths of a pixel here.
+use stellarr_ui::paint::Rect;
 use stellarr_ui::text::{Face, LineBox};
 
 /// The pixel a browser snaps a place to.
@@ -16,6 +17,40 @@ pub(crate) const fn tall(top: i32, height: i32) -> u32 {
 /// page and is `line` tall.
 pub(crate) const fn text_y(size: u32, top: i32, line: i32) -> LineBox {
     LineBox::below(size, line as u32, 0, top)
+}
+
+/// A box between the pixels, all four of its sides in hundredths of one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Exact {
+    pub(crate) x: i32,
+    pub(crate) y: i32,
+    pub(crate) w: i32,
+    pub(crate) h: i32,
+}
+impl From<Rect> for Exact {
+    fn from(r: Rect) -> Self {
+        let [x, y] = [r.x, r.y].map(|at| 100 * at);
+        let [w, h] = [r.width, r.height].map(|size| 100 * size as i32);
+        Self { x, y, w, h }
+    }
+}
+impl Exact {
+    /// The pixels a browser snaps its sides to.
+    pub(crate) const fn rect(self) -> Rect {
+        let Self { x, y, w, h } = self;
+        Rect::new(px(x), px(y), tall(x, w), tall(y, h))
+    }
+    /// The line in its middle for text of `size` px at the body's
+    /// line-height.
+    pub(crate) const fn line(self, size: u32) -> LineBox {
+        let line = 160 * size as i32;
+        text_y(size, self.y + (self.h - line) / 2, line)
+    }
+    /// Where the pen stands, in 64ths of a pixel, for text in its middle.
+    pub(crate) fn amid(self, face: Face, text: &str) -> i64 {
+        let middle = 32 * i64::from(2 * self.x + self.w) / 100;
+        middle - face.run_advance(text) as i64 / 2
+    }
 }
 
 fn greedy(face: Face, text: &str, width: u32) -> Vec<&str> {

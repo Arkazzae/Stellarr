@@ -5,9 +5,10 @@
 //! The note says when a message goes out or why it cannot.
 use super::*;
 use crate::accessibility::{Snapshot, Target};
+use crate::lines::{Exact, px, text_y};
 use accesskit::{Action, AriaCurrent, Node, Role, Toggled};
 use stellarr_client::chat_ops::agenda::clock::{self, Date, Problem, TimeZone, Timestamp};
-use stellarr_ui::text::{Face, LineBox, in_input};
+use stellarr_ui::text::{Face, in_input};
 
 /// How far ahead a day may be picked.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,13 +51,17 @@ const HEAD: u32 = 30;
 const GAP: u32 = 12;
 /// Between two days, both ways.
 const SPACE: u32 = 2;
-/// The weekdays, 25.6 px, and the space under them.
-const LABELS: u32 = 28;
+/// The weekdays' line, in hundredths of a pixel, and what is over and under
+/// it.
+const WEEKDAY: i32 = 1760;
+const OVER_WEEKDAY: i32 = 400;
+/// From the top of the weekdays to the days.
+const LABELS: i32 = WEEKDAY + 2 * OVER_WEEKDAY + 100 * SPACE as i32;
 /// The time zone's distance from the time.
 const BESIDE: u32 = 8;
 /// The note is 13 px at 1.45, in hundredths of a pixel.
 const NOTE: Face = Face::regular(13);
-const NOTE_LINE: u32 = 1885;
+const NOTE_LINE: i32 = 1885;
 
 fn first_of(day: Date) -> Date {
     clock::add_days(day, 1 - i64::from(day.day()))
@@ -373,68 +378,99 @@ impl Picker {
         let lead = clock::weekday(self.view) as i64;
         ((lead + month_length(self.view) + 6) / 7) as u32
     }
-    fn grid_height(&self) -> u32 {
-        LABELS + self.rows() * (self.cell() + SPACE) - SPACE
+    fn grid_height(&self) -> i32 {
+        LABELS + 100 * (self.rows() * (self.cell() + SPACE) - SPACE) as i32
     }
-    /// Height of the head and the grid, and with a time its row and note.
-    pub(crate) fn height(&self, w: u32) -> u32 {
-        let base = HEAD + GAP + self.grid_height();
+    /// Height of the head and the grid, and with a time its row and note, in
+    /// hundredths of a pixel.
+    pub(super) fn exact_height(&self, w: u32) -> i32 {
+        let base = 100 * (HEAD + GAP) as i32 + self.grid_height();
         if self.time.is_none() {
             return base;
         }
         let lines = NOTE.line_count(&self.note().0, w.max(1)).max(1);
-        base + GAP + self.time_height() + GAP + (lines * NOTE_LINE).div_ceil(100)
+        base + 100 * (GAP + self.time_height() + GAP) as i32 + lines as i32 * NOTE_LINE
     }
-    /// Column `i` of the seven that share `r`: its left edge and its width,
-    /// on whole pixels.
-    fn column(r: Rect, i: i64) -> (i32, u32) {
-        let (wide, space) = (i64::from(r.width), i64::from(SPACE));
-        let step = wide + space;
-        let left = (2 * i * step + 7) / 14;
-        let right = (2 * (i + 1) * step + 7) / 14 - space;
-        (r.x + left as i32, (right - left).max(0) as u32)
+    /// The whole pixels that takes.
+    pub(crate) fn height(&self, w: u32) -> u32 {
+        (self.exact_height(w) as u32).div_ceil(100)
     }
-    fn cells(&self, r: Rect) -> impl Iterator<Item = (Date, Rect)> + '_ {
-        let top = r.y + (HEAD + GAP + LABELS) as i32;
+    /// Column `i` of the seven that share `area`.
+    fn column(area: Exact, i: i32) -> Exact {
+        let space = 100 * SPACE as i32;
+        let [left, next] = [i, i + 1].map(|i| i * (area.w + space) / 7);
+        Exact {
+            x: area.x + left,
+            w: (next - space - left).max(0),
+            ..area
+        }
+    }
+    fn cells(&self, area: Exact) -> impl Iterator<Item = (Date, Exact)> + '_ {
+        let top = area.y + 100 * (HEAD + GAP) as i32 + LABELS;
         let lead = clock::weekday(self.view) as i64;
         let high = self.cell();
         (0..month_length(self.view)).map(move |i| {
-            let n = lead + i;
-            let (x, w) = Self::column(r, n % 7);
-            let y = top + (n / 7) as i32 * (high + SPACE) as i32;
-            (clock::add_days(self.view, i), Rect::new(x, y, w, high))
+            let n = (lead + i) as i32;
+            let cell = Exact {
+                y: top + n / 7 * 100 * (high + SPACE) as i32,
+                h: 100 * high as i32,
+                ..Self::column(area, n % 7)
+            };
+            (clock::add_days(self.view, i), cell)
         })
     }
-    pub(crate) fn prev_rect(r: Rect) -> Rect {
-        Rect::new(r.x + r.width as i32 - 62, r.y, 30, HEAD)
+    /// An arrow, whose left edge is `back` px before the right one's end.
+    fn arrow(area: Exact, back: i32) -> Rect {
+        let arrow = Exact {
+            x: area.x + area.w - 100 * back,
+            w: 3000,
+            h: 100 * HEAD as i32,
+            ..area
+        };
+        arrow.rect()
     }
-    pub(crate) fn next_rect(r: Rect) -> Rect {
-        Rect::new(r.x + r.width as i32 - 30, r.y, 30, HEAD)
+    pub(crate) fn prev_rect(area: Exact) -> Rect {
+        Self::arrow(area, 62)
+    }
+    pub(crate) fn next_rect(area: Exact) -> Rect {
+        Self::arrow(area, 30)
     }
     /// The weekdays and the days under them.
-    pub(crate) fn grid_rect(&self, r: Rect) -> Rect {
-        let top = r.y + (HEAD + GAP) as i32;
-        Rect::new(r.x, top, r.width, self.grid_height())
+    fn grid(&self, area: Exact) -> Exact {
+        Exact {
+            y: area.y + 100 * (HEAD + GAP) as i32,
+            h: self.grid_height(),
+            ..area
+        }
     }
-    pub(crate) fn time_rect(&self, r: Rect) -> Rect {
+    /// The line of the weekdays' letters.
+    fn weekdays(&self, area: Exact) -> Exact {
+        Exact {
+            y: self.grid(area).y + OVER_WEEKDAY,
+            h: WEEKDAY,
+            ..area
+        }
+    }
+    fn time_field(&self, area: Exact) -> Exact {
         let zone = width(&self.zone_name(), 12) + BESIDE;
-        Rect::new(
-            r.x,
-            r.y + (HEAD + GAP + self.grid_height() + GAP) as i32,
-            r.width.saturating_sub(zone),
-            self.time_height(),
-        )
+        let grid = self.grid(area);
+        Exact {
+            y: grid.y + grid.h + 100 * GAP as i32,
+            w: (area.w - 100 * zone as i32).max(0),
+            h: 100 * self.time_height() as i32,
+            ..area
+        }
     }
     fn zone_name(&self) -> String {
         self.zone.iana_name().unwrap_or("UTC").replace('_', " ")
     }
-    /// Where its parts stand in `r`, the days as one.
-    pub(crate) fn parts(&self, r: Rect) -> [(Part, Rect); 4] {
+    /// Where its parts stand in `area`, the days as one.
+    pub(crate) fn parts(&self, area: Exact) -> [(Part, Rect); 4] {
         [
-            (Part::Prev, Self::prev_rect(r)),
-            (Part::Next, Self::next_rect(r)),
-            (Part::Grid, self.grid_rect(r)),
-            (Part::Time, self.time_rect(r)),
+            (Part::Prev, Self::prev_rect(area)),
+            (Part::Next, Self::next_rect(area)),
+            (Part::Grid, self.grid(area).rect()),
+            (Part::Time, self.time_field(area).rect()),
         ]
     }
     /// The chosen day as the web names the grid's focused button:
@@ -442,7 +478,7 @@ impl Picker {
     pub(crate) fn day_name(&self) -> String {
         day_name(self.day)
     }
-    /// The days in `r` for a reader, as the web's grid has them: a group
+    /// The days in `area` for a reader, as the web's grid has them: a group
     /// named by the month with a button for each. Only the chosen day takes
     /// the keyboard, `focused` when it is there; a press on another chooses
     /// it. The group has the keyboard itself while that day is in another
@@ -450,7 +486,7 @@ impl Picker {
     pub(super) fn read_days(
         &self,
         tree: &mut Snapshot,
-        r: Rect,
+        area: Exact,
         focused: bool,
         at: impl Fn(Option<Date>) -> Target,
     ) {
@@ -460,13 +496,13 @@ impl Picker {
         if away {
             grid.add_action(Action::Focus);
         }
-        tree.push(at(None), self.grid_rect(r), grid, focused && away);
+        tree.push(at(None), self.grid(area).rect(), grid, focused && away);
         let outer = tree.enter();
         let today = self.today();
-        for (day, cell) in self.cells(r) {
+        for (day, cell) in self.cells(area) {
             let (chosen, name) = (day == self.day, day_name(day));
             let held = focused && chosen;
-            let node = tree.control(at(Some(day)), cell, Role::Button, &name, held);
+            let node = tree.control(at(Some(day)), cell.rect(), Role::Button, &name, held);
             node.set_toggled(Toggled::from(chosen));
             if !chosen {
                 node.remove_action(Action::Focus);
@@ -480,39 +516,43 @@ impl Picker {
         }
         tree.leave(outer);
     }
-    pub(crate) fn hit(&self, r: Rect, x: i32, y: i32) -> Option<Hit> {
-        if Self::prev_rect(r).contains(x, y) {
+    pub(crate) fn hit(&self, area: Exact, x: i32, y: i32) -> Option<Hit> {
+        if Self::prev_rect(area).contains(x, y) {
             return Some(Hit::Part(Part::Prev));
         }
-        if Self::next_rect(r).contains(x, y) {
+        if Self::next_rect(area).contains(x, y) {
             return Some(Hit::Part(Part::Next));
         }
-        if self.time.is_some() && self.time_rect(r).contains(x, y) {
+        if self.time.is_some() && self.time_field(area).rect().contains(x, y) {
             return Some(Hit::Part(Part::Time));
         }
-        self.cells(r)
-            .find(|(_, cell)| cell.contains(x, y))
+        self.cells(area)
+            .find(|(_, cell)| cell.rect().contains(x, y))
             .map(|(day, _)| Hit::Day(day))
     }
 }
 
 impl ChatScene {
-    /// The month with its days in `r`, and with a time its field and the
+    /// The month with its days in `area`, and with a time its field and the
     /// note under it. `focus` is the part that has the keyboard.
     pub(crate) fn paint_day_picker(
         &self,
         s: &mut Surface,
         p: &Picker,
-        r: Rect,
+        area: Exact,
         focus: Option<Part>,
     ) {
         let tones = &self.appearance.tones;
         let hot = |r: Rect| self.pointer.is_some_and(|(x, y)| r.contains(x, y));
-        let head = LineBox::centred(14, r.y, HEAD);
-        Face::new(14, 600).draw(s, r.x, head, &p.month(), INK);
+        let head = Exact {
+            h: 100 * HEAD as i32,
+            ..area
+        };
+        let (left, right) = (px(area.x), px(area.x + area.w));
+        Face::new(14, 600).draw(s, left, head.line(14), &p.month(), INK);
         for (part, at, icon, on) in [
-            (Part::Prev, Picker::prev_rect(r), "caretL", p.can_back()),
-            (Part::Next, Picker::next_rect(r), "caretR", p.can_on()),
+            (Part::Prev, Picker::prev_rect(area), "caretL", p.can_back()),
+            (Part::Next, Picker::next_rect(area), "caretR", p.can_on()),
         ] {
             let lit = on && hot(at);
             if lit {
@@ -528,15 +568,16 @@ impl ChatScene {
             };
             stellarr_ui::icons::draw(s, icon, at.x + 7, at.y + 7, 16, color);
         }
-        let grid = p.grid_rect(r);
+        let weekdays = p.weekdays(area);
+        let face = Face::regular(11);
         for i in 0..7 {
-            let (x, w) = Picker::column(r, i);
+            let at = Picker::column(weekdays, i);
             let name = weekday_short(i as usize);
-            let x = x + (w as i32 - width(name, 11) as i32) / 2;
-            draw(s, x, LineBox::centred(11, grid.y, 26), name, 11, DIM);
+            face.draw_run(s, at.amid(face, name), at.line(11), name, DIM);
         }
         let today = p.today();
-        for (day, cell) in p.cells(r) {
+        for (day, at) in p.cells(area) {
+            let cell = at.rect();
             let (chosen, open) = (day == p.day, p.allowed(day));
             if chosen {
                 s.rounded(cell, 6, BRAND);
@@ -555,12 +596,11 @@ impl ChatScene {
                 _ => (Face::regular(13), self.role_tint(6, 115)),
             };
             let (face, label) = (face.tabular(), day.day().to_string());
-            let x = cell.x + (cell.width as i32 - face.width(&label) as i32) / 2;
-            let line = LineBox::centred(13, cell.y, cell.height);
-            face.draw(s, x, line, &label, color);
+            face.draw_run(s, at.amid(face, &label), at.line(13), &label, color);
         }
         let Some(time) = &p.time else { return };
-        let field = p.time_rect(r);
+        let row = p.time_field(area);
+        let field = row.rect();
         let focused = focus == Some(Part::Time);
         let edge = if focused {
             tones.line_strong
@@ -590,15 +630,14 @@ impl ChatScene {
             }
         });
         let zone = p.zone_name();
-        let line = LineBox::centred(12, field.y, field.height);
-        let x = r.x + r.width as i32 - width(&zone, 12) as i32;
-        draw(s, x, line, &zone, 12, DIM);
+        let x = right - width(&zone, 12) as i32;
+        draw(s, x, row.line(12), &zone, 12, DIM);
         let (note, problem) = p.note();
         let color = if problem { tones.warn_text } else { DIM };
-        let top = field.y + (field.height + GAP) as i32;
-        for (i, line) in NOTE.wrap(&note, r.width.max(1)).enumerate() {
-            let at = LineBox::below(13, NOTE_LINE, top, (i as u32 * NOTE_LINE) as i32);
-            NOTE.draw(s, r.x, at, line, color);
+        let mut top = row.y + row.h + 100 * GAP as i32;
+        for line in NOTE.wrap(&note, (right - left).max(1) as u32) {
+            NOTE.draw(s, left, text_y(13, top, NOTE_LINE), line, color);
+            top += NOTE_LINE;
         }
     }
 }
@@ -708,6 +747,22 @@ mod tests {
         let p = Picker::past(warsaw(), Some(now), Some(jiff_date(2027, 1, 1)));
         assert_eq!(p.day, jiff_date(2026, 11, 26));
     }
+    /// The web's card over a field stands on its foot and is 396.45 px tall:
+    /// it starts between two pixels, and so does everything in it.
+    #[test]
+    fn a_card_that_stands_on_its_foot_keeps_its_fractions() {
+        crate::language::sign_in(crate::language::Locale::Pl);
+        let now = at("2026-12-21T11:00:00Z");
+        let p = Picker::schedule(warsaw(), Some(now), None);
+        let card = when::Card::new(&p, 880, 320, |tall| 68_700 - tall);
+        assert_eq!((card.frame.y, card.frame.height), (291, 396));
+        assert_eq!(card.confirm.y + card.confirm.height as i32, 687 - 15);
+        let first = p.cells(card.area).next().unwrap().1.rect();
+        assert_eq!((Picker::prev_rect(card.area).y, first.y), (306, 375));
+        // Where the web has the weekdays' line, too.
+        let weekdays = p.weekdays(card.area);
+        assert_eq!((weekdays.y, weekdays.h), (35_155, WEEKDAY));
+    }
     #[test]
     fn grid_starts_on_monday_and_hits_each_day() {
         crate::language::sign_in(crate::language::Locale::De);
@@ -717,28 +772,31 @@ mod tests {
         let r = Rect::new(10, 20, 292, 400);
         // November 2026 starts on a Sunday: six rows, the first day in the last column.
         assert_eq!(p.rows(), 6);
-        let (first, cell) = p.cells(r).next().unwrap();
+        let (first, cell) = p.cells(r.into()).next().unwrap();
+        let cell = cell.rect();
         assert_eq!(first, jiff_date(2026, 11, 1));
-        assert_eq!(p.hit(r, cell.x + 3, cell.y + 3), Some(Hit::Day(first)));
+        assert_eq!(
+            p.hit(r.into(), cell.x + 3, cell.y + 3),
+            Some(Hit::Day(first))
+        );
         assert!(cell.x > r.x + 200);
         assert_eq!(p.height(292), 30 + 12 + 28 + 6 * 34 - 2);
         // The seven columns fill the width, whatever is left over by seven.
         for wide in 280..=294 {
             let r = Rect::new(10, 20, wide, 400);
-            let (x, w) = Picker::column(r, 6);
-            assert_eq!(Picker::column(r, 0).0, r.x);
-            assert_eq!(x + w as i32, r.x + wide as i32);
+            let column = |i| Picker::column(r.into(), i).rect();
+            let end = |r: Rect| r.x + r.width as i32;
+            assert_eq!((column(0).x, end(column(6))), (r.x, end(r)));
             for i in 0..6 {
-                let ((x, w), next) = (Picker::column(r, i), Picker::column(r, i + 1));
-                assert_eq!(x + w as i32 + 2, next.0);
+                assert_eq!(end(column(i)) + 2, column(i + 1).x);
             }
         }
         // A finger gets days of 40 px.
         let tall = Picker::days(warsaw(), Some(now), jiff_date(2026, 11, 28), 365).touch(true);
-        assert_eq!(tall.cells(r).next().unwrap().1.height, 40);
+        assert_eq!(tall.cells(r.into()).next().unwrap().1.h, 4000);
         assert_eq!(tall.height(292), 30 + 12 + 28 + 6 * 42 - 2);
         assert_eq!(
-            p.hit(r, r.x + r.width as i32 - 10, r.y + 10),
+            p.hit(r.into(), r.x + r.width as i32 - 10, r.y + 10),
             Some(Hit::Part(Part::Next))
         );
         assert!(p.allowed(clock::add_days(p.today(), 365)));

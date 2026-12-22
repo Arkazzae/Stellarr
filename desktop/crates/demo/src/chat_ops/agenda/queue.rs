@@ -795,8 +795,8 @@ impl ChatScene {
             let left = (inner as i32 / 2 - 160).max(8);
             let wide = inner.saturating_sub(16).min(320);
             Card::new(&when.picker, x + 1 + left, wide, |tall| {
-                let lowest = g.h as i32 - tall as i32 - 8;
-                (top_at.1 + 64).min(lowest).max(8)
+                let lowest = 100 * (g.h as i32 - 8) - tall;
+                (100 * (top_at.1 + 64)).min(lowest).max(800)
             })
         });
         Some(Layout {

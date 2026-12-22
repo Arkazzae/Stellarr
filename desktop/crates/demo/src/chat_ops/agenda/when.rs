@@ -12,6 +12,7 @@ use super::*;
 use crate::accessibility::{Snapshot, Target, live::Line, typed::Wrap};
 use crate::composer::{Look, POP_IN};
 use crate::controls::{self, Place, State};
+use crate::lines::{Exact, px};
 use accesskit::{Live, Node, Role};
 use stellarr_client::chat_ops::agenda::clock::{self, Date, Timestamp};
 use stellarr_ui::text::{Face, LineBox};
@@ -48,7 +49,7 @@ pub(crate) struct When {
 /// the two buttons at its foot.
 pub(crate) struct Card {
     pub frame: Rect,
-    pub area: Rect,
+    pub area: Exact,
     pub cancel: Rect,
     pub confirm: Rect,
 }
@@ -125,20 +126,31 @@ impl Card {
         pointer.is_some_and(|(x, y)| !self.frame.contains(x, y))
     }
     /// The card for `picker` from `x`, `width` wide; `top` puts a card as
-    /// tall as it is told.
-    pub(crate) fn new(picker: &Picker, x: i32, width: u32, top: impl FnOnce(u32) -> i32) -> Self {
+    /// tall as it is told, both in hundredths of a pixel.
+    pub(crate) fn new(picker: &Picker, x: i32, width: u32, top: impl FnOnce(i32) -> i32) -> Self {
         let inner = width.saturating_sub(2 * PAD as u32).max(1);
-        let tall = picker.height(inner);
+        let tall = picker.exact_height(inner);
         let high = Place::Room.height(&confirms());
-        let height = tall + high + (2 * PAD + FOOT_GAP) as u32;
+        let height = tall + 100 * (high as i32 + 2 * PAD + FOOT_GAP);
         let y = top(height);
-        let foot = y + PAD + tall as i32 + FOOT_GAP;
+        let foot = px(y + tall) + PAD + FOOT_GAP;
+        let frame = Exact {
+            x: 100 * x,
+            y,
+            w: 100 * width as i32,
+            h: height,
+        };
         let wide = Place::Room.width(&confirms());
         let confirm = Rect::new(x + width as i32 - PAD - wide as i32, foot, wide, high);
         let wide = Place::Room.width(&cancels());
         Self {
-            frame: Rect::new(x, y, width, height),
-            area: Rect::new(x + PAD, y + PAD, inner, tall),
+            frame: frame.rect(),
+            area: Exact {
+                x: frame.x + 100 * PAD,
+                y: y + 100 * PAD,
+                w: 100 * inner as i32,
+                h: tall,
+            },
             cancel: Rect::new(confirm.x - BETWEEN - wide as i32, foot, wide, high),
             confirm,
         }
@@ -198,7 +210,7 @@ impl When {
             (field.x + field.width as i32 - inset - width as i32, width)
         };
         Card::new(&self.picker, x, width, |tall| {
-            (top - gap - tall as i32).max(8)
+            (100 * (top - gap) - tall).max(800)
         })
     }
     /// The six controls where they lie, with the web's names, one that can't

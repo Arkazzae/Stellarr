@@ -151,13 +151,13 @@ impl ChatScene {
             card.set_label(sheet.calendar.month());
             tree.plain(Access::Month, area, card);
             tree.enter();
-            for (part, r) in sheet.calendar.parts(area) {
+            for (part, r) in sheet.calendar.parts(area.into()) {
                 match part {
                     Part::Prev | Part::Next => stop(tree, Field::Calendar(part), r),
                     Part::Grid => {
                         let at = |day| Access::EventForm(Stop(CALENDAR, day));
                         let focused = sheet.focus == CALENDAR;
-                        sheet.calendar.read_days(tree, area, focused, at);
+                        sheet.calendar.read_days(tree, area.into(), focused, at);
                     }
                     Part::Time => {}
                 }

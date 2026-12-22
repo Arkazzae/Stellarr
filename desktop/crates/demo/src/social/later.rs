@@ -450,13 +450,14 @@ mod tests {
         // one has none left.
         scene.open_dm_when();
         let later_day = |scene: &ChatScene| {
-            let a = scene.dm_when_card().unwrap().area;
+            let area = scene.dm_when_card().unwrap().area;
+            let a = area.rect();
             let picker = &scene.dm_when().unwrap().picker;
             let tomorrow = clock::ordinal(picker.today()) + 1;
             (a.y..a.y + a.height as i32)
                 .step_by(3)
                 .flat_map(|y| (a.x..a.x + a.width as i32).step_by(3).map(move |x| (x, y)))
-                .find_map(|(x, y)| match picker.hit(a, x, y) {
+                .find_map(|(x, y)| match picker.hit(area, x, y) {
                     Some(Hit::Day(d)) if clock::ordinal(d) > tomorrow && picker.allowed(d) => {
                         Some((d, x, y))
                     }

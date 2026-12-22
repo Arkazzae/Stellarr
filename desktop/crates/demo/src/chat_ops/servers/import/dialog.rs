@@ -9,6 +9,7 @@ use crate::chat_ops::card::{
 };
 use crate::controls::{Choice, Look, Pick, Place, Screen, Spot, Well, select_height};
 use crate::dialog::{CREATE, show};
+use crate::lines::Exact;
 use crate::settings_frame::{Dragged, Scroller};
 use crate::shell::ellipsize_face;
 use crate::smooth::key_step;
@@ -1000,8 +1001,8 @@ impl ChatScene {
         };
         Some(Rect::new(x, y, wide, tall))
     }
-    fn month_grid(at: Rect) -> Rect {
-        Rect::new(at.x + RIM, at.y + RIM, GRID, at.height - 2 * RIM as u32)
+    fn month_grid(at: Rect) -> Exact {
+        Rect::new(at.x + RIM, at.y + RIM, GRID, at.height - 2 * RIM as u32).into()
     }
 
     pub(in crate::chat_ops) fn draw_import(&self, s: &mut Surface) -> bool {

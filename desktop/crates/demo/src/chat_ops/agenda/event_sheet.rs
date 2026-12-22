@@ -499,7 +499,7 @@ impl Layout {
             && card.contains(x, y)
             && self.paper.view.contains(x, y)
         {
-            return match sheet.calendar.hit(r, x, y) {
+            return match sheet.calendar.hit(r.into(), x, y) {
                 Some(Hit::Part(part)) => Under::Field(Field::Calendar(part)),
                 Some(Hit::Day(day)) => Under::Day(day),
                 None => Under::Field(Field::Month),
@@ -919,7 +919,7 @@ impl ChatScene {
                 Field::Calendar(part) => Some(part),
                 _ => None,
             };
-            self.paint_day_picker(s, &sheet.calendar, r, focus);
+            self.paint_day_picker(s, &sheet.calendar, r.into(), focus);
         }
     }
     /// The mark and the words of one of the two places.
