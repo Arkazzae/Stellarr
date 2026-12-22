@@ -1,5 +1,6 @@
 //! One event's card in a window over the room, the question before it is
 //! cancelled, and the list of the coming ones, as the web draws them.
+mod access;
 use super::*;
 use crate::chat_ops::event::{Card, OVER_CARD, Phase, leaf, line_at, list_line, phase, px};
 use crate::chat_ops::{EventHome, EventPart, EventPlace};
@@ -671,6 +672,34 @@ impl ChatScene {
             }
         }
     }
+    /// The keyboard goes to `item`, which scrolls into view.
+    fn focus_events_item(&mut self, item: Item) {
+        let Some(layout) = self.events_list_layout() else {
+            return;
+        };
+        let Some(list) = self.events_list_mut() else {
+            return;
+        };
+        list.focus = Some(item);
+        let view = layout.view();
+        let shown = match item {
+            Item::New => layout.new,
+            Item::Row(i) => {
+                let row = layout.rows.iter().find(|row| row.at == i);
+                row.map(|row| row.rect)
+            }
+        };
+        if let Some(r) = shown {
+            let over = r.y - view.y - 6;
+            let under = r.y + r.height as i32 + 6 - view.y - view.height as i32;
+            let delta = if over < 0 { over } else { under.max(0) };
+            list.scroll = list
+                .scroll
+                .min(layout.limit)
+                .saturating_add_signed(delta)
+                .min(layout.limit);
+        }
+    }
     pub(in crate::chat_ops) fn events_list_event(&mut self, e: &Event) -> bool {
         let Some(layout) = self.events_list_layout() else {
             return false;
@@ -717,25 +746,7 @@ impl ChatScene {
                     (Some(a), false) => (a + 1) % n,
                     (Some(a), true) => (a + n - 1) % n,
                 };
-                list.focus = Some(items[next]);
-                let view = layout.view();
-                let shown = match items[next] {
-                    Item::New => layout.new,
-                    Item::Row(i) => {
-                        let row = layout.rows.iter().find(|row| row.at == i);
-                        row.map(|row| row.rect)
-                    }
-                };
-                if let Some(r) = shown {
-                    let over = r.y - view.y - 6;
-                    let under = r.y + r.height as i32 + 6 - view.y - view.height as i32;
-                    let delta = if over < 0 { over } else { under.max(0) };
-                    list.scroll = list
-                        .scroll
-                        .min(layout.limit)
-                        .saturating_add_signed(delta)
-                        .min(layout.limit);
-                }
+                self.focus_events_item(items[next]);
             }
             Event::Key(Key::Enter | Key::Submit) => {
                 if let Some(item) = focus {

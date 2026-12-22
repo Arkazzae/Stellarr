@@ -10,7 +10,21 @@ impl ChatScene {
         let Some(c) = self.front().messages[i].event_card.as_deref() else {
             return;
         };
-        let at = self.event_place(i);
+        self.read_event(tree, c, &self.event_place(i), area, |_, part| {
+            let control = Control::Meeting(i, part);
+            (Target::Shell(control), self.focus.focused == Some(control))
+        });
+    }
+    /// The card at `at`, as far as `area` shows it. `target` has what the
+    /// `k`th of its controls is in the tree and whether the keyboard is on it.
+    pub(in crate::chat_ops) fn read_event(
+        &self,
+        tree: &mut Snapshot,
+        c: &Card,
+        at: &Place,
+        area: Rect,
+        target: impl Fn(usize, Part) -> (Target, bool),
+    ) {
         let l = layout(c, at.w);
         let Some(card) = moved(l.card, at.x, at.y).intersection(area) else {
             return;
@@ -33,7 +47,7 @@ impl ChatScene {
         tree.plain(Target::Read, card, group);
         let outer = tree.enter();
         let act = l.foot.as_ref().and_then(|f| f.button.as_ref());
-        for (part, r) in l.parts() {
+        for (k, (part, r)) in l.parts().enumerate() {
             let Some(r) = moved(r, at.x, at.y).intersection(area) else {
                 continue;
             };
@@ -42,9 +56,8 @@ impl ChatScene {
                 Part::More => (Role::Button, web!("event.manage").to_owned()),
                 Part::Act => (Role::Button, act.map_or(String::new(), |a| a.1.clone())),
             };
-            let control = Control::Meeting(i, part);
-            let focused = self.focus.focused == Some(control);
-            let node = tree.control(Target::Shell(control), r, role, &name, focused);
+            let (target, focused) = target(k, part);
+            let node = tree.control(target, r, role, &name, focused);
             match (part, act) {
                 (Part::More, _) => node.set_has_popup(HasPopup::Menu),
                 (Part::Act, Some((_, _, act @ (Act::Signed | Act::Waiting)))) => {
