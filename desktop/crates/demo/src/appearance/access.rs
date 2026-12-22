@@ -2,11 +2,50 @@
 //! sheet, the pane tabs, and every control of the open pane with its state
 //! and what is typed in it, built from the same layout that is drawn.
 use super::notifications::Cell;
-use super::pane::Target;
+use super::pane::{Decor, Layout, Target};
 use super::*;
 use crate::accessibility::typed::Wrap;
+use crate::accessibility::words::{Word, Words};
 use crate::accessibility::{Snapshot, Target as Access};
-use accesskit::{Live, Role, Toggled};
+use accesskit::{Live, Node, Role, Toggled};
+use stellarr_ui::text::Face;
+
+/// The words of a pane's layout, in reading order. A paragraph is laid out
+/// line by line and read as one.
+fn words(l: &Layout) -> Vec<Word> {
+    let mut all: Vec<Word> = vec![];
+    let mut set = None;
+    for (i, d) in l.decor.iter().enumerate() {
+        let (r, words, face) = match d {
+            Decor::Text(x, y, end, words, face, _) => {
+                let r = Rect::new(*x, *y, (end - x).max(0) as u32, face.size() + 4);
+                (r, words, *face)
+            }
+            Decor::Wrap(r, words, face, ..) => (*r, words, *face),
+            _ => continue,
+        };
+        let r = Rect::new(r.x, r.y - l.lift(i), r.width, r.height);
+        let end = r.y + r.height as i32;
+        match all.last_mut() {
+            Some(last)
+                if set == Some(face)
+                    && last.r.x == r.x
+                    && (0..8).contains(&(r.y - last.r.y - last.r.height as i32)) =>
+            {
+                last.r.height = (end - last.r.y) as u32;
+                last.words.push(' ');
+                last.words.push_str(words);
+            }
+            _ => all.push(Word {
+                r,
+                words: words.clone().into_owned(),
+                title: face == Face::new(14, 600),
+            }),
+        }
+        set = Some(face);
+    }
+    all
+}
 
 impl ChatScene {
     /// The bio's emoji grid, which takes every key while it is open.
@@ -36,13 +75,28 @@ impl ChatScene {
         }
         let a = &self.appearance;
         let l = self.settings_layout();
-        let mut dialog = accesskit::Node::new(Role::Dialog);
+        let mut dialog = Node::new(Role::Dialog);
         dialog.set_label(web!("settings.userSettings"));
         dialog.set_modal();
         dialog.set_description(a.page.labels().0);
         tree.plain(Access::Settings, l.dialog, dialog);
         tree.enter();
+        let sheet = tree.enter();
+        let mut words = Words::on(sheet, words(&l));
+        let mut head = Some(a.page.labels());
         for (k, item) in l.items.iter().enumerate() {
+            if item.scrolling {
+                // The pane's own title stands over what scrolls.
+                if let Some((title, about, _)) = head.take() {
+                    let top = (l.view.y - l.dialog.y).max(0) as u32;
+                    let r = Rect::new(l.view.x, l.dialog.y, l.view.width, top);
+                    Words::head(tree, r, title, about);
+                }
+                let end = item.rect.y + item.rect.height as i32;
+                words.over(tree, end);
+            } else if matches!(item.target, Target::Revert | Target::Commit) {
+                words.rest(tree);
+            }
             let focused = a.focus == Some(item.target);
             // The security panes name their controls from what they drew.
             if let Target::Slot(Page::Security | Page::Sessions, id) = item.target
@@ -77,7 +131,12 @@ impl ChatScene {
                     }
                 }
                 Target::Cell(i) | Target::Fact(i) => {
-                    node.set_label(Self::cell_name(i));
+                    let name = Self::cell_name(i);
+                    // A label is told by its value.
+                    if role == Role::Label {
+                        node.set_value(name.as_str());
+                    }
+                    node.set_label(name);
                     match self.cells()[i as usize] {
                         Cell::Switch(on) => node.set_toggled(Toggled::from(on)),
                         Cell::Fact(on, reason) => {
@@ -124,6 +183,7 @@ impl ChatScene {
                 tree.typed(draft, wrap);
             }
         }
+        words.rest(tree);
         // What the save bar or a refused change says, read as it appears.
         let status = if a.profile.saved {
             Some(web!("common.saved"))
@@ -139,7 +199,7 @@ impl ChatScene {
         let own = a.error.or(a.profile.refused).or(a.profile.error);
         let own = own.or(status);
         if let Some(text) = own.map(str::to_owned).or(said) {
-            let mut node = accesskit::Node::new(Role::Status);
+            let mut node = Node::new(Role::Status);
             let refused = refused.unwrap_or(false);
             node.set_live(if a.error.is_some() || a.profile.blocked || refused {
                 Live::Assertive
@@ -316,6 +376,30 @@ mod tests {
         assert!(notifications.focus(None, Some(&mut c)));
         c.event(Event::Key(Key::Enter), 0);
         assert_eq!(c.appearance.page, Page::Notifications);
+    }
+
+    #[test]
+    fn a_panes_words_stand_in_their_section_before_the_control_they_explain() {
+        let c = sheet(Page::Privacy, &[]);
+        let items = tree(&c).items;
+        let name = web!("preference.directMessages");
+        let on = |i: &crate::accessibility::Item| {
+            i.node.role() == Role::Switch && i.node.label() == Some(name)
+        };
+        let switch = items.iter().position(on).unwrap();
+        let section = items[switch].inside.unwrap();
+        assert_eq!(items[section].node.role(), Role::Region);
+        assert_eq!(items[section].inside, Some(0));
+        // The row's title, then its explanation in one piece.
+        let words: Vec<_> = items[section + 1..switch]
+            .iter()
+            .filter_map(|i| i.node.value())
+            .collect();
+        assert_eq!(words[0], name);
+        assert!(
+            words.contains(&web!("preference.directMessagesDetail")),
+            "{words:?}"
+        );
     }
 
     #[test]

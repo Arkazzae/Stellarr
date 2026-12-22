@@ -12,6 +12,7 @@ use parts::Part;
 pub(crate) mod live;
 pub(crate) mod parts;
 pub(crate) mod typed;
+pub(crate) mod words;
 
 pub(super) fn fresh_scope() -> u64 {
     use std::sync::atomic::{AtomicU64, Ordering};
