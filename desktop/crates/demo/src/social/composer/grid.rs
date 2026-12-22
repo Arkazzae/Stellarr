@@ -148,7 +148,7 @@ impl Grid {
             height: h,
         } = place.rect;
         let cols = place.columns();
-        let searching = !t.text.body.trim().is_empty();
+        let searching = !t.written().body.trim().is_empty();
         let (bar, foot) = (if place.touch { 44 } else { 36 }, place.foot());
         let search = Rect::new(x + 10, y + 10, w.saturating_sub(20), bar);
         let body_h = h.saturating_sub(16 + bar + foot);
@@ -483,6 +483,17 @@ impl Grid {
         self.scroll(p, 0);
     }
     pub(super) fn event(&self, p: &mut Panel, e: &Event) -> Option<Button> {
+        let search = p.home.focus.is_none() && !p.extra.away;
+        if search || !matches!(e, Event::Preedit(_)) {
+            let before = p.extra.ime.clone();
+            let kept = crate::editor::heard_composing(&mut p.extra.ime, e);
+            if p.extra.ime != before {
+                self.top(p);
+            }
+            if kept {
+                return None;
+            }
+        }
         match e {
             Event::Move(x, y) => {
                 p.extra.at = Some((*x, *y));
@@ -583,13 +594,13 @@ impl Grid {
     /// Where the search's words start, and how much of them is out of sight
     /// to the left so that the caret shows.
     fn words(&self, p: &Panel) -> (i32, i32) {
-        let t = &p.extra.text;
+        let t = p.extra.written();
         let caret = self.place.field().caret_x(&t.body, t.caret) as i32;
         let room = self.field_end(p) - self.search.x - 34;
         (self.search.x + 34, (caret + 1 - room).max(0))
     }
     fn field_end(&self, p: &Panel) -> i32 {
-        if p.extra.text.body.is_empty() {
+        if p.extra.written().body.is_empty() {
             self.search.x + self.search.width as i32 - 11
         } else {
             self.clear().x - 8
@@ -597,7 +608,7 @@ impl Grid {
     }
     /// The caret in the search, for the input method's window.
     pub(super) fn caret(&self, p: &Panel) -> (i32, i32) {
-        let t = &p.extra.text;
+        let t = p.extra.written();
         let (x, start) = self.words(p);
         let caret = self.place.field().caret_x(&t.body, t.caret) as i32;
         (x - start + caret, self.search.y + self.search.height as i32)
@@ -638,7 +649,7 @@ impl Grid {
     }
     fn draw_search(&self, s: &mut Surface, p: &Panel, ink: &Ink) {
         let (tones, lit) = (&ink.tones, ink.lit);
-        let (f, t) = (self.search, &p.extra.text);
+        let (f, (t, own)) = (self.search, p.extra.text.composing(&p.extra.ime));
         let keys = p.home.focus.is_none() && !p.extra.away;
         let (back, edge) = if keys {
             (OVER, tones.line_strong)
@@ -666,6 +677,12 @@ impl Grid {
                 face.draw(s, x, y, web!("emoji.search"), DIM)
             }
             face.draw(s, x - start, y, &t.body, INK);
+            if !own.is_empty() {
+                let [from, to] = [own.start, own.end].map(|at| face.caret_x(&t.body, at));
+                let under = y + face.size() as i32 + 3;
+                let left = x - start + from.min(to) as i32;
+                s.fill(Rect::new(left, under, from.abs_diff(to), 1), LILAC);
+            }
             if keys && lit {
                 let caret = face.caret_x(&t.body, t.caret) as i32;
                 s.fill(Rect::new(x - start + caret, y, 1, face.size() + 4), INK)

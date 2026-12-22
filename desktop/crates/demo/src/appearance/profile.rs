@@ -1589,6 +1589,32 @@ mod tests {
         assert_eq!(grid.y + grid.height as i32, d.y + d.height as i32 - 12);
     }
     #[test]
+    fn the_bios_emoji_are_looked_for_while_they_are_composed() {
+        let mut c = sheet(1280, 800);
+        click(&mut c, Target::Format(3));
+        let place = |c: &ChatScene| c.emoji_place(c.bio_picker_area().unwrap(), false);
+        let tiles = |c: &ChatScene| c.emoji.tiles(place(c));
+        let (caret, any) = (c.bio_emoji_ime().unwrap(), tiles(&c));
+        c.event(Event::Preedit("uśmiech".into()), 0);
+        let found = tiles(&c);
+        assert_eq!(found[0].0, "😀");
+        assert!(found.len() < any.len());
+        assert!(c.bio_emoji_ime().unwrap().0 > caret.0 + 20);
+        c.draw(&mut Surface::recorder(1280, 800));
+        // Enter and Escape are the method's until it is done.
+        for key in [Key::Enter, Key::Escape] {
+            c.event(Event::Key(key), 0);
+            assert!(c.emoji.is_open());
+        }
+        // Given up, nothing of it is left.
+        c.event(Event::Preedit(String::new()), 0);
+        assert_eq!((c.bio_emoji_ime(), tiles(&c)), (Some(caret), any));
+        c.event(Event::Preedit("uśmiech".into()), 0);
+        c.event(Event::Text("uśmiech".into()), 0);
+        c.event(Event::Key(Key::Enter), 0);
+        assert!(!c.emoji.is_open() && body(&c, 2).contains("😀"));
+    }
+    #[test]
     fn the_bio_preview_shows_the_card_text_and_holds_the_editor() {
         let mut c = sheet(1280, 800);
         click(&mut c, Target::Format(4));

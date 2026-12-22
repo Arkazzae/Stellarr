@@ -9,8 +9,8 @@ impl ChatScene {
         self.appearance.open && !self.tools.is_open()
     }
     /// Keeps what an input method composes in a field of the settings. True for
-    /// what is the method's alone. The steps keep it themselves, and the search
-    /// of the bio's emoji shows none.
+    /// what is the method's alone. The steps and the search of the bio's emoji
+    /// keep it themselves.
     pub(super) fn account_sheet_composing(&mut self, e: &Event) -> bool {
         if self.security_step_open() || self.appearance.profile.emoji {
             return false;

@@ -57,6 +57,22 @@ fn a_pick_leaves_the_grid_open_and_the_keys_in_the_field() {
 }
 
 #[test]
+fn a_word_being_composed_keeps_the_keys_and_the_grid() {
+    let mut c = channel(1280, 800);
+    tap(&mut c, Control::Emoji);
+    c.event(Event::Preedit("uśm".into()), 0);
+    for key in [Key::Escape, Key::Enter, Key::Down] {
+        c.event(Event::Key(key), 0);
+        assert!(c.emoji.is_open() && body(&c).is_empty());
+    }
+    // It is in the search and nowhere else.
+    assert!(c.preedit.is_empty());
+    c.event(Event::Preedit(String::new()), 0);
+    c.event(Event::Key(Key::Escape), 0);
+    assert!(!c.emoji.is_open());
+}
+
+#[test]
 fn a_repeated_pick_stays_under_the_pointer_as_the_recents_change() {
     let mut c = channel(1280, 800);
     tap(&mut c, Control::Emoji);

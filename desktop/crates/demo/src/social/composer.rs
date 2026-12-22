@@ -43,6 +43,8 @@ pub(super) struct Composer {
     /// How far the categories are scrolled.
     rail: i32,
     text: Draft,
+    /// What an input method composes in the search.
+    ime: String,
     /// The marked tile, by its place in the list. It is where Tab and the
     /// arrows go on from, and what the foot names.
     cursor: usize,
@@ -91,10 +93,14 @@ impl Composer {
                 EMOJI.iter().position(|r| r.0 == value || plain(r.0) == v)
             })
     }
+    /// The search with what is composed in it, which is looked for at once.
+    fn written(&self) -> std::borrow::Cow<'_, Draft> {
+        self.text.composing(&self.ime).0
+    }
     fn items(&self) -> Vec<(usize, String)> {
         match self.mode {
             Mode::Emoji => {
-                let q = fold(&self.text.body);
+                let q = fold(&self.written().body);
                 if q.is_empty() {
                     return vec![];
                 }
@@ -541,6 +547,10 @@ impl EmojiPicker {
     /// Whether the search has the keys.
     pub(crate) fn searching(&self) -> bool {
         self.is_open() && !self.away() && self.panel.home.focus.is_none()
+    }
+    /// Whether an input method composes in the search and has the keys.
+    pub(crate) fn composing(&self) -> bool {
+        !self.panel.extra.ime.is_empty()
     }
     /// Whether a press on the grid is not over yet.
     pub(crate) fn pressed(&self) -> bool {
