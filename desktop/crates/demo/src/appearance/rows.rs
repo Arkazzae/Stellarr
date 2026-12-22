@@ -4,7 +4,7 @@
 //! would drift a pixel further from the web with every few rows.
 use super::pane::{Decor, Pane, Target};
 use super::*;
-use stellarr_ui::text::{Face, breaks, centred_in};
+use stellarr_ui::text::{Face, centred_in};
 
 /// Whole pixels in the 64ths the browser lays out in.
 pub(crate) const fn px(n: i32) -> i32 {
@@ -144,22 +144,9 @@ impl Words {
     }
     fn broken(self, text: &str, room: u32) -> impl Iterator<Item = &str> {
         let room = self.width(room);
-        let whole = self.whole.then(|| self.words(text, room));
+        let whole = self.whole.then(|| self.face.wrap_words(text, room));
         let cut = (!self.whole).then(|| self.face.wrap_strictly(text, room));
         whole.into_iter().flatten().chain(cut.into_iter().flatten())
-    }
-    /// The lines of [`Words::whole`].
-    fn words(self, text: &str, room: u32) -> Vec<&str> {
-        let (mut lines, mut from, mut to) = (vec![], 0, 0);
-        for end in breaks(text).chain([text.len()]) {
-            if to > from && self.fit(text[from..end].trim_end()) > room {
-                lines.push(text[from..to].trim_end());
-                from = to;
-            }
-            to = end;
-        }
-        lines.push(text[from..].trim_end());
-        lines
     }
 }
 

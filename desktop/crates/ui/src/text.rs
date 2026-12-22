@@ -166,14 +166,29 @@ impl Face {
     /// See [wrap].
     pub fn wrap(self, value: &str, max_width: u32) -> impl Iterator<Item = &str> {
         let parts = None::<fn(usize) -> Self>;
-        wrap_inner(value, self.font_for(value), max_width, parts, true, NEAREST)
+        wrap_inner(
+            value,
+            self.font_for(value),
+            max_width,
+            parts,
+            true,
+            NEAREST,
+            false,
+        )
     }
     /// [Face::wrap] in a room the window leaves, not one as wide as [width]
     /// makes a box for its words: as in the browser, a line does not fit when
     /// it is wider by any part of a pixel.
     pub fn wrap_strictly(self, value: &str, room: u32) -> impl Iterator<Item = &str> {
         let parts = None::<fn(usize) -> Self>;
-        wrap_inner(value, self.font_for(value), room, parts, true, UP)
+        wrap_inner(value, self.font_for(value), room, parts, true, UP, false)
+    }
+    /// [Face::wrap_strictly] where the web's element has no `overflow-wrap`:
+    /// a word wider than the room runs on past its end, and is not cut
+    /// between two letters.
+    pub fn wrap_words(self, value: &str, room: u32) -> impl Iterator<Item = &str> {
+        let parts = None::<fn(usize) -> Self>;
+        wrap_inner(value, self.font_for(value), room, parts, true, UP, true)
     }
     /// How many lines [Face::wrap_strictly] makes.
     pub fn strict_count(self, value: &str, room: u32) -> u32 {
@@ -188,7 +203,7 @@ impl Face {
         parts: Option<impl Fn(usize) -> Self>,
     ) -> impl Iterator<Item = &str> {
         let simple = parts.is_none();
-        wrap_inner(value, self.font_for(value), room, parts, simple, UP)
+        wrap_inner(value, self.font_for(value), room, parts, simple, UP, false)
     }
     /// See [line_count].
     pub fn line_count(self, value: &str, max_width: u32) -> u32 {
@@ -1113,7 +1128,7 @@ fn count_lines(value: &str, font: Font, max_width: u32) -> u32 {
         return 1;
     }
     let parts = None::<fn(usize) -> Face>;
-    wrap_inner(value, font, max_width, parts, true, NEAREST).count() as u32
+    wrap_inner(value, font, max_width, parts, true, NEAREST, false).count() as u32
 }
 /// Where the first line of `line` ends, at a line break or the end, when
 /// it fits however its pairs kern. None when it may not, or when it holds a
@@ -1161,6 +1176,7 @@ pub fn wrap(value: &str, size: u32, max_width: u32) -> impl Iterator<Item = &str
 const NEAREST: u64 = 32;
 const UP: u64 = 63;
 
+/// With `whole` a word wider than the room is not cut.
 fn wrap_inner(
     value: &str,
     font: Font,
@@ -1168,6 +1184,7 @@ fn wrap_inner(
     parts: Option<impl Fn(usize) -> Face>,
     mut simple: bool,
     round: u64,
+    whole: bool,
 ) -> impl Iterator<Item = &str> {
     let mut remaining = Some(value);
     std::iter::from_fn(move || {
@@ -1194,7 +1211,8 @@ fn wrap_inner(
                 *last_space = Some(i);
             } else if i > 0 && *pen / 64 > u64::from(max_width) {
                 // Only the last partial word can be revisited on the next line.
-                let split = breaks::last(line, *last_space, i).unwrap_or(i);
+                let place = breaks::last(line, *last_space, i);
+                let split = place.or((!whole).then_some(i))?;
                 return Some((line[..split].trim_end_matches(' '), &line[split..]));
             }
             None
@@ -1801,7 +1819,8 @@ mod tests {
                         limit,
                         None::<fn(usize) -> Face>,
                         false,
-                        NEAREST
+                        NEAREST,
+                        false
                     )),
                     "{text} at {limit}"
                 );
@@ -1865,6 +1884,22 @@ mod tests {
                 .eq(["GIF-", "ów"])
         );
         assert!(wrap("漢字-字", 15, width("漢字-", 15)).eq(["漢字-", "字"]));
+    }
+
+    #[test]
+    fn a_word_runs_on_where_the_web_cuts_none() {
+        let face = Face::regular(12);
+        let room = face.width("bezpośre");
+        let wrap = |text| face.wrap_words(text, room).collect::<Vec<_>>();
+        let said = "Połączenie bezpośrednie: tak";
+        assert_eq!(wrap(said), ["Połączenie", "bezpośrednie:", "tak"]);
+        // Up to the first place where it may end.
+        assert_eq!(
+            wrap("Verschlüsselung-Ende  a\nb"),
+            ["Verschlüsselung-", "Ende  a", "b"]
+        );
+        assert!(face.wrap_words("ab cd", 0).eq(["ab", "cd"]));
+        assert!(face.wrap_strictly("ab cd", 0).eq(["a", "b", "c", "d"]));
     }
 
     #[test]
