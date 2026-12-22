@@ -41,14 +41,14 @@ pub enum View {
     People(events::Page),
     Changed(&'static str, Request),
 }
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Inbox {
     pub items: Vec<Notification>,
     pub unread_count: u64,
     pub next_before_sequence: Option<u64>,
 }
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Notification {
     pub id: String,
@@ -67,7 +67,7 @@ pub struct Notification {
 }
 /// Who sent a notice: a package and one of its modules, such as the
 /// mention package with the author's name as the module.
-#[derive(Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Source {
     pub package_id: String,
@@ -75,7 +75,7 @@ pub struct Source {
     pub module_id: String,
     pub module_name: String,
 }
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Target {
     #[serde(rename = "type")]

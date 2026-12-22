@@ -151,6 +151,9 @@ impl ChatScene {
     ) {
         if let Ok(Page::Agenda(View::Inbox(page))) = &result {
             self.inbox_unread = page.unread_count;
+            if read.target == Target::Inbox(None) {
+                self.notices = Some(Box::new(page.clone()))
+            }
         }
         if read.target == Target::Delivery {
             match result {
@@ -226,6 +229,7 @@ impl ChatScene {
                         agenda::show(&mut self.tools, view, self.geometry.w);
                         self.sync_events();
                         self.tools.watch = Some(read.target);
+                        self.inbox_answered();
                     }
                     Ok(Page::Admin(panel)) => self.admin_result(panel),
                     Ok(Page::Emoji(names)) => {
@@ -235,6 +239,7 @@ impl ChatScene {
                     }
                     Err(error) => {
                         self.tools.error = error.into();
+                        self.inbox_failed();
                         return;
                     }
                     _ => return,
@@ -289,10 +294,11 @@ fn refresh_without_replaying_writes_or_replacing_drafts() {
     c.refreshed(&channels, badge, Ok(Page::Agenda(page(7))));
     assert!(!c.tools.is_open());
     assert_eq!(c.inbox_unread, 7);
+    // The bell's read filled the inbox, so opening it asks for nothing.
     c.open_notifications();
-    c.take_action();
-    assert!(c.reads("me", "server", &channels, true).is_empty());
-    c.chat_result(0, ResultView::Agenda(page(4)));
+    assert!(c.take_action().is_none() && !c.tools.busy);
+    let unread = |c: &ChatScene| c.tools.agenda.as_ref()?.inbox.as_ref().map(|i| i.unread);
+    assert_eq!(unread(&c), Some(7));
     // The open inbox's own read; the scheduled count is read beside it.
     let reads = c.reads("me", "server", &channels, false);
     assert!(reads.iter().any(|r| r.target == Target::AccountQueue));
@@ -301,7 +307,6 @@ fn refresh_without_replaying_writes_or_replacing_drafts() {
         .find(|r| matches!(r.target, Target::Inbox(_)))
         .unwrap();
     c.refreshed(&channels, menu.clone(), Ok(Page::Agenda(page(3))));
-    let unread = |c: &ChatScene| c.tools.agenda.as_ref()?.inbox.as_ref().map(|i| i.unread);
     assert_eq!(unread(&c), Some(3));
     c.event(crate::Event::Tab { reverse: false }, 0);
     c.event(crate::Event::Key(crate::Key::Enter), 0);

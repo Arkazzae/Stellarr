@@ -5,9 +5,12 @@
 //! A second tab holds the author's scheduled messages, counted as soon as
 //! the inbox opens.
 use super::*;
+mod paint;
+use crate::shell::Bar;
 use queue::{Queue, Source};
+use std::collections::VecDeque;
 use stellarr_client::chat_ops::agenda::{Inbox as Page, Notification, clock::Timestamp};
-use stellarr_ui::text::centred;
+use stellarr_ui::text::Face;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::chat_ops) enum Spot {
@@ -15,6 +18,7 @@ pub(in crate::chat_ops) enum Spot {
     Close,
     /// Notices, or the scheduled messages.
     Tab(bool),
+    Retry,
     Row(usize),
     Tick(usize),
     Trash(usize),
@@ -25,7 +29,11 @@ enum Pending {
     /// Marks a row read, then opens it when asked.
     Read(String, bool),
     Delete(String),
+    /// Accepts the invitation a row holds.
+    Join(String),
     ReadAll,
+    /// The newest page, once more.
+    First,
     Older,
 }
 #[derive(Default)]
@@ -36,7 +44,14 @@ pub(in crate::chat_ops) struct Inbox {
     pub focus: Option<Spot>,
     scroll: u32,
     down: Option<Spot>,
+    /// The scrollbar's thumb held, and how far below its top.
+    held: Option<i32>,
     pending: Option<Pending>,
+    /// Presses made while a request ran, in their order: the web sends each
+    /// at once, here one goes after another.
+    waiting: VecDeque<(Op, Pending)>,
+    /// The last request failed, and reading the inbox again may help.
+    failed: bool,
     /// Tests hold the clock still.
     pub now: Option<Timestamp>,
     /// Until the first page arrives.
@@ -47,13 +62,18 @@ pub(in crate::chat_ops) struct Inbox {
     pub queue: Option<Box<Queue>>,
 }
 const WIDTH: u32 = 390;
-pub(super) const HEAD: u32 = 48;
-/// The row of tabs under the header.
-pub(super) const TABS: u32 = 42;
-const TOOL: u32 = 26;
-const OLDER: u32 = 42;
-const EMPTY: u32 = 148;
+/// The header with its line, and the row of tabs with its own.
+pub(super) const HEAD: u32 = 49;
+pub(super) const TABS: u32 = 43;
+/// "Mark all read" where it is a tick alone, which makes the header taller.
+const TICK: u32 = 44;
+const META: Face = Face::regular(11);
+const DIGITS: Face = META.tabular();
 
+/// The whole pixel an edge stands on, from hundredths of one.
+fn px(at: i32) -> i32 {
+    (at + 50).div_euclid(100)
+}
 /// Polish counts take one of three forms; English and German take two.
 fn form(n: i64) -> usize {
     if n == 1 {
@@ -126,17 +146,22 @@ pub(in crate::chat_ops) fn ago(at: &str, now: Timestamp) -> String {
     let date = clock::day_month(day, language::current());
     format!("{date} {}", day.year())
 }
+fn tab_name(scheduled: bool) -> &'static str {
+    if scheduled {
+        web!("scheduled.title")
+    } else {
+        web!("notifications.title")
+    }
+}
 /// The two tabs under the header, with how many scheduled messages there
 /// are once that is known.
 pub(super) fn tabs(inbox: &Inbox, x: i32, y: i32) -> [(Rect, &'static str, Option<usize>); 2] {
-    let count = inbox
-        .queue
-        .as_ref()
-        .map(|q| q.rows.len())
-        .filter(|n| *n > 0);
-    let (first, second) = (web!("notifications.title"), web!("scheduled.title"));
-    let w0 = width(first, 13) + 20;
-    let w1 = width(second, 13) + 20 + count.map_or(0, |n| width(&n.to_string(), 13) + 6);
+    let face = Face::new(13, 550);
+    let count = inbox.waiting_messages();
+    let (first, second) = (tab_name(false), tab_name(true));
+    let digits = |n: usize| face.tabular().width(&n.to_string()) + 6;
+    let w0 = face.width(first) + 20;
+    let w1 = face.width(second) + 20 + count.map_or(0, digits);
     let a = Rect::new(x + 10, y + 6, w0, 30);
     let b = Rect::new(a.x + w0 as i32 + 4, y + 6, w1, 30);
     [(a, first, None), (b, second, count)]
@@ -163,6 +188,7 @@ impl Inbox {
     /// top and keeps the older pages already loaded.
     pub(in crate::chat_ops) fn merge(&mut self, page: Page) {
         self.loading = false;
+        self.failed = false;
         self.unread = page.unread_count;
         if self.pending == Some(Pending::Older) {
             self.pending = None;
@@ -172,6 +198,7 @@ impl Inbox {
             self.older = page.next_before_sequence;
             return;
         }
+        self.pending = self.pending.take().filter(|p| *p != Pending::First);
         let fresh: Vec<String> = page.items.iter().map(|n| n.id.clone()).collect();
         let floor = page.items.iter().map(|n| n.sequence).min();
         let first_page = page.items.len();
@@ -205,6 +232,19 @@ impl Inbox {
             self.unread = self.unread.saturating_sub(1);
         }
     }
+    /// How many scheduled messages there are, once that is known and any.
+    fn waiting_messages(&self) -> Option<usize> {
+        let queue = self.queue.as_ref()?;
+        Some(queue.rows.len()).filter(|n| *n > 0)
+    }
+    /// An invitation is being accepted: the web answers one at a time.
+    fn joining(&self) -> Option<&str> {
+        let asked = self.waiting.iter().map(|(_, p)| p);
+        self.pending.iter().chain(asked).find_map(|p| match p {
+            Pending::Join(id) => Some(id.as_str()),
+            _ => None,
+        })
+    }
     /// What pressing a row does, as on the web: a channel the reader can
     /// see, an invitation, or an event.
     fn opens(&self, i: usize) -> bool {
@@ -228,6 +268,9 @@ impl Inbox {
             list.push(Spot::MarkAll)
         }
         list.extend([Spot::Close, Spot::Tab(false), Spot::Tab(true)]);
+        if self.failed {
+            list.push(Spot::Retry)
+        }
         for (i, n) in self.items.iter().enumerate() {
             if self.opens(i) {
                 list.push(Spot::Row(i))
@@ -243,49 +286,122 @@ impl Inbox {
         list
     }
 }
+/// Where a notice comes from and when, on a line `wide` px at most.
+struct Meta {
+    source: String,
+    ago: String,
+    wide: u32,
+}
+/// What a notice's one button says and where it is.
+struct Chip {
+    rect: Rect,
+    label: String,
+    /// It joins a server; the others open a channel.
+    join: bool,
+    /// An invitation is being accepted, this one or another.
+    off: bool,
+    /// Beside its words.
+    pad: i32,
+}
+/// A notice: its box on the screen, and its lines in hundredths of a pixel
+/// from the top of what scrolls, as the web's line heights add up.
 struct Row {
     index: usize,
     frame: Rect,
     title: Vec<String>,
+    title_at: i32,
     body: Vec<String>,
-    foot: i32,
-    meta: String,
-    chip: Option<(Rect, String, bool)>,
+    body_at: i32,
+    meta: Meta,
+    meta_at: i32,
+    chip: Option<Chip>,
 }
 struct Layout {
     frame: Rect,
+    /// The header's height with its line, and how wide what is beside the
+    /// scrollbar is.
+    head: u32,
+    wide: u32,
+    /// What scrolls under the header, and where its top is by now.
     list: Rect,
+    origin: i32,
     spots: Vec<(Spot, Rect)>,
     rows: Vec<Row>,
-    error: Vec<(i32, String)>,
+    error: Vec<String>,
+    /// The box the error stands in.
+    refusal: Option<Rect>,
     empty: Option<Rect>,
     skeleton: Option<Rect>,
     limit: u32,
+    bar: Option<Bar>,
+    /// How far around the row's buttons a finger still finds them.
+    reach: i32,
 }
 impl Layout {
-    fn hit(&self, x: i32, y: i32) -> Option<Spot> {
-        let tools = self
-            .spots
-            .iter()
-            .filter(|(s, _)| !matches!(s, Spot::Row(_)))
-            .find(|(s, r)| r.contains(x, y) && self.visible(*s, *r));
-        if let Some((s, _)) = tools {
-            return Some(*s);
+    /// The header's buttons stay; over the scheduled messages, which scroll
+    /// by themselves, so do the tabs.
+    fn stays(&self, spot: Spot) -> bool {
+        match spot {
+            Spot::MarkAll | Spot::Close => true,
+            Spot::Tab(_) => self.bar.is_none() && self.limit == 0,
+            _ => false,
         }
-        self.spots
-            .iter()
-            .find(|(s, r)| {
-                matches!(s, Spot::Row(_)) && r.contains(x, y) && self.list.contains(x, y)
-            })
-            .map(|(s, _)| *s)
     }
-    fn visible(&self, spot: Spot, r: Rect) -> bool {
-        matches!(spot, Spot::MarkAll | Spot::Close | Spot::Tab(_))
-            || self.list.contains(r.x, r.y + r.height as i32 / 2)
+    fn hit(&self, x: i32, y: i32) -> Option<Spot> {
+        let listed = self.list.contains(x, y);
+        let on = |spot: Spot, r: Rect| {
+            let by = match spot {
+                Spot::Tick(_) | Spot::Trash(_) => self.reach,
+                _ => 0,
+            };
+            let wide = (r.width as i32 + 2 * by) as u32;
+            let tall = (r.height as i32 + 2 * by) as u32;
+            (self.stays(spot) || listed) && Rect::new(r.x - by, r.y - by, wide, tall).contains(x, y)
+        };
+        let row = |spot: &Spot| matches!(spot, Spot::Row(_));
+        // A button in a row goes before the row.
+        let find = |rows: bool| {
+            let spots = self.spots.iter();
+            spots
+                .filter(|(s, _)| row(s) == rows)
+                .find(|(s, r)| on(*s, *r))
+                .map(|(s, _)| *s)
+        };
+        find(false).or_else(|| find(true))
     }
     fn rect(&self, spot: Spot) -> Option<Rect> {
         self.spots.iter().find(|(s, _)| *s == spot).map(|(_, r)| *r)
     }
+}
+/// What scrolls under the header for one width, from its own top.
+struct Flow {
+    spots: Vec<(Spot, Rect)>,
+    rows: Vec<Row>,
+    error: Vec<String>,
+    refusal: Option<Rect>,
+    empty: Option<Rect>,
+    skeleton: Option<Rect>,
+    tall: u32,
+}
+fn title_face(unread: bool) -> (Face, Color) {
+    if unread {
+        (Face::new(13, 700), INK)
+    } else {
+        (Face::new(13, 500), BODY)
+    }
+}
+fn body_face(unread: bool) -> (Face, Color) {
+    if unread {
+        (Face::new(12, 500), INK)
+    } else {
+        (Face::regular(12), DIM)
+    }
+}
+/// The sentence of an empty inbox, broken for a card `wide` px wide.
+fn empty_lines(wide: u32) -> Vec<&'static str> {
+    let room = wide.saturating_sub(52).clamp(1, 270);
+    let words: &'static str = web!("notifications.emptyBody");
+    Face::regular(12).wrap(words, room).collect()
 }
 impl ChatScene {
     /// Where the inbox card stands when it is `h` tall: beside its bell, as
@@ -333,404 +449,361 @@ impl ChatScene {
         self.tools = Tools::default();
         Some(bell)
     }
+    fn inbox_ref(&self) -> Option<&Inbox> {
+        self.tools.agenda.as_deref()?.inbox.as_deref()
+    }
+    /// A window as narrow as the web's phone layout.
+    fn inbox_narrow(&self) -> bool {
+        self.geometry.w < 768
+    }
     fn inbox_layout(&self) -> Option<Layout> {
         let t = &self.tools;
-        let inbox = t.agenda.as_deref()?.inbox.as_deref()?;
+        let inbox = self.inbox_ref()?;
         if !t.is_open() {
             return None;
         }
         let (x, w, max_h) = self.inbox_box();
-        let mut spots = vec![];
-        // The header: count on the left, actions on the right. The card's
-        // top is known once its height is.
-        let close = Rect::new(x + w as i32 - 42, 8, 32, 32);
-        spots.push((Spot::Close, close));
-        for (i, (r, ..)) in tabs(inbox, x, HEAD as i32).into_iter().enumerate() {
-            spots.push((Spot::Tab(i == 1), r));
+        let coarse = self.shell.coarse;
+        let all = inbox.unread > 0 && !inbox.scheduled;
+        let tick = all && self.inbox_narrow();
+        let head = if tick || (coarse && !inbox.scheduled) {
+            HEAD + TICK - 32
+        } else {
+            HEAD
+        };
+        // What does not fit scrolls beside a bar that takes its 8 px.
+        let mut flow = None;
+        let mut wide = w;
+        if !inbox.scheduled {
+            let whole = self.inbox_flow(inbox, w);
+            flow = Some(if head + whole.tall > max_h {
+                wide = w.saturating_sub(8);
+                self.inbox_flow(inbox, wide)
+            } else {
+                whole
+            });
         }
-        if inbox.scheduled {
+        // The header, from the card's top, which is known once its height is.
+        let middle = |tall: u32| (head as i32 - 1 - tall as i32) / 2;
+        let end = x + wide as i32 - 10;
+        let side = if coarse && !inbox.scheduled { 44 } else { 32 };
+        let close = Rect::new(end - side as i32, middle(side), side, side);
+        let mut spots = vec![];
+        if all {
+            let (bw, bh) = if tick {
+                (TICK, TICK)
+            } else {
+                let words = web!("notifications.markAllRead");
+                (Face::new(12, 600).width(words), side)
+            };
+            let left = close.x - 4 - bw as i32;
+            spots.push((Spot::MarkAll, Rect::new(left, middle(bh), bw, bh)));
+        }
+        spots.push((Spot::Close, close));
+        let Some(flow) = flow else {
             // The list below the tabs is the scheduled messages' own.
             let q = self.queue_layout()?;
+            for (i, (r, ..)) in tabs(inbox, x, HEAD as i32).into_iter().enumerate() {
+                spots.push((Spot::Tab(i == 1), r));
+            }
             for (_, r) in &mut spots {
                 r.y += q.frame.y;
             }
             return Some(Layout {
                 frame: q.frame,
+                head,
+                wide,
                 list: q.list,
+                origin: q.list.y,
                 spots,
                 rows: vec![],
                 error: vec![],
+                refusal: None,
                 empty: None,
                 skeleton: None,
                 limit: 0,
+                bar: None,
+                reach: 0,
             });
-        }
-        if inbox.unread > 0 {
-            let label = web!("notifications.markAllRead");
-            let bw = if w < 360 { 32 } else { width(label, 13) + 42 };
-            spots.push((Spot::MarkAll, Rect::new(close.x - 6 - bw as i32, 9, bw, 30)));
-        }
-        let inner = w.saturating_sub(15 + 12 + 2 * TOOL + 2 + 10);
-        let mut y = 0_i32;
-        let mut error = vec![];
-        let message = if t.busy && inbox.pending.is_none() {
-            ""
-        } else {
-            t.error.as_str()
         };
-        for line in wrap(message, 12, w.saturating_sub(30).max(1)) {
-            if !line.is_empty() {
-                error.push((y + 9, line.to_owned()));
-                y += 18;
+        let list_h = flow.tall.min(max_h.saturating_sub(head));
+        let frame = self.inbox_place(head + list_h);
+        for (_, r) in &mut spots {
+            r.y += frame.y;
+        }
+        let list = Rect::new(x, frame.y + head as i32, wide, list_h);
+        let limit = flow.tall - list_h;
+        let at = inbox.scroll.min(limit) as i32;
+        let origin = list.y - at;
+        let placed = |r: Rect| Rect::new(r.x + x, r.y + origin, r.width, r.height);
+        let mut rows = flow.rows;
+        for row in &mut rows {
+            row.frame = placed(row.frame);
+            if let Some(c) = &mut row.chip {
+                c.rect = placed(c.rect)
             }
         }
-        if !error.is_empty() {
-            y += 14;
+        spots.extend(flow.spots.into_iter().map(|(s, r)| (s, placed(r))));
+        // The bar runs along the whole card, the header's side too.
+        let bar = (limit > 0).then_some(Bar {
+            view: frame,
+            tall: (head + flow.tall) as i32,
+            at,
+        });
+        Some(Layout {
+            frame,
+            head,
+            wide,
+            list,
+            origin,
+            spots,
+            rows,
+            error: flow.error,
+            refusal: flow.refusal.map(placed),
+            empty: flow.empty.map(placed),
+            skeleton: flow.skeleton.map(placed),
+            limit,
+            bar,
+            reach: if coarse { 5 } else { 0 },
+        })
+    }
+    /// The tabs, an error, the notices and the way to older ones, one under
+    /// another for a card with `w` px beside its scrollbar.
+    fn inbox_flow(&self, inbox: &Inbox, w: u32) -> Flow {
+        let large = self.inbox_narrow() || self.shell.coarse;
+        let mut spots = vec![];
+        for (i, (r, ..)) in tabs(inbox, 0, 0).into_iter().enumerate() {
+            spots.push((Spot::Tab(i == 1), r));
+        }
+        let mut y = 100 * TABS as i32;
+        let (mut error, mut refusal) = (vec![], None);
+        if !self.tools.error.is_empty() {
+            let (bw, bh) = if inbox.failed {
+                let words = web!("common.retry");
+                (
+                    Face::new(12, 600).width(words),
+                    if large { 4400 } else { 1560 },
+                )
+            } else {
+                (0, 0)
+            };
+            let gap = if inbox.failed { 12 } else { 0 };
+            let room = w.saturating_sub(24 + 20 + gap + bw).max(1);
+            let lines = Face::regular(12).wrap(&self.tools.error, room);
+            error = lines.map(str::to_owned).collect();
+            let tall = bh.max(1740 * error.len() as i32) + 1800;
+            let top = px(y + 1000);
+            let high = (px(y + 1000 + tall) - top) as u32;
+            refusal = Some(Rect::new(12, top, w.saturating_sub(24), high));
+            if inbox.failed {
+                let left = w as i32 - 22 - bw as i32;
+                let button = Rect::new(left, top + 9, bw, px(bh) as u32);
+                spots.push((Spot::Retry, button));
+            }
+            y += 1000 + tall;
         }
         let mut rows = vec![];
-        let names = self.live.as_ref().map(|l| &l.names);
-        let now = inbox.now();
-        for (i, n) in inbox.items.iter().enumerate() {
-            let (title, body) = worded(n);
-            let title: Vec<String> = wrap(&title, 13, inner.max(1)).map(str::to_owned).collect();
-            let body: Vec<String> = wrap(&body, 12, inner.max(1))
-                .filter(|l| !l.is_empty())
-                .take(4)
-                .map(str::to_owned)
-                .collect();
-            let start = y;
-            let mut cy = y + 11 + title.len() as i32 * 18 + 4 + body.len() as i32 * 18 + 6;
-            let source = n.source.as_ref();
-            let mut meta = source.map_or(String::new(), |s| {
-                if s.module_name.is_empty() || s.module_name == s.package_name {
-                    s.package_name.clone()
-                } else {
-                    format!("{} · {}", s.package_name, s.module_name)
-                }
-            });
-            if let Some(at) = &n.created_at {
-                if !meta.is_empty() {
-                    meta.push_str(" · ")
-                }
-                meta.push_str(&ago(at, now));
-            }
-            let target = n.target.as_deref();
-            let chip = match target.map(|t| t.kind.as_str()) {
-                Some("channel") => n
-                    .channel_index
-                    .and_then(|c| names.and_then(|names| names.get(c)))
-                    .map(|name| (format!("# {name}"), false)),
-                Some("server-invite") if target.is_some_and(|t| t.invite_code.is_some()) => {
-                    Some((web!("notifications.inviteJoin").into(), true))
-                }
-                _ => None,
-            };
-            let chip = chip.map(|(label, primary)| {
-                let cw = (width(&label, 12) + 16).min(inner * 6 / 10);
-                let meta_w = width(&meta, 12);
-                let (cx, chip_y) = if meta.is_empty() {
-                    (15, cy)
-                } else if meta_w + 8 + cw <= inner {
-                    (15 + meta_w as i32 + 8, cy)
-                } else {
-                    (15, cy + 20)
-                };
-                (Rect::new(x + cx, chip_y, cw, 24), label, primary)
-            });
-            let foot = cy;
-            cy = chip.as_ref().map_or(cy + 16, |c| c.0.y + 24);
-            let frame = Rect::new(x, start, w, (cy + 12 - start) as u32);
-            rows.push(Row {
-                index: i,
-                frame,
-                title,
-                body,
-                foot,
-                meta,
-                chip,
-            });
-            y = cy + 12;
-        }
-        let empty = (inbox.items.is_empty() && !inbox.loading).then(|| {
-            let r = Rect::new(x, y, w, EMPTY);
-            y += EMPTY as i32;
-            r
-        });
-        let skeleton = inbox.loading.then(|| {
-            let r = Rect::new(x, y, w, 3 * 70);
-            y += r.height as i32;
-            r
-        });
-        let older = inbox.older.map(|_| {
-            let r = Rect::new(x + 10, y + 8, w - 20, OLDER);
-            y += OLDER as i32 + 16;
-            r
-        });
-        let content = y.max(0) as u32;
-        let list_h = content.min(max_h.saturating_sub(HEAD + TABS));
-        let frame = self.inbox_place(HEAD + TABS + list_h);
-        let top = frame.y;
-        for (_, r) in &mut spots {
-            r.y += top;
-        }
-        let list = Rect::new(x, top + (HEAD + TABS) as i32, w, list_h);
-        let limit = content.saturating_sub(list_h);
-        let dy = list.y - inbox.scroll.min(limit) as i32;
-        let shift = |r: Rect| Rect::new(r.x, r.y + dy, r.width, r.height);
-        for row in &mut rows {
-            row.frame = shift(row.frame);
-            row.foot += dy;
-            if let Some(c) = &mut row.chip {
-                c.0 = shift(c.0)
-            }
-            let i = row.index;
+        for i in 0..inbox.items.len() {
+            let row = self.inbox_row(inbox, i, w, &mut y);
             let f = row.frame;
             if inbox.opens(i) {
                 spots.push((Spot::Row(i), f));
             }
-            let tools_x = f.x + f.width as i32 - 12 - TOOL as i32;
+            let side = self.inbox_tool();
+            let right = w as i32 - 12 - side as i32;
+            // Lifted by 3 px, to the title's height.
+            let tool = |x| Rect::new(x, px(row.title_at - 300), side, side);
             if inbox.items[i].read_at.is_none() {
-                spots.push((
-                    Spot::Tick(i),
-                    Rect::new(tools_x - TOOL as i32 - 2, f.y + 9, TOOL, TOOL),
-                ));
+                spots.push((Spot::Tick(i), tool(right - 2 - side as i32)));
             }
-            spots.push((Spot::Trash(i), Rect::new(tools_x, f.y + 9, TOOL, TOOL)));
+            spots.push((Spot::Trash(i), tool(right)));
+            rows.push(row);
         }
-        if let Some(r) = older {
-            spots.push((Spot::Older, shift(r)));
+        let top = px(y);
+        let block = |tall: u32| Rect::new(0, top, w, tall);
+        let skeleton = inbox.loading.then(|| block(4 + 3 * 70));
+        let empty = (inbox.items.is_empty() && !inbox.loading).then(|| {
+            let lines = empty_lines(w).len() as i32;
+            let tall = px(5600 + 2200 + 900 + 2080 + 500 + 1800 * lines);
+            block(tall.max(148) as u32)
+        });
+        let stand_in = skeleton.or(empty).map_or(0, |r| r.height);
+        let mut tall = top as u32 + stand_in;
+        if inbox.older.is_some() && !inbox.loading {
+            let high = if large { 44 } else { 42 };
+            spots.push((Spot::Older, Rect::new(0, tall as i32, w, high)));
+            tall += high;
         }
-        Some(Layout {
-            frame,
-            list,
+        Flow {
             spots,
             rows,
-            error: error.into_iter().map(|(y, s)| (y + dy, s)).collect(),
-            empty: empty.map(shift),
-            skeleton: skeleton.map(shift),
-            limit,
-        })
+            error,
+            refusal,
+            empty,
+            skeleton,
+            tall,
+        }
     }
-    pub(in crate::chat_ops) fn draw_inbox(&self, s: &mut Surface) -> bool {
-        let Some(l) = self.inbox_layout() else {
-            return false;
+    /// The side of a row's tick and bin.
+    fn inbox_tool(&self) -> u32 {
+        if self.shell.coarse { 34 } else { 26 }
+    }
+    /// One notice under `y`, which moves on to its foot.
+    fn inbox_row(&self, inbox: &Inbox, i: usize, w: u32, y: &mut i32) -> Row {
+        let n = &inbox.items[i];
+        let unread = n.read_at.is_none();
+        let tools = self.inbox_tool() * if unread { 2 } else { 1 } + if unread { 2 } else { 0 };
+        let inner = w.saturating_sub(15 + 12 + 10 + tools).max(1);
+        let (title, body) = worded(n);
+        let owned = |face: Face, text: &str| -> Vec<String> {
+            if text.is_empty() {
+                return vec![];
+            }
+            face.wrap(text, inner).map(str::to_owned).collect()
         };
-        let t = &self.tools;
-        let inbox = t.agenda.as_deref().unwrap().inbox.as_deref().unwrap();
-        let f = l.frame;
-        s.rounded(f, 12, PANEL);
-        s.border(f, 12, 1, LINE);
-        let title = web!("notifications.title");
-        draw(s, f.x + 15, f.y + 14, title, 15, INK);
-        let after = f.x + 15 + width(title, 15) as i32 + 8;
-        if inbox.unread == 0 {
-            draw(s, after, f.y + 16, web!("notifications.allRead"), 12, DIM);
-        } else {
-            let count = badge(inbox.unread);
-            let badge = Rect::new(after, f.y + 15, (width(&count, 12) + 10).max(18), 18);
-            s.rounded(badge, 8, BRAND);
-            draw(s, badge.x + 5, badge.y + 1, &count, 12, ON_BRAND);
-        }
-        let focus = inbox.focus;
-        // Over the scheduled tab, the list holds the focus, the head's too.
-        let listed = self.queue().and_then(|q| q.focus);
-        for (spot, r) in &l.spots {
-            let focused = match (inbox.scheduled, spot) {
-                (false, _) => focus == Some(*spot),
-                (true, Spot::Close) => listed == Some(queue::Spot::Close),
-                (true, Spot::Tab(on)) => listed == Some(queue::Spot::Tab(*on)),
-                _ => false,
+        let top = *y;
+        let title = owned(title_face(unread).0, &title);
+        let title_at = top + 1100;
+        let body_at = title_at + 1755 * title.len() as i32 + 300;
+        let body = owned(body_face(unread).0, &body);
+        let foot = body_at + 1800 * body.len() as i32 + 700;
+        let source = match &n.source {
+            Some(s) if s.module_name.is_empty() || s.module_name == s.package_name => {
+                s.package_name.clone()
+            }
+            Some(s) => format!("{} · {}", s.package_name, s.module_name),
+            None => String::new(),
+        };
+        let at = n.created_at.as_deref();
+        let ago = at.map_or(String::new(), |at| ago(at, inbox.now()));
+        let mut meta = Meta {
+            wide: META.width(&source) + META.width("·") + DIGITS.width(&ago) + 10,
+            source,
+            ago,
+        };
+        let mut meta_at = foot;
+        let mut end = foot + 1485;
+        let narrow = self.inbox_narrow();
+        let (high, pad) = if self.shell.coarse { (32, 11) } else { (24, 8) };
+        let chip = self.inbox_chip(inbox, n).map(|(label, join)| {
+            let face = Face::new(12, if join { 600 } else { 550 });
+            // A channel's name has its mark before it.
+            let mark = if join { 0 } else { 15 };
+            let most = if narrow { inner } else { inner * 6 / 10 };
+            let wide = (face.width(&label) + mark + 2 * pad).min(most);
+            let gap = if narrow { 10 } else { 8 };
+            let below = narrow && meta.wide + gap + wide > inner;
+            let (left, at) = if below {
+                end += 700;
+                (0, end)
+            } else {
+                meta.wide = meta.wide.min(inner.saturating_sub(gap + wide));
+                meta_at = foot + (100 * high as i32 - 1485) / 2;
+                (meta.wide + gap, foot)
             };
-            match spot {
-                Spot::Close => {
-                    if focused {
-                        s.rounded(*r, 8, OVER);
-                        s.border(*r, 8, 1, LILAC);
-                    }
-                    stellarr_ui::icons::draw(s, "x", r.x + 8, r.y + 8, 16, DIM);
-                }
-                Spot::MarkAll => {
-                    s.rounded(*r, 8, if focused { OVER } else { PANEL });
-                    if focused {
-                        s.border(*r, 8, 1, LILAC);
-                    }
-                    stellarr_ui::icons::draw(s, "tick", r.x + 8, r.y + 7, 16, LILAC);
-                    if r.width > 32 {
-                        draw(
-                            s,
-                            r.x + 30,
-                            r.y + 7,
-                            web!("notifications.markAllRead"),
-                            13,
-                            INK,
-                        );
-                    }
-                }
-                Spot::Tab(on) => {
-                    let label = if *on {
-                        web!("scheduled.title")
-                    } else {
-                        web!("notifications.title")
-                    };
-                    let selected = *on == inbox.scheduled;
-                    if selected {
-                        s.rounded(*r, 8, OVER);
-                    }
-                    if focused {
-                        s.border(*r, 8, 1, LILAC);
-                    }
-                    let y = r.y + centred(13, r.height);
-                    draw(s, r.x + 10, y, label, 13, if selected { INK } else { BODY });
-                    let count = inbox.queue.as_ref().map_or(0, |q| q.rows.len());
-                    if *on && count > 0 {
-                        let lx = r.x + 10 + width(label, 13) as i32 + 6;
-                        draw(s, lx, y, &count.to_string(), 13, DIM);
-                    }
-                }
-                _ => {}
-            }
-        }
-        s.fill(
-            Rect::new(f.x, f.y + (HEAD + TABS) as i32 - 1, f.width, 1),
-            LINE,
-        );
-        if inbox.scheduled {
-            if let Some(q) = self.queue_layout() {
-                self.paint_queue(s, &q);
-            }
-            return true;
-        }
-        s.with_clip(l.list, |s| {
-            for (y, line) in &l.error {
-                draw(s, f.x + 15, *y + 1, line, 12, RED);
-            }
-            for row in &l.rows {
-                let n = &inbox.items[row.index];
-                let unread = n.read_at.is_none();
-                let r = row.frame;
-                if unread {
-                    s.fill(r, SOFT);
-                }
-                if focus == Some(Spot::Row(row.index)) {
-                    s.border(
-                        Rect::new(r.x + 2, r.y + 1, r.width - 4, r.height - 2),
-                        8,
-                        1,
-                        LILAC,
-                    );
-                }
-                s.fill(Rect::new(r.x, r.y + r.height as i32 - 1, r.width, 1), LINE);
-                let mut y = r.y + 11;
-                for line in &row.title {
-                    draw(s, r.x + 15, y, line, 13, INK);
-                    y += 18;
-                }
-                y += 4;
-                for line in &row.body {
-                    draw(s, r.x + 15, y, line, 12, BODY);
-                    y += 18;
-                }
-                let meta_w = row
-                    .chip
-                    .as_ref()
-                    .filter(|c| c.0.y == row.foot)
-                    .map_or(r.width.saturating_sub(27), |c| {
-                        (c.0.x - r.x - 23).max(0) as u32
-                    });
-                s.with_clip(Rect::new(r.x + 15, row.foot, meta_w, 24), |s| {
-                    draw(s, r.x + 15, row.foot + 4, &row.meta, 12, DIM)
-                });
-                if let Some((c, label, primary)) = &row.chip {
-                    s.rounded(*c, 6, if *primary { BRAND } else { OVER });
-                    s.with_clip(*c, |s| {
-                        draw(
-                            s,
-                            c.x + 8,
-                            c.y + centred(12, c.height),
-                            label,
-                            12,
-                            if *primary { ON_BRAND } else { INK },
-                        )
-                    });
-                }
-            }
-            for (spot, r) in &l.spots {
-                let (icon, color) = match spot {
-                    Spot::Tick(_) => ("tick", LILAC),
-                    Spot::Trash(_) => ("trash", DIM),
-                    Spot::Older => {
-                        let busy = inbox.pending == Some(Pending::Older);
-                        s.rounded(*r, 10, OVER);
-                        if focus == Some(*spot) {
-                            s.border(*r, 10, 1, LILAC)
-                        }
-                        let label = if busy {
-                            web!("common.loading")
-                        } else {
-                            web!("notifications.loadOlder")
-                        };
-                        let dx = r.width.saturating_sub(width(label, 13)) / 2;
-                        draw(s, r.x + dx as i32, r.y + 13, label, 13, INK);
-                        continue;
-                    }
-                    _ => continue,
-                };
-                if focus == Some(*spot) {
-                    s.rounded(*r, 6, OVER);
-                    s.border(*r, 6, 1, LILAC);
-                }
-                stellarr_ui::icons::draw(s, icon, r.x + 5, r.y + 5, 16, color);
-            }
-            if let Some(r) = l.skeleton {
-                for i in 0..3 {
-                    let y = r.y + i * 70 + 14;
-                    for (dy, part, h) in [(0, 44, 7), (17, 78, 7), (36, 28, 6)] {
-                        let bw = (r.width - 30) * part / 100;
-                        s.rounded(Rect::new(r.x + 15, y + dy, bw, h), 3, OVER);
-                    }
-                }
-            }
-            if let Some(r) = l.empty {
-                let ring = Rect::new(r.x + r.width as i32 / 2 - 22, r.y + 26, 44, 44);
-                s.rounded(ring, 22, SOFT);
-                stellarr_ui::icons::draw(s, "bell", ring.x + 11, ring.y + 11, 22, LILAC);
-                let title = web!("notifications.emptyTitle");
-                draw(
-                    s,
-                    r.x + (r.width.saturating_sub(width(title, 13)) / 2) as i32,
-                    ring.y + 55,
-                    title,
-                    13,
-                    INK,
-                );
-                let mut y = ring.y + 77;
-                for line in wrap(web!("notifications.emptyBody"), 12, r.width.min(270)) {
-                    let lx = r.x + (r.width.saturating_sub(width(line, 12)) / 2) as i32;
-                    draw(s, lx, y, line, 12, DIM);
-                    y += 18;
-                }
+            end = at + 100 * high as i32;
+            Chip {
+                rect: Rect::new(15 + left as i32, px(at), wide, high),
+                label,
+                join,
+                off: join && inbox.joining().is_some(),
+                pad: pad as i32,
             }
         });
-        true
+        meta.wide = meta.wide.min(inner);
+        // The last one has no line under it.
+        let line = if i + 1 < inbox.items.len() { 100 } else { 0 };
+        *y = end + 1200 + line;
+        Row {
+            index: i,
+            frame: Rect::new(0, px(top), w, (px(*y) - px(top)) as u32),
+            title,
+            title_at,
+            body,
+            body_at,
+            meta,
+            meta_at,
+            chip,
+        }
+    }
+    /// What a notice's button says and whether it joins a server.
+    fn inbox_chip(&self, inbox: &Inbox, n: &Notification) -> Option<(String, bool)> {
+        let target = n.target.as_deref()?;
+        match target.kind.as_str() {
+            "channel" => {
+                let names = &self.live.as_ref()?.names;
+                Some((names.get(n.channel_index?)?.clone(), false))
+            }
+            "server-invite" if target.invite_code.is_some() => {
+                let words = if inbox.joining() == Some(n.id.as_str()) {
+                    web!("notifications.inviteJoining")
+                } else {
+                    web!("notifications.inviteJoin")
+                };
+                Some((words.into(), true))
+            }
+            _ => None,
+        }
     }
     fn inbox(&mut self) -> Option<&mut Inbox> {
         self.tools.agenda.as_deref_mut()?.inbox.as_deref_mut()
     }
+    /// Sends what a press asks for, or keeps it until the request before it
+    /// is answered.
     fn inbox_run(&mut self, op: Op, pending: Pending) {
-        if let Some(inbox) = self.inbox() {
-            inbox.pending = Some(pending)
+        let busy = self.tools.busy;
+        let Some(inbox) = self.inbox() else { return };
+        if busy {
+            let mut asked = inbox
+                .pending
+                .iter()
+                .chain(inbox.waiting.iter().map(|w| &w.1));
+            if !asked.any(|p| *p == pending) {
+                inbox.waiting.push_back((op, pending))
+            }
+            return;
         }
+        inbox.pending = Some(pending);
         self.tools.page = None;
         self.tools.busy = true;
-        self.tools.error.clear();
         self.action = Some(Action::Chat(self.active, op));
     }
-    /// Opens what a row points at; an unread row is marked read first.
+    /// The next press that waited, once the request before it is answered.
+    fn inbox_next(&mut self) {
+        if let Some((op, pending)) = self.inbox().and_then(|i| i.waiting.pop_front()) {
+            self.inbox_run(op, pending)
+        }
+    }
+    /// What the inbox asked for was refused. Beside the words is a way to
+    /// read it again, but for an invitation: its own button tries again.
+    pub(in crate::chat_ops) fn inbox_failed(&mut self) {
+        let Some(inbox) = self.inbox() else { return };
+        inbox.loading = false;
+        let joining = matches!(inbox.pending.take(), Some(Pending::Join(_)));
+        inbox.failed = !joining;
+        if joining {
+            self.tools.error = web!("notifications.inviteJoinFailed").into()
+        }
+        self.inbox_next()
+    }
+    fn inbox_calm(&mut self) {
+        self.tools.error.clear();
+        if let Some(inbox) = self.inbox() {
+            inbox.failed = false
+        }
+    }
+    /// Opens what a row points at; an unread row is marked read first, but
+    /// for an invitation, which joining takes away.
     fn open_notice(&mut self, i: usize, read_first: bool) {
         let Some(inbox) = self.inbox() else { return };
+        if !inbox.opens(i) {
+            return;
+        }
+        let joining = inbox.joining().is_some();
         let Some(n) = inbox.items.get(i) else { return };
         let id = n.id.clone();
-        if read_first && n.read_at.is_none() {
+        let invite = n.target.as_ref().is_some_and(|t| t.kind == "server-invite");
+        if read_first && n.read_at.is_none() && !invite {
             self.inbox_run(
                 Op::Agenda(Request::Read(id.clone())),
                 Pending::Read(id, true),
@@ -753,7 +826,10 @@ impl ChatScene {
                 let op = Op::Servers(stellarr_client::chat_ops::servers::Request::Invite(
                     code.clone(),
                 ));
-                self.inbox_run(op, Pending::Read(id, false));
+                if !joining {
+                    self.inbox_calm();
+                    self.inbox_run(op, Pending::Join(id));
+                }
             }
             ("event", _, _, Some(event)) => {
                 // Its card opens over its server's room, switching there first.
@@ -769,6 +845,12 @@ impl ChatScene {
             Spot::Close => self.tools = Tools::default(),
             Spot::Tab(scheduled) => self.inbox_tab(scheduled),
             Spot::MarkAll => self.inbox_run(Op::Agenda(Request::ReadAll), Pending::ReadAll),
+            Spot::Retry => {
+                inbox.loading = inbox.items.is_empty();
+                inbox.focus = None;
+                self.inbox_calm();
+                self.inbox_run(Op::Agenda(Request::Inbox(None)), Pending::First)
+            }
             Spot::Row(i) => self.open_notice(i, true),
             Spot::Tick(i) => {
                 if let Some(n) = inbox.items.get(i) {
@@ -790,6 +872,7 @@ impl ChatScene {
             }
             Spot::Older => {
                 if let Some(before) = inbox.older {
+                    self.inbox_calm();
                     self.inbox_run(Op::Agenda(Request::Inbox(Some(before))), Pending::Older)
                 }
             }
@@ -805,7 +888,7 @@ impl ChatScene {
             s => l.rect(s),
         };
         if let Some(r) = r
-            && !matches!(spot, Spot::Close | Spot::MarkAll | Spot::Tab(_))
+            && !l.stays(spot)
         {
             let top = r.y - l.list.y;
             let bottom = top + r.height as i32 - l.list.height as i32;
@@ -835,15 +918,37 @@ impl ChatScene {
         let inbox = self.inbox().unwrap();
         let focus = inbox.focus;
         match e {
-            Event::Move(x, y) => self.pointer = Some((*x, *y)),
+            Event::Move(x, y) => {
+                if let (Some(grab), Some(bar)) = (inbox.held, &layout.bar) {
+                    inbox.scroll = bar.under(y - grab) as u32
+                }
+                self.pointer = Some((*x, *y))
+            }
             Event::Leave | Event::Blur => {
                 inbox.down = None;
+                if matches!(e, Event::Blur) {
+                    inbox.held = None
+                }
                 self.pointer = None;
             }
             Event::Down => {
+                if let (Some(bar), Some((x, y))) = (&layout.bar, pointer)
+                    && bar.track().contains(x, y)
+                {
+                    let thumb = bar.thumb();
+                    if thumb.contains(x, y) {
+                        inbox.held = Some(y - thumb.y)
+                    } else {
+                        inbox.scroll = bar.paged(y) as u32
+                    }
+                    return true;
+                }
                 inbox.down = pointer.and_then(|(x, y)| layout.hit(x, y));
             }
             Event::Up => {
+                if inbox.held.take().is_some() {
+                    return true;
+                }
                 let hit = pointer.and_then(|(x, y)| layout.hit(x, y));
                 if let Some(spot) = inbox.down.take().filter(|d| Some(*d) == hit) {
                     inbox.focus = Some(spot);
@@ -927,6 +1032,45 @@ impl ChatScene {
     /// Replies to the inbox's own requests change its rows in place.
     /// Returns the view when the inbox is not what asked for it.
     pub(in crate::chat_ops) fn inbox_result(&mut self, view: View) -> Option<View> {
+        if self.inbox_ref().is_none() {
+            return Some(view);
+        }
+        let rest = self.inbox_changed(view);
+        if rest.is_none() {
+            self.inbox_calm();
+            self.inbox_answered();
+        }
+        rest
+    }
+    /// After any answer the inbox took: its rows are kept for the next time
+    /// it opens, and a press that waited goes out.
+    pub(in crate::chat_ops) fn inbox_answered(&mut self) {
+        self.keep_notices();
+        self.inbox_next();
+    }
+    fn keep_notices(&mut self) {
+        let Some(inbox) = self.inbox_ref().filter(|i| !i.loading) else {
+            return;
+        };
+        let page = Page {
+            items: inbox.items.clone(),
+            unread_count: inbox.unread,
+            next_before_sequence: inbox.older,
+        };
+        self.notices = Some(Box::new(page));
+    }
+    /// Shows what the bell's reads brought, which is there at once as on the
+    /// web. False before the first of them.
+    pub(in crate::chat_ops) fn open_kept_notices(&mut self) -> bool {
+        let Some(page) = self.notices.as_deref().cloned() else {
+            return false;
+        };
+        show_inbox(&mut self.tools, page);
+        self.tools.watch = Some(stellarr_client::live::Target::Inbox(None));
+        self.want_scheduled_count();
+        true
+    }
+    fn inbox_changed(&mut self, view: View) -> Option<View> {
         let Some(inbox) = self.inbox() else {
             return Some(view);
         };
@@ -940,6 +1084,8 @@ impl ChatScene {
                 inbox.mark_read(i, n.read_at.clone());
                 self.inbox_unread = inbox.unread;
                 if open {
+                    // It may close the inbox.
+                    self.keep_notices();
                     self.open_notice(i, false)
                 }
                 None
@@ -1015,6 +1161,7 @@ impl ChatScene {
             inbox.merge(page);
             inbox.scroll = scroll;
         }
+        self.keep_notices()
     }
 }
 /// Shows a page in the inbox card, merging it with the rows already there.
@@ -1035,10 +1182,12 @@ pub(super) fn show_inbox(t: &mut Tools, page: Page) {
 }
 
 #[cfg(test)]
+mod looks;
+#[cfg(test)]
 mod tests {
     use super::*;
     use stellarr_client::chat_ops::agenda::{Source, Target};
-    fn notice(id: &str, sequence: u64, read: bool, kind: Option<&str>) -> Notification {
+    pub(super) fn notice(id: &str, sequence: u64, read: bool, kind: Option<&str>) -> Notification {
         Notification {
             id: id.into(),
             sequence,
@@ -1067,18 +1216,23 @@ mod tests {
             channel_index: kind.filter(|k| *k == "channel").map(|_| 0),
         }
     }
-    fn page(items: Vec<Notification>, unread: u64, next: Option<u64>) -> Page {
+    pub(super) fn page(items: Vec<Notification>, unread: u64, next: Option<u64>) -> Page {
         Page {
             items,
             unread_count: unread,
             next_before_sequence: next,
         }
     }
-    fn open(c: &mut ChatScene, items: Vec<Notification>, unread: u64, next: Option<u64>) {
+    pub(super) fn open(
+        c: &mut ChatScene,
+        items: Vec<Notification>,
+        unread: u64,
+        next: Option<u64>,
+    ) {
         show_inbox(&mut c.tools, page(items, unread, next));
         c.inbox().unwrap().now = Some("2026-11-26T15:30:00Z".parse().unwrap());
     }
-    fn press(c: &mut ChatScene, spot: Spot) {
+    pub(super) fn press(c: &mut ChatScene, spot: Spot) {
         let r = c.inbox_layout().unwrap().rect(spot).unwrap();
         for e in [Event::Move(r.x + 3, r.y + 3), Event::Down, Event::Up] {
             c.event(e, 0);

@@ -312,6 +312,8 @@ impl Room {
 pub struct ChatScene {
     pending_changes: stellarr_client::live::Changes,
     inbox_unread: u64,
+    /// The inbox as it was read last, so that it opens with its rows.
+    notices: Option<Box<stellarr_client::chat_ops::agenda::Inbox>>,
     /// The author's scheduled messages, read at connect and after a
     /// reconnect and kept current by the rows the hub sends, for the bars
     /// over the fields, the inbox's tab and the scheduled lists.
@@ -399,6 +401,7 @@ impl ChatScene {
         let mut scene = Self {
             pending_changes: Default::default(),
             inbox_unread: 0,
+            notices: None,
             scheduled: None,
             scheduled_stale: false,
             scheduled_heard: None,

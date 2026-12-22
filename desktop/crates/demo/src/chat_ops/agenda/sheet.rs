@@ -67,14 +67,18 @@ impl ChatScene {
         self.draw_queue_question(s);
         open
     }
-    /// Input while a request runs. The event card keeps its own rules for
-    /// that; the other cards still follow the pointer and close on Escape.
+    /// Input while a request runs. The event card and the inbox keep their
+    /// own rules for that; the other cards still follow the pointer and close
+    /// on Escape.
     pub(in crate::chat_ops) fn agenda_busy_event(&mut self, e: &Event) -> bool {
         let Some(sheet) = self.tools.agenda.as_deref() else {
             return false;
         };
         if sheet.card.is_some() {
             return self.event_card_event(e);
+        }
+        if sheet.inbox.as_ref().is_some_and(|i| !i.scheduled) {
+            return self.inbox_event(e);
         }
         if sheet.inbox.is_none()
             && sheet.list.is_none()
@@ -87,9 +91,6 @@ impl ChatScene {
             Event::Move(x, y) => self.pointer = Some((*x, *y)),
             Event::Leave | Event::Blur => self.pointer = None,
             Event::Key(Key::Escape) => self.tools = Tools::default(),
-            Event::Down if sheet.inbox.as_ref().is_some_and(|i| !i.scheduled) => {
-                return self.press_beside_inbox().unwrap_or(true);
-            }
             _ => {}
         }
         true

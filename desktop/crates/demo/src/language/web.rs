@@ -907,7 +907,10 @@ macro_rules! web {
     ("notifications.event.reminderBody") => { tr!("Wydarzenie, na które się zapisałeś, zaraz się zaczyna.", "An event you signed up for is about to start.", "Eine Veranstaltung, für die du angemeldet bist, beginnt gleich.") };
     ("notifications.event.seatBody") => { tr!("Ktoś się wypisał i miejsce z listy rezerwowej jest teraz Twoje.", "Someone signed out, and the seat from the waitlist is now yours.", "Jemand hat sich abgemeldet, und der Platz von der Warteliste gehört jetzt dir.") };
     ("notifications.inviteJoin") => { tr!("Dołącz do serwera", "Join server", "Server beitreten") };
+    ("notifications.inviteJoinFailed") => { tr!("Zaproszenie wygasło albo nie udało się go przyjąć.", "The invitation is no longer valid or could not be accepted.", "Die Einladung ist nicht mehr gültig oder konnte nicht angenommen werden.") };
+    ("notifications.inviteJoining") => { tr!("Dołączanie…", "Joining…", "Beitritt läuft…") };
     ("notifications.loadOlder") => { tr!("Pokaż starsze", "Show older", "Ältere anzeigen") };
+    ("notifications.loadingOlder") => { tr!("Wczytywanie starszych…", "Loading older…", "Ältere Einträge werden geladen…") };
     ("notifications.markAllRead") => { tr!("Przeczytaj wszystkie", "Mark all as read", "Alle als gelesen markieren") };
     ("notifications.open") => { tr!("Otwórz powiadomienia", "Open notifications", "Benachrichtigungen öffnen") };
     ("notifications.stage.callWhere") => { tr!("Połączenie bezpośrednie", "A direct call", "Ein direkter Anruf") };

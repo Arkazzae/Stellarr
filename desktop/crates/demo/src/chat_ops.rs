@@ -373,9 +373,12 @@ impl ChatScene {
             rows,
         );
     }
-    /// The one way into the inbox: the card opens at once and fills when
-    /// the first page arrives.
+    /// The one way into the inbox: the card opens with what is known, or
+    /// fills when the first page arrives.
     pub(super) fn open_notifications(&mut self) {
+        if self.open_kept_notices() {
+            return;
+        }
         let op = Op::Agenda(stellarr_client::chat_ops::agenda::Request::Inbox(None));
         self.tools
             .show(web!("notifications.title"), "", vec![run("", op)]);
@@ -659,6 +662,7 @@ impl ChatScene {
                 // A saved event closes its sheet; nothing is left to watch.
                 self.tools.watch = watch.filter(|_| self.tools.is_open());
                 self.want_scheduled_count();
+                self.inbox_answered();
                 if refresh {
                     self.choose(0);
                 }
@@ -699,7 +703,8 @@ impl ChatScene {
                 if e == stellarr_client::chat_ops::agenda::account::CHANGED {
                     self.want_scheduled()
                 }
-                self.tools.error = language::worker_message(e).into()
+                self.tools.error = language::worker_message(e).into();
+                self.inbox_failed()
             }
             ResultView::Done => {
                 if let Some((_, m)) = self.tools.thread_row.clone() {
