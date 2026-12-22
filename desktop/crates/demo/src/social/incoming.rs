@@ -17,10 +17,15 @@ pub(super) use ring::Held;
 const LINE_H: i32 = 15;
 
 impl ChatScene {
-    /// The banner, its answer button and its decline button.
+    /// The banner, its answer button and its decline button, where they can
+    /// be pressed.
     pub(crate) fn banner(&self) -> Option<(Rect, Rect, Rect)> {
         // The cards of an encrypted conversation lie over it, as on web.
-        if self.social.ringing.is_empty() || self.social.open && self.social.security.is_some() {
+        let covered = self.social.open && self.social.security.is_some();
+        self.ring_place().filter(|_| !covered)
+    }
+    fn ring_place(&self) -> Option<(Rect, Rect, Rect)> {
+        if self.social.ringing.is_empty() {
             return None;
         }
         let c = self.ringing_conversation()?;
@@ -111,7 +116,13 @@ impl ChatScene {
     }
 
     pub(crate) fn draw_incoming(&self, s: &mut Surface) {
-        let Some((r, answer, decline)) = self.banner() else {
+        if self.banner().is_some() {
+            self.paint_ring(s)
+        }
+    }
+    /// The card, also under one that asks for keys.
+    pub(super) fn paint_ring(&self, s: &mut Surface) {
+        let Some((r, answer, decline)) = self.ring_place() else {
             return;
         };
         let Some(c) = self.ringing_conversation() else {
@@ -579,6 +590,24 @@ mod tests {
             assert_eq!(scene.take_action(), read, "{direct}");
             assert!(scene.social.open && scene.appearance.open);
         }
+    }
+
+    #[test]
+    fn a_call_shows_behind_a_card_that_asks_for_keys() {
+        let mut scene = ringing_over(set("off"), set("on"));
+        let bytes = |scene: &ChatScene| {
+            let mut s = Surface::new(960, 640);
+            scene.draw(&mut s);
+            s.pixels().to_vec()
+        };
+        scene.social.security = Some(Security::Unlock);
+        assert!(scene.banner().is_none() && scene.banner_controls().is_empty());
+        let ringing = bytes(&scene);
+        ring(&mut scene, 2, false);
+        assert!(ringing != bytes(&scene));
+        ring(&mut scene, 3, true);
+        scene.social.security = None;
+        assert!(scene.banner().is_some());
     }
 
     #[test]

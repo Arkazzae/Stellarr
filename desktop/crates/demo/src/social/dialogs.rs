@@ -631,6 +631,8 @@ impl ChatScene {
         if self.phone() {
             s.fill(f.card, ROOM);
         } else {
+            // A call that comes in shows through what is behind the card.
+            self.paint_ring(s);
             let window = Rect::new(0, 0, self.geometry.w, h);
             s.backdrop(window, 0, crate::dialog::FAR);
             s.fill(window, tones.scrim_strong);
