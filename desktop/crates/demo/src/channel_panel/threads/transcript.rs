@@ -203,10 +203,6 @@ impl ChatScene {
         Some((front.messages[n].wire()?.attachments.get(i)?, r))
     }
     pub(super) fn activate_thread_row(&mut self, n: usize, target: Target) {
-        let front = self.thread_front();
-        let face = front
-            .and_then(|front| front.author(n))
-            .map(|[face, _]| face);
         let Some(t) = &mut self.panel.reader else {
             return;
         };
@@ -217,9 +213,9 @@ impl ChatScene {
         let m = row.wire().unwrap().clone();
         match target {
             Target::Profile => {
-                let person = self.shell.members.iter().position(|u| u.id == m.author.id);
-                if let (Some(i), Some(face)) = (person, face) {
-                    self.show_profile(i, face)
+                let places = self.thread_front().and_then(|front| front.author(n));
+                if let Some([face, _]) = places {
+                    self.open_thread_author(n, face);
                 }
             }
             Target::Text(hit) => self.follow_text(List::Thread, n, hit),

@@ -1473,6 +1473,28 @@ fn the_ring_shows_what_the_keyboard_is_on_in_a_threads_messages() {
 }
 
 #[test]
+fn a_webhooks_name_in_a_thread_opens_its_card() {
+    use crate::transcript::HeadStop;
+    use stellarr_client::chat_ops::integration::{Integration, Marker};
+    let mut c = scene(1440, 900);
+    load(&mut c, false, 2);
+    let mut list = rows(2);
+    list[1].integration = Some(Marker {
+        kind: Integration::Webhook,
+        invoker: None,
+        command: None,
+    });
+    c.thread_result(ResultView::Thread("0".into(), list));
+    let name = Control::Head(1, HeadStop::Name);
+    let mut stops = c.thread_row_stops().into_iter();
+    let (_, r) = stops.find(|&(stop, _)| stop == name).unwrap();
+    click(&mut c, r.x + 2, r.y + 2);
+    let asked = c.take_action();
+    assert!(matches!(asked, Some(Action::Chat(0, Op::Integration(id))) if id == "1"));
+    assert!(c.shell.card.is_some());
+}
+
+#[test]
 fn tab_goes_from_a_threads_editor_to_its_buttons_and_back() {
     use crate::accessibility::{Snapshot, Target};
     let mut c = scene(1440, 900);

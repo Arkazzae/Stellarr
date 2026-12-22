@@ -8,6 +8,25 @@ pub(super) fn tag(kind: Integration) -> &'static str {
         Integration::Webhook => "Webhook",
     }
 }
+/// Who wrote a message, as their card is opened from it.
+struct Writer {
+    message: String,
+    id: String,
+    name: String,
+    kind: Option<Integration>,
+}
+impl Writer {
+    fn of(row: &Row) -> Option<Self> {
+        let meta = row.remote.as_ref()?;
+        let from = row.wire().and_then(|m| m.integration.as_ref());
+        Some(Self {
+            message: meta.id.clone(),
+            id: meta.author_id.clone(),
+            name: meta.name.clone(),
+            kind: from.map(|i| i.kind),
+        })
+    }
+}
 impl Row {
     pub(crate) fn tag(&self) -> Option<&'static str> {
         self.wire()?.integration.as_ref().map(|i| tag(i.kind))
@@ -33,23 +52,26 @@ impl ChatScene {
     }
     /// The card of the author of row `i`, beside their face or their name.
     pub(crate) fn open_author(&mut self, i: usize, face: bool) -> bool {
-        let row = &self.channel_front().messages[i];
-        let Some(meta) = &row.remote else {
+        let Some(who) = Writer::of(&self.channel_front().messages[i]) else {
             return false;
         };
-        let anchor = Anchor::Post {
-            message: meta.id.clone(),
-            face,
-        };
-        if let Some(from) = row.wire().and_then(|m| m.integration.as_ref()) {
+        let message = who.message.clone();
+        self.show_writer(who, Anchor::Post { message, face })
+    }
+    /// The same of the open thread's message `n`, beside `at`.
+    pub(crate) fn open_thread_author(&mut self, n: usize, at: Rect) -> bool {
+        let who = self.panel.thread_row(n).and_then(Writer::of);
+        who.is_some_and(|who| self.show_writer(who, at.into()))
+    }
+    fn show_writer(&mut self, who: Writer, anchor: Anchor) -> bool {
+        if let Some(kind) = who.kind {
             let posted = Posted {
-                kind: from.kind,
-                name: meta.name.clone(),
+                kind,
+                name: who.name,
                 answer: Answer::Waiting,
             };
-            let ask = Action::Chat(self.active, Op::Integration(meta.id.clone()));
-            let author = meta.author_id.clone();
-            self.show_posted(author, posted, anchor);
+            let ask = Action::Chat(self.active, Op::Integration(who.message));
+            self.show_posted(who.id, posted, anchor);
             if self.action.is_none() {
                 self.action = Some(ask);
             } else {
@@ -57,12 +79,7 @@ impl ChatScene {
             }
             return true;
         }
-        let Some(index) = self
-            .shell
-            .members
-            .iter()
-            .position(|m| m.id == meta.author_id)
-        else {
+        let Some(index) = self.shell.members.iter().position(|m| m.id == who.id) else {
             return false;
         };
         self.show_profile(index, anchor);
