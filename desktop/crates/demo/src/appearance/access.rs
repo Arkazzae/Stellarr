@@ -25,6 +25,7 @@ impl ChatScene {
         let l = self.settings_layout();
         let mut dialog = accesskit::Node::new(Role::Dialog);
         dialog.set_label(web!("settings.userSettings"));
+        dialog.set_modal();
         dialog.set_description(a.page.labels().0);
         tree.plain(Access::Settings, l.dialog, dialog);
         tree.enter();

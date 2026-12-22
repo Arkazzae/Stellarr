@@ -146,6 +146,13 @@ impl Bridge {
                 focus = ids[i];
             }
         }
+        // As on the web, a dialog has the keyboard itself until the first
+        // Tab, so a reader says its name as it opens.
+        if focus == ROOT
+            && let Some(k) = snapshot.items.iter().rposition(|i| i.node.is_modal())
+        {
+            focus = ids[k];
+        }
         // New messages are told by a node of their own: the rows on screen
         // come and go with scrolling and must not speak. Two messages with
         // the same words are two nodes, so both are heard.
@@ -418,12 +425,12 @@ mod tests {
         );
     }
 
-    /// A reader knows which dialog the keyboard is in, so it says its name
-    /// on the way in, and that there is none once it is closed.
+    /// A reader knows which dialog the keyboard is in from the moment it
+    /// opens, so it says its name, and that there is none once it is closed.
     #[test]
     fn the_keyboard_stands_in_the_open_dialog() {
         let (server, me) = ("Fotografia".into(), "Piotr".into());
-        let mut scene = ChatScene::live(1280, 800, server, me, vec!["ogólny".into()]);
+        let mut scene = ChatScene::connected(1280, 800, server, me, vec!["ogólny".into()]);
         let mut bridge = Bridge::default();
         bridge.event(WindowEvent::InitialTreeRequested);
         let shown = |scene: &ChatScene| Snapshot::new(1., None, Some(scene));
@@ -440,6 +447,7 @@ mod tests {
         let button = rail.items.iter().find(|i| i.node.label() == Some(name));
         assert!(button.unwrap().focus(None, Some(&mut scene)));
         scene.event(Event::Key(Key::Enter), 0);
+        assert_eq!(dialog(&scene).as_deref(), Some(name));
         scene.event(Event::Tab { reverse: false }, 0);
         assert_eq!(dialog(&scene).as_deref(), Some(name));
         scene.event(Event::Key(Key::Escape), 0);
