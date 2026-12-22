@@ -1,13 +1,16 @@
 //! A stand-in for the activity helper that needs no browser engine, for tests
 //! of the app's side. It speaks the same protocol: it paints a test pattern,
 //! marks where the pointer went, asks the app one bridge question after
-//! `Open`, repeats every reply, push, key, wheel, text, focus, pointer lock,
-//! motion and full-screen exit it gets as a console line, and plays one
-//! second of a 440 Hz tone. Text committed as `fake:<what>` makes it ask
-//! what a page asks: `fake:lock` and `fake:unlock` the pointer,
-//! `fake:full` and `fake:windowed` full screen, `fake:copy <text>` the
-//! clipboard, and `fake:bridge <body>` the app. The `stellarr-engine-fake` executable runs it as a process;
-//! [`crate::Engine::spawn_fake`] runs it on a thread.
+//! `Open` (a player's frame loads instead), repeats every reply, push, key,
+//! wheel, text, focus, pointer lock, motion and full-screen exit it gets as
+//! a console line, and plays one second of a 440 Hz tone. Text committed as
+//! `fake:<what>` makes it ask what a page asks: `fake:lock` and
+//! `fake:unlock` the pointer, `fake:full` and `fake:windowed` full screen,
+//! `fake:copy <text>` the clipboard, `fake:open <address>` a new window, and
+//! `fake:bridge <body>` the app; `fake:fail` says the frame did not load,
+//! and `fake:crash` ends it as a crash does. The `stellarr-engine-fake`
+//! executable runs it as a process; [`crate::Engine::spawn_fake`] runs it on
+//! a thread.
 
 use crate::frames::{Frames, Publisher};
 use crate::link::Link;
@@ -115,6 +118,7 @@ pub fn run(link: Link, frames: Frames, mode: Mode) -> io::Result<()> {
         engine: "fake".into(),
         sandbox: false,
     })?;
+    let mut shown = String::new();
     while let Some(message) = wire::receive::<ToHelper>(&mut reader)? {
         match message {
             ToHelper::Open(open) => {
@@ -130,13 +134,22 @@ pub fn run(link: Link, frames: Frames, mode: Mode) -> io::Result<()> {
                 if mode == Mode::Crash {
                     return Err(io::Error::other("the fake helper crashed on purpose"));
                 }
-                send(FromHelper::Bridge {
-                    id: 1,
-                    body: format!(
-                        r#"{{"kind":"call","port":1,"input":{{"op":"open","src":{:?}}}}}"#,
-                        open.src
-                    ),
+                send(if open.player {
+                    FromHelper::Loaded {
+                        url: open.src.clone(),
+                        status: 200,
+                        main: false,
+                    }
+                } else {
+                    FromHelper::Bridge {
+                        id: 1,
+                        body: format!(
+                            r#"{{"kind":"call","port":1,"input":{{"op":"open","src":{:?}}}}}"#,
+                            open.src
+                        ),
+                    }
                 })?;
+                shown = open.src;
                 send(FromHelper::AudioStart {
                     rate: 48000,
                     channels: 2,
@@ -210,10 +223,19 @@ pub fn run(link: Link, frames: Frames, mode: Mode) -> io::Result<()> {
                     Some("unlock") => Some(FromHelper::PointerLock(false)),
                     Some("full") => Some(FromHelper::Fullscreen(true)),
                     Some("windowed") => Some(FromHelper::Fullscreen(false)),
+                    Some("fail") => Some(FromHelper::Failed {
+                        url: shown.clone(),
+                        code: -106,
+                        text: "ERR_INTERNET_DISCONNECTED".into(),
+                    }),
+                    Some("crash") => {
+                        return Err(io::Error::other("the fake helper crashed on purpose"));
+                    }
                     Some(rest) => match rest.split_once(' ') {
                         Some(("copy", copied)) => Some(FromHelper::Clipboard {
                             text: copied.into(),
                         }),
+                        Some(("open", url)) => Some(FromHelper::Popup { url: url.into() }),
                         // The page asks the app something.
                         Some(("bridge", body)) => Some(FromHelper::Bridge {
                             id: 2,

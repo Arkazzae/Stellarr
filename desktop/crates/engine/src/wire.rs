@@ -6,7 +6,7 @@
 use std::io::{self, Read, Write};
 
 /// Bumped whenever a message changes shape; the helper says which it speaks.
-pub const PROTOCOL: u32 = 3;
+pub const PROTOCOL: u32 = 4;
 /// The longest message either side accepts: room for a 16 MiB shared file in
 /// base64 inside one bridge request or reply.
 pub const MAX_MESSAGE: usize = 32 << 20;
@@ -112,8 +112,8 @@ pub struct Key {
 }
 
 /// What the helper shows: the host page at the instance's own address, which
-/// frames the activity at `src`. Debug leaves `src` out: it carries the
-/// launch's capability.
+/// frames the activity, or the video provider's player, at `src`. Debug
+/// leaves `src` out: it carries the launch's capability.
 #[derive(Clone, Default, PartialEq)]
 pub struct Open {
     /// The instance origin, `https://host[:port]`, the host page's own.
@@ -137,6 +137,11 @@ pub struct Open {
     pub gifs: bool,
     /// The folder the page's downloads are saved in; empty refuses them.
     pub downloads: String,
+    /// `src` is a video provider's player and not an activity: the host page
+    /// has no scripts and no bridge, the frame stays at the address's own
+    /// origin, nothing of it reaches the person's own network, and an
+    /// address it opens comes as `Popup`.
+    pub player: bool,
 }
 
 impl std::fmt::Debug for Open {
@@ -152,6 +157,7 @@ impl std::fmt::Debug for Open {
             .field("files", &self.files)
             .field("gifs", &self.gifs)
             .field("downloads", &self.downloads)
+            .field("player", &self.player)
             .finish_non_exhaustive()
     }
 }
@@ -314,6 +320,11 @@ pub enum FromHelper {
     Clipboard {
         text: String,
     },
+    /// An https address a player's page opened in a new window after a press
+    /// of the person's: the app decides whether their browser gets it.
+    Popup {
+        url: String,
+    },
 }
 
 #[derive(Default)]
@@ -470,7 +481,8 @@ impl Message for ToHelper {
                     .bool(open.dock)
                     .bool(open.files)
                     .bool(open.gifs)
-                    .str(&open.downloads);
+                    .str(&open.downloads)
+                    .bool(open.player);
             }
             ToHelper::Resize {
                 width,
@@ -582,6 +594,7 @@ impl Message for ToHelper {
                     files: i.bool()?,
                     gifs: i.bool()?,
                     downloads: i.str()?,
+                    player: i.bool()?,
                 })
             }
             2 => ToHelper::Resize {
@@ -751,6 +764,9 @@ impl Message for FromHelper {
             FromHelper::Clipboard { text } => {
                 o.u8(21).str(text);
             }
+            FromHelper::Popup { url } => {
+                o.u8(22).str(url);
+            }
         }
         o.0
     }
@@ -851,6 +867,7 @@ impl Message for FromHelper {
             19 => FromHelper::TakeFocus { next: i.bool()? },
             20 => FromHelper::PointerLock(i.bool()?),
             21 => FromHelper::Clipboard { text: i.str()? },
+            22 => FromHelper::Popup { url: i.str()? },
             _ => return Err(invalid("tag")),
         };
         i.end()?;
@@ -917,6 +934,7 @@ mod tests {
             files: false,
             gifs: true,
             downloads: "/home/a/Pobrane/Stellarr".into(),
+            player: true,
         }));
         round(ToHelper::Resize {
             width: 1280,
@@ -1044,6 +1062,9 @@ mod tests {
         round(FromHelper::PointerLock(false));
         round(FromHelper::Clipboard {
             text: "kopia ą".into(),
+        });
+        round(FromHelper::Popup {
+            url: "https://www.youtube.com/watch?v=x".into(),
         });
     }
 
