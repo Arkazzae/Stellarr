@@ -45,8 +45,9 @@ fn a_press_puts_the_caret_where_it_lands() {
 /// What a double click there takes.
 fn twice(e: &Entry<u8>, r: Rect, at: (i32, i32)) -> &str {
     let mut clicks = Clicks::default();
+    clicks.hear(&Event::Move(at.0, at.1), 0);
     for _ in 0..2 {
-        clicks.hear(&Event::Down, Some(at), 0);
+        clicks.hear(&Event::Down, 0);
     }
     let (from, to) = clicks.press(&e.under(r, false, at));
     &e.body[from..to]

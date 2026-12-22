@@ -3,22 +3,8 @@
 //! the first. A third takes the whole field. The dots of a secret are one
 //! word.
 use super::*;
-use crate::editor::word_at;
+use crate::editor::Under;
 use std::ops::Range;
-use unicode_segmentation::UnicodeSegmentation;
-
-/// Presses this close in time and place count on, as in Chrome.
-const AGAIN: Duration = Duration::from_millis(500);
-const NEAR: i32 = 2;
-
-/// The last press in a field, and which in a row it was.
-pub(super) struct Press {
-    when: Instant,
-    place: (i32, i32),
-    count: u8,
-    /// The bytes it took, which a drag adds to.
-    took: Range<usize>,
-}
 
 impl Login {
     /// Whether `f` is the six cells, whose caret is always after the last
@@ -67,14 +53,11 @@ impl Login {
         self.shown_at(f, picked.start)..self.shown_at(f, picked.end)
     }
 
-    /// What a press takes where the pointer is, being the `count`th in a row.
-    fn takes(&self, f: Field, count: u8) -> Option<Range<usize>> {
-        let len = self.value(f).len();
-        if count > 2 || count == 2 && (self.dotted(f) || self.in_cells(f)) {
-            return Some(0..len);
-        }
+    /// What of `f` is under the pointer.
+    fn under_pointer(&self, f: Field) -> Option<Under<'_>> {
+        let body = self.value(f);
         if self.in_cells(f) {
-            return Some(len..len);
+            return Some(Under::new(body, 0, body.len(), false).masked(true));
         }
         let r = self.rect(Id::Field(f))?;
         let shown = self.shown_value(f);
@@ -83,18 +66,9 @@ impl Login {
         let x = self.pointer.0 - inner.x + input.shift(inner.width);
         let x = x.max(0) as u32;
         let at = input.script.caret_at(&shown.0, x);
-        if count == 1 {
-            let at = self.typed_at(f, at);
-            return Some(at..at);
-        }
-        // The caret may be nearer to the far side of the letter pressed.
-        let on = if input.script.caret_x(&shown.0, at) > x {
-            let letter = shown.0[..at].grapheme_indices(true).next_back();
-            letter.map_or(0, |(i, _)| i)
-        } else {
-            at
-        };
-        Some(word_at(&shown.0, on))
+        let past = input.script.caret_x(&shown.0, at) > x;
+        let at = body.floor_char_boundary(self.typed_at(f, at));
+        Some(Under::new(body, 0, at, past).masked(self.dotted(f)))
     }
     /// A press in `f`, which had the keyboard before it if `on`.
     pub(super) fn press_field(&mut self, f: Field, on: bool) {
@@ -104,51 +78,24 @@ impl Login {
             (d.caret, d.anchor) = (0, None);
             self.slid = 0;
         }
-        let (when, place) = (Instant::now(), self.pointer);
-        let near = |a: i32, b: i32| (a - b).abs() <= NEAR;
-        let last = self.press.take().filter(|last| {
-            on && when.saturating_duration_since(last.when) <= AGAIN
-                && near(last.place.0, place.0)
-                && near(last.place.1, place.1)
-        });
-        let count = last.map_or(1, |last| (last.count + 1).min(3));
-        let Some(took) = self.takes(f, count) else {
-            return;
-        };
-        let d = self.draft_mut(f);
-        (d.anchor, d.caret) = (Some(took.start), took.end);
-        self.press = Some(Press {
-            when,
-            place,
-            count,
-            took,
-        });
-        self.follow(f);
+        self.point_field(f, false)
     }
     /// Picks from what the press took to the pointer, while it is held.
     pub(super) fn drag_field(&mut self) {
-        let Some(id @ Id::Field(f)) = self.focus.pressed else {
-            return;
-        };
-        let held = self.press.as_ref();
-        let Some(press) = held.filter(|_| self.focus.focused == Some(id)) else {
-            return;
-        };
-        let Some(here) = self.takes(f, press.count) else {
-            return;
-        };
-        let took = press.took.clone();
-        let d = self.draft_mut(f);
-        // Something may have been typed since the press.
-        if !d.body.is_char_boundary(took.start) || !d.body.is_char_boundary(took.end) {
-            return;
+        if let Some(id @ Id::Field(f)) = self.focus.pressed
+            && self.focus.focused == Some(id)
+        {
+            self.point_field(f, true)
         }
-        (d.anchor, d.caret) = if here.start < took.start {
-            (Some(took.end), here.start)
-        } else {
-            (Some(took.start), here.end.max(took.end))
-        };
-        self.follow(f);
+    }
+    fn point_field(&mut self, f: Field, drag: bool) {
+        let mut clicks = std::mem::take(&mut self.clicks);
+        let to = self.under_pointer(f).map(|u| clicks.point(&u, drag));
+        self.clicks = clicks;
+        if let Some(to) = to {
+            self.draft_mut(f).pick(to);
+            self.follow(f)
+        }
     }
 
     /// A key in `f`; with Shift, `extend`, it selects up to where it leads.

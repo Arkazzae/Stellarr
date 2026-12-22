@@ -92,7 +92,7 @@ impl ChatScene {
         let x = (x - inside.x + hand.shift(&words, inside.width)).max(0) as u32;
         let at = hand.at(&words.body, x);
         let past = hand.x(&words.body, at) > x;
-        let under = Under::new(&words.body, 0, at, past);
+        let under = Under::new(&words.body, 0, at, past).held(words.held());
         let to = self.clicks.point(&under, extend);
         words.pick(to);
         looks.typed = Some((knob, words));

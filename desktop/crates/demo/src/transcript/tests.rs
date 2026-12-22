@@ -1537,8 +1537,24 @@ fn a_drag_in_the_editor_marks_words_and_the_input_method_follows_its_caret() {
     assert_eq!(c.ime_position().unwrap().0, field.x);
     c.event(Event::Move(field.x + 600, field.y + 12), 0);
     c.event(Event::Up, 0);
-    let edit = c.room().messages[0].edit.as_ref().unwrap();
-    assert_eq!(edit.draft.selection(), 0..15);
+    let edit = |c: &ChatScene| {
+        let edit = c.room().messages[0].edit.as_ref();
+        edit.unwrap().draft.selection()
+    };
+    assert_eq!(edit(&c), 0..15);
+    // A second press takes the word, and one with Shift goes on from it.
+    c.event(Event::Move(field.x + 4, field.y + 12), 0);
+    for now in [2000, 2100] {
+        c.event(Event::Down, now);
+        c.event(Event::Up, now);
+    }
+    assert_eq!(edit(&c), 0..5);
+    c.hold_shift(true);
+    c.event(Event::Move(field.x + 600, field.y + 12), 0);
+    c.event(Event::Down, 4000);
+    c.event(Event::Up, 4000);
+    c.hold_shift(false);
+    assert_eq!(edit(&c), 0..15);
     // What no longer fits in eight lines turns under the wheel, and the
     // messages stay.
     c.event(Event::Text("a\n".repeat(20)), 0);

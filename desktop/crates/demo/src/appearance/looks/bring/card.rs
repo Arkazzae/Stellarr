@@ -117,7 +117,8 @@ impl Dialog {
         let x = (x - r.x - FIELD_PAD + self.shift(r)).max(0) as u32;
         let (face, body) = (Face::regular(13), &self.address.body);
         let at = face.caret_at(body, x);
-        Some(Under::new(body, 0, at, face.caret_x(body, at) > x))
+        let under = Under::new(body, 0, at, face.caret_x(body, at) > x);
+        Some(under.held(self.address.held()))
     }
     fn shift(&self, field: Rect) -> i32 {
         shift(&self.address, field)

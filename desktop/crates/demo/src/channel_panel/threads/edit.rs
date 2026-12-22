@@ -178,7 +178,7 @@ impl ChatScene {
         if let (Some(at), Some(field)) = (self.panel.pointer, field)
             && let Some(edit) = t.rows.get_mut(n).and_then(|row| row.edit.as_mut())
         {
-            edit.point(field, at, extend);
+            edit.point(&mut self.clicks, field, at, extend);
         }
     }
     /// A part of the thread's editor is pressed.

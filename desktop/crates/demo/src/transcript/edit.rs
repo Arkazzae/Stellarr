@@ -5,6 +5,7 @@
 use super::*;
 use crate::composer::LineMemo;
 use crate::controls::{self, Look, Place, State};
+use crate::editor::Clicks;
 use stellarr_ui::motion::Pose;
 use stellarr_ui::text::{Face, LineBox};
 
@@ -223,11 +224,11 @@ impl Editing {
     pub(crate) fn hand(&self) -> Hand {
         Hand::rewriting(self.touch)
     }
-    /// Puts the caret, or with `extend` the end of the selection, at a press
-    /// in `field`.
-    pub(crate) fn point(&mut self, field: Rect, (x, y): (i32, i32), extend: bool) {
+    /// A press at `at` in `field`, or a `drag` from the last one.
+    pub(crate) fn point(&mut self, clicks: &mut Clicks, field: Rect, at: (i32, i32), drag: bool) {
         if !self.saving {
-            self.draft.point(field, self.hand(), x, y, extend)
+            let hand = self.hand();
+            self.draft.point(clicks, (field, hand), at, drag)
         }
     }
     /// The wheel turns words that do not fit. False when all of them show.
@@ -497,7 +498,7 @@ impl ChatScene {
             return;
         };
         if let Some(edit) = &mut self.rooms[self.active].messages[i].edit {
-            edit.point(field, at, extend);
+            edit.point(&mut self.clicks, field, at, extend);
         }
     }
     /// The wheel over an editor's field.

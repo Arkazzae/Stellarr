@@ -1487,9 +1487,9 @@ impl ChatScene {
             Event::Move(x, y) => {
                 // The button held since a press in the words selects them.
                 if p.pressed == Some(Button::Input)
-                    && let Some((r, hand)) = text
+                    && let Some(field) = text
                 {
-                    p.field.point(r, hand, x, y, true);
+                    p.field.point(&mut self.clicks, field, (x, y), true);
                     return;
                 }
                 p.hover = hit;
@@ -1512,9 +1512,10 @@ impl ChatScene {
                 } else if matches!(self.social.pressed, Some(Button::Input | Button::Find)) {
                     self.picked.clear();
                     if self.social.pressed == Some(Button::Input)
-                        && let (Some((r, hand)), Some((x, y))) = (text, self.pointer)
+                        && let (Some(field), Some(at)) = (text, self.pointer)
                     {
-                        self.social.field.point(r, hand, x, y, false);
+                        let draft = &mut self.social.field;
+                        draft.point(&mut self.clicks, field, at, false);
                     }
                 }
                 return;

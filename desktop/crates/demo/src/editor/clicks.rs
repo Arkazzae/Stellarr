@@ -11,9 +11,16 @@ const NEAR: i32 = 2;
 /// selection goes it says as two places: where it begins, and its caret.
 #[derive(Default)]
 pub(crate) struct Clicks {
+    /// Where the pointer is in the window, whatever has it.
+    at: Option<(i32, i32)>,
     last: Option<(u64, (i32, i32))>,
     count: u8,
+    /// Shift is held, and a press goes on from what is selected.
+    shift: bool,
     took: Range<usize>,
+    /// What it goes on by: letters after one press, words after two and lines
+    /// after three.
+    by: u8,
 }
 /// What of a field is under the pointer.
 pub(crate) struct Under<'a> {
@@ -25,6 +32,8 @@ pub(crate) struct Under<'a> {
     letter: usize,
     /// Dots stand for the letters, and are one word.
     masked: bool,
+    /// Where what is selected in it begins, and its caret.
+    held: Option<(usize, usize)>,
 }
 impl<'a> Under<'a> {
     /// The pointer is nearest to byte `at` of `body`, on the line that begins
@@ -40,7 +49,13 @@ impl<'a> Under<'a> {
                 _ => at,
             },
             masked: false,
+            held: None,
         }
+    }
+    /// What is `held` selected goes on under a press with Shift.
+    pub fn held(self, held: (usize, usize)) -> Self {
+        let held = Some(held);
+        Self { held, ..self }
     }
     pub fn masked(self, masked: bool) -> Self {
         Self { masked, ..self }
@@ -48,24 +63,40 @@ impl<'a> Under<'a> {
 }
 
 impl Clicks {
-    pub fn hear(&mut self, e: &Event, pointer: Option<(i32, i32)>, now: u64) {
-        if !matches!(e, Event::Down) {
-            return;
+    /// Everything the window is given, before anything takes it.
+    pub fn hear(&mut self, e: &Event, now: u64) {
+        match e {
+            Event::Move(x, y) => self.at = Some((*x, *y)),
+            Event::Leave | Event::Blur => self.at = None,
+            Event::Down => {
+                let near = |a: i32, b: i32| (a - b).abs() <= NEAR;
+                let last = self.last.zip(self.at);
+                let on = last.is_some_and(|((then, a), b)| {
+                    now.saturating_sub(then) <= AGAIN && near(a.0, b.0) && near(a.1, b.1)
+                });
+                self.count = if on { (self.count + 1).min(3) } else { 1 };
+                self.last = self.at.map(|at| (now, at));
+            }
+            _ => {}
         }
-        let near = |a: i32, b: i32| (a - b).abs() <= NEAR;
-        let last = self.last.zip(pointer);
-        let on = last.is_some_and(|((then, a), b)| {
-            now.saturating_sub(then) <= AGAIN && near(a.0, b.0) && near(a.1, b.1)
-        });
-        self.count = if on { (self.count + 1).min(3) } else { 1 };
-        self.last = pointer.map(|at| (now, at));
+    }
+    pub fn hold_shift(&mut self, held: bool) {
+        self.shift = held
+    }
+    /// The next press is the first in a row.
+    pub fn forget(&mut self) {
+        self.last = None
+    }
+    /// Which in a row the last press was, up to the third.
+    pub fn count(&self) -> u8 {
+        self.count.max(1)
     }
     /// The last press was not the first in a row.
     pub fn again(&self) -> bool {
         self.count > 1
     }
     fn takes(&self, u: &Under) -> Range<usize> {
-        match self.count {
+        match self.by {
             0 | 1 => u.at..u.at,
             2 if !u.masked => word_at(u.body, u.letter),
             _ => {
@@ -76,8 +107,17 @@ impl Clicks {
             }
         }
     }
-    /// A press there.
+    /// A press there. With Shift it is a drag that goes on from what is
+    /// selected, by words where that is how it was made.
     pub fn press(&mut self, u: &Under) -> (usize, usize) {
+        if let Some((from, caret)) = u.held.filter(|_| self.shift) {
+            let Range { start, end } = self.took;
+            if !(from == start && caret >= end || from == end && caret <= start) {
+                (self.took, self.by) = (from..from, 1);
+            }
+            return self.drag(u);
+        }
+        self.by = self.count;
         self.took = self.takes(u);
         (self.took.start, self.took.end)
     }
@@ -105,14 +145,37 @@ impl Draft {
         let (from, line) = (l.lines[i].start, &self.body[l.lines[i].clone()]);
         let past = (x - l.left(r, i, l.x)).max(0);
         let at = hand.index(line, past as u32);
-        Under::new(&self.body, from, from + at, hand.reach(line, at) > past)
+        let past = hand.reach(line, at) > past;
+        Under::new(&self.body, from, from + at, past).held(self.held())
+    }
+    /// Where what is selected begins, which is the caret when nothing is, and
+    /// the caret.
+    pub(crate) fn held(&self) -> (usize, usize) {
+        (self.anchor.unwrap_or(self.caret), self.caret)
     }
     /// Selects from one place to the other, which gets the caret. Something
     /// may have been typed since they were found.
     pub(crate) fn pick(&mut self, (from, to): (usize, usize)) {
         if self.body.is_char_boundary(from) && self.body.is_char_boundary(to) {
             self.jump(from, false);
-            self.jump(to, true);
+            if to != from {
+                self.jump(to, true);
+            }
+        }
+    }
+    /// The button goes down at `at` in the field in `r`, or is held on there
+    /// from the last press. A bar of the field takes the press, and what is
+    /// dragged from it.
+    pub(crate) fn point(
+        &mut self,
+        clicks: &mut Clicks,
+        (r, hand): (Rect, Hand),
+        at: (i32, i32),
+        drag: bool,
+    ) {
+        if !self.pull(r, hand, at, drag) {
+            let to = clicks.point(&self.under(r, hand, at), drag);
+            self.pick(to)
         }
     }
 }

@@ -1,5 +1,6 @@
 use super::super::tests::{click, signing_in, way};
 use super::*;
+use crate::editor::word_at;
 use stellarr_ui::motion::Reduce;
 
 const ORIGIN: &str = "https://czat.example.test";
@@ -26,9 +27,7 @@ fn press(login: &mut Login) {
     login.event(Event::Up);
 }
 fn down(login: &mut Login) {
-    if let Some(last) = &mut login.press {
-        last.when = Instant::now();
-    }
+    login.began = Instant::now();
     login.event(Event::Down);
 }
 fn picked(login: &Login, f: Field) -> &str {
@@ -93,7 +92,7 @@ fn a_second_press_takes_a_word_and_a_third_the_field() {
     press(&mut login);
     assert_eq!(picked(&login, f), ORIGIN);
     // Later, or elsewhere, a press is the first again.
-    login.press.as_mut().unwrap().when -= AGAIN + Duration::from_millis(1);
+    login.began -= Duration::from_millis(502);
     login.event(Event::Down);
     login.event(Event::Up);
     assert_eq!(picked(&login, f), "");
@@ -158,8 +157,14 @@ fn a_secret_is_selected_and_replaced_but_never_copied() {
     press(&mut login);
     assert_eq!(picked(&login, f), "żółty kotek");
     kept(&mut login, f);
+    login.event(Event::Key(Key::End));
+    login.event(Event::Extend(Key::Far(Far::WordLeft)));
+    assert_eq!(picked(&login, f), "żółty kotek");
     // Shown it does, and is a secret all the same.
     login.shown = true;
+    login.event(Event::Key(Key::End));
+    login.event(Event::Extend(Key::Far(Far::WordLeft)));
+    assert_eq!(picked(&login, f), "kotek");
     let word = "żółty ".len();
     over(&mut login, f, word);
     press(&mut login);

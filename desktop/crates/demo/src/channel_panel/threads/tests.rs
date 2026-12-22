@@ -1552,6 +1552,16 @@ fn tab_goes_from_a_threads_editor_to_its_buttons_and_back() {
         there && lit.next().is_none()
     };
     assert!(lit(&c, Control::EditField(3)));
+    // Two presses on its first word take that.
+    let field = c.thread_edit_keys().unwrap().0;
+    c.event(Event::Move(field.x + 4, field.y + 12), 0);
+    for _ in 0..2 {
+        c.event(Event::Down, 0);
+        c.event(Event::Up, 0);
+    }
+    let words = &c.thread_edit_keys().unwrap().1.draft;
+    assert_eq!(&words.body[words.selection()], "Kto");
+    c.event(Event::Key(Key::End), 0);
     c.event(Event::Tab { reverse: false }, 0);
     assert!(lit(&c, Control::EditCancel(3)));
     c.event(Event::Tab { reverse: true }, 0);

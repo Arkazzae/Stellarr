@@ -152,7 +152,7 @@ mod tests {
         assert!(draft.layout(r, h).aside > 0);
         // A press finds the letter that is under it now.
         let (cell, aside) = (mono::run_advance("0", 13) as i32, draft.layout(r, h).aside);
-        draft.point(r, h, r.x + 50, r.y, false);
+        draft.point(&mut Clicks::default(), (r, h), (r.x + 50, r.y), false);
         let under = (64 * (aside + 50) + cell / 2) / cell;
         assert!(draft.caret.abs_diff(under as usize) <= 1);
     }

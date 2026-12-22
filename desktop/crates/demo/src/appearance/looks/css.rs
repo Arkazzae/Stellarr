@@ -173,7 +173,8 @@ impl Editor {
         let text = &self.words.body[line.clone()];
         let at = mono::caret_at(text, 14, x);
         let past = mono::width(&text[..at], 14) > x;
-        Under::new(&self.words.body, line.start, line.start + at, past)
+        let words = &self.words;
+        Under::new(&words.body, line.start, line.start + at, past).held(words.held())
     }
     /// Keeps the caret in sight.
     fn follow(&mut self, (room, tall): (u32, i32)) {

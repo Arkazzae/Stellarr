@@ -213,20 +213,6 @@ impl Draft {
         self.anchor = extend.then_some(self.anchor.unwrap_or(self.caret));
         self.caret = pos;
     }
-    /// Puts the caret, or the end of the selection, under a press at `(x, y)`
-    /// in the field in `r`. A bar there takes the press, and what is dragged
-    /// from it.
-    pub(super) fn point(&mut self, r: Rect, hand: Hand, x: i32, y: i32, extend: bool) {
-        if self.pull(r, hand, (x, y), extend) {
-            return;
-        }
-        let l = self.layout(r, hand);
-        let i = l.at(r, y);
-        let range = l.lines[i].clone();
-        let from = l.left(r, i, l.x);
-        let pos = range.start + hand.index(&self.body[range], (x - from).max(0) as u32);
-        self.jump(pos, extend);
-    }
     /// Puts a marker of the formatting bar round the selection, or takes it
     /// away. With nothing selected the caret stands between an empty pair.
     pub(crate) fn mark(&mut self, marker: &str) {
@@ -621,8 +607,10 @@ impl ChatScene {
         }
     }
     pub(super) fn point_editor(&mut self, x: i32, y: i32, extend: bool) {
-        let (r, hand) = (self.editor_rect(), self.editor_hand());
-        self.editor_mut().point(r, hand, x, y, extend)
+        let field = (self.editor_rect(), self.editor_hand());
+        let mut clicks = std::mem::take(&mut self.clicks);
+        self.editor_mut().point(&mut clicks, field, (x, y), extend);
+        self.clicks = clicks;
     }
     pub(super) fn edit_key(&mut self, key: Key, extend: bool) {
         let (r, hand) = (self.editor_rect(), self.editor_hand());

@@ -4,7 +4,7 @@
 //! same pass measures it for hit tests and paints it.
 use super::*;
 use crate::field_menu::{self, FieldMenu, Fields, Took};
-use crate::{appearance::DeviceTheme, controls::Select};
+use crate::{appearance::DeviceTheme, controls::Select, editor::Clicks};
 use std::time::{Duration, Instant};
 use stellarr_client::{
     Access, Enroll, Enrollment, Qr, Recovery, Someone, Stop, Way, WayKind,
@@ -284,8 +284,8 @@ pub struct Login {
     /// The system asks for less motion.
     calm: bool,
     pointer: (i32, i32),
-    /// The last press in a field, which the next ones and a drag go on from.
-    press: Option<pick::Press>,
+    /// The last presses, which the next ones and a drag go on from.
+    clicks: Clicks,
     /// How far the text of the field with the keyboard is scrolled left.
     slid: i32,
     /// How far down its thumb the scrollbar is held.
@@ -397,7 +397,7 @@ impl Login {
             glide: None,
             calm: false,
             pointer: (-1, -1),
-            press: None,
+            clicks: Default::default(),
             slid: 0,
             drag: None,
             certificate: None,
@@ -1012,7 +1012,13 @@ impl Login {
 
     pub fn event(&mut self, event: Event) -> Option<LoginAction> {
         self.fresh = false;
-        match field_menu::event(self, &event, 0) {
+        let now = self.clock();
+        self.clicks.hear(&event, now);
+        let took = field_menu::event(self, &event, 0);
+        if !matches!(took, Took::Left) {
+            self.clicks.forget()
+        }
+        match took {
             Took::Left => {}
             Took::Kept => return None,
             Took::Gives(key) => return self.event(Event::Key(key)),
@@ -1721,7 +1727,7 @@ impl Fields for Login {
     }
     fn give(&mut self, event: Event, _now: u64) {
         // The second button's press does not count on from the first's.
-        self.press = None;
+        self.clicks.forget();
         self.event(event);
     }
 }

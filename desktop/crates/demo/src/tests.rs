@@ -15,6 +15,8 @@ fn edit_polish_text_and_commit_once() {
     let text = scene.geometry.text;
     click(&mut scene, text);
     scene.event(Event::Text("żółć".into()), 0);
+    // Later on, so not the second press in a row.
+    scene.clicks.forget();
     click(&mut scene, text);
     assert_eq!(scene.room().messages.len(), 10);
     assert_eq!(scene.room().draft.caret, 0);

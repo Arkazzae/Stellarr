@@ -397,7 +397,7 @@ impl Fields for ChatScene {
     }
     fn give(&mut self, event: Event, now: u64) {
         // The second button's press is not one of the first's in a row.
-        self.clicks = Default::default();
+        self.clicks.forget();
         if self.in_popout() {
             self.popout_input(event, now);
         } else {

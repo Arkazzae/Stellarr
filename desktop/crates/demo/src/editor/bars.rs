@@ -178,26 +178,27 @@ impl ChatScene {
 #[test]
 fn a_thumb_is_dragged_and_a_press_past_it_turns_a_page() {
     let mut draft = Draft::kept(&"wiersz\n".repeat(30));
+    let mut clicks = Clicks::default();
     draft.jump(0, false);
     let (r, hand) = (Rect::new(100, 20, 200, 110), Hand::PLAIN);
     let bar = |draft: &Draft| draft.layout(r, hand).bar(r, false).unwrap();
     let (was, x) = (bar(&draft), r.x + 196);
     let y = was.thumb().y + 2;
-    draft.point(r, hand, x, y, false);
+    draft.point(&mut clicks, (r, hand), (x, y), false);
     assert_eq!(bar(&draft).at, 0);
     // The drag may leave the bar to the side.
-    draft.point(r, hand, 0, y + 30, true);
+    draft.point(&mut clicks, (r, hand), (0, y + 30), true);
     let at = bar(&draft).at;
     assert!(at > 0 && at == was.under(was.thumb().y + 30));
     draft.let_go();
-    draft.point(r, hand, x, r.y + 109, false);
+    draft.point(&mut clicks, (r, hand), (x, r.y + 109), false);
     let paged = bar(&draft).at;
     assert_eq!(paged, at + 110 * 7 / 8);
-    draft.point(r, hand, x, r.y, true);
+    draft.point(&mut clicks, (r, hand), (x, r.y), true);
     assert_eq!(bar(&draft).at, paged, "a drag beside the thumb");
     assert!(draft.caret == 0 && draft.selection().is_empty());
     // A press beside the bar is for the words.
-    draft.point(r, hand, r.x + 2, r.y + 50, false);
+    draft.point(&mut clicks, (r, hand), (r.x + 2, r.y + 50), false);
     assert!(draft.caret > 0);
 
     // The bar along the foot of code goes aside.
@@ -205,7 +206,7 @@ fn a_thumb_is_dragged_and_a_press_past_it_turns_a_page() {
     code.jump(0, false);
     let hand = Hand::PLAIN.source(&code, false);
     let foot = r.y + r.height as i32 - 3;
-    code.point(r, hand, r.x + 2, foot, false);
-    code.point(r, hand, r.x + 60, foot, true);
+    code.point(&mut clicks, (r, hand), (r.x + 2, foot), false);
+    code.point(&mut clicks, (r, hand), (r.x + 60, foot), true);
     assert!(code.layout(r, hand).aside > 0 && code.selection().is_empty());
 }

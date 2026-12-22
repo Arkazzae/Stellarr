@@ -6,6 +6,7 @@
 mod access;
 use super::*;
 use crate::{
+    editor::Under,
     face,
     social::EmojiPicker,
     transcript::pictographic,
@@ -200,9 +201,14 @@ impl Written {
             self.face.caret_x(text, at) as i32
         }
     }
-    fn point(&self, box_: Rect, x: i32, y: i32) -> usize {
+    /// What is at `(x, y)` of the field in `box_`.
+    fn under(&self, box_: Rect, (x, y): (i32, i32)) -> Under<'_> {
         let row = (y - box_.y).div_euclid(self.line as i32);
-        self.on(row, (x - box_.x).max(0) as u32)
+        let row = row.clamp(0, self.lines.len() as i32 - 1);
+        let x = (x - box_.x).max(0);
+        let at = self.on(row, x as u32);
+        let past = self.x(row as usize, at) > x;
+        Under::new(&self.text, self.lines[row as usize].start, at, past)
     }
     fn on(&self, row: i32, x: u32) -> usize {
         let row = row.clamp(0, self.lines.len() as i32 - 1) as usize;
@@ -720,8 +726,8 @@ impl ChatScene {
                 p.pointer = Some((x, y));
                 p.hover = l.part_at(p.pointer);
                 if p.pressed == Some(Part::Field) {
-                    p.words.anchor = Some(p.words.anchor.unwrap_or(p.words.caret));
-                    p.words.caret = l.written.point(l.words, x, y);
+                    let under = l.written.under(l.words, (x, y));
+                    p.words.pick(self.clicks.drag(&under));
                 } else if !inside {
                     return Some(e);
                 }
@@ -793,10 +799,10 @@ impl ChatScene {
             p.focus = part;
         }
         if part == Some(Part::Field)
-            && let Some((x, y)) = p.pointer
+            && let Some(at) = p.pointer
         {
-            p.words.caret = l.written.point(l.words, x, y);
-            p.words.anchor = None;
+            let under = l.written.under(l.words, at).held(p.words.held());
+            p.words.pick(self.clicks.press(&under));
         }
         None
     }

@@ -1,4 +1,5 @@
 use super::*;
+use crate::editor::Clicks;
 use stellarr_client::Member;
 
 fn me(presence: &str, status: &str) -> Member {
@@ -293,8 +294,9 @@ fn a_long_line_breaks_after_its_spaces_and_the_caret_follows() {
     };
     let area = Rect::new(10, 10, width, 36);
     // Past the end of the first line is before the space it breaks after.
-    assert_eq!(w.point(area, 500, 12), 12);
-    assert_eq!(w.point(area, 0, 500), 13);
+    let pressed = |at| Clicks::default().press(&w.under(area, at)).1;
+    assert_eq!(pressed((500, 12)), 12);
+    assert_eq!(pressed((0, 500)), 13);
     assert_eq!((w.at(12), w.at(13)), (0, 1));
     // A word longer than the line breaks inside.
     let long = super::lines("abcdefgh", face, face.width("abcd"));

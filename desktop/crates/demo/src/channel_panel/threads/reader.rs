@@ -472,7 +472,7 @@ impl ChatScene {
             // The button held since a press in the words selects them.
             Event::Move(x, y) if p.selecting => {
                 let draft = self.threads.drafts.entry(key.clone()).or_default();
-                draft.point(laid.text, hand, *x, *y, true);
+                draft.point(&mut self.clicks, (laid.text, hand), (*x, *y), true);
                 return true;
             }
             Event::Move(..) if inside => {
@@ -494,11 +494,8 @@ impl ChatScene {
                     None
                 };
                 if hit.is_none() && laid.text.width > 0 && laid.frame.contains(x, y) {
-                    self.threads
-                        .drafts
-                        .entry(key.clone())
-                        .or_default()
-                        .point(laid.text, hand, x, y, false);
+                    let draft = self.threads.drafts.entry(key.clone()).or_default();
+                    draft.point(&mut self.clicks, (laid.text, hand), (x, y), false);
                     p.selecting = true
                 }
                 let field = match &current.down {

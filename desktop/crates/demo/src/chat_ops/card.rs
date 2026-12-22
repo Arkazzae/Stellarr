@@ -250,7 +250,14 @@ impl<H> Entry<H> {
         let text = self.shown(&self.body[line.clone()]);
         let stands = self.along_to(&text, self.shown_at(at) - self.shown_at(line.start));
         let broken = at < line.end && at == self.last(&lines, i);
-        Under::new(&self.body, line.start, at, stands > past || broken).masked(self.masked)
+        let from = if self.caret == self.picked.start {
+            self.picked.end
+        } else {
+            self.picked.start
+        };
+        Under::new(&self.body, line.start, at, stands > past || broken)
+            .masked(self.masked)
+            .held((from, self.caret))
     }
     /// The lines, which of them is at `y`, and how far into it `x` is.
     fn line_at(&self, r: Rect, on: bool, x: i32, y: i32) -> (Vec<Range<usize>>, usize, u32) {

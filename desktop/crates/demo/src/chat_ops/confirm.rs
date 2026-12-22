@@ -652,9 +652,10 @@ mod tests {
         let mut asked = Confirm::new(WORDS, ()).reason("za spam");
         let field = asked.laid(Screen::of(1280, 800)).field.unwrap();
         let (x, y) = (field.x + 17, field.y + 20);
+        c.clicks.hear(&Event::Move(x, y), 0);
         c.hear_confirm(&mut asked, &Event::Move(x, y));
         for _ in 0..2 {
-            c.clicks.hear(&Event::Down, Some((x, y)), 0);
+            c.clicks.hear(&Event::Down, 0);
             c.hear_confirm(&mut asked, &Event::Down);
             c.hear_confirm(&mut asked, &Event::Up);
         }

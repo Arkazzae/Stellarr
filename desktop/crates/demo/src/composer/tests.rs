@@ -818,6 +818,67 @@ fn words_not_kept_here_say_so_while_there_are_any() {
     assert_eq!(frame(&c), before);
 }
 
+/// The message field on screen: the box of its words, how they are set and
+/// the draft.
+fn message_field(c: &ChatScene) -> (Rect, Hand, &Draft) {
+    let w = c.geometry.w;
+    if c.social.open {
+        let (r, hand) = c.dm_words().unwrap();
+        (r, hand, c.talk_draft())
+    } else if let Some(draft) = c.thread_draft() {
+        let r = c.thread_box(c.thread_rect()).text;
+        (r, c.draft_hand(draft, w), draft)
+    } else {
+        (c.geometry.text, c.channel_hand(w), &c.room().draft)
+    }
+}
+
+#[test]
+fn presses_in_a_row_take_words_and_lines_in_every_message_field() {
+    for open in [channel, thread, direct] {
+        let mut c = open(1280, 800);
+        c.event(Event::Text("Ada pisze do Emila\ni do mnie".into()), 0);
+        let picked = |c: &ChatScene| {
+            let draft = message_field(c).2;
+            draft.body[draft.selection()].to_owned()
+        };
+        // The pointer goes onto the letter after `before` in the `i`th line.
+        let over = |c: &mut ChatScene, i: usize, before: &str| {
+            let (r, hand, draft) = message_field(c);
+            let (_, x, y) = draft.drawn(r, hand)[i].clone();
+            let x = x + hand.measure(before) as i32 + 2;
+            c.event(Event::Move(x, y + 6), 0);
+        };
+        let press = |c: &mut ChatScene, now| {
+            c.event(Event::Up, now);
+            c.event(Event::Down, now);
+        };
+        over(&mut c, 0, "Ada pi");
+        press(&mut c, 1000);
+        assert_eq!(picked(&c), "");
+        press(&mut c, 1200);
+        assert_eq!(picked(&c), "pisze");
+        // Held on, it takes whole words and never lets go of the first.
+        over(&mut c, 1, "i ");
+        assert_eq!(picked(&c), "pisze do Emila\ni do");
+        over(&mut c, 0, "A");
+        assert_eq!(picked(&c), "Ada pisze");
+        c.event(Event::Up, 1300);
+        // Shift goes on from there, as the selection was made.
+        c.hold_shift(true);
+        over(&mut c, 0, "Ada pisze do E");
+        press(&mut c, 3000);
+        assert_eq!(picked(&c), "pisze do Emila");
+        c.hold_shift(false);
+        over(&mut c, 0, "Ada pi");
+        for now in [5000, 5100, 5200] {
+            press(&mut c, now)
+        }
+        assert_eq!(picked(&c), "Ada pisze do Emila\n");
+        c.event(Event::Up, 5300);
+    }
+}
+
 #[test]
 fn the_bar_of_a_long_draft_is_dragged_in_every_message_field() {
     for open in [channel, thread, direct] {
@@ -825,16 +886,7 @@ fn the_bar_of_a_long_draft_is_dragged_in_every_message_field() {
         c.event(Event::Text("wiersz\n".repeat(30)), 0);
         // The box of the words and where the first of them stands.
         let words = |c: &ChatScene| {
-            let w = c.geometry.w;
-            let (r, hand, draft) = if c.social.open {
-                let (r, hand) = c.dm_words().unwrap();
-                (r, hand, c.talk_draft())
-            } else if let Some(draft) = c.thread_draft() {
-                let r = c.thread_box(c.thread_rect()).text;
-                (r, c.draft_hand(draft, w), draft)
-            } else {
-                (c.geometry.text, c.channel_hand(w), &c.room().draft)
-            };
+            let (r, hand, draft) = message_field(c);
             (r, draft.drawn(r, hand)[0].2)
         };
         let (r, end) = words(&c);

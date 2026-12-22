@@ -12,10 +12,6 @@ use inline::profile::Profile;
 use inline::select::{Found, Under, Worded};
 use std::ops::Range;
 
-/// Presses this close in time and place count up to a double and a triple
-/// click, as Chrome counts them.
-const REPEAT_MS: u64 = 500;
-const REPEAT_PX: i32 = 2;
 /// How far the hand may slip on a link or a covered spoiler and still press
 /// it.
 const SLIP: i32 = 4;
@@ -295,8 +291,6 @@ struct Press {
 pub(crate) struct Picked {
     selection: Option<Selection>,
     press: Option<Press>,
-    /// The last press: when, where, and which in a row it was.
-    last: Option<(u64, (i32, i32), u8)>,
     /// Shift is held.
     shift: bool,
     /// When the input being handled came.
@@ -360,6 +354,7 @@ impl ChatScene {
     /// Whether Shift is held, which a press on words carries on with.
     pub fn hold_shift(&mut self, held: bool) {
         self.picked.shift = held;
+        self.clicks.hold_shift(held);
     }
     pub(crate) fn pick_words(&self, list: List) -> Option<Words<'_>> {
         let front = match list {
@@ -514,16 +509,7 @@ impl ChatScene {
         let Some(at) = self.pick_pointer(list) else {
             return false;
         };
-        let near = |a: i32, b: i32| (a - b).abs() <= REPEAT_PX;
-        let count = match self.picked.last {
-            Some((then, (x, y), n))
-                if now.saturating_sub(then) <= REPEAT_MS && near(x, at.0) && near(y, at.1) =>
-            {
-                (n + 1).min(3)
-            }
-            _ => 1,
-        };
-        self.picked.last = Some((now, at, count));
+        let count = self.clicks.count();
         let Some(words) = self
             .pick_page(list)
             .filter(|w| w.view().contains(at.0, at.1))
