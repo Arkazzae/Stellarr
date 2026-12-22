@@ -260,6 +260,12 @@ mod tests {
             assert_eq!(parts, all, "{there:?}");
             let rings: Vec<_> = there.iter().filter(|s| part(s) == 1).collect();
             assert_eq!(rings, [&Stop::Ring(false), &Stop::Ring(true)]);
+            let tree = crate::accessibility::Snapshot::new(1., None, Some(&scene));
+            let read = |name| tree.items.iter().any(|i| i.node.label() == Some(name));
+            assert!(
+                read(web!("dm.answer")) && read(web!("dm.decline")),
+                "{full}"
+            );
             let mut back = walk(&mut scene, true);
             back.reverse();
             let first = back.iter().position(|s| *s == there[0]).unwrap();
