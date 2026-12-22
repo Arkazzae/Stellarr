@@ -3,6 +3,7 @@
 use super::pump::Msg;
 use super::*;
 use std::path::PathBuf;
+use stellarr_engine::Sandbox;
 use stellarr_engine::fake::Mode as Fake;
 
 /// How long a stand-in that says nothing may take, and a test waits for one
@@ -13,6 +14,8 @@ const WAIT: Duration = Duration::from_secs(10);
 pub(in crate::chat_ops) struct StandIn {
     setup: Arc<Setup>,
     dir: PathBuf,
+    /// How long a test waits for what it does.
+    wait: Duration,
 }
 
 impl StandIn {
@@ -29,15 +32,47 @@ impl StandIn {
             setup: Some(setup.clone()),
             wake: Some(Arc::new(|| {})),
         };
-        StandIn { setup, dir }
+        StandIn {
+            setup,
+            dir,
+            wait: WAIT,
+        }
+    }
+    fn with(mut self, c: &mut ChatScene, setup: Setup) -> StandIn {
+        self.setup = Arc::new(setup);
+        c.activity.pages.setup = Some(self.setup.clone());
+        self
     }
     /// The same for a stand-in that never says hello.
     pub(in crate::chat_ops) fn silent(c: &mut ChatScene, name: &str) -> StandIn {
-        let mut own = StandIn::new(c, name);
+        let own = StandIn::new(c, name);
         let setup = Setup::fake(Fake::Silent, &own.dir, PATIENCE);
-        own.setup = Arc::new(setup);
-        c.activity.pages.setup = Some(own.setup.clone());
-        own
+        own.with(c, setup)
+    }
+    /// The same in an AppImage, which only tries the engine's sandbox.
+    pub(in crate::chat_ops) fn appimage(c: &mut ChatScene, name: &str, mode: Fake) -> StandIn {
+        let own = StandIn::new(c, name);
+        let mut setup = Setup::fake(mode, &own.dir, WAIT);
+        setup.sandbox = Sandbox::Try;
+        own.with(c, setup)
+    }
+    /// The real engine of the package whose helper `STELLARR_ENGINE_HELPER`
+    /// names, with every address on the internet at `port` of this machine.
+    #[cfg(target_os = "linux")]
+    pub(in crate::chat_ops) fn package(c: &mut ChatScene, name: &str, port: u16) -> StandIn {
+        let helper = std::env::var_os("STELLARR_ENGINE_HELPER").expect("STELLARR_ENGINE_HELPER");
+        let mut own = StandIn::new(c, name);
+        own.wait = Duration::from_secs(45);
+        let folder = PathBuf::from(helper);
+        let mut setup = Setup::package(folder.parent().unwrap(), &own.dir);
+        assert_ne!(setup.sandbox, Sandbox::Off, "a package without its word");
+        let mut switches = setup::engine_switches();
+        switches.extend([
+            format!("host-resolver-rules=MAP * 127.0.0.1:{port}"),
+            format!("ip-address-space-overrides=127.0.0.1:{port}=public"),
+        ]);
+        setup.switches(switches);
+        own.with(c, setup)
     }
     pub(in crate::chat_ops) fn started(&self) -> usize {
         self.setup.watch.starts.load(Ordering::SeqCst)
@@ -77,7 +112,7 @@ impl StandIn {
             if done(c) {
                 return;
             }
-            assert!(start.elapsed() < WAIT, "waited for {what}");
+            assert!(start.elapsed() < self.wait, "waited for {what}");
             std::thread::sleep(Duration::from_millis(5));
         }
     }

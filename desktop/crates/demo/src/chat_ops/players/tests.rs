@@ -4,6 +4,7 @@ use super::*;
 use crate::accessibility::Snapshot;
 use crate::chat_ops::activities::StandIn;
 use stellarr_client::chat_ops::{Embed, ResultView};
+use stellarr_engine::fake::Mode as Fake;
 
 const HOME: &str = "https://chat.test";
 const FILM: &str = "aqz-KE_bpKQ";
@@ -356,6 +357,52 @@ fn a_video_without_a_player_here_opens_in_the_browser() {
     pages.until(&mut c, "the browser", |c| c.players.list.is_empty());
     assert_eq!(c.take_action(), Some(Action::OpenWeb(LINK.into())));
     assert!(!c.room().messages[1].plays(0));
+}
+
+#[test]
+fn an_appimages_player_runs_in_the_engines_sandbox_or_not_at_all() {
+    let mut c = scene(vec![film(FILM)]);
+    let pages = StandIn::appimage(&mut c, "player-box", Fake::Normal);
+    play(&mut c, &pages);
+    assert_eq!((pages.started(), c.take_action()), (1, None));
+    // The system refuses it, or the helper came up without it.
+    for mode in [Fake::Refused, Fake::Bare] {
+        let mut c = scene(vec![film(FILM)]);
+        let pages = StandIn::appimage(&mut c, "player-no-box", mode);
+        let (_, r) = card(&c);
+        press(&mut c, r);
+        pages.until(&mut c, "the browser", |c| c.players.list.is_empty());
+        assert_eq!(c.take_action(), Some(Action::OpenWeb(LINK.into())));
+        assert!(!c.room().messages[1].plays(0));
+        assert_eq!(pages.started(), 0, "{mode:?} was given the player's page");
+    }
+}
+
+/// The real engine of a package, on a system that lets it have its sandbox
+/// or does not, as `STELLARR_ENGINE_SANDBOX_EXPECTED` says (`on` or `off`).
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "needs a package's helper in STELLARR_ENGINE_HELPER"]
+fn a_packages_player_asks_its_provider_from_the_sandbox_alone() {
+    let provider = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    provider.set_nonblocking(true).unwrap();
+    let port = provider.local_addr().unwrap().port();
+    let mut c = scene(vec![film(FILM)]);
+    let pages = StandIn::package(&mut c, "player-package", port);
+    let (_, r) = card(&c);
+    let pressed = std::time::Instant::now();
+    press(&mut c, r);
+    if std::env::var("STELLARR_ENGINE_SANDBOX_EXPECTED").unwrap() == "on" {
+        pages.until(&mut c, "the provider", |_| provider.accept().is_ok());
+        assert_eq!((pages.started(), c.take_action()), (1, None));
+        return;
+    }
+    pages.until(&mut c, "the browser", |c| c.players.list.is_empty());
+    eprintln!("REPORT the browser after {:?}", pressed.elapsed());
+    assert_eq!(c.take_action(), Some(Action::OpenWeb(LINK.into())));
+    // The helper is gone by now, so nothing comes later either.
+    assert!(provider.accept().is_err(), "the provider was asked");
+    assert_eq!(pages.started(), 0);
 }
 
 #[test]

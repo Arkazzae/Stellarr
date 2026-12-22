@@ -368,6 +368,19 @@ fn the_engine_is_found_beside_the_app_with_its_pack() {
 }
 
 #[test]
+fn an_activity_in_the_appimage_runs_where_the_system_has_no_sandbox_for_it() {
+    let dir = folder("no-sandbox");
+    let mut appimage = Setup::fake(Fake::Refused, &dir, WAIT);
+    appimage.sandbox = Sandbox::Try;
+    let (mut c, _) = scene(1280, 760, Some(appimage));
+    let (handle, _rx, _calls) = Handle::page_fixture("room-1", PAGE, "Tablica");
+    own(&mut c, handle, page(0));
+    loaded(&mut c);
+    drop(c);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn a_page_paints_answers_its_room_and_hears_the_app() {
     let dir = folder("normal");
     let (mut c, _) = scene(1280, 760, Some(Setup::fake(Fake::Normal, &dir, WAIT)));

@@ -115,7 +115,7 @@ pub(crate) struct Setup {
     base: Option<PathBuf>,
     runtime: OnceLock<Option<Runtime>>,
     downloads: Option<PathBuf>,
-    sandbox: Sandbox,
+    pub(super) sandbox: Sandbox,
     switches: Vec<String>,
     pub(super) pinned: PinnedKey,
     patience: Duration,
@@ -248,6 +248,17 @@ impl Setup {
         switches
     }
 
+    /// The sandbox a page runs in. An activity comes from the person's own
+    /// instance, and the AppImage runs it without one where the system
+    /// refuses it. A player shows the open internet, advertisements and all:
+    /// there it does not start, and the browser takes the video.
+    fn sandbox_for(&self, open: &Open) -> Sandbox {
+        match self.sandbox {
+            Sandbox::Try if open.player => Sandbox::On,
+            sandbox => sandbox,
+        }
+    }
+
     /// Starts a helper for the page `open` names, with `profile`; `wake`
     /// runs after each message.
     pub(super) fn spawn(
@@ -266,7 +277,7 @@ impl Setup {
             runtime: self.runtime()?.to_path_buf(),
             max_width: MOST,
             max_height: MOST,
-            sandbox: self.sandbox,
+            sandbox: self.sandbox_for(open),
             switches,
             #[cfg(test)]
             log: self.log.clone(),
@@ -422,6 +433,18 @@ impl Setup {
         let mut setup = Setup::testing(dir.join("none"), dir.join("none"), dir, patience);
         setup.fake = Some(std::sync::Arc::new(std::sync::Mutex::new(mode)));
         setup
+    }
+    /// The engine of the package whose app is in `folder`, as that app finds
+    /// it.
+    #[cfg(target_os = "linux")]
+    pub(super) fn package(folder: &Path, dir: &Path) -> Setup {
+        Setup::at(Lookup {
+            exe: Some(folder.into()),
+            runtime: Some(dir.into()),
+            packaged: Some(Packaged::beside(folder).expect("a package's word")),
+            ..Default::default()
+        })
+        .expect("a package with the engine")
     }
     /// Only the real engine's tests, on Linux, pass switches.
     #[cfg(target_os = "linux")]
