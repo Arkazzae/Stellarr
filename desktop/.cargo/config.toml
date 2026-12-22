@@ -5,3 +5,9 @@
 # runtime of its own. A RUSTFLAGS variable replaces this setting.
 [target.'cfg(all(windows, target_env = "msvc"))']
 rustflags = ["-C", "target-feature=+crt-static"]
+
+# The oldest macOS the package supports, which is also the oldest the activity
+# engine's Chromium runs on. Rust, the C libraries and Info.plist all take it
+# from here; other systems ignore it.
+[env]
+MACOSX_DEPLOYMENT_TARGET = "13.0"

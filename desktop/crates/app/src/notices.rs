@@ -46,6 +46,7 @@ pub fn settle(patience: std::time::Duration) {
 }
 /// One notification for the system to show.
 #[derive(Clone, Debug)]
+#[cfg_attr(not(any(windows, target_os = "linux")), expect(dead_code))]
 struct Notice {
     words: Words,
     /// Stays up until it is taken back, as the web's call does.

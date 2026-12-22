@@ -37,8 +37,9 @@ use pen::{Input, Lead, Pen, Script};
 pub(crate) use steps::{APP, MAIL, PASSKEY};
 use steps::{Making, Prompt};
 
-/// Whether this system can ask for a passkey.
-const PASSKEYS: bool = cfg!(any(windows, target_os = "linux"));
+/// Whether this system can ask for a passkey. The tests draw its steps
+/// everywhere.
+const PASSKEYS: bool = cfg!(any(windows, target_os = "linux", test));
 /// How long until a link to a new password may be mailed again, as the web's
 /// page counts.
 const RESEND: Duration = Duration::from_secs(60);
