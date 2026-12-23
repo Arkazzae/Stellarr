@@ -972,17 +972,16 @@ impl State {
     }
 
     fn redraw(&self, cause: Cause) {
-        let popped = self.popout.is_some();
-        for (win, wanted) in [Some(&self.main), self.popout.as_ref(), self.pip.as_ref()]
-            .into_iter()
-            .zip(redraws(cause, popped))
-        {
-            if let Some(win) = win
-                && wanted
-            {
-                win.window.request_redraw();
-            }
+        for win in self.showing(cause).flatten() {
+            win.window.request_redraw();
         }
+    }
+    /// The windows that show what `cause` changes.
+    fn showing(&self, cause: Cause) -> impl Iterator<Item = Option<&Win>> {
+        [Some(&self.main), self.popout.as_ref(), self.pip.as_ref()]
+            .into_iter()
+            .zip(redraws(cause, self.popout.is_some()))
+            .map(|(win, wanted)| win.filter(|_| wanted))
     }
 
     fn sync_access(&mut self, role: Role) {
@@ -1802,6 +1801,9 @@ impl State {
             (Some(win), Some(chat)) if win.drawable && !win.hidden => chat.popout_deadline(),
             _ => None,
         };
+        // A picture of the call draws the windows that show it once it is
+        // to be seen.
+        let picture = (self.scene.shortcut_scene()).and_then(|chat| chat.stage_picture_due());
         let mut next = [check, held]
             .into_iter()
             .flatten()
@@ -1813,6 +1815,17 @@ impl State {
                 .and_then(|w| w.canvas.next_frame())
         };
         let (popout, pip) = (self.popout.as_ref(), self.pip.as_ref());
+        if let Some(due) = picture {
+            for win in self.showing(Cause::Pictures).flatten() {
+                if !win.shows() || win.retry.is_some() || win.beat.waits() {
+                    // It looks at this again.
+                } else if due <= now {
+                    win.window.request_redraw();
+                } else {
+                    next = Some(next.map_or(due, |n| n.min(due)));
+                }
+            }
+        }
         for (due, win) in [
             (main_due, Some(&self.main)),
             (popout_due, popout),
@@ -1983,6 +1996,8 @@ impl State {
             scene.rescale(scale);
         }
         let reduce = scene.reduced_motion(calm.on());
+        let turned = (scene.shortcut_scene())
+            .is_some_and(|chat| chat.turn_stage_pictures(at.unwrap_or(started)));
         let behind = tick(scene, ticked, now, role);
         let moved = Instant::now();
         win.canvas.frame(now, reduce);
@@ -2092,6 +2107,14 @@ impl State {
                 }
             }
             _ => win.window.request_redraw(),
+        }
+        if turned {
+            // The other windows that show the call lack them.
+            for win in self.showing(Cause::Pictures).flatten() {
+                if win.role != role {
+                    win.window.request_redraw();
+                }
+            }
         }
         if mode.live() && held.is_none() {
             for (win, behind) in [Some(&self.main), self.popout.as_ref()]

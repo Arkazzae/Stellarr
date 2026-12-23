@@ -1592,6 +1592,11 @@ impl ChatScene {
                 | stellarr_client::voice::Update::RoomPlay(..)
                 | stellarr_client::voice::Update::Link(..)
         );
+        // One that waits for its time shows then; see `stage_picture_due`.
+        let picture = match &update {
+            stellarr_client::voice::Update::Picture(_, _, picture) => Some(picture.clone()),
+            _ => None,
+        };
         // A link is measured every two seconds, for the most part unseen.
         let link = matches!(update, stellarr_client::voice::Update::Link(..));
         let told = link.then(|| self.dock_note());
@@ -1606,6 +1611,9 @@ impl ChatScene {
             let error = v.update(update);
             // The call goes on without a microphone, so this is said as well.
             let silent = v.without_mic();
+            if let Some(picture) = picture {
+                return v.shows_picture(&picture);
+            }
             if frame {
                 return told.is_none_or(|told| told != self.dock_note());
             }

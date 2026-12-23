@@ -13,6 +13,7 @@ pub mod input;
 pub(super) mod mac;
 #[cfg(target_os = "linux")]
 pub(super) mod nodes;
+mod pace;
 mod picture;
 #[cfg(target_os = "linux")]
 mod portal;
@@ -22,6 +23,7 @@ mod screen;
 pub(super) use capture::Limit;
 pub(super) use capture::{Capture, Encoded, Layer, Plan};
 pub(super) use decode::Viewer;
+pub(super) use pace::Reel;
 pub use picture::Picture;
 pub(super) use screen::Screen;
 use std::{
@@ -435,10 +437,10 @@ fn synthetic_video_round_trip() {
         .and_then(|h| h.size)
         .unwrap();
     assert_eq!(size, (320, 240));
-    let mut dec =
-        decode::Decoder::start(Codec::Vp8, size, Picture::stream_id(), Default::default()).unwrap();
+    let stream = decode::Stream::new(Default::default());
+    let mut dec = decode::Decoder::start(Codec::Vp8, size, stream).unwrap();
     for data in &frames {
-        assert!(dec.push(data));
+        assert!(dec.push(data, 0));
         let sent = Instant::now();
         while sent.elapsed() < Duration::from_millis(50) {
             let Some(picture) = dec.picture().unwrap() else {

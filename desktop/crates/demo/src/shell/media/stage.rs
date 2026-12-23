@@ -48,6 +48,15 @@ impl ChatScene {
             v.stage_hidden(obscured)
         }
     }
+    /// A window draws at `now`. True when the stage, in whichever window it
+    /// is, has other pictures of the call from then on.
+    pub fn turn_stage_pictures(&mut self, now: std::time::Instant) -> bool {
+        self.voice.as_mut().is_some_and(|v| v.turn_pictures(now))
+    }
+    /// When the next picture of the call is to be seen.
+    pub fn stage_picture_due(&self) -> Option<std::time::Instant> {
+        self.voice.as_ref()?.next_picture()
+    }
     /// The stage is on screen with nothing asked over it.
     pub(crate) fn stage_panel(&self) -> bool {
         self.stage_shown() && !self.shell.share_warning

@@ -27,7 +27,7 @@ pub(super) struct Stage {
     /// Owners of remote shares that ended, with the time their tile goes.
     /// Zero until the next tick stamps it.
     ended: Vec<(String, u64)>,
-    pictures: Vec<(Track, Arc<Picture>)>,
+    pictures: Vec<(Track, video::Reel)>,
     pub speakers: Vec<String>,
     /// The screen kept in a window of its own, over the others.
     pip: Option<Tile>,
@@ -415,7 +415,7 @@ impl Controller {
             .pictures
             .iter()
             .find(|(t, _)| t == track)
-            .map(|(_, p)| p)
+            .map(|(_, reel)| reel.shown())
     }
     /// The last picture stays while its decoder restarts or stalls, until
     /// the next one, or until the track is no longer received.
@@ -423,8 +423,26 @@ impl Controller {
         if self.sealed(&t.user).video || !self.wanted().contains(&t) {
             return;
         }
-        self.stage.pictures.retain(|(old, _)| old != &t);
-        self.stage.pictures.push((t, p))
+        match self.stage.pictures.iter_mut().find(|(old, _)| old == &t) {
+            Some((_, reel)) => reel.put(p),
+            None => self.stage.pictures.push((t, video::Reel::new(p))),
+        }
+    }
+    /// Whether `picture` is one that shows, not one whose time is to come.
+    pub fn shows_picture(&self, picture: &Arc<Picture>) -> bool {
+        let mut reels = self.stage.pictures.iter();
+        reels.any(|(_, reel)| reel.shown() == picture)
+    }
+    /// A window draws at `now`. True when the stage has other pictures from
+    /// then on.
+    pub fn turn_pictures(&mut self, now: Instant) -> bool {
+        let reels = self.stage.pictures.iter_mut();
+        reels.fold(false, |turned, (_, reel)| reel.turn(now) | turned)
+    }
+    /// When the next picture shows.
+    pub fn next_picture(&self) -> Option<Instant> {
+        let reels = self.stage.pictures.iter();
+        reels.filter_map(|(_, reel)| reel.next()).min()
     }
 }
 
@@ -622,6 +640,22 @@ fn shown_tiles_watch_focus_and_leave_revoke_video_and_share_audio() {
         screen: false,
     };
     assert_eq!(c.frame(&one).map(|p| p.serial()), Some(picture.serial()));
+    // One whose time is to come waits for it, whichever window draws.
+    let now = Instant::now();
+    let later = |ms| now + Duration::from_millis(ms);
+    let timed = |ms| {
+        let data = vec![128; Picture::size(8, 8)];
+        Arc::new(Picture::new(8, 8, data, 1).unwrap().at(later(ms)))
+    };
+    let (first, second) = (timed(20), timed(40));
+    c.picture(tracks[0].clone(), first.clone());
+    c.picture(tracks[0].clone(), second.clone());
+    assert!(c.shows_picture(&picture) && !c.shows_picture(&first));
+    assert!(!c.turn_pictures(now) && c.next_picture() == Some(later(20)));
+    assert!(c.turn_pictures(later(20)) && c.shows_picture(&first));
+    assert_eq!(c.next_picture(), Some(later(40)));
+    assert!(c.turn_pictures(later(41)) && c.frame(&one) == Some(&second));
+    assert!(c.next_picture().is_none() && !c.turn_pictures(later(80)));
     // Pictures that do not decrypt are none, and none waits for the first
     // one that does.
     let sealed = |audio, video| Streams {

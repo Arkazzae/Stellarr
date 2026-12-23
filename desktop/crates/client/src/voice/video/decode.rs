@@ -4,8 +4,11 @@
 //! switch or a sender's new preset, starts a decoder for that size and the
 //! old one goes. With no key frame to start from, the sender is asked for
 //! one.
-use super::*;
-use std::sync::atomic::{AtomicBool, Ordering};
+use super::{pace::Pace, *};
+use std::{
+    collections::VecDeque,
+    sync::atomic::{AtomicBool, Ordering},
+};
 use tokio::sync::Notify;
 
 /// The most pixels a decoder takes, 4096 × 2160, as FFmpeg is told.
@@ -221,30 +224,64 @@ pub(super) struct Decoder {
     shown: bool,
 }
 
-#[derive(Default)]
-struct Shared {
-    latest: Mutex<Option<Arc<Picture>>>,
-    ended: AtomicBool,
-    /// Told of each picture, and of the decoder's end.
+/// What the decoders of one track share, one after the other.
+#[derive(Clone)]
+pub(super) struct Stream {
+    id: u64,
+    /// Told of each picture, and of a decoder's end.
     news: Arc<Notify>,
+    pace: Arc<Mutex<Pace>>,
+}
+
+impl Stream {
+    pub fn new(news: Arc<Notify>) -> Self {
+        Self {
+            id: Picture::stream_id(),
+            news,
+            pace: Arc::new(Mutex::new(Pace::new())),
+        }
+    }
+}
+
+struct Shared {
+    stream: Stream,
+    latest: Mutex<Option<Arc<Picture>>>,
+    /// When the frames that went in were taken, by the sender's clock. A
+    /// frame that gives no picture leaves the later ones with the time of
+    /// the one before, which is as even.
+    taken: Mutex<VecDeque<u64>>,
+    ended: AtomicBool,
 }
 
 impl Shared {
+    fn new(stream: Stream) -> Self {
+        Self {
+            stream,
+            latest: Default::default(),
+            taken: Default::default(),
+            ended: Default::default(),
+        }
+    }
+    fn give(&self, picture: Picture) {
+        let came = Instant::now();
+        let taken = self.taken.lock().unwrap().pop_front();
+        let picture = match taken {
+            Some(taken) => picture.at(self.stream.pace.lock().unwrap().due(taken, came)),
+            None => picture,
+        };
+        *self.latest.lock().unwrap() = Some(Arc::new(picture));
+        self.stream.news.notify_one();
+    }
     fn end(&self) {
         self.ended.store(true, Ordering::Release);
-        self.news.notify_one();
+        self.stream.news.notify_one();
     }
 }
 
 impl Decoder {
     /// Its pictures are `width` × `height`: a frame of another size is
     /// scaled to it, so the pipe never loses its place.
-    pub fn start(
-        codec: Codec,
-        (width, height): (u32, u32),
-        stream: u64,
-        news: Arc<Notify>,
-    ) -> ResultWire<Self> {
+    pub fn start(codec: Codec, (width, height): (u32, u32), stream: Stream) -> ResultWire<Self> {
         let fourcc = match codec {
             Codec::Vp8 => b"VP80",
             Codec::Vp9 => b"VP90",
@@ -293,10 +330,7 @@ impl Decoder {
         let process = Process(Default::default());
         let permit = process.0.clone();
         let (input, rx) = mpsc::sync_channel::<Vec<u8>>(QUEUE);
-        let shared = Arc::new(Shared {
-            news,
-            ..Default::default()
-        });
+        let shared = Arc::new(Shared::new(stream));
         let out = shared.clone();
         // FFmpeg starts on this thread, not on the call's tick, which
         // starting a process could hold up for milliseconds. Frames wait
@@ -309,7 +343,7 @@ impl Decoder {
                     let read = out.clone();
                     thread::Builder::new()
                         .name("stellarr-video-out".into())
-                        .spawn(move || pictures(reader, &read, (width, height), stream))
+                        .spawn(move || pictures(reader, &read, (width, height)))
                         .ok()?;
                     Some(writer)
                 });
@@ -332,8 +366,15 @@ impl Decoder {
         })
     }
 
-    /// False when the decoder is gone or does not keep up.
-    pub fn push(&mut self, data: &[u8]) -> bool {
+    /// Takes a frame of a picture taken at `taken` microseconds of the
+    /// sender's clock. False when the decoder is gone or does not keep up.
+    pub fn push(&mut self, data: &[u8], taken: u64) -> bool {
+        let mut times = self.shared.taken.lock().unwrap();
+        if times.len() == 2 * QUEUE {
+            times.pop_front();
+        }
+        times.push_back(taken);
+        drop(times);
         if self.input.try_send(data.to_vec()).is_err() {
             return false;
         }
@@ -395,12 +436,7 @@ fn frames(
 
 /// Reads a decoder's pictures into its slot of one, while the decoder is
 /// there to take them.
-fn pictures(
-    mut reader: std::process::ChildStdout,
-    out: &Arc<Shared>,
-    (width, height): (u32, u32),
-    stream: u64,
-) {
+fn pictures(mut reader: std::process::ChildStdout, out: &Arc<Shared>, (width, height): (u32, u32)) {
     let bytes = Picture::size(width, height);
     while Arc::strong_count(out) > 1 {
         // Zeroed by the allocator in one go. Filled byte by byte, as an
@@ -414,11 +450,10 @@ fn pictures(
         if reader.read_exact(buffer).is_err() {
             break;
         }
-        let Some(picture) = Picture::new(width, height, data, stream) else {
+        let Some(picture) = Picture::new(width, height, data, out.stream.id) else {
             break;
         };
-        *out.latest.lock().unwrap() = Some(Arc::new(picture));
-        out.news.notify_one();
+        out.give(picture);
     }
     out.end();
 }
@@ -427,33 +462,32 @@ fn pictures(
 /// size the frame gives, kept until a key frame at another size or of
 /// another codec comes, and the key frames asked of the sender.
 pub(in crate::voice) struct Viewer {
-    stream: u64,
+    stream: Stream,
     sizer: Sizer,
     decoder: Option<Decoder>,
     /// No decoder starts before then, after one would not.
     retry: Option<Instant>,
     /// When a key frame was last asked for.
     asked: Option<Instant>,
-    news: Arc<Notify>,
 }
 
 impl Viewer {
     /// `news` is told whenever [Self::picture] has something to say.
     pub fn new(news: Arc<Notify>) -> Self {
         Self {
-            stream: Picture::stream_id(),
+            stream: Stream::new(news),
             sizer: Sizer::default(),
             decoder: None,
             retry: None,
             asked: None,
-            news,
         }
     }
 
-    /// Takes one received frame. True when the sender should be asked for
+    /// Takes one received frame of a picture taken at `taken` microseconds
+    /// of the sender's clock. True when the sender should be asked for
     /// a key frame: the track starts on another, its decoder failed, or
     /// the picture changed size between key frames.
-    pub fn push(&mut self, codec: Codec, data: &[u8]) -> bool {
+    pub fn push(&mut self, codec: Codec, data: &[u8], taken: u64) -> bool {
         if data.is_empty() || data.len() > LIMIT {
             return false;
         }
@@ -471,7 +505,7 @@ impl Viewer {
             let Some(size) = size.filter(|_| key) else {
                 return self.ask();
             };
-            match Decoder::start(codec, size, self.stream, self.news.clone()) {
+            match Decoder::start(codec, size, self.stream.clone()) {
                 Ok(decoder) => {
                     self.decoder = Some(decoder);
                     self.retry = None;
@@ -486,7 +520,7 @@ impl Viewer {
             return self.ask();
         };
         let resized = !fits(decoder);
-        if !decoder.push(data) {
+        if !decoder.push(data, taken) {
             return self.fail() && self.ask();
         }
         resized && self.ask()

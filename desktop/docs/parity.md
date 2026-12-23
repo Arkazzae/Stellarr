@@ -185,7 +185,7 @@ Known differences:
 - The talk key, and with a second switch the two mutes, can [work while another program is in front](media.md#shortcuts-in-other-programs), which a browser lets no page do. The box **Poza oknem Stellarr** for them is the app's own.
 - **Obraz w obrazie** is a window of the app's own, without playback controls. On Wayland it neither stays on top nor opens in the corner, and on macOS its edges do not resize it. Only on Windows does it open without taking the focus.
 - **Otwórz w osobnym oknie** moves the stage into a second window of the same app, where the web opens a second client that takes the call over. The button hides while you are in an activity of the call. On Wayland the app cannot bring that window to the front, only ask for attention.
-- Received pictures are read every 20 ms, so a 60 fps stream shows at most 50 a second. A VP9 stream that changes size between key frames is scaled until the next one.
+- A VP9 stream that changes size between key frames is scaled until the next one.
 - A screen shared through the Linux portal keeps the size it started with as its largest until the share starts again.
 - The soundboard's arrow keys move between its pads, and its volume moves by 5 % a key.
 - At 351 px and below the web wraps the call bar into two lines. The app narrows its buttons instead.

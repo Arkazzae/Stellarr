@@ -174,24 +174,24 @@ fn vp9_superframes_are_read_frame_by_frame() {
 #[test]
 fn a_track_asks_for_a_key_frame_to_start_on() {
     let mut v = Viewer::new(Default::default());
-    assert!(v.push(Codec::Vp8, &VP8_INTER));
-    assert!(!v.push(Codec::Vp8, &VP8_INTER));
+    assert!(v.push(Codec::Vp8, &VP8_INTER, 0));
+    assert!(!v.push(Codec::Vp8, &VP8_INTER, 0));
     v.asked = Some(Instant::now() - ASK);
-    assert!(v.push(Codec::Vp8, &VP8_INTER));
-    assert!(!v.push(Codec::Vp8, &[]) && v.picture().is_none());
+    assert!(v.push(Codec::Vp8, &VP8_INTER, 0));
+    assert!(!v.push(Codec::Vp8, &[], 0) && v.picture().is_none());
     if command().is_ok() {
         return;
     }
     v.asked = None;
-    assert!(!v.push(Codec::Vp8, &vp8_key((640, 360))));
+    assert!(!v.push(Codec::Vp8, &vp8_key((640, 360)), 0));
     assert!(v.decoder.is_none() && v.retry.is_some());
-    assert!(!v.push(Codec::Vp8, &VP8_INTER));
+    assert!(!v.push(Codec::Vp8, &VP8_INTER, 0));
 }
 
 /// A decoder whose FFmpeg ended, after showing pictures or before.
 fn ended(shown: bool) -> Decoder {
     let (input, _) = mpsc::sync_channel(QUEUE);
-    let shared = Arc::new(Shared::default());
+    let shared = Arc::new(Shared::new(Stream::new(Default::default())));
     shared.ended.store(true, Ordering::Release);
     Decoder {
         process: None,
@@ -213,23 +213,23 @@ fn a_decoder_that_never_showed_a_picture_waits_before_the_next() {
     v.decoder = Some(ended(false));
     assert!(v.picture().is_none());
     assert!(v.decoder.is_none() && v.retry.is_some());
-    assert!(!v.push(Codec::Vp8, &VP8_INTER));
-    assert!(!v.push(Codec::Vp8, &vp8_key((640, 360))) && v.decoder.is_none());
+    assert!(!v.push(Codec::Vp8, &VP8_INTER, 0));
+    assert!(!v.push(Codec::Vp8, &vp8_key((640, 360)), 0) && v.decoder.is_none());
 
     let mut v = Viewer::new(Default::default());
     v.decoder = Some(ended(false));
-    assert!(!v.push(Codec::Vp8, &VP8_INTER));
+    assert!(!v.push(Codec::Vp8, &VP8_INTER, 0));
     assert!(v.decoder.is_none() && v.retry.is_some());
 
     let mut v = Viewer::new(Default::default());
     v.decoder = Some(ended(true));
     assert!(v.picture().is_none());
     assert!(v.decoder.is_none() && v.retry.is_none());
-    assert!(v.push(Codec::Vp8, &VP8_INTER));
+    assert!(v.push(Codec::Vp8, &VP8_INTER, 0));
 
     let mut v = Viewer::new(Default::default());
     v.decoder = Some(ended(true));
-    assert!(v.push(Codec::Vp8, &VP8_INTER));
+    assert!(v.push(Codec::Vp8, &VP8_INTER, 0));
     assert!(v.decoder.is_none() && v.retry.is_none());
 }
 
@@ -293,31 +293,31 @@ fn synthetic_video_decodes_at_the_stream_size() {
         let small = encoded(codec, "color=blue:s=320x180:r=30", 6);
         let mut v = Viewer::new(Default::default());
         // Between key frames: asked for one, nothing started.
-        assert!(v.push(kind, &large[1]) && v.decoder.is_none());
+        assert!(v.push(kind, &large[1], 0) && v.decoder.is_none());
         // A push that starts a decoder runs on the call's tick.
         let started = Instant::now();
-        assert!(!v.push(kind, &large[0]), "{codec}");
+        assert!(!v.push(kind, &large[0], 0), "{codec}");
         let opened = started.elapsed();
         let first = wait(&mut v);
         assert_eq!((first.width(), first.height()), (1280, 720));
         let [y, u, red] = middle(&first);
         assert!(y.abs_diff(81) < 6 && u.abs_diff(90) < 6 && red.abs_diff(240) < 6);
         for frame in &large[1..] {
-            assert!(!v.push(kind, frame));
+            assert!(!v.push(kind, frame, 0));
         }
         let mut last = wait(&mut v);
         assert_eq!(last.stream(), first.stream());
         assert!(last.serial() > first.serial());
         // The same size again keeps its decoder.
-        assert!(!v.push(kind, &large[0]));
+        assert!(!v.push(kind, &large[0], 0));
         let started = Instant::now();
-        assert!(!v.push(kind, &small[0]), "{codec}");
+        assert!(!v.push(kind, &small[0], 0), "{codec}");
         let reopened = started.elapsed();
         eprintln!(
             "{codec}: a push that starts a decoder {opened:?}, one that restarts it {reopened:?}"
         );
         for frame in &small[1..] {
-            assert!(!v.push(kind, frame), "{codec}");
+            assert!(!v.push(kind, frame, 0), "{codec}");
         }
         let start = Instant::now();
         while last.width() != 320 {
@@ -356,7 +356,7 @@ fn synthetic_video_cost_per_frame() {
         };
         let frames = encoded(codec, &format!("testsrc2=s={size}:r=30"), 150);
         let mut v = Viewer::new(Default::default());
-        assert!(!v.push(kind, &frames[0]));
+        assert!(!v.push(kind, &frames[0], 0));
         wait(&mut v);
         let pid = {
             let decoder = v.decoder.as_ref().unwrap();
@@ -370,7 +370,7 @@ fn synthetic_video_cost_per_frame() {
             let due = start + Duration::from_secs_f64(n as f64 / 30.);
             thread::sleep(due.saturating_duration_since(Instant::now()));
             let sent = Instant::now();
-            assert!(!v.push(kind, frame));
+            assert!(!v.push(kind, frame, 0));
             loop {
                 let t = Instant::now();
                 let picture = v.picture();
@@ -403,5 +403,73 @@ fn synthetic_video_cost_per_frame() {
         // stream shows fewer pictures than it sends.
         let frame = Duration::from_secs(1) / 30;
         assert!(p(&latency, 50) < frame, "{codec} {size}");
+    }
+}
+
+/// What a display of 60 Hz shows of 60 pictures a second that are sent
+/// every 20 ms and decoded at their rate: read at a tick of 20 ms and shown
+/// as they come, and handed over at once and shown in their time.
+#[test]
+#[ignore = "needs FFmpeg (STELLARR_FFMPEG); measures decoding"]
+fn synthetic_video_is_seen_at_its_rate() {
+    let second = Duration::from_secs(1);
+    let refresh = second / 60;
+    let tick = Duration::from_millis(20);
+    for (codec, kind) in [("libvpx", Codec::Vp8), ("libvpx-vp9", Codec::Vp9)] {
+        let frames = encoded(codec, "testsrc2=s=1280x720:r=60", 480);
+        let mut v = Viewer::new(Default::default());
+        assert!(!v.push(kind, &frames[0], 0));
+        let first = wait(&mut v);
+        let mut ways = [false, true].map(|timed| (timed, Reel::new(first.clone()), vec![]));
+        let start = Instant::now();
+        let (mut sent, mut read, mut drawn) = (1, 0, 0);
+        let mut newest = None;
+        while start.elapsed() < 8 * second {
+            while sent < frames.len() {
+                let taken = second * sent as u32 / 60;
+                let goes = tick * taken.div_duration_f64(tick).ceil() as u32;
+                if start.elapsed() < goes {
+                    break;
+                }
+                assert!(!v.push(kind, &frames[sent], taken.as_micros() as u64));
+                sent += 1;
+            }
+            if let Some(picture) = v.picture() {
+                ways[1].1.put(picture.clone());
+                newest = Some(picture);
+            }
+            if start.elapsed() >= tick * read {
+                read += 1;
+                if let Some(p) = newest.take() {
+                    let data = p.data().clone();
+                    let untimed = Picture::new(p.width(), p.height(), data, p.stream());
+                    ways[0].1.put(Arc::new(untimed.unwrap()));
+                }
+            }
+            if start.elapsed() >= refresh * drawn {
+                let now = start + refresh * drawn;
+                drawn += 1;
+                for (_, reel, seen) in &mut ways {
+                    reel.turn(now);
+                    if seen.last().is_none_or(|(p, _)| p != reel.shown()) {
+                        seen.push((reel.shown().clone(), drawn));
+                    }
+                }
+            }
+            thread::sleep(Duration::from_micros(300));
+        }
+        let rates = ways.map(|(timed, _, seen)| {
+            // Past the first second, and all of them at one refresh each.
+            let seen: Vec<_> = seen.iter().filter(|(_, at)| *at > 60).collect();
+            let even = seen.windows(2).filter(|w| w[1].1 == w[0].1 + 1).count();
+            let rate = seen.len() as f64 / 7.;
+            let way = if timed { "in their time" } else { "at the tick" };
+            eprintln!(
+                "{codec} 1280x720, 60 pictures a second read {way}: {rate:.1} a second seen, {:.1} % for one refresh",
+                100. * even as f64 / seen.len() as f64
+            );
+            rate
+        });
+        assert!(rates[1] >= rates[0], "{codec}: {rates:?}");
     }
 }

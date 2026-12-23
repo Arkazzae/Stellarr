@@ -590,8 +590,8 @@ impl Remote {
         }
     }
     /// True when the sender should be asked for a key frame.
-    fn push(&mut self, codec: Codec, packet: &[u8]) -> bool {
-        self.viewer.push(codec, packet)
+    fn push(&mut self, codec: Codec, packet: &[u8], taken: u64) -> bool {
+        self.viewer.push(codec, packet, taken)
     }
     /// The newest picture, once, at the stream's own size and rate.
     fn picture(&mut self) -> Option<Arc<video::Picture>> {
@@ -1101,7 +1101,7 @@ pub(super) async fn run(
                     } else {
                         &data.data[..]
                     };
-                    if remote.push(codec, packet)
+                    if remote.push(codec, packet, data.time.as_micros())
                         && let Some(mut writer) = peer.rtc.writer(data.mid)
                     {
                         let _ = writer.request_keyframe(data.rid, KeyframeRequestKind::Pli);

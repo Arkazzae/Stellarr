@@ -6,6 +6,7 @@ use std::{
         Arc,
         atomic::{AtomicU64, Ordering},
     },
+    time::Instant,
 };
 
 /// The longest side a picture may have.
@@ -24,6 +25,7 @@ pub struct Picture {
     data: Arc<[u8]>,
     stream: u64,
     serial: u64,
+    due: Option<Instant>,
 }
 
 /// By its serial: every picture made is its own.
@@ -60,7 +62,19 @@ impl Picture {
             data,
             stream,
             serial: SERIALS.fetch_add(1, Ordering::Relaxed),
+            due: None,
         })
+    }
+
+    /// The same picture, to be seen at `due`.
+    pub fn at(mut self, due: Instant) -> Self {
+        self.due = Some(due);
+        self
+    }
+
+    /// When it is to be seen; none for at once.
+    pub fn due(&self) -> Option<Instant> {
+        self.due
     }
 
     /// The bytes of one I420 picture of this size.

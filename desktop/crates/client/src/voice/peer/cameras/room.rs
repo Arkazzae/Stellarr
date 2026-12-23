@@ -515,7 +515,7 @@ impl Link {
         let Some((_, viewer)) = self.watched.iter_mut().find(|(c, _)| c.mid == *mid) else {
             return;
         };
-        if viewer.push(data.params.spec().codec, &data.data)
+        if viewer.push(data.params.spec().codec, &data.data, data.time.as_micros())
             && let Some(mut writer) = self.rtc.writer(mid)
         {
             let _ = writer.request_keyframe(data.rid, KeyframeRequestKind::Pli);
