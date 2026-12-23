@@ -184,6 +184,35 @@ fn shown(unread: &[u32], open: usize) -> Vec<u32> {
     counts
 }
 
+/// What a window measures until it has its own size.
+pub const SIZE: (u32, u32) = (1280, 800);
+
+/// The sample chat.
+pub fn sample(w: u32, h: u32) -> ChatScene {
+    ChatScene::new(w, h, 10_000)
+}
+
+/// A channel's message as the scene takes it.
+pub fn row<'a>(
+    m: &'a std::sync::Arc<stellarr_client::Message>,
+    me: &str,
+) -> stellarr_demo::Message<'a> {
+    let like = m.reactions.iter().find(|r| r.emoji == HEART);
+    stellarr_demo::Message {
+        raw: Some(m),
+        author_id: &m.author.id,
+        own: m.author.id == me,
+        likes: like.map_or(0, |r| r.count),
+        liked: like.is_some_and(|r| r.mine),
+        reply: m.reply_to.as_ref().map(|q| q.preview.as_str()),
+        id: &m.id,
+        name: &m.author.display_name,
+        created_at: &m.created_at,
+        content: &m.content,
+        edited: m.edited_at.is_some(),
+    }
+}
+
 /// The room an answer belongs to: the one that asked, when it is still
 /// there. An activity's answer names its own place, so it arrives even when
 /// the room it was asked from is gone.
@@ -523,9 +552,9 @@ impl Session {
         }
     }
 
-    /// `sample` starts in the sample chat, for the runs without a server.
-    pub fn new(wake: EventLoopProxy<crate::Wake>, sample: bool, smoke: bool) -> Self {
-        let (w, h) = (1280, 800);
+    /// `sample` is the chat to start in, for the runs without a server.
+    pub fn new(wake: EventLoopProxy<crate::Wake>, sample: Option<ChatScene>, smoke: bool) -> Self {
+        let (w, h) = SIZE;
         let mut session = Self {
             w,
             h,
@@ -534,14 +563,14 @@ impl Session {
             coarse: false,
             theme: DeviceTheme::new(last_theme()),
             wake,
-            login: (!sample).then(|| {
+            login: sample.is_none().then(|| {
                 if smoke {
                     Login::new(w, h, String::new())
                 } else {
                     Self::form(w, h)
                 }
             }),
-            chat: None,
+            chat: sample,
             client: None,
             ids: Vec::new(),
             attempts: Vec::new(),
@@ -564,9 +593,6 @@ impl Session {
             bench: Default::default(),
             drafts: Mirror::default(),
         };
-        if sample {
-            session.open_sample();
-        }
         session.start_form();
         session
     }
@@ -574,7 +600,7 @@ impl Session {
     /// a person has no way to it.
     pub fn open_sample(&mut self) {
         self.login = None;
-        self.chat = Some(ChatScene::new(self.w, self.h, 10_000));
+        self.chat = Some(sample(self.w, self.h));
     }
     /// Signs in with the session kept for the address given by STELLARR_URL,
     /// or else the instance last signed in to, or asks it what it offers, as
@@ -2400,26 +2426,7 @@ impl Session {
                 {
                     self.latest[i] = messages.last().map(|m| m.id.clone());
                     chat.unread_from(i, unread_from);
-                    chat.snapshot(
-                        i,
-                        messages.iter().map(|m| {
-                            let like = m.reactions.iter().find(|r| r.emoji == HEART);
-                            stellarr_demo::Message {
-                                raw: Some(m),
-                                author_id: &m.author.id,
-                                own: m.author.id == self.me,
-                                likes: like.map_or(0, |r| r.count),
-                                liked: like.is_some_and(|r| r.mine),
-                                reply: m.reply_to.as_ref().map(|q| q.preview.as_str()),
-                                id: &m.id,
-                                name: &m.author.display_name,
-                                created_at: &m.created_at,
-                                content: &m.content,
-                                edited: m.edited_at.is_some(),
-                            }
-                        }),
-                        has_older,
-                    );
+                    chat.snapshot(i, messages.iter().map(|m| row(m, &self.me)), has_older);
                     older_page(chat, self.client.as_ref(), &self.ids);
                 }
             }

@@ -3,7 +3,10 @@
 //! a script on a thread of its own scrolls, turns a wheel and changes the
 //! view, as input that comes when it likes. `STELLARR_PACING=hand` leaves
 //! the scrolling to whoever sits there.
+mod rooms;
+
 use crate::Wake;
+use rooms::Rooms;
 use std::{
     sync::{
         Arc,
@@ -27,7 +30,7 @@ pub enum Part {
     Momentum,
     /// Single notches of a mouse wheel, which ease.
     Wheel,
-    /// Rooms and the settings, which come in with a motion.
+    /// Rooms, whose messages and pictures follow, and the settings.
     Views,
     /// Whatever the person does.
     Hand,
@@ -41,8 +44,26 @@ pub enum Step {
     /// So many pixels from a touchpad, up the history.
     Pixels(f64),
     Notch,
-    View(usize),
+    /// Opens a room, or the settings, or closes those.
+    View(Option<usize>),
+    /// The messages of a room came.
+    Room(usize),
+    /// A picture the scene asked for came, by its path.
+    Picture(String, Option<stellarr_client::images::Picture>),
     End,
+}
+impl Step {
+    /// What the app has to take in with it.
+    pub fn name(&self) -> Option<&'static str> {
+        Some(match self {
+            Self::Pixels(_) => "a touchpad's report",
+            Self::Notch => "a wheel's notch",
+            Self::View(_) => "a change of view",
+            Self::Room(_) => "a room's messages",
+            Self::Picture(..) => "a picture",
+            Self::Raise | Self::Part(_) | Self::End => return None,
+        })
+    }
 }
 
 /// A touchpad's speed, in pixels a second, and its reports a second.
@@ -56,9 +77,13 @@ const FLUNG_REPORTS: f64 = 60.;
 /// A wheel's notch on macOS and Windows alike: three lines.
 const LINES: f32 = 3.;
 const NOTCHES: usize = 8;
-const VIEWS: usize = 12;
+/// The views gone through, and how often.
+const VIEWS: [Option<usize>; 5] = [Some(1), Some(2), Some(0), None, None];
+const ROUNDS: usize = 3;
 /// How long the script waits for a window that other ones cover.
 const COVERED: Duration = Duration::from_secs(20);
+/// How many of the frames that took longest the report tells of.
+const LONGEST: usize = 8;
 
 /// How far fingers or their momentum have scrolled after `t` seconds.
 fn way(part: Part, t: f64) -> f64 {
@@ -96,9 +121,12 @@ fn script(by_hand: bool) -> Vec<(f64, Step)> {
     }
     at += 0.5;
     steps.push((at, Step::Part(Part::Views)));
-    for n in 0..VIEWS {
+    for view in VIEWS.repeat(ROUNDS) {
         at += 0.5;
-        steps.push((at, Step::View(n)));
+        steps.push((at, Step::View(view)));
+        if let Some(room) = view {
+            steps.push((at + rooms::ANSWER.as_secs_f64(), Step::Room(room)));
+        }
     }
     steps.push((at + 0.5, Step::End));
     steps
@@ -134,6 +162,20 @@ impl Spells {
     }
 }
 
+/// When the main window went through each step of a frame.
+pub struct Times {
+    /// It asked for a picture to draw into, and had it.
+    pub asked: Instant,
+    pub started: Instant,
+    /// What moves had moved, all was painted, and the GPU had it.
+    pub moved: Instant,
+    pub painted: Instant,
+    pub submitted: Instant,
+    /// It was given to the display, and nothing was left to do.
+    pub given: Instant,
+    pub done: Instant,
+}
+
 /// A frame of the main window.
 struct Frame {
     /// The moment the scene was drawn at.
@@ -141,6 +183,12 @@ struct Frame {
     /// How long it waited for a picture to draw into, and then took.
     waited: Duration,
     worked: Duration,
+    /// The parts of the work, and what came after it.
+    spent: [Duration; 4],
+    /// What the app took in since the frame before, and the bytes that went
+    /// to the GPU.
+    took: Duration,
+    uploaded: u64,
     given: Instant,
     /// Its number for the display, and when that showed it.
     #[cfg_attr(not(target_os = "macos"), expect(dead_code))]
@@ -173,7 +221,13 @@ pub struct Pacing {
     begun: Vec<(Instant, u64, f64)>,
     frames: Vec<Frame>,
     reports: usize,
+    /// What was taken in, how long each took, and that of all since the last
+    /// frame.
+    taken: Vec<(&'static str, Duration)>,
+    took: Duration,
     refresh: Duration,
+    rooms: Rooms,
+    by_hand: bool,
     /// Whether the app was the active one when last looked at.
     #[cfg(target_os = "macos")]
     active: bool,
@@ -185,14 +239,18 @@ impl Pacing {
     /// Starts the script; the window is measured from here on.
     pub fn new(window: &Window, wake: EventLoopProxy<Wake>) -> Self {
         let by_hand = std::env::var("STELLARR_PACING").is_ok_and(|v| v == "hand");
+        let rooms = Rooms::new();
+        rooms.answer(wake.clone());
         let ready = Arc::new(AtomicBool::new(false));
         let go = ready.clone();
         std::thread::spawn(move || {
             #[cfg(target_os = "macos")]
             stellarr_client::display::prompt();
             let wait = |ms| std::thread::sleep(Duration::from_millis(ms));
-            // The first frames are the window's own.
-            wait(1000);
+            // The first frames are the window's own, then come the messages.
+            wait(300);
+            let _ = wake.send_event(Wake::Pace(Step::Room(0)));
+            wait(700);
             let asked = Instant::now();
             while !go.load(Ordering::Acquire) {
                 let step = if asked.elapsed() < COVERED {
@@ -230,7 +288,11 @@ impl Pacing {
             begun: Vec::new(),
             frames: Vec::new(),
             reports: 0,
+            taken: Vec::new(),
+            took: Duration::ZERO,
             refresh: crate::beat::refresh(window),
+            rooms,
+            by_hand,
             #[cfg(target_os = "macos")]
             active: false,
             #[cfg(target_os = "macos")]
@@ -238,14 +300,29 @@ impl Pacing {
         }
     }
 
+    /// What the window shows meanwhile.
+    pub fn rooms(&self) -> &Rooms {
+        &self.rooms
+    }
+
     /// Brings the window over all others, where it stays, so that neither the
     /// shell it was started from nor a click elsewhere covers it. The script
-    /// begins once it shows.
+    /// begins once it shows. A person's window stays an ordinary one, and is
+    /// waited for until it has the keyboard.
     pub fn raise(&mut self, window: &Window) {
         self.asked += 1;
         self.look(window);
-        if self.asked > 1 && self.covered.since.is_none() {
+        let waits = self.covered.since.is_some() || self.by_hand && self.away.since.is_some();
+        if self.asked > 1 && !waits {
             self.ready.store(true, Ordering::Release);
+            return;
+        }
+        if self.by_hand {
+            if self.asked == 1 {
+                window.set_maximized(true);
+                window.focus_window();
+                println!("click the window, then scroll and change views for 15 s");
+            }
             return;
         }
         if self.asked == 1 {
@@ -306,21 +383,27 @@ impl Pacing {
         }
         0
     }
-    /// A frame of the moment `at` was presented: how long it waited for a
-    /// picture and took to draw, and where the messages stood in it.
-    pub fn frame(
-        &mut self,
-        number: u64,
-        at: Instant,
-        waited: Duration,
-        worked: Duration,
-        y: Option<u64>,
-    ) {
+    /// The app took in what `name` stands for.
+    pub fn took(&mut self, name: &'static str, took: Duration) {
+        self.taken.push((name, took));
+        self.took += took;
+    }
+    /// A frame of the moment `at` was presented, with the bytes that went to
+    /// the GPU for it and where the messages stood in it.
+    pub fn frame(&mut self, number: u64, at: Instant, t: &Times, uploaded: u64, y: Option<u64>) {
         self.frames.push(Frame {
             at,
-            waited,
-            worked,
-            given: Instant::now(),
+            waited: t.started - t.asked,
+            worked: t.submitted - t.started,
+            spent: [
+                t.moved - t.started,
+                t.painted - t.moved,
+                t.submitted - t.painted,
+                t.done - t.submitted,
+            ],
+            took: std::mem::take(&mut self.took),
+            uploaded,
+            given: t.given,
             number,
             shown: None,
             y: y.unwrap_or_default() as f64,
@@ -393,6 +476,39 @@ impl Pacing {
                 println!("  {line}");
             }
         }
+        self.tell_longest();
+    }
+
+    /// Prints how long the app took over what came in, and the frames that
+    /// held it up longest.
+    fn tell_longest(&self) {
+        let ms = |d: Duration| d.as_secs_f64() * 1000.;
+        let mut names: Vec<_> = self.taken.iter().map(|t| t.0).collect();
+        names.sort_unstable();
+        names.dedup();
+        println!("taking in, ms:");
+        for name in names {
+            let of = self.taken.iter().filter(|t| t.0 == name);
+            let took: Vec<_> = of.map(|t| ms(t.1)).collect();
+            println!("  {name}, {} times: {}", took.len(), spread(took));
+        }
+        let held = |f: &Frame| f.took + f.spent.iter().sum::<Duration>();
+        let mut frames: Vec<_> = self.frames.iter().collect();
+        frames.sort_by_key(|f| std::cmp::Reverse(held(f)));
+        println!("the longest frames, ms with what came in before them:");
+        for f in frames.into_iter().take(LONGEST) {
+            let part = self.parts.iter().rev().find(|p| p.1 <= f.given);
+            let part = part.map_or("before the script".into(), |p| format!("{:?}", p.0));
+            let [moved, painted, submitted, rest] = f.spent.map(ms);
+            println!(
+                "  {:.1} at {:.2} s, {part}: taking in {:.1}, moving {moved:.1}, painting \
+                 {painted:.1}, to the GPU {submitted:.1} with {:.1} MiB, afterwards {rest:.1}",
+                ms(held(f)),
+                seconds(self.start, f.given),
+                ms(f.took),
+                f.uploaded as f64 / 1_048_576.,
+            );
+        }
     }
 
     /// The motions of one part.
@@ -413,7 +529,11 @@ impl Pacing {
                 .begun
                 .iter()
                 .filter(|(at, ..)| *at >= from)
-                .take(if part == Part::Wheel { NOTCHES } else { VIEWS })
+                .take(if part == Part::Wheel {
+                    NOTCHES
+                } else {
+                    VIEWS.len() * ROUNDS
+                })
                 .map(|&(at, now, pixels)| Run {
                     // Both motions are over by then.
                     frames: between(frames, at, Some(at + Duration::from_millis(300))),
@@ -608,7 +728,11 @@ mod tests {
             begun: vec![],
             frames: vec![],
             reports: 0,
+            taken: vec![],
+            took: Duration::ZERO,
             refresh: Duration::from_millis(20),
+            rooms: Rooms::new(),
+            by_hand: false,
             #[cfg(target_os = "macos")]
             active: true,
             #[cfg(target_os = "macos")]
@@ -619,6 +743,9 @@ mod tests {
                 at: after(n * 20),
                 waited: Duration::ZERO,
                 worked: Duration::from_millis(1),
+                spent: [Duration::ZERO; 4],
+                took: Duration::ZERO,
+                uploaded: 0,
                 given: after(n * 20 + 5),
                 number: 0,
                 shown: None,

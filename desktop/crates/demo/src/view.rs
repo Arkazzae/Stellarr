@@ -330,13 +330,13 @@ impl ChatScene {
     pub fn scrolled_to(&self) -> u64 {
         self.room().timeline.offset()
     }
-    /// The next of the views `--pacing` goes through, as a press brings it:
-    /// two rooms in turn, then the settings over the second and away again.
-    pub fn turn_view(&mut self, n: usize) {
-        match n % 4 {
-            2 => self.open_user_settings(),
-            3 => self.close_settings(),
-            room => self.go_to_channel(room + 1),
+    /// A view `--pacing` goes to, as a press brings it: a room, or the
+    /// settings, which without one open or close.
+    pub fn turn_view(&mut self, room: Option<usize>) {
+        match room {
+            Some(room) => self.go_to_channel(room),
+            None if self.appearance.open => self.close_settings(),
+            None => self.open_user_settings(),
         }
         self.relayout();
     }

@@ -775,12 +775,19 @@ impl State {
             None,
             mode,
         )?;
-        let sample = matches!(mode, Mode::Benchmark | Mode::Idle | Mode::Pacing);
         // A person's session eases a wheel's scroll; the scripted runs keep
         // theirs at once, so their frames stay the same.
         stellarr_demo::smooth_scrolling(matches!(mode, Mode::Interactive | Mode::Pacing));
+        let pacing =
+            (mode == Mode::Pacing).then(|| pacing::Pacing::new(&main.window, wake.clone()));
+        let (w, h) = session::SIZE;
+        let measured = matches!(mode, Mode::Benchmark | Mode::Idle);
+        let sample = match &pacing {
+            Some(pacing) => Some(pacing.rooms().scene(w, h)),
+            None => measured.then(|| session::sample(w, h)),
+        };
         let mut scene = Session::new(wake.clone(), sample, mode == Mode::Smoke);
-        let stage_bench = sample && stage_bench::setup(&mut scene);
+        let stage_bench = measured && stage_bench::setup(&mut scene);
         let mut state = Self {
             main,
             popout: None,
@@ -791,7 +798,7 @@ impl State {
             ticked: None,
             stage_bench,
             probe: None,
-            pacing: None,
+            pacing,
             traffic: stage_bench::traffic()
                 .filter(|_| mode == Mode::Idle && stage_bench)
                 .map(|every| (every, Instant::now() + Duration::from_secs(3), 0)),
@@ -817,10 +824,6 @@ impl State {
             .scheme(state.main.window.theme() == Some(winit::window::Theme::Light));
         state.main.percent = state.place.zoom();
         state.main.resize(&mut state.scene)?;
-        if mode == Mode::Pacing {
-            let wake = state.wake.clone();
-            state.pacing = Some(pacing::Pacing::new(&state.main.window, wake));
-        }
         Ok(state)
     }
 
@@ -1861,6 +1864,7 @@ impl State {
         }
         let reduce = scene.reduced_motion(calm.on());
         let behind = tick(scene, ticked, now, role);
+        let moved = Instant::now();
         win.canvas.frame(now, reduce);
         win.canvas.draw_frame(|s| paint(role, scene, s));
         let drawn = Instant::now();
@@ -1872,16 +1876,8 @@ impl State {
         let completed = Instant::now();
         win.window.pre_present_notify();
         frame.present();
+        let given = Instant::now();
         win.frames += 1;
-        if let Some(pacing) = &mut pacing {
-            pacing.frame(
-                number,
-                *start + Duration::from_millis(now),
-                started - asked,
-                submitted - started,
-                scene.shortcut_scene().map(|chat| chat.scrolled_to()),
-            );
-        }
         if gpu.unfinished() {
             win.window.request_redraw();
         }
@@ -1910,6 +1906,24 @@ impl State {
             }
         }
         win.sync_access(scene);
+        if let Some(pacing) = &mut pacing {
+            let times = pacing::Times {
+                asked,
+                started,
+                moved,
+                painted: drawn,
+                submitted,
+                given,
+                done: Instant::now(),
+            };
+            pacing.frame(
+                number,
+                *start + Duration::from_millis(now),
+                &times,
+                uploaded,
+                scene.shortcut_scene().map(|chat| chat.scrolled_to()),
+            );
+        }
         let mut done = false;
         match mode {
             Mode::Interactive | Mode::Idle | Mode::Pacing => {
@@ -2070,10 +2084,24 @@ impl State {
                 pacing.begun(now, input::across(delta, scale).1);
                 turned(delta)
             }
-            Step::View(n) => {
+            Step::View(room) => {
                 pacing.begun(now, 0.);
                 if let Some(chat) = self.scene.shortcut_scene() {
-                    chat.turn_view(n)
+                    chat.turn_view(room)
+                }
+                self.redraw(Cause::Input);
+                return Ok(());
+            }
+            Step::Room(room) => {
+                if let Some(chat) = self.scene.shortcut_scene() {
+                    pacing.rooms().fill(room, chat)
+                }
+                self.redraw(Cause::Input);
+                return Ok(());
+            }
+            Step::Picture(path, picture) => {
+                if let Some(chat) = self.scene.shortcut_scene() {
+                    chat.still(path, picture)
                 }
                 self.redraw(Cause::Input);
                 return Ok(());
@@ -2296,9 +2324,12 @@ impl ApplicationHandler<Wake> for App {
             }
             Wake::Calm => s.redraw(Cause::Input),
             Wake::Pace(step) => {
+                let (name, from) = (step.name(), Instant::now());
                 if let Err(err) = s.pace(events, step) {
                     self.error = Some(err);
                     events.exit();
+                } else if let (Some(name), Some(pacing)) = (name, &mut s.pacing) {
+                    pacing.took(name, from.elapsed())
                 }
             }
             #[cfg(feature = "shots")]
