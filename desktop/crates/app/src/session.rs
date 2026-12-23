@@ -426,6 +426,7 @@ pub struct Session {
     #[cfg(feature = "stage-bench")]
     bench: std::collections::VecDeque<Update>,
     drafts: Mirror,
+    updates: crate::updates::Running,
 }
 
 impl Session {
@@ -614,6 +615,7 @@ impl Session {
             #[cfg(feature = "stage-bench")]
             bench: Default::default(),
             drafts: Mirror::default(),
+            updates: Default::default(),
         };
         session.start_form();
         session
@@ -690,16 +692,40 @@ impl Session {
             chat.chat_result(0, stellarr_client::chat_ops::ResultView::Error(busy()));
         }
     }
+    /// Looks for new versions of the app from now on.
+    pub fn follow_updates(&mut self, updates: std::sync::Arc<stellarr_updater::Updates>) {
+        self.updates = crate::updates::Running::start(updates, self.wake.clone())
+    }
+    /// The main window has drawn.
+    pub fn first_frame(&self) {
+        self.updates.shown()
+    }
+    /// The worker has news of a new version.
+    pub fn updates_changed(&mut self) {
+        // One that was installed waits for the person's word when a restart
+        // would cut something off.
+        if self.updates.follow() && !self.chat.as_ref().is_some_and(ChatScene::restart_cuts) {
+            self.updates.press(stellarr_demo::UpdatePress::Restart)
+        }
+    }
+    /// Nothing is downloaded while the person talks.
+    pub fn hold_updates(&self) {
+        let voice = self.chat.as_ref().and_then(|chat| chat.voice.as_ref());
+        self.updates
+            .hold(voice.is_some_and(|voice| voice.current.is_some()))
+    }
     /// How much motion the windows go without: all of it by the account's
     /// own setting, or, where the system asks for less, what the web's
     /// rules say. An entry screen may be a new one, so it hears of the
-    /// pointer here too.
+    /// pointer and of the updates here too.
     pub fn reduced_motion(&mut self, system: bool) -> Reduce {
         if let Some(login) = &mut self.login {
             login.pointer_coarse(self.coarse);
             login.set_calm(system);
+            login.update_status(self.updates.status());
         }
         if let Some(chat) = &mut self.chat {
+            chat.update_status(self.updates.status());
             chat.set_system_motion(system);
             if chat.reduced_motion() {
                 return Reduce::Setting;
@@ -981,8 +1007,7 @@ impl Session {
                     }
                 }
                 Some(LoginAction::Language(locale)) => stellarr_client::language::remember(locale),
-                // No page has that line before the app looks for new versions.
-                Some(LoginAction::Update(_)) => {}
+                Some(LoginAction::Update(press)) => self.updates.press(press),
                 Some(LoginAction::Trust(refusal)) => match trust::trust(&refusal) {
                     Ok(()) => {
                         // Not which one: its mark names the server.
@@ -1032,6 +1057,10 @@ impl Session {
     /// True when the scene is to be drawn: `redraw`, or anything sent.
     fn perform(&mut self, now: u64, redraw: bool) -> bool {
         let sent = self.send_uploads();
+        let press = |chat: &mut ChatScene| chat.take_update_press();
+        while let Some(press) = self.chat.as_mut().and_then(press) {
+            self.updates.press(press)
+        }
         let redraw = self.perform_action(now, redraw);
         // Files the action itself added, such as the chosen ones.
         let added = self.send_uploads();
@@ -2096,6 +2125,7 @@ impl Session {
                 chat.navigation(layout, &self.ids);
                 if let Some(old) = &mut previous {
                     chat.adopt_direct_drafts(old);
+                    chat.adopt_updates(old);
                 }
                 if let Some(mut old) = previous.filter(|_| same) {
                     chat.adopt_security(&mut old);

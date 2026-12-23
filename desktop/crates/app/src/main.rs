@@ -23,6 +23,7 @@ mod session;
 mod shots;
 mod sight;
 mod touch;
+mod updates;
 mod zoom;
 use beat::Turn;
 use session::Session;
@@ -151,6 +152,10 @@ enum Wake {
     Gpu,
     /// A second start handed over: the main window comes forward.
     Raise,
+    /// Something changed about a new version of the app.
+    Updates,
+    /// The person wants the app to start again as its new version.
+    Restart,
     /// The system asks for less motion, or no longer does.
     #[cfg_attr(
         not(any(windows, target_os = "linux", target_os = "macos")),
@@ -376,6 +381,9 @@ struct App {
     /// What tells other starts of the app that this copy runs.
     served: Option<instance::Served>,
     error: Option<Box<dyn std::error::Error>>,
+    updates: Option<Arc<stellarr_updater::Updates>>,
+    /// Another start follows this one's end, see [updates].
+    restart: bool,
 }
 
 /// One window: its surface, canvas, input and reader tree.
@@ -1991,7 +1999,8 @@ impl State {
         let given = Instant::now();
         win.frames += 1;
         if mode.live() && role == Role::Main && win.frames == 1 {
-            gpu.ahead()
+            gpu.ahead();
+            scene.first_frame()
         }
         if gpu.unfinished() {
             win.window.request_redraw();
@@ -2386,7 +2395,10 @@ impl ApplicationHandler<Wake> for App {
             return;
         }
         match State::new(events, self.mode, self.wake.clone()) {
-            Ok(state) => {
+            Ok(mut state) => {
+                if let Some(updates) = &self.updates {
+                    state.scene.follow_updates(updates.clone())
+                }
                 if !self.mode.live() {
                     events.set_control_flow(ControlFlow::WaitUntil(
                         state.start + Duration::from_secs(60),
@@ -2440,6 +2452,14 @@ impl ApplicationHandler<Wake> for App {
             // The next turn sees the loss and recovers.
             Wake::Gpu => {}
             Wake::Raise => s.raise(events, self.mode),
+            Wake::Updates => {
+                s.scene.updates_changed();
+                s.redraw(Cause::Room)
+            }
+            Wake::Restart => {
+                self.restart = true;
+                events.exit()
+            }
             Wake::Calm => s.redraw(Cause::Input),
             Wake::Pace(step) => {
                 let (name, from) = (step.name(), Instant::now());
@@ -2514,6 +2534,7 @@ impl ApplicationHandler<Wake> for App {
             if interactive {
                 s.sync_pointer();
                 s.follow_keys(false);
+                s.scene.hold_updates();
             }
             if self.mode.live() {
                 s.sync_stage();
@@ -2575,8 +2596,14 @@ fn main() -> std::process::ExitCode {
         #[cfg(windows)]
         stellarr_client::system::attach_console();
     };
+    let mut finish = false;
     let mode = match std::env::args().skip(1).collect::<Vec<_>>().as_slice() {
         [] => Mode::Interactive,
+        // From the app itself, as it quits.
+        [arg] if arg == stellarr_updater::FINISH => {
+            finish = true;
+            Mode::Interactive
+        }
         [arg] if arg == "--smoke-test" => Mode::Smoke,
         [arg] if arg == "--benchmark" => Mode::Benchmark,
         [arg] if arg == "--idle" => Mode::Idle,
@@ -2628,7 +2655,7 @@ fn main() -> std::process::ExitCode {
     );
     // Before any window, so a dialog about a failed start speaks it too.
     session::choose_locale();
-    let error = match std::panic::catch_unwind(|| run(mode)) {
+    let error = match std::panic::catch_unwind(|| run(mode, finish)) {
         Ok(Ok(())) => {
             journal::note("closed");
             journal::flush();
@@ -2646,9 +2673,9 @@ fn main() -> std::process::ExitCode {
     };
     settle_pages();
     // Only someone at the screen gets a dialog; a smoke test or a benchmark
-    // must not wait on one.
+    // must not wait on one, nor who puts the version before back.
     fatal::report(&error.0, error.1, log.as_deref(), |title, text| {
-        if mode == Mode::Interactive {
+        if mode == Mode::Interactive && !updates::unproven() {
             fatal::dialog(title, text)
         }
     });
@@ -2674,15 +2701,30 @@ fn settle_pages() {
     journal::note(line);
 }
 
-fn run(mode: Mode) -> Result<()> {
+/// `finish` is a start that only has to change the version, see [updates].
+fn run(mode: Mode, finish: bool) -> Result<()> {
     // One copy per person; tests and benchmarks run beside it.
-    let claim = match (mode == Mode::Interactive).then(instance::claim) {
+    let claim = if finish {
+        instance::claim_after
+    } else {
+        instance::claim
+    };
+    let claim = match (mode == Mode::Interactive).then(claim) {
         Some(instance::Start::Second) => {
             journal::write("Stellarr already runs; it was asked to come forward.");
             return Ok(());
         }
         Some(instance::Start::First(claim)) => claim,
         None => None,
+    };
+    let own = mode == Mode::Interactive && !cfg!(feature = "shots");
+    let updates = own.then(updates::open).flatten();
+    let claim = match &updates {
+        Some(updates) => match updates::settle(updates, finish, claim) {
+            Some(claim) => claim,
+            None => return Ok(()),
+        },
+        None => claim,
     };
     // Only an interactive session keeps encryption keys between sign-ins.
     if matches!(mode, Mode::Interactive) {
@@ -2712,10 +2754,21 @@ fn run(mode: Mode) -> Result<()> {
         state: None,
         served,
         error: None,
+        updates,
+        restart: false,
     };
     events.run_app(&mut app)?;
     if let Some(error) = app.error {
         return Err(error);
+    }
+    if let Some(updates) = &app.updates {
+        // It ran and closed as it should, with or without a window seen.
+        updates::begun(updates);
+        if app.restart
+            && let Err(why) = updates.hand_over()
+        {
+            journal::write(&format!("the restart did not begin: {why}"));
+        }
     }
     let required = match mode {
         Mode::Interactive | Mode::Idle | Mode::Pacing => 0,

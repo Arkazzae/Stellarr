@@ -23,6 +23,20 @@ pub enum Start {
     Second,
 }
 
+/// [claim] for the start a quitting copy asked for. Nobody waits for that one
+/// in front of the screen, so it is more patient with a slow end; a copy that
+/// answers runs, and there is nothing to wait for.
+pub fn claim_after() -> Start {
+    for _ in 0..5 {
+        let begun = std::time::Instant::now();
+        match claim() {
+            Start::Second if begun.elapsed() >= std::time::Duration::from_secs(9) => {}
+            start => return start,
+        }
+    }
+    Start::Second
+}
+
 /// The claim and the knock it answers.
 #[cfg(unix)]
 pub struct Claim {

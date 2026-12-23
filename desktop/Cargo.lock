@@ -4853,6 +4853,7 @@ dependencies = [
  "stellarr-client",
  "stellarr-demo",
  "stellarr-ui",
+ "stellarr-updater",
  "wgpu",
  "windows 0.58.0",
  "winit",
