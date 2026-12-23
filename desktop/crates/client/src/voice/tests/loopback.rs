@@ -112,6 +112,10 @@ struct Way {
     presses: (usize, usize),
 }
 
+/// Longer than an open microphone's seat ever goes without a packet: with
+/// nothing to say it sends its own silence.
+const SHUT: Duration = Duration::from_millis(600);
+
 /// Brings a call up while a voice speaks into its microphone. Shut, it sends
 /// no media at all and holds no microphone, and only then opens. Open, it is
 /// heard and told so.
@@ -134,8 +138,9 @@ async fn comes_up(way: Way) {
         let voice = audio::room_then_voice(100, 30);
         let mut voice = voice.chunks(480).cycle();
         // Media packets, how many came without the gaps of a quiet seat, and
-        // when the last did; what the others are told, when the call came up
-        // and when the button was pressed after that.
+        // when the last did; what the others are told, when the call came up,
+        // and when the button was pressed after that with how much the call
+        // had taken from the microphone.
         let (mut sent, mut run, mut last) = (0, 0, Instant::now());
         let mut muted = payload(&state)["muted"].clone();
         let (mut up, mut turned) = (None, None);
@@ -172,7 +177,7 @@ async fn comes_up(way: Way) {
                     if up.elapsed() > Duration::from_millis(500) {
                         assert_eq!((&muted, held()), (&json!(true), 0));
                         call.ui.mute();
-                        turned = Some((Instant::now(), 0));
+                        turned = Some((Instant::now(), taken()));
                     }
                 }
                 // The same call is heard once its microphone opens, so the
@@ -181,16 +186,14 @@ async fn comes_up(way: Way) {
                 (true, None) if heard => {
                     assert_eq!(held(), 1);
                     call.ui.mute();
-                    turned = Some((Instant::now(), 0));
+                    turned = Some((Instant::now(), taken()));
                 }
-                // Shut, it falls silent, but for what was on its way.
+                // Shut, it takes nothing more from its microphone, so what
+                // still arrives was recorded before, whenever it does. Then
+                // it falls silent.
                 (true, Some((at, before))) => {
-                    let since = at.elapsed().as_millis();
-                    if since < 200 {
-                        turned = Some((at, sent));
-                    } else if since < 500 {
-                        assert_eq!(sent, before);
-                    } else {
+                    assert_eq!(taken(), before);
+                    if at.elapsed().min(last.elapsed()) > SHUT {
                         assert_eq!((&muted, held()), (&json!(true), 0));
                         break;
                     }
