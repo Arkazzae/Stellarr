@@ -460,7 +460,14 @@ impl ChatScene {
             r.control(chip, Target::Looks(Knob::Chip(i)), name);
             const NAME: Words = Words::new(12, 400, 160, BODY);
             let at = snap(top + px(36)) + stellarr_ui::text::centred_in(12, 1920, 19);
-            r.decor(Decor::Text(from, at, to, name.into(), NAME.face(), BODY));
+            r.decor(Decor::Text(
+                from,
+                at.into(),
+                to,
+                name.into(),
+                NAME.face(),
+                BODY,
+            ));
             let under = snap(top + px(39) + NAME.line());
             let code = Rect::new(from - 4, under, wide, 22);
             r.control(code, Target::Looks(Knob::Code(i)), name);

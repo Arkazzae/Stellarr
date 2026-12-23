@@ -16,7 +16,7 @@ struct Find;
 impl Piece for Find {
     fn place(self: Box<Self>, f: &mut Frame, at: Rect) -> u32 {
         let from = px(at.y) + f.rest;
-        let tall = field_height(f.large());
+        let tall = field_height(f);
         let r = boxed(at.x, from + px(16), at.width, tall);
         f.paint.push(Paint::Search(r));
         f.targets.push((r, Hit::Query, true));

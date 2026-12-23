@@ -85,7 +85,7 @@ pub(crate) struct SettingsShell {
 /// The list of panes as laid out.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct PaneList {
-    pub captions: Vec<(&'static str, i32)>,
+    pub captions: Vec<(&'static str, LineBox)>,
     pub rows: Vec<Rect>,
     /// How far under a row's whole pixel it begins, in 64ths.
     pub rest: Vec<i32>,
@@ -280,6 +280,15 @@ impl SettingsShell {
         };
         (snap(end + px(tail)) - self.view.y - self.view.height as i32).max(0)
     }
+    /// Draws what stands inside the sheet's border, which may be thinner
+    /// than a pixel: the way out from the right end, the action under the
+    /// list from the foot, and all the rest from the upper left corner.
+    pub fn within<T>(&self, s: &mut Surface, r: Rect, draw: impl FnOnce(&mut Surface) -> T) -> T {
+        if self.phone() {
+            return draw(s);
+        }
+        s.inside((r == self.cross, self.foot == Some(r)), draw)
+    }
     /// The face or the mark of whose settings these are.
     pub fn owner(&self) -> Option<Rect> {
         let at = |i: Rect| Rect::new(i.x + 20, i.y + 20, 36, 36);
@@ -306,7 +315,7 @@ impl SettingsShell {
         for (caption, names) in groups {
             if !self.phone() {
                 pos += px(if list.captions.is_empty() { 10 } else { 18 });
-                list.captions.push((caption, nav.y + CAPTION.at(pos)));
+                list.captions.push((caption, CAPTION.at(px(nav.y) + pos)));
                 pos += CAPTION.line() + px(6);
             }
             for (name, on) in names {
@@ -349,7 +358,7 @@ impl SettingsShell {
             }
         }
         for caption in &mut list.captions {
-            caption.1 -= list.at
+            caption.1 = caption.1.raised(list.at)
         }
         list
     }
@@ -469,7 +478,6 @@ impl ChatScene {
         let a = &self.appearance;
         let tones = &a.tones;
         let (sheet, inner, nav) = (shell.sheet, shell.inner, shell.nav);
-        let right = inner.x + inner.width as i32;
         if shell.phone() {
             s.fill(sheet, PANEL);
             let line = nav.y + nav.height as i32;
@@ -489,13 +497,28 @@ impl ChatScene {
                 s.rounded(round, 17, ground)
             });
             let x = side.x + side.width as i32 - 1;
-            s.border_end(Rect::new(x, side.y, 1, side.height), tones.line_subtle);
+            shell.within(s, shell.nav, |s| {
+                s.border_end(Rect::new(x, side.y, 1, side.height), tones.line_subtle)
+            });
             if let Some(foot) = shell.foot {
                 let line = Rect::new(side.x, foot.y - 9, side.width - 1, 1);
-                s.border_start(line, tones.line_subtle);
+                shell.within(s, foot, |s| s.border_start(line, tones.line_subtle));
             }
             s.border(sheet, 18, 1, LINE);
         }
+        shell.within(s, shell.view, |s| {
+            self.paint_settings_head(s, shell, (name, about), scrolled)
+        });
+    }
+    fn paint_settings_head(
+        &self,
+        s: &mut Surface,
+        shell: &SettingsShell,
+        (name, about): (&str, &str),
+        scrolled: i32,
+    ) {
+        let (inner, tones) = (shell.inner, &self.appearance.tones);
+        let right = inner.x + inner.width as i32;
         let (title, sentence, x, y, gap) = if shell.phone() {
             let words = PHONE_NAME.line() + px(3) + PHONE_SENTENCE.line();
             let y = px(inner.y) + (px(PHONE_HEAD - 1) - words) / 2;

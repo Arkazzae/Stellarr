@@ -28,7 +28,7 @@ pub(super) const INPUT: u32 = 4200;
 pub(super) const ROUND: u32 = 10;
 /// [`select_height`] in hundredths of a pixel, as a column adds it up.
 pub(super) const fn select_tall(phone: bool) -> u32 {
-    (select_height(phone) * 100 / 64) as u32
+    (select_height(phone, 64) * 100 / 64) as u32
 }
 const BUTTON: u32 = 3600;
 /// The page's scroll bar.

@@ -11,7 +11,7 @@ use accesskit::{Live, Node, Role, Toggled};
 use std::borrow::Cow;
 use stellarr_client::translation::{Choice, Language, Model};
 use stellarr_ui::motion::{BASE, Pose};
-use stellarr_ui::text::{Face, baseline};
+use stellarr_ui::text::Face;
 
 /// `TRANSLATION_TARGETS`.
 const TARGETS: [Language; 2] = [Language::English, Language::Polish];
@@ -367,8 +367,7 @@ impl ChatScene {
             y += px(over);
             if i == 0 {
                 let hour = x + how.fit(text) as i32 + 8;
-                let line = how.at(y) + baseline(14) - baseline(12);
-                view::label_face(s, hour, line, end, "19:04", HOUR.face(), HOUR.color());
+                view::label_face(s, hour, how.at(y), end, "19:04", HOUR.face(), HOUR.color());
             }
             if i == 3 {
                 let mark = snap(y + (how.line() - px(SOURCE.0 as i32)) / 2);

@@ -353,7 +353,8 @@ fn a_shortcuts_words_and_its_controls_never_meet() {
             assert!(ours[n + 1..].iter().all(|o| r.intersection(*o).is_none()));
             for d in &l.decor {
                 if let Decor::Text(x, y, _, text, face, _) = d {
-                    let words = Rect::new(*x, *y, face.width(text), face.size());
+                    let y = y.top(face.size(), 1.);
+                    let words = Rect::new(*x, y, face.width(text), face.size());
                     assert_eq!(r.intersection(words), None, "{w}: {text}");
                 }
             }
@@ -486,7 +487,8 @@ fn what_a_system_says_of_the_shortcuts_fits_at_any_width() {
                 .filter_map(|d| match d {
                     Decor::Text(x, y, _, text, face, _) => {
                         let text: &str = text;
-                        Some((text, Rect::new(*x, *y, face.width(text), face.size())))
+                        let y = y.top(face.size(), 1.);
+                        Some((text, Rect::new(*x, y, face.width(text), face.size())))
                     }
                     _ => None,
                 })
@@ -528,7 +530,10 @@ fn a_missing_shortcut_is_named_on_the_browsers_pixel() {
         at: Rect::new(33, 567, 254, 38),
         rest,
     };
-    assert_eq!([5, 6].map(|rest| keys::words_in(seat(rest))), [578, 579]);
+    assert_eq!(
+        [5, 6].map(|rest| keys::words_in(seat(rest)).top(12, 1.)),
+        [578, 579]
+    );
 }
 
 #[test]
@@ -734,7 +739,7 @@ fn a_pane_and_its_buttons_stand_between_two_pixels_as_in_the_browser() {
     assert_eq!(button.rect.y, 348);
     assert!((-32..=-28).contains(&button.rest), "{}", button.rest);
     let heading = l.decor.iter().find_map(|d| match d {
-        Decor::Text(_, y, _, text, ..) if text == web!("voice.yourVoice") => Some(*y),
+        Decor::Text(_, y, _, text, ..) if text == web!("voice.yourVoice") => Some(y.top(14, 1.)),
         _ => None,
     });
     assert_eq!(heading, Some(124));

@@ -145,7 +145,7 @@ pub(super) fn record_width(chord: Option<&Chord>) -> u32 {
 }
 /// Where the words of a `.kb-record` without a shortcut are drawn: their
 /// line is cut to 64ths of a pixel, and half of what that leaves counts.
-pub(super) fn words_in(Seat { at, rest }: Seat) -> i32 {
+pub(super) fn words_in(Seat { at, rest }: Seat) -> LineBox {
     const WORDS: Words = Words::new(12, 550, 160, DIM);
     WORDS.at(px(at.y) + rest + (px(at.height as i32) - WORDS.line()) / 2)
 }

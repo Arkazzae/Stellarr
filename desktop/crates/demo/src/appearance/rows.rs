@@ -4,7 +4,7 @@
 //! would drift a pixel further from the web with every few rows.
 use super::pane::{Decor, Pane, Target};
 use super::*;
-use stellarr_ui::text::{Face, centred_in};
+use stellarr_ui::text::{Face, LineBox};
 
 /// Whole pixels in the 64ths the browser lays out in.
 pub(crate) const fn px(n: i32) -> i32 {
@@ -115,14 +115,11 @@ impl Words {
     pub const fn line(self) -> i32 {
         (self.face.size() * self.leading * 64 / 100) as i32
     }
-    /// From the top of a line to where its words are drawn.
-    fn lead(self) -> i32 {
-        let line = self.face.size() * self.leading;
-        centred_in(self.face.size(), line, (line + 50) / 100)
-    }
     /// Where a line that begins at `y`, a place in 64ths, is drawn.
-    pub fn at(self, y: i32) -> i32 {
-        snap(y) + self.lead()
+    pub fn at(self, y: i32) -> LineBox {
+        let line = self.face.size() * self.leading;
+        let whole = LineBox::below(self.face.size(), line, snap(y), 0);
+        whole.lowered(y - px(snap(y)))
     }
     fn width(self, room: u32) -> u32 {
         let room = room.saturating_sub(self.indent);
@@ -143,7 +140,7 @@ impl Words {
         self.line() * self.broken(text, room).count().max(1) as i32
     }
     /// The words line by line from `y`, a place in 64ths, down.
-    pub fn lines(self, text: &str, y: i32, room: u32) -> impl Iterator<Item = (i32, &str)> {
+    pub fn lines(self, text: &str, y: i32, room: u32) -> impl Iterator<Item = (LineBox, &str)> {
         let line = self.line();
         self.broken(text, room)
             .enumerate()
@@ -233,6 +230,10 @@ impl<'a> Rows<'a> {
     pub fn fine(&self) -> i32 {
         self.y
     }
+    /// What a line of one pixel takes, in 64ths.
+    pub fn hair(&self) -> i32 {
+        self.p.edge
+    }
     /// Words on the sheet itself, between its groups.
     pub fn loose(&mut self, text: &str, how: Words) {
         self.words(self.p.x, self.p.width, text, how)
@@ -253,9 +254,9 @@ impl<'a> Rows<'a> {
     pub fn boxed(&mut self, rows: impl FnOnce(&mut Self)) {
         self.p.set_fine(self.y);
         self.p.open();
-        self.skip(1);
+        self.y += self.hair();
         rows(self);
-        self.skip(1);
+        self.y += self.hair();
         self.p.set_fine(self.y);
         self.p.close();
         self.y = self.p.fine();
@@ -277,7 +278,7 @@ impl<'a> Rows<'a> {
         self.p
             .decor
             .push(Decor::Rule(Rect::new(x, snap(self.y), w, 1)));
-        self.y += px(1);
+        self.y += self.hair();
     }
     /// Words `room` wide at `x`, from here down.
     pub fn words(&mut self, x: i32, room: u32, text: &str, how: Words) {
@@ -645,6 +646,26 @@ mod tests {
         });
         let tops: Vec<_> = seats.iter().map(|s| (s.at.y, s.rest)).collect();
         assert_eq!(tops, [(246, 11), (323, 26), (401, -23)]);
+    }
+
+    /// At 150 % a line is one device pixel thick, two thirds of one of ours,
+    /// and what is under it stands that much higher.
+    #[test]
+    fn lines_take_as_much_of_a_pane_as_they_are_thick() {
+        let end = |scale: f32| {
+            let mut p = Pane::new(0, 0, 778);
+            p.edge = stellarr_ui::paint::border_tall(scale);
+            let mut rows = Rows::new(&mut p, 1280);
+            rows.group("Aktywne sesje", |rows| {
+                rows.skip(40);
+                rows.rule();
+                rows.skip(40);
+            });
+            rows.fine()
+        };
+        let lines = |scale: f32| end(scale) - end(1.) + 3 * 64;
+        let taken = [1., 1.25, 1.5, 1.75, 2., 2.5].map(lines);
+        assert_eq!(taken, [64, 51, 43, 37, 64, 51].map(|line| 3 * line));
     }
 
     #[test]

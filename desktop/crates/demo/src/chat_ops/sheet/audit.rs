@@ -644,7 +644,7 @@ struct Filters {
 }
 impl Piece for Filters {
     fn place(self: Box<Self>, f: &mut Frame, at: Rect) -> u32 {
-        let high = select_height(f.large());
+        let high = select_height(f.large(), f.edge);
         let half = at.width.saturating_sub(10) / 2;
         let (mut x, mut y) = (at.x, px(at.y) + f.rest);
         for (slot, label) in self.fields {

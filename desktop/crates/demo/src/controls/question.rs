@@ -542,7 +542,7 @@ impl Line<'_> {
     /// 1.6, 11 px over and under it and its border.
     fn tall(&self, screen: Screen) -> u32 {
         match self.needs {
-            Needs::Pick(_) => (select_height(screen.large()) * 100 / 64) as u32,
+            Needs::Pick(_) => (select_height(screen.large(), screen.edge) * 100 / 64) as u32,
             _ => 2400 + 160 * typed_face(screen).size(),
         }
     }

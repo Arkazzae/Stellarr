@@ -15,7 +15,7 @@ use crate::shell::Bar;
 use panes::Block;
 use sorting::Sort;
 use stellarr_ui::icons::draw as icon;
-use stellarr_ui::text::{Face, centred_in};
+use stellarr_ui::text::{Face, LineBox, centred_in};
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Hit {
@@ -41,7 +41,7 @@ pub(super) enum Hit {
 }
 pub(super) enum Paint {
     Card(Rect),
-    Heading(i32, i32, String),
+    Heading(i32, LineBox, String),
     /// A row's title in its web weight over its wrapped detail.
     Copy(Rect, String, String, Face),
     /// The same in a row of the settings, in exact places.
@@ -142,6 +142,8 @@ pub(super) struct Frame {
     pub spare: i32,
     /// How far under its whole pixel the next piece begins, in the same.
     pub rest: i32,
+    /// What a line of one pixel takes, see [`crate::controls::Screen::edge`].
+    pub edge: i32,
 }
 impl Frame {
     /// Under the web's 480 px.
@@ -343,6 +345,7 @@ impl ChatScene {
             menu: None,
             spare: 0,
             rest: 0,
+            edge: self.screen().edge,
             shell,
             list,
         };
@@ -385,29 +388,35 @@ impl ChatScene {
             *y = snap(end);
             *rest = end - px(*y);
         };
-        // The line round a group is part of its box.
-        const EDGE: i32 = 1;
-        let inner = if f.full { 16 } else { 20 } + EDGE;
+        // The line round a group is part of its box, and as thin as it is
+        // drawn.
+        let edge = f.edge;
+        let lined = |y: &mut i32, rest: &mut i32| {
+            let end = px(*y) + *rest + edge;
+            *y = snap(end);
+            *rest = end - px(*y);
+        };
+        let inner = if f.full { 17 } else { 21 };
         let ix = x0 + inner;
         let iw = w.saturating_sub(2 * inner as u32);
         let mut card: Option<(usize, i32)> = None;
         let mut rows_in_card = 0;
-        let close = |paint: &mut Vec<Paint>, card: &mut Option<(usize, i32)>, y: &mut i32| {
+        let close = |paint: &mut Vec<Paint>,
+                     card: &mut Option<(usize, i32)>,
+                     y: &mut i32,
+                     rest: &mut i32| {
             if let Some((i, top)) = card.take() {
-                *y += EDGE;
+                lined(y, rest);
                 paint[i] = Paint::Card(Rect::new(x0, top, w, (*y - top).max(0) as u32));
                 *y += gap;
             }
         };
-        let open = |paint: &mut Vec<Paint>,
-                    card: &mut Option<(usize, i32)>,
-                    rows: &mut u32,
-                    y: &mut i32| {
-            *card = Some((paint.len(), *y));
-            paint.push(Paint::Rule(Rect::default()));
-            *rows = 0;
-            *y += EDGE;
-        };
+        let open =
+            |paint: &mut Vec<Paint>, card: &mut Option<(usize, i32)>, rows: &mut u32, y: i32| {
+                *card = Some((paint.len(), y));
+                paint.push(Paint::Rule(Rect::default()));
+                *rows = 0;
+            };
         for block in self.blocks() {
             let rule = |paint: &mut Vec<Paint>, rows: &mut u32, y: i32| {
                 if *rows > 0 {
@@ -417,14 +426,15 @@ impl ChatScene {
             };
             match block {
                 Block::Section(title) => {
-                    close(&mut f.paint, &mut card, &mut y);
+                    close(&mut f.paint, &mut card, &mut y, &mut rest);
                     let at = HEADING.at(px(y) + rest);
                     f.paint.push(Paint::Heading(x0 + lead, at, title));
                     headed(&mut y, &mut rest);
-                    open(&mut f.paint, &mut card, &mut rows_in_card, &mut y);
+                    open(&mut f.paint, &mut card, &mut rows_in_card, y);
+                    lined(&mut y, &mut rest);
                 }
                 Block::Counted(title, count) => {
-                    close(&mut f.paint, &mut card, &mut y);
+                    close(&mut f.paint, &mut card, &mut y, &mut rest);
                     let top = px(y) + rest;
                     let count = overview::Count(count);
                     let x = x0 + lead + HEADING.face().width(&title) as i32 + 8;
@@ -433,10 +443,11 @@ impl ChatScene {
                     let at = HEADING.at(top);
                     f.paint.push(Paint::Heading(x0 + lead, at, title));
                     headed(&mut y, &mut rest);
-                    open(&mut f.paint, &mut card, &mut rows_in_card, &mut y);
+                    open(&mut f.paint, &mut card, &mut rows_in_card, y);
+                    lined(&mut y, &mut rest);
                 }
                 Block::Marked(mark, color, title) => {
-                    close(&mut f.paint, &mut card, &mut y);
+                    close(&mut f.paint, &mut card, &mut y, &mut rest);
                     // `.sc-h`: an 18 px mark and 8 px before the title.
                     let down = (HEADING.line() - px(18)) / 2;
                     let r = Rect::new(x0 + lead, snap(px(y) + rest + down), 18, 18);
@@ -445,10 +456,11 @@ impl ChatScene {
                     let at = HEADING.at(px(y) + rest);
                     f.paint.push(Paint::Heading(r.x + 26, at, title));
                     headed(&mut y, &mut rest);
-                    open(&mut f.paint, &mut card, &mut rows_in_card, &mut y);
+                    open(&mut f.paint, &mut card, &mut rows_in_card, y);
+                    lined(&mut y, &mut rest);
                 }
                 Block::Headed(title, mut b) => {
-                    close(&mut f.paint, &mut card, &mut y);
+                    close(&mut f.paint, &mut card, &mut y, &mut rest);
                     let (bw, bh) = f.button(&b);
                     // The button goes under a heading that leaves it no room.
                     let end = x0 + w as i32 - lead;
@@ -466,16 +478,20 @@ impl ChatScene {
                     f.targets.push((r, Hit::Act(b.act.clone()), true));
                     f.paint.push(Paint::Button(r, b));
                     y += bh as i32 + 8;
-                    open(&mut f.paint, &mut card, &mut rows_in_card, &mut y);
+                    open(&mut f.paint, &mut card, &mut rows_in_card, y);
+                    lined(&mut y, &mut rest);
                 }
                 Block::Own(piece) => {
                     if card.is_none() {
-                        open(&mut f.paint, &mut card, &mut rows_in_card, &mut y);
+                        open(&mut f.paint, &mut card, &mut rows_in_card, y);
+                        lined(&mut y, &mut rest);
                     }
                     if piece.ruled() {
                         let under = rows_in_card > 0;
                         rule(&mut f.paint, &mut rows_in_card, y);
-                        y += i32::from(under && piece.under_rule()) * EDGE;
+                        if under && piece.under_rule() {
+                            lined(&mut y, &mut rest);
+                        }
                     }
                     let begins = piece.begins();
                     f.rest = rest;
@@ -486,18 +502,21 @@ impl ChatScene {
                     }
                 }
                 Block::Loose(piece) => {
-                    close(&mut f.paint, &mut card, &mut y);
+                    close(&mut f.paint, &mut card, &mut y, &mut rest);
                     f.rest = rest;
                     y += piece.place(f, Rect::new(x0, y, w, 0)) as i32;
                     rest += std::mem::take(&mut f.spare);
                 }
                 Block::Foot(note, buttons) => {
                     if card.is_none() {
-                        open(&mut f.paint, &mut card, &mut rows_in_card, &mut y);
+                        open(&mut f.paint, &mut card, &mut rows_in_card, y);
+                        lined(&mut y, &mut rest);
                     }
-                    let under = i32::from(rows_in_card > 0) * EDGE;
+                    let under = rows_in_card > 0;
                     rule(&mut f.paint, &mut rows_in_card, y);
-                    y += under;
+                    if under {
+                        lined(&mut y, &mut rest);
+                    }
                     let from = px(y) + rest;
                     rest += self.place_foot(f, (ix, from, iw), note, buttons);
                 }
@@ -510,7 +529,7 @@ impl ChatScene {
                     rest += rows::Back::TALL + px(14);
                 }
                 Block::Preview(mut p) => {
-                    close(&mut f.paint, &mut card, &mut y);
+                    close(&mut f.paint, &mut card, &mut y, &mut rest);
                     let h = p.tall(w, f.full);
                     let at = form::boxed(x0, px(y) + rest, w, h);
                     p.rest = px(y) + rest - px(at.y);
@@ -518,7 +537,7 @@ impl ChatScene {
                     rest += h + px(24);
                 }
                 Block::Lock(text) => {
-                    close(&mut f.paint, &mut card, &mut y);
+                    close(&mut f.paint, &mut card, &mut y, &mut rest);
                     rest += form::say(f, (x0, px(y) + rest, w), set::NOTE, text) + px(16);
                 }
                 Block::Note(_) | Block::Alert(_) if card.is_none() => {
@@ -543,10 +562,11 @@ impl ChatScene {
                 }
                 Block::Row(title, detail, control) => {
                     if card.is_none() {
-                        open(&mut f.paint, &mut card, &mut rows_in_card, &mut y);
+                        open(&mut f.paint, &mut card, &mut rows_in_card, y);
+                        lined(&mut y, &mut rest);
                     }
                     // The rule over a row is a pixel of it.
-                    let under = px(i32::from(rows_in_card > 0));
+                    let under = i32::from(rows_in_card > 0) * edge;
                     rule(&mut f.paint, &mut rows_in_card, y);
                     let top = px(y) + rest + under;
                     let end = top + self.place_form_row(f, (ix, top, iw), (title, detail), control);
@@ -559,7 +579,7 @@ impl ChatScene {
             y = snap(end);
             rest = end - px(y);
         }
-        close(&mut f.paint, &mut card, &mut y);
+        close(&mut f.paint, &mut card, &mut y, &mut rest);
         let end = px(y + s.scroll) + rest;
         f.max = f.shell.most(end, f.save.is_some());
     }
@@ -599,13 +619,15 @@ impl ChatScene {
         };
         let shell = &f.shell;
         self.paint_settings_sheet(s, shell, self.bar_words(), sheet.scroll);
-        if let Some(mark) = shell.owner() {
-            self.server_mark(s, mark, 11, Face::new(13, 700));
-        }
-        let (name, caption) = self.sheet_heading();
-        self.paint_settings_owner(s, shell, &name, caption);
-        self.paint_settings_captions(s, shell, &f.list);
-        s.with_clip(shell.nav, |s| {
+        shell.within(s, shell.view, |s| {
+            if let Some(mark) = shell.owner() {
+                self.server_mark(s, mark, 11, Face::new(13, 700));
+            }
+            let (name, caption) = self.sheet_heading();
+            self.paint_settings_owner(s, shell, &name, caption);
+            self.paint_settings_captions(s, shell, &f.list);
+        });
+        let tabs = |s: &mut Surface| {
             for ((r, p), rest) in f.tabs.iter().zip(&f.list.rest) {
                 let tab = PaneTab {
                     label: p.label(),
@@ -620,7 +642,8 @@ impl ChatScene {
                 };
                 self.paint_settings_tab(s, shell, *r, tab, state);
             }
-        });
+        };
+        shell.within(s, shell.nav, |s| s.with_clip(shell.nav, tabs));
         if let Some(r) = shell.foot {
             let tab = PaneTab {
                 label: self.sheet_delete().map_or("", |d| d.0),
@@ -628,12 +651,14 @@ impl ChatScene {
                 danger: Danger::Always,
                 ..PaneTab::default()
             };
-            self.paint_settings_tab(s, shell, r, tab, state(r, &Hit::Delete));
+            let state = state(r, &Hit::Delete);
+            shell.within(s, r, |s| self.paint_settings_tab(s, shell, r, tab, state));
         }
         // The pane.
         let kit = self.kit(Place::Sheet, card);
         let bare = self.kit(Place::Sheet, ground);
-        bare.cross(s, shell.cross, state(shell.cross, &Hit::Close));
+        let way_out = state(shell.cross, &Hit::Close);
+        shell.within(s, shell.cross, |s| bare.cross(s, shell.cross, way_out));
         let held = |r: Rect| sheet.pressed.as_ref().and_then(target) == Some(r);
         let at = |r: Rect| {
             let hot = hover_at(r) && f.body.contains(r.x + 1, r.y + 1);
@@ -752,7 +777,9 @@ impl ChatScene {
         // A role and a sound are edited in place of the list they are in.
         let edits = (sheet.role.is_some(), sheet.sound.is_some());
         let place = (&sheet.scope, sheet.pane as u8, edits);
-        s.group_in(f.body, pose, |s| s.place(place, (0, -sheet.scroll), paint));
+        shell.within(s, shell.view, |s| {
+            s.group_in(f.body, pose, |s| s.place(place, (0, -sheet.scroll), paint))
+        });
         // What stands outside the scrolling column.
         let bar_at = |r: Rect| {
             let hot = hover_at(r);

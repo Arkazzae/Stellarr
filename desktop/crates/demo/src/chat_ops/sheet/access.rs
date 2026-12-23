@@ -338,7 +338,7 @@ impl ChatScene {
         for p in &f.paint {
             match p {
                 Paint::Heading(x, y, title) => {
-                    push(Rect::new(*x, *y, f.body.width, 20), title, true)
+                    push(Rect::new(*x, y.top(14, 1.), f.body.width, 20), title, true)
                 }
                 Paint::Copy(r, title, detail, _) => {
                     push(*r, title, false);

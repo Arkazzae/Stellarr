@@ -351,7 +351,7 @@ impl Piece for Editor {
         let right = at.x + at.width as i32;
         let from = px(at.y) + f.rest;
         let start = from + px(pad);
-        let tall = field_height(f.large());
+        let tall = field_height(f);
         // The caption, 9 px, the field, 6 px and the file's name.
         let beside = LABEL.line() + px(9 + 6) + tall + FILE.line();
         // The picture is beside them, or over them where there is no room.

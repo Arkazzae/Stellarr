@@ -4,7 +4,7 @@
 use super::*;
 use crate::appearance::rows::Seat;
 use crate::controls::{Button, Place, Screen, native_height};
-use stellarr_ui::text::{Face, centred_in};
+use stellarr_ui::text::{Face, LineBox};
 
 /// The line heights, in hundredths of a pixel: a row's name and a
 /// section's, the sentence under it, `.pf-count` and `.ladder-note`.
@@ -54,6 +54,10 @@ impl Column {
     pub fn end(&self) -> i32 {
         self.left + self.room as i32
     }
+    /// What a line of one pixel takes, see [Screen::edge].
+    pub fn edge(&self) -> i32 {
+        self.screen.edge * 100 / 64
+    }
     pub fn item(&mut self, seat: impl Into<Seat>, target: Target, label: &'static str) {
         let Seat { at: rect, rest } = seat.into();
         self.items.push(Item {
@@ -89,7 +93,7 @@ impl Column {
     /// One line whose box begins at `y`, in hundredths, cut at the column's
     /// end.
     pub fn line(&mut self, x: i32, y: i32, text: &str, face: Face, line: u32, color: Color) {
-        let y = px(y) + centred_in(face.size(), line, (line + 50) / 100);
+        let y = LineBox::below(face.size(), line, px(y), y - 100 * px(y));
         let text = text.to_owned().into();
         self.decor
             .push(Decor::Text(x, y, self.end(), text, face, color));
@@ -111,11 +115,11 @@ impl Column {
         self.decor.push(Decor::Group(r));
         self.left += self.inset();
         self.room = self.room.saturating_sub(2 * self.inset() as u32);
-        self.y += 100;
+        self.y += self.edge();
         self.first = true;
     }
     pub fn close(&mut self) {
-        self.y += 100;
+        self.y += self.edge();
         self.left -= self.inset();
         self.room += 2 * self.inset() as u32;
         let end = px(self.y);
@@ -127,7 +131,7 @@ impl Column {
     pub fn rule(&mut self) {
         self.decor
             .push(Decor::Rule(Rect::new(self.left, px(self.y), self.room, 1)));
-        self.y += 100;
+        self.y += self.edge();
     }
     /// Begins a row, under a rule where there is one above it.
     pub fn begin(&mut self) {
@@ -261,14 +265,11 @@ impl Column {
     }
     /// A list's closed field.
     pub fn select(&mut self, knob: Knob, label: &'static str) {
-        let r = Rect::new(
-            self.left,
-            px(self.y),
-            self.room,
-            native_height(self.screen.large()),
-        );
+        let tall = native_height(self.screen.large(), self.screen.edge) * 100 / 64;
+        let (top, foot) = (px(self.y), px(self.y + tall));
+        let r = Rect::new(self.left, top, self.room, (foot - top) as u32);
         self.item(r, Target::Voice(knob), label);
-        self.y += 100 * r.height as i32;
+        self.y += tall;
     }
     /// How tall a button is.
     pub fn high(&self, button: &Button) -> u32 {

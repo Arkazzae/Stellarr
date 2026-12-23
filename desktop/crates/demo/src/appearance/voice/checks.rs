@@ -187,7 +187,8 @@ impl ChatScene {
     /// where the panel is as wide as the pane and there is room for it.
     pub(super) fn checks_panel(&self, shown: &Shown, x: i32, width: u32, top: i32) -> Column {
         let window = self.geometry.w;
-        let mut c = Column::new(x, width, top + 100, self.screen());
+        let mut c = Column::new(x, width, top, self.screen());
+        c.y += c.edge();
         c.decor.push(Decor::Group(Rect::new(x, px(top), width, 0)));
         let kinds = [
             DeviceKind::Microphone,
@@ -202,7 +203,7 @@ impl ChatScene {
                 let line = i32::from(i > 0);
                 c.left = at(i) + line + 16;
                 c.room = (at(i + 1) - at(i) - line - 32).max(0) as u32;
-                c.y = top + 100 + 1600;
+                c.y = top + c.edge() + 1600;
                 self.check(kind, shown, &mut c);
                 foot = foot.max(c.y + 1600);
             }
@@ -224,7 +225,7 @@ impl ChatScene {
                 c.y += 1600;
             }
         }
-        c.y += 100;
+        c.y += c.edge();
         (c.left, c.room) = (x, width);
         if let Some(Decor::Group(r)) = c.decor.first_mut() {
             r.height = (px(c.y) - r.y).max(0) as u32;

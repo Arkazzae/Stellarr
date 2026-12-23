@@ -22,7 +22,8 @@ fn words(l: &Layout) -> Vec<Word> {
     for (i, d) in l.decor.iter().enumerate() {
         let (r, words, face) = match d {
             Decor::Text(x, y, end, words, face, _) => {
-                let r = Rect::new(*x, *y, (end - x).max(0) as u32, face.size() + 4);
+                let y = y.top(face.size(), 1.);
+                let r = Rect::new(*x, y, (end - x).max(0) as u32, face.size() + 4);
                 (r, words, *face)
             }
             _ => continue,

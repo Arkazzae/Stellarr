@@ -255,11 +255,12 @@ fn the_pane_begins_with_its_note_where_the_browser_has_it() {
         assert_eq!(at.y, snap(top - px(4)), "{w}");
         let lines = NOTE.tall(&words.detail, at.width);
         let title = f.paint.iter().find_map(|p| match p {
-            Paint::Heading(_, y, _) => Some(*y),
+            Paint::Heading(_, y, _) => Some(y.top(14, 1.)),
             _ => None,
         });
         let next = top + lines + px(10);
-        assert_eq!(title, Some(super::super::frame::HEADING.at(next)), "{w}");
+        let heading = super::super::frame::HEADING.at(next);
+        assert_eq!(title, Some(heading.top(14, 1.)), "{w}");
         let field = f.paint.iter().find_map(|p| match p {
             Paint::Field(r, ..) => Some(r.width),
             _ => None,

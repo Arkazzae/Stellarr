@@ -272,8 +272,14 @@ impl Column<'_, '_> {
         self.ring = Some(Rect::new(x, y, 24, 24));
         let words = web!("theme.bd.reading").into();
         let line = y + centred(13, 24);
-        self.r
-            .decor(Decor::Text(x + 32, line, x + w, words, STATUS.face(), BODY));
+        self.r.decor(Decor::Text(
+            x + 32,
+            line.into(),
+            x + w,
+            words,
+            STATUS.face(),
+            BODY,
+        ));
         self.r.skip(24);
     }
     /// One provider's themes under its name.
@@ -356,7 +362,7 @@ impl Column<'_, '_> {
             let left = x + at as i32;
             let end = left + wide as i32 + 1;
             self.r
-                .decor(Decor::Text(left, y, end, text.into(), face, ink));
+                .decor(Decor::Text(left, y.into(), end, text.into(), face, ink));
             at += wide + 10;
         }
         self.r.resume(self.r.fine() + PICTURE.line());

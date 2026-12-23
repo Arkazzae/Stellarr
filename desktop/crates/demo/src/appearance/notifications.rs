@@ -766,7 +766,9 @@ mod tests {
         l.decor
             .iter()
             .filter_map(|d| match d {
-                Decor::Text(_, y, _, text, ..) => Some((*y, text.to_string())),
+                Decor::Text(_, y, _, text, face, _) => {
+                    Some((y.top(face.size(), 1.), text.to_string()))
+                }
                 _ => None,
             })
             .collect()

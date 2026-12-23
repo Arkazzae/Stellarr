@@ -71,7 +71,7 @@ pub(super) enum Decor {
     /// The rest of a heading's line, a box that is a pixel tall.
     Rest(Rect),
     /// One line clipped at `end`: x, y, end, text, face, colour.
-    Text(i32, i32, i32, Cow<'static, str>, Face, Color),
+    Text(i32, LineBox, i32, Cow<'static, str>, Face, Color),
     /// The bio editor's box, behind the controls inside it.
     Input(Rect),
     /// An icon: x, y, size, name, colour.
@@ -114,6 +114,8 @@ pub(super) struct Pane {
     pub phone: bool,
     /// A finger is the main pointer.
     pub touch: bool,
+    /// What a line of one pixel takes, see [`crate::controls::Screen::edge`].
+    pub edge: i32,
     pub items: Vec<Item>,
     pub decor: Vec<Decor>,
     pub pinned: Option<Pinned>,
@@ -128,6 +130,7 @@ impl Pane {
             rest: 0,
             phone: false,
             touch: false,
+            edge: 64,
             items: vec![],
             decor: vec![],
             pinned: None,
@@ -348,6 +351,7 @@ impl ChatScene {
         let mut pane = Pane::new(x, 0, content);
         pane.phone = narrow;
         pane.touch = self.shell.coarse;
+        pane.edge = self.screen().edge;
         pane.set_fine(shell.top());
         match a.page {
             Page::Account => self.profile_pane(&mut pane),
@@ -394,23 +398,27 @@ impl ChatScene {
         let a = &self.appearance;
         let (title, detail, _) = a.page.labels();
         self.paint_settings_sheet(s, shell, (title, detail), l.offset);
-        if let Some(face) = shell.owner() {
-            self.person_face(s, face, &self.shell.me_id, Some("online"), PANEL);
-            let name = self.live.as_ref().map_or("", |live| live.me.as_str());
-            self.paint_settings_owner(s, shell, name, web!("settings.userSettings"));
-        }
-        self.paint_settings_captions(s, shell, &l.list);
         let page = a.page as u8;
         let pane = s.play("account pane", page, &VIEW_IN);
         let saves = |i: &&Item| matches!(i.target, Target::Revert | Target::Commit);
-        s.place(("account", page), (0, -l.offset), |s| {
-            s.group_in(l.view, pane, |s| self.paint_decor(s, &l));
-            for item in l.items.iter().filter(|i| i.scrolling && !saves(i)) {
-                s.group_in(l.clip(item), pane, |s| self.paint_item(s, &l, item));
+        shell.within(s, l.view, |s| {
+            if let Some(face) = shell.owner() {
+                self.person_face(s, face, &self.shell.me_id, Some("online"), PANEL);
+                let name = self.live.as_ref().map_or("", |live| live.me.as_str());
+                self.paint_settings_owner(s, shell, name, web!("settings.userSettings"));
             }
+            self.paint_settings_captions(s, shell, &l.list);
+            s.place(("account", page), (0, -l.offset), |s| {
+                s.group_in(l.view, pane, |s| self.paint_decor(s, &l));
+                for item in l.items.iter().filter(|i| i.scrolling && !saves(i)) {
+                    s.group_in(l.clip(item), pane, |s| self.paint_item(s, &l, item));
+                }
+            });
         });
         for item in l.items.iter().filter(|i| !i.scrolling && !saves(i)) {
-            s.with_clip(l.clip(item), |s| self.paint_item(s, &l, item));
+            shell.within(s, item.rect, |s| {
+                s.with_clip(l.clip(item), |s| self.paint_item(s, &l, item))
+            });
         }
         for what in [Scroller::List, Scroller::Pane] {
             self.paint_settings_bar(s, l.scroll_bar(what), what, &a.grip);
@@ -443,7 +451,7 @@ impl ChatScene {
             Decor::Rest(r) => s.fill(Rect::new(r.x, r.y - dy, r.width, r.height), rule),
             Decor::Rule(r) => s.border_start(Rect::new(r.x, r.y - dy, r.width, r.height), rule),
             Decor::Text(x, y, end, text, face, color) => {
-                view::label_face(s, *x, y - dy, *end, text, *face, *color)
+                view::label_face(s, *x, y.raised(dy), *end, text, *face, *color)
             }
             Decor::Input(r) => self.paint_bio_box(s, Rect::new(r.x, r.y - dy, r.width, r.height)),
             Decor::Icon(x, y, size, name, color) => icon(s, name, *x, y - dy, *size, *color),
@@ -525,6 +533,12 @@ impl ChatScene {
     }
     fn paint_item(&self, s: &mut Surface, l: &Layout, item: &Item) {
         use Target::*;
+        // Off 100 % all of it stands between two pixels, not its words alone.
+        if s.scale() != 1. && item.rest != 0 {
+            let by = f64::from(item.rest) / 64. * f64::from(s.scale());
+            let item = Item { rest: 0, ..*item };
+            return s.nudged((0., by), |s| self.paint_item(s, l, &item));
+        }
         let rect = item.rect;
         let state = self.item_state(l, item);
         let hot = state.hot;

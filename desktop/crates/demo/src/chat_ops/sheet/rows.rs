@@ -113,7 +113,7 @@ impl Row {
     /// How tall the name is, in 64ths of a pixel.
     fn title_height(&self, f: &Frame, w: u32) -> i32 {
         if self.field.is_some() {
-            field_height(f.large())
+            field_height(f)
         } else if self.code {
             CODE.line() * mono::wrap(&self.title, 13, w).count() as i32
         } else {
@@ -159,13 +159,13 @@ impl Piece for Row {
                 title: self.title,
                 code: self.code,
                 detail: (self.detail, if self.field.is_some() { RED } else { DIM }),
-                field: self.field.is_some().then(|| field_height(f.large())),
+                field: self.field.is_some().then(|| field_height(f)),
                 copy: (x, middle(copy), copy_w),
                 head: snap(middle(px(SIDE as i32))),
             }),
         ));
         if let Some((slot, name)) = self.field {
-            let r = boxed(x, middle(copy), copy_w, field_height(f.large()));
+            let r = boxed(x, middle(copy), copy_w, field_height(f));
             f.targets.push((r, Hit::Field(slot), true));
             f.paint.push(Paint::Own(r, Box::new(Typed { slot, name })));
         }

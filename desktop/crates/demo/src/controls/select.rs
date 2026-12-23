@@ -421,18 +421,19 @@ pub(super) const FROM_BELOW: Keyframes<Pose> =
 /// The height of a [`Kit::select`] field, in 64ths of a pixel: a line of its
 /// words at 1.6 in 9 px of padding and its border, or a finger's room. It is
 /// at most 320 px wide, or as wide as its column on a phone. `large` is
-/// [`Screen::large`].
-pub(crate) const fn select_height(large: bool) -> i32 {
+/// [`Screen::large`] and `edge` is [`Screen::edge`].
+pub(crate) const fn select_height(large: bool, edge: i32) -> i32 {
     if large {
         44 * 64
     } else {
-        20 * 64 + 14 * 160 * 64 / 100
+        18 * 64 + 2 * edge + 14 * 160 * 64 / 100
     }
 }
 
-/// The height of a [`Kit::native`] field in the settings.
-pub(crate) fn native_height(large: bool) -> u32 {
-    if large { 46 } else { 44 }
+/// The height of a [`Kit::native`] field in the settings, in 64ths of a
+/// pixel.
+pub(crate) const fn native_height(large: bool, edge: i32) -> i32 {
+    2 * edge + 64 * if large { 44 } else { 42 }
 }
 
 impl Kit<'_> {

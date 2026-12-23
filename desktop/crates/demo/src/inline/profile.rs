@@ -104,7 +104,7 @@ impl Part {
             em: i64::from(face.size()) << 6,
             picture: [1300, 60, 280],
             leading: self.how.line() as u32,
-            base: self.how.at(0) + baseline(face.size()),
+            base: self.how.at(0).top(face.size(), 1.) + baseline(face.size()),
             column,
         }
     }

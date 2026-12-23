@@ -18,7 +18,7 @@ use stellarr_client::chat_ops::{Op, ResultView};
 use stellarr_client::images::{Scene, default_scene};
 use stellarr_ui::icons::draw as icon;
 use stellarr_ui::motion::{Calm, FAST, Pose};
-use stellarr_ui::text::{Face, LineBox, breaks, centred};
+use stellarr_ui::text::{Face, LineBox, breaks};
 
 /// The API's limits in UTF-16 units, the unit the web's fields count in.
 const LIMITS: [usize; 3] = [64, 32, 2000];
@@ -822,7 +822,7 @@ impl ChatScene {
             let end = p.end() - 20;
             p.decor.push(Decor::Text(
                 p.x + 20,
-                p.y + centred(14, 60),
+                LineBox::centred(14, p.y, 60),
                 end,
                 text.into(),
                 Face::regular(14),
@@ -969,7 +969,7 @@ impl ChatScene {
     fn profile_form(&self, r: &mut Rows) -> i32 {
         // `.set-input` is a line at 1.6 with 11 px and a border on each side.
         let size = if r.large() { 16 } else { 14 };
-        let input = Words::new(size, 400, 160, INK).line() + px(24);
+        let input = Words::new(size, 400, 160, INK).line() + px(22) + 2 * r.hair();
         let rows = [
             (
                 web!("account.displayName"),
@@ -1011,11 +1011,11 @@ impl ChatScene {
         let hint = web!("account.bioFormattingHint");
         let room = wide.saturating_sub(28 + counted);
         let said = META.tall(hint, room);
-        let foot = (said + px(11)).max(px(28));
+        let foot = (said + px(10) + r.hair()).max(px(28));
         // 3 px over and under the buttons, and the line.
         let side = r.tall(TOOL);
         let tools = TOOLS.max(side as i32 + 7);
-        let tall = px(tools + 2) + area + foot;
+        let tall = px(tools) + 2 * r.hair() + area + foot;
         let copy = [
             (web!("account.aboutMe"), LABEL),
             (web!("account.bioDetail"), SENTENCE),
@@ -1041,7 +1041,7 @@ impl ChatScene {
         ] {
             r.control(at, Target::Format(k), label);
         }
-        let top = y + px(1 + tools);
+        let top = y + r.hair() + px(tools);
         if pr.preview {
             let lines = placed(inner + 12, text, top + px(12), area - px(24));
             r.decor(Decor::Bio(lines));
@@ -1054,7 +1054,7 @@ impl ChatScene {
         let end = inner + wide as i32 - 10;
         r.decor(Decor::Text(
             end - counted as i32,
-            META.at(meta + px(1) + (foot - px(1) - META.line()) / 2),
+            META.at(meta + (foot + r.hair() - META.line()) / 2),
             end + 1,
             count.into(),
             digits,
@@ -2165,7 +2165,9 @@ mod tests {
             let text = |red: bool| {
                 let ink = if red { RED } else { INK };
                 l.decor.iter().find_map(|d| match d {
-                    Decor::Text(x, y, _, text, _, c) if *c == ink && *y < face.y + 90 => {
+                    Decor::Text(x, y, _, text, _, c)
+                        if *c == ink && y.top(14, 1.) < face.y + 90 =>
+                    {
                         Some((*x, text.len() as u32))
                     }
                     _ => None,

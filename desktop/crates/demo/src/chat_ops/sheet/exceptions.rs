@@ -413,6 +413,7 @@ impl Piece for Grants {
             (px(high as i32) - PERMISSION.line()) / 2
         };
         let y = PERMISSION.at(px(at.y) + f.rest + over);
+        let y = y.top(PERMISSION.face().size(), 1.);
         let name = Rect::new(at.x + 10, y, room, 22);
         let label = crate::shell::ellipsize_face(label, NAME, room);
         f.paint.push(Paint::Copy(name, label, String::new(), NAME));

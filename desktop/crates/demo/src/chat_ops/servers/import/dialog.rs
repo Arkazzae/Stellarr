@@ -369,7 +369,7 @@ impl Wizard {
         } else {
             let name = web!("discordImport.sourceLabel");
             label(p, name);
-            let high = select_height(form.phone) as f32 / 64.;
+            let high = select_height(form.phone, 64) as f32 / 64.;
             let at = boxed(p, p.w, high);
             let chosen = found.servers.iter().find(|s| s.id == self.source);
             // The first entry of the web's list asks for one, in the same ink.

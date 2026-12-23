@@ -154,7 +154,8 @@ fn the_group_holds_all_it_has_in_every_window() {
                 for d in &l.decor[from..] {
                     let r = match d {
                         Decor::Text(x, y, _, text, face, _) => {
-                            Rect::new(*x, *y, face.width(text), face.size())
+                            let y = y.top(face.size(), 1.);
+                            Rect::new(*x, y, face.width(text), face.size())
                         }
                         Decor::Translation(r, _) => *r,
                         _ => continue,

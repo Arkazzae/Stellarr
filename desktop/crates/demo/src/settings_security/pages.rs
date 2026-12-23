@@ -410,7 +410,7 @@ impl ChatScene {
                         let color = if gap > 0 { INK } else { DIM };
                         out.push(Piece::Text(
                             left + 16,
-                            line_y,
+                            line_y.top(how.face().size(), 1.),
                             line.to_owned(),
                             how.face(),
                             color,

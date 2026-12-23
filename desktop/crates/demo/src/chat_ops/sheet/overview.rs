@@ -487,7 +487,7 @@ mod tests {
         let beside = f.paint.windows(2).find_map(|p| match p {
             [Paint::Own(pill, _), Paint::Heading(x, y, title)] => {
                 let end = x + Face::new(14, 600).width(title) as i32;
-                Some((*pill, end, y + 7))
+                Some((*pill, end, y.top(14, 1.) + 7))
             }
             _ => None,
         });
@@ -502,9 +502,9 @@ mod tests {
     fn the_card_begins_between_two_pixels_as_in_the_browser() {
         let f = opened(1280, 800, ADMIN, "me", Pane::Overview).sheet_frame();
         let first = f.paint.iter().find_map(|p| match p {
-            Paint::Heading(_, y, _) => Some(*y),
+            Paint::Heading(_, y, _) => Some(y.top(14, 1.)),
             _ => None,
         });
-        assert_eq!(first, Some(HEADING.at(px(348))));
+        assert_eq!(first, Some(HEADING.at(px(348)).top(14, 1.)));
     }
 }

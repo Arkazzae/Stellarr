@@ -20,8 +20,8 @@ pub(super) fn field_face(large: bool) -> Face {
 }
 /// How tall a text field is, in 64ths of a pixel: its line at 1.6 in 11 px of
 /// padding and the line round it.
-pub(super) fn field_height(large: bool) -> i32 {
-    px(24) + Words::new(field_face(large).size(), 400, 160, INK).line()
+pub(super) fn field_height(f: &Frame) -> i32 {
+    px(22) + 2 * f.edge + Words::new(field_face(f.large()).size(), 400, 160, INK).line()
 }
 /// A box whose top and height are in 64ths of a pixel, on whole ones.
 pub(super) fn boxed(x: i32, y: i32, w: u32, tall: i32) -> Rect {
@@ -205,7 +205,7 @@ impl ChatScene {
         label.y += lead;
         f.paint
             .push(Paint::Label(boxed(x, label.y, room, words), label));
-        let large = f.large();
+        let (large, edge, high) = (f.large(), f.edge, field_height(f));
         let face = field_face(large);
         let area = px(self.sheet.stretch.tall().unwrap_or(AREA));
         let mut field = |tall: i32, i: usize, area: bool, hint, open: bool| {
@@ -217,8 +217,8 @@ impl ChatScene {
             tall
         };
         let tall = match control {
-            Control::Input(i, hint) => field(field_height(large), i, false, hint, true),
-            Control::Locked(i) => field(field_height(large), i, false, "", false),
+            Control::Input(i, hint) => field(high, i, false, hint, true),
+            Control::Locked(i) => field(high, i, false, "", false),
             Control::Area(i, hint) => field(area, i, true, hint, true),
             Control::Counted(i, hint, most) => {
                 let area = field(area, i, true, hint, true);
@@ -233,8 +233,8 @@ impl ChatScene {
             }
             Control::Choice(slot, value) => {
                 let h = match self.sheet.scope {
-                    Scope::Channel(_) => px(native_height(large) as i32),
-                    _ => select_height(large),
+                    Scope::Channel(_) => native_height(large, edge),
+                    _ => select_height(large, edge),
                 };
                 // `.ui-dropdown` is 320 px wide at most where there is room.
                 let most = match self.sheet.scope {
