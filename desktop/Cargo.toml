@@ -2,6 +2,11 @@
 members = ["crates/ui", "crates/demo", "crates/app", "crates/cache", "crates/client", "crates/monitor", "crates/engine", "crates/engine-helper", "crates/denoise", "crates/downloads"]
 resolver = "3"
 
+# macOS's CPAL, which the client asks for in its own version there. The other
+# systems' comes from crates.io.
+[patch.crates-io]
+cpal = { path = "vendor/cpal" }
+
 # The packages: link-time optimisation across all crates in one unit, and no
 # symbols. Tests, benchmarks and local builds keep the faster release profile.
 [profile.ship]

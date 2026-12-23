@@ -1,6 +1,8 @@
 AccessKit (accesskit, accesskit_winit, accesskit_consumer, accesskit_atspi_common,
-accesskit_unix, accesskit_windows), atspi (atspi, atspi-common, atspi-proxies)
-and windows-rs (windows 0.62 and supporting crates)
+accesskit_unix, accesskit_windows), atspi (atspi, atspi-common, atspi-proxies),
+windows-rs (windows 0.62 and supporting crates) and CPAL (cpal; the macOS app has
+version 0.16.0 with changes, listed in
+https://github.com/Arkazzae/Stellarr/blob/main/desktop/vendor/cpal/README.md)
 
                                  Apache License
                            Version 2.0, January 2004

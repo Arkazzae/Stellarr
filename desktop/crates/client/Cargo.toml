@@ -58,8 +58,9 @@ cpal = "0.15"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # Not the version of the other systems: 0.15 leaves a microphone chosen by
-# name open on macOS once its stream is dropped, and its light on.
-cpal = "0.16"
+# name open on macOS once its stream is dropped, and its light on. This one
+# is ../../vendor/cpal, whose README.md says what it mends.
+cpal = "=0.16.0"
 block2 = "0.6"
 dispatch2 = "0.3"
 objc2 = "0.6"
