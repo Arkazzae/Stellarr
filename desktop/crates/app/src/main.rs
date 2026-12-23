@@ -2567,7 +2567,7 @@ impl ApplicationHandler<Wake> for App {
                 s.follow_close(events, false, self.mode);
             }
             if self.mode == Mode::Idle && !s.idle(events, self.mode) {
-                events.exit();
+                end(events);
             }
         }
         if self.mode.live() {
@@ -2582,9 +2582,16 @@ impl ApplicationHandler<Wake> for App {
             .is_some_and(|s| s.start.elapsed() >= Duration::from_secs(60))
         {
             self.error = Some("Timed out waiting for native frames".into());
-            events.exit();
+            end(events);
         }
     }
+}
+
+/// Ends the loop from `about_to_wait`. winit on Windows looks whether to end
+/// only after the wait that follows, so that wait must not last.
+fn end(events: &ActiveEventLoop) {
+    events.set_control_flow(ControlFlow::Poll);
+    events.exit();
 }
 
 /// The mark and the name every window shows the desktop: the Wayland app
