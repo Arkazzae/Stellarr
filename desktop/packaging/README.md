@@ -139,7 +139,7 @@ To remove the app, quit it and drag it from **Applications** to the Bin. Your se
 
 ## Video support
 
-Every package carries FFmpeg 9.1 for video: `ffmpeg` beside `stellarr-desktop` (in `/usr/lib/stellarr` for the deb, the rpm and the Arch package, in `usr/bin` inside the AppImage, in `Contents/MacOS` inside `Stellarr.app`) and `ffmpeg.exe` beside `stellarr-desktop.exe` in the installer and the portable ZIP. [`ffmpeg.sh`](ffmpeg.sh) builds it from pinned, checksummed sources: LGPL 2.1 or later, linked statically, needing only glibc on Linux and what Windows and macOS bring themselves, without network protocols. It holds what the client uses: libvpx VP8 and VP9 for calls, the capture inputs below, and decoders for videos in messages, which can be WebM, Matroska, MP4, MOV or Ogg with VP8, VP9, AV1, H.264 or Theora pictures and Opus, Vorbis, MP3, FLAC, AAC or PCM sound. It also reads the sound files the client does not decode whole itself, such as HE-AAC and AAC with more than two channels, in M4A or raw. It reads AVIF pictures for a wallpaper. AV1 comes from dav1d, linked in; it makes the executable 2 MB larger and a package 0.9 MB. It decodes H.264 and AAC but cannot encode them, and has no HEVC. [FFMPEG.txt](FFMPEG.txt) holds its licences, sources and configure lines, and each release carries the sources themselves in `stellarr-desktop-X.Y.Z-ffmpeg-libfuse-sources.tar`.
+Every package carries FFmpeg 9.1 for video: `ffmpeg` beside `stellarr-desktop` (in `/usr/lib/stellarr` for the deb, the rpm and the Arch package, in `usr/bin` inside the AppImage, in `Contents/MacOS` inside `Stellarr.app`) and `ffmpeg.exe` beside `stellarr-desktop.exe` in the installer and the portable ZIP. [`ffmpeg.sh`](ffmpeg.sh) builds it from pinned, checksummed sources: LGPL 2.1 or later, linked statically, needing only glibc on Linux and what Windows and macOS bring themselves, without network protocols. It holds what the client uses: libvpx VP8 and VP9 for calls, the capture inputs below, and decoders for videos in messages, which can be WebM, Matroska, MP4, MOV or Ogg with VP8, VP9, AV1, H.264 or Theora pictures and Opus, Vorbis, MP3, FLAC, AAC or PCM sound. It also reads the sound files the client does not decode whole itself, such as HE-AAC and AAC with more than two channels, in M4A or raw. It reads AVIF pictures for a wallpaper. AV1 comes from dav1d, linked in; it makes the executable 2 MB larger, on a Mac 0.8 MB, and a package for Linux or Windows 0.9 MB. It decodes H.264 and AAC but cannot encode them, and has no HEVC. [FFMPEG.txt](FFMPEG.txt) holds its licences, sources and configure lines, and each release carries the sources themselves in `stellarr-desktop-X.Y.Z-ffmpeg-libfuse-sources.tar`.
 
 | Platform | Capture |
 | --- | --- |
@@ -251,7 +251,7 @@ To check startup on a Windows desktop with a graphics driver, run the following 
 
 ### macOS
 
-Install Xcode's command line tools (`xcode-select --install`), CMake and Node.js.
+Install Xcode's command line tools (`xcode-select --install`), CMake, Node.js and, for the FFmpeg build, pkg-config (Homebrew's `pkgconf`).
 
 ```sh
 export OPUS_NO_PKG=1
