@@ -460,6 +460,11 @@ impl Session {
         }
     }
 
+    /// The scene of the call, also while an account screen lies over it.
+    pub fn any_call(&mut self) -> Option<&mut ChatScene> {
+        self.chat.as_mut()
+    }
+
     /// What has to stay on, given whether the main window and the stage's own
     /// one show.
     pub fn awake(&self, main: bool, popout: bool) -> Need {

@@ -113,6 +113,21 @@ fn web_code(code: winit::keyboard::KeyCode) -> String {
         None => name,
     }
 }
+/// The number the system has for the key of a `KeyboardEvent.code`, where it
+/// has one: winit knows the way from the number alone.
+pub(super) fn scancode(code: &str) -> Option<u32> {
+    use winit::platform::scancode::PhysicalKeyExtScancode;
+    let last = if cfg!(windows) {
+        0xe0ff
+    } else if cfg!(target_os = "macos") {
+        0x7f
+    } else {
+        247
+    };
+    (0..=last).find(|number| {
+        matches!(PhysicalKey::from_scancode(*number), PhysicalKey::Code(key) if web_code(key) == code)
+    })
+}
 /// Whether this key coming up lets the held talk key go.
 fn releases(talk: &Chord, code: &str) -> bool {
     code == talk.code || talk.held_with(code)
@@ -246,6 +261,15 @@ fn clipboard_words() -> Option<Event> {
     (text.len() <= 300_000).then_some(Event::Text(text))
 }
 impl Input {
+    /// The talk key goes on being held as the window gets the keyboard: its
+    /// repeats type nothing, and its release lets it go.
+    pub fn hold(&mut self, talk: Chord) {
+        self.talk = Some(talk);
+    }
+    /// The talk key was seen coming up before the window heard of it.
+    pub fn let_go(&mut self) {
+        self.talk = None;
+    }
     /// Takes the files or the picture on the clipboard, where the scene's
     /// field has room for them.
     fn takes_clip(&mut self, chat: &ChatScene) -> bool {

@@ -13,6 +13,7 @@ mod input;
 mod instance;
 mod look;
 mod notices;
+mod outside;
 mod pacing;
 mod place;
 mod pointer;
@@ -32,7 +33,7 @@ use std::{
 };
 use stellarr_client::{awake::Awake, journal};
 use stellarr_demo::{
-    Advance, ChatScene, Cursor, Edge, Event, PIP_SIZE, POPOUT_SIZE, PipInput,
+    Advance, ChatScene, Cursor, Edge, Event, Key, PIP_SIZE, POPOUT_SIZE, PipInput,
     accessibility::Snapshot,
 };
 use stellarr_ui::paint::Surface;
@@ -167,6 +168,8 @@ enum Wake {
     /// What macOS tells the app itself.
     #[cfg(target_os = "macos")]
     Dock(stellarr_client::dock::Told),
+    /// One of the call's keys, heard while another window has the keyboard.
+    Outside(outside::Told),
     /// A line of the picture harness's script.
     #[cfg(feature = "shots")]
     Shots(String),
@@ -757,6 +760,7 @@ struct State {
     look: look::Look,
     /// What keeps the computer and its display on.
     awake: Awake,
+    outside: outside::Outside,
     wake: EventLoopProxy<crate::Wake>,
     #[cfg(feature = "shots")]
     shots: shots::Control,
@@ -837,6 +841,14 @@ impl State {
             shelf: Default::default(),
             look,
             awake: Awake::default(),
+            // The keyboard of whoever runs a script is not asked about.
+            outside: if cfg!(feature = "shots") {
+                outside::Outside::shown()
+            } else if mode == Mode::Interactive {
+                outside::Outside::start(wake.clone(), wayland(events))
+            } else {
+                Default::default()
+            },
             #[cfg(feature = "shots")]
             shots: Default::default(),
             wake,
@@ -1025,6 +1037,9 @@ impl State {
         match event {
             WindowEvent::Focused(true) => {
                 self.focused = Some(role);
+                self.outside.refresh();
+                self.follow_keys(true);
+                self.hand_talk_key(role);
                 self.calm.refresh();
                 self.sync_coarse();
                 self.follow_scheme(events);
@@ -1036,7 +1051,10 @@ impl State {
                     self.redraw(Cause::Input);
                 }
             }
-            WindowEvent::Focused(false) if self.focused == Some(role) => self.focused = None,
+            WindowEvent::Focused(false) => {
+                self.focused = self.focused.filter(|other| *other != role);
+                self.follow_keys(true);
+            }
             WindowEvent::Moved(_) | WindowEvent::Resized(_) if role == Role::Main => {
                 self.place.moved()
             }
@@ -1225,6 +1243,9 @@ impl State {
                 }
                 self.take_pasted(now);
                 for action in actions {
+                    if self.muted_already(&action) {
+                        continue;
+                    }
                     let hover = matches!(action, Event::Move(..) | Event::Leave);
                     if self.scene.event(action, now) {
                         let chat = self.scene.shortcut_scene();
@@ -1314,6 +1335,9 @@ impl State {
                     self.zoom(by)?;
                 }
                 for action in actions {
+                    if self.muted_already(&action) {
+                        continue;
+                    }
                     // The call's own window has no eased scrolling.
                     let action = match action {
                         Event::Wheel(delta) => Event::Scroll(delta),
@@ -1366,6 +1390,72 @@ impl State {
             }
         }
         Ok(())
+    }
+
+    /// Whether a window has the keyboard that hears the call's keys itself.
+    fn hears_keys(&self) -> bool {
+        matches!(self.focused, Some(Role::Main | Role::Popout))
+    }
+    /// Has the call's keys looked for where no window of ours hears them:
+    /// once per turn, and as the keyboard `moves` from a window or to one.
+    fn follow_keys(&mut self, moves: bool) {
+        let front = self.hears_keys();
+        let v = self.scene.any_call().and_then(|chat| chat.voice.as_mut());
+        self.outside.follow(v, front, moves)
+    }
+    /// The talk key held outside goes on being held in the window that got
+    /// the keyboard.
+    fn hand_talk_key(&mut self, role: Role) {
+        let v = self.scene.any_call().and_then(|chat| chat.voice.as_ref());
+        let talk = v.and_then(|v| self.outside.handed(v));
+        if let (Some(talk), true) = (talk, self.hears_keys())
+            && let Some(win) = self.win(role)
+        {
+            win.input.hold(talk)
+        }
+    }
+    /// One of the call's keys was heard outside the windows, or how they are
+    /// heard has changed.
+    fn key_outside(&mut self, told: outside::Told) {
+        use outside::{By, Told};
+        use stellarr_client::voice::keys::TALK;
+        self.outside.told(&told);
+        let front = self.hears_keys();
+        let Some(chat) = self.scene.any_call() else {
+            return;
+        };
+        let redraw = match told {
+            Told::Way(_) => true,
+            Told::Refused => {
+                if let Some(v) = &mut chat.voice {
+                    v.outside_refused()
+                }
+                true
+            }
+            // The window hears that press as well, or did.
+            Told::Key(_, true, By::Looking) if front => false,
+            Told::Key(action, true, by) if action != TALK && self.outside.twice(action, by) => {
+                false
+            }
+            Told::Key(action, down, _) => chat.key_outside(action, down),
+        };
+        if let Told::Key(TALK, false, _) = told {
+            for win in self.windows_mut() {
+                win.input.let_go()
+            }
+        }
+        if redraw {
+            self.redraw(Cause::Input)
+        }
+    }
+    /// Whether a window's event is a mute the desktop told of just before.
+    fn muted_already(&mut self, event: &Event) -> bool {
+        match event {
+            Event::Key(Key::VoiceCommand(n)) => {
+                self.outside.twice(usize::from(*n), outside::By::Window)
+            }
+            _ => false,
+        }
     }
 
     fn window(&self, role: Role) -> Option<&Window> {
@@ -2364,6 +2454,7 @@ impl ApplicationHandler<Wake> for App {
             Wake::Scheme => s.follow_scheme(events),
             #[cfg(target_os = "macos")]
             Wake::Dock(told) => s.told(events, told, self.mode),
+            Wake::Outside(told) => s.key_outside(told),
             #[cfg(feature = "shots")]
             Wake::Shots(line) => s.shots(events, &line),
         }
@@ -2422,6 +2513,7 @@ impl ApplicationHandler<Wake> for App {
             s.sync_windows(events, &self.wake, self.mode);
             if interactive {
                 s.sync_pointer();
+                s.follow_keys(false);
             }
             if self.mode.live() {
                 s.sync_stage();
