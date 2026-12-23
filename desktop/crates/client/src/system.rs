@@ -205,19 +205,26 @@ pub fn coarse_pointer() -> bool {
 /// goes before a touch screen.
 #[cfg(not(windows))]
 pub fn coarse_pointer() -> bool {
+    pointers() == (false, true)
+}
+
+/// Whether the computer has a mouse or a touchpad, and whether it has a touch
+/// screen.
+#[cfg(not(windows))]
+pub fn pointers() -> (bool, bool) {
     // The kernel's own list, the same under X11 and Wayland.
-    std::fs::read_to_string("/proc/bus/input/devices").is_ok_and(|list| only_fingers(&list))
+    std::fs::read_to_string("/proc/bus/input/devices").map_or((false, false), |list| listed(&list))
 }
 
 /// Reads the kernel's list of input devices, a paragraph each: its bits are
 /// hexadecimal words, the highest first.
 #[cfg(not(windows))]
-fn only_fingers(list: &str) -> bool {
+fn listed(list: &str) -> (bool, bool) {
     // From linux/input-event-codes.h.
     const INPUT_PROP_DIRECT: usize = 1;
     const BTN_LEFT: usize = 0x110;
     const ABS_MT_POSITION_X: usize = 0x35;
-    let mut touch = false;
+    let (mut mouse, mut touch) = (false, false);
     for device in list.split("\n\n") {
         let has = |kind: &str, bit: usize| {
             device
@@ -229,12 +236,10 @@ fn only_fingers(list: &str) -> bool {
         };
         // A touch screen or a pen on one points where it is touched.
         let direct = has("PROP", INPUT_PROP_DIRECT);
-        if !direct && has("KEY", BTN_LEFT) {
-            return false;
-        }
+        mouse |= !direct && has("KEY", BTN_LEFT);
         touch |= direct && has("ABS", ABS_MT_POSITION_X);
     }
-    touch
+    (mouse, touch)
 }
 
 /// Lets a windowless build print to the terminal it was started from, as
@@ -449,16 +454,19 @@ mod tests {
     }
 
     #[test]
-    fn a_finger_is_the_main_pointer_only_without_a_mouse_and_a_touchpad() {
+    fn a_mouse_a_touchpad_and_a_touch_screen_are_told_apart() {
         let keys = "N: Name=\"AT keyboard\"\nB: PROP=0\nB: EV=120013\nB: KEY=402000000 3803078f800d001 feffffdfffefffff fffffffffffffffe\n";
         let screen = "N: Name=\"ELAN Touchscreen\"\nB: PROP=2\nB: EV=1b\nB: KEY=400 0 0 0 0 0\nB: ABS=3273800000000003\n";
         let pad = "N: Name=\"SynPS/2 TouchPad\"\nB: PROP=5\nB: EV=b\nB: KEY=e520 10000 0 0 0 0\nB: ABS=2e0800000000003\n";
         let mouse =
             "N: Name=\"USB Mouse\"\nB: PROP=0\nB: EV=17\nB: KEY=1f0000 0 0 0 0\nB: REL=903\n";
-        let list = |devices: &[&str]| only_fingers(&devices.join("\n"));
-        assert!(list(&[keys, screen]));
-        assert!(!list(&[keys, screen, pad]) && !list(&[mouse, screen]));
-        assert!(!list(&[keys]) && !list(&[]));
+        let list = |devices: &[&str]| listed(&devices.join("\n"));
+        assert_eq!(list(&[keys, screen]), (false, true));
+        assert_eq!(list(&[keys, screen, pad]), (true, true));
+        assert_eq!(list(&[mouse, screen]), (true, true));
+        assert_eq!(list(&[keys, mouse]), (true, false));
+        assert_eq!(list(&[keys]), (false, false));
+        assert_eq!(list(&[]), (false, false));
     }
 
     #[test]

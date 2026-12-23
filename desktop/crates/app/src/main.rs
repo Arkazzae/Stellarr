@@ -35,8 +35,8 @@ use std::{
 };
 use stellarr_client::{awake::Awake, journal};
 use stellarr_demo::{
-    Advance, ChatScene, Cursor, Edge, Event, Key, PIP_LEAST, PIP_SIZE, POPOUT_SIZE, PipInput,
-    accessibility::Snapshot,
+    Advance, ChatScene, Contact, Cursor, Edge, Event, Key, PIP_LEAST, PIP_SIZE, POPOUT_SIZE,
+    PipInput, accessibility::Snapshot,
 };
 use stellarr_ui::paint::Surface;
 use winit::{
@@ -472,6 +472,18 @@ impl touch::Glass for Shown<'_> {
     fn offer(&mut self) {
         self.scene.offer_picked(self.role == Role::Popout);
         self.changed = true;
+    }
+    fn page(&mut self, id: u64, contact: Contact, at: (f64, f64)) -> bool {
+        let Some(chat) = self.scene.shortcut_scene() else {
+            return false;
+        };
+        match self.role {
+            Role::Main => chat.page_finger(id, contact, at),
+            Role::Popout => chat
+                .with_popout(|chat| chat.page_finger(id, contact, at))
+                .unwrap_or(false),
+            Role::Pip => false,
+        }
     }
 }
 

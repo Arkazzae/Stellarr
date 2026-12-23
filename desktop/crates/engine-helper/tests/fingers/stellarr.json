@@ -1,0 +1,11 @@
+{
+  "protocol": 1,
+  "id": "fingers",
+  "name": "Fingers",
+  "version": "1.0.0",
+  "description": "Checks what fingers do in a page of the desktop engine.",
+  "launchModes": ["voice"],
+  "authority": "shared",
+  "seats": 8,
+  "minPlayers": 1
+}

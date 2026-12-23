@@ -20,12 +20,15 @@ export function cameraTiles() {
   function places() {
     // The frame in its own full screen hides what lies beside it.
     if (disposed || document.fullscreenElement) return [];
+    // Two fingers make the page larger, of which the app then sees a part.
+    const { offsetLeft, offsetTop, scale } = visualViewport;
     const tiles = [];
     for (const video of document.querySelectorAll("video")) {
       const user = people.get(video.srcObject);
       if (!user || video.style.visibility === "hidden") continue;
       const { left, top, width, height } = video.getBoundingClientRect();
-      if (width > 0 && height > 0) tiles.push({ user, box: [left, top, width, height].map(round) });
+      const seen = [left - offsetLeft, top - offsetTop, width, height].map(value => round(value * scale));
+      if (width > 0 && height > 0) tiles.push({ user, box: seen });
     }
     return tiles;
   }
@@ -53,6 +56,7 @@ export function cameraTiles() {
   const changes = new MutationObserver(tell);
   changes.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["style", "hidden"] });
   addEventListener("resize", tell);
+  for (const change of ["resize", "scroll"]) visualViewport.addEventListener(change, tell);
   document.addEventListener("fullscreenchange", tell);
 
   return {
@@ -71,6 +75,7 @@ export function cameraTiles() {
       disposed = true;
       changes.disconnect();
       removeEventListener("resize", tell);
+      for (const change of ["resize", "scroll"]) visualViewport.removeEventListener(change, tell);
       document.removeEventListener("fullscreenchange", tell);
       void tell();
     },

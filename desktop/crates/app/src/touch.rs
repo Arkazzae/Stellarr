@@ -6,10 +6,12 @@
 //! menu a right click does, and lifts what can be dragged on the way there.
 //! In a field it takes the word it is on, goes on by words, and has the
 //! field's menu once it lets go.
+//! The page of an activity gets every finger that lands on it as it is, for
+//! gestures of its own; the app only sees the taps, which bring the keyboard.
 //!
 //! The distances and times are the ones Chrome uses on the web client's
 //! systems, ui/events/gesture_detection/gesture_configuration_aura.cc.
-use stellarr_demo::{ChatScene, Event};
+use stellarr_demo::{ChatScene, Contact, Event};
 use winit::event::{Touch, TouchPhase};
 
 /// `max_touch_move_in_pixels_for_click`: a finger that went further than
@@ -43,6 +45,9 @@ pub trait Glass {
     fn word(&mut self) -> bool;
     /// Opens the menu for the words a finger took.
     fn offer(&mut self);
+    /// Gives a finger to the page it lands on, or that has it. False for one
+    /// that no page has.
+    fn page(&mut self, id: u64, contact: Contact, at: (f64, f64)) -> bool;
 }
 
 /// The one finger followed. Another that lands beside it only ends what
@@ -50,6 +55,9 @@ pub trait Glass {
 #[derive(Default)]
 pub struct Fingers {
     first: Option<Finger>,
+    /// The fingers that pages have: where each landed, and whether it can
+    /// still be a tap.
+    pages: Vec<(u64, (f64, f64), bool)>,
     /// What the window told last was of a finger.
     told: bool,
 }
@@ -92,14 +100,20 @@ fn point(at: (f64, f64)) -> Event {
     let (x, y) = whole(at);
     Event::Move(x, y)
 }
+/// A tap: nothing stays lit after it.
+fn press(at: (f64, f64), glass: &mut dyn Glass) {
+    for event in [point(at), Event::Down, Event::Up, Event::Leave] {
+        glass.send(event)
+    }
+}
 
 impl Fingers {
     fn down(&self) -> bool {
-        self.first.is_some()
+        self.first.is_some() || !self.pages.is_empty()
     }
     /// Whether what it came down on has to stay under it.
     pub fn busy(&self) -> bool {
-        self.first.as_ref().is_some_and(|f| f.does != Does::Over)
+        !self.pages.is_empty() || self.first.as_ref().is_some_and(|f| f.does != Does::Over)
     }
     /// Whether it is the finger with this id that is followed.
     pub fn follows(&self, id: u64) -> bool {
@@ -123,6 +137,9 @@ impl Fingers {
     pub fn touch(&mut self, t: &Touch, scale: f64, now: u64, glass: &mut dyn Glass) {
         self.told = true;
         let at = t.location.to_logical::<f64>(scale).into();
+        if self.paged(t, at, glass) {
+            return;
+        }
         match t.phase {
             TouchPhase::Started => self.land(t.id, at, now, glass),
             TouchPhase::Moved => self.slide(t.id, at, now, glass),
@@ -131,26 +148,60 @@ impl Fingers {
         }
     }
 
-    fn land(&mut self, id: u64, at: (f64, f64), now: u64, glass: &mut dyn Glass) {
+    /// Another finger landed: none that is down is a tap any more.
+    fn join(&mut self) {
         if let Some(first) = &mut self.first {
             if first.does == Does::Rest {
                 first.does = Does::Over;
             }
             first.due = None;
-            return;
         }
-        let (x, y) = whole(at);
-        // The page of an activity has gestures of its own, so it gets the
-        // finger as it lands.
-        let page = glass.ask(&|chat| chat.page_under(x, y));
-        if page {
-            glass.send(point(at));
-            glass.send(Event::Down);
+        for (_, _, tap) in &mut self.pages {
+            *tap = false;
+        }
+    }
+
+    /// A finger on the page of an activity, which has it from its landing on.
+    fn paged(&mut self, t: &Touch, at: (f64, f64), glass: &mut dyn Glass) -> bool {
+        if t.phase == TouchPhase::Started {
+            if !glass.page(t.id, Contact::Lands, at) {
+                return false;
+            }
+            let alone = !self.down();
+            self.join();
+            self.pages.push((t.id, at, alone));
+            return true;
+        }
+        let Some(index) = self.pages.iter().position(|(id, ..)| *id == t.id) else {
+            return false;
+        };
+        let (_, from, tap) = &mut self.pages[index];
+        *tap &= (at.0 - from.0).hypot(at.1 - from.1) <= SLOP;
+        let contact = match t.phase {
+            TouchPhase::Started | TouchPhase::Moved => Contact::Moves,
+            TouchPhase::Ended => Contact::Lifts,
+            TouchPhase::Cancelled => Contact::Goes,
+        };
+        if contact != Contact::Moves {
+            let (_, from, tap) = self.pages.remove(index);
+            // The page has the keyboard before it hears of the tap.
+            if tap && contact == Contact::Lifts {
+                press(from, glass)
+            }
+        }
+        glass.page(t.id, contact, at);
+        true
+    }
+
+    fn land(&mut self, id: u64, at: (f64, f64), now: u64, glass: &mut dyn Glass) {
+        if self.down() {
+            self.join();
+            return;
         }
         let caught = glass.ask(&ChatScene::flung);
         if caught {
             glass.send(Event::Fling {
-                at: (x, y),
+                at: whole(at),
                 velocity: 0.,
             });
         }
@@ -158,9 +209,9 @@ impl Fingers {
             id,
             from: at,
             landed: now,
-            does: if page { Does::Hold } else { Does::Rest },
+            does: Does::Rest,
             caught,
-            due: (!page && !caught).then_some(now + LIFT),
+            due: (!caught).then_some(now + LIFT),
             trail: vec![(now, at.1)],
         });
     }
@@ -250,10 +301,7 @@ impl Fingers {
             return;
         };
         match finger.does {
-            Does::Rest if !finger.caught => {
-                glass.send(point(finger.from));
-                glass.send(Event::Down);
-            }
+            Does::Rest if !finger.caught => return press(finger.from, glass),
             Does::Hold => {}
             Does::Pick => {
                 glass.send(Event::Up);
@@ -389,8 +437,8 @@ mod tests {
     use stellarr_demo::accessibility::Snapshot;
     use winit::{dpi::PhysicalPosition, event::DeviceId};
 
-    /// A scene, and what a finger sent it.
-    struct Screen(ChatScene, Vec<String>);
+    /// A scene, what a finger sent it, and from which height on a page is.
+    struct Screen(ChatScene, Vec<String>, Option<f64>);
     impl Glass for Screen {
         fn send(&mut self, event: Event) {
             self.1.push(format!("{event:?}"));
@@ -405,6 +453,17 @@ mod tests {
         fn offer(&mut self) {
             self.1.push("offer".into());
             self.0.offer_picked()
+        }
+        fn page(&mut self, id: u64, contact: Contact, at: (f64, f64)) -> bool {
+            let has = if contact == Contact::Lands {
+                self.2.is_some_and(|below| at.1 >= below)
+            } else {
+                true
+            };
+            if has {
+                self.1.push(format!("{id} {contact:?}"))
+            }
+            has
         }
     }
     impl Screen {
@@ -427,7 +486,7 @@ mod tests {
         }
     }
     fn screen() -> Screen {
-        Screen(ChatScene::new(1280, 800, 100), Vec::new())
+        Screen(ChatScene::new(1280, 800, 100), Vec::new(), None)
     }
     fn touch(id: u64, phase: TouchPhase, (x, y): (f64, f64)) -> Touch {
         Touch {
@@ -455,6 +514,56 @@ mod tests {
         assert_eq!(s.told(), [there.as_str(), "Down", "Up", "Leave"]);
         assert!(!fingers.down() && s.0.typing());
         assert_eq!(s.0.cursor(), stellarr_demo::Cursor::Default);
+    }
+
+    #[test]
+    fn a_page_has_the_fingers_that_land_on_it_and_a_tap_brings_the_keyboard() {
+        let (mut fingers, mut s) = (Fingers::default(), screen());
+        s.2 = Some(400.);
+        let there = |x: i32, y: i32| format!("Move({x}, {y})");
+        // Held for however long, it opens nothing of the app's.
+        s.follow(&mut fingers, touch(1, Started, (600., 500.)), 0);
+        assert!(fingers.busy() && fingers.due().is_none());
+        s.follow(&mut fingers, touch(1, Moved, (603., 502.)), 900);
+        s.follow(&mut fingers, touch(1, Ended, (603., 502.)), 910);
+        let tapped = there(600, 500);
+        let tap = [
+            "1 Lands",
+            "1 Moves",
+            tapped.as_str(),
+            "Down",
+            "Up",
+            "Leave",
+            "1 Lifts",
+        ];
+        assert_eq!(s.told(), tap);
+        assert!(!fingers.busy() && !fingers.down());
+        // Off the page it is still the page's, and no tap.
+        s.follow(&mut fingers, touch(2, Started, (600., 500.)), 1000);
+        s.follow(&mut fingers, touch(2, Moved, (600., 100.)), 1010);
+        s.follow(&mut fingers, touch(2, Moved, (600., 500.)), 1020);
+        s.follow(&mut fingers, touch(2, Ended, (600., 500.)), 1030);
+        assert_eq!(s.told(), ["2 Lands", "2 Moves", "2 Moves", "2 Lifts"]);
+        // Two together tap nothing, whichever lifts first.
+        s.follow(&mut fingers, touch(3, Started, (600., 500.)), 2000);
+        s.follow(&mut fingers, touch(4, Started, (700., 500.)), 2010);
+        s.follow(&mut fingers, touch(3, Ended, (600., 500.)), 2020);
+        assert!(fingers.busy());
+        s.follow(&mut fingers, touch(4, Cancelled, (700., 500.)), 2030);
+        assert_eq!(s.told(), ["3 Lands", "4 Lands", "3 Lifts", "4 Goes"]);
+        // One beside it on the app's own surface does nothing there, and one
+        // that lands on the page ends what the other could have been.
+        s.follow(&mut fingers, touch(5, Started, (600., 500.)), 3000);
+        s.follow(&mut fingers, touch(6, Started, (600., 100.)), 3010);
+        s.follow(&mut fingers, touch(6, Ended, (600., 100.)), 3020);
+        s.follow(&mut fingers, touch(5, Ended, (600., 500.)), 3030);
+        assert_eq!(s.told(), ["5 Lands", "5 Lifts"]);
+        s.follow(&mut fingers, touch(7, Started, (600., 100.)), 4000);
+        s.follow(&mut fingers, touch(8, Started, (600., 500.)), 4010);
+        s.follow(&mut fingers, touch(7, Ended, (600., 100.)), 4020);
+        s.follow(&mut fingers, touch(8, Ended, (600., 500.)), 4030);
+        assert_eq!(s.told(), ["8 Lands", "8 Lifts"]);
+        assert!(!fingers.down());
     }
 
     #[test]

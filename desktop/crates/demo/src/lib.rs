@@ -53,6 +53,7 @@ mod error_notice;
 mod face;
 mod field_menu;
 mod finger;
+pub use finger::Contact;
 mod fixture;
 mod gifs;
 mod images;

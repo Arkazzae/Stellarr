@@ -303,6 +303,12 @@ pub fn run(link: Link, frames: Frames, mode: Mode, sandbox: Sandbox) -> io::Resu
             ToHelper::Motion { dx, dy } => send(echo(format!("motion {dx} {dy}")))?,
             ToHelper::LeaveFullscreen => send(echo("leave-fullscreen".into()))?,
             ToHelper::Seen(seen) => send(echo(format!("seen {seen}")))?,
+            ToHelper::Finger {
+                number,
+                x,
+                y,
+                event,
+            } => send(echo(format!("finger {number} {event:?} {x} {y}")))?,
             ToHelper::Close => {
                 send(FromHelper::Closed)?;
                 break;

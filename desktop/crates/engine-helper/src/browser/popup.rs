@@ -121,6 +121,11 @@ pub(super) fn show(shown: bool) {
     popup.shown = shown;
 }
 
+/// Whether a list shows.
+pub(super) fn shows() -> bool {
+    popup().shown
+}
+
 /// Where the engine puts the list, in CSS pixels.
 pub(super) fn size(rect: &cef::cef_rect_t) {
     popup().asked = Place {
@@ -169,19 +174,19 @@ pub(super) unsafe fn paint<R>(
     Some(send(&popup.composed, w, h, dirty))
 }
 
-/// A press at a point of the view, in view pixels, moved to where the
-/// engine put the list when it is over the list.
+/// How far a press at a point of the view, in view pixels, has to move to
+/// land where the engine put the list, when it is over the list.
 pub(super) fn aim(x: i32, y: i32, scale: f32) -> (i32, i32) {
     let popup = popup();
     if !popup.shown || popup.view.width == 0 {
-        return (x, y);
+        return (0, 0);
     }
     let at = popup.placed(scale);
     if !at.contains(x, y) {
-        return (x, y);
+        return (0, 0);
     }
     let px = |v: i32| (v as f32 * scale).round() as i32;
-    (x + px(popup.asked.x) - at.x, y + px(popup.asked.y) - at.y)
+    (px(popup.asked.x) - at.x, px(popup.asked.y) - at.y)
 }
 
 #[cfg(test)]

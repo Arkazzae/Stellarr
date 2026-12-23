@@ -146,6 +146,14 @@ pub(crate) trait Body: Send {
         pointer: Option<(i32, i32)>,
         handle: &Handle,
     ) -> bool;
+    /// Whether the pointer is a finger from now on.
+    fn by_finger(&mut self, _finger: bool) {}
+    /// A finger over it, for a body that has the fingers itself, as a page
+    /// does: true from the landing of one on to its end. A tap comes as a
+    /// press too, which then only gives it the keyboard.
+    fn finger(&mut self, _area: Rect, _id: u64, _contact: Contact, _at: (f64, f64)) -> bool {
+        false
+    }
     fn cursor(&self, area: Rect, at: (i32, i32)) -> Cursor;
     /// Its stops in Tab order, with their boxes and names, for assistive
     /// tech and for whatever must find them.

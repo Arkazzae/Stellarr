@@ -464,6 +464,30 @@ impl ChatScene {
     pub(crate) fn window_page_at(&self, x: i32, y: i32) -> bool {
         self.window_target_at((x, y)) == Some(Target::Body)
     }
+    /// Tells the page a finger landed on, or the one that has it since. True
+    /// when that page takes fingers itself.
+    pub(crate) fn tell_pages(&mut self, id: u64, contact: Contact, at: (f64, f64)) -> bool {
+        let (x, y) = (at.0.floor() as i32, at.1.floor() as i32);
+        let own = self.own_over((x, y));
+        Side::BOTH.into_iter().any(|side| {
+            let Some(area) = self.parts_on(side).map(|parts| parts.page()) else {
+                return false;
+            };
+            // The ground around a page is the app's.
+            let on_it = own == (side == Side::Own) && area.contains(x, y);
+            if contact == Contact::Lands && !on_it {
+                return false;
+            }
+            let session = self.activity.sessions.on_mut(side);
+            session.is_some_and(|s| s.body.finger(area, id, contact, at))
+        })
+    }
+    /// Tells the activities which pointer is used now.
+    pub(crate) fn pages_by_finger(&mut self, finger: bool) {
+        for s in self.activity.sessions.both_mut() {
+            s.body.by_finger(finger)
+        }
+    }
     /// Over the bar that moves the window, or the corner that sizes it.
     pub(crate) fn window_grip_at(&self, x: i32, y: i32) -> bool {
         let hit = self.window_target_at((x, y));

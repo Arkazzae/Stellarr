@@ -552,6 +552,75 @@ fn a_page_follows_the_pointer_in_the_room_and_in_full_screen() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// What a finger's tap is to the app's own surfaces.
+fn tap(c: &mut ChatScene, (x, y): (i32, i32)) {
+    for event in [Event::Move(x, y), Event::Down, Event::Up, Event::Leave] {
+        c.event(event, 0);
+    }
+}
+
+#[test]
+fn a_page_has_the_fingers_that_land_on_it() {
+    let dir = folder("fingers");
+    let (mut c, _) = scene(1280, 760, Some(Setup::fake(Fake::Normal, &dir, WAIT)));
+    in_call(&mut c);
+    let (handle, _rx, _calls) = Handle::page_fixture("room-1", PAGE, "Tablica");
+    deliver(&mut c, View::Playing(CALL.into(), handle, playing(page(0))));
+    loaded(&mut c);
+    let watch = setup(&c).watch.clone();
+    let area = content(&c);
+    let at = |x: f64, y: f64| (f64::from(area.x) + x, f64::from(area.y) + y);
+    until(&mut c, "a picture of the slot", |_| {
+        *watch.size.lock().unwrap() == (area.width, area.height)
+    });
+    c.pointed_by_finger(true);
+    // Two on the page, each under its own number until it lifts, off the
+    // page too. One beside the page is the app's.
+    let beside = (f64::from(area.x) - 4., f64::from(area.y) + 10.);
+    assert!(!c.page_finger(70, Contact::Lands, beside));
+    assert!(!c.page_finger(70, Contact::Moves, at(10., 10.)));
+    assert!(c.page_finger(71, Contact::Lands, at(30.5, 40.)));
+    assert!(c.page_finger(72, Contact::Lands, at(60., 40.)));
+    assert!(c.page_finger(71, Contact::Moves, at(-9., 41.25)));
+    assert!(c.page_finger(71, Contact::Lifts, at(-9., 41.25)));
+    assert!(c.page_finger(73, Contact::Lands, at(31., 42.)));
+    assert!(c.page_finger(72, Contact::Goes, at(60., 40.)));
+    assert!(!c.page_finger(72, Contact::Moves, at(60., 40.)));
+    let told = [
+        "finger 0 Down 30.5 40",
+        "finger 1 Down 60 40",
+        "finger 0 Move -9 41.25",
+        "finger 0 Up -9 41.25",
+        "finger 0 Down 31 42",
+        "finger 1 Cancel 60 40",
+    ];
+    let fingers = |w: &setup::Watch| {
+        let mut lines = w.lines(1);
+        lines.retain(|l| l.starts_with("finger "));
+        lines
+    };
+    until(&mut c, "the fingers", |_| fingers(&watch).len() >= 6);
+    assert_eq!(fingers(&watch), told);
+    // A tap gives the page the keyboard. The engine makes its press of the
+    // touches, so none goes there beside them.
+    assert!(!session(&c).body.focused());
+    let (x, y) = at(31., 42.);
+    tap(&mut c, (x as i32, y as i32));
+    assert!(c.shell.stage.slot.keys && !c.slot_held());
+    until(&mut c, "the focus", |_| watch.said(1, "focus true"));
+    assert_ne!(picture(&c, (31, 42)), WHITE);
+    assert_eq!(fingers(&watch).len(), 6);
+    // Out of sight the page loses the finger still on it.
+    c.leave_call_view();
+    c.sync_body();
+    until(&mut c, "the loss", |_| {
+        watch.said(1, "finger 0 Cancel 31 42")
+    });
+    assert!(!c.page_finger(73, Contact::Lifts, at(31., 42.)));
+    drop(c);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn keys_reach_a_page_only_while_it_has_the_focus() {
     let dir = folder("keys");
@@ -1253,6 +1322,20 @@ fn a_reload_starts_the_page_again() {
     eprintln!("REPORT stand-in reload {} ms", took.as_millis());
     drop(c);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_engine_is_told_which_pointers_the_computer_has() {
+    let told = |mouse, touch| {
+        let told = setup::pointers(mouse, touch);
+        let numbers = told.split(['=', ',']).filter_map(|n| n.parse::<u32>().ok());
+        numbers.collect::<Vec<_>>()
+    };
+    // All pointers, the main one, the same for hovering, and the fingers.
+    assert_eq!(told(true, false), [4, 4, 2, 2, 0]);
+    assert_eq!(told(true, true), [6, 4, 2, 2, 10]);
+    assert_eq!(told(false, true), [2, 2, 1, 1, 10]);
+    assert_eq!(told(false, false), told(true, false));
 }
 
 /// The press that opened an activity was in the app, where the engine does

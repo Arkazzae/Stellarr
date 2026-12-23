@@ -22,7 +22,7 @@ use stellarr_client::chat_ops::activities::{
 };
 use stellarr_client::voice::level::Meter;
 use stellarr_client::voice::{Cameras, Picture, Shot, Showcase};
-use stellarr_engine::wire::{Button, Pass, Pointer, modifiers};
+use stellarr_engine::wire::{Button, Pass, Pointer, Touch, modifiers};
 use stellarr_engine::{Open, ToHelper};
 use stellarr_ui::input::RawKey;
 use stellarr_ui::paint::Fit;
@@ -56,6 +56,8 @@ const PEEK_GAP: Duration = Duration::from_secs(10);
 /// Presses this close in time and place count up to a double click.
 const CLICK: Duration = Duration::from_millis(500);
 const CLICK_PX: i32 = 4;
+/// As many fingers as a page can have at once.
+const FINGERS: u8 = 10;
 /// The box a page starts in when the app has not given it one.
 const FIRST: (u32, u32) = (960, 540);
 const BACKDROP: Color = rgb(12, 12, 16);
@@ -167,6 +169,14 @@ fn unavailable() -> &'static str {
     language::worker_message(Support::Page.reason())
 }
 
+/// A finger on the page: the window's name for it, the number the page's
+/// engine has it by, and where the engine was last told it is.
+struct Finger {
+    id: u64,
+    number: u8,
+    at: (f32, f32),
+}
+
 pub(in crate::chat_ops) struct PageBody {
     page: Page,
     /// It shows a video provider's player and not an activity.
@@ -207,6 +217,9 @@ pub(in crate::chat_ops) struct PageBody {
     click: Option<(Instant, (i32, i32), u32)>,
     /// Where the helper was last told the pointer is.
     last: (i32, i32),
+    /// The pointer is a finger, and the fingers that are on the page.
+    finger: bool,
+    fingers: Vec<Finger>,
     /// When the page last brought the dock up.
     peeked: Option<Instant>,
     lock: Lock,
@@ -294,6 +307,8 @@ impl PageBody {
             pressed: None,
             click: None,
             last: (0, 0),
+            finger: false,
+            fingers: vec![],
             peeked: None,
             lock: Lock::Free,
             page_full: false,
@@ -331,6 +346,7 @@ impl PageBody {
         self.down.clear();
         self.inside = false;
         self.pressed = None;
+        self.fingers.clear();
         self.peeked = None;
         self.lock = Lock::Free;
         self.page_full = false;
@@ -396,6 +412,19 @@ impl PageBody {
             ((x - area.x) as f32 * k).round() as i32,
             ((y - area.y) as f32 * k).round() as i32,
         )
+    }
+
+    /// Every finger still on the page is taken off it.
+    fn lose_fingers(&mut self) {
+        for finger in std::mem::take(&mut self.fingers) {
+            let ((x, y), number) = (finger.at, finger.number);
+            self.send(ToHelper::Finger {
+                number,
+                x,
+                y,
+                event: Touch::Cancel,
+            })
+        }
     }
 
     fn mouse(&mut self, area: Rect, at: (i32, i32), event: Pointer) {
@@ -614,6 +643,17 @@ impl PageBody {
         {
             self.used = Some(Instant::now());
         }
+        let pointed = matches!(
+            event,
+            Event::Move(..) | Event::Leave | Event::Down | Event::Up | Event::Secondary
+        );
+        if self.finger && pointed {
+            // The engine makes these of the finger itself.
+            if over.is_some() && matches!(event, Event::Down) {
+                self.focus()
+            }
+            return over.is_some();
+        }
         match event {
             // A held pointer stays where it was; the page hears `motion`.
             Event::Move(..) | Event::Leave if self.lock == Lock::Held => true,
@@ -782,6 +822,7 @@ impl Body for PageBody {
     fn shown(&mut self, shown: bool) {
         if !shown {
             self.let_go();
+            self.lose_fingers();
         }
         self.shown = shown;
         if let Some(run) = &self.run {
@@ -865,6 +906,58 @@ impl Body for PageBody {
         _handle: &Handle,
     ) -> bool {
         self.feed(area, event, pointer)
+    }
+    fn by_finger(&mut self, finger: bool) {
+        if finger && !self.finger {
+            // The mouse lets go of what it holds there, and leaves.
+            self.feed(Rect::default(), &Event::Up, None);
+            self.leave();
+        }
+        self.finger = finger;
+    }
+    fn finger(&mut self, area: Rect, id: u64, contact: Contact, at: (f64, f64)) -> bool {
+        if self.live().is_none() {
+            return false;
+        }
+        let known = self.fingers.iter().position(|f| f.id == id);
+        let index = match (known, contact) {
+            (Some(index), _) => index,
+            (None, Contact::Lands) => {
+                let free = |n: &u8| self.fingers.iter().all(|f| f.number != *n);
+                let Some(number) = (0..FINGERS).find(free) else {
+                    return false;
+                };
+                let at = (0.0, 0.0);
+                self.fingers.push(Finger { id, number, at });
+                self.fingers.len() - 1
+            }
+            (None, _) => return false,
+        };
+        if contact != Contact::Moves {
+            self.used = Some(Instant::now());
+        }
+        let k = f64::from(self.size.2);
+        let place = |v: f64, from: i32| ((v - f64::from(from)) * k) as f32;
+        let (x, y) = (place(at.0, area.x), place(at.1, area.y));
+        let finger = &mut self.fingers[index];
+        finger.at = (x, y);
+        let number = finger.number;
+        let event = match contact {
+            Contact::Lands => Touch::Down,
+            Contact::Moves => Touch::Move,
+            Contact::Lifts => Touch::Up,
+            Contact::Goes => Touch::Cancel,
+        };
+        if matches!(contact, Contact::Lifts | Contact::Goes) {
+            self.fingers.remove(index);
+        }
+        self.send(ToHelper::Finger {
+            number,
+            x,
+            y,
+            event,
+        });
+        true
     }
     fn cursor(&self, _area: Rect, _at: (i32, i32)) -> Cursor {
         self.live()

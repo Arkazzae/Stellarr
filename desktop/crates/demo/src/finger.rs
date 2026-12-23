@@ -2,6 +2,16 @@
 //! pointer and has to know first whether it scrolls there or takes hold.
 use super::*;
 
+/// What a window tells of a finger.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Contact {
+    Lands,
+    Moves,
+    Lifts,
+    /// The system took it away.
+    Goes,
+}
+
 impl ChatScene {
     /// The page of an activity, which takes a finger from its landing on and
     /// has gestures of its own.
@@ -11,6 +21,12 @@ impl ChatScene {
             && !self.restart_asked()
             && !self.under_banner(Some((x, y)))
             && (self.window_page_at(x, y) || self.stage_page_at(x, y))
+    }
+    /// Gives a finger to an activity's page it lands on, which has it from
+    /// then on wherever it goes. False for one that no page has.
+    pub fn page_finger(&mut self, id: u64, contact: Contact, at: (f64, f64)) -> bool {
+        let (x, y) = (at.0.floor() as i32, at.1.floor() as i32);
+        (contact != Contact::Lands || self.page_under(x, y)) && self.tell_pages(id, contact, at)
     }
     /// A handle goes along with a finger whichever way it moves, the web's
     /// `touch-action: none`: an activity window's bar and corner, the edges
@@ -41,6 +57,7 @@ impl ChatScene {
     /// Says which pointer is used now, before what it does.
     pub fn pointed_by_finger(&mut self, finger: bool) {
         self.shell.finger = finger;
+        self.pages_by_finger(finger);
     }
     /// Words are typed or selected where the pointer is.
     pub fn field_under(&self) -> bool {

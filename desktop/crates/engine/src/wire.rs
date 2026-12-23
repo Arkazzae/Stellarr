@@ -96,6 +96,16 @@ pub enum Pointer {
     Up(Button, u32),
 }
 
+/// What a finger did on the screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Touch {
+    Down,
+    Move,
+    Up,
+    /// The system or the app took it away: nothing comes of it.
+    Cancel,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum KeyKind {
     /// A key went down; `code` is its Windows virtual key code.
@@ -255,6 +265,14 @@ pub enum ToHelper {
     /// Whether the app's window shows, as a browser tells a page whether its
     /// tab does. Pages take it to show until told.
     Seen(bool),
+    /// One of the fingers on the page, which keeps its number from landing to
+    /// lifting. In physical pixels of the view, parts of them too.
+    Finger {
+        number: u8,
+        x: f32,
+        y: f32,
+        event: Touch,
+    },
 }
 
 /// What a video or a sound of a page did, for the app's log.
@@ -643,6 +661,20 @@ impl Message for ToHelper {
             ToHelper::Seen(seen) => {
                 o.u8(17).bool(*seen);
             }
+            ToHelper::Finger {
+                number,
+                x,
+                y,
+                event,
+            } => {
+                let event = match event {
+                    Touch::Down => 0,
+                    Touch::Move => 1,
+                    Touch::Up => 2,
+                    Touch::Cancel => 3,
+                };
+                o.u8(19).u8(*number).f32(*x).f32(*y).u8(event);
+            }
         }
         o.0
     }
@@ -754,6 +786,18 @@ impl Message for ToHelper {
             16 => ToHelper::LeaveFullscreen,
             17 => ToHelper::Seen(i.bool()?),
             18 => ToHelper::Start { apart: i.str()? },
+            19 => ToHelper::Finger {
+                number: i.u8()?,
+                x: i.f32()?,
+                y: i.f32()?,
+                event: match i.u8()? {
+                    0 => Touch::Down,
+                    1 => Touch::Move,
+                    2 => Touch::Up,
+                    3 => Touch::Cancel,
+                    _ => return Err(invalid("finger")),
+                },
+            },
             _ => return Err(invalid("tag")),
         };
         i.end()?;
@@ -1154,6 +1198,14 @@ mod tests {
         round(ToHelper::Motion { dx: -3.5, dy: 12.0 });
         round(ToHelper::LeaveFullscreen);
         round(ToHelper::Seen(false));
+        for event in [Touch::Down, Touch::Move, Touch::Up, Touch::Cancel] {
+            round(ToHelper::Finger {
+                number: 3,
+                x: 10.25,
+                y: -0.5,
+                event,
+            });
+        }
         round(FromHelper::Hello {
             protocol: PROTOCOL,
             engine: "158".into(),

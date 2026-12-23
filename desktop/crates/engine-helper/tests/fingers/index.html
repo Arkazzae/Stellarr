@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<title>Fingers</title>
+<style>
+  body { margin: 0; background: #20203a; color: #fff; font: 14px sans-serif; overflow: hidden }
+  .c { position: absolute; box-sizing: border-box }
+  #pad { left: 20px; top: 20px; width: 200px; height: 200px; background: #334455; touch-action: none }
+  #tap { left: 240px; top: 20px; width: 160px; height: 60px }
+  #word { left: 240px; top: 120px; width: 160px; font-size: 30px; line-height: 40px }
+  #list { left: 20px; top: 240px; width: 360px; height: 340px; overflow: auto; background: #111 }
+  #list div { height: 6000px; background: repeating-linear-gradient(#111 0 40px, #333 40px 80px) }
+  #pick { left: 420px; top: 20px; width: 200px; height: 30px }
+  #pick option { background: rgb(12, 200, 34); color: #000 }
+  #free { left: 420px; top: 300px; width: 380px; height: 300px; background: rgb(90, 30, 60) }
+</style>
+</head>
+<body>
+<div class="c" id="pad"></div>
+<button class="c" id="tap">tap</button>
+<div class="c" id="word">orbita</div>
+<div class="c" id="list"><div></div></div>
+<select class="c" id="pick">
+  <option>one</option><option>two</option><option>three</option><option>four</option>
+</select>
+<div class="c" id="free"></div>
+<script>
+  // Every finding goes to the console as one line: "probe <what> <json>".
+  const log = (what, value) => console.log("probe " + what + " " + JSON.stringify(value));
+  const el = id => document.getElementById(id);
+
+  const pad = [];
+  for (const kind of ["touchstart", "touchmove", "touchend", "touchcancel"]) {
+    el("pad").addEventListener(kind, e => {
+      const changed = [...e.changedTouches].map(t => [t.clientX, t.clientY]);
+      pad.push([kind, e.touches.length, changed]);
+      log("pad", pad);
+    });
+  }
+  const pointers = [];
+  for (const kind of ["pointerdown", "pointerup", "pointercancel"]) {
+    el("pad").addEventListener(kind, e => {
+      pointers.push([kind, e.pointerType, e.isPrimary]);
+      log("pointers", pointers);
+    });
+  }
+
+  const tapped = [];
+  for (const kind of ["touchstart", "touchend", "mousedown", "mouseup", "click"]) {
+    el("tap").addEventListener(kind, e => {
+      tapped.push(kind);
+      if (kind === "click") log("tapped", [tapped, e.pointerType, document.hasFocus()]);
+    });
+  }
+
+  el("list").addEventListener("scroll", () => log("scrolled", el("list").scrollTop));
+  el("list").addEventListener("scrollend", () => log("rests", el("list").scrollTop));
+  el("pick").addEventListener("change", () => log("pick", el("pick").value));
+  el("word").addEventListener("contextmenu", () => log("menu", true));
+  document.addEventListener("selectionchange", () => log("selected", getSelection().toString()));
+
+  const says = q => matchMedia(q).matches;
+  log("pointer", {
+    points: navigator.maxTouchPoints,
+    coarse: says("(pointer: coarse)"),
+    fine: says("(pointer: fine)"),
+    anyCoarse: says("(any-pointer: coarse)"),
+    anyFine: says("(any-pointer: fine)"),
+    hover: says("(hover: hover)"),
+    anyHover: says("(any-hover: hover)"),
+  });
+  log("ready", true);
+</script>
+</body>
+</html>

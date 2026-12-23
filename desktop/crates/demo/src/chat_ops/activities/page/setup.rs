@@ -70,16 +70,38 @@ pub(super) fn sandbox() -> bool {
 /// stopping its pictures right after it opens; the helper's watchdog catches
 /// that.
 pub(super) fn engine_switches() -> Vec<String> {
-    let mut switches = vec![];
-    if cfg!(target_os = "linux") {
-        switches.push("ozone-platform=headless");
-    }
-    switches.extend([
+    let switches = [
         "disable-gpu-compositing",
         "enable-unsafe-swiftshader",
         "autoplay-policy=no-user-gesture-required",
-    ]);
-    switches.into_iter().map(String::from).collect()
+    ];
+    #[allow(unused_mut)]
+    let mut switches = switches.map(String::from).to_vec();
+    #[cfg(target_os = "linux")]
+    {
+        switches.push("ozone-platform=headless".into());
+        let (mouse, touch) = stellarr_client::system::pointers();
+        switches.push(pointers(mouse, touch));
+    }
+    switches
+}
+
+/// Without a display the engine finds neither a mouse nor a touch screen, so
+/// the app tells it what the computer has, which pages ask with
+/// `(hover: hover)`, `(pointer: coarse)` and `navigator.maxTouchPoints`. In
+/// Chromium's numbers, a mouse before a touch screen as it has them; where
+/// neither is known, there is a mouse.
+#[cfg(any(target_os = "linux", test))]
+pub(super) fn pointers(mouse: bool, touch: bool) -> String {
+    let mouse = mouse || !touch;
+    let (fine, coarse) = (4, 2);
+    let main = if mouse { fine } else { coarse };
+    let all = main | if touch { coarse } else { 0 };
+    let hover = if mouse { 2 } else { 1 };
+    let points = if touch { 10 } else { 0 };
+    format!(
+        "blink-settings=availablePointerTypes={all},primaryPointerType={main},availableHoverTypes={hover},primaryHoverType={hover},maxTouchPoints={points}"
+    )
 }
 
 /// What a video provider's player adds: its peer connections stay out of the

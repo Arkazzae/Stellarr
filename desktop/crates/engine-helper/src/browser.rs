@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{LazyLock, Mutex};
 #[cfg(not(target_os = "macos"))]
 use stellarr_engine::wire::KeyKind;
-use stellarr_engine::wire::{self, FromHelper, Pointer, Rect, ToHelper};
+use stellarr_engine::wire::{self, FromHelper, Pointer, Rect, ToHelper, Touch};
 
 mod inject;
 #[cfg(target_os = "macos")]
@@ -1182,11 +1182,87 @@ fn not_created(why: &str) {
 
 fn mouse(x: i32, y: i32, modifiers: u32) -> cef::cef_mouse_event_t {
     let scale = state().view.lock().unwrap().scale;
-    let (x, y) = popup::aim(x, y, scale);
+    let (dx, dy) = popup::aim(x, y, scale);
     cef::cef_mouse_event_t {
-        x: (x as f32 / scale).round() as c_int,
-        y: (y as f32 / scale).round() as c_int,
+        x: ((x + dx) as f32 / scale).round() as c_int,
+        y: ((y + dy) as f32 / scale).round() as c_int,
         modifiers,
+    }
+}
+
+/// The fingers on the page.
+struct Fingers {
+    /// How far each is moved, which is as far as its landing was: one that
+    /// landed on a list belongs to the list wherever it goes.
+    moved: [(i32, i32); 16],
+    /// Those that are down, a bit each.
+    down: u16,
+    /// One went somewhere since the first of them landed.
+    pushed: bool,
+}
+
+static FINGERS: Mutex<Fingers> = Mutex::new(Fingers {
+    moved: [(0, 0); 16],
+    down: 0,
+    pushed: false,
+});
+
+/// A finger as the engine takes it. The engine makes of it what a browser
+/// does: the page's touch and pointer events, a tap's click, scrolling, a
+/// pinch and what holding still brings.
+fn finger(number: u8, x: f32, y: f32, event: Touch) -> Option<cef::cef_touch_event_t> {
+    let scale = state().view.lock().unwrap().scale;
+    let mut fingers = FINGERS.lock().unwrap();
+    let moved = fingers.moved.get_mut(usize::from(number))?;
+    if event == Touch::Down {
+        *moved = popup::aim(x.floor() as i32, y.floor() as i32, scale);
+    }
+    let (dx, dy) = *moved;
+    match event {
+        Touch::Down => {
+            fingers.pushed &= fingers.down != 0;
+            fingers.down |= 1u16 << number;
+        }
+        Touch::Move => fingers.pushed = true,
+        Touch::Up | Touch::Cancel => fingers.down &= !(1u16 << number),
+    }
+    let (x, y) = ((x + dx as f32) / scale, (y + dy as f32) / scale);
+    Some(touch(number, x, y, event))
+}
+
+/// A touch at a place in CSS pixels.
+fn touch(number: u8, x: f32, y: f32, event: Touch) -> cef::cef_touch_event_t {
+    let mut touch: cef::cef_touch_event_t = zeroed();
+    touch.id = number.into();
+    (touch.x, touch.y) = (x, y);
+    // How broad and how firm it is, no window says: what the specifications
+    // of touch and pointer events have for that.
+    (touch.radius_x, touch.radius_y) = (1.0, 1.0);
+    touch.pressure = 0.5;
+    touch.type_ = match event {
+        Touch::Down => cef::CEF_TET_PRESSED,
+        Touch::Move => cef::CEF_TET_MOVED,
+        Touch::Up => cef::CEF_TET_RELEASED,
+        Touch::Cancel => cef::CEF_TET_CANCELLED,
+    };
+    touch.pointer_type = cef::CEF_POINTER_TYPE_TOUCH;
+    touch
+}
+
+/// Whether the last finger just left the page after it pushed something.
+fn let_go() -> bool {
+    let mut fingers = FINGERS.lock().unwrap();
+    fingers.down == 0 && std::mem::take(&mut fingers.pushed) && !popup::shows()
+}
+
+/// Ends what a finger pushed. The engine would let it run on, but in a frame
+/// with a process of its own, as an activity's is, it neither moves it nor
+/// ends the run, and takes the next tap for the one that stops it. So a finger
+/// comes down beside the page, where nothing hears of it, and stops it there.
+fn stop_run(host: *mut cef::cef_browser_host_t) {
+    for event in [Touch::Down, Touch::Cancel] {
+        // SAFETY: a live host on the UI thread; the event is lent.
+        unsafe { call!(host.send_touch_event(&touch(0, -100.0, -100.0, event))) }
     }
 }
 
@@ -1283,6 +1359,19 @@ pub(crate) fn handle(message: ToHelper) {
             } => {
                 let at = mouse(x, y, modifiers);
                 call!(host.send_mouse_wheel_event(&at, dx, dy));
+            }
+            ToHelper::Finger {
+                number,
+                x,
+                y,
+                event,
+            } => {
+                if let Some(touch) = finger(number, x, y, event) {
+                    call!(host.send_touch_event(&touch));
+                    if let_go() {
+                        stop_run(host)
+                    }
+                }
             }
             #[cfg(target_os = "macos")]
             ToHelper::Key(key) => macos::press(host, &key),

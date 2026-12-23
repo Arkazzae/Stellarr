@@ -264,6 +264,8 @@ Known differences:
 - Such an activity starts no service worker, cannot lead its frame to another address, and needs a certificate that browsers accept for its address, also when you accepted the server's own by hand.
 - The preview for authors of activities runs in the web's development server, not in the app.
 - Pages do not play H.264 or AAC.
+- In a page a list stops when the finger lifts; a browser lets it run on.
+- A finger held on a page's text selects the word, without the browser's handles to move the ends.
 
 ## Text
 
@@ -300,7 +302,6 @@ Known differences:
 
 - At 150 % long settings panes end 1 to 8 device pixels low and lines of messages stand 1 to 2 pixels high.
 - Windows' setting for lines per wheel notch is not read. The call's own window and picture in picture take a notch at once.
-- A finger in an activity's page acts as a mouse.
 - A finger held on the words of a profile card selects nothing, where a browser selects the word.
 - Under 320 × 300 px the view's top left part shows, and a window past the GPU's largest texture shows the part that fits.
 
