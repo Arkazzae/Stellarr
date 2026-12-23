@@ -2126,7 +2126,6 @@ fn led_to(origin: &str) -> Login {
         origin: origin.into(),
         code: "Ab_9".into(),
         url: format!("{origin}/invite/Ab_9"),
-        shown: "wpadnij".into(),
     };
     Login::invited(420, 680, invite, "https://czat.example".into())
 }

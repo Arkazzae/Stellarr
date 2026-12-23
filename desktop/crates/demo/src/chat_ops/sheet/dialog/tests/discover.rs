@@ -241,9 +241,9 @@ fn an_invite_link_to_another_address_asks_it_before_the_browser() {
     let named = (invite.origin.as_str(), invite.code.as_str());
     assert_eq!(named, ("https://inny.example", "abc123"));
     assert!(!s.sheet.open && !s.tools.is_open());
-    // It is no Stellarr instance: the link goes the way of any other.
-    s.follow_page(invite.url, &invite.shown);
-    assert_eq!(s.take_action(), Some(Action::OpenWeb(url.into())));
+    // Words that name another address are asked about before this one is.
+    s.follow_link(url.into(), "https://czat.example");
+    assert!(s.take_action().is_none() && s.tools.is_open());
 }
 
 #[test]

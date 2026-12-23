@@ -1249,8 +1249,7 @@ impl Session {
             let from = self.origin.clone();
             self.login = Some(Login::invited(self.w, self.h, invite, from));
         } else {
-            chat.follow_page(invite.url, &invite.shown);
-            self.perform(now, false);
+            self.act(now, Action::OpenWeb(invite.url), false);
         }
         true
     }

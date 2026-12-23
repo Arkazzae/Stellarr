@@ -10,8 +10,6 @@ pub struct Invite {
     pub origin: String,
     pub code: String,
     pub url: String,
-    /// The words that carry it.
-    pub shown: String,
 }
 
 /// How the person came to the address page.
