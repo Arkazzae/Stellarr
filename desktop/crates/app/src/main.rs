@@ -1943,6 +1943,9 @@ impl State {
                 uploaded,
                 scene.shortcut_scene().map(|chat| chat.scrolled_to()),
             );
+            if let Some(room) = scene.shortcut_scene().and_then(|chat| chat.empty_room()) {
+                pacing.empty(room)
+            }
         }
         let mut done = false;
         match mode {

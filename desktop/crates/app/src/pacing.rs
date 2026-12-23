@@ -305,6 +305,14 @@ impl Pacing {
         &self.rooms
     }
 
+    /// The open room has no messages. A person opened it: the script sends
+    /// those of its rooms by itself, as it does the first one's.
+    pub fn empty(&self, room: usize) {
+        if self.by_hand && self.asked > 0 {
+            self.rooms.opened(room)
+        }
+    }
+
     /// Brings the window over all others, where it stays, so that neither the
     /// shell it was started from nor a click elsewhere covers it. The script
     /// begins once it shows. A person's window stays an ordinary one, and is

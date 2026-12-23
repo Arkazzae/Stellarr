@@ -4,7 +4,11 @@
 //! picture is made on a thread of its own once the scene asks for it.
 use super::Step;
 use crate::{Wake, session};
-use std::{collections::HashSet, sync::Arc, time::Duration};
+use std::{
+    collections::HashSet,
+    sync::{Arc, Mutex, PoisonError},
+    time::Duration,
+};
 use stellarr_client::{
     Message,
     chat_ops::{Attachment, Embed},
@@ -33,6 +37,8 @@ const CODE: &str = "Tak liczę czas naświetlania:\n```rust\nlet czas = 500. / (
 pub struct Rooms {
     messages: [Vec<Arc<Message>>; 3],
     wants: Wants,
+    /// A room a person opened, whose messages are still to come.
+    opened: Arc<Mutex<Option<usize>>>,
 }
 
 impl Rooms {
@@ -40,16 +46,21 @@ impl Rooms {
         Self {
             messages: [0, 1, 2].map(|room| (0..MESSAGES).map(|n| message(room, n)).collect()),
             wants: Wants::new().0,
+            opened: Default::default(),
         }
     }
 
     /// Answers what a scene of them asks for, for as long as the app runs.
     pub fn answer(&self, wake: EventLoopProxy<Wake>) {
-        let asked = self.wants.clone();
+        let (asked, opened) = (self.wants.clone(), self.opened.clone());
         std::thread::spawn(move || {
             let mut sent = HashSet::new();
             loop {
                 std::thread::sleep(ANSWER);
+                let room = opened.lock().unwrap_or_else(PoisonError::into_inner).take();
+                if room.is_some_and(|room| wake.send_event(Wake::Pace(Step::Room(room))).is_err()) {
+                    return;
+                }
                 let list = asked.list();
                 sent.retain(|path| list.contains(path));
                 for path in list {
@@ -73,6 +84,12 @@ impl Rooms {
         let mut scene = ChatScene::connected(width, height, "Klub".into(), "Ja".into(), names);
         scene.picture_wants(self.wants.clone());
         scene
+    }
+
+    /// A person opened a room, which is empty until [Rooms::answer] sends its
+    /// messages.
+    pub fn opened(&self, room: usize) {
+        *self.opened.lock().unwrap_or_else(PoisonError::into_inner) = Some(room);
     }
 
     /// The messages of a room have come.

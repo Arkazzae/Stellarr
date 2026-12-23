@@ -330,6 +330,10 @@ impl ChatScene {
     pub fn scrolled_to(&self) -> u64 {
         self.room().timeline.offset()
     }
+    /// The open room while it has no messages, for `--pacing` to bring them.
+    pub fn empty_room(&self) -> Option<usize> {
+        self.room().messages.is_empty().then_some(self.active)
+    }
     /// A view `--pacing` goes to, as a press brings it: a room, or the
     /// settings, which without one open or close.
     pub fn turn_view(&mut self, room: Option<usize>) {
