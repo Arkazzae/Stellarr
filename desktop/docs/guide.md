@@ -342,7 +342,8 @@ In a direct call the other person fills the stage with the call time, and you si
 - **Dodaj dźwięk** optionally includes the default output of the entire system, including other applications and potentially this call. Microphone mute does not stop that audio.
 - The camera and a shared screen can run together and stay active until stopped, also after you leave the call's room. Use the lit camera or screen button in the dock or the call bar, or Ctrl+Shift+X, to end capture.
 - Every voice setting is saved as you change it: on this computer, and on your account for the web and your other computers, except the chosen devices and the microphone's mode.
-- A saved or chosen microphone, speaker or camera that will not open, or goes away during the call, gives way to the system's device and the call goes on. A call on the system's own device follows it when a device is plugged in or out; a chosen one stays.
+- A microphone or speaker chosen during a call takes over once it is open, and you are heard on the one before until then. A microphone that does not open says so and leaves you on the one before.
+- A saved microphone, speaker or camera that will not open, or one that goes away during the call, gives way to the system's device and the call goes on. A call on the system's own device follows it when a device is plugged in or out; a chosen one stays.
 - Voices are mono Opus at 48 kHz. The sound of a shared screen is stereo, at the web's 160 kbps.
 
 See the [media guide](media.md) for privacy, source selection, quality and platform details.

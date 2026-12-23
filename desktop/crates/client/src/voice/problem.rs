@@ -8,6 +8,10 @@ use super::{
 /// on with the system's.
 pub(super) const SWITCHED: &str =
     "Wybrany mikrofon jest niedostępny. Rozmowa korzysta z domyślnego mikrofonu systemu.";
+/// The microphone just chosen would not open, and the call goes on with the
+/// one before it (voiceClient.micSwapFailed).
+pub(super) const KEPT: &str =
+    "Nie udało się przełączyć mikrofonu. Poprzedni mikrofon nadal działa.";
 /// The call could not replace its lost media session, and keeps its seat
 /// (voiceClient.mediaServerLost).
 pub(super) const MEDIA_LOST: &str = "Utracono połączenie z serwerem mediów. Połącz się ponownie.";
@@ -160,9 +164,11 @@ impl Problem {
     /// It has happened and is over, or was put right already, where the
     /// others last for as long as their notice stands.
     pub fn passing(&self) -> bool {
-        matches!(self.kind, Kind::Camera | Kind::Screen)
-            || self.message == SWITCHED
-            || self.server_ended()
+        matches!(self.kind, Kind::Camera | Kind::Screen) || self.recovered() || self.server_ended()
+    }
+    /// A microphone did not open or went away, and the call has another.
+    pub(super) fn recovered(&self) -> bool {
+        [SWITCHED, KEPT].contains(&self.message)
     }
     /// The system keeps the microphone from the app, as the web's
     /// `mic-denied`.
@@ -175,7 +181,7 @@ impl Problem {
     pub fn specific(&self) -> bool {
         matches!(self.kind, Kind::Camera | Kind::Screen | Kind::Encryption)
             || self.denied()
-            || self.message == SWITCHED
+            || self.recovered()
             || self.message == MEDIA_LOST
             || self.kind == Kind::Signaling
                 && ![CONNECT, UNFOLLOWED, crate::NETWORK, crate::INVALID].contains(&self.message)
@@ -216,7 +222,11 @@ fn failures_read_as_the_web_kinds() {
     assert_eq!(Problem::ended(CONNECT, direct).kind, Kind::Signaling);
     let camera = Problem::video(Source::Camera, "x");
     assert!(camera.kind == Kind::Camera && camera.seat.is_none() && camera.specific());
-    assert!(camera.passing() && Problem::device(SWITCHED).passing());
+    assert!(camera.passing());
+    for message in [SWITCHED, KEPT] {
+        let over = Problem::device(message);
+        assert!(over.passing() && over.specific());
+    }
     assert!(!Problem::device(DEVICE).passing() && !Problem::unheard(room()).passing());
     // A media server lost for good says so, and offers the seat back.
     let lost = Problem::media_lost(room());

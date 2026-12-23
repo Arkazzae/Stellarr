@@ -37,6 +37,14 @@ fn way(name: &str) -> Option<(usize, &str)> {
     Some((rank, card))
 }
 
+/// Whether two names, none being the system's own, may be ways into one card.
+pub(super) fn may_be_one(a: Option<&str>, b: Option<&str>) -> bool {
+    fn card(name: Option<&str>) -> Option<&str> {
+        Some(way(name?)?.1)
+    }
+    card(a).zip(card(b)).is_none_or(|(a, b)| a == b)
+}
+
 /// The real devices among `names` and what each is called, sorted by that.
 /// Of a device's description only the first line is its name, "card, device";
 /// the second says what the way in is for.
@@ -166,6 +174,15 @@ mod tests {
                 ("USB Headset, USB Audio (2)", "front:CARD=Headset_1,DEV=0"),
             ]
         );
+    }
+
+    #[test]
+    fn a_cards_ways_in_are_taken_for_one_and_the_systems_for_any() {
+        let (front, plug) = ("front:CARD=Headset,DEV=0", "plughw:CARD=Headset,DEV=0");
+        assert!(may_be_one(Some(front), Some(plug)));
+        assert!(may_be_one(Some(front), None) && may_be_one(None, None));
+        assert!(may_be_one(Some("pulse"), Some(front)));
+        assert!(!may_be_one(Some(front), Some("front:CARD=Headset_1,DEV=0")));
     }
 
     #[test]

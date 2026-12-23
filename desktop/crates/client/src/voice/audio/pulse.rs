@@ -102,6 +102,10 @@ impl Drop for Stream {
 pub(super) fn reached() -> bool {
     ask(Job::Reach).unwrap_or(false)
 }
+/// Whether one has answered since the app started, without asking now.
+pub(super) fn known() -> bool {
+    KNOWN.load(Ordering::Relaxed)
+}
 /// The server's devices, or none when it does not answer now.
 pub(super) fn list() -> Option<Listing> {
     ask(Job::List).flatten()
@@ -256,7 +260,7 @@ impl Desk {
     fn answer(&mut self, job: Job) {
         match job {
             Job::Reach(answer) => {
-                let _ = answer.send(self.reach() || KNOWN.load(Ordering::Relaxed));
+                let _ = answer.send(self.reach() || known());
             }
             Job::List(answer) => {
                 let _ = answer.send(self.list());

@@ -3,8 +3,9 @@
 //! device that fails gives way or is retried; only a join's first
 //! microphone may end the call, as on the web. Opens are asked for and
 //! answered later, off the call's loop; an answer to an open the call has
-//! since given up on is dropped. On the system's route the call follows the
-//! system to another device of its own, as a browser's default device does.
+//! since given up on is dropped. The stream there is goes on until another
+//! takes its place. On the system's route the call follows the system to
+//! another device of its own, as a browser's default device does.
 use super::{
     super::{
         devices::Fallback,
@@ -31,6 +32,7 @@ struct Asked {
 
 pub(in crate::voice) struct Side<S> {
     pub route: Route,
+    /// It goes on while another device opens.
     pub stream: Option<S>,
     /// The open stream's ticket and the flag its error callback raises.
     ticket: u64,
@@ -56,10 +58,12 @@ impl<S> Side<S> {
         self.give_up();
         self.route.close();
     }
-    /// The person chose another device: the next `keep` opens it.
-    pub fn choose(&mut self, device: Option<String>) {
-        self.close();
-        let _ = self.route.choose(device);
+    /// The person chose another device: it is asked for at once if the call
+    /// wants one now.
+    pub fn choose(&mut self, device: Option<String>, ask: Ask<'_>) {
+        self.give_up();
+        let step = self.route.choose(device);
+        let _ = self.settle(step, ask, &mut vec![]);
     }
     /// Keeps the device open while the call wants it: asks for it, asks
     /// again for a failed one, or retries once a pause is over. An open
@@ -73,13 +77,10 @@ impl<S> Side<S> {
         ask: Ask<'_>,
         changes: &mut Vec<Fallback>,
     ) -> Option<Failure> {
-        let step = if self.stream.is_some() {
-            if !self.failed.load(Ordering::Relaxed) {
-                return None;
-            }
+        let step = if self.stream.is_some() && self.failed.load(Ordering::Relaxed) {
             self.stream = None;
             self.route.lost(self.ticket, now)
-        } else if self.asked.is_some() {
+        } else if self.stream.is_some() || self.asked.is_some() {
             return None;
         } else {
             let step = self.route.want(joining);
@@ -144,7 +145,7 @@ impl<S> Side<S> {
             self.route.inventory(names)
         };
         if step.open.is_none() && moved && self.stream.is_some() && self.route.chosen().is_none() {
-            step = self.route.choose(None);
+            step = self.route.reopen();
         }
         let _ = self.settle(step, ask, changes);
     }
@@ -162,6 +163,7 @@ impl<S> Side<S> {
             Some(Notice::Missing(_) | Notice::Lost(_)) => Some(Fallback::Switched),
             Some(Notice::Unavailable | Notice::Denied) => Some(Fallback::Unavailable),
             Some(Notice::Back) => Some(Fallback::Back),
+            Some(Notice::Kept { tried, device }) => Some(Fallback::Kept { tried, device }),
             None if step.forget => Some(Fallback::Forgotten),
             None => None,
         });
@@ -169,8 +171,9 @@ impl<S> Side<S> {
             return step.abort;
         }
         if let Some(open) = step.open {
-            // One stream at a time: what it replaces closes first.
-            self.stream = None;
+            if !open.beside {
+                self.stream = None;
+            }
             self.give_up();
             let asked = Asked {
                 ticket: open.ticket,
@@ -367,14 +370,15 @@ mod tests {
     }
 
     #[test]
-    fn a_choice_opens_on_the_next_keep_without_a_word() {
+    fn a_choice_opens_beside_the_one_in_use_without_a_word() {
         let t = Instant::now();
         let mut host = Host::with(&[None, Some("USB")]);
         let mut mic = Side::<()>::new(Route::microphone(None));
         let mut changes = vec![];
         host.keep(&mut mic, true, t, &mut changes);
-        mic.choose(Some("USB".into()));
-        assert!(mic.stream.is_none());
+        // The one in use goes on until the other is open.
+        host.choose(&mut mic, Some("USB"));
+        assert!(mic.stream.is_some() && mic.waiting() && host.opened.len() == 1);
         host.keep(&mut mic, false, t, &mut changes);
         assert_eq!((host.last(), changes.len()), (Some(Some("USB")), 0));
         // A stream closed for a mute fails no more: its flag is forgotten.
@@ -411,8 +415,7 @@ mod tests {
         // Nor is one asked for before the person chose another device.
         mic.keep(false, t, &mut |r| asked.push_back(r), &mut changes);
         let before = asked.pop_front().unwrap();
-        mic.choose(Some("USB".into()));
-        mic.keep(false, t, &mut |r| asked.push_back(r), &mut changes);
+        mic.choose(Some("USB".into()), &mut |r| asked.push_back(r));
         let chosen = asked.pop_front().unwrap();
         assert_eq!(chosen.device.as_deref(), Some("USB"));
         mic.opened(
@@ -432,15 +435,55 @@ mod tests {
             &mut changes,
         );
         assert_eq!(Rc::strong_count(&usb), 2);
-        // While one waits, keeping asks for nothing more.
-        mic.choose(None);
+        // While one waits, keeping asks for nothing more, and the one in use
+        // goes on.
+        mic.choose(None, &mut |r| asked.push_back(r));
         mic.keep(false, t, &mut |r| asked.push_back(r), &mut changes);
-        mic.keep(false, t, &mut |r| asked.push_back(r), &mut changes);
-        assert_eq!((asked.len(), Rc::strong_count(&usb)), (1, 1));
+        assert_eq!((asked.len(), Rc::strong_count(&usb)), (1, 2));
+        // It closes as soon as the other is open.
+        let system = asked.pop_front().unwrap();
+        let mut ask = |r| asked.push_back(r);
+        mic.opened(system.ticket, Some(Rc::new(())), t, &mut ask, &mut changes);
+        assert_eq!(Rc::strong_count(&usb), 1);
+        // Muted, neither the one in use nor the one on its way stays.
+        mic.choose(Some("USB".into()), &mut |r| asked.push_back(r));
+        mic.close();
+        assert!(mic.stream.is_none() && !mic.waiting());
+        assert!(!asked.pop_front().unwrap().wanted.load(Ordering::Relaxed));
         assert!(changes.is_empty());
     }
 
+    #[test]
+    fn a_microphone_that_will_not_open_leaves_the_call_on_the_one_before() {
+        let t = Instant::now();
+        let mut host = Host::with(&[None, Some("USB")]);
+        let mut mic = Side::<()>::new(Route::microphone(Some("USB".into())));
+        let mut changes = vec![];
+        host.keep(&mut mic, true, t, &mut changes);
+        host.choose(&mut mic, Some("gone"));
+        host.keep(&mut mic, false, t, &mut changes);
+        assert_eq!((host.last(), host.opened.len()), (Some(Some("USB")), 1));
+        assert!(mic.stream.is_some());
+        let kept = Fallback::Kept {
+            tried: Some("gone".into()),
+            device: Some("USB".into()),
+        };
+        assert_eq!(changes, [kept]);
+        assert_eq!(mic.route.chosen(), Some("USB"));
+        // Its own trouble is noticed as before, also while another opens.
+        host.choose(&mut mic, Some("gone"));
+        host.unplug(Some("USB"));
+        host.keep(&mut mic, false, t, &mut changes);
+        assert_eq!(
+            (host.last(), &changes[1..]),
+            (Some(None), &[Fallback::Switched][..])
+        );
+    }
+
     impl Host {
+        fn choose(&mut self, side: &mut Side<()>, name: Option<&str>) {
+            side.choose(name.map(str::to_owned), &mut |r| self.asked.push_back(r));
+        }
         /// Lists the devices to a side as the device thread does, then
         /// answers what it asked for.
         fn inventory(
@@ -477,7 +520,7 @@ mod tests {
         }
         assert_eq!((host.opened.len(), changes.len()), (1, 0));
         // A chosen one that goes gives way as anywhere.
-        speaker.choose(Some("USB".into()));
+        host.choose(&mut speaker, Some("USB"));
         host.keep(&mut speaker, false, t, &mut changes);
         host.inventory(&mut speaker, &["Dock", "USB"], Some("Dock"), &mut changes);
         assert_eq!((host.opened.len(), changes.len()), (2, 0));
@@ -508,12 +551,12 @@ mod tests {
         host.inventory(&mut speaker, &["Built-in"], Some("Built-in"), &mut changes);
         assert_eq!(host.opened.len(), 1);
         // The system moving to another device of its own moves the call, and
-        // the stream it leaves closes before the next is asked for.
+        // the stream it leaves goes on until the next is open.
         let mut asked = VecDeque::new();
         let (names, system) = (vec!["Built-in".to_string()], Some("Dock".to_string()));
         let mut ask = |r| asked.push_back(r);
         speaker.inventory(names, system, false, &mut ask, &mut changes);
-        assert!(speaker.stream.is_none() && asked.len() == 1);
+        assert!(speaker.stream.is_some() && asked.len() == 1);
         host.asked = asked;
         host.answer(&mut speaker, t, &mut changes);
         assert!(speaker.stream.is_some());

@@ -121,6 +121,7 @@ messages! {
     ("Urządzenie audio jest niedostępne. Sprawdź uprawnienia i ustawienia systemu.", "Audio device unavailable. Check permissions and system settings.", "Audiogerät nicht verfügbar. Rechte und Systemeinstellungen prüfen."),
     ("Dostęp do mikrofonu został zablokowany. Zezwól na niego w ustawieniach systemu i spróbuj ponownie.", "Microphone access was blocked. Allow it in your system settings and try again.", "Der Mikrofonzugriff wurde blockiert. Erlaube ihn in den Systemeinstellungen und versuche es erneut."),
     ("Wybrany mikrofon jest niedostępny. Rozmowa korzysta z domyślnego mikrofonu systemu.", "The selected microphone is unavailable. The call uses the system's default microphone.", "Das gewählte Mikrofon ist nicht verfügbar. Der Anruf nutzt das Standardmikrofon des Systems."),
+    ("Nie udało się przełączyć mikrofonu. Poprzedni mikrofon nadal działa.", "Could not switch the microphone. The previous microphone still works.", "Das Mikrofon konnte nicht gewechselt werden. Das vorherige Mikrofon funktioniert noch."),
     ("Nie udało się przełączyć kanału głosowego. Dołącz ponownie.", "Could not switch voice channels. Join again.", "Der Sprachkanal konnte nicht gewechselt werden. Treten Sie erneut bei."),
     ("Połączenie głosowe zostało zakończone.", "Voice session ended.", "Sprachverbindung beendet."),
     ("Nie udało się wrócić do kanału głosowego. Spróbuj dołączyć ponownie.", "Could not return to the voice channel. Try joining again.", "Ich konnte nicht zum Sprachkanal zurückkehren. Versuchen Sie, wieder beizutreten."),

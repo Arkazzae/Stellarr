@@ -83,8 +83,8 @@ impl Default for Devices {
             opener::DEVICES.watch(&answer);
         }
         Self {
-            speaker: side::Side::new(Route::speaker(None)),
-            microphone: side::Side::new(Route::microphone(None)),
+            speaker: side::Side::new(Route::speaker(None).exclusive(port::one_at_a_time)),
+            microphone: side::Side::new(Route::microphone(None).exclusive(port::one_at_a_time)),
             chosen: Default::default(),
             input_epoch: 0,
             started: false,
@@ -168,25 +168,25 @@ pub(super) mod stand_in {
         });
     }
 }
-/// Moves a side to the person's choice, or reopens it for `reopen`. A choice
-/// the call has already made itself, by giving way to the system's device,
-/// opens nothing again. Whether the side was closed for it.
+/// Moves a side to the person's choice. A choice the call has already made
+/// itself, by giving way to the system's device or going back to the one
+/// before, opens nothing again. `reopen` closes what is open first, as a mute
+/// does that came and went between two looks.
 fn follow<S>(
     side: &mut side::Side<S>,
     chosen: &mut Option<String>,
     selected: &Option<String>,
     reopen: bool,
-) -> bool {
+    ask: side::Ask<'_>,
+) {
     let chose = *chosen != *selected && selected.as_deref() != side.route.chosen();
     chosen.clone_from(selected);
-    if chose {
-        side.choose(selected.clone());
-    } else if reopen {
+    if reopen {
         side.close();
-    } else {
-        return false;
     }
-    true
+    if chose {
+        side.choose(selected.clone(), ask);
+    }
 }
 impl Devices {
     /// Follows the person's choices.
@@ -194,8 +194,23 @@ impl Devices {
         let reopen =
             std::mem::replace(&mut self.input_epoch, routes.input_epoch) != routes.input_epoch;
         let [mic, speaker] = &mut self.chosen;
-        follow(&mut self.microphone, mic, &routes.selected[0], reopen);
-        follow(&mut self.speaker, speaker, &routes.selected[1], false);
+        let answer = &self.answer;
+        let mut ask = asking(answer, true);
+        follow(
+            &mut self.microphone,
+            mic,
+            &routes.selected[0],
+            reopen,
+            &mut ask,
+        );
+        let mut ask = asking(answer, false);
+        follow(
+            &mut self.speaker,
+            speaker,
+            &routes.selected[1],
+            false,
+            &mut ask,
+        );
     }
     /// Opens and closes the devices for the seat's state: the microphone
     /// unless `closed`, whether or not the seat hears. A deafened one keeps

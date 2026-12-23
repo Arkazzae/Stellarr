@@ -289,6 +289,39 @@ fn a_device_the_call_gave_up_is_forgotten_and_the_microphones_told() {
     assert!(ui.problem.is_none());
 }
 
+#[test]
+fn a_microphone_that_will_not_open_leaves_the_choice_on_the_one_before() {
+    let (mut ui, rx) = controls();
+    ui.routes.selected[0] = Some("Headset".into());
+    ui.select(Some(0));
+    ui.update(Update::Connected(1));
+    ui.update(Update::Device(1, DeviceKind::Microphone, Fallback::Back));
+    let kept = |kind, tried: &str, device: &str| {
+        let [tried, device] = [tried, device].map(|name| Some(name.to_owned()));
+        Update::Device(1, kind, Fallback::Kept { tried, device })
+    };
+    ui.choose_device(DeviceKind::Microphone, Some("USB"));
+    ui.update(kept(DeviceKind::Microphone, "USB", "Headset"));
+    let sent = rx.borrow().clone().unwrap();
+    assert_eq!(sent.routes.selected[0].as_deref(), Some("Headset"));
+    let p = ui.problem.clone().unwrap();
+    assert_eq!((p.message, &p.seat), (problem::KEPT, &None));
+    assert!(ui.without_mic().is_none() && ui.current.is_some());
+    // Trying another takes the notice away, and an answer to the one before
+    // it does not undo that choice.
+    ui.choose_device(DeviceKind::Microphone, Some("USB"));
+    assert!(ui.problem.is_none());
+    ui.choose_device(DeviceKind::Microphone, Some("Desk"));
+    ui.update(kept(DeviceKind::Microphone, "USB", "Headset"));
+    assert_eq!(ui.chosen_device(DeviceKind::Microphone), Some("Desk"));
+    assert!(ui.problem.is_none());
+    // The speaker's is only remembered.
+    ui.choose_device(DeviceKind::Speaker, Some("Desk"));
+    ui.update(kept(DeviceKind::Speaker, "Desk", "Screen"));
+    assert_eq!(ui.chosen_device(DeviceKind::Speaker), Some("Screen"));
+    assert!(ui.problem.is_none());
+}
+
 /// The call tells once that no microphone opens. What the person sees goes on
 /// saying it, whatever else goes wrong and is put right meanwhile.
 #[test]

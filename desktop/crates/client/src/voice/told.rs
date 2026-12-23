@@ -163,6 +163,7 @@ impl Told {
                 };
                 let change = match change {
                     Fallback::Switched => "the chosen one is gone, the system's took its place",
+                    Fallback::Kept { .. } => "another did not open, the one before goes on",
                     Fallback::Unavailable => "none opens",
                     Fallback::Denied => "the system keeps it from the app",
                     Fallback::Back => "works again",

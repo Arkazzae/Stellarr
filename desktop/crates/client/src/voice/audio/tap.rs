@@ -9,9 +9,10 @@
 //! shared speaker plays them on the chosen output. A source that runs across
 //! a join moves from one to the other without being routed again.
 use super::{
-    super::media::route::Route,
+    super::media::route::{Clash, Route},
     Flag, MOST_FRAMES, N,
     opener::{Answer, Ask, DEVICES, Request},
+    port,
     side::Side,
     sink::Sink,
     sound::{Pair, Rate},
@@ -287,9 +288,10 @@ pub(in crate::voice) struct Taps {
     /// The chosen speaker; none for the system's.
     chosen: Mutex<Option<String>>,
     device: Open,
+    clash: Clash,
 }
 
-static SHARED: Taps = Taps::new(device);
+static SHARED: Taps = Taps::new(device, port::one_at_a_time);
 
 /// Opens the speaker on the device thread, which holds every stream, and
 /// waits for it: this thread has nothing else to do meanwhile.
@@ -315,7 +317,7 @@ fn device(name: Option<&str>, failed: Flag) -> Option<Device> {
 }
 
 impl Taps {
-    const fn new(device: Open) -> Self {
+    const fn new(device: Open, clash: Clash) -> Self {
         Self {
             list: Mutex::new(List {
                 open: Vec::new(),
@@ -325,6 +327,7 @@ impl Taps {
             calls: AtomicUsize::new(0),
             chosen: Mutex::new(None),
             device,
+            clash,
         }
     }
     pub(in crate::voice) fn open(&'static self, kind: Kind) -> Tap {
@@ -425,7 +428,7 @@ impl Speaker {
         let chosen = lock(&taps.chosen).clone();
         Self {
             taps,
-            side: Side::new(Route::speaker(chosen.clone())),
+            side: Side::new(Route::speaker(chosen.clone()).exclusive(taps.clash)),
             chosen,
             idle: None,
             aside: None,
@@ -458,15 +461,15 @@ impl Speaker {
             return true;
         }
         self.aside = None;
+        let mut asked = Vec::new();
         let chosen = lock(&self.taps.chosen).clone();
         if chosen != self.chosen {
-            self.side.choose(chosen.clone());
+            self.side.choose(chosen.clone(), &mut |r| asked.push(r));
             self.chosen = chosen;
         }
         // Nothing to tell anyone outside a call: a missing choice gives way
         // to the system's speaker and stays saved. Each open is answered
         // before the next look.
-        let mut asked = Vec::new();
         self.side
             .keep(false, now, &mut |r| asked.push(r), &mut vec![]);
         while let Some(r) = asked.pop() {
@@ -502,7 +505,7 @@ impl Taps {
             assert_ne!(name, Some("broken"), "a driver that panics");
             (name != Some("gone")).then(|| Box::new(Fake(PLAYED.with(Clone::clone))) as Device)
         }
-        Box::leak(Box::new(Self::new(device)))
+        Box::leak(Box::new(Self::new(device, |_, _| false)))
     }
     /// Its shared speaker, which the test steps.
     pub(in crate::voice) fn speaker(&'static self) -> Speaker {

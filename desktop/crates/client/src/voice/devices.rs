@@ -13,11 +13,17 @@ pub enum DeviceKind {
     Camera,
 }
 /// What a call did about a device the person did not change themselves.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Fallback {
     /// The chosen device would not open or went away: the system's took its
     /// place, and the choice is forgotten, as the web forgets it.
     Switched,
+    /// The device `tried` during the call would not open: the one before it,
+    /// `device`, goes on and is the choice again.
+    Kept {
+        tried: Option<String>,
+        device: Option<String>,
+    },
     /// Nothing opens; the call goes on without it and keeps trying.
     Unavailable,
     /// The same, as the system keeps it from the app.
@@ -197,6 +203,10 @@ impl Controller {
         self.routes.selected[kind as usize] = name.map(str::to_owned);
         self.labels[kind as usize] = None;
         self.relabel(kind);
+        // Another try at the microphone ends the notice of the last.
+        if kind == DeviceKind::Microphone && self.problem.as_ref().is_some_and(|p| p.recovered()) {
+            self.settled();
+        }
         if kind == DeviceKind::Camera && self.camera_pending() {
             self.revoke(Source::Camera);
             self.capture = Some(Arc::new(video::Permit::publish(false)));
@@ -251,6 +261,16 @@ impl Controller {
                 // Where no microphone opens, the system's has yet to.
                 if mic && change == Fallback::Switched && self.silent.is_none() {
                     self.problem = Some(problem::Problem::device(problem::SWITCHED));
+                }
+                self.send();
+            }
+            // Unless yet another was chosen since, which is on its way.
+            Fallback::Kept { tried, device } if self.chosen_device(kind) == tried.as_deref() => {
+                self.routes.selected[kind as usize] = device;
+                self.labels[kind as usize] = None;
+                self.relabel(kind);
+                if mic {
+                    self.problem = Some(problem::Problem::device(problem::KEPT));
                 }
                 self.send();
             }

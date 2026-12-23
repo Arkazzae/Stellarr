@@ -127,6 +127,17 @@ impl Port {
         }
     }
 }
+/// Whether two names, none being the system's own, may be one device that
+/// only one stream at a time can have open. Windows, macOS and a sound server
+/// share a device out. ALSA by itself does so with some of them.
+pub(in crate::voice) fn one_at_a_time(a: Option<&str>, b: Option<&str>) -> bool {
+    #[cfg(target_os = "linux")]
+    if !super::pulse::known() {
+        return super::cards::may_be_one(a, b);
+    }
+    let _ = (a, b);
+    false
+}
 /// How sound goes where no sound server takes it.
 fn host() -> String {
     let name = cpal::default_host().id().name();
