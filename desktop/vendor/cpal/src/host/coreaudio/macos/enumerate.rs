@@ -1,3 +1,4 @@
+// Changed from cpal 0.16.0; ../../../../README.md lists the changes.
 use super::{Device, OSStatus};
 use crate::{BackendSpecificError, DevicesError, SupportedStreamConfigRange};
 use objc2_core_audio::{
@@ -26,13 +27,13 @@ unsafe fn audio_devices() -> Result<Vec<AudioDeviceID>, OSStatus> {
         };
     }
 
-    let data_size = 0u32;
+    let mut data_size = 0u32;
     let status = AudioObjectGetPropertyDataSize(
         kAudioObjectSystemObject as AudioObjectID,
         NonNull::from(&property_address),
         0,
         null(),
-        NonNull::from(&data_size),
+        NonNull::from(&mut data_size),
     );
     try_status_or_return!(status);
 
@@ -45,12 +46,14 @@ unsafe fn audio_devices() -> Result<Vec<AudioDeviceID>, OSStatus> {
         NonNull::from(&property_address),
         0,
         null(),
-        NonNull::from(&data_size),
+        NonNull::from(&mut data_size),
         NonNull::new(audio_devices.as_mut_ptr()).unwrap().cast(),
     );
     try_status_or_return!(status);
 
-    audio_devices.set_len(device_count as usize);
+    // Fewer than there were a moment ago when a device has gone since.
+    let written = data_size / mem::size_of::<AudioDeviceID>() as u32;
+    audio_devices.set_len(written.min(device_count) as usize);
 
     Ok(audio_devices)
 }
@@ -94,14 +97,14 @@ pub fn default_input_device() -> Option<Device> {
     };
 
     let mut audio_device_id: AudioDeviceID = 0;
-    let data_size = mem::size_of::<AudioDeviceID>() as u32;
+    let mut data_size = mem::size_of::<AudioDeviceID>() as u32;
     let status = unsafe {
         AudioObjectGetPropertyData(
             kAudioObjectSystemObject as AudioObjectID,
             NonNull::from(&property_address),
             0,
             null(),
-            NonNull::from(&data_size),
+            NonNull::from(&mut data_size),
             NonNull::from(&mut audio_device_id).cast(),
         )
     };
@@ -124,14 +127,14 @@ pub fn default_output_device() -> Option<Device> {
     };
 
     let mut audio_device_id: AudioDeviceID = 0;
-    let data_size = mem::size_of::<AudioDeviceID>() as u32;
+    let mut data_size = mem::size_of::<AudioDeviceID>() as u32;
     let status = unsafe {
         AudioObjectGetPropertyData(
             kAudioObjectSystemObject as AudioObjectID,
             NonNull::from(&property_address),
             0,
             null(),
-            NonNull::from(&data_size),
+            NonNull::from(&mut data_size),
             NonNull::from(&mut audio_device_id).cast(),
         )
     };
