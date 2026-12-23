@@ -7,7 +7,7 @@ use crate::shell::Bar;
 use std::borrow::Cow;
 use stellarr_client::chat_ops::admin::assets::Picture;
 use stellarr_ui::icons::draw as icon;
-use stellarr_ui::text::{Face, centred, centred_in};
+use stellarr_ui::text::{Face, centred};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Target {
     Nav(Page),
@@ -41,6 +41,8 @@ pub(super) enum Target {
     Sound,
     /// Shows a system notification now.
     TestPopup,
+    /// Saves the app's log as one file, then shows it in its folder.
+    Logs,
     /// A control of a pane drawn in its own file: see `security.rs` and
     /// `encryption.rs`. The number is the pane's to give out.
     Slot(Page, u16),
@@ -64,8 +66,6 @@ pub(super) enum Decor {
     Rest(Rect),
     /// One line clipped at `end`: x, y, end, text, face, colour.
     Text(i32, i32, i32, Cow<'static, str>, Face, Color),
-    /// A paragraph wrapped to the rectangle's width: face, line height.
-    Wrap(Rect, Cow<'static, str>, Face, u32, Color),
     /// The bio editor's box, behind the controls inside it.
     Input(Rect),
     /// An icon: x, y, size, name, colour.
@@ -184,16 +184,6 @@ impl Pane {
             label,
             icon: "",
         });
-    }
-    /// Faint text under a section, wrapped to the column.
-    pub fn note(&mut self, text: impl Into<Cow<'static, str>>) {
-        let text = text.into();
-        let width = self.width.saturating_sub(8);
-        let lines = Face::regular(13).line_count(&text, width).max(1);
-        let r = Rect::new(self.x + 4, self.y, width, lines * 19);
-        self.decor
-            .push(Decor::Wrap(r, text, Face::regular(13), 19, DIM));
-        self.y += r.height as i32;
     }
 }
 pub(super) struct Layout {
@@ -443,12 +433,6 @@ impl ChatScene {
             Decor::Text(x, y, end, text, face, color) => {
                 view::label_face(s, *x, y - dy, *end, text, *face, *color)
             }
-            Decor::Wrap(r, text, face, line, color) => {
-                let top = r.y - dy + centred_in(face.size(), 100 * line, *line);
-                for (i, row) in face.wrap(text, r.width).enumerate() {
-                    face.draw(s, r.x, top + (*line * i as u32) as i32, row, *color);
-                }
-            }
             Decor::Input(r) => self.paint_bio_box(s, Rect::new(r.x, r.y - dy, r.width, r.height)),
             Decor::Icon(x, y, size, name, color) => icon(s, name, *x, y - dy, *size, *color),
             Decor::Glyph(r, name) => {
@@ -490,7 +474,7 @@ impl ChatScene {
             Slot(Page::Notifications, _) => button(Look::Plain),
             TestPopup => return Some((self.popup_button(item.label), false)),
             Sound => button(Look::Quiet).icon("play", 15),
-            Unpicture(_) | Reload | Unblock(_) => button(Look::Plain),
+            Unpicture(_) | Reload | Unblock(_) | Logs => button(Look::Plain),
             _ => return None,
         };
         Some((sheet.small(), false))

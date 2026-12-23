@@ -25,7 +25,6 @@ fn words(l: &Layout) -> Vec<Word> {
                 let r = Rect::new(*x, *y, (end - x).max(0) as u32, face.size() + 4);
                 (r, words, *face)
             }
-            Decor::Wrap(r, words, face, ..) => (*r, words, *face),
             _ => continue,
         };
         let r = Rect::new(r.x, r.y - l.lift(i), r.width, r.height);
@@ -231,7 +230,9 @@ impl ChatScene {
         let (refused, said) = self.security_note().unzip();
         let own = a.error.or(a.profile.refused).or(a.profile.error);
         let own = own.or(status);
-        if let Some(text) = own.map(str::to_owned).or(said) {
+        let advanced = a.page == Page::Advanced;
+        let logs = || a.switches.logs.said().filter(|_| advanced);
+        if let Some(text) = own.map(str::to_owned).or(said).or_else(logs) {
             let mut node = Node::new(Role::Status);
             let refused = refused.unwrap_or(false);
             node.set_live(if a.error.is_some() || a.profile.blocked || refused {
@@ -281,6 +282,7 @@ impl ChatScene {
             | Target::Unblock(_)
             | Target::Sound
             | Target::TestPopup
+            | Target::Logs
             | Target::Slot(..) => (Role::Button, label),
         }
     }

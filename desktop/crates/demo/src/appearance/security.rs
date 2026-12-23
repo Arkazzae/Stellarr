@@ -151,7 +151,6 @@ impl ChatScene {
             .iter()
             .filter_map(|d| match d {
                 super::pane::Decor::Text(_, _, _, text, ..) => Some(text.to_string()),
-                super::pane::Decor::Wrap(_, text, ..) => Some(text.to_string()),
                 _ => None,
             })
             .collect()

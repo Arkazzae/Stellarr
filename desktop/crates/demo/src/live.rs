@@ -207,6 +207,10 @@ pub enum Action {
     },
     /// A web page, or an address on the server.
     OpenWeb(String),
+    /// Saves the app's log as one file, see [`ChatScene::save_logs`].
+    SaveLogs,
+    /// Shows a file the app saved in its folder.
+    ShowFile(std::path::PathBuf),
     Server(usize),
     Reply(usize, String, String),
     Edit(usize, String, String),

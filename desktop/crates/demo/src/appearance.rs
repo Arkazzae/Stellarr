@@ -16,6 +16,8 @@ mod device;
 pub use device::DeviceTheme;
 mod encryption;
 mod languages;
+mod logs;
+pub use logs::describe_app;
 mod notifications;
 pub use notifications::{PopupAsk, Popups};
 mod pages;
@@ -31,7 +33,6 @@ pub(crate) mod wall;
 mod wallpaper;
 use pages::Page;
 use pane::Target;
-pub use switches::describe_app;
 
 /// What stands in place of a code to write down while the screen is shared.
 pub(crate) fn code_hidden() -> &'static str {
@@ -492,6 +493,10 @@ impl ChatScene {
             Looks(knob) => self.looks_action(knob),
             Format(_) | Target::Picture(_) | Unpicture(_) | Revert | Commit | Reload => {
                 self.profile_action(target)
+            }
+            Logs => {
+                a.error = None;
+                self.advanced_logs_pressed()
             }
             Switch(_) | Giphy | Startup | Unblock(_) => {
                 a.error = None;

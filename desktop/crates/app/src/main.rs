@@ -7,6 +7,7 @@ mod calm;
 mod dock;
 mod drafts;
 mod fatal;
+mod folder;
 mod gpu;
 mod input;
 mod instance;

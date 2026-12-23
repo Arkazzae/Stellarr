@@ -1161,6 +1161,21 @@ impl Session {
                     ));
                 }
             }
+            Action::SaveLogs => {
+                let wake = self.wake.clone();
+                chat.save_logs(move || {
+                    let _ = wake.send_event(crate::Wake::Client);
+                });
+            }
+            Action::ShowFile(file) => {
+                if !crate::folder::show(&file) {
+                    chat.notice(tr!(
+                        "Nie udało się otworzyć folderu.",
+                        "Could not open the folder.",
+                        "Der Ordner konnte nicht geöffnet werden."
+                    ));
+                }
+            }
             Action::Photo(photo) => {
                 let (source, want) = (photo.source.clone(), photo.want.clone());
                 if !client.command(Command::Photo(photo)) {
@@ -1739,7 +1754,7 @@ impl Session {
         // every window, a picture to frame, and an activity page, drawn in
         // the main one.
         let (theme, page) = self.chat.as_mut().map_or((false, false), |chat| {
-            let page = chat.receive_activity(now);
+            let page = chat.receive_activity(now) | chat.receive_saved_logs();
             (chat.receive_theme_file(), page | chat.receive_crop())
         });
         let own = if theme {

@@ -129,7 +129,7 @@ fn text(c: &ChatScene) -> String {
         .decor
         .iter()
         .filter_map(|d| match d {
-            Decor::Text(_, _, _, t, ..) | Decor::Wrap(_, t, ..) => Some(t.to_string()),
+            Decor::Text(_, _, _, t, ..) => Some(t.to_string()),
             _ => None,
         })
         .collect();
