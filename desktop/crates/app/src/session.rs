@@ -951,9 +951,8 @@ impl Session {
     fn login_action(&mut self, action: Option<LoginAction>) {
         // An invite leads on from the app that was open, which stays signed
         // in on this device.
-        if self.chat.is_some()
-            && matches!(action, Some(LoginAction::Connect { .. }))
-            && self.login.as_ref().is_some_and(Login::leaves_app)
+        if matches!(action, Some(LoginAction::Connect { .. }))
+            && self.login.as_mut().is_some_and(Login::leave_app)
         {
             self.drop_session()
         }
@@ -976,9 +975,11 @@ impl Session {
                     }
                 }
                 Some(LoginAction::Cancel) => self.client = None,
-                Some(LoginAction::Back(_)) if self.chat.is_some() => {
-                    stellarr_client::language::activate(login.app_language());
-                    self.login = None
+                Some(LoginAction::Back(_)) if login.over_app() => {
+                    if self.chat.is_some() {
+                        stellarr_client::language::activate(login.app_language());
+                    }
+                    self.login = login.in_place_of_app()
                 }
                 Some(LoginAction::Back(origin)) => {
                     self.client = None;
@@ -1090,6 +1091,9 @@ impl Session {
             return false;
         }
         if let Some(login) = &mut self.login {
+            if let Some(chat) = &mut self.chat {
+                chat.let_talk_go(&event)
+            }
             let action = login.event(event);
             self.login_action(action);
             return true;
@@ -2151,7 +2155,7 @@ impl Session {
                     let client = self.client.take();
                     self.drop_session();
                     self.client = client;
-                    self.login = None;
+                    self.login.take_if(|login| !login.over_app());
                 }
                 let (w, h, origin) = (self.w, self.h, self.origin.clone());
                 self.login
@@ -2219,7 +2223,13 @@ impl Session {
                 let (ids, names) = channels.into_iter().map(|c| (c.id, c.name)).unzip();
                 self.ids = ids;
                 self.attempts = (0..self.ids.len()).map(|_| None).collect();
-                let invited = (self.login.take()).and_then(|mut login| login.unread_invite());
+                // The address page of an invite stays over the app read anew.
+                let mut page = self.login.take_if(|login| login.over_app());
+                if let Some(page) = &mut page {
+                    page.app_open()
+                }
+                let invited = std::mem::replace(&mut self.login, page)
+                    .and_then(|mut login| login.unread_invite());
                 let mut chat = ChatScene::connected(self.w, self.h, server.name, me, names);
                 let current = servers
                     .iter()

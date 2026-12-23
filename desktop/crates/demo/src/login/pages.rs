@@ -231,6 +231,12 @@ impl Login {
     fn instance(&self, p: &mut Pen) {
         let from = self.invited.from.as_deref().map(host);
         let description = match from {
+            Some(from) if self.app_gone() => tr_fmt!(
+                "To zaproszenie prowadzi do innej instancji Stellarr. Połączenie z {} się zakończyło.",
+                "This invite leads to another Stellarr instance. The connection to {} has ended.",
+                "Diese Einladung führt zu einer anderen Stellarr-Instanz. Die Verbindung zu {} wurde beendet.",
+                from
+            ),
             Some(from) if self.invited.invite.is_some() => tr_fmt!(
                 "To zaproszenie prowadzi do innej instancji Stellarr. Aplikacja łączy się z jedną naraz, więc rozłączy się z {}.",
                 "This invite leads to another Stellarr instance. The app connects to one at a time, so it will disconnect from {}.",

@@ -443,6 +443,9 @@ impl Login {
     /// The form after a session ended for `msg`: a given address is asked
     /// again what it offers, and `msg` is said with its answer.
     pub fn restart(&mut self, msg: &str) -> Option<LoginAction> {
+        if self.app_ended(msg) {
+            return None;
+        }
         if self.instead() {
             self.go(self.home());
         }
@@ -612,6 +615,10 @@ impl Login {
     /// Shows the certificate the server presented, to be compared and
     /// trusted or refused.
     pub fn certificate(&mut self, refusal: Refusal) {
+        // Going back to the app behind the page meets it again.
+        if self.app_ended("") {
+            return;
+        }
         self.certificate = Some(refusal);
         self.go(Page::Certificate);
     }
@@ -628,6 +635,9 @@ impl Login {
     /// What the instance answered. The request that follows, when an invite
     /// led to it.
     pub fn recovery(&mut self, result: Recovery) -> Option<LoginAction> {
+        if self.app_ended("") {
+            return None;
+        }
         match result {
             Recovery::Requested if self.busy && matches!(self.page, Page::Forgot | Page::Sent) => {
                 if self.page == Page::Forgot {
@@ -754,7 +764,9 @@ impl Login {
     /// goes to the same server as the first page does: with the session
     /// kept on this device, or by asking what it offers.
     pub fn failed(&mut self) {
-        self.go(Page::Failed);
+        if !self.app_ended(language::worker_message(stellarr_client::FAILED)) {
+            self.go(Page::Failed)
+        }
     }
 
     pub fn error(&mut self, msg: &str) {

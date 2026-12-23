@@ -121,6 +121,9 @@ impl Login {
     /// in its own page, as the web's does until it moves on; the form an
     /// account is made in stays as it is.
     pub fn opening(&mut self) {
+        if self.app_opens() {
+            return;
+        }
         match self.page {
             Page::Loading | Page::Register => {}
             Page::SignIn
@@ -134,6 +137,9 @@ impl Login {
     }
     /// The app did not open, or stopped, with its session still there.
     pub fn stopped(&mut self, stop: Stop) {
+        if self.app_stopped(stop) {
+            return;
+        }
         if self.page == Page::Stopped(stop) {
             // Tried again to no avail: the page and what is focused stay.
             self.busy = false;

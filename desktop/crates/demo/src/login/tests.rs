@@ -2129,6 +2129,12 @@ fn led_to(origin: &str) -> Login {
     };
     Login::invited(420, 680, invite, "https://czat.example".into())
 }
+/// The person goes on from that app, which is closed for it.
+fn go_on(login: &mut Login) -> Option<LoginAction> {
+    let action = click(login, Id::Submit);
+    assert!(login.leave_app());
+    action
+}
 #[test]
 fn an_invite_to_another_instance_waits_at_its_address() {
     let mut login = led_to("https://inny.example");
@@ -2145,7 +2151,7 @@ fn an_invite_to_another_instance_waits_at_its_address() {
     }
     // The person goes on, and the instance answers.
     assert!(matches!(
-        click(&mut login, Id::Submit),
+        go_on(&mut login),
         Some(LoginAction::Connect { access: Access::Restore, origin, .. })
             if origin == "https://inny.example"
     ));
@@ -2163,11 +2169,65 @@ fn an_invite_to_another_instance_waits_at_its_address() {
     assert!(ids(&login).contains(&Id::Cancel));
 }
 #[test]
+fn an_invites_page_stays_whatever_happens_to_the_app_behind_it() {
+    let words = |login: &Login| login.reading().1.into_iter().map(|w| w.words);
+    let over = |login: &Login| words(login).any(|w| w.contains("rozłączy się z czat.example"));
+    let stays = |login: &mut Login| {
+        assert_eq!(login.page, Page::Instance);
+        assert_eq!(login.focus.focused, Some(Id::Cancel));
+        let back = login.event(Event::Key(Key::Escape));
+        assert!(matches!(back, Some(LoginAction::Back(to)) if to == "https://czat.example"));
+    };
+    let mut login = led_to("https://inny.example");
+    assert!(login.over_app() && login.in_place_of_app().is_none());
+    // Read anew, the app is stood for by its outline until it is there.
+    login.opening();
+    stays(&mut login);
+    assert!(over(&login));
+    assert_eq!(login.in_place_of_app().unwrap().page, Page::Loading);
+    login.app_open();
+    assert!(login.over_app() && login.in_place_of_app().is_none());
+    login.stopped(Stop::Unreachable);
+    stays(&mut login);
+    assert!(!over(&login));
+    let stopped = login.in_place_of_app().unwrap();
+    assert_eq!(stopped.page, Page::Stopped(Stop::Unreachable));
+    // Its session's end is told on the page, and the invite still leads on.
+    let ends: [fn(&mut Login) -> Option<LoginAction>; 4] = [
+        |login| login.restart("Sesja wygasła."),
+        |login| {
+            login.failed();
+            None
+        },
+        |login| {
+            login.certificate(refusal(None));
+            None
+        },
+        |login| login.recovery(Recovery::Instance(facts("Czat", false, true))),
+    ];
+    for (i, end) in ends.into_iter().enumerate() {
+        let mut login = led_to("https://inny.example");
+        assert!(end(&mut login).is_none());
+        stays(&mut login);
+        assert!(words(&login).any(|w| w.contains("czat.example się zakończyło")));
+        assert_eq!(login.problem.is_some(), i < 2);
+        assert!(!login.over_app() && !login.leave_app());
+        assert!(click(&mut login, Id::Submit).is_some());
+        let next = login.recovery(Recovery::Instance(facts("Inny", false, true)));
+        assert!(matches!(next, Some(LoginAction::Connect { .. })));
+    }
+    // Gone on from, the page is that of the new address alone.
+    let mut login = led_to("https://inny.example");
+    assert!(go_on(&mut login).is_some());
+    login.certificate(refusal(None));
+    assert_eq!(login.page, Page::Certificate);
+}
+#[test]
 fn an_invite_goes_with_its_own_address_only() {
     let mut login = led_to("https://inny.example");
     login.kept = |_| true;
     // The session kept for the address opens the app there with the link.
-    assert!(click(&mut login, Id::Submit).is_some());
+    assert!(go_on(&mut login).is_some());
     assert_eq!(login.page, Page::Loading);
     assert_eq!(
         login.unread_invite().as_deref(),
@@ -2175,7 +2235,7 @@ fn an_invite_goes_with_its_own_address_only() {
     );
     let mut login = led_to("https://inny.example");
     login.set(Field::Origin, "https://trzeci.example");
-    assert!(click(&mut login, Id::Submit).is_some());
+    assert!(go_on(&mut login).is_some());
     let next = login.recovery(Recovery::Instance(facts("Trzeci", false, true)));
     assert!(next.is_none() && login.page == Page::SignIn);
 }
