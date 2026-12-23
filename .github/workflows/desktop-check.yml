@@ -56,6 +56,9 @@ jobs:
         if: runner.os == 'Linux'
         run: bash tools/check-macos.sh
       - run: cargo test --workspace --locked
+      - name: Test the tools the app's updates are signed with
+        if: runner.os == 'Linux'
+        run: node --test tools/update.test.mjs
       - name: Check libfido2 ABI without opening any security keys
         if: runner.os == 'Linux'
         run: cargo test --locked -p stellarr-client --lib linux_passkey_symbols -- --ignored

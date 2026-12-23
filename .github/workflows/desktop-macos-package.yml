@@ -73,6 +73,13 @@ jobs:
         timeout-minutes: 15
         run: bash packaging/ffmpeg.sh build macos
       - run: cp target/ffmpeg/macos/ffmpeg target/ship/
+      # The older version built below has this mark.
+      - name: Check that the executable looks for updates on GitHub alone
+        run: |
+          if grep -qa stellarr-rehearsal target/ship/stellarr-desktop; then
+            echo '::error::The executable was built with the feature rehearsal.'
+            exit 1
+          fi
       - name: Package the app
         timeout-minutes: 15
         env:
@@ -105,6 +112,37 @@ jobs:
           export STELLARR_ENGINE_HELPER="$engine/MacOS/stellarr-engine-helper"
           export STELLARR_ENGINE_DIR="$engine/Frameworks/Chromium Embedded Framework.framework"
           cargo test --locked -p stellarr-engine-helper --test macos --test boot --test killed_app -- --ignored --nocapture --test-threads=1
+      # Version 0.0.1 of the app, which looks for its updates on this machine
+      # and trusts a key made here (tools/update-rehearsal.mjs), brings the
+      # disk image above and becomes the new one, and comes back after a
+      # version 0.0.2 that does not start. The image went out before, so that
+      # nothing of this comes near it.
+      - name: Build an older version for a rehearsed update
+        timeout-minutes: 30
+        env:
+          STELLARR_REHEARSAL_SERVER: http://127.0.0.1:47110/stellarr-rehearsal
+          STELLARR_REHEARSAL_VERSION: 0.0.1
+        run: |
+          mkdir -p target/older/stage target/new
+          mv target/dist/Stellarr-arm64.dmg target/new/
+          node tools/update-rehearsal.mjs key target/older
+          STELLARR_REHEARSAL_KEYS=$(cat target/older/keys.txt)
+          export STELLARR_REHEARSAL_KEYS
+          cargo build --locked --profile ship -p stellarr-desktop --features stellarr-desktop/rehearsal
+          grep -qa stellarr-rehearsal target/ship/stellarr-desktop
+          cp target/ship/stellarr-desktop target/older/stage/
+          bash packaging/macos/package.sh target/older/stage target/older
+          node tools/update-rehearsal.mjs broken target/broken/stellarr-desktop
+          bash packaging/macos/package.sh target/broken target/older/broken
+      - name: Update the older version
+        timeout-minutes: 10
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' crates/app/Cargo.toml | head -n 1)
+          node tools/update-rehearsal.mjs release target/older "$version" target/new
+          node tools/update-rehearsal.mjs serve target/older 47110 &
+          server=$!
+          trap 'kill "$server"' EXIT
+          bash packaging/macos/update-test.sh target/older target/older
 
   # The oldest macOS GitHub has machines with.
   start:

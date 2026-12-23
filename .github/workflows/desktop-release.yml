@@ -5,14 +5,17 @@ name: Desktop release
 # rpm, the Windows installer and portable ZIP, the sources of the FFmpeg they
 # carry and of the AppImage's libfuse, both under the LGPL, and SHA256SUMS.
 # With the signing key in the repository's secrets, the rpm and SHA256SUMS are
-# signed and the public key goes with them. The draft stays unpublished
+# signed and the public key goes with them. stellarr-desktop-update.json tells
+# the app of the version, signed with the key in the environment
+# `desktop-release`, which only desktop-v* tags get. The draft stays unpublished
 # until the owner reads it and publishes it by hand. Every crate in desktop/
 # must carry version X.Y.Z, and desktop/releases/X.Y.Z.md holds the notes.
 # A tag that already has a release, a draft included, fails instead of
 # replacing its files: raise the versions and push a new tag.
 #
 # The macOS disk image is built from the same tag in jobs of their own and
-# joins the draft when it is ready, with SHA256SUMS written and signed anew.
+# joins the draft when it is ready, with SHA256SUMS and the app's file written
+# and signed anew.
 # GitHub does not always have a Mac free, and no other package waits for one.
 # desktop-macos-again.yml asks for a Mac again by itself; "Re-run failed jobs"
 # on this run does it by hand, for as long as the draft is not published.
@@ -102,6 +105,7 @@ jobs:
     needs: [check, packages]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    environment: ${{ github.ref_type == 'tag' && 'desktop-release' || '' }}
     permissions:
       contents: write
       id-token: write
@@ -153,6 +157,20 @@ jobs:
         run: |
           cd release
           bash ../desktop/packaging/sums.sh stellarr-desktop-*.rpm
+      # After the rpm is signed, which changes it.
+      - &update-manifest
+        name: Tell the app of this version
+        env:
+          STELLARR_UPDATE_KEY: ${{ secrets.STELLARR_UPDATE_KEY }}
+        run: |
+          keys=()
+          if [[ $GITHUB_REF_TYPE != tag ]]; then
+            # A rehearsal has a key of its own, which no app trusts.
+            node desktop/tools/update-rehearsal.mjs key rehearsal
+            STELLARR_UPDATE_KEY=$(cat rehearsal/secret.txt)
+            keys=(rehearsal/keys.txt)
+          fi
+          node desktop/tools/update-manifest.mjs release "${TAG#desktop-v}" "${keys[@]}"
       - if: github.ref_type == 'tag'
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
         with:
@@ -186,6 +204,7 @@ jobs:
     needs: [check, draft, macos]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    environment: ${{ github.ref_type == 'tag' && 'desktop-release' || '' }}
     permissions:
       contents: write
       id-token: write
@@ -219,6 +238,7 @@ jobs:
           sha256sum --check SHA256SUMS
           cp ../built/Stellarr-arm64.dmg .
           bash ../desktop/packaging/sums.sh
+      - *update-manifest
       - name: Stop unless the release is still a draft
         if: github.ref_type == 'tag'
         run: |
@@ -231,11 +251,15 @@ jobs:
       - if: github.ref_type == 'tag'
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
         with:
-          subject-path: release/Stellarr-arm64.dmg
+          subject-path: |
+            release/Stellarr-arm64.dmg
+            release/stellarr-desktop-update.json
       - name: Put the disk image into the draft
         if: github.ref_type == 'tag'
         run: |
-          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber release/Stellarr-arm64.dmg release/SHA256SUMS*
+          shopt -s nullglob
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber \
+            release/Stellarr-arm64.dmg release/SHA256SUMS* release/stellarr-desktop-update*.json
           echo "The disk image is in the draft of $TAG." >> "$GITHUB_STEP_SUMMARY"
       - name: Keep the rehearsed release with the disk image
         if: github.ref_type != 'tag'

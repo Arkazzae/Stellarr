@@ -3,7 +3,9 @@ name: Desktop packages
 # Builds the Linux AppImage, deb and rpm and the Windows installer and
 # portable ZIP from desktop/, checks them and uploads them as the
 # Stellarr-Linux-x64 and Stellarr-Windows-x64 artifacts. The deb and rpm are
-# then installed, started and removed on the Linux systems they target. ci.yml calls it for every desktop change.
+# then installed, started and removed on the Linux systems they target, and an
+# older version updates itself to every package. ci.yml calls it for every
+# desktop change.
 # desktop-release.yml calls it for a desktop tag with release set, so the
 # packages of a release never come from a cache another run wrote.
 on:
@@ -88,7 +90,7 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: desktop
-          key: ship
+          shared-key: ship
       - name: Install the Linux build and AppImage tools
         if: runner.os == 'Linux'
         timeout-minutes: 15
@@ -111,7 +113,7 @@ jobs:
           exit 1
       - name: Build the Linux executables
         if: runner.os == 'Linux'
-        run: cargo build --locked --profile ship -p stellarr-desktop -p stellarr-monitor
+        run: cargo build --locked --profile ship -p stellarr-desktop -p stellarr-monitor -p stellarr-updater
       # The ffmpeg desktop-ffmpeg.yml built earlier in this run, which every
       # caller runs first; the packaging scripts take it from beside the
       # app's executable. It is proven here, on the system it runs on:
@@ -144,6 +146,17 @@ jobs:
         run: |
           cargo build --locked --profile ship -p stellarr-desktop --features windows-gui
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      # The version the job `older` builds asks a server of a test's own and
+      # trusts a test's key. It finds this mark in that one.
+      - name: Check that the executables look for updates on GitHub alone
+        shell: bash
+        run: |
+          for file in target/ship/stellarr-desktop{,.exe} target/ship/stellarr-install-update; do
+            if [[ -f $file ]] && grep -qa stellarr-rehearsal "$file"; then
+              echo "::error::$file was built with the feature rehearsal."
+              exit 1
+            fi
+          done
       - name: Check the Windows executable needs no Visual C++ runtime
         if: runner.os == 'Windows'
         timeout-minutes: 5
@@ -447,10 +460,140 @@ jobs:
           path: desktop/target/dist/
           if-no-files-found: error
 
+  # Version 0.0.1 of the app, built with the feature `rehearsal`: it looks for
+  # its updates on the machine it runs on and trusts a key made here
+  # (tools/update-rehearsal.mjs). The jobs after it let it update itself to the
+  # packages above. It has a job of its own, so that nothing of it comes near
+  # the packages people get.
+  older:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, windows-2025-vs2026]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      CMAKE_POLICY_VERSION_MINIMUM: "3.5"
+      OPUS_NO_PKG: "1"
+      STELLARR_REHEARSAL_SERVER: http://127.0.0.1:47110/stellarr-rehearsal
+      STELLARR_REHEARSAL_VERSION: 0.0.1
+      STELLARR_PACKAGE_VERSION: 0.0.1
+    defaults:
+      run:
+        working-directory: desktop
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+        timeout-minutes: 10
+      # What the job above keeps: only what is ours is built anew here.
+      - if: ${{ !inputs.release }}
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: desktop
+          shared-key: ship
+          save-if: false
+      - name: Install the Linux tools
+        if: runner.os == 'Linux'
+        timeout-minutes: 15
+        run: bash tools/apt-install.sh cmake libasound2-dev libpulse-dev squashfs-tools rpm
+      - name: Install NSIS
+        if: runner.os == 'Windows'
+        timeout-minutes: 15
+        run: |
+          for attempt in 1 2 3; do
+            choco install nsis --version=3.13.0 -y --no-progress --execution-timeout=240 && exit 0
+            echo "::warning::choco attempt $attempt of 3 failed."
+            sleep 15
+          done
+          exit 1
+      - name: Make a key for the rehearsal
+        run: |
+          node tools/update-rehearsal.mjs key target/older
+          echo "STELLARR_REHEARSAL_KEYS=$(cat target/older/keys.txt)" >> "$GITHUB_ENV"
+      - name: Build it
+        run: |
+          packages=(-p stellarr-desktop -p stellarr-monitor -p stellarr-updater)
+          features=stellarr-desktop/rehearsal
+          if [[ $RUNNER_OS == Windows ]]; then
+            packages=(-p stellarr-desktop)
+            features+=,stellarr-desktop/windows-gui
+          fi
+          cargo build --locked --profile ship "${packages[@]}" --features "$features"
+          for file in target/ship/stellarr-desktop{,.exe} target/ship/stellarr-install-update; do
+            [[ ! -f $file ]] || grep -qa stellarr-rehearsal "$file"
+          done
+      # Without the activity engine and FFmpeg, which only take time here; and
+      # a version 0.0.2 that does not start, after which it has to come back.
+      - name: Package it for Linux
+        if: runner.os == 'Linux'
+        run: |
+          bash packaging/appimage.sh target/ship/stellarr-desktop target/older
+          bash packaging/linux/packages.sh target/ship target/older
+          node tools/update-rehearsal.mjs broken target/broken/stellarr-desktop
+          bash packaging/appimage.sh target/broken/stellarr-desktop target/older/broken
+      - name: Package it for Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          packaging/windows.ps1 -Out target/older
+          node tools/update-rehearsal.mjs broken target/broken/stellarr-desktop.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          packaging/windows.ps1 -Exe target/broken/stellarr-desktop.exe -Out target/older/broken
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Older-${{ runner.os }}
+          path: desktop/target/older/
+          if-no-files-found: error
+          retention-days: 1
+
+  # The older version brings the AppImage, the Windows installer and the
+  # portable ZIP of this run, and becomes the new one.
+  update:
+    needs: [package, older]
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025-vs2026]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: desktop
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: Stellarr-${{ runner.os }}-x64
+          path: new
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: Older-${{ runner.os }}
+          path: older
+      - name: Update the older version
+        timeout-minutes: 20
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' crates/app/Cargo.toml | head -n 1)
+          node tools/update-rehearsal.mjs release ../older "$version" ../new
+          node tools/update-rehearsal.mjs serve ../older 47110 &
+          server=$!
+          trap 'kill "$server"' EXIT
+          if [[ $RUNNER_OS == Windows ]]; then
+            pwsh -NoProfile -File packaging/windows-update-test.ps1 ../older ../older
+          else
+            bash packaging/linux/update-test.sh appimage ../older ../older
+          fi
+
   # Installs the deb and rpm the way users do, checks the files, the AppArmor
   # profile and the libraries they link, starts the app and removes it again.
+  # Then an older version updates itself to them.
   linux-install:
-    needs: package
+    needs: [package, older]
     name: install (${{ matrix.name }})
     strategy:
       fail-fast: false
@@ -527,3 +670,26 @@ jobs:
           docker run --rm -v "$GITHUB_WORKSPACE:/work" -w /work/desktop \
             --security-opt seccomp=unconfined --security-opt apparmor=unconfined --shm-size=1g \
             "$IMAGE" bash packaging/linux/install-test.sh /work/packages
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: Older-Linux
+          path: older
+      - name: Update an older version to it
+        timeout-minutes: 20
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' crates/app/Cargo.toml | head -n 1)
+          node tools/update-rehearsal.mjs release ../older "$version" ../packages
+          node tools/update-rehearsal.mjs serve ../older 47110 &
+          server=$!
+          trap 'kill "$server"' EXIT
+          if [[ -z $IMAGE ]]; then
+            bash packaging/linux/update-test.sh package ../older ../older
+          else
+            # In the machine's network, to reach the server; as root who may
+            # mount, to fill a disk.
+            docker run --rm -v "$GITHUB_WORKSPACE:/work" -w /work/desktop --network host --cap-add SYS_ADMIN \
+              --security-opt seccomp=unconfined --security-opt apparmor=unconfined --shm-size=1g \
+              "$IMAGE" bash packaging/linux/update-test.sh package /work/older /work/older
+          fi
