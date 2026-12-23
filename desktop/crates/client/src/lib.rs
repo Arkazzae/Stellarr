@@ -134,6 +134,8 @@ pub enum Command {
     Enroll(Enroll),
     Photo(images::Photo),
     Social(social::Op),
+    /// Gives up the save of this file. `Event::Saving` answers once it is.
+    StopSave(String),
     MarkDirect(String),
     Verify(usize, String),
     SendEmail(usize),

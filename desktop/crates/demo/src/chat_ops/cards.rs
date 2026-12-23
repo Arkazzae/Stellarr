@@ -185,8 +185,7 @@ impl ChatScene {
                 (over(button), held)
             }
         };
-        let running = matches!(save, Some(Save::Running(_)));
-        let (back, ink) = if hot && !running {
+        let (back, ink) = if hot {
             (OVER, INK)
         } else {
             (Color::default(), DIM)
@@ -194,7 +193,7 @@ impl ChatScene {
         let back = s.ease("file fetch back", id, back, FAST);
         let ink = s.ease("file fetch ink", id, ink, FAST);
         s.rounded(button, 6, back);
-        self.save_mark(s, &f.id, id, button, 15, ink);
+        self.save_mark(s, &f.id, id, button, 15, (hot || focused, ink));
         if focused {
             let ring = Rect::new(
                 button.x - 4,

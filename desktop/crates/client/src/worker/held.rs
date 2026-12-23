@@ -50,6 +50,12 @@ impl Held {
         self.ops
             .retain(|op| !matches!(op, Op::Attach { file: f, .. } if f.id == file));
     }
+    /// The save of the file was given up; whether it waited.
+    pub fn unsave(&mut self, file: &str) -> bool {
+        let before = self.ops.len();
+        self.ops.retain(|op| op.saves().as_deref() != Some(file));
+        self.ops.len() < before
+    }
     /// The transfer was cancelled; whether one waited.
     pub fn cancel(&mut self) -> bool {
         let before = self.ops.len();
@@ -123,6 +129,22 @@ mod tests {
             "{refused:?}"
         );
         assert!(held.refused().is_empty());
+    }
+
+    #[test]
+    fn a_save_given_up_while_it_waits_does_not_go() {
+        let save = |id: &str| {
+            Op::SaveFile(Box::new(crate::chat_ops::Attachment {
+                id: id.into(),
+                ..Default::default()
+            }))
+        };
+        let mut held = Held::default();
+        held.add(save("plan"));
+        held.add(save("mapa"));
+        assert!(held.unsave("plan") && !held.unsave("plan"));
+        let refused = held.refused();
+        assert!(matches!(&refused[..], [View::Unsaved(id, _)] if id == "mapa"));
     }
 
     #[test]

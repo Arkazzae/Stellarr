@@ -224,8 +224,9 @@ impl ChatScene {
         } else {
             play_label(clip, &spoken_name(f))
         };
-        let save = self.save_words(&f.id).map(|(words, _)| words);
-        let press = save.unwrap_or_else(|| web!("common.download").into());
+        let save = || self.save_words(&f.id).map(|(words, _)| words);
+        let press = self.stop_label(&f.id).or_else(save);
+        let press = press.unwrap_or_else(|| web!("common.download").into());
         Fallback::new(words, press, stage)
     }
     /// Draws a player in place of the file card; false when the file is
@@ -412,10 +413,10 @@ impl ChatScene {
     }
     /// The button that saves a sound, which shows how that goes.
     fn paint_clip_download(&self, s: &mut Surface, c: Shown, r: Rect) {
-        let running = matches!(self.save_of(&c.f.id), Some(Save::Running(_)));
-        let hot = !running && self.clip_hot(c, Part::Download, r);
+        let hot = self.clip_hot(c, Part::Download, r);
         let ink = self.paint_clip_ground(s, c, Part::Download, r, hot);
-        self.save_mark(s, &c.f.id, c.id(Part::Download), r, 14, ink);
+        let lit = hot || self.clip_focused(c, Part::Download);
+        self.save_mark(s, &c.f.id, c.id(Part::Download), r, 14, (lit, ink));
     }
     /// The waveform: what has played, what a click would add, what is
     /// ahead, a line where the pointer is, and the time.

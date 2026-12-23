@@ -306,11 +306,10 @@ Known differences:
 
 **Web:** the browser. **Desktop:** [downloads](../crates/downloads/src/lib.rs), [one copy](../crates/app/src/instance.rs), [fatal errors](../crates/app/src/fatal.rs), [log](../crates/app/src/journal.rs).
 
-Saved files go to the system's downloads folder, three at a time, with the progress on their button. One copy of the app runs for each person: a second start brings the open window forward, or on Wayland asks for attention, and exits. When the app has to stop, it writes why to the log and shows a dialog that names the log.
+Saved files go to the system's downloads folder, three at a time, with the progress on their button, which cancels a file on its way when pressed again. One copy of the app runs for each person: a second start brings the open window forward, or on Wayland asks for attention, and exits. When the app has to stop, it writes why to the log and shows a dialog that names the log.
 
 Known differences:
 
-- A save from a channel cannot be cancelled.
 - On Linux the dialog about a stop needs zenity.
 
 ## Install and updates

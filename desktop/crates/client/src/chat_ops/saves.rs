@@ -14,7 +14,7 @@ use std::{
 use stellarr_downloads::Saving;
 use tokio::{
     sync::{Semaphore, mpsc},
-    task::{Id, JoinSet},
+    task::{AbortHandle, JoinSet},
     time::timeout,
 };
 
@@ -117,6 +117,8 @@ pub enum Step {
         size: u64,
     },
     Saved(PathBuf),
+    /// Given up when it was asked for.
+    Stopped,
     Failed(&'static str),
 }
 
@@ -128,7 +130,7 @@ pub(crate) struct Count {
 }
 
 struct Job {
-    task: Id,
+    task: AbortHandle,
     count: Arc<Count>,
     told: u64,
 }
@@ -136,7 +138,7 @@ struct Job {
 /// The saves under way and those waiting, by the file's id. Dropping the
 /// set ends them.
 pub(crate) struct Jobs {
-    set: JoinSet<(String, ResultWire<PathBuf>)>,
+    set: JoinSet<ResultWire<PathBuf>>,
     running: HashMap<String, Job>,
     places: Arc<Semaphore>,
 }
@@ -184,29 +186,37 @@ impl Jobs {
     {
         let count = Arc::<Count>::default();
         let work = work(count.clone());
-        let (name, places) = (id.clone(), self.places.clone());
+        let places = self.places.clone();
         let job = async move {
             let _place = places.acquire().await;
-            (name, work.await)
+            work.await
         };
-        let task = self.set.spawn(job).id();
+        let task = self.set.spawn(job);
         let told = 0;
         self.running.insert(id, Job { task, count, told });
+    }
+    /// Gives up the save of `id`, and what is in of it goes; whether one was
+    /// under way.
+    pub(crate) fn stop(&mut self, id: &str) -> bool {
+        let Some(job) = self.running.remove(id) else {
+            return false;
+        };
+        job.task.abort();
+        true
     }
     pub(crate) fn busy(&self) -> bool {
         !self.running.is_empty()
     }
     /// The next file that is in, or that failed. One whose work broke down
-    /// is told as failed too.
+    /// is told as failed too, and nothing is told of one given up.
     pub(crate) async fn finished(&mut self) -> Option<(String, ResultWire<PathBuf>)> {
-        let (id, result) = match self.set.join_next().await? {
+        let (task, result) = match self.set.join_next_with_id().await? {
             Ok(done) => done,
-            Err(e) => {
-                let mut jobs = self.running.iter();
-                let (id, _) = jobs.find(|(_, job)| job.task == e.id())?;
-                (id.clone(), Err(NOT_SAVED))
-            }
+            Err(e) => (e.id(), Err(NOT_SAVED)),
         };
+        let mut jobs = self.running.iter();
+        let (id, _) = jobs.find(|(_, job)| job.task.id() == task)?;
+        let id = id.clone();
         self.running.remove(&id);
         Some((id, result))
     }
@@ -361,6 +371,30 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_save_given_up_says_nothing_more_and_may_begin_again() {
+        let mut jobs = Jobs::default();
+        assert!(!jobs.stop("plan"));
+        let (keep, kept) = oneshot::channel::<()>();
+        jobs.run("plan".into(), |_| async move {
+            let _ = kept.await;
+            Err(NETWORK)
+        });
+        assert!(jobs.stop("plan") && !jobs.busy() && !jobs.stop("plan"));
+        let saved = PathBuf::from("plan.pdf");
+        let path = saved.clone();
+        jobs.run("plan".into(), |_| async move { Ok(path) });
+        assert!(jobs.saving("plan"));
+        let patience = Duration::from_secs(20);
+        // The one given up ends first or last, and is not told either way.
+        let mut told = vec![];
+        for _ in 0..2 {
+            told.extend(timeout(patience, jobs.finished()).await.unwrap());
+        }
+        assert_eq!(told, [("plan".to_owned(), Ok(saved))]);
+        assert!(!jobs.busy() && keep.is_closed());
     }
 
     /// A disk that takes so many bytes more and then no other.

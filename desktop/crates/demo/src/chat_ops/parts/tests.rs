@@ -160,6 +160,11 @@ fn a_file_is_saved_from_its_button_without_a_dialog() {
     click(&mut c, Rect::new(card.x, card.y, 60, card.height));
     assert!(c.take_action().is_none() && !c.tools.is_open());
     let button = c.file_buttons(0)[0];
+    let read = |c: &ChatScene, name: String| {
+        let tree = Snapshot::new(1., None, Some(c));
+        tree.items.iter().any(|i| i.node.label() == Some(&*name))
+    };
+    assert!(read(&c, clips::download_label("plan.bin")));
     click(&mut c, button.1);
     assert!(
         matches!(c.take_action(), Some(Action::Chat(0, Op::Download(m, f))) if m == "m0" && f == "plan")
@@ -172,9 +177,8 @@ fn a_file_is_saved_from_its_button_without_a_dialog() {
         at == Some(button.0)
     });
     assert!(reached);
-    let name = clips::download_label("plan.bin");
-    let tree = Snapshot::new(1., None, Some(&c));
-    assert!(tree.items.iter().any(|i| i.node.label() == Some(&*name)));
+    let stops = crate::chat_ops::saves::stop_words();
+    assert!(read(&c, format!("{stops}: plan.bin")));
 }
 
 #[test]

@@ -193,7 +193,7 @@ impl Tools {
     }
     /// The message menu. Developer mode adds the message ID after its text, as
     /// on the web.
-    pub(super) fn detail(&mut self, m: Arc<Wire>, shell: &shell::Shell) {
+    pub(super) fn detail(&mut self, m: Arc<Wire>, shell: &shell::Shell, saves: &saves::Saves) {
         let me = shell.me_id.as_str();
         let id = m.id.clone();
         let mut items = vec![];
@@ -241,15 +241,17 @@ impl Tools {
                     Op::Listen(id.clone(), f.id.clone()),
                 ));
             }
-            items.push(run(
+            let name = if saves.running(&f.id) {
+                format!("{}   ·   {}", saves::stop_words(), f.name)
+            } else {
                 tr_fmt!(
                     "Pobierz   ·   {}",
                     "Download   ·   {}",
                     "Herunterladen   ·   {}",
                     f.name
-                ),
-                Op::Download(id.clone(), f.id.clone()),
-            ))
+                )
+            };
+            items.push(run(name, Op::Download(id.clone(), f.id.clone())))
         }
         items.push((
             tr!("Dodaj reakcję", "Add reaction", "Reaktion hinzufügen").into(),
@@ -409,7 +411,8 @@ impl ChatScene {
         if outgoing::is_outgoing(&m.id) {
             return;
         }
-        self.tools.detail(m.clone(), &self.shell);
+        let saves = &self.entries.saves;
+        self.tools.detail(m.clone(), &self.shell, saves);
         self.tools.thread_row = Some((self.active, m));
         self.tools.choices.retain(|(_, pick)| match pick {
             Pick::Run(Op::Thread(_)) => false,
@@ -843,7 +846,7 @@ impl ChatScene {
                 Op::Reply(id, text.into(), nonce)
             }
             Pick::Detail(m) => {
-                self.tools.detail(m, &self.shell);
+                self.tools.detail(m, &self.shell, &self.entries.saves);
                 return;
             }
             Pick::Palette(m) => {

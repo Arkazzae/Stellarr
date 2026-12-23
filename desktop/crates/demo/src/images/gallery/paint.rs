@@ -1,6 +1,7 @@
 //! How the viewer lies on its page and is drawn, after `.mv-wrap`.
 use super::*;
 use crate::accessibility::{Snapshot, Target};
+use crate::chat_ops::saves::stop_words;
 use crate::controls;
 use accesskit::{Live, Node, Role};
 use stellarr_ui::motion::{Calm, FAST, Keyframes, Pose, STANDARD, Timing};
@@ -165,6 +166,7 @@ impl ChatScene {
             let white = |alpha| Color::rgba(255, 255, 255, alpha);
             // `.mv-nav` and the quiet buttons of the bar.
             let (icon, size, radius, rest, lit, color) = match tool {
+                Tool::Save if self.gallery_saves(g) => ("x", 16, 6, 0, 26, body),
                 Tool::Save => ("download", 16, 6, 0, 26, body),
                 Tool::Close => ("x", 18, 6, 0, 26, body),
                 Tool::Prev => ("prev", 20, 22, 20, 41, ink),
@@ -201,14 +203,14 @@ impl ChatScene {
     /// How saving what is on show went. A private picture and a video are
     /// saved as their message's file is.
     fn gallery_note(&self, g: &Gallery) -> String {
-        let saved = match &g.video {
-            Some(video) => Some(video.file().id.clone()),
-            None => g.sealed.as_ref().and_then(|op| op.saves()),
-        };
-        match saved.and_then(|file| self.save_words(&file)) {
+        match g.saved().and_then(|file| self.save_words(&file)) {
             Some((words, _)) => words,
             None => g.note.into(),
         }
+    }
+    /// Whether what is on show is on its way, so that its button gives it up.
+    fn gallery_saves(&self, g: &Gallery) -> bool {
+        g.saved().is_some_and(|file| self.save_runs(&file))
     }
     /// The viewer for readers, in the order of the web's page: a dialog under
     /// its picture's name, the place in the gallery, which is told as it
@@ -254,7 +256,11 @@ impl ChatScene {
                 tree.plain(Target::Read, r, node);
             }
             let focused = g.focus == Some(tool);
-            let node = tree.control(Target::Viewer(k), r, Role::Button, tool.label(), focused);
+            let name = match tool {
+                Tool::Save if self.gallery_saves(g) => stop_words(),
+                _ => tool.label(),
+            };
+            let node = tree.control(Target::Viewer(k), r, Role::Button, name, focused);
             if tool == Tool::Save && g.saving {
                 node.set_busy();
             }

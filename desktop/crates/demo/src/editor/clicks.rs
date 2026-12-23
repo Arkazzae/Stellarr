@@ -77,6 +77,8 @@ impl Clicks {
                 self.count = if on { (self.count + 1).min(3) } else { 1 };
                 self.last = self.at.map(|at| (now, at));
             }
+            // What a key presses is pressed for the first time.
+            Event::Key(_) | Event::Text(_) => self.count = 1,
             _ => {}
         }
     }

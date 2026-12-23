@@ -989,6 +989,17 @@ fn the_menu_saves_the_file_under_the_pointer_else_the_first_one() {
     let e = c.entry_rect(0);
     assert_eq!(saves(&mut c, Some((e.x + 30, e.y + 6))), "f1");
     assert_eq!(saves(&mut c, None), "f1");
+    // On its way it is given up in the same place.
+    c.start_save("a", "f1");
+    c.take_action().unwrap();
+    c.focus.focused = Some(Reply(0));
+    c.event(Event::Key(Key::Menu), 0);
+    let (_, stops) = c.message_menu_nodes().unwrap();
+    let stop = crate::chat_ops::saves::stop_words();
+    let stop = stops.iter().find(|s| s.2 == stop).unwrap().0;
+    assert!(!stops.iter().any(|s| s.2 == web!("common.download")));
+    c.activate(EntryMenu(stop));
+    assert_eq!(c.take_action(), Some(Action::StopSave("f1".into())));
 }
 
 #[test]

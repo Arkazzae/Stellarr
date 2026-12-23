@@ -182,6 +182,8 @@ pub enum Action {
     /// Asks where to write the theme, with this name for the file.
     ExportTheme(String),
     Social(stellarr_client::social::Op),
+    /// Gives up the save of this file.
+    StopSave(String),
     Chat(usize, stellarr_client::chat_ops::Op),
     Lookup(usize, u64, Option<stellarr_client::chat_ops::Op>),
     Select(usize),

@@ -123,6 +123,14 @@ impl Gallery {
     fn saves(&self) -> bool {
         !self.source().is_empty() || self.sealed.is_some()
     }
+    /// The file that is saved as its message's is: a video's, or a picture's
+    /// out of an encrypted message.
+    fn saved(&self) -> Option<String> {
+        match &self.video {
+            Some(video) => Some(video.file().id.clone()),
+            None => self.sealed.as_ref().and_then(|op| op.saves()),
+        }
+    }
     /// Where a picture `whole` large lies: whole and in the middle, never
     /// past its own size, then as it was zoomed and moved.
     fn place(&self, room: Rect, whole: (u32, u32)) -> Rect {

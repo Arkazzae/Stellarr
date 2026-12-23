@@ -45,6 +45,8 @@ pub(crate) enum Item {
     /// The file under the pointer, else the message's first; the next two
     /// only for a picture.
     Download,
+    /// The same file on its way.
+    StopDownload,
     CopyImage,
     CopyLink,
     CopyText,
@@ -59,6 +61,7 @@ impl Item {
             Item::Edit => "edit",
             Item::Pin(_) => "pin",
             Item::Download => "download",
+            Item::StopDownload => "x",
             Item::CopyImage => "image",
             Item::CopyLink => "link",
             Item::CopyText => "copy",
@@ -74,6 +77,7 @@ impl Item {
             Item::Pin(false) => web!("message.action.pinMessage"),
             Item::Pin(true) => web!("message.action.unpinMessage"),
             Item::Download => web!("common.download"),
+            Item::StopDownload => crate::chat_ops::saves::stop_words(),
             Item::CopyImage => web!("media.copyImage"),
             Item::CopyLink => web!("media.copyImageLink"),
             Item::CopyText => web!("message.action.copyText"),
@@ -135,7 +139,7 @@ impl ChatScene {
         let mut copying = vec![];
         let about = row.wire().zip(file);
         if let Some(f) = about.and_then(|(m, id)| m.attachments.iter().find(|f| f.id == id)) {
-            copying.push(Item::Download);
+            copying.push(self.save_item(&f.id));
             if is_picture(f) {
                 copying.extend([Item::CopyImage, Item::CopyLink]);
             }
@@ -161,6 +165,14 @@ impl ChatScene {
         }
         entries
     }
+    /// Saving `file`, or giving it up while it is on its way.
+    fn save_item(&self, file: &str) -> Item {
+        if self.save_runs(file) {
+            Item::StopDownload
+        } else {
+            Item::Download
+        }
+    }
     fn menu_row(&self) -> Option<usize> {
         let menu = self.entries.menu.as_ref()?;
         if menu.dm.is_some() || menu.source != Source::Channel {
@@ -175,7 +187,11 @@ impl ChatScene {
         let picture = target.picture.as_deref();
         let address = picture.filter(|source| source.starts_with('/'));
         [
-            target.file.is_some().then_some(Item::Download),
+            target
+                .file
+                .as_ref()
+                .and_then(|op| op.saves())
+                .map(|file| self.save_item(&file)),
             picture.map(|_| Item::CopyImage),
             address.map(|_| Item::CopyLink),
             target.text.is_some().then_some(Item::CopyText),
@@ -499,7 +515,7 @@ impl ChatScene {
                 self.action = Some(Action::Copy(id));
             }
             Item::Delete => self.ask_delete(i),
-            Item::Download | Item::CopyImage | Item::CopyLink => {
+            Item::Download | Item::StopDownload | Item::CopyImage | Item::CopyLink => {
                 let row = &self.room().messages[i];
                 if let (Some(n), Some(m)) = (file, row.wire().cloned()) {
                     self.run_file_item(item, &m, n)
@@ -559,7 +575,7 @@ impl ChatScene {
             Item::CopyText => self.action = body.map(Action::Copy),
             Item::CopyId => self.action = Some(Action::Copy(id)),
             Item::Delete => self.ask_thread_delete(&id),
-            Item::Download | Item::CopyImage | Item::CopyLink => {
+            Item::Download | Item::StopDownload | Item::CopyImage | Item::CopyLink => {
                 if let (Some(n), Some(m)) = (file, wire) {
                     self.run_file_item(item, &m, n)
                 }
@@ -588,7 +604,7 @@ impl ChatScene {
     /// Does what `item` says to the conversation's message `target`.
     pub(super) fn run_dm_entry(&mut self, item: Item, target: DmTarget) {
         match item {
-            Item::Download => {
+            Item::Download | Item::StopDownload => {
                 if let Some(op) = target.file {
                     self.save_private(op)
                 }

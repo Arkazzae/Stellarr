@@ -2,7 +2,7 @@
 //! a 52 px strip of tabs, one scrolling body per tab and the index notices.
 //! Rows are wrapped once per change in `reflow_panel`, never while painting.
 use super::*;
-use crate::chat_ops::{Carried, ClipPart, beside_tall, plays};
+use crate::chat_ops::{Carried, ClipPart, beside_tall, plays, saves::stop_words};
 use crate::controls::{Button, Look, Place, State};
 use crate::shell::{BAR, Bar, Turned, pull};
 use materials::Item;
@@ -714,6 +714,9 @@ impl ChatScene {
             Target::Row(_) if self.panel.tab == 1 => web!("room.goToMessage"),
             Target::Unpin(_) => web!("room.unpin"),
             Target::Item(i) => match self.panel.items.get(i)? {
+                Item::Tile { asset, .. } | Item::File { asset, .. } if self.save_runs(asset) => {
+                    stop_words()
+                }
                 Item::Tile { when, .. } => when,
                 _ => return None,
             },

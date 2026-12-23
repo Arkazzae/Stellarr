@@ -1255,6 +1255,9 @@ impl Session {
                     chat.photo_result(&source, PhotoResult::Failed(want));
                 }
             }
+            Action::StopSave(file) => {
+                client.command(Command::StopSave(file));
+            }
             // A chat opened beside its call reads it; nothing waits on this.
             Action::Social(stellarr_client::social::Op::Mark(id)) => {
                 client.command(Command::MarkDirect(id));

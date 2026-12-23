@@ -1635,6 +1635,11 @@ impl Chat<'_> {
                     private.cancel(&file);
                     self.vault.drop_upload(&file);
                 }
+                Some(Command::StopSave(file)) => {
+                    if self.held.unsave(&file) || saves.stop(&file) {
+                        self.out.emit(Event::Saving(file, Step::Stopped)).await;
+                    }
+                }
                 Some(Command::Social(op)) if self.offline => {
                     self.held.add(op);
                     self.hurry(&hurry);
