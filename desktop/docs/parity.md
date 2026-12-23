@@ -102,6 +102,10 @@ Known differences:
 - A YouTube video kept only in H.264, as some live streams are, shows YouTube's own message in its card.
 - On Ubuntu 24.04 and later the AppImage opens YouTube videos in the browser, as the system refuses it the engine's sandbox; the deb plays them.
 - On Linux an address copied from the YouTube player's own menu does not reach the system's clipboard.
+- Sound over 25 MiB and a video over 100 MiB, or over 64 MiB in an encrypted message, stay files to download. The web plays them at any size.
+- A video's pictures are at most 960 px a side at 30 a second, also over the whole window. The web shows them as they are.
+- HEVC plays only where the system has an FFmpeg that reads it. The web leaves it to the browser, and some play it.
+- While HE-AAC or AAC with more than two channels is still coming, a jump past what is here waits for everything before it, as in plain AAC of 24 kHz and less that does not say it is plain. The browser fetches from there.
 - The viewer zooms, moves a zoomed picture and pauses a moving one. The web's does not.
 - A decrypted picture offers no address to copy. The web's address opens nowhere else.
 - At most twelve long GIFs and silent videos move at a time, and GIFs loop for ever.
