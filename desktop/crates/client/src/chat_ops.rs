@@ -45,13 +45,27 @@ pub fn preview_destination(value: &str) -> Option<(String, String)> {
 /// An invite link to the server at `home`, as [`safe_link`] gives it; None for
 /// every other address. The parsed address decides, never how it is written.
 pub fn own_invite(value: &str, home: &str) -> Option<String> {
-    let link = checked_url(value)?;
-    if link.origin() != reqwest::Url::parse(home).ok()?.origin() {
+    let (link, _) = invite(value)?;
+    (link.origin() == reqwest::Url::parse(home).ok()?.origin()).then(|| link.to_string())
+}
+/// Where an invite link to another address than `home` leads, and its code.
+/// None for one the app could not sign in to, and for any other link. Other
+/// services write their invites the same way, so only the address itself can
+/// say whether it is a Stellarr instance.
+pub fn invite_elsewhere(value: &str, home: &str) -> Option<(String, String)> {
+    let (link, code) = invite(value)?;
+    if link.origin() == reqwest::Url::parse(home).ok()?.origin() {
         return None;
     }
+    let origin = crate::http::origin(&link.origin().ascii_serialization()).ok()?;
+    Some((origin, code))
+}
+/// An invite link's address and its code.
+fn invite(value: &str) -> Option<(reqwest::Url, String)> {
+    let link = checked_url(value)?;
     let path = link.path().strip_suffix('/').unwrap_or(link.path());
-    let code = path.strip_prefix("/invite/")?;
-    valid_id(code).then(|| link.to_string())
+    let code = path.strip_prefix("/invite/")?.to_owned();
+    valid_id(&code).then_some((link, code))
 }
 fn checked_url(value: &str) -> Option<reqwest::Url> {
     if value.len() > 2048
@@ -112,6 +126,38 @@ fn only_an_invite_to_the_same_server_is_its_own() {
     ] {
         assert_eq!(own_invite(link, home), None, "{link}");
     }
+}
+#[test]
+fn an_invite_to_another_address_names_it_and_its_code() {
+    let home = "https://czat.example";
+    let leads = |link| invite_elsewhere(link, home);
+    let to = |origin: &str| Some((origin.to_owned(), "abc123".to_owned()));
+    assert_eq!(
+        leads("https://INNY.example:443/invite/abc123/?x=1"),
+        to("https://inny.example")
+    );
+    assert_eq!(
+        leads("https://czat.example:8443/invite/abc123"),
+        to("https://czat.example:8443")
+    );
+    assert_eq!(
+        leads("http://localhost:8080/invite/abc123"),
+        to("http://localhost:8080")
+    );
+    for link in [
+        "https://czat.example/invite/abc123",
+        // The app signs in over a safe connection only.
+        "http://inny.example/invite/abc123",
+        "https://inny.example/invite/",
+        "https://inny.example/files/invite/abc123",
+        "https://czat.example@inny.example/invite/abc123",
+    ] {
+        assert_eq!(leads(link), None, "{link}");
+    }
+    assert_eq!(
+        invite_elsewhere("https://inny.example/invite/abc123", ""),
+        None
+    );
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

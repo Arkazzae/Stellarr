@@ -355,13 +355,28 @@ fn misleads(shown: &str, url: &str) -> bool {
 }
 impl ChatScene {
     /// Follows a link someone wrote: an invite to this server into its join
-    /// card, any other address into the browser at once, as the web does.
-    /// Only words that are an address of their own that it does not go to
-    /// are asked about first.
+    /// card, one to another Stellarr instance to its address page, and any
+    /// other address into the browser.
     pub(crate) fn follow_link(&mut self, url: String, shown: &str) {
         if self.open_own_invite(&url) {
             return;
         }
+        let elsewhere = stellarr_client::chat_ops::invite_elsewhere(&url, &self.home);
+        if let Some((origin, code)) = elsewhere {
+            self.action = Some(Action::Invite(crate::Invite {
+                origin,
+                code,
+                url,
+                shown: shown.into(),
+            }))
+        } else {
+            self.follow_page(url, shown)
+        }
+    }
+    /// Opens a page in the browser at once, as the web does. Only words that
+    /// are an address of their own that it does not go to are asked about
+    /// first.
+    pub fn follow_page(&mut self, url: String, shown: &str) {
         if misleads(shown, &url) {
             self.confirm_link(url)
         } else {

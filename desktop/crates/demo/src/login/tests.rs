@@ -2119,3 +2119,64 @@ fn the_page_puts_its_words_on_the_browsers_rows() {
         assert_eq!(foot.unwrap().rect.height, 21 * lines, "{w}");
     }
 }
+
+/// An invite pressed in the app of "czat.example".
+fn led_to(origin: &str) -> Login {
+    let invite = Invite {
+        origin: origin.into(),
+        code: "Ab_9".into(),
+        url: format!("{origin}/invite/Ab_9"),
+        shown: "wpadnij".into(),
+    };
+    Login::invited(420, 680, invite, "https://czat.example".into())
+}
+#[test]
+fn an_invite_to_another_instance_waits_at_its_address() {
+    let mut login = led_to("https://inny.example");
+    assert_eq!(login.page, Page::Instance);
+    assert_eq!(login.value(Field::Origin), "https://inny.example");
+    let (_, said) = login.reading();
+    assert!(said.iter().any(|w| w.words.contains("czat.example")));
+    // An Enter that was meant for the app goes back to it, and so does Escape.
+    for back in [Key::Enter, Key::Escape] {
+        assert!(matches!(
+            login.event(Event::Key(back)),
+            Some(LoginAction::Back(to)) if to == "https://czat.example"
+        ));
+    }
+    // The person goes on, and the instance answers.
+    assert!(matches!(
+        click(&mut login, Id::Submit),
+        Some(LoginAction::Connect { access: Access::Restore, origin, .. })
+            if origin == "https://inny.example"
+    ));
+    let next = login.recovery(Recovery::Instance(facts("Inny", false, true)));
+    assert!(matches!(
+        next,
+        Some(LoginAction::Connect { access: Access::Invite { code }, origin, .. })
+            if code == "Ab_9" && origin == "https://inny.example"
+    ));
+    login.recovery(Recovery::Invite(Some(preview())));
+    assert_eq!(login.page, Page::Invite);
+    // Read once, it is not asked about again, and the way back stays.
+    assert!(login.unread_invite().is_none());
+    click(&mut login, Id::Change);
+    assert!(ids(&login).contains(&Id::Cancel));
+}
+#[test]
+fn an_invite_goes_with_its_own_address_only() {
+    let mut login = led_to("https://inny.example");
+    login.kept = |_| true;
+    // The session kept for the address opens the app there with the link.
+    assert!(click(&mut login, Id::Submit).is_some());
+    assert_eq!(login.page, Page::Loading);
+    assert_eq!(
+        login.unread_invite().as_deref(),
+        Some("https://inny.example/invite/Ab_9")
+    );
+    let mut login = led_to("https://inny.example");
+    login.set(Field::Origin, "https://trzeci.example");
+    assert!(click(&mut login, Id::Submit).is_some());
+    let next = login.recovery(Recovery::Instance(facts("Trzeci", false, true)));
+    assert!(next.is_none() && login.page == Page::SignIn);
+}

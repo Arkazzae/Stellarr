@@ -22,6 +22,8 @@ pub(crate) mod check;
 pub(crate) use check::local_invite;
 mod dialog;
 mod instead;
+mod invited;
+pub use invited::Invite;
 mod joining;
 mod layout;
 pub(crate) use pen::sticker;
@@ -51,6 +53,8 @@ pub enum LoginAction {
     /// provider, which the web client finishes.
     Open(String),
     Cancel,
+    /// Back to the app at this address, which an invite led away from.
+    Back(String),
     /// Text the person asked to copy: an invite link, a key or recovery codes.
     Copy(Secret),
     /// The words cut or copied out of a field.
@@ -273,6 +277,8 @@ pub struct Login {
     joining: Option<(String, String)>,
     /// The server did not answer about an invite, which is asked again.
     inviting: bool,
+    /// The link in the app that led here, if one did.
+    invited: invited::Invited,
     /// The running request asks the instance what it offers.
     probing: bool,
     /// The second step being set up replaces one an operator reset.
@@ -392,6 +398,7 @@ impl Login {
             preview: None,
             joining: None,
             inviting: false,
+            invited: Default::default(),
             probing: false,
             operator_reset: false,
             account: String::new(),
@@ -618,7 +625,9 @@ impl Login {
         self.probe()
     }
 
-    pub fn recovery(&mut self, result: Recovery) {
+    /// What the instance answered. The request that follows, when an invite
+    /// led to it.
+    pub fn recovery(&mut self, result: Recovery) -> Option<LoginAction> {
         match result {
             Recovery::Requested if self.busy && matches!(self.page, Page::Forgot | Page::Sent) => {
                 if self.page == Page::Forgot {
@@ -636,6 +645,9 @@ impl Login {
                 if let Some(msg) = pending {
                     self.error(&msg);
                 }
+                if !setup {
+                    return self.read_link();
+                }
             }
             Recovery::Invite(preview) if self.busy && self.page == Page::Checking => {
                 self.preview = preview;
@@ -646,6 +658,7 @@ impl Login {
             // that is no longer on screen.
             _ => {}
         }
+        None
     }
 
     /// The instance has its owner once the server answers past the
@@ -1226,6 +1239,9 @@ impl Login {
         // Saved codes and a founded server have no way back.
         if self.instead() || matches!(self.page, Page::Codes | Page::Founded) {
             return None;
+        }
+        if let Some(back) = self.way_back() {
+            return Some(back);
         }
         if self.page == Page::Key && self.second_step() {
             return self.put_away();

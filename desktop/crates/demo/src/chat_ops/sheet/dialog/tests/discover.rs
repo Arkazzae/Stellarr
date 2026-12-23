@@ -229,6 +229,22 @@ fn an_invite_link_to_this_server_opens_the_join_card() {
     };
     assert_eq!(link, "https://czat.example/invite/abc123");
 }
+#[test]
+fn an_invite_link_to_another_address_asks_it_before_the_browser() {
+    let mut s = scene(1280, 800, MEMBER, "me");
+    s.signed_in_to("https://czat.example");
+    let url = "https://inny.example/invite/abc123";
+    s.follow_link(url.into(), "wpadnij");
+    let Some(Action::Invite(invite)) = s.take_action() else {
+        panic!()
+    };
+    let named = (invite.origin.as_str(), invite.code.as_str());
+    assert_eq!(named, ("https://inny.example", "abc123"));
+    assert!(!s.sheet.open && !s.tools.is_open());
+    // It is no Stellarr instance: the link goes the way of any other.
+    s.follow_page(invite.url, &invite.shown);
+    assert_eq!(s.take_action(), Some(Action::OpenWeb(url.into())));
+}
 
 #[test]
 fn its_rows_grow_with_their_buttons_for_a_finger() {

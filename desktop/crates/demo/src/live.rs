@@ -209,6 +209,9 @@ pub enum Action {
     },
     /// A web page, or an address on the server.
     OpenWeb(String),
+    /// Asks the address of an invite whether it is a Stellarr instance: one
+    /// opens in the app, anything else goes to [`ChatScene::follow_page`].
+    Invite(crate::Invite),
     /// Saves the app's log as one file, see [`ChatScene::save_logs`].
     SaveLogs,
     /// Shows a file the app saved in its folder.

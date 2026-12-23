@@ -236,7 +236,7 @@ Known differences:
 
 Known differences:
 
-- An invite link to a server under another address than the one signed in to opens in the browser.
+- An invite link to another Stellarr instance opens the app's address page with that address, because the app connects to one instance at a time. The web opens it in a new tab. Before that the app asks the address whether it is an instance; any other site opens in the browser.
 
 ## Channel and section settings
 

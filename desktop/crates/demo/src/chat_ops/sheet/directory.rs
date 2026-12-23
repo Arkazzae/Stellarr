@@ -23,7 +23,7 @@ impl ChatScene {
     }
     /// Opens the dialog with an invite link to this very server in its field
     /// and the keyboard on the button that joins. False for another address.
-    pub(crate) fn open_own_invite(&mut self, link: &str) -> bool {
+    pub fn open_own_invite(&mut self, link: &str) -> bool {
         let Some(link) = stellarr_client::chat_ops::own_invite(link, &self.home) else {
             return false;
         };

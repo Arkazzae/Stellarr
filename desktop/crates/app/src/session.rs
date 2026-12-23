@@ -2,18 +2,20 @@ use crate::drafts::{Mirror, Rooms};
 use crate::notices::Place;
 use crate::{Cause, both};
 use std::env;
+use std::time::{Duration, Instant};
 use stellarr_client::awake::Need;
 use stellarr_client::chat_ops::appearance::{Theme, better_discord::Ask};
 use stellarr_client::images::{Frame, PhotoResult};
 use stellarr_client::live::{Page, Read, Target};
 use stellarr_client::tr;
 use stellarr_client::{
-    Client, Command, Compose, Credentials, Event as Update, HEART, Member, new_message_id, trust,
+    Access, Client, Command, Compose, Credentials, Event as Update, HEART, Member, new_message_id,
+    trust,
 };
 use stellarr_demo::accessibility::{Item, Snapshot};
 use stellarr_demo::language::worker_message;
 use stellarr_demo::{
-    Action, Advance, ChatScene, Cursor, DeviceTheme, Event, Follow, Login, LoginAction,
+    Action, Advance, ChatScene, Cursor, DeviceTheme, Event, Follow, Invite, Login, LoginAction,
     SecurityTold, Windows,
 };
 use stellarr_ui::{motion::Reduce, paint::Surface};
@@ -375,6 +377,16 @@ fn place_scheduled(
         .filter(|_| !t.elsewhere)
         .and_then(|id| ids.iter().position(|k| k == id));
 }
+/// How long the address of an invite may take to answer whether it is a
+/// Stellarr instance, before the browser opens it like any other link.
+const PATIENCE: Duration = Duration::from_secs(4);
+
+/// An invite to another address, and the client that asks there.
+struct Asked {
+    invite: Invite,
+    client: Option<Client>,
+    at: Instant,
+}
 struct Attempt {
     id: String,
     content: String,
@@ -411,6 +423,8 @@ pub struct Session {
     open_after: Option<(String, String)>,
     /// A notice's place on another server, once the switch to it lands.
     follow_after: Option<Place>,
+    /// The last invite pressed, until its address answers.
+    asked: Option<Asked>,
     /// A server the create dialog just made: its ID, name and description.
     /// The dialog comes back on it with its invite screen once it opens,
     /// after a refused switch too, until a switch goes elsewhere.
@@ -606,6 +620,7 @@ impl Session {
             servers: vec![],
             open_after: None,
             follow_after: None,
+            asked: None,
             created_after: None,
             unread: vec![],
             latest: vec![],
@@ -933,6 +948,14 @@ impl Session {
 
     /// Carries out what the account screens asked for.
     fn login_action(&mut self, action: Option<LoginAction>) {
+        // An invite leads on from the app that was open, which stays signed
+        // in on this device.
+        if self.chat.is_some()
+            && matches!(action, Some(LoginAction::Connect { .. }))
+            && self.login.as_ref().is_some_and(Login::leaves_app)
+        {
+            self.drop_session()
+        }
         if let Some(login) = &mut self.login {
             match action {
                 Some(LoginAction::Enroll(action)) => {
@@ -952,6 +975,15 @@ impl Session {
                     }
                 }
                 Some(LoginAction::Cancel) => self.client = None,
+                Some(LoginAction::Back(_)) if self.chat.is_some() => {
+                    stellarr_client::language::activate(login.app_language());
+                    self.login = None
+                }
+                Some(LoginAction::Back(origin)) => {
+                    self.client = None;
+                    self.login = Some(Login::new(self.w, self.h, origin));
+                    self.start_form();
+                }
                 Some(LoginAction::Verify(index, code)) => {
                     if !self
                         .client
@@ -1161,6 +1193,66 @@ impl Session {
             let _ = arboard::Clipboard::new().and_then(|mut c| c.set_image(image));
         });
     }
+    /// Asks the address of an invite whether it is a Stellarr instance. The
+    /// app's own client goes on beside it.
+    fn ask_instance(&mut self, invite: Invite) {
+        let credentials = Credentials {
+            origin: invite.origin.clone(),
+            username: String::new(),
+            password: String::new(),
+            server_id: None,
+            cache_dir: None,
+        };
+        let (wake, late) = (self.wake.clone(), self.wake.clone());
+        let client = Client::connect(credentials, Access::Probe, move || {
+            let _ = wake.send_event(crate::Wake::Client);
+        });
+        std::thread::spawn(move || {
+            std::thread::sleep(PATIENCE);
+            let _ = late.send_event(crate::Wake::Client);
+        });
+        self.asked = Some(Asked {
+            invite,
+            client: client.ok(),
+            at: Instant::now(),
+        });
+    }
+    /// Takes that answer: the address page over the app for an instance, and
+    /// the browser for anything else. True when it changed the window.
+    fn instance_answered(&mut self, now: u64) -> bool {
+        let Some(asked) = &self.asked else {
+            return false;
+        };
+        let answer = match &asked.client {
+            None => Some(false),
+            Some(client) => client.try_recv().and_then(|update| match update {
+                // One with a certificate nobody vouches for may be an
+                // instance too. The page shows it once the person goes on.
+                Update::Recovery(_) | Update::Certificate(_) => Some(true),
+                Update::Ended(_) => Some(false),
+                _ => None,
+            }),
+        };
+        let late = asked.at.elapsed() >= PATIENCE;
+        let Some(instance) = answer.or(late.then_some(false)) else {
+            return false;
+        };
+        let busy = self.login.is_some() || self.switching || self.signing_out;
+        let (Some(Asked { invite, .. }), Some(chat), false) =
+            (self.asked.take(), &mut self.chat, busy)
+        else {
+            return false;
+        };
+        if instance {
+            self.theme.follow(chat);
+            let from = self.origin.clone();
+            self.login = Some(Login::invited(self.w, self.h, invite, from));
+        } else {
+            chat.follow_page(invite.url, &invite.shown);
+            self.perform(now, false);
+        }
+        true
+    }
     fn perform_action(&mut self, now: u64, redraw: bool) -> bool {
         match self.chat.as_mut().and_then(ChatScene::take_action) {
             Some(action) => self.act(now, action, redraw),
@@ -1175,6 +1267,10 @@ impl Session {
         if let Action::CopyPicture(picture) = action {
             self.copy_picture(picture);
             return true;
+        }
+        if let Action::Invite(invite) = action {
+            self.ask_instance(invite);
+            return redraw;
         }
         if let Action::Copy(_) | Action::CopySecret(_) | Action::CopyAddress(_) = &action {
             let secret = matches!(action, Action::CopySecret(_));
@@ -1211,7 +1307,8 @@ impl Session {
             Action::Copy(_)
             | Action::CopySecret(_)
             | Action::CopyAddress(_)
-            | Action::CopyPicture(_) => unreachable!(),
+            | Action::CopyPicture(_)
+            | Action::Invite(_) => unreachable!(),
             Action::Ceremony(step) => {
                 if !Self::ceremony(client, step) {
                     chat.chat_result(0, stellarr_client::chat_ops::ResultView::Error(busy()));
@@ -1799,6 +1896,7 @@ impl Session {
         self.switching = false;
         self.open_after = None;
         self.follow_after = None;
+        self.asked = None;
         self.created_after = None;
         self.notices = Default::default();
         self.icon.set(0);
@@ -1826,6 +1924,9 @@ impl Session {
     /// Takes in what the workers finished and says which windows it
     /// changed, None when nothing any window shows did.
     pub fn receive(&mut self, now: u64) -> Option<Cause> {
+        if self.instance_answered(now) {
+            return Some(Cause::Input);
+        }
         // What the chat's own workers finished: a theme file, which colours
         // every window, a picture to frame, and an activity page, drawn in
         // the main one.
@@ -1943,7 +2044,8 @@ impl Session {
                     self.drop_session()
                 }
                 if let Some(login) = &mut self.login {
-                    login.recovery(result)
+                    let next = login.recovery(result);
+                    self.login_action(next)
                 }
             }
             Update::Founding => {
@@ -2105,7 +2207,7 @@ impl Session {
                 let (ids, names) = channels.into_iter().map(|c| (c.id, c.name)).unzip();
                 self.ids = ids;
                 self.attempts = (0..self.ids.len()).map(|_| None).collect();
-                self.login = None;
+                let invited = (self.login.take()).and_then(|mut login| login.unread_invite());
                 let mut chat = ChatScene::connected(self.w, self.h, server.name, me, names);
                 let current = servers
                     .iter()
@@ -2174,6 +2276,9 @@ impl Session {
                 }
                 if let Some((name, about)) = landed(&mut self.created_after, &server.id) {
                     chat.open_created_server(name, about);
+                }
+                if let Some(link) = invited {
+                    chat.open_own_invite(&link);
                 }
                 self.chat = Some(chat);
                 self.drafts.replaced(&self.me);

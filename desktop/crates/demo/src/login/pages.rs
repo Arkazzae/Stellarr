@@ -229,6 +229,21 @@ impl Login {
     }
 
     fn instance(&self, p: &mut Pen) {
+        let from = self.invited.from.as_deref().map(host);
+        let description = match from {
+            Some(from) if self.invited.invite.is_some() => tr_fmt!(
+                "To zaproszenie prowadzi do innej instancji Stellarr. Aplikacja łączy się z jedną naraz, więc rozłączy się z {}.",
+                "This invite leads to another Stellarr instance. The app connects to one at a time, so it will disconnect from {}.",
+                "Diese Einladung führt zu einer anderen Stellarr-Instanz. Die App verbindet sich immer nur mit einer und trennt daher die Verbindung zu {}.",
+                from
+            ),
+            _ => tr!(
+                "Wpisz adres instancji Stellarr, na której masz konto albo zaproszenie.",
+                "Enter the address of the Stellarr instance where you have an account or an invite.",
+                "Geben Sie die Adresse der Stellarr-Instanz ein, auf der Sie ein Konto oder eine Einladung haben."
+            )
+            .into(),
+        };
         self.header(
             p,
             tr!(
@@ -236,11 +251,7 @@ impl Login {
                 "Connect to a server",
                 "Mit einem Server verbinden"
             ),
-            tr!(
-                "Wpisz adres instancji Stellarr, na której masz konto albo zaproszenie.",
-                "Enter the address of the Stellarr instance where you have an account or an invite.",
-                "Geben Sie die Adresse der Stellarr-Instanz ein, auf der Sie ein Konto oder eine Einladung haben."
-            ),
+            &description,
         );
         let label = tr!("Adres serwera", "Server address", "Serveradresse");
         self.field(p, Field::Origin, label, "https://…", None);
@@ -250,6 +261,12 @@ impl Login {
             tr!("Dalej", "Continue", "Weiter"),
             tr!("Łączenie…", "Connecting…", "Verbindung wird hergestellt…"),
         );
+        if let Some(from) = from {
+            p.space(24);
+            p.foot();
+            let label = tr_fmt!("Wróć do {}", "Back to {}", "Zurück zu {}", from);
+            p.foot_link(Id::Cancel, &label);
+        }
     }
 
     fn sign_in(&self, p: &mut Pen) {
