@@ -56,9 +56,8 @@ const EVERY: Duration = Duration::from_secs(2);
 const CAMERAS: u32 = 5;
 
 /// The hardware's own marks, where listing the devices is dear: ALSA lists
-/// one only by opening it. A sound server's list is among them, as its
-/// devices also change without the hardware. None where the list itself is
-/// asked for.
+/// one only by opening it. What a sound server and the kernel say of theirs
+/// is among them. None where the list itself is asked for.
 #[cfg(not(target_os = "linux"))]
 fn hardware() -> Option<Vec<String>> {
     None
@@ -66,15 +65,13 @@ fn hardware() -> Option<Vec<String>> {
 #[cfg(target_os = "linux")]
 fn hardware() -> Option<Vec<String>> {
     Some({
-        let mut marks: Vec<String> = ["/dev", "/dev/snd"]
-            .into_iter()
-            .filter_map(|dir| std::fs::read_dir(dir).ok())
-            .flatten()
+        let sound = std::fs::read_dir("/dev/snd").into_iter().flatten();
+        let mut marks: Vec<String> = sound
             .flatten()
             .filter_map(|entry| entry.path().to_str().map(str::to_owned))
-            .filter(|path| path.starts_with("/dev/video") || path.starts_with("/dev/snd/"))
             .collect();
         marks.sort();
+        marks.push(format!("{:?}", video::nodes::all()));
         marks.extend(audio::watched().map(|listing| format!("{listing:?}")));
         marks
     })
@@ -219,7 +216,11 @@ fn camera_trouble(device: Option<&str>) -> Trouble {
     if !cfg!(target_os = "linux") {
         return Trouble::Failed;
     }
-    match std::fs::File::open(device.unwrap_or("/dev/video0")) {
+    let first = || video::cameras().into_iter().next();
+    let Some(device) = device.map(str::to_owned).or_else(first) else {
+        return Trouble::Missing;
+    };
+    match std::fs::File::open(device) {
         Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => Trouble::Denied,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Trouble::Missing,
         _ => Trouble::Failed,
@@ -457,13 +458,17 @@ impl Controller {
             ..Default::default()
         });
     }
-    /// What the devices staged last are shown as, by name, where a sound
-    /// server of Linux tells the two apart.
+    /// What the devices staged last are shown as, by name, where Linux tells
+    /// the two apart.
     #[cfg(feature = "fixtures")]
     pub fn stage_labels(&mut self, kind: DeviceKind, labels: &[(&str, &str)]) {
         let mut choices = self.choices.clone().unwrap_or_default();
         let own = |(name, label): &(&str, &str)| (name.to_string(), label.to_string());
-        choices.known.labels[kind as usize] = labels.iter().map(own).collect();
+        let labels = labels.iter().map(own).collect();
+        match kind {
+            DeviceKind::Camera => choices.cameras = labels,
+            kind => choices.known.labels[kind as usize] = labels,
+        }
         self.listed(choices);
     }
 }

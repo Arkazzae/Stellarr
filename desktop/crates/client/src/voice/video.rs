@@ -11,6 +11,8 @@ mod feed;
 pub mod input;
 #[cfg(target_os = "macos")]
 pub(super) mod mac;
+#[cfg(target_os = "linux")]
+pub(super) mod nodes;
 mod picture;
 #[cfg(target_os = "linux")]
 mod portal;
@@ -460,31 +462,19 @@ pub(super) fn keyframe(codec: Codec) -> Vec<u8> {
     encoded(codec, "testsrc2=s=320x240:r=12", 1).remove(0)
 }
 
+/// What each camera is opened by.
 pub(super) fn cameras() -> Vec<String> {
     #[cfg(target_os = "macos")]
     return mac::camera::names();
     #[cfg(not(target_os = "macos"))]
     listed()
 }
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
 fn listed() -> Vec<String> {
-    if cfg!(target_os = "linux") {
-        let mut numbers = std::fs::read_dir("/dev")
-            .into_iter()
-            .flatten()
-            .flatten()
-            .filter_map(|entry| {
-                let name = entry.file_name();
-                name.to_str()?.strip_prefix("video")?.parse::<u32>().ok()
-            })
-            .collect::<Vec<_>>();
-        numbers.sort_unstable();
-        return numbers
-            .into_iter()
-            .take(64)
-            .map(|n| format!("/dev/video{n}"))
-            .collect();
-    }
+    nodes::all().into_iter().map(|node| node.path).collect()
+}
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+fn listed() -> Vec<String> {
     if !cfg!(windows) {
         return vec![];
     }

@@ -454,8 +454,8 @@ impl Capture {
 /// Where the pictures come from.
 #[derive(Clone)]
 enum Input {
-    /// A camera by its DirectShow name or V4L2 device; without a name, the
-    /// first the system lists.
+    /// A camera by its DirectShow name or, on Linux, by any name of its V4L2
+    /// device; without a name, the first the system lists.
     Camera(Option<String>),
     /// The whole desktop or one window through gdigrab, or an X11 display.
     Screen(String),
@@ -513,14 +513,7 @@ impl Input {
             return Ok(Self::Lavfi(vec![pictures.into()]));
         }
         match source {
-            Source::Camera if cfg!(any(windows, target_os = "macos")) => Ok(Self::Camera(selected)),
-            Source::Camera if cfg!(target_os = "linux") => {
-                let numbered = |d: &String| {
-                    (d.strip_prefix("/dev/video")).is_some_and(|n| n.parse::<u32>().is_ok())
-                };
-                if selected.as_ref().is_some_and(|d| !numbered(d)) {
-                    return Err(ERROR);
-                }
+            Source::Camera if cfg!(any(windows, target_os = "macos", target_os = "linux")) => {
                 Ok(Self::Camera(selected))
             }
             Source::Screen if cfg!(windows) => Ok(Self::Screen(routes.screen.gdi_input()?)),
@@ -917,11 +910,21 @@ fn find(name: Option<&str>, _used: Option<&str>) -> Option<(String, Vec<profile:
 /// in use, `used`, is not asked for them.
 #[cfg(not(target_os = "macos"))]
 fn find(name: Option<&str>, used: Option<&str>) -> Option<(String, Vec<profile::Mode>)> {
-    match name {
-        Some(name) if used == Some(name) => Some((name.to_owned(), vec![])),
-        Some(name) => Some((name.to_owned(), modes(name))),
-        None => system_camera(cameras(), used, modes),
-    }
+    let Some(name) = name else {
+        return system_camera(cameras(), used, modes);
+    };
+    // The choice is kept by a name that lasts. The number behind it now is
+    // what is opened, and what tells whether it is the one in use.
+    #[cfg(target_os = "linux")]
+    let found = nodes::path(name)?;
+    #[cfg(target_os = "linux")]
+    let name = found.as_str();
+    let modes = if used == Some(name) {
+        vec![]
+    } else {
+        modes(name)
+    };
+    Some((name.to_owned(), modes))
 }
 
 impl Job {
@@ -1405,8 +1408,7 @@ pub(in crate::voice) fn keyframe(codec: Codec, data: &[u8]) -> bool {
 }
 
 /// The camera the system would give, with its modes: the first listed that
-/// takes pictures at all, for on Linux a camera has more devices than the
-/// one that does, and its modes are how they differ.
+/// takes pictures at all, which its modes tell.
 #[cfg_attr(target_os = "macos", allow(dead_code))]
 fn system_camera(
     listed: Vec<String>,

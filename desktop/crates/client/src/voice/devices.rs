@@ -4,6 +4,7 @@
 //! device that is missing or lost gives way to the system's, as on the web,
 //! and the microphone's switch is told.
 use super::*;
+use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DeviceKind {
@@ -35,10 +36,39 @@ pub(super) struct Choices {
     pub(super) names: [Vec<String>; 3],
     pub(super) defaults: [Option<String>; 2],
     pub(super) known: audio::Known,
+    /// What Linux's cameras are shown as, by name.
+    pub(super) cameras: BTreeMap<String, String>,
+    /// The other names they go by, each with the one listed.
+    pub(super) aliases: BTreeMap<String, String>,
 }
 impl Choices {
+    #[cfg(not(target_os = "linux"))]
     pub(super) fn scan() -> Option<Self> {
         Self::with_cameras(video::cameras())
+    }
+    #[cfg(target_os = "linux")]
+    pub(super) fn scan() -> Option<Self> {
+        Some(Self::with_cameras(vec![])?.with_nodes(&video::nodes::all()))
+    }
+    /// Linux's cameras, each listed by a name that lasts and shown as the
+    /// system calls it.
+    #[cfg(target_os = "linux")]
+    fn with_nodes(mut self, nodes: &[video::nodes::Node]) -> Self {
+        let own = |n: &video::nodes::Node| (n.name().to_owned(), n.label.clone());
+        let mut labels: Vec<_> = nodes.iter().map(own).collect();
+        labels.sort_by_cached_key(audio::by_label);
+        audio::tell_apart(&mut labels);
+        self.names[2] = labels.iter().map(|(name, _)| name.clone()).collect();
+        self.cameras = labels.into_iter().collect();
+        self.aliases = nodes
+            .iter()
+            .flat_map(|n| {
+                n.names()
+                    .skip(1)
+                    .map(|also| (also.clone(), n.name().into()))
+            })
+            .collect();
+        self
     }
     /// The audio devices as they are now, beside cameras listed before:
     /// listing those can take seconds. None while Linux's sound server is on
@@ -59,14 +89,16 @@ impl Choices {
             names: [microphones, speakers, cameras],
             defaults,
             known,
+            ..Self::default()
         })
     }
     /// What a device is shown as.
     fn label<'a>(&'a self, kind: DeviceKind, name: &'a str) -> &'a str {
-        let labels = self.known.labels.get(kind as usize);
-        labels
-            .and_then(|labels| labels.get(name))
-            .map_or(name, String::as_str)
+        let labels = match kind {
+            DeviceKind::Camera => &self.cameras,
+            kind => &self.known.labels[kind as usize],
+        };
+        labels.get(name).map_or(name, String::as_str)
     }
 }
 #[derive(Debug, Clone, Default)]
@@ -123,6 +155,18 @@ impl Controller {
         let name = choices.defaults.get(kind as usize)?.as_deref()?;
         (name != "default").then(|| choices.label(kind, name))
     }
+    /// Takes over the name the chosen camera is listed by, where it was
+    /// chosen by another: the first release kept its number. Whether it was.
+    fn rename_camera(&mut self) -> bool {
+        let chosen = &mut self.routes.selected[DeviceKind::Camera as usize];
+        let aliases = self.choices.as_ref().map(|c| &c.aliases);
+        let listed = chosen.as_ref().and_then(|name| aliases?.get(name));
+        let moved = listed.is_some();
+        if let Some(name) = listed {
+            *chosen = Some(name.clone());
+        }
+        moved
+    }
     /// Takes over the label the chosen device is listed under, which is kept
     /// beside its name. Whether that is news.
     fn relabel(&mut self, kind: DeviceKind) -> bool {
@@ -169,8 +213,9 @@ impl Controller {
             DeviceKind::Speaker,
             DeviceKind::Camera,
         ];
+        let moved = self.rename_camera();
         let renamed = kinds.map(|kind| self.relabel(kind)).contains(&true);
-        if renamed {
+        if moved || renamed {
             self.note_settings();
         }
         if self.current.is_some() {
@@ -183,10 +228,12 @@ impl Controller {
             let has = |c: &Choices| c.names[kind as usize].contains(&name);
             // ALSA leaves out a device that something else holds, so there
             // only one that was listed can be said to have gone. A sound
-            // server lists all: a name it does not know, as ALSA's own that
-            // the first release kept, is no device.
+            // server lists all, as the kernel does the cameras: a name it
+            // does not know, as ALSA's own that the first release kept, is
+            // no device.
             let known = !cfg!(target_os = "linux")
-                || whole && kind != DeviceKind::Camera
+                || whole
+                || kind == DeviceKind::Camera
                 || before.as_ref().is_some_and(has);
             if known && !self.choices.as_ref().is_some_and(has) {
                 self.choose_device(kind, None);
@@ -358,6 +405,7 @@ mod tests {
                 unplugged: [vec![], dark.then(|| SCREEN.into()).into_iter().collect()],
                 server: true,
             },
+            ..Default::default()
         }
     }
 
@@ -406,14 +454,54 @@ mod tests {
         for old in ["front:CARD=Generic,DEV=0", "pipewire", "default"] {
             let mut v = beside_a_call();
             v.choose_device(DeviceKind::Speaker, Some(old));
-            v.choose_device(DeviceKind::Camera, Some("/dev/video0"));
             v.listed(served("USB Headset", false));
             assert_eq!(v.chosen_device(DeviceKind::Speaker), None, "{old}");
             assert_eq!(v.keeper.settings().0.devices[1], None);
-            // It knows nothing of cameras, which are gone only once they
-            // were there.
-            let camera = v.chosen_device(DeviceKind::Camera);
-            assert_eq!(camera.is_some(), cfg!(target_os = "linux"));
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_camera_is_kept_by_the_name_that_lasts_and_read_by_its_label() {
+        let node = |path: &str, link: &str, label: &str| video::nodes::Node {
+            path: path.into(),
+            links: vec![link.into()],
+            label: label.into(),
+        };
+        let desk = |path: &str| node(path, "/dev/v4l/by-id/desk", "Desk Cam");
+        let twins = |first: &str, second: &str| {
+            let lid = node("/dev/video1", "/dev/v4l/by-path/lid", "Lid Cam");
+            let twin = node(second, "/dev/v4l/by-path/two", "Desk Cam");
+            Choices::default().with_nodes(&[lid, desk(first), twin])
+        };
+        // The first release kept the number.
+        let camera = DeviceKind::Camera;
+        let mut v = beside_a_call();
+        v.choose_device(camera, Some("/dev/video4"));
+        v.listed(twins("/dev/video4", "/dev/video6"));
+        assert_eq!(v.chosen_device(camera), Some("/dev/v4l/by-id/desk"));
+        assert_eq!(v.chosen_label(camera), Some("Desk Cam"));
+        assert_eq!(
+            v.devices(camera),
+            [
+                ("/dev/v4l/by-id/desk", "Desk Cam"),
+                ("/dev/v4l/by-path/two", "Desk Cam (2)"),
+                ("/dev/v4l/by-path/lid", "Lid Cam"),
+            ]
+        );
+        let kept = v.keeper.settings().0;
+        assert_eq!(kept.devices[2].as_deref(), Some("/dev/v4l/by-id/desk"));
+        // The numbers change places over a restart, and the choice stays.
+        let mut next = beside_a_call();
+        next.adopt(kept);
+        next.listed(twins("/dev/video6", "/dev/video4"));
+        assert_eq!(next.chosen_device(camera), Some("/dev/v4l/by-id/desk"));
+        // One that is not there gives way, a second device of a webcam too.
+        for gone in ["/dev/v4l/by-id/desk", "/dev/video5"] {
+            next.choose_device(camera, Some(gone));
+            next.listed(Choices::default().with_nodes(&[]));
+            assert_eq!(next.chosen_device(camera), None);
+        }
+        assert_eq!(next.keeper.settings().0.devices[2], None);
     }
 }
