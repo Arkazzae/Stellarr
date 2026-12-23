@@ -61,6 +61,10 @@ impl State {
             Some(_) => Some(PATIENCE),
             None => turned.then_some(TURN),
         };
+        // Along with the stage or the video that filled the screen.
+        if main.full {
+            self.toggle_full(Role::Main);
+        }
         if self.shelf.close(turns, Instant::now()) {
             self.put_away(events, mode);
         }
@@ -71,11 +75,6 @@ impl State {
     pub(super) fn follow_close(&mut self, events: &ActiveEventLoop, left: bool, mode: Mode) {
         if self.shelf.due().is_none() {
             return;
-        }
-        // Along with the stage or the video that filled it. A window on its
-        // way there by the menu bar is seen to be full only later.
-        if self.main.full {
-            self.toggle_full(Role::Main);
         }
         let full = self.main.window.fullscreen().is_some();
         if self.shelf.goes(left, full, Instant::now()) {
