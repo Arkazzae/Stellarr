@@ -1773,6 +1773,14 @@ impl Fields for Login {
     }
 }
 impl Login {
+    /// See [`field_menu::word_under`].
+    pub fn word_under(&mut self) -> bool {
+        field_menu::word_under(self, 0)
+    }
+    /// See [`field_menu::offer`].
+    pub fn offer_picked(&mut self) {
+        field_menu::offer(self)
+    }
     pub(super) fn field_menu_open(&self) -> bool {
         self.field_menu.is_open()
     }

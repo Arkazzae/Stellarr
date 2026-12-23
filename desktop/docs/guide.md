@@ -66,7 +66,7 @@ An empty instance opens the owner setup in three steps.
 - The window opens at the size and place it was left in, on the screens there are at that moment. F11 fills the screen. Ctrl with **+**, **-** or **0**, or with the wheel, zooms as a browser does. On macOS use Command for these keys and the other Ctrl shortcuts; the wheel, Ctrl+Shift+X and Ctrl+Shift+U keep Ctrl.
 - Tab and Shift+Tab move between controls and Enter activates the focused one. Escape closes menus and dialogs.
 - Below 768 px the server rail and the channel list move into a drawer behind the menu button, and context menus open as sheets at the foot of the window.
-- A finger taps, swipes and flings lists. Held still, it opens the menu a right click opens, or lifts a row that can be moved. Where a finger is the computer's main pointer, controls take larger touch sizes.
+- A finger taps, swipes and flings lists. Held still, it opens the menu a right click opens, or lifts a row that can be moved. Held on a word in a text field, it selects the word, takes the ones beside it as it moves, and opens the field's menu once you lift it. Where a finger is the computer's main pointer, controls take larger touch sizes.
 - The right button or the menu key on a text field offers cut, copy, paste and select all. A password, PIN or recovery code can only be pasted and selected.
 - **Ogranicz animacje** under **Wygląd** stops animations. The system's own setting for less motion stops most of them.
 - One copy runs per person. Starting the app again brings the open window forward, or on Wayland asks for attention.

@@ -4,6 +4,8 @@
 //! along with a held pointer goes along with a finger, and anything else
 //! scrolls with it, and on once it lets go. One that holds still opens the
 //! menu a right click does, and lifts what can be dragged on the way there.
+//! In a field it takes the word it is on, goes on by words, and has the
+//! field's menu once it lets go.
 //!
 //! The distances and times are the ones Chrome uses on the web client's
 //! systems, ui/events/gesture_detection/gesture_configuration_aura.cc.
@@ -31,6 +33,11 @@ pub trait Glass {
     fn send(&mut self, event: Event);
     /// Asks the scene on the glass, which the sign-in form is not.
     fn ask(&mut self, question: &dyn Fn(&ChatScene) -> bool) -> bool;
+    /// Whether the pointer is over a field with words that two presses in a
+    /// row take, on the sign-in form too.
+    fn word(&mut self) -> bool;
+    /// Opens the menu for the words a finger took.
+    fn offer(&mut self);
 }
 
 /// The one finger followed. Another that lands beside it only ends what
@@ -63,6 +70,8 @@ enum Does {
     Rest,
     /// Holds what lies under it, which goes along.
     Hold,
+    /// Selects in the field it held still in, by words.
+    Pick,
     /// Scrolls what it landed on: from this height, this far by now.
     Scroll(f64, i64),
     /// The same to the side, in code whose lines go on there.
@@ -175,7 +184,7 @@ impl Fingers {
             };
         }
         match &mut finger.does {
-            Does::Hold => glass.send(point(at)),
+            Does::Hold | Does::Pick => glass.send(point(at)),
             Does::Scroll(start, gone) => {
                 scroll(finger.from, *start - at.1, gone, Event::Scroll, glass)
             }
@@ -212,6 +221,13 @@ impl Fingers {
             glass.send(Event::Up);
         }
         glass.send(point(finger.from));
+        if glass.word() {
+            finger.does = Does::Pick;
+            for press in [Event::Down, Event::Up, Event::Down] {
+                glass.send(press);
+            }
+            return;
+        }
         glass.send(Event::Secondary);
         glass.send(Event::Leave);
     }
@@ -226,6 +242,12 @@ impl Fingers {
                 glass.send(Event::Down);
             }
             Does::Hold => {}
+            Does::Pick => {
+                glass.send(Event::Up);
+                glass.offer();
+                glass.send(Event::Leave);
+                return;
+            }
             Does::Scroll(..) => {
                 let velocity = if finger.stopped(now) {
                     0.
@@ -250,7 +272,7 @@ impl Fingers {
     /// is, and nothing is pressed.
     fn cancel(&mut self, id: u64, glass: &mut dyn Glass) {
         if let Some(finger) = self.first.take_if(|f| f.id == id)
-            && finger.does == Does::Hold
+            && matches!(finger.does, Does::Hold | Does::Pick)
         {
             glass.send(Event::Leave);
             glass.send(Event::Up);
@@ -363,6 +385,13 @@ mod tests {
         }
         fn ask(&mut self, question: &dyn Fn(&ChatScene) -> bool) -> bool {
             question(&self.0)
+        }
+        fn word(&mut self) -> bool {
+            self.0.word_under(0)
+        }
+        fn offer(&mut self) {
+            self.1.push("offer".into());
+            self.0.offer_picked()
         }
     }
     impl Screen {
@@ -523,6 +552,50 @@ mod tests {
         s.follow(&mut fingers, touch(1, Started, (x, y)), 3000);
         s.follow(&mut fingers, touch(2, Started, (x, y)), 3010);
         assert!(fingers.due().is_none());
+    }
+
+    #[test]
+    fn a_finger_held_in_a_field_selects_by_words_and_lifts_to_the_menu() {
+        use stellarr_demo::Key;
+        let (mut fingers, mut s) = (Fingers::default(), screen());
+        let at = s.field();
+        // With nothing in it there is only the menu.
+        s.follow(&mut fingers, touch(1, Started, at), 0);
+        fingers.hold(300, &mut s);
+        s.told();
+        fingers.hold(500, &mut s);
+        assert_eq!(s.told()[1..], ["Secondary", "Leave"]);
+        assert!(!fingers.busy());
+        s.follow(&mut fingers, touch(1, Ended, at), 510);
+        s.send(Event::Key(Key::Escape));
+        // Past the last word, so on it.
+        s.send(Event::Text("raz dwa trzy".into()));
+        s.told();
+        s.follow(&mut fingers, touch(1, Started, at), 1000);
+        fingers.hold(1300, &mut s);
+        s.told();
+        fingers.hold(1500, &mut s);
+        assert_eq!(s.told()[1..], ["Down", "Up", "Down"]);
+        assert!(fingers.busy() && fingers.due().is_none());
+        // Back over the others, out of the field and up.
+        s.follow(&mut fingers, touch(1, Moved, (300., at.1 - 60.)), 1600);
+        s.follow(&mut fingers, touch(1, Ended, (300., at.1 - 60.)), 1610);
+        assert_eq!(s.told()[1..], ["Up", "offer", "Leave"]);
+        assert!(!fingers.down() && s.0.typing());
+        // The menu copies what was taken.
+        for key in [Key::Down, Key::Down, Key::Enter] {
+            s.send(Event::Key(key));
+        }
+        let copied = stellarr_demo::Action::Copy("raz dwa trzy".into());
+        assert_eq!(s.0.take_action(), Some(copied));
+        // Taken away by the system, a finger opens nothing.
+        s.follow(&mut fingers, touch(1, Started, at), 3000);
+        fingers.hold(3300, &mut s);
+        fingers.hold(3500, &mut s);
+        s.told();
+        s.follow(&mut fingers, touch(1, Cancelled, at), 3600);
+        assert_eq!(s.told(), ["Leave", "Up"]);
+        assert!(!fingers.down());
     }
 
     #[test]

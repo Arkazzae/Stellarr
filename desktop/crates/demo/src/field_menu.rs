@@ -93,6 +93,14 @@ struct Open {
 }
 
 impl Open {
+    fn new(at: (i32, i32), field: &Field) -> Self {
+        Self {
+            at,
+            offered: offered(field),
+            cursor: None,
+            down: None,
+        }
+    }
     fn entry(&self, i: usize, coarse: bool) -> Entry<'static> {
         Entry {
             label: labels()[i],
@@ -292,17 +300,43 @@ fn raise<F: Fields>(on: &mut F, e: &Event, now: u64) -> Took {
     let Some(field) = on.tree().field_in_use() else {
         return Took::Kept;
     };
-    let mut open = Open {
-        at,
-        offered: offered(&field),
-        cursor: None,
-        down: None,
-    };
+    let mut open = Open::new(at, &field);
     if matches!(e, Event::Key(_)) {
         open.step(1);
     }
     on.field_menu().open = Some(open);
     Took::Kept
+}
+
+/// A finger has held still where the pointer is. True over a field with words
+/// that may be told: the next two presses take the one there, and the second
+/// goes on by words while it is held. Elsewhere, over a password and in an
+/// empty field, there is only the menu to open.
+pub(crate) fn word_under<F: Fields>(on: &mut F, now: u64) -> bool {
+    let window = on.window();
+    let menu = on.field_menu();
+    let Some((x, y)) = menu.pointer else {
+        return false;
+    };
+    if let Some(open) = &menu.open {
+        if open.place(window).card.contains(x, y) {
+            return false;
+        }
+        menu.open = None;
+    }
+    // What lies there may just have come from under the menu, and no press
+    // before these two counts with them.
+    on.give(Event::Move(x, y), now);
+    let field = on.on_field().then(|| on.tree().field_at(x, y)).flatten();
+    field.is_some_and(|f| f.picked.is_some_and(|p| p.long > 0))
+}
+/// Opens the menu for what a finger took, under the caret of the field in
+/// use: the finger may have let go beside it.
+pub(crate) fn offer<F: Fields>(on: &mut F) {
+    if let Some(field) = on.tree().field_in_use() {
+        let at = on.caret().unwrap_or(field.foot);
+        on.field_menu().open = Some(Open::new(at, &field));
+    }
 }
 
 /// The press puts the keyboard in the field and the caret where the pointer
@@ -420,6 +454,14 @@ impl ChatScene {
             e => self.note_input(e),
         }
         Some(true)
+    }
+    /// See [`word_under`].
+    pub fn word_under(&mut self, now: u64) -> bool {
+        word_under(self, now)
+    }
+    /// See [`offer`].
+    pub fn offer_picked(&mut self) {
+        offer(self)
     }
     pub(crate) fn describe_field_menu(&self, tree: &mut Snapshot) {
         self.field_menu.describe(tree, self.window())
@@ -641,5 +683,40 @@ mod tests {
             panic!("nothing copied")
         };
         assert_eq!(text.reveal(), "ada");
+        // A finger takes the word there, and of a password only has the menu.
+        l.event(Event::Move(password.0, password.1));
+        assert!(!l.word_under());
+        l.event(Event::Move(name.0, name.1));
+        assert!(l.word_under());
+        for e in [Event::Down, Event::Up, Event::Down, Event::Up] {
+            l.event(e);
+        }
+        l.offer_picked();
+        assert_eq!(offered(&l.field_menu), [true; 4]);
+    }
+
+    #[test]
+    fn a_finger_beside_the_open_menu_takes_a_word_and_on_it_none() {
+        let mut c = field("raz dwa trzy", 0, 3);
+        let r = c.geometry.text;
+        let over = |c: &mut ChatScene, (x, y)| {
+            c.event(Event::Move(x, y), 0);
+            c.word_under(0)
+        };
+        press_after(&mut c, "raz dwa trzy");
+        let entry = at(&c.field_menu, c.window(), 3);
+        assert!(!over(&mut c, entry) && c.field_menu.is_open());
+        // The menu opens up or down from the press, and to its right.
+        assert!(over(&mut c, (r.x + 4, r.y + 11)) && !c.field_menu.is_open());
+        for e in [Event::Down, Event::Up, Event::Down, Event::Up] {
+            c.event(e, 0);
+        }
+        assert_eq!(picked(&c), (Some(0), 3));
+        c.offer_picked();
+        assert_eq!(offered(&c.field_menu), [true; 4]);
+        // Not in the room, whose words have a menu of their own.
+        c.event(Event::Key(Key::Escape), 0);
+        let v = c.geometry.viewport;
+        assert!(!over(&mut c, (v.x + 40, v.y + 40)));
     }
 }

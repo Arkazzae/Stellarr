@@ -895,6 +895,33 @@ impl Session {
         }
     }
 
+    /// Whether a finger that held still where the pointer is, in the main
+    /// window or in the stage's own, is over words a press takes.
+    pub fn word_under(&mut self, popout: bool, now: u64) -> bool {
+        if self.signing_out || self.switching {
+            return false;
+        }
+        match (&mut self.login, &mut self.chat) {
+            (Some(login), _) => !popout && login.word_under(),
+            (None, Some(chat)) if popout => {
+                let word = chat.with_popout(|chat| chat.word_under(now));
+                word.unwrap_or(false)
+            }
+            (None, Some(chat)) => chat.word_under(now),
+            _ => false,
+        }
+    }
+    /// Opens the menu for what the finger took there.
+    pub fn offer_picked(&mut self, popout: bool) {
+        match (&mut self.login, &mut self.chat) {
+            (Some(login), _) => login.offer_picked(),
+            (None, Some(chat)) if popout => {
+                chat.with_popout(ChatScene::offer_picked);
+            }
+            (None, Some(chat)) => chat.offer_picked(),
+            _ => {}
+        }
+    }
     /// Whether a field's menu asked for what the clipboard holds.
     pub fn takes_paste(&mut self) -> bool {
         match (&mut self.login, &mut self.chat) {

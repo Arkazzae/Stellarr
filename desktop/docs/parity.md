@@ -292,13 +292,14 @@ Known differences:
 
 **Web:** the browser. **Desktop:** [window loop](../crates/app/src/main.rs), [GPU presenter](../crates/app/src/gpu.rs), [window place](../crates/app/src/place.rs), [zoom](../crates/app/src/zoom.rs), [touch](../crates/app/src/touch.rs).
 
-The window opens at the size and place it was left in. F11 fills the screen, and Ctrl with +, − or 0 or the wheel zooms in Chrome's steps, without showing the percentage. A lost GPU, after a driver update or an unplugged external one, gets a new device and the windows carry on. Covered and minimized windows draw nothing. Wheel notches and keys ease over Chromium's curve, and a finger taps, swipes with Chrome's fling and holds for the context menu or to lift a row.
+The window opens at the size and place it was left in. F11 fills the screen, and Ctrl with +, − or 0 or the wheel zooms in Chrome's steps, without showing the percentage. A lost GPU, after a driver update or an unplugged external one, gets a new device and the windows carry on. Covered and minimized windows draw nothing. Wheel notches and keys ease over Chromium's curve, and a finger taps, swipes with Chrome's fling and holds for the context menu, to lift a row or to select words in a field.
 
 Known differences:
 
 - At 150 % long settings panes end 1 to 8 device pixels low and lines of messages stand 1 to 2 pixels high.
 - Windows' setting for lines per wheel notch is not read. The call's own window and picture in picture take a notch at once.
-- A finger in an activity's page acts as a mouse, a held finger in a field does not select the word, and picture in picture cannot be moved by a finger.
+- A finger in an activity's page acts as a mouse, and picture in picture cannot be moved by a finger.
+- A finger held on the words of a profile card selects nothing, where a browser selects the word.
 - Under 320 × 300 px the view's top left part shows, and a window past the GPU's largest texture shows the part that fits.
 
 ## Files, running copies and errors

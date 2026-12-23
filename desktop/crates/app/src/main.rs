@@ -453,6 +453,13 @@ impl touch::Glass for Shown<'_> {
             Role::Pip => false,
         }
     }
+    fn word(&mut self) -> bool {
+        self.role != Role::Pip && self.scene.word_under(self.role == Role::Popout, self.now)
+    }
+    fn offer(&mut self) {
+        self.scene.offer_picked(self.role == Role::Popout);
+        self.changed = true;
+    }
 }
 
 /// A panic while a frame is out leaves its swapchain image acquired: wgpu
