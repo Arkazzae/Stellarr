@@ -3,6 +3,7 @@ use std::time::{Duration, Instant};
 use stellarr_client::{
     system::wheel_notch,
     voice::{
+        Controller,
         keys::{Bindings, Chord, TALK},
         outside::Which,
     },
@@ -288,6 +289,13 @@ impl Input {
     /// The talk key was seen coming up before the window heard of it.
     pub fn let_go(&mut self) {
         self.talk = None;
+    }
+    /// The window goes, and with it the release of a talk key held there, so
+    /// the talk ends now. A page over the app closes the call's own window.
+    pub fn gone(&self, call: Option<&mut Controller>) {
+        if let (Some(_), Some(call)) = (&self.talk, call) {
+            call.stop_talking()
+        }
     }
     /// Takes the files or the picture on the clipboard, where the scene's
     /// field has room for them.
@@ -1230,8 +1238,8 @@ fn a_page_over_a_call_leaves_it_the_talk_key_and_the_mutes() {
     assert_eq!(input.talk, Some(talk));
 }
 
-/// Held as a page opens over the app, or as it goes: the microphone shuts every
-/// time.
+/// Held as a page opens over the app, as it goes, or as the call's own window
+/// closes under it: the microphone shuts every time.
 #[test]
 fn a_talk_key_held_as_a_page_comes_or_goes_is_let_go() {
     use stellarr_client::voice::fixture;
@@ -1291,4 +1299,14 @@ fn a_talk_key_held_as_a_page_comes_or_goes_is_let_go() {
             assert!(input.talk.is_none());
         }
     }
+    // The call's own window goes before the key comes up.
+    let mut input = Input::default();
+    let v = chat.voice.as_mut().unwrap();
+    v.talk(true);
+    // Held elsewhere, the talk is not that window's to end.
+    input.gone(Some(&mut *v));
+    assert!(v.held);
+    input.call_takes(&keys, true, &talk, false);
+    input.gone(Some(&mut *v));
+    assert!(!v.held);
 }

@@ -1062,13 +1062,19 @@ impl State {
         }
     }
 
+    fn lose_popout(&mut self) {
+        if let Some(win) = self.popout.take() {
+            let call = self.scene.any_call().and_then(|chat| chat.voice.as_mut());
+            win.input.gone(call)
+        }
+    }
     /// Closes a window besides the main one; the scene takes back what it
     /// showed.
     fn close(&mut self, role: Role) {
         match role {
             Role::Main => return,
             Role::Popout => {
-                self.popout = None;
+                self.lose_popout();
                 if let Some(chat) = self.scene.shortcut_scene() {
                     chat.popout_closed()
                 }
@@ -1604,7 +1610,7 @@ impl State {
         let mut changed = false;
         if want.popout != self.popout.is_some() {
             changed = true;
-            self.popout = None;
+            self.lose_popout();
             if want.popout {
                 let (w, h) = POPOUT_SIZE;
                 let attributes = Window::default_attributes()
