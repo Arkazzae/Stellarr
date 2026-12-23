@@ -135,7 +135,6 @@ Known differences:
 
 Known differences:
 
-- While one row of the scheduled list is saved the whole list waits. The web keeps the other rows usable.
 - An inbox row about an event can be opened with the keyboard, and it opens the event's card from the Friends page and from another server too. The web does neither.
 - The emoji panel of a poll is the message box's, 392 px wide where the web's here is 352.
 

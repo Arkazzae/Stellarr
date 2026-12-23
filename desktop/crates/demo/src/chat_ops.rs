@@ -477,13 +477,14 @@ impl ChatScene {
     }
     pub fn chat_result(&mut self, i: usize, result: ResultView) {
         // A move in the rail, a vote, a list of voters, a place in an event,
-        // a bot's command, a notice marked and a message for later are each
-        // settled by their own answer.
+        // a bot's command, a notice marked, a message for later and a change to
+        // one are each settled by their own answer.
         if let ResultView::Tagged(tag, view) = result {
             if !self.rail_move_answer(tag, &view)
                 && let Some(view) = self.poll_answer(tag, *view)
                 && let Some(view) = self.event_answer(tag, view)
                 && let Some(view) = self.mark_answer(tag, view)
+                && let Some(view) = self.queue_answer(tag, view)
                 && let Some(view) = self.crop_answer(tag, view)
                 && let Some(view) = self.command_answer(tag, view)
                 && let Some(view) = self.given_answer(tag, view)

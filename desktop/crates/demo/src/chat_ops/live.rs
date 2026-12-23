@@ -11,6 +11,7 @@ impl ChatScene {
             self.want_scheduled();
             self.delivery_again();
             self.marks_again();
+            self.queue_again();
         }
         let p = &mut self.pending_changes;
         p.account_queue |= c.account_queue;

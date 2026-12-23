@@ -152,6 +152,14 @@ const BAR: u32 = 8;
 /// A list narrower than this has a row's buttons under its words.
 const NARROW: u32 = 480;
 
+/// A change on its way.
+struct Sent {
+    /// The number its answer comes back under.
+    tag: u64,
+    row: String,
+    /// It takes the words being written.
+    words: bool,
+}
 pub(in crate::chat_ops) struct Queue {
     pub source: Source,
     pub rows: Vec<Scheduled>,
@@ -169,8 +177,11 @@ pub(in crate::chat_ops) struct Queue {
     pub moving: Option<(String, When)>,
     /// The failed row whose words were copied last.
     pub copied: Option<String>,
-    /// The row a request is out for; it means nothing once tools are idle.
-    working: Option<String>,
+    /// The changes on their way, one at a time for each row.
+    sent: Vec<Sent>,
+    /// The number taken when the connection came back. What went out before
+    /// it may never be answered, so it no longer holds its row.
+    old: u64,
     /// Tests hold the clock and the zone still.
     pub now: Option<Timestamp>,
     pub zone: Option<TimeZone>,
@@ -324,7 +335,8 @@ impl Queue {
             marking: false,
             moving: None,
             copied: None,
-            working: None,
+            sent: vec![],
+            old: 0,
             now: None,
             zone: None,
         }
@@ -445,6 +457,18 @@ impl Queue {
     }
     fn editing_row(&self) -> Option<usize> {
         self.index(&self.editing.as_ref()?.0)
+    }
+    /// Whether a change of `row` is on its way.
+    fn works(&self, row: &str) -> bool {
+        let mut sent = self.sent.iter().filter(|s| s.tag > self.old);
+        sent.any(|s| s.row == row)
+    }
+    /// Whether `spot` waits for such a change. The words may still be
+    /// written, left and copied meanwhile.
+    fn waits(&self, spot: Spot) -> bool {
+        let free = matches!(spot, Spot::Field | Spot::Discard | Spot::Copy(_));
+        let row = self.row_of(spot).and_then(|i| self.rows.get(i));
+        !free && row.is_some_and(|row| self.works(&row.id))
     }
     fn moving_row(&self) -> Option<usize> {
         self.index(&self.moving.as_ref()?.0)
@@ -843,7 +867,7 @@ impl ChatScene {
             hot: over(r),
             down: q.down == Some(spot),
             focus: free && self.keyed(q.focus == Some(spot)),
-            off: false,
+            off: q.waits(spot),
         };
         let mut note = None;
         paint_words(s, &l.top, l.top_at);
@@ -851,7 +875,6 @@ impl ChatScene {
             self.paint_queue_tool(s, r, "x", held(Spot::Close, r));
             note = over(r).then_some((r, web!("common.close")));
         }
-        let working = self.tools.busy.then_some(q.working.as_deref()).flatten();
         s.with_clip(l.list, |s| {
             let within = q.focus.and_then(|f| q.row_of(f));
             let listed = pointer.is_some_and(|(x, y)| l.list.contains(x, y));
@@ -876,12 +899,7 @@ impl ChatScene {
                 (Spot::Save, Look::Primary, web!("common.save")),
             ] {
                 if let Some(r) = l.rect(spot) {
-                    let off = spot == Spot::Save && working.is_some();
-                    let state = Held {
-                        off,
-                        ..held(spot, r)
-                    };
-                    kit.button(s, r, &Button::new(look, name), state);
+                    kit.button(s, r, &Button::new(look, name), held(spot, r));
                 }
             }
             for row in &l.rows {
@@ -908,7 +926,6 @@ impl ChatScene {
                     if state.hot {
                         note = Some((*r, name));
                     }
-                    state.off = working == Some(sent.id.as_str());
                     self.paint_queue_tool(s, *r, icon, state);
                 }
             }
@@ -981,21 +998,69 @@ impl ChatScene {
         }
         self.clicks = clicks;
     }
-    /// Sends a change to a row as it was seen.
+    /// Sends a change to a row as it was seen. It goes under a number of its
+    /// own, so that the other rows stay in use until its answer.
     fn queue_change(&mut self, i: usize, change: Change) {
+        let tag = self.next_tag();
         let Some(q) = self.queue_mut() else { return };
         let Some(row) = q.rows.get(i) else { return };
-        let version = row.version();
-        q.working = Some(row.id.clone());
-        self.tools.page = None;
-        self.tools.busy = true;
+        q.sent.push(Sent {
+            tag,
+            row: row.id.clone(),
+            words: matches!(change, Change::Edit(_)),
+        });
+        let request = Request::Manage(row.version(), change);
         self.tools.error.clear();
-        let op = Op::Agenda(Request::Manage(version, change));
+        let op = Op::Tagged(tag, Box::new(Op::Agenda(request)));
         self.action = Some(Action::Chat(self.active, op));
+    }
+    /// The answer to one of them; one under another number is handed back.
+    /// Nothing is read again: the hub sends the row as it now is, here and
+    /// in the author's other windows, and every list takes it from there.
+    pub(in crate::chat_ops) fn queue_answer(
+        &mut self,
+        tag: u64,
+        view: ResultView,
+    ) -> Option<ResultView> {
+        let sheet = self.tools.agenda.as_deref_mut();
+        let found = sheet.and_then(Sheet::scheduled).and_then(|q| {
+            let i = q.sent.iter().position(|s| s.tag == tag)?;
+            Some((q.sent.swap_remove(i), q))
+        });
+        let Some((sent, q)) = found else {
+            return Some(view);
+        };
+        if let ResultView::Error(why) = view {
+            // A row changed elsewhere: as the web does, the author's list is
+            // read again, so what shows next is what is there.
+            if why == stellarr_client::chat_ops::agenda::account::CHANGED {
+                self.want_scheduled()
+            }
+            if self.queue().is_some() {
+                self.tools.failed(why)
+            }
+        } else if sent.words && q.editing.as_ref().is_some_and(|(id, _)| *id == sent.row) {
+            q.editing = None;
+            if matches!(q.focus, Some(Spot::Field | Spot::Discard | Spot::Save)) {
+                q.focus = None
+            }
+        }
+        None
+    }
+    /// After a reconnect: an answer may be lost, and no row waits for one.
+    /// One that comes late still counts.
+    pub(in crate::chat_ops) fn queue_again(&mut self) {
+        let tag = self.next_tag();
+        let sheet = self.tools.agenda.as_deref_mut();
+        if let Some(q) = sheet.and_then(Sheet::scheduled) {
+            q.old = tag
+        }
     }
     fn press_queue(&mut self, spot: Spot) {
         let coarse = self.shell.coarse;
-        let Some(q) = self.queue_mut() else { return };
+        let Some(q) = self.queue_mut().filter(|q| !q.waits(spot)) else {
+            return;
+        };
         let row = |q: &Queue, i: usize| q.rows.get(i).cloned();
         match spot {
             Spot::Close => self.tools = Tools::default(),
@@ -1022,7 +1087,6 @@ impl ChatScene {
             Spot::Delete(i) => {
                 if let Some(r) = row(q, i) {
                     q.focus = Some(Spot::Delete(i));
-                    q.working = Some(r.id.clone());
                     self.ask_delete_scheduled(&r)
                 }
             }
@@ -1326,9 +1390,8 @@ impl ChatScene {
         }
         true
     }
-    /// A change went through. Nothing is read again: the hub sends the row
-    /// as it now is, here and in the author's other windows, and every list
-    /// takes it from there. After scheduling from the sheet, the sheet
+    /// A message was deleted or scheduled. The hub sends what changed, as
+    /// with every other change. After scheduling from the sheet, the sheet
     /// closes and the bar over the field counts the new message.
     pub(in crate::chat_ops) fn queue_result(&mut self, view: View) -> Option<View> {
         match view {
@@ -1337,18 +1400,13 @@ impl ChatScene {
             View::Changed(_, Request::AccountQueue) => {}
             view => return Some(view),
         }
-        let Some(q) = self.queue_mut() else {
+        if self.queue().is_none() {
             // A message saved from the sheet: as on the web, the sheet goes
             // and the bar over the field shows what waits, with no list.
             self.tools = Tools::default();
             self.notice("");
             return None;
-        };
-        if q.editing.is_some() && q.working == q.editing.as_ref().map(|e| e.0.clone()) {
-            q.editing = None;
-            q.focus = None;
         }
-        q.working = None;
         self.tools.ask = None;
         None
     }

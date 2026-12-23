@@ -472,7 +472,7 @@ impl Op {
         }
     }
     /// What a scene may number: a message saved for later, in a channel or
-    /// one of its threads, a move in the rail, a picture from the crop card,
+    /// one of its threads, a change to one, a move in the rail, a picture from the crop card,
     /// a profile's background, a bot's command, a notice marked read or
     /// deleted, and what the card of a poll or an event asks beside any
     /// dialog. Their answers come straight back.
@@ -486,6 +486,7 @@ impl Op {
             op,
             Self::Agenda(
                 agenda::Request::Save(..)
+                    | agenda::Request::Manage(..)
                     | agenda::Request::Read(_)
                     | agenda::Request::ReadAll
                     | agenda::Request::DeleteNotice(_)

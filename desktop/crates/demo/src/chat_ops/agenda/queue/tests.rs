@@ -90,16 +90,29 @@ fn managed(
     Box<stellarr_client::chat_ops::agenda::account::Version>,
     Change,
 ) {
-    match c.take_action() {
-        Some(Action::Chat(_, Op::Agenda(Request::Manage(v, change)))) => (v, change),
+    // A deletion waits on its question, anything else under a number.
+    let op = match c.take_action() {
+        Some(Action::Chat(_, Op::Tagged(_, op))) => *op,
+        Some(Action::Chat(_, op)) => op,
+        other => panic!("{other:?}"),
+    };
+    match op {
+        Op::Agenda(Request::Manage(v, change)) => (v, change),
         other => panic!("{other:?}"),
     }
 }
+/// The answer to the oldest change on its way, else to the question's.
+fn answered(c: &mut ChatScene, view: ResultView) {
+    let sent = c.queue().and_then(|q| q.sent.first());
+    let view = match sent.map(|s| s.tag) {
+        Some(tag) => ResultView::Tagged(tag, Box::new(view)),
+        None => view,
+    };
+    c.chat_result(0, view)
+}
 fn changed(c: &mut ChatScene) {
-    c.chat_result(
-        0,
-        ResultView::Agenda(View::Changed("Zapisano wiadomość", Request::AccountQueue)),
-    );
+    let view = View::Changed("Zapisano wiadomość", Request::AccountQueue);
+    answered(c, ResultView::Agenda(view))
 }
 
 fn confirm(c: &mut ChatScene) {
@@ -316,7 +329,7 @@ fn the_channel_list_sends_a_row_and_takes_the_hubs_answer() {
     // Nothing is read again: the hub says it went.
     assert!(c.take_action().is_none());
     assert!(!c.scheduled_stale);
-    assert!(c.queue().unwrap().working.is_none());
+    assert!(c.queue().unwrap().sent.is_empty());
     c.hear_scheduled(Queued::Removed("a".into()));
     assert_eq!(ids(&c), ["b"]);
     c.event(Event::Key(Key::Escape), 0);
@@ -399,6 +412,45 @@ fn new_words_and_a_new_time_go_one_at_a_time() {
     assert_eq!(q.focus, Some(Spot::Move(0)));
 }
 #[test]
+fn a_row_being_saved_leaves_the_others_in_use() {
+    let mut c = sized(1280, 800);
+    opened(&mut c, vec![row("a", TODAY), row("b", TOMORROW)]);
+    press(&mut c, Spot::Edit(0));
+    c.event(Event::Text("Nowe ".into()), 0);
+    press(&mut c, Spot::Save);
+    let (_, change) = managed(&mut c);
+    assert_eq!(change, Change::Edit("Nowe Words a".into()));
+    let waits = |c: &ChatScene, spot| c.queue().unwrap().waits(spot);
+    // Its own buttons wait, and its words may still be written and left.
+    for spot in [Spot::Save, Spot::Send(0), Spot::Move(0), Spot::Delete(0)] {
+        assert!(waits(&c, spot), "{spot:?}");
+        press(&mut c, spot);
+        assert!(c.take_action().is_none() && c.ask_answers().is_none());
+    }
+    assert!(!waits(&c, Spot::Field) && !waits(&c, Spot::Discard));
+    // The other row goes out meanwhile.
+    press(&mut c, Spot::Send(1));
+    assert_eq!(managed(&mut c).1, Change::Deliver);
+    assert!(waits(&c, Spot::Edit(1)));
+    // Each answer frees its own row, and the words close with theirs.
+    changed(&mut c);
+    assert!(c.queue().unwrap().editing.is_none());
+    assert!(!waits(&c, Spot::Edit(0)) && waits(&c, Spot::Edit(1)));
+    press(&mut c, Spot::Edit(0));
+    answered(&mut c, ResultView::Error("x"));
+    let refused = web!("composer.schedule.refused.other");
+    assert!(says(&c.queue_layout().unwrap(), refused));
+    assert!(c.queue().unwrap().editing.is_some());
+    // After a reconnect no row waits for an answer that may be lost.
+    press(&mut c, Spot::Send(1));
+    managed(&mut c);
+    c.invalidate(Changes {
+        account_queue: true,
+        ..Default::default()
+    });
+    assert!(!waits(&c, Spot::Send(1)));
+}
+#[test]
 fn the_letter_that_talks_goes_into_the_words() {
     let mut c = sized(1280, 800);
     opened(&mut c, vec![row("a", TOMORROW)]);
@@ -457,7 +509,7 @@ fn a_row_changed_elsewhere_is_refused_and_the_list_catches_up() {
     press(&mut c, Spot::Send(0));
     managed(&mut c);
     let stale = "Wiadomość zmieniono lub usunięto. Otwórz ponownie kolejkę.";
-    c.chat_result(0, ResultView::Error(stale));
+    answered(&mut c, ResultView::Error(stale));
     let refused = web!("composer.schedule.refused.changed");
     assert!(says(&c.queue_layout().unwrap(), refused));
     // As on the web, the author's list is read again at once.

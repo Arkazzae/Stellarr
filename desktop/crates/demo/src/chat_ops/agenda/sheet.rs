@@ -75,6 +75,15 @@ impl Sheet {
             ..Self::default()
         }
     }
+    /// Its list of scheduled messages, which the inbox keeps while its other
+    /// tab shows.
+    pub(super) fn scheduled(&mut self) -> Option<&mut Queue> {
+        match (&mut self.queue, &mut self.inbox) {
+            (Some(q), _) => Some(q),
+            (None, Some(inbox)) => inbox.queue.as_deref_mut(),
+            _ => None,
+        }
+    }
     fn lists_scheduled(&self) -> bool {
         self.queue.is_some() || self.inbox.as_ref().is_some_and(|i| i.scheduled)
     }

@@ -58,7 +58,7 @@ impl ChatScene {
         let stop = |tree: &mut Snapshot, spot: Spot, r: Rect, name: &str| {
             let focused = q.focus == Some(spot);
             let node = tree.control(listed(spot), r, Role::Button, name, focused);
-            if t.busy && spot != Spot::Close {
+            if q.waits(spot) {
                 node.set_disabled();
             }
         };
@@ -114,7 +114,7 @@ impl ChatScene {
                 let told = [Some(time), body, Some(meta(message, &self.social.list))];
                 let told: Vec<_> = told.into_iter().flatten().collect();
                 let node = say(tree, seen(row.frame), told.join("\n"));
-                if t.busy && q.working.as_ref() == Some(&message.id) {
+                if q.works(&message.id) {
                     node.set_busy();
                 }
                 for spot in q.stops(i) {
