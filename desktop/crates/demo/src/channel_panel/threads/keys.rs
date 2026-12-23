@@ -178,8 +178,15 @@ impl ChatScene {
             // What left its message, as a vote's button does, leaves the
             // keyboard at the message.
             let left = || stops.iter().position(|s| row(s) == row(&on));
-            let at = stops.iter().position(|s| *s == on).or_else(left);
-            let at = at.unwrap_or(0);
+            // A recording took the place of the button that began it and of
+            // the field. The keys go on from there.
+            let taped = |s: &Option<Hit>| matches!(s, Some(Hit::Tool(Control::Tape(_))));
+            let tape = || {
+                let first = stops.iter().position(taped)?;
+                Some(if *reverse { first } else { first - 1 })
+            };
+            let at = stops.iter().position(|s| *s == on);
+            let at = at.or_else(tape).or_else(left).unwrap_or(0);
             // The thread is one stop in the page's ring, as the channel's
             // panel is.
             let edge = if *reverse { 0 } else { n - 1 };

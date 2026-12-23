@@ -242,6 +242,30 @@ fn a_recording_that_failed_says_why_and_can_be_tried_again() {
 }
 
 #[test]
+fn tab_goes_on_from_the_button_that_began_a_recording() {
+    let tab = |c: &mut ChatScene, reverse| {
+        c.event(Event::Tab { reverse }, 0);
+        c.focus.focused
+    };
+    let drop = Some(Control::Tape(Knob::Drop));
+    let mut c = channel(1280, 800);
+    tape(&mut c, None);
+    assert_eq!(c.focus.focused, None);
+    assert_eq!(tab(&mut c, false), drop);
+    let before = tab(&mut c, true);
+    assert!(before.is_some_and(|c| !matches!(c, Control::Tape(_))));
+    c.focus.focused = None;
+    assert_eq!(tab(&mut c, true), before);
+    // The thread's box has the same row.
+    let mut c = thread(1280, 800);
+    tape(&mut c, None);
+    for knob in [Knob::Drop, Knob::Stop] {
+        c.event(Event::Tab { reverse: false }, 0);
+        assert!(c.thread_tool_keyed(Control::Tape(knob)), "{knob:?}");
+    }
+}
+
+#[test]
 fn a_readers_press_records_and_sends_nothing_by_itself() {
     use crate::accessibility::press_by_reader;
     let mut c = sending();

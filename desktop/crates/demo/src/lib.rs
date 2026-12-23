@@ -1085,7 +1085,19 @@ impl ChatScene {
             }
             Event::Tab { reverse } => {
                 self.focus.pressed = None;
-                let next = self.next(focused, reverse);
+                let next = match focused {
+                    // A recording took the place of the button that began it,
+                    // and the keys go on from there, as in a browser.
+                    None if self.taping() => {
+                        let first = Some(Tape(composer::voice::Knob::Drop));
+                        if reverse {
+                            self.next(first, true)
+                        } else {
+                            first
+                        }
+                    }
+                    _ => self.next(focused, reverse),
+                };
                 // Past the ring's end come the channel's panel and a call
                 // that rings, in this order. They may be all there is.
                 let wrapped =
