@@ -44,6 +44,51 @@ fn a_held_press_goes_on_by_what_it_took() {
 }
 
 #[test]
+fn a_drag_held_still_leads_on_until_it_comes_to_nothing_new() {
+    let mut clicks = Clicks::default();
+    clicks.hear(&Event::Move(50, 9), 0);
+    clicks.hear(&Event::Down, 0);
+    clicks.press(&under(5));
+    assert!(!clicks.leads_on());
+    // As a field scrolls, the same place is on other words.
+    let mut now = 100;
+    clicks.hear(&Event::Move(90, 9), now);
+    for at in [7, 9, 12] {
+        clicks.drag(&under(at));
+        assert!(clicks.leads_on() && clicks.next_move(now + 49).is_none());
+        now += 50;
+        let on = clicks.next_move(now).unwrap();
+        assert!(matches!(on, Event::Move(90, 9)));
+        clicks.hear(&on, now);
+    }
+    clicks.drag(&under(12));
+    assert!(!clicks.leads_on() && clicks.next_move(now + 50).is_none());
+    // Let go, it stays.
+    clicks.hear(&Event::Move(95, 9), now);
+    clicks.drag(&under(14));
+    clicks.hear(&Event::Up, now);
+    assert!(!clicks.leads_on());
+}
+
+#[test]
+fn a_drag_held_still_over_the_message_box_selects_to_its_start() {
+    let mut scene = ChatScene::writing(800, 600, "Club".into(), "Me".into(), vec!["room".into()]);
+    scene.event(Event::Text(["wiersz"; 40].join("\n")), 0);
+    let r = scene.editor_rect();
+    scene.event(Event::Move(r.x + 2, r.y + r.height as i32 - 4), 0);
+    scene.event(Event::Down, 0);
+    scene.event(Event::Move(r.x, r.y - 6), 0);
+    let start = |scene: &ChatScene| scene.editor().selection().start;
+    let first = start(&scene);
+    assert!(first > 0);
+    for frame in 0..1000 {
+        scene.tick(frame * 16);
+    }
+    assert_eq!(start(&scene), 0);
+    assert!(scene.editor().caret == 0 && scene.editor().selection().end > first);
+}
+
+#[test]
 fn a_press_with_shift_goes_on_from_what_is_selected() {
     let mut clicks = Clicks::default();
     clicks.hear(&Event::Move(50, 9), 0);

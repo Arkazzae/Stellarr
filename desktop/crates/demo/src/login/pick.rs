@@ -103,6 +103,14 @@ impl Login {
             self.point_field(f, true)
         }
     }
+    /// Once for a frame: a drag held still past an end of its field goes on.
+    /// True while it may.
+    pub fn drag_on(&mut self) -> bool {
+        if let Some(on) = self.clicks.next_move(self.clock()) {
+            self.event(on);
+        }
+        self.clicks.leads_on()
+    }
     fn point_field(&mut self, f: Field, drag: bool) {
         let mut clicks = std::mem::take(&mut self.clicks);
         let to = self.under_pointer(f).map(|u| clicks.point(&u, drag));

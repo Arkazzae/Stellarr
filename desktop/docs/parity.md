@@ -14,6 +14,7 @@ Known differences:
 - An overlay that lists choices is drawn by the app, where the browser shows its own control. The English date fields read dd/mm/yyyy and time fields `HH:MM`.
 - In a window of 768 px or more used mainly with a finger, the buttons over an activity that failed to open and the rows of the question about what to share keep their mouse size.
 - Keys the web does not have: Ctrl+Shift+U opens the call and Ctrl+Shift+X stops the camera and the screen.
+- A drag held still past the edge of a field goes on by whole letters and lines, and within a few pixels of the edge not at all. A browser scrolls by pixels.
 
 ## Start-up, loading and errors
 
@@ -38,7 +39,7 @@ Known differences:
 - On Linux without a Secret Service, and on macOS when the app is refused its key in the keychain, neither the session nor the mark of a remembered device is kept after the app quits. macOS asks about that key again after each update.
 - On macOS a passkey is on a USB security key only, to sign in with and to add. A browser there also has Touch ID, iCloud and a phone, which the system gives only to an app signed with an Apple certificate. A key with several accounts of one instance signs in to none of them by itself, where a browser lets you choose.
 - A mark of a remembered device that the instance no longer takes stays sealed until a newer one replaces it, where a browser drops an expired cookie. The instance then does not offer **Kontynuuj na tym urządzeniu**.
-- Nothing is copied or cut out of a password, a token, a PIN or a code, not even while the password is shown, where a browser copies both. A drag held still past the end of a long value does not scroll on.
+- Nothing is copied or cut out of a password, a token, a PIN or a code, not even while the password is shown, where a browser copies both.
 - In a low window the scene beside the form shrinks to fit, where the web cuts off its lower part.
 
 ## Server and channel rails

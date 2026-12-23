@@ -271,6 +271,38 @@ fn a_long_value_stays_under_the_press_and_a_drag_scrolls_it() {
 }
 
 #[test]
+fn a_press_held_past_the_end_scrolls_and_selects_on() {
+    let f = Field::Origin;
+    let mut login = addressed(420, &format!("https://{}.test", "bardzo-".repeat(12)));
+    let (end, most) = (login.value(f).len(), login.slid);
+    let hold = |login: &mut Login| {
+        let mut frames = 0;
+        while login.drag_on() {
+            login.began -= Duration::from_millis(50);
+            frames += 1;
+            assert!(frames < 1000);
+        }
+        frames
+    };
+    over(&mut login, f, end - 9);
+    login.event(Event::Down);
+    assert_eq!(hold(&mut login), 0);
+    let r = login.rect(Id::Field(f)).unwrap();
+    login.event(Event::Move(r.x, r.y + 9));
+    assert!(login.slid > 0);
+    assert!(hold(&mut login) > 5);
+    assert_eq!((picked(&login, f).len(), login.slid), (end - 9, 0));
+    // The other way it takes in the rest.
+    login.event(Event::Move(r.x + r.width as i32, r.y + 9));
+    assert!(hold(&mut login) > 5);
+    assert_eq!((picked(&login, f).len(), login.slid), (9, most));
+    // Let go, it rests.
+    login.event(Event::Move(r.x, r.y + 9));
+    login.event(Event::Up);
+    assert_eq!(hold(&mut login), 0);
+}
+
+#[test]
 fn a_copied_suggestion_goes_on_following_the_name() {
     let mut login = Login::new(1280, 800, "https://example.test".into());
     login.go(Page::Register);

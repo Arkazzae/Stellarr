@@ -1253,7 +1253,10 @@ impl ChatScene {
     /// Brings the scene to `now_ms`, once for a frame of whichever window
     /// draws first then.
     pub fn advance(&mut self, now_ms: u64) -> Advance {
-        let scrolling = self.smooth_tick(now_ms);
+        if let Some(on) = self.clicks.next_move(now_ms) {
+            self.event(on, now_ms);
+        }
+        let scrolling = self.smooth_tick(now_ms) | self.clicks.leads_on();
         self.fit_room();
         self.expire_typing(now_ms);
         self.animate_gallery(now_ms);

@@ -853,9 +853,9 @@ impl Session {
                 stellarr_client::encryption::Report::Error(busy()),
             ));
         }
-        self.chat
-            .as_mut()
-            .map_or_else(Advance::default, |c| c.advance(now))
+        let mut did = (self.chat.as_mut()).map_or_else(Advance::default, |c| c.advance(now));
+        did.moving |= self.login.as_mut().is_some_and(Login::drag_on);
+        did
     }
     pub fn cursor(&self) -> Cursor {
         if self.switching || self.signing_out {

@@ -6,6 +6,8 @@ use super::*;
 /// Presses this close in time and place count on, as in Chrome.
 const AGAIN: u64 = 500;
 const NEAR: i32 = 2;
+/// How long a drag held still waits before it goes on.
+const STILL: u64 = 50;
 
 /// Which in a row the last press in the window was, and what it took. Where a
 /// selection goes it says as two places: where it begins, and its caret.
@@ -21,6 +23,11 @@ pub(crate) struct Clicks {
     /// What it goes on by: letters after one press, words after two and lines
     /// after three.
     by: u8,
+    /// When the window was last given anything.
+    heard: u64,
+    /// Where the drag that is held led last, and whether it was new.
+    led: Option<(usize, usize)>,
+    further: bool,
 }
 /// What of a field is under the pointer.
 pub(crate) struct Under<'a> {
@@ -65,10 +72,13 @@ impl<'a> Under<'a> {
 impl Clicks {
     /// Everything the window is given, before anything takes it.
     pub fn hear(&mut self, e: &Event, now: u64) {
+        (self.heard, self.further) = (now, false);
         match e {
             Event::Move(x, y) => self.at = Some((*x, *y)),
             Event::Leave | Event::Blur => self.at = None,
+            Event::Up => self.led = None,
             Event::Down => {
+                self.led = None;
                 let near = |a: i32, b: i32| (a - b).abs() <= NEAR;
                 let last = self.last.zip(self.at);
                 let on = last.is_some_and(|((then, a), b)| {
@@ -125,13 +135,27 @@ impl Clicks {
     }
     /// The pointer went on there from the last press, which never lets go of
     /// what it took.
-    pub fn drag(&self, u: &Under) -> (usize, usize) {
+    pub fn drag(&mut self, u: &Under) -> (usize, usize) {
         let (took, here) = (&self.took, self.takes(u));
-        if here.start < took.start {
+        let to = if here.start < took.start {
             (took.end, here.start)
         } else {
             (took.start, here.end.max(took.end))
-        }
+        };
+        self.further = self.led.replace(to) != Some(to);
+        to
+    }
+    /// Whether the drag that is held may lead on by itself. Past the edge of
+    /// a field the caret brings in what follows, so the same place is on
+    /// other words then, until the last.
+    pub fn leads_on(&self) -> bool {
+        self.further
+    }
+    /// The move that leads it on, once it is time.
+    pub fn next_move(&self, now: u64) -> Option<Event> {
+        let due = self.further && now.saturating_sub(self.heard) >= STILL;
+        let (x, y) = self.at.filter(|_| due)?;
+        Some(Event::Move(x, y))
     }
     /// The one or the other.
     pub fn point(&mut self, u: &Under, drag: bool) -> (usize, usize) {
