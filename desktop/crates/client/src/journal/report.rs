@@ -100,7 +100,15 @@ fn package() -> String {
         let mut near = near.iter().map(|near| exe.with_file_name(near));
         let told = near.find_map(|file| fs::read_to_string(file).ok())?;
         let format = told.lines().find_map(|line| line.strip_prefix("format="))?;
-        let known = ["appimage", "deb", "rpm", "installer", "portable", "macos"];
+        let known = [
+            "appimage",
+            "deb",
+            "rpm",
+            "pacman",
+            "installer",
+            "portable",
+            "macos",
+        ];
         let known = known.into_iter().find(|known| *known == format.trim())?;
         Some(format!(", {known}"))
     };

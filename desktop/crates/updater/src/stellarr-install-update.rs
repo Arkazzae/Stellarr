@@ -1,4 +1,4 @@
-//! Installs a new version of the deb or the rpm, as root:
+//! Installs a new version of the deb, the rpm or the Arch package, as root:
 //!
 //!   stellarr-install-update MANIFEST PACKAGE
 //!
@@ -10,8 +10,8 @@
 //!   this program signed. It looks at copies of its own, in a folder only root
 //!   can read, and installs that copy: what happens to the caller's files
 //!   meanwhile changes nothing.
-//! - It installs only what is newer than the version dpkg or rpm says is
-//!   there. An old version with a known fault does not come back this way.
+//! - It installs only what is newer than the version dpkg, rpm or pacman says
+//!   is there. An old version with a known fault does not come back this way.
 //! - The programs it starts have fixed paths and an environment of its own.
 //! - It says nothing but its exit code, `stellarr_updater::install::Stopped`,
 //!   and keeps no log; the package managers keep theirs.
@@ -43,6 +43,8 @@ mod linux {
         os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt},
         path::Path,
         process::{Command, Stdio},
+        thread::sleep,
+        time::{Duration, Instant},
     };
     use stellarr_updater::{
         Digest, Kind, Source, Version,
@@ -52,9 +54,14 @@ mod linux {
 
     /// Root's alone: nobody else can make anything in `/var/cache`.
     const FOLDER: &str = "/var/cache/stellarr-update";
-    /// Says which of the two packages is installed; it is part of both.
+    /// Says which of the packages is installed; it is part of each.
     const PACKAGED: &str = "/usr/lib/stellarr/packaged";
     const NAME: &str = "stellarr-desktop";
+    /// How long another run of the package manager is waited for, in seconds.
+    const PATIENCE: u64 = match cfg!(feature = "rehearsal") {
+        true => 5,
+        false => 120,
+    };
 
     pub fn install(manifest: &Path, package: &Path) -> Result<(), Stopped> {
         // What the caller's side had set does not reach the package manager,
@@ -78,7 +85,11 @@ mod linux {
             return Err(Stopped::Older);
         }
         // apt goes by the end of the name.
-        let end = if kind == Kind::Deb { "deb" } else { "rpm" };
+        let end = match kind {
+            Kind::Deb => "deb",
+            Kind::Pacman => "pkg.tar.zst",
+            _ => "rpm",
+        };
         let own = Path::new(FOLDER).join(format!("update.{end}"));
         let done = copy(package, &own, wanted).and_then(|()| manage(kind, &own));
         let _ = fs::remove_file(own);
@@ -162,15 +173,24 @@ mod linux {
     fn installed(kind: Kind) -> Result<Version, Stopped> {
         let mut ask = match kind {
             Kind::Deb => program("/usr/bin/dpkg-query"),
+            Kind::Pacman => program("/usr/bin/pacman"),
             _ => program("/usr/bin/rpm"),
         };
         match kind {
             Kind::Deb => ask.args(["-W", "-f=${db:Status-Status} ${Version}", NAME]),
+            Kind::Pacman => ask.args(["-Q", NAME]),
             _ => ask.args(["-q", "--queryformat=installed %{VERSION}", NAME]),
         };
         let said = ask.stdout(Stdio::piped()).output().map_err(files)?;
         let version = String::from_utf8(said.stdout).unwrap_or_default();
-        let version = version.strip_prefix("installed ");
+        let version = match kind {
+            // It says `stellarr-desktop 0.2.0-1`.
+            Kind::Pacman => {
+                let version = version.split_whitespace().nth(1);
+                version.and_then(|version| Some(version.split_once('-')?.0))
+            }
+            _ => version.strip_prefix("installed "),
+        };
         let version = version.and_then(|version| version.parse().ok());
         version.ok_or(Stopped::Manager)
     }
@@ -191,6 +211,7 @@ mod linux {
                 ]);
                 apt
             }
+            Kind::Pacman => return pacman(package),
             // Not dnf or zypper, which would leave out the check of every
             // package they bring along with it.
             _ => {
@@ -202,6 +223,53 @@ mod linux {
         };
         let done = manager.arg(package).status();
         match done.is_ok_and(|status| status.success()) {
+            true => Ok(()),
+            false => Err(Stopped::Manager),
+        }
+    }
+
+    /// What a program of the system's prints, if it ends well.
+    fn says(program: &mut Command) -> Result<String, Stopped> {
+        let said = program.stdout(Stdio::piped()).output().map_err(files)?;
+        let text = String::from_utf8(said.stdout).ok();
+        let text = text.filter(|_| said.status.success());
+        text.ok_or(Stopped::Manager)
+    }
+
+    /// pacman stops at once while another one is at work, so this waits. And
+    /// what our package needs and the system lacks, pacman would fetch as of
+    /// the person's last update, or leave the system with a part of the next
+    /// one. So it says first what it would install, which has to be ours alone.
+    fn pacman(package: &Path) -> Result<(), Stopped> {
+        let folder = says(program("/usr/bin/pacman-conf").arg("DBPath"))?;
+        let lock = Path::new(folder.trim_end()).join("db.lck");
+        let until = Instant::now() + Duration::from_secs(PATIENCE);
+        while lock.exists() {
+            if Instant::now() > until {
+                return Err(Stopped::Busy);
+            }
+            sleep(Duration::from_millis(500));
+        }
+        let mut ask = program("/usr/bin/pacman");
+        ask.args(["-U", "--print", "--print-format=%n"])
+            .arg(package);
+        if says(&mut ask)?.trim_end() != NAME {
+            return Err(Stopped::Manager);
+        }
+        let has = || says(program("/usr/bin/pacman").args(["-Q", NAME]));
+        let before = has()?;
+        let mut pacman = program("/usr/bin/pacman");
+        pacman.args(["-U", "--noconfirm"]).arg(package);
+        let done = pacman.stderr(Stdio::piped()).output().map_err(files)?;
+        // Somebody else was quicker with the lock.
+        let said = String::from_utf8_lossy(&done.stderr);
+        if said.contains("could not lock database: File exists") {
+            return Err(Stopped::Busy);
+        }
+        // A hook that fails afterwards changes nothing here. pacman ends well
+        // when it was interrupted, too, and names the new version when it
+        // could not write all of its files: so both have to be right.
+        match done.status.success() && has()? != before {
             true => Ok(()),
             false => Err(Stopped::Manager),
         }

@@ -50,7 +50,7 @@ impl Place {
                 })
             }
             // The package manager does it.
-            Kind::Deb | Kind::Rpm => Ok(()),
+            Kind::Deb | Kind::Rpm | Kind::Pacman => Ok(()),
         }
     }
 
@@ -64,7 +64,7 @@ impl Place {
             }
             Kind::AppImage => fs::rename(&stage.previous, &self.app),
             Kind::Mac => exchange(&stage.previous, &self.app),
-            Kind::Deb | Kind::Rpm => Err(ErrorKind::Unsupported.into()),
+            Kind::Deb | Kind::Rpm | Kind::Pacman => Err(ErrorKind::Unsupported.into()),
         }
     }
 

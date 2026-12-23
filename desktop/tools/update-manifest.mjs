@@ -44,6 +44,7 @@ const files = {
   'linux-x64-appimage': 'Stellarr-x86_64.AppImage',
   'linux-x64-deb': `stellarr-desktop_${version}_amd64.deb`,
   'linux-x64-rpm': `stellarr-desktop-${version}-1.x86_64.rpm`,
+  'linux-x64-pacman': `stellarr-desktop-${version}-1-x86_64.pkg.tar.zst`,
   'macos-arm64': 'Stellarr-arm64.dmg',
 };
 

@@ -98,6 +98,7 @@ function release(files, version, packages) {
   const names = [
     [/^stellarr-desktop_.*_amd64\.deb$/, `stellarr-desktop_${version}_amd64.deb`],
     [/^stellarr-desktop-.*-1\.x86_64\.rpm$/, `stellarr-desktop-${version}-1.x86_64.rpm`],
+    [/^stellarr-desktop-.*-1-x86_64\.pkg\.tar\.zst$/, `stellarr-desktop-${version}-1-x86_64.pkg.tar.zst`],
     [/^Stellarr-(Setup-x64\.exe|Portable-x64\.zip|x86_64\.AppImage|arm64\.dmg)$/, ''],
   ];
   for (const path of readdirSync(packages, { recursive: true })) {

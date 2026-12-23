@@ -4,7 +4,7 @@ version = "0.1.1"
 edition = "2024"
 publish = false
 
-# What the deb and the rpm run as root to install a new version.
+# What the deb, the rpm and the Arch package run as root to install a new version.
 [[bin]]
 name = "stellarr-install-update"
 path = "src/stellarr-install-update.rs"

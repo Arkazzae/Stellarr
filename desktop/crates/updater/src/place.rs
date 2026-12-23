@@ -10,7 +10,7 @@ use std::{
 pub(crate) const EXE: &str = "stellarr-desktop.exe";
 #[cfg(not(windows))]
 pub(crate) const EXE: &str = "stellarr-desktop";
-/// Where the deb and the rpm put the app.
+/// Where the deb, the rpm and the Arch package put the app.
 const INSTALLED: &str = "/usr/lib/stellarr";
 /// The program of theirs that installs a new version, as root.
 const INSTALL: &str = "/usr/lib/stellarr/stellarr-install-update";
@@ -25,6 +25,7 @@ pub enum Kind {
     AppImage,
     Deb,
     Rpm,
+    Pacman,
     Mac,
 }
 
@@ -37,6 +38,7 @@ impl Kind {
             Kind::AppImage => "linux-x64-appimage",
             Kind::Deb => "linux-x64-deb",
             Kind::Rpm => "linux-x64-rpm",
+            Kind::Pacman => "linux-x64-pacman",
             Kind::Mac => "macos-arm64",
         }
     }
@@ -50,6 +52,7 @@ impl Kind {
             "appimage" => Kind::AppImage,
             "deb" => Kind::Deb,
             "rpm" => Kind::Rpm,
+            "pacman" => Kind::Pacman,
             "macos" => Kind::Mac,
             _ => return None,
         })
@@ -58,7 +61,7 @@ impl Kind {
     /// Whether the system's package manager installs it, with the
     /// administrator's password.
     pub fn managed(self) -> bool {
-        matches!(self, Kind::Deb | Kind::Rpm)
+        matches!(self, Kind::Deb | Kind::Rpm | Kind::Pacman)
     }
 
     /// How much room a package of that size takes besides itself, until the new
@@ -66,7 +69,7 @@ impl Kind {
     pub(crate) fn unpacked(self, size: u64) -> u64 {
         match self {
             Kind::Installer | Kind::Portable | Kind::Mac => size * 3,
-            Kind::Deb | Kind::Rpm => size,
+            Kind::Deb | Kind::Rpm | Kind::Pacman => size,
             Kind::AppImage => 0,
         }
     }
@@ -141,7 +144,7 @@ impl Place {
                 unpacked = name.starts_with("appimage_extracted_");
                 known.then(|| image.canonicalize().ok())??
             }
-            Kind::Deb | Kind::Rpm => {
+            Kind::Deb | Kind::Rpm | Kind::Pacman => {
                 let own = Path::new(INSTALLED);
                 (folder == own).then(|| own.to_owned())?
             }
@@ -165,8 +168,10 @@ impl Place {
         let folder = match self.kind {
             // A password would not help where the system is one whole that
             // nobody writes to.
-            Kind::Deb | Kind::Rpm if read_only(&self.app) => return Some(Reason::Folder),
-            Kind::Deb | Kind::Rpm => {
+            Kind::Deb | Kind::Rpm | Kind::Pacman if read_only(&self.app) => {
+                return Some(Reason::Folder);
+            }
+            Kind::Deb | Kind::Rpm | Kind::Pacman => {
                 let asks = Path::new(INSTALL).is_file() && Path::new(PKEXEC).is_file();
                 return (!asks).then_some(Reason::NoPrompt);
             }
@@ -253,7 +258,7 @@ impl Place {
         self.app.with_file_name(name)
     }
 
-    /// The program that installs a deb or an rpm as root, and what starts it.
+    /// The program that installs a package as root, and what starts it.
     pub(crate) fn install(&self) -> [&'static str; 2] {
         [PKEXEC, INSTALL]
     }
@@ -322,12 +327,20 @@ mod tests {
 
     #[test]
     fn every_kind_has_a_name_of_its_own() {
-        let formats = ["installer", "portable", "appimage", "deb", "rpm", "macos"];
+        let formats = [
+            "installer",
+            "portable",
+            "appimage",
+            "deb",
+            "rpm",
+            "pacman",
+            "macos",
+        ];
         let kinds = formats.map(|format| Kind::of_packaged(&format!("format={format}\nsandbox=x")));
         let mut names: Vec<_> = kinds.map(|kind| kind.unwrap().name()).into();
         names.sort();
         names.dedup();
-        assert_eq!(names.len(), 6);
+        assert_eq!(names.len(), 7);
         for text in ["", "sandbox=try", "format=", "format=snap", "xformat=deb"] {
             assert_eq!(Kind::of_packaged(text), None, "{text:?}");
         }

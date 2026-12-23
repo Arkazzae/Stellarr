@@ -48,7 +48,8 @@ const secrets = asked => asked.filter(({ args }) => args[0] === 'secret');
 
 function packages(folder, but) {
   for (const name of ['Stellarr-Setup-x64.exe', 'Stellarr-Portable-x64.zip', 'Stellarr-x86_64.AppImage',
-    'stellarr-desktop_1.2.3_amd64.deb', 'stellarr-desktop-1.2.3-1.x86_64.rpm']) {
+    'stellarr-desktop_1.2.3_amd64.deb', 'stellarr-desktop-1.2.3-1.x86_64.rpm',
+    'stellarr-desktop-1.2.3-1-x86_64.pkg.tar.zst']) {
     if (name !== but) writeFileSync(join(folder, name), `made-up ${name}`);
   }
 }
@@ -92,7 +93,7 @@ test('the first keys go to the secret, the owner and keys.txt', posix, () => {
     assert.equal(written.status, 0, written.stderr);
     const said = read(readFileSync(join(release, NAME)), publicKeys(keys));
     assert.equal(said.version, '1.2.3');
-    assert.equal(Object.keys(said.packages).length, 5);
+    assert.equal(Object.keys(said.packages).length, 6);
   }
 });
 

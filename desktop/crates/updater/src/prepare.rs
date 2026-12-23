@@ -76,7 +76,7 @@ impl Place {
                 let _ = fs::remove_dir(&mount);
                 copied
             }
-            Kind::Deb | Kind::Rpm => Ok(fs::rename(package, next)?),
+            Kind::Deb | Kind::Rpm | Kind::Pacman => Ok(fs::rename(package, next)?),
         }
     }
 }
