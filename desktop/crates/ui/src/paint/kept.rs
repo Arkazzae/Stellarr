@@ -182,7 +182,7 @@ impl Kept {
         if rows != self.rows {
             self.rows = rows;
             self.pixels.resize(4 * self.capacity(), 0);
-            // A larger texture takes all of it again.
+            // A copy with fewer rows is out of date.
             self.revision += 1;
         }
         true
