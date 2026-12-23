@@ -289,7 +289,7 @@ fn a_video_shows_its_first_picture_plays_and_ends() {
     clip.arrived(Ok(Source::Video(Input::File(file))), route.clone());
     run_until(&mut clip, &queue, &route, |c| c.picture.is_some());
     let picture = clip.picture.as_ref().unwrap();
-    assert_eq!((picture.width, picture.height), (320, 180));
+    assert_eq!((picture.width(), picture.height()), (320, 180));
     run_until(&mut clip, &queue, &route, |c| !c.state.playing);
     assert!(!clip.state.failed);
     assert!((clip.state.duration - 1.).abs() < 0.1);

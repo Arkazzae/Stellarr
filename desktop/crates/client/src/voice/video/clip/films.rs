@@ -13,7 +13,7 @@ use crate::{
             player,
             sound::tests::{near, tone},
         },
-        video::encoded,
+        video::{Matrix, encoded},
     },
 };
 use std::{
@@ -112,7 +112,7 @@ impl Show {
         let queue: Arc<Mutex<VecDeque<Pair>>> = Arc::default();
         let route = Some(Route::Held(queue.clone()));
         Self {
-            player: Player::start(input, from, route, 1.).unwrap(),
+            player: Player::start(input, from, route, 1., (0, 0)).unwrap(),
             queue,
             from,
             turned: Instant::now(),
@@ -123,7 +123,7 @@ impl Show {
     fn look(&mut self) -> Option<ResultWire<()>> {
         if let Some(p) = self.player.picture() {
             self.seen.pictures.push((p.at, Instant::now()));
-            self.seen.first.get_or_insert(p);
+            self.seen.first.get_or_insert(p.picture);
         }
         let taken = (self.turned.elapsed().as_secs_f64() * 48_000.) as usize;
         self.turned = Instant::now();
@@ -173,9 +173,26 @@ fn sounds(name: &str, heard: &[Pair], second: usize) {
 }
 /// How much two pictures differ, of 255 at each point.
 fn differ(a: &Picture, b: &Picture) -> f64 {
-    assert_eq!((a.width, a.height), (b.width, b.height));
-    let all = a.rgba.iter().zip(&b.rgba);
-    all.map(|(a, b)| f64::from(a.abs_diff(*b))).sum::<f64>() / a.rgba.len() as f64
+    assert_eq!((a.width(), a.height()), (b.width(), b.height()));
+    let all = a.data().iter().zip(b.data().iter());
+    all.map(|(a, b)| f64::from(a.abs_diff(*b))).sum::<f64>() / a.data().len() as f64
+}
+
+/// A film FFmpeg makes of its test source in Matroska, or WebM, as `args`
+/// say.
+fn made_of(source: &str, args: &[&str]) -> Input {
+    let name = format!("made-{}.mkv", crate::new_message_id());
+    let file = Spool::adopt(std::env::temp_dir().join(name));
+    let mut cmd = command().unwrap();
+    cmd.args(["-f", "lavfi", "-i", source, "-pix_fmt", "yuv420p"]);
+    cmd.args(["-deadline", "realtime", "-cpu-used", "8", "-b:v", "2M"]);
+    cmd.args(args).arg(file.path());
+    assert!(cmd.status().unwrap().success(), "{source} {args:?}");
+    Input::File(Arc::new(file))
+}
+/// The seconds of the pictures that were shown.
+fn seconds(seen: &Seen) -> Vec<f64> {
+    seen.pictures.iter().map(|(at, _)| *at).collect()
 }
 
 /// What this process keeps in the temporary folder.
@@ -201,7 +218,7 @@ fn a_video_in_memory_plays_seeks_and_leaves_no_file() {
     let heard = seen.heard.len();
     assert!((38_000..58_000).contains(&heard), "{heard}");
     // Stopped halfway, it lets the file go.
-    let mut stopped = Player::start(Input::Memory(bytes.clone()), 0., None, 1.).unwrap();
+    let mut stopped = Player::start(Input::Memory(bytes.clone()), 0., None, 1., (0, 0)).unwrap();
     while stopped.picture().is_none() {
         assert!(stopped.poll().is_none());
     }
@@ -408,8 +425,8 @@ fn av1_plays_in_mp4_and_matroska() {
         let seen = show.seen;
         assert!(seen.pictures.len() > 80, "{}", seen.pictures.len());
         let first = seen.first.unwrap();
-        assert_eq!((first.width, first.height), (226, 226));
-        let light = first.rgba.iter().step_by(4);
+        assert_eq!((first.width(), first.height()), (226, 226));
+        let light = first.planes()[0].iter();
         let (low, high) = (light.clone().min().unwrap(), light.max().unwrap());
         assert!(high - low > 60, "{low} to {high} is no picture");
         let mut late = Show::of(file, 2.5);
@@ -422,6 +439,184 @@ fn av1_plays_in_mp4_and_matroska() {
             all.spawn(move || plays(file));
         }
     });
+}
+
+/// A recorder of a screen writes a picture where something changes.
+#[test]
+#[ignore = "optional system FFmpeg; synthetic file only"]
+fn a_film_keeps_the_times_of_its_pictures() {
+    // At 0, 0.02, 0.08, 0.18, and so on up to 2 s.
+    let own = ["-vf", "setpts=2*N*N", "-fps_mode", "vfr", "-c:v", "libvpx"];
+    let args = [&own[..], &["-enc_time_base", "1:1000", "-frames:v", "11"]].concat();
+    let film = made_of("testsrc2=s=320x180:r=100", &args);
+    let shows = |from: f64| {
+        let mut show = Show::of(film.clone(), from);
+        assert_eq!(show.until(|_| false), Some(Ok(())), "from {from}");
+        seconds(&show.seen)
+    };
+    let right: Vec<f64> = (0..11).map(|n| f64::from(2 * n * n) / 100.).collect();
+    let all = shows(0.);
+    // A busy machine may leave one out, and shows none at another time.
+    assert!(all.len() > 8, "{all:?}");
+    let near = |at: &f64| right.iter().any(|own| (own - at).abs() < 0.002);
+    assert!(all.iter().all(near), "{all:?}");
+    let first = |from| shows(from)[0];
+    assert!((first(1.5) - 1.62).abs() < 0.002);
+    // The film stands still there, and past its end.
+    for (from, stands) in [(1.3, 1.28), (2., 2.), (2.5, 2.), (9., 2.)] {
+        let first = first(from);
+        assert!((first - stands).abs() < 0.002, "from {from}: {first}");
+    }
+}
+
+#[test]
+#[ignore = "optional system FFmpeg; synthetic file only"]
+fn a_film_shows_up_to_sixty_pictures_a_second_and_is_as_wide_as_it_is_meant() {
+    for (rate, count) in [(60, 80..=121), (120, 80..=121), (25, 35..=50)] {
+        let source = format!("testsrc2=s=320x180:r={rate}:d=2");
+        let mut show = Show::of(made_of(&source, &["-c:v", "libvpx"]), 0.);
+        assert_eq!(show.until(|_| false), Some(Ok(())));
+        let seen = seconds(&show.seen);
+        assert!(count.contains(&seen.len()), "{rate}: {}", seen.len());
+        let least = seen.windows(2).map(|w| w[1] - w[0]).fold(1., f64::min);
+        assert!(least > 0.014, "{rate}: {least} s apart");
+    }
+    // Its pixels are twice as wide as tall, and the colours are named.
+    let args = [
+        "-vf",
+        "setsar=2",
+        "-c:v",
+        "libvpx-vp9",
+        "-colorspace",
+        "bt709",
+    ];
+    let args = [&args[..], &["-color_range", "pc"]].concat();
+    let film = made_of("testsrc2=s=320x360:r=24:d=1", &args);
+    let mut show = Show::of(film, 0.);
+    assert_eq!(show.until(|seen| seen.first.is_some()), None);
+    let first = show.seen.first.unwrap();
+    assert_eq!((first.width(), first.height()), (640, 360));
+    let colours = first.colours();
+    assert!(colours.matrix == Matrix::Bt709 && colours.full);
+}
+
+/// As a browser records somebody who turns the phone.
+#[test]
+#[ignore = "optional system FFmpeg; synthetic file only"]
+fn a_film_that_changes_its_size_goes_on_in_the_new_one() {
+    let sizes = [(320, 240), (240, 320), (121, 161)];
+    let part = |(w, h): &(u16, u16)| {
+        // The test source itself comes in even sizes alone.
+        let source = format!("testsrc2=s=320x320:r=24,crop=w={w}:h={h}:x=0:y=0:exact=1");
+        encoded(Codec::Vp8, &source, 24)
+    };
+    let frames = sizes.iter().map(part).collect::<Vec<_>>().concat();
+    let pictures = Track {
+        pieces: frames
+            .chunks(12)
+            .map(|p| (p.len() as u32, p.concat()))
+            .collect(),
+        kind: Kind::Pictures {
+            codec: *b"vp08",
+            setup: vec![],
+            size: sizes[0],
+            rate: 24,
+            sizes: frames.iter().map(|f| f.len() as u32).collect(),
+            whole: vec![1, 25, 49],
+        },
+    };
+    let sound = made::sound(SOUND, &made::scale(SOUND, 3));
+    let film = made::mp4(&[pictures, sound], Order::default());
+    for input in [on_disk(&film), Input::Memory(film.into())] {
+        let mut player = Player::start(input, 0., None, 1., (0, 0)).unwrap();
+        let (started, mut seen) = (Instant::now(), vec![]);
+        while player.poll().is_none() {
+            assert!(started.elapsed() < Duration::from_secs(30), "no end");
+            if let Some(shot) = player.picture() {
+                seen.push((shot.at, shot.picture.width(), shot.picture.height()));
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(seen.len() > 40, "{seen:?}");
+        for (at, w, h) in &seen {
+            let (right_w, right_h) = sizes[(at + 0.002) as usize];
+            assert_eq!((*w, *h), (right_w.into(), right_h.into()), "at {at}");
+        }
+        assert!(seen.is_sorted_by(|a, b| a.0 < b.0), "{seen:?}");
+        let last = seen.last().unwrap().0;
+        assert!((last - 71. / 24.).abs() < 0.002, "{last}");
+    }
+}
+
+/// A film larger than full HD, in a card and over the whole of a window.
+#[test]
+#[ignore = "optional system FFmpeg; synthetic file only"]
+fn a_large_film_goes_by_its_place_on_the_screen_without_a_stop() {
+    let film = made_of("testsrc2=s=3840x2160:r=10:d=12", &["-c:v", "libvpx"]);
+    let mut player = Player::start(film, 0., None, 1., (400, 225)).unwrap();
+    let started = Instant::now();
+    let mut last = -1.;
+    let mut until = |player: &mut Player, size: (u32, u32)| {
+        loop {
+            assert!(started.elapsed() < Duration::from_secs(40), "no {size:?}");
+            assert_eq!(player.poll(), None, "before {size:?}");
+            if let Some(shot) = player.picture() {
+                // The first of another size may be the one on the screen.
+                assert!(shot.at >= last - SLACK, "{} after {last}", shot.at);
+                last = shot.at;
+                if (shot.picture.width(), shot.picture.height()) == size {
+                    return;
+                }
+            }
+            thread::sleep(player.rest());
+        }
+    };
+    until(&mut player, (2048, 1152));
+    player.place((3000, 1700));
+    until(&mut player, (3000, 1688));
+    // Held, it changes as well.
+    player.pause(true);
+    let held = player.position();
+    player.place((400, 225));
+    assert!(player.unsettled());
+    until(&mut player, (2048, 1152));
+    assert!(player.position() == held && !player.unsettled());
+    player.pause(false);
+    let after = held + 0.5;
+    while player.position() < after {
+        assert_eq!(player.poll(), None);
+        let _ = player.picture();
+        thread::sleep(player.rest());
+    }
+}
+
+/// An FFmpeg that takes twice as long as the film lasts, unless it is asked
+/// for fewer pictures.
+#[cfg(unix)]
+#[test]
+#[ignore = "optional system FFmpeg; synthetic file only"]
+fn a_machine_too_slow_for_a_film_gets_half_of_its_pictures() {
+    let film = made_of("testsrc2=s=320x180:r=40:d=12", &["-c:v", "libvpx"]);
+    let ffmpeg = programs()[0].display().to_string();
+    let slow = Spool::adopt(script(&format!(
+        "case \"$*\" in *fps=*) exec '{ffmpeg}' \"$@\" ;; esac\n\
+         exec '{ffmpeg}' -readrate 0.5 \"$@\""
+    )));
+    let programs = vec![slow.path().to_owned()];
+    let mut player = Player::launch(film, 0., None, 1., (0, 0), programs).unwrap();
+    let (started, mut seen) = (Instant::now(), vec![]);
+    while player.poll().is_none() {
+        assert!(started.elapsed() < Duration::from_secs(40), "no end");
+        if let Some(shot) = player.picture() {
+            seen.push((shot.at, player.position() - shot.at));
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+    let end: Vec<_> = seen.iter().filter(|(at, _)| *at > 8.).collect();
+    assert!((60..=85).contains(&end.len()), "{} in 4 s", end.len());
+    // In time again.
+    let late = end.iter().map(|(_, late)| *late).fold(0., f64::max);
+    assert!(late < LATE, "{late} s late");
 }
 
 /// From the press to the first picture and the first sound, for a file

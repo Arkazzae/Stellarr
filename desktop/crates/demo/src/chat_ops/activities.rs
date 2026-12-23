@@ -867,6 +867,10 @@ impl ChatScene {
             }
         }
     }
+    /// The window's pixels in one of the scene's.
+    pub(super) fn device_scale(&self) -> f32 {
+        self.activity.scale.unwrap_or(1.)
+    }
     /// The display scale changed, or the window said it for the first time.
     pub fn rescale(&mut self, scale: f32) {
         if self.activity.scale != Some(scale) {

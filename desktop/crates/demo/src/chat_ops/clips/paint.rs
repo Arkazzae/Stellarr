@@ -7,6 +7,7 @@ use crate::channel_panel::Target as PanelTarget;
 use crate::chat_ops::saves::Save;
 use stellarr_ui::icons::draw as icon;
 use stellarr_ui::motion::{Calm, FAST, Pose, STANDARD, Timing};
+use stellarr_ui::paint::Fit;
 use stellarr_ui::text::{LineBox, baseline, centred};
 
 /// `--veil`, `--veil-strong`, `--on-veil`, the same under every theme.
@@ -523,8 +524,8 @@ impl ChatScene {
         let round = |r: Rect| if r == stage { radius } else { 0 };
         // The newest picture, else the uploader's poster.
         if let Some(p) = c.clip.and_then(|c| c.picture.as_ref()) {
-            let r = contain(stage, p.width, p.height);
-            s.cover(r, p.width, p.height, &p.rgba, round(r));
+            let r = contain(stage, p.width(), p.height());
+            crate::shell::video(s, r, p, Fit::Cover, round(r));
         } else if let Some(p) = self.clip_poster(c.f) {
             let r = contain(stage, p.width, p.height);
             s.kept_cover(r, p, round(r));

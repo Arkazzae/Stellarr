@@ -844,20 +844,19 @@ fn a_video_no_ffmpeg_here_reads_says_so_and_keeps_the_download() {
     );
 }
 
-/// A picture as a video would give it.
-fn picture(w: u32, h: u32) -> Picture {
+/// The colours of a made-up picture.
+fn colours(w: u32, h: u32) -> Vec<u8> {
     let mut rgba = Vec::with_capacity((w * h * 4) as usize);
     for y in 0..h {
         for x in 0..w {
             rgba.extend([(x * 255 / w) as u8, (y * 255 / h) as u8, 160, 255]);
         }
     }
-    Picture {
-        at: 0.,
-        width: w,
-        height: h,
-        rgba,
-    }
+    rgba
+}
+/// The same as a video would give it.
+fn picture(w: u32, h: u32) -> Picture {
+    Picture::from_rgba(w, h, &colours(w, h), Picture::stream_id()).unwrap()
 }
 
 #[test]
@@ -880,8 +879,7 @@ fn preview_players() {
         // At rest: a video's poster, a voice note half played, a sound file.
         let mut c = scene(w, h);
         held(&mut c);
-        let poster = picture(640, 360);
-        c.image("/assets/v1/poster".into(), 640, 360, poster.rgba.clone());
+        c.image("/assets/v1/poster".into(), 640, 360, colours(640, 360));
         let note = Attachment {
             duration_seconds: Some(stellarr_client::chat_ops::Seconds(19.)),
             ..upload("a1", "audio/ogg", true)

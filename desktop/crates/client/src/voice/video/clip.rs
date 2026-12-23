@@ -6,10 +6,14 @@
 //! The FFmpeg shipped with the app reads the codecs the web plays. A file
 //! it has no decoder for, such as HEVC, is tried with the system's FFmpeg
 //! when there is one, and is otherwise offered as a file to download.
+mod raw;
 pub(crate) mod still;
+mod strip;
 pub(crate) mod webp;
 
-use super::{command, command_at, input::Input, programs};
+pub use strip::Shot;
+
+use super::{Picture, command, command_at, input::Input, programs};
 use crate::{
     media::incoming::Halt,
     voice::audio::{
@@ -22,34 +26,25 @@ use std::{
     path::{Path, PathBuf},
     process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, Stdio},
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, OnceLock,
         atomic::{AtomicBool, AtomicU32, Ordering},
-        mpsc::{self, Receiver, SyncSender, TryRecvError},
+        mpsc,
     },
     thread,
     time::{Duration, Instant},
 };
+use strip::{AREA, Ask, Strip};
 
 type ResultWire<T> = Result<T, &'static str>;
 
-/// Pictures a second. A faster file has frames dropped, a slower one has
-/// them repeated, so a picture's time is its number over this.
+/// Pictures a second of a silent video that stands for a link's picture. A
+/// faster file has some dropped, a slower one has them repeated.
 pub const RATE: f64 = 30.;
-/// The largest side of a picture, scaled down by FFmpeg.
-pub const SIDE: u32 = 960;
 /// How long the first picture may take.
 const FIRST: Duration = Duration::from_secs(15);
 /// What a video reports when no FFmpeg here decodes it: none knows its
 /// codec or its container. It stays a file to download.
 pub const UNSUPPORTED: &str = "Ten format wideo nie jest obsługiwany.";
-
-/// One picture of the file, `at` seconds in.
-pub struct Picture {
-    pub at: f64,
-    pub width: u32,
-    pub height: u32,
-    pub rgba: Vec<u8>,
-}
 
 /// A file written for FFmpeg to read: readable by this user alone, and
 /// removed when the last player reading it goes.
@@ -154,7 +149,13 @@ impl Clock {
     }
 }
 
-/// What FFmpeg said of a file.
+/// Whether pictures of this size may have been scaled down from larger ones,
+/// or be themselves worth scaling down.
+pub(crate) fn large((width, height): (u32, u32)) -> bool {
+    f64::from(width) * f64::from(height) > 0.98 * f64::from(AREA)
+}
+
+/// What FFmpeg said of a film.
 #[derive(Default)]
 struct Said {
     length: Mutex<Option<f64>>,
@@ -162,6 +163,13 @@ struct Said {
     refused: AtomicBool,
     /// The first of the two, which no more of the file would change.
     undecoded: AtomicBool,
+    /// How the pictures are kept in the file. Of an FFmpeg that did not say
+    /// it stays empty.
+    kept: OnceLock<raw::Kept>,
+    /// The second from which the pictures have another size.
+    other: OnceLock<f64>,
+    /// The second at which the last picture is over.
+    end: OnceLock<f64>,
 }
 impl Said {
     fn hear(&self, line: &str) {
@@ -174,20 +182,51 @@ impl Said {
         if undecoded(line) {
             self.undecoded.store(true, Ordering::Release);
         }
+        // The file's first, which is the one that plays. FFmpeg goes on to
+        // what it makes of it only then.
+        let kept = kept(line).or_else(|| line.starts_with("Output #").then(Default::default));
+        if let Some(kept) = kept {
+            let _ = self.kept.set(kept);
+        }
     }
 }
 
 /// How far the pictures and the sound of a file still on its way may come
 /// apart before one waits for the other.
 const APART: f64 = 0.2;
+/// A picture is shown this much before its time, which is known to the
+/// millisecond.
+const SLACK: f64 = 0.002;
+/// How long after the wanted second the first picture may lie before the one
+/// that still stands then is looked for.
+const STANDS: f64 = 0.25;
+/// Pictures this far behind the sound for a while are more than this machine
+/// can unpack in time.
+const LATE: f64 = 0.25;
+/// Further behind than a slow machine gets: the window did not show, and
+/// nobody took any.
+const FAR: f64 = 2.;
+/// How long a film's place on the screen has to stay as it is before the
+/// pictures are measured against it.
+const SETTLES: Duration = Duration::from_millis(250);
+/// How long pictures of another size may take to get to where the film is.
+const TURNS: Duration = Duration::from_secs(10);
+/// Whoever follows a player looks again after this at the latest, as the bar
+/// under the picture moves too, and this soon for a picture on its way.
+const STEP: Duration = Duration::from_millis(100);
+const SOON: Duration = Duration::from_millis(8);
 
 pub struct Player {
-    // The process goes before the file it reads.
-    _process: Process,
-    pictures: Receiver<Picture>,
+    strip: Strip,
+    /// One from about here on that is to take over.
+    after: Option<Strip>,
+    /// One that looks for the first picture before the wanted second.
+    before: Option<Strip>,
+    /// How far before it that began, and that it did.
+    back: f64,
     sound: Option<Feed>,
     sound_done: bool,
-    /// Ends the waits for a file still on its way.
+    /// Ends the sound's waits for a file still on its way.
     _halt: Option<Halt>,
     /// Kept until the processes are gone.
     file: Input,
@@ -198,26 +237,41 @@ pub struct Player {
     paused: bool,
     /// The pictures wait for the network, and the sound with them.
     stalled: bool,
-    /// The next picture, read early and held until its time.
-    next: Option<Picture>,
     /// When the picture on screen was due, once there is one.
     shown: Option<f64>,
-    pictures_done: bool,
     started: Instant,
-    said: Arc<Said>,
     /// The FFmpeg reading the file, then those left to try after it.
     programs: Vec<PathBuf>,
     from: f64,
     route: Option<Route>,
     /// The sound's level as `f32` bits, for the next FFmpeg.
     level: AtomicU32,
+    /// All its pictures are one stream for the screen.
+    stream: u64,
+    /// The film's place on the screen, in its pixels.
+    room: (u32, u32),
+    /// When that changed, until the pictures are measured against it.
+    moved: Option<Instant>,
+    /// Larger pictures were asked for and there are none.
+    whole: bool,
+    /// Since when the pictures come too late.
+    late: Option<Instant>,
+    /// How long they may.
+    patience: Duration,
 }
 
 impl Player {
-    /// Starts reading `file` at `from` seconds. Its sound goes out on
-    /// `route` at `level`; without a route the video plays silently.
-    pub fn start(file: Input, from: f64, route: Option<Route>, level: f32) -> ResultWire<Self> {
-        Self::launch(file, from.max(0.), route, level, programs())
+    /// Starts reading `file` at `from` seconds, for a place on the screen of
+    /// `room` pixels. Its sound goes out on `route` at `level`; without a
+    /// route the video plays silently.
+    pub fn start(
+        file: Input,
+        from: f64,
+        route: Option<Route>,
+        level: f32,
+        room: (u32, u32),
+    ) -> ResultWire<Self> {
+        Self::launch(file, from.max(0.), route, level, room, programs())
     }
     /// Starts the first of `programs` on the file; the rest wait in case it
     /// has no decoder for it.
@@ -226,23 +280,19 @@ impl Player {
         from: f64,
         route: Option<Route>,
         level: f32,
+        room: (u32, u32),
         programs: Vec<PathBuf>,
     ) -> ResultWire<Self> {
-        let program = programs.first().ok_or(super::ERROR)?.clone();
+        let program = programs.first().ok_or(super::ERROR)?;
         let early = matches!(&file, Input::Coming(file) if !file.whole());
+        let stream = Picture::stream_id();
+        let ask = Ask {
+            from,
+            room,
+            ..Ask::default()
+        };
+        let strip = Strip::start(program, file.clone(), ask, stream)?;
         let (file, halt) = file.player();
-        let process = Process(Arc::default());
-        let said = Arc::new(Said::default());
-        let (tx, pictures) = mpsc::sync_channel(3);
-        let (reads, later, hears) = (file.clone(), process.0.clone(), said.clone());
-        thread::Builder::new()
-            .name("media-video".into())
-            // Letting go of `tx` tells the end of the pictures, whatever it
-            // came to.
-            .spawn(move || {
-                let _ = show(&program, reads, from, &later, hears, &tx);
-            })
-            .map_err(|_| super::ERROR)?;
         let sound = match route.clone() {
             Some(route) => {
                 let (programs, file) = (programs.clone(), file.clone());
@@ -256,8 +306,10 @@ impl Player {
             None => None,
         };
         Ok(Self {
-            _process: process,
-            pictures,
+            strip,
+            after: None,
+            before: None,
+            back: 0.,
             sound_done: sound.is_none(),
             sound,
             _halt: halt,
@@ -266,15 +318,18 @@ impl Player {
             clock: Clock::new(from),
             paused: false,
             stalled: false,
-            next: None,
             shown: None,
-            pictures_done: false,
             started: Instant::now(),
-            said,
             programs,
             from,
             route,
             level: AtomicU32::new(level.to_bits()),
+            stream,
+            room,
+            moved: None,
+            whole: false,
+            late: None,
+            patience: Duration::from_secs(1),
         })
     }
     pub fn position(&self) -> f64 {
@@ -299,72 +354,254 @@ impl Player {
             sound.level(level)
         }
     }
+    /// The film has a place of `room` pixels on the screen now.
+    pub fn place(&mut self, room: (u32, u32)) {
+        if self.room != room {
+            self.room = room;
+            self.moved = Some(Instant::now());
+        }
+    }
     /// Whether it has a sound that goes on.
     pub fn sounds(&self) -> bool {
         self.sound.as_ref().is_some_and(Feed::sounds)
     }
     /// The length FFmpeg read from the file, once it has.
     pub fn duration(&self) -> Option<f64> {
-        *self.said.length.lock().unwrap()
+        *self.strip.said.length.lock().unwrap()
     }
     /// Whether it failed for want of the file rather than for what is in it.
     pub(crate) fn lost(&self) -> bool {
-        matches!(&self.file, Input::Coming(file) if file.broke().is_some())
+        self.broke().is_some()
     }
+    /// Why its sound or its pictures got no more of the file.
+    fn broke(&self) -> Option<&'static str> {
+        let sound = match &self.file {
+            Input::Coming(file) => file.broke(),
+            _ => None,
+        };
+        sound.or(self.strip.broke())
+    }
+    /// Whether it is to be followed while it is paused too: it has no picture
+    /// yet, or one of another size is on its way.
+    pub fn unsettled(&self) -> bool {
+        self.shown.is_none() || self.after.is_some() || self.moved.is_some()
+    }
+    /// How long until there may be something new to show.
+    pub fn rest(&self) -> Duration {
+        let next = match &self.strip.next {
+            Some(shot) if self.clock.running() => {
+                let left = shot.at - SLACK - self.clock.now();
+                Duration::try_from_secs_f64(left).unwrap_or_default()
+            }
+            None if !self.strip.done => SOON,
+            _ => STEP,
+        };
+        let awaits = self.shown.is_none() || self.stalled || self.after.is_some();
+        next.min(if awaits { SOON } else { STEP })
+    }
+
     /// The newest picture due by now, when there is a new one. A paused
     /// player still shows the first picture after a seek.
-    pub fn picture(&mut self) -> Option<Picture> {
-        let mut due = None;
-        loop {
-            if self.next.is_none() {
-                match self.pictures.try_recv() {
-                    Ok(p) => self.next = Some(p),
-                    Err(TryRecvError::Empty) => break,
-                    Err(TryRecvError::Disconnected) => {
-                        self.pictures_done = true;
-                        break;
-                    }
-                }
-            }
-            let first = self.shown.is_none();
-            let Some(p) = self.next.take_if(|p| first || p.at <= self.clock.now()) else {
-                break;
-            };
-            self.shown = Some(p.at);
-            if first {
-                self.clock = Clock::new(p.at);
-                self.run();
-            }
-            due = Some(p);
+    pub fn picture(&mut self) -> Option<Shot> {
+        if self.shown.is_none() {
+            return self.first();
+        }
+        let mut due = self.turn();
+        let now = self.clock.now() + SLACK;
+        while self.strip.fill()
+            && let Some(shot) = self.strip.next.take_if(|shot| shot.at <= now)
+        {
+            due = Some(shot);
+        }
+        if let Some(shot) = &due {
+            self.shown = Some(shot.at);
         }
         self.keep_together(due.is_some());
+        self.keep_up();
+        self.keep_size();
         due
     }
+    /// The first picture, with which the clock starts. Where the film stands
+    /// still it came before the wanted second, and at its end too.
+    fn first(&mut self) -> Option<Shot> {
+        let look = if let Some(before) = &mut self.before {
+            if before.fill() {
+                let shot = before.next.take();
+                self.before = None;
+                return shot.map(|shot| self.begins(shot));
+            }
+            if !before.done {
+                return None;
+            }
+            // Nothing there: further back, if there is any film before it.
+            let from = before.ask.from;
+            self.before = None;
+            (from > 0.).then_some(from)
+        } else {
+            let here = self.strip.fill();
+            if !here && !self.strip.done {
+                return None;
+            }
+            let next = self.strip.next.as_ref();
+            let far = next.is_none_or(|shot| shot.at > self.from + STANDS);
+            let refused = self.strip.said.refused.load(Ordering::Acquire);
+            (far && !refused && self.from > 0. && self.back == 0.).then_some(self.from)
+        };
+        if let Some(from) = look {
+            self.back = (self.back * 5.).max(2.);
+            let ask = Ask {
+                from: (from - self.back).max(0.),
+                at: Some(self.from),
+                ..self.strip.ask
+            };
+            self.before = self.another(ask).ok();
+            if self.before.is_some() {
+                return None;
+            }
+        }
+        let shot = self.strip.next.take()?;
+        Some(self.begins(shot))
+    }
+    fn begins(&mut self, shot: Shot) -> Shot {
+        self.shown = Some(shot.at);
+        self.clock = Clock::new(self.from);
+        self.run();
+        shot
+    }
+    /// The same film once more, as `ask` says.
+    fn another(&self, ask: Ask) -> ResultWire<Strip> {
+        let program = self.programs.first().ok_or(super::ERROR)?;
+        Strip::start(program, self.file.clone(), ask, self.stream)
+    }
+
+    /// Goes over to the pictures of another size once they have come to where
+    /// the film is. Until then the old ones go on.
+    fn turn(&mut self) -> Option<Shot> {
+        let after = self.after.as_mut()?;
+        // The old ones end where the film changes its size.
+        let ends = self.strip.other().is_some();
+        if after.reaches(self.clock.now() + SLACK) {
+            let none = after.past.is_none() && after.next.is_none();
+            if none && !ends {
+                self.after = None;
+                self.whole = true;
+            } else if after.past.is_some() || self.strip.over() {
+                let mut after = self.after.take()?;
+                self.whole = after.size == self.strip.size;
+                let past = after.past.take();
+                self.strip = after;
+                return past;
+            }
+        } else if after.age() > TURNS && !after.waits() && !ends {
+            self.after = None;
+            self.whole = true;
+        }
+        None
+    }
+    /// Asks for pictures of another size where the film changes its own, or
+    /// where its place on the screen has use for more than it gets, or for
+    /// much less.
+    fn keep_size(&mut self) {
+        if self.after.is_some() {
+            return;
+        }
+        let ask = Ask {
+            room: self.room,
+            ..self.strip.ask
+        };
+        if let Some(from) = self.strip.other() {
+            self.after = self.another(Ask { from, ..ask }).ok();
+            return;
+        }
+        let (Some(size), Some(shown)) = (self.strip.size, self.shown) else {
+            return;
+        };
+        if self.moved.is_none_or(|moved| moved.elapsed() < SETTLES) {
+            return;
+        }
+        self.moved = None;
+        if self.suits(size) {
+            return;
+        }
+        // From the picture on screen on, which it gives once more.
+        let from = (shown - 0.001).max(0.);
+        self.after = self.another(Ask { from, ..ask }).ok();
+    }
+    /// Whether pictures of `size` are what the film's place asks for.
+    fn suits(&self, size: (u32, u32)) -> bool {
+        let (w, h) = (f64::from(size.0), f64::from(size.1));
+        let (area, most) = (w * h, f64::from(AREA));
+        let fills = (f64::from(self.room.0) / w).min(f64::from(self.room.1) / h);
+        let larger = large(size) && !self.whole && fills > 1.02;
+        let smaller = (most / area).sqrt().max(fills) < 0.8;
+        !larger && !smaller
+    }
+
     /// Holds the pictures and the sound of a file still on its way to each
     /// other, since each waits for the network by itself. `came` says that
     /// there was a new picture.
     fn keep_together(&mut self, came: bool) {
-        let (Input::Coming(file), Some(shown)) = (&self.file, self.shown) else {
+        let (Input::Coming(_), Some(shown)) = (&self.file, self.shown) else {
             return;
         };
         if self.paused {
             return;
         }
-        let dry = !came && self.next.is_none() && !self.pictures_done;
-        if self.stalled || dry && file.waits() && self.clock.now() > shown + APART {
-            // The clock stands at the picture that is to come.
+        let dry = !came && self.strip.next.is_none() && !self.strip.done;
+        let now = self.clock.now();
+        if self.stalled {
             self.stalled = dry;
-            self.clock = Clock::new(shown + 1. / RATE);
+            self.run();
+        } else if dry && self.strip.waits() && now > shown + APART {
+            // The clock stands about where the next picture is due.
+            self.stalled = true;
+            self.clock = Clock::new(now - APART);
             self.run();
         } else if let Some(sound) = &self.sound
             && !self.sound_done
             && sound.sounds()
-            && self.clock.now() > sound.position() + APART
+            && now > sound.position() + APART
         {
             self.clock = Clock::new(sound.position());
             self.run();
         }
     }
+    /// Starts anew a little ahead where the pictures cannot follow: at once
+    /// after a while without anybody looking, and with half of them on a
+    /// machine that is too slow for all.
+    fn keep_up(&mut self) {
+        let (now, strip) = (self.clock.now(), &self.strip);
+        let behind = now - self.shown.unwrap_or(now);
+        let dry = strip.next.is_none() && !strip.done && !strip.waits();
+        if behind < LATE || !dry || strip.took.is_none() || !self.clock.running() {
+            self.late = None;
+            return;
+        }
+        let since = self.late.get_or_insert_with(Instant::now).elapsed();
+        let rate = if behind > FAR {
+            strip.ask.rate
+        } else if since > self.patience {
+            self.patience *= 2;
+            let half = (strip.rate().unwrap_or(RATE) / 2.).round();
+            strip.ask.rate.or(Some((half as u32).clamp(5, 30)))
+        } else {
+            return;
+        };
+        self.late = None;
+        self.after = None;
+        // Where the film will be once the first picture is here.
+        let took = strip.took.unwrap_or_default().as_secs_f64();
+        let ask = Ask {
+            from: now + (1.2 * took + 0.1).min(3.),
+            room: self.room,
+            rate,
+            at: None,
+        };
+        if let Ok(strip) = self.another(ask) {
+            self.strip = strip;
+        }
+    }
+
     /// Ended, or failed: a file that gives no picture, a sound route that
     /// fails, or a first picture that never comes. A file this FFmpeg has
     /// no decoder for goes to the next one, from the same point.
@@ -378,34 +615,35 @@ impl Player {
                 None => {}
             }
         }
+        let over = self.strip.over() && self.strip.other().is_none() && self.after.is_none();
         // FFmpeg takes the last byte that came for the end of the file.
-        let out = self.pictures_done && self.next.is_none();
-        if let Input::Coming(file) = &self.file
-            && let Some(why) = file.broke()
-            && (out || self.sound.is_some() && self.sound_done)
+        if let Some(why) = self.broke()
+            && (over || self.sound.is_some() && self.sound_done)
         {
             return Some(Err(why));
         }
         if self.shown.is_some() {
+            // The last picture has its time as well.
+            let end = self.strip.end().unwrap_or(0.);
+            let out = over && self.clock.now() + SLACK >= end;
             return (out && self.sound_done).then_some(Ok(()));
         }
-        if let Input::Coming(file) = &self.file
-            && file.waits()
-        {
+        let waits = matches!(&self.file, Input::Coming(file) if file.waits());
+        if waits || self.strip.waits() {
             self.started = Instant::now();
         }
         let late = self.started.elapsed() > FIRST;
-        if !self.pictures_done && !late {
+        if !late && (!self.strip.over() || self.before.is_some()) {
             return None;
         }
-        let refused = self.pictures_done && self.said.refused.load(Ordering::Acquire);
+        let refused = self.strip.done && self.strip.said.refused.load(Ordering::Acquire);
         let rest = self.programs.get(1..).unwrap_or_default().to_vec();
         if refused && !rest.is_empty() {
             return self.again(rest, UNSUPPORTED);
         }
         if let Input::Coming(file) = &self.file
             && self.early
-            && !self.said.undecoded.load(Ordering::Acquire)
+            && !self.strip.said.undecoded.load(Ordering::Acquire)
         {
             return if file.whole() {
                 self.again(programs(), UNREADABLE)
@@ -419,92 +657,14 @@ impl Player {
     fn again(&mut self, programs: Vec<PathBuf>, otherwise: &'static str) -> Option<ResultWire<()>> {
         let level = f32::from_bits(self.level.load(Ordering::Relaxed));
         let (file, route) = (self.file.clone(), self.route.clone());
-        let Ok(mut next) = Self::launch(file, self.from, route, level, programs) else {
+        let room = self.room;
+        let Ok(mut next) = Self::launch(file, self.from, route, level, room, programs) else {
             return Some(Err(otherwise));
         };
         next.pause(self.paused);
         *self = next;
         None
     }
-}
-
-/// Has `program` read the pictures of `file` from `from` seconds on, and
-/// hands them over until nobody takes them.
-fn show(
-    program: &Path,
-    file: Input,
-    from: f64,
-    process: &Later,
-    said: Arc<Said>,
-    to: &SyncSender<Picture>,
-) -> ResultWire<()> {
-    let opened = file.open(Some(from))?;
-    // The file on the disk goes with the player, not with this thread.
-    drop(file);
-    let mut cmd = command_at(program);
-    cmd.stderr(Stdio::piped()).args([
-        // Info for the length line, which the error level leaves out.
-        "-loglevel",
-        "info",
-        "-nostats",
-        "-max_alloc",
-        "67108864",
-        "-max_pixels",
-        "8847360",
-        "-threads",
-        "2",
-    ]);
-    opened.name(&mut cmd);
-    cmd.args([
-        "-map",
-        "0:v:0",
-        "-an",
-        "-sn",
-        "-dn",
-        "-vf",
-        &format!(
-            "fps={RATE},scale=w='min({SIDE},iw)':h='min({SIDE},ih)':force_original_aspect_ratio=decrease"
-        ),
-        "-pix_fmt",
-        "rgba",
-        "-c:v",
-        "pam",
-        "-f",
-        "image2pipe",
-        "pipe:1",
-    ]);
-    let Some((stdin, stdout, stderr)) = process.start(cmd)? else {
-        return Ok(());
-    };
-    opened.pour(stdin)?;
-    let log = thread::Builder::new()
-        .name("media-video-log".into())
-        .spawn(move || {
-            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
-                said.hear(&line);
-            }
-        })
-        .map_err(|_| super::ERROR)?;
-    let mut reader = BufReader::new(stdout);
-    let mut n = 0usize;
-    while let Ok(Some((width, height, rgba))) = read_pam(&mut reader) {
-        let at = from + n as f64 / RATE;
-        n += 1;
-        let picture = Picture {
-            at,
-            width,
-            height,
-            rgba,
-        };
-        if to.send(picture).is_err() {
-            break;
-        }
-    }
-    // FFmpeg's last words are read before the end is told, so a refusal is
-    // known by then. Closing the pipe first lets an FFmpeg still writing end.
-    drop(reader);
-    let _ = log.join();
-    Ok(())
 }
 
 /// The pictures of the video at `path`, [`RATE`] a second and at most `side`
@@ -659,6 +819,13 @@ fn describe_with(
     })
 }
 
+/// How FFmpeg says the pictures of a video stream are kept.
+fn kept(line: &str) -> Option<raw::Kept> {
+    let (_, video) = line.split_once(": Video: ")?;
+    let codec = video.split([' ', ',']).next()?.to_owned();
+    let lines = picture_size(line).map_or(0, |(_, h)| h);
+    Some(raw::Kept { codec, lines })
+}
 /// `1920x1080` in FFmpeg's description of a video stream.
 fn picture_size(line: &str) -> Option<(u32, u32)> {
     let (_, video) = line.split_once(": Video: ")?;
@@ -878,6 +1045,24 @@ pub fn synthetic(dir: &Path, seconds: u32) -> ResultWire<PathBuf> {
     status.success().then_some(path).ok_or(super::ERROR)
 }
 
+/// A program for a test that runs `lines` in the system's shell.
+#[cfg(all(test, unix))]
+fn script(lines: &str) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let path = std::env::temp_dir().join(format!("ffmpeg-{}", crate::new_message_id()));
+    std::fs::write(&path, format!("#!/bin/sh\n{lines}\n")).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+    // A child another test starts meanwhile holds the file open for writing
+    // until it runs its own program; the first run waits it out.
+    let started = Instant::now();
+    while let Err(e) = Command::new(&path).stderr(Stdio::null()).status() {
+        assert!(e.raw_os_error() == Some(26), "{e}");
+        assert!(started.elapsed() < Duration::from_secs(5), "{e}");
+        thread::sleep(Duration::from_millis(5));
+    }
+    path
+}
+
 /// The tests of whole films, which need FFmpeg.
 #[cfg(test)]
 mod films;
@@ -993,22 +1178,7 @@ mod tests {
     /// nothing.
     #[cfg(unix)]
     fn stand_in(words: &str) -> PathBuf {
-        use std::os::unix::fs::PermissionsExt;
-        let path = std::env::temp_dir().join(format!("ffmpeg-{}", crate::new_message_id()));
-        std::fs::write(&path, format!("#!/bin/sh\necho '{words}' >&2\nexit 1\n")).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
-        // A child another test starts meanwhile holds the file open for
-        // writing until it runs its own program; the first run waits it out.
-        let started = Instant::now();
-        while let Err(e) = std::process::Command::new(&path)
-            .stderr(Stdio::null())
-            .status()
-        {
-            assert!(e.raw_os_error() == Some(26), "{e}");
-            assert!(started.elapsed() < Duration::from_secs(5), "{e}");
-            thread::sleep(Duration::from_millis(5));
-        }
-        path
+        script(&format!("echo '{words}' >&2\nexit 1"))
     }
 
     #[cfg(unix)]
@@ -1038,7 +1208,7 @@ mod tests {
             // The system's FFmpeg knows the codec, but the file is broken.
             (vec![refusing.clone(), broken.clone()], UNREADABLE),
         ] {
-            let mut player = Player::launch(file.clone(), 0., None, 1., programs).unwrap();
+            let mut player = Player::launch(file.clone(), 0., None, 1., (0, 0), programs).unwrap();
             assert_eq!(ending(&mut player), Err(result));
             assert!(player.picture().is_none());
         }
@@ -1059,7 +1229,7 @@ mod tests {
         let queue: Arc<Mutex<std::collections::VecDeque<Pair>>> = Arc::default();
         let route = Some(Route::Held(queue.clone()));
         let programs = vec![refusing.clone(), programs()[0].clone()];
-        let mut player = Player::launch(file, 0., route, 1., programs).unwrap();
+        let mut player = Player::launch(file, 0., route, 1., (0, 0), programs).unwrap();
         let (mut pictures, mut heard) = (0, 0);
         let started = Instant::now();
         let ended = loop {
@@ -1099,13 +1269,14 @@ mod tests {
         let path = Arc::new(Spool::adopt(synthetic(&dir, 2).unwrap()));
         let input = || Input::File(path.clone());
         let queue: Arc<Mutex<std::collections::VecDeque<Pair>>> = Arc::default();
-        let mut player = Player::start(input(), 0., Some(Route::Held(queue.clone())), 1.).unwrap();
+        let route = Some(Route::Held(queue.clone()));
+        let mut player = Player::start(input(), 0., route, 1., (0, 0)).unwrap();
         let started = Instant::now();
         let mut pictures = 0;
         let ended = loop {
             assert!(started.elapsed() < Duration::from_secs(20), "no end");
             if let Some(p) = player.picture() {
-                assert_eq!((p.width, p.height), (320, 180));
+                assert_eq!((p.picture.width(), p.picture.height()), (320, 180));
                 pictures += 1;
             }
             queue.lock().unwrap().clear();
@@ -1117,7 +1288,7 @@ mod tests {
         assert_eq!(ended, Ok(()));
         assert!(pictures > 20, "{pictures} pictures");
         assert!((player.duration().unwrap() - 2.).abs() < 0.1);
-        let mut late = Player::start(input(), 1.5, None, 1.).unwrap();
+        let mut late = Player::start(input(), 1.5, None, 1., (0, 0)).unwrap();
         let first = loop {
             if let Some(p) = late.picture() {
                 break p;

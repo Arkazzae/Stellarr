@@ -17,11 +17,7 @@ pub mod playback;
 pub(crate) mod serve;
 pub(crate) mod waves;
 
-pub use crate::voice::{
-    clip::{Picture, Spool},
-    input::Input,
-    player::Route,
-};
+pub use crate::voice::{Picture, clip::Spool, input::Input, player::Route};
 pub use fetch::{Fetched, Source, playable};
 pub use incoming::Reading;
 pub use playback::{Playback, Step, clock};
@@ -121,9 +117,12 @@ pub struct Clip {
     pub peaks: Option<Vec<f32>>,
     /// The newest video picture.
     pub picture: Option<Picture>,
-    /// A video engine started and has not shown its first picture yet, as
-    /// after a seek while paused.
-    awaiting: bool,
+    /// A video's place on the screen, in its pixels.
+    room: (u32, u32),
+    /// The position last told as changed, of a video.
+    told: f64,
+    /// How long after the last look the next one is due, in ms.
+    rest: u64,
 }
 
 impl Clip {
@@ -138,7 +137,9 @@ impl Clip {
             measured: false,
             peaks: None,
             picture: None,
-            awaiting: false,
+            room: (0, 0),
+            told: 0.,
+            rest: 0,
         }
     }
     /// Play or pause. True when the file is to be fetched first.
@@ -213,12 +214,30 @@ impl Clip {
             self.state.toggle(true);
         }
         self.engine = None;
-        self.awaiting = false;
     }
     /// Whether the clip needs following: playing, loading, measuring or
-    /// waiting for the picture at a new point.
+    /// waiting for a picture, as after a seek while paused.
     pub fn busy(&self) -> bool {
-        self.state.playing || self.state.loading || self.measure.is_some() || self.awaiting
+        let awaits = matches!(&self.engine, Some(Engine::Video(video)) if video.unsettled());
+        self.state.playing || self.state.loading || self.measure.is_some() || awaits
+    }
+    /// How long after a [`tick`](Self::tick) the next is due, in ms, while it
+    /// is busy.
+    pub fn rest(&self) -> u64 {
+        self.rest
+    }
+    /// Whether the video may be larger than its pictures here, which then go
+    /// by its [`place`](Self::place) on the screen.
+    pub fn large(&self) -> bool {
+        let size = self.picture.as_ref().map(|p| (p.width(), p.height()));
+        self.kind == Kind::Video && size.is_none_or(clip::large)
+    }
+    /// A video's place on the screen, in its pixels.
+    pub fn place(&mut self, width: u32, height: u32) {
+        self.room = (width, height);
+        if let Some(Engine::Video(video)) = &mut self.engine {
+            video.place(self.room);
+        }
     }
     /// Whether it plays aloud. Unlike the state, which follows only a window
     /// that shows, this knows of the end at once.
@@ -228,6 +247,7 @@ impl Clip {
             && self.engine.as_ref().is_some_and(Engine::sounds)
     }
     fn apply(&mut self, step: Step, route: Option<Route>) {
+        self.rest = 0;
         match step {
             Step::Stay | Step::Fetch => {}
             Step::Pause => {
@@ -258,16 +278,14 @@ impl Clip {
     }
     fn start(&mut self, at: f64, route: Option<Route>, playing: bool) {
         self.engine = None;
-        self.awaiting = false;
         self.route = route.clone();
         let Some(source) = self.source.clone() else {
             return;
         };
         let level = self.state.volume() as f32;
         let engine = match (source, route) {
-            (Source::Video(file), route) => {
-                clip::Player::start(file, at, route, level).map(|p| Engine::Video(Box::new(p)))
-            }
+            (Source::Video(file), route) => clip::Player::start(file, at, route, level, self.room)
+                .map(|p| Engine::Video(Box::new(p))),
             (Source::Sound(bytes), Some(route)) => {
                 player::Feed::start(route, at, level, move |feed| {
                     player::decode(&bytes, at, feed)
@@ -292,7 +310,6 @@ impl Clip {
                 if !playing {
                     engine.pause(true);
                 }
-                self.awaiting = matches!(engine, Engine::Video(_));
                 self.engine = Some(engine);
             }
             Err(e) => self.failed(e),
@@ -318,6 +335,7 @@ impl Clip {
     /// there from where it is; joining a call is none, as the shared mixer
     /// follows the call. True when anything shown changed.
     pub fn tick(&mut self, route: Option<Route>) -> bool {
+        self.rest = if self.state.playing { 250 } else { 50 };
         let mut changed = false;
         if let Some(job) = self.measure.take_if(|job| job.is_finished()) {
             if let Ok(Some(wave)) = job.join() {
@@ -336,28 +354,34 @@ impl Clip {
                 self.state.learn_duration(seconds);
                 changed = true;
             }
-            if let Some(picture) = video.picture() {
-                self.picture = Some(picture);
-                self.awaiting = false;
+            if let Some(shot) = video.picture() {
+                self.picture = Some(shot.picture);
                 changed = true;
             }
+            self.rest = video.rest().as_micros().div_ceil(1000) as u64;
         }
         if self.state.playing {
             let at = engine.position();
-            changed |= (at - self.state.position).abs() > 0.01;
+            changed |= match self.kind {
+                // Its bar moves with its pictures, and by itself where they
+                // are far apart.
+                Kind::Video => (at - self.told).abs() > 0.09,
+                Kind::Sound => (at - self.state.position).abs() > 0.01,
+            };
             self.state.advance(at);
+            if changed {
+                self.told = at;
+            }
         }
         match engine.poll() {
             Some(Ok(())) => {
                 self.engine = None;
-                self.awaiting = false;
                 self.state.ended();
                 return true;
             }
             Some(Err(e)) => {
                 let lost = engine.lost();
                 self.engine = None;
-                self.awaiting = false;
                 if lost {
                     self.lost();
                 } else {

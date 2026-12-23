@@ -63,10 +63,10 @@ pub(crate) fn element<'a>(bytes: &mut &'a [u8]) -> Option<(u32, &'a [u8])> {
     Some((id, inside))
 }
 /// The elements of a body, up to the first broken one.
-fn elements(mut bytes: &[u8]) -> impl Iterator<Item = (u32, &[u8])> {
+pub(crate) fn elements(mut bytes: &[u8]) -> impl Iterator<Item = (u32, &[u8])> {
     std::iter::from_fn(move || element(&mut bytes))
 }
-fn child(bytes: &[u8], id: u32) -> Option<&[u8]> {
+pub(crate) fn child(bytes: &[u8], id: u32) -> Option<&[u8]> {
     elements(bytes).find(|(key, _)| *key == id).map(|(_, b)| b)
 }
 /// A whole number, as many bytes as it needs.

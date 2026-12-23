@@ -10,7 +10,7 @@ use std::{
 };
 
 /// The longest side a picture may have.
-const SIDE: u32 = 8192;
+pub(super) const SIDE: u32 = 8192;
 
 static SERIALS: AtomicU64 = AtomicU64::new(1);
 static STREAMS: AtomicU64 = AtomicU64::new(1);

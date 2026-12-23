@@ -682,12 +682,28 @@ impl ChatScene {
                 self.clips.full = None;
             }
         }
+        self.place_clips();
         let route = self.clip_route();
         for p in self.clips.players.values_mut() {
             p.moved = p.clip.tick(route.clone());
             changed |= p.moved;
         }
         changed
+    }
+    /// Tells the videos how large they are on the screen, those it matters to.
+    fn place_clips(&mut self) {
+        let clips = &self.clips.players;
+        let large = clips.iter().filter(|(_, p)| p.clip.large());
+        let places: Vec<_> = large
+            .filter_map(|(id, _)| Some((id.clone(), self.clip_stage(id)?.0)))
+            .collect();
+        let scale = self.device_scale();
+        let pixels = |side: u32| (side as f32 * scale).round() as u32;
+        for (id, stage) in places {
+            if let Some(p) = self.clips.players.get_mut(&id) {
+                p.clip.place(pixels(stage.width), pixels(stage.height));
+            }
+        }
     }
     /// Whether a row on the view, or the whole window, shows a player that
     /// the last look moved on.
@@ -736,26 +752,29 @@ impl ChatScene {
     /// both from 0 to 1.
     fn clip_place(&self, id: &str) -> Option<(f32, f32)> {
         let window = Rect::new(0, 0, self.geometry.w, self.geometry.h);
-        let screen = self.clip_screen().filter(|s| s.file().id == id);
-        let (stage, view) = match screen {
-            Some(_) => (self.clip_screen_stage()?, window),
-            None => {
-                let thread = self.thread_front();
-                std::iter::once(self.front())
-                    .chain(thread)
-                    .find_map(|front| {
-                        front.timeline.visible().find_map(|i| {
-                            let files = front.messages[i].files();
-                            let cards = self.clip_cards(&front, i);
-                            let (_, card) = cards.into_iter().find(|(n, _)| files[*n].id == id)?;
-                            Some((inner(card), front.view))
-                        })
-                    })?
-            }
-        };
+        let (stage, view) = self.clip_stage(id)?;
         let area = |r: Rect| r.width as f32 * r.height as f32;
         let seen = stage.intersection(view).map_or(0., area);
         Some((seen / area(stage).max(1.), seen / area(window).max(1.)))
+    }
+    /// A video's place on the screen, and the part of the window it may show
+    /// in.
+    fn clip_stage(&self, id: &str) -> Option<(Rect, Rect)> {
+        let window = Rect::new(0, 0, self.geometry.w, self.geometry.h);
+        if self.clip_screen().is_some_and(|s| s.file().id == id) {
+            return Some((self.clip_screen_stage()?, window));
+        }
+        let thread = self.thread_front();
+        std::iter::once(self.front())
+            .chain(thread)
+            .find_map(|front| {
+                front.timeline.visible().find_map(|i| {
+                    let files = front.messages[i].files();
+                    let cards = self.clip_cards(&front, i);
+                    let (_, card) = cards.into_iter().find(|(n, _)| files[*n].id == id)?;
+                    Some((inner(card), front.view))
+                })
+            })
     }
     /// Stops what plays out of an encrypted message and lets go of its
     /// bytes.
@@ -776,14 +795,7 @@ impl ChatScene {
     /// file under way.
     pub(crate) fn clip_deadline(&self) -> Option<u64> {
         let clips = self.clips.players.values().map(|p| &p.clip);
-        let step = clips
-            .filter(|c| c.busy())
-            .map(|c| match (c.kind, c.state.playing) {
-                (Kind::Video, true) => 33,
-                (_, true) => 250,
-                _ => 50,
-            })
-            .min()?;
+        let step = clips.filter(|c| c.busy()).map(Clip::rest).min()?;
         Some(self.clips.at + step)
     }
 
@@ -1030,7 +1042,7 @@ impl ChatScene {
         let r = self
             .clip(&f.id)
             .and_then(|c| c.picture.as_ref())
-            .map_or_else(|| ratio(f), |p| p.width as f64 / p.height.max(1) as f64);
+            .map_or_else(|| ratio(f), |p| p.width() as f64 / p.height() as f64);
         let room = if self.clip_viewer_open() {
             Rect::new(0, 0, self.geometry.w, self.geometry.h)
         } else {
