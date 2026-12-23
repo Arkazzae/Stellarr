@@ -24,7 +24,7 @@ Plain `http://` works only for `localhost` and loopback addresses such as `127.0
 
 ### Linux
 
-On Linux you need glibc 2.35 or later, X11 or Wayland, graphics and keyboard support, and the ALSA shared library (`libasound.so.2`). The native file picker uses the XDG desktop portal. Install `xdg-desktop-portal` and the backend for your desktop environment if file selection fails. Drag and drop is also available.
+On Linux you need glibc 2.35 or later, X11 or Wayland, graphics and keyboard support, and the ALSA shared library (`libasound.so.2`). Sound goes through PulseAudio or PipeWire's PulseAudio service where `libpulse.so.0` is installed, as on nearly every desktop, and straight to ALSA otherwise. The native file picker uses the XDG desktop portal. Install `xdg-desktop-portal` and the backend for your desktop environment if file selection fails. Drag and drop is also available.
 
 In the download directory, run the following command.
 
@@ -166,7 +166,7 @@ bash packaging/ffmpeg.sh check target/ship/ffmpeg
 
 `check` runs the executable: its licence, its configuration against FFMPEG.txt, the parts the client needs and none it must not have, and VP8, VP9 and clip round trips. `bash packaging/ffmpeg.sh sources FILE.tar` packs the sources the build downloaded with the script and FFMPEG.txt, as a release carries them. It adds the sources of the AppImage runtime and its libfuse, the only ones it downloads itself. CI does it whenever it builds FFmpeg rather than takes it from the cache.
 
-The script includes the Linux `stellarr-monitor` helper when present next to the executable. CI verifies the packaged helper and its [binding license](PULSE.txt). Only the helper links to system PulseAudio. The main executable can run without it.
+The script includes the Linux `stellarr-monitor` helper when present next to the executable. CI verifies the packaged helper and its [binding license](PULSE.txt). Only the helper links to system PulseAudio. The main executable loads `libpulse.so.0` when it first needs sound, and runs without it.
 
 Launch without `--smoke-test` to sign in. When FUSE is unavailable, pass `--appimage-extract-and-run` before any application arguments. The AppImage uses the host's glibc, X11 or Wayland libraries, keyboard support and graphics driver. Build on the oldest distribution you intend to support. CI runs the packaged smoke test under Xvfb with Mesa.
 
