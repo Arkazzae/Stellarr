@@ -1102,7 +1102,10 @@ impl State {
     /// is for. True when that is all of the event.
     fn pointed(&mut self, role: Role, event: &WindowEvent, now: u64) -> bool {
         match event {
-            WindowEvent::Touch(t) => self.finger(role, Some(t), now),
+            WindowEvent::Touch(t) => {
+                self.finger(role, Some(t), now);
+                self.paste_chosen(role, now)
+            }
             WindowEvent::CursorMoved { .. } => {
                 if self.win(role).is_some_and(|win| win.fingers.echo()) {
                     return true;
@@ -1267,18 +1270,31 @@ impl State {
                         .window
                         .set_cursor(cursor_icon(self.scene.cursor()));
                 }
-                if self.scene.takes_paste() {
-                    let chat = self.scene.shortcut_scene();
-                    let words = self.main.input.paste(chat.as_deref());
-                    self.take_pasted(now);
-                    if words.is_some_and(|words| self.scene.event(words, now)) {
-                        self.redraw(Cause::Input);
-                    }
-                }
+                self.paste_chosen(Role::Main, now);
             }
             _ => {}
         }
         Ok(())
+    }
+    /// Gives a field what the clipboard holds once its menu was told to
+    /// paste, whether a mouse, a finger or a reader chose it.
+    fn paste_chosen(&mut self, role: Role, now: u64) {
+        if !self.scene.takes_paste() {
+            return;
+        }
+        let pasted = if role == Role::Popout {
+            // The stage's window has no field to take pasted files.
+            let words = self.popout.as_mut().and_then(|win| win.input.paste(None));
+            words.is_some_and(|words| self.scene.popout_event(words, now))
+        } else {
+            let chat = self.scene.shortcut_scene();
+            let words = self.main.input.paste(chat.as_deref());
+            self.take_pasted(now);
+            words.is_some_and(|words| self.scene.event(words, now))
+        };
+        if pasted {
+            self.redraw(Cause::Input);
+        }
     }
     /// Pasted files go in one by one, as dropped ones do, and a pasted
     /// picture as one file.
@@ -1359,14 +1375,7 @@ impl State {
                         });
                     }
                 }
-                // The stage's window has no field to take pasted files.
-                if self.scene.takes_paste()
-                    && let Some(win) = &mut self.popout
-                    && let Some(words) = win.input.paste(None)
-                    && self.scene.popout_event(words, now)
-                {
-                    self.redraw(Cause::Input);
-                }
+                self.paste_chosen(Role::Popout, now);
                 if let (Some(chat), Some(win)) = (self.scene.shortcut_scene(), &self.popout) {
                     win.window.set_cursor(cursor_icon(chat.popout_cursor()));
                 }
@@ -2407,6 +2416,7 @@ impl State {
         }
         if acted {
             self.redraw(Cause::Input);
+            self.paste_chosen(role, now);
         }
         self.sync_access(role);
     }
