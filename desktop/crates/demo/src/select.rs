@@ -185,6 +185,18 @@ impl Page<'_> {
             Page::Card(card) => round(&card.words, None, by, (i, at)),
         }
     }
+    /// From the first of its words to the last.
+    fn all(&self) -> Option<Range<Spot>> {
+        match self {
+            Page::List(list) => {
+                let has = |i: &usize| list.rows[*i].has_words();
+                let first = (0..list.rows.len()).find(has)?;
+                let last = (first..list.rows.len()).rfind(has)?;
+                Some((first, At::default())..(last, list.rows[last].words_end()))
+            }
+            Page::Card(card) => Some((0, At::default())..(0, card.words.words_end())),
+        }
+    }
     fn end(&self, (i, at): Spot) -> End {
         let (id, stamp) = match self {
             Page::List(list) => (list.rows[i].word_key(i), list.rows[i].words_stamp()),
@@ -492,17 +504,24 @@ impl ChatScene {
         self.pick_all_of(if covered { List::Thread } else { List::Front })
     }
     pub(crate) fn pick_all_of(&mut self, list: List) -> bool {
-        let Some(words) = self.pick_words(list) else {
+        let Some(Range { start, end }) = self.pick_page(list).and_then(|page| page.all()) else {
             return false;
         };
-        let has = |i: &usize| words.rows[*i].has_words();
-        let all = 0..words.rows.len();
-        let (Some(first), Some(last)) = (all.clone().find(has), all.rev().find(has)) else {
-            return false;
-        };
-        let (from, to) = ((first, At::default()), (last, words.rows[last].words_end()));
-        self.picked.selection = self.pick_new(list, By::Letters, from..from, to..to);
+        self.picked.selection = self.pick_new(list, By::Letters, start..start, end..end);
         true
+    }
+    /// Ctrl+A beside the field of an open card takes the messages it lies
+    /// over, as without it. Over none, as in a call, it takes the words on
+    /// the card. The web takes both.
+    pub(crate) fn pick_all_round_card(&mut self) {
+        let messages = if self.social.open {
+            self.talk_reachable() && self.pick_all_of(List::Private)
+        } else {
+            !self.room_in_call() && self.pick_all()
+        };
+        if !messages {
+            self.pick_all_of(List::Card);
+        }
     }
 
     /// The button goes down over a list. False when it is not on words, and

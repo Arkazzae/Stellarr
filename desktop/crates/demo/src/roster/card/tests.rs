@@ -592,6 +592,37 @@ fn what_a_bot_s_card_says_is_selected_like_a_status() {
 }
 
 #[test]
+fn ctrl_a_beside_a_card_s_field_takes_the_messages_under_it() {
+    let mut scene = fixture(1280, 800, "invite");
+    let all = |scene: &mut ChatScene| {
+        scene.event(Event::Key(Key::SelectAll), 0);
+        copied(scene)
+    };
+    let messages = all(&mut scene).unwrap();
+    assert!(!messages.contains("Lubię"), "{messages}");
+    // It leaves the card open, and the card leaves it as it is.
+    assert!(scene.shell.card.is_some());
+    scene.event(Event::Key(Key::Escape), 0);
+    assert!(scene.shell.card.is_none());
+    assert_eq!(copied(&mut scene).as_deref(), Some(&*messages));
+    scene.event(Event::Key(Key::SelectAll), 0);
+    assert_eq!(copied(&mut scene), Some(messages));
+    // A call has no messages, but the card over it has words.
+    scene.voice = Some(stellarr_client::voice::fixture());
+    scene.activate(Control::Voice(0));
+    assert!(scene.room_in_call());
+    let posted = Posted {
+        kind: Integration::Bot,
+        name: "Bot".into(),
+        answer: Answer::Waiting,
+    };
+    let anchor = Anchor::Fixed(Rect::new(300, 200, 40, 40));
+    scene.show_posted("bot".into(), posted, anchor);
+    let words = "Odpowiada na komendy. Nie jest członkiem serwera.\n\nWczytywanie…";
+    assert_eq!(all(&mut scene).as_deref(), Some(words));
+}
+
+#[test]
 fn a_reader_hears_a_card_as_its_page_has_it() {
     use stellarr_client::images::emoji::{Catalog, Icon};
     let read = |scene: &ChatScene| -> Vec<(Role, String)> {

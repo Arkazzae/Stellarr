@@ -941,6 +941,10 @@ impl ChatScene {
                 self.preedit.clone_from(t);
                 return true;
             }
+            Event::Key(Key::SelectAll) if !editing => {
+                self.pick_all_round_card();
+                return true;
+            }
             // Of the lists too: a card leaves what is selected there.
             Event::Key(Key::Copy) if !editing => {
                 self.pick_copy(event);
