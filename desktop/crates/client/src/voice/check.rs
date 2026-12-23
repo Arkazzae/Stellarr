@@ -71,7 +71,7 @@ fn hardware() -> Option<Vec<String>> {
             .filter_map(|entry| entry.path().to_str().map(str::to_owned))
             .collect();
         marks.sort();
-        marks.push(format!("{:?}", video::nodes::all()));
+        marks.push(format!("{:?}", video::cameras()));
         marks.extend(audio::watched().map(|listing| format!("{listing:?}")));
         marks
     })
@@ -91,7 +91,7 @@ impl Watcher {
             .name("device-list".into())
             .spawn(move || {
                 follow_devices(&found, &stopped, EVERY, hardware, |cameras| match cameras {
-                    Some(cameras) => Choices::with_cameras(cameras),
+                    Some(cameras) => Choices::beside(cameras),
                     None => Choices::scan(),
                 })
             })
@@ -107,7 +107,7 @@ fn follow_devices(
     stopped: &mpsc::Receiver<()>,
     every: Duration,
     mut hardware: impl FnMut() -> Option<Vec<String>>,
-    mut list: impl FnMut(Option<Vec<String>>) -> Option<Choices>,
+    mut list: impl FnMut(Option<Vec<video::Plugged>>) -> Option<Choices>,
 ) {
     let mut last: Option<(Option<Vec<String>>, Choices)> = None;
     for turn in 0u32.. {
@@ -115,7 +115,7 @@ fn follow_devices(
         let same = marks.is_some() && last.as_ref().is_some_and(|(m, _)| *m == marks);
         if !same {
             let cameras = (marks.is_none() && !turn.is_multiple_of(CAMERAS))
-                .then(|| last.as_ref().map(|(_, c)| c.names[2].clone()))
+                .then(|| last.as_ref().map(|(_, c)| c.plugged.clone()))
                 .flatten();
             if let Some(now) = list(cameras) {
                 if last.as_ref().is_none_or(|(_, before)| *before != now) {
@@ -216,11 +216,15 @@ fn camera_trouble(device: Option<&str>) -> Trouble {
     if !cfg!(target_os = "linux") {
         return Trouble::Failed;
     }
-    let first = || video::cameras().into_iter().next();
-    let Some(device) = device.map(str::to_owned).or_else(first) else {
+    let cameras = video::cameras();
+    let camera = match device {
+        Some(name) => video::chosen(&cameras, name),
+        None => cameras.first(),
+    };
+    let Some(camera) = camera else {
         return Trouble::Missing;
     };
-    match std::fs::File::open(device) {
+    match std::fs::File::open(&camera.path) {
         Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => Trouble::Denied,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Trouble::Missing,
         _ => Trouble::Failed,
@@ -458,8 +462,8 @@ impl Controller {
             ..Default::default()
         });
     }
-    /// What the devices staged last are shown as, by name, where Linux tells
-    /// the two apart.
+    /// What the devices staged last are shown as, by name, where the system
+    /// tells the two apart.
     #[cfg(feature = "fixtures")]
     pub fn stage_labels(&mut self, kind: DeviceKind, labels: &[(&str, &str)]) {
         let mut choices = self.choices.clone().unwrap_or_default();
@@ -509,20 +513,19 @@ mod tests {
                 if asked.len() == 7 {
                     stop = None;
                 }
-                Some(Choices {
-                    names: [
-                        vec![if asked.len() < 4 { "Built-in" } else { "USB" }.into()],
-                        vec![],
-                        cameras.unwrap_or_else(|| vec!["Camera".into()]),
-                    ],
+                let mic = if asked.len() < 4 { "Built-in" } else { "USB" };
+                let listed = || vec![video::Plugged::known("Camera", "1")];
+                let choices = Choices {
+                    names: [vec![mic.into()], vec![], vec![]],
                     ..Default::default()
-                })
+                };
+                Some(choices.with_cameras(cameras.unwrap_or_else(listed)))
             },
         );
         assert_eq!(asked, [true, false, false, false, false, true, false]);
         let mics: Vec<_> = told.iter().map(|c| c.names[0][0].as_str()).collect();
         assert_eq!(mics, ["Built-in", "USB"]);
-        assert!(told.iter().all(|c| c.names[2] == ["Camera"]));
+        assert!(told.iter().all(|c| c.names[2] == ["Camera|1"]));
         // Where listing is dear, it is asked only when the hardware's marks
         // change, and then for everything.
         let (stop, stopped) = mpsc::channel();

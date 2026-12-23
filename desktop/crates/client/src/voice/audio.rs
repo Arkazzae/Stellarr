@@ -30,9 +30,9 @@ use super::{
     },
 };
 use opener::{Answer, Ask, Opened, Request};
-pub(super) use plugged::{Known, Listing, plugged, tidy};
 #[cfg(target_os = "linux")]
-pub(super) use plugged::{by_label, tell_apart, watched};
+pub(super) use plugged::watched;
+pub(super) use plugged::{Known, Listing, by_label, plugged, tell_apart};
 #[cfg(test)]
 pub(super) use processing::room_then_voice;
 pub(super) use processing::{Noise, Tuning};

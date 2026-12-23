@@ -1,6 +1,6 @@
 //! The cameras AVFoundation lists: the built-in one, those plugged in, and
-//! an iPhone used as one. A camera is known by the name the system shows, so
-//! a choice holds when it is plugged into another port.
+//! an iPhone used as one. Each is opened by its id, which for most changes
+//! with the port it is plugged into.
 use super::*;
 use objc2_av_foundation::{
     AVCaptureConnection, AVCaptureDevice, AVCaptureDeviceDiscoverySession, AVCaptureDeviceFormat,
@@ -32,14 +32,19 @@ fn devices() -> Retained<NSArray<AVCaptureDevice>> {
     }
 }
 
-fn name(device: &AVCaptureDevice) -> String {
+fn id(device: &AVCaptureDevice) -> String {
     // SAFETY: a property read from any thread.
-    unsafe { device.localizedName() }.to_string()
+    unsafe { device.uniqueID() }.to_string()
 }
 
-/// The cameras' names. Asks nobody: only opening one needs leave.
-pub(in crate::voice::video) fn names() -> Vec<String> {
-    autoreleasepool(|_| devices().iter().map(|d| name(&d)).take(64).collect())
+/// The cameras. Asks nobody: only opening one needs leave.
+pub(in crate::voice::video) fn all() -> Vec<Plugged> {
+    let known = |device: Retained<AVCaptureDevice>| {
+        // SAFETY: a property read from any thread.
+        let name = unsafe { device.localizedName() }.to_string();
+        Plugged::known(&name, &id(&device))
+    };
+    autoreleasepool(|_| devices().iter().map(known).collect())
 }
 
 fn system() -> Option<Retained<AVCaptureDevice>> {
@@ -50,15 +55,15 @@ fn system() -> Option<Retained<AVCaptureDevice>> {
     }
 }
 
-/// The name of the camera the system prefers.
+/// The id of the camera the system prefers.
 pub(in crate::voice::video) fn preferred() -> Option<String> {
-    autoreleasepool(|_| system().map(|d| name(&d)))
+    autoreleasepool(|_| system().map(|d| id(&d)))
 }
 
 fn device(wanted: &str) -> Option<Retained<AVCaptureDevice>> {
     let listed = devices();
     let mut all = listed.iter().chain(system());
-    all.find(|d| name(d) == wanted)
+    all.find(|d| id(d) == wanted)
 }
 
 /// What a camera offers, one entry a format, in the system's order.
@@ -144,9 +149,9 @@ impl Device for Camera {
     }
 }
 
-/// Opens the camera of a name for a preset; its pictures go to `feed`.
-pub(in crate::voice::video) fn open(name: &str, want: Profile, feed: Arc<Feed>) -> ResultWire<Fed> {
-    let camera = autoreleasepool(|_| start(device(name).ok_or(ERROR)?, want, &feed))?;
+/// Opens the camera of an id for a preset; its pictures go to `feed`.
+pub(in crate::voice::video) fn open(id: &str, want: Profile, feed: Arc<Feed>) -> ResultWire<Fed> {
+    let camera = autoreleasepool(|_| start(device(id).ok_or(ERROR)?, want, &feed))?;
     Ok(Fed::new(feed, Box::new(camera)))
 }
 

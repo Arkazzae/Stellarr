@@ -12,9 +12,10 @@ pub mod input;
 #[cfg(target_os = "macos")]
 pub(super) mod mac;
 #[cfg(target_os = "linux")]
-pub(super) mod nodes;
+mod nodes;
 mod pace;
 mod picture;
+mod plugged;
 #[cfg(target_os = "linux")]
 mod portal;
 pub mod profile;
@@ -25,6 +26,7 @@ pub(super) use capture::{Capture, Encoded, Layer, Plan};
 pub(super) use decode::Viewer;
 pub(super) use pace::Reel;
 pub use picture::Picture;
+pub(super) use plugged::{Plugged, chosen};
 pub(super) use screen::Screen;
 use std::{
     env,
@@ -471,22 +473,18 @@ pub(super) fn keyframe(codec: Codec) -> Vec<u8> {
     encoded(codec, "testsrc2=s=320x240:r=12", 1).remove(0)
 }
 
-/// What each camera is opened by.
-pub(super) fn cameras() -> Vec<String> {
+/// The cameras plugged in, in the system's order.
+pub(super) fn cameras() -> Vec<Plugged> {
     #[cfg(target_os = "macos")]
-    return mac::camera::names();
-    #[cfg(not(target_os = "macos"))]
-    listed()
+    let listed = mac::camera::all();
+    #[cfg(target_os = "linux")]
+    let listed = nodes::all();
+    #[cfg(windows)]
+    let listed = listed();
+    plugged::tidy(listed)
 }
-#[cfg(target_os = "linux")]
-fn listed() -> Vec<String> {
-    nodes::all().into_iter().map(|node| node.path).collect()
-}
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
-fn listed() -> Vec<String> {
-    if !cfg!(windows) {
-        return vec![];
-    }
+#[cfg(windows)]
+fn listed() -> Vec<Plugged> {
     let Ok(mut cmd) = command() else {
         return vec![];
     };
@@ -510,15 +508,7 @@ fn listed() -> Vec<String> {
     let reader = thread::Builder::new().spawn(move || {
         let mut bytes = vec![];
         let _ = stdout.take(128 * 1024).read_to_end(&mut bytes);
-        String::from_utf8_lossy(&bytes)
-            .lines()
-            .filter_map(|line| {
-                let video = line.strip_suffix(" (video)")?;
-                let (_, name) = video.split_once('"')?;
-                Some(name.trim_end_matches('"').to_owned())
-            })
-            .take(64)
-            .collect::<Vec<_>>()
+        plugged::dshow(&String::from_utf8_lossy(&bytes))
     });
     let started = Instant::now();
     while matches!(child.try_wait(), Ok(None)) && started.elapsed() < Duration::from_secs(3) {

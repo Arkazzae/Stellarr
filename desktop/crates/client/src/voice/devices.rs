@@ -42,44 +42,31 @@ pub(super) struct Choices {
     pub(super) names: [Vec<String>; 3],
     pub(super) defaults: [Option<String>; 2],
     pub(super) known: audio::Known,
-    /// What Linux's cameras are shown as, by name.
+    /// What the cameras are shown as, by name.
     pub(super) cameras: BTreeMap<String, String>,
-    /// The other names they go by, each with the one listed.
-    pub(super) aliases: BTreeMap<String, String>,
+    /// The cameras themselves, each to be found by a choice kept earlier.
+    pub(super) plugged: Vec<video::Plugged>,
 }
 impl Choices {
-    #[cfg(not(target_os = "linux"))]
     pub(super) fn scan() -> Option<Self> {
-        Self::with_cameras(video::cameras())
+        Self::beside(video::cameras())
     }
-    #[cfg(target_os = "linux")]
-    pub(super) fn scan() -> Option<Self> {
-        Some(Self::with_cameras(vec![])?.with_nodes(&video::nodes::all()))
-    }
-    /// Linux's cameras, each listed by a name that lasts and shown as the
-    /// system calls it.
-    #[cfg(target_os = "linux")]
-    fn with_nodes(mut self, nodes: &[video::nodes::Node]) -> Self {
-        let own = |n: &video::nodes::Node| (n.name().to_owned(), n.label.clone());
-        let mut labels: Vec<_> = nodes.iter().map(own).collect();
+    /// The cameras, each listed by the name a choice of it is kept by and
+    /// shown as the system calls it.
+    pub(super) fn with_cameras(mut self, cameras: Vec<video::Plugged>) -> Self {
+        let own = |c: &video::Plugged| (c.name(), c.label.clone());
+        let mut labels: Vec<_> = cameras.iter().map(own).collect();
         labels.sort_by_cached_key(audio::by_label);
         audio::tell_apart(&mut labels);
         self.names[2] = labels.iter().map(|(name, _)| name.clone()).collect();
         self.cameras = labels.into_iter().collect();
-        self.aliases = nodes
-            .iter()
-            .flat_map(|n| {
-                n.names()
-                    .skip(1)
-                    .map(|also| (also.clone(), n.name().into()))
-            })
-            .collect();
+        self.plugged = cameras;
         self
     }
     /// The audio devices as they are now, beside cameras listed before:
     /// listing those can take seconds. None while Linux's sound server is on
     /// its way back.
-    pub(super) fn with_cameras(mut cameras: Vec<String>) -> Option<Self> {
+    pub(super) fn beside(cameras: Vec<video::Plugged>) -> Option<Self> {
         let sound = audio::plugged();
         let audio::Listing {
             names: [microphones, speakers],
@@ -90,13 +77,13 @@ impl Choices {
         } else {
             sound.unwrap_or_default()
         };
-        audio::tidy(&mut cameras);
-        Some(Self {
-            names: [microphones, speakers, cameras],
+        let sound = Self {
+            names: [microphones, speakers, vec![]],
             defaults,
             known,
             ..Self::default()
-        })
+        };
+        Some(sound.with_cameras(cameras))
     }
     /// What a device is shown as.
     fn label<'a>(&'a self, kind: DeviceKind, name: &'a str) -> &'a str {
@@ -162,16 +149,20 @@ impl Controller {
         (name != "default").then(|| choices.label(kind, name))
     }
     /// Takes over the name the chosen camera is listed by, where it was
-    /// chosen by another: the first release kept its number. Whether it was.
+    /// chosen by another: it was moved, or an earlier release kept a shorter
+    /// one. Whether it was.
     fn rename_camera(&mut self) -> bool {
-        let chosen = &mut self.routes.selected[DeviceKind::Camera as usize];
-        let aliases = self.choices.as_ref().map(|c| &c.aliases);
-        let listed = chosen.as_ref().and_then(|name| aliases?.get(name));
-        let moved = listed.is_some();
-        if let Some(name) = listed {
-            *chosen = Some(name.clone());
+        let kept = &mut self.routes.selected[DeviceKind::Camera as usize];
+        let (Some(name), Some(choices)) = (kept.as_mut(), &self.choices) else {
+            return false;
+        };
+        match video::chosen(&choices.plugged, name).map(video::Plugged::name) {
+            Some(listed) if listed != *name => {
+                *name = listed;
+                true
+            }
+            _ => false,
         }
-        moved
     }
     /// Takes over the label the chosen device is listed under, which is kept
     /// beside its name. Whether that is news.
@@ -480,48 +471,45 @@ mod tests {
         }
     }
 
-    #[cfg(target_os = "linux")]
     #[test]
-    fn a_camera_is_kept_by_the_name_that_lasts_and_read_by_its_label() {
-        let node = |path: &str, link: &str, label: &str| video::nodes::Node {
-            path: path.into(),
-            links: vec![link.into()],
-            label: label.into(),
+    fn equal_cameras_are_two_on_the_list_and_the_chosen_one_stays() {
+        let plugged = |cameras: &[(&str, &str)]| {
+            let known = |(label, id): &(&str, &str)| video::Plugged::known(label, id);
+            Choices::default().with_cameras(cameras.iter().map(known).collect())
         };
-        let desk = |path: &str| node(path, "/dev/v4l/by-id/desk", "Desk Cam");
-        let twins = |first: &str, second: &str| {
-            let lid = node("/dev/video1", "/dev/v4l/by-path/lid", "Lid Cam");
-            let twin = node(second, "/dev/v4l/by-path/two", "Desk Cam");
-            Choices::default().with_nodes(&[lid, desk(first), twin])
-        };
-        // The first release kept the number.
-        let camera = DeviceKind::Camera;
+        let all = plugged(&[("Desk Cam", "4"), ("Lid Cam", "0"), ("Desk Cam", "7")]);
+        let (camera, second) = (DeviceKind::Camera, "Desk Cam|7");
         let mut v = beside_a_call();
-        v.choose_device(camera, Some("/dev/video4"));
-        v.listed(twins("/dev/video4", "/dev/video6"));
-        assert_eq!(v.chosen_device(camera), Some("/dev/v4l/by-id/desk"));
-        assert_eq!(v.chosen_label(camera), Some("Desk Cam"));
+        v.listed(all.clone());
         assert_eq!(
             v.devices(camera),
             [
-                ("/dev/v4l/by-id/desk", "Desk Cam"),
-                ("/dev/v4l/by-path/two", "Desk Cam (2)"),
-                ("/dev/v4l/by-path/lid", "Lid Cam"),
+                ("Desk Cam|4", "Desk Cam"),
+                (second, "Desk Cam (2)"),
+                ("Lid Cam|0", "Lid Cam"),
             ]
         );
-        let kept = v.keeper.settings().0;
-        assert_eq!(kept.devices[2].as_deref(), Some("/dev/v4l/by-id/desk"));
-        // The numbers change places over a restart, and the choice stays.
+        v.choose_device(camera, Some(second));
+        assert_eq!(v.chosen_label(camera), Some("Desk Cam (2)"));
+        // It is the same one after a restart, whatever comes first.
         let mut next = beside_a_call();
-        next.adopt(kept);
-        next.listed(twins("/dev/video6", "/dev/video4"));
-        assert_eq!(next.chosen_device(camera), Some("/dev/v4l/by-id/desk"));
-        // One that is not there gives way, a second device of a webcam too.
-        for gone in ["/dev/v4l/by-id/desk", "/dev/video5"] {
-            next.choose_device(camera, Some(gone));
-            next.listed(Choices::default().with_nodes(&[]));
-            assert_eq!(next.chosen_device(camera), None);
-        }
+        next.adopt(v.keeper.settings().0);
+        assert_eq!(next.chosen_label(camera), Some("Desk Cam (2)"));
+        next.listed(plugged(&[("Desk Cam", "7"), ("Desk Cam", "4")]));
+        assert_eq!(next.chosen_device(camera), Some(second));
+        // Moved to another socket it is found, and kept by that from then on.
+        next.listed(plugged(&[("Lid Cam", "0"), ("Desk Cam", "9")]));
+        assert_eq!(next.chosen_device(camera), Some("Desk Cam|9"));
+        assert_eq!(next.chosen_label(camera), Some("Desk Cam"));
+        let kept = next.keeper.settings().0;
+        assert_eq!(kept.devices[2].as_deref(), Some("Desk Cam|9"));
+        // Earlier releases kept its name alone.
+        next.choose_device(camera, Some("Lid Cam"));
+        next.listed(all);
+        assert_eq!(next.chosen_device(camera), Some("Lid Cam|0"));
+        // One that is not there gives way to the system's.
+        next.listed(plugged(&[("Desk Cam", "4")]));
+        assert_eq!(next.chosen_device(camera), None);
         assert_eq!(next.keeper.settings().0.devices[2], None);
     }
 }

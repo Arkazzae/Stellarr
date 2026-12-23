@@ -462,8 +462,7 @@ impl Capture {
 /// Where the pictures come from.
 #[derive(Clone)]
 enum Input {
-    /// A camera by its DirectShow name or, on Linux, by any name of its V4L2
-    /// device; without a name, the first the system lists.
+    /// A camera by a name it goes by; without one, the system's.
     Camera(Option<String>),
     /// The whole desktop or one window through gdigrab, or an X11 display.
     Screen(String),
@@ -956,33 +955,39 @@ impl Opener {
     }
 }
 
-/// The camera of a name, or the system's; its modes are for AVFoundation to
-/// know.
+/// What opens the camera a choice stands for, or the system's; its modes are
+/// for AVFoundation to know.
 #[cfg(target_os = "macos")]
 fn find(name: Option<&str>, _used: Option<&str>) -> Option<(String, Vec<profile::Mode>)> {
-    let name = name.map(str::to_owned).or_else(mac::camera::preferred);
-    Some((name?, vec![]))
+    let path = match name {
+        Some(name) => chosen(&cameras(), name).map(|c| c.path.clone()),
+        None => mac::camera::preferred(),
+    };
+    Some((path?, vec![]))
 }
 
-/// The camera of a name, or the system's, with the modes it lists. The one
-/// in use, `used`, is not asked for them.
+/// What opens the camera a choice stands for, or the system's, with the modes
+/// it lists. The one in use, `used`, is not asked for them.
 #[cfg(not(target_os = "macos"))]
 fn find(name: Option<&str>, used: Option<&str>) -> Option<(String, Vec<profile::Mode>)> {
     let Some(name) = name else {
-        return system_camera(cameras(), used, modes);
+        let listed = cameras().into_iter().map(|c| c.path).collect();
+        return system_camera(listed, used, modes);
     };
-    // The choice is kept by a name that lasts. The number behind it now is
-    // what is opened, and what tells whether it is the one in use.
-    #[cfg(target_os = "linux")]
-    let found = nodes::path(name)?;
-    #[cfg(target_os = "linux")]
-    let name = found.as_str();
-    let modes = if used == Some(name) {
-        vec![]
-    } else {
-        modes(name)
+    let known = |path: &str| {
+        let modes = (used != Some(path)).then(|| modes(path));
+        (path.to_owned(), modes.unwrap_or_default())
     };
-    Some((name.to_owned(), modes))
+    // DirectShow takes a while to list its cameras, and most are still where
+    // they were chosen.
+    #[cfg(windows)]
+    if let Some(place) = plugged::place(name) {
+        let found = known(place);
+        if used == Some(place) || !found.1.is_empty() {
+            return Some(found);
+        }
+    }
+    chosen(&cameras(), name).map(|c| known(&c.path))
 }
 
 impl Job {

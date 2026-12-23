@@ -535,5 +535,5 @@ Choose **Wyloguj się** in the panel over your account row, or at the bottom of 
 | `STELLARR_SERVER_ID` | Selects the initial server ID. If unset, the API chooses the default server. |
 | `STELLARR_FFMPEG` | Absolute path to an FFmpeg the client tries after the one beside the app and before the system's. |
 | `STELLARR_GST_LAUNCH` | Absolute path to a trusted Linux gst-launch-1.0 executable for portal capture. |
-| `STELLARR_CAMERA` | A Linux video device path or Windows DirectShow camera name. |
+| `STELLARR_CAMERA` | A Linux video device path, or a camera's name on Windows and macOS. |
 | `STELLARR_CACHE_DIR` | Enables **plaintext** channel history on disk. Leave unset to keep channel history in memory only. |

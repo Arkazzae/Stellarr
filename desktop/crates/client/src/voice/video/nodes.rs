@@ -1,55 +1,29 @@
 //! The cameras of a Linux computer: which of its video devices give
-//! pictures, what each is called, and a name for it that lasts. All of it is
+//! pictures, what each is called, and names for it that last. All of it is
 //! read from what the kernel and udev have written down. No device is opened
 //! for it, as that wakes a camera that sleeps.
+//!
+//! A device is opened by its number, `/dev/videoN`, which can be another's
+//! after a restart. udev names it by its make, with its serial number if it
+//! has one, and by its place.
+use super::plugged::Plugged;
 use std::{collections::HashMap, fs, path::Path};
 
-/// The most cameras taken from the system.
-const MOST: usize = 64;
-
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(in crate::voice) struct Node {
-    /// What it is opened by, `/dev/videoN`. The number can be another's after
-    /// a restart.
-    pub path: String,
-    /// udev's names for it that no other device shares, best first: by its
-    /// make and serial number, wherever it is plugged in, then by its socket.
-    pub links: Vec<String>,
-    /// What the system calls it.
-    pub label: String,
-}
-impl Node {
-    /// The name a choice of it is kept by.
-    pub fn name(&self) -> &str {
-        self.links.first().unwrap_or(&self.path)
-    }
-    /// Everything it goes by, that name first.
-    pub fn names(&self) -> impl Iterator<Item = &String> {
-        self.links.iter().chain([&self.path])
-    }
-}
-
 /// The cameras plugged in, by number.
-pub(in crate::voice) fn all() -> Vec<Node> {
+pub(super) fn all() -> Vec<Plugged> {
     read(
         Path::new("/sys/class/video4linux"),
         Path::new("/run/udev/data"),
     )
 }
-/// What the camera of this name is opened by now, if it is plugged in.
-pub(super) fn path(name: &str) -> Option<String> {
-    let mut nodes = all().into_iter();
-    let node = nodes.find(|node| node.names().any(|n| n == name))?;
-    Some(node.path)
-}
 
-fn read(class: &Path, told: &Path) -> Vec<Node> {
+fn read(class: &Path, told: &Path) -> Vec<Plugged> {
     let mut numbers: Vec<u32> = (fs::read_dir(class).into_iter().flatten().flatten())
         .filter_map(|e| e.file_name().to_str()?.strip_prefix("video")?.parse().ok())
         .collect();
     numbers.sort_unstable();
     let mut nodes = Vec::new();
-    // Two of the same camera without serial numbers claim one name.
+    // Two devices of one camera may claim one place.
     let mut claims: HashMap<String, usize> = HashMap::new();
     for number in numbers {
         let device = class.join(format!("video{number}"));
@@ -57,30 +31,37 @@ fn read(class: &Path, told: &Path) -> Vec<Node> {
         let udev = text(&device.join("dev"))
             .and_then(|dev| text(&told.join(format!("c{dev}"))))
             .unwrap_or_default();
-        let mut links: Vec<String> = udev
-            .lines()
-            .filter_map(|line| line.strip_prefix("S:"))
-            .filter(|link| link.starts_with("v4l/by-"))
-            .map(|link| format!("/dev/{link}"))
-            .collect();
-        // "by-id" stands before "by-path".
-        links.sort();
-        for link in &links {
-            *claims.entry(link.clone()).or_default() += 1;
+        let links = |kind: &str| {
+            let links = udev.lines().filter_map(|line| line.strip_prefix("S:"));
+            let mut links: Vec<String> = links
+                .filter(|link| link.starts_with(kind))
+                .map(|link| format!("/dev/{link}"))
+                .collect();
+            links.sort();
+            links
+        };
+        let places = links("v4l/by-path/");
+        for place in &places {
+            *claims.entry(place.clone()).or_default() += 1;
         }
+        let name = text(&device.join("name")).unwrap_or_default();
         if gives_pictures(&device, &udev) {
             let path = format!("/dev/video{number}");
-            let label = text(&device.join("name")).map(|name| called(&name).to_owned());
-            nodes.push(Node {
-                label: label.filter(|l| !l.is_empty()).unwrap_or(path.clone()),
+            let label = match called(&name) {
+                "" => path.clone(),
+                label => label.to_owned(),
+            };
+            let make = links("v4l/by-id/").into_iter().next();
+            nodes.push(Plugged {
+                make: make.unwrap_or_else(|| label.clone()),
                 path,
-                links,
+                places,
+                label,
             });
         }
     }
-    nodes.truncate(MOST);
     for node in &mut nodes {
-        node.links.retain(|link| claims[link] == 1);
+        node.places.retain(|place| claims[place] == 1);
     }
     nodes
 }
@@ -121,6 +102,7 @@ fn called(name: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::voice::video::plugged::chosen;
     use std::path::PathBuf;
 
     /// A made-up computer's `/sys/class/video4linux` and udev's notes.
@@ -157,7 +139,7 @@ mod tests {
             note += &format!("E:ID_V4L_CAPABILITIES={can}\nG:uaccess\n");
             fs::write(self.0.join(format!("udev/c81:{number}")), note).unwrap();
         }
-        fn cameras(&self) -> Vec<Node> {
+        fn cameras(&self) -> Vec<Plugged> {
             read(&self.0.join("class"), &self.0.join("udev"))
         }
         fn shown(&self) -> Vec<(String, String)> {
@@ -219,7 +201,7 @@ mod tests {
                 ("/dev/video10", "/dev/video10")
             ])
         );
-        assert!(pc.cameras().iter().all(|n| n.name() == n.path));
+        assert_eq!(pc.cameras()[0].name(), "Desk Cam|/dev/video8");
         assert!(read(Path::new("/nowhere"), Path::new("/nowhere")).is_empty());
     }
 
@@ -230,17 +212,20 @@ mod tests {
         let pc = Computer::new();
         pc.plug(0, 0, "Desk Cam");
         pc.note(0, ":capture:", &[SOCKET, ID]);
-        let name = pc.cameras()[0].name().to_owned();
-        assert_eq!(name, format!("/dev/v4l/{ID}"));
+        let name = pc.cameras()[0].name();
+        assert_eq!(name, format!("/dev/v4l/{ID}|/dev/v4l/{SOCKET}"));
         // After a restart another took its number, and it sits elsewhere.
         pc.plug(0, 0, "Lid Cam");
         pc.note(0, ":capture:", &["by-path/pci-0000:00:15.0-video-index0"]);
         pc.plug(4, 0, "Desk Cam");
         pc.note(4, ":capture:", &[ID, "by-path/elsewhere-video-index0"]);
         let cameras = pc.cameras();
-        let named = cameras.iter().find(|n| n.names().any(|n| *n == name));
-        assert_eq!(named.unwrap().path, "/dev/video4");
-        assert!(cameras[0].name().contains("by-path"));
+        assert_eq!(chosen(&cameras, &name).unwrap().path, "/dev/video4");
+        assert!(cameras[0].name().starts_with("Lid Cam|/dev/v4l/by-path/"));
+        // The first releases kept one of its names alone.
+        for name in [format!("/dev/v4l/{ID}"), "/dev/video4".into()] {
+            assert_eq!(chosen(&cameras, &name).unwrap().path, "/dev/video4");
+        }
     }
 
     #[test]
@@ -251,17 +236,24 @@ mod tests {
             pc.plug(number, 0, "Desk Cam");
             pc.note(number, ":capture:", &[ID, socket]);
         }
-        let cameras = pc.cameras();
-        let names: Vec<&str> = cameras.iter().map(Node::name).collect();
-        assert_eq!(
-            names,
-            ["/dev/v4l/by-path/one-video", "/dev/v4l/by-path/two-video"]
-        );
-        // Alone again it goes by the better name, and by the other still.
-        fs::remove_dir_all(pc.device(2)).unwrap();
-        let cameras = pc.cameras();
-        assert_eq!(cameras[0].name(), format!("/dev/v4l/{ID}"));
-        assert!(cameras[0].names().any(|n| n == names[0]));
+        let both = pc.cameras();
+        assert_ne!(both[0].name(), both[1].name());
+        for camera in &both {
+            assert_eq!(chosen(&both, &camera.name()), Some(camera));
+        }
+        // Chosen while it was the only one there, it stays the one it was
+        // when the other comes and takes its number.
+        fs::remove_dir_all(pc.device(0)).unwrap();
+        let second = pc.cameras()[0].name();
+        pc.plug(0, 0, "Desk Cam");
+        pc.note(0, ":capture:", &[ID, "by-path/two-video"]);
+        pc.note(2, ":capture:", &[ID, "by-path/one-video"]);
+        assert_eq!(chosen(&pc.cameras(), &second).unwrap().path, "/dev/video0");
+        // Two devices in one place go by their numbers.
+        pc.note(2, ":capture:", &[ID, "by-path/two-video"]);
+        let both = pc.cameras();
+        assert!(both[1].name().ends_with("|/dev/video2"));
+        assert_eq!(chosen(&both, &both[1].name()), Some(&both[1]));
     }
 
     #[test]

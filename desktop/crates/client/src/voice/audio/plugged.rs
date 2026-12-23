@@ -72,7 +72,7 @@ fn names(devices: impl Iterator<Item = cpal::Device>) -> Vec<String> {
     tidy(&mut names);
     names
 }
-pub(in crate::voice) fn tidy(names: &mut Vec<String>) {
+pub(super) fn tidy(names: &mut Vec<String>) {
     names.retain(|n| !n.is_empty() && n.len() < NAME);
     names.sort();
     names.dedup();
@@ -80,13 +80,11 @@ pub(in crate::voice) fn tidy(names: &mut Vec<String>) {
 
 /// Where a name and its label stand in a list: as they read, and in the same
 /// order every time.
-#[cfg(target_os = "linux")]
 pub(in crate::voice) fn by_label((name, label): &(String, String)) -> (String, String) {
     (label.to_lowercase(), name.clone())
 }
 /// Numbers the namesakes in a list, as Windows does with two of the same
 /// headset: the first keeps its name, the next is its "(2)".
-#[cfg(target_os = "linux")]
 pub(in crate::voice) fn tell_apart(labels: &mut [(String, String)]) {
     let mut taken = std::collections::BTreeSet::new();
     for (_, label) in labels {
