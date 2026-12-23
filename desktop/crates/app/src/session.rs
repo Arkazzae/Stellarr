@@ -1,4 +1,5 @@
 use crate::drafts::{Mirror, Rooms};
+use crate::input::Hears;
 use crate::notices::Place;
 use crate::{Cause, both};
 use std::env;
@@ -464,6 +465,21 @@ impl Session {
             return None;
         }
         self.chat.as_mut()
+    }
+
+    /// Who the main window's keys are for: the app, or the call behind an
+    /// invite's page and then the page.
+    pub fn hears(&mut self) -> Option<Hears<'_>> {
+        let Some(login) = self.login.as_ref().filter(|login| login.over_app()) else {
+            return self.shortcut_scene().map(Hears::App);
+        };
+        let typing = login.typing();
+        let call = self.chat.as_ref()?.voice.as_ref()?;
+        Some(Hears::Page {
+            keys: &call.keys,
+            talks: call.current.is_some() && call.push_to_talk(),
+            typing,
+        })
     }
 
     /// Whether Shift is held, with which a press goes on from what is selected
@@ -1097,8 +1113,10 @@ impl Session {
             return false;
         }
         if let Some(login) = &mut self.login {
-            if let Some(chat) = &mut self.chat {
-                chat.let_talk_go(&event)
+            if let Some(chat) = &mut self.chat
+                && chat.invite_call_key(&event)
+            {
+                return true;
             }
             let action = login.event(event);
             self.login_action(action);

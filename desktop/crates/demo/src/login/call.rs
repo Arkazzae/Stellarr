@@ -189,6 +189,14 @@ impl ChatScene {
             }
         }
     }
+    /// The call's keys while a page lies over the app: the talk key and the
+    /// two mutes. False for what is left to the page.
+    pub fn invite_call_key(&mut self, event: &Event) -> bool {
+        matches!(
+            event,
+            Event::Blur | Event::Key(Key::Talk(_) | Key::VoiceCommand(0 | 1))
+        ) && self.call_key(event)
+    }
 }
 
 #[cfg(test)]

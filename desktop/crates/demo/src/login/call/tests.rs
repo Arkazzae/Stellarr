@@ -86,7 +86,8 @@ fn an_invites_page_says_how_the_call_behind_it_stands() {
     let held = "Mikrofon działa tylko, gdy trzymasz Ctrl+V.";
     assert_eq!(said(&chat), held);
     // Holding it changes no word, so a reader is not told at every press.
-    call(&mut chat).talk(true);
+    chat.invite_call_key(&Event::Key(Key::Talk(true)));
+    assert!(call(&mut chat).held);
     assert_eq!(said(&chat), held);
     call(&mut chat).mute();
     assert_eq!(said(&chat), "Mikrofon jest wyciszony.");
@@ -132,11 +133,17 @@ fn the_page_mutes_the_call_behind_it() {
         panic!("Space presses it")
     };
     // A shortcut was faster: the press does what the button said.
-    call(&mut chat).mute();
+    assert!(chat.invite_call_key(&Event::Key(Key::VoiceCommand(0))));
     chat.invite_call_asked(ask);
     assert!(call(&mut chat).muted);
     login.call_behind_is(chat.invite_call());
     assert!(line_of(&login).unwrap().contains("wyciszony"));
+    // The sound is the call's as well, and the camera's key is not.
+    assert!(chat.invite_call_key(&Event::Key(Key::VoiceCommand(1))));
+    assert!(call(&mut chat).deaf);
+    for key in [Key::VoiceCommand(2), Key::VoiceLeave, Key::Enter] {
+        assert!(!chat.invite_call_key(&Event::Key(key)));
+    }
     let v = call(&mut chat);
     assert!(v.current.is_some() && !v.seen());
 }

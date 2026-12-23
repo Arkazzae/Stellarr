@@ -981,7 +981,7 @@ impl Login {
     }
 
     /// Whether what has the keyboard is one of the web's `input`s.
-    pub(crate) fn typing(&self) -> bool {
+    pub fn typing(&self) -> bool {
         matches!(
             self.focus.focused,
             Some(Id::Field(_) | Id::Keep | Id::Remember | Id::Saved)

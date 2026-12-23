@@ -2,7 +2,10 @@ use crate::zoom::{Turned, Zoom};
 use std::time::{Duration, Instant};
 use stellarr_client::{
     system::wheel_notch,
-    voice::keys::{Bindings, Chord, TALK},
+    voice::{
+        keys::{Bindings, Chord, TALK},
+        outside::Which,
+    },
 };
 use stellarr_demo::{ChatScene, Event, Far, Key};
 use stellarr_ui::input::{RawKey, System, modifiers};
@@ -10,6 +13,19 @@ use winit::{
     event::{Ime, MouseButton, MouseScrollDelta, WindowEvent},
     keyboard::{Key as WKey, ModifiersState, NamedKey, PhysicalKey},
 };
+
+/// Who a window's keys are for.
+pub enum Hears<'a> {
+    App(&'a mut ChatScene),
+    /// A page over the app, but for the talk key and the mutes of the call
+    /// behind it. In a field of the page a single key types.
+    Page {
+        keys: &'a Bindings,
+        /// The call goes on in push to talk.
+        talks: bool,
+        typing: bool,
+    },
+}
 
 #[derive(Default)]
 pub struct Input {
@@ -302,12 +318,7 @@ impl Input {
     /// alone, whatever is on the clipboard), the call's shortcuts or keys
     /// while an input method composes. Every key sent down comes up again,
     /// at the latest when the window loses the focus.
-    pub fn route(
-        &mut self,
-        event: WindowEvent,
-        scale: f64,
-        chat: Option<&mut ChatScene>,
-    ) -> Vec<Event> {
+    pub fn route(&mut self, event: WindowEvent, scale: f64, hears: Option<Hears>) -> Vec<Event> {
         let press = match &event {
             WindowEvent::KeyboardInput {
                 event: key,
@@ -336,10 +347,11 @@ impl Input {
             self.zoom = self.turned.by(delta, scale);
             return Vec::new();
         }
-        let wants = press.is_some() && chat.as_deref().is_some_and(|chat| chat.wants_raw_keys());
+        let raw = matches!(&hears, Some(Hears::App(chat)) if chat.wants_raw_keys());
+        let wants = press.is_some() && raw;
         let composing = self.composing;
         self.claimed = false;
-        let meaning = self.route_one(event, scale, chat);
+        let meaning = self.route_one(event, scale, hears);
         let Some(press) = press else {
             return meaning.into_iter().collect();
         };
@@ -433,12 +445,7 @@ impl Input {
             .collect()
     }
 
-    fn route_one(
-        &mut self,
-        event: WindowEvent,
-        scale: f64,
-        chat: Option<&mut ChatScene>,
-    ) -> Option<Event> {
+    fn route_one(&mut self, event: WindowEvent, scale: f64, hears: Option<Hears>) -> Option<Event> {
         // Only the chord's own modifiers let the talk key go: one it is held
         // with coming up, or seen gone when its key-up was missed.
         if let WindowEvent::ModifiersChanged(mods) = &event
@@ -463,19 +470,15 @@ impl Input {
                 _ => None,
             };
             if !key.state.is_pressed()
-                && let (Some(talk), Some(code)) = (&self.talk, &code)
+                && let Some(code) = &code
+                && self.lets_go(code)
             {
-                // Its own key by the code alone, since the modifiers may have
-                // changed by then, or a modifier it is held with.
-                if releases(talk, code) {
-                    self.talk = None;
-                    return Some(Event::Key(Key::Talk(false)));
-                }
+                return Some(Event::Key(Key::Talk(false)));
             }
             if key.state.is_pressed()
                 && !*is_synthetic
                 && !self.composing
-                && let Some(chat) = chat
+                && let Some(hears) = hears
                 && let Some(code) = code
             {
                 let m = self.modifiers;
@@ -485,6 +488,28 @@ impl Input {
                     alt: m.alt_key(),
                     shift: m.shift_key(),
                     meta: m.super_key(),
+                };
+                let chat = match hears {
+                    Hears::App(chat) => chat,
+                    Hears::Page {
+                        keys,
+                        talks,
+                        typing,
+                    } => {
+                        if self.talk_repeats(&chord) {
+                            return None;
+                        }
+                        let taken = self.behind_page(keys, talks, typing, &chord, key.repeat);
+                        if taken.is_some() {
+                            return taken;
+                        }
+                        // A held Space presses a button once here too.
+                        let space = key.logical_key == WKey::Named(NamedKey::Space);
+                        if key.repeat && space && !typing {
+                            return None;
+                        }
+                        return self.translate(event, scale);
+                    }
                 };
                 if !key.repeat && chat.record_key(&chord) {
                     self.claimed = true;
@@ -506,29 +531,17 @@ impl Input {
                         _ => {}
                     }
                 }
-                // The held talk key repeating: still its own, and nothing new.
-                if self.talk.as_ref().is_some_and(|t| t.code == chord.code) {
-                    self.claimed = true;
+                if self.talk_repeats(&chord) {
                     return None;
                 }
-                if let Some(v) = chat.voice.as_ref()
-                    && let Some(action) = shortcut(&v.keys, &chord)
-                    && !key.repeat
-                {
-                    // A talk key that may not act now, or a single key in a text
-                    // field, is an ordinary key: typing is never swallowed.
-                    if action != Key::Talk(true) {
-                        self.claimed = true;
-                        return Some(Event::Key(action));
-                    }
-                    if v.current.is_some()
+                if let Some(v) = chat.voice.as_ref() {
+                    let talks = v.current.is_some()
                         && v.push_to_talk()
                         && !chat.block_talk()
-                        && !(chord.single() && chat.typing())
-                    {
-                        self.talk = Some(chord);
-                        self.claimed = true;
-                        return Some(Event::Key(action));
+                        && !(chord.single() && chat.typing());
+                    let taken = self.call_takes(&v.keys, talks, &chord, key.repeat);
+                    if taken.is_some() {
+                        return taken;
                     }
                 }
                 // A held Space presses a button once, as in a browser.
@@ -544,6 +557,51 @@ impl Input {
             }
         }
         self.translate(event, scale)
+    }
+    /// Whether a key coming up lets the held talk key go: its own by the code
+    /// alone, since the modifiers may have changed by then, or a modifier it
+    /// is held with. Whoever hears the window's keys by now, the call is told.
+    fn lets_go(&mut self, code: &str) -> bool {
+        self.talk.take_if(|talk| releases(talk, code)).is_some()
+    }
+    /// The held talk key repeating: still its own, and nothing new.
+    fn talk_repeats(&mut self, chord: &Chord) -> bool {
+        let held = self.talk.as_ref().is_some_and(|t| t.code == chord.code);
+        self.claimed |= held;
+        held
+    }
+    /// What a press means for the call, if it is one of its shortcuts. A talk
+    /// key that may not act now (`talks`) is an ordinary key: typing is never
+    /// swallowed.
+    fn call_takes(
+        &mut self,
+        keys: &Bindings,
+        talks: bool,
+        chord: &Chord,
+        repeat: bool,
+    ) -> Option<Event> {
+        let action = shortcut(keys, chord).filter(|_| !repeat)?;
+        if action == Key::Talk(true) {
+            if !talks {
+                return None;
+            }
+            self.talk = Some(chord.clone());
+        }
+        self.claimed = true;
+        Some(Event::Key(action))
+    }
+    /// The same for a call behind a page, which leaves it the talk key and
+    /// the two mutes and keeps the rest.
+    fn behind_page(
+        &mut self,
+        keys: &Bindings,
+        talks: bool,
+        typing: bool,
+        chord: &Chord,
+        repeat: bool,
+    ) -> Option<Event> {
+        keys.action(chord).and_then(Which::of)?;
+        self.call_takes(keys, talks && !(chord.single() && typing), chord, repeat)
     }
     /// A wheel's notches ease, a touchpad's pixels scroll at once. What goes
     /// to the side more than along goes there alone, as a wheel does while
@@ -1082,4 +1140,155 @@ fn talk_key_lets_go_only_on_its_own_key_and_modifiers() {
     assert_eq!(web_code(KeyCode::SuperLeft), "MetaLeft");
     assert_eq!(web_code(KeyCode::NumpadEnter), "NumpadEnter");
     assert_eq!(web_code(KeyCode::Backquote), "Backquote");
+}
+
+#[cfg(test)]
+fn chord(code: &str, held: bool) -> Chord {
+    Chord {
+        code: code.into(),
+        ctrl: held,
+        alt: false,
+        shift: held,
+        meta: false,
+    }
+}
+#[cfg(test)]
+fn key(event: Option<Event>) -> Option<Key> {
+    match event {
+        Some(Event::Key(key)) => Some(key),
+        None => None,
+        other => panic!("not a key of the call: {other:?}"),
+    }
+}
+
+#[test]
+fn the_apps_own_window_gives_the_call_every_shortcut_once() {
+    let mut keys = Bindings::default();
+    keys.assign(TALK, Some(chord("KeyV", false))).unwrap();
+    let [mute, deafen] = [0, 1].map(|i| keys.0[i].clone().unwrap());
+    let shortcuts = [
+        (mute, Key::VoiceCommand(0)),
+        (deafen, Key::VoiceCommand(1)),
+        (chord("KeyX", true), Key::VoiceStopVideo),
+        (chord("KeyU", true), Key::VoicePanel),
+    ];
+    // A mute asks nothing of whether the talk key may act.
+    for talks in [false, true] {
+        for (chord, action) in &shortcuts {
+            let mut input = Input::default();
+            let taken = input.call_takes(&keys, talks, chord, false);
+            assert!(key(taken) == Some(*action) && input.claimed && input.talk.is_none());
+            let mut input = Input::default();
+            assert!(input.call_takes(&keys, talks, chord, true).is_none() && !input.claimed);
+        }
+    }
+    // The talk key where it may not act, or held since before it could, is
+    // an ordinary key. Else it is held until it comes up, and repeats nothing.
+    let talk = chord("KeyV", false);
+    let mut input = Input::default();
+    for (talks, repeat) in [(false, false), (true, true)] {
+        assert!(input.call_takes(&keys, talks, &talk, repeat).is_none());
+        assert!(!input.claimed && input.talk.is_none() && !input.talk_repeats(&talk));
+    }
+    let taken = input.call_takes(&keys, true, &talk, false);
+    assert!(key(taken) == Some(Key::Talk(true)) && std::mem::take(&mut input.claimed));
+    assert!(input.talk_repeats(&talk) && input.claimed);
+    assert!(!input.lets_go("KeyB") && input.lets_go("KeyV") && !input.lets_go("KeyV"));
+    assert!(!input.talk_repeats(&talk));
+}
+
+#[test]
+fn a_page_over_a_call_leaves_it_the_talk_key_and_the_mutes() {
+    let (camera, talk) = (chord("KeyG", true), chord("KeyV", false));
+    let mut keys = Bindings::default();
+    keys.assign(2, Some(camera.clone())).unwrap();
+    keys.assign(TALK, Some(talk.clone())).unwrap();
+    let mute = keys.0[0].clone().unwrap();
+    let mut input = Input::default();
+    for typing in [false, true] {
+        let taken = input.behind_page(&keys, false, typing, &mute, false);
+        assert_eq!(key(taken), Some(Key::VoiceCommand(0)));
+        assert!(std::mem::take(&mut input.claimed));
+    }
+    // Repeated it mutes no more, and the camera and the keys of the call's
+    // room do nothing there.
+    let mut left = |chord, repeat| {
+        let taken = input.behind_page(&keys, true, false, chord, repeat);
+        taken.is_none() && !input.claimed
+    };
+    assert!(left(&mute, true));
+    for other in [&camera, &chord("KeyX", true), &chord("KeyA", false)] {
+        assert!(left(other, false));
+    }
+    // The talk key talks in push to talk alone, and types in a field.
+    for (talks, typing) in [(false, false), (true, true)] {
+        let taken = input.behind_page(&keys, talks, typing, &talk, false);
+        assert!(taken.is_none() && input.talk.is_none());
+    }
+    let taken = input.behind_page(&keys, true, false, &talk, false);
+    assert_eq!(key(taken), Some(Key::Talk(true)));
+    assert_eq!(input.talk, Some(talk));
+}
+
+/// Held as a page opens over the app, or as it goes: the microphone shuts every
+/// time.
+#[test]
+fn a_talk_key_held_as_a_page_comes_or_goes_is_let_go() {
+    use stellarr_client::voice::fixture;
+    let mut chat = ChatScene::new(1280, 800, 12);
+    let mut call = fixture();
+    call.select(Some(0));
+    call.toggle_talk_mode();
+    let talk = chord("KeyV", true);
+    call.keys.assign(TALK, Some(talk.clone())).unwrap();
+    let keys = call.keys.clone();
+    chat.voice = Some(call);
+    let held = |chat: &ChatScene| chat.voice.as_ref().unwrap().held;
+    let mut now = 1;
+    // What the window's keys are for as it goes down, then as it comes up.
+    for (down, up) in [(false, true), (true, false), (true, true), (false, false)] {
+        // By its own key, by a modifier it is held with, and by the window
+        // losing the keyboard.
+        for way in 0..3 {
+            let mut input = Input::default();
+            let mut tell = |chat: &mut ChatScene, page: bool, event: Event| {
+                now += 1;
+                if page {
+                    chat.invite_call_key(&event);
+                } else {
+                    chat.event(event, now);
+                }
+            };
+            let pressed = match down {
+                true => input.behind_page(&keys, true, false, &talk, false),
+                false => input.call_takes(&keys, true, &talk, false),
+            };
+            tell(&mut chat, down, pressed.unwrap());
+            assert!(held(&chat));
+            // Its repeats go to nobody, in a field of either as well.
+            assert!(input.talk_repeats(&talk));
+            let hears = match up {
+                true => Hears::Page {
+                    keys: &keys,
+                    talks: true,
+                    typing: true,
+                },
+                false => Hears::App(&mut chat),
+            };
+            let events = match way {
+                0 if input.lets_go("KeyV") => vec![Event::Key(Key::Talk(false))],
+                0 => vec![],
+                1 => {
+                    let none = ModifiersState::empty().into();
+                    input.route(WindowEvent::ModifiersChanged(none), 1., Some(hears))
+                }
+                _ => input.route(WindowEvent::Focused(false), 1., Some(hears)),
+            };
+            for event in events {
+                tell(&mut chat, up, event)
+            }
+            assert!(!held(&chat), "down {down}, up {up}, way {way}");
+            assert!(input.talk.is_none());
+        }
+    }
 }

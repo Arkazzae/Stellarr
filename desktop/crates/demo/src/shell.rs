@@ -1694,13 +1694,6 @@ impl ChatScene {
         }
         true
     }
-    /// Lets a talk key go that was pressed before a page came over the app,
-    /// which hears everything else.
-    pub fn let_talk_go(&mut self, event: &Event) {
-        if matches!(event, Event::Blur | Event::Key(Key::Talk(false))) {
-            self.call_key(event);
-        }
-    }
     /// One of the call's shortcuts, by its place, heard while another window
     /// has the keyboard: the talk key or one of the two mutes. False when it
     /// means nothing.

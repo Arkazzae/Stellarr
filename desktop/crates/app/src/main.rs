@@ -27,6 +27,7 @@ mod touch;
 mod updates;
 mod zoom;
 use beat::Turn;
+use input::Hears;
 use session::Session;
 
 use std::{
@@ -1308,9 +1309,7 @@ impl State {
             }
             _ if mode == Mode::Interactive => {
                 self.scene.hold_shift(main.input.shift());
-                let actions = main
-                    .input
-                    .route(event, main.scale(), self.scene.shortcut_scene());
+                let actions = main.input.route(event, main.scale(), self.scene.hears());
                 let zoom = main.input.zoom.take();
                 if std::mem::take(&mut main.input.full) {
                     self.toggle_full(Role::Main);
@@ -1415,7 +1414,9 @@ impl State {
                 let actions = self
                     .scene
                     .shortcut_scene()
-                    .and_then(|chat| chat.with_popout(|c| input.route(event, scale, Some(c))))
+                    .and_then(|chat| {
+                        chat.with_popout(|c| input.route(event, scale, Some(Hears::App(c))))
+                    })
                     .unwrap_or_default();
                 // The stage's window has no field to take pasted files.
                 input.pasted.clear();

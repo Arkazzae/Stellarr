@@ -398,15 +398,14 @@ mod tests {
         scene.event(Event::Blur, 1);
         let v = scene.voice.as_mut().unwrap();
         assert!(!v.held && !v.muted);
-        // Under a page that hears the rest, the key is let go but not pressed.
-        for event in [Event::Blur, Event::Key(Key::Talk(false))] {
-            scene.voice.as_mut().unwrap().talk(true);
-            scene.let_talk_go(&event);
+        // The same under a page that hears the rest, a lost focus as well.
+        for (event, kept) in [(Event::Blur, false), (Event::Key(Key::Talk(false)), true)] {
+            assert!(scene.invite_call_key(&Event::Key(Key::Talk(true))));
+            assert!(scene.voice.as_ref().unwrap().held);
+            assert_eq!(scene.invite_call_key(&event), kept);
             assert!(!scene.voice.as_ref().unwrap().held);
         }
-        scene.let_talk_go(&Event::Key(Key::Talk(true)));
         let v = scene.voice.as_mut().unwrap();
-        assert!(!v.held);
         // The button mutes in push to talk too, and the key leaves it be.
         v.mute();
         v.talk(true);
