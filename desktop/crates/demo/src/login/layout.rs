@@ -82,8 +82,9 @@ impl Login {
             hit.rect.y += px(top);
         }
         let bar = self.has_bar().then(|| {
-            let y = (px(top + tall) + MARGIN).max(h - MARGIN - BAR);
-            end = end.max(100 * (y + BAR + MARGIN));
+            let bar = BAR + self.news_tall();
+            let y = (px(top + tall) + MARGIN).max(h - MARGIN - bar);
+            end = end.max(100 * (y + bar + MARGIN));
             pen.y = 100 * y;
             self.bar(&mut pen);
             hits.append(&mut pen.hits);
@@ -100,14 +101,16 @@ impl Login {
             hits,
         }
     }
-    fn has_bar(&self) -> bool {
+    pub(super) fn has_bar(&self) -> bool {
         !matches!(
             self.page,
             Page::Challenge | Page::Enroll | Page::Key | Page::Codes | Page::Founded
         )
     }
-    /// The language, and the instance with a link to change it.
+    /// The language, and the instance with a link to change it, under what
+    /// there is to say of a new version.
     fn bar(&self, p: &mut Pen) {
+        self.news_line(p);
         let host = pages::host(&self.origin);
         let end = match self.page {
             // The first asks for the address, and the second has a way of its

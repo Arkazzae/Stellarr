@@ -31,6 +31,7 @@ mod pick;
 mod steps;
 #[cfg(test)]
 mod tests;
+mod version;
 use dialog::Dialog;
 use joining::Link;
 use pen::{Input, Lead, Pen, Script};
@@ -72,6 +73,8 @@ pub enum LoginAction {
         username: String,
         password: String,
     },
+    /// What the person wants of the app's updates.
+    Update(crate::UpdatePress),
     /// Opens the app again, after it stopped.
     Reload,
     /// Signs out of an app that is not on screen.
@@ -138,6 +141,8 @@ pub(super) enum Id {
     Leave,
     /// The guide to letting friends in, on the web.
     Guide,
+    /// What there is to do about a new version of the app.
+    Update,
     /// Which authenticator app the code is from.
     Apps,
     /// The cross of the dialog the steps stand in over the settings.
@@ -297,6 +302,7 @@ pub struct Login {
     pub(super) field_menu: FieldMenu,
     /// Its paste was chosen, which the app carries out.
     pastes: bool,
+    news: version::News,
 }
 impl Drop for Login {
     fn drop(&mut self) {
@@ -404,6 +410,7 @@ impl Login {
             dialog: None,
             field_menu: FieldMenu::default(),
             pastes: false,
+            news: Default::default(),
         };
         let origin = origin.trim().to_owned();
         login.set(Field::Origin, &origin);
@@ -1318,6 +1325,7 @@ impl Login {
                 None
             }
             Id::Guide => Some(LoginAction::Open(joining::GUIDE.into())),
+            Id::Update => self.news_pressed(),
             Id::Copy => self.copy(),
             Id::Download if self.page == Page::Codes => Some(LoginAction::Download {
                 name: self.codes_file(),

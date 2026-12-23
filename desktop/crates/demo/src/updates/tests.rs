@@ -400,6 +400,14 @@ fn updates_preview() {
             keep(&format!("rail-{name}-{w}"), (w, h), &|s| c.draw(s));
             c.open_version_settings();
             keep(&format!("settings-{name}-{w}"), (w, h), &|s| c.draw(s));
+            let mut login = Login::new(w, h, "https://chat.example.test".into());
+            login.update_status(Some(&state));
+            if login.news().is_some() {
+                let theme = DeviceTheme::default();
+                keep(&format!("sign-in-{name}-{w}"), (w, h), &|s| {
+                    login.draw(s, &theme)
+                });
+            }
         }
         let mut c = scene(w);
         language::sign_in(Locale::Pl);

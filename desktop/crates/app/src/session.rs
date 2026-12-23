@@ -981,6 +981,8 @@ impl Session {
                     }
                 }
                 Some(LoginAction::Language(locale)) => stellarr_client::language::remember(locale),
+                // No page has that line before the app looks for new versions.
+                Some(LoginAction::Update(_)) => {}
                 Some(LoginAction::Trust(refusal)) => match trust::trust(&refusal) {
                     Ok(()) => {
                         // Not which one: its mark names the server.

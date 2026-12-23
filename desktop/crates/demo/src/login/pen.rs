@@ -1176,6 +1176,31 @@ impl<'a> Pen<'a> {
         self.button_at(id, at, &b, false);
     }
 
+    /// The line over that row: what there is to say of a new version, and a
+    /// link at its end unless that is empty.
+    pub fn news(&mut self, about: &str, (id, link): (Id, &str)) {
+        let face = Face::new(13, 400);
+        let r = self.block(super::version::NEWS);
+        let end = r.x + r.width as i32;
+        // A download's numbers change all the time and are not read out.
+        let kind = if link.is_empty() {
+            Kind::Copy
+        } else {
+            Kind::Status
+        };
+        self.say(self.y - 100 * super::version::NEWS, kind, about);
+        let (strong, line) = (Face::new(13, 500), body(13));
+        let tw = strong.width(link);
+        let at = Rect::new(end - tw as i32, r.y + 1, tw, 21);
+        if !link.is_empty() {
+            self.underlined(id, at, link, link, strong, (INK, line));
+        }
+        if let Some(p) = &mut self.paper {
+            let room = at.x - 8 - r.x;
+            let about = crate::shell::ellipsize_face(about, face, room.max(0) as u32);
+            face.draw(p.s, r.x, LineBox::centred(13, r.y + 1, 21), &about, DIM);
+        }
+    }
     /// The row under a page: the language on the left and on the right a
     /// link, after what it is about.
     pub fn bar(&mut self, language: &str, (about, id, link): (&str, Id, &str)) {

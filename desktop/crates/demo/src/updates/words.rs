@@ -422,6 +422,24 @@ pub(super) fn row(status: &Status, asked: Option<Version>) -> Option<(String, St
     })
 }
 
+/// The same in the line under a sign-in page: what there is to say, and
+/// what a press does, which is empty while there is nothing to press.
+pub(crate) fn line(status: &Status, asked: Option<Version>) -> Option<(String, String)> {
+    let status = &Status {
+        taken_back: None,
+        ..status.clone()
+    };
+    let (title, detail) = row(status, asked)?;
+    Some(match does(status) {
+        Some(Does::Page(_)) => (title, button(status).into()),
+        Some(_) => (detail, title),
+        None => match status.step {
+            Step::Loading { .. } => (format!("{title}: {detail}"), String::new()),
+            _ => (title, String::new()),
+        },
+    })
+}
+
 /// Whether that went wrong at a press of the person's, once the version was
 /// here.
 fn installing(why: Reason) -> bool {
