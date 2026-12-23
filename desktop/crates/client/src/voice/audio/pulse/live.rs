@@ -38,17 +38,24 @@ fn wait(what: &str, mut done: impl FnMut() -> bool) {
     }
 }
 
+/// What a device of this kind is called, as an argument of the server's. An
+/// apostrophe in it ("Ola's headset") would end the argument.
+fn about(kind: &str, description: &str) -> String {
+    let description = description.replace('\'', r"\'");
+    format!("{kind}_properties='device.description=\"{description}\"'")
+}
+
 /// A made-up device, which goes when dropped.
 struct Made(String);
 impl Made {
     fn speaker(name: &str, description: &str) -> Self {
-        let about = format!("sink_properties='device.description=\"{description}\"'");
+        let about = about("sink", description);
         let named = format!("sink_name={name}");
         Self::load("sinks", name, &["module-null-sink", &named, &about])
     }
     /// One that hears what a made-up speaker plays, and is no monitor.
     fn microphone(name: &str, description: &str, of: &str) -> Self {
-        let about = |kind| format!("{kind}_properties='device.description=\"{description}\"'");
+        let about = |kind| about(kind, description);
         if !pactl(&["info"]).contains("on PipeWire") {
             let (named, master) = (
                 format!("source_name={name}"),
@@ -363,6 +370,12 @@ fn a_device_that_goes_in_a_call_gives_way_to_the_systems() {
     let log = Log::new();
     let stays = Made::speaker("stays", "Stays");
     let goes = Made::speaker("planted", "Planted's headset");
+    let known = plugged().unwrap().known;
+    let label = known.labels[1].get("planted").unwrap();
+    assert!(
+        label.starts_with("Planted") && label.ends_with("'s headset"),
+        "{label}"
+    );
     make_default("stays");
     let mut call = Call::on(None, Some("planted"));
     assert!(call.heard_at(["planted"])[0] > LOUD);
