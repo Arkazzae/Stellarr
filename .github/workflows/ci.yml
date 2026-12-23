@@ -163,7 +163,7 @@ jobs:
       - name: Check native activity sessions against a fresh loopback instance
         env:
           STELLARR_API_BIN: ${{ github.workspace }}/api/target/debug/stellarr-api
-        run: cargo test --release --locked -p stellarr-client --lib chat_ops::activities::tests::real_activity -- --ignored --exact
+        run: cargo test --release --locked -p stellarr-client --lib chat_ops::activities::tests::real_activity -- --ignored
       - name: Test chat against a fresh loopback instance
         env:
           STELLARR_API_BIN: ${{ github.workspace }}/api/target/debug/stellarr-api

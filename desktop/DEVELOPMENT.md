@@ -46,7 +46,7 @@ cargo build --manifest-path ../api/Cargo.toml --locked -p stellarr-api --bin ste
 export STELLARR_API_BIN="$PWD/../api/target/debug/stellarr-api"
 cargo test --release --locked -p stellarr-client --features fixtures --test real_api -- --ignored --nocapture
 cargo test --release --locked -p stellarr-client --lib passkey_loopback -- --ignored
-cargo test --release --locked -p stellarr-client --lib chat_ops::activities::tests::real_activity -- --ignored --exact
+cargo test --release --locked -p stellarr-client --lib chat_ops::activities::tests::real_activity -- --ignored
 ```
 
 The encryption is held to the web's code in both directions, messages as well as SFrame for Opus, VP8 and VP9. This needs Node.js and no API:
