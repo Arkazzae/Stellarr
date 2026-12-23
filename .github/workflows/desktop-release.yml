@@ -1,9 +1,10 @@
 name: Desktop release
 
 # A desktop-vX.Y.Z tag builds the packages from the tagged commit, without the
-# shared Rust cache, and opens a draft release with the AppImage, the deb and
-# rpm, the Windows installer and portable ZIP, the sources of the FFmpeg they
-# carry and of the AppImage's libfuse, both under the LGPL, and SHA256SUMS.
+# shared Rust cache, and opens a draft release with the AppImage, the deb, the
+# rpm, the Arch package, the Windows installer and portable ZIP, the sources of
+# the FFmpeg they carry and of the AppImage's libfuse, both under the LGPL, and
+# SHA256SUMS.
 # With the signing key in the repository's secrets, the rpm and SHA256SUMS are
 # signed and the public key goes with them. stellarr-desktop-update.json tells
 # the app of the version, signed with the key in the environment
@@ -136,13 +137,14 @@ jobs:
         with:
           name: FFmpeg-Libfuse-Sources
           path: built/FFmpeg-Libfuse-Sources
-      - name: Collect the five packages and the sources
+      - name: Collect the six packages and the sources
         run: |
           version=${TAG#desktop-v}
           mkdir release
           cp built/Stellarr-Linux-x64/Stellarr-x86_64.AppImage \
             "built/Stellarr-Linux-x64/stellarr-desktop_${version}_amd64.deb" \
             "built/Stellarr-Linux-x64/stellarr-desktop-${version}-1.x86_64.rpm" \
+            "built/Stellarr-Linux-x64/stellarr-desktop-${version}-1-x86_64.pkg.tar.zst" \
             built/Stellarr-Windows-x64/Stellarr-Setup-x64.exe \
             built/Stellarr-Windows-x64/Stellarr-Portable-x64.zip \
             "built/FFmpeg-Libfuse-Sources/stellarr-desktop-${version}-ffmpeg-libfuse-sources.tar" release/

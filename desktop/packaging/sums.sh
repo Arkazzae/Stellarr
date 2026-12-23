@@ -51,6 +51,7 @@ fi
 
 files=(Stellarr-x86_64.AppImage Stellarr-Setup-x64.exe Stellarr-Portable-x64.zip
     stellarr-desktop_*_amd64.deb stellarr-desktop-*.x86_64.rpm
+    stellarr-desktop-*-x86_64.pkg.tar.zst
     stellarr-desktop-*-ffmpeg-libfuse-sources.tar)
 [[ ! -f Stellarr-arm64.dmg ]] || files+=(Stellarr-arm64.dmg)
 sha256sum "${files[@]}" > SHA256SUMS
