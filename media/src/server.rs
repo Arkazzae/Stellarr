@@ -140,7 +140,8 @@ fn outcome(media: Joined<()>, http: Joined<io::Result<()>>) -> Result<(), Server
 }
 
 /// Reserves the same numbered port for both media transports. An ephemeral
-/// UDP port can be taken on TCP, so try another port in that case.
+/// UDP port can be taken on TCP, so try another port in that case. Windows
+/// says "permission denied" of one that is held exclusively.
 async fn bind_media(
     bind: SocketAddrV4,
 ) -> Result<(UdpSocket, TcpListener, SocketAddrV4), ServerError> {
@@ -168,7 +169,12 @@ async fn bind_media(
                 ));
             }
             Err(error)
-                if bind.port() == 0 && error.kind() == io::ErrorKind::AddrInUse && retries > 0 =>
+                if bind.port() == 0
+                    && retries > 0
+                    && matches!(
+                        error.kind(),
+                        io::ErrorKind::AddrInUse | io::ErrorKind::PermissionDenied
+                    ) =>
             {
                 retries -= 1;
             }
