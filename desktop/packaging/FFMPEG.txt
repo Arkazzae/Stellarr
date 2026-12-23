@@ -7,10 +7,10 @@ video files in messages.
 
 It is FFmpeg 9.1, under the GNU Lesser General Public License version 2.1
 or later (below). Linked into it are libvpx 1.17.0 (BSD-3-Clause, with
-Google's patent grant), on Linux libxcb 1.17.0 and libXau 1.0.12
-(MIT/X11), and on Windows the MinGW-w64 11.0.1 runtime and GCC 13's
-runtime library (GPL-3.0 with the GCC Runtime Library Exception). No part
-under the GPL or a non-free licence is enabled.
+Google's patent grant), dav1d 1.5.5 (BSD-2-Clause), on Linux libxcb 1.17.0
+and libXau 1.0.12 (MIT/X11), and on Windows the MinGW-w64 11.0.1 runtime
+and GCC 13's runtime library (GPL-3.0 with the GCC Runtime Library
+Exception). No part under the GPL or a non-free licence is enabled.
 
 desktop/packaging/ffmpeg.sh in https://github.com/Arkazzae/Stellarr builds
 it from these unmodified upstream sources, each pinned by its SHA-256:
@@ -20,6 +20,8 @@ it from these unmodified upstream sources, each pinned by its SHA-256:
   https://github.com/webmproject/libvpx/archive/refs/tags/v1.17.0.tar.gz
     1020f184046187baa2985dbde38e0691f49c44088bca7a1842b0236c6081dc0a
     (commit 6df3ec34557879fff673706f4a1d9fbd0f3a6f0e)
+  https://downloads.videolan.org/pub/videolan/dav1d/1.5.5/dav1d-1.5.5.tar.xz
+    ca96b1d0ba3f01f55de7231d775892b64994ba061aaeeaaa4f662a390b3abf9e
   https://xorg.freedesktop.org/archive/individual/lib/libxcb-1.17.0.tar.xz
     599ebf9996710fea71622e6e184f3a8ad5b43d0e5fa8c4e407123c88a59a6d55
   https://xorg.freedesktop.org/archive/individual/lib/libXau-1.0.12.tar.xz
@@ -31,8 +33,9 @@ it from these unmodified upstream sources, each pinned by its SHA-256:
 
 Each release at https://github.com/Arkazzae/Stellarr/releases carries these
 files in stellarr-desktop-<version>-ffmpeg-libfuse-sources.tar, with the
-script, this text and NASM 3.02, the assembler the build runs and does not
-ship. In the unpacked folder, this builds from them without the network:
+script, this text and what the build runs and does not ship: the assembler
+NASM 3.02, Meson 1.11.2 and Ninja 1.13.2. In the unpacked folder, this
+builds from them without the network:
 
   FFMPEG_WORK="$PWD" bash ffmpeg.sh build linux "$PWD/out"
 
@@ -80,6 +83,10 @@ Configure line (linux):
     --enable-parser=opus,vorbis,flac,mpegaudio,vp3
     --enable-encoder=pam,pcm_f32le
     --enable-muxer=image2pipe,pcm_f32le
+    --enable-libdav1d
+    --enable-decoder=libdav1d
+    --enable-parser=av1
+    --enable-filter=xstack
     --enable-encoder=pcm_s16le
     --enable-muxer=matroska
     --enable-filter=scale,fps,format,null,setsar,pad,crop,split,setpts,transpose,hflip,vflip,rotate,trim,alphamerge
@@ -127,6 +134,10 @@ Configure line (windows):
     --enable-parser=opus,vorbis,flac,mpegaudio,vp3
     --enable-encoder=pam,pcm_f32le
     --enable-muxer=image2pipe,pcm_f32le
+    --enable-libdav1d
+    --enable-decoder=libdav1d
+    --enable-parser=av1
+    --enable-filter=xstack
     --enable-encoder=pcm_s16le
     --enable-muxer=matroska
     --enable-filter=scale,fps,format,null,setsar,pad,crop,split,setpts,transpose,hflip,vflip,rotate,trim,alphamerge
@@ -176,6 +187,10 @@ Configure line (macos):
     --enable-parser=opus,vorbis,flac,mpegaudio,vp3
     --enable-encoder=pam,pcm_f32le
     --enable-muxer=image2pipe,pcm_f32le
+    --enable-libdav1d
+    --enable-decoder=libdav1d
+    --enable-parser=av1
+    --enable-filter=xstack
     --enable-encoder=pcm_s16le
     --enable-muxer=matroska
     --enable-filter=scale,fps,format,null,setsar,pad,crop,split,setpts,transpose,hflip,vflip,rotate,trim,alphamerge
@@ -756,6 +771,34 @@ constitute direct or contributory patent infringement, or inducement of
 patent infringement, then any patent rights granted to you under this License
 for these implementations of WebM shall terminate as of the date such
 litigation is filed.
+
+
+dav1d
+=====
+
+Copyright © 2018-2025, VideoLAN and dav1d authors
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
+ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR
+ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+(INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND
+ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 
 libxcb

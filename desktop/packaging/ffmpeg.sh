@@ -47,7 +47,23 @@ LIBVPX=(libvpx-1.17.0.tar.gz
     "$FEDORA/libvpx/v1.17.0.tar.gz/sha512/be98d1b913575e538fefefe657c9944df85118fe2d0558361495a72c75ac6a2251048cb645fca49e60d6941c823a923f31d4ebc4de9b778008c267c42805b339/v1.17.0.tar.gz"
     "$DEBIAN/421f075d49c983054af842556c5aaac164f1aac8")
 LIBVPX_COMMIT=6df3ec34557879fff673706f4a1d9fbd0f3a6f0e
-# The assembler for FFmpeg's and libvpx's x86 code; it ships nothing.
+DAV1D=(dav1d-1.5.5.tar.xz
+    ca96b1d0ba3f01f55de7231d775892b64994ba061aaeeaaa4f662a390b3abf9e
+    https://downloads.videolan.org/pub/videolan/dav1d/1.5.5/dav1d-1.5.5.tar.xz
+    "$DEBIAN/c2b8307a967e3027eecaf2a9187058644692ec31")
+# What dav1d's build runs: Meson, straight from its sources, and Ninja. They
+# ship nothing. The last Meson that the Python in Xcode's tools runs.
+MESON=(meson-1.11.2.tar.gz
+    698feae069cef3ecd4d7aaf281d7df359bdfcf555a9a1564383d3b913fa8a736
+    https://github.com/mesonbuild/meson/releases/download/1.11.2/meson-1.11.2.tar.gz
+    https://files.pythonhosted.org/packages/06/ce/c4d3d849d5cf8d9193b075acf435fb5dc0f4bdab35a3486f1204fd8265a7/meson-1.11.2.tar.gz
+    "$FEDORA/meson/meson-1.11.2.tar.gz/sha512/2be37c49c99b7882910956f513c251bd588e5222e2a69c5ee81a7f272bf9cbbb22402c9bc152ebd20ce81a522b4f60a68e39d755e8cd8fc11de5500e37436278/meson-1.11.2.tar.gz")
+NINJA=(ninja-1.13.2.tar.gz
+    974d6b2f4eeefa25625d34da3cb36bdcebe7fbce40f4c16ac0835fd1c0cbae17
+    https://github.com/ninja-build/ninja/archive/refs/tags/v1.13.2.tar.gz
+    "$FEDORA/ninja-build/ninja-1.13.2.tar.gz/sha512/c0b401b4db91a2eea01a474ee979b2c6f1daa97b4c8d1f856871ce5f6d567c4b26d6246bc57e2a5f914329302abcd9c00ab0d4394a25f2ad502b6b00a07903d2/ninja-1.13.2.tar.gz"
+    "$DEBIAN/814c89873e905fd07dfb13c3ebbcfbc0dfc277ca")
+# The assembler for FFmpeg's, libvpx's and dav1d's x86 code; it ships nothing.
 NASM=(nasm-3.02.tar.xz
     87336eba53b4acfe917424ab5d500d2b0054d9f5148d35c2273ccf2cfb712f0d
     https://www.nasm.us/pub/nasm/releasebuilds/3.02/nasm-3.02.tar.xz
@@ -75,7 +91,7 @@ LIBXCB=(libxcb-1.17.0.tar.xz
     https://xorg.freedesktop.org/archive/individual/lib/libxcb-1.17.0.tar.xz
     "$FEDORA/libxcb/libxcb-1.17.0.tar.xz/sha512/945b1f28e8b407a4d0ebf88c99ef3cbef763fd75e6eaa8e971946e44ce8dbe9b478c56ae85aaaadab7fdb25987e88570d9d4fb9ad2febd6d6bf21d644a0e10d0/libxcb-1.17.0.tar.xz"
     "$PKGSRC/libxcb-1.17.0.tar.xz")
-PINS=(FFMPEG LIBVPX NASM XORGPROTO LIBXAU XCBPROTO LIBXCB)
+PINS=(FFMPEG LIBVPX DAV1D MESON NINJA NASM XORGPROTO LIBXAU XCBPROTO LIBXCB)
 # The runtime appimage.sh puts before the AppImage comes built, with libfuse,
 # which is under the LGPL, linked in: libfuse's source, and the runtime's with
 # its patch for libfuse. GitHub alone serves the runtime's, from two hosts.
@@ -123,6 +139,12 @@ COMMON=(
     --enable-parser=opus,vorbis,flac,mpegaudio,vp3
     --enable-encoder=pam,pcm_f32le
     --enable-muxer=image2pipe,pcm_f32le
+    # AV1 in those files and in AVIF pictures, whose tiles the ffmpeg tool
+    # joins itself. FFmpeg's own decoder of it needs a graphics card.
+    --enable-libdav1d
+    --enable-decoder=libdav1d
+    --enable-parser=av1
+    --enable-filter=xstack
     # The tests' synthetic clip: Matroska with VP8 and PCM.
     --enable-encoder=pcm_s16le
     --enable-muxer=matroska
@@ -239,8 +261,9 @@ fetch_all() {
 # Packs the tarballs, this script, FFMPEG.txt and APPIMAGE.txt under one folder
 # named like the archive. FFmpeg's sources it does not download, so the archive
 # holds what the build here used; the AppImage runtime's it does, since nothing
-# here builds from them. NASM ships nothing and goes in all the same: with it
-# the unpacked folder, given as FFMPEG_WORK, builds without the network.
+# here builds from them. NASM, Meson and Ninja ship nothing and go in all the
+# same: with them the unpacked folder, given as FFMPEG_WORK, builds without
+# the network.
 sources() {
     local out=$1 top=${1##*/} pin list files=()
     top=${top%.tar}
@@ -271,7 +294,7 @@ build() {
     local jobs=${JOBS:-$(getconf _NPROCESSORS_ONLN)}
     local src="$work/src-$os" prefix="$work/prefix-$os" tools="$work/tools"
     if [[ $os == macos ]]; then
-        fetch_all FFMPEG LIBVPX
+        fetch_all FFMPEG LIBVPX DAV1D MESON NINJA
         export MACOSX_DEPLOYMENT_TARGET=$MACOS_TARGET
     else
         fetch_all "${PINS[@]}"
@@ -336,6 +359,23 @@ build() {
             make -j"$jobs" "${vpxdir[@]}" && make install "${vpxdir[@]}")
         ;;
     esac
+
+    if [[ ! -x $tools/bin/ninja ]]; then
+        unpack "${NINJA[0]}" "$src/ninja"
+        (cd "$src/ninja" && python3 configure.py --bootstrap && mkdir -p "$tools/bin" && cp ninja "$tools/bin/")
+    fi
+    unpack "${MESON[0]}" "$src/meson"
+    unpack "${DAV1D[0]}" "$src/dav1d"
+    # What it logs would go to FFmpeg's log, which nobody reads.
+    local dav1d=(--prefix="$prefix" --libdir=lib --buildtype=release --default-library=static
+        --wrap-mode=nodownload -Denable_tools=false -Denable_tests=false -Dxxhash_muxer=disabled -Dlogging=false)
+    if [[ $os == windows ]]; then
+        # Nothing it builds is run, so Wine is not needed.
+        sed '/^exe_wrapper/d' "$src/dav1d/package/crossfiles/x86_64-w64-mingw32.meson" >"$src/dav1d.cross"
+        dav1d+=(--cross-file "$src/dav1d.cross")
+    fi
+    python3 "$src/meson/meson.py" setup "${dav1d[@]}" "$src/dav1d-build" "$src/dav1d"
+    ninja -C "$src/dav1d-build" -j"$jobs" install
 
     unpack "${FFMPEG[0]}" "$src/ffmpeg"
     # macOS brings bash 3.2, which has no mapfile.
@@ -454,14 +494,14 @@ check() {
     }
     need encoders libvpx libvpx-vp9 rawvideo wrapped_avframe pam pcm_f32le pcm_s16le
     lack encoders libx264 libx265 h264_mf aac hevc_mf
-    need decoders vp8 vp9 mjpeg rawvideo h264 aac theora opus vorbis mp3float flac \
+    need decoders vp8 vp9 mjpeg rawvideo h264 aac libdav1d theora opus vorbis mp3float flac \
         pcm_s16le pcm_s16be pcm_s24le pcm_s24be pcm_s32le pcm_f32le pcm_f32be pcm_u8 pcm_alaw pcm_mulaw
     lack decoders hevc libvpx libvpx-vp9
     need demuxers ivf rawvideo yuv4mpegpipe mov mp4 matroska webm ogg mp3 wav aac image2pipe
     need muxers ivf rawvideo yuv4mpegpipe image2pipe f32le nut matroska null
     need protocols file pipe
     lack protocols http https tcp udp rtmp
-    need filters scale fps format pad setsar crop transpose hflip vflip trim atrim aresample aformat color testsrc2 sine split
+    need filters scale fps format pad setsar crop transpose hflip vflip alphamerge xstack trim atrim aresample aformat color testsrc2 sine split
     case $os in
     linux) need devices lavfi v4l2 x11grab ;;
     windows)
