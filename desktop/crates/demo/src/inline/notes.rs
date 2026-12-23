@@ -24,7 +24,9 @@ impl Row {
             Touch::Button(n, button @ Button::Copy) => {
                 return self.word_name(Stop::Code(n, button));
             }
-            Touch::Button(..) | Touch::Fold(_) | Touch::Thumb(..) => return None,
+            Touch::Button(..) | Touch::Fold(_) | Touch::Thumb(..) | Touch::Translation => {
+                return None;
+            }
             Touch::Noted(block, run) => (block, run),
         };
         let Block::Text(p) = self.rich.as_ref()?.blocks.get(block)? else {
@@ -94,6 +96,7 @@ impl ChatScene {
             Touch::Fold(block) => (2, block, 0),
             Touch::Button(block, button) => (3, block, button as usize),
             Touch::Thumb(block, across) => (4, block, usize::from(across)),
+            Touch::Translation => (5, 0, 0),
         };
         self.title_note(s, ("words", id, place), r, &note);
     }

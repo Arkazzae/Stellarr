@@ -1305,6 +1305,16 @@ impl Session {
                     chat.language_result(Some(locale), Err(busy()));
                 }
             }
+            Action::Translation(choice, automatic) => {
+                stellarr_client::translation::keep_automatic(automatic, choice.into);
+                if !client.command(Command::Translation(choice)) {
+                    let refused = stellarr_client::translation::Update::Saved(choice, false);
+                    chat.translation_update(refused);
+                }
+            }
+            Action::TranslateByItself(on, into) => {
+                stellarr_client::translation::keep_automatic(on, into)
+            }
             Action::Copy(_)
             | Action::CopySecret(_)
             | Action::CopyAddress(_)
@@ -2164,7 +2174,11 @@ impl Session {
                     chat.language_result(change, result)
                 }
             }
-            Update::Translation(_) => {}
+            Update::Translation(update) => {
+                if let Some(chat) = &mut self.chat {
+                    chat.translation_update(update)
+                }
+            }
             Update::Appearance(result) => {
                 if let Some(chat) = &mut self.chat {
                     chat.theme_saved(result.is_ok());
@@ -2225,6 +2239,7 @@ impl Session {
                 chat.system_scheme(self.theme.system_light());
                 if let Some(old) = &mut previous {
                     chat.adopt_theme(old);
+                    chat.adopt_translations(old);
                 } else {
                     let kept = stellarr_client::chat_ops::appearance::kept::location();
                     chat.kept_theme(kept, &self.me);

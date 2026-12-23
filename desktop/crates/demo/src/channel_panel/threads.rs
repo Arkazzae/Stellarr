@@ -414,6 +414,7 @@ impl ChatScene {
                     gifs: &self.gifs,
                     emoji: &self.images.emoji,
                     people: &self.people,
+                    translations: &self.translations,
                 };
                 r.rows = rows
                     .into_iter()

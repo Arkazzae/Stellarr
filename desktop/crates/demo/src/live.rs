@@ -160,7 +160,9 @@ impl Row {
             event_card: None,
             playing: 0,
             band: false,
+            line: Default::default(),
         };
+        row.translate(by);
         row.follow_poll();
         row.follow_event();
         row
@@ -169,6 +171,11 @@ impl Row {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Action {
     Language(language::Locale),
+    /// Whether messages are translated and into which language, which the
+    /// account keeps, and whether by themselves, which this device does.
+    Translation(stellarr_client::translation::Choice, bool),
+    /// The last of these alone.
+    TranslateByItself(bool, stellarr_client::translation::Language),
     Photo(stellarr_client::images::Photo),
     Browse,
     BrowseImage,
@@ -575,6 +582,7 @@ impl ChatScene {
             gifs: &self.gifs,
             emoji: &self.images.emoji,
             people: &self.people,
+            translations: &self.translations,
         };
         let mut rows = rows.into_iter().fuse();
         let had = room.messages.len();

@@ -1150,3 +1150,44 @@ fn what_the_field_has_open_takes_the_pointer_from_the_messages() {
     }
     assert!(scene.dm_when().is_some());
 }
+
+#[test]
+fn translations_of_a_conversation_go_when_it_locks_or_is_left() {
+    use crate::translation::{Line, tests::turn_on_watched};
+    use stellarr_client::translation::{Choice, Language, Update};
+    let choice = Choice {
+        on: true,
+        into: Language::English,
+    };
+    for left in [false, true] {
+        let mut scene = chat();
+        let wish = turn_on_watched(&mut scene, choice, true);
+        let unlock = |scene: &mut ChatScene| {
+            scene.open_social();
+            scene.social_result(View::Conversation(state(), "dm".into(), page(false)));
+            scene.social_result(View::Unlocked("dm".into(), page(true)));
+            assert!(wish().texts.is_empty());
+            scene.tick(16);
+            assert_eq!(row(scene, "5").line, Line::Waiting);
+        };
+        unlock(&mut scene);
+        // The newest is the first.
+        let words = "I will bring prints to the meeting on Saturday.";
+        let made = Some(Secret::new(words.into()));
+        scene.translation_update(Update::Done(wish().texts[0].id, made));
+        assert_eq!(row(&scene, "5").line, Line::Shown);
+        scene.tick(32);
+        let late = wish().texts[0].id;
+        if left {
+            scene.social.open = false;
+        } else {
+            scene.social_result(View::AccountChanged);
+        }
+        scene.tick(48);
+        assert!(wish().texts.is_empty());
+        // What was under way comes to nobody.
+        let made = Some(Secret::new(words.into()));
+        scene.translation_update(Update::Done(late, made));
+        unlock(&mut scene);
+    }
+}

@@ -56,7 +56,7 @@ pub(crate) fn word(
     };
     let role = match stop {
         Stop::Link(_) => Role::Link,
-        Stop::Spoiler(_) if row.word_press(stop).is_none() => Role::Label,
+        Stop::Spoiler(_) | Stop::Translation if row.word_press(stop).is_none() => Role::Label,
         Stop::View(_) => Role::Group,
         _ => Role::Button,
     };
@@ -133,7 +133,8 @@ impl Row {
         let files = files
             .filter(|f| !apart || self.stands(f) == Stands::Card)
             .map(attached);
-        for words in cards.chain(poll).chain(files) {
+        let line = self.line.told().filter(|_| apart).map(str::to_owned);
+        for words in line.into_iter().chain(cards).chain(poll).chain(files) {
             if !body.is_empty() {
                 body.push('\n');
             }

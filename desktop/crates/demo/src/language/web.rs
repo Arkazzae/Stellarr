@@ -1140,6 +1140,11 @@ macro_rules! web {
     ("message.showLess") => { tr!("Pokaż mniej", "Show less", "Weniger anzeigen") };
     ("message.showMore") => { tr!("Zobacz więcej", "Show more", "Mehr anzeigen") };
     ("message.spoiler") => { tr!("Spoiler (kliknij, aby odsłonić)", "Spoiler (click to reveal)", "Spoiler (zum Enthüllen klicken)") };
+    ("message.translation.failed") => { tr!("Nie udało się przetłumaczyć tej wiadomości.", "This message could not be translated.", "Diese Botschaft konnte nicht übersetzt werden.") };
+    ("message.translation.showOriginal") => { tr!("Pokaż oryginał", "Show original", "Original anzeigen") };
+    ("message.translation.showTranslation") => { tr!("Pokaż tłumaczenie", "Show translation", "Übersetzung anzeigen") };
+    ("message.translation.translate") => { tr!("Przetłumacz", "Translate", "Übersetzen") };
+    ("message.translation.translating") => { tr!("Tłumaczenie…", "Translating…", "Wird übersetzt…") };
     ("message.unread") => { tr!("Nowe wiadomości", "New messages", "Neue Nachrichten") };
     ("notifications.allRead") => { tr!("Wszystko przeczytane", "All read", "Alle gelesen") };
     ("notifications.deleteShort") => { tr!("Usuń powiadomienie", "Delete notification", "Benachrichtigung löschen") };

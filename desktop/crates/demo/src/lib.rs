@@ -67,6 +67,7 @@ mod shell;
 mod social;
 mod suggestions;
 mod transcript;
+mod translation;
 use shell::*;
 mod live;
 mod outgoing;
@@ -118,6 +119,8 @@ struct Row {
     /// The first row while older history exists: the older-history button
     /// sits over it (`.tr-older`).
     band: bool,
+    /// What stands under its words where messages are translated.
+    line: translation::Line,
 }
 
 /// `.reply-line`: the answered message on one line, and the 2 px under it.
@@ -474,6 +477,7 @@ pub struct ChatScene {
     /// Whom an `@name` in a message calls on.
     people: inline::People,
     updates: updates::Updates,
+    translations: translation::Translations,
 }
 
 impl ChatScene {
@@ -565,6 +569,7 @@ impl ChatScene {
             picked: Default::default(),
             people: Default::default(),
             updates: Default::default(),
+            translations: Default::default(),
         };
         // Account for toolbar space and wrapped placeholders on the first frame.
         scene.resize(width, height);
@@ -1255,6 +1260,7 @@ impl ChatScene {
         self.settle_talk();
         self.tick_stills(now_ms);
         self.tick_faces();
+        self.tick_translations();
         self.follow_voice_pane();
         self.settle_board();
         let checked = self.ask_checks(now_ms);

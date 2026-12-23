@@ -7,6 +7,7 @@ use super::listing::Button;
 use super::*;
 use crate::controls::Place;
 use crate::transcript::Front;
+use crate::translation::Line;
 
 /// One of them, counted among its kind from the message's start. The links
 /// under a covered spoiler count too, so uncovering it renames none.
@@ -20,11 +21,15 @@ pub(crate) enum Stop {
     View(usize),
     /// What unfolds the block of words at this place.
     Fold(usize),
+    /// The button of the line under the words.
+    Translation,
 }
 /// Where [`Stop::Fold`] starts in its block: no words start there.
 pub(super) const FOLD: usize = usize::MAX;
 /// Where [`Stop::View`] does, past the buttons.
 pub(super) const VIEW: usize = FOLD - 1;
+/// The block that [`Stop::Translation`] goes by: no words have so many.
+pub(super) const TRANSLATION: usize = usize::MAX;
 
 /// The boxes a layout meets: the block, where the run starts in it, and one
 /// box for each line the run is on.
@@ -126,6 +131,13 @@ impl Row {
             None => vec![(Stop::Fold(0), vec![(0, FOLD)])],
         };
         stops.retain(|(stop, _)| folds || !matches!(stop, Stop::Fold(_)));
+        // While the translation is made the line has no button, but the
+        // keyboard that pressed it stays there.
+        if self.line.button().is_some()
+            || self.line == Line::Waiting && held == Some(Stop::Translation)
+        {
+            stops.push((Stop::Translation, vec![(TRANSLATION, 0)]));
+        }
         if stops.is_empty() {
             return vec![];
         }
@@ -160,6 +172,9 @@ impl Row {
     pub(crate) fn word_name(&self, stop: Stop) -> Option<String> {
         if let Stop::Fold(n) = stop {
             return Some(Fold::label(self.unfolded(n)).into());
+        }
+        if stop == Stop::Translation {
+            return self.line.button().or(self.line.told()).map(Into::into);
         }
         let rich = self.rich.as_ref()?;
         match stop {
@@ -219,9 +234,12 @@ impl Row {
         if let Stop::Fold(n) = stop {
             return Some(Hit::Fold(n));
         }
+        if stop == Stop::Translation {
+            return self.line.button().map(|_| Hit::Translation);
+        }
         let rich = self.rich.as_ref()?;
         match stop {
-            Stop::Fold(_) | Stop::View(_) => None,
+            Stop::Fold(_) | Stop::View(_) | Stop::Translation => None,
             Stop::Code(n, button) => Some(Hit::Button(n, button)),
             Stop::Spoiler(n) => (!*rich.revealed.get(n)?).then_some(Hit::Spoiler(n)),
             Stop::Link(_) => {
@@ -240,7 +258,8 @@ impl Front<'_> {
         let (row, style) = (&self.messages[i], self.style);
         let words = row.body_type(style);
         let least = Fold::least(Set::of(words, self.column), words);
-        let around = row.body_top(style) + style.pad + row.tail();
+        let line = row.line.tall(self.column, words);
+        let around = row.body_top(style) + style.pad + row.tail() + line;
         // The lines over and under the words may be short of whole pixels.
         let tall = self.timeline.tall(i).rounded() + 1;
         let tall = tall.saturating_sub(around);

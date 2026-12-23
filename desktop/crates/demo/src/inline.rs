@@ -12,6 +12,7 @@ mod notes;
 pub(crate) mod profile;
 pub(crate) mod select;
 pub(crate) mod stops;
+mod translated;
 use super::*;
 use crate::select::List;
 pub(crate) use blocks::{CodeMenu, CodeThumb, Turning};
@@ -23,7 +24,7 @@ use layout::Laid;
 use listing::Listing;
 pub(crate) use listing::{Button, Row as CodeRow, bits, draw_inked, inked, px, reach};
 use nodes::{Node, Segment, Words};
-pub(crate) use nodes::{People, outside_fences};
+pub(crate) use nodes::{People, outside_fences, prose};
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::ops::Range;
@@ -97,6 +98,8 @@ pub(crate) enum Hit {
     Fold(usize),
     /// A button of a block of code.
     Button(usize, Button),
+    /// Translates the message, or turns between its two languages.
+    Translation,
 }
 
 pub(super) fn erase(words: &mut String) {
@@ -108,6 +111,7 @@ pub(crate) struct Reading<'a> {
     pub gifs: &'a gifs::Browser,
     pub emoji: &'a Catalog,
     pub people: &'a People,
+    pub translations: &'a translation::Translations,
 }
 
 impl Prose {
@@ -236,7 +240,9 @@ impl Rich {
             *next = Some(Self::plain(body));
         }
         let Some(next) = next else { return };
-        next.revealed.clone_from(&self.revealed);
+        if next.revealed.len() == self.revealed.len() {
+            next.revealed.clone_from(&self.revealed);
+        }
         for pair in self.blocks.iter().zip(&mut next.blocks) {
             match pair {
                 (Block::Text(old), Block::Text(p)) => p.open = old.open,
@@ -244,6 +250,21 @@ impl Rich {
                     listing.follow(old)
                 }
                 _ => {}
+            }
+        }
+    }
+    /// Overwrites the words before they go.
+    fn wipe(&mut self) {
+        self.cards.iter_mut().for_each(embeds::Card::wipe);
+        for block in &mut self.blocks {
+            match block {
+                Block::Text(p) => {
+                    erase(&mut p.text);
+                    let targets = p.runs.iter_mut().filter_map(|r| r.href.as_mut());
+                    targets.for_each(erase);
+                    p.runs.clear();
+                }
+                Block::Code { source, .. } => erase(source),
             }
         }
     }
@@ -396,42 +417,34 @@ pub(crate) fn visible_links(text: &str) -> Vec<String> {
 }
 
 impl Row {
+    /// What `words`, the message's own or their translation, look like here.
+    fn reading_of(&self, words: &str, by: Reading) -> Option<Box<Rich>> {
+        if self.private().is_some() {
+            Rich::private(words, by)
+        } else {
+            let raw = self.wire().map(|m| m.as_ref());
+            Rich::channel(words, raw, self.edited, by)
+        }
+    }
     /// Reads the words anew, by what the reader knows now. An uncovered
     /// spoiler stays so.
     pub(crate) fn read_again(&mut self, by: Reading) {
-        let mut rich = if self.private().is_some() {
-            Rich::private(&self.body, by)
-        } else {
-            let raw = self.wire().map(|m| m.as_ref());
-            Rich::channel(&self.body, raw, self.edited, by)
-        };
-        if let Some(old) = &self.rich {
-            old.pass_on(&mut rich, &self.body);
+        let old = self.rich.take();
+        self.rich = self.reading_of(&self.body, by);
+        self.translate(by);
+        if let Some(mut old) = old {
+            old.pass_on(&mut self.rich, &self.body);
+            if self.private().is_some() {
+                old.wipe();
+            }
         }
-        if self.private().is_some() {
-            self.wipe_rich();
-        }
-        self.rich = rich;
     }
     /// Overwrites the row's words before it goes: a private message must not
     /// stay behind in freed memory.
     pub(crate) fn wipe(&mut self) {
         erase(&mut self.body);
-        self.wipe_rich();
-    }
-    fn wipe_rich(&mut self) {
-        let cards = self.rich.iter_mut().flat_map(|r| &mut r.cards);
-        cards.for_each(embeds::Card::wipe);
-        for block in self.rich.iter_mut().flat_map(|r| &mut r.blocks) {
-            match block {
-                Block::Text(p) => {
-                    erase(&mut p.text);
-                    let targets = p.runs.iter_mut().filter_map(|r| r.href.as_mut());
-                    targets.for_each(erase);
-                    p.runs.clear();
-                }
-                Block::Code { source, .. } => erase(source),
-            }
+        if let Some(rich) = &mut self.rich {
+            rich.wipe();
         }
     }
     /// Goes on as `old`, the row of the same message, was left.
@@ -510,7 +523,8 @@ impl Row {
             let lines = style.face().line_count(&self.body, column);
             let all = Tall::parts(lines * style.leading);
             let fold = Fold::of(layout::Set::of(style, column), style, all);
-            return fold.map_or(all, |fold| Tall::px(fold.end(false) as u32));
+            let words = fold.map_or(all, |fold| Tall::px(fold.end(false) as u32));
+            return words.grown(self.line.tall(column, style) as i32);
         }
         let mut canvas = Canvas::new(0, 0, column, style);
         canvas.layout(self);
@@ -562,11 +576,16 @@ impl ChatScene {
     /// Reads the words of the messages `which` picks anew, in one channel or
     /// in every one and in the open conversation, and in the open thread, and
     /// keeps the reader's place.
-    pub(crate) fn read_words_again(&mut self, room: Option<usize>, which: fn(&Row) -> bool) {
+    pub(crate) fn read_words_again(
+        &mut self,
+        room: Option<usize>,
+        which: impl Fn(&Row) -> bool + Copy,
+    ) {
         let by = Reading {
             gifs: &self.gifs,
             emoji: &self.images.emoji,
             people: &self.people,
+            translations: &self.translations,
         };
         let (column, style) = (self.geometry.column(), self.appearance.style);
         for (index, shown) in self.rooms.iter_mut().enumerate() {
@@ -604,10 +623,14 @@ impl ChatScene {
     }
     /// Does what a press on a part of the words of row `i` asks for.
     pub(crate) fn follow_text(&mut self, list: List, i: usize, hit: Hit) {
+        if hit == Hit::Translation {
+            return self.turn_translation(list, i);
+        }
         let Some(row) = self.listed_row(list, i) else {
             return;
         };
         match hit {
+            Hit::Translation => {}
             Hit::Spoiler(n) => return row.toggle_spoiler(n),
             Hit::Link(url, shown) => return self.follow_link(url, &shown),
             Hit::Fold(n) => row.turn_fold(n),
@@ -640,7 +663,7 @@ impl ChatScene {
     }
     /// The row `i` of the open channel, of the open conversation or of the
     /// thread beside the channel.
-    fn listed_row(&mut self, list: List, i: usize) -> Option<&mut Row> {
+    pub(crate) fn listed_row(&mut self, list: List, i: usize) -> Option<&mut Row> {
         match list {
             List::Front => self.rooms.get_mut(self.active)?.messages.get_mut(i),
             List::Private => self.social.talk_row(i),

@@ -38,6 +38,8 @@ pub(crate) enum Touch {
     /// The thumb of a scrollbar of a block of code: the one along its foot,
     /// or the one at its side.
     Thumb(usize, bool),
+    /// The button of the line under the words.
+    Translation,
 }
 
 /// `.msg-long-text`: more than eight lines are cut at 12.8 em under a fade,
@@ -116,12 +118,12 @@ pub(super) fn lean(
 }
 
 pub(super) struct Canvas<'a> {
-    x: i32,
+    pub x: i32,
     pub y: i32,
     /// How far past `y` the words over it end, or short of it, in 1/64 px.
     pub rest: i32,
-    set: Set,
-    style: Type,
+    pub set: Set,
+    pub style: Type,
     /// What words without a colour of their own are drawn in.
     pub ink: Color,
     /// Whether links are underlined.
@@ -489,9 +491,13 @@ impl<'a> Canvas<'a> {
         }
     }
     pub fn layout(&mut self, row: &Row) {
-        let Some(rich) = &row.rich else {
-            return self.plain(&row.body);
-        };
+        match &row.rich {
+            Some(rich) => self.rich(rich),
+            None => self.plain(&row.body),
+        }
+        self.translation(row.line);
+    }
+    fn rich(&mut self, rich: &Rich) {
         for (n, block) in rich.blocks.iter().enumerate() {
             self.block = n;
             if let Some(stops) = &mut self.stops {

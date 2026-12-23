@@ -365,6 +365,10 @@ pub(super) struct Appearance {
     voice: voice::Voice,
 }
 impl Appearance {
+    /// Whether the page about languages is on screen.
+    pub fn on_language(&self) -> bool {
+        self.open && self.page == Page::Language
+    }
     pub fn initial() -> Self {
         let &(colors, tones) = first();
         Self {

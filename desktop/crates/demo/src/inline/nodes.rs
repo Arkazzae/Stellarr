@@ -413,6 +413,17 @@ pub(super) fn segments(text: &str) -> Vec<Segment<'_>> {
     });
     out
 }
+/// Where each prose of a body is in it.
+pub(crate) fn prose(text: &str) -> Vec<Range<usize>> {
+    let parts = segments(text).into_iter().filter_map(|part| match part {
+        Segment::Prose(part) => Some(part),
+        Segment::Code { .. } => None,
+    });
+    let place = |part: &str| part.as_ptr() as usize - text.as_ptr() as usize;
+    parts
+        .map(|part| place(part)..place(part) + part.len())
+        .collect()
+}
 /// How much of `text` stands outside its fenced blocks, in UTF-16 units.
 pub(crate) fn outside_fences(text: &str) -> usize {
     let mut units = 0;

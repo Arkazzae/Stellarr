@@ -239,6 +239,7 @@ impl ChatScene {
             wants.set(stills.asked.clone());
         }
         self.forget_sealed_clips();
+        self.forget_private_translations();
     }
     /// The still of a message's video, once it is in.
     pub(crate) fn clip_poster(&self, f: &Attachment) -> Option<stellarr_ui::paint::Picture<'_>> {

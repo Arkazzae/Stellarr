@@ -114,6 +114,7 @@ fn row(author: usize, time: String, body: String, likes: u32) -> Row {
         event_card: None,
         playing: 0,
         band: false,
+        line: Default::default(),
     }
 }
 

@@ -314,7 +314,7 @@ impl Panel {
         }
     }
     /// Reads the words of the messages `which` picks anew.
-    pub(crate) fn read_again(&mut self, by: inline::Reading, which: fn(&Row) -> bool) {
+    pub(crate) fn read_again(&mut self, by: inline::Reading, which: impl Fn(&Row) -> bool) {
         for i in 0..self.talk.rows.len() {
             let row = &mut self.talk.rows[i];
             if row.notice().is_none() && which(row) {
@@ -740,6 +740,7 @@ impl ChatScene {
             gifs: &self.gifs,
             emoji: &self.images.emoji,
             people: &self.people,
+            translations: &self.translations,
         };
         let mut row = Row::channel(
             crate::Message {
@@ -768,6 +769,7 @@ impl ChatScene {
                 tail: 0,
             }));
         }
+        row.translate(by);
         row
     }
     /// The GIFs' provider came or went, or was switched.
@@ -776,6 +778,7 @@ impl ChatScene {
             gifs: &self.gifs,
             emoji: &self.images.emoji,
             people: &self.people,
+            translations: &self.translations,
         };
         let page = |row: &Row| row.body.trim_start().starts_with("https://");
         self.social.read_again(by, page);
