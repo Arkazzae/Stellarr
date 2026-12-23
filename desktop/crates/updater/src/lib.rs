@@ -6,10 +6,18 @@
 //! believed only as far as the manifest vouches for it.
 
 mod digest;
+mod fetch;
 mod keys;
 pub mod manifest;
+mod reason;
+mod source;
+#[cfg(test)]
+mod testing;
 mod version;
 
 pub use digest::Digest;
+pub use fetch::{Fetcher, Release};
 pub use keys::Keys;
+pub use reason::Reason;
+pub use source::{Source, page};
 pub use version::Version;

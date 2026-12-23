@@ -4939,9 +4939,11 @@ name = "stellarr-updater"
 version = "0.1.1"
 dependencies = [
  "data-encoding",
+ "reqwest",
  "ring",
  "serde",
  "serde_json",
+ "tokio",
 ]
 
 [[package]]
